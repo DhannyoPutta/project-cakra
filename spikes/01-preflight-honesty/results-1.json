@@ -1,0 +1,307 @@
+[
+ {
+  "name": "how many rows",
+  "low": 65536,
+  "high": 131072,
+  "why": [],
+  "actual": 68265,
+  "counted": null,
+  "logged": 68265,
+  "inside": true,
+  "width": 2.0,
+  "preflight_s": 2.2,
+  "total_s": 4.5
+ },
+ {
+  "name": "green trips by hour",
+  "low": 514149,
+  "high": 579685,
+  "why": [
+   "1/1 row groups"
+  ],
+  "actual": 1362284,
+  "counted": 1362284,
+  "logged": 1362284,
+  "inside": false,
+  "width": 1.127464995555763,
+  "preflight_s": 32.6,
+  "total_s": 35.9
+ },
+ {
+  "name": "fare by payment type",
+  "low": 3737408,
+  "high": 3803156,
+  "why": [
+   "3/3 row groups"
+  ],
+  "actual": 3750569,
+  "counted": 3750569,
+  "logged": 3750569,
+  "inside": true,
+  "width": 1.017591871157765,
+  "preflight_s": 4.6,
+  "total_s": 37.8
+ },
+ {
+  "name": "distinct fhv bases",
+  "low": 434096,
+  "high": 499632,
+  "why": [
+   "2/2 row groups"
+  ],
+  "actual": 396769,
+  "counted": 396769,
+  "logged": 396769,
+  "inside": false,
+  "width": 1.1509712137407393,
+  "preflight_s": 0.7,
+  "total_s": 1.9
+ },
+ {
+  "name": "shared fhv rides",
+  "low": 415652,
+  "high": 831178,
+  "why": [
+   "2/2 row groups"
+  ],
+  "actual": 384481,
+  "counted": 384481,
+  "logged": 384481,
+  "inside": false,
+  "width": 1.9996968617978501,
+  "preflight_s": 3.6,
+  "total_s": 9.6
+ },
+ {
+  "name": "peek at green",
+  "low": 1422835,
+  "high": 1489664,
+  "why": [
+   "1/1 row groups",
+   "LIMIT may stop early"
+  ],
+  "actual": 1362284,
+  "counted": 1362284,
+  "logged": 1362284,
+  "inside": false,
+  "width": 1.0469689036325365,
+  "preflight_s": 43.8,
+  "total_s": 50.5
+ },
+ {
+  "name": "tips on long trips",
+  "low": 7554132,
+  "high": 11025317,
+  "why": [
+   "3/3 row groups"
+  ],
+  "actual": 7580329,
+  "counted": 7580329,
+  "logged": 7580329,
+  "inside": true,
+  "width": 1.4595081208535938,
+  "preflight_s": 2.7,
+  "total_s": 54.7
+ },
+ {
+  "name": "yellow and green mix",
+  "low": 521808,
+  "high": 652880,
+  "why": [
+   "1/1 row groups",
+   "3/3 row groups"
+  ],
+  "actual": 1823765,
+  "counted": 1823765,
+  "logged": 1823765,
+  "inside": false,
+  "width": 1.251188176494036,
+  "preflight_s": 21.0,
+  "total_s": 54.8
+ },
+ {
+  "name": "green vs fhv by zone",
+  "low": 515593,
+  "high": 646665,
+  "why": [
+   "1/1 row groups",
+   "2/2 row groups"
+  ],
+  "actual": 1738573,
+  "counted": 1738573,
+  "logged": 1738573,
+  "inside": false,
+  "width": 1.2542160192244658,
+  "preflight_s": 17.8,
+  "total_s": 20.5
+ },
+ {
+  "name": "trips on two days",
+  "low": 12861293,
+  "high": 12926829,
+  "why": [
+   "3/3 row groups"
+  ],
+  "actual": 12872361,
+  "counted": 12872361,
+  "logged": 12872361,
+  "inside": true,
+  "width": 1.0050955996414979,
+  "preflight_s": 1.9,
+  "total_s": 59.5
+ },
+ {
+  "name": "intercity at Amsterdam",
+  "low": 897959,
+  "high": 1661452,
+  "why": [
+   "4/4 row groups"
+  ],
+  "actual": 1598231,
+  "counted": 1598231,
+  "logged": 1598231,
+  "inside": true,
+  "width": 1.8502537420973564,
+  "preflight_s": 3.3,
+  "total_s": 6.3
+ },
+ {
+  "name": "last departures",
+  "low": 564928,
+  "high": 2413484,
+  "why": [
+   "4/4 row groups",
+   "only winning rows are fetched",
+   "top-N may skip groups"
+  ],
+  "actual": 1598231,
+  "counted": 1598231,
+  "logged": 1598231,
+  "inside": true,
+  "width": 4.27219751897587,
+  "preflight_s": 3.7,
+  "total_s": 6.4
+ },
+ {
+  "name": "busiest stations",
+  "low": 190495,
+  "high": 256031,
+  "why": [
+   "4/4 row groups"
+  ],
+  "actual": 1598231,
+  "counted": 1598231,
+  "logged": 1598231,
+  "inside": false,
+  "width": 1.3440300270348302,
+  "preflight_s": 8.6,
+  "total_s": 12.3
+ },
+ {
+  "name": "services in Germany",
+  "low": 211890,
+  "high": 312689,
+  "why": [
+   "1/1 row groups",
+   "4/4 row groups",
+   "join may skip rows"
+  ],
+  "actual": 1627443,
+  "counted": 1627443,
+  "logged": 1627443,
+  "inside": false,
+  "width": 1.4757138137712964,
+  "preflight_s": 13.8,
+  "total_s": 23.0
+ },
+ {
+  "name": "squad topics",
+  "low": 217214,
+  "high": 348286,
+  "why": [
+   "88/88 row groups"
+  ],
+  "actual": 589258,
+  "counted": 589258,
+  "logged": 0,
+  "inside": false,
+  "width": 1.6034233520859613,
+  "preflight_s": 11.1,
+  "total_s": 29.0
+ },
+ {
+  "name": "train problems",
+  "low": 2353222,
+  "high": 3675439,
+  "why": [
+   "8/8 row groups"
+  ],
+  "actual": 2306545,
+  "counted": 2306545,
+  "logged": 0,
+  "inside": false,
+  "width": 1.5618751651990335,
+  "preflight_s": 6.7,
+  "total_s": 26.6
+ },
+ {
+  "name": "imdb label balance",
+  "low": 68022,
+  "high": 133558,
+  "why": [
+   "25/25 row groups"
+  ],
+  "actual": 168192,
+  "counted": 168192,
+  "logged": 0,
+  "inside": false,
+  "width": 1.9634530004998383,
+  "preflight_s": 11.9,
+  "total_s": 26.7
+ },
+ {
+  "name": "one squad topic",
+  "low": 2767924,
+  "high": 5452045,
+  "why": [
+   "74/88 row groups"
+  ],
+  "actual": 2465226,
+  "counted": 2465226,
+  "logged": 0,
+  "inside": false,
+  "width": 1.9697235184203035,
+  "preflight_s": 10.2,
+  "total_s": 29.0
+ },
+ {
+  "name": "green distance, 3 months",
+  "low": 537889,
+  "high": 734497,
+  "why": [
+   "1/1 row groups"
+  ],
+  "actual": 4018461,
+  "counted": 4018461,
+  "logged": 4018461,
+  "inside": false,
+  "width": 1.3655177927044428,
+  "preflight_s": 69.1,
+  "total_s": 103.4
+ },
+ {
+  "name": "squad answers per question",
+  "low": 1713874,
+  "high": 85718474,
+  "why": [
+   "88/88 row groups"
+  ],
+  "actual": 14355914,
+  "counted": 14355914,
+  "logged": 0,
+  "inside": true,
+  "width": 50.01445497160235,
+  "preflight_s": 12.6,
+  "total_s": 63.8
+ }
+]

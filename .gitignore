@@ -1,0 +1,8 @@
+/target
+/.cakrawala
+/spikes/data
+.venv
+node_modules
+.env
+__pycache__
+/.claude/settings.local.json

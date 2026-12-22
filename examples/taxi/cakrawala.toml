@@ -1,0 +1,17 @@
+[project]
+name = "taxi"
+format = 1
+
+[nodes.trips]
+data = "data/trips.csv"
+
+[nodes.zones]
+data = "data/zones.csv"
+
+[nodes.long_trips]
+code = "nodes/long_trips.sql"
+inputs = ["trips"]
+
+[nodes.by_zone]
+code = "nodes/by_zone.sql"
+inputs = ["long_trips", "zones"]

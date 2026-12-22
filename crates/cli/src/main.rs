@@ -1,0 +1,100 @@
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use cakrawala_engine::project::{self, Kind};
+use clap::{Parser, Subcommand};
+
+/// Know before you run.
+#[derive(Parser)]
+#[command(version)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Check a project for mistakes and show its nodes in run order
+    Check {
+        /// The folder that contains cakrawala.toml
+        #[arg(default_value = ".")]
+        folder: PathBuf,
+    },
+    /// Check that the tools Cakrawala needs are installed
+    Doctor,
+}
+
+fn main() -> ExitCode {
+    let healthy = match Cli::parse().command {
+        Command::Check { folder } => check(&folder),
+        Command::Doctor => doctor(),
+    };
+    if healthy {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+fn check(folder: &Path) -> bool {
+    let project = match project::load(folder) {
+        Ok(project) => project,
+        Err(problems) => {
+            for problem in &problems {
+                eprintln!("{problem}");
+            }
+            eprintln!("\n{}", count(problems.len(), "problem"));
+            return false;
+        }
+    };
+    println!(
+        "{}: {}, longest chain {}\n",
+        project.name,
+        count(project.nodes.len(), "node"),
+        project.depth
+    );
+    let width = project
+        .nodes
+        .iter()
+        .map(|node| node.name.len())
+        .max()
+        .unwrap_or(0);
+    for node in &project.nodes {
+        let (kind, location) = match &node.kind {
+            Kind::Data(location) => ("data", location),
+            Kind::Sql(path) => ("sql", path),
+            Kind::Python(path) => ("python", path),
+        };
+        let inputs: Vec<&str> = node
+            .inputs
+            .iter()
+            .map(|input| input.name.as_str())
+            .collect();
+        let from = if inputs.is_empty() {
+            String::new()
+        } else {
+            format!("  <- {}", inputs.join(", "))
+        };
+        println!("  {:<width$}  {kind:<6}  {location}{from}", node.name);
+    }
+    true
+}
+
+fn count(number: usize, thing: &str) -> String {
+    let plural = if number == 1 { "" } else { "s" };
+    format!("{number} {thing}{plural}")
+}
+
+fn doctor() -> bool {
+    let mut healthy = true;
+    for check in cakrawala_engine::doctor::run() {
+        match check.result {
+            Ok(detail) => println!("ok       {:<8} {detail}", check.name),
+            Err(reason) => {
+                healthy = false;
+                println!("missing  {:<8} {reason}", check.name);
+            }
+        }
+    }
+    healthy
+}

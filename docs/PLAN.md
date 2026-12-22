@@ -1,0 +1,175 @@
+# Cakrawala development plan
+
+Turns [BLUEPRINT.md](BLUEPRINT.md) into an order of work. Written 22 December 2026.
+The blueprint is the original and stays unedited, including the old name Cakra. Read `cakra` there as `cakrawala`, `cakra.toml` as `cakrawala.toml`, and `.cakra/` as `.cakrawala/`. Where the two differ, this file wins.
+
+Status: **Step 1, engine.** Open choices are in [DECISIONS.md](DECISIONS.md).
+
+## 1. Changes to the blueprint
+
+### Gaps that change the design
+
+| # | Problem | Change |
+|---|---|---|
+| 1 | **The wallet does not hold for Python nodes.** Section 6 says a fooled agent "still cannot overspend or read secrets". A Python node is ordinary code running as you. It can read your files and call a paid API directly, and the engine never sees it. | Promise only what is enforced. Caps are hard for calls the engine makes itself. For Python nodes they need an operating-system sandbox. Until that exists, an agent's Python node needs your approval, and secrets are not passed to it. |
+| 2 | **An agent with a shell can go around Cakrawala.** Claude Code can run `python` or `bq` without asking the engine. | Say so in the docs. The wallet covers work done through Cakrawala. It does not contain the agent. |
+| 3 | **Prices belong to runs, not nodes.** Decision 2 merges neighbouring SQL nodes into one query. After that there is no separate actual cost per node. | The engine groups nodes into *run units*. The estimate, cap and ledger row belong to the unit. A node shows its unit's price and which nodes share it. |
+| 4 | **`LIMIT` does not make a remote read cheap.** In our check, `LIMIT 10` downloaded a whole 80 MB file (section 2). | Never lower an estimate because of `LIMIT`. Sample runs must pick row groups explicitly. |
+| 5 | **Any change to `uv.lock` makes every Python result stale**, because the lock is part of the cache key. | Hash only the packages a node's dependency group resolves to. |
+| 6 | **Some remote files have no version tag.** Plain HTTP servers may send no ETag. | Fall back to size plus modified time. With neither, mark the input "unversioned" and never auto-reuse its results without showing that. |
+| 7 | **Input names live in two places**, the manifest and the `FROM` clause of a SQL file. | The engine compares them on load. A mismatch is an error naming both places. |
+| 8 | **The engine is a local web server that runs code.** Any web page you visit could try to call it. | Bind to localhost, require a per-session token, and check the Origin and Host headers from the first board build. |
+
+### The complexity score
+
+Cakrawala gives a **complexity score**, not an exact price (decision D6). It has three parts, always shown together:
+
+1. **An overall grade:** light, medium, heavy or extreme. It is the worst of the four axes, never an average, so one huge scan cannot hide behind three easy axes.
+2. **A breakdown** by axis: structure, data, external, money.
+3. **The heaviest parts:** which nodes cause the grade and how much each contributes. For structure, the longest chain.
+
+```
+HEAVY    structure light · data heavy · external none · money light
+
+Heaviest
+  scan_images   data   2.1 TB   94% of all data read
+  embed         data   130 GB    6%
+```
+
+(Numbers are illustrative.) An axis that cannot be judged shows "unknown", and the overall grade says so instead of guessing low. Exact figures appear only when the source provides them, such as a BigQuery dry run. Where this plan or the blueprint says "price", read "complexity" unless a source gives real money.
+
+### Facts that have moved
+
+| Blueprint | Now |
+|---|---|
+| No existing price check found | DuckDB has a community extension, [`dryrun`](https://github.com/aleda145/duckdb-dryrun) (MIT), that estimates Parquet scan bytes without running the query. It gives single numbers, not ranges, budgets or learning. In its own benchmark actual/estimate runs from 0.76 to 4.76, mostly 1.00 to 1.09. Use it as a baseline; do not depend on it, since it is new and has one maintainer. |
+| DuckDB, version unstated | 2.0 shipped 21 October 2026. It adds a client-server mode and new metrics for bytes read. Pin 2.0.1. |
+| iroh maturity unstated | 1.0 shipped June 2026 with a stable API. `iroh-blobs` is still 0.x, so keep it behind our own interface. |
+| Confirm the regl-scatterplot licence | MIT. |
+| One file to install | True for the engine once DuckDB is compiled in. Remote reads and Lance are DuckDB *extensions* downloaded on first use, so the first remote query needs internet. |
+
+## 2. What has been checked on this machine
+
+`just smoke-bytes` serves a generated 80 MB Parquet file from a local server that counts the bytes it sends.
+
+| Query | Sent by server | Sent / estimate |
+|---|---:|---:|
+| One column | 32.1 MB | 1.00 |
+| All columns | 80.3 MB | 1.00 |
+| Filter that can skip row groups | 4.9 MB | 1.03 |
+| Filter that cannot | 32.3 MB | 1.00 |
+| One row by `id` | 4.2 MB | 1.03 |
+| `LIMIT 10` | 80.3 MB | 1.00 |
+| `count(*)` | 0.13 MB | 17, but tiny: a fixed footer read |
+
+- Where DuckDB reported `io.total_bytes_read`, it equalled the server's count exactly. The ledger can rely on it for actuals. `count(*)` wrote no profile, so the ledger must accept a missing actual.
+- The local server sends no version tag (ETag). Real servers do, and DuckDB then reads differently: see risk test 0.1.
+- This is one tidy file and one table. It shows risk test 1 can be measured. **It is not a pass of risk test 1.**
+
+## 3. Stack
+
+Versions checked 22 December 2026.
+
+| Part | Choice | Version | Enters at step |
+|---|---|---|---|
+| Language | Rust | 1.100.1 | 1 |
+| SQL and scans | `duckdb` crate | 1.20001 (DuckDB 2.0.1) | 1 |
+| Async, HTTP | `tokio`, `axum` | 1.55, 0.8 | 2 |
+| Manifest | `toml_edit` (keeps comments and order) | 0.25 | 1 |
+| Hashing | `blake3` | 1.8 | 1 |
+| Arrow files | `arrow` | match the version `duckdb` uses | 1 |
+| Ledger | `rusqlite` | 0.44 | 1 |
+| Python nodes | `uv`, Polars | 0.13, 2.2 | 1 |
+| Agents | `rmcp` | 3.17 | 2 |
+| Board | React, XYFlow, Vite, TypeScript, CodeMirror 6 | 19.3, 13.1, 8.4, 7.1, 6 | 3 |
+| Rust to TypeScript types | `ts-rs` | 12.0 | 3 |
+| 2D map | `regl-scatterplot` | 1.16 | 4 |
+| Pooling | `iroh` | 1.7 | 5 |
+| Image store | `lance` | 15.0 | 5 |
+| Desktop app | Electron | 45 | after 3 |
+
+A dependency is added at its step, not before. DataFusion was the serious alternative to DuckDB: pure Rust with easier access to query plans. DuckDB stays because users know its SQL and it covers more formats.
+
+**Development and release builds differ.** Development links a downloaded DuckDB library, so start the program with `just` or `cargo run`. Releases use `--features bundled` to compile DuckDB in.
+
+## 4. Order of work
+
+There are no dates, because they depend on weekly hours, and Rust is being learned along the way. Each step ends at a test that can fail.
+
+### Step 0: risk tests (throwaway code in `spikes/`)
+
+Targets are agreed before running anything.
+
+**0.1 Is preflight honest?** Closed. It tested exact byte ranges and failed, 7 of 20 against a target of 18. That bar was stricter than a complexity score needs, so there is no second round. What it taught about DuckDB's reads feeds step 2. [Write-up](../spikes/01-preflight-honesty/README.md).
+
+**0.2 Do lazy edges work?** One query split across four nodes, compared with the hand-written version. Include a node used by two consumers and a Python node in the middle.
+- Target: bytes within 10%.
+- If it fails: every edge stores its result, and streaming is promised only inside a node.
+- Runs before 1.5, which depends on it.
+
+**0.3 Do two machines cooperate?** Arrow batches over iroh between Windows and another machine on a different network, with one killed midway.
+- Target: no lost or duplicated rows.
+- If it fails: require a LAN or VPN at first.
+- This can wait until just before step 5, since nothing in steps 1 to 4 depends on it.
+
+### Step 1: engine
+
+| | Build | Done when |
+|---|---|---|
+| 1.1 (built) | Manifest and graph: parse, validate, detect cycles, compare input names | Bad projects fail with an error naming the file and line |
+| 1.2 | Artifact store and cache key. A node using `random()`, `now()` and similar is marked not repeatable | The same inputs give the same key on all three systems |
+| 1.3 | DuckDB executor in a child process, with file and network access limited to the node's declared inputs | Killing it fails one node and leaves the engine up. A query calling `read_text('/etc/hostname')` or `getenv('HOME')` is refused |
+| 1.4 | Python executor through uv, Arrow files in and out | A node also runs as plain `python nodes/embed.py` |
+| 1.5 | Run units: merge neighbouring SQL nodes | Same result merged and unmerged |
+| 1.6 | Ledger, and `cakrawala run`, `status`, `why` | `cakrawala why <node>` says exactly what made it stale |
+
+**Gate:** editing one node re-runs only what depends on it, on Linux, Windows and macOS in CI.
+
+### Step 2: preflight and agents
+
+| | Build | Done when |
+|---|---|---|
+| 2.1 | The four axes, the overall grade and the heaviest parts | Property tests: sums, peaks and longest paths match brute force. The grade always equals the worst axis |
+| 2.2 | Data sizes for SQL and Parquet, `cakrawala preflight` | On queries not used while building it: the right size class, and the right order when comparing two flows. Targets are set before the test |
+| 2.3 | Caps and policy: re-run, wait or refuse | A query over its cap is stopped, not only warned about |
+| 2.4 | Sample runs and learning from the ledger | A Python node goes from "unknown" to a grade after its first run |
+| 2.5 | MCP server, sessions, wallets | An agent told to overspend through Cakrawala cannot |
+| 2.6 | Branches and proposals | A proposal shows code, price and sample-result differences |
+| 2.7 | Python node sandbox, Linux first | A node without permission cannot open a socket or read `~/.ssh` |
+
+**Gate:** an agent improves a flow and cannot exceed its wallet on engine-run work.
+**First public release candidate:** a command-line tool and MCP server that grade work before running it. It is useful without the board and tests the main bet with real users.
+
+### Step 3: board
+Canvas, code drawer, previews, grades on nodes with the heaviest ones highlighted, scratchpad. **Gate:** you choose it over Jupyter for two weeks of your own work.
+
+### Step 4: lasso
+2D map, selection files, live grades. **Gate:** lasso, close, reopen, run headless: same rows.
+
+### Step 5: your machines
+Run 0.3 first. Host mode, workers, leases, a quote per place. **Gate:** unplug a worker mid-run and the result is still complete and correct.
+
+### Step 6: reach
+Subboards as tools, ComfyUI, cloud executors, 3D. Plan this once people are using step 3.
+
+## 5. What you need
+
+| Need | For | Status |
+|---|---|---|
+| Linux x64 with an NVIDIA GPU | Daily work | Have: 12 threads, 23 GB, RTX 4060 8 GB, under WSL2 |
+| Windows x64 | Steps 1 to 5 | Have: the WSL2 host. Rust must also be installed on the Windows side |
+| A second Windows laptop and a Linux laptop | Test 0.3, step 5 | Have. A phone hotspot serves as the other network |
+| A Mac with Apple Silicon | Trying the board and a worker on macOS | Do not have. CI runs the tests there. Until someone tries it by hand, call macOS "tested in CI only" |
+| Public remote Parquet | Step 2.2 | Free |
+| GitHub organisation | Code, CI | Have admin rights; free plan |
+| A relay server for iroh | Step 5 release | Later. Public relays are enough for development |
+| Apple and Windows code signing | Desktop app | Later, paid, and best held by the company |
+
+Not needed now: cloud accounts, paid APIs, a website, a domain.
+
+## 6. Working rules
+
+- `just check` passes before every merge. CI runs the tests on Linux x64 and ARM, Windows and Apple Silicon.
+- `main` always works. One change per commit.
+- A choice that is hard to undo gets an entry in `DECISIONS.md` with its reason.
+- Code in `spikes/` is never imported by `crates/`.

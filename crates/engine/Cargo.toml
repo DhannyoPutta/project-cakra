@@ -1,0 +1,24 @@
+[package]
+name = "cakrawala-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+duckdb.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["unbounded_depth"] }
+toml_edit.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[features]
+# Compiles DuckDB into the binary. Slow; used for release builds only.
+bundled = ["duckdb/bundled", "duckdb/json", "duckdb/parquet"]
+
+[lints]
+workspace = true

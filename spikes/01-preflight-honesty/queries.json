@@ -1,0 +1,193 @@
+[
+ {
+  "name": "fare by payment type",
+  "sql": "SELECT payment_type, avg(fare_amount) AS fare FROM {0} GROUP BY 1",
+  "sources": [
+   [
+    "https://d37ci6vzurychx.cloudfront.net/trip-data/yellow_tripdata_2024-01.parquet"
+   ]
+  ]
+ },
+ {
+  "name": "tips on long trips",
+  "sql": "SELECT avg(tip_amount) AS tip FROM {0} WHERE trip_distance > 20",
+  "sources": [
+   [
+    "https://d37ci6vzurychx.cloudfront.net/trip-data/yellow_tripdata_2024-01.parquet"
+   ]
+  ]
+ },
+ {
+  "name": "trips on two days",
+  "sql": "SELECT count(*) AS n FROM {0} WHERE tpep_pickup_datetime >= TIMESTAMP '2024-01-10' AND tpep_pickup_datetime < TIMESTAMP '2024-01-12'",
+  "sources": [
+   [
+    "https://d37ci6vzurychx.cloudfront.net/trip-data/yellow_tripdata_2024-01.parquet"
+   ]
+  ]
+ },
+ {
+  "name": "how many rows",
+  "sql": "SELECT count(*) AS n FROM {0}",
+  "sources": [
+   [
+    "https://d37ci6vzurychx.cloudfront.net/trip-data/yellow_tripdata_2024-01.parquet"
+   ]
+  ]
+ },
+ {
+  "name": "yellow and green mix",
+  "sql": "SELECT 'y' AS kind, payment_type, count(*) AS n FROM {0} GROUP BY 2 UNION ALL SELECT 'g', payment_type, count(*) FROM {1} GROUP BY 2",
+  "sources": [
+   [
+    "https://d37ci6vzurychx.cloudfront.net/trip-data/yellow_tripdata_2024-01.parquet"
+   ],
+   [
+    "https://d37ci6vzurychx.cloudfront.net/trip-data/green_tripdata_2024-01.parquet"
+   ]
+  ]
+ },
+ {
+  "name": "peek at green",
+  "sql": "SELECT * FROM {0} LIMIT 10",
+  "sources": [
+   [
+    "https://d37ci6vzurychx.cloudfront.net/trip-data/green_tripdata_2024-01.parquet"
+   ]
+  ]
+ },
+ {
+  "name": "green trips by hour",
+  "sql": "SELECT hour(lpep_pickup_datetime) AS h, count(*) AS n FROM {0} GROUP BY 1 ORDER BY 1",
+  "sources": [
+   [
+    "https://d37ci6vzurychx.cloudfront.net/trip-data/green_tripdata_2024-01.parquet"
+   ]
+  ]
+ },
+ {
+  "name": "green distance, 3 months",
+  "sql": "SELECT PULocationID, avg(trip_distance) AS d FROM {0} GROUP BY 1",
+  "sources": [
+   [
+    "https://d37ci6vzurychx.cloudfront.net/trip-data/green_tripdata_2024-01.parquet",
+    "https://d37ci6vzurychx.cloudfront.net/trip-data/green_tripdata_2024-02.parquet",
+    "https://d37ci6vzurychx.cloudfront.net/trip-data/green_tripdata_2024-03.parquet"
+   ]
+  ]
+ },
+ {
+  "name": "green vs fhv by zone",
+  "sql": "SELECT g.z, g.n, f.n AS m FROM (SELECT PULocationID AS z, count(*) AS n FROM {0} GROUP BY 1) g JOIN (SELECT PUlocationID AS z, count(*) AS n FROM {1} GROUP BY 1) f USING (z)",
+  "sources": [
+   [
+    "https://d37ci6vzurychx.cloudfront.net/trip-data/green_tripdata_2024-01.parquet"
+   ],
+   [
+    "https://d37ci6vzurychx.cloudfront.net/trip-data/fhv_tripdata_2024-01.parquet"
+   ]
+  ]
+ },
+ {
+  "name": "distinct fhv bases",
+  "sql": "SELECT count(DISTINCT dispatching_base_num) AS n FROM {0}",
+  "sources": [
+   [
+    "https://d37ci6vzurychx.cloudfront.net/trip-data/fhv_tripdata_2024-01.parquet"
+   ]
+  ]
+ },
+ {
+  "name": "shared fhv rides",
+  "sql": "SELECT PUlocationID, count(*) AS n FROM {0} WHERE SR_Flag IS NOT NULL GROUP BY 1",
+  "sources": [
+   [
+    "https://d37ci6vzurychx.cloudfront.net/trip-data/fhv_tripdata_2024-01.parquet"
+   ]
+  ]
+ },
+ {
+  "name": "busiest stations",
+  "sql": "SELECT station_name, count(*) AS n FROM {0} GROUP BY 1 ORDER BY 2 DESC LIMIT 10",
+  "sources": [
+   [
+    "https://blobs.duckdb.org/train_services.parquet"
+   ]
+  ]
+ },
+ {
+  "name": "services in Germany",
+  "sql": "SELECT s.type, count(*) AS n FROM {0} s JOIN {1} t ON s.station_code = t.code WHERE t.country = 'D' GROUP BY 1",
+  "sources": [
+   [
+    "https://blobs.duckdb.org/train_services.parquet"
+   ],
+   [
+    "https://blobs.duckdb.org/stations.parquet"
+   ]
+  ]
+ },
+ {
+  "name": "intercity at Amsterdam",
+  "sql": "SELECT train_number, departure_time FROM {0} WHERE station_code = 'ASD' AND type = 'Intercity'",
+  "sources": [
+   [
+    "https://blobs.duckdb.org/train_services.parquet"
+   ]
+  ]
+ },
+ {
+  "name": "last departures",
+  "sql": "SELECT * FROM {0} ORDER BY departure_time DESC LIMIT 5",
+  "sources": [
+   [
+    "https://blobs.duckdb.org/train_services.parquet"
+   ]
+  ]
+ },
+ {
+  "name": "squad topics",
+  "sql": "SELECT title, count(*) AS n FROM {0} GROUP BY 1",
+  "sources": [
+   [
+    "https://huggingface.co/datasets/rajpurkar/squad/resolve/main/plain_text/train-00000-of-00001.parquet"
+   ]
+  ]
+ },
+ {
+  "name": "one squad topic",
+  "sql": "SELECT question FROM {0} WHERE title = 'New_York_City'",
+  "sources": [
+   [
+    "https://huggingface.co/datasets/rajpurkar/squad/resolve/main/plain_text/train-00000-of-00001.parquet"
+   ]
+  ]
+ },
+ {
+  "name": "squad answers per question",
+  "sql": "SELECT avg(len(answers.text)) AS n FROM {0}",
+  "sources": [
+   [
+    "https://huggingface.co/datasets/rajpurkar/squad/resolve/main/plain_text/train-00000-of-00001.parquet"
+   ]
+  ]
+ },
+ {
+  "name": "train problems",
+  "sql": "SELECT avg(length(answer)) AS n FROM {0} WHERE question LIKE '%train%'",
+  "sources": [
+   [
+    "https://huggingface.co/datasets/openai/gsm8k/resolve/main/main/train-00000-of-00001.parquet"
+   ]
+  ]
+ },
+ {
+  "name": "imdb label balance",
+  "sql": "SELECT label, count(*) AS n FROM {0} GROUP BY 1",
+  "sources": [
+   [
+    "https://huggingface.co/datasets/stanfordnlp/imdb/resolve/main/plain_text/train-00000-of-00001.parquet"
+   ]
+  ]
+ }
+]
