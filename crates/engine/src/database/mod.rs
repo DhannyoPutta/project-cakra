@@ -12,7 +12,7 @@ pub mod postgres;
 pub(crate) mod query;
 pub(crate) mod run;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -78,6 +78,10 @@ pub struct Text {
     pub names: BTreeMap<String, usize>,
     /// Functions that can give something else each time, such as `rand()`.
     pub varies: Vec<String>,
+    /// The names that stand where a table can be, and those that `WITH` makes.
+    /// Only for ClickHouse, which can mix them up between steps.
+    pub tables: BTreeSet<String>,
+    pub made: BTreeSet<String>,
 }
 
 /// How to reach one database. Belongs to the user and never to a project.

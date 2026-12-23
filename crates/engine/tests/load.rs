@@ -1,6 +1,7 @@
 //! Loads small projects from disk and checks the exact messages people see.
 
 use std::collections::BTreeMap;
+use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
@@ -52,7 +53,65 @@ fn read_words(brand: Brand, sql: &str) -> Result<Text, Failure> {
             .map(str::to_owned)
             .collect(),
         names,
+        ..Text::default()
     })
+}
+
+/// One step reads the table `orders`, and a later one has another `orders`.
+#[test]
+fn names_that_clickhouse_would_mix_up_are_refused() {
+    let step = |name: &str, inputs: &str| {
+        format!("[nodes.{name}]\ncode = \"{name}.sql\"\nconnection = \"shop\"\ninputs = {inputs}\n")
+    };
+    let try_with = |brand: &str, a: &str, c: &str, inputs: &str| {
+        let folder = tempfile::tempdir().expect("folder");
+        let shop = format!("{HEADER}[connections.shop]\ntype = \"{brand}\"\n");
+        let nodes = [
+            shop,
+            step("a", "[]"),
+            step("b", "[\"a\"]"),
+            step("n", "[]"),
+            step("c", inputs),
+        ];
+        for (name, text) in [
+            ("cakrawala.toml", &nodes.concat()[..]),
+            ("a.sql", a),
+            ("b.sql", "SELECT x FROM a"),
+            ("n.sql", "SELECT 1 AS y FROM orders"),
+            ("c.sql", c),
+        ] {
+            fs::write(folder.path().join(name), text).expect("write");
+        }
+        match project::load(folder.path()) {
+            Ok(_) => String::new(),
+            Err(problems) => problems.iter().map(ToString::to_string).collect(),
+        }
+    };
+    let (mixed, both) = (
+        "{ b = \"b\", orders = \"n\" }",
+        "SELECT x, y FROM b, orders",
+    );
+    let found = try_with("clickhouse", "SELECT x FROM orders", both, mixed);
+    // `n` itself is what `orders` means later, so it can read that table.
+    assert_eq!(
+        found,
+        "a.sql: `orders` is a table in the database here, but the later step `c` uses the same name for something else, and ClickHouse would mix them up: write the table with its database in front, such as `shop.orders`, or use another name in `c`"
+    );
+    let with = "WITH orders AS (SELECT 1 AS y) SELECT x, y FROM b, orders";
+    let found = try_with("clickhouse", "SELECT x FROM orders", with, "[\"b\"]");
+    assert!(
+        found.contains("the later step `c` uses the same name"),
+        "{found}"
+    );
+
+    // The table has its database in front, or this is a column.
+    for a in ["SELECT x FROM shop.orders", "SELECT orders AS x FROM t"] {
+        assert_eq!(try_with("clickhouse", a, both, mixed), "", "{a}");
+    }
+    assert_eq!(
+        try_with("postgres", "SELECT x FROM orders", both, mixed),
+        ""
+    );
 }
 
 fn problems(nodes: &str, files: &[(&str, &str)]) -> Vec<String> {

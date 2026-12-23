@@ -471,5 +471,6 @@ The way out is a later step without `connection`, which reads the saved result.
 - **Approval names the server and the user.** If either changes, only the database is asked about again. A project that uses a database counts as one that reads data from this computer (D10).
 - **The limits hold twice.** A step whose estimate is over the read limit does not start. If the estimate was too low, the server stops the query. A step with the word `LIMIT` always starts, because it often reads far less than the estimate says.
 - **Cakrawala only reads.** Each query is sent in a mode that refuses changes, and inside `SELECT * FROM ( ... )`. ClickHouse can still have functions that reach other servers, so a login that may only read is the better protection, and `cakrawala connect` says so if the login may write.
+- **Names that ClickHouse would mix up are an error.** If one step reads the table `orders` and a later step also calls something `orders`, ClickHouse gives the first step the wrong one without saying so. `shop.orders` is always clear. PostgreSQL does not have this problem.
 - **A login without encryption works only for a database on this computer.**
 - A company that allows the internet only through a proxy cannot connect yet, because the settings for a proxy are ignored. Otherwise a variable could pick who sees the password.

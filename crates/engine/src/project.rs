@@ -285,6 +285,9 @@ pub fn load_reading(
     let conditions = Conditions::new(&nodes);
     let mut problems = conditions.problems(&nodes);
     problems.extend(remote::check_repeats(&nodes, &remote_code, &conditions));
+    if problems.is_empty() {
+        problems.extend(remote::check_names(&nodes, &remote_code));
+    }
     if !problems.is_empty() {
         problems.sort();
         return Err(problems);

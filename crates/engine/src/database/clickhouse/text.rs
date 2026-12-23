@@ -212,6 +212,18 @@ pub(super) fn read(sql: &str) -> Result<Text, Failure> {
     }
     for (at, token) in tokens.iter().enumerate() {
         let Some(name) = token.name() else { continue };
+        let next = |ahead: usize| tokens.get(at + ahead);
+        let before = at.checked_sub(1).map(|at| &tokens[at]);
+        if before.is_some_and(can_be_before_a_table)
+            && !next(1).is_some_and(|next| next.is_sign(b'.') || next.is_sign(b'('))
+        {
+            text.tables.insert(name.to_owned());
+        }
+        if next(1).is_some_and(|next| next.is_word("as"))
+            && next(2).is_some_and(|next| next.is_sign(b'('))
+        {
+            text.made.insert(name.to_owned());
+        }
         let lower = name.to_ascii_lowercase();
         let is_called = tokens.get(at + 1).is_some_and(|next| next.is_sign(b'('));
         let varies = match is_called {
@@ -533,6 +545,13 @@ fn check_clauses(tokens: &[Token]) -> Result<(), Failure> {
     Ok(())
 }
 
+/// Commas are also between columns, so this says yes too often.
+fn can_be_before_a_table(token: &Token) -> bool {
+    token.is_any_word(&["from", "global", "in", "join", "table"])
+        || token.is_sign(b',')
+        || token.is_sign(b'(')
+}
+
 /// Every name that is not the name of a function. `shop.orders` is one name.
 fn names(tokens: &[Token]) -> Vec<String> {
     let mut names = Vec::new();
@@ -808,6 +827,19 @@ mod tests {
             ["rowNumberInAllBlocks", "groupArrayIf", "current_date"]
         );
         assert!(varies("SELECT now, 'rand()', sum(rand) FROM t").is_empty());
+    }
+
+    #[test]
+    fn tables_and_names_from_with_are_found() {
+        let text = read(
+            "WITH a AS (SELECT 1), 2 AS two SELECT x.y FROM a JOIN \"b\" ON n = o, c, shop.d \
+             WHERE n IN e AND m IN (f) AND count(g) > h AND numbers(3)",
+        )
+        .expect("good");
+        let tables: Vec<&str> = text.tables.iter().map(|name| &name[..]).collect();
+        // `g` is not one, but cannot be told apart. No step can be called `SELECT`.
+        assert_eq!(tables, ["SELECT", "a", "b", "c", "e", "f", "g"]);
+        assert_eq!(Vec::from_iter(text.made), ["a"]);
     }
 
     #[test]

@@ -197,6 +197,65 @@ pub(crate) fn check_repeats(
     problems
 }
 
+/// Finds names that ClickHouse would mix up. It looks a name up where a step is
+/// read, and not where the step was written. If one step reads the table
+/// `orders`, and a later one also has something called `orders`, the first gets
+/// that instead of its table, without an error. Expects that no step repeats
+/// too often.
+pub(crate) fn check_names(nodes: &[Node], code: &BTreeMap<String, RemoteCode>) -> Vec<Problem> {
+    let mut problems = Vec::new();
+    for reader in nodes.iter().filter(|node| code.contains_key(&node.name)) {
+        look_inside(nodes, code, reader, &BTreeMap::new(), &mut problems);
+    }
+    problems.sort();
+    problems.dedup();
+    problems
+}
+
+/// `outside` has the names that steps further outside have made, each with the
+/// step that did.
+fn look_inside<'a>(
+    nodes: &'a [Node],
+    code: &'a BTreeMap<String, RemoteCode>,
+    reader: &'a Node,
+    outside: &BTreeMap<&'a str, &'a str>,
+    problems: &mut Vec<Problem>,
+) {
+    let made = code[&reader.name].read.made.iter();
+    let made = made.map(|name| (&name[..], &reader.name[..]));
+    for input in &reader.inputs {
+        let Some(node) = nodes.iter().find(|node| node.name == input.node) else {
+            continue;
+        };
+        let (Kind::Remote(remote), Some(own)) = (&node.kind, code.get(&node.name)) else {
+            continue;
+        };
+        // Inside of a name itself, ClickHouse does not use that name.
+        let others = reader
+            .inputs
+            .iter()
+            .filter(|other| other.name != input.name);
+        let mut names = outside.clone();
+        names.extend(others.map(|other| (&other.name[..], &reader.name[..])));
+        names.extend(made.clone());
+        for table in &own.read.tables {
+            let is_own = own.read.made.contains(table)
+                || node.inputs.iter().any(|input| input.name == *table);
+            let Some(later) = names.get(&table[..]).filter(|_| !is_own) else {
+                continue;
+            };
+            problems.push(Problem::new(
+                &remote.path,
+                None,
+                format!(
+                    "`{table}` is a table in the database here, but the later step `{later}` uses the same name for something else, and ClickHouse would mix them up: write the table with its database in front, such as `shop.{table}`, or use another name in `{later}`"
+                ),
+            ));
+        }
+        look_inside(nodes, code, node, &names, problems);
+    }
+}
+
 /// How often the work is done in one run, given the steps that need it and how
 /// often each does. Of two branches of a choice, only one runs.
 fn most_together(uses: &[(&str, usize)], conditions: &Conditions) -> usize {
