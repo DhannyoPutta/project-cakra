@@ -6,6 +6,12 @@ use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::sync::{Mutex, MutexGuard};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// How long to wait for processes that were ended. One can hang in the system, for
+/// example on a network disk, or have nobody who asks how it ended.
+const PATIENCE: Duration = Duration::from_secs(1);
 
 /// There can be only one, because every program that is started needs it.
 static MINDER: Mutex<Minder> = Mutex::new(Minder {
@@ -43,6 +49,8 @@ pub(crate) struct Group {
     /// Some programs, such as `timeout`, leave for a group of their own. Its
     /// number is always the one of the program.
     program: Option<u32>,
+    /// The numbers of both, once they were ended.
+    ended: Vec<u32>,
 }
 
 impl Group {
@@ -51,6 +59,7 @@ impl Group {
             return Ok(Self {
                 holder: None,
                 program: None,
+                ended: Vec::new(),
             });
         }
         let mut command = Command::new("/bin/sh");
@@ -68,6 +77,7 @@ impl Group {
         Ok(Self {
             holder: Some(holder),
             program: None,
+            ended: Vec::new(),
         })
     }
 
@@ -98,18 +108,51 @@ impl Group {
     }
 }
 
-impl Drop for Group {
-    fn drop(&mut self) {
-        let Some(holder) = &mut self.holder else {
+impl Group {
+    /// Ends all of it. The program itself must be asked how it ended before
+    /// `wait_until_gone`.
+    pub fn end(&mut self) {
+        let Some(mut holder) = self.holder.take() else {
             return;
         };
-        for group in [Some(holder.id()), self.program].into_iter().flatten() {
+        self.ended
+            .extend([holder.id()].into_iter().chain(self.program));
+        for group in &self.ended {
             end(group.cast_signed());
             // Before `wait`, because the system can use the number again after
             // it.
-            tell('-', group);
+            tell('-', *group);
         }
         let _ = holder.wait();
+    }
+
+    /// After `end`, a process can still finish what it is just writing.
+    pub fn wait_until_gone(&self) {
+        let deadline = Instant::now() + PATIENCE;
+        for group in &self.ended {
+            while is_there(group.cast_signed()) && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+}
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+/// Whether a group has any processes. Only asks.
+fn is_there(group: i32) -> bool {
+    #[cfg(unix)]
+    {
+        nix::sys::signal::killpg(nix::unistd::Pid::from_raw(group), None).is_ok()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = group;
+        false
     }
 }
 

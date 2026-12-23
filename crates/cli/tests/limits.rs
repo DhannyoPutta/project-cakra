@@ -404,6 +404,40 @@ fn what_a_program_writes_counts() {
     assert_over(&ended, &demo, "wrote more to disk than the limit of 1 MB");
 }
 
+/// It would go on while the many files are measured, and all of it be saved.
+#[cfg(unix)]
+#[test]
+fn what_is_written_after_the_end_of_a_program_is_not_saved() {
+    let leaves_a_writer = script(
+        "cd \"$1\"\nfor i in $(seq 6000); do : > $i; done\n\
+         (sleep 0.01; exec head -c 200000000 /dev/zero > big) &\n",
+        "",
+    );
+    let demo = Demo::new(
+        &format!(
+            "[nodes.x]\nrun = [{}, \"{{output}}\"]\ngives = \"folder\"\nlimits = {{ disk = \"10 MB\" }}\n",
+            leaves_a_writer.run
+        ),
+        &[leaves_a_writer.file],
+    );
+    let started = Instant::now();
+    let ended = cakrawala(&demo, &["run"], "", true);
+    assert_no_process(demo.folder.path());
+    let results = demo.folder.path().join(".cakrawala/results");
+    let folders = fs::read_dir(results).expect("folder").flatten();
+    let written = folders.map(|folder| {
+        let big = folder.path().join("big");
+        fs::metadata(big).map_or(0, |big| big.len())
+    });
+    let written: u64 = written.sum();
+    assert!(
+        written <= 10_000_000,
+        "{written} bytes in {:?}: {}",
+        started.elapsed(),
+        ended.errors
+    );
+}
+
 /// What it prints goes to the disk too.
 #[test]
 fn a_program_under_its_limits_just_runs() {

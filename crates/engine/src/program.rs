@@ -189,21 +189,26 @@ impl Program<'_> {
         }
         let ended = ended.map(|ended| match ended {
             // It can have been quicker than the looks before.
-            Ok(status) => meter.last_look().map(|()| status),
+            Ok(status) => meter.last_look_at_memory().map(|()| status),
             Err(failure) => {
                 family.end();
                 Err(failure)
             }
         });
-        drop(meter);
-        drop(family);
         // What is still running now was left behind by the program. On Windows
         // this ends all of it, elsewhere the group does.
         if cfg!(windows) {
             let _ = child.start_kill();
         }
-        drop(group);
+        group.end();
         let _ = child.wait();
+        group.wait_until_gone();
+        // Nothing can write any more, so this is what would be saved.
+        let ended = ended.map(|ended| {
+            let status = ended?;
+            meter.last_look_at_disk().map(|()| status)
+        });
+        drop(meter);
         match ended.map_err(|error| format!("lost track of it: {error}"))? {
             Err(failure) => Err(failure),
             Ok(status) if status.success() => Ok(()),

@@ -167,10 +167,14 @@ impl Meter<'_> {
         Ok(())
     }
 
-    /// After the program has ended.
-    pub fn last_look(&self) -> Result<(), Failure> {
+    /// After the program has ended, and before what it left behind is ended too.
+    pub fn last_look_at_memory(&self) -> Result<(), Failure> {
         // On Windows the most that it ever had is still known.
-        self.look_at_memory()?;
+        self.look_at_memory()
+    }
+
+    /// When nothing of it runs any more.
+    pub fn last_look_at_disk(&self) -> Result<(), Failure> {
         self.look_at_disk()
     }
 
