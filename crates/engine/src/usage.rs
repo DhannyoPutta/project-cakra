@@ -1,12 +1,10 @@
-//! How much memory and disk something uses right now, and what a program used by
-//! the time it ended. Only looks. For limits, what cannot be seen counts as
-//! nothing: it may just have ended or been deleted. In a `Usage` it is missing.
+//! How much memory a program uses right now, and what it used by the time it
+//! ended. Only looks. For limits, what cannot be seen counts as nothing: it may
+//! just have ended. In a `Usage` it is missing.
 //!
 //! Every system has its own way to say what a program and all that it started
 //! use, so each has a `Family` here.
 
-use std::fs;
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 pub(crate) use family::Family;
@@ -14,31 +12,6 @@ pub(crate) use family::Family;
 /// How often to look. Between two looks, a step can go further than its limit.
 pub(crate) const LOOK_AT_DISK: Duration = Duration::from_millis(250);
 pub(crate) const LOOK_AT_MEMORY: Duration = Duration::from_millis(50);
-
-/// The bytes that a file, or everything in a folder, takes. Follows no links.
-pub(crate) fn on_disk(path: &Path) -> u64 {
-    let Ok(found) = fs::symlink_metadata(path) else {
-        return 0;
-    };
-    if !found.is_dir() {
-        return taken(&found);
-    }
-    let entries = fs::read_dir(path).into_iter().flatten().flatten();
-    entries.map(|entry| on_disk(&entry.path())).sum()
-}
-
-/// A file can claim to be much larger than what is in it.
-#[cfg(unix)]
-fn taken(file: &fs::Metadata) -> u64 {
-    use std::os::unix::fs::MetadataExt;
-    // Always in units of 512 bytes, whatever the disk uses.
-    file.blocks() * 512
-}
-
-#[cfg(not(unix))]
-fn taken(file: &fs::Metadata) -> u64 {
-    file.len()
-}
 
 /// What a program and everything it started used. `None` where nobody could tell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -153,6 +126,7 @@ mod family {
     use nix::unistd::Pid;
     use process_wrap::std::ChildWrapper;
 
+    use crate::disk::taken;
     use crate::minder::Group;
 
     /// A program and everything it started. That is what is in its groups, and
@@ -294,7 +268,7 @@ mod family {
                         continue;
                     };
                     if file.is_file() && file.nlink() == 0 && file.dev() == disk {
-                        files.insert(file.ino(), super::taken(&file));
+                        files.insert(file.ino(), taken(&file));
                     }
                 }
             }

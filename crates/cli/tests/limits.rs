@@ -425,6 +425,66 @@ fn a_file_without_a_name_counts_once() {
     assert_eq!(ended.code, Some(0), "{}", ended.errors);
 }
 
+/// `uv` for example puts the files of its cache into another folder like that.
+#[cfg(unix)]
+#[test]
+fn a_file_with_two_names_counts_once() {
+    let links = script(
+        "cd \"$TMPDIR\"\nhead -c 6000000 /dev/zero > a\nln a b\nsleep 1\necho ok\n",
+        "",
+    );
+    let demo = Demo::new(
+        &format!(
+            "[nodes.x]\nrun = [{}]\ngives = \"txt\"\nlimits = {{ disk = \"10 MB\" }}\n",
+            links.run
+        ),
+        &[links.file],
+    );
+    let ended = run(&demo);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+}
+
+/// A program could otherwise fill the disk where nobody looks.
+#[cfg(unix)]
+#[test]
+fn a_closed_folder_counts_as_it_was_seen_last() {
+    let over = "wrote more to disk than the limit of 10 MB";
+    let unknown = "nobody can tell how much it writes to disk, because the folder `";
+    for (code, expected) in [
+        // Seen, and then closed.
+        (
+            "head -c 6000000 /dev/zero > d/x; sleep 1; chmod 000 d",
+            None,
+        ),
+        (
+            "mkdir d; head -c 6000000 /dev/zero > d/x; sleep 1; chmod 000 d; head -c 6000000 /dev/zero > y",
+            Some(over),
+        ),
+        // Closed before anybody could look. The second one still tells its names.
+        ("perl -e 'mkdir \"d\", 0'", Some(unknown)),
+        (
+            "perl -e 'mkdir \"d\"; open F, \">d/x\"; chmod 0400, \"d\"'",
+            Some(unknown),
+        ),
+    ] {
+        let demo = Demo::new(
+            "[nodes.x]\nrun = [\"bash\", \"step.sh\"]\ngives = \"txt\"\nlimits = { disk = \"10 MB\" }\n",
+            &[(
+                "step.sh",
+                &format!("cd \"$TMPDIR\"\n{code}\nsleep 1\necho ok\n"),
+            )],
+        );
+        let ended = cakrawala(&demo, &["run"], "", true);
+        let code_of_run = i32::from(expected.is_some());
+        assert_eq!(ended.code, Some(code_of_run), "{code}: {}", ended.errors);
+        let message = expected.unwrap_or_default();
+        assert!(ended.errors.contains(message), "{code}: {}", ended.errors);
+        let names_it =
+            expected != Some(unknown) || ended.errors.contains("/home/d` cannot be read");
+        assert!(names_it, "{}", ended.errors);
+    }
+}
+
 /// It would go on while the many files are measured, and all of it be saved.
 #[cfg(unix)]
 #[test]

@@ -7,9 +7,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
+use crate::disk::Scale;
 use crate::limits::{Limit, Limits, Over};
 use crate::run::{Failure, Why};
-use crate::usage::{Family, LOOK_AT_DISK, LOOK_AT_MEMORY, on_disk};
+use crate::usage::{Family, LOOK_AT_DISK, LOOK_AT_MEMORY};
 
 pub(crate) struct Budget<'a> {
     /// Whether the user stopped the whole run.
@@ -100,15 +101,20 @@ impl<'a> Budget<'a> {
 
     /// Counts a file or folder as it is now.
     pub fn wrote(&self, place: &Path) -> Result<(), Failure> {
-        self.wrote_with(place, || 0)
+        self.wrote_with(place, &mut Scale::default(), || 0)
     }
 
     /// The same, with more bytes that cannot be found there.
-    fn wrote_with(&self, place: &Path, more: impl FnOnce() -> u64) -> Result<(), Failure> {
+    fn wrote_with(
+        &self,
+        place: &Path,
+        scale: &mut Scale,
+        more: impl FnOnce() -> u64,
+    ) -> Result<(), Failure> {
         let Some(limit) = self.limits.disk else {
             return Ok(());
         };
-        let bytes = on_disk(place) + more();
+        let bytes = scale.weigh(place)? + more();
         let mut disk = lock(&self.disk);
         disk.retain(|other, _| !other.starts_with(place));
         disk.insert(place.to_owned(), bytes);
@@ -126,6 +132,7 @@ impl<'a> Budget<'a> {
             number: self.programs.fetch_add(1, Ordering::Relaxed),
             family,
             folder,
+            scale: Scale::default(),
             next_memory: now,
             next_disk: now + LOOK_AT_DISK,
         }
@@ -148,6 +155,7 @@ pub(crate) struct Meter<'a> {
     number: usize,
     family: &'a Family,
     folder: Option<&'a Path>,
+    scale: Scale,
     next_memory: Instant,
     next_disk: Instant,
 }
@@ -179,16 +187,19 @@ impl Meter<'_> {
     }
 
     /// When nothing of it runs any more, so no file without a name is left.
-    pub fn last_look_at_disk(&self) -> Result<(), Failure> {
-        self.folder.map_or(Ok(()), |place| self.budget.wrote(place))
+    pub fn last_look_at_disk(&mut self) -> Result<(), Failure> {
+        let Some(place) = self.folder else {
+            return Ok(());
+        };
+        self.budget.wrote_with(place, &mut self.scale, || 0)
     }
 
-    fn look_at_disk(&self) -> Result<(), Failure> {
+    fn look_at_disk(&mut self) -> Result<(), Failure> {
         let Some(place) = self.folder else {
             return Ok(());
         };
         let nameless = || self.family.nameless(place);
-        self.budget.wrote_with(place, nameless)
+        self.budget.wrote_with(place, &mut self.scale, nameless)
     }
 
     fn look_at_memory(&self) -> Result<(), Failure> {

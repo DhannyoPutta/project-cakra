@@ -9,6 +9,7 @@ pub mod clear;
 pub mod command;
 pub mod complexity;
 pub mod database;
+mod disk;
 pub mod doctor;
 pub mod duck;
 pub mod export;

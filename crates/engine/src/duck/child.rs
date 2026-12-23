@@ -12,10 +12,11 @@ use std::time::{Duration, Instant};
 
 use super::{Answer, Line, Reply, Request, TOO_LONG};
 use crate::complexity::Work;
+use crate::disk::Scale;
 use crate::limits::{Limit, Over};
 use crate::minder;
 use crate::run::{Engine, Failure, Job, Step, Why};
-use crate::usage::{LOOK_AT_DISK, on_disk};
+use crate::usage::LOOK_AT_DISK;
 
 /// The only environment variables a worker gets, so passwords and tokens that
 /// happen to be set stay out of it.
@@ -277,7 +278,9 @@ fn log_of(output: &Path) -> PathBuf {
 fn too_large(job: &Job) -> Option<Over> {
     let limit = job.limits.disk?;
     let places = [&job.output, &log_of(&job.output), &job.spill];
-    let bytes: u64 = places.into_iter().map(|place| on_disk(place)).sum();
+    // DuckDB never closes a folder, so what cannot be read is not there.
+    let bytes = places.map(|place| Scale::default().weigh(place).unwrap_or(0));
+    let bytes: u64 = bytes.iter().sum();
     (bytes > limit.most).then_some(Over::Disk(limit))
 }
 
