@@ -29,6 +29,10 @@ use crate::recipe::{Key, Recipe};
 /// The folder of ours in a project.
 pub(crate) const ROOT: &str = ".cakrawala";
 
+/// The folder in a draft that holds nothing but results, so that a step can be
+/// allowed to write there and nowhere else.
+pub(crate) const RESULTS: &str = "results";
+
 pub struct Store {
     root: PathBuf,
     /// Where the keys, the logs and the ledger are. The same as `root`, except in
@@ -58,7 +62,8 @@ impl Draft {
 
     /// Where to write one of the results. It does not exist yet.
     pub fn result(&self, name: &str, kind: &Type) -> PathBuf {
-        self.file(&kind.file_name(&format!("out-{name}")))
+        self.file(RESULTS)
+            .join(kind.file_name(&format!("out-{name}")))
     }
 
     /// Makes a result, which is a folder, out of saved results. Each comes with
@@ -470,8 +475,10 @@ impl Store {
         self.prepare()?;
         // A complete path, because an engine may work in another folder.
         let drafts = std::path::absolute(self.root.join("drafts"))?;
+        let folder = TempDir::new_in(drafts)?;
+        fs::create_dir(folder.path().join(RESULTS))?;
         Ok(Draft {
-            folder: TempDir::new_in(drafts)?,
+            folder,
             collected: BTreeMap::new(),
             identities: BTreeMap::new(),
         })

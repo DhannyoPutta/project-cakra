@@ -144,7 +144,7 @@ fn every_problem_is_reported_at_once() {
             "cakrawala.toml:4: node `trips`: there is no file or folder `missing.csv`",
             "cakrawala.toml:6: `Bad` cannot be a node name: use lowercase letters, digits and `_`, starting with a letter",
             "cakrawala.toml:8: node `x` needs `data`, `code` or `run`",
-            "cakrawala.toml:9: unknown setting `colour` in node `x`; expected `data`, `code`, `run`, `inputs`, `for_each`, `at_once`, `settings`, `gives`, `uses`, `after`, `reuse`, `packages`, `save`, `connection` or `limits`",
+            "cakrawala.toml:9: unknown setting `colour` in node `x`; expected `data`, `code`, `run`, `inputs`, `for_each`, `at_once`, `settings`, `gives`, `uses`, `allow`, `after`, `reuse`, `packages`, `save`, `connection` or `limits`",
         ]
     );
 }

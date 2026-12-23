@@ -12,7 +12,7 @@ use cakrawala_engine::project;
 use cakrawala_engine::recipe::{self, Data};
 
 use common::{
-    Demo, KEEP_GOING, approve, approved, cakrawala, duck, in_parts, lines, read, rows, script,
+    Demo, FREE, KEEP_GOING, approve, approved, cakrawala, duck, in_parts, lines, read, rows, script,
 };
 
 /// The files of a project, by path.
@@ -168,12 +168,12 @@ inputs = ["t"]
 code = "total.sql"
 inputs = ["clean"]
 [nodes.word]
-run = [{run}, "word", "{{letter}}"]
+{FREE}run = [{run}, "word", "{{letter}}"]
 inputs = ["total"]
 settings = {{ letter = "a" }}
 gives = "txt"
 [nodes.note]
-code = "note.py"
+{FREE}code = "note.py"
 inputs = ["word"]
 gives = "txt"
 
@@ -186,7 +186,7 @@ code = "peak.sql"
 inputs = ["kept"]
 
 [nodes.each]
-run = [{run}, "each", "{{sales}}"]
+{FREE}run = [{run}, "each", "{{sales}}"]
 inputs = ["sales"]
 for_each = "sales"
 uses = ["extra.txt"]
@@ -200,20 +200,20 @@ code = "big.sql"
 inputs = ["clean"]
 gives = "choice"
 [nodes.many]
-run = [{run}, "many", "one"]
+{FREE}run = [{run}, "many", "one"]
 gives = "txt"
 after = ["big.yes"]
 [nodes.few]
-run = [{run}, "few", "two"]
+{FREE}run = [{run}, "few", "two"]
 gives = "txt"
 after = ["big.no"]
 [nodes.last]
-run = [{run}, "last", "three"]
+{FREE}run = [{run}, "last", "three"]
 inputs = {{ text = ["many", "few"] }}
 gives = "txt"
 
 [nodes.alone]
-run = [{run}, "alone", "four"]
+{FREE}run = [{run}, "alone", "four"]
 gives = "txt"
 "#
     );

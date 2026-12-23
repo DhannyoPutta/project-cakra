@@ -13,6 +13,7 @@ use cakrawala_engine::command::Type;
 use cakrawala_engine::duck::Duck;
 use cakrawala_engine::export::{Exported, export};
 use cakrawala_engine::flow::{self, End, Plan, Report};
+use cakrawala_engine::guard::Guard;
 use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::limits::Limits;
 use cakrawala_engine::project::{self, Kind, Project, Replaced, command};
@@ -22,7 +23,7 @@ use cakrawala_engine::store::{Draft, Store};
 use crate::preflight;
 use crate::progress::{self, Progress};
 use crate::show::{self, To, plain};
-use crate::{ask, connect, engine, use_logins};
+use crate::{ask, connect, engine, own_program, use_logins};
 
 /// What a shell expects from a program that was interrupted.
 const INTERRUPTED: u8 = 130;
@@ -143,6 +144,7 @@ fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
     .map_err(|error| format!("could not listen for Ctrl-C: {error}"))?;
 
     let engine: Duck = engine()?;
+    let guard = Guard::new(own_program()?);
     let mut ledger = Ledger::open(store).map_err(|error| store_problem(&error))?;
     // In one line, also if the name has several.
     let title = visible(&project.name);
@@ -159,6 +161,7 @@ fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
         engine: &engine,
         stop: &STOP,
         limits: Limits::default(),
+        guard: &guard,
     };
     let mut progress = Progress::new(&plan);
     let report = flow::run(&context, &plan, &mut ledger, |event| progress.tell(&event));

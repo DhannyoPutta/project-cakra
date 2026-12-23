@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use cakrawala_engine::Problem;
 use cakrawala_engine::approval::{Approvals, Approved};
 use cakrawala_engine::duck::Duck;
+use cakrawala_engine::guard::Guard;
 use cakrawala_engine::limits::Limits;
 use cakrawala_engine::project::{self, Kind, Node, Project};
 use cakrawala_engine::recipe::{self, Data, Recipes};
@@ -29,6 +30,15 @@ pub fn approved() -> Approved {
 
 pub fn duck() -> Duck {
     Duck::new(PROGRAM.into())
+}
+
+/// For steps that write next to the files of the project on purpose: to note that
+/// they ran, or to do damage. The sandbox refuses that. Goes before `run`.
+pub const FREE: &str = "allow = [\"everything\"]\n";
+
+/// What holds the programs of a run back, as in the real program.
+pub fn guard() -> Guard {
+    Guard::new(PROGRAM.into())
 }
 
 /// Splits a long test into several, which can then run at the same time. Each name
@@ -238,6 +248,7 @@ fn run_node(
         engine,
         stop,
         limits: Limits::default(),
+        guard: &guard(),
     };
     run::node(&context, node, recipes, 1, &Used::default()).map_err(|broken| broken.problem)
 }

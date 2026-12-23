@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 mod common;
 
-use common::{Demo, Script, duck, keys, only, read, results, rows, script, try_node};
+use common::{Demo, FREE, Script, duck, keys, only, read, results, rows, script, try_node};
 
 fn text(demo: &Demo) -> String {
     let saved = demo.run(&duck()).expect("it runs");
@@ -225,7 +225,7 @@ fn heart() -> Script {
 fn heart_demo(what: &str) -> Demo {
     let step = heart();
     let nodes = format!(
-        "[nodes.x]\nrun = [{}, \"{what}\"]\ngives = \"txt\"\n",
+        "[nodes.x]\n{FREE}run = [{}, \"{what}\"]\ngives = \"txt\"\n",
         step.run
     );
     Demo::new(&nodes, &[step.file])
@@ -322,7 +322,7 @@ fn a_step_that_changes_its_own_input_leaves_no_result() {
     );
     let demo = Demo::new(
         &format!(
-            "[nodes.t]\ndata = \"t.txt\"\n[nodes.x]\nrun = [{}, \"{{t}}\"]\ninputs = [\"t\"]\ngives = \"txt\"\n",
+            "[nodes.t]\ndata = \"t.txt\"\n[nodes.x]\n{FREE}run = [{}, \"{{t}}\"]\ninputs = [\"t\"]\ngives = \"txt\"\n",
             step.run
         ),
         &[("t.txt", "hello\n"), step.file],
@@ -362,8 +362,8 @@ fn a_step_cannot_change_the_result_of_another() {
     for (what, expected) in [("add", "changed its input `made`"), ("fail", "it failed")] {
         let demo = Demo::new(
             &format!(
-                "[nodes.made]\nrun = [{0}, \"make\", \"{{output}}\"]\ngives = \"folder\"\n\
-                 [nodes.next]\nrun = [{0}, \"{what}\", \"{{made}}\"]\ninputs = [\"made\"]\ngives = \"txt\"\n",
+                "[nodes.made]\n{FREE}run = [{0}, \"make\", \"{{output}}\"]\ngives = \"folder\"\n\
+                 [nodes.next]\n{FREE}run = [{0}, \"{what}\", \"{{made}}\"]\ninputs = [\"made\"]\ngives = \"txt\"\n",
                 step.run
             ),
             &[step.file],
@@ -410,8 +410,10 @@ fn an_input_of_a_command_may_have_any_name() {
 #[test]
 fn a_result_that_is_linked_to_a_file_of_the_user_becomes_a_copy() {
     let demo = Demo::new(
-        "[nodes.t]\ndata = \"t.txt\"\n\
-         [nodes.x]\nrun = [\"ln\", \"{t}\", \"{output}\"]\ninputs = [\"t\"]\ngives = \"txt\"\n",
+        &format!(
+            "[nodes.t]\ndata = \"t.txt\"\n\
+             [nodes.x]\n{FREE}run = [\"ln\", \"{{t}}\", \"{{output}}\"]\ninputs = [\"t\"]\ngives = \"txt\"\n"
+        ),
         &[("t.txt", "mine\n")],
     );
     let saved = demo.run(&duck()).expect("it runs");

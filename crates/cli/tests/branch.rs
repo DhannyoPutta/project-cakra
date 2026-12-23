@@ -19,7 +19,9 @@ use cakrawala_engine::store::Store;
 
 mod common;
 
-use common::{Demo, KEEP_GOING, Script, approved, cakrawala, duck, read, results, script};
+use common::{
+    Demo, FREE, KEEP_GOING, Script, approved, cakrawala, duck, guard, read, results, script,
+};
 
 fn look(project: &Project, store: &Store) -> Data {
     Data::look(project, store, &duck(), &approved(), &KEEP_GOING)
@@ -48,6 +50,7 @@ fn run(branch: &Branch) -> Report {
         engine: &duck(),
         stop: &KEEP_GOING,
         limits: Limits::default(),
+        guard: &guard(),
     };
     let plan = Plan::new(&project, &data, &[]);
     flow::run(&context, &plan, &mut ledger, |_| {})
@@ -96,7 +99,7 @@ fn demo() -> Demo {
     let step = noisy();
     let nodes = format!(
         "[nodes.trips]\ndata = \"data/trips.csv\"\n\
-         [nodes.fresh]\nrun = [{}]\ngives = \"csv\"\nreuse = false\n\
+         [nodes.fresh]\n{FREE}run = [{}]\ngives = \"csv\"\nreuse = false\n\
          [nodes.long]\ncode = \"nodes/long.sql\"\ninputs = [\"trips\"]\nsave = true\n\
          [nodes.other]\ncode = \"nodes/other.sql\"\ninputs = [\"trips\"]\n\
          [nodes.last]\ncode = \"nodes/last.sql\"\ninputs = [\"long\", \"fresh\"]\n",
@@ -351,7 +354,7 @@ fn a_helper_that_nobody_declared_is_missed() {
         "cat words/helper.txt",
         "Get-Content words/helper.txt -ErrorAction Stop",
     );
-    let nodes = format!("[nodes.x]\nrun = [{}]\ngives = \"txt\"\n", step.run);
+    let nodes = format!("[nodes.x]\n{FREE}run = [{}]\ngives = \"txt\"\n", step.run);
     let demo = Demo::new(&nodes, &[step.file, ("words/helper.txt", "hello")]);
     run_project(&demo);
     let branch = start(&demo, "faster");

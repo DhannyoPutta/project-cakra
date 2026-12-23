@@ -9,6 +9,8 @@ use std::time::{Duration, SystemTime};
 
 use toml_edit::{Document, Item, TableLike, Value};
 
+use crate::allow::{ALLOW, Allow};
+use crate::approval::visible;
 use crate::choice::Answer;
 use crate::command::{Command, OUTPUT, Part, Python, Setting, Type, is_valid_name, parts};
 use crate::database::{self, Brand};
@@ -169,7 +171,7 @@ const DISK: &str = "disk";
 
 /// Settings that only make sense together with `run` or a Python file.
 const COMMAND_ONLY: &[&str] = &[
-    "for_each", "at_once", "settings", "gives", "uses", "reuse", "packages",
+    "for_each", "at_once", "settings", "gives", "uses", ALLOW, "reuse", "packages",
 ];
 
 /// Returns whatever could be understood, plus every problem found on the way.
@@ -391,6 +393,7 @@ impl Reader<'_> {
                 "settings",
                 "gives",
                 "uses",
+                ALLOW,
                 "after",
                 "reuse",
                 "packages",
@@ -706,6 +709,7 @@ impl Reader<'_> {
                 .get("uses")
                 .map(|item| self.texts(item, "uses", node, r#"["lib/"]"#))
                 .unwrap_or_default(),
+            allow: self.allow(node, table),
             reuse: match table.get("reuse").filter(|item| item.is_str()) {
                 Some(item) => {
                     self.report(
@@ -734,6 +738,25 @@ impl Reader<'_> {
         }
         self.check_ports(node, &command, run, inputs);
         Some(command)
+    }
+
+    fn allow(&mut self, node: &str, table: &dyn TableLike) -> Allow {
+        let mut allow = Allow::default();
+        let Some(item) = table.get(ALLOW) else {
+            return allow;
+        };
+        let words = self.texts(item, ALLOW, node, r#"["network"]"#);
+        for (index, word) in words.iter().enumerate() {
+            if let Err(message) = allow.add(word) {
+                let place = item.as_array().and_then(|array| array.get(index));
+                let word = visible(word);
+                self.report(
+                    place.and_then(Value::span).or(item.span()),
+                    format!("`{word}` in `{ALLOW}` of node `{node}` {message}"),
+                );
+            }
+        }
+        allow
     }
 
     fn at_once(&mut self, node: &str, table: &dyn TableLike) -> Option<usize> {

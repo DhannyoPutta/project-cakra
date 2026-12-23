@@ -17,6 +17,7 @@ use crate::choice::Answer;
 use crate::command::{Command, Mention, OUTPUT, Part, Python, Type, parts, table_format};
 use crate::complexity::Work;
 use crate::files::{self, Belongs, Look};
+use crate::guard::Guard;
 use crate::limits::{Limits, Over};
 use crate::manifest::FILE;
 use crate::problem::{Problem, line_at};
@@ -24,8 +25,9 @@ use crate::program::{self, Program, Watched};
 use crate::progress::Watch;
 use crate::project::{Input, Kind, Node, Project};
 use crate::python;
+use crate::reach::Reach;
 use crate::recipe::{self, Data, Recipe, Recipes};
-use crate::store::{Draft, Saved, SavedResult, Store};
+use crate::store::{Draft, RESULTS, Saved, SavedResult, Store};
 
 /// Something that can run SQL. Several steps may use it at the same time.
 pub trait Engine: Sync {
@@ -232,6 +234,8 @@ pub struct Context<'a> {
     /// The user's own limits for each step. A project can only make them
     /// stricter.
     pub limits: Limits,
+    /// What holds its programs back. It says whether there was anything.
+    pub guard: &'a Guard,
 }
 
 impl Context<'_> {
@@ -363,6 +367,7 @@ pub(crate) struct Run<'a> {
     pub sharing: usize,
     pub used: &'a Used,
     pub budget: &'a Budget<'a>,
+    pub guard: &'a Guard,
 }
 
 impl<'a> Run<'a> {
@@ -390,6 +395,7 @@ impl<'a> Run<'a> {
             sharing,
             used,
             budget,
+            guard: context.guard,
         })
     }
 
@@ -537,6 +543,7 @@ impl<'a> Run<'a> {
             None => program::find(&self.project.folder, &command.run[0])?,
             Some(python) => self.install(python)?,
         };
+        given.reach = self.reach(command, &given.program)?;
         // Packages are there from now on, so they do not count.
         self.budget.start();
         for input in &self.node.inputs {
@@ -546,6 +553,7 @@ impl<'a> Run<'a> {
             }
             for format in command.formats(name) {
                 let path = self.file(input, format, draft)?;
+                given.may_read(&path)?;
                 if !command.is_mentioned(name) {
                     given.stdin = Some(path);
                     continue;
@@ -559,6 +567,26 @@ impl<'a> Run<'a> {
             }
         }
         Ok(given)
+    }
+
+    /// What the step may open, or `None` if nothing holds it back.
+    fn reach(&self, command: &Command, program: &Path) -> Result<Option<Reach>, String> {
+        if command.allow.everything {
+            return Ok(None);
+        }
+        let Some(sandbox) = self.guard.sandbox()? else {
+            return Ok(None);
+        };
+        let project = &self.project.folder;
+        let installed = self.guard.installed(project);
+        let mut reach = Reach::new(sandbox, project, command, installed)?;
+        reach.program(program)?;
+        if command.python.is_some()
+            && let Some(packages) = program.ancestors().nth(2)
+        {
+            reach.packages(packages)?;
+        }
+        Ok(Some(reach))
     }
 
     /// Makes sure the packages of a Python step are there, and returns the Python
@@ -667,7 +695,7 @@ impl<'a> Run<'a> {
             }
             filled
         };
-        let (arguments, environment) = match &command.python {
+        let (mut arguments, mut environment) = match &command.python {
             None => (command.run[1..].iter().map(fill).collect(), Vec::new()),
             Some(python) => {
                 let environment = python::STEP_ENVIRONMENT.iter();
@@ -684,6 +712,19 @@ impl<'a> Run<'a> {
             .iter()
             .find(|(output, _)| !command.is_mentioned(output))
             .map(|(output, kind)| draft.result(output, kind));
+        if let Some(reach) = &mut given.reach {
+            if command.python.is_some() {
+                reach.input(&draft.file("step.py"))?;
+                reach.input(&draft.file("step.json"))?;
+            }
+            let home = draft.file("home");
+            std::fs::create_dir(&home)
+                .map_err(|error| format!("could not make a folder: {error}"))?;
+            let start = reach.start(&given.program, &arguments, &draft.file(RESULTS), &home)?;
+            given.program = start.program;
+            arguments = start.arguments;
+            environment.extend(start.environment);
+        }
         let ended = Program {
             path: &given.program,
             arguments: &arguments,
@@ -699,7 +740,15 @@ impl<'a> Run<'a> {
             }),
         }
         .run(self.budget)
-        .map_err(|failure| failure.told(|message| format!("`{name}`: {message}")));
+        .map_err(|failure| {
+            let reach = given.reach.as_ref();
+            failure.told(|message| {
+                let printed = program::last_words(&draft.file("log")).unwrap_or_default();
+                let advice = reach.and_then(|reach| reach.advice(&printed));
+                let advice = advice.map_or_else(String::new, |advice| format!("\n{advice}"));
+                format!("`{name}`: {message}{advice}")
+            })
+        });
         // Also after a failure, because the damage is done either way.
         let damaged = self.discard_changed(saved)?;
         ended?;
@@ -919,12 +968,22 @@ pub(crate) struct Given {
     pub stdin: Option<PathBuf>,
     /// The paths among the texts that are inputs.
     reads: Vec<PathBuf>,
+    /// `None` without a sandbox.
+    reach: Option<Reach>,
 }
 
 impl Given {
     pub fn set(&mut self, name: &str, format: Option<&str>, text: OsString) {
         let key = (name.to_owned(), format.map(str::to_owned));
         self.texts.insert(key, text);
+    }
+
+    /// Lets the step open an input.
+    pub fn may_read(&mut self, path: &Path) -> Result<(), String> {
+        match &mut self.reach {
+            Some(reach) => reach.input(path),
+            None => Ok(()),
+        }
     }
 
     fn text(&self, mention: Mention<'_>) -> &OsString {

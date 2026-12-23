@@ -30,7 +30,7 @@ const ENVIRONMENT: &[&str] = &[
     "LC_CTYPE",
     "TZ",
     "TMPDIR",
-    "LD_LIBRARY_PATH",
+    LIBRARIES,
     "DYLD_LIBRARY_PATH",
     "DYLD_FALLBACK_LIBRARY_PATH",
     "XDG_CACHE_HOME",
@@ -71,6 +71,9 @@ const ENVIRONMENT: &[&str] = &[
     "NUMBER_OF_PROCESSORS",
     "PROCESSOR_ARCHITECTURE",
 ];
+
+/// Folders that Linux searches for the libraries of a program.
+const LIBRARIES: &str = "LD_LIBRARY_PATH";
 
 /// How often to look whether the program has finished or has to stop.
 const PAUSE: Duration = Duration::from_millis(5);
@@ -180,7 +183,7 @@ impl Program<'_> {
         };
         let environment = ENVIRONMENT
             .iter()
-            .filter_map(|name| Some((name, std::env::var_os(name)?)));
+            .filter_map(|name| Some((name, passed_on(name)?)));
         let mut command = CommandWrap::with_new(self.path, |command| {
             command
                 .args(self.arguments)
@@ -204,6 +207,19 @@ impl Program<'_> {
     }
 }
 
+/// The user's own value of a variable, if it has one.
+fn passed_on(name: &str) -> Option<OsString> {
+    let value = std::env::var_os(name)?;
+    if name != LIBRARIES {
+        return Some(value);
+    }
+    // Any other entry starts in the project, which could come with a library. That
+    // would even get into our own program, before the sandbox is there.
+    let folders = std::env::split_paths(&value).filter(|folder| folder.is_absolute());
+    let folders = std::env::join_paths(folders).ok()?;
+    (!folders.is_empty()).then_some(folders)
+}
+
 /// How the program itself ended, or why it has to.
 fn wait(
     child: &mut dyn ChildWrapper,
@@ -222,14 +238,19 @@ fn wait(
     }
 }
 
-/// The end of the log, for an error message.
-fn last_lines(log: &Path) -> io::Result<String> {
+/// The end of what a program printed.
+pub fn last_words(log: &Path) -> io::Result<String> {
     let mut file = File::open(log)?;
     let length = file.metadata()?.len();
     file.seek(SeekFrom::Start(length.saturating_sub(LOG_BYTES)))?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
-    let text = String::from_utf8_lossy(&bytes);
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// The same for an error message.
+fn last_lines(log: &Path) -> io::Result<String> {
+    let text = last_words(log)?;
     let lines: Vec<String> = text
         .lines()
         .map(|line| line.chars().filter(|c| !c.is_control()).collect::<String>())

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 mod common;
 
-use common::{Demo, cakrawala, command, script, serve_and_count, without_times};
+use common::{Demo, FREE, cakrawala, command, script, serve_and_count, without_times};
 
 /// The taxi example, in a folder of its own.
 fn taxi() -> Demo {
@@ -231,8 +231,8 @@ fn branches_run_at_the_same_time_and_fail_alone() {
         exit 1"#,
     );
     let nodes = [
-        self::step(step.run, "left", "left", ""),
-        self::step(step.run, "right", "right", ""),
+        self::step(step.run, "left", "left", FREE),
+        self::step(step.run, "right", "right", FREE),
         self::step(step.run, "bad", "bad", ""),
         self::step(step.run, "next", "next", "after = [\"bad\"]"),
         self::step(step.run, "last", "last", "after = [\"next\", \"left\"]"),
@@ -304,7 +304,7 @@ fn endless() -> Demo {
         "while ($true) { Add-Content beats x; Start-Sleep -Milliseconds 50 }",
     );
     // The program that really works is a child of the first one.
-    let nodes = self::step(step.run, "slow", "", "");
+    let nodes = self::step(step.run, "slow", "", FREE);
     Demo::new(&nodes, &[step.file])
 }
 
@@ -360,7 +360,7 @@ fn a_program_ends_even_if_cakrawala_is_killed_at_once() {
         "kill -9 $PPID; for i in {1..100}; do echo x >> beats; sleep 0.05; done",
         "",
     );
-    let nodes = self::step(step.run, "slow", "", "");
+    let nodes = self::step(step.run, "slow", "", FREE);
     let demos: Vec<Demo> = (0..ATTEMPTS)
         .map(|_| Demo::new(&nodes, &[step.file]))
         .collect();

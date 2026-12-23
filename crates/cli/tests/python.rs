@@ -8,7 +8,9 @@ use cakrawala_engine::store::Store;
 
 mod common;
 
-use common::{Demo, duck, in_parts, keys, only, read, results, rows, run_all, serve, try_node};
+use common::{
+    Demo, FREE, duck, in_parts, keys, only, read, results, rows, run_all, serve, try_node,
+};
 
 const PROJECT: &str = include_str!("python/pyproject.toml");
 const LOCK: &str = include_str!("python/uv.lock");
@@ -489,7 +491,7 @@ fn a_lock_file_that_is_out_of_date_is_never_changed() {
 #[test]
 fn a_stopped_function_leaves_nothing() {
     let demo = Demo::new(
-        "[nodes.x]\ncode = \"x.py\"\ngives = \"txt\"\n",
+        &format!("[nodes.x]\n{FREE}code = \"x.py\"\ngives = \"txt\"\n"),
         &[
             (
                 "x.py",

@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
+use crate::allow::ALLOW;
 use crate::approval::visible;
 use crate::choice::{self, Answer, Said};
 use crate::command::Command;
@@ -571,6 +572,7 @@ fn name_of(node: &Node, part: &str, value: Option<&String>) -> Option<Named> {
         (_, "code") if path.is_empty() => quiet("the Python file".to_owned(), true),
         (_, "code") => named(visible(path), 3, false),
         (_, "run") => quiet("`run`".to_owned(), false),
+        (_, ALLOW) => quiet(format!("`{ALLOW}`"), false),
         (_, "for each") => quiet("`for_each`".to_owned(), true),
         (_, "program") => {
             let program = command.map_or("", |command| command.name());

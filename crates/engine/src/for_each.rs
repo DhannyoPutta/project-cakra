@@ -330,6 +330,7 @@ impl Run<'_> {
         saved: &[SavedInput<'_>],
     ) -> Result<Saved, Failure> {
         let mut given = given.clone();
+        given.may_read(&item.path)?;
         if command.is_mentioned(input) {
             given.set(input, None, item.path.clone().into());
         } else {

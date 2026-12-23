@@ -11,6 +11,7 @@ use std::time::{Duration, SystemTime};
 use serde::{Deserialize, Serialize};
 
 use crate::alias;
+use crate::allow::ALLOW;
 use crate::approval::Approved;
 use crate::choice::{self, Said, State, Turn};
 use crate::command::{Command, Type};
@@ -484,6 +485,12 @@ fn command(folder: &Path, command: &Command, data: &Data) -> Result<Recipe, Stri
     }
     for (path, hash) in command_files(folder, command)? {
         recipe.add(&format!("file {path}"), hash);
+    }
+    // Many programs do without what they cannot have, for example without the
+    // graphics card, and then give something else.
+    let allow = command.allow.words();
+    if !allow.is_empty() {
+        recipe.add(ALLOW, serde_json::json!(allow).to_string());
     }
     Ok(recipe)
 }

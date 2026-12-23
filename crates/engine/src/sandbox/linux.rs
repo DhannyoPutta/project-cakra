@@ -16,13 +16,8 @@ use landlock::{
 use nix::sys::stat::{SFlag, fstat};
 
 use super::view::{self, Place};
-use super::{Allowed, Order, calls};
+use super::{Allowed, Order, SYSTEM, calls};
 
-/// The system's own programs, libraries and settings, which every program needs
-/// to start at all. None of it belongs to the user. What is missing is skipped.
-const SYSTEM: &[&str] = &[
-    "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/opt", "/etc",
-];
 /// About the computer and its programs. DuckDB and joblib do not work without the
 /// whole of `/proc`. Linux itself keeps the memory and settings in it closed.
 const ABOUT: &[&str] = &[
@@ -52,35 +47,55 @@ const OLDEST: ABI = ABI::V3;
 const WITH_SIGNALS: ABI = ABI::V6;
 
 /// Only comes back if that did not work.
-pub(super) fn become_program(program: &[OsString]) -> Result<(), String> {
+pub(super) fn become_program(program: &[OsString], has_tmp: bool) -> Result<(), String> {
     let (program, arguments) = program.split_first().ok_or("there is no program")?;
-    let error = Command::new(program).args(arguments).exec();
+    let mut command = Command::new(program);
+    if has_tmp {
+        // Unix sockets are made there, and their path has to be short.
+        command.env("TMPDIR", view::TMP);
+    }
+    let error = command.args(arguments).exec();
     Err(format!(
         "could not start `{}` inside its sandbox: {error}",
         program.display()
     ))
 }
 
-/// Has to work completely or not at all.
-pub(super) fn lock(order: &Order) -> Result<(), String> {
+/// Has to work completely or not at all. Returns whether the program has a `/tmp`
+/// of its own.
+pub(super) fn lock(order: &Order) -> Result<bool, String> {
     order.allowed.paths().try_for_each(check)?;
     refuse_nested(&order.allowed)?;
     close_leftovers().map_err(|error| format!("could not close open files: {error}"))?;
     let places = places(&order.allowed);
     let unix_sockets = order.view && !reaches_others(order, &places);
+    let mut has_tmp = false;
     if order.view {
-        view::enter(places, order.allowed.network)
+        let temporary = order.allowed.temporary.first();
+        has_tmp = view::enter(places, temporary, order.allowed.network)
             .map_err(|error| format!("this Linux gives programs no view of their own: {error}"))?;
     }
     limit_files(&order.allowed, order.signals)
         .map_err(|error| format!("this Linux cannot limit which files a program opens: {error}"))?;
     calls::limit(order.allowed.network, unix_sockets, order.view)
-        .map_err(|error| format!("this Linux cannot limit what a program asks for: {error}"))
+        .map_err(|error| format!("this Linux cannot limit what a program asks for: {error}"))?;
+    Ok(has_tmp)
 }
 
 /// A link could lead somewhere else than when the user was asked.
 fn check((word, path): (&str, &PathBuf)) -> Result<(), String> {
     let shown = path.display();
+    if word == "--way" {
+        let found = fs::symlink_metadata(path).map_err(|error| format!("`{shown}`: {error}"))?;
+        let is_way = found.is_symlink() || found.is_dir();
+        let folder = path.parent().unwrap_or(path);
+        return match is_way && fs::canonicalize(folder).is_ok_and(|real| real == folder) {
+            true => Ok(()),
+            false => Err(format!(
+                "`{shown}` is not a link or folder in a real folder"
+            )),
+        };
+    }
     let real = fs::canonicalize(path).map_err(|error| format!("`{shown}`: {error}"))?;
     if real != *path {
         return Err(format!("`{shown}` is not the real path of a file"));
@@ -133,12 +148,17 @@ fn places(allowed: &Allowed) -> Vec<Place> {
     }
     let system = [(system, true), (devices, false)];
     let system = system.into_iter().flat_map(|(paths, read_only)| {
-        let place = move |path| Place { path, read_only };
+        let place = move |path| Place {
+            path,
+            read_only,
+            is_way: false,
+        };
         paths.into_iter().map(place)
     });
     let own = allowed.paths().map(|(word, path)| Place {
         path: path.clone(),
         read_only: matches!(word, "--read" | "--list"),
+        is_way: word == "--way",
     });
     system.chain(own).collect()
 }

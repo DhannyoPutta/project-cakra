@@ -9,7 +9,8 @@ mod common;
 
 use cakrawala_engine::store::Store;
 use common::{
-    Demo, Script, duck, keys, only, read, results, rows, run_all, run_project, script, try_node,
+    Demo, FREE, Script, duck, keys, only, read, results, rows, run_all, run_project, script,
+    try_node,
 };
 
 /// Copies one file, notes that it ran, and fails for a file that says `bad`.
@@ -30,7 +31,7 @@ fn copies(gives: &str, files: &[(&str, &str)]) -> Demo {
     let step = copy();
     let nodes = format!(
         "[nodes.sales]\ndata = \"sales/\"\n\
-         [nodes.x]\nrun = [{}, \"{{sales}}\", \"{{output}}\"]\ninputs = [\"sales\"]\nfor_each = \"sales\"\ngives = \"{gives}\"\n",
+         [nodes.x]\n{FREE}run = [{}, \"{{sales}}\", \"{{output}}\"]\ninputs = [\"sales\"]\nfor_each = \"sales\"\ngives = \"{gives}\"\n",
         step.run
     );
     let demo = Demo::new(&nodes, files);
@@ -158,8 +159,8 @@ fn a_change_travels_only_along_its_own_file() {
     let demo = Demo::new(
         &format!(
             "[nodes.sales]\ndata = \"sales/\"\n\
-             [nodes.x]\nrun = [{0}, \"{{sales}}\", \"{{output}}\"]\ninputs = [\"sales\"]\nfor_each = \"sales\"\ngives = \"txt\"\n\
-             [nodes.y]\nrun = [{0}, \"{{x}}\", \"{{output}}\"]\ninputs = [\"x\"]\nfor_each = \"x\"\ngives = \"md\"\n",
+             [nodes.x]\n{FREE}run = [{0}, \"{{sales}}\", \"{{output}}\"]\ninputs = [\"sales\"]\nfor_each = \"sales\"\ngives = \"txt\"\n\
+             [nodes.y]\n{FREE}run = [{0}, \"{{x}}\", \"{{output}}\"]\ninputs = [\"x\"]\nfor_each = \"x\"\ngives = \"md\"\n",
             step.run
         ),
         &[("sales/a.csv", "1\n"), ("sales/b.csv", "2\n"), step.file],
@@ -182,8 +183,8 @@ fn an_unchanged_answer_does_not_make_the_rest_run_again() {
     let demo = Demo::new(
         &format!(
             "[nodes.t]\ndata = \"t.txt\"\n\
-             [nodes.first]\nrun = [{0}, \"{{t}}\"]\ninputs = [\"t\"]\ngives = \"value\"\n\
-             [nodes.next]\nrun = [{0}, \"{{first}}\"]\ninputs = [\"first\"]\ngives = \"txt\"\n",
+             [nodes.first]\n{FREE}run = [{0}, \"{{t}}\"]\ninputs = [\"t\"]\ngives = \"value\"\n\
+             [nodes.next]\n{FREE}run = [{0}, \"{{first}}\"]\ninputs = [\"first\"]\ngives = \"txt\"\n",
             first_line.run
         ),
         &[("t.txt", "t.txt\nx\n"), first_line.file],
@@ -214,7 +215,7 @@ fn files_run_at_the_same_time_and_stop_together() {
         Demo::new(
             &format!(
                 "[nodes.s]\ndata = \"s/\"\n\
-                 [nodes.x]\nrun = [{}, \"{{s}}\", \"{what}\"]\ninputs = [\"s\"]\nfor_each = \"s\"\ngives = \"txt\"\n",
+                 [nodes.x]\n{FREE}run = [{}, \"{{s}}\", \"{what}\"]\ninputs = [\"s\"]\nfor_each = \"s\"\ngives = \"txt\"\n",
                 step.run
             ),
             &[("s/a", "1"), ("s/b", "2"), step.file],
@@ -250,8 +251,8 @@ fn a_file_put_next_to_a_saved_input_is_noticed() {
     );
     let demo = Demo::new(
         &format!(
-            "[nodes.made]\nrun = [{0}, \"make\", \"{{output}}\"]\ngives = \"folder\"\n\
-             [nodes.x]\nrun = [{0}, \"use\", \"{{made}}\"]\ninputs = [\"made\"]\nfor_each = \"made\"\ngives = \"txt\"\n",
+            "[nodes.made]\n{FREE}run = [{0}, \"make\", \"{{output}}\"]\ngives = \"folder\"\n\
+             [nodes.x]\n{FREE}run = [{0}, \"use\", \"{{made}}\"]\ninputs = [\"made\"]\nfor_each = \"made\"\ngives = \"txt\"\n",
             step.run
         ),
         &[step.file],
@@ -387,7 +388,7 @@ fn a_run_that_changes_a_shared_table_is_not_saved() {
     let demo = Demo::new(
         &format!(
             "[nodes.s]\ndata = \"s/\"\n[nodes.rates]\ncode = \"rates.sql\"\n\
-             [nodes.x]\nrun = [{}, \"{{s}}\", \"{{rates}}\", \"{{output}}\"]\ninputs = [\"s\", \"rates\"]\nfor_each = \"s\"\ngives = \"txt\"\n",
+             [nodes.x]\n{FREE}run = [{}, \"{{s}}\", \"{{rates}}\", \"{{output}}\"]\ninputs = [\"s\", \"rates\"]\nfor_each = \"s\"\ngives = \"txt\"\n",
             step.run
         ),
         &[("s/a", "1"), ("rates.sql", "SELECT 7 AS rate"), step.file],
@@ -412,7 +413,7 @@ fn a_run_that_writes_next_to_its_file_is_noticed() {
     let demo = Demo::new(
         &format!(
             "[nodes.s]\ndata = \"s/\"\n\
-             [nodes.x]\nrun = [{}, \"{{s}}\"]\ninputs = [\"s\"]\nfor_each = \"s\"\ngives = \"txt\"\n",
+             [nodes.x]\n{FREE}run = [{}, \"{{s}}\"]\ninputs = [\"s\"]\nfor_each = \"s\"\ngives = \"txt\"\n",
             step.run
         ),
         &[("s/a.csv", "1\n"), step.file],
@@ -515,7 +516,7 @@ fn nothing_is_promised_for_a_step_that_always_runs() {
 fn once_per_file(step: &Script, arguments: &str, rest: &str) -> String {
     format!(
         "[nodes.s]\ndata = \"s/\"\n\
-         [nodes.x]\nrun = [{}, {arguments}]\ninputs = [\"s\"]\nfor_each = \"s\"\n{rest}\n",
+         [nodes.x]\n{FREE}run = [{}, {arguments}]\ninputs = [\"s\"]\nfor_each = \"s\"\n{rest}\n",
         step.run
     )
 }
@@ -569,7 +570,7 @@ fn at_once_says_how_many_files_it_works_on() {
     for (at_once, tries, seen) in [(1, 5, "1"), (3, 600, "3")] {
         let nodes = format!(
             "[nodes.files]\ndata = \"files/\"\n\
-             [nodes.x]\nrun = [{}, \"{{files}}\", \"{tries}\"]\ninputs = [\"files\"]\nfor_each = \"files\"\nat_once = {at_once}\ngives = \"value\"\n",
+             [nodes.x]\n{FREE}run = [{}, \"{{files}}\", \"{tries}\"]\ninputs = [\"files\"]\nfor_each = \"files\"\nat_once = {at_once}\ngives = \"value\"\n",
             step.run
         );
         let files = [

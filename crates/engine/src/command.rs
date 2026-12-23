@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::allow::Allow;
+
 /// The name of a result when a step gives only one and does not name it.
 pub const OUTPUT: &str = "output";
 
@@ -24,6 +26,8 @@ pub struct Command {
     pub at_once: Option<usize>,
     /// Files and folders in the project that it reads without naming them.
     pub uses: Vec<String>,
+    /// What it may do on top of that.
+    pub allow: Allow,
     /// False for a step that has to run every time, such as a download.
     pub reuse: bool,
 }

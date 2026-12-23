@@ -9,7 +9,7 @@ use cakrawala_engine::recipe::Data;
 
 mod common;
 
-use common::{Demo, KEEP_GOING, approved, cakrawala, duck, results, script};
+use common::{Demo, FREE, KEEP_GOING, approved, cakrawala, duck, results, script};
 
 fn find(demo: &Demo) -> Leftovers {
     let project = project::load(demo.folder.path()).expect("valid");
@@ -81,7 +81,7 @@ fn files_that_went_well_are_kept_after_a_failure() {
     );
     let nodes = format!(
         "[nodes.files]\ndata = \"files/\"\n\
-         [nodes.x]\nrun = [{}, \"{{files}}\"]\ninputs = [\"files\"]\nfor_each = \"files\"\nat_once = 1\ngives = \"txt\"\n",
+         [nodes.x]\n{FREE}run = [{}, \"{{files}}\"]\ninputs = [\"files\"]\nfor_each = \"files\"\nat_once = 1\ngives = \"txt\"\n",
         step.run
     );
     let files = [

@@ -15,8 +15,8 @@ use cakrawala_engine::recipe::Data;
 use cakrawala_engine::run::{Context, Engine, Failure, Job};
 
 use common::{
-    Demo, Ended, KEEP_GOING, Script, approved, cakrawala, duck, lines, results, script,
-    serve_and_count,
+    Demo, Ended, FREE, KEEP_GOING, Script, approved, cakrawala, duck, guard, lines, results,
+    script, serve_and_count,
 };
 
 const ENDLESS: &str =
@@ -58,6 +58,7 @@ fn run_with(demo: &Demo, engine: &dyn Engine, stop: &AtomicBool, limits: Limits)
         engine,
         stop,
         limits,
+        guard: &guard(),
     };
     let plan = Plan::new(&project, &data, &[]);
     let mut ledger = Ledger::open(&demo.store).expect("ledger");
@@ -104,7 +105,7 @@ fn an_endless_query_and_an_endless_program_end_and_leave_nothing() {
     let demo = Demo::new(
         &format!(
             "[nodes.query]\ncode = \"query.sql\"\nlimits = {{ time = \"1 s\" }}\n\
-             [nodes.program]\nrun = [{}]\ngives = \"txt\"\nlimits = {{ time = \"{time}\" }}\n\
+             [nodes.program]\n{FREE}run = [{}]\ngives = \"txt\"\nlimits = {{ time = \"{time}\" }}\n\
              [nodes.next]\ncode = \"next.sql\"\ninputs = [\"query\"]\n\
              [nodes.other]\ncode = \"other.sql\"\n",
             step.run
@@ -227,7 +228,7 @@ fn what_a_stopped_program_left_next_to_its_input_is_named() {
     let demo = Demo::new(
         &format!(
             "[nodes.s]\ndata = \"s/\"\n\
-             [nodes.x]\nrun = [{}, \"{{s}}\"]\ninputs = [\"s\"]\nfor_each = \"s\"\n\
+             [nodes.x]\n{FREE}run = [{}, \"{{s}}\"]\ninputs = [\"s\"]\nfor_each = \"s\"\n\
              gives = \"txt\"\nlimits = {{ time = \"{time}\" }}\n",
             step.run
         ),
@@ -327,9 +328,13 @@ const SIX: &str = "for i in 1 2 3 4 5 6; do\n\
      perl -e '$x = \"x\" x 250_000_000; sleep 60' &\ndone\nwait\n";
 
 fn program(source: Script, limits: &str) -> (Demo, Ended) {
+    program_with(source, limits, "")
+}
+
+fn program_with(source: Script, limits: &str, more: &str) -> (Demo, Ended) {
     let demo = Demo::new(
         &format!(
-            "[nodes.x]\nrun = [{}, \"{{output}}\"]\ngives = \"txt\"\nlimits = {{ {limits} }}\n",
+            "[nodes.x]\n{more}run = [{}, \"{{output}}\"]\ngives = \"txt\"\nlimits = {{ {limits} }}\n",
             source.run
         ),
         &[source.file],
@@ -439,7 +444,8 @@ fn all_files_of_a_step_share_its_disk() {
     assert_eq!(ended.code, Some(0), "{}", ended.errors);
 }
 
-/// It has left the group of the step, and would go on after its end.
+/// It has left the group of the step, and would go on after its end. The sandbox
+/// does not let it leave.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_program_with_a_session_of_its_own_counts_and_ends_too() {
@@ -447,7 +453,7 @@ fn a_program_with_a_session_of_its_own_counts_and_ends_too() {
         "setsid perl -e '$x = \"x\" x 600_000_000; sleep 60' &\nwait\n",
         "",
     );
-    let (demo, ended) = program(hidden, "memory = \"300 MB\"");
+    let (demo, ended) = program_with(hidden, "memory = \"300 MB\"", FREE);
     assert_over(
         &ended,
         &demo,

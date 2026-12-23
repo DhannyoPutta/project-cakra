@@ -67,6 +67,9 @@ pub enum Access {
 pub struct Allowed {
     /// Files and folders. Programs in them can also be started.
     pub read: Vec<PathBuf>,
+    /// Links and folders on the way to something else in here, by which a program
+    /// knows it. They allow nothing by themselves.
+    pub ways: Vec<PathBuf>,
     /// Folders in which only the names of files can be seen.
     pub list: Vec<PathBuf>,
     /// Folders for results. Reading them is allowed too, but not putting a link
@@ -75,6 +78,9 @@ pub struct Allowed {
     /// Folders for temporary files, also links and programs. Nobody outside may
     /// trust what is in them. Moving something to another folder fails like
     /// between two disks, so most programs copy it.
+    ///
+    /// In a view of its own, a program also finds the first one as `/tmp`, unless
+    /// something else in there is allowed.
     pub temporary: Vec<PathBuf>,
     /// The internet and everything else that the computer can reach, also other
     /// programs on this computer.
@@ -88,6 +94,7 @@ impl Allowed {
     fn paths(&self) -> impl Iterator<Item = (&'static str, &PathBuf)> {
         let all = [
             ("--read", &self.read),
+            ("--way", &self.ways),
             ("--list", &self.list),
             ("--write", &self.write),
             ("--temporary", &self.temporary),
@@ -109,13 +116,22 @@ pub struct Walls {
     pub view: Result<(), String>,
 }
 
+/// Why there are no walls.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Missing {
+    /// This computer has no sandbox.
+    NotHere(String),
+    /// Something went wrong while finding out. That says nothing about the
+    /// computer, so nobody should go on without a sandbox because of it.
+    Unclear(String),
+}
+
 impl Walls {
     /// Builds them once to find out, which takes a few milliseconds. `helper` is
-    /// the same as for `Sandbox::new`. The error says why there is no sandbox on
-    /// this computer.
-    pub fn look(helper: &Path) -> Result<Self, String> {
+    /// the same as for `Sandbox::new`.
+    pub fn look(helper: &Path) -> Result<Self, Missing> {
         if !cfg!(target_os = "linux") {
-            return Err(ONLY_LINUX.to_owned());
+            return Err(Missing::NotHere(ONLY_LINUX.to_owned()));
         }
         let mut why = String::new();
         for signals in [true, false] {
@@ -123,39 +139,53 @@ impl Walls {
                 signals,
                 view: Ok(()),
             };
-            walls.view = walls.attempt(helper);
+            walls.view = walls.attempt(helper)?;
             if walls.view.is_ok() {
                 return Ok(walls);
             }
-            match walls.attempt(helper) {
+            match walls.attempt(helper)? {
                 Ok(()) => return Ok(walls),
                 Err(error) => why = error,
             }
         }
-        Err(why)
+        Err(Missing::NotHere(why))
     }
 
-    /// Whether the helper can build exactly these.
-    fn attempt(&self, helper: &Path) -> Result<(), String> {
+    /// Whether the helper can build exactly these, or why not.
+    fn attempt(&self, helper: &Path) -> Result<Result<(), String>, Missing> {
         let mut words = vec!["sandbox".into(), "--".into()];
         words.extend(Order::words(&Allowed::default(), self));
         words.push("--try".into());
         let mut command = Command::new(helper);
         command.args(words).stdin(Stdio::null());
-        let done = command
-            .output()
-            .map_err(|error| format!("could not start `{}`: {error}", helper.display()))?;
+        let done = command.output().map_err(|error| {
+            Missing::Unclear(format!("could not start `{}`: {error}", helper.display()))
+        })?;
         if done.status.success() && done.stdout.starts_with(BUILT.as_bytes()) {
-            return Ok(());
+            return Ok(Ok(()));
         }
         let message = String::from_utf8_lossy(&done.stderr);
         let message = message.trim();
-        Err(match message.strip_prefix(NOT_STARTED) {
-            Some(message) => message.to_owned(),
-            None => format!("the sandbox ended with {}: {message}", done.status),
-        })
+        match message.strip_prefix(NOT_STARTED) {
+            Some(message) => Ok(Err(message.to_owned())),
+            None => {
+                let message = format!("the sandbox ended with {}: {message}", done.status);
+                Err(Missing::Unclear(message))
+            }
+        }
     }
 }
+
+/// Whether every program may read this anyway.
+pub(crate) fn is_system(path: &Path) -> bool {
+    SYSTEM.iter().any(|system| path.starts_with(system))
+}
+
+/// The system's own programs, libraries and settings, which every program needs
+/// to start at all. What is missing is skipped.
+const SYSTEM: &[&str] = &[
+    "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/opt", "/etc",
+];
 
 /// Starts programs behind these walls.
 #[derive(Debug, Clone)]
@@ -237,6 +267,7 @@ impl Order {
             let mut path = || words.next().map(PathBuf::from).ok_or("a path is missing");
             match word.to_str() {
                 Some("--read") => order.allowed.read.push(path()?),
+                Some("--way") => order.allowed.ways.push(path()?),
                 Some("--list") => order.allowed.list.push(path()?),
                 Some("--write") => order.allowed.write.push(path()?),
                 Some("--temporary") => order.allowed.temporary.push(path()?),
@@ -260,8 +291,9 @@ impl Order {
 /// not started.
 pub fn main(words: Vec<OsString>) -> ExitCode {
     let done = Order::parse(words).and_then(|order| {
-        lock(&order)?;
-        order.program.as_deref().map_or(Ok(()), become_program)
+        let has_tmp = lock(&order)?;
+        let program = order.program.as_deref();
+        program.map_or(Ok(()), |program| become_program(program, has_tmp))
     });
     match done {
         Ok(()) => {
@@ -280,12 +312,12 @@ pub fn main(words: Vec<OsString>) -> ExitCode {
 use linux::{become_program, lock};
 
 #[cfg(not(target_os = "linux"))]
-fn lock(_: &Order) -> Result<(), String> {
+fn lock(_: &Order) -> Result<bool, String> {
     Err(ONLY_LINUX.to_owned())
 }
 
 #[cfg(not(target_os = "linux"))]
-fn become_program(_: &[OsString]) -> Result<(), String> {
+fn become_program(_: &[OsString], _: bool) -> Result<(), String> {
     Err(ONLY_LINUX.to_owned())
 }
 
@@ -297,6 +329,7 @@ mod tests {
     fn the_helper_understands_what_it_is_told_and_nothing_else() {
         let allowed = Allowed {
             read: vec!["/a".into(), "--network".into()],
+            ways: vec!["/c".into()],
             list: vec!["/b".into()],
             write: vec!["--".into()],
             temporary: vec!["/d e".into()],
@@ -336,7 +369,7 @@ mod tests {
     #[test]
     fn there_is_no_sandbox_here() {
         let walls = Walls::look(Path::new("not started"));
-        assert_eq!(walls, Err(ONLY_LINUX.to_owned()));
+        assert_eq!(walls, Err(Missing::NotHere(ONLY_LINUX.to_owned())));
         assert_eq!(main(vec!["--try".into()]), ExitCode::from(126));
     }
 }

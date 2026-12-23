@@ -1,0 +1,270 @@
+//! What one step may open inside its sandbox: its inputs, its code, what it `uses`
+//! and what it asks for with `allow`. Nothing here takes the word of the project
+//! for where a path leads.
+
+use std::ffi::OsString;
+use std::fs;
+use std::io;
+use std::path::{Component, Path, PathBuf};
+
+use crate::allow::{self, ALLOW};
+use crate::approval::visible;
+use crate::command::Command;
+use crate::files;
+use crate::installed::Installed;
+use crate::recipe;
+use crate::sandbox::{Access, Allowed, Sandbox, is_system};
+use crate::store::ROOT;
+use crate::undeclared;
+
+/// More links than this in one path are a circle.
+const MOST_LINKS: usize = 40;
+
+/// Real files and folders, and the links and folders on the way there.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Trail {
+    pub real: Vec<PathBuf>,
+    pub ways: Vec<PathBuf>,
+}
+
+impl Trail {
+    /// Adds what is at a complete path, and returns where it really is.
+    pub fn follow(&mut self, path: &Path) -> io::Result<PathBuf> {
+        let real = self.walk(path)?;
+        if !is_system(&real) && !self.real.contains(&real) {
+            self.real.push(real.clone());
+        }
+        Ok(real)
+    }
+
+    /// The same, but adds only the way there.
+    fn walk(&mut self, path: &Path) -> io::Result<PathBuf> {
+        let mut at = PathBuf::new();
+        let mut rest = parts(path);
+        let mut count = 0;
+        while let Some(part) = rest.pop() {
+            match Path::new(&part).components().next() {
+                Some(Component::ParentDir) => {
+                    // `a/../b` needs an `a`.
+                    self.add_way(&at);
+                    at.pop();
+                    continue;
+                }
+                Some(Component::CurDir) | None => continue,
+                // The start of a complete path begins again.
+                Some(_) => at.push(&part),
+            }
+            if !fs::symlink_metadata(&at)?.is_symlink() {
+                continue;
+            }
+            count += 1;
+            if count > MOST_LINKS {
+                return Err(io::Error::other("its links lead in a circle"));
+            }
+            self.add_way(&at);
+            rest.extend(parts(&fs::read_link(&at)?));
+            at.pop();
+        }
+        Ok(at)
+    }
+
+    fn add_way(&mut self, path: &Path) {
+        let is_known = self.ways.iter().any(|way| way == path);
+        if !is_known && !is_system(path) && path.parent().is_some() {
+            self.ways.push(path.to_owned());
+        }
+    }
+}
+
+/// The last one first.
+fn parts(path: &Path) -> Vec<OsString> {
+    let parts = path.components().rev();
+    parts.map(|part| part.as_os_str().to_owned()).collect()
+}
+
+#[derive(Clone)]
+pub(crate) struct Reach {
+    sandbox: Sandbox,
+    /// Without links.
+    project: PathBuf,
+    files: Installed,
+    /// Folders in which it sees the names of files.
+    list: Vec<PathBuf>,
+    /// What `allow` names, without links.
+    allowed: Vec<PathBuf>,
+    command: Command,
+}
+
+impl Reach {
+    /// Everything but the program and the inputs.
+    pub fn new(
+        sandbox: Sandbox,
+        project: &Path,
+        command: &Command,
+        installed: &Installed,
+    ) -> Result<Self, String> {
+        let real = project.canonicalize();
+        let mut reach = Self {
+            sandbox,
+            project: real.map_err(|error| format!("the project cannot be found: {error}"))?,
+            files: installed.clone(),
+            list: Vec::new(),
+            allowed: Vec::new(),
+            command: command.clone(),
+        };
+        for path in &command.allow.paths {
+            let real = reach.files.trail.follow(&allow::place(path)?);
+            let real = real.map_err(|error| {
+                format!("`{}` in `{ALLOW}` cannot be found: {error}", visible(path))
+            })?;
+            reach.allowed.push(real);
+        }
+        for path in recipe::named_files(project, command) {
+            reach.own(&path)?;
+        }
+        if let Some(python) = &command.python {
+            // Python looks for its files in the list of names.
+            let real = reach.real(&reach.project.join(&python.code), &python.code)?;
+            reach.list.extend(real.parent().map(Path::to_owned));
+        }
+        Ok(reach)
+    }
+
+    /// A file or folder of the project. A link can lead out of it, and the user was
+    /// not asked about that.
+    fn own(&mut self, path: &str) -> Result<(), String> {
+        let place = self.project.join(path);
+        let mut real = vec![self.real(&place, path)?];
+        for link in links(&place, path)? {
+            real.push(self.real(&link, path)?);
+        }
+        let is_known = |real: &PathBuf| {
+            let mut known = self.allowed.iter().chain([&self.project]);
+            known.any(|known| real.starts_with(known))
+        };
+        let ours = self.project.join(ROOT);
+        if real.iter().any(|real| real.starts_with(&ours)) {
+            return Err(format!(
+                "`{}` is in `{ROOT}`, where Cakrawala keeps what it saved; use an input instead",
+                visible(path)
+            ));
+        }
+        match real.iter().find(|real| !is_known(real)) {
+            None => Ok(()),
+            Some(real) => {
+                let (path, real) = (visible(path), visible(&real.to_string_lossy()));
+                Err(format!(
+                    "`{path}` leads to `{real}`, which is outside the project; if the step may read that, it needs `{ALLOW} = [\"{real}\"]`"
+                ))
+            }
+        }
+    }
+
+    fn real(&mut self, place: &Path, name: &str) -> Result<PathBuf, String> {
+        let real = self.files.trail.follow(place);
+        real.map_err(|error| format!("`{}` cannot be found: {error}", visible(name)))
+    }
+
+    /// The program to start, found by its name or by a path in the project file.
+    pub fn program(&mut self, path: &Path) -> Result<(), String> {
+        let is_installed = !self
+            .command
+            .run
+            .first()
+            .is_some_and(|name| name.contains('/'));
+        match is_installed {
+            true => self.files.add_program(path),
+            false => {
+                self.real(path, &path.to_string_lossy())?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The folder with the packages of a Python step.
+    pub fn packages(&mut self, folder: &Path) -> Result<(), String> {
+        self.real(folder, "the packages").map(|_| ())
+    }
+
+    /// An input or another file that Cakrawala hands to the step. The user has
+    /// agreed to data that is somewhere else.
+    pub fn input(&mut self, path: &Path) -> Result<(), String> {
+        let name = path.to_string_lossy();
+        self.real(path, &name)?;
+        for link in links(path, &name)? {
+            self.real(&link, &name)?;
+        }
+        Ok(())
+    }
+
+    /// The program to start instead of this one, its arguments and what to add to
+    /// its environment. It writes only into these two folders, which exist.
+    pub fn start(
+        &self,
+        program: &Path,
+        arguments: &[OsString],
+        results: &Path,
+        home: &Path,
+    ) -> Result<Start, String> {
+        let problem = |error| format!("could not prepare the sandbox: {error}");
+        let mut trail = self.files.trail.clone();
+        let results = trail.walk(results).map_err(problem)?;
+        let home = trail.walk(home).map_err(problem)?;
+        let access = Access::Only(Allowed {
+            read: trail.real,
+            ways: trail.ways,
+            list: self.list.clone(),
+            write: vec![results],
+            temporary: vec![home.clone()],
+            network: self.command.allow.network,
+            gpu: self.command.allow.gpu,
+        });
+        let (program, arguments) = self.sandbox.start(&access, program, arguments);
+        let mut environment: Vec<(&str, OsString)> = [
+            ("HOME", ""),
+            ("TMPDIR", ""),
+            ("TMP", ""),
+            ("TEMP", ""),
+            ("XDG_CACHE_HOME", ".cache"),
+            ("XDG_CONFIG_HOME", ".config"),
+            ("XDG_DATA_HOME", ".local/share"),
+        ]
+        .into_iter()
+        .map(|(name, inside)| match inside {
+            "" => (name, home.clone().into()),
+            inside => (name, home.join(inside).into()),
+        })
+        .collect();
+        if let Some(own) = &self.files.python_packages {
+            environment.push(("PYTHONUSERBASE", own.into()));
+        }
+        Ok(Start {
+            program,
+            arguments,
+            environment,
+        })
+    }
+
+    /// What to add to the project file, if the step failed because it opened one of
+    /// the project's files without saying so.
+    pub fn advice(&self, printed: &str) -> Option<String> {
+        let may_read = |path: &Path| {
+            self.files
+                .trail
+                .real
+                .iter()
+                .any(|real| path.starts_with(real))
+        };
+        undeclared::advice(&self.project, &self.command, &may_read, printed)
+    }
+}
+
+pub(crate) struct Start {
+    pub program: PathBuf,
+    pub arguments: Vec<OsString>,
+    pub environment: Vec<(&'static str, OsString)>,
+}
+
+fn links(folder: &Path, name: &str) -> Result<Vec<PathBuf>, String> {
+    files::links(folder).map_err(|error| format!("could not read `{}`: {error}", visible(name)))
+}

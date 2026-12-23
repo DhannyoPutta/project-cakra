@@ -12,7 +12,7 @@ use cakrawala_engine::run::Context;
 
 mod common;
 
-use common::{Demo, KEEP_GOING, Script, approved, cakrawala, duck, lines, script};
+use common::{Demo, KEEP_GOING, Script, approved, cakrawala, duck, guard, lines, script};
 
 /// Runs the project and returns what was said about the step `x`.
 fn heard(demo: &Demo) -> Vec<Progress> {
@@ -26,6 +26,7 @@ fn heard(demo: &Demo) -> Vec<Progress> {
         engine: &engine,
         stop: &KEEP_GOING,
         limits: Limits::default(),
+        guard: &guard(),
     };
     let mut ledger = Ledger::open(&demo.store).expect("ledger");
     let mut all: Vec<Progress> = Vec::new();

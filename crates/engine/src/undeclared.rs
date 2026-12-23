@@ -1,0 +1,129 @@
+//! Finds out from the last words of a program whether it missed a file of the
+//! project that the step does not declare, and says what to add.
+
+use std::path::{Component, Path, PathBuf};
+
+use crate::approval::visible;
+use crate::command::Command;
+use crate::recipe;
+use crate::store::ROOT;
+
+/// What programs say when they cannot open something, in lowercase.
+const COMPLAINTS: &[&str] = &[
+    "no such file",
+    "permission denied",
+    "not found",
+    "does not exist",
+    "doesn't exist",
+    "not exist",
+    "cannot open",
+    "can't open",
+    "could not open",
+    "couldn't open",
+    "unable to open",
+    "failed to open",
+    "cannot find",
+    "could not find",
+    "cannot read",
+    "could not read",
+];
+/// What Python says about a file that it cannot import.
+const NO_MODULE: &str = "No module named ";
+
+/// `project` is without links. `may_read` says whether the step may read a file.
+pub(crate) fn advice(
+    project: &Path,
+    command: &Command,
+    may_read: &dyn Fn(&Path) -> bool,
+    printed: &str,
+) -> Option<String> {
+    let is_missing = |path: &String| {
+        let real = project.join(path).canonicalize();
+        real.is_ok_and(|real| real.starts_with(project) && !may_read(&real))
+    };
+    // The last complaint is about what ended the step.
+    let path = printed.lines().rev().find_map(|line| {
+        let mut found = named(project, command, line).into_iter();
+        found.find(is_missing)
+    })?;
+    let shown = visible(&path);
+    let does = match path.ends_with(".py") {
+        true => "imports",
+        false => "opens",
+    };
+    let uses = command.uses.iter().chain([&path]);
+    let uses: Vec<String> = uses
+        .map(|path| toml_edit::Value::from(path).to_string())
+        .collect();
+    let uses = uses.join(", ");
+    Some(format!(
+        "it {does} `{shown}`, so the step needs `uses = [{uses}]`"
+    ))
+}
+
+/// Every path in the project that a line could be about.
+fn named(project: &Path, command: &Command, line: &str) -> Vec<String> {
+    if let Some((_, rest)) = line.split_once(NO_MODULE) {
+        let module = rest.trim_matches(|c: char| !c.is_alphanumeric() && c != '_');
+        return modules(project, command, &module.replace('.', "/"));
+    }
+    let small = line.to_lowercase();
+    if !COMPLAINTS.iter().any(|complaint| small.contains(complaint)) {
+        return Vec::new();
+    }
+    let quotes = ['\'', '"', '`', '\u{2018}', '\u{2019}'];
+    let quoted = line.split(quotes);
+    let between = line.split(": ").chain(line.split(", "));
+    let words = line.split_whitespace();
+    let words = words.map(|word| word.trim_matches(|c| ":,;()[]".contains(c)));
+    let all = quoted.chain(between).chain(words);
+    all.filter_map(|text| inside(project, text.trim().trim_matches(quotes)))
+        .collect()
+}
+
+/// The files that Python would look for next to its script.
+fn modules(project: &Path, command: &Command, module: &str) -> Vec<String> {
+    let scripts = recipe::named_files(project, command).filter(|file| file.ends_with(".py"));
+    let mut found = Vec::new();
+    for script in scripts {
+        let folder = script.rsplit_once('/').map_or("", |(folder, _)| folder);
+        for name in [format!("{module}.py"), format!("{module}/")] {
+            found.extend(inside(
+                project,
+                format!("{folder}/{name}").trim_start_matches('/'),
+            ));
+        }
+    }
+    found
+}
+
+/// The path from the project on, written with `/`, if there is something. Nothing
+/// of our own counts, because `uses` would not help there.
+fn inside(project: &Path, text: &str) -> Option<String> {
+    // The shell could not fill these in, because it did not see the folder.
+    let text = match text.find(['*', '?', '[']) {
+        Some(at) if !project.join(text).exists() => &text[..=text[..at].rfind('/')?],
+        _ => text,
+    };
+    if text.is_empty() || text.contains('\0') {
+        return None;
+    }
+    let full = project.join(text);
+    let mut parts: Vec<&str> = Vec::new();
+    for part in full.strip_prefix(project).ok()?.components() {
+        match part {
+            Component::Normal(part) => parts.push(part.to_str()?),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                parts.pop()?;
+            }
+            _ => return None,
+        }
+    }
+    let path: PathBuf = parts.iter().collect();
+    if parts.first().is_none_or(|first| *first == ROOT) || !project.join(&path).exists() {
+        return None;
+    }
+    let is_folder = project.join(&path).is_dir();
+    Some(parts.join("/") + if is_folder { "/" } else { "" })
+}

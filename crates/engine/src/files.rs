@@ -28,6 +28,7 @@ struct Entry {
     path: PathBuf,
     bytes: u64,
     modified: SystemTime,
+    is_link: bool,
 }
 
 /// What a folder contains: the name of each file with a hash of its content.
@@ -246,14 +247,22 @@ pub fn outside(path: &Path, inside: &Path) -> io::Result<Option<PathBuf>> {
     if found.is_some() || !path.is_dir() {
         return Ok(found);
     }
-    for entry in list(path, Belongs::ToUser)? {
-        if fs::symlink_metadata(&entry.path)?.is_symlink()
-            && let Some(real) = leaves(&entry.path)?
-        {
+    for link in links(path)? {
+        if let Some(real) = leaves(&link)? {
             return Ok(Some(real));
         }
     }
     Ok(None)
+}
+
+/// The links in a folder of the user, however deep. None for a file.
+pub fn links(path: &Path) -> io::Result<Vec<PathBuf>> {
+    if !path.is_dir() {
+        return Ok(Vec::new());
+    }
+    let links = list(path, Belongs::ToUser)?.into_iter();
+    let links = links.filter(|entry| entry.is_link);
+    Ok(links.map(|entry| entry.path).collect())
 }
 
 /// Gives a file, or every file in a folder, a second name without copying it.
@@ -355,7 +364,8 @@ fn list(folder: &Path, belongs: Belongs) -> io::Result<Vec<Entry>> {
                 continue;
             }
             let mut found = fs::symlink_metadata(&path).map_err(|error| named(&path, error))?;
-            if found.is_symlink() {
+            let is_link = found.is_symlink();
+            if is_link {
                 if belongs == Belongs::ToStore {
                     return refuse("is a link, and a result has to contain the file itself");
                 }
@@ -372,6 +382,7 @@ fn list(folder: &Path, belongs: Belongs) -> io::Result<Vec<Entry>> {
                     path,
                     bytes: 0,
                     modified: SystemTime::UNIX_EPOCH,
+                    is_link: false,
                 });
             } else if found.is_file() {
                 entries.push(Entry {
@@ -379,6 +390,7 @@ fn list(folder: &Path, belongs: Belongs) -> io::Result<Vec<Entry>> {
                     bytes: found.len(),
                     modified: found.modified()?,
                     path,
+                    is_link,
                 });
             } else {
                 return refuse("is not a normal file");

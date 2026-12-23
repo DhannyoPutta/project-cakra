@@ -12,7 +12,7 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 
-use cakrawala_engine::sandbox::{Access, Allowed, Sandbox, Walls};
+use cakrawala_engine::sandbox::{Access, Allowed, Missing, Sandbox, Walls};
 
 use nix::sys::signal::{Signal, kill, killpg};
 use nix::unistd::Pid;
@@ -676,7 +676,9 @@ fn without_landlock_there_is_no_sandbox() {
     std::fs::write(&filter, include_str!("sandbox/no_landlock.py")).expect("write");
     let become_it = format!("exec {PYTHON} '{}' '{PROGRAM}' \"$@\"", filter.display());
     let program = poorer(folder.path(), &become_it);
-    let why = Walls::look(&program).expect_err("no sandbox");
+    let Err(Missing::NotHere(why)) = Walls::look(&program) else {
+        panic!("a sandbox");
+    };
     assert!(
         why.starts_with("this Linux cannot limit which files a program opens"),
         "{why}"

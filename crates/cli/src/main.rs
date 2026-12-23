@@ -167,11 +167,15 @@ fn with(folder: &Path, act: impl FnOnce(&Project) -> Result<(), String>) -> bool
     done.is_ok()
 }
 
+fn own_program() -> Result<PathBuf, String> {
+    std::env::current_exe()
+        .map_err(|error| format!("could not find the program of Cakrawala: {error}"))
+}
+
 /// DuckDB and the minder run in processes of their own, which are this program
 /// again.
 fn engine() -> Result<Duck, String> {
-    let program = std::env::current_exe()
-        .map_err(|error| format!("could not find the program of Cakrawala: {error}"))?;
+    let program = own_program()?;
     minder::use_program(program.clone());
     Ok(Duck::new(program))
 }

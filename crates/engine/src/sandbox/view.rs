@@ -20,16 +20,27 @@ const NONE: Option<&str> = None;
 const OLD: &str = "/old";
 const NEW: &str = "/new";
 
+/// Where most programs put temporary files.
+pub(super) const TMP: &str = "/tmp";
+
 /// Something that also exists in the view, at the same path.
 pub(super) struct Place {
     pub path: PathBuf,
     /// For what can belong to the user. Otherwise a program could still change its
     /// rights and dates.
     pub read_only: bool,
+    /// Only a link or an empty folder, whatever is in it outside.
+    pub is_way: bool,
 }
 
-/// Moves this process there. Places that do not exist are left out.
-pub(super) fn enter(mut places: Vec<Place>, network: bool) -> Result<(), String> {
+/// Moves this process there. Places that do not exist are left out. The folder
+/// `temporary` also becomes `/tmp`, if nothing else in there is needed. Returns
+/// whether it did.
+pub(super) fn enter(
+    mut places: Vec<Place>,
+    temporary: Option<&PathBuf>,
+    network: bool,
+) -> Result<bool, String> {
     let here = std::env::current_dir().map_err(|error| format!("the current folder: {error}"))?;
     become_owner(network)?;
     make_room()?;
@@ -54,11 +65,20 @@ pub(super) fn enter(mut places: Vec<Place>, network: bool) -> Result<(), String>
             symlink(to, &name).map_err(at(&name))?;
         }
     }
+    let mut needed = places.iter().map(|place| &place.path).chain([&here]);
+    let is_taken = needed.any(|path| path.starts_with(TMP) || Path::new(TMP).starts_with(path));
+    let temporary = temporary.filter(|_| !is_taken);
+    if let Some(temporary) = temporary {
+        let tmp = inside(NEW, TMP);
+        fs::create_dir_all(&tmp).map_err(at(&tmp))?;
+        bind(&inside(OLD, temporary), &tmp).map_err(at(&tmp))?;
+    }
     // Where the program starts exists too, but can be empty.
     let start = inside(NEW, &here);
     fs::create_dir_all(&start).map_err(at(&start))?;
     leave_old()?;
-    std::env::set_current_dir(&here).map_err(at(&here))
+    std::env::set_current_dir(&here).map_err(at(&here))?;
+    Ok(temporary.is_some())
 }
 
 /// Only the owner of a namespace may build a view. The user stays the same.
@@ -119,6 +139,9 @@ fn show(place: &Place) -> std::io::Result<()> {
             true => Ok(()),
             false => symlink(fs::read_link(&from)?, &to),
         };
+    }
+    if place.is_way {
+        return fs::create_dir_all(&to);
     }
     if !is_there {
         match found.is_dir() {

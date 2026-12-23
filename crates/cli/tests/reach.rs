@@ -1,0 +1,544 @@
+//! What a step reaches from inside its sandbox, and how a project asks for more.
+//! All through the real program, as a user would run it.
+#![cfg(target_os = "linux")]
+
+use std::fs;
+use std::net::TcpListener;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::PathBuf;
+use std::process::Command;
+use std::time::Duration;
+
+mod common;
+
+use common::{Demo, read, results};
+
+/// No packages at all, so nothing is fetched.
+const PROJECT: &str = "[project]\nname = \"demo\"\nversion = \"0\"\nrequires-python = \">=3.10\"\ndependencies = []\n";
+const LOCK: &str = "version = 1\nrevision = 3\nrequires-python = \">=3.10\"\n\n\
+                    [[package]]\nname = \"demo\"\nversion = \"0\"\nsource = { virtual = \".\" }\n";
+
+/// A project, and a home folder with a decoy in `.ssh`.
+struct Place {
+    demo: Demo,
+    home: tempfile::TempDir,
+}
+
+impl Place {
+    fn new(nodes: &str, files: &[(&str, &str)]) -> Self {
+        let demo = Demo::new(nodes, files);
+        demo.write("pyproject.toml", PROJECT);
+        demo.write("uv.lock", LOCK);
+        demo.write(".env", "PASSWORD=decoy\n");
+        let home = tempfile::tempdir().expect("folder");
+        let place = Self { demo, home };
+        place.at_home(".ssh/id_test", "a decoy key\n");
+        place
+    }
+
+    /// One step `x` that gives a text.
+    fn step(what: &str, files: &[(&str, &str)]) -> Self {
+        Self::new(&format!("[nodes.x]\ngives = \"txt\"\n{what}\n"), files)
+    }
+
+    /// The same with a script for Bash.
+    fn bash(script: &str, more: &str) -> Self {
+        let step = format!("run = [\"bash\", \"step.sh\"]\n{more}");
+        Self::step(&step, &[("step.sh", script)])
+    }
+
+    fn at_home(&self, path: &str, text: &str) -> PathBuf {
+        let path = self.home.path().join(path);
+        fs::create_dir_all(path.parent().expect("parent")).expect("create");
+        fs::write(&path, text).expect("write");
+        path
+    }
+
+    fn command(&self) -> Command {
+        let mut command = common::command(&self.demo, &["run"], true);
+        command.env("HOME", self.home.path());
+        for name in ["XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"] {
+            command.env_remove(name);
+        }
+        command.stdin(std::process::Stdio::null());
+        command
+    }
+
+    /// What `x` gave, or the reason why it did not.
+    fn run(&self) -> Result<String, String> {
+        self.ended(&mut self.command())
+    }
+
+    fn ended(&self, command: &mut Command) -> Result<String, String> {
+        let done = command.output().expect("start");
+        if !done.status.success() {
+            return Err(String::from_utf8(done.stderr).expect("text"));
+        }
+        let folder = self.demo.folder.path().join(".cakrawala/keys");
+        let keys = fs::read_dir(folder).expect("folder").flatten();
+        let times = keys.map(|key| (key.metadata().expect("time").modified().expect("time"), key));
+        let (_, newest) = times.max_by_key(|(time, _)| *time).expect("a result");
+        let entry: serde_json::Value =
+            serde_json::from_slice(&fs::read(newest.path()).expect("read")).expect("an entry");
+        let hash = entry["results"]["output"]["hash"].as_str().expect("a hash");
+        let results = fs::read_dir(self.demo.folder.path().join(".cakrawala/results"));
+        let mut results = results.expect("folder").flatten();
+        let result = results.find(|file| file.file_name().to_string_lossy().starts_with(hash));
+        Ok(read(&result.expect("the result").path()))
+    }
+
+    fn write_nodes(&self, nodes: &str) {
+        let header = "[project]\nname = \"demo\"\nformat = 1\n";
+        self.demo
+            .write("cakrawala.toml", &format!("{header}{nodes}"));
+    }
+}
+
+/// The aim of step 2.8 in the plan. Each step opens one thing. By itself that is
+/// refused, and with the right line it works.
+#[test]
+fn a_step_gets_only_what_it_asks_for() {
+    let server = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = server.local_addr().expect("address").port();
+    let socket = format!("socket.create_connection(('127.0.0.1', {port})).close() or 'open'");
+    let wants = [
+        (&socket[..], "allow = [\"network\"]", "open"),
+        (
+            "open(os.environ['DECOY']).read()",
+            "allow = [\"~/.ssh\"]",
+            "a decoy key\n",
+        ),
+        (
+            "open('.env').read()",
+            "uses = [\".env\"]",
+            "PASSWORD=decoy\n",
+        ),
+    ];
+    for (code, line, expected) in wants {
+        // The step does not know where the real home is, so the test tells it.
+        let run = |kind: &str, line: &str| {
+            let place = Place::step(
+                &format!("{kind}\n{line}"),
+                &[("nodes/x.py", ""), ("nodes/y.py", "")],
+            );
+            let decoy = place.home.path().join(".ssh/id_test");
+            let code = code.replace("os.environ['DECOY']", &format!("{decoy:?}"));
+            place.demo.write(
+                "nodes/x.py",
+                &format!("import socket\ndef run():\n    return {code}\n"),
+            );
+            place.demo.write(
+                "nodes/y.py",
+                &format!("import socket\nprint({code}, end='')\n"),
+            );
+            place.run()
+        };
+        for kind in [
+            "code = \"nodes/x.py\"",
+            "run = [\"python3\", \"nodes/y.py\"]",
+        ] {
+            let refused = run(kind, "").expect_err(code);
+            assert!(!refused.contains("decoy\n"), "{refused}");
+            assert!(refused.contains("Error: "), "{refused}");
+            assert_eq!(run(kind, line).as_deref(), Ok(expected), "{kind}");
+            let all = run(kind, "allow = [\"everything\"]");
+            assert_eq!(all.as_deref(), Ok(expected), "{kind}");
+        }
+    }
+}
+
+#[test]
+fn a_step_does_not_see_the_results_of_others() {
+    let script =
+        "cat .cakrawala/results/* 2>/dev/null; ls -a .cakrawala/results; echo \"$1\"; cat \"$1\"";
+    let place = Place::new(
+        "[nodes.a]\nrun = [\"echo\", \"first\"]\ngives = \"txt\"\n\
+         [nodes.b]\nrun = [\"echo\", \"second\"]\ngives = \"txt\"\n\
+         [nodes.x]\nrun = [\"bash\", \"step.sh\", \"{a}\"]\ninputs = [\"a\"]\nafter = [\"b\"]\ngives = \"txt\"\n",
+        &[("step.sh", script)],
+    );
+    let seen = place.run().expect("it runs");
+    assert!(seen.ends_with("\nfirst\n"), "{seen}");
+    assert!(!seen.contains("second"), "{seen}");
+}
+
+#[test]
+fn the_home_of_a_step_is_empty_and_for_itself() {
+    let script = "ls -A ~ | wc -l\necho x > ~/left\necho y > \"$TMPDIR/also\"\nmktemp > /dev/null\n\
+                  mkdir -p \"$XDG_CACHE_HOME\"; ls -A ~ | grep -v tmp";
+    let place = Place::bash(script, "reuse = false");
+    for _ in 0..2 {
+        assert_eq!(place.run().expect("it runs"), "0\n.cache\nalso\nleft\n");
+    }
+    assert!(!place.home.path().join("left").exists());
+    let drafts = fs::read_dir(place.demo.folder.path().join(".cakrawala/drafts"));
+    assert_eq!(drafts.expect("folder").count(), 0);
+}
+
+/// `setsid` and a second fork used to be enough to stay behind.
+#[test]
+fn nothing_stays_behind_when_a_step_ends() {
+    let script = "setsid --fork sh -c 'while true; do echo x >> \"$HOME/beat\"; echo x >> beat; sleep 0.05; done'\n\
+                  sleep 0.3\necho ended";
+    let is_beating = |place: &Place| {
+        let beat = place.demo.folder.path().join("beat");
+        let size = || fs::metadata(&beat).map_or(0, |beat| beat.len());
+        let before = size();
+        std::thread::sleep(Duration::from_millis(400));
+        size() > before
+    };
+    let free = Place::bash(script, "allow = [\"everything\"]");
+    assert_eq!(free.run().as_deref(), Ok("ended\n"));
+    let was_beating = is_beating(&free);
+    // Ends it, because the test has shown that nobody else does.
+    fs::remove_dir_all(free.demo.folder.path()).expect("delete");
+    let folder = free.demo.folder.path().to_owned();
+    for process in fs::read_dir("/proc").expect("/proc").flatten() {
+        let place = fs::read_link(process.path().join("cwd")).unwrap_or_default();
+        if place
+            .to_string_lossy()
+            .starts_with(&*folder.to_string_lossy())
+        {
+            let number = process
+                .file_name()
+                .to_string_lossy()
+                .parse()
+                .expect("number");
+            let number = nix::unistd::Pid::from_raw(number);
+            let _ = nix::sys::signal::kill(number, nix::sys::signal::Signal::SIGKILL);
+        }
+    }
+    assert!(
+        was_beating,
+        "without the sandbox it has to stay, or this proves nothing"
+    );
+
+    let held = Place::bash(script, "");
+    let ended = held.run();
+    assert!(ended.is_ok() || ended.is_err(), "{ended:?}");
+    assert!(!is_beating(&held));
+    for process in fs::read_dir("/proc").expect("/proc").flatten() {
+        let place = fs::read_link(process.path().join("cwd")).unwrap_or_default();
+        assert_ne!(place, held.demo.folder.path(), "still running");
+    }
+}
+
+/// What a step opens, how, and what the message ends with.
+#[test]
+fn a_file_that_was_not_declared_is_named_with_the_line_to_add() {
+    let files: &[(&str, &str)] = &[
+        ("data/extra list.csv", "a\n1\n"),
+        ("lib/tools.sh", "echo tool\n"),
+        ("nodes/helper.py", "x = 1\n"),
+        ("nodes/x.py", ""),
+        ("nodes/y.py", ""),
+    ];
+    let failed = |step: &str, x: &str, y: &str| {
+        let place = Place::step(step, files);
+        place.demo.write("nodes/x.py", x);
+        place.demo.write("nodes/y.py", y);
+        place.run().expect_err(step)
+    };
+    let extra =
+        "it opens `data/extra list.csv`, so the step needs `uses = [\"data/extra list.csv\"]`";
+    let open = "open('data/extra list.csv')";
+    let full = "import os\nopen(os.path.abspath('data/extra list.csv'))\n";
+    for (step, x, y, expected) in [
+        (
+            "code = \"nodes/x.py\"",
+            &format!("def run(): {open}")[..],
+            "",
+            extra,
+        ),
+        ("run = [\"python3\", \"nodes/y.py\"]", "", open, extra),
+        ("run = [\"python3\", \"nodes/y.py\"]", "", full, extra),
+        ("run = [\"cat\", \"data/extra list.csv/\"]", "", "", ""),
+        (
+            "run = [\"bash\", \"-c\", \"cat 'data/extra list.csv'\"]",
+            "",
+            "",
+            extra,
+        ),
+        (
+            "run = [\"bash\", \"-c\", \". lib/tools.sh\"]\nuses = [\"nodes/x.py\"]",
+            "",
+            "",
+            "it opens `lib/tools.sh`, so the step needs `uses = [\"nodes/x.py\", \"lib/tools.sh\"]`",
+        ),
+        (
+            "run = [\"bash\", \"-c\", \"cat data/*.csv\"]",
+            "",
+            "",
+            "it opens `data/`, so the step needs `uses = [\"data/\"]`",
+        ),
+        (
+            "run = [\"python3\", \"nodes/y.py\"]",
+            "",
+            "import helper",
+            "it imports `nodes/helper.py`, so the step needs `uses = [\"nodes/helper.py\"]`",
+        ),
+        (
+            "code = \"nodes/x.py\"",
+            "import helper",
+            "",
+            "it imports `nodes/helper.py`, so the step needs `uses = [\"nodes/helper.py\"]`",
+        ),
+    ] {
+        let message = failed(step, x, y);
+        assert!(
+            message.contains(&format!("{expected}\n")),
+            "{step}: {message}"
+        );
+    }
+    // Nothing is suggested that would not help.
+    for (step, x) in [
+        ("run = [\"cat\", \"data/none.csv\"]", ""),
+        ("run = [\"cat\", \".cakrawala/lock\"]", ""),
+        ("run = [\"cat\", \"../../etc/none\"]", ""),
+        ("code = \"nodes/x.py\"", "def run(): return 1 / 0"),
+    ] {
+        let message = failed(step, x, "");
+        assert!(!message.contains("so the step needs"), "{message}");
+    }
+}
+
+#[test]
+fn links_lead_to_what_was_declared_and_nowhere_else() {
+    let place = Place::new(
+        "[nodes.one]\ndata = \"data/latest.csv\"\n[nodes.many]\ndata = \"data/many/\"\n\
+         [nodes.x]\nrun = [\"bash\", \"nodes/x.sh\", \"{one}\", \"{many}\"]\ninputs = [\"one\", \"many\"]\n\
+         uses = [\"lib\"]\ngives = \"txt\"\n",
+        &[
+            (
+                "shared/x.sh",
+                "basename \"$1\"; cat \"$1\" \"$2\"/* lib/a.txt",
+            ),
+            ("shared/lib/a.txt", "a\n"),
+            ("data/many/own.csv", "own\n"),
+        ],
+    );
+    let folder = place.demo.folder.path();
+    let real = place.at_home("elsewhere/2026.csv", "one\n");
+    symlink("elsewhere", place.home.path().join("way")).expect("link");
+    symlink(
+        place.home.path().join("way/2026.csv"),
+        folder.join("data/latest.csv"),
+    )
+    .expect("link");
+    symlink(&real, folder.join("data/many/linked.csv")).expect("link");
+    symlink("shared", folder.join("nodes")).expect("link");
+    symlink("shared/lib", folder.join("lib")).expect("link");
+    let expected = "latest.csv\none\none\nown\na\n";
+    assert_eq!(place.run().as_deref(), Ok(expected));
+
+    // The whole project behind a link.
+    let link = place.home.path().join("project");
+    symlink(folder, &link).expect("link");
+    fs::remove_dir_all(folder.join(".cakrawala/keys")).expect("delete");
+    let mut command = place.command();
+    command.current_dir("/").arg(&link);
+    assert_eq!(place.ended(&mut command).as_deref(), Ok(expected));
+}
+
+#[test]
+fn a_link_out_of_the_project_is_no_way_around_the_question() {
+    for (step, link) in [
+        ("run = [\"cat\", \"notes\"]", "notes"),
+        (
+            "run = [\"cat\", \"lib/id_test\"]\nuses = [\"lib/\"]",
+            "lib/id_test",
+        ),
+        (
+            "run = [\"cat\", \"keys/id_test\"]\nuses = [\"keys\"]",
+            "keys",
+        ),
+    ] {
+        let run = |allow: &str| {
+            let place = Place::step(&format!("{step}\n{allow}"), &[("lib/own", "own\n")]);
+            let ssh = place.home.path().join(".ssh");
+            let target = match link {
+                "keys" => ssh,
+                _ => ssh.join("id_test"),
+            };
+            symlink(target, place.demo.folder.path().join(link)).expect("link");
+            place.run()
+        };
+        let refused = run("").expect_err("outside");
+        assert!(!refused.contains("a decoy key"), "{refused}");
+        assert!(
+            refused.contains("which is outside the project"),
+            "{refused}"
+        );
+        assert_eq!(run("allow = [\"~/.ssh\"]").as_deref(), Ok("a decoy key\n"));
+    }
+    // Without a link, but also out of the project.
+    let place = Place::step("run = [\"cat\", \"../cakrawala-test-note\"]", &[]);
+    let note = place.demo.folder.path().join("../cakrawala-test-note");
+    let _ = fs::write(&note, "a decoy key\n");
+    let refused = place.run().expect_err("outside");
+    let _ = fs::remove_file(&note);
+    assert!(
+        refused.contains("which is outside the project"),
+        "{refused}"
+    );
+}
+
+/// Programs that people install for themselves are in their home.
+#[test]
+fn programs_of_the_user_work() {
+    let place = Place::step("run = [\"own-tool\"]", &[]);
+    let tool = place.at_home(
+        "apps/tool/bin/tool",
+        "#!/bin/sh\ncat \"$(dirname \"$(readlink -f \"$0\")\")/../lib/words\"\nother\n",
+    );
+    place.at_home("apps/tool/lib/words", "from its library\n");
+    let other = place.at_home("bin/other", "#!/bin/sh\necho another\n");
+    for file in [&tool, &other] {
+        fs::set_permissions(file, fs::Permissions::from_mode(0o755)).expect("allow");
+    }
+    symlink(&tool, place.home.path().join("bin/own-tool")).expect("link");
+    let path = format!("{}:/usr/bin:/bin", place.home.path().join("bin").display());
+    let mut command = place.command();
+    // The tests are started by a program that is not in that path.
+    command.env("PATH", path);
+    assert_eq!(
+        place.ended(&mut command).as_deref(),
+        Ok("from its library\nanother\n")
+    );
+}
+
+/// An empty entry means the folder where a program starts, and that is the
+/// project. A library there would run before the walls are up.
+#[test]
+fn a_project_cannot_give_the_sandbox_a_library() {
+    let place = Place::step("run = [\"bash\", \"-c\", \"echo $LD_LIBRARY_PATH\"]", &[]);
+    let libraries = std::env::var("LD_LIBRARY_PATH").unwrap_or_default();
+    for name in [
+        "libduckdb.so",
+        "libstdc++.so.6",
+        "libgcc_s.so.1",
+        "libm.so.6",
+    ] {
+        place.demo.write(name, "");
+    }
+    let mut command = place.command();
+    command
+        .current_dir("/")
+        .arg(place.demo.folder.path())
+        .env("LD_LIBRARY_PATH", format!(":lib:{libraries}::."));
+    assert_eq!(place.ended(&mut command), Ok(format!("{libraries}\n")));
+}
+
+#[test]
+fn what_a_step_writes_into_its_home_counts_for_its_disk() {
+    let place = Place::bash(
+        "head -c 9000000 /dev/zero > ~/large; sleep 5; echo ok",
+        "limits = { disk = \"2 MB\" }",
+    );
+    let message = place.run().expect_err("too much");
+    assert!(message.contains("the limit of 2 MB"), "{message}");
+    assert_eq!(results(&place.demo), 0);
+}
+
+#[test]
+fn a_step_that_asks_for_something_else_runs_again() {
+    let place = Place::bash("echo ok", "");
+    let key = || common::keys(&place.demo, "x").expect("a key");
+    let with = |allow: &str| {
+        place.write_nodes(&format!(
+            "[nodes.x]\nrun = [\"bash\", \"step.sh\"]\ngives = \"txt\"\n{allow}\n"
+        ));
+        key()
+    };
+    let before = key();
+    let gpu = with("allow = [\"gpu\", \"/opt/a\"]");
+    assert_ne!(before, gpu);
+    assert_eq!(with("allow = [\"/opt/a/\", \"gpu\", \"gpu\"]"), gpu);
+    assert_ne!(with("allow = [\"gpu\"]"), gpu);
+    // Projects from before keep their results.
+    assert_eq!(with("allow = []"), before);
+    place.run().expect("it runs");
+    let _ = with("allow = [\"network\"]");
+    let why = common::cakrawala(&place.demo, &["why", "x"], "", true);
+    assert!(why.output.contains("`allow`"), "{}", why.output);
+}
+
+#[test]
+fn a_word_that_is_not_known_is_a_mistake_with_its_line() {
+    for (line, expected) in [
+        (
+            "allow = [\"network\", \"internet\"]",
+            "cakrawala.toml:7: `internet` in `allow` of node `x` is not known: it can be `network`, `gpu`, `everything`, or a path that starts with `/` or `~/`",
+        ),
+        (
+            "allow = [\"~/a/../b\"]",
+            "cakrawala.toml:7: `~/a/../b` in `allow` of node `x` cannot have `..` in it",
+        ),
+        (
+            "allow = [\"lib/\"]",
+            "cakrawala.toml:7: `lib/` in `allow` of node `x` is not known",
+        ),
+    ] {
+        let place = Place::bash("echo ok", line);
+        let checked = common::cakrawala(&place.demo, &["check"], "", false);
+        assert!(checked.errors.contains(expected), "{}", checked.errors);
+    }
+    let place = Place::new(
+        "[nodes.x]\ncode = \"x.sql\"\nallow = [\"network\"]\n",
+        &[("x.sql", "SELECT 1 AS a")],
+    );
+    let checked = common::cakrawala(&place.demo, &["check"], "", false);
+    let expected = "node `x` has `allow`, which needs `run` or a Python file";
+    assert!(checked.errors.contains(expected), "{}", checked.errors);
+}
+
+#[test]
+fn a_promised_path_that_is_missing_is_named() {
+    let place = Place::bash("echo ok", "allow = [\"~/none\"]");
+    let message = place.run().expect_err("missing");
+    assert!(
+        message.contains("`~/none` in `allow` cannot be found"),
+        "{message}"
+    );
+}
+
+/// The path of a program is often written into scripts.
+#[test]
+fn a_program_can_use_tmp_where_the_project_is_somewhere_else() {
+    let place = Place::bash(
+        "echo x > /tmp/cakrawala-test; cat /tmp/cakrawala-test; ls ~",
+        "",
+    );
+    let elsewhere = tempfile::tempdir_in("/var/tmp").expect("folder");
+    let project = elsewhere.path().join("project");
+    fs::rename(place.demo.folder.path(), &project)
+        .or_else(|_| {
+            let done = Command::new("cp")
+                .arg("-r")
+                .args([place.demo.folder.path(), &project])
+                .status();
+            done.map(|_| ())
+        })
+        .expect("move");
+    let approvals = cakrawala_engine::approval::Approvals::new(place.demo.home.path());
+    let loaded = cakrawala_engine::project::load(&project).expect("valid");
+    approvals.allow(&loaded).expect("approve");
+    let mut command = Command::new(common::PROGRAM);
+    command
+        .args(["run", "--out", "x"])
+        .current_dir(&project)
+        .env("CAKRAWALA_HOME", place.demo.home.path());
+    // The libraries of these tests can be in `/tmp` too.
+    let libraries = std::env::var_os("LD_LIBRARY_PATH").unwrap_or_default();
+    let mut libraries = std::env::split_paths(&libraries).map(|folder| folder.join("libduckdb.so"));
+    if let Some(duckdb) = libraries.find(|library| library.is_file()) {
+        fs::copy(duckdb, elsewhere.path().join("libduckdb.so")).expect("copy");
+        command.env("LD_LIBRARY_PATH", elsewhere.path());
+    }
+    let done = command.output().expect("start");
+    assert_eq!(
+        String::from_utf8_lossy(&done.stdout),
+        "x\ncakrawala-test\n",
+        "{done:?}"
+    );
+}
