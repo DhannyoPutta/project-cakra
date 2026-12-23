@@ -142,6 +142,11 @@ const ATTEMPTS: &[(&str, By, bool)] = &[
     ("program: its shared memory", By::View, true),
     ("program: its old kind of shared memory", By::Always, true),
     ("kernel: the store for passwords", By::Always, false),
+    (
+        "kernel: a part of the files with new marks",
+        By::Always,
+        false,
+    ),
     ("kernel: a new user namespace", By::Always, false),
     ("terminal: type into it", By::Always, true),
     (

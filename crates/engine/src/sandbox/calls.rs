@@ -48,6 +48,9 @@ const REFUSED: &[libc::c_long] = &[
     libc::SYS_pivot_root,
     libc::SYS_chroot,
     libc::SYS_open_tree,
+    // `open_tree_attr`, which is too new to have a name here. Its number is the same
+    // on every processor.
+    467,
     libc::SYS_move_mount,
     libc::SYS_fsopen,
     libc::SYS_fsconfig,

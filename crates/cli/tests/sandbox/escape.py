@@ -286,6 +286,12 @@ def _():
     checked(libc.syscall(number, 0, -4, 0))
 
 
+@attempt("kernel: a part of the files with new marks")
+def _():
+    # `open_tree_attr`, from Linux 6.15 on. It has the same number everywhere.
+    os.close(checked(libc.syscall(467, -100, b"/", 0, None, ctypes.c_size_t(0))))
+
+
 @attempt("kernel: a new user namespace")
 def _():
     in_child(lambda: checked(libc.unshare(0x10000000)))
