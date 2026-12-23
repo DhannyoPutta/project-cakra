@@ -102,10 +102,7 @@ Targets are agreed before running anything.
 
 **0.1 Is preflight honest?** Closed. It tested exact byte ranges and failed, 7 of 20 against a target of 18. That bar was stricter than a complexity score needs, so there is no second round. What it taught about DuckDB's reads feeds step 2. [Write-up](../spikes/01-preflight-honesty/README.md).
 
-**0.2 Do lazy edges work?** One query split across four nodes, compared with the hand-written version. Include a node used by two consumers and a Python node in the middle.
-- Target: bytes within 10%.
-- If it fails: every edge stores its result, and streaming is promised only inside a node.
-- Runs before 1.5, which depends on it.
+**0.2 Do lazy edges work?** Run, and missed its target: three of four chains matched hand-written SQL and one read 55% more, against a limit of 10% for all four. The agreed fallback reads far more, so what to do is open decision O3 in [DECISIONS.md](DECISIONS.md), needed before 1.5. [Write-up](../spikes/02-lazy-edges/README.md).
 
 **0.3 Do two machines cooperate?** Arrow batches over iroh between Windows and another machine on a different network, with one killed midway.
 - Target: no lost or duplicated rows.

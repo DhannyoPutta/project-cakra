@@ -2,6 +2,13 @@
 import collections, concurrent.futures, csv, http.server, json, os, re, subprocess, sys, tempfile, threading, time
 import cases
 
+DATA = """COPY (SELECT i AS id, DATE '2026-01-01' + (i // 40000)::INTEGER AS day, (hash(i) % 260)::INTEGER AS zone,
+    (hash(i + 1) % 1000000)::INTEGER AS driver, (hash(i + 2) % 9000)::INTEGER - 100 AS fare,
+    (hash(i + 3) % 1500)::INTEGER AS tip, (hash(i + 4) % 6)::INTEGER AS riders, 'note ' || hash(i + 5) AS note
+    FROM range(4000000) t(i)) TO '{folder}/trips.parquet' (FORMAT parquet, ROW_GROUP_SIZE 200000);
+    COPY (SELECT i::INTEGER AS driver, (hash(i) % 40)::INTEGER AS home, hash(i + 1) % 3 = 0 AS is_active, 'name ' || hash(i + 2) AS name
+    FROM range(1000000) t(i)) TO '{folder}/drivers.parquet' (FORMAT parquet, ROW_GROUP_SIZE 100000);"""
+
 sent = collections.Counter()
 lock = threading.Lock()
 
@@ -113,12 +120,7 @@ def main():
     started = time.time()
     with tempfile.TemporaryDirectory() as folder:
         Files.folder = folder
-        duckdb(f"""COPY (SELECT i AS id, DATE '2026-01-01' + (i // 40000)::INTEGER AS day, (hash(i) % 260)::INTEGER AS zone,
-                     (hash(i + 1) % 1000000)::INTEGER AS driver, (hash(i + 2) % 9000)::INTEGER - 100 AS fare,
-                     (hash(i + 3) % 1500)::INTEGER AS tip, (hash(i + 4) % 6)::INTEGER AS riders, 'note ' || hash(i + 5) AS note
-                   FROM range(4000000) t(i)) TO '{folder}/trips.parquet' (FORMAT parquet, ROW_GROUP_SIZE 200000);
-                   COPY (SELECT i::INTEGER AS driver, (hash(i) % 40)::INTEGER AS home, hash(i + 1) % 3 = 0 AS is_active, 'name ' || hash(i + 2) AS name
-                   FROM range(1000000) t(i)) TO '{folder}/drivers.parquet' (FORMAT parquet, ROW_GROUP_SIZE 100000);""")
+        duckdb(DATA.format(folder=folder))
         sizes = {f: os.path.getsize(f"{folder}/{f}") for f in sorted(os.listdir(folder))}
         print("  ".join(f"{f}: {n:,} bytes" for f, n in sizes.items()) + "\n")
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Files)

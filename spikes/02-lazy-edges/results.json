@@ -1,0 +1,233 @@
+{
+ "files": {
+  "drivers.parquet": 22154783,
+  "trips.parquet": 120870048
+ },
+ "results": [
+  {
+   "group": "chains",
+   "case": "filters along the chain",
+   "shared": null,
+   "split": [
+    5518496,
+    5518496
+   ],
+   "hand": [
+    5518496,
+    5518496
+   ],
+   "ratio": 1.0,
+   "same_rows": true
+  },
+  {
+   "group": "chains",
+   "case": "filter after a group",
+   "shared": null,
+   "split": [
+    3839136,
+    3839136
+   ],
+   "hand": [
+    2483360,
+    2483360
+   ],
+   "ratio": 1.546,
+   "same_rows": true
+  },
+  {
+   "group": "chains",
+   "case": "filter after a ranking",
+   "shared": null,
+   "split": [
+    7247008,
+    7247008
+   ],
+   "hand": [
+    7247008,
+    7247008
+   ],
+   "ratio": 1.0,
+   "same_rows": true
+  },
+  {
+   "group": "chains",
+   "case": "join of two files",
+   "shared": null,
+   "split": [
+    12202687,
+    12202687
+   ],
+   "hand": [
+    12202687,
+    12202687
+   ],
+   "ratio": 1.0,
+   "same_rows": true
+  },
+  {
+   "group": "shared",
+   "case": "shared, columns named",
+   "shared": "save",
+   "split": [
+    5518496,
+    5518496
+   ],
+   "hand": [
+    5518496,
+    5518496
+   ],
+   "ratio": 1.0,
+   "same_rows": true
+  },
+  {
+   "group": "shared",
+   "case": "shared, columns named",
+   "shared": "repeat",
+   "split": [
+    5518496,
+    5518496
+   ],
+   "hand": [
+    5518496,
+    5518496
+   ],
+   "ratio": 1.0,
+   "same_rows": true
+  },
+  {
+   "group": "shared",
+   "case": "shared, columns named",
+   "shared": "one",
+   "split": [
+    5518496,
+    5518496
+   ],
+   "hand": [
+    5518496,
+    5518496
+   ],
+   "ratio": 1.0,
+   "same_rows": true
+  },
+  {
+   "group": "shared",
+   "case": "shared, SELECT *",
+   "shared": "save",
+   "split": [
+    35980448,
+    35980448
+   ],
+   "hand": [
+    5518496,
+    5518496
+   ],
+   "ratio": 6.52,
+   "same_rows": true
+  },
+  {
+   "group": "shared",
+   "case": "shared, SELECT *",
+   "shared": "repeat",
+   "split": [
+    5518496,
+    5518496
+   ],
+   "hand": [
+    5518496,
+    5518496
+   ],
+   "ratio": 1.0,
+   "same_rows": true
+  },
+  {
+   "group": "shared",
+   "case": "shared, SELECT *",
+   "shared": "one",
+   "split": [
+    5518496,
+    5518496
+   ],
+   "hand": [
+    5518496,
+    5518496
+   ],
+   "ratio": 1.0,
+   "same_rows": true
+  },
+  {
+   "group": "shared",
+   "case": "shared, consumers want different days",
+   "shared": "save",
+   "split": [
+    120603808,
+    120603808
+   ],
+   "hand": [
+    6038688,
+    6038688
+   ],
+   "ratio": 19.972,
+   "same_rows": true
+  },
+  {
+   "group": "shared",
+   "case": "shared, consumers want different days",
+   "shared": "repeat",
+   "split": [
+    6038688,
+    6038688
+   ],
+   "hand": [
+    6038688,
+    6038688
+   ],
+   "ratio": 1.0,
+   "same_rows": true
+  },
+  {
+   "group": "shared",
+   "case": "shared, consumers want different days",
+   "shared": "one",
+   "split": [
+    24544416,
+    22946976
+   ],
+   "hand": [
+    6038688,
+    6038688
+   ],
+   "ratio": 4.065,
+   "same_rows": true
+  },
+  {
+   "group": "python",
+   "case": "Python, columns named",
+   "shared": null,
+   "split": [
+    754848,
+    754848
+   ],
+   "hand": [
+    754848,
+    754848
+   ],
+   "ratio": 1.0,
+   "same_rows": true
+  },
+  {
+   "group": "python",
+   "case": "Python, SELECT *",
+   "shared": null,
+   "split": [
+    6177952,
+    6177952
+   ],
+   "hand": [
+    754848,
+    754848
+   ],
+   "ratio": 8.184,
+   "same_rows": true
+  }
+ ]
+}

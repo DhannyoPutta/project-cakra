@@ -8,6 +8,16 @@ Private for now. Before switching: a trademark search for "Cakrawala" (DJKI in I
 ### O2. Contributor sign-off
 **Proposed:** require a signed-off commit (DCO) from outside contributors. A sign-off keeps their work under Apache-2.0 only. If the company should ever get different terms, contributors would have to agree to that separately, so settle this before accepting the first outside contribution.
 
+### O3. Leave edges between SQL nodes unfinished, although risk test 0.2 missed its target
+[The test](../spikes/02-lazy-edges/README.md) required all four chains to read within 10% of hand-written SQL. Three matched it exactly and one read 55% more, because of a grouping step the hand-written version did without. The fallback agreed beforehand, saving every edge, would read 12 to 49 times more than hand-written SQL on the same chains.
+
+**Proposed:** set the fallback aside and keep edges lazy.
+- Neighbouring SQL nodes run as one query.
+- A SQL node with several SQL consumers is repeated inside each of them, in the same DuckDB process. Its result is saved instead if it is marked not repeatable.
+- A result going into or out of Python is saved. `cakrawala check` warns when a node feeding Python uses `SELECT *`, which read 8 times more in the test.
+
+Settle this before step 1.5.
+
 ## Made
 
 ### D1. DuckDB is linked in development and compiled in for releases
