@@ -524,6 +524,10 @@ pub(crate) fn code(home: &Path, project_folder: &Path) -> io::Result<Option<Stri
     match Wallet::new(home, project_folder)?.look() {
         Ok(current) => Ok(Some(current.code)),
         Err(Refused::Unusable(reason)) => Err(io::Error::other(reason)),
+        // The code is in there, but only the newer one can read it.
+        Err(Refused::Newer) => Err(io::Error::other(
+            "a newer Cakrawala made the wallet of this project; update this one",
+        )),
         Err(_) => Ok(None),
     }
 }

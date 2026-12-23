@@ -34,11 +34,12 @@ pub(crate) fn code(project_folder: &Path) -> io::Result<Option<String>> {
 /// that is the same, so both go on. Otherwise the project gets a new code.
 pub(crate) fn settle(home: &Path, project_folder: &Path) -> io::Result<String> {
     if let Some(code) = code(project_folder)? {
-        let known = [
-            Approvals::new(home).code(project_folder)?,
-            wallet::code(home, project_folder)?,
-        ];
-        if known.iter().flatten().any(|known| *known == code) {
+        let is_same = |known: Option<String>| known.as_ref() == Some(&code);
+        // The approval first. If it knows the code, a wallet that nobody can read
+        // is no reason to stop.
+        if is_same(Approvals::new(home).code(project_folder)?)
+            || is_same(wallet::code(home, project_folder)?)
+        {
             return Ok(code);
         }
     }

@@ -430,6 +430,36 @@ fn a_wallet_and_an_approval_go_together() {
     wallet.take(&WORK, 1).expect("still open");
 }
 
+/// The newer wallet would be lost, because it knows only the old code.
+#[test]
+fn an_approval_keeps_the_code_of_a_newer_wallet() {
+    let demo = demo();
+    let id = demo.folder.path().join(".cakrawala/id");
+    let project = project::load(demo.folder.path()).expect("valid");
+    let approvals = Approvals::new(demo.home.path());
+    filled(&demo, GB, MINUTE);
+    let code = fs::read(&id).expect("a code");
+    let set_version = |version: i64| {
+        let db = rusqlite::Connection::open(file(&demo)).expect("open");
+        let set = db.pragma_update(None, "user_version", version);
+        set.expect("set");
+    };
+
+    set_version(2);
+    let Err(refused) = approvals.allow(&project) else {
+        panic!("it gave the project another code");
+    };
+    assert!(refused.to_string().contains("newer Cakrawala"), "{refused}");
+    assert_eq!(fs::read(&id).expect("a code"), code);
+
+    // An approval that knows the code is enough to go on.
+    set_version(1);
+    approvals.allow(&project).expect("written");
+    set_version(2);
+    approvals.allow(&project).expect("written");
+    assert_eq!(fs::read(&id).expect("a code"), code);
+}
+
 #[test]
 fn long_texts_are_cut() {
     let demo = demo();
