@@ -67,7 +67,7 @@ A column with a clock's name, such as `localtime`, makes a node count as not rep
 
 A merged query skips columns that nobody reads, so a mistake in such a column does not show until something needs it.
 
-Not built yet: nodes that repeat the same work still run in separate DuckDB processes, so a remote file is fetched once for each. Step 1.7 decides which nodes run at the same time and can put them together.
+Not built yet: nodes that repeat the same work still run in separate DuckDB processes, so a remote file is fetched once for each. This was planned for step 1.7 and is now step 1.7c.
 
 Accepted cost: a wasteful step can still read extra data, and a repeated node reads up to 1.53 times more when DuckDB cannot keep the data in memory.
 
@@ -310,3 +310,10 @@ The owner agreed to the screens, the names `--in` and `--out`, and the setting `
 **`at_once = 2`** in a step with `for_each` sets how many files it works on at the same time. It suits programs that need much memory and websites that allow few requests. Without it, Cakrawala uses half of the processor cores. Changing it does not make the step run again.
 
 **The approval of D10** is kept in the user's own data folder, together with a random code that is also written into `.cakrawala`. A different project that later sits at the same path is therefore asked about again. Data given with `--in` needs no approval, because the user chose it, unless the project also reads from the web.
+
+Known limits:
+
+- On Windows, unchanged data files are read again on every run. Rust offers no change time there that a program cannot set back, so a changed file could otherwise go unnoticed.
+- Nobody can approve a project where no one can answer, such as in CI, and an approval cannot be taken back with a command yet.
+- The first read of a large data file shows nothing on the screen.
+- `clear` asks for approval first when the project runs programs, because it has to work out which results are still in use.

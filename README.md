@@ -4,7 +4,7 @@
 
 **Think of Linux pipes, but with a UI.** Small steps that each do one job, connected so that the output of one feeds the next. It is meant to be more than a step-by-step notebook or a canvas for simple analytics.
 
-Early work. Today it can read a project and check it for mistakes. It cannot run one yet.
+Early work. Today it runs projects from the command line, with steps in SQL, in Python or as any other program. It does not grade how heavy the work is yet, and there is no UI.
 
 - [Blueprint](docs/BLUEPRINT.md): the vision
 - [Plan](docs/PLAN.md): changes to the blueprint, stack, order of work
@@ -19,7 +19,23 @@ Install [rustup](https://rustup.rs), [uv](https://docs.astral.sh/uv/), [just](ht
 just setup    # turn on the commit name check
 just doctor   # are the tools present?
 just check    # format, lint, tests, licences
-cargo run -p cakrawala -- check examples/taxi
 ```
 
 Start the program with `just` or `cargo run`. A development binary does not find DuckDB when run directly.
+
+## Try it
+
+```sh
+cargo run -p cakrawala -- run examples/cafe           # the first time it asks about the programs it runs
+cargo run -p cakrawala -- run examples/cafe           # nothing changed, so nothing runs
+cargo run -p cakrawala -- why chart examples/cafe     # what changed since the last run
+cargo run -p cakrawala -- log chart examples/cafe     # everything the step printed
+```
+
+A project also works as one part of a pipe. `--in` hands it data and `--out` prints a result:
+
+```sh
+cat may.csv | cakrawala run --in trips --out by_zone | sort
+```
+
+`cakrawala help` lists the other commands.
