@@ -300,8 +300,8 @@ struct Reader<'a> {
     plan: Plan,
     /// What each `WITH` gives, by its number.
     with: HashMap<String, Rows>,
-    /// Whatever is below ends as soon as so many rows are there.
-    enough: Option<f64>,
+    /// The parts that see one row after the other, up to where it is now.
+    passing: Vec<usize>,
     /// How many rows went into the last `unnest`.
     before_unnest: f64,
 }
@@ -325,7 +325,7 @@ pub(super) fn follow(
             fields: Vec::new(),
         },
         with: HashMap::new(),
-        enough: None,
+        passing: Vec::new(),
         before_unnest: f64::INFINITY,
     };
     for operation in plan {
@@ -371,6 +371,24 @@ impl Reader<'_> {
         });
     }
 
+    /// The same for functions that see one row after the other, so that a `LIMIT`
+    /// further up can end them early.
+    fn extra_in_passing(&mut self, each: f64, rows: f64, power: u32) {
+        let place = self.plan.parts.len();
+        self.extra(Kind::Compute, each, rows, power);
+        self.passing.extend(place..self.plan.parts.len());
+    }
+
+    /// Only this part of the rows is needed.
+    fn stop_after(&mut self, part: f64) {
+        for place in &self.passing {
+            let known = &mut self.plan.parts[*place];
+            let rows = (known.rows * part).max(AT_ONCE).min(known.rows);
+            known.amount.extra *= rows / known.rows;
+            known.rows = rows;
+        }
+    }
+
     fn sort(&mut self, rows: &Rows) {
         self.extra(Kind::Sort, cost::sort(&rows.fields), rows.count, rows.power);
     }
@@ -388,12 +406,6 @@ impl Reader<'_> {
 
     fn after(&mut self, operation: &Operation) -> Rows {
         let name = &operation.name[..];
-        let enough = self.enough.take();
-        self.enough = match name {
-            "LIMIT" | "STREAMING_LIMIT" => operation.limit().or(enough),
-            "PROJECTION" | "FILTER" => enough,
-            _ => None,
-        };
         // The first part of a `WITH` has to be known before the second.
         let mut children = Vec::new();
         for (position, child) in operation.children.iter().enumerate() {
@@ -406,8 +418,9 @@ impl Reader<'_> {
             }
             children.push(rows);
         }
-        self.enough = enough;
-        let in_time = |rows: f64| enough.map_or(rows, |enough| rows.min(enough.max(AT_ONCE)));
+        if !matches!(name, "PROJECTION" | "FILTER" | "LIMIT" | "STREAMING_LIMIT") {
+            self.passing.clear();
+        }
         let most = children.iter().map(|rows| rows.count).fold(0.0, f64::max);
         let power = children.iter().map(|rows| rows.power).max().unwrap_or(0);
         // How many rows DuckDB expects, if as many go in as we expect.
@@ -430,7 +443,7 @@ impl Reader<'_> {
                     true => children[0].count.min(self.before_unnest),
                     false => children[0].count,
                 };
-                self.extra(Kind::Compute, each, in_time(rows), power);
+                self.extra_in_passing(each, rows, power);
                 let guess = self.guess(&children[0]);
                 let fields = items.into_iter().map(|item| guess.item(item));
                 Rows {
@@ -444,17 +457,13 @@ impl Reader<'_> {
                 let guess = self.guess(&children[0]);
                 let kept = guess.filter(text.into_iter());
                 let count = guess.rows * kept.part;
-                let looked_at = enough.map_or(f64::INFINITY, |enough| {
-                    (enough / kept.part.max(1e-9)).max(AT_ONCE)
-                });
                 let rows = Rows {
                     count,
                     power,
                     theirs: None,
                     fields: guess.after(&kept, count),
                 };
-                let before = guess.rows.min(looked_at);
-                self.extra(Kind::Compute, each, before, power);
+                self.extra_in_passing(each, children[0].count, power);
                 rows
             }
             name if name.ends_with("GROUP_BY") && children.len() == 1 => {
@@ -500,9 +509,16 @@ impl Reader<'_> {
                 if name == "PIECEWISE_MERGE_JOIN" || name == "IE_JOIN" {
                     children.iter().for_each(|rows| self.sort(rows));
                 }
-                let mut conditions = operation.list("Conditions");
-                conditions.extend(operation.text("Condition"));
-                let each = self.cost(&both(&children), &conditions);
+                // It calculates the sides of `<` and the like once for each row,
+                // and any other condition for each pair.
+                let both = both(&children);
+                let conditions = operation.list("Conditions").into_iter();
+                let (mut for_pairs, sides): (Vec<_>, Vec<_>) =
+                    conditions.partition(|text| is_in_brackets(text));
+                for_pairs.extend(operation.text("Condition"));
+                let each = self.cost(&both, &sides);
+                self.extra(Kind::Compute, each, most, power);
+                let each = self.cost(&both, &for_pairs);
                 self.extra(Kind::Compute, each, pairs, power);
                 self.join(operation, &children, power)
             }
@@ -550,12 +566,13 @@ impl Reader<'_> {
             "TOP_N" | "LIMIT" | "STREAMING_LIMIT" => {
                 let child = children.into_iter().next().unwrap_or_default();
                 if let ("TOP_N", Some(limit)) = (name, operation.limit()) {
-                    let each = cost::first(limit, &child.fields);
-                    self.extra(Kind::Compute, each, child.count, power);
+                    let (kind, each) = cost::first(limit, &child.fields);
+                    self.extra(kind, each, child.count, power);
                 }
                 match operation.limit() {
                     Some(limit) => {
                         let count = limit.min(child.count);
+                        self.stop_after(count / child.count.max(1.0));
                         Rows {
                             count,
                             power: 0,
@@ -595,6 +612,7 @@ impl Reader<'_> {
             "UNNEST" if first_few(&children).is_some() => {
                 let child = children.into_iter().next().unwrap_or_default();
                 let few = first_few(std::slice::from_ref(&child)).unwrap_or(1.0);
+                self.before_unnest = child.count;
                 Rows {
                     count: child.count * few,
                     ..child
@@ -955,6 +973,25 @@ fn single(item: &str) -> Field {
 }
 
 /// Both sides of a join, for conditions that use columns of both.
+/// Whether all of it is in one pair of brackets, as in `(f(a, b) < 5)` and not in
+/// `(a + 1) < (b + 1)`. DuckDB writes a condition like that if it needs both
+/// rows for one side of it.
+fn is_in_brackets(text: &str) -> bool {
+    let (mut depth, mut quote) = (0, None);
+    let mut ends = text.char_indices().filter_map(|(place, letter)| {
+        match (quote, letter) {
+            (Some(open), _) if open == letter => quote = None,
+            (Some(_), _) => {}
+            (None, '\'' | '"') => quote = Some(letter),
+            (None, '(') => depth += 1,
+            (None, ')') => depth -= 1,
+            _ => {}
+        }
+        (depth == 0).then_some(place)
+    });
+    text.starts_with('(') && ends.next() == Some(text.len() - 1)
+}
+
 fn both(children: &[Rows]) -> Rows {
     Rows {
         count: children.iter().map(|rows| rows.count).sum(),

@@ -6,7 +6,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError, mpsc};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use duckdb::Connection;
@@ -273,63 +275,85 @@ impl File {
     }
 }
 
-/// Tables of which some values were looked at too. There is one for each set of
-/// columns, so what a step gets does not depend on the other steps.
+/// What the values of each column are like. A column is looked at once, for all
+/// steps that need it.
 #[derive(Default)]
-pub(super) struct Learned(Mutex<HashMap<Wanted, Arc<Lesson>>>);
+pub(super) struct Learned {
+    tables: Mutex<HashMap<String, Lesson>>,
+    changed: Condvar,
+    looks: AtomicUsize,
+}
 
-/// The name of a source, and columns of it.
-type Wanted = (String, Vec<usize>);
-
+#[derive(Default)]
 struct Lesson {
-    number: usize,
-    table: OnceLock<Arc<Table>>,
+    /// Those whose values were looked at, also if that did not work.
+    known: HashMap<usize, Stat>,
+    /// Whether a thread looks at some now.
+    is_busy: bool,
 }
 
 impl Learned {
-    /// Finds out what the values of these columns are like, until the time is
-    /// over. If it does not work, less is known.
+    /// The table with what the values of these columns are like, as far as that
+    /// can be found out until the time is over. What other steps found out about
+    /// other columns is left out, because it depends on who came first.
     pub fn get(
         &self,
         duckdb: &Connection,
         source: &Source,
         table: &Arc<Table>,
-        columns: Vec<usize>,
+        columns: &[usize],
         until: Instant,
     ) -> Arc<Table> {
         if columns.is_empty() || matches!(table.place, Place::Nowhere) {
             return Arc::clone(table);
         }
-        let lesson = {
-            let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-            let number = all.len();
-            let lesson = all.entry((name_of(source), columns.clone()));
-            Arc::clone(lesson.or_insert_with(|| {
-                Arc::new(Lesson {
-                    number,
-                    table: OnceLock::new(),
-                })
-            }))
-        };
-        // Another step that needs the same waits here.
-        let learned = lesson.table.get_or_init(|| {
-            let mut table = Table::clone(table);
-            let looked = format!("\"looked {}\"", lesson.number);
-            learn_until(duckdb, &mut table, &columns, &looked, until);
-            Arc::new(table)
-        });
-        Arc::clone(learned)
+        let name = name_of(source);
+        let mut tables = self.tables.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            let lesson = tables.entry(name.clone()).or_default();
+            let missing = columns.iter().filter(|one| !lesson.known.contains_key(one));
+            let missing: Vec<usize> = missing.copied().collect();
+            let left = until.saturating_duration_since(Instant::now());
+            if missing.is_empty() || left.is_zero() {
+                let mut table = Table::clone(table);
+                for place in columns {
+                    if let Some(stat) = lesson.known.get(place) {
+                        table.columns[*place].stat = stat.clone();
+                    }
+                }
+                return Arc::new(table);
+            }
+            if lesson.is_busy {
+                let waited = self.changed.wait_timeout(tables, left);
+                tables = waited.unwrap_or_else(PoisonError::into_inner).0;
+                continue;
+            }
+            lesson.is_busy = true;
+            let look = self.looks.fetch_add(1, Ordering::Relaxed);
+            let looked = format!("\"looked {look}\"");
+            drop(tables);
+            let mut learned = Table::clone(table);
+            let done = learn_until(duckdb, &mut learned, &missing, &looked, until);
+            tables = self.tables.lock().unwrap_or_else(PoisonError::into_inner);
+            let lesson = tables.entry(name.clone()).or_default();
+            for place in done {
+                let stat = learned.columns[place].stat.clone();
+                lesson.known.insert(place, stat);
+            }
+            lesson.is_busy = false;
+            self.changed.notify_all();
+        }
     }
 }
 
+/// Returns the columns that it got to.
 fn learn_until(
     duckdb: &Connection,
     table: &mut Table,
     columns: &[usize],
     looked: &str,
     until: Instant,
-) {
-    // Of several columns, the ones it gets to in time are known.
+) -> Vec<usize> {
     let handle = duckdb.interrupt_handle();
     let (done, waits) = mpsc::channel::<()>();
     std::thread::scope(|scope| {
@@ -341,9 +365,18 @@ fn learn_until(
                 wait = Duration::from_millis(50);
             }
         });
-        let _ = learn(duckdb, table, columns, looked, until);
+        let known = learn(duckdb, table, columns, looked, until);
         drop(done);
-    });
+        // Anything but the time that is over would happen again.
+        let is_late = Instant::now() >= until;
+        known.unwrap_or_else(|_| {
+            if is_late {
+                Vec::new()
+            } else {
+                columns.to_vec()
+            }
+        })
+    })
 }
 
 fn problem(error: io::Error) -> Failure {
@@ -636,12 +669,27 @@ impl Cut {
     }
 }
 
+/// Every folder that was made, to delete those that are left at the end.
+static FOLDERS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Has to come before this process is ended early, because the folders are only
+/// deleted by themselves when the work on them is done.
+pub(super) fn delete_folders() {
+    let folders = FOLDERS.lock().unwrap_or_else(PoisonError::into_inner);
+    for folder in folders.iter() {
+        let _ = std::fs::remove_dir_all(folder);
+    }
+}
+
 /// A temporary folder that nobody else on this computer can look into.
 fn private_folder() -> io::Result<tempfile::TempDir> {
     let mut builder = tempfile::Builder::new();
     #[cfg(unix)]
     builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
-    builder.tempdir()
+    let mut folders = FOLDERS.lock().unwrap_or_else(PoisonError::into_inner);
+    let folder = builder.tempdir()?;
+    folders.push(folder.path().to_owned());
+    Ok(folder)
 }
 
 /// Cuts pieces out of a large file. They start and end where a line does.
@@ -818,37 +866,35 @@ struct Seen {
     piece: Option<f64>,
 }
 
-/// Looks at some rows, and keeps them in a table called `looked`.
+/// Looks at some rows, and keeps them in a table called `looked`. Returns the
+/// columns that it got to in time.
 fn learn(
     duckdb: &Connection,
     table: &mut Table,
-    wanted: &[usize],
+    columns: &[usize],
     looked: &str,
     until: Instant,
-) -> Result<(), Failure> {
-    let wanted = wanted.iter().copied().filter(|place| {
-        let column = &table.columns[*place];
-        // All of those are different, more or less.
-        column.width() <= LARGE_VALUE
-    });
-    let wanted: Vec<usize> = wanted.collect();
+) -> Result<Vec<usize>, Failure> {
     let is_late = || Instant::now() >= until;
-    if wanted.is_empty() || is_late() {
-        return Ok(());
+    // All of the large ones are different, more or less.
+    let is_large = |place: &usize| table.columns[*place].width() > LARGE_VALUE;
+    let (mut known, wanted): (Vec<usize>, Vec<usize>) =
+        columns.iter().partition(|one| is_large(one));
+    if wanted.is_empty() {
+        return Ok(known);
     }
     let names = wanted.iter().map(|place| format!("c{place}"));
     let names = names.collect::<Vec<_>>().join(", ");
     let theirs = wanted.iter().map(|place| name(&table.columns[*place].name));
     let theirs = theirs.collect::<Vec<_>>().join(", ");
     let (from, is_ours) = match &table.place {
-        Place::Nowhere => return Ok(()),
+        Place::Nowhere => return Ok(columns.to_vec()),
         Place::Pieces(pieces) => (pieces.clone(), false),
         Place::Parquet(from) => {
             let from = format!("{}, file_row_number = true)", from.trim_end_matches(')'));
-            let each = wanted
-                .iter()
-                .map(|place| table.columns[*place].width())
-                .sum();
+            // The same rows for all columns, whichever are wanted.
+            let widths = table.columns.iter().map(Column::width);
+            let each = widths.filter(|width| *width <= LARGE_VALUE).sum();
             let pieces = pieces(&table.groups, table.rows, rows_in_piece(each));
             (pick(&from, "file_row_number", &pieces, &theirs), true)
         }
@@ -869,17 +915,18 @@ fn learn(
     let seen_rows = count(duckdb, &from)?;
     if seen_rows < 1.0 {
         // Then these rows say nothing about the others.
-        return Ok(());
+        return Ok(columns.to_vec());
     }
     let pieces = count(duckdb, &format!("(SELECT DISTINCT piece FROM {from})"))?;
     for place in wanted {
         let column = &mut table.columns[place];
-        let seen = match ask(duckdb, &from, place, column) {
-            Ok(seen) => seen,
-            Err(_) if is_late() => break,
-            // The other columns can still work.
-            Err(_) => continue,
-        };
+        let seen = ask(duckdb, &from, place, column);
+        if seen.is_err() && is_late() {
+            break;
+        }
+        known.push(place);
+        // The other columns can still work.
+        let Ok(seen) = seen else { continue };
         let empty = 1.0 - seen.filled / seen_rows;
         let rows = table.rows * (1.0 - empty);
         let mut distinct = distinct(rows, seen.filled, seen.different, seen.piece, pieces);
@@ -903,7 +950,7 @@ fn learn(
             is_even: false,
         };
     }
-    Ok(())
+    Ok(known)
 }
 
 /// If the rows of a file are in the order of a column, the ranges of its parts

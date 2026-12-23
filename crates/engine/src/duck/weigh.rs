@@ -99,8 +99,8 @@ pub(super) fn one(
         let same = step.inputs.iter().zip(&needed);
         let same = same.filter(|(other, _)| other.source == input.source);
         let columns: BTreeSet<usize> = same.flat_map(|(_, needed)| needed).copied().collect();
-        let columns = columns.into_iter().take(MOST_COLUMNS).collect();
-        *table = learned.get(looker, &input.source, table, columns, until);
+        let columns: Vec<usize> = columns.into_iter().take(MOST_COLUMNS).collect();
+        *table = learned.get(looker, &input.source, table, &columns, until);
     }
 
     let inputs = tables.iter().zip(stand_ins).zip(&needed);

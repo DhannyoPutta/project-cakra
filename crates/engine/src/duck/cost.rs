@@ -8,6 +8,7 @@
 use serde_json::Value;
 
 use super::guess::{Field, Guess, arguments, column};
+use crate::complexity::Kind;
 
 /// Putting one row in order.
 const SORT: f64 = 150.0;
@@ -35,10 +36,10 @@ pub(super) fn sort(fields: &[Field]) -> f64 {
 }
 
 /// For each row, when only the first ones are wanted.
-pub(super) fn first(limit: f64, fields: &[Field]) -> f64 {
+pub(super) fn first(limit: f64, fields: &[Field]) -> (Kind, f64) {
     match limit <= FEW {
-        true => 5.0,
-        false => sort(fields),
+        true => (Kind::Compute, 5.0),
+        false => (Kind::Sort, sort(fields)),
     }
 }
 

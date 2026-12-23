@@ -247,10 +247,8 @@ impl<'a> Crew<'a> {
             }
         }
         if state.given_up() > 0 {
-            // Pieces of large files are in temporary folders until then. The
-            // engine asks again for the steps without an answer.
-            state.files.clear();
-            process::exit(1);
+            // The engine asks again for the steps without an answer.
+            end();
         }
     }
 }
@@ -286,6 +284,11 @@ impl State {
 /// Without this thread the others could wait forever.
 fn or_end(work: impl FnOnce()) {
     if catch_unwind(AssertUnwindSafe(work)).is_err() {
-        process::exit(1);
+        end();
     }
+}
+
+fn end() {
+    look::delete_folders();
+    process::exit(1);
 }

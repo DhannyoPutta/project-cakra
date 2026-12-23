@@ -327,6 +327,82 @@ fn sorting_functions_and_saving_count_extra() {
     assert_eq!(extra("SELECT a FROM t", Kind::TextFile, &inputs), 5.0 * 8.0);
 }
 
+/// DuckDB can stop early, and calculates each side of `<` only once.
+#[test]
+fn functions_count_for_the_rows_they_see() {
+    let folder = tempfile::tempdir().expect("folder");
+    let file = path(folder.path(), "t.parquet");
+    duckdb(&format!(
+        "COPY (SELECT i AS a, 'text ' || i AS b, hash(i) % 1000 AS c FROM range(300000) _(i)) TO '{file}'"
+    ));
+    let inputs = [("t", Source::Parquet(file))];
+    let rows = |sql: &str, kind: Kind| -> f64 {
+        let parts = weigh_one(sql, &inputs).parts.into_iter();
+        let parts = parts.filter(|part| part.kind == kind);
+        parts.map(|part| part.rows).fold(0.0, f64::max)
+    };
+    let lower = |rest: &str| {
+        rows(
+            &format!("SELECT * FROM (SELECT lower(b) AS x, c FROM t{rest}"),
+            Kind::Compute,
+        )
+    };
+    assert_eq!(lower(")"), 300e3);
+    // The smaller one of two limits counts.
+    assert_eq!(lower(" LIMIT 90000) LIMIT 5"), 2048.0);
+    // It needs more than 20,000 rows to find as many that are kept.
+    let kept = lower(" WHERE random() < 2) WHERE x || random() > 'text 5' LIMIT 20000");
+    assert!((30e3..=300e3).contains(&kept), "{kept}");
+    let sides = rows(
+        "SELECT * FROM t x JOIN t y ON lower(x.b) < y.b",
+        Kind::Compute,
+    );
+    assert!(sides <= 600e3, "{sides}");
+    let pairs = "SELECT * FROM t x JOIN t y ON x.a <> y.a AND levenshtein(x.b, y.b) < 5";
+    assert_eq!(rows(pairs, Kind::Compute), 9e10);
+    // Only a few rows are kept without sorting.
+    assert_eq!(rows("SELECT * FROM t ORDER BY b LIMIT 10", Kind::Sort), 0.0);
+    assert_eq!(
+        rows("SELECT * FROM t ORDER BY b LIMIT 50000", Kind::Sort),
+        300e3
+    );
+}
+
+/// Each step gets as good an estimate as if it were alone, however many there
+/// are and whatever they look at.
+#[test]
+fn many_steps_on_one_wide_file_are_all_estimated() {
+    let folder = tempfile::tempdir().expect("folder");
+    let file = path(folder.path(), "wide.parquet");
+    let columns: Vec<String> = (0..10)
+        .map(|n| format!("repeat('some words ', 12) || (i + {n}) % 100 AS c{n}"))
+        .collect();
+    duckdb(&format!(
+        "COPY (SELECT {} FROM range(100000) _(i)) TO '{file}'",
+        columns.join(", ")
+    ));
+    let inputs = [("wide", Source::Parquet(file))];
+    let steps: Vec<Step> = (0..45)
+        .map(|n| {
+            let skipped = [n % 10, (n / 10 + n + 1) % 10];
+            let kept = (0..10).filter(|column| !skipped.contains(column));
+            let kept: Vec<String> = kept.map(|column| format!("c{column}")).collect();
+            let sql = format!(
+                "SELECT {} FROM wide WHERE {} LIKE '%7'",
+                kept.join(", "),
+                kept[0]
+            );
+            step(&format!("s{n}"), &sql, &inputs)
+        })
+        .collect();
+    for (step, work) in steps.iter().zip(weigh(&steps)) {
+        let parts = work.expect("known").parts;
+        let saved = parts.iter().find(|part| part.kind == Kind::Save);
+        let rows = saved.expect("saved").rows;
+        assert!((8e3..12e3).contains(&rows), "{}: {rows}", step.sql);
+    }
+}
+
 /// Finding equal rows is quick as long as there are few different ones.
 #[test]
 fn many_groups_count_more_than_few() {
