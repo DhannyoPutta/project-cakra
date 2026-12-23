@@ -214,6 +214,29 @@ fn a_file_that_failed_is_named_next_to_the_limit() {
     assert!(ended.errors.contains("\n  broken\n"), "{}", ended.errors);
 }
 
+/// The next run would otherwise take it for one of the files.
+#[test]
+fn what_a_stopped_program_left_next_to_its_input_is_named() {
+    let step = script(
+        "echo half > \"$1.half\"\nsleep 600\n",
+        "'half' | Set-Content \"$($args[0]).half\"\nStart-Sleep 600\n",
+    );
+    let time = if cfg!(windows) { "5 s" } else { "1 s" };
+    let demo = Demo::new(
+        &format!(
+            "[nodes.s]\ndata = \"s/\"\n\
+             [nodes.x]\nrun = [{}, \"{{s}}\"]\ninputs = [\"s\"]\nfor_each = \"s\"\n\
+             gives = \"txt\"\nlimits = {{ time = \"{time}\" }}\n",
+            step.run
+        ),
+        &[("s/a", "a"), step.file],
+    );
+    let ended = run(&demo);
+    let message = format!("\nx: {}\n", TOO_LONG.replace("1 s", time));
+    assert!(ended.errors.contains(&message), "{}", ended.errors);
+    assert!(ended.errors.contains("a.half"), "{}", ended.errors);
+}
+
 const BIG_SORT: &str = "SELECT hash(i) AS h, i::VARCHAR AS s FROM range(60000000) t(i) ORDER BY h";
 /// Has to be in memory as a whole.
 const BIG_LIST: &str = "SELECT length(list(i ORDER BY hash(i))) AS n FROM range(100000000) t(i)";

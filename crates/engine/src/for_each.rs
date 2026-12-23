@@ -165,8 +165,13 @@ impl Run<'_> {
             ended_early = self.budget.check().err();
         }
         if failed.is_empty()
-            && let Some(failure) = ended_early
+            && let Some(mut failure) = ended_early
         {
+            if failure.why != Why::Stopped
+                && let Err(changed) = unchanged
+            {
+                failure.message += &format!("\n{changed}");
+            }
             return Err(failure);
         }
         let more = failed.len().saturating_sub(SHOWN);
