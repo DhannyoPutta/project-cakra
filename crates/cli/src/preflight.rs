@@ -520,7 +520,11 @@ fn table(found: &Preflight<'_>, load: &Load<'_>) -> String {
             (*name).to_owned(),
             work.amount().grade().to_string(),
             rows(work),
-            work.columns.to_string(),
+            // A database does not say it.
+            match work.columns {
+                0 => "-".to_owned(),
+                columns => columns.to_string(),
+            },
             amount(work.amount()),
             size(work.amount().weight()),
             work.shares()
