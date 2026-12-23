@@ -502,9 +502,9 @@ impl Reader<'_> {
                 // One row on one side only adds a column to the other. A table
                 // with one row today can have more tomorrow.
                 let is_one = |rows: &Rows| rows.power == 0 && rows.count <= 1.0;
-                let power = children.iter().map(|rows| rows.power).sum();
+                let power_of_pairs = children.iter().map(|rows| rows.power).sum();
                 if !children.iter().any(is_one) {
-                    self.pairs(pairs, power, most);
+                    self.pairs(pairs, power_of_pairs, most);
                 }
                 if name == "PIECEWISE_MERGE_JOIN" || name == "IE_JOIN" {
                     children.iter().for_each(|rows| self.sort(rows));
@@ -513,14 +513,14 @@ impl Reader<'_> {
                 // and any other condition for each pair.
                 let both = both(&children);
                 let conditions = operation.list("Conditions").into_iter();
-                let (mut for_pairs, sides): (Vec<_>, Vec<_>) =
-                    conditions.partition(|text| is_in_brackets(text));
+                let (sides, mut for_pairs): (Vec<_>, Vec<_>) =
+                    conditions.partition(|text| has_two_sides(text));
                 for_pairs.extend(operation.text("Condition"));
                 let each = self.cost(&both, &sides);
                 self.extra(Kind::Compute, each, most, power);
                 let each = self.cost(&both, &for_pairs);
-                self.extra(Kind::Compute, each, pairs, power);
-                self.join(operation, &children, power)
+                self.extra(Kind::Compute, each, pairs, power_of_pairs);
+                self.join(operation, &children, power_of_pairs)
             }
             "ORDER_BY" => {
                 let rows = children.into_iter().next().unwrap_or_default();
@@ -572,7 +572,10 @@ impl Reader<'_> {
                 match operation.limit() {
                     Some(limit) => {
                         let count = limit.min(child.count);
-                        self.stop_after(count / child.count.max(1.0));
+                        // It never stops early if it finds too few.
+                        if limit < child.count {
+                            self.stop_after(limit / child.count);
+                        }
                         Rows {
                             count,
                             power: 0,
@@ -839,7 +842,7 @@ impl Reader<'_> {
         if !is_all_with_all && count > left.count + right.count {
             let (bytes, columns) = self.widest;
             self.plan.parts.push(Part {
-                kind: Kind::Through,
+                kind: Kind::Match,
                 amount: Amount {
                     bytes: (count * bytes).min(MOST),
                     values: (count * columns).min(MOST),
@@ -972,13 +975,22 @@ fn single(item: &str) -> Field {
     }
 }
 
-/// Both sides of a join, for conditions that use columns of both.
-/// Whether all of it is in one pair of brackets, as in `(f(a, b) < 5)` and not in
-/// `(a + 1) < (b + 1)`. DuckDB writes a condition like that if it needs both
-/// rows for one side of it.
-fn is_in_brackets(text: &str) -> bool {
+/// Whether it compares something of one row with something of the other, as in
+/// `(a + 1) < (b + 1)`. If a condition needs both rows for one side of it, DuckDB
+/// writes `(f(a, b) < 5)` or `f(a, b)`.
+fn has_two_sides(text: &str) -> bool {
+    const COMPARISONS: [&str; 8] = [
+        " = ",
+        " != ",
+        " < ",
+        " > ",
+        " <= ",
+        " >= ",
+        " IS DISTINCT FROM ",
+        " IS NOT DISTINCT FROM ",
+    ];
     let (mut depth, mut quote) = (0, None);
-    let mut ends = text.char_indices().filter_map(|(place, letter)| {
+    text.char_indices().any(|(place, letter)| {
         match (quote, letter) {
             (Some(open), _) if open == letter => quote = None,
             (Some(_), _) => {}
@@ -987,11 +999,12 @@ fn is_in_brackets(text: &str) -> bool {
             (None, ')') => depth -= 1,
             _ => {}
         }
-        (depth == 0).then_some(place)
-    });
-    text.starts_with('(') && ends.next() == Some(text.len() - 1)
+        let is_outside = depth == 0 && quote.is_none();
+        is_outside && COMPARISONS.iter().any(|it| text[place..].starts_with(it))
+    })
 }
 
+/// Both sides of a join, for conditions that use columns of both.
 fn both(children: &[Rows]) -> Rows {
     Rows {
         count: children.iter().map(|rows| rows.count).sum(),

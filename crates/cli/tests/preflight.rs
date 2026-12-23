@@ -360,12 +360,40 @@ fn functions_count_for_the_rows_they_see() {
     assert!(sides <= 600e3, "{sides}");
     let pairs = "SELECT * FROM t x JOIN t y ON x.a <> y.a AND levenshtein(x.b, y.b) < 5";
     assert_eq!(rows(pairs, Kind::Compute), 9e10);
+    // A function that sees both rows has no side of its own.
+    let pairs = "SELECT * FROM t x JOIN t y ON x.a <> y.a AND regexp_matches(x.b, y.b)";
+    assert_eq!(rows(pairs, Kind::Compute), 9e10);
+    // If fewer rows come out than the limit, all of them have to be looked at.
+    let few = "SELECT * FROM t WHERE lower(b) = 'x' AND upper(b) = 'Y' LIMIT 5";
+    assert_eq!(rows(few, Kind::Compute), 300e3);
     // Only a few rows are kept without sorting.
     assert_eq!(rows("SELECT * FROM t ORDER BY b LIMIT 10", Kind::Sort), 0.0);
     assert_eq!(
         rows("SELECT * FROM t ORDER BY b LIMIT 50000", Kind::Sort),
         300e3
     );
+}
+
+#[test]
+fn the_parts_of_a_join_have_their_own_kind_and_growth() {
+    let (_folder, inputs) = tables();
+    let growth = |sql: &str, kind: Kind| {
+        let parts = weigh_one(sql, &inputs).parts.into_iter();
+        let parts = parts.filter(|part| part.kind == kind);
+        parts.map(|part| part.growth.power).max()
+    };
+    // `lower` runs once for each row, and only the comparing for each pair.
+    let sides = "SELECT * FROM t x JOIN t y ON lower(x.b) < lower(y.b)";
+    assert_eq!(growth(sides, Kind::Compute), Some(1));
+    assert_eq!(growth(sides, Kind::Pairs), Some(2));
+
+    // Far more rows come out than go in. That is no reading.
+    let many = "SELECT x.x + y.x AS z FROM (SELECT a % 2 AS k, x FROM u) x \
+                JOIN (SELECT a % 2 AS k, x FROM u) y USING (k)";
+    let parts = weigh_one(many, &inputs).parts;
+    let read = parts.iter().filter(|part| part.kind == Kind::Through);
+    let read = read.map(|part| part.amount.values).fold(0.0, f64::max);
+    assert!(read <= 10e3, "{read}");
 }
 
 /// Each step gets as good an estimate as if it were alone, however many there
