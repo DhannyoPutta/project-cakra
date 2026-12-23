@@ -8,6 +8,7 @@ use std::thread;
 use std::time::Duration;
 
 use super::{Reply, Request};
+use crate::minder;
 use crate::run::{Engine, Failure, Job};
 
 /// The only environment variables a worker gets, so passwords and tokens that
@@ -76,7 +77,9 @@ impl Duck {
             .iter()
             .chain(extra)
             .filter_map(|name| Some((name, std::env::var_os(name)?)));
-        Command::new(&self.program)
+        let mut command = Command::new(&self.program);
+        minder::alone(&mut command);
+        command
             .arg("worker")
             .env_clear()
             .envs(allowed)

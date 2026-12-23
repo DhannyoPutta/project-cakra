@@ -11,6 +11,8 @@ use std::time::Duration;
 
 use process_wrap::std::{ChildWrapper, CommandWrap};
 
+use crate::minder;
+
 /// The environment variables a command gets. Passwords and tokens that happen
 /// to be set stay out, and a result cannot quietly depend on anything else.
 const ENVIRONMENT: &[&str] = &[
@@ -106,6 +108,8 @@ impl Program<'_> {
         let mut child = self
             .start()
             .map_err(|error| format!("could not start it: {error}"))?;
+        // Until it is certain that nothing is left.
+        let _minded = minder::mind(child.id());
         let ended = wait(&mut *child, stop);
         // What is still running now was left behind by the program.
         let _ = child.start_kill();
@@ -147,7 +151,11 @@ impl Program<'_> {
         #[cfg(unix)]
         command.wrap(process_wrap::std::ProcessGroup::leader());
         #[cfg(windows)]
-        command.wrap(process_wrap::std::JobObject);
+        command
+            .wrap(process_wrap::std::JobObject)
+            // Also ends everything when we crash.
+            .wrap(process_wrap::std::KillOnDrop)
+            .wrap(process_wrap::std::CreationFlags(minder::NEW_GROUP));
         command.spawn()
     }
 }

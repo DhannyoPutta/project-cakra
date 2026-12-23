@@ -18,6 +18,9 @@ tempfile.workspace = true
 toml_edit.workspace = true
 which.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+nix.workspace = true
+
 [features]
 # Compiles DuckDB into the binary. Slow; used for release builds only.
 bundled = ["duckdb/bundled", "duckdb/icu", "duckdb/json", "duckdb/parquet"]

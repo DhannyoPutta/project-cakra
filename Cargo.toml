@@ -16,7 +16,9 @@ blake3 = "1.8"
 clap = { version = "4.6", features = ["derive"] }
 # The version encodes DuckDB's own: 1.20001.x is DuckDB 2.0.1.
 duckdb = "~1.20001.0"
-process-wrap = { version = "11.1", default-features = false, features = ["std", "process-group", "job-object"] }
+# The version that `process-wrap` has anyway.
+nix = { version = "0.32", features = ["signal"] }
+process-wrap = { version = "11.1", default-features = false, features = ["std", "process-group", "job-object", "kill-on-drop", "creation-flags"] }
 # Its own SQLite, so nothing has to be installed.
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }

@@ -10,6 +10,7 @@ mod graph;
 pub mod ledger;
 mod manifest;
 mod merge;
+pub mod minder;
 mod problem;
 mod program;
 pub mod project;

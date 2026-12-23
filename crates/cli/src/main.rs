@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use cakrawala_engine::duck;
+use cakrawala_engine::minder;
 use cakrawala_engine::project::{self, Input, Kind};
 use clap::{Parser, Subcommand};
 
@@ -26,6 +27,9 @@ enum Command {
     /// Runs one job for the engine, which starts this itself
     #[command(hide = true)]
     Worker,
+    /// Ends the programs of steps if Cakrawala crashes
+    #[command(hide = true)]
+    Minder,
 }
 
 fn main() -> ExitCode {
@@ -33,6 +37,7 @@ fn main() -> ExitCode {
         Command::Check { folder } => check(&folder),
         Command::Doctor => doctor(),
         Command::Worker => return duck::worker::main(),
+        Command::Minder => return minder::main(),
     };
     if healthy {
         ExitCode::SUCCESS
