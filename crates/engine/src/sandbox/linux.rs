@@ -1,7 +1,6 @@
 //! Locks this process in, on Linux.
 
-use std::convert::Infallible;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
@@ -52,9 +51,9 @@ const OLDEST: ABI = ABI::V3;
 /// From Linux 6.12 on, signals are limited too.
 const WITH_SIGNALS: ABI = ABI::V6;
 
-pub(super) fn become_program(order: &Order) -> Result<Infallible, String> {
-    lock(order)?;
-    let (program, arguments) = order.program.split_first().ok_or("there is no program")?;
+/// Only comes back if that did not work.
+pub(super) fn become_program(program: &[OsString]) -> Result<(), String> {
+    let (program, arguments) = program.split_first().ok_or("there is no program")?;
     let error = Command::new(program).args(arguments).exec();
     Err(format!(
         "could not start `{}` inside its sandbox: {error}",
@@ -63,7 +62,7 @@ pub(super) fn become_program(order: &Order) -> Result<Infallible, String> {
 }
 
 /// Has to work completely or not at all.
-fn lock(order: &Order) -> Result<(), String> {
+pub(super) fn lock(order: &Order) -> Result<(), String> {
     order.allowed.paths().try_for_each(check)?;
     close_leftovers().map_err(|error| format!("could not close open files: {error}"))?;
     let places = places(&order.allowed);
@@ -154,9 +153,10 @@ fn limit_files(allowed: &Allowed, signals: bool) -> Result<(), Box<dyn std::erro
     let start = look | AccessFs::Execute;
     let device = AccessFs::ReadFile | AccessFs::WriteFile;
     let everything = AccessFs::from_all(WITH_SIGNALS);
-    let temporary = everything & !(AccessFs::MakeChar | AccessFs::MakeBlock | AccessFs::IoctlDev);
-    let result = temporary
-        & !(AccessFs::MakeSym | AccessFs::MakeSock | AccessFs::MakeFifo | AccessFs::Execute);
+    let folder = everything & !(AccessFs::MakeChar | AccessFs::MakeBlock | AccessFs::IoctlDev);
+    let result =
+        folder & !(AccessFs::MakeSym | AccessFs::MakeSock | AccessFs::MakeFifo | AccessFs::Execute);
+    let temporary = folder;
 
     let abi = if signals { WITH_SIGNALS } else { OLDEST };
     let mut ruleset = Ruleset::default()

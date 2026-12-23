@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::os::fd::AsRawFd;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 
 use cakrawala_engine::sandbox::{Access, Allowed, Sandbox, Walls};
@@ -498,4 +498,85 @@ fn a_program_can_name_its_own_input_and_output() {
         assert_eq!(read("printed"), "out\n");
         assert!(status.success());
     }
+}
+
+/// Cakrawala on a computer that lacks something: a script that takes it away and
+/// then becomes Cakrawala.
+fn poorer(folder: &Path, script: &str) -> PathBuf {
+    let file = folder.join("poorer");
+    std::fs::write(&file, format!("#!/bin/sh\n{script}\n")).expect("write");
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(&file, mode).expect("allow");
+    file
+}
+
+/// Nobody may have namespaces of their own, as on Ubuntu or in Docker.
+fn without_namespaces(folder: &Path) -> PathBuf {
+    let limit = "echo 0 > /proc/sys/user/max_user_namespaces";
+    let script = format!("{limit}; exec '{PROGRAM}' \"$@\"");
+    let become_root = "exec unshare --user --map-root-user /bin/sh -c";
+    poorer(
+        folder,
+        &format!("{become_root} '{}' sh \"$@\"", script.replace('\'', "")),
+    )
+}
+
+#[test]
+fn this_computer_has_all_walls() {
+    let walls = Walls::look(Path::new(PROGRAM));
+    // These tests are made for a Linux that has them.
+    assert_eq!(walls, Ok(three_walls()));
+}
+
+#[test]
+fn without_landlock_there_is_no_sandbox() {
+    let folder = tempfile::tempdir().expect("folder");
+    let filter = folder.path().join("no_landlock.py");
+    std::fs::write(&filter, include_str!("sandbox/no_landlock.py")).expect("write");
+    let become_it = format!("exec {PYTHON} '{}' '{PROGRAM}' \"$@\"", filter.display());
+    let program = poorer(folder.path(), &become_it);
+    let why = Walls::look(&program).expect_err("no sandbox");
+    assert!(
+        why.starts_with("this Linux cannot limit which files a program opens"),
+        "{why}"
+    );
+
+    // Promised all the same, it refuses to start the program.
+    let sandbox = Sandbox::new(program, two_walls());
+    let access = Access::Only(Allowed::default());
+    let (program, arguments) = sandbox.start(&access, Path::new("/bin/echo"), &["ran".into()]);
+    let done = Command::new(program)
+        .args(arguments)
+        .output()
+        .expect("start");
+    assert_eq!(text(&done.stdout), "");
+    assert_eq!(done.status.code(), Some(126));
+}
+
+#[test]
+fn without_namespaces_a_program_gets_no_view_of_its_own() {
+    let folder = tempfile::tempdir().expect("folder");
+    let program = without_namespaces(folder.path());
+    let walls = Walls::look(&program).expect("two walls");
+    assert!(walls.signals);
+    let why = walls.view.clone().expect_err("no view");
+    assert!(
+        why.starts_with("this Linux gives programs no view of their own"),
+        "{why}"
+    );
+
+    let echo = |walls| {
+        let sandbox = Sandbox::new(program.clone(), walls);
+        let access = Access::Only(Allowed::default());
+        let (program, arguments) = sandbox.start(&access, Path::new("/bin/echo"), &["ran".into()]);
+        Command::new(program)
+            .args(arguments)
+            .output()
+            .expect("start")
+    };
+    assert_eq!(text(&echo(walls).stdout), "ran\n");
+    // Promised all the same, it refuses to start the program.
+    let refused = echo(three_walls());
+    assert_eq!(text(&refused.stdout), "");
+    assert_eq!(refused.status.code(), Some(126));
 }

@@ -2,11 +2,41 @@
 //!
 //! Cakrawala starts itself again. That small process locks itself in and then
 //! turns into the program. Linux passes the lock on to everything the program
-//! starts, and nobody inside can take it off. Only Linux has this so far.
+//! starts, and nobody inside can take it off. Only Linux has this so far, from
+//! version 6.2 on.
+//!
+//! There are three walls. The first two are always there, or the program does not
+//! start: a list of files (Landlock) and a list of refused requests, above all for
+//! connections (seccomp). The third is a view of the computer in which other files
+//! do not exist. Some systems do not allow that one.
+//!
+//! What stays open, even with all three:
+//! - A program sees the names, arguments and number of open files of all running
+//!   programs. A password typed as an argument is visible.
+//! - It can make the user's other programs slower, and choose their processor cores.
+//! - It can use all memory, fill the disk and start any number of programs.
+//! - It reads the system's own folders, such as `/etc` and `/opt`.
+//! - With `network` it also reaches programs on this computer, and can send away
+//!   everything it may read.
+//! - What it writes is not to be trusted.
+//!
+//! What only the third wall closes:
+//! - The existence, size, rights and dates of the user's other files. A program can
+//!   see all of these, and change the rights and dates, but not read the files.
+//! - Memory that the user's other programs share in `/dev/shm`.
+//!
+//! Before Linux 6.12, a program can also stop the user's other programs, with or
+//! without the third wall. `Walls::signals` says so.
+//!
+//! Unix sockets connect programs on one computer, and Docker listens on one, which
+//! is as good as being root. Python's `forkserver` and PyTorch's loader need them.
+//! They are allowed only with the third wall, and only if no socket of another
+//! program is in an allowed folder at the start. One that appears there later, or
+//! that belongs to a container, is not noticed.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{Command, ExitCode, Stdio};
 
 #[cfg(target_os = "linux")]
 mod calls;
@@ -35,7 +65,8 @@ pub struct Allowed {
     /// Folders for results. Reading them is allowed too, but not putting a link
     /// there, because somebody outside could follow it.
     pub write: Vec<PathBuf>,
-    /// Folders for temporary files. Nobody outside may trust what is in them.
+    /// Folders for temporary files, also links and programs. Nobody outside may
+    /// trust what is in them.
     pub temporary: Vec<PathBuf>,
     /// The internet and everything else that the computer can reach, also other
     /// programs on this computer.
@@ -70,6 +101,54 @@ pub struct Walls {
     pub view: Result<(), String>,
 }
 
+impl Walls {
+    /// Builds them once to find out, which takes a few milliseconds. `helper` is
+    /// the same as for `Sandbox::new`. The error says why there is no sandbox on
+    /// this computer.
+    pub fn look(helper: &Path) -> Result<Self, String> {
+        if !cfg!(target_os = "linux") {
+            return Err(ONLY_LINUX.to_owned());
+        }
+        let mut why = String::new();
+        for signals in [true, false] {
+            let mut walls = Self {
+                signals,
+                view: Ok(()),
+            };
+            walls.view = walls.attempt(helper);
+            if walls.view.is_ok() {
+                return Ok(walls);
+            }
+            match walls.attempt(helper) {
+                Ok(()) => return Ok(walls),
+                Err(error) => why = error,
+            }
+        }
+        Err(why)
+    }
+
+    /// Whether the helper can build exactly these.
+    fn attempt(&self, helper: &Path) -> Result<(), String> {
+        let mut words = vec!["sandbox".into(), "--".into()];
+        words.extend(Order::words(&Allowed::default(), self));
+        words.push("--try".into());
+        let mut command = Command::new(helper);
+        command.args(words).stdin(Stdio::null());
+        let done = command
+            .output()
+            .map_err(|error| format!("could not start `{}`: {error}", helper.display()))?;
+        if done.status.success() && done.stdout.starts_with(BUILT.as_bytes()) {
+            return Ok(());
+        }
+        let message = String::from_utf8_lossy(&done.stderr);
+        let message = message.trim();
+        Err(match message.strip_prefix(NOT_STARTED) {
+            Some(message) => message.to_owned(),
+            None => format!("the sandbox ended with {}: {message}", done.status),
+        })
+    }
+}
+
 /// Starts programs behind these walls.
 #[derive(Debug, Clone)]
 pub struct Sandbox {
@@ -84,7 +163,12 @@ impl Sandbox {
         Self { helper, walls }
     }
 
-    /// The program to start instead of this one, and its arguments.
+    /// The program to start instead of this one, and its arguments. It keeps the
+    /// number of its process, its folder, its environment, and its input and
+    /// outputs, but no other open files.
+    ///
+    /// The environment also counts for the helper before it is locked in, so
+    /// nothing in it may come from a project.
     pub fn start(
         &self,
         access: &Access,
@@ -102,14 +186,19 @@ impl Sandbox {
     }
 }
 
+const ONLY_LINUX: &str = "only Linux has a sandbox so far";
+const NOT_STARTED: &str = "not started: ";
+/// What the helper prints when it only had to try.
+const BUILT: &str = "built";
+
 /// What the helper is told.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Order {
     allowed: Allowed,
     signals: bool,
     view: bool,
-    /// With its arguments.
-    program: Vec<OsString>,
+    /// With its arguments. Without it, the helper only tries to lock itself in.
+    program: Option<Vec<OsString>>,
 }
 
 impl Order {
@@ -147,8 +236,9 @@ impl Order {
                 Some("--gpu") => order.allowed.gpu = true,
                 Some("--signals") => order.signals = true,
                 Some("--view") => order.view = true,
-                Some("--") => {
-                    order.program = words.collect();
+                Some("--try") if words.len() == 0 => return Ok(order),
+                Some("--") if words.len() > 0 => {
+                    order.program = Some(words.collect());
                     return Ok(order);
                 }
                 _ => return Err(format!("`{}` is not known", word.display())),
@@ -158,18 +248,87 @@ impl Order {
     }
 }
 
-/// The helper's side. Only comes back if the program was not started.
+/// The helper's side. It ends here only if there is no program, or if that was
+/// not started.
 pub fn main(words: Vec<OsString>) -> ExitCode {
-    let Err(message) = Order::parse(words).and_then(|order| become_program(&order));
-    eprintln!("not started: {message}");
-    // What shells say about a program that cannot be started.
-    ExitCode::from(126)
+    let done = Order::parse(words).and_then(|order| {
+        lock(&order)?;
+        order.program.as_deref().map_or(Ok(()), become_program)
+    });
+    match done {
+        Ok(()) => {
+            println!("{BUILT}");
+            ExitCode::SUCCESS
+        }
+        Err(message) => {
+            eprintln!("{NOT_STARTED}{message}");
+            // What shells say about a program that cannot be started.
+            ExitCode::from(126)
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
-use linux::become_program;
+use linux::{become_program, lock};
 
 #[cfg(not(target_os = "linux"))]
-fn become_program(_: &Order) -> Result<std::convert::Infallible, String> {
-    Err("only Linux has a sandbox so far".to_owned())
+fn lock(_: &Order) -> Result<(), String> {
+    Err(ONLY_LINUX.to_owned())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn become_program(_: &[OsString]) -> Result<(), String> {
+    Err(ONLY_LINUX.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_helper_understands_what_it_is_told_and_nothing_else() {
+        let allowed = Allowed {
+            read: vec!["/a".into(), "--network".into()],
+            list: vec!["/b".into()],
+            write: vec!["--".into()],
+            temporary: vec!["/d e".into()],
+            network: false,
+            gpu: true,
+        };
+        let walls = Walls {
+            signals: true,
+            view: Err("not here".to_owned()),
+        };
+        let mut words = Order::words(&allowed, &walls);
+        words.extend(["--", "program", "--network"].map(Into::into));
+        let order = Order {
+            allowed,
+            signals: true,
+            view: false,
+            program: Some(vec!["program".into(), "--network".into()]),
+        };
+        assert_eq!(Order::parse(words), Ok(order));
+
+        for words in [
+            &[][..],
+            &["--"],
+            &["--read"],
+            &["--read", "/a"],
+            &["--read", "--"],
+            &["--everything", "--", "program"],
+            &["program"],
+            &["--try", "--", "program"],
+        ] {
+            let words = words.iter().map(Into::into).collect();
+            assert!(Order::parse(words).is_err());
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn there_is_no_sandbox_here() {
+        let walls = Walls::look(Path::new("not started"));
+        assert_eq!(walls, Err(ONLY_LINUX.to_owned()));
+        assert_eq!(main(vec!["--try".into()]), ExitCode::from(126));
+    }
 }
