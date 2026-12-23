@@ -8,7 +8,7 @@ use cakrawala_engine::store::Store;
 
 mod common;
 
-use common::{Demo, duck, keys, only, read, results, rows, run_all, serve, try_node};
+use common::{Demo, duck, in_parts, keys, only, read, results, rows, run_all, serve, try_node};
 
 const PROJECT: &str = include_str!("python/pyproject.toml");
 const LOCK: &str = include_str!("python/uv.lock");
@@ -255,12 +255,17 @@ fn a_value_is_what_the_function_meant() {
     ] {
         assert_eq!(read(&saved[name].path), expected, "{name}");
     }
-    for code in [
-        "pl.Series([None])",
-        "np.datetime64('NaT')",
-        "np.timedelta64(5, 'ns')",
-        "np.array([1, 2])",
-    ] {
+}
+
+const NOT_VALUES: &[&str] = &[
+    "pl.Series([None])",
+    "np.datetime64('NaT')",
+    "np.timedelta64(5, 'ns')",
+    "np.array([1, 2])",
+];
+
+fn check_not_values(part: usize, parts: usize) {
+    for code in NOT_VALUES.iter().skip(part).step_by(parts) {
         let code = format!("import numpy as np, polars as pl\ndef run(t): return {code}\n");
         let problem = problem("packages = \"pandas\"\ngives = \"value\"\n", &code);
         assert!(
@@ -270,51 +275,57 @@ fn a_value_is_what_the_function_meant() {
     }
 }
 
-/// Each message says what to change, without a wall of text around it.
-#[test]
-fn mistakes_are_explained() {
-    for (more, code, expected) in [
-        ("", "x = 1\n", "it needs a function called `run`"),
-        (
-            "",
-            "def run(t, u): pass\n",
-            "`run` takes `u`, which is not an input, a setting or a result of this step",
-        ),
-        (
-            "settings = { u = 1 }\n",
-            "def run(t): pass\n",
-            "`run` does not take `u`, which this step gives it",
-        ),
-        (
-            "",
-            "def run(t): pass\n",
-            "there is no result `output`: return it, or take a parameter `output` and write to that path",
-        ),
-        (
-            "",
-            "def run(t): return [1]\n",
-            "`output` must be a table from Polars, pandas or Arrow, but is list",
-        ),
-        (
-            "gives = { a = \"value\", b = \"value\" }\n",
-            "def run(t): return {'a': 1}\n",
-            "`run` must return a dict with `a` and `b`, but returned a dict with ['a']",
-        ),
-        (
-            "gives = \"png\"\n",
-            "def run(t): return 1\n",
-            "`output` cannot be made from int: take a parameter `output` and write to that path",
-        ),
-        (
-            "",
-            "def run(t: list): pass\n",
-            "`t` is a table: its type can be `pl.DataFrame`, `pl.LazyFrame`, `pd.DataFrame`, `pa.Table` or `Path`",
-        ),
-    ] {
+in_parts! { check_not_values: what_is_not_a_value_is_refused => one two }
+
+/// The project file, the code, and how the message ends. Each says what to change,
+/// without a wall of text around it.
+const MISTAKES: &[(&str, &str, &str)] = &[
+    ("", "x = 1\n", "it needs a function called `run`"),
+    (
+        "",
+        "def run(t, u): pass\n",
+        "`run` takes `u`, which is not an input, a setting or a result of this step",
+    ),
+    (
+        "settings = { u = 1 }\n",
+        "def run(t): pass\n",
+        "`run` does not take `u`, which this step gives it",
+    ),
+    (
+        "",
+        "def run(t): pass\n",
+        "there is no result `output`: return it, or take a parameter `output` and write to that path",
+    ),
+    (
+        "",
+        "def run(t): return [1]\n",
+        "`output` must be a table from Polars, pandas or Arrow, but is list",
+    ),
+    (
+        "gives = { a = \"value\", b = \"value\" }\n",
+        "def run(t): return {'a': 1}\n",
+        "`run` must return a dict with `a` and `b`, but returned a dict with ['a']",
+    ),
+    (
+        "gives = \"png\"\n",
+        "def run(t): return 1\n",
+        "`output` cannot be made from int: take a parameter `output` and write to that path",
+    ),
+    (
+        "",
+        "def run(t: list): pass\n",
+        "`t` is a table: its type can be `pl.DataFrame`, `pl.LazyFrame`, `pd.DataFrame`, `pa.Table` or `Path`",
+    ),
+];
+
+fn check_mistakes(part: usize, parts: usize) {
+    for (more, code, expected) in MISTAKES.iter().skip(part).step_by(parts) {
         let problem = problem(more, code);
         assert!(problem.ends_with(expected), "{problem}");
     }
 }
+
+in_parts! { check_mistakes: mistakes_are_explained => one two three four }
 
 /// Starts at the user's own line, with the path as they know it.
 #[test]
@@ -577,25 +588,27 @@ fn the_version_of_python_is_part_of_the_recipe() {
     assert_eq!(saved.recipe.parts()["python"], read(only(&saved)));
 }
 
-#[test]
-fn a_function_can_answer_yes_or_no() {
-    for (returned, answer) in [
-        ("True", Ok("yes")),
-        ("t['n'].sum() > 5", Ok("no")),
-        // The type of NumPy, which is not a `bool`.
-        ("t['n'].to_numpy().all()", Ok("yes")),
-        ("None", Err("returned nothing")),
-        ("'yes'", Err("returned str")),
-        ("1", Err("returned int")),
-        ("{'output': True}", Err("returned dict")),
-    ] {
+/// What a choice returns, and the answer or the complaint.
+const ANSWERS: &[(&str, Result<&str, &str>)] = &[
+    ("True", Ok("yes")),
+    ("t['n'].sum() > 5", Ok("no")),
+    // The type of NumPy, which is not a `bool`.
+    ("t['n'].to_numpy().all()", Ok("yes")),
+    ("None", Err("returned nothing")),
+    ("'yes'", Err("returned str")),
+    ("1", Err("returned int")),
+    ("{'output': True}", Err("returned dict")),
+];
+
+fn check_answers(part: usize, parts: usize) {
+    for (returned, answer) in ANSWERS.iter().skip(part).step_by(parts) {
         let demo = demo(
             "gives = \"choice\"\npackages = \"pandas\"\n",
             &format!("def run(t): return {returned}\n"),
         );
         let ended = demo.run(&duck());
         match (ended, answer) {
-            (Ok(saved), Ok(answer)) => assert_eq!(read(only(&saved)), answer, "{returned}"),
+            (Ok(saved), Ok(answer)) => assert_eq!(read(only(&saved)), *answer, "{returned}"),
             (Err(problem), Err(message)) => {
                 let expected = format!("`run` must return `True` or `False`, but {message}");
                 assert!(problem.message.contains(&expected), "{problem}");
@@ -604,3 +617,5 @@ fn a_function_can_answer_yes_or_no() {
         }
     }
 }
+
+in_parts! { check_answers: a_function_can_answer_yes_or_no => one two three four }

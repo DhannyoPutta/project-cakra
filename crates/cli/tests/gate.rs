@@ -11,7 +11,7 @@ use cakrawala_engine::command::Type;
 use cakrawala_engine::project;
 use cakrawala_engine::recipe::{self, Data};
 
-use common::{Demo, KEEP_GOING, approved, cakrawala, duck, lines, read, rows, script};
+use common::{Demo, KEEP_GOING, approved, cakrawala, duck, in_parts, lines, read, rows, script};
 
 /// The files of a project, by path.
 type Files = BTreeMap<String, String>;
@@ -298,18 +298,14 @@ const CHANGES: &[Change] = &[
     ("cakrawala.toml", "# Runs inside", "# It runs inside", &[]),
 ];
 
-/// In parts that run at the same time, because this starts many programs, and
-/// that is slow on Windows.
-const PARTS: usize = 4;
-
-fn check_part(part: usize) {
+fn check_changes(part: usize, parts: usize) {
     let before = every_kind();
     let demo = make(&before);
     let (states, _) = run(&demo);
     assert_eq!(states["few"], "skipped big said yes", "{states:?}");
     assert_eq!(states.len(), 12, "{states:?}");
     assert_eq!(done(&states).len(), 11, "{states:?}");
-    for (path, from, to, ran) in CHANGES.iter().skip(part).step_by(PARTS) {
+    for (path, from, to, ran) in CHANGES.iter().skip(part).step_by(parts) {
         let mut after = before.clone();
         let text = after.entry((*path).to_owned()).or_default();
         assert!(text.contains(from), "{path} has no {from}");
@@ -323,25 +319,7 @@ fn check_part(part: usize) {
     }
 }
 
-#[test]
-fn an_edit_runs_only_what_depends_on_it_1() {
-    check_part(0);
-}
-
-#[test]
-fn an_edit_runs_only_what_depends_on_it_2() {
-    check_part(1);
-}
-
-#[test]
-fn an_edit_runs_only_what_depends_on_it_3() {
-    check_part(2);
-}
-
-#[test]
-fn an_edit_runs_only_what_depends_on_it_4() {
-    check_part(3);
-}
+in_parts! { check_changes: an_edit_runs_only_what_depends_on_it => one two three four five six }
 
 /// Numbers that look random and are the same each time.
 struct Dice(u64);
@@ -397,12 +375,13 @@ fn random_project(dice: &mut Dice) -> (Files, Vec<BTreeSet<usize>>) {
     (all, reads)
 }
 
-fn check_random(seed: u64) {
+/// Edits each node in turn. Of several parts, each has nodes of its own.
+fn check_random(seed: u64, part: usize, parts: usize) {
     let (before, reads) = random_project(&mut Dice(seed));
     let demo = make(&before);
     let (states, _) = run(&demo);
     assert_eq!(done(&states).len(), states.len(), "{states:?}");
-    for edited in 0..NODES {
+    for edited in (part..NODES).step_by(parts) {
         // A node comes after everything it reads.
         let mut touched = BTreeSet::from([edited]);
         for (node, from) in reads.iter().enumerate() {
@@ -432,15 +411,16 @@ fn check_random(seed: u64) {
     }
 }
 
-#[test]
-fn an_edit_in_a_random_project_runs_only_what_depends_on_it_1() {
-    check_random(1);
+fn check_random_1(part: usize, parts: usize) {
+    check_random(1, part, parts);
 }
 
-#[test]
-fn an_edit_in_a_random_project_runs_only_what_depends_on_it_2() {
-    check_random(2);
+fn check_random_2(part: usize, parts: usize) {
+    check_random(2, part, parts);
 }
+
+in_parts! { check_random_1: an_edit_in_a_random_project_runs_only_what_depends_on_it => one two three four }
+in_parts! { check_random_2: an_edit_in_another_random_project_runs_only_what_depends_on_it => one two three four }
 
 /// `cargo test --test gate many -- --ignored` tries more of them.
 #[test]
@@ -455,7 +435,7 @@ fn many_random_projects() {
                     if seed > 22 {
                         break;
                     }
-                    check_random(seed);
+                    check_random(seed, 0, 1);
                 }
             });
         }

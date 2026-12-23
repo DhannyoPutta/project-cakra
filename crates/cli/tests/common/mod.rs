@@ -30,6 +30,28 @@ pub fn duck() -> Duck {
     Duck::new(PROGRAM.into())
 }
 
+/// Splits a long test into several, which can then run at the same time. Each name
+/// after the `=>` becomes a test that calls the function with its own number, from
+/// 0, and with how many there are. The function does that part of the work. The
+/// names are counted here, so nothing is left out when one is added or removed.
+#[allow(unused_macros)]
+macro_rules! in_parts {
+    ($check:ident: $test:ident => $($part:ident)+) => {
+        mod $test {
+            const PARTS: &[&str] = &[$(stringify!($part)),+];
+
+            $(#[test]
+            fn $part() {
+                let part = PARTS.iter().position(|part| *part == stringify!($part));
+                super::$check(part.expect("a part"), PARTS.len());
+            })+
+        }
+    };
+}
+
+#[allow(unused_imports)]
+pub(crate) use in_parts;
+
 /// The result as text, one line per row.
 pub fn rows(result: &Path, columns: &str) -> Vec<String> {
     let duckdb = duckdb::Connection::open_in_memory().expect("open");
