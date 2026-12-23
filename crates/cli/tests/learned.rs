@@ -6,7 +6,7 @@ use std::process::Stdio;
 
 mod common;
 
-use common::{Demo, Ended, approve, cakrawala, command};
+use common::{Demo, Ended, approve, cakrawala, command, serve};
 
 /// With the switch that the command line leaves off for now.
 fn learned(demo: &Demo, arguments: &[&str]) -> String {
@@ -321,6 +321,135 @@ fn an_input_that_is_not_there_yet_leaves_it_open() {
         line.starts_with("at least light - - ") && !line.contains('~'),
         "{text}"
     );
+}
+
+/// Nothing changed since the run, so nothing is open and nothing is a guess.
+#[track_caller]
+fn as_before(demo: &Demo, step: &str) {
+    let text = preflight(demo);
+    let (line, why) = calm(&text, step);
+    assert!(line.starts_with("light ") && why.is_empty(), "{text}");
+    assert!(!weight(&line).1, "{text}");
+}
+
+/// `x` gets the table of the step that ran, and the other one still has an old
+/// result.
+#[test]
+fn only_the_source_that_ran_counts() {
+    let demo = Demo::new(
+        "[nodes.t]\ndata = \"t.csv\"\n\
+         [nodes.ask]\ncode = \"ask.sql\"\ninputs = [\"t\"]\ngives = \"choice\"\n\
+         [nodes.low]\ncode = \"some.sql\"\nafter = [\"ask.yes\"]\n\
+         [nodes.fine]\ncode = \"many.sql\"\nafter = [\"ask.no\"]\n\
+         [nodes.x]\nrun = [\"python3\", \"work.py\", \"0,0\", \"{from}\"]\n\
+         inputs = { from = [\"low\", \"fine\"] }\ngives = \"csv\"\n",
+        &[
+            ("work.py", WORK),
+            ("ask.sql", "SELECT min(a) < 10 AS yes FROM t"),
+            ("some.sql", "SELECT i AS a FROM range(10) _(i)"),
+            ("many.sql", "SELECT i AS a FROM range(5000) _(i)"),
+        ],
+    );
+    demo.write("t.csv", "a\n1\n");
+    run(&demo);
+    // The other one never ran.
+    as_before(&demo, "x");
+    demo.write("t.csv", "a\n50\n");
+    run(&demo);
+    as_before(&demo, "x");
+    // Back to the first one, which was not the last to run.
+    demo.write("t.csv", "a\n1\n");
+    let text = preflight(&demo);
+    let (line, why) = calm(&text, "x");
+    assert!(line.starts_with("light 10 1 ") && why.is_empty(), "{text}");
+    assert!(weight(&line).1, "{text}");
+}
+
+#[test]
+fn only_the_folder_that_was_made_counts() {
+    let demo = Demo::new(
+        "[nodes.t]\ndata = \"t.csv\"\n\
+         [nodes.ask]\ncode = \"ask.sql\"\ninputs = [\"t\"]\ngives = \"choice\"\n\
+         [nodes.low]\nrun = [\"python3\", \"make.py\", \"{output}\"]\ngives = \"folder\"\n\
+         after = [\"ask.yes\"]\n\
+         [nodes.fine]\nrun = [\"python3\", \"make.py\", \"{output}\"]\ngives = \"folder\"\n\
+         after = [\"ask.no\"]\n\
+         [nodes.x]\nrun = [\"python3\", \"each.py\", \"{from}\"]\n\
+         inputs = { from = [\"low\", \"fine\"] }\nfor_each = \"from\"\ngives = \"txt\"\n",
+        &[
+            (
+                "make.py",
+                "import os, sys\nos.makedirs(sys.argv[1], exist_ok=True)\n\
+                 for i in 'ab': open(sys.argv[1] + '/' + i, 'w').write(i)\n",
+            ),
+            (
+                "each.py",
+                "import time\nwhile time.process_time() < 0.1: pass\n",
+            ),
+            ("ask.sql", "SELECT min(a) < 10 AS yes FROM t"),
+        ],
+    );
+    demo.write("t.csv", "a\n1\n");
+    run(&demo);
+    as_before(&demo, "x");
+    let measured = weight(&calm(&preflight(&demo), "x").0).0;
+    // Two files of 0.1 s each, on a computer that needs `per_gb` for 1 GB.
+    let speed = std::fs::read_to_string(demo.home.path().join("speed")).expect("speed");
+    let nanos = speed.split_whitespace().nth(1).expect("number");
+    let per_gb: f64 = nanos.parse::<f64>().expect("number") / 1e9;
+    let expected = 0.2 / per_gb * 1000.0;
+    assert!(
+        (0.9..1.6).contains(&(measured / expected)),
+        "{measured} {expected}"
+    );
+}
+
+/// Nobody knows how large a file on the web is.
+#[test]
+fn a_new_small_file_next_to_one_from_the_web_is_not_much_more() {
+    let (address, _) = serve(|_| "ETag: \"1\"\r\n".to_owned());
+    let demo = Demo::new(
+        &format!(
+            "[nodes.many]\ndata = \"many\"\n[nodes.w]\ndata = \"{address}\"\n\
+             [nodes.x]\ncode = \"x.py\"\ninputs = [\"many\", \"w\"]\nfor_each = \"many\"\n\
+             gives = \"value\"\n"
+        ),
+        &[
+            ("x.py", "def run(many, w): return 1\n"),
+            ("many/a", "a"),
+            ("many/b", "b"),
+            ("pyproject.toml", include_str!("python/pyproject.toml")),
+            ("uv.lock", include_str!("python/uv.lock")),
+        ],
+    );
+    run(&demo);
+    as_before(&demo, "x");
+    demo.write("many/c", "c");
+    let text = preflight(&demo);
+    let (line, why) = calm(&text, "x");
+    assert_eq!(why, "", "{text}");
+    assert!(weight(&line).1, "{text}");
+}
+
+/// The rows of a large CSV file are not counted, because that takes too long.
+#[test]
+fn a_large_table_next_to_another_file_is_compared_by_its_size() {
+    let demo = Demo::new(
+        "[nodes.t]\ncode = \"t.sql\"\n[nodes.s]\ndata = \"s.txt\"\n\
+         [nodes.x]\nrun = [\"python3\", \"work.py\", \"0,0\", \"{t}\", \"{s}\"]\n\
+         inputs = [\"t\", \"s\"]\ngives = \"csv\"\n",
+        &[
+            ("work.py", WORK),
+            ("t.sql", "SELECT i AS a FROM range(1500000) _(i)"),
+            ("s.txt", "settings"),
+        ],
+    );
+    run(&demo);
+    demo.write("s.txt", "other settings");
+    let text = preflight(&demo);
+    let (line, why) = calm(&text, "x");
+    assert_eq!(why, "", "{text}");
+    assert!(weight(&line).1, "{text}");
 }
 
 fn copy(from: &Path, to: &Path) {

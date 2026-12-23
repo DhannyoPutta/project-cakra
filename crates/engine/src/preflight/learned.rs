@@ -10,7 +10,7 @@ use crate::files::{self, Belongs};
 use crate::for_each;
 use crate::ledger::{Computer, Ended, Ledger, MadeOf, Measurement};
 use crate::project::{Input, Kind as NodeKind, Node};
-use crate::recipe::{self, Data, Key};
+use crate::recipe::{self, Data, Key, Recipe};
 use crate::run::{Failure, JobInput, Step};
 
 /// What learned grades come from.
@@ -156,26 +156,40 @@ impl Past {
             return Err(usual);
         };
         let is_python = command.python.is_some();
-        let Ok(Ok(recipe)) = recipe::without_data(look.project, node, data, before.store) else {
+        let recipe = before
+            .recipes
+            .get(&node.name)
+            .and_then(|it| it.as_ref().ok());
+        // Only the sources that ran this time, or all that could.
+        let ways = match recipe {
+            Some(recipe) => vec![with_sources_of(node, recipe)],
+            None => super::ways(node),
+        };
+        let is_sure = ways.len() == 1;
+        let ways = ways.iter().filter_map(|node| {
+            let recipe = recipe::without_data(look.project, node, data, before.store);
+            let made_of = MadeOf::new(&recipe.ok()?.ok()?);
+            // A ledger that cannot be read is as good as none.
+            let known = ledger.last_measured(&node.name, &made_of, computer);
+            let mut known = known.unwrap_or_default();
+            known.retain(|one| one.processor.is_some());
+            Some((node, made_of, known))
+        });
+        let ways: Vec<_> = ways.collect();
+        let known = ways.iter().find(|(_, _, known)| !known.is_empty());
+        let Some((node, made_of, known)) = known.or(ways.first()) else {
             return Err(usual);
         };
-        let made_of = MadeOf::new(&recipe);
-        // A ledger that cannot be read is as good as none.
-        let known = ledger.last_measured(&node.name, &made_of, computer);
-        let mut known = known.unwrap_or_default();
-        known.retain(|one| one.processor.is_some());
         if known.is_empty() {
-            let grade = grade_before(ledger, &node.name, &made_of, computer, is_python);
+            let grade = grade_before(ledger, &node.name, made_of, computer, is_python);
             return Err(grade.map_or(usual, Unknown::Changed));
         }
 
         if command.for_each.is_some() {
-            let Some(Ok(recipe)) = before.recipes.get(&node.name) else {
-                return Err(Unknown::Input);
-            };
+            let recipe = recipe.ok_or(Unknown::Input)?;
             let files = for_each::files(look.project, data, before.store, node, command, recipe);
             let files = files.ok_or(Unknown::Input)?;
-            let past = Self::of_files(&files, &known, is_python).ok_or(usual)?;
+            let past = Self::of_files(&files, known, is_python).ok_or(usual)?;
             return Ok((past, Vec::new()));
         }
 
@@ -184,14 +198,15 @@ impl Past {
         let tables: Vec<&Input> = node.inputs.iter().filter(is_table).collect();
         let sizes = node.inputs.iter().map(|input| look.size(input, data));
         let today = Today {
-            bytes: sizes.sum(),
+            // Nobody knows yet which of several sources it gets.
+            bytes: sizes.sum::<Option<f64>>().filter(|_| is_sure),
             tables: tables.len(),
             has_others: tables.len() < node.inputs.len(),
             files: None,
         };
         // One question for each, because a step can read the same table twice. The
         // space keeps their names apart from those of real steps.
-        let questions = tables.into_iter().filter_map(|input| {
+        let questions = tables.into_iter().filter(|_| is_sure).filter_map(|input| {
             Some(Step {
                 name: format!("{} {}", node.name, input.name),
                 sql: "FROM input".to_owned(),
@@ -236,13 +251,11 @@ impl Past {
             false => same.iter().map(|(ran, _)| *ran).collect(),
         };
         let all = Ran::sum(like.iter().copied())?;
-        let bytes = all.bytes.unwrap_or(0.0);
-        let largest = like.iter().filter_map(|ran| ran.bytes).fold(0.0, f64::max);
         let new_bytes: f64 = new.iter().sum();
         let guess = |size: &f64| {
-            let times = match bytes > 0.0 {
-                true => size / bytes,
-                false => 1.0 / like.len() as f64,
+            let times = match all.bytes {
+                Some(bytes) if bytes > 0.0 => size / bytes,
+                _ => 1.0 / like.len() as f64,
             };
             Ran {
                 work: all.work * times,
@@ -251,7 +264,14 @@ impl Past {
             }
         };
         let total = files.iter().map(|(_, bytes)| *bytes as f64).sum::<f64>();
-        let is_far = new.iter().any(|size| *size > largest * FAR) || total > bytes * FAR;
+        let is_far = match all.bytes {
+            Some(bytes) => {
+                let largest = like.iter().filter_map(|ran| ran.bytes).fold(0.0, f64::max);
+                new.iter().any(|size| *size > largest * FAR) || total > bytes * FAR
+            }
+            // It also gets something of which nobody knows the size.
+            None => files.len() as f64 > like.len() as f64 * FAR,
+        };
 
         let is_over = same.iter().any(|(_, is_over)| *is_over);
         let measured = same.iter().map(|(ran, _)| *ran);
@@ -362,10 +382,19 @@ impl Today {
         let rows = times(rows, ran.rows);
         match (self.tables > 0, self.has_others) {
             (true, false) => rows.or(bytes),
-            (true, true) => Some(f64::max(rows?, bytes?)),
+            // The rows of a large table are not always counted.
+            (true, true) => Some(f64::max(rows.or(bytes)?, bytes?)),
             _ => bytes,
         }
     }
+}
+
+/// The node, with only those sources of its inputs that ran.
+fn with_sources_of(node: &Node, recipe: &Recipe) -> Node {
+    let mut node = node.clone();
+    let is_from = |input: &Input| recipe.source(&input.name) == Some(&input.node);
+    node.inputs.retain(is_from);
+    node
 }
 
 /// With much less data, nobody knows how much of the work is left either. This
