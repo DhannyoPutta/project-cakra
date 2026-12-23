@@ -8,6 +8,41 @@ Private for now. Before switching: a trademark search for "Cakrawala" (DJKI in I
 ### O2. Contributor sign-off
 **Proposed:** require a signed-off commit (DCO) from outside contributors. A sign-off keeps their work under Apache-2.0 only. If the company should ever get different terms, contributors would have to agree to that separately, so settle this before accepting the first outside contribution.
 
+### O4. How a yes/no choice is written
+A flow can take one branch or the other (D11). The format is hard to change later, so the owner has to agree first. It is needed in step 1.7b.
+
+**Proposed:** a choice is a step whose result is `choice`, and it has two ways out, `yes` and `no`. Other steps connect to one of them with `after`, which exists already.
+
+```toml
+[nodes.low_stock]
+code = "nodes/low_stock.sql"      # SELECT count(*) > 0 FROM stock WHERE left < 10
+inputs = ["stock"]
+gives = "choice"
+
+[nodes.order_list]
+run = ["python3", "nodes/order_list.py", "{stock}"]
+inputs = ["stock"]
+gives = "txt"
+after = ["low_stock.yes"]
+
+[nodes.all_good]
+run = ["echo", "Nothing to order today."]
+gives = "txt"
+after = ["low_stock.no"]
+
+[nodes.message]
+run = ["python3", "nodes/send.py", "{text}"]
+inputs = { text = ["order_list", "all_good"] }
+```
+
+- SQL answers with one row and one column that is true or false. A command prints `yes` or `no`. Anything else is an error and not a "no".
+- A step on the branch that was not chosen is **skipped**, and so is everything that needs its result. Skipped is not failed.
+- An input can list several sources. It gets the one that ran, so the branches can come together again. If two of them ran, that is an error.
+- Before the run, the grade is that of the heavier branch, and the text gives both.
+- If the answer is the same as last time, nothing after it runs again.
+
+The other way considered was a setting on each step, such as `only_if = "low_stock"`. It is shorter, but needs a second setting for "no", and the board would have no wire to show.
+
 ## Made
 
 ### D1. DuckDB is linked in development and compiled in for releases
@@ -96,7 +131,7 @@ Known limits: approving a project with commands or Python means trusting it full
 - **Any command or program can be a step**, including Bash and PowerShell scripts. Python is one case of this, not a separate design.
 - **Steps pass files and text**, and not only tables.
 - **Steps are declared in our own project file.** Notebooks share everything through one hidden kernel. Here each step says what it takes and what it gives.
-- **Flows can fork.** One result can feed several branches. Steps run one after another where one needs the other, and at the same time where not.
+- **Flows can fork.** One result can feed several branches. Steps run one after another where one needs the other, and at the same time where not. A fork can also be a yes/no choice, as in a flowchart: only the branch that was chosen runs (confirmed by the owner on 23 December 2026). How that is written is open: O4.
 - **A whole project can be used as a command** in Bash or PowerShell, reading and writing like any other.
 
 Commands, files and text come first. Data flowing on while a step is still working comes later, because saving and reusing results depends on each step finishing.
