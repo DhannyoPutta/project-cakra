@@ -199,7 +199,7 @@ pub fn run_all(
     engine: &dyn Engine,
 ) -> Result<BTreeMap<String, Saved>, Problem> {
     let project = project::load(folder).expect("a valid project");
-    let data = Data::look(&project, engine, &approved(), &KEEP_GOING);
+    let data = Data::look(&project, store, engine, &approved(), &KEEP_GOING);
     let mut all = BTreeMap::new();
     for node in &project.nodes {
         let is_merged = !data.runs_inside(&node.name).is_empty();
@@ -248,7 +248,7 @@ pub fn read(path: &Path) -> String {
 
 pub fn keys(demo: &Demo, node: &str) -> Result<String, String> {
     let project = project::load(demo.folder.path()).expect("a valid project");
-    let data = Data::look(&project, &duck(), &approved(), &KEEP_GOING);
+    let data = Data::look(&project, &demo.store, &duck(), &approved(), &KEEP_GOING);
     let recipes = recipe::recipes(&project, &data, &demo.store).expect("recipes");
     match &recipes[node] {
         Ok(recipe) => Ok(recipe.key().to_string()),
@@ -264,7 +264,7 @@ pub fn results(demo: &Demo) -> usize {
 /// Runs one node that needs no other to run first.
 pub fn try_node(demo: &Demo, name: &str, stop: &AtomicBool) -> Result<Saved, Problem> {
     let project = project::load(demo.folder.path()).expect("a valid project");
-    let data = Data::look(&project, &duck(), &approved(), &KEEP_GOING);
+    let data = Data::look(&project, &demo.store, &duck(), &approved(), &KEEP_GOING);
     let recipes = recipe::recipes(&project, &data, &demo.store).expect("recipes");
     let node = project.nodes.iter().find(|node| node.name == name);
     let node = node.expect("the node");

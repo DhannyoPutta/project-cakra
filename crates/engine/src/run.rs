@@ -645,7 +645,9 @@ impl<'a> Run<'a> {
             if before.is_unversioned() {
                 continue;
             }
-            if recipe::data_file(folder, location, self.engine, self.stop)?.recipe != *before {
+            if recipe::data_file(folder, location, self.store, self.engine, self.stop)?.recipe
+                != *before
+            {
                 return Err(format!(
                     "the data of `{}` changed during the run, so the result was not saved",
                     input.node

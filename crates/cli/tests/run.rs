@@ -16,7 +16,9 @@ use cakrawala_engine::store::Store;
 
 mod common;
 
-use common::{Demo, KEEP_GOING, Meddler, PROGRAM, approved, duck, only, rows, run_project, serve};
+use common::{
+    Demo, KEEP_GOING, Meddler, PROGRAM, approved, duck, keys, only, rows, run_project, serve,
+};
 
 fn job(folder: &Path, sql: &str, inputs: &[(&str, Source)]) -> Job {
     Job {
@@ -243,7 +245,7 @@ fn a_remote_file_counts_as_changed_when_its_version_does() {
         let project = project::load(demo.folder.path()).expect("project");
         let recipes = recipe::recipes(
             &project,
-            &Data::look(&project, &duck(), &approved(), &KEEP_GOING),
+            &Data::look(&project, &demo.store, &duck(), &approved(), &KEEP_GOING),
             &demo.store,
         )
         .expect("recipes");
@@ -364,4 +366,53 @@ fn servers_that_say_less_are_understood_too() {
     assert_eq!(duck().remote_version(&silent, &KEEP_GOING), Ok(None));
     let unreachable = duck().remote_version("http://127.0.0.1:1/t.csv", &KEEP_GOING);
     assert!(unreachable.is_err(), "{unreachable:?}");
+}
+
+/// Large data takes long to read, so that only happens after a change.
+#[test]
+fn unchanged_data_is_not_read_again() {
+    let demo = Demo::new(
+        "[nodes.t]\ndata = \"t.csv\"\n[nodes.x]\ncode = \"x.sql\"\ninputs = [\"t\"]\n",
+        &[("t.csv", "a\n1\n"), ("x.sql", "FROM t")],
+    );
+    let key = || keys(&demo, "x").expect("a key");
+    let looks = demo.folder.path().join(".cakrawala/looks");
+    let remembered = || std::fs::read_dir(&looks).map_or(0, Iterator::count);
+    let first = key();
+    // It is too new to trust its time.
+    assert_eq!(remembered(), 0);
+    std::thread::sleep(Duration::from_millis(3200));
+    assert_eq!(key(), first);
+    assert_eq!(remembered(), 1);
+
+    // A wrong note shows that it is used.
+    let note = looks
+        .read_dir()
+        .expect("list")
+        .next()
+        .expect("one")
+        .expect("one")
+        .path();
+    let text = std::fs::read_to_string(&note).expect("read");
+    let known: serde_json::Value = serde_json::from_str(&text).expect("json");
+    let content = known["content"].as_str().expect("text");
+    std::fs::write(&note, text.replace(content, "other")).expect("write");
+    assert_ne!(key(), first);
+
+    // The same size, and the time put back as some programs do.
+    let path = demo.folder.path().join("t.csv");
+    let time = std::fs::metadata(&path)
+        .and_then(|found| found.modified())
+        .expect("time");
+    std::fs::write(&note, &text).expect("write");
+    assert_eq!(key(), first);
+    demo.write("t.csv", "a\n2\n");
+    if cfg!(unix) {
+        let file = std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .expect("open");
+        file.set_modified(time).expect("set");
+    }
+    assert_ne!(key(), first);
 }

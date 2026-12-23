@@ -6,7 +6,7 @@ use std::fmt;
 use std::io;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 
@@ -129,11 +129,17 @@ pub(crate) struct Found {
 impl Data {
     /// Reads every local data file, and asks the servers of remote ones whether
     /// they changed.
-    pub fn look(project: &Project, engine: &dyn Engine, _: &Approved, stop: &AtomicBool) -> Self {
+    pub fn look(
+        project: &Project,
+        store: &Store,
+        engine: &dyn Engine,
+        _: &Approved,
+        stop: &AtomicBool,
+    ) -> Self {
         let look = |node: &Node| match &node.kind {
             Kind::Data(location) => Some((
                 node.name.clone(),
-                data_file(&project.folder, location, engine, stop),
+                data_file(&project.folder, location, store, engine, stop),
             )),
             _ => None,
         };
@@ -263,6 +269,7 @@ pub(crate) fn format_of(location: &str) -> String {
 pub(crate) fn data_file(
     folder: &Path,
     location: &str,
+    store: &Store,
     engine: &dyn Engine,
     stop: &AtomicBool,
 ) -> Result<Found, String> {
@@ -275,7 +282,7 @@ pub(crate) fn data_file(
         };
         let read = || {
             let look = files::look(&path, Belongs::ToUser)?;
-            Ok((look, files::read(&path, Belongs::ToUser)?))
+            Ok((look, content(&path, store)?))
         };
         let (look, (content, files)) = read().map_err(|error: io::Error| error.to_string())?;
         return Ok(Found {
@@ -302,6 +309,26 @@ pub(crate) fn data_file(
         look: None,
         files: None,
     })
+}
+
+/// How long a file has to be left alone before its times can be trusted. Two
+/// changes shortly after each other can get the same time.
+const SETTLED: Duration = Duration::from_secs(3);
+
+/// The content of a file or folder of the user. Reading everything takes long
+/// for large data, so that only happens after a change.
+fn content(path: &Path, store: &Store) -> io::Result<(String, Option<Tree>)> {
+    let start = SystemTime::now();
+    let (print, newest) = files::print(path)?;
+    if let Some(known) = store.known_content(path, &print) {
+        return Ok(known);
+    }
+    let (content, files) = files::read(path, Belongs::ToUser)?;
+    if start.duration_since(newest).is_ok_and(|age| age > SETTLED) {
+        // Only saves time later, so it does not matter if it cannot be written.
+        let _ = store.remember_content(path, print, content.clone(), files.clone());
+    }
+    Ok((content, files))
 }
 
 fn command(folder: &Path, command: &Command, data: &Data) -> Result<Recipe, String> {

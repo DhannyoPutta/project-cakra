@@ -94,6 +94,7 @@ fn recipes(folder: &Path) -> BTreeMap<String, Result<Recipe, Unknown>> {
     let project = project::load(folder).expect("a valid project");
     let data = Data::look(
         &project,
+        &Store::new(folder),
         &FakeEngine,
         &Approved::without_asking(),
         &AtomicBool::new(false),
@@ -287,6 +288,7 @@ fn a_new_duckdb_joins_the_tables_of_a_step_again() {
             version.clone_into(&mut project.duckdb_version);
             let data = Data::look(
                 &project,
+                &demo.store(),
                 &FakeEngine,
                 &Approved::without_asking(),
                 &AtomicBool::new(false),

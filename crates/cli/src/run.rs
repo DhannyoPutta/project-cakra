@@ -112,7 +112,7 @@ fn run(options: &Options) -> Result<ExitCode, String> {
     let mut ledger = Ledger::open(&store).map_err(|error| store_problem(&error))?;
     eprintln!("{}\n", plain(&project.name));
     let clock = Instant::now();
-    let data = Data::look(&project, &engine, &approved, &STOP);
+    let data = Data::look(&project, &store, &engine, &approved, &STOP);
     let plan = Plan::new(&project, &data, &targets);
     let context = Context {
         project: &project,

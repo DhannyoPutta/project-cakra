@@ -139,6 +139,14 @@ struct EntryResult {
     files: Option<Tree>,
 }
 
+/// What a file in `looks/` contains.
+#[derive(Serialize, Deserialize)]
+struct Known {
+    print: String,
+    content: String,
+    files: Option<Tree>,
+}
+
 impl Store {
     /// Nothing is written until the first draft.
     pub fn new(project_folder: &Path) -> Self {
@@ -252,6 +260,42 @@ impl Store {
         Ok(path)
     }
 
+    /// What a file or folder of the user contained when it was last read, if it
+    /// still looks like `print`.
+    pub(crate) fn known_content(&self, path: &Path, print: &str) -> Option<(String, Option<Tree>)> {
+        let text = fs::read(self.look_path(path)).ok()?;
+        let known: Known = serde_json::from_slice(&text).ok()?;
+        let is_whole = known
+            .files
+            .as_ref()
+            .is_none_or(|tree| tree.hash() == known.content);
+        (known.print == print && is_whole).then_some((known.content, known.files))
+    }
+
+    pub(crate) fn remember_content(
+        &self,
+        path: &Path,
+        print: String,
+        content: String,
+        files: Option<Tree>,
+    ) -> io::Result<()> {
+        self.prepare()?;
+        let known = Known {
+            print,
+            content,
+            files,
+        };
+        let draft = NamedTempFile::new_in(self.root.join("drafts"))?;
+        serde_json::to_writer(io::BufWriter::new(&draft), &known)?;
+        draft.persist(self.look_path(path))?;
+        Ok(())
+    }
+
+    fn look_path(&self, path: &Path) -> PathBuf {
+        let name = blake3::hash(path.as_os_str().as_encoded_bytes());
+        self.root.join("looks").join(format!("{name}.json"))
+    }
+
     /// Where everything the last run of a step printed is.
     pub fn log(&self, node: &str) -> PathBuf {
         self.root.join("logs").join(format!("{node}.log"))
@@ -280,7 +324,7 @@ impl Store {
     /// Makes our folders.
     fn prepare(&self) -> io::Result<()> {
         create_private(&self.root)?;
-        for folder in ["drafts", "keys", "logs", "results"] {
+        for folder in ["drafts", "keys", "logs", "looks", "results"] {
             let folder = self.root.join(folder);
             fs::create_dir_all(&folder)?;
             refuse_link(&folder)?;
@@ -403,7 +447,7 @@ fn refuse_link(folder: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Deletes a damaged result, if there is one.
+/// Deletes one of our files or folders, if it is there.
 fn remove(path: &Path) -> io::Result<()> {
     let Some(found) = if_exists(fs::symlink_metadata(path))? else {
         return Ok(());

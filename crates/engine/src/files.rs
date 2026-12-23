@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 
@@ -165,6 +165,50 @@ pub fn look(path: &Path, belongs: Belongs) -> io::Result<Look> {
     let entries = list(path, belongs)?.into_iter();
     let look = entries.map(|entry| (entry.name, (entry.bytes, entry.modified)));
     Ok(Look(look.collect()))
+}
+
+/// How a file or folder of the user looks, in more detail than `Look`, and when
+/// it last changed. It includes what a program cannot set as it likes.
+pub fn print(path: &Path) -> io::Result<(String, SystemTime)> {
+    let mut hasher = blake3::Hasher::new();
+    let mut newest = SystemTime::UNIX_EPOCH;
+    let mut add = |name: &str, path: &Path| {
+        let found = fs::metadata(path).map_err(|error| named(path, error))?;
+        let mut times = vec![found.modified()?];
+        let mut numbers = vec![found.len(), u64::from(found.is_dir())];
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let seconds = Duration::from_secs(found.ctime().try_into().unwrap_or_default());
+            let rest = Duration::from_nanos(found.ctime_nsec().try_into().unwrap_or_default());
+            times.push(SystemTime::UNIX_EPOCH + seconds + rest);
+            numbers.extend([found.dev(), found.ino()]);
+        }
+        // Windows does not tell Rust when a file changed, only when it was made.
+        #[cfg(windows)]
+        times.push(found.created()?);
+        for time in times {
+            newest = newest.max(time);
+            let since = time
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap_or_default();
+            numbers.extend([since.as_secs(), since.subsec_nanos().into()]);
+        }
+        hasher.update(&(name.len() as u64).to_le_bytes());
+        hasher.update(name.as_bytes());
+        for number in numbers {
+            hasher.update(&number.to_le_bytes());
+        }
+        io::Result::Ok(())
+    };
+    if fs::metadata(path)?.is_dir() {
+        for entry in list(path, Belongs::ToUser)? {
+            add(&entry.name, &entry.path)?;
+        }
+    } else {
+        add("", path)?;
+    }
+    Ok((hasher.finalize().to_string(), newest))
 }
 
 /// Where a file, or any file in a folder, really is, if that is not in `inside`.

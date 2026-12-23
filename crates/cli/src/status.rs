@@ -19,7 +19,7 @@ fn look(project: &Project) -> Result<Vec<(String, Standing)>, String> {
     let approved = ask::approval(project, true)?;
     let store = Store::new(&project.folder);
     let engine = engine()?;
-    let data = Data::look(project, &engine, &approved, &false.into());
+    let data = Data::look(project, &store, &engine, &approved, &false.into());
     let problem = |error| format!("could not use the saved results: {error}");
     let ledger = Ledger::open(&store).map_err(problem)?;
     status::all(project, &data, &store, &ledger).map_err(problem)
