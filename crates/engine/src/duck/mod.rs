@@ -6,6 +6,7 @@
 
 mod child;
 mod cost;
+mod crew;
 mod guess;
 mod kind;
 mod look;
@@ -20,20 +21,26 @@ use serde::{Deserialize, Serialize};
 use crate::recipe::is_remote;
 use crate::run::{Failure, Job, JobInput, Source, Step};
 
+/// Why a step has no estimate when it took too long to find one.
+const TOO_LONG: &str = "it takes too long to find out what this does";
+
 /// What the engine asks of a worker: one line of JSON on its standard input.
 #[derive(Serialize, Deserialize)]
 enum Request {
     Run(Vec<Job>),
     RemoteVersion(String),
     /// Only looks. Each step gets an answer of its own.
-    Weigh(Vec<Step>),
+    Weigh {
+        steps: Vec<Step>,
+        one_by_one: bool,
+    },
 }
 
 impl Request {
     fn uses_network(&self) -> bool {
         match self {
             Self::RemoteVersion(_) => true,
-            Self::Weigh(steps) => steps.iter().flat_map(|step| &step.inputs).any(is_on_web),
+            Self::Weigh { steps, .. } => steps.iter().flat_map(|step| &step.inputs).any(is_on_web),
             Self::Run(jobs) => {
                 let steps = jobs.iter().flat_map(|job| &job.steps);
                 let inputs = jobs.iter().flat_map(|job| &job.inputs);

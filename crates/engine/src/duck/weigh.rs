@@ -8,86 +8,30 @@
 //! and grouped.
 
 use std::collections::{BTreeSet, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use duckdb::Connection;
 
 use super::cost;
 use super::guess::{Words, find};
-use super::look::{self, Column, Table, Tables};
+use super::look::{self, Column, Known, Learned, Table};
 use super::plan::{self, Input, STAND_IN, Scan};
 use super::worker;
 use crate::complexity::{Amount, Basis, Growth, Kind, Part, Work};
 use crate::run::{Failure, Step};
 
-/// Enough for a plan as deep as DuckDB makes it.
-const STACK_BYTES: usize = 64 * 1024 * 1024;
-
 /// What the values are like is found out for this many columns of a table.
 const MOST_COLUMNS: usize = 100;
 
-/// Answers for each step in turn. They come in run order, and an input can be
-/// the result of an earlier one, which is then an estimate too.
-pub(super) fn weigh(steps: &[Step], tell: &(dyn Fn(usize, Result<Work, Failure>) + Sync)) {
-    std::thread::scope(|scope| {
-        let work = || match start(steps) {
-            Ok((duckdb, tables)) => each(&duckdb, steps, tables, tell),
-            Err(failure) => {
-                for index in 0..steps.len() {
-                    tell(index, Err(failure.clone()));
-                }
-            }
-        };
-        let thread = std::thread::Builder::new().stack_size(STACK_BYTES);
-        // If this fails there is no answer, and the engine says so.
-        let _ = thread
-            .spawn_scoped(scope, work)
-            .map(std::thread::ScopedJoinHandle::join);
-    });
-}
-
-/// How long to think about one step. DuckDB calculates a number such as the one
-/// after `LIMIT` while it plans, and nothing can interrupt that.
-const PATIENCE: Duration = Duration::from_secs(10);
-
-/// How much of that may go into looking at values. What is not known by then
-/// makes the estimate rougher, but there is one.
+/// How much of the time for a step may go into looking at values. What is not
+/// known by then makes the estimate rougher, but there is one.
 const LOOK: Duration = Duration::from_secs(4);
 
-/// Ends the worker when a step takes too long. The engine then asks again
-/// without that step.
-struct Clock(Arc<Mutex<(usize, Instant)>>);
-
-impl Clock {
-    fn start() -> Self {
-        let now = Arc::new(Mutex::new((0, Instant::now())));
-        let watched = Arc::clone(&now);
-        std::thread::spawn(move || {
-            loop {
-                std::thread::sleep(Duration::from_millis(100));
-                let Ok(now) = watched.lock() else { return };
-                if now.1.elapsed() > PATIENCE {
-                    let message = "it takes too long to find out what this does";
-                    worker::tell(now.0, Err(Failure::new(message)));
-                    std::process::exit(1);
-                }
-            }
-        });
-        Self(now)
-    }
-
-    fn next(&self, step: usize) {
-        if let Ok(mut now) = self.0.lock() {
-            *now = (step, Instant::now());
-        }
-    }
-}
-
-/// Looks at all files, and gives a DuckDB that cannot reach any.
-fn start(steps: &[Step]) -> Result<(Connection, Tables), Failure> {
-    let tables = Tables::look(steps)?;
+/// Connections to a DuckDB that makes plans and cannot reach any file.
+pub(super) fn planners(threads: usize) -> Result<Vec<Connection>, Failure> {
     let duckdb = worker::open()?;
+    let planners = worker::connect(&duckdb, threads)?;
     // Two parts of the optimizer calculate everything that does not depend on
     // the data, and that can be the whole work of a query.
     duckdb.execute_batch(
@@ -96,41 +40,25 @@ fn start(steps: &[Step]) -> Result<(Connection, Tables), Failure> {
          SET enable_external_access = false;
          SET lock_configuration = true;",
     )?;
-    Ok((duckdb, tables))
-}
-
-fn each(
-    duckdb: &Connection,
-    steps: &[Step],
-    mut tables: Tables,
-    tell: &dyn Fn(usize, Result<Work, Failure>),
-) {
-    let clock = Clock::start();
-    for (index, step) in steps.iter().enumerate() {
-        clock.next(index);
-        let (work, table) = match one(duckdb, step, index, &mut tables) {
-            Ok((work, table)) => (Ok(work), Ok(table)),
-            Err(failure) => (Err(failure.clone()), Err(failure)),
-        };
-        tables.add(&step.name, table);
-        tell(index, work);
-    }
+    Ok(planners)
 }
 
 /// What one step does, and what comes out.
-fn one(
+pub(super) fn one(
     duckdb: &Connection,
+    looker: &Connection,
     step: &Step,
     index: usize,
-    tables: &mut Tables,
+    inputs: Vec<Known>,
+    learned: &Learned,
 ) -> Result<(Work, Table), Failure> {
+    let mut tables = inputs.into_iter().collect::<Result<Vec<_>, _>>()?;
     let empty = format!("\"empty {index}\"");
     let stand = format!("\"weigh {index}\"");
     let mut text = format!("CREATE SCHEMA {empty};\nCREATE SCHEMA {stand};\n");
     let mut stand_ins = Vec::new();
     let mut taken = HashSet::new();
-    for input in &step.inputs {
-        let table = tables.get(&input.source)?;
+    for (input, table) in step.inputs.iter().zip(&tables) {
         // An estimate can be far too high, and DuckDB counts in whole numbers.
         let mut stand_in = table.rows.clamp(1.0, 1e15) as u64;
         while !taken.insert(stand_in) {
@@ -158,33 +86,31 @@ fn one(
     let (columns, stand) = plan_of(duckdb, &stand, &step.sql)?;
     let words = Words::new(duckdb, &step.sql);
 
-    let names = |tables: &Tables| -> Result<Vec<Scan>, Failure> {
-        let named = step.inputs.iter();
-        let named = named.map(|input| Ok((&input.name[..], tables.get(&input.source)?)));
-        let named = named.collect::<Result<Vec<_>, Failure>>()?;
-        Ok(plan::scans(&empty, &named, &words))
-    };
-    let scans = names(tables)?;
+    let names = step.inputs.iter().map(|input| &input.name[..]);
+    let named: Vec<_> = names.zip(tables.iter().map(Arc::as_ref)).collect();
+    let scans = plan::scans(&empty, &named, &words);
     let mut needed = vec![BTreeSet::new(); step.inputs.len()];
     for scan in &scans {
         needed[scan.table].extend(&scan.columns);
     }
     let until = Instant::now() + LOOK;
-    for (input, columns) in step.inputs.iter().zip(&needed) {
-        let columns: Vec<usize> = columns.iter().copied().take(MOST_COLUMNS).collect();
-        tables.learn(&input.source, &columns, until);
+    for (table, input) in tables.iter_mut().zip(&step.inputs) {
+        // A file can be there under several names.
+        let same = step.inputs.iter().zip(&needed);
+        let same = same.filter(|(other, _)| other.source == input.source);
+        let columns: BTreeSet<usize> = same.flat_map(|(_, needed)| needed).copied().collect();
+        let columns = columns.into_iter().take(MOST_COLUMNS).collect();
+        *table = learned.get(looker, &input.source, table, columns, until);
     }
 
-    let inputs = step.inputs.iter().zip(stand_ins).zip(&needed);
-    let inputs = inputs.map(|((input, stand_in), needed)| {
-        Ok(Input {
-            stand_in,
-            needed,
-            table: tables.get(&input.source)?,
-        })
+    let inputs = tables.iter().zip(stand_ins).zip(&needed);
+    let inputs = inputs.map(|((table, stand_in), needed)| Input {
+        stand_in,
+        needed,
+        table,
     });
-    let inputs = inputs.collect::<Result<Vec<Input<'_>>, Failure>>()?;
-    let words = words.with(&tables.duckdb);
+    let inputs: Vec<Input<'_>> = inputs.collect();
+    let words = words.with(looker);
     Ok(judge(&scans, &needed, &inputs, &stand, columns, &words))
 }
 

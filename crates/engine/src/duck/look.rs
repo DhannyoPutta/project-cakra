@@ -2,11 +2,11 @@
 //! and columns there are, how large they are, and what the values are like.
 //! Only queries of our own run here, never one of the project.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fs::File;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{self, Read, Seek, SeekFrom};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use duckdb::Connection;
@@ -165,8 +165,6 @@ pub(super) struct Table {
     pub whole: Option<f64>,
     pub groups: Vec<Group>,
     place: Place,
-    /// The columns whose values were looked at, also if that did not work.
-    asked: HashSet<usize>,
 }
 
 impl Table {
@@ -179,75 +177,39 @@ impl Table {
             whole: None,
             groups: Vec::new(),
             place: Place::Nowhere,
-            asked: HashSet::new(),
         }
     }
 }
 
-/// The tables that steps read, by the name of their source.
-pub(super) struct Tables {
-    /// Has the values that were looked at.
-    pub duckdb: Connection,
-    looks: usize,
-    found: HashMap<String, Result<Table, Failure>>,
-}
+/// What is known about a table, or why nothing is.
+pub(super) type Known = Result<Arc<Table>, Failure>;
 
 /// A source as text, to look it up by.
-fn name_of(source: &Source) -> String {
-    match source {
-        Source::Step(name) => format!("step {name}"),
-        other => format!("{other:?}"),
-    }
+pub(super) fn name_of(source: &Source) -> String {
+    format!("{source:?}")
 }
 
-impl Tables {
-    pub fn get(&self, source: &Source) -> Result<&Table, Failure> {
-        match self.found.get(&name_of(source)) {
-            Some(Ok(table)) => Ok(table),
-            Some(Err(failure)) => Err(failure.clone()),
-            None => Err(Failure::new("one of its inputs is not known")),
-        }
-    }
+/// All files that steps read, by the name of their source.
+pub(super) struct Files {
+    pub here: BTreeMap<String, File>,
+    pub on_web: Vec<(String, Source)>,
+}
 
-    /// Adds the result of a step. A step that can get its input from several
-    /// others is there once for each. Whoever reads it has to expect the largest.
-    pub fn add(&mut self, step: &str, table: Result<Table, Failure>) {
-        let name = name_of(&Source::Step(step.to_owned()));
-        let size = |table: &Result<Table, Failure>| table.as_ref().map_or(0.0, |table| table.rows);
-        let old = self.found.get(&name);
-        if old.is_none_or(|old| size(old) < size(&table)) {
-            self.found.insert(name, table);
-        }
-    }
+/// A file on this computer that is ready to be looked at.
+pub(super) struct File {
+    source: Source,
+    /// How DuckDB reads it.
+    from: Result<String, Failure>,
+    pieces: Result<Option<Cut>, Failure>,
+    number: usize,
+}
 
-    /// Finds out what the values of these columns are like, if that is not
-    /// known yet, until the time is over. If it does not work, less is known.
-    pub fn learn(&mut self, source: &Source, columns: &[usize], until: Instant) {
-        let Some(Ok(table)) = self.found.get_mut(&name_of(source)) else {
-            return;
-        };
-        self.looks += 1;
-        let looked = format!("\"looked {}\"", self.looks);
-        // Of several columns, the ones it gets to in time are known.
-        let handle = self.duckdb.interrupt_handle();
-        let (done, waits) = mpsc::channel::<()>();
-        std::thread::scope(|scope| {
-            scope.spawn(move || {
-                let mut wait = until.saturating_duration_since(Instant::now());
-                // Again and again, because a query can start just after one.
-                while waits.recv_timeout(wait) == Err(mpsc::RecvTimeoutError::Timeout) {
-                    handle.interrupt();
-                    wait = Duration::from_millis(50);
-                }
-            });
-            let _ = learn(&self.duckdb, table, columns, &looked, until);
-            drop(done);
-        });
-    }
-
-    /// Looks at all files. DuckDB cannot reach anything else while it does.
-    pub fn look(steps: &[Step]) -> Result<Self, Failure> {
+impl Files {
+    /// Also gives connections to a DuckDB that cannot reach anything but the
+    /// files on this computer.
+    pub fn open(steps: &[Step], threads: usize) -> Result<(Self, Vec<Connection>), Failure> {
         let duckdb = worker::open()?;
+        let lookers = worker::connect(&duckdb, threads)?;
         let mut sources = Sources {
             duckdb: &duckdb,
             allowed: Vec::new(),
@@ -261,11 +223,11 @@ impl Tables {
             }
         }
         let mut on_web = Vec::new();
-        let mut ready = Vec::new();
-        for (name, source) in wanted {
+        let mut here = BTreeMap::new();
+        for (number, (name, source)) in wanted.into_iter().enumerate() {
             match source {
                 Source::Csv(address) | Source::Parquet(address) if is_remote(address) => {
-                    on_web.push((name, source, &address[..]));
+                    on_web.push((name, source.clone()));
                 }
                 _ => {
                     let from = sources.from(source);
@@ -274,13 +236,18 @@ impl Tables {
                         Source::Csv(path) => cut(path).map_err(problem),
                         _ => Ok(None),
                     };
-                    ready.push((name, source, from, pieces));
+                    if let Ok(Some(pieces)) = &pieces {
+                        sources.folders.push(quote(&pieces.folder()));
+                    }
+                    let source = source.clone();
+                    let file = File {
+                        source,
+                        from,
+                        pieces,
+                        number,
+                    };
+                    here.insert(name, file);
                 }
-            }
-        }
-        for (_, _, _, pieces) in &ready {
-            if let Ok(Some(pieces)) = pieces {
-                sources.folders.push(quote(&pieces.folder()));
             }
         }
         let Sources {
@@ -290,22 +257,93 @@ impl Tables {
         // That must not reach anything else, so the lock comes before the first
         // look.
         lock(&duckdb, &allowed, &folders)?;
-        let mut found = look_on_web(on_web);
-        for (number, (name, source, from, pieces)) in ready.into_iter().enumerate() {
-            let table = from.and_then(|from| match source {
-                Source::Csv(path) => look_at_text(&duckdb, path, &from, pieces?, number),
-                Source::Parquet(path) => look_at_parquet(&duckdb, path, &from),
-                Source::Saved(path) => look_at_saved(&duckdb, path, &from),
-                _ => Err(Failure::new("this input cannot be judged")),
-            });
-            found.insert(name, table);
-        }
-        Ok(Self {
-            duckdb,
-            looks: 0,
-            found,
-        })
+        Ok((Self { here, on_web }, lookers))
     }
+}
+
+impl File {
+    pub fn look(self, duckdb: &Connection) -> Result<Table, Failure> {
+        let from = self.from?;
+        match &self.source {
+            Source::Csv(path) => look_at_text(duckdb, path, &from, self.pieces?, self.number),
+            Source::Parquet(path) => look_at_parquet(duckdb, path, &from),
+            Source::Saved(path) => look_at_saved(duckdb, path, &from),
+            _ => Err(Failure::new("this input cannot be judged")),
+        }
+    }
+}
+
+/// Tables of which some values were looked at too. There is one for each set of
+/// columns, so what a step gets does not depend on the other steps.
+#[derive(Default)]
+pub(super) struct Learned(Mutex<HashMap<Wanted, Arc<Lesson>>>);
+
+/// The name of a source, and columns of it.
+type Wanted = (String, Vec<usize>);
+
+struct Lesson {
+    number: usize,
+    table: OnceLock<Arc<Table>>,
+}
+
+impl Learned {
+    /// Finds out what the values of these columns are like, until the time is
+    /// over. If it does not work, less is known.
+    pub fn get(
+        &self,
+        duckdb: &Connection,
+        source: &Source,
+        table: &Arc<Table>,
+        columns: Vec<usize>,
+        until: Instant,
+    ) -> Arc<Table> {
+        if columns.is_empty() || matches!(table.place, Place::Nowhere) {
+            return Arc::clone(table);
+        }
+        let lesson = {
+            let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let number = all.len();
+            let lesson = all.entry((name_of(source), columns.clone()));
+            Arc::clone(lesson.or_insert_with(|| {
+                Arc::new(Lesson {
+                    number,
+                    table: OnceLock::new(),
+                })
+            }))
+        };
+        // Another step that needs the same waits here.
+        let learned = lesson.table.get_or_init(|| {
+            let mut table = Table::clone(table);
+            let looked = format!("\"looked {}\"", lesson.number);
+            learn_until(duckdb, &mut table, &columns, &looked, until);
+            Arc::new(table)
+        });
+        Arc::clone(learned)
+    }
+}
+
+fn learn_until(
+    duckdb: &Connection,
+    table: &mut Table,
+    columns: &[usize],
+    looked: &str,
+    until: Instant,
+) {
+    // Of several columns, the ones it gets to in time are known.
+    let handle = duckdb.interrupt_handle();
+    let (done, waits) = mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            let mut wait = until.saturating_duration_since(Instant::now());
+            // Again and again, because a query can start just after one.
+            while waits.recv_timeout(wait) == Err(mpsc::RecvTimeoutError::Timeout) {
+                handle.interrupt();
+                wait = Duration::from_millis(50);
+            }
+        });
+        let _ = learn(duckdb, table, columns, looked, until);
+        drop(done);
+    });
 }
 
 fn problem(error: io::Error) -> Failure {
@@ -313,35 +351,33 @@ fn problem(error: io::Error) -> Failure {
 }
 
 /// Asks for several files at the same time, because every answer takes a while.
-fn look_on_web(files: Vec<(String, &Source, &str)>) -> HashMap<String, Result<Table, Failure>> {
-    let mut found = HashMap::new();
-    let mut files = files.into_iter();
+pub(super) fn look_on_web(
+    files: Vec<(String, Source)>,
+    found: &(dyn Fn(String, Result<Table, Failure>) + Sync),
+) {
+    let files = Mutex::new(files.into_iter());
+    let next = || files.lock().unwrap_or_else(PoisonError::into_inner).next();
+    let look = |(name, source): (String, Source)| {
+        let failed = |_| Err(Failure::new("could not look at this file"));
+        let table = catch_unwind(AssertUnwindSafe(|| look_at_address(&source)));
+        found(name, table.unwrap_or_else(failed));
+    };
     // The first one alone, because it can have to install DuckDB's add-on.
-    if let Some((name, source, address)) = files.next() {
-        found.insert(name, look_at_address(source, address));
-    }
-    let files: Vec<_> = files.collect();
-    for some in files.chunks(MOST_AT_ONCE) {
-        let tables = std::thread::scope(|scope| {
-            let started = some.iter().map(|(name, source, address)| {
-                let work = move || look_at_address(source, address);
-                (name.clone(), scope.spawn(work))
-            });
-            let started: Vec<_> = started.collect();
-            let ended = started.into_iter().map(|(name, thread)| {
-                let failed = |_| Err(Failure::new("could not look at this file"));
-                (name, thread.join().unwrap_or_else(failed))
-            });
-            ended.collect::<Vec<_>>()
-        });
-        found.extend(tables);
-    }
-    found
+    next().into_iter().for_each(look);
+    let others = files.lock().unwrap_or_else(PoisonError::into_inner).len();
+    std::thread::scope(|scope| {
+        for _ in 0..others.min(MOST_AT_ONCE) {
+            scope.spawn(|| std::iter::from_fn(next).for_each(look));
+        }
+    });
 }
 
 /// In a DuckDB of its own that reaches only this address, so the one that opens
 /// the files on this computer needs no network.
-fn look_at_address(source: &Source, address: &str) -> Result<Table, Failure> {
+fn look_at_address(source: &Source) -> Result<Table, Failure> {
+    let (Source::Csv(address) | Source::Parquet(address)) = source else {
+        return Err(Failure::new("this input cannot be judged"));
+    };
     let duckdb = worker::open_with_web()?;
     let headers = worker::headers(&duckdb, address)?;
     // Some links work only for fetching, not for asking about the file. Then
@@ -455,7 +491,6 @@ fn look_at_saved(duckdb: &Connection, path: &Path, from: &str) -> Result<Table, 
         whole: None,
         groups: Vec::new(),
         place: Place::Saved(from.to_owned(), bytes / rows.max(1.0)),
-        asked: HashSet::new(),
     })
 }
 
@@ -552,7 +587,6 @@ fn look_at_parquet(duckdb: &Connection, location: &str, from: &str) -> Result<Ta
             true => Place::Nowhere,
             false => Place::Parquet(from.to_owned()),
         },
-        asked: HashSet::new(),
     })
 }
 
@@ -617,7 +651,7 @@ fn cut(path: &str) -> io::Result<Option<Cut>> {
         return Ok(None);
     }
     let folder = private_folder()?;
-    let mut file = File::open(path)?;
+    let mut file = std::fs::File::open(path)?;
     let mut piece = Vec::new();
     let (mut seen, mut ends) = (0_usize, 0_usize);
     for number in 0..PIECES {
@@ -684,7 +718,7 @@ fn look_at_text(
     let whole = Some(std::fs::metadata(path).map_err(problem)?.len() as f64);
     let Some(pieces) = pieces else {
         let loaded = duckdb.execute_batch(&format!(
-            "CREATE TEMP TABLE {table} AS
+            "CREATE TABLE {table} AS
              SELECT * FROM (SELECT 0, * FROM {from}) AS _(piece, {names})"
         ));
         // A mistake in one value matters only to a query that reads it.
@@ -699,7 +733,6 @@ fn look_at_text(
             whole,
             groups: Vec::new(),
             place,
-            asked: HashSet::new(),
         });
     };
     let load = || -> Result<(), Failure> {
@@ -707,7 +740,7 @@ fn look_at_text(
         let kinds = kinds.map(|(place, column)| format!("'c{place}': {}", quote(&column.kind)));
         let kinds: Vec<String> = kinds.collect();
         duckdb.execute_batch(&format!(
-            "CREATE TEMP TABLE {table} AS
+            "CREATE TABLE {table} AS
              SELECT hash(filename) AS piece, * EXCLUDE (filename)
              FROM read_csv({}, auto_detect = false, header = false, ignore_errors = true,
                            hive_partitioning = false, filename = true, columns = {{{}}}{})",
@@ -729,7 +762,6 @@ fn look_at_text(
         whole,
         groups: Vec::new(),
         place,
-        asked: HashSet::new(),
     })
 }
 
@@ -797,14 +829,13 @@ fn learn(
     let wanted = wanted.iter().copied().filter(|place| {
         let column = &table.columns[*place];
         // All of those are different, more or less.
-        !table.asked.contains(place) && column.width() <= LARGE_VALUE
+        column.width() <= LARGE_VALUE
     });
     let wanted: Vec<usize> = wanted.collect();
     let is_late = || Instant::now() >= until;
     if wanted.is_empty() || is_late() {
         return Ok(());
     }
-    table.asked.extend(&wanted);
     let names = wanted.iter().map(|place| format!("c{place}"));
     let names = names.collect::<Vec<_>>().join(", ");
     let theirs = wanted.iter().map(|place| name(&table.columns[*place].name));
@@ -830,7 +861,7 @@ fn learn(
         false => from,
         true => {
             duckdb.execute_batch(&format!(
-                "CREATE TEMP TABLE {looked} AS SELECT * FROM ({from}) AS _(piece, {names})"
+                "CREATE TABLE {looked} AS SELECT * FROM ({from}) AS _(piece, {names})"
             ))?;
             looked.to_owned()
         }

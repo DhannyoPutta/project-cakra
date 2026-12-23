@@ -10,7 +10,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::Duration;
 
-use super::{Answer, Reply, Request};
+use super::{Answer, Reply, Request, TOO_LONG};
 use crate::complexity::Work;
 use crate::minder;
 use crate::run::{Engine, Failure, Job, Step};
@@ -49,7 +49,7 @@ const NETWORK_ENVIRONMENT: &[&str] = &[
 const PAUSE: Duration = Duration::from_millis(5);
 
 /// How often to start again when something goes wrong while weighing.
-const MOST_ATTEMPTS: usize = 3;
+const MOST_ATTEMPTS: usize = 4;
 
 pub struct Duck {
     program: PathBuf,
@@ -148,6 +148,7 @@ impl Engine for Duck {
 
     fn weigh(&self, steps: &[Step], stop: &AtomicBool) -> Vec<Result<Work, Failure>> {
         let mut all: Vec<Option<Result<Work, Failure>>> = vec![None; steps.len()];
+        let mut one_by_one = false;
         for _ in 0..MOST_ATTEMPTS {
             // Those that failed have an answer already. The others are needed
             // again, because later ones read them.
@@ -155,10 +156,13 @@ impl Engine for Duck {
             let asked: Vec<usize> = (0..steps.len())
                 .filter(|step| !failed(&all[*step]))
                 .collect();
-            let request = Request::Weigh(asked.iter().map(|step| steps[*step].clone()).collect());
+            let request = Request::Weigh {
+                steps: asked.iter().map(|step| steps[*step].clone()).collect(),
+                one_by_one,
+            };
             let mut said_why = false;
             let ended = self.ask(&request, stop, &mut |position, reply| {
-                said_why = reply.is_err();
+                said_why = reply.as_ref().is_err_and(|why| why.message == TOO_LONG);
                 let work = reply.and_then(|text| {
                     let work = serde_json::from_str(&text.unwrap_or_default());
                     work.map_err(|error| Failure::new(format!("DuckDB gave no answer: {error}")))
@@ -173,11 +177,12 @@ impl Engine for Duck {
             if stop.load(Ordering::Relaxed) {
                 break;
             }
-            // It ended while it worked on this one, unless it just said that
-            // another one takes too long.
-            if !said_why {
+            // It ended because of a step that takes too long, or because of one
+            // of those it worked on. Which one shows when they take turns.
+            if !said_why && one_by_one {
                 all[first] = Some(Err(ended));
             }
+            one_by_one |= !said_why;
         }
         let missing = || Err(Failure::new("DuckDB ended too often to find out"));
         all.into_iter()
@@ -278,6 +283,43 @@ fn crash_message(status: ExitStatus, errors: &[u8]) -> String {
 mod tests {
     use super::*;
     use crate::run::Format;
+
+    /// Stands in for a worker in which one step breaks DuckDB. Several steps at
+    /// the same time get no answer then.
+    #[cfg(unix)]
+    #[test]
+    fn a_crash_costs_only_the_step_that_caused_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().expect("folder");
+        let program = folder.path().join("worker");
+        let work = serde_json::to_string(&Work::default()).expect("text");
+        let answer = |job| {
+            let reply = Ok(Some(work.clone()));
+            serde_json::to_string(&Answer { job, reply }).expect("text")
+        };
+        let script = format!(
+            "#!/bin/sh
+             read -r line
+             case $line in
+                 *breaks*'\"one_by_one\":false'*) exit 3 ;;
+             esac
+             echo '{}'
+             case $line in *breaks*) exit 3 ;; esac
+             echo '{}'",
+            answer(0),
+            answer(1)
+        );
+        fs::write(&program, script).expect("write");
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).expect("allow");
+        let steps = ["first", "breaks", "last"].map(|name| Step {
+            name: name.to_owned(),
+            sql: String::new(),
+            inputs: Vec::new(),
+        });
+        let all = Duck::new(program).weigh(&steps, &AtomicBool::new(false));
+        let known: Vec<bool> = all.iter().map(Result::is_ok).collect();
+        assert_eq!(known, [true, false, true], "{all:?}");
+    }
 
     #[test]
     fn a_second_attempt_finds_nothing_of_the_first() {

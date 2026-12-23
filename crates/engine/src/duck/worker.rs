@@ -14,8 +14,8 @@ use std::thread;
 use duckdb::Connection;
 use serde::Deserialize;
 
+use super::crew;
 use super::kind;
-use super::weigh::weigh;
 use super::{Answer, Reply, Request};
 use crate::choice;
 use crate::flow::MOST;
@@ -40,7 +40,7 @@ pub fn main() -> ExitCode {
     match request {
         Request::Run(jobs) => run(&jobs),
         Request::RemoteVersion(address) => tell(0, remote_version(&address)),
-        Request::Weigh(steps) => weigh(&steps, &|step, work| {
+        Request::Weigh { steps, one_by_one } => crew::weigh(&steps, one_by_one, &|step, work| {
             let text = work.and_then(|work| {
                 let text = serde_json::to_string(&work);
                 text.map_err(|error| Failure::new(error.to_string()))
@@ -494,6 +494,17 @@ pub(super) fn open() -> Result<Connection, Failure> {
     duckdb.execute_batch("SET temp_directory = '';")?;
     duckdb.execute_batch(SETTINGS)?;
     Ok(duckdb)
+}
+
+/// Several connections to one DuckDB, each for a thread of its own. This has to
+/// happen before its settings are locked.
+pub(super) fn connect(duckdb: &Connection, times: usize) -> Result<Vec<Connection>, Failure> {
+    let connect = |_| {
+        let connection = duckdb.try_clone()?;
+        connection.execute_batch(SETTINGS)?;
+        Ok(connection)
+    };
+    (0..times).map(connect).collect()
 }
 
 fn load_httpfs(duckdb: &Connection) -> Result<(), Failure> {

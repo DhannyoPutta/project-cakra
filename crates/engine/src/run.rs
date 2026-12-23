@@ -103,7 +103,7 @@ pub struct JobInput {
     pub source: Source,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Source {
     /// A path or address.
     Csv(String),

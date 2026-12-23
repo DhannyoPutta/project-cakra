@@ -184,14 +184,55 @@ fn a_step_that_cannot_be_weighed_does_not_cost_the_others_their_grade() {
     let all = weigh(&[
         step("first", "FROM t", std::slice::from_ref(&t)),
         step("endless", endless, std::slice::from_ref(&t)),
+        step("another", endless, std::slice::from_ref(&t)),
         step("reader", "FROM endless", &[("endless", from("endless"))]),
         step("last", "FROM first", &[("first", from("first"))]),
     ]);
-    assert!(start.elapsed() < Duration::from_secs(40));
+    // Each of the two gets 10 seconds, at the same time.
+    assert!(start.elapsed() < Duration::from_secs(18));
     let known: Vec<bool> = all.iter().map(Result::is_ok).collect();
-    assert_eq!(known, [true, false, false, true]);
-    let message = &all[1].as_ref().expect_err("too long").message;
-    assert!(message.contains("takes too long"), "{message}");
+    assert_eq!(known, [true, false, false, false, true]);
+    for late in &all[1..3] {
+        let message = &late.as_ref().expect_err("too long").message;
+        assert!(message.contains("takes too long"), "{message}");
+    }
+}
+
+/// Steps are estimated at the same time, so the numbers would change from one
+/// time to the next.
+#[test]
+fn an_estimate_does_not_depend_on_the_other_steps() {
+    let folder = tempfile::tempdir().expect("folder");
+    let (one, two) = (
+        path(folder.path(), "one.parquet"),
+        path(folder.path(), "two.csv"),
+    );
+    let columns = "i AS a, (i * 7919) % 5003 AS b, repeat('x', (i % 90)::INT) || i % 700 AS c,
+        repeat('word ', 190) || i % 11 AS d, (i % 13) / 7 AS e";
+    duckdb(&format!(
+        "COPY (SELECT {columns} FROM range(200000) _(i)) TO '{one}';
+         COPY (SELECT {columns} FROM range(20000) _(i)) TO '{two}'"
+    ));
+    let inputs = [("one", Source::Parquet(one)), ("two", Source::Csv(two))];
+    let steps: Vec<Step> = [
+        "SELECT b, count(*) FROM one GROUP BY b",
+        "SELECT d, sum(b) FROM one GROUP BY d",
+        "SELECT * FROM one WHERE c LIKE '%69' AND d LIKE '%3'",
+        "SELECT c, max(d) FROM one WHERE e > 1 GROUP BY c",
+        "SELECT * FROM one JOIN two USING (b)",
+        "SELECT x.c FROM one x JOIN two y ON x.c = y.c WHERE y.e < 1",
+        "SELECT DISTINCT b, c, e FROM two",
+        "SELECT * FROM two ORDER BY d",
+    ]
+    .iter()
+    .enumerate()
+    .map(|(number, sql)| step(&format!("s{number}"), sql, &inputs))
+    .collect();
+    let together = weigh(&steps);
+    for (step, together) in steps.iter().zip(together) {
+        let alone = weigh(std::slice::from_ref(step)).remove(0).expect("known");
+        assert_eq!(together.expect("known"), alone, "{}", step.sql);
+    }
 }
 
 #[test]
@@ -995,7 +1036,7 @@ fn the_name_of_a_type_never_runs() {
         .stdout(std::process::Stdio::piped())
         .spawn()
         .expect("start");
-    let question = serde_json::json!({ "Weigh": [step] });
+    let question = serde_json::json!({ "Weigh": { "steps": [step], "one_by_one": false } });
     let mut input = worker.stdin.take().expect("input");
     writeln!(input, "{question}").expect("ask");
     let answer = worker.wait_with_output().expect("answer").stdout;

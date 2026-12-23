@@ -217,7 +217,10 @@ def ask(repository, flows, folder):
         start = time.monotonic()
         worker = subprocess.Popen(["cargo", "run", "-q", "-p", "cakrawala", "--", "worker"], cwd=repository,
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=environment(repository))
-        worker.stdin.write(json.dumps({"Weigh": request}) + "\n")
+        # Before this file was there, steps were estimated one after another.
+        together = os.path.exists(os.path.join(repository, "crates/engine/src/duck/crew.rs"))
+        request = {"Weigh": {"steps": request, "one_by_one": False} if together else request}
+        worker.stdin.write(json.dumps(request) + "\n")
         worker.stdin.flush()
         lines = [json.loads(line) for line in worker.stdout]
         worker.wait()
