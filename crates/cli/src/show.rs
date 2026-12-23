@@ -170,6 +170,23 @@ pub fn print(file: &mut File) -> io::Result<bool> {
     Ok(true)
 }
 
+/// A result that is one line of text, as it goes to standard output. A terminal
+/// gets only the harmless parts.
+pub fn value(text: &str) -> String {
+    value_for(text, io::stdout().is_terminal())
+}
+
+fn value_for(text: &str, is_terminal: bool) -> String {
+    if !is_terminal {
+        return text.to_owned();
+    }
+    let shown = harmless(text);
+    match shown.contains('\u{1b}') {
+        true => shown + "\u{1b}[0m",
+        false => shown,
+    }
+}
+
 /// Text that may contain something from a project, line by line.
 pub fn plain(text: &impl Display) -> String {
     let text = text.to_string();
@@ -229,6 +246,18 @@ mod tests {
             ("\u{1b}", "\\u{1b}"),
         ] {
             assert_eq!(harmless(text), expected, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_value_is_harmless_in_a_terminal_and_exact_in_a_pipe() {
+        for (text, shown) in [
+            ("hi", "hi"),
+            ("\u{1b}[31mred", "\u{1b}[31mred\u{1b}[0m"),
+            ("\u{1b}]0;title\u{7}", "\\u{1b}]0;title\\u{7}"),
+        ] {
+            assert_eq!(value_for(text, true), shown);
+            assert_eq!(value_for(text, false), text);
         }
     }
 

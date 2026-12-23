@@ -434,7 +434,7 @@ fn print(name: &str, result: &Exported) -> Result<(), String> {
         if matches!(result.kind, Type::Value | Type::Choice) {
             // A line, whether or not the program ended it.
             let text = std::fs::read_to_string(&result.path)?;
-            writeln!(output, "{}", text.trim_end())?;
+            writeln!(output, "{}", show::value(text.trim_end()))?;
             return output.flush().map(|()| true);
         }
         drop(output);
