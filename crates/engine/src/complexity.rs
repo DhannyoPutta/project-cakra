@@ -205,6 +205,8 @@ pub enum Open {
     Rounds,
     /// It makes rows itself, for example out of lists.
     Lists,
+    /// A database says how much it reads, but not what it does with it.
+    Database,
 }
 
 impl Work {

@@ -51,6 +51,34 @@ pub(crate) fn merged(
         let Some(readers) = readers.get(&node.name[..]) else {
             continue;
         };
+        if let Kind::Remote(remote) = &node.kind {
+            // The database cannot save anything, so whoever reads it there takes
+            // it along anyway. Only others need its result.
+            let is_free = !remote.save
+                && node.after.is_empty()
+                && !waited_for.contains(&node.name)
+                && readers.iter().all(|reader| {
+                    matches!(reader.kind, Kind::Remote(_)) && !reader.has_several_sources()
+                });
+            if is_free {
+                let ends = |reader: &&Node| match merged.get(&reader.name[..]) {
+                    Some(outer) => outer.inside.clone(),
+                    None => nodes
+                        .iter()
+                        .position(|node| node.name == reader.name)
+                        .into_iter()
+                        .collect(),
+                };
+                let inside = readers.iter().flat_map(ends).collect();
+                let place = Place {
+                    copies: 1,
+                    nested: 1,
+                    inside,
+                };
+                merged.insert(&node.name, place);
+            }
+            continue;
+        }
         let is_free = matches!(node.kind, Kind::Sql { save: false, .. })
             && code[&node.name].varies.is_empty()
             // Whoever waits for a step needs it to have an end of its own.

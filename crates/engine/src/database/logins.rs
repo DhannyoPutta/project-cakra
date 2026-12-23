@@ -11,7 +11,7 @@ pub struct Logins {
 }
 
 /// Why there is no login.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Missing {
     /// Nobody set it up on this computer.
     NotSetUp,

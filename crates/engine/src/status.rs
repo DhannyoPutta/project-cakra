@@ -7,9 +7,9 @@ use crate::approval::visible;
 use crate::choice::{self, Answer, Said};
 use crate::command::Command;
 use crate::ledger::{Ledger, Outcome, Run};
-use crate::project::{Input, Kind, Node, Project};
+use crate::project::{Input, Kind, Node, Project, Reuse};
 use crate::recipe::{self, Data, Recipe, Recipes, Unknown, is_remote};
-use crate::store::Store;
+use crate::store::{Saved, Store};
 
 /// Where a step stands.
 #[derive(Debug, Clone)]
@@ -37,6 +37,10 @@ pub enum Why {
     NeverFinished,
     /// It has `reuse = false`.
     EveryTime,
+    /// It asks a database, and `reuse` does not say that an old answer will do.
+    Asks,
+    /// The answer of its database is older than `reuse` allows.
+    TooOld(Option<Run>),
     Failed(Run),
     Stopped(Run),
     Changed(Comparison),
@@ -260,7 +264,10 @@ impl Look<'_> {
                 let sources = all.inputs.iter().filter(|other| other.name == input.name);
                 let sources = sources.map(|input| input.node.clone());
                 causes.extend(sources.filter(|source| !self.left_out.contains_key(source)));
-            } else if let Some(own_causes) = self.open.get(&input.node) {
+            } else if let Some(own_causes) = self.open.get(&input.node)
+                // It takes the SQL along and not the result.
+                && !matches!(node.kind, Kind::Remote(_))
+            {
                 causes.extend(own_causes.iter().cloned());
                 self.open_inputs.insert(own);
             }
@@ -322,6 +329,22 @@ impl Look<'_> {
         let key = recipe.key().to_string();
         if matches!(node.kind, Kind::Command(Command { reuse: false, .. })) {
             return Ok(Standing::WouldRun(Why::EveryTime));
+        }
+        let mut too_old = None;
+        if let Kind::Remote(remote) = &node.kind {
+            if remote.reuse == Reuse::Never {
+                return Ok(Standing::WouldRun(Why::Asks));
+            }
+            let saved = self
+                .store
+                .get_as(&recipe.key(), &self.project.outputs[name]);
+            let is_old = |saved: &Saved| !remote.reuse.allows(saved.made);
+            if saved.is_ok_and(|saved| saved.as_ref().is_some_and(is_old)) {
+                too_old = Some(self.ledger.made(name, &key)?);
+            }
+        }
+        if let Some(made) = too_old {
+            return Ok(Standing::WouldRun(Why::TooOld(made)));
         }
         if causes.is_empty() {
             if let Ok(Some(saved)) = self
@@ -436,7 +459,9 @@ impl Look<'_> {
             Kind::Data(location) if is_remote(location) && now.is_unversioned() => {
                 "may have changed, its server does not say".clone_into(&mut change.how);
             }
-            Kind::Sql { .. } if !recipe::can_differ(self.project, &source.name) => {
+            Kind::Remote(_) if !matches!(node.kind, Kind::Remote(_)) => {}
+            Kind::Sql { .. } if recipe::can_differ(self.project, &source.name) => {}
+            Kind::Sql { .. } | Kind::Remote(_) => {
                 if let Some(before) = self.ledger.recipe(old)? {
                     change.because = self.compare(source, &before, now)?.changed;
                 }
@@ -551,6 +576,7 @@ fn name_of(node: &Node, part: &str, value: Option<&String>) -> Option<Named> {
             let program = command.map_or("", |command| command.name());
             named(format!("the program `{}`", visible(program)), 5, false)
         }
+        (_, "database") => named("the server, database and user".to_owned(), 5, false),
         (_, "packages") => named("the packages".to_owned(), 4, false),
         (_, "python") => versioned("Python", 5),
         (_, "duckdb" | recipe::JOINED_BY) => versioned("DuckDB", 6),

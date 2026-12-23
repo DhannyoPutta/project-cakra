@@ -54,7 +54,11 @@ impl Request {
 fn is_on_web(input: &JobInput) -> bool {
     match &input.source {
         Source::Csv(location) | Source::Parquet(location) => is_remote(location),
-        Source::Saved(_) | Source::Step(_) | Source::Many { .. } | Source::Values(_) => false,
+        Source::Saved(_)
+        | Source::Step(_)
+        | Source::Many { .. }
+        | Source::Values(_)
+        | Source::Typed(..) => false,
     }
 }
 

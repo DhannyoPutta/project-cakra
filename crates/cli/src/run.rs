@@ -21,7 +21,7 @@ use cakrawala_engine::store::{Draft, Store};
 use crate::preflight;
 use crate::progress::{self, Progress};
 use crate::show::{self, To, plain};
-use crate::{ask, engine};
+use crate::{ask, engine, use_logins};
 
 /// What a shell expects from a program that was interrupted.
 const INTERRUPTED: u8 = 130;
@@ -109,6 +109,10 @@ fn run(options: &Options) -> Result<ExitCode, String> {
         project.keep(target);
     }
 
+    use_logins(&mut project);
+    if let Some(missing) = missing_logins(&project) {
+        return Err(missing);
+    }
     let approved = ask::approval(&project, pipe.is_none())?;
     if let Some(pipe) = &pipe {
         pipe.fill()
@@ -184,6 +188,20 @@ fn run(options: &Options) -> Result<ExitCode, String> {
         true => Ok(ExitCode::SUCCESS),
         false => Err(missing.join("\n")),
     }
+}
+
+/// What to set up before anything can run.
+fn missing_logins(project: &Project) -> Option<String> {
+    let missing = project.missing_logins();
+    let texts = missing.iter().map(|(name, brand, steps, _)| {
+        format!(
+            "{} needs the database {name} ({brand}),\nwhich is not set up on this computer.\n\n  \
+             Set it up once:  cakrawala connect {name}\n",
+            steps.join(" and ")
+        )
+    });
+    let texts: Vec<String> = texts.collect();
+    (!texts.is_empty()).then(|| format!("{}\nNothing was run.", texts.join("\n")))
 }
 
 fn store_problem(error: &io::Error) -> String {

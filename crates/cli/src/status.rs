@@ -87,6 +87,11 @@ fn short(why: &Why) -> String {
     match why {
         Why::NeverFinished => "has not run yet".to_owned(),
         Why::EveryTime => "runs every time".to_owned(),
+        Why::Asks => "asks its database every time".to_owned(),
+        Why::TooOld(made) => match made {
+            Some(made) => format!("its answer is from {}", when(made.started)),
+            None => "its answer is too old".to_owned(),
+        },
         Why::Failed(_) => "failed last time".to_owned(),
         Why::Stopped(_) => "was stopped last time".to_owned(),
         Why::ResultGone => "its saved result is gone".to_owned(),
@@ -164,6 +169,14 @@ fn would_run(name: &str, why: Why) -> String {
             format!("{name} would run, because it has not finished a run yet")
         }
         Why::EveryTime => format!("{name} runs every time, because it has `reuse = false`"),
+        Why::Asks => format!(
+            "{name} runs every time, because the data in its database can change without a sign.\n\
+             With `reuse = \"1 day\"` it keeps an answer for that long."
+        ),
+        Why::TooOld(made) => {
+            let made = made.map_or(String::new(), |made| format!(", {}", ran(&made)));
+            format!("{name} would run again, because its answer is older than `reuse` allows{made}")
+        }
         Why::Failed(run) => format!(
             "{name} would run again, because it failed {}:\n\n{}",
             ran(&run),

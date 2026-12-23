@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 
 use crate::choice::Conditions;
 use crate::command::{Command, OUTPUT, Python, TABLE_FORMATS, Type};
-use crate::database::{self, Brand};
+use crate::database::logins::{Logins, Missing};
+use crate::database::{self, Brand, Login};
 use crate::files;
 use crate::graph;
 use crate::manifest::{self, FILE};
@@ -42,6 +43,8 @@ pub struct Project {
     pub code: BTreeMap<String, Code>,
     /// The databases it needs, by the name it calls them.
     pub connections: BTreeMap<String, Brand>,
+    /// How to reach them. Comes from the user and not from the project.
+    logins: BTreeMap<String, Result<Login, Missing>>,
     /// The SQL of each step that runs in one of them, by node name.
     pub remote_code: BTreeMap<String, RemoteCode>,
     pub duckdb_version: String,
@@ -66,13 +69,66 @@ impl Project {
     /// Makes a step run by itself, so that its result can be handed out.
     pub fn keep(&mut self, node: &str) {
         for found in &mut self.nodes {
-            if let Kind::Sql { save, .. } = &mut found.kind
+            if let Kind::Sql { save, .. } | Kind::Remote(Remote { save, .. }) = &mut found.kind
                 && found.name == node
             {
                 *save = true;
             }
         }
         self.merged = merge::merged(&self.nodes, &self.code, |_| false);
+    }
+
+    /// Looks up the user's logins for the databases that this project needs.
+    pub fn use_logins(&mut self, logins: &Logins) {
+        let find = |(name, brand): (&String, &Brand)| {
+            let found = logins
+                .get(name)
+                .and_then(|login| match login.brand == *brand {
+                    true => Ok(login),
+                    false => Err(Missing::Broken(format!(
+                        "your `{name}` is {}, but this project needs {brand}",
+                        login.brand
+                    ))),
+                });
+            (name.clone(), found)
+        };
+        self.logins = self.connections.iter().map(find).collect();
+    }
+
+    /// The login for a connection, or what the user has to do first.
+    pub fn login(&self, connection: &str) -> Result<&Login, String> {
+        let command = format!("cakrawala connect {connection}");
+        match self.logins.get(connection) {
+            Some(Ok(login)) => Ok(login),
+            Some(Err(Missing::NoVariable(name))) => Err(format!("{name} is not set")),
+            Some(Err(Missing::Broken(reason))) => Err(reason.clone()),
+            Some(Err(Missing::NotSetUp)) | None => Err(format!(
+                "the database `{connection}` is not set up on this computer; type `{command}`"
+            )),
+        }
+    }
+
+    /// Each connection that a step uses, if there is a login for it.
+    pub fn used_logins(&self) -> impl Iterator<Item = (&str, &Login)> {
+        let known = self.logins.iter();
+        let known = known.filter_map(|(name, login)| Some((&name[..], login.as_ref().ok()?)));
+        known.filter(|(name, _)| !self.steps_of(name).is_empty())
+    }
+
+    /// The databases whose steps cannot run yet, with those steps and why.
+    pub fn missing_logins(&self) -> Vec<(&str, Brand, Vec<&str>, &Missing)> {
+        let missing = self.logins.iter().filter_map(|(name, login)| {
+            let steps = self.steps_of(name);
+            let missing = login.as_ref().err().filter(|_| !steps.is_empty())?;
+            Some((&name[..], self.connections[name], steps, missing))
+        });
+        missing.collect()
+    }
+
+    fn steps_of(&self, connection: &str) -> Vec<&str> {
+        let is_there = |node: &&Node| matches!(&node.kind, Kind::Remote(remote) if remote.connection == connection);
+        let steps = self.nodes.iter().filter(is_there);
+        steps.map(|node| &node.name[..]).collect()
     }
 
     /// Which result an input carries, and its type.
@@ -219,6 +275,7 @@ pub fn load_with(folder: &Path, replaced: &Replaced) -> Result<Project, Vec<Prob
         depth,
         code,
         connections: manifest.connections,
+        logins: BTreeMap::new(),
         remote_code: BTreeMap::new(),
         duckdb_version,
         outputs,

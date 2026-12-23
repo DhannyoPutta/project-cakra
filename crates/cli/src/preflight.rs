@@ -402,6 +402,14 @@ fn unknown(found: &Preflight<'_>) -> String {
                 "It reads a file outside the project, which needs your approval first.",
                 "They read files outside the project, which needs your approval first.",
             ),
+            Unknown::Database => pick(
+                "It asks a database, which needs your approval first.",
+                "They ask a database, which needs your approval first.",
+            ),
+            Unknown::Silent => pick(
+                "Its database does not say how much there is to read.",
+                "Their database does not say how much there is to read.",
+            ),
             Unknown::Input => pick(
                 "It needs a result that is not there yet.",
                 "They need results that are not there yet.",
@@ -410,7 +418,7 @@ fn unknown(found: &Preflight<'_>) -> String {
         };
         lines.push((names.join(", "), why));
     }
-    for reason in [Open::Rounds, Open::Lists] {
+    for reason in [Open::Rounds, Open::Lists, Open::Database] {
         let known = found.steps.iter().filter(|(_, work)| {
             let work = work.as_ref();
             work.is_ok_and(|work| work.open == Some(reason))
@@ -418,6 +426,7 @@ fn unknown(found: &Preflight<'_>) -> String {
         let names: Vec<&str> = known.map(|(name, _)| *name).collect();
         let why = match reason {
             Open::Rounds => "Nobody knows how many rounds a recursive query takes.",
+            Open::Database => "The database says what it reads, but not how much work that is.",
             Open::Lists => "Nobody knows how many rows come out of its lists or functions.",
         };
         if !names.is_empty() {
@@ -612,7 +621,7 @@ fn axes(found: &Preflight<'_>, load: &Load<'_>) -> String {
     };
     let external = match load.external {
         0 => format!("no web files or outside services{known}"),
-        some => format!("{}{known}", count(some, "web file")),
+        some => format!("{}{known}", count(some, "web file or database")),
     };
     let chain = format!(
         "{}, the longest chain is {}",

@@ -1,0 +1,142 @@
+//! Runs a step in its database and brings the result home.
+
+use std::sync::atomic::AtomicBool;
+
+use super::query::Query;
+use super::{Amount, Answer, Database, Form, Login};
+use crate::command::{OUTPUT, Type};
+use crate::manifest::{Kind, Node, Remote};
+use crate::problem::{Problem, line_at};
+use crate::project::Project;
+use crate::run::{Failure, Format, Job, JobInput, Run, Source};
+use crate::store::{Draft, Saved};
+
+impl Run<'_> {
+    pub(crate) fn remote(&self, remote: &Remote, draft: Draft) -> Result<Saved, Problem> {
+        let problem = |message: String| self.problem(message);
+        let login = self.project.login(&remote.connection).map_err(problem)?;
+        let query = Query::new(self.project, self.node).map_err(problem)?;
+        let explain = |failure| self.explain_remote(&query, failure);
+        let database = super::open(login).map_err(explain)?;
+        self.refuse_too_much(&*database, login, remote, &query)?;
+        let mut moved = |moved: &super::Moved| self.used.watch.moved(moved);
+        let answer = database
+            .run(&query.text, draft.folder(), &mut moved, self.stop)
+            .map_err(explain)?;
+        let job = keep(answer, remote.choice, &draft, self.sharing);
+        self.engine
+            .run(&job, self.stop)
+            // The query of this job is ours, so a place in it says nothing.
+            .map_err(|failure| problem(failure.message))?;
+        self.save(draft).map_err(problem)
+    }
+
+    /// The database stops at the limit too, but only after reading that much.
+    fn refuse_too_much(
+        &self,
+        database: &dyn Database,
+        login: &Login,
+        remote: &Remote,
+        query: &Query,
+    ) -> Result<(), Problem> {
+        // With this word it often reads far less than the estimate says.
+        if query.text.to_lowercase().contains("limit") {
+            return Ok(());
+        }
+        // A mistake in the SQL appears again when it runs, with more about it.
+        let Ok(Some(Amount {
+            bytes: Some(bytes), ..
+        })) = database.estimate(&query.text, self.stop)
+        else {
+            return Ok(());
+        };
+        if bytes <= login.limits.read as f64 {
+            return Ok(());
+        }
+        Err(self.problem(too_much(bytes, login, &remote.connection)))
+    }
+
+    fn explain_remote(&self, query: &Query, failure: Failure) -> Problem {
+        let place = failure.offset.and_then(|offset| query.place(offset));
+        let step = place.map_or(&self.node.name[..], |(step, _)| step);
+        let (Some(path), Some(code)) =
+            (path(self.project, step), self.project.remote_code.get(step))
+        else {
+            return self.problem(failure.message);
+        };
+        let line = place.map(|(_, offset)| line_at(&code.text, offset));
+        Problem::new(path, line, failure.message)
+    }
+}
+
+fn too_much(bytes: f64, login: &Login, name: &str) -> String {
+    format!(
+        "it would read about {} in {name}, and your limit is {} for each step.\n  \
+         Read less, for example with a shorter time in WHERE,\n  \
+         or change the limit:  cakrawala connect {name}",
+        super::size(bytes),
+        super::size(login.limits.read as f64),
+    )
+}
+
+fn path<'a>(project: &'a Project, step: &str) -> Option<&'a str> {
+    let node = project.nodes.iter().find(|node| node.name == step)?;
+    match &node.kind {
+        Kind::Remote(remote) => Some(&remote.path),
+        _ => None,
+    }
+}
+
+/// Turns the answer into a result like any other.
+fn keep(answer: Answer, is_choice: bool, draft: &Draft, sharing: usize) -> Job {
+    let file = answer.file.to_string_lossy().into_owned();
+    let source = match answer.form {
+        Form::Parquet => Source::Parquet(file),
+        Form::Csv(columns) => Source::Typed(file, columns),
+    };
+    // Some databases say 1 and 0 for yes and no.
+    let sql = match is_choice {
+        true => {
+            "SELECT CASE CAST(COLUMNS(*) AS VARCHAR)
+                 WHEN 'true' THEN true WHEN '1' THEN true
+                 WHEN 'false' THEN false WHEN '0' THEN false
+                 ELSE error('a choice has to give true or false, or 1 or 0') END
+             FROM answer"
+        }
+        false => "FROM answer",
+    };
+    let (kind, format) = match is_choice {
+        true => (Type::Choice, Format::Choice),
+        false => (Type::Table, Format::DuckDb),
+    };
+    Job {
+        sql: sql.to_owned(),
+        inputs: vec![JobInput {
+            name: "answer".to_owned(),
+            source,
+        }],
+        steps: Vec::new(),
+        output: draft.result(OUTPUT, &kind),
+        format,
+        spill: draft.file("spill"),
+        sharing,
+    }
+}
+
+/// What a step would read together with those that are a part of it, as far as
+/// the database says.
+pub(crate) fn estimate(
+    project: &Project,
+    node: &Node,
+    database: &dyn Database,
+    stop: &AtomicBool,
+) -> Result<Option<Amount>, Failure> {
+    let query = Query::new(project, node).map_err(Failure::new)?;
+    database.estimate(&query.text, stop).map_err(|mut failure| {
+        let place = failure.offset.and_then(|offset| query.place(offset));
+        let place = place.map(|(step, offset)| (step.to_owned(), offset));
+        failure.step = place.as_ref().map(|(step, _)| step.clone());
+        failure.offset = place.map(|(_, offset)| offset);
+        failure
+    })
+}

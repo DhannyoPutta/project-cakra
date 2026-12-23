@@ -120,6 +120,8 @@ pub enum Source {
     },
     /// A CSV file that we wrote, with the text columns `file` and `value`.
     Values(PathBuf),
+    /// What a database sent, as in `database::Form::Csv`.
+    Typed(String, Vec<(String, String)>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -182,6 +184,9 @@ pub fn node(
         return run.save_query(query, result);
     }
     let mut draft = run.begin().map_err(problem)?;
+    if let Kind::Remote(remote) = &node.kind {
+        return run.remote(remote, draft);
+    }
     let Kind::Command(command) = &node.kind else {
         return Err(run.problem("data does not need to run"));
     };
@@ -340,7 +345,7 @@ impl<'a> Run<'a> {
         Problem::new(path, line, failure.message)
     }
 
-    fn save(&self, draft: Draft) -> Result<Saved, String> {
+    pub(crate) fn save(&self, draft: Draft) -> Result<Saved, String> {
         let gives = &self.project.outputs[&self.node.name];
         self.store
             .save(self.recipe, draft, gives)

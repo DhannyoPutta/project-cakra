@@ -311,7 +311,22 @@ pub(crate) fn of_node(
             }
             with_inputs(recipe, project, node, known, store, is_open)
         }
-        Kind::Remote(_) => Ok(Err(unknown("not built yet".to_owned()))),
+        Kind::Remote(remote) => {
+            let login = match project.login(&remote.connection) {
+                Ok(login) => login,
+                Err(reason) => return Ok(Err(unknown(reason))),
+            };
+            let code = blake3::hash(project.remote_code[&node.name].text.as_bytes());
+            let mut recipe = Recipe::new([
+                ("kind", "sql in a database".to_owned()),
+                ("database", login.identity()),
+                ("code", code.to_string()),
+            ]);
+            if remote.choice {
+                recipe.add("gives output", Type::Choice.into());
+            }
+            with_inputs(recipe, project, node, known, store, is_open)
+        }
         Kind::Command(command) => match self::command(&project.folder, command, data) {
             Ok(mut recipe) => {
                 let joins = |kind: &Type| *kind == Type::Table;
@@ -509,7 +524,9 @@ fn with_inputs(
             recipe.made_by.insert(input.name.clone(), key.to_string());
         }
         let is_open = is_open(&input.name);
-        if can_differ(project, &input.node) && !is_open {
+        // A step in a database takes the SQL of its inputs along, not their results.
+        let takes_result = !matches!(node.kind, Kind::Remote(_));
+        if takes_result && can_differ(project, &input.node) && !is_open {
             // The key does not settle what this input contains, but its result does.
             let saved = store.get(&key)?;
             let Some(result) = saved.as_ref().and_then(|saved| saved.results.get(output)) else {
@@ -543,14 +560,14 @@ fn with_inputs(
 }
 
 /// Whether running the same step again can give something else. Nobody can tell
-/// for a command, and many write the time into their results.
+/// for a command, and many write the time into their results. The data in a
+/// database can change at any time.
 pub(crate) fn can_differ(project: &Project, step: &str) -> bool {
     let varies = |code: &crate::project::Code| !code.varies.is_empty();
     project.code.get(step).is_some_and(varies)
-        || project
-            .nodes
-            .iter()
-            .any(|node| node.name == step && matches!(node.kind, Kind::Command(_)))
+        || project.nodes.iter().any(|node| {
+            node.name == step && matches!(node.kind, Kind::Command(_) | Kind::Remote(_))
+        })
 }
 
 #[cfg(test)]

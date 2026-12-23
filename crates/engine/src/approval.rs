@@ -1,5 +1,6 @@
 //! Asks the user once before a project may reach outside its folder (D10).
 
+use std::collections::BTreeSet;
 use std::collections::hash_map::RandomState;
 use std::fs;
 use std::hash::{BuildHasher, Hasher};
@@ -7,6 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use crate::database::Login;
 use crate::files;
 use crate::project::{Kind, Project};
 use crate::recipe::is_remote;
@@ -31,12 +33,15 @@ pub struct Question {
     pub wants: Vec<Want>,
     /// Whether any of it is a program, which can do everything the user can.
     pub runs_programs: bool,
+    /// As whom it asks databases.
+    pub users: BTreeSet<String>,
 }
 
 /// One thing a project wants to do.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Want {
     pub node: String,
+    pub is_database: bool,
     pub what: String,
     /// The program and its arguments, or nothing.
     pub arguments: Vec<String>,
@@ -65,10 +70,14 @@ impl Approvals {
     /// Whether the project may run. If the user was not asked yet, returns the
     /// question.
     pub fn check(&self, project: &Project) -> io::Result<Result<Approved, Question>> {
-        if self.is_approved(project)? {
-            return Ok(Ok(Approved(())));
+        let known = self.known(project)?;
+        let is_new = |login: &Login| !known.iter().flatten().any(|it| *it == login.identity());
+        let mut question = question(project, !project.given.is_empty(), &is_new);
+        if known.is_some() {
+            // Only a database can still be asked about.
+            question.wants.retain(|want| want.is_database);
+            question.runs_programs = false;
         }
-        let question = question(project, !project.given.is_empty());
         Ok(match question.wants.is_empty() {
             true => Ok(Approved(())),
             false => Err(question),
@@ -78,18 +87,29 @@ impl Approvals {
     /// The question without any answer from before. `None` if there is nothing
     /// to ask. Data that the user may give later counts too.
     pub fn question(&self, project: &Project) -> Option<Question> {
-        let question = question(project, true);
+        let question = question(project, true, &|_| true);
         (!question.wants.is_empty()).then_some(question)
     }
 
     pub fn is_approved(&self, project: &Project) -> io::Result<bool> {
+        let Some(known) = self.known(project)? else {
+            return Ok(false);
+        };
+        let mut logins = project.used_logins();
+        Ok(logins.all(|(_, login)| known.contains(&login.identity())))
+    }
+
+    /// The databases that the project may ask, if the user has said yes to it.
+    fn known(&self, project: &Project) -> io::Result<Option<BTreeSet<String>>> {
         let code = Store::new(&project.folder).read_small(CODE)?;
         let known = match fs::read_to_string(self.place(project)?) {
             Ok(known) => known,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
-        Ok(code.is_some_and(|code| !code.is_empty() && code == known))
+        let mut lines = known.lines();
+        let is_same = code.is_some_and(|code| !code.is_empty() && lines.next() == Some(&code));
+        Ok(is_same.then(|| lines.map(str::to_owned).collect()))
     }
 
     /// Remembers that the user said yes.
@@ -97,7 +117,10 @@ impl Approvals {
         let code = new_code();
         Store::new(&project.folder).write_small(CODE, &code)?;
         fs::create_dir_all(&self.folder)?;
-        fs::write(self.place(project)?, code)?;
+        // The code comes first, and then each database.
+        let databases = project.used_logins().map(|(_, login)| login.identity());
+        let lines: Vec<String> = [code].into_iter().chain(databases).collect();
+        fs::write(self.place(project)?, lines.join("\n"))?;
         Ok(Approved(()))
     }
 
@@ -120,10 +143,11 @@ fn new_code() -> String {
     hasher.finalize().to_string()
 }
 
-fn question(project: &Project, gets_data: bool) -> Question {
+fn question(project: &Project, gets_data: bool, is_asked: &dyn Fn(&Login) -> bool) -> Question {
     let mut question = Question {
         wants: Vec::new(),
         runs_programs: false,
+        users: BTreeSet::new(),
     };
     let mut local = gets_data;
     let mut remote = Vec::new();
@@ -131,13 +155,29 @@ fn question(project: &Project, gets_data: bool) -> Question {
         let mut want = |what: String, arguments: Vec<String>, settings| {
             question.wants.push(Want {
                 node: node.name.clone(),
+                is_database: matches!(node.kind, Kind::Remote(_)),
                 what,
                 arguments,
                 settings,
             });
         };
         match &node.kind {
-            Kind::Sql { .. } | Kind::Remote(_) => {}
+            Kind::Sql { .. } => {}
+            Kind::Remote(remote) => {
+                local = true;
+                // Without a login, it cannot ask anyone.
+                if let Ok(login) = project.login(&remote.connection)
+                    && is_asked(login)
+                {
+                    let (brand, server, user) = (login.brand, login.server(), &login.user);
+                    want(
+                        format!("ask {brand} at {server}, as {user}"),
+                        Vec::new(),
+                        Vec::new(),
+                    );
+                    question.users.insert(user.clone());
+                }
+            }
             Kind::Data(location) if is_remote(location) => remote.push((node, location)),
             // The user chose it.
             Kind::Data(_) if project.given.contains(&node.name) => {}
@@ -191,6 +231,7 @@ fn question(project: &Project, gets_data: bool) -> Question {
     for (node, location) in remote {
         question.wants.push(Want {
             node: node.name.clone(),
+            is_database: false,
             what: format!(
                 "read {location} together with {others}; that server could find out what is in there"
             ),

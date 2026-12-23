@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::ops::Range;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use toml_edit::{Document, Item, TableLike, Value};
 
@@ -88,6 +88,23 @@ pub struct Remote {
     /// Whether its result is a yes or no.
     pub choice: bool,
     pub reuse: Reuse,
+    /// Whether it runs by itself, even if only steps of the database read it.
+    /// Never in a project file.
+    pub save: bool,
+}
+
+impl Reuse {
+    /// Whether a result that was saved then is still good.
+    pub(crate) fn allows(self, made: Option<SystemTime>) -> bool {
+        match self {
+            Self::Never => false,
+            Self::Always => true,
+            // One from the future came with a wrong clock.
+            Self::For(time) => made
+                .and_then(|made| made.elapsed().ok())
+                .is_some_and(|age| age < time),
+        }
+    }
 }
 
 /// How long the result of a database stays good. Its data can change without a

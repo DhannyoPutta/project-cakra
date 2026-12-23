@@ -301,6 +301,20 @@ impl Sources<'_> {
                  escape = '\"', parallel = false, columns = {{'file': 'VARCHAR', 'value': 'VARCHAR'}})",
                 reader_options(&path.to_string_lossy(), allowed)
             ),
+            Source::Typed(path, columns) => {
+                let columns = columns.iter().map(|(name, kind)| {
+                    let column = quote(name);
+                    Ok(format!("{column}: {}", quote(kind)))
+                });
+                let columns = columns.collect::<Result<Vec<_>, Failure>>()?.join(", ");
+                // A value is there if it has quotes, also an empty text.
+                format!(
+                    "read_csv({}, auto_detect = false, header = false, delim = ',', \
+                     quote = '\"', escape = '\"', parallel = false, nullstr = '', \
+                     allow_quoted_nulls = false, columns = {{{columns}}})",
+                    reader_options(path, allowed)
+                )
+            }
         })
     }
 }

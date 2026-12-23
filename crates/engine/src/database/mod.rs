@@ -7,6 +7,8 @@
 pub mod clickhouse;
 pub mod logins;
 pub mod postgres;
+pub(crate) mod query;
+pub(crate) mod run;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -81,6 +83,26 @@ pub struct Login {
     pub user: String,
     pub password: Password,
     pub limits: Limits,
+}
+
+impl Login {
+    /// The server without `https://`, for people.
+    pub fn server(&self) -> &str {
+        let address = &self.address[..];
+        address.split_once("://").map_or(address, |(_, rest)| rest)
+    }
+
+    /// Different for every server, database and user. The password does not
+    /// matter: a new one leads to the same data.
+    pub fn identity(&self) -> String {
+        let mut hasher = blake3::Hasher::new();
+        for text in [self.brand.word(), &self.address, &self.database, &self.user] {
+            // The length keeps "ab" + "c" apart from "a" + "bc".
+            hasher.update(&(text.len() as u64).to_le_bytes());
+            hasher.update(text.as_bytes());
+        }
+        hasher.finalize().to_string()
+    }
 }
 
 /// Never appears in anything that is printed.
@@ -194,4 +216,20 @@ pub enum Form {
     /// CSV with quotes around every value that is there, and nothing at all for
     /// a missing one. The columns have these names and DuckDB types.
     Csv(Vec<(String, String)>),
+}
+
+/// Such as `100 GB`.
+pub(crate) fn size(bytes: f64) -> String {
+    let (mut number, mut name) = (bytes, "B");
+    for larger in ["kB", "MB", "GB", "TB", "PB"] {
+        if number < 999.5 {
+            break;
+        }
+        number /= 1000.0;
+        name = larger;
+    }
+    match number < 9.95 && number.fract() > 0.05 {
+        true => format!("{number:.1} {name}"),
+        false => format!("{number:.0} {name}"),
+    }
 }

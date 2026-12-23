@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use crate::database::Moved;
+
 /// How far one step is, as far as anyone can tell.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Progress {
@@ -226,6 +228,8 @@ pub(crate) struct Watch(Mutex<Watched>);
 #[derive(Debug, Default)]
 struct Watched {
     files: Option<Track>,
+    /// Of a database.
+    rows: Option<Track>,
     seen: Progress,
 }
 
@@ -249,6 +253,22 @@ impl Watch {
     /// From now on, files are counted.
     pub fn has_files(&self, total: usize) {
         self.lock().files = Some(Track::new(Instant::now(), Of::Things, 0.0, total as f64));
+    }
+
+    /// How much a database has read.
+    pub fn moved(&self, moved: &Moved) {
+        let now = Instant::now();
+        let mut watched = self.lock();
+        let Some(all) = moved.all_rows.filter(|all| *all > 0.0) else {
+            return;
+        };
+        let track = watched
+            .rows
+            .get_or_insert_with(|| Track::new(now, Of::Things, 0.0, all));
+        // It finds more on the way.
+        track.total = track.total.max(all);
+        track.set(now, moved.rows);
+        watched.seen.count = track.count(now);
     }
 
     /// One more file has ended. `kept` means its result was there already.

@@ -12,6 +12,7 @@ use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tempfile::{NamedTempFile, TempDir};
@@ -38,6 +39,10 @@ pub struct Draft {
 }
 
 impl Draft {
+    pub(crate) fn folder(&self) -> &Path {
+        self.folder.path()
+    }
+
     /// Where to write one of the results. It does not exist yet.
     pub fn result(&self, name: &str, kind: &Type) -> PathBuf {
         self.file(&kind.file_name(&format!("out-{name}")))
@@ -103,6 +108,8 @@ impl Draft {
 pub struct Saved {
     pub results: BTreeMap<String, SavedResult>,
     pub recipe: Recipe,
+    /// When it was saved. Older versions did not write it down.
+    pub made: Option<SystemTime>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,6 +129,9 @@ pub struct SavedResult {
 struct Entry {
     results: BTreeMap<String, EntryResult>,
     recipe: Recipe,
+    /// Seconds since 1970.
+    #[serde(default)]
+    made: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -248,6 +258,9 @@ impl Store {
                 .map(|(name, found)| (name, result(found)))
                 .collect(),
             recipe: entry.recipe,
+            made: entry
+                .made
+                .and_then(|made| UNIX_EPOCH.checked_add(Duration::from_secs(made))),
         }
     }
 
@@ -461,9 +474,11 @@ impl Store {
             results.insert(name.clone(), result);
         }
 
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
         let entry = Entry {
             results,
             recipe: recipe.clone(),
+            made: now.ok().map(|now| now.as_secs()),
         };
         self.write(&entry)?;
         Ok(self.saved(entry))
@@ -715,6 +730,7 @@ mod tests {
         let entry = Entry {
             results: BTreeMap::from([("output".to_owned(), result)]),
             recipe: recipe("a"),
+            made: None,
         };
         let text = serde_json::to_vec(&entry).expect("json");
         fs::write(store.key_path(&recipe("a").key()), text).expect("write");

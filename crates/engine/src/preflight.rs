@@ -15,6 +15,8 @@ use crate::run::{Engine, Failure, JobInput, Source, Step};
 use crate::status::Standing;
 use crate::store::Store;
 
+mod remote;
+
 /// Why nobody can say yet how heavy a step is.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Unknown {
@@ -26,6 +28,10 @@ pub enum Unknown {
     Web,
     /// It reads a file outside the project, which needs the approval of D10.
     Outside,
+    /// It asks a database, and nobody has allowed that yet.
+    Database,
+    /// Its database does not say how much there is to read.
+    Silent,
     /// An input is a result that is not there yet, and its size is not known.
     Input,
     /// Its SQL does not work, or its data cannot be read.
@@ -71,7 +77,15 @@ pub fn look<'a>(
     // Those that the engine is asked about, and whose they are.
     let mut asked: Vec<(&str, Step)> = Vec::new();
     let mut unknown: BTreeMap<&str, Unknown> = BTreeMap::new();
+    let mut remote = match approved {
+        Some(_) => remote::look(project, stop),
+        None => BTreeMap::new(),
+    };
     for node in steps.clone() {
+        if matches!(node.kind, Kind::Remote(_)) {
+            unknown.insert(&node.name, Unknown::Database);
+            continue;
+        }
         let ways = ways(node);
         let ways = ways.iter().map(|node| look.step(node, &unknown));
         match ways.collect::<Result<Vec<_>, _>>() {
@@ -117,6 +131,9 @@ pub fn look<'a>(
     }
     let steps = steps.map(|node| {
         let name = &node.name[..];
+        if let Some(work) = remote.remove(name) {
+            return (name, work);
+        }
         let work = match (unknown.remove(name), known.remove(name)) {
             (None, Some(work)) => Ok(work),
             (Some(reason), _) => Err(reason),
@@ -252,6 +269,7 @@ impl Preflight<'_> {
         let nodes = self.project.nodes.iter();
         let nodes = nodes.filter(|node| positions.contains_key(&node.name[..]));
         let mut remote = BTreeSet::new();
+        let mut databases = BTreeSet::new();
         let waits_for: Vec<Vec<usize>> = nodes
             .map(|node| {
                 let locations = node
@@ -259,6 +277,9 @@ impl Preflight<'_> {
                     .iter()
                     .filter_map(|input| self.project.data_location(input));
                 remote.extend(locations.filter(|location| is_remote(location)));
+                if let Kind::Remote(remote) = &node.kind {
+                    databases.insert(&remote.connection);
+                }
                 let inputs = node.inputs.iter().map(|input| &input.node);
                 let before = inputs.chain(node.after.iter().map(|after| &after.node));
                 before
@@ -275,7 +296,7 @@ impl Preflight<'_> {
             unknown: steps.len() - known.len(),
             known,
             chain: longest_chain(&waits_for),
-            external: remote.len(),
+            external: remote.len() + databases.len(),
         }
     }
 

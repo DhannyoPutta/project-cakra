@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use cakrawala_engine::command::Type;
+use cakrawala_engine::database::logins::Logins;
 use cakrawala_engine::duck::{self, Duck};
 use cakrawala_engine::minder;
 use cakrawala_engine::project::{self, Input, Kind, Project};
@@ -119,9 +120,19 @@ fn main() -> ExitCode {
 
 /// Loads a project, or prints what is wrong with it.
 fn load(folder: &Path) -> Option<Project> {
-    project::load(folder)
+    let mut project = project::load(folder)
         .map_err(|problems| show::problems(&problems))
-        .ok()
+        .ok()?;
+    use_logins(&mut project);
+    Some(project)
+}
+
+/// Finds the user's logins for the databases of a project. Without them,
+/// everything that needs none still works.
+fn use_logins(project: &mut Project) {
+    if let Ok(home) = ask::home() {
+        project.use_logins(&Logins::new(&home));
+    }
 }
 
 /// Loads a project and does something with it. Prints what went wrong.
@@ -165,7 +176,7 @@ fn check(folder: &Path) -> bool {
         let (kind, location) = match &node.kind {
             Kind::Data(location) => ("data", location.clone()),
             Kind::Sql { path, .. } => ("sql", path.clone()),
-            Kind::Remote(remote) => ("sql", remote.path.clone()),
+            Kind::Remote(remote) => ("sql", format!("{} in {}", remote.path, remote.connection)),
             Kind::Command(command) => match &command.python {
                 Some(python) => ("python", python.code.clone()),
                 None => ("run", command.run.join(" ")),

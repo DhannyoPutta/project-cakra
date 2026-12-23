@@ -9,7 +9,7 @@ use cakrawala_engine::project::Project;
 use crate::{preflight, show};
 
 /// The user's own folder for Cakrawala, outside of every project.
-fn home() -> Result<PathBuf, String> {
+pub fn home() -> Result<PathBuf, String> {
     let from = |name: &str| std::env::var_os(name).map(PathBuf::from);
     if let Some(chosen) = from("CAKRAWALA_HOME") {
         // Otherwise a project could bring its own approval.
@@ -150,7 +150,19 @@ fn text(name: &str, question: &Question) -> String {
     if question.runs_programs {
         text += "\nIt runs as you, so it can read and change all your files and use the internet.";
     }
-    text += "\nYou are asked once. Later changes in this project are not asked about again.";
+    for user in question.users.iter().map(|user| visible(user)) {
+        text += &format!("\nIt can read everything that {user} can read there.");
+    }
+    let others = question.wants.iter().any(|want| !want.is_database);
+    text += match (question.users.is_empty(), others) {
+        (true, _) => {
+            "\nYou are asked once. Later changes in this project are not asked about again."
+        }
+        (false, false) => "\nYou are asked again if the server or the user changes.",
+        (false, true) => {
+            "\nYou are asked once, and again if the server or the user of a database changes."
+        }
+    };
     text
 }
 

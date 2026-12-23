@@ -395,6 +395,7 @@ fn decide(
     }
     let gives = &context.project.outputs[&node.name];
     match context.store.get_as(&recipe.key(), gives) {
+        Ok(Some(saved)) if !is_fresh(node, &saved) => Some(Next::Start(now)),
         Ok(Some(saved)) => match choice::answer(&saved) {
             Ok(answer) => {
                 let answer = answer.map(|answer| (node.name.clone(), answer));
@@ -405,6 +406,15 @@ fn decide(
         },
         Ok(None) => Some(Next::Start(now)),
         Err(error) => store_error(error),
+    }
+}
+
+/// Whether a saved result is not too old. Only what comes from a database is
+/// ever that.
+fn is_fresh(node: &Node, saved: &Saved) -> bool {
+    match &node.kind {
+        Kind::Remote(remote) => remote.reuse.allows(saved.made),
+        _ => true,
     }
 }
 
