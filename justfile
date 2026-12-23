@@ -20,7 +20,7 @@ lint:
 test:
     cargo nextest run --workspace
 
-# Everything CI runs, except the other operating systems.
+# Everything that has to pass before a push.
 check: lint test
     cargo deny check licenses bans sources
 

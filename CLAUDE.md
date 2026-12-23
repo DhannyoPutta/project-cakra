@@ -10,4 +10,4 @@ A local-first data science workspace, written in Rust, that grades how heavy wor
 - `docs/PLAN.md` says what to build next and wins over `docs/BLUEPRINT.md`, which stays unedited.
 - Run the program with `cargo run -p cakrawala --`. The development binary cannot find DuckDB when started directly.
 - Try a feature yourself before calling it done. Run `code-review` on engine changes, and `security-review` on anything that runs user code or touches secrets, agents or the network.
-- After a push, check that CI passed before reporting the work as finished.
+- Do not run CI on GitHub, because it costs money. Test on the computer of the owner, Linux in WSL and Windows through `powershell.exe`, and say which systems were not tested.

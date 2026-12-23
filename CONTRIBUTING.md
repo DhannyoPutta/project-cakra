@@ -12,7 +12,7 @@
 ## Getting a change in
 
 - The owner commits straight to `main` while working alone. Pull requests start when other people contribute.
-- `just check` passes before every push. CI then repeats the tests on Linux x64 and ARM, Windows and Apple Silicon. Fixing a red `main` comes before new work.
+- `just check` passes before every push. Changes to the engine are also tested on a Windows computer. CI on GitHub costs money, so it is off and only the owner decides to run it. Fixing a broken `main` comes before new work.
 - Published history on `main` stays as it is.
 
 Outside contributions wait until the sign-off question (O2 in [DECISIONS.md](docs/DECISIONS.md)) is settled.
