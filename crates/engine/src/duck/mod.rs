@@ -6,6 +6,7 @@
 
 mod child;
 mod guess;
+mod kind;
 mod look;
 mod plan;
 mod weigh;

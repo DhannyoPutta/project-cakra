@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use duckdb::Connection;
 use serde::Deserialize;
 
+use super::kind;
 use super::worker::{self, Sources, name, no_pattern, quote};
 use crate::complexity::Basis;
 use crate::recipe::is_remote;
@@ -393,7 +394,7 @@ fn lock(duckdb: &Connection, allowed: &[String], folders: &[String]) -> Result<(
 }
 
 pub(super) fn columns(duckdb: &Connection, from: &str) -> Result<Vec<Column>, Failure> {
-    let columns = duckdb
+    let columns: Vec<Column> = duckdb
         .prepare(&format!(
             "SELECT column_name, column_type FROM (DESCRIBE {from})"
         ))?
@@ -405,6 +406,10 @@ pub(super) fn columns(duckdb: &Connection, from: &str) -> Result<Vec<Column>, Fa
             })
         })?
         .collect::<Result<_, _>>()?;
+    let kinds = columns
+        .iter()
+        .map(|column| (&column.name[..], &column.kind[..]));
+    kind::check(duckdb, kinds)?;
     Ok(columns)
 }
 
@@ -594,13 +599,21 @@ impl Cut {
     }
 }
 
+/// A temporary folder that nobody else on this computer can look into.
+fn private_folder() -> io::Result<tempfile::TempDir> {
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    builder.tempdir()
+}
+
 /// Cuts pieces out of a large file. They start and end where a line does.
 fn cut(path: &str) -> io::Result<Option<Cut>> {
     let bytes = std::fs::metadata(path)?.len();
     if bytes <= WHOLE {
         return Ok(None);
     }
-    let folder = tempfile::tempdir()?;
+    let folder = private_folder()?;
     let mut file = File::open(path)?;
     let mut piece = Vec::new();
     let (mut seen, mut ends) = (0_usize, 0_usize);
@@ -732,16 +745,15 @@ fn look_at_web_text(web: &Connection, address: &str, size: f64) -> Result<Table,
         .query_map([], |row| row.get(0))?
         .collect::<Result<Vec<String>, _>>()?;
     let text = lines.join("\n") + "\n";
-    let folder = tempfile::tempdir().map_err(problem)?;
+    let folder = private_folder().map_err(problem)?;
     let file = folder.path().join("start.csv");
     std::fs::write(&file, &text).map_err(problem)?;
     let path = file.to_string_lossy();
 
     let duckdb = worker::open()?;
-    let from = format!(
-        "read_csv({}, hive_partitioning = false)",
-        quote(&no_pattern(&path))
-    );
+    let pattern = quote(&no_pattern(&path));
+    lock(&duckdb, &[quote(&path), pattern.clone()], &[])?;
+    let from = format!("read_csv({pattern}, hive_partitioning = false)");
     let mut table = look_at_text(&duckdb, &path, &from, None, 0)?;
     if text.len() as f64 + 1.0 < size {
         table.rows = (table.rows * size / text.len() as f64).round();

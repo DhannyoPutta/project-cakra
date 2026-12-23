@@ -14,6 +14,7 @@ use std::thread;
 use duckdb::Connection;
 use serde::Deserialize;
 
+use super::kind;
 use super::weigh::weigh;
 use super::{Answer, Reply, Request};
 use crate::choice;
@@ -399,6 +400,10 @@ fn exact_numbers(duckdb: &Connection, sql: &str) -> Result<String, Failure> {
         ))?
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<Result<_, _>>()?;
+    let kinds = columns
+        .iter()
+        .map(|(column, kind)| (&column[..], &kind[..]));
+    kind::check(duckdb, kinds)?;
     let casts = columns
         .iter()
         .map(|(column, kind)| {
@@ -484,6 +489,9 @@ const SETTINGS: &str = "SET errors_as_json = true;
 
 pub(super) fn open() -> Result<Connection, Failure> {
     let duckdb = Connection::open_in_memory()?;
+    // Otherwise it is `.tmp` in the current folder, which DuckDB may always use.
+    // A project can bring a link with that name that leads anywhere.
+    duckdb.execute_batch("SET temp_directory = '';")?;
     duckdb.execute_batch(SETTINGS)?;
     Ok(duckdb)
 }
@@ -582,5 +590,23 @@ fn explain(error: &duckdb::Error) -> (Failure, Option<usize>) {
 impl From<duckdb::Error> for Failure {
     fn from(error: duckdb::Error) -> Self {
         explain(&error).0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// DuckDB adds its folder for temporary files to the ones it may use.
+    #[test]
+    fn a_locked_duckdb_reaches_no_folder() {
+        let duckdb = open().expect("open");
+        let lock = "SET enable_external_access = false";
+        duckdb.execute_batch(lock).expect("lock");
+        let sql = "SELECT current_setting('allowed_directories')::VARCHAR";
+        let folders: String = duckdb
+            .query_row(sql, [], |row| row.get(0))
+            .expect("folders");
+        assert_eq!(folders, "[]");
     }
 }

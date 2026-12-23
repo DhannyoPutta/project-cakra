@@ -41,7 +41,8 @@ pub(super) struct Words<'a> {
     known: RefCell<HashMap<String, Option<Rc<Value>>>>,
 }
 
-fn tree(duckdb: &Connection, sql: &str) -> Option<Value> {
+/// What DuckDB's parser makes of a query. Nothing of it runs.
+pub(super) fn tree(duckdb: &Connection, sql: &str) -> Option<Value> {
     let json: String = duckdb
         .query_row(
             "SELECT json_serialize_sql(?::VARCHAR)::VARCHAR",

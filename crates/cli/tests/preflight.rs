@@ -13,7 +13,7 @@ use cakrawala_engine::run::{Engine, Failure, JobInput, Source, Step};
 
 mod common;
 
-use common::{Demo, KEEP_GOING, cakrawala, command, duck, script};
+use common::{Demo, KEEP_GOING, PROGRAM, cakrawala, command, duck, script};
 
 fn step(name: &str, sql: &str, inputs: &[(&str, Source)]) -> Step {
     let inputs = inputs.iter().map(|(name, source)| JobInput {
@@ -821,6 +821,75 @@ fn a_saved_result_cannot_reach_other_files() {
     )]);
     let message = &all[0].as_ref().expect_err("a view").message;
     assert_eq!(message, "this saved result is not a table");
+}
+
+/// A table with a column of a type that has this name. SQL cannot make one, but
+/// DuckDB reads it from a file.
+#[expect(
+    unsafe_code,
+    reason = "Only DuckDB's C functions can name a type like this"
+)]
+fn with_a_type_called(saved: &Path, kind: &str) {
+    use duckdb::ffi;
+    let c = |text: &str| std::ffi::CString::new(text).expect("no zero");
+    let quoted = kind.replace('"', "\"\"");
+    let sql = c(&format!(
+        "ATTACH '{}' AS s; CREATE TABLE s.result (x \"{quoted}\"); CHECKPOINT s;",
+        saved.display()
+    ));
+    let name = c(kind);
+    // SAFETY: Everything is made here in the order that DuckDB asks for, and the
+    // texts live until the end.
+    unsafe {
+        let mut database = std::ptr::null_mut();
+        let mut connection = std::ptr::null_mut();
+        assert_eq!(ffi::duckdb_open(std::ptr::null(), &raw mut database), 0);
+        assert_eq!(ffi::duckdb_connect(database, &raw mut connection), 0);
+        let mut made = ffi::duckdb_create_logical_type(ffi::DUCKDB_TYPE_DUCKDB_TYPE_HUGEINT);
+        ffi::duckdb_logical_type_set_alias(made, name.as_ptr());
+        let none = std::ptr::null_mut();
+        assert_eq!(ffi::duckdb_register_logical_type(connection, made, none), 0);
+        assert_eq!(ffi::duckdb_query(connection, sql.as_ptr(), none.cast()), 0);
+        ffi::duckdb_destroy_logical_type(&raw mut made);
+        ffi::duckdb_disconnect(&raw mut connection);
+        ffi::duckdb_close(&raw mut database);
+    }
+}
+
+/// A saved result can come with a downloaded project, and so can a folder or a
+/// link called `.tmp`, where DuckDB would put its temporary files.
+#[test]
+fn the_name_of_a_type_never_runs() {
+    let folder = tempfile::tempdir().expect("folder");
+    std::fs::create_dir(folder.path().join(".tmp")).expect("create");
+    let written = folder.path().join(".tmp").join("written");
+    let saved = folder.path().join("saved.duckdb");
+    with_a_type_called(
+        &saved,
+        &format!(
+            "INTEGER); COPY (SELECT 1) TO '{}' (FORMAT csv); --",
+            written.display()
+        ),
+    );
+    let step = step("one", "FROM t", &[("t", Source::Saved(saved))]);
+    let mut worker = std::process::Command::new(PROGRAM)
+        .arg("worker")
+        .current_dir(folder.path())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("start");
+    let question = serde_json::json!({ "Weigh": [step] });
+    let mut input = worker.stdin.take().expect("input");
+    writeln!(input, "{question}").expect("ask");
+    let answer = worker.wait_with_output().expect("answer").stdout;
+    drop(input);
+    let answer = String::from_utf8_lossy(&answer);
+    assert!(!written.exists(), "{answer}");
+    assert!(
+        answer.contains("has a type that cannot be used"),
+        "{answer}"
+    );
 }
 
 /// What a server can do.
