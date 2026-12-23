@@ -7,6 +7,22 @@ Status: **Step 1, engine.** Open choices are in [DECISIONS.md](DECISIONS.md).
 
 ## 1. Changes to the blueprint
 
+### The aim: Linux pipes, but with a UI
+
+Added by the owner on 23 December 2026: not only a simple step-by-step analytics notebook or canvas, but Linux pipes with a UI.
+
+What makes pipes good is that each program does one job, any program can join, and data flows on while the first program is still working. Today's design covers the first part. The rest would mean the following, which is **proposed and not agreed yet**:
+
+| From pipes | In Cakrawala | Today |
+|---|---|---|
+| Small steps joined together | Nodes and edges | Yes |
+| Any program can be a step | A node that runs any command, in any language | Only SQL, with Python in step 1.4 |
+| Data can be anything | Edges that carry files or plain text, and not only tables | Only tables |
+| The next step starts before the first ends | Results flow on while they are made | SQL steps next to each other run as one query (D8). Others wait |
+| A pipeline works inside another pipeline | A board that runs as a command in a terminal, reading and writing like any other | Planned for step 6 as "subboards as tools" |
+
+Two things pipes lack stay central: seeing how heavy the work is before it runs, and not redoing steps that have not changed.
+
 ### Gaps that change the design
 
 | # | Problem | Change |

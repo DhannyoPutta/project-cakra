@@ -1,6 +1,6 @@
 # Cakrawala
 
-A local-first data science workspace, written in Rust, that grades how heavy work is before it runs. The owner is new to Rust: explain Rust code in plain terms.
+A local-first data science workspace, written in Rust, that grades how heavy work is before it runs. The aim is Linux pipes with a UI, and not only a notebook or canvas for analytics. The owner is new to Rust: explain Rust code in plain terms.
 
 @CONTRIBUTING.md
 
