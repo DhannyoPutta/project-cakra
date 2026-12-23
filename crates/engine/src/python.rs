@@ -51,7 +51,8 @@ pub(crate) fn packages(
     stop: &AtomicBool,
 ) -> Result<Packages, String> {
     // `locked` refuses a lock file that no longer fits `pyproject.toml`.
-    let mut export = words("export --locked --no-default-groups --no-emit-project --no-header");
+    let mut export =
+        words("export --quiet --locked --no-default-groups --no-emit-project --no-header");
     export.push("--no-annotate".into());
     export.extend(in_group(group));
     let list = uv(folder, &export, &[], stop)?;
@@ -65,7 +66,12 @@ pub(crate) fn packages(
     // Without `system`, a `.venv` that happens to be there would be used.
     let find = |more: &str| {
         let arguments = words(&format!("python find --system {more}"));
-        uv(folder, &arguments, &[], stop).map(|text| text.trim().to_owned())
+        // `--quiet` would leave out the answer.
+        let answer = uv(folder, &arguments, &[], stop)?;
+        match answer.trim() {
+            "" => Err("`uv` did not say which Python it uses".to_owned()),
+            answer => Ok(answer.to_owned()),
+        }
     };
     let version = find("--show-version")?;
     let numbers: Vec<u32> = version
@@ -103,7 +109,8 @@ impl Packages {
         to: &Path,
         stop: &AtomicBool,
     ) -> Result<PathBuf, String> {
-        let mut sync = words("sync --locked --no-default-groups --no-install-project --python");
+        let mut sync =
+            words("sync --quiet --locked --no-default-groups --no-install-project --python");
         sync.push(self.python.clone().into());
         sync.extend(in_group(group));
         let place = [("UV_PROJECT_ENVIRONMENT", to.as_os_str().to_owned())];
@@ -167,7 +174,7 @@ fn uv(
     })?;
     let output = tempfile::tempdir().map_err(|error| error.to_string())?;
     let printed = output.path().join("printed");
-    let mut all = words("--quiet --no-progress");
+    let mut all = words("--no-progress");
     all.extend_from_slice(arguments);
     let mut environment = environment.to_vec();
     environment.extend(

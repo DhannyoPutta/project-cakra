@@ -565,3 +565,14 @@ fn a_project_folder_may_have_an_odd_name() {
     let last = &all["y"].results["output"];
     assert_eq!(last.hash, all["x"].results["output"].hash);
 }
+
+/// Otherwise another Python would not make the step run again.
+#[test]
+fn the_version_of_python_is_part_of_the_recipe() {
+    let demo = demo(
+        "gives = \"value\"\n",
+        "import platform\ndef run(t): return platform.python_version()\n",
+    );
+    let saved = demo.run(&duck()).expect("it runs");
+    assert_eq!(saved.recipe.parts()["python"], read(only(&saved)));
+}
