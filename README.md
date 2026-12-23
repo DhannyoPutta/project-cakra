@@ -4,7 +4,7 @@
 
 **Think of Linux pipes, but with a UI.** Small steps that each do one job, connected so that the output of one feeds the next. It is meant to be more than a step-by-step notebook or a canvas for simple analytics.
 
-Early work. Today it runs projects from the command line, with steps in SQL, in Python or as any other program, whatever language it is written in. A step can also answer yes or no and decide which steps come next. Before anything runs, it grades how heavy the SQL steps are and how their work grows with the data. It cannot judge Python and other programs yet, and there is no UI.
+Early work. Today it runs projects from the command line, with steps in SQL, in Python or as any other program, whatever language it is written in. SQL steps can also run in your own database. A step can also answer yes or no and decide which steps come next. Before anything runs, it grades how heavy the SQL steps are and how their work grows with the data. It cannot judge Python and other programs yet, and there is no UI.
 
 - [Blueprint](docs/BLUEPRINT.md): the vision
 - [Plan](docs/PLAN.md): changes to the blueprint, stack, order of work
@@ -39,6 +39,13 @@ A project also works as one part of a pipe. `--in` hands it data and `--out` pri
 
 ```sh
 cat may.csv | cakrawala run --in trips --out by_zone | sort
+```
+
+A step can also run in a ClickHouse or PostgreSQL that you already have, in its own SQL. Only the result comes back, and a step without `connection` joins it with files on your computer. [examples/targets](examples/targets/cakrawala.toml) shows how a project says that. Your address and password stay in your own folder:
+
+```sh
+cakrawala connect shop    # asks for the address, user and password, once
+cakrawala run
 ```
 
 `cakrawala help` lists the other commands.
