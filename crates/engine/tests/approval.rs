@@ -250,11 +250,17 @@ fn each_new_server_or_user_of_a_database_is_asked_about() {
     let (found, project) = asks();
     assert_eq!(found, ["ask ClickHouse at db.example.com:8443, as budi"]);
     assert!(!demo.approvals().is_approved(&project).expect("readable"));
-    sign_in("other.example.com", "sari", "two");
-    assert_eq!(asks().0, ["ask ClickHouse at other.example.com, as sari"]);
+    sign_in("other.example.com:8443", "sari", "two");
+    assert_eq!(
+        asks().0,
+        ["ask ClickHouse at other.example.com:8443, as sari"]
+    );
 
     // What was allowed before is not asked about again.
     demo.fill(&format!("{shop}{}", data("a.csv") + PROGRAM));
     demo.write("project/x.sql", "SELECT 1 AS n");
-    assert_eq!(asks().0, ["ask ClickHouse at other.example.com, as sari"]);
+    assert_eq!(
+        asks().0,
+        ["ask ClickHouse at other.example.com:8443, as sari"]
+    );
 }
