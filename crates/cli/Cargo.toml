@@ -11,6 +11,11 @@ publish.workspace = true
 cakrawala-engine.workspace = true
 clap.workspace = true
 
+[dev-dependencies]
+duckdb.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+
 [features]
 bundled = ["cakrawala-engine/bundled"]
 

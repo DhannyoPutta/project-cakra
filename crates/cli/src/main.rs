@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use cakrawala_engine::duck;
 use cakrawala_engine::project::{self, Kind};
 use clap::{Parser, Subcommand};
 
@@ -22,12 +23,16 @@ enum Command {
     },
     /// Check that the tools Cakrawala needs are installed
     Doctor,
+    /// Runs one job for the engine, which starts this itself
+    #[command(hide = true)]
+    Worker,
 }
 
 fn main() -> ExitCode {
     let healthy = match Cli::parse().command {
         Command::Check { folder } => check(&folder),
         Command::Doctor => doctor(),
+        Command::Worker => return duck::worker::main(),
     };
     if healthy {
         ExitCode::SUCCESS

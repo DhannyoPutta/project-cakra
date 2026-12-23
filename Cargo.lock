@@ -362,6 +362,9 @@ version = "0.0.0"
 dependencies = [
  "cakrawala-engine",
  "clap",
+ "duckdb",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -901,6 +904,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d1c27e11ec482b43f1e55c782835ec441b3f188a065bfa0d8962b1ba678711ed"
 dependencies = [
  "cc",
+ "cmake",
  "flate2",
  "pkg-config",
  "serde",
@@ -909,6 +913,7 @@ dependencies = [
  "tar",
  "ureq",
  "vcpkg",
+ "which",
 ]
 
 [[package]]
@@ -1477,6 +1482,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297"
 dependencies = [
  "rustls-pki-types",
+]
+
+[[package]]
+name = "which"
+version = "8.0.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "02dcfab1bfc27ac683a5d3575510a6790986484b7ff56ccfc0aece0ec490f7db"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

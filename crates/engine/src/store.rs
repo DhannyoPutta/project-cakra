@@ -3,18 +3,37 @@
 //! `results/` holds the files, each named by a hash of its content.
 //! `keys/` says which file belongs to which recipe. Only this part ever
 //! changes, and always in one step, so a crash cannot leave half a result.
+//! DuckDB writes different bytes each time, even for the same rows, so running
+//! a node twice gives two files.
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use tempfile::TempPath;
+use tempfile::{NamedTempFile, TempDir};
 
 use crate::recipe::{Key, Recipe, hash_file};
 
 pub struct Store {
     root: PathBuf,
+}
+
+/// A place to build a result. It is deleted unless it is saved.
+pub struct Draft {
+    folder: TempDir,
+}
+
+impl Draft {
+    /// The file to write the result to. It does not exist yet.
+    pub fn result(&self) -> PathBuf {
+        self.folder.path().join("result")
+    }
+
+    /// A folder for temporary data. It does not exist yet.
+    pub fn spill(&self) -> PathBuf {
+        self.folder.path().join("spill")
+    }
 }
 
 #[derive(Debug)]
@@ -66,26 +85,30 @@ impl Store {
         }))
     }
 
-    /// An empty file to write a result into. It is deleted unless it is saved.
-    pub fn draft(&self) -> io::Result<TempPath> {
+    pub fn draft(&self) -> io::Result<Draft> {
+        create_private(&self.root)?;
         for folder in ["drafts", "keys", "results"] {
             fs::create_dir_all(self.root.join(folder))?;
         }
         // Keeps the folder out of the user's repository.
         fs::write(self.root.join(".gitignore"), "*\n")?;
-        let file = tempfile::NamedTempFile::new_in(self.root.join("drafts"))?;
-        Ok(file.into_temp_path())
+        // A complete path, because an engine may work in another folder.
+        let drafts = std::path::absolute(self.root.join("drafts"))?;
+        Ok(Draft {
+            folder: TempDir::new_in(drafts)?,
+        })
     }
 
     /// Saves a finished draft, replacing any earlier result of this recipe.
-    pub fn save(&self, recipe: &Recipe, draft: TempPath) -> io::Result<Saved> {
-        let bytes = sync(&draft)?;
-        let result = hash_file(&draft)?;
+    pub fn save(&self, recipe: &Recipe, draft: Draft) -> io::Result<Saved> {
+        let draft_path = draft.result();
+        let bytes = sync(&draft_path)?;
+        let result = hash_file(&draft_path)?;
         let path = self.result_path(&result);
         // Leave an intact copy alone: it may be open in another program, and
         // Windows refuses to replace an open file.
         if if_exists(hash_file(&path))?.as_ref() != Some(&result) {
-            draft.persist(&path)?;
+            fs::rename(&draft_path, &path)?;
         }
 
         let entry = Entry {
@@ -93,7 +116,7 @@ impl Store {
             bytes,
             recipe: recipe.clone(),
         };
-        let key_draft = self.draft()?;
+        let key_draft = NamedTempFile::new_in(self.root.join("drafts"))?.into_temp_path();
         fs::write(&key_draft, serde_json::to_vec_pretty(&entry)?)?;
         sync(&key_draft)?;
         key_draft.persist(self.key_path(&recipe.key()))?;
@@ -111,6 +134,16 @@ impl Store {
     fn result_path(&self, result: &str) -> PathBuf {
         self.root.join("results").join(result)
     }
+}
+
+/// Results can come from files that only this user may read, so nobody else may
+/// look inside. On Windows the folder follows the rules of the project folder.
+fn create_private(folder: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(folder)
 }
 
 /// Makes sure the file is on the disk and not only in memory. Returns its size.
@@ -138,7 +171,7 @@ mod tests {
 
     fn save(store: &Store, code: &str, content: &str) -> Saved {
         let draft = store.draft().expect("draft");
-        fs::write(&draft, content).expect("write");
+        fs::write(draft.result(), content).expect("write");
         store.save(&recipe(code), draft).expect("save")
     }
 
@@ -158,6 +191,20 @@ mod tests {
         let folder = tempfile::tempdir().expect("folder");
         assert_eq!(content(&Store::new(folder.path()), "a"), None);
         assert!(!folder.path().join(".cakrawala").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn other_users_cannot_look_inside() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().expect("folder");
+        let store = Store::new(folder.path());
+        save(&store, "a", "one");
+        let mode = fs::metadata(&store.root)
+            .expect("folder")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o700);
     }
 
     #[test]

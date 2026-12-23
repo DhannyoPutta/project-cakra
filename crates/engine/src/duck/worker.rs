@@ -1,0 +1,214 @@
+//! The worker's side: does one job and ends. DuckDB is locked down before it
+//! sees any of the user's SQL.
+
+use std::fs;
+use std::io::{self, BufRead, Write};
+use std::process::ExitCode;
+
+use duckdb::Connection;
+use serde::Deserialize;
+
+use super::{Reply, Request};
+use crate::recipe::is_remote;
+use crate::run::{Failure, Job, Source};
+
+/// Names with a space cannot clash with node names.
+const OUTPUT: &str = "\"the output\"";
+
+pub fn main() -> ExitCode {
+    let mut line = String::new();
+    if io::stdin().read_line(&mut line).is_err() {
+        return ExitCode::FAILURE;
+    }
+    let Ok(request) = serde_json::from_str(&line) else {
+        eprintln!("this command is used by Cakrawala itself");
+        return ExitCode::FAILURE;
+    };
+    end_with_the_engine();
+    let reply = answer(request);
+    let sent = serde_json::to_vec(&reply)
+        .map_err(io::Error::from)
+        .and_then(|bytes| io::stdout().write_all(&bytes));
+    match sent {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(_) => ExitCode::FAILURE,
+    }
+}
+
+/// The engine never sends a second line. When reading ends, the engine has
+/// closed or crashed, and nobody is waiting for the answer.
+fn end_with_the_engine() {
+    std::thread::spawn(|| {
+        let _ = io::stdin().lock().skip_until(b'\n');
+        std::process::exit(1);
+    });
+}
+
+fn answer(request: Request) -> Reply {
+    match request {
+        Request::Run(job) => run(&job).map(|()| None),
+        Request::RemoteVersion(address) => remote_version(&address),
+    }
+}
+
+fn run(job: &Job) -> Result<(), Failure> {
+    let duckdb = open()?;
+    let mut allowed = Vec::new();
+    let mut views = String::new();
+    for (number, input) in job.inputs.iter().enumerate() {
+        let from = match &input.source {
+            Source::Csv(location) => {
+                format!("read_csv({})", reader_options(location, &mut allowed))
+            }
+            Source::Parquet(location) => {
+                format!("read_parquet({})", reader_options(location, &mut allowed))
+            }
+            Source::Saved(path) => {
+                let path = quote(&path.to_string_lossy());
+                let database = format!("\"input {number}\"");
+                duckdb.execute_batch(&format!("ATTACH {path} AS {database} (READ_ONLY)"))?;
+                format!("{database}.result")
+            }
+        };
+        views += &format!("CREATE TEMP VIEW \"{}\" AS FROM {from};\n", input.name);
+    }
+    if allowed.iter().any(|location| is_remote(location)) {
+        load_httpfs(&duckdb)?;
+    }
+
+    fs::create_dir_all(&job.spill).map_err(|error| Failure::new(error.to_string()))?;
+    let output = quote(&job.output.to_string_lossy());
+    let spill = quote(&job.spill.to_string_lossy());
+    duckdb.execute_batch(&format!(
+        // Small blocks, because many results have only a few rows.
+        "ATTACH {output} AS {OUTPUT} (BLOCK_SIZE 16384);
+         SET temp_directory = {spill};
+         SET allowed_paths = [{}];
+         SET enable_external_access = false;
+         SET lock_configuration = true;",
+        allowed.join(", ")
+    ))?;
+
+    // From here on, DuckDB can reach only the files above.
+    duckdb.execute_batch(&views)?;
+    let before = format!("CREATE TABLE {OUTPUT}.result AS\n");
+    duckdb
+        .execute_batch(&format!("{before}{}", job.sql))
+        .map_err(|error| {
+            let (mut failure, position) = explain(&error);
+            failure.offset = position.and_then(|position| position.checked_sub(before.len()));
+            failure
+        })?;
+    // Moves everything into the one file.
+    duckdb.execute_batch(&format!("CHECKPOINT {OUTPUT}; DETACH {OUTPUT};"))?;
+    Ok(())
+}
+
+/// The arguments that make DuckDB read exactly this file, and nothing else.
+fn reader_options(location: &str, allowed: &mut Vec<String>) -> String {
+    allowed.push(quote(location));
+    let mut path = location.to_owned();
+    if !is_remote(location) {
+        // Otherwise a folder called `data[1]` would be read as a pattern.
+        path = path
+            .replace('[', "[[]")
+            .replace('*', "[*]")
+            .replace('?', "[?]");
+        allowed.push(quote(&path));
+    }
+    // Otherwise a folder called `year=2026` would add or replace a column.
+    format!("{}, hive_partitioning = false", quote(&path))
+}
+
+/// The settings that could change a result are fixed here. Changing one means
+/// raising `VERSION` in `recipe`.
+fn open() -> Result<Connection, Failure> {
+    let duckdb = Connection::open_in_memory()?;
+    duckdb.execute_batch(
+        "SET errors_as_json = true;
+         SET allow_persistent_secrets = false;
+         SET TimeZone = 'UTC';",
+    )?;
+    Ok(duckdb)
+}
+
+fn load_httpfs(duckdb: &Connection) -> Result<(), Failure> {
+    // Downloads the add-on the first time only.
+    duckdb
+        .execute_batch("INSTALL httpfs; LOAD httpfs;")
+        .map_err(|error| {
+            let failure = Failure::from(error);
+            Failure::new(format!(
+                "could not load DuckDB's add-on for remote files: {}",
+                failure.message
+            ))
+        })
+}
+
+/// Asks for the file's headers and not its content. The log is the only place
+/// where DuckDB shows the version tag.
+fn remote_version(address: &str) -> Reply {
+    let duckdb = open()?;
+    load_httpfs(&duckdb)?;
+    duckdb.execute_batch(
+        "SET http_timeout = 10; SET http_retries = 1;
+         SET redact_http_logs = false; CALL enable_logging('HTTP', storage = 'memory');",
+    )?;
+    duckdb.query_row("SELECT size FROM read_blob(?)", [address], |_| Ok(()))?;
+    let version = duckdb.query_row(
+        "WITH answers AS (
+             SELECT response.headers AS headers FROM duckdb_logs_parsed('HTTP')
+             WHERE response.status::VARCHAR IN ('OK_200', 'PartialContent_206')
+         ), named AS (
+             SELECT lower(header.key) AS name, header.value AS value
+             FROM answers, unnest(map_entries(headers)) AS _(header)
+         ), found AS (
+             SELECT max(value) FILTER (name = 'etag') AS etag,
+                    max(value) FILTER (name = 'last-modified') AS modified,
+                    max(value) FILTER (name = 'content-length') AS size
+             FROM named
+         )
+         SELECT CASE WHEN etag IS NOT NULL THEN 'etag ' || etag
+                     WHEN modified IS NOT NULL THEN 'modified ' || modified || ', size ' || size
+                END
+         FROM found",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(version)
+}
+
+fn quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "''"))
+}
+
+/// DuckDB's error as `errors_as_json` writes it.
+#[derive(Deserialize)]
+struct JsonError {
+    exception_type: String,
+    exception_message: String,
+    position: Option<String>,
+}
+
+/// What went wrong, and where in the SQL that DuckDB was given.
+fn explain(error: &duckdb::Error) -> (Failure, Option<usize>) {
+    let text = error.to_string();
+    let json = text.find('{').map_or("", |start| &text[start..]);
+    match serde_json::from_str::<JsonError>(json) {
+        Ok(error) => (
+            Failure::new(format!(
+                "{} error: {}",
+                error.exception_type, error.exception_message
+            )),
+            error.position.and_then(|position| position.parse().ok()),
+        ),
+        Err(_) => (Failure::new(text), None),
+    }
+}
+
+/// Leaves the position out: only `run` knows whether it is in the user's SQL.
+impl From<duckdb::Error> for Failure {
+    fn from(error: duckdb::Error) -> Self {
+        explain(&error).0
+    }
+}

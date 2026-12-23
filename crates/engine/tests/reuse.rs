@@ -2,9 +2,11 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 
 use cakrawala_engine::project;
-use cakrawala_engine::recipe::{self, Recipe, Unknown};
+use cakrawala_engine::recipe::{self, Data, Recipe, Unknown};
+use cakrawala_engine::run::{Engine, Failure, Job};
 use cakrawala_engine::store::Store;
 
 const HEADER: &str = "[project]\nname = \"demo\"\nformat = 1\n";
@@ -18,6 +20,23 @@ const CHAIN_FILES: &[(&str, &str)] = &[
     ("total.sql", "SELECT sum(a) FROM clean"),
     ("other.sql", "SELECT max(a) FROM trips"),
 ];
+
+/// Stands in for the network. The address says what the server would answer.
+struct FakeEngine;
+
+impl Engine for FakeEngine {
+    fn run(&self, _: &Job, _: &AtomicBool) -> Result<(), Failure> {
+        unreachable!("these tests only work out keys")
+    }
+
+    fn remote_version(&self, address: &str, _: &AtomicBool) -> Result<Option<String>, Failure> {
+        match address.rsplit_once("?says=").map(|(_, answer)| answer) {
+            Some("nothing") => Ok(None),
+            Some(version) => Ok(Some(version.to_owned())),
+            None => Err(Failure::new("no such server")),
+        }
+    }
+}
 
 struct Demo {
     folder: tempfile::TempDir,
@@ -63,14 +82,15 @@ impl Demo {
         let recipe = self.recipes()[node].clone().expect("a recipe");
         let store = self.store();
         let draft = store.draft().expect("draft");
-        std::fs::write(&draft, content).expect("write draft");
+        std::fs::write(draft.result(), content).expect("write draft");
         store.save(&recipe, draft).expect("save");
     }
 }
 
 fn recipes(folder: &Path) -> BTreeMap<String, Result<Recipe, Unknown>> {
     let project = project::load(folder).expect("a valid project");
-    recipe::recipes(&project, &Store::new(folder)).expect("readable files")
+    let data = Data::look(&project, &FakeEngine, &AtomicBool::new(false));
+    recipe::recipes(&project, &data, &Store::new(folder)).expect("readable store")
 }
 
 fn changed(before: &BTreeMap<String, String>, after: &BTreeMap<String, String>) -> Vec<String> {
@@ -197,15 +217,30 @@ fn what_cannot_be_pinned_down_has_a_reason_and_no_key() {
         ],
     );
     let keys = demo.keys();
-    assert_eq!(
-        keys["far"],
-        "far: remote files are not checked for changes yet"
-    );
+    assert_eq!(keys["far"], "far: no such server");
     assert_eq!(
         keys["model"],
         "model: Python environments are not tracked yet"
     );
     assert_eq!(keys["join"], keys["far"]);
+}
+
+#[test]
+fn a_remote_file_without_a_version_is_never_reused() {
+    let keys = |answer: &str| {
+        let nodes = format!(
+            "[nodes.far]\ndata = \"https://example.invalid/a.csv?says={answer}\"\n\
+             [nodes.clean]\ncode = \"clean.sql\"\ninputs = [\"far\"]\n"
+        );
+        let demo = Demo::new(&nodes, &[("clean.sql", "FROM far")]);
+        (demo.keys(), demo.keys())
+    };
+    let (first, second) = keys("v1");
+    assert_eq!(changed(&first, &second), Vec::<String>::new());
+    assert_eq!(changed(&first, &keys("v2").0), ["clean", "far"]);
+
+    let (first, second) = keys("nothing");
+    assert_eq!(changed(&first, &second), ["clean", "far"]);
 }
 
 #[test]

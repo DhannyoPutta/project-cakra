@@ -6,10 +6,13 @@ use std::fmt;
 use std::fs::File;
 use std::io;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
 use crate::project::{Kind, Node, Project};
+use crate::run::Engine;
 use crate::store::Store;
 
 /// Raise this when the same parts start to mean something else, for example
@@ -49,6 +52,18 @@ impl Recipe {
         &self.0
     }
 
+    /// The key of one input, if this recipe has it.
+    pub fn input_key(&self, name: &str) -> Option<Key> {
+        let value = self.0.get(&format!("input {name}"))?;
+        let key = value.split_once(' ').map_or(&value[..], |(key, _)| key);
+        Some(Key(key.to_owned()))
+    }
+
+    /// Whether this is a remote file whose changes cannot be seen.
+    pub fn is_unversioned(&self) -> bool {
+        self.0.contains_key("unversioned")
+    }
+
     pub fn key(&self) -> Key {
         let mut hasher = blake3::Hasher::new();
         for text in self.0.iter().flat_map(|(name, value)| [name, value]) {
@@ -65,29 +80,54 @@ impl Recipe {
 pub struct Unknown {
     /// The node that causes it: this one, or one it depends on.
     pub node: String,
-    pub reason: &'static str,
+    pub reason: String,
+}
+
+/// What the data files contain. Look once at the start of a run and use it for
+/// every node, so that all of them agree on which data they are about.
+pub struct Data(BTreeMap<String, Result<Recipe, String>>);
+
+impl Data {
+    /// Reads every local data file, and asks the servers of remote ones whether
+    /// they changed.
+    pub fn look(project: &Project, engine: &dyn Engine, stop: &AtomicBool) -> Self {
+        let look = |node: &Node| match &node.kind {
+            Kind::Data(location) => Some((
+                node.name.clone(),
+                data_file(&project.folder, location, engine, stop),
+            )),
+            _ => None,
+        };
+        Self(project.nodes.iter().filter_map(look).collect())
+    }
+
+    /// The recipe of a data node, or why its data cannot be read.
+    pub(crate) fn recipe(&self, node: &str) -> Result<&Recipe, String> {
+        match self.0.get(node) {
+            Some(recipe) => recipe.as_ref().map_err(Clone::clone),
+            None => Err(format!("`{node}` was added after the run started")),
+        }
+    }
 }
 
 /// What each node's result depends on, where that is known.
 pub fn recipes(
     project: &Project,
+    data: &Data,
     store: &Store,
 ) -> io::Result<BTreeMap<String, Result<Recipe, Unknown>>> {
     let mut recipes = BTreeMap::new();
     // Inputs come before the nodes that read them.
     for node in &project.nodes {
-        let unknown = |reason| {
-            Err(Unknown {
-                node: node.name.clone(),
-                reason,
-            })
+        let unknown = |reason| Unknown {
+            node: node.name.clone(),
+            reason,
         };
         let recipe = match &node.kind {
-            Kind::Data(location) if location.contains("://") => {
-                unknown("remote files are not checked for changes yet")
-            }
-            Kind::Data(location) => Ok(local_file(&project.folder.join(location))?),
-            Kind::Python(_) => unknown("Python environments are not tracked yet"),
+            Kind::Data(_) => data.recipe(&node.name).cloned().map_err(unknown),
+            Kind::Python(_) => Err(unknown(
+                "Python environments are not tracked yet".to_owned(),
+            )),
             Kind::Sql(_) => sql(project, node, &recipes, store)?,
         };
         recipes.insert(node.name.clone(), recipe);
@@ -95,13 +135,42 @@ pub fn recipes(
     Ok(recipes)
 }
 
-fn local_file(path: &Path) -> io::Result<Recipe> {
-    let extension = path.extension().unwrap_or_default().to_string_lossy();
-    Ok(Recipe::new([
-        ("kind", "data".to_owned()),
-        ("format", extension.to_lowercase()),
-        ("content", hash_file(path)?),
-    ]))
+pub(crate) fn is_remote(location: &str) -> bool {
+    location.contains("://")
+}
+
+/// `csv` or `parquet`, from the end of the path. `project` allows no others.
+pub(crate) fn format_of(location: &str) -> String {
+    let path = if is_remote(location) {
+        location.split(['?', '#']).next().unwrap_or(location)
+    } else {
+        location
+    };
+    let extension = path.rsplit_once('.').map_or("", |(_, extension)| extension);
+    extension.to_lowercase()
+}
+
+pub(crate) fn data_file(
+    folder: &Path,
+    location: &str,
+    engine: &dyn Engine,
+    stop: &AtomicBool,
+) -> Result<Recipe, String> {
+    let mut recipe = Recipe::new([("kind", "data".to_owned()), ("format", format_of(location))]);
+    if !is_remote(location) {
+        let content = hash_file(&folder.join(location)).map_err(|error| error.to_string())?;
+        recipe.add("content", content);
+        return Ok(recipe);
+    }
+    // Two servers may use the same version tag, so the address matters too.
+    recipe.add("address", location.to_owned());
+    match engine.remote_version(location, stop) {
+        Ok(Some(version)) => recipe.add("version", version),
+        // A new value each time, so the file is read again on every run.
+        Ok(None) => recipe.add("unversioned", format!("{:?}", SystemTime::now())),
+        Err(failure) => return Err(failure.message),
+    }
+    Ok(recipe)
 }
 
 fn sql(
@@ -128,7 +197,7 @@ fn sql(
             let Some(saved) = store.get(&key)? else {
                 return Ok(Err(Unknown {
                     node: input.name.clone(),
-                    reason: "it can differ between runs and has no saved result yet",
+                    reason: "it can differ between runs and has no saved result yet".to_owned(),
                 }));
             };
             value = format!("{value} {}", saved.result);
