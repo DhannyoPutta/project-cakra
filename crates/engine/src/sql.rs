@@ -99,8 +99,10 @@ pub struct Reads {
     /// causes do not show in the SQL and are missed: the last digits of a sum
     /// of floating-point numbers, and ties inside an `ORDER BY`.
     pub varies: Vec<Place>,
-    /// The tables that a recursive query reads, maybe again in every round.
-    pub in_loops: HashSet<String>,
+    /// Whether the tables have to be saved results. A recursive query can read
+    /// them again in every round, and a sample with a fixed seed picks other
+    /// rows when they arrive in another way.
+    pub needs_saved: bool,
     /// The `*` that hands on every column of some tables, if there is one.
     pub star: Option<Star>,
 }
@@ -220,7 +222,7 @@ fn read_syntax_tree(json: &str, volatile: &HashSet<String>) -> Result<Reads, Sql
             "a SQL node can only read: use a `run` step to write",
         ));
     }
-    collect(&tree["statements"][0], &[], false, &mut reads);
+    collect(&tree["statements"][0], &[], &mut reads);
     find_varying(&tree["statements"][0], volatile, &mut reads.varies);
     reads.star = star(&tree["statements"][0]["node"], &HashMap::new());
     Ok(reads)
@@ -241,14 +243,11 @@ fn writes(value: &Value) -> bool {
     }
 }
 
-/// Walks the syntax tree. `local` holds the `WITH` names visible at this point,
-/// and `in_loop` says whether this is part of a recursive query.
-fn collect(value: &Value, local: &[String], in_loop: bool, reads: &mut Reads) {
+/// Walks the syntax tree. `local` holds the `WITH` names visible at this point.
+fn collect(value: &Value, local: &[String], reads: &mut Reads) {
     let object = match value {
         Value::Array(items) => {
-            items
-                .iter()
-                .for_each(|item| collect(item, local, in_loop, reads));
+            items.iter().for_each(|item| collect(item, local, reads));
             return;
         }
         Value::Object(object) => object,
@@ -271,9 +270,6 @@ fn collect(value: &Value, local: &[String], in_loop: bool, reads: &mut Reads) {
                 .join(".")
                 .to_lowercase();
             if !local.contains(&name) {
-                if in_loop {
-                    reads.in_loops.insert(name.clone());
-                }
                 reads.tables.push(Place { name, offset });
             }
         }
@@ -291,22 +287,25 @@ fn collect(value: &Value, local: &[String], in_loop: bool, reads: &mut Reads) {
         _ => {}
     }
 
+    reads.needs_saved |= object.get("sample").is_some_and(Value::is_object);
+
     // Each `WITH` query sees the ones before it, and itself only if recursive.
     let mut visible = local.to_vec();
     for entry in value["cte_map"]["map"].as_array().into_iter().flatten() {
         let name = entry["key"].as_str().unwrap_or_default().to_lowercase();
         let recursive = entry["value"]["query_node"]["type"] == "RECURSIVE_CTE_NODE";
         if recursive {
+            reads.needs_saved = true;
             visible.push(name.clone());
         }
-        collect(&entry["value"], &visible, in_loop || recursive, reads);
+        collect(&entry["value"], &visible, reads);
         if !recursive {
             visible.push(name);
         }
     }
     for (key, child) in object {
         if key != "cte_map" {
-            collect(child, &visible, in_loop, reads);
+            collect(child, &visible, reads);
         }
     }
 }
@@ -441,6 +440,12 @@ fn find_varying(value: &Value, volatile: &HashSet<String>, found: &mut Vec<Place
             report(format!("{name}()"));
         } else if ORDER_FUNCTIONS.contains(&name.as_str()) && !is_ordered(value) {
             report(format!("{name}() without an order"));
+        } else if ["start", "end"].iter().any(|side| {
+            let bound = value[*side].as_str().unwrap_or_default();
+            bound.ends_with("_ROWS")
+        }) && !is_ordered(value)
+        {
+            report(format!("{name}() over `ROWS` without an order"));
         }
     }
     if let Some([column]) = value["column_names"].as_array().map(Vec::as_slice) {
@@ -448,6 +453,13 @@ fn find_varying(value: &Value, volatile: &HashSet<String>, found: &mut Vec<Place
         if CLOCK_WORDS.contains(&column.as_str()) {
             report(column);
         }
+    }
+    if value["ref_type"] == "POSITIONAL" {
+        report("POSITIONAL JOIN".to_owned());
+    }
+    // Its quartiles are estimates.
+    if value["show_type"] == "SUMMARY" {
+        report("SUMMARIZE".to_owned());
     }
     let modifiers = value["modifiers"].as_array().map_or(&[][..], Vec::as_slice);
     let modifier = |kind: &str| modifiers.iter().find(|modifier| modifier["type"] == kind);
@@ -624,6 +636,17 @@ mod tests {
                 "SELECT DISTINCT ON (a) b FROM t",
                 "DISTINCT ON without an order",
             ),
+            (
+                "SELECT sum(a) OVER (ROWS UNBOUNDED PRECEDING) FROM t",
+                "sum() over `ROWS` without an order",
+            ),
+            (
+                "SELECT sum(a) OVER w FROM t WINDOW w AS (ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING)",
+                "sum() over `ROWS` without an order",
+            ),
+            ("SELECT * FROM t POSITIONAL JOIN u", "POSITIONAL JOIN"),
+            ("SUMMARIZE t", "SUMMARIZE"),
+            ("SELECT * FROM (SUMMARIZE t)", "SUMMARIZE"),
             ("SELECT a FROM t LIMIT 5", "LIMIT"),
             ("SELECT a FROM t ORDER BY a LIMIT 5", "LIMIT"),
             ("SELECT a FROM t LIMIT 5%", "LIMIT"),
@@ -644,6 +667,9 @@ mod tests {
             "SELECT list(a ORDER BY b), first(a) OVER (ORDER BY b), sum(a) OVER () FROM t",
             "SELECT DISTINCT ON (a) b FROM t ORDER BY a, b",
             "SELECT DISTINCT a FROM t",
+            "SELECT sum(a) OVER (ORDER BY b ROWS 2 PRECEDING) FROM t",
+            "SELECT sum(a) OVER (RANGE UNBOUNDED PRECEDING) FROM t",
+            "DESCRIBE t",
         ] {
             assert_eq!(varies(sql), Vec::<String>::new(), "{sql}");
         }

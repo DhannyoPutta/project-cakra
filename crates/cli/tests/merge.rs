@@ -267,22 +267,40 @@ fn branches_share_a_remote_file_without_a_version() {
     assert_eq!(all.keys().collect::<Vec<_>>(), ["a", "b", "c"]);
 }
 
-/// DuckDB would work out the merged step again in every round.
+/// In a loop, DuckDB would work out the merged step again in every round. A
+/// sample with a fixed seed picks other rows when they arrive in another way.
 #[test]
-fn a_step_that_is_read_in_a_loop_is_saved() {
-    let demo = Demo::new(
-        "[nodes.a]\ncode = \"a.sql\"\n[nodes.b]\ncode = \"b.sql\"\ninputs = [\"a\"]\n",
-        &[
-            ("a.sql", "SELECT 5 AS most"),
-            (
-                "b.sql",
-                "WITH RECURSIVE r AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM r, a WHERE n < most)\n\
-                 SELECT max(n) AS n FROM r",
+fn loops_and_samples_read_saved_results() {
+    let rounds = "r AS (SELECT 1 AS n UNION ALL SELECT r.n + 1 FROM r, a WHERE r.n < most) SELECT max(n) AS n FROM r";
+    for (sql, expected) in [
+        (format!("WITH RECURSIVE {rounds}"), Some("5")),
+        (
+            format!(
+                "WITH RECURSIVE x AS (FROM a), {}",
+                rounds.replace("r, a", "r, x")
             ),
-        ],
-    );
-    assert_eq!(runs_inside(&demo, "a"), Vec::<String>::new());
-    assert_eq!(rows(only(&demo.run(&duck()).expect("it runs")), "n"), ["5"]);
+            Some("5"),
+        ),
+        (
+            "SELECT count(*) AS n FROM a TABLESAMPLE reservoir(1 ROWS) REPEATABLE (42)".to_owned(),
+            Some("1"),
+        ),
+        (
+            "WITH x AS (FROM a) SELECT n FROM x USING SAMPLE bernoulli(50%) REPEATABLE (42)"
+                .to_owned(),
+            None,
+        ),
+    ] {
+        let demo = Demo::new(
+            "[nodes.a]\ncode = \"a.sql\"\n[nodes.b]\ncode = \"b.sql\"\ninputs = [\"a\"]\n",
+            &[("a.sql", "SELECT 5 AS most, 1 AS n"), ("b.sql", &sql)],
+        );
+        assert_eq!(runs_inside(&demo, "a"), Vec::<String>::new(), "{sql}");
+        let found = rows(only(&demo.run(&duck()).expect(&sql)), "n");
+        if let Some(expected) = expected {
+            assert_eq!(found, [expected], "{sql}");
+        }
+    }
 }
 
 /// DuckDB refuses to open the same file under two names.

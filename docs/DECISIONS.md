@@ -48,13 +48,14 @@ Neighbouring SQL nodes run as one query, so a filter in a late node reduces what
 [Risk test 0.2](../spikes/02-lazy-edges/README.md) missed its target: three of four chains matched hand-written SQL and one read 55% more, because of a grouping step the hand-written version did without. The fallback agreed beforehand was to save every edge. It is set aside, because it would read 12 to 49 times more than hand-written SQL on the same chains.
 
 - A SQL node with several SQL consumers is repeated inside each of them, in the same DuckDB process.
-- A node marked not repeatable always saves its result. Otherwise it would change underneath the nodes that read it. This covers `random()`, the clock, sampling, and SQL whose answer depends on row order, such as any `LIMIT` or `any_value()`. In a test on 5 million rows, such queries gave up to 6 different answers in 6 runs.
+- A node marked not repeatable always saves its result. Otherwise it would change underneath the nodes that read it. This covers `random()`, the clock, sampling, and SQL whose answer depends on row order, such as any `LIMIT`, `any_value()`, `POSITIONAL JOIN` or `ROWS` window without an order. It also covers `SUMMARIZE`, which estimates. In a test on 5 million rows, such queries gave up to 6 different answers in 6 runs.
 - A result going into or out of Python is saved. `cakrawala check` warns when a node feeding Python uses `SELECT *`, which read 8 times more in the test.
 - `save = true` makes a SQL node run by itself and keep its result (agreed with the owner when step 1.6 was built). It helps when a slow node comes before one that is edited often, because a node that runs inside another does its work again each time. Only SQL nodes have this setting, since all others save anyway. Changing it does not make anything after it run again.
 - These also run by themselves:
   - a node that a command reads
   - a node with `after`, or one that another node waits for
-  - a node whose work would be repeated more than 10 times, or in every round of a recursive query. Without this limit, the work doubles with every step that reads the one before it twice
+  - a node whose work would be repeated more than 10 times. Without this limit, the work doubles with every step that reads the one before it twice
+  - a node read by a recursive query, which would repeat its work in every round, or by a query that takes a sample. A sample with a fixed seed picks other rows when they come from a running query
   - every twentieth node or so in a long chain, because DuckDB refuses SQL that is nested too deeply
   - a node with several readers that reads a remote file whose server does not say when it changes. Otherwise two branches could see different data. This only shows when the project runs, so `cakrawala check` cannot tell
 - The SQL of every node runs as a view, because a view cannot write. DuckDB lets a `WITH` contain a `COPY` or `INSERT`, which could overwrite the data file that the node reads. Such SQL is also refused when a project is loaded.
@@ -63,6 +64,8 @@ Neighbouring SQL nodes run as one query, so a filter in a late node reduces what
 Known limits: two causes do not show in the SQL, so those nodes count as repeatable. The last digits of a sum of floating-point numbers can differ, and so can the choice between tied rows in a sorted window.
 
 A column with a clock's name, such as `localtime`, makes a node count as not repeatable. Writing `trips.localtime` avoids that.
+
+A merged query skips columns that nobody reads, so a mistake in such a column does not show until something needs it.
 
 Not built yet: nodes that repeat the same work still run in separate DuckDB processes, so a remote file is fetched once for each. Step 1.7 decides which nodes run at the same time and can put them together.
 

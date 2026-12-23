@@ -58,7 +58,7 @@ pub(crate) fn merged(
             && !waited_for.contains(&node.name)
             && readers
                 .iter()
-                .all(|reader| matches!(reader.kind, Kind::Sql { .. }));
+                .all(|reader| code.get(&reader.name).is_some_and(|code| !code.needs_saved));
         if !is_free {
             continue;
         }

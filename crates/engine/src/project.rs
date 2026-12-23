@@ -75,8 +75,10 @@ pub struct Code {
     /// What can make the result differ between two runs, such as `random()`.
     /// The result must then be saved and shared, not worked out twice.
     pub varies: Vec<String>,
-    /// How often it reads each of its inputs. In a loop nobody can tell.
+    /// How often it reads each of its inputs.
     pub(crate) reads: BTreeMap<String, usize>,
+    /// Whether its inputs cannot run inside it.
+    pub(crate) needs_saved: bool,
     pub(crate) star: Option<sql::Star>,
 }
 
@@ -407,14 +409,10 @@ fn check_sql(
             ));
         }
     }
-    for (table, times) in &mut used {
-        if reads.in_loops.contains(table) {
-            *times = usize::MAX;
-        }
-    }
     Some(Code {
         varies: reads.varies.into_iter().map(|place| place.name).collect(),
         reads: used,
+        needs_saved: reads.needs_saved,
         star: reads.star,
         text: code,
     })
