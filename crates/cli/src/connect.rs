@@ -327,7 +327,8 @@ impl Connect<'_> {
             let typed = question(person, "Address", draft.address.as_deref())?;
             match address::take_apart(self.brand, &typed) {
                 Ok(parts) => {
-                    if parts.password.is_some() {
+                    let is_at_the_end = typed.to_lowercase().contains("password=");
+                    if parts.password.is_some() || is_at_the_end {
                         person.tell(&format!(
                             "  {} That had your password in it, where others could see it on the screen.\n",
                             TO.yellow("!")
@@ -347,8 +348,8 @@ impl Connect<'_> {
         };
         let database = word(person, "Database", draft.database.as_deref())?;
         let user = word(person, "User", draft.user.as_deref())?;
-        // Otherwise pressing Enter could send a password to a server that it
-        // was never meant for.
+        // Otherwise pressing Enter could send a saved password to a server that
+        // it was never meant for.
         let goes_elsewhere = saved.is_some_and(|saved| {
             draft.password.as_ref() == Some(&saved.password)
                 && (&saved.address, &saved.user) != (&address, &user)
@@ -773,6 +774,20 @@ mod tests {
         let saved = Logins::new(home.path()).get("shop").expect("a login");
         assert_eq!(saved.address, "db.example.com:5432");
         assert_eq!(saved.limits.time, Duration::from_secs(300));
+    }
+
+    #[test]
+    fn a_password_that_was_on_the_screen_gets_a_warning() {
+        for (address, is_there) in [
+            ("postgres://sari:wrong@db/shop", true),
+            ("db?user=sari&password=wrong", true),
+            ("postgres://sari@db/shop?sslmode=require", false),
+        ] {
+            let home = tempfile::tempdir().expect("folder");
+            let ended = ask(home.path(), Brand::Postgres, None, &[address]);
+            let warning = "had your password in it";
+            assert_eq!(ended.screen.contains(warning), is_there, "{address}");
+        }
     }
 
     #[test]
