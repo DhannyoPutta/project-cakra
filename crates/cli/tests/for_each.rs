@@ -13,7 +13,9 @@ use common::{
     try_node,
 };
 
-/// Copies one file, notes that it ran, and fails for a file that says `bad`.
+/// Copies one file, notes that it ran, and fails for a file that says `bad`. Several
+/// run at once, and `Add-Content` of PowerShell loses lines then, so on Windows only
+/// one at a time has the file open.
 fn copy() -> Script {
     script(
         "echo \"$1\" >> ran.txt\n\
@@ -21,7 +23,9 @@ fn copy() -> Script {
          cat \"$1\" > \"$2\"\n",
         "param($from, $to)\n\
          $name = $from\n\
-         while ($true) { try { Add-Content -LiteralPath ran.txt -Value $name -ErrorAction Stop; break } catch { Start-Sleep -Milliseconds 20 } }\n\
+         while ($true) { try { $ran = [IO.File]::Open(\"$PWD\\ran.txt\", 'Append', 'Write', 'None'); break } catch { Start-Sleep -Milliseconds 20 } }\n\
+         $line = [Text.Encoding]::UTF8.GetBytes(\"$name`n\")\n\
+         $ran.Write($line, 0, $line.Length); $ran.Close()\n\
          if ((Get-Content -LiteralPath $from -Raw) -match 'bad') { [Console]::Error.WriteLine('cannot use this'); exit 1 }\n\
          [IO.File]::WriteAllBytes($to, [IO.File]::ReadAllBytes($from))\n",
     )
