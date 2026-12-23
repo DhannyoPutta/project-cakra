@@ -134,7 +134,7 @@ Targets are agreed before running anything.
 | 1.3 (built) | The interface every engine plugs into (D9), and DuckDB behind it in a child process, with file and network access limited to the node's declared inputs. It runs the checked code from memory with fixed settings, such as the time zone, and looks up version tags of remote files | Killing it fails one node and leaves the engine up. A query calling `read_text('/etc/hostname')` or `getenv('HOME')` is refused. A data file that changes during a run leaves no saved result |
 | 1.4 | Python executor through uv, Arrow files in and out. The packages a node uses join its key | A node also runs as plain `python nodes/embed.py` |
 | 1.5 | Run units: merge neighbouring SQL nodes (D8), and warn about `SELECT *` into Python | Same result merged and unmerged |
-| 1.6 | Ledger, and `cakrawala run`, `status`, `why`. Unchanged data files are not hashed again, and old results and abandoned drafts can be cleared | `cakrawala why <node>` says exactly what made it stale |
+| 1.6 | Ledger, and `cakrawala run`, `status`, `why`. Unchanged data files are not hashed again, and old results and abandoned drafts can be cleared. Needs O3 settled first | `cakrawala why <node>` says exactly what made it stale |
 
 **Gate:** editing one node re-runs only what depends on it, on Linux, Windows and macOS in CI.
 

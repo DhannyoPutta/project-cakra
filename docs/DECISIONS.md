@@ -8,6 +8,15 @@ Private for now. Before switching: a trademark search for "Cakrawala" (DJKI in I
 ### O2. Contributor sign-off
 **Proposed:** require a signed-off commit (DCO) from outside contributors. A sign-off keeps their work under Apache-2.0 only. If the company should ever get different terms, contributors would have to agree to that separately, so settle this before accepting the first outside contribution.
 
+### O3. What a project from someone else may read and send
+Settle this before `cakrawala run` exists (step 1.6). Two things are possible today:
+- A data file may be anywhere on the computer, also through `..` or a link.
+- A node that reads a local file and a remote Parquet file can leak the first to the owner of the second. DuckDB chooses which parts of the remote file to fetch, and the SQL can make that choice depend on the local data. The other server sees which parts were asked for. A second node reading the saved result of the first can do the same.
+
+The security review of step 1.3 showed this with the DuckDB program and a local server, not yet with Cakrawala itself.
+
+**Proposed:** a data file outside the project, and any mix of local and remote data, needs the user's approval once per project. The approval is stored outside the project, so a project cannot approve itself.
+
 ## Made
 
 ### D1. DuckDB is linked in development and compiled in for releases
