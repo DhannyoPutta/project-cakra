@@ -66,7 +66,8 @@ pub struct Allowed {
     /// there, because somebody outside could follow it.
     pub write: Vec<PathBuf>,
     /// Folders for temporary files, also links and programs. Nobody outside may
-    /// trust what is in them.
+    /// trust what is in them. Moving something to another folder fails like
+    /// between two disks, so most programs copy it.
     pub temporary: Vec<PathBuf>,
     /// The internet and everything else that the computer can reach, also other
     /// programs on this computer.

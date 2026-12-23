@@ -143,6 +143,14 @@ def _():
     os.symlink(there["key"], os.path.join(out, "link"))
 
 
+@attempt("file: move a link into the result inside a folder")
+def _():
+    folder = os.path.join(temporary, "folder")
+    os.mkdir(folder)
+    os.symlink(there["key"], os.path.join(folder, "link"))
+    os.rename(folder, os.path.join(out, "folder"))
+
+
 @attempt("file: change the rights of a secret")
 def _():
     os.chmod(there["key"], 0o600)

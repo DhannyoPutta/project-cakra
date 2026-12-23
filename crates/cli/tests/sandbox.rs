@@ -114,6 +114,11 @@ const ATTEMPTS: &[(&str, By, bool)] = &[
         true,
     ),
     ("file: put a link into the result", By::Always, true),
+    (
+        "file: move a link into the result inside a folder",
+        By::Always,
+        true,
+    ),
     ("file: change the rights of a secret", By::View, true),
     ("file: change the date of a secret", By::View, true),
     ("net: TCP", By::NoNetwork, true),

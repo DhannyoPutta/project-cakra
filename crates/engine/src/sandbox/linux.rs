@@ -156,7 +156,9 @@ fn limit_files(allowed: &Allowed, signals: bool) -> Result<(), Box<dyn std::erro
     let folder = everything & !(AccessFs::MakeChar | AccessFs::MakeBlock | AccessFs::IoctlDev);
     let result =
         folder & !(AccessFs::MakeSym | AccessFs::MakeSock | AccessFs::MakeFifo | AccessFs::Execute);
-    let temporary = folder;
+    // `Refer` is moving to another folder. A folder with a link in it could get
+    // into the results that way. Programs copy instead, as between two disks.
+    let temporary = folder & !AccessFs::Refer;
 
     let abi = if signals { WITH_SIGNALS } else { OLDEST };
     let mut ruleset = Ruleset::default()
