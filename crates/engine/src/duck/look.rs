@@ -683,7 +683,7 @@ pub(super) fn delete_folders() {
 
 /// A temporary folder that nobody else on this computer can look into.
 fn private_folder() -> io::Result<tempfile::TempDir> {
-    let mut builder = tempfile::Builder::new();
+    let builder = &mut tempfile::Builder::new();
     #[cfg(unix)]
     builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
     let mut folders = FOLDERS.lock().unwrap_or_else(PoisonError::into_inner);
