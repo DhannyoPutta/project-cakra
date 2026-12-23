@@ -390,6 +390,39 @@ fn a_program_ends_even_if_cakrawala_is_killed_at_once() {
 #[cfg(unix)]
 const ATTEMPTS: usize = 40;
 
+/// Some programs leave the process group they were started in, such as
+/// `timeout`.
+#[cfg(unix)]
+#[test]
+fn programs_that_make_their_own_group_end_too() {
+    let demo = || {
+        let demo = endless();
+        let manifest = demo.folder.path().join("cakrawala.toml");
+        let text = fs::read_to_string(&manifest).expect("read");
+        let leave = r#"run = ["perl", "-e", "setpgrp(0, 0); exec @ARGV", "#;
+        fs::write(&manifest, text.replace("run = [", leave)).expect("write");
+        demo
+    };
+    std::thread::scope(|scope| {
+        for signal in ["-INT", "-KILL"] {
+            scope.spawn(move || {
+                let demo = demo();
+                let mut child = command(&demo, &["run"], true)
+                    .stdin(Stdio::null())
+                    .spawn()
+                    .expect("start");
+                wait_for_beats(&demo);
+                let sent = std::process::Command::new("kill")
+                    .args([signal, &child.id().to_string()])
+                    .status();
+                assert!(sent.expect("kill").success());
+                child.wait().expect("wait");
+                assert_silence(&demo);
+            });
+        }
+    });
+}
+
 #[cfg(unix)]
 #[test]
 fn an_interrupted_run_stops_its_programs() {

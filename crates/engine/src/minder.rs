@@ -40,12 +40,18 @@ pub(crate) struct Group {
     /// A shell that waits and does nothing, because a group needs a member. It
     /// ends by itself when we are gone. Then no program can join any more.
     holder: Option<Child>,
+    /// Some programs, such as `timeout`, leave for a group of their own. Its
+    /// number is always the one of the program.
+    program: Option<u32>,
 }
 
 impl Group {
     pub fn new() -> io::Result<Self> {
         if !cfg!(unix) {
-            return Ok(Self { holder: None });
+            return Ok(Self {
+                holder: None,
+                program: None,
+            });
         }
         let mut command = Command::new("/bin/sh");
         command
@@ -55,10 +61,13 @@ impl Group {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         alone(&mut command);
-        let holder = command.spawn()?;
+        let holder = command
+            .spawn()
+            .map_err(|error| io::Error::new(error.kind(), format!("/bin/sh: {error}")))?;
         tell('+', holder.id());
         Ok(Self {
             holder: Some(holder),
+            program: None,
         })
     }
 
@@ -72,6 +81,14 @@ impl Group {
         #[cfg(not(unix))]
         let _ = command;
     }
+
+    /// Has to come right after the start of the program.
+    pub fn started(&mut self, program: u32) {
+        if self.holder.is_some() {
+            tell('+', program);
+            self.program = Some(program);
+        }
+    }
 }
 
 impl Drop for Group {
@@ -79,9 +96,12 @@ impl Drop for Group {
         let Some(holder) = &mut self.holder else {
             return;
         };
-        end(holder.id().cast_signed());
-        // Before `wait`, because the system can use the number again after it.
-        tell('-', holder.id());
+        for group in [Some(holder.id()), self.program].into_iter().flatten() {
+            end(group.cast_signed());
+            // Before `wait`, because the system can use the number again after
+            // it.
+            tell('-', group);
+        }
         let _ = holder.wait();
     }
 }

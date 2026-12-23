@@ -106,11 +106,15 @@ impl Program<'_> {
     /// something running in the background could otherwise keep us waiting.
     pub fn run(&self, stop: &AtomicBool) -> Result<(), String> {
         let could_not = |error: io::Error| format!("could not start it: {error}");
-        let group = Group::new().map_err(could_not)?;
+        let mut group = Group::new().map_err(could_not)?;
         let mut child = self.start(&group).map_err(could_not)?;
+        group.started(child.id());
         let ended = wait(&mut *child, stop);
-        // What is still running now was left behind by the program.
-        let _ = child.start_kill();
+        // What is still running now was left behind by the program. On Windows
+        // this ends all of it, elsewhere the group does.
+        if cfg!(windows) {
+            let _ = child.start_kill();
+        }
         drop(group);
         let _ = child.wait();
         match ended.map_err(|error| format!("lost track of it: {error}"))? {
