@@ -492,6 +492,15 @@ fn check_sql(
         ));
     }
 
+    for way in &reads.refused {
+        let instead = match &way.name[..] {
+            "SHOW" => "use `DESCRIBE` for the columns of a table",
+            _ => "its answer differs between computers",
+        };
+        let message = format!("`{}` cannot be used in a node: {instead}", way.name);
+        problems.push(Problem::new(path, line(way.offset), message));
+    }
+
     let declared: HashSet<&str> = node
         .inputs
         .iter()

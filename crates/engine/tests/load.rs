@@ -85,6 +85,22 @@ fn an_input_the_sql_never_reads_is_a_problem() {
 }
 
 #[test]
+fn looking_around_in_duckdb_is_a_problem() {
+    let nodes = "[nodes.a]\ncode = \"a.sql\"\n[nodes.b]\ncode = \"b.sql\"\n";
+    let files = [
+        ("a.sql", "SELECT 1,\n  current_setting('temp_directory')"),
+        ("b.sql", "FROM (SHOW ALL TABLES)"),
+    ];
+    assert_eq!(
+        problems(nodes, &files),
+        [
+            "a.sql:2: `current_setting` cannot be used in a node: its answer differs between computers",
+            "b.sql: `SHOW` cannot be used in a node: use `DESCRIBE` for the columns of a table",
+        ]
+    );
+}
+
+#[test]
 fn reading_a_file_from_sql_is_a_problem() {
     let found = problems(
         "[nodes.clean]\ncode = \"clean.sql\"\n",

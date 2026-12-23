@@ -110,6 +110,8 @@ The approval is stored outside the project, so a project cannot approve itself. 
 
 Why mixing data matters: DuckDB chooses which parts of a remote Parquet file to fetch, and SQL can make that choice depend on local data. The other server sees which parts were asked for, so a hostile project could leak a local file that way, also through a saved result. The security review of step 1.3 showed this with the DuckDB program and a local server, not with Cakrawala itself.
 
+SQL cannot use `current_setting` or `SHOW`. The security review of step 1.7c used the first to send the path of the project folder, and so the user's name, to the server of a remote file in the same way, without a question. The second lists the columns of other nodes that share the process (D8). `DESCRIBE` and `SUMMARIZE` still work.
+
 The same leak works between two web addresses. One of them can be a server that only the user's computer can reach, such as one inside a company, and the other a stranger's. Looking at the addresses is not enough to tell, because DuckDB follows redirects.
 
 Known limits: approving a project with commands or Python means trusting it fully, because those run as the user until there is a sandbox (step 2.8). Changes that arrive later, for example through `git pull`, are not asked about again.

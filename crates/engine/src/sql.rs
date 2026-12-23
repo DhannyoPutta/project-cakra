@@ -95,6 +95,8 @@ const STACK_BYTES: usize = 64 * 1024 * 1024;
 pub struct Reads {
     pub tables: Vec<Place>,
     pub unsafe_functions: Vec<Place>,
+    /// Ways to look around in DuckDB itself: `current_setting` or `SHOW`.
+    pub refused: Vec<Place>,
     /// What can make the result differ between two runs on the same data. Two
     /// causes do not show in the SQL and are missed: the last digits of a sum
     /// of floating-point numbers, and ties inside an `ORDER BY`.
@@ -268,7 +270,7 @@ fn collect(value: &Value, local: &[String], reads: &mut Reads) {
                 .filter(|part| !part.is_empty())
                 .collect::<Vec<_>>()
                 .join(".")
-                .to_lowercase();
+                .to_ascii_lowercase();
             // `WITH "a.b" AS ...` does not define `a.b`, which can be a table of
             // another step.
             let is_qualified = parts[..2].iter().any(|part| !part.is_empty());
@@ -280,9 +282,25 @@ fn collect(value: &Value, local: &[String], reads: &mut Reads) {
             let name = value["function"]["function_name"]
                 .as_str()
                 .unwrap_or_default();
-            if !SAFE_FUNCTIONS.contains(&name.to_lowercase().as_str()) {
+            if !SAFE_FUNCTIONS.contains(&name.to_ascii_lowercase().as_str()) {
                 reads.unsafe_functions.push(Place {
                     name: name.to_owned(),
+                    offset,
+                });
+            }
+        }
+        // `DESCRIBE` and `SUMMARIZE` look the same, but with a query inside.
+        Some("SHOW_REF") if value["query"].is_null() => reads.refused.push(Place {
+            name: "SHOW".to_owned(),
+            offset,
+        }),
+        // It tells where the project is on this computer. The server of a remote
+        // file could find that out from which parts of the file are read.
+        Some("FUNCTION") => {
+            let name = value["function_name"].as_str().unwrap_or_default();
+            if name.eq_ignore_ascii_case("current_setting") {
+                reads.refused.push(Place {
+                    name: "current_setting".to_owned(),
                     offset,
                 });
             }
@@ -292,17 +310,26 @@ fn collect(value: &Value, local: &[String], reads: &mut Reads) {
 
     reads.needs_saved |= object.get("sample").is_some_and(Value::is_object);
 
-    // Each `WITH` query sees the ones before it, and itself only if recursive.
+    // Each `WITH` query sees the ones before it.
     let mut visible = local.to_vec();
     for entry in value["cte_map"]["map"].as_array().into_iter().flatten() {
-        let name = entry["key"].as_str().unwrap_or_default().to_lowercase();
-        let recursive = entry["value"]["query_node"]["type"] == "RECURSIVE_CTE_NODE";
-        if recursive {
+        let name = entry["key"]
+            .as_str()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let query = &entry["value"]["query_node"];
+        if query["type"] == "RECURSIVE_CTE_NODE" {
             reads.needs_saved = true;
-            visible.push(name.clone());
-        }
-        collect(&entry["value"], &visible, reads);
-        if !recursive {
+            // The first half is what it starts with, and cannot see itself.
+            collect(&query["left"], &visible, reads);
+            visible.push(name);
+            for (key, child) in query.as_object().into_iter().flatten() {
+                if key != "left" {
+                    collect(child, &visible, reads);
+                }
+            }
+        } else {
+            collect(&entry["value"], &visible, reads);
             visible.push(name);
         }
     }
@@ -318,7 +345,10 @@ fn collect(value: &Value, local: &[String], reads: &mut Reads) {
 fn star(query: &Value, with: &HashMap<String, Vec<String>>) -> Option<Star> {
     let mut with = with.clone();
     for entry in query["cte_map"]["map"].as_array().into_iter().flatten() {
-        let name = entry["key"].as_str().unwrap_or_default().to_lowercase();
+        let name = entry["key"]
+            .as_str()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
         let found = star(&entry["value"]["query_node"], &with);
         with.insert(name, found.map_or_else(Vec::new, |star| star.tables));
     }
@@ -350,7 +380,7 @@ fn star(query: &Value, with: &HashMap<String, Vec<String>>) -> Option<Star> {
             let of = item["relation_name"].as_str().unwrap_or_default();
             let found = sources
                 .iter()
-                .filter(|(name, _)| of.is_empty() || *name == of.to_lowercase())
+                .filter(|(name, _)| of.is_empty() || *name == of.to_ascii_lowercase())
                 .flat_map(|(_, tables)| tables.clone());
             let before = tables.len();
             tables.extend(found);
@@ -371,7 +401,7 @@ fn find_sources(
     with: &HashMap<String, Vec<String>>,
     found: &mut Vec<(String, Vec<String>)>,
 ) {
-    let text = |key: &str| from[key].as_str().unwrap_or_default().to_lowercase();
+    let text = |key: &str| from[key].as_str().unwrap_or_default().to_ascii_lowercase();
     let named = |other: String| match text("alias") {
         alias if alias.is_empty() => other,
         alias => alias,
@@ -436,7 +466,7 @@ fn find_varying(value: &Value, volatile: &HashSet<String>, found: &mut Vec<Place
     };
 
     if let Some(name) = object.get("function_name").and_then(Value::as_str) {
-        let name = name.to_lowercase();
+        let name = name.to_ascii_lowercase();
         // `age` compares with today when it is given one date.
         let one_age = name == "age" && value["arguments"].as_array().map_or(0, Vec::len) == 1;
         if one_age || volatile.contains(&name) || CLOCK_FUNCTIONS.contains(&name.as_str()) {
@@ -452,7 +482,7 @@ fn find_varying(value: &Value, volatile: &HashSet<String>, found: &mut Vec<Place
         }
     }
     if let Some([column]) = value["column_names"].as_array().map(Vec::as_slice) {
-        let column = column.as_str().unwrap_or_default().to_lowercase();
+        let column = column.as_str().unwrap_or_default().to_ascii_lowercase();
         if CLOCK_WORDS.contains(&column.as_str()) {
             report(column);
         }
@@ -532,6 +562,46 @@ mod tests {
             assert_eq!(tables(&sql), [name]);
         }
         assert!(tables(r#"WITH "a.b" AS (SELECT 1) FROM "a.b""#).is_empty());
+    }
+
+    #[test]
+    fn a_recursive_query_starts_without_its_own_name() {
+        let sql = "WITH RECURSIVE far AS (SELECT a FROM far UNION ALL SELECT a FROM far) FROM far";
+        assert_eq!(tables(sql), ["far"]);
+        let nested = "WITH RECURSIVE far AS (
+                (WITH x AS (FROM far) SELECT a FROM x) UNION ALL SELECT a FROM far
+            ) FROM far";
+        assert_eq!(tables(nested), ["far"]);
+    }
+
+    /// The first one is not a K but a sign for a unit, and DuckDB knows that.
+    #[test]
+    fn names_are_compared_like_duckdb_does() {
+        assert_eq!(
+            tables("WITH \"\u{212a}\" AS (SELECT 1) SELECT * FROM \"k\""),
+            ["k"]
+        );
+        assert!(tables("WITH K AS (SELECT 1) FROM k").is_empty());
+    }
+
+    #[test]
+    fn looking_around_in_duckdb_is_refused() {
+        let parser = Parser::new().expect("parser");
+        let refused = |sql: &str| parser.reads(sql).expect("valid SQL").refused.len();
+        for sql in [
+            "SELECT current_setting('temp_directory')",
+            "SELECT * FROM t WHERE a = pg_catalog.Current_Setting('temp_directory')",
+            "FROM (SHOW ALL TABLES)",
+            "FROM (SHOW DATABASES)",
+            "FROM (SHOW t)",
+            "SHOW t",
+        ] {
+            assert_eq!(refused(sql), 1, "{sql}");
+        }
+        for sql in ["FROM (DESCRIBE t)", "FROM (SUMMARIZE t)", "DESCRIBE FROM t"] {
+            assert_eq!(refused(sql), 0, "{sql}");
+            assert_eq!(tables(sql), ["t"]);
+        }
     }
 
     #[test]
