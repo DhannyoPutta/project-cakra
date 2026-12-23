@@ -154,7 +154,7 @@ The gate passes if there is no exception on any of the four systems in CI (Linux
 
 **Passed** on 23 December 2026: 17 edits of the first project and 24 of two random ones, on every system. 20 more random projects with 240 edits passed on Linux x64 only.
 - The first runs failed because of the test and not the engine: two edits happened to lead to the same work, and Cakrawala rightly used the result it had.
-- The first run in CI ran out of time on Windows, where starting a program is slow. The tests were then split and given more time, and the random projects went from four to two.
+- The first run in CI ran out of time on Windows. The tests were then split and given more time, and the random projects went from four to two. The cause was mostly the Windows machine of GitHub: on the owner's computer, one random project took 16 and 25 seconds on Windows and 24 and 26 on Linux, against 77 and 28 in CI.
 - To see whether the gate can fail, the engine was broken on purpose in two ways, one that runs too little and one that runs too much. It noticed both.
 
 ### Step 2: preflight and agents
