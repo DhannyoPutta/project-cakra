@@ -49,3 +49,5 @@ All three targets were met. For pairs with only twice the time, the order was ri
 - The time comes from one run of each flow. The agent that wrote the flows saw most of them vary by 1.5 to 3 times on a busy computer.
 
 These flows are used up now. The next change of the score needs new ones.
+
+A review afterwards found mistakes in what a join and a limit count, and they were corrected (966f78f). The scores of the 38 flows used while building stayed exactly the same. The unseen flows were not run again, so the table shows the score before that correction.
