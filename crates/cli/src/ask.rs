@@ -1,0 +1,159 @@
+//! The question a project has to ask before its first run.
+
+use std::io::{self, IsTerminal};
+use std::path::{Path, PathBuf};
+
+use cakrawala_engine::approval::{Approvals, Approved, Question, quoted, visible};
+use cakrawala_engine::project::Project;
+
+use crate::show;
+
+/// The user's own folder for Cakrawala, outside of every project.
+fn home() -> Result<PathBuf, String> {
+    let from = |name: &str| std::env::var_os(name).map(PathBuf::from);
+    if let Some(chosen) = from("CAKRAWALA_HOME") {
+        return Ok(chosen);
+    }
+    let own = std::env::home_dir();
+    let base = if cfg!(windows) {
+        from("LOCALAPPDATA")
+    } else if cfg!(target_os = "macos") {
+        own.map(|home| home.join("Library/Application Support"))
+    } else {
+        let chosen = from("XDG_DATA_HOME").filter(|path| path.is_absolute());
+        chosen.or(own.map(|home| home.join(".local/share")))
+    };
+    base.filter(|path| path.is_absolute())
+        .map(|base| base.join("cakrawala"))
+        .ok_or_else(|| "could not find your own folder; set CAKRAWALA_HOME to one".to_owned())
+}
+
+pub fn approvals() -> Result<Approvals, String> {
+    Ok(Approvals::new(&home()?))
+}
+
+fn problem(error: &io::Error) -> String {
+    format!("could not look up whether this project is approved: {error}")
+}
+
+/// Returns the approval of a project, and asks for it if necessary. With
+/// `answer` false, nobody is there to answer.
+pub fn approval(project: &Project, answer: bool) -> Result<Approved, String> {
+    let approvals = approvals()?;
+    let question = match approvals.check(project).map_err(|error| problem(&error))? {
+        Ok(approved) => return Ok(approved),
+        Err(question) => question,
+    };
+    let folder = &project.folder;
+    if !answer || !can_answer() {
+        return Err(format!(
+            "{} needs your approval first: run `{}` in a terminal",
+            visible(&project.name),
+            show::command("approve", folder)
+        ));
+    }
+    match ask(project, &question) {
+        true => approvals
+            .allow(project)
+            .map_err(|error| format!("could not save your answer: {error}")),
+        false => Err("Nothing was run.".to_owned()),
+    }
+}
+
+/// `cakrawala approve`.
+pub fn approve(folder: &Path, project: &Project) -> Result<String, String> {
+    let name = visible(&project.name);
+    let approvals = approvals()?;
+    let question = approvals
+        .question(project)
+        .map_err(|error| problem(&error))?;
+    let Some(question) = question else {
+        return Ok(format!("{name} does nothing that needs your approval"));
+    };
+    if approvals
+        .is_approved(project)
+        .map_err(|error| problem(&error))?
+    {
+        return Ok(format!("{name} is approved already"));
+    }
+    if !can_answer() {
+        return Err(format!(
+            "`{}` has to run in a terminal, because only you can answer it",
+            show::command("approve", folder)
+        ));
+    }
+    if !ask(project, &question) {
+        return Err(format!("{name} is not approved"));
+    }
+    approvals
+        .allow(project)
+        .map_err(|error| format!("could not save your answer: {error}"))?;
+    Ok(format!("{name} is approved"))
+}
+
+pub fn can_answer() -> bool {
+    io::stdin().is_terminal() && io::stderr().is_terminal()
+}
+
+fn ask(project: &Project, question: &Question) -> bool {
+    eprint!("{}\n\nAllow it? [y/N] ", text(&project.name, question));
+    yes()
+}
+
+/// Reads one answer. Everything but a clear yes is a no.
+pub fn yes() -> bool {
+    let mut answer = String::new();
+    let read = io::stdin().read_line(&mut answer);
+    let is_yes = matches!(&answer.trim().to_lowercase()[..], "y" | "yes");
+    eprintln!();
+    read.is_ok() && is_yes
+}
+
+fn text(name: &str, question: &Question) -> String {
+    let mut text = format!("{} wants to do this on your computer:\n", visible(name));
+    let names = question.wants.iter().map(|want| want.node.len());
+    let width = names.max().unwrap_or(0);
+    for want in &question.wants {
+        text += &format!("\n  {:<width$}  {}", want.node, visible(&want.what));
+        if !want.arguments.is_empty() {
+            let arguments: Vec<String> = want.arguments.iter().map(|text| quoted(text)).collect();
+            text += &format!("\n  {:<width$}  {}", "", arguments.join(" "));
+        }
+        for (setting, value) in &want.settings {
+            let value = quoted(value);
+            text += &format!("\n  {:<width$}  {{{setting}}} is {value}", "");
+        }
+    }
+    text.push('\n');
+    if question.runs_programs {
+        text += "\nIt runs as you, so it can read and change all your files and use the internet.";
+    }
+    text += "\nYou are asked once. Later changes in this project are not asked about again.";
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use cakrawala_engine::project;
+
+    use super::*;
+
+    #[test]
+    fn the_question_shows_each_argument_and_setting() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/stores");
+        let project = project::load(&folder).expect("valid");
+        let question = Approvals::new(Path::new("nowhere")).question(&project);
+        let question = question.expect("readable").expect("a question");
+        assert_eq!(
+            text(&project.name, &question),
+            "stores wants to do this on your computer:\n\
+             \n\
+             \x20 clean  run a program, once for each file in data/sales/\n\
+             \x20        `python3` `nodes/clean.py` `{sales}` `{least}` `{rows}` `{report}`\n\
+             \x20        {least} is `25000`\n\
+             \n\
+             It runs as you, so it can read and change all your files and use the internet.\n\
+             You are asked once. Later changes in this project are not asked about again."
+        );
+    }
+}

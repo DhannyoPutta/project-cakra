@@ -1,10 +1,17 @@
+mod ask;
+mod progress;
+mod run;
+mod show;
+
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use cakrawala_engine::duck;
+use cakrawala_engine::duck::{self, Duck};
 use cakrawala_engine::minder;
-use cakrawala_engine::project::{self, Input, Kind};
+use cakrawala_engine::project::{self, Input, Kind, Project};
 use clap::{Parser, Subcommand};
+
+use show::{count, plain};
 
 /// Know before you run.
 #[derive(Parser)]
@@ -16,6 +23,14 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Run every step that is not up to date
+    Run(run::Options),
+    /// Allow a project to run programs, without running it
+    Approve {
+        /// The folder that contains cakrawala.toml
+        #[arg(default_value = ".")]
+        folder: PathBuf,
+    },
     /// Check a project for mistakes and show its nodes in run order
     Check {
         /// The folder that contains cakrawala.toml
@@ -34,6 +49,10 @@ enum Command {
 
 fn main() -> ExitCode {
     let healthy = match Cli::parse().command {
+        Command::Run(options) => return run::main(&options),
+        Command::Approve { folder } => with(&folder, |project| {
+            ask::approve(&folder, project).map(|text| println!("{text}"))
+        }),
         Command::Check { folder } => check(&folder),
         Command::Doctor => doctor(),
         Command::Worker => return duck::worker::main(),
@@ -46,20 +65,41 @@ fn main() -> ExitCode {
     }
 }
 
+/// Loads a project, or prints what is wrong with it.
+fn load(folder: &Path) -> Option<Project> {
+    project::load(folder)
+        .map_err(|problems| show::problems(&problems))
+        .ok()
+}
+
+/// Loads a project and does something with it. Prints what went wrong.
+fn with(folder: &Path, act: impl FnOnce(&Project) -> Result<(), String>) -> bool {
+    let Some(project) = load(folder) else {
+        return false;
+    };
+    let done = act(&project);
+    if let Err(message) = &done {
+        eprintln!("{message}");
+    }
+    done.is_ok()
+}
+
+/// DuckDB and the minder run in processes of their own, which are this program
+/// again.
+fn engine() -> Result<Duck, String> {
+    let program = std::env::current_exe()
+        .map_err(|error| format!("could not find the program of Cakrawala: {error}"))?;
+    minder::use_program(program.clone());
+    Ok(Duck::new(program))
+}
+
 fn check(folder: &Path) -> bool {
-    let project = match project::load(folder) {
-        Ok(project) => project,
-        Err(problems) => {
-            for problem in &problems {
-                eprintln!("{problem}");
-            }
-            eprintln!("\n{}", count(problems.len(), "problem"));
-            return false;
-        }
+    let Some(project) = load(folder) else {
+        return false;
     };
     println!(
         "{}: {}, longest chain {}\n",
-        project.name,
+        plain(&project.name),
         count(project.nodes.len(), "node"),
         project.depth
     );
@@ -92,6 +132,7 @@ fn check(folder: &Path) -> bool {
             [] => String::new(),
             steps => format!("  (runs inside {})", steps.join(", ")),
         };
+        let location = plain(&location);
         println!(
             "  {:<width$}  {kind:<6}  {location}{from}{inside}",
             node.name
@@ -100,16 +141,11 @@ fn check(folder: &Path) -> bool {
     if !project.warnings.is_empty() {
         eprintln!();
         for warning in &project.warnings {
-            eprintln!("{warning}");
+            eprintln!("{}", plain(warning));
         }
         eprintln!("\n{}", count(project.warnings.len(), "warning"));
     }
     true
-}
-
-fn count(number: usize, thing: &str) -> String {
-    let plural = if number == 1 { "" } else { "s" };
-    format!("{number} {thing}{plural}")
 }
 
 fn doctor() -> bool {

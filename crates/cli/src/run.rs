@@ -1,0 +1,397 @@
+//! `cakrawala run`, also as a part of a pipe.
+
+use std::fs::File;
+use std::io::{self, ErrorKind, IsTerminal, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
+
+use cakrawala_engine::command::Type;
+use cakrawala_engine::duck::Duck;
+use cakrawala_engine::export::{Exported, export};
+use cakrawala_engine::flow::{self, End, Plan, Report};
+use cakrawala_engine::ledger::Ledger;
+use cakrawala_engine::project::{self, Kind, Project, Replaced};
+use cakrawala_engine::recipe::Data;
+use cakrawala_engine::run::Context;
+use cakrawala_engine::store::{Draft, Store};
+
+use crate::progress::{self, Progress};
+use crate::show::{self, To, plain};
+use crate::{ask, engine};
+
+/// What a shell expects from a program that was interrupted.
+const INTERRUPTED: u8 = 130;
+
+static STOP: AtomicBool = AtomicBool::new(false);
+
+#[derive(clap::Args)]
+pub struct Options {
+    /// The folder that contains cakrawala.toml
+    #[arg(default_value = ".")]
+    folder: PathBuf,
+    /// Use other data for a data node: a file, or what arrives through a pipe
+    #[arg(long = "in", value_name = "NODE[=FILE]")]
+    inputs: Vec<String>,
+    /// Hand out a result: to a file, or through a pipe. Runs only what it needs
+    #[arg(long = "out", value_name = "NODE[=FILE]")]
+    outputs: Vec<String>,
+}
+
+/// One `--out`.
+struct Wish {
+    node: String,
+    output: String,
+    /// The format, if it is a table.
+    ending: String,
+    /// Standard output if there is none.
+    file: Option<PathBuf>,
+}
+
+pub fn main(options: &Options) -> ExitCode {
+    match run(options) {
+        Ok(code) => code,
+        Err(message) => {
+            eprintln!("{}", plain(&message));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(options: &Options) -> Result<ExitCode, String> {
+    let folder = &options.folder;
+    let store = Store::new(folder);
+    let mut replaced = Replaced::new();
+    let mut pipe = None;
+    for input in &options.inputs {
+        let (node, file) = split(input, "in")?;
+        let path = match file {
+            Some(file) => file,
+            None if pipe.is_some() => {
+                return Err("only one `--in` can take what arrives through the pipe".to_owned());
+            }
+            None => {
+                let new = Pipe::new(folder, node, &store)?;
+                let path = new.path.clone();
+                pipe = Some(new);
+                path
+            }
+        };
+        if replaced.insert(node.to_owned(), path).is_some() {
+            return Err(format!("`--in {node}` is there twice"));
+        }
+    }
+    let mut project = match project::load_with(folder, &replaced) {
+        Ok(project) => project,
+        Err(problems) => {
+            show::problems(&problems);
+            return Ok(ExitCode::FAILURE);
+        }
+    };
+    let wishes = wishes(&options.outputs, &project)?;
+    let targets: Vec<String> = wishes.iter().map(|wish| wish.node.clone()).collect();
+    for target in &targets {
+        project.keep(target);
+    }
+
+    let approved = ask::approval(&project, pipe.is_none())?;
+    ctrlc::set_handler(|| {
+        // The second time, whoever pressed it does not want to wait.
+        if STOP.swap(true, Ordering::Relaxed) {
+            std::process::exit(INTERRUPTED.into());
+        }
+    })
+    .map_err(|error| format!("could not listen for Ctrl-C: {error}"))?;
+
+    if let Some(pipe) = &pipe {
+        pipe.fill()
+            .map_err(|error| format!("could not read what arrives through the pipe: {error}"))?;
+    }
+    let engine: Duck = engine()?;
+    let mut ledger = Ledger::open(&store).map_err(|error| store_problem(&error))?;
+    eprintln!("{}\n", plain(&project.name));
+    let clock = Instant::now();
+    let data = Data::look(&project, &engine, &approved, &STOP);
+    let plan = Plan::new(&project, &data, &targets);
+    let context = Context {
+        project: &project,
+        data: &data,
+        store: &store,
+        engine: &engine,
+        stop: &STOP,
+    };
+    let mut progress = Progress::new(&plan);
+    let report = flow::run(&context, &plan, &mut ledger, |event| progress.tell(&event));
+
+    let steps: Vec<&str> = plan.steps().collect();
+    let failed = failures(&steps, &report, &store, folder);
+    let summary = progress::summary(&report.ends, &steps, clock.elapsed());
+    eprintln!("\n{failed}{summary}");
+    if let Some(reason) = &report.not_recorded {
+        eprintln!("The ledger could not be written, so `cakrawala why` knows less: {reason}");
+    }
+    let is_good = |end: &End| matches!(end, End::Done(_) | End::Unchanged);
+    if steps
+        .iter()
+        .any(|step| !report.ends.get(*step).is_some_and(is_good))
+    {
+        let stopped = STOP.load(Ordering::Relaxed);
+        return Ok(match stopped {
+            true => ExitCode::from(INTERRUPTED),
+            false => ExitCode::FAILURE,
+        });
+    }
+    for wish in &wishes {
+        let result = export(
+            &context,
+            &report.recipes,
+            &wish.node,
+            &wish.output,
+            &wish.ending,
+        )?;
+        hand_out(wish, &result)?;
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn store_problem(error: &io::Error) -> String {
+    format!("could not write to `.cakrawala`: {error}")
+}
+
+/// Splits `node=file`.
+fn split<'a>(text: &'a str, option: &str) -> Result<(&'a str, Option<PathBuf>), String> {
+    match text.split_once('=') {
+        Some((_, "")) => Err(format!("`--{option} {text}` has no file after the `=`")),
+        Some((node, file)) => Ok((node, Some(file.into()))),
+        None => Ok((text, None)),
+    }
+}
+
+/// What failed and why, each with a line about where to read more.
+fn failures(steps: &[&str], report: &Report, store: &Store, folder: &Path) -> String {
+    let mut text = String::new();
+    for step in steps {
+        let Some(End::Failed(_, problem)) = report.ends.get(*step) else {
+            continue;
+        };
+        // The step is named already.
+        let own = problem.message.strip_prefix(&format!("node `{step}`: "));
+        let message = own.map_or_else(|| problem.to_string(), str::to_owned);
+        text += &format!("{}: {}\n", To::Errors.orange(step), plain(&message));
+        if std::fs::metadata(store.log(step)).is_ok_and(|log| log.len() > 0) {
+            let command = show::command(&format!("log {step}"), folder);
+            text += &format!("Everything it printed: {command}\n");
+        }
+        text.push('\n');
+    }
+    text
+}
+
+/// A place for what arrives on standard input.
+struct Pipe {
+    /// Named like the data it replaces, because programs may use the name.
+    path: PathBuf,
+    _draft: Draft,
+}
+
+impl Pipe {
+    fn new(folder: &Path, node: &str, store: &Store) -> Result<Self, String> {
+        if io::stdin().is_terminal() {
+            return Err(format!(
+                "`--in {node}` takes what arrives through a pipe, but there is none; write `--in {node}=FILE` for a file"
+            ));
+        }
+        // A node that does not exist is reported when the project is loaded.
+        let location = project::location(folder, node).unwrap_or_default();
+        if folder.join(&location).is_dir() && !location.is_empty() {
+            return Err(format!(
+                "`{node}` is a folder, and a pipe carries one file; write `--in {node}=FOLDER`"
+            ));
+        }
+        let address = location
+            .split(['?', '#'])
+            .next()
+            .filter(|_| location.contains("://"));
+        let name = Path::new(address.unwrap_or(&location)).file_name();
+        let draft = store.draft().map_err(|error| store_problem(&error))?;
+        let path = draft.file(&name.map_or("data".into(), |name| name.to_string_lossy()));
+        // The project has to find something when it is loaded.
+        File::create_new(&path).map_err(|error| store_problem(&error))?;
+        Ok(Self {
+            path,
+            _draft: draft,
+        })
+    }
+
+    fn fill(&self) -> io::Result<()> {
+        let mut file = File::create(&self.path)?;
+        io::copy(&mut io::stdin().lock(), &mut file).map(|_| ())
+    }
+}
+
+/// Checks every `--out` before anything runs.
+fn wishes(outputs: &[String], project: &Project) -> Result<Vec<Wish>, String> {
+    let mut wishes = Vec::new();
+    for text in outputs {
+        let (source, file) = split(text, "out")?;
+        let (name, output) = match source.split_once('.') {
+            Some((name, output)) => (name, Some(output)),
+            None => (source, None),
+        };
+        let node = project.nodes.iter().find(|node| node.name == name);
+        let is_step = node.is_some_and(|node| !matches!(node.kind, Kind::Data(_)));
+        if !is_step {
+            return Err(format!("`--out {source}`: there is no step `{name}`"));
+        }
+        let gives = &project.outputs[name];
+        let found = match output {
+            Some(output) => gives.get_key_value(output),
+            None if gives.len() == 1 => gives.iter().next(),
+            None => None,
+        };
+        let Some((output, kind)) = found else {
+            let choices: Vec<String> = gives
+                .keys()
+                .map(|output| format!("`{name}.{output}`"))
+                .collect();
+            return Err(format!("`--out {source}`: write {}", choices.join(" or ")));
+        };
+        let wish = Wish {
+            node: name.to_owned(),
+            output: output.clone(),
+            ending: ending(kind, file.as_deref())
+                .map_err(|message| format!("`--out {text}`: {message}"))?,
+            file,
+        };
+        if let Some(file) = &wish.file {
+            keep_data(project, file).map_err(|message| format!("`--out {text}`: {message}"))?;
+        } else if wishes.iter().any(|wish: &Wish| wish.file.is_none()) {
+            return Err(
+                "only one `--out` can go through the pipe; write the others to a file, such as `--out x=x.csv`"
+                    .to_owned(),
+            );
+        }
+        wishes.push(wish);
+    }
+    Ok(wishes)
+}
+
+/// The format for a table, from the name of the file.
+fn ending(kind: &Type, file: Option<&Path>) -> Result<String, String> {
+    match file {
+        None if *kind == Type::Folder => {
+            Err("a folder cannot go through a pipe; write `=` and the name of a new one".to_owned())
+        }
+        Some(file) if kind.is_table() => {
+            let ending = file.extension().unwrap_or_default().to_string_lossy();
+            match &ending.to_lowercase()[..] {
+                "parquet" => Ok("parquet".to_owned()),
+                "csv" => Ok("csv".to_owned()),
+                // Such as `/dev/null`.
+                "" => Ok("csv".to_owned()),
+                _ => Err("a table can be written as `.csv` or `.parquet`".to_owned()),
+            }
+        }
+        _ => Ok("csv".to_owned()),
+    }
+}
+
+/// A result must not land on top of the data it was made from.
+fn keep_data(project: &Project, file: &Path) -> Result<(), String> {
+    let Ok(file) = file.canonicalize() else {
+        return Ok(());
+    };
+    for node in &project.nodes {
+        if let Kind::Data(location) = &node.kind
+            && let Ok(data) = project.folder.join(location).canonicalize()
+            && file.starts_with(data)
+        {
+            return Err(format!("that would replace the data of `{}`", node.name));
+        }
+    }
+    Ok(())
+}
+
+fn hand_out(wish: &Wish, result: &Exported) -> Result<(), String> {
+    let name = &wish.node;
+    let Some(file) = &wish.file else {
+        return print(name, result);
+    };
+    let problem =
+        |error: io::Error| format!("could not write `{name}` to `{}`: {error}", file.display());
+    if result.kind == Type::Folder {
+        return copy_folder(&result.path, file).map_err(problem);
+    }
+    let mut from = File::open(&result.path).map_err(problem)?;
+    // Through a link, and into whatever is not a normal file, such as a device.
+    let file = file.canonicalize().unwrap_or_else(|_| file.clone());
+    if file.exists() && !file.is_file() {
+        let mut to = File::options().write(true).open(&file).map_err(problem)?;
+        return io::copy(&mut from, &mut to).map(|_| ()).map_err(problem);
+    }
+    // In one step at the end, so that nobody sees half a file.
+    let folder = file.parent().filter(|folder| *folder != Path::new(""));
+    let mut new = tempfile::Builder::new();
+    #[cfg(unix)]
+    let access = std::os::unix::fs::PermissionsExt::from_mode(0o666);
+    #[cfg(unix)]
+    new.permissions(access);
+    let mut to = new
+        .tempfile_in(folder.unwrap_or(Path::new(".")))
+        .map_err(problem)?;
+    io::copy(&mut from, &mut to).map_err(problem)?;
+    to.persist(&file)
+        .map(|_| ())
+        .map_err(|error| problem(error.error))
+}
+
+fn copy_folder(from: &Path, to: &Path) -> io::Result<()> {
+    if to.exists() && std::fs::read_dir(to)?.next().is_some() {
+        return Err(io::Error::other("the folder is not empty"));
+    }
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let to = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_folder(&entry.path(), &to)?;
+        } else {
+            // Not `fs::copy`, because ours cannot be changed and copies could not either.
+            io::copy(&mut File::open(entry.path())?, &mut File::create_new(to)?)?;
+        }
+    }
+    Ok(())
+}
+
+fn print(name: &str, result: &Exported) -> Result<(), String> {
+    let written = || -> io::Result<bool> {
+        let mut file = File::open(&result.path)?;
+        let mut output = io::stdout().lock();
+        if output.is_terminal() {
+            let mut start = Vec::new();
+            (&mut file).take(8192).read_to_end(&mut start)?;
+            if start.contains(&0) || is_not_text(&start) {
+                return Ok(false);
+            }
+            output.write_all(&start)?;
+        }
+        io::copy(&mut file, &mut output)?;
+        output.flush()?;
+        Ok(true)
+    };
+    match written() {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(format!(
+            "`{name}` is not text, so it was not printed; write it to a file with `--out {name}=FILE`"
+        )),
+        // The next program in the pipe has seen enough, such as `head`.
+        Err(error) if error.kind() == ErrorKind::BrokenPipe => Ok(()),
+        Err(error) => Err(format!("could not print `{name}`: {error}")),
+    }
+}
+
+fn is_not_text(start: &[u8]) -> bool {
+    // A character that is cut off at the end is fine.
+    std::str::from_utf8(start).is_err_and(|error| error.error_len().is_some())
+}

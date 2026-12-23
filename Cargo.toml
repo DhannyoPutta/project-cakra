@@ -14,8 +14,11 @@ publish = false
 cakrawala-engine = { path = "crates/engine" }
 blake3 = "1.8"
 clap = { version = "4.6", features = ["derive"] }
+console = "0.16"
+ctrlc = { version = "3.5", features = ["termination"] }
 # The version encodes DuckDB's own: 1.20001.x is DuckDB 2.0.1.
 duckdb = "~1.20001.0"
+jiff = "1.1"
 # The version that `process-wrap` has anyway.
 nix = { version = "0.32", features = ["signal"] }
 process-wrap = { version = "11.1", default-features = false, features = ["std", "process-group", "job-object", "kill-on-drop", "creation-flags"] }
