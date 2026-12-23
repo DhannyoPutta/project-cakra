@@ -35,10 +35,19 @@ pub fn preflight(folder: &Path, project: &Project, all: bool) -> Result<String, 
     let problem = |error| format!("could not use the saved results: {error}");
     let approved = ask::approval(project, false).ok();
     // Comparing with earlier runs reads all data, which can take long. Before
-    // the first run it would say nothing.
-    let is_useful = store.has_results() && asks_nobody(project)?;
+    // the first run it would say nothing. Not knowing about an approval is no
+    // reason to say nothing at all.
+    let may_use_web = asks_nobody(project).unwrap_or(false);
+    let is_useful = store.has_results() && may_use_web;
     let Some(known) = approved.as_ref().filter(|_| is_useful) else {
-        let found = preflight::look(project, approved.as_ref(), None, &engine, &never);
+        let found = preflight::look(
+            project,
+            approved.as_ref(),
+            may_use_web,
+            None,
+            &engine,
+            &never,
+        );
         return Ok(text(folder, project, &found, None, all));
     };
     let data = progress::look(project, &store, &engine, known, &never, None);
@@ -47,7 +56,7 @@ pub fn preflight(folder: &Path, project: &Project, all: bool) -> Result<String, 
         recipes: &recipes,
         store: &store,
     };
-    let found = preflight::look(project, Some(known), Some(before), &engine, &never);
+    let found = preflight::look(project, Some(known), true, Some(before), &engine, &never);
     let ledger = Ledger::open(&store).map_err(problem)?;
     let standings = status::all(project, &data, &store, &ledger).map_err(problem)?;
     let now = Now::new(&standings);
@@ -83,7 +92,7 @@ pub fn on_one_line(
         recipes: &recipes,
         store,
     };
-    let found = preflight::look(project, Some(approved), Some(before), engine, stop);
+    let found = preflight::look(project, Some(approved), true, Some(before), engine, stop);
     match found.steps.is_empty() {
         true => String::new(),
         false => format!("  {}", headline(&found.load(), To::Errors)),

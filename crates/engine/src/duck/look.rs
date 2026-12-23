@@ -1,0 +1,1061 @@
+//! Looks at the data that steps read, without reading all of it: how many rows
+//! and columns there are, how large they are, and what the values are like.
+//! Only queries of our own run here, never one of the project.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs::File;
+use std::io::{self, Read, Seek, SeekFrom};
+use std::path::Path;
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
+
+use duckdb::Connection;
+use serde::Deserialize;
+
+use super::worker::{self, Sources, name, no_pattern, quote};
+use crate::complexity::Basis;
+use crate::recipe::is_remote;
+use crate::run::{Failure, Source, Step};
+
+/// CSV files up to this size are read whole, and larger ones in pieces.
+const WHOLE: u64 = 8_000_000;
+/// How much of larger data to look at: this many pieces, spread all over it.
+const PIECES: u64 = 32;
+/// The size of one piece of a CSV file.
+const PIECE_BYTES: u64 = 64 * 1024;
+/// The size of one piece of any other data. Fewer rows if they are large.
+const PIECE_ROWS: u64 = 2048;
+/// Each part of a Parquet file that is looked into has to be fetched, so not
+/// all of them are.
+const PARTS: u64 = 8;
+/// Values larger than this, such as pictures, are not looked at.
+const LARGE_VALUE: f64 = 1_000.0;
+/// How much to fetch of a CSV file on the web. No line can be longer than half.
+const WEB_BYTES: u64 = 128 * 1024;
+/// Enough for a long line, and few enough to need no more than that.
+const WEB_LINES: usize = 1_000;
+/// A file on the web up to this size may be fetched whole.
+const SMALL: f64 = 1e6;
+/// How many files on the web to ask for at the same time.
+const MOST_AT_ONCE: usize = 8;
+/// A file with more row groups times columns than this is not worth the time.
+const MOST_RANGES: usize = 200_000;
+/// How many values divide a sorted column into equal parts, minus one.
+const STEPS: usize = 32;
+
+/// What is known about the values of a column.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Stat {
+    /// How many different ones there are.
+    pub distinct: Option<f64>,
+    /// Some of them in order, with as many rows between each two. The first is
+    /// the smallest and the last the largest. Dates count as seconds.
+    pub points: Option<Arc<[f64]>>,
+    /// The mean number of bytes, for texts and lists.
+    pub bytes: Option<f64>,
+    /// Which part of the rows has none, from 0 to 1.
+    pub empty: Option<f64>,
+    /// Where some of the values are.
+    pub looked: Option<Arc<Looked>>,
+    /// Each value is there about as often as the others, such as after a
+    /// `GROUP BY`, and no longer as often as in `looked`.
+    pub is_even: bool,
+}
+
+/// Some values of a column, in a table of the DuckDB that looks at files.
+#[derive(Debug)]
+pub(super) struct Looked {
+    pub table: String,
+    pub column: String,
+    /// The same value is found all over the table, and not only in one place.
+    /// Then these values stand for all others.
+    pub is_spread: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct Column {
+    pub name: String,
+    pub kind: String,
+    pub stat: Stat,
+}
+
+impl Column {
+    /// About how many bytes one value takes when it is unpacked.
+    pub fn width(&self) -> f64 {
+        let fixed = match &self.kind[..] {
+            "BOOLEAN" | "TINYINT" | "UTINYINT" => 1.0,
+            "SMALLINT" | "USMALLINT" => 2.0,
+            "INTEGER" | "UINTEGER" | "DATE" | "FLOAT" => 4.0,
+            "HUGEINT" | "UHUGEINT" | "UUID" | "INTERVAL" => 16.0,
+            _ => 8.0,
+        };
+        self.stat.bytes.unwrap_or(fixed)
+    }
+
+    /// Keeps the size of a value only where it is not always the same.
+    pub fn settle(&mut self) {
+        if !self.is_text() && !self.is_nested() {
+            self.stat.bytes = None;
+        }
+    }
+
+    /// Lists, structs and the like. A list of dates is no date.
+    fn is_nested(&self) -> bool {
+        let kind = &self.kind;
+        let is_plain = ["DECIMAL(", "ENUM("]
+            .iter()
+            .any(|start| kind.starts_with(start) && kind.ends_with(')'));
+        !is_plain && kind.contains(['(', '[']) || kind == "VARIANT" || kind == "GEOMETRY"
+    }
+
+    fn is_whole_number(&self) -> bool {
+        self.kind.ends_with("INT") || self.kind.ends_with("INTEGER")
+    }
+
+    /// The SQL that turns a value into a number that keeps the order.
+    fn as_number(&self, value: &str) -> Option<String> {
+        if self.is_nested() {
+            return None;
+        }
+        let is_number = self.is_whole_number()
+            || matches!(&self.kind[..], "FLOAT" | "DOUBLE")
+            || self.kind.starts_with("DECIMAL");
+        match &self.kind[..] {
+            _ if is_number => Some(format!("{value}::DOUBLE")),
+            "BOOLEAN" => Some(format!("{value}::INTEGER::DOUBLE")),
+            kind if kind == "DATE" || kind.starts_with("TIMESTAMP") => {
+                Some(format!("epoch({value})::DOUBLE"))
+            }
+            _ => None,
+        }
+    }
+
+    fn is_text(&self) -> bool {
+        matches!(&self.kind[..], "VARCHAR" | "BLOB" | "JSON")
+    }
+}
+
+/// Rows of a Parquet file that can be skipped together.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Group {
+    pub rows: f64,
+    /// The smallest and the largest value of some columns.
+    pub ranges: HashMap<usize, (f64, f64)>,
+}
+
+/// Where to find out more about a table.
+#[derive(Debug, Clone)]
+enum Place {
+    Parquet(String),
+    /// Also says how many bytes one row takes there.
+    Saved(String, f64),
+    /// A table with pieces of it. The columns are called `c0`, `c1` and so on.
+    Pieces(String),
+    Nowhere,
+}
+
+/// What a table looks like from the outside.
+#[derive(Debug, Clone)]
+pub(super) struct Table {
+    pub columns: Vec<Column>,
+    pub rows: f64,
+    pub basis: Basis,
+    /// The size of a file that has to be read whole, also for one column.
+    pub whole: Option<f64>,
+    pub groups: Vec<Group>,
+    place: Place,
+    /// The columns whose values were looked at, also if that did not work.
+    asked: HashSet<usize>,
+}
+
+impl Table {
+    /// The result of a step that did not run.
+    pub fn guessed(columns: Vec<Column>, rows: f64) -> Self {
+        Self {
+            columns,
+            rows,
+            basis: Basis::Guessed,
+            whole: None,
+            groups: Vec::new(),
+            place: Place::Nowhere,
+            asked: HashSet::new(),
+        }
+    }
+}
+
+/// The tables that steps read, by the name of their source.
+pub(super) struct Tables {
+    /// Has the values that were looked at.
+    pub duckdb: Connection,
+    looks: usize,
+    found: HashMap<String, Result<Table, Failure>>,
+}
+
+/// A source as text, to look it up by.
+fn name_of(source: &Source) -> String {
+    match source {
+        Source::Step(name) => format!("step {name}"),
+        other => format!("{other:?}"),
+    }
+}
+
+impl Tables {
+    pub fn get(&self, source: &Source) -> Result<&Table, Failure> {
+        match self.found.get(&name_of(source)) {
+            Some(Ok(table)) => Ok(table),
+            Some(Err(failure)) => Err(failure.clone()),
+            None => Err(Failure::new("one of its inputs is not known")),
+        }
+    }
+
+    /// Adds the result of a step. A step that can get its input from several
+    /// others is there once for each. Whoever reads it has to expect the largest.
+    pub fn add(&mut self, step: &str, table: Result<Table, Failure>) {
+        let name = name_of(&Source::Step(step.to_owned()));
+        let size = |table: &Result<Table, Failure>| table.as_ref().map_or(0.0, |table| table.rows);
+        let old = self.found.get(&name);
+        if old.is_none_or(|old| size(old) < size(&table)) {
+            self.found.insert(name, table);
+        }
+    }
+
+    /// Finds out what the values of these columns are like, if that is not
+    /// known yet, until the time is over. If it does not work, less is known.
+    pub fn learn(&mut self, source: &Source, columns: &[usize], until: Instant) {
+        let Some(Ok(table)) = self.found.get_mut(&name_of(source)) else {
+            return;
+        };
+        self.looks += 1;
+        let looked = format!("\"looked {}\"", self.looks);
+        // Of several columns, the ones it gets to in time are known.
+        let handle = self.duckdb.interrupt_handle();
+        let (done, waits) = mpsc::channel::<()>();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                let mut wait = until.saturating_duration_since(Instant::now());
+                // Again and again, because a query can start just after one.
+                while waits.recv_timeout(wait) == Err(mpsc::RecvTimeoutError::Timeout) {
+                    handle.interrupt();
+                    wait = Duration::from_millis(50);
+                }
+            });
+            let _ = learn(&self.duckdb, table, columns, &looked, until);
+            drop(done);
+        });
+    }
+
+    /// Looks at all files. DuckDB cannot reach anything else while it does.
+    pub fn look(steps: &[Step]) -> Result<Self, Failure> {
+        let duckdb = worker::open()?;
+        let mut sources = Sources {
+            duckdb: &duckdb,
+            allowed: Vec::new(),
+            folders: Vec::new(),
+            saved: BTreeMap::new(),
+        };
+        let mut wanted: BTreeMap<String, &Source> = BTreeMap::new();
+        for input in steps.iter().flat_map(|step| &step.inputs) {
+            if !matches!(input.source, Source::Step(_)) {
+                wanted.insert(name_of(&input.source), &input.source);
+            }
+        }
+        let mut on_web = Vec::new();
+        let mut ready = Vec::new();
+        for (name, source) in wanted {
+            match source {
+                Source::Csv(address) | Source::Parquet(address) if is_remote(address) => {
+                    on_web.push((name, source, &address[..]));
+                }
+                _ => {
+                    let from = sources.from(source);
+                    // Has to happen before the lock.
+                    let pieces = match source {
+                        Source::Csv(path) => cut(path).map_err(problem),
+                        _ => Ok(None),
+                    };
+                    ready.push((name, source, from, pieces));
+                }
+            }
+        }
+        for (_, _, _, pieces) in &ready {
+            if let Ok(Some(pieces)) = pieces {
+                sources.folders.push(quote(&pieces.folder()));
+            }
+        }
+        let Sources {
+            allowed, folders, ..
+        } = sources;
+        // A saved result can come with the project, and can contain a query.
+        // That must not reach anything else, so the lock comes before the first
+        // look.
+        lock(&duckdb, &allowed, &folders)?;
+        let mut found = look_on_web(on_web);
+        for (number, (name, source, from, pieces)) in ready.into_iter().enumerate() {
+            let table = from.and_then(|from| match source {
+                Source::Csv(path) => look_at_text(&duckdb, path, &from, pieces?, number),
+                Source::Parquet(path) => look_at_parquet(&duckdb, path, &from),
+                Source::Saved(path) => look_at_saved(&duckdb, path, &from),
+                _ => Err(Failure::new("this input cannot be judged")),
+            });
+            found.insert(name, table);
+        }
+        Ok(Self {
+            duckdb,
+            looks: 0,
+            found,
+        })
+    }
+}
+
+fn problem(error: io::Error) -> Failure {
+    Failure::new(error.to_string())
+}
+
+/// Asks for several files at the same time, because every answer takes a while.
+fn look_on_web(files: Vec<(String, &Source, &str)>) -> HashMap<String, Result<Table, Failure>> {
+    let mut found = HashMap::new();
+    let mut files = files.into_iter();
+    // The first one alone, because it can have to install DuckDB's add-on.
+    if let Some((name, source, address)) = files.next() {
+        found.insert(name, look_at_address(source, address));
+    }
+    let files: Vec<_> = files.collect();
+    for some in files.chunks(MOST_AT_ONCE) {
+        let tables = std::thread::scope(|scope| {
+            let started = some.iter().map(|(name, source, address)| {
+                let work = move || look_at_address(source, address);
+                (name.clone(), scope.spawn(work))
+            });
+            let started: Vec<_> = started.collect();
+            let ended = started.into_iter().map(|(name, thread)| {
+                let failed = |_| Err(Failure::new("could not look at this file"));
+                (name, thread.join().unwrap_or_else(failed))
+            });
+            ended.collect::<Vec<_>>()
+        });
+        found.extend(tables);
+    }
+    found
+}
+
+/// In a DuckDB of its own that reaches only this address, so the one that opens
+/// the files on this computer needs no network.
+fn look_at_address(source: &Source, address: &str) -> Result<Table, Failure> {
+    let duckdb = worker::open_with_web()?;
+    let headers = worker::headers(&duckdb, address)?;
+    // Some links work only for fetching, not for asking about the file. Then
+    // DuckDB asks for a part of it, and the answer is `bytes 0-1/12345`.
+    let part = headers.get("content-range");
+    let size = match part {
+        Some(part) => part.rsplit('/').next(),
+        None => headers.get("content-length").map(String::as_str),
+    };
+    let size: Option<f64> = size.and_then(|size| size.parse().ok());
+    // Without this word, a server sends all of a file when it is asked for a
+    // part of it.
+    let accepts = headers.get("accept-ranges");
+    let sends_parts = part.is_some() || accepts.is_some_and(|unit| unit == "bytes");
+    let size = match size {
+        Some(size) if sends_parts || size <= SMALL => size,
+        _ => {
+            return Err(Failure::new(
+                "its server does not say how large it is, or only sends all of it",
+            ));
+        }
+    };
+    let path = quote(address);
+    if matches!(source, Source::Parquet(_)) {
+        duckdb.execute_batch("SET parquet_metadata_cache = true;")?;
+        lock(&duckdb, &[path], &[])?;
+        let from = format!(
+            "read_parquet({}, hive_partitioning = false)",
+            quote(address)
+        );
+        return look_at_parquet(&duckdb, address, &from);
+    }
+    // Otherwise it would fetch more than was asked for.
+    duckdb.execute_batch("SET threads = 1; SET enable_external_file_cache = false;")?;
+    lock(&duckdb, std::slice::from_ref(&path), &[])?;
+    look_at_web_text(&duckdb, &path, size)
+}
+
+fn lock(duckdb: &Connection, allowed: &[String], folders: &[String]) -> Result<(), Failure> {
+    duckdb.execute_batch(&format!(
+        "SET allowed_paths = [{}];
+         SET allowed_directories = [{}];
+         SET memory_limit = '1GB';
+         SET enable_external_access = false;
+         SET lock_configuration = true;",
+        allowed.join(", "),
+        folders.join(", ")
+    ))?;
+    Ok(())
+}
+
+pub(super) fn columns(duckdb: &Connection, from: &str) -> Result<Vec<Column>, Failure> {
+    let columns = duckdb
+        .prepare(&format!(
+            "SELECT column_name, column_type FROM (DESCRIBE {from})"
+        ))?
+        .query_map([], |row| {
+            Ok(Column {
+                name: row.get(0)?,
+                kind: row.get(1)?,
+                stat: Stat::default(),
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok(columns)
+}
+
+fn count(duckdb: &Connection, from: &str) -> Result<f64, Failure> {
+    let sql = format!("SELECT count(*) FROM {from}");
+    Ok(duckdb.query_row(&sql, [], |row| row.get(0))?)
+}
+
+fn look_at_saved(duckdb: &Connection, path: &Path, from: &str) -> Result<Table, Failure> {
+    let database = from.trim_end_matches(".result").trim_matches('"');
+    let is_table: bool = duckdb.query_row(
+        "SELECT count(*) = 1 FROM duckdb_tables()
+         WHERE database_name = ? AND schema_name = 'main' AND table_name = 'result'",
+        [database],
+        |row| row.get(0),
+    )?;
+    if !is_table {
+        return Err(Failure::new("this saved result is not a table"));
+    }
+    let rows = count(duckdb, from)?;
+    let bytes = std::fs::metadata(path).map_err(problem)?.len() as f64;
+    let mut columns = columns(duckdb, &format!("FROM {from}"))?;
+    // Nothing says how large a list is, only how large all of the file is. Texts
+    // get a share too, until their values are looked at. An empty file has its
+    // size as well.
+    let is_open = |column: &Column| column.is_text() || column.is_nested();
+    let open = columns.iter().filter(|column| is_open(column)).count();
+    if bytes > SMALL && open > 0 {
+        let fixed = columns.iter().filter(|column| !is_open(column));
+        let fixed: f64 = fixed.map(Column::width).sum();
+        let share = (bytes / rows.max(1.0) - fixed) / open as f64;
+        for column in columns.iter_mut().filter(|column| column.is_nested()) {
+            column.stat.bytes = Some(share.max(8.0));
+        }
+    }
+    Ok(Table {
+        columns,
+        rows,
+        basis: Basis::Counted,
+        whole: None,
+        groups: Vec::new(),
+        place: Place::Saved(from.to_owned(), bytes / rows.max(1.0)),
+        asked: HashSet::new(),
+    })
+}
+
+/// It says at its end how many rows it has, and what is in each part. So this
+/// reads very little, also from the web.
+fn look_at_parquet(duckdb: &Connection, location: &str, from: &str) -> Result<Table, Failure> {
+    let mut columns = columns(duckdb, &format!("FROM {from}"))?;
+    let path = match is_remote(location) {
+        true => quote(location),
+        false => quote(&no_pattern(location)),
+    };
+    // Lists and structs have several of these for one column.
+    let owner = "split_part(path_in_schema, ', ', 1)";
+    let mut parts = duckdb.prepare(&format!(
+        "SELECT {owner}, sum(total_uncompressed_size)::DOUBLE, count(DISTINCT row_group_id),
+                max(CASE WHEN dictionary_page_offset > 0 AND data_page_offset > dictionary_page_offset
+                         THEN data_page_offset - dictionary_page_offset END)::DOUBLE
+         FROM parquet_metadata({path}) GROUP BY ALL"
+    ))?;
+    let sizes = parts.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            (row.get::<_, f64>(1)?, row.get(2)?, row.get(3)?),
+        ))
+    })?;
+    let sizes = sizes.collect::<Result<HashMap<String, (f64, usize, Option<f64>)>, _>>()?;
+    let mut groups = duckdb
+        .prepare(&format!(
+            "SELECT any_value(row_group_num_rows)::DOUBLE FROM parquet_metadata({path})
+             GROUP BY row_group_id ORDER BY row_group_id"
+        ))?
+        .query_map([], |row| {
+            Ok(Group {
+                rows: row.get(0)?,
+                ranges: HashMap::new(),
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let rows = match groups.is_empty() {
+        true => count(duckdb, from)?,
+        false => groups.iter().map(|group| group.rows).sum(),
+    };
+
+    for column in &mut columns {
+        let Some((size, parts, words)) = sizes.get(&column.name) else {
+            continue;
+        };
+        let each = size / rows.max(1.0);
+        if column.is_text() || column.is_nested() {
+            column.stat.bytes = Some(each.max(1.0));
+        }
+        // Each part starts with a list of its different values, unless there
+        // are too many. This is replaced when the values can be looked at.
+        if let Some(words) = words {
+            let many = 1e6;
+            let own = (words / column.width().max(1.0)).max(1.0);
+            let parts = if *words > many { *parts as f64 } else { 1.0 };
+            column.stat.distinct = Some((own * parts).min(rows.max(1.0)));
+        }
+    }
+    if groups.len() * columns.len() <= MOST_RANGES {
+        // Without them, less can be skipped.
+        let _ = ranges(duckdb, &path, &columns, &mut groups);
+    }
+    for (position, column) in columns.iter_mut().enumerate() {
+        let known = groups.iter().map(|group| group.ranges.get(&position));
+        let Some(known) = known
+            .collect::<Option<Vec<_>>>()
+            .filter(|all| !all.is_empty())
+        else {
+            continue;
+        };
+        let low = known
+            .iter()
+            .map(|range| range.0)
+            .fold(f64::INFINITY, f64::min);
+        let high = known
+            .iter()
+            .map(|range| range.1)
+            .fold(f64::NEG_INFINITY, f64::max);
+        if column.is_whole_number() {
+            let most = high - low + 1.0;
+            column.stat.distinct = column.stat.distinct.map(|distinct| distinct.min(most));
+        }
+        column.stat.points = Some(Arc::from([low, high]));
+    }
+    Ok(Table {
+        columns,
+        rows,
+        basis: Basis::Counted,
+        whole: None,
+        groups,
+        place: match is_remote(location) {
+            true => Place::Nowhere,
+            false => Place::Parquet(from.to_owned()),
+        },
+        asked: HashSet::new(),
+    })
+}
+
+/// The smallest and largest value of each column in each part of a file.
+fn ranges(
+    duckdb: &Connection,
+    path: &str,
+    columns: &[Column],
+    groups: &mut [Group],
+) -> Result<(), Failure> {
+    let number = |value: &str| {
+        format!("coalesce(TRY_CAST({value} AS DOUBLE), epoch(TRY_CAST({value} AS TIMESTAMP)))")
+    };
+    let low = number("coalesce(stats_min_value, stats_min)");
+    let high = number("coalesce(stats_max_value, stats_max)");
+    let mut found = duckdb.prepare(&format!(
+        "SELECT row_group_id, path_in_schema, {low} AS low, {high} AS high
+         FROM parquet_metadata({path}) WHERE low IS NOT NULL AND high IS NOT NULL"
+    ))?;
+    let places: HashMap<&str, usize> = columns
+        .iter()
+        .enumerate()
+        .filter(|(_, column)| column.as_number("x").is_some())
+        .map(|(position, column)| (&column.name[..], position))
+        .collect();
+    let mut rows = found.query([])?;
+    while let Some(row) = rows.next()? {
+        let (group, name): (usize, String) = (row.get(0)?, row.get(1)?);
+        let range = (row.get(2)?, row.get(3)?);
+        if let (Some(group), Some(place)) = (groups.get_mut(group), places.get(&name[..])) {
+            group.ranges.insert(*place, range);
+        }
+    }
+    Ok(())
+}
+
+/// Pieces of a large CSV file, each in a file of its own.
+struct Cut {
+    folder: tempfile::TempDir,
+    /// How many rows the whole file has, from its number of line ends.
+    rows: f64,
+}
+
+impl Cut {
+    fn folder(&self) -> String {
+        format!("{}/", self.folder.path().to_string_lossy())
+    }
+}
+
+/// Cuts pieces out of a large file. They start and end where a line does.
+fn cut(path: &str) -> io::Result<Option<Cut>> {
+    let bytes = std::fs::metadata(path)?.len();
+    if bytes <= WHOLE {
+        return Ok(None);
+    }
+    let folder = tempfile::tempdir()?;
+    let mut file = File::open(path)?;
+    let mut piece = Vec::new();
+    let (mut seen, mut ends) = (0_usize, 0_usize);
+    for number in 0..PIECES {
+        // So large a file has room for all pieces next to each other.
+        file.seek(SeekFrom::Start(
+            (bytes - PIECE_BYTES) / (PIECES - 1) * number,
+        ))?;
+        piece.clear();
+        (&mut file).take(PIECE_BYTES).read_to_end(&mut piece)?;
+        seen += piece.len();
+        let is_end = |byte: &u8| *byte == b'\n';
+        ends += piece.iter().filter(|byte| is_end(byte)).count();
+        let first = piece.iter().position(is_end);
+        let last = piece.iter().rposition(is_end);
+        if let (Some(first), Some(last)) = (first, last) {
+            let lines = &piece[first + 1..=last.max(first)];
+            std::fs::write(folder.path().join(format!("{number}.csv")), lines)?;
+        }
+    }
+    Ok(Some(Cut {
+        folder,
+        rows: bytes as f64 * ends.max(1) as f64 / seen.max(1) as f64,
+    }))
+}
+
+/// How DuckDB reads a CSV file, so that it reads pieces of it the same way.
+fn dialect(duckdb: &Connection, path: &str) -> Result<String, Failure> {
+    let options = duckdb.query_row(
+        &format!(
+            "SELECT Delimiter, Quote, Escape, Comment, DateFormat, TimestampFormat
+             FROM sniff_csv({path})"
+        ),
+        [],
+        |row| {
+            let mut text = String::new();
+            let names = ["delim", "quote", "escape", "comment"];
+            let formats = ["dateformat", "timestampformat"];
+            for (place, option) in names.iter().chain(&formats).enumerate() {
+                let value: Option<String> = row.get(place)?;
+                let value = value.filter(|value| value != "(empty)").unwrap_or_default();
+                if !value.is_empty() || !formats.contains(option) {
+                    text += &format!(", {option} = {}", quote(&value));
+                }
+            }
+            Ok(text)
+        },
+    )?;
+    Ok(options)
+}
+
+fn look_at_text(
+    duckdb: &Connection,
+    path: &str,
+    from: &str,
+    pieces: Option<Cut>,
+    number: usize,
+) -> Result<Table, Failure> {
+    let columns = columns(duckdb, &format!("FROM {from}"))?;
+    let table = format!("\"pieces {number}\"");
+    let names: Vec<String> = (0..columns.len())
+        .map(|column| format!("c{column}"))
+        .collect();
+    let names = names.join(", ");
+    let whole = Some(std::fs::metadata(path).map_err(problem)?.len() as f64);
+    let Some(pieces) = pieces else {
+        let loaded = duckdb.execute_batch(&format!(
+            "CREATE TEMP TABLE {table} AS
+             SELECT * FROM (SELECT 0, * FROM {from}) AS _(piece, {names})"
+        ));
+        // A mistake in one value matters only to a query that reads it.
+        let (rows, place) = match loaded {
+            Ok(()) => (count(duckdb, &table)?, Place::Pieces(table)),
+            Err(_) => (count(duckdb, from)?, Place::Nowhere),
+        };
+        return Ok(Table {
+            columns,
+            rows,
+            basis: Basis::Counted,
+            whole,
+            groups: Vec::new(),
+            place,
+            asked: HashSet::new(),
+        });
+    };
+    let load = || -> Result<(), Failure> {
+        let kinds = columns.iter().enumerate();
+        let kinds = kinds.map(|(place, column)| format!("'c{place}': {}", quote(&column.kind)));
+        let kinds: Vec<String> = kinds.collect();
+        duckdb.execute_batch(&format!(
+            "CREATE TEMP TABLE {table} AS
+             SELECT hash(filename) AS piece, * EXCLUDE (filename)
+             FROM read_csv({}, auto_detect = false, header = false, ignore_errors = true,
+                           hive_partitioning = false, filename = true, columns = {{{}}}{})",
+            quote(&format!("{}*.csv", no_pattern(&pieces.folder()))),
+            kinds.join(", "),
+            dialect(duckdb, &quote(&no_pattern(path)))?
+        ))?;
+        Ok(())
+    };
+    // The number of rows is known either way.
+    let place = match load() {
+        Ok(()) => Place::Pieces(table),
+        Err(_) => Place::Nowhere,
+    };
+    Ok(Table {
+        columns,
+        rows: pieces.rows,
+        basis: Basis::Sampled,
+        whole,
+        groups: Vec::new(),
+        place,
+        asked: HashSet::new(),
+    })
+}
+
+/// Fetches only the first lines of a file on the web, and then looks at those as
+/// at a file on this computer.
+fn look_at_web_text(web: &Connection, address: &str, size: f64) -> Result<Table, Failure> {
+    let line = WEB_BYTES / 2;
+    // Nothing separates columns yet, so each line is one text.
+    let lines = web
+        .prepare(&format!(
+            "SELECT coalesce(line, '') FROM read_csv({address}, auto_detect = false, header = false,
+                 columns = {{'line': 'VARCHAR'}}, delim = '\u{1}', quote = '', escape = '',
+                 hive_partitioning = false, parallel = false, buffer_size = {WEB_BYTES},
+                 max_line_size = {line}) LIMIT {WEB_LINES}"
+        ))?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<Vec<String>, _>>()?;
+    let text = lines.join("\n") + "\n";
+    let folder = tempfile::tempdir().map_err(problem)?;
+    let file = folder.path().join("start.csv");
+    std::fs::write(&file, &text).map_err(problem)?;
+    let path = file.to_string_lossy();
+
+    let duckdb = worker::open()?;
+    let from = format!(
+        "read_csv({}, hive_partitioning = false)",
+        quote(&no_pattern(&path))
+    );
+    let mut table = look_at_text(&duckdb, &path, &from, None, 0)?;
+    if text.len() as f64 + 1.0 < size {
+        table.rows = (table.rows * size / text.len() as f64).round();
+        table.basis = Basis::Sampled;
+    }
+    table.whole = Some(size);
+    let all: Vec<usize> = (0..table.columns.len()).collect();
+    // So few lines take no time.
+    let until = Instant::now() + Duration::from_secs(3);
+    learn(&duckdb, &mut table, &all, "looked", until)?;
+    table.place = Place::Nowhere;
+    for column in &mut table.columns {
+        // They are gone with this DuckDB.
+        column.stat.looked = None;
+    }
+    Ok(table)
+}
+
+/// What one query says about a column.
+#[derive(Deserialize)]
+struct Seen {
+    filled: f64,
+    different: f64,
+    bytes: Option<f64>,
+    points: Option<Vec<f64>>,
+    /// Different values in one piece, on average.
+    piece: Option<f64>,
+}
+
+/// Looks at some rows, and keeps them in a table called `looked`.
+fn learn(
+    duckdb: &Connection,
+    table: &mut Table,
+    wanted: &[usize],
+    looked: &str,
+    until: Instant,
+) -> Result<(), Failure> {
+    let wanted = wanted.iter().copied().filter(|place| {
+        let column = &table.columns[*place];
+        // All of those are different, more or less.
+        !table.asked.contains(place) && column.width() <= LARGE_VALUE
+    });
+    let wanted: Vec<usize> = wanted.collect();
+    let is_late = || Instant::now() >= until;
+    if wanted.is_empty() || is_late() {
+        return Ok(());
+    }
+    table.asked.extend(&wanted);
+    let names = wanted.iter().map(|place| format!("c{place}"));
+    let names = names.collect::<Vec<_>>().join(", ");
+    let theirs = wanted.iter().map(|place| name(&table.columns[*place].name));
+    let theirs = theirs.collect::<Vec<_>>().join(", ");
+    let (from, is_ours) = match &table.place {
+        Place::Nowhere => return Ok(()),
+        Place::Pieces(pieces) => (pieces.clone(), false),
+        Place::Parquet(from) => {
+            let from = format!("{}, file_row_number = true)", from.trim_end_matches(')'));
+            let each = wanted
+                .iter()
+                .map(|place| table.columns[*place].width())
+                .sum();
+            let pieces = pieces(&table.groups, table.rows, rows_in_piece(each));
+            (pick(&from, "file_row_number", &pieces, &theirs), true)
+        }
+        Place::Saved(from, each) => {
+            let pieces = pieces(&[], table.rows, rows_in_piece(*each));
+            (pick(from, "rowid", &pieces, &theirs), true)
+        }
+    };
+    let from = match is_ours {
+        false => from,
+        true => {
+            duckdb.execute_batch(&format!(
+                "CREATE TEMP TABLE {looked} AS SELECT * FROM ({from}) AS _(piece, {names})"
+            ))?;
+            looked.to_owned()
+        }
+    };
+    let seen_rows = count(duckdb, &from)?;
+    if seen_rows < 1.0 {
+        // Then these rows say nothing about the others.
+        return Ok(());
+    }
+    let pieces = count(duckdb, &format!("(SELECT DISTINCT piece FROM {from})"))?;
+    for place in wanted {
+        let column = &mut table.columns[place];
+        let seen = match ask(duckdb, &from, place, column) {
+            Ok(seen) => seen,
+            Err(_) if is_late() => break,
+            // The other columns can still work.
+            Err(_) => continue,
+        };
+        let empty = 1.0 - seen.filled / seen_rows;
+        let rows = table.rows * (1.0 - empty);
+        let mut distinct = distinct(rows, seen.filled, seen.different, seen.piece, pieces);
+        if let (true, Some([low, .., high])) = (column.is_whole_number(), seen.points.as_deref()) {
+            // The pieces can miss the smallest and the largest.
+            distinct = distinct.min((high - low + 1.0) * 1.05);
+        }
+        let bytes = seen.bytes.filter(|_| column.is_text());
+        let points = from_ranges(&table.groups, place).or(seen.points.map(Arc::from));
+        column.stat = Stat {
+            distinct: Some(distinct.max(1.0)),
+            points,
+            bytes: bytes.or(column.stat.bytes),
+            empty: Some(empty),
+            looked: Some(Arc::new(Looked {
+                table: from.clone(),
+                column: format!("c{place}"),
+                is_spread: pieces < 2.0
+                    || seen.different < 0.5 * pieces * seen.piece.unwrap_or(0.0),
+            })),
+            is_even: false,
+        };
+    }
+    Ok(())
+}
+
+/// If the rows of a file are in the order of a column, the ranges of its parts
+/// say more than some of its values.
+fn from_ranges(groups: &[Group], column: usize) -> Option<Arc<[f64]>> {
+    /// Each part counts as this many values, with the same distance.
+    const INSIDE: usize = 9;
+    if groups.len() < 4 {
+        return None;
+    }
+    let mut values = Vec::new();
+    let mut widths = 0.0;
+    for group in groups {
+        let (low, high) = group.ranges.get(&column)?;
+        widths += high - low;
+        for step in 0..INSIDE {
+            let value = low + (high - low) * step as f64 / (INSIDE - 1) as f64;
+            values.push((value, group.rows / INSIDE as f64));
+        }
+    }
+    values.sort_by(|one, other| one.0.total_cmp(&other.0));
+    let (first, last) = (values.first()?.0, values.last()?.0);
+    let is_in_order = widths < (last - first) * groups.len() as f64 / 4.0;
+    if !is_in_order {
+        return None;
+    }
+    let all: f64 = values.iter().map(|(_, rows)| rows).sum();
+    let (mut points, mut seen) = (Vec::new(), 0.0);
+    for (value, rows) in &values {
+        seen += rows;
+        while points.len() <= STEPS && seen >= all * points.len() as f64 / STEPS as f64 {
+            points.push(*value);
+        }
+    }
+    *points.last_mut()? = last;
+    Some(Arc::from(points))
+}
+
+/// All pieces together take up to 64 MB.
+fn rows_in_piece(bytes_of_row: f64) -> u64 {
+    ((64e6 / PIECES as f64 / bytes_of_row.max(1.0)) as u64).clamp(16, PIECE_ROWS)
+}
+
+/// Where the pieces to look at are: their first row, and how many there are.
+fn pieces(groups: &[Group], rows: f64, in_piece: u64) -> Vec<(u64, u64)> {
+    let rows = rows as u64;
+    if rows <= PIECES * in_piece {
+        return vec![(0, rows)];
+    }
+    if groups.len() < 2 {
+        let step = (rows - in_piece) / (PIECES - 1);
+        return (0..PIECES).map(|n| (n * step, in_piece)).collect();
+    }
+    let mut start = 0;
+    let starts = groups.iter().map(|group| {
+        start += group.rows as u64;
+        (start - group.rows as u64, group.rows as u64)
+    });
+    let starts: Vec<(u64, u64)> = starts.collect();
+    let parts = PARTS.min(starts.len() as u64);
+    let in_each = PIECES / parts;
+    let mut pieces = Vec::new();
+    for part in 0..parts {
+        let last = starts.len() as u64 - 1;
+        let (start, rows) = starts[(part * last / (parts - 1)) as usize];
+        // Near the start of the part, because everything before a row has to be
+        // read to get there.
+        let step = (rows / 4 / in_each).max(in_piece);
+        let inside = (0..in_each).map(|n| n * step).filter(|from| *from < rows);
+        pieces.extend(inside.map(|from| (start + from, in_piece.min(rows - from))));
+    }
+    pieces
+}
+
+/// A query for these rows, with the number of their piece in front.
+fn pick(from: &str, row: &str, pieces: &[(u64, u64)], columns: &str) -> String {
+    let mut number = "CASE".to_owned();
+    let mut ranges = Vec::new();
+    for (place, (first, rows)) in pieces.iter().enumerate() {
+        let last = first + rows.saturating_sub(1);
+        number += &format!(" WHEN {row} <= {last} THEN {place}");
+        ranges.push(format!("{row} BETWEEN {first} AND {last}"));
+    }
+    format!(
+        "SELECT {number} END, {columns} FROM {from} WHERE {}",
+        ranges.join(" OR ")
+    )
+}
+
+fn ask(duckdb: &Connection, from: &str, place: usize, column: &Column) -> Result<Seen, Failure> {
+    let value = format!("c{place}");
+    let points = column.as_number(&value).map_or("NULL".to_owned(), |number| {
+        let steps: Vec<String> = (0..=STEPS)
+            .map(|step| (step as f64 / STEPS as f64).to_string())
+            .collect();
+        format!(
+            "(SELECT quantile_disc(v, [{}]) FROM (SELECT {number} AS v FROM {from}) WHERE isfinite(v))",
+            steps.join(", ")
+        )
+    });
+    let bytes = match column.is_text() {
+        true => format!("(SELECT avg(strlen({value}::VARCHAR)) FROM {from})"),
+        false => "NULL".to_owned(),
+    };
+    let json: String = duckdb.query_row(
+        &format!(
+            "WITH one AS (SELECT {value} AS v, piece, count(*) AS n
+                          FROM {from} WHERE {value} IS NOT NULL GROUP BY ALL),
+                  pieces AS (SELECT count(*) AS different, sum(n) AS n FROM one GROUP BY piece)
+             SELECT to_json({{
+                 filled: coalesce(sum(n), 0)::DOUBLE,
+                 different: (SELECT count(DISTINCT v) FROM one)::DOUBLE,
+                 bytes: {bytes}::DOUBLE,
+                 points: {points}::DOUBLE[],
+                 piece: avg(different)::DOUBLE
+             }})::VARCHAR FROM pieces"
+        ),
+        [],
+        |row| row.get(0),
+    )?;
+    serde_json::from_str(&json).map_err(|error| Failure::new(error.to_string()))
+}
+
+/// How many different values all rows have, when `seen` of them have `found`
+/// and one piece has `piece` on average.
+fn distinct(rows: f64, seen: f64, found: f64, piece: Option<f64>, pieces: f64) -> f64 {
+    if seen >= rows || found <= 1.0 {
+        return found;
+    }
+    // If any row can have any value, this many of them show up.
+    let show_up = |all: f64, seen: f64| all * -f64::exp_m1(-seen / all);
+    let (mut below, mut above) = (found, rows);
+    for _ in 0..60 {
+        let middle = f64::sqrt(below * above);
+        match show_up(middle, seen) < found {
+            true => below = middle,
+            false => above = middle,
+        }
+    }
+    let Some(piece) = piece.filter(|_| pieces >= 2.0) else {
+        return above;
+    };
+    if piece >= 0.8 * show_up(above, seen / pieces) {
+        return above;
+    }
+    // Otherwise values are close to their equals, or a few are much more common
+    // than others. Then new ones keep coming at the rate seen so far.
+    let rate = ((found / piece.max(1.0)).ln() / pieces.ln()).clamp(0.0, 1.0);
+    (found * (rows / seen).powf(rate)).min(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Takes `pieces` pieces of 2,048 out of a million rows, as `learn` does.
+    fn guess(value: impl Fn(u64) -> u64) -> f64 {
+        let rows = 1_000_000;
+        let all = pieces(&[], rows as f64, PIECE_ROWS);
+        let mut found = std::collections::HashSet::new();
+        let mut in_pieces = 0;
+        for (first, count) in &all {
+            let piece: std::collections::HashSet<u64> =
+                (*first..first + count).map(&value).collect();
+            in_pieces += piece.len();
+            found.extend(piece);
+        }
+        let seen = all.iter().map(|(_, rows)| rows).sum::<u64>();
+        let piece = in_pieces as f64 / all.len() as f64;
+        distinct(
+            rows as f64,
+            seen as f64,
+            found.len() as f64,
+            Some(piece),
+            all.len() as f64,
+        )
+    }
+
+    /// Mixes the bits, so that neighbours have nothing in common.
+    fn random(row: u64) -> u64 {
+        let mut x = row.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        x ^ (x >> 31)
+    }
+
+    #[test]
+    fn different_values_are_estimated_from_pieces() {
+        for (what, guessed, right) in [
+            ("a number of its own", guess(|row| row), 1e6),
+            ("one of seven", guess(|row| random(row) % 7), 7.0),
+            ("one of 1,000", guess(|row| random(row) % 1_000), 1e3),
+            ("one of 100,000", guess(|row| random(row) % 100_000), 1e5),
+            ("four rows in a row", guess(|row| row / 4), 250e3),
+            ("a thousand rows in a row", guess(|row| row / 1_000), 1e3),
+        ] {
+            let times = guessed / right;
+            assert!((0.5..2.0).contains(&times), "{what}: {guessed}");
+        }
+    }
+}

@@ -1,48 +1,37 @@
 //! Finds out how much each SQL step has to do, without running any of them.
 //!
-//! First it looks at the files: how many rows and columns, and how large. Then a
-//! second DuckDB, which cannot reach any file, plans each query. It gets empty
-//! stand-ins that only have the right columns and say that they have as many
-//! rows.
+//! First it looks at the files: how many rows and columns, how large, and what
+//! the values are like. Then a second DuckDB, which cannot reach any file, makes
+//! two plans for each query. One is over empty tables. It tells which columns
+//! the query needs, and what it filters. The other one gets stand-ins that say
+//! they have as many rows as the real tables. It tells how the rows are joined
+//! and grouped.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom};
+use std::collections::{BTreeSet, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use duckdb::Connection;
 
-use super::plan::{self, STAND_IN};
-use super::worker::{self, Sources, no_pattern, quote};
+use super::guess::{Words, find};
+use super::look::{self, Column, Table, Tables};
+use super::plan::{self, Input, STAND_IN, Scan};
+use super::worker;
 use crate::complexity::{Basis, Work};
-use crate::run::{Failure, Source, Step};
+use crate::run::{Failure, Step};
 
 /// Enough for a plan as deep as DuckDB makes it.
 const STACK_BYTES: usize = 64 * 1024 * 1024;
 
-/// CSV files up to this size are counted, and larger ones estimated.
-const COUNTED: u64 = 8_000_000;
-/// How much of a large CSV file to look at: this many pieces of this size.
-const PIECES: u64 = 32;
-const PIECE: u64 = 64 * 1024;
-
-/// What a table looks like from the outside.
-#[derive(Debug, Clone)]
-struct Table {
-    /// The name and type of each.
-    columns: Vec<(String, String)>,
-    rows: f64,
-    basis: Basis,
-    bytes: f64,
-}
+/// What the values are like is found out for this many columns of a table.
+const MOST_COLUMNS: usize = 100;
 
 /// Answers for each step in turn. They come in run order, and an input can be
 /// the result of an earlier one, which is then an estimate too.
 pub(super) fn weigh(steps: &[Step], tell: &(dyn Fn(usize, Result<Work, Failure>) + Sync)) {
     std::thread::scope(|scope| {
         let work = || match start(steps) {
-            Ok((duckdb, files)) => each(&duckdb, steps, files, tell),
+            Ok((duckdb, tables)) => each(&duckdb, steps, tables, tell),
             Err(failure) => {
                 for index in 0..steps.len() {
                     tell(index, Err(failure.clone()));
@@ -60,6 +49,10 @@ pub(super) fn weigh(steps: &[Step], tell: &(dyn Fn(usize, Result<Work, Failure>)
 /// How long to think about one step. DuckDB calculates a number such as the one
 /// after `LIMIT` while it plans, and nothing can interrupt that.
 const PATIENCE: Duration = Duration::from_secs(10);
+
+/// How much of that may go into looking at values. What is not known by then
+/// makes the estimate rougher, but there is one.
+const LOOK: Duration = Duration::from_secs(4);
 
 /// Ends the worker when a step takes too long. The engine then asks again
 /// without that step.
@@ -90,19 +83,9 @@ impl Clock {
     }
 }
 
-type Files = HashMap<String, Result<Table, Failure>>;
-
-/// A source as text, to look it up by.
-fn name_of(source: &Source) -> String {
-    match source {
-        Source::Step(name) => format!("step {name}"),
-        other => format!("{other:?}"),
-    }
-}
-
 /// Looks at all files, and gives a DuckDB that cannot reach any.
-fn start(steps: &[Step]) -> Result<(Connection, Files), Failure> {
-    let files = look_at_files(steps)?;
+fn start(steps: &[Step]) -> Result<(Connection, Tables), Failure> {
+    let tables = Tables::look(steps)?;
     let duckdb = worker::open()?;
     // Two parts of the optimizer calculate everything that does not depend on
     // the data, and that can be the whole work of a query.
@@ -112,61 +95,23 @@ fn start(steps: &[Step]) -> Result<(Connection, Files), Failure> {
          SET enable_external_access = false;
          SET lock_configuration = true;",
     )?;
-    Ok((duckdb, files))
-}
-
-fn look_at_files(steps: &[Step]) -> Result<Files, Failure> {
-    let duckdb = worker::open()?;
-    let mut sources = Sources {
-        duckdb: &duckdb,
-        allowed: Vec::new(),
-        folders: Vec::new(),
-        saved: BTreeMap::new(),
-    };
-    let mut found = BTreeMap::new();
-    for input in steps.iter().flat_map(|step| &step.inputs) {
-        let name = name_of(&input.source);
-        if !matches!(input.source, Source::Step(_)) && !found.contains_key(&name) {
-            found.insert(name, (&input.source, sources.from(&input.source)));
-        }
-    }
-    // A saved result can come with the project, and can contain a query. That
-    // must not reach anything else, so the lock comes before the first look.
-    duckdb.execute_batch(&format!(
-        "SET allowed_paths = [{}];
-         SET enable_external_access = false;
-         SET lock_configuration = true;",
-        sources.allowed.join(", ")
-    ))?;
-    let look = |(name, (source, from)): (String, (&Source, Result<String, Failure>))| {
-        let table = from.and_then(|from| look(&duckdb, source, &from));
-        (name, table)
-    };
-    Ok(found.into_iter().map(look).collect())
+    Ok((duckdb, tables))
 }
 
 fn each(
     duckdb: &Connection,
     steps: &[Step],
-    mut known: Files,
+    mut tables: Tables,
     tell: &dyn Fn(usize, Result<Work, Failure>),
 ) {
     let clock = Clock::start();
     for (index, step) in steps.iter().enumerate() {
         clock.next(index);
-        let schema = format!("\"weigh {index}\"");
-        let result = one(duckdb, step, &schema, &known);
-        let (work, table) = match result {
+        let (work, table) = match one(duckdb, step, index, &mut tables) {
             Ok((work, table)) => (Ok(work), Ok(table)),
             Err(failure) => (Err(failure.clone()), Err(failure)),
         };
-        // A step that can get its input from several others is there once for
-        // each. Whoever reads it has to expect the largest result.
-        let name = name_of(&Source::Step(step.name.clone()));
-        let size = |table: &Result<Table, Failure>| table.as_ref().map_or(0.0, |table| table.rows);
-        if known.get(&name).is_none_or(|old| size(old) < size(&table)) {
-            known.insert(name, table);
-        }
+        tables.add(&step.name, table);
         tell(index, work);
     }
 }
@@ -175,186 +120,145 @@ fn each(
 fn one(
     duckdb: &Connection,
     step: &Step,
-    schema: &str,
-    known: &Files,
+    index: usize,
+    tables: &mut Tables,
 ) -> Result<(Work, Table), Failure> {
-    let mut inputs = Vec::new();
+    let empty = format!("\"empty {index}\"");
+    let stand = format!("\"weigh {index}\"");
+    let mut text = format!("CREATE SCHEMA {empty};\nCREATE SCHEMA {stand};\n");
+    let mut stand_ins = Vec::new();
     let mut taken = HashSet::new();
-    let mut text = format!("CREATE SCHEMA {schema};\n");
     for input in &step.inputs {
-        let missing = || Err(Failure::new("one of its inputs is not known"));
-        let table = known.get(&name_of(&input.source)).cloned();
-        let table = table.unwrap_or_else(missing)?;
+        let table = tables.get(&input.source)?;
         // An estimate can be far too high, and DuckDB counts in whole numbers.
         let mut stand_in = table.rows.clamp(1.0, 1e15) as u64;
         while !taken.insert(stand_in) {
             stand_in += 1;
         }
-        let types = table
-            .columns
-            .iter()
-            .map(|(_, kind)| format!("NULL::{kind}"));
-        let types: Vec<String> = types.collect();
-        let names = table.columns.iter().map(|(name, _)| worker::name(name));
-        let names: Vec<String> = names.collect();
+        stand_ins.push(stand_in);
+        let each = |format: &dyn Fn(&Column) -> String| {
+            let columns: Vec<String> = table.columns.iter().map(format).collect();
+            columns.join(", ")
+        };
+        let name = &input.name;
         text += &format!(
-            "CREATE VIEW {schema}.\"{}\" AS FROM {STAND_IN}({}, num_rows = {stand_in}) AS _({});\n",
-            input.name,
-            types.join(", "),
-            names.join(", ")
+            "CREATE TABLE {empty}.\"{name}\" ({});\n",
+            each(&|column| format!("{} {}", worker::name(&column.name), column.kind))
         );
-        inputs.push((table, stand_in));
+        text += &format!(
+            "CREATE VIEW {stand}.\"{name}\" AS FROM {STAND_IN}({}, num_rows = {stand_in}) AS _({});\n",
+            each(&|column| format!("NULL::{}", column.kind)),
+            each(&|column| worker::name(&column.name)),
+        );
     }
     duckdb.execute_batch(&text)?;
+
+    let (_, empty) = plan_of(duckdb, &empty, &step.sql)?;
+    let (columns, stand) = plan_of(duckdb, &stand, &step.sql)?;
+    let words = Words::new(duckdb, &step.sql);
+
+    let names = |tables: &Tables| -> Result<Vec<Scan>, Failure> {
+        let named = step.inputs.iter();
+        let named = named.map(|input| Ok((&input.name[..], tables.get(&input.source)?)));
+        let named = named.collect::<Result<Vec<_>, Failure>>()?;
+        Ok(plan::scans(&empty, &named, &words))
+    };
+    let scans = names(tables)?;
+    let mut needed = vec![BTreeSet::new(); step.inputs.len()];
+    for scan in &scans {
+        needed[scan.table].extend(&scan.columns);
+    }
+    let until = Instant::now() + LOOK;
+    for (input, columns) in step.inputs.iter().zip(&needed) {
+        let columns: Vec<usize> = columns.iter().copied().take(MOST_COLUMNS).collect();
+        tables.learn(&input.source, &columns, until);
+    }
+
+    let inputs = step.inputs.iter().zip(stand_ins);
+    let inputs = inputs.map(|(input, stand_in)| {
+        Ok(Input {
+            stand_in,
+            table: tables.get(&input.source)?,
+        })
+    });
+    let inputs = inputs.collect::<Result<Vec<Input<'_>>, Failure>>()?;
+    let words = words.with(&tables.duckdb);
+    Ok(judge(&scans, &needed, &inputs, &stand, columns, &words))
+}
+
+/// The columns that a query gives, and DuckDB's plan for it.
+fn plan_of(
+    duckdb: &Connection,
+    schema: &str,
+    sql: &str,
+) -> Result<(Vec<Column>, Vec<plan::Operation>), Failure> {
     // A view cannot write, and finds its tables in its own schema.
     let result = format!("{schema}.\"the result\"");
-    duckdb.execute_batch(&format!("CREATE VIEW {result} AS\n{}\n;", step.sql))?;
-    let columns = columns(duckdb, &format!("FROM {result}"))?;
+    duckdb.execute_batch(&format!("CREATE VIEW {result} AS\n{sql}\n;"))?;
+    let columns = look::columns(duckdb, &format!("FROM {result}"))?;
     let json: String =
         duckdb.query_row(&format!("EXPLAIN (FORMAT json) FROM {result}"), [], |row| {
             row.get(1)
         })?;
-    let tables: Vec<plan::Table> = inputs
-        .iter()
-        .map(|(table, stand_in)| plan::Table {
-            stand_in: *stand_in,
-            rows: table.rows,
-            columns: table.columns.len(),
-            bytes: table.bytes,
-        })
-        .collect();
-    let plan = plan::read(&json, &tables)
+    let plan = plan::parse(&json)
         .map_err(|error| Failure::new(format!("could not read DuckDB's plan: {error}")))?;
+    Ok((columns, plan))
+}
 
-    let largest = inputs
-        .iter()
-        .map(|(table, _)| table)
-        .max_by(|one, other| one.rows.total_cmp(&other.rows));
+fn judge(
+    scans: &[Scan],
+    needed: &[BTreeSet<usize>],
+    inputs: &[Input<'_>],
+    plan: &[plan::Operation],
+    mut columns: Vec<Column>,
+    words: &Words<'_>,
+) -> (Work, Table) {
+    let mut parts = Vec::new();
+    // How many rows of each input go in, and the widest row.
+    let mut rows = vec![0.0; inputs.len()];
+    let mut widest = (1.0, 1.0);
+    for scan in scans {
+        let table = inputs[scan.table].table;
+        let Some(part) = scan.part(table, words) else {
+            continue;
+        };
+        rows[scan.table] = f64::max(rows[scan.table], part.rows);
+        let each = part.rows.max(1.0);
+        widest.0 = f64::max(widest.0, part.amount.bytes / each);
+        widest.1 = f64::max(widest.1, part.amount.values / each);
+        parts.push(part);
+    }
+    let plan = plan::follow(plan, inputs, words, widest);
+    parts.extend(plan.parts);
+    // Sorting is not another way through the data, but makes the way longer.
+    for part in &mut parts {
+        part.growth.log = part.growth.power > 0 && plan.sorted.contains(&part.growth.power);
+    }
+
+    let largest = (0..inputs.len()).max_by(|one, other| rows[*one].total_cmp(&rows[*other]));
+    let used = inputs.iter().zip(needed).zip(&rows);
+    let used = used.filter(|((_, needed), rows)| !needed.is_empty() || **rows > 0.0);
     let work = Work {
-        rows: inputs.iter().fold(0.0, |sum, (table, _)| sum + table.rows),
-        columns: largest.map_or(0, |table| table.columns.len()),
-        basis: inputs
-            .iter()
-            .map(|(table, _)| table.basis)
+        rows: rows.iter().fold(0.0, |sum, rows| sum + rows),
+        columns: largest.map_or(0, |place| needed[place].len()),
+        basis: used
+            .map(|((input, _), _)| input.table.basis)
             .max()
-            .unwrap_or_default(),
-        parts: plan.parts,
+            .unwrap_or(Basis::Counted),
+        parts,
         open: plan.open,
     };
-    let table = Table {
-        bytes: plan.rows * width(&columns),
-        columns,
-        rows: plan.rows,
-        basis: Basis::Guessed,
-    };
-    Ok((work, table))
-}
 
-fn columns(duckdb: &Connection, from: &str) -> Result<Vec<(String, String)>, Failure> {
-    let columns = duckdb
-        .prepare(&format!(
-            "SELECT column_name, column_type FROM (DESCRIBE {from})"
-        ))?
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .collect::<Result<_, _>>()?;
-    Ok(columns)
-}
-
-/// About how many bytes one row takes when it is unpacked.
-fn width(columns: &[(String, String)]) -> f64 {
-    let width = |kind: &str| match kind {
-        "BOOLEAN" | "TINYINT" | "UTINYINT" => 1.0,
-        "SMALLINT" | "USMALLINT" => 2.0,
-        "INTEGER" | "UINTEGER" | "DATE" | "FLOAT" => 4.0,
-        "HUGEINT" | "UHUGEINT" | "UUID" | "INTERVAL" => 16.0,
-        // Nobody knows how long a text is.
-        _ => 8.0,
-    };
-    columns.iter().map(|(_, kind)| width(kind)).sum()
-}
-
-/// Looks at a file without reading all of it.
-fn look(duckdb: &Connection, source: &Source, from: &str) -> Result<Table, Failure> {
-    if matches!(source, Source::Saved(_)) {
-        let database = from.trim_end_matches(".result").trim_matches('"');
-        let is_table: bool = duckdb.query_row(
-            "SELECT count(*) = 1 FROM duckdb_tables()
-             WHERE database_name = ? AND schema_name = 'main' AND table_name = 'result'",
-            [database],
-            |row| row.get(0),
-        )?;
-        if !is_table {
-            return Err(Failure::new("this saved result is not a table"));
+    let is_whole = plan.fields.len() == columns.len();
+    for (place, column) in columns.iter_mut().enumerate() {
+        let field = match is_whole {
+            true => Some(place),
+            false => find(&plan.fields, &column.name),
+        };
+        if let Some(field) = field {
+            column.stat = plan.fields[field].stat.clone();
+            column.settle();
         }
     }
-    let columns = columns(duckdb, &format!("FROM {from}"))?;
-    let count = || {
-        duckdb.query_row(&format!("SELECT count(*) FROM {from}"), [], |row| {
-            row.get(0)
-        })
-    };
-    let unpacked = |rows: f64| rows * width(&columns);
-    let size = |path: &str| -> Result<u64, Failure> {
-        let file = std::fs::metadata(path).map_err(|error| Failure::new(error.to_string()))?;
-        Ok(file.len())
-    };
-    let (rows, basis, bytes) = match source {
-        Source::Csv(path) => {
-            let bytes = size(path)?;
-            if bytes <= COUNTED {
-                (count()?, Basis::Counted, bytes as f64)
-            } else {
-                let lines = lines(path, bytes).map_err(|error| Failure::new(error.to_string()))?;
-                (lines, Basis::Sampled, bytes as f64)
-            }
-        }
-        Source::Parquet(path) => {
-            // It says at its end how many rows it has.
-            let path = quote(&no_pattern(path));
-            let rows = count()?;
-            let stored: Option<f64> = duckdb.query_row(
-                &format!(
-                    "SELECT sum(total_uncompressed_size)::DOUBLE FROM parquet_metadata({path})"
-                ),
-                [],
-                |row| row.get(0),
-            )?;
-            // Repeated values are stored once, but each counts as work.
-            (
-                rows,
-                Basis::Counted,
-                unpacked(rows).max(stored.unwrap_or(0.0)),
-            )
-        }
-        Source::Saved(path) => {
-            let rows = count()?;
-            let stored = size(&path.to_string_lossy())? as f64;
-            // Empty space in a small file is not work.
-            let stored = if stored > 1e6 { stored } else { 0.0 };
-            (rows, Basis::Counted, unpacked(rows).max(stored))
-        }
-        _ => return Err(Failure::new("this input cannot be judged")),
-    };
-    Ok(Table {
-        columns,
-        rows,
-        basis,
-        bytes,
-    })
-}
-
-/// Estimates how many lines a large file has, from pieces all over it.
-fn lines(path: &str, bytes: u64) -> io::Result<f64> {
-    let mut file = File::open(path)?;
-    let mut piece = Vec::new();
-    let (mut seen, mut ends) = (0_usize, 0_usize);
-    for number in 0..PIECES {
-        // So large a file has room for all pieces next to each other.
-        file.seek(SeekFrom::Start((bytes - PIECE) / (PIECES - 1) * number))?;
-        piece.clear();
-        (&mut file).take(PIECE).read_to_end(&mut piece)?;
-        seen += piece.len();
-        ends += piece.iter().filter(|byte| **byte == b'\n').count();
-    }
-    Ok(bytes as f64 * ends.max(1) as f64 / seen.max(1) as f64)
+    (work, Table::guessed(columns, plan.rows))
 }

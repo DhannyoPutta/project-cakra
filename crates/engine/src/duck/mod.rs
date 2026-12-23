@@ -5,6 +5,8 @@
 //! downloads it once. If one of them breaks it, the others run again alone.
 
 mod child;
+mod guess;
+mod look;
 mod plan;
 mod weigh;
 pub mod worker;
@@ -14,7 +16,7 @@ pub use child::Duck;
 use serde::{Deserialize, Serialize};
 
 use crate::recipe::is_remote;
-use crate::run::{Failure, Job, Source, Step};
+use crate::run::{Failure, Job, JobInput, Source, Step};
 
 /// What the engine asks of a worker: one line of JSON on its standard input.
 #[derive(Serialize, Deserialize)]
@@ -29,20 +31,21 @@ impl Request {
     fn uses_network(&self) -> bool {
         match self {
             Self::RemoteVersion(_) => true,
-            Self::Weigh(_) => false,
+            Self::Weigh(steps) => steps.iter().flat_map(|step| &step.inputs).any(is_on_web),
             Self::Run(jobs) => {
                 let steps = jobs.iter().flat_map(|job| &job.steps);
                 let inputs = jobs.iter().flat_map(|job| &job.inputs);
                 let mut inputs = inputs.chain(steps.flat_map(|step| &step.inputs));
-                inputs.any(|input| match &input.source {
-                    Source::Csv(location) | Source::Parquet(location) => is_remote(location),
-                    Source::Saved(_)
-                    | Source::Step(_)
-                    | Source::Many { .. }
-                    | Source::Values(_) => false,
-                })
+                inputs.any(is_on_web)
             }
         }
+    }
+}
+
+fn is_on_web(input: &JobInput) -> bool {
+    match &input.source {
+        Source::Csv(location) | Source::Parquet(location) => is_remote(location),
+        Source::Saved(_) | Source::Step(_) | Source::Many { .. } | Source::Values(_) => false,
     }
 }
 

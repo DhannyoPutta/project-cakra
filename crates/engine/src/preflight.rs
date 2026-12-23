@@ -22,7 +22,7 @@ pub enum Unknown {
     Python,
     /// Neither does a program.
     Program,
-    /// It reads data from the web.
+    /// It reads data from the web, and nobody has allowed to look there.
     Web,
     /// It reads a file outside the project, which needs the approval of D10.
     Outside,
@@ -50,10 +50,12 @@ pub struct Before<'a> {
 const MOST_WAYS: usize = 16;
 
 /// Looks at the sizes of all data, and at the plan of every query. Without
-/// approval, it stays inside the project folder.
+/// approval, it stays inside the project folder. With `web`, it asks for the
+/// size of files on the web too.
 pub fn look<'a>(
     project: &'a Project,
     approved: Option<&Approved>,
+    web: bool,
     before: Option<Before<'_>>,
     engine: &dyn Engine,
     stop: &AtomicBool,
@@ -63,6 +65,7 @@ pub fn look<'a>(
     let look = Look {
         project,
         is_approved: approved.is_some(),
+        is_web_allowed: approved.is_some() && web,
         before,
     };
     // Those that the engine is asked about, and whose they are.
@@ -144,6 +147,7 @@ fn ways(node: &Node) -> Vec<Node> {
 struct Look<'a> {
     project: &'a Project,
     is_approved: bool,
+    is_web_allowed: bool,
     before: Option<Before<'a>>,
 }
 
@@ -172,7 +176,11 @@ impl Look<'_> {
         let broken = |error: std::io::Error| Unknown::Broken(error.to_string());
         if let Some(location) = self.project.data_location(input) {
             if is_remote(location) {
-                return Err(Unknown::Web);
+                return match (self.is_web_allowed, &format_of(location)[..]) {
+                    (false, _) => Err(Unknown::Web),
+                    (true, "csv") => Ok(Source::Csv(location.to_owned())),
+                    (true, _) => Ok(Source::Parquet(location.to_owned())),
+                };
             }
             let path = self.project.folder.join(location);
             let is_given = self.project.given.contains(&input.node);

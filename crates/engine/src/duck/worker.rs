@@ -501,37 +501,48 @@ fn load_httpfs(duckdb: &Connection) -> Result<(), Failure> {
         })
 }
 
-/// Asks for the file's headers and not its content. The log is the only place
-/// where DuckDB shows the version tag.
-fn remote_version(address: &str) -> Reply {
+/// Makes DuckDB remember what servers answer.
+pub(super) fn open_with_web() -> Result<Connection, Failure> {
     let duckdb = open()?;
     load_httpfs(&duckdb)?;
     duckdb.execute_batch(
         "SET http_timeout = 10; SET http_retries = 1;
          SET redact_http_logs = false; CALL enable_logging('HTTP', storage = 'memory');",
     )?;
+    Ok(duckdb)
+}
+
+/// Asks for the file's headers and not its content. The log is the only place
+/// where DuckDB shows them. Their names are in lowercase.
+pub(super) fn headers(
+    duckdb: &Connection,
+    address: &str,
+) -> Result<BTreeMap<String, String>, Failure> {
     duckdb.query_row("SELECT size FROM read_blob(?)", [address], |_| Ok(()))?;
-    let version = duckdb.query_row(
-        "WITH answers AS (
-             SELECT response.headers AS headers FROM duckdb_logs_parsed('HTTP')
-             WHERE response.status::VARCHAR IN ('OK_200', 'PartialContent_206')
-         ), named AS (
-             SELECT lower(header.key) AS name, header.value AS value
-             FROM answers, unnest(map_entries(headers)) AS _(header)
-         ), found AS (
-             SELECT max(value) FILTER (name = 'etag') AS etag,
-                    max(value) FILTER (name = 'last-modified') AS modified,
-                    max(value) FILTER (name = 'content-length') AS size
-             FROM named
-         )
-         SELECT CASE WHEN etag IS NOT NULL THEN 'etag ' || etag
-                     WHEN modified IS NOT NULL THEN 'modified ' || modified || ', size ' || size
-                END
-         FROM found",
-        [],
-        |row| row.get(0),
-    )?;
-    Ok(version)
+    let headers = duckdb
+        .prepare(
+            "WITH answers AS (
+                 SELECT response.headers AS headers FROM duckdb_logs_parsed('HTTP')
+                 WHERE response.status::VARCHAR IN ('OK_200', 'PartialContent_206')
+             )
+             SELECT lower(header.key), max(header.value)
+             FROM answers, unnest(map_entries(headers)) AS _(header) GROUP BY ALL",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    Ok(headers)
+}
+
+fn remote_version(address: &str) -> Reply {
+    let headers = headers(&open_with_web()?, address)?;
+    let get = |name: &str| headers.get(name);
+    Ok(match (get("etag"), get("last-modified")) {
+        (Some(etag), _) => Some(format!("etag {etag}")),
+        (None, Some(modified)) => {
+            get("content-length").map(|size| format!("modified {modified}, size {size}"))
+        }
+        (None, None) => None,
+    })
 }
 
 pub(super) fn quote(text: &str) -> String {

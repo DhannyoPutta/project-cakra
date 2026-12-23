@@ -1,8 +1,11 @@
 //! `cakrawala preflight`: how heavy a project is, without running it.
 
-use std::fmt::Write;
-use std::net::TcpListener;
+use std::fmt::Write as _;
+use std::io::{BufRead, BufReader, Write as _};
+use std::net::{TcpListener, TcpStream};
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use cakrawala_engine::complexity::{Basis, Work};
@@ -10,7 +13,7 @@ use cakrawala_engine::run::{Engine, Failure, JobInput, Source, Step};
 
 mod common;
 
-use common::{Demo, KEEP_GOING, cakrawala, duck, script};
+use common::{Demo, KEEP_GOING, cakrawala, command, duck, script};
 
 fn step(name: &str, sql: &str, inputs: &[(&str, Source)]) -> Step {
     let inputs = inputs.iter().map(|(name, source)| JobInput {
@@ -95,6 +98,10 @@ fn the_growth_of_a_query_comes_from_its_plan() {
             "O(n log n)",
         ),
         ("SELECT * FROM t ASOF JOIN u ON t.a >= u.a", "O(n log n)"),
+        (
+            "SELECT * FROM u QUALIFY row_number() OVER (PARTITION BY a ORDER BY x) <= 3",
+            "O(n)",
+        ),
         ("SELECT * FROM t x JOIN t y ON x.a <> y.a", "O(n²)"),
         ("SELECT * FROM t, u", "O(n²)"),
         ("SELECT * FROM t JOIN u ON t.a < u.a", "O(n²)"),
@@ -190,21 +197,296 @@ fn a_step_that_cannot_be_weighed_does_not_cost_the_others_their_grade() {
 fn work_is_what_is_read_and_what_is_compared() {
     let (_folder, inputs) = tables();
     let values = |sql: &str| weigh_one(sql, &inputs).amount().values;
-    // Rows times columns, once for each time it is read.
-    assert_eq!(values("SELECT a FROM t"), 3e3);
-    assert_eq!(values("SELECT a FROM t UNION ALL SELECT a FROM t"), 6e3);
+    // Rows times the columns it needs, once for each time it is read.
+    assert_eq!(values("SELECT a FROM t"), 1e3);
+    assert_eq!(values("SELECT a FROM t WHERE b <> 'x'"), 2e3);
+    assert_eq!(values("SELECT a FROM t UNION ALL SELECT a FROM t"), 2e3);
     assert_eq!(values("SELECT * FROM t JOIN u USING (a)"), 3e3 + 10e3);
     // And each pair is as much as the widest row.
     assert_eq!(
         values("SELECT * FROM t x JOIN t y ON x.a <> y.a"),
         6e3 + 3e6
     );
+    assert_eq!(
+        values("SELECT x.a FROM t x JOIN t y ON x.a <> y.a"),
+        2e3 + 1e6
+    );
     assert_eq!(values("SELECT * FROM range(100)"), 100.0);
+    // A file knows how many rows it has, but they still count a little.
+    let counted = weigh_one("SELECT count(*) FROM t", &inputs).amount();
+    assert_eq!((counted.values, counted.bytes), (0.0, 1e3));
 
     let work = weigh_one("SELECT * FROM t JOIN u USING (a)", &inputs);
     assert_eq!(
         (work.rows, work.columns, work.basis),
         (6e3, 2, Basis::Counted)
+    );
+}
+
+/// 100,000 trips in ten parts, in the order of their time.
+fn trips() -> (tempfile::TempDir, String) {
+    let folder = tempfile::tempdir().expect("folder");
+    let file = path(folder.path(), "trips.parquet");
+    duckdb(&format!(
+        "COPY (SELECT TIMESTAMP '2026-01-01' + to_minutes(i::INT) AS time,
+                      (hash(i) % 50)::INT AS zone, hash(i + 1) % 1000 AS driver,
+                      (hash(i + 2) % 10000) / 100 AS fare,
+                      CASE WHEN hash(i + 3) % 20 = 0 THEN 'rainy day' ELSE 'dry day' END AS note,
+                      {{'x': i, 'y': i}} AS place
+               FROM range(100000) _(i)) TO '{file}' (ROW_GROUP_SIZE 10240)"
+    ));
+    (folder, file)
+}
+
+#[test]
+fn only_the_columns_and_rows_that_a_step_needs_count() {
+    let (folder, file) = trips();
+    let inputs = [("t", Source::Parquet(file.clone()))];
+    for (sql, rows, columns) in [
+        ("SELECT sum(fare) FROM t", 100e3, 1),
+        (
+            "SELECT sum(fare) FROM t WHERE zone = 3 AND driver > 5",
+            100e3,
+            3,
+        ),
+        ("SELECT place.x FROM t", 100e3, 1),
+        ("SELECT * EXCLUDE (note) FROM t", 100e3, 5),
+        // The parts that cannot have such a time are left out.
+        ("SELECT fare FROM t WHERE time < '2026-01-05'", 10240.0, 2),
+        ("SELECT fare FROM t WHERE time >= '2026-03-10'", 7840.0, 2),
+        ("SELECT fare FROM t WHERE time > '2030-01-01'", 0.0, 2),
+        (
+            "SELECT fare FROM t WHERE time >= DATE '2026-03-01' - INTERVAL 1 DAY
+             AND time < DATE '2026-03-01'",
+            10240.0,
+            2,
+        ),
+        // It stops when it has enough.
+        ("SELECT zone, fare FROM t LIMIT 10", 2048.0, 2),
+        ("SELECT zone, fare FROM t ORDER BY fare", 100e3, 2),
+    ] {
+        let work = weigh_one(sql, &inputs);
+        assert_eq!((work.rows, work.columns), (rows, columns), "{sql}");
+        assert_eq!(work.amount().values, rows * columns as f64, "{sql}");
+    }
+
+    // A text file has to be read whole, because every line can be the last one
+    // that is needed.
+    let text = path(folder.path(), "trips.csv");
+    duckdb(&format!(
+        "COPY (SELECT * EXCLUDE (place) FROM '{file}') TO '{text}'"
+    ));
+    let bytes = std::fs::metadata(&text).expect("file").len() as f64;
+    let work = weigh_one("SELECT sum(fare) FROM t", &[("t", Source::Csv(text))]);
+    assert_eq!((work.columns, work.amount().bytes), (1, bytes));
+}
+
+/// Asks about a step that reads the result of another one.
+fn rows_of(sql: &str, inputs: &[(&str, Source)]) -> f64 {
+    let all = weigh(&[
+        step("first", sql, inputs),
+        step(
+            "second",
+            "FROM first",
+            &[("first", Source::Step("first".to_owned()))],
+        ),
+    ]);
+    let work = all.into_iter().nth(1).expect("two");
+    work.unwrap_or_else(|error| panic!("{sql}: {}", error.message))
+        .rows
+}
+
+/// The real number of rows comes from DuckDB, so that nobody has to count.
+#[test]
+fn the_size_of_a_result_is_known_before_it_is_there() {
+    let (folder, file) = trips();
+    let zones = path(folder.path(), "zones.csv");
+    duckdb(&format!(
+        "COPY (SELECT i AS zone, 'zone ' || i AS name FROM range(50) _(i)) TO '{zones}'"
+    ));
+    let inputs = [
+        ("t", Source::Parquet(file.clone())),
+        ("z", Source::Csv(zones.clone())),
+    ];
+    let duckdb = duckdb::Connection::open_in_memory().expect("open");
+    let views = format!("CREATE VIEW t AS FROM '{file}'; CREATE VIEW z AS FROM '{zones}'");
+    duckdb.execute_batch(&views).expect("views");
+    let mut wrong = String::new();
+    for sql in [
+        "SELECT zone, count(*) AS n FROM t GROUP BY 1",
+        "SELECT zone, driver, sum(fare) AS fare FROM t GROUP BY ALL",
+        "SELECT hour(time) AS time, count(*) AS n FROM t GROUP BY 1",
+        "SELECT CAST(time AS DATE) AS day, zone, avg(fare) AS fare FROM t GROUP BY ALL",
+        "SELECT date_trunc('week', time) AS week, count(*) AS n FROM t GROUP BY week",
+        "SELECT DISTINCT driver FROM t",
+        "SELECT DISTINCT time FROM t",
+        "SELECT * FROM t WHERE fare > 90",
+        "SELECT * FROM t WHERE fare BETWEEN 10 AND 30 AND zone IN (1, 2, 3)",
+        "SELECT * FROM t WHERE note LIKE '%rain%'",
+        "SELECT * FROM t WHERE note = 'dry day'",
+        "SELECT * FROM t WHERE time >= '2026-02-01' AND time < '2026-02-08'",
+        "SELECT * FROM t JOIN z USING (zone)",
+        "SELECT * FROM t JOIN z USING (zone) WHERE name = 'zone 7'",
+        "SELECT * FROM z LEFT JOIN t USING (zone)",
+        // What has no partner has nothing in the columns of the other table.
+        "SELECT * FROM (SELECT t.zone, z.name FROM t LEFT JOIN (FROM z WHERE zone < 40) z
+             USING (zone)) WHERE name IS NULL",
+        // Many trips of one zone meet many others of it.
+        "SELECT x.driver, y.driver AS other FROM t x JOIN t y USING (zone)",
+        // Trips within five hours of each other, and anything later.
+        "SELECT x.fare FROM t x JOIN t y ON x.zone = y.zone
+             AND y.time BETWEEN x.time AND x.time + INTERVAL 5 HOUR",
+        "SELECT x.fare FROM t x JOIN t y ON x.zone = y.zone AND y.time > x.time",
+        "SELECT * FROM t QUALIFY row_number() OVER (PARTITION BY driver ORDER BY fare) <= 3",
+        "SELECT zone FROM t UNION ALL SELECT zone FROM z",
+        "SELECT * FROM t ORDER BY fare LIMIT 7",
+        "SELECT max(fare) AS most FROM t",
+    ] {
+        let real: f64 = duckdb
+            .query_row(&format!("SELECT count(*) FROM ({sql})"), [], |row| {
+                row.get(0)
+            })
+            .expect(sql);
+        let guessed = rows_of(sql, &inputs);
+        if !(0.5..=2.0).contains(&(guessed / real)) {
+            writeln!(wrong, "{sql}: {guessed}, not {real}").expect("text");
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong}");
+}
+
+/// Nothing of this can be read off the plan, or it is written in an odd way.
+#[test]
+fn what_cannot_be_estimated_does_not_stop_it() {
+    let folder = tempfile::tempdir().expect("folder");
+    let file = path(folder.path(), "odd.parquet");
+    duckdb(&format!(
+        r##"COPY (SELECT i AS "a b", i AS "x""y", 'it''s #1' AS "#1", [i] AS list, NULL AS none,
+                        'nan'::DOUBLE AS nan, 'inf'::DOUBLE AS inf, i::DECIMAL(38, 2) AS money
+                 FROM range(100) _(i)) TO '{file}'"##
+    ));
+    let inputs = [("t", Source::Parquet(file))];
+    for sql in [
+        r#"SELECT "a b", count(*) AS n FROM t GROUP BY 1"#,
+        r##"SELECT "#1", "x""y" FROM t WHERE "#1" = 'it''s #1' AND "x""y" > 5"##,
+        r#"SELECT * FROM t x JOIN t y ON x."a b" = y."a b" AND x."x""y" < y.money"#,
+        "SELECT * FROM t WHERE nan > 5 AND inf < 7 AND none IS NULL AND list = [3]",
+        "SELECT list[1] AS list, struct_pack(a := money) AS s FROM t GROUP BY ALL",
+        "SELECT a + 1 AS b, b AS a FROM (SELECT money AS a, money AS b FROM t)",
+    ] {
+        let rows = rows_of(sql, &inputs);
+        assert!((0.0..=1e4).contains(&rows), "{sql}: {rows}");
+    }
+}
+
+/// Each of these made an estimate far too low or stopped it. The numbers are
+/// what DuckDB really gives.
+#[test]
+fn odd_data_is_not_taken_for_little_data() {
+    let folder = tempfile::tempdir().expect("folder");
+    let place = |name: &str| path(folder.path(), name);
+    let (table, dates, wrong) = (place("t.parquet"), place("dates.csv"), place("wrong.csv"));
+    duckdb(&format!(
+        "COPY (SELECT i AS id, (1900 + hash(i) % 10)::INT AS year, i % 2 AS half,
+                      CASE WHEN i % 2 = 0 THEN '#1' ELSE '#2' END AS tag,
+                      [TIMESTAMP '2026-01-01' + to_seconds(i)] AS times,
+                      (hash(i) % 50 = 0)::INT AS is_rare
+               FROM range(100000) _(i)) TO '{table}';
+         COPY (SELECT i AS id, strftime(DATE '2025-01-01' + (i % 365)::INT, '%d/%m/%Y') AS day
+               FROM range(600000) _(i)) TO '{dates}';
+         COPY (SELECT i AS id, CASE WHEN i = 50000 THEN 'N/A' ELSE i::VARCHAR END AS x
+               FROM range(60000) _(i)) TO '{wrong}'"
+    ));
+    let inputs = [
+        ("t", Source::Parquet(table)),
+        ("dates", Source::Csv(dates)),
+        ("wrong", Source::Csv(wrong)),
+    ];
+    let mut failed = String::new();
+    for (first, second, real) in [
+        (
+            "SELECT year - 1900 AS y FROM t",
+            "FROM first WHERE y = 0",
+            1e4,
+        ),
+        ("SELECT id FROM t WHERE tag = '#1'", "FROM first", 5e4),
+        (
+            "SELECT nullif(half, 1) AS q FROM t",
+            "FROM first WHERE q IS NULL",
+            5e4,
+        ),
+        (
+            "SELECT times, is_rare FROM t",
+            "FROM first WHERE is_rare = 1",
+            2e3,
+        ),
+        ("SELECT id FROM dates GROUP BY id", "FROM first", 6e5),
+        ("SELECT id FROM wrong", "FROM first", 6e4),
+    ] {
+        let from = |name: &str| Source::Step(name.to_owned());
+        let all = weigh(&[
+            step("first", first, &inputs),
+            step("second", second, &[("first", from("first"))]),
+            step("third", "FROM second", &[("second", from("second"))]),
+        ]);
+        let rows = all.into_iter().nth(2).expect("three").map(|work| work.rows);
+        if !rows
+            .as_ref()
+            .is_ok_and(|rows| (0.3..=3.0).contains(&(rows / real)))
+        {
+            writeln!(failed, "{first}; {second}: {rows:?}, not {real}").expect("text");
+        }
+    }
+    assert!(failed.is_empty(), "{failed}");
+}
+
+#[test]
+fn many_terms_do_not_take_long() {
+    let (_folder, [t, _]) = tables();
+    let sum = vec!["a"; 60].join(" + ");
+    let text = vec!["b"; 60].join(" || ");
+    let start = Instant::now();
+    weigh_one(
+        &format!("SELECT {sum} AS s, {text} AS x FROM t GROUP BY ALL"),
+        &[t],
+    );
+    assert!(start.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn a_column_called_rowid_is_a_column() {
+    let folder = tempfile::tempdir().expect("folder");
+    let (few, many) = (
+        path(folder.path(), "few.csv"),
+        path(folder.path(), "many.csv"),
+    );
+    duckdb(&format!(
+        "COPY (SELECT i AS rowid, i AS v FROM range(100) _(i)) TO '{few}';
+         COPY (SELECT i AS rowid, i AS v FROM range(5000) _(i)) TO '{many}'"
+    ));
+    let inputs = [("few", Source::Csv(few)), ("many", Source::Csv(many))];
+    let sql = "SELECT sum(x.v + y.v) AS s FROM few x JOIN many y ON x.rowid = y.rowid";
+    assert_eq!(weigh_one(sql, &inputs).amount().values, 2.0 * 5_100.0);
+}
+
+/// Nobody looks into them, but the file says how large they are.
+#[test]
+fn long_lists_in_a_saved_result_count() {
+    let folder = tempfile::tempdir().expect("folder");
+    let saved = folder.path().join("saved.duckdb");
+    duckdb(&format!(
+        "ATTACH '{}' AS s;
+         CREATE TABLE s.result AS
+         SELECT i AS id, list_transform(range(256), lambda x: hash(x + i)::DOUBLE) AS vector
+         FROM range(2000) _(i); CHECKPOINT s",
+        saved.display()
+    ));
+    let bytes = std::fs::metadata(&saved).expect("file").len() as f64;
+    let work = weigh_one("SELECT vector FROM t", &[("t", Source::Saved(saved))]);
+    assert!(
+        work.amount().bytes > bytes / 2.0,
+        "{:?} of {bytes}",
+        work.amount()
     );
 }
 
@@ -248,7 +530,7 @@ fn a_tiny_file_with_many_rows_is_not_light() {
     let folder = tempfile::tempdir().expect("folder");
     let file = path(folder.path(), "repeated.parquet");
     duckdb(&format!(
-        "COPY (SELECT 1::TINYINT AS a, true AS b FROM range(60000000)) TO '{file}'"
+        "COPY (SELECT 1::TINYINT AS a, true AS b FROM range(120000000)) TO '{file}'"
     ));
     let bytes = std::fs::metadata(&file).expect("file").len();
     assert!(bytes < 1_000_000, "{bytes}");
@@ -284,7 +566,8 @@ fn a_step_is_judged_before_the_one_it_needs_has_run() {
         ),
     ]);
     let rows = |index: usize| all[index].as_ref().expect("known").rows;
-    assert_eq!((rows(0), rows(1), rows(2)), (1e3, 5e3, 1e3));
+    // For its 10 rows, `few` ends after the first ones that DuckDB takes at once.
+    assert_eq!((rows(0), rows(1), rows(2)), (1e3, 2048.0, 1e3));
     // About a million pairs came out of `pairs`, and 10 rows out of `few`.
     assert!((0.9e6..1.1e6).contains(&rows(5)), "{}", rows(5));
     assert_eq!(all[5].as_ref().expect("known").basis, Basis::Guessed);
@@ -335,8 +618,8 @@ fn it_shows_the_grade_the_growth_and_the_heaviest_step() {
         "demo\n\
          \n  Light [O(n²)]\n\
          \n  light                   medium  heavy   extreme\
-         \n  ─●───────●──────────────┼───────┼───────┼───────\
-         \n           similar\n\
+         \n  ●───────●───────────────┼───────┼───────┼───────\
+         \n          similar\n\
          \n  Heaviest: similar, 99% of the 52 kB to go through.\n\
          \nEvery step: cakrawala preflight --all\n"
     );
@@ -345,9 +628,9 @@ fn it_shows_the_grade_the_growth_and_the_heaviest_step() {
         "demo\n\
          \n  Light [O(n²)]\n\
          \n  step     weight  rows  columns  to go through  twice the data    growth\
-         \n  similar  light   100   2        51 kB          4 times the work  [O(n²)]\
-         \n  towns    light   100   2        500 B          2 times the work  [O(n)]\n\
-         \n  data       light  52 kB to go through, 20,600 values\
+         \n  similar  light   100   1        51 kB          4 times the work  [O(n²)]\
+         \n  towns    light   100   1        500 B          2 times the work  [O(n)]\n\
+         \n  data       light  52 kB to go through, 10,300 values\
          \n  structure  light  2 steps, the longest chain is 1\
          \n  external   light  no web files or outside services\
          \n  money      light  nothing that costs money\n"
@@ -540,6 +823,162 @@ fn a_saved_result_cannot_reach_other_files() {
     assert_eq!(message, "this saved result is not a table");
 }
 
+/// What a server can do.
+#[derive(Clone, Copy, PartialEq)]
+enum Server {
+    Parts,
+    /// Also, but it only answers `GET`, as signed links do.
+    PartsWithoutHead,
+    WholeFiles,
+}
+
+/// Serves a folder and counts the bytes that it sends.
+fn serve(folder: &Path, server: Server) -> (String, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let address = format!("http://{}", listener.local_addr().expect("address"));
+    let sent = Arc::new(AtomicUsize::new(0));
+    let (folder, count) = (folder.to_owned(), Arc::clone(&sent));
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let (folder, count) = (folder.clone(), Arc::clone(&count));
+            std::thread::spawn(move || answer(stream.expect("stream"), &folder, server, &count));
+        }
+    });
+    (address, sent)
+}
+
+fn answer(mut stream: TcpStream, folder: &Path, server: Server, count: &AtomicUsize) {
+    let request: Vec<String> = BufReader::new(stream.try_clone().expect("clone"))
+        .lines()
+        .map_while(Result::ok)
+        .take_while(|line| !line.is_empty())
+        .collect();
+    let mut words = request.first().map_or("", |line| line).split(' ');
+    let (is_head, name) = (words.next() == Some("HEAD"), words.next().unwrap_or("/"));
+    let content = std::fs::read(folder.join(&name[1..])).expect(name);
+    let asked = request.iter().find_map(|line| {
+        let line = line.to_lowercase();
+        let (first, last) = line.strip_prefix("range: bytes=")?.split_once('-')?;
+        Some((first.parse::<usize>().ok()?, last.parse::<usize>().ok()?))
+    });
+    let (mut status, mut extra, mut body) = ("200 OK", String::new(), &content[..]);
+    if server != Server::WholeFiles {
+        extra += "Accept-Ranges: bytes\r\n";
+        if let Some((first, last)) = asked {
+            body = &content[first..=last.min(content.len() - 1)];
+            status = "206 Partial Content";
+            extra += &format!("Content-Range: bytes {first}-{last}/{}\r\n", content.len());
+        }
+    }
+    if is_head && server == Server::PartsWithoutHead {
+        (status, body) = ("403 Forbidden", &[]);
+    }
+    let head = format!(
+        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n{extra}\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(head.as_bytes());
+    if !is_head {
+        count.fetch_add(body.len(), Ordering::Relaxed);
+        let _ = stream.write_all(body);
+    }
+}
+
+/// Files that are far larger than what may be fetched of them.
+fn large_files() -> tempfile::TempDir {
+    let folder = tempfile::tempdir().expect("folder");
+    let (table, text) = (
+        path(folder.path(), "t.parquet"),
+        path(folder.path(), "t.csv"),
+    );
+    duckdb(&format!(
+        "CREATE TABLE t AS SELECT i AS id, (hash(i) % 9)::INT AS kind, hash(i + 1) AS a,
+                                  hash(i + 2) AS b, 'some text' AS c FROM range(400000) _(i);
+         COPY t TO '{table}'; COPY t TO '{text}'"
+    ));
+    folder
+}
+
+#[test]
+fn only_a_little_of_a_file_on_the_web_is_fetched() {
+    let folder = large_files();
+    let (address, sent) = serve(folder.path(), Server::Parts);
+    let sql = "SELECT kind, sum(id) AS s FROM t GROUP BY 1";
+    for (source, basis) in [
+        (
+            Source::Parquet(format!("{address}/t.parquet")),
+            Basis::Counted,
+        ),
+        (Source::Csv(format!("{address}/t.csv")), Basis::Sampled),
+    ] {
+        let inputs = [("t", source.clone())];
+        sent.store(0, Ordering::Relaxed);
+        let work = weigh_one(sql, &inputs);
+        let fetched = sent.load(Ordering::Relaxed);
+        assert!(
+            (1..500_000).contains(&fetched),
+            "{source:?}: {fetched} bytes"
+        );
+        assert!((work.rows / 4e5 - 1.0).abs() < 0.1, "{}", work.rows);
+        assert_eq!((work.columns, work.basis), (2, basis));
+        // Nine kinds, although nobody has seen all values.
+        let groups = rows_of(sql, &inputs);
+        assert!((5.0..100.0).contains(&groups), "{groups}");
+    }
+}
+
+/// DuckDB then asks for the first bytes, and gets how many it asked for.
+#[test]
+fn a_signed_link_is_not_taken_for_a_tiny_file() {
+    let folder = large_files();
+    let (address, _) = serve(folder.path(), Server::PartsWithoutHead);
+    let source = Source::Csv(format!("{address}/t.csv"));
+    let work = weigh_one("SELECT id FROM t", &[("t", source)]);
+    assert!((work.rows / 4e5 - 1.0).abs() < 0.1, "{}", work.rows);
+}
+
+#[test]
+fn a_file_is_not_fetched_whole_to_see_how_large_it_is() {
+    let folder = large_files();
+    std::fs::write(folder.path().join("small.csv"), "id\n1\n2\n").expect("write");
+    let (address, sent) = serve(folder.path(), Server::WholeFiles);
+    let ask = |source| weigh(&[step("one", "FROM t", &[("t", source)])]).remove(0);
+    for source in [
+        Source::Parquet(format!("{address}/t.parquet")),
+        Source::Csv(format!("{address}/t.csv")),
+    ] {
+        let message = ask(source).expect_err("too large").message;
+        assert!(message.contains("only sends all of it"), "{message}");
+        assert_eq!(sent.load(Ordering::Relaxed), 0);
+    }
+    let small = ask(Source::Csv(format!("{address}/small.csv")));
+    assert_eq!(small.expect("known").rows, 2.0);
+}
+
+#[test]
+fn a_file_on_the_web_counts_after_approval() {
+    let folder = large_files();
+    let (address, sent) = serve(folder.path(), Server::Parts);
+    let demo = Demo::new(
+        &format!(
+            "[nodes.web]\ndata = \"{address}/t.parquet\"\n\
+             [nodes.far]\ncode = \"far.sql\"\ninputs = [\"web\"]\n"
+        ),
+        &[("far.sql", "SELECT kind, count(*) AS n FROM web GROUP BY 1")],
+    );
+    let before = cakrawala(&demo, &["preflight"], "", false).output;
+    let expected = "Not known yet: far. It reads data from the web, which is not looked up yet.";
+    assert!(before.contains(expected), "{before}");
+    assert_eq!(sent.load(Ordering::Relaxed), 0);
+    let run = cakrawala(&demo, &["run"], "", true);
+    assert_eq!(run.code, Some(0), "{}", run.errors);
+    assert!(
+        run.errors.starts_with("demo  Light [O(n)]\n"),
+        "{}",
+        run.errors
+    );
+}
+
 #[test]
 fn it_asks_no_server_without_approval() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
@@ -560,4 +999,22 @@ fn it_asks_no_server_without_approval() {
     assert_eq!(ended.code, Some(0), "{}", ended.errors);
     let asked = listener.accept().map(|(_, from)| from);
     assert!(asked.is_err(), "{asked:?}");
+}
+
+/// What needs no approval is judged anyway.
+#[test]
+fn not_finding_the_approvals_does_not_stop_it() {
+    let demo = Demo::new(
+        "[nodes.web]\ndata = \"http://127.0.0.1:1/t.csv\"\n\
+         [nodes.near]\ncode = \"near.sql\"\ninputs = [\"t\"]\n\
+         [nodes.t]\ndata = \"t.csv\"\n",
+        &[("near.sql", "FROM t"), ("t.csv", "a\n1\n")],
+    );
+    let mut started = command(&demo, &["preflight"], false);
+    let ended = started
+        .env("CAKRAWALA_HOME", "home")
+        .output()
+        .expect("start");
+    let shown = String::from_utf8_lossy(&ended.stdout);
+    assert!(shown.contains("Light"), "{shown}{ended:?}");
 }

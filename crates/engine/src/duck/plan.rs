@@ -1,11 +1,13 @@
-//! Works out how much a query has to do from DuckDB's plan for it. DuckDB makes
-//! that plan without running anything.
+//! Works out how much a query has to do from DuckDB's plans for it. DuckDB makes
+//! those without running anything.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::guess::{Field, Guess, Words, combined, find, is_less, thin, uses};
+use super::look::{Stat, Table};
 use crate::complexity::{Amount, Growth, Open, Part};
 
 /// The function behind our stand-ins for the tables of a query. The SQL of a
@@ -15,19 +17,12 @@ pub(crate) const STAND_IN: &str = "repeat_row";
 /// More than any computer can go through. Keeps the numbers finite.
 const MOST: f64 = 1e30;
 
-/// One table that a query reads.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Table {
-    /// How many rows its stand-in has. Different for each, to tell them apart.
-    pub stand_in: u64,
-    pub rows: f64,
-    pub columns: usize,
-    pub bytes: f64,
-}
+/// DuckDB works on this many rows at a time.
+const AT_ONCE: f64 = 2_048.0;
 
 /// One operation, with those that it gets its rows from.
 #[derive(Deserialize)]
-struct Operation {
+pub(super) struct Operation {
     name: String,
     #[serde(default)]
     children: Vec<Operation>,
@@ -40,68 +35,311 @@ impl Operation {
         self.extra_info.get(name)?.as_str()
     }
 
+    /// One text is there as it is, and several are a list.
+    fn list(&self, name: &str) -> Vec<&str> {
+        match self.extra_info.get(name) {
+            Some(Value::String(one)) if !one.is_empty() => vec![one],
+            Some(Value::Array(many)) => many.iter().filter_map(Value::as_str).collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// DuckDB also says 0 where it does not know.
     fn estimate(&self) -> Option<f64> {
         let rows: f64 = self.text("Estimated Cardinality")?.parse().ok()?;
         (rows > 0.0).then_some(rows)
     }
+
+    fn limit(&self) -> Option<f64> {
+        let number = |name| self.text(name)?.parse::<f64>().ok();
+        let limit = number("Top").or_else(|| number("Limit"))?;
+        Some(limit + number("Offset").unwrap_or(0.0))
+    }
 }
 
-#[derive(Debug)]
-pub(crate) struct Plan {
+/// Reads what `EXPLAIN (FORMAT json)` gave.
+pub(super) fn parse(json: &str) -> Result<Vec<Operation>, serde_json::Error> {
+    let mut deserializer = serde_json::Deserializer::from_str(json);
+    deserializer.disable_recursion_limit();
+    Vec::deserialize(&mut deserializer)
+}
+
+/// One time that a query goes through one of its tables.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Scan {
+    /// The position of the table.
+    pub table: usize,
+    /// The positions of the columns that it needs.
+    pub columns: BTreeSet<usize>,
+    filters: Vec<String>,
+    /// It ends as soon as this many rows are through the filters.
+    enough: Option<f64>,
+    /// It only looks up the other columns of rows that another scan has found.
+    /// DuckDB does this for files where it can go straight to a row.
+    looks_up: bool,
+    /// It finds rows for a scan that looks them up.
+    finds: bool,
+}
+
+/// Finds out what a query reads, from its plan over empty tables. `names` are
+/// those of the tables, with their columns.
+pub(super) fn scans(plan: &[Operation], names: &[(&str, &Table)], words: &Words<'_>) -> Vec<Scan> {
+    let mut found = Vec::new();
+    for operation in plan {
+        find_scans(operation, &Scan::default(), names, words, &mut found);
+    }
+    found
+}
+
+fn find_scans(
+    operation: &Operation,
+    above: &Scan,
+    names: &[(&str, &Table)],
+    words: &Words<'_>,
+    found: &mut Vec<Scan>,
+) {
+    let mut scan = above.clone();
+    match &operation.name[..] {
+        "LIMIT" | "STREAMING_LIMIT" => {
+            let limit = operation.limit().unwrap_or(f64::INFINITY);
+            scan.enough = Some(scan.enough.unwrap_or(f64::INFINITY).min(limit));
+        }
+        "PROJECTION" => {}
+        "FILTER" => {
+            let text = operation.text("Expression");
+            scan.filters.extend(text.map(str::to_owned));
+        }
+        "SEQ_SCAN" => {
+            let table = operation.text("Table").unwrap_or_default();
+            // In quotation marks if it is a word of SQL too.
+            let table = table
+                .rsplit('.')
+                .next()
+                .unwrap_or_default()
+                .trim_matches('"');
+            let Some(place) = names.iter().position(|(name, _)| *name == table) else {
+                return;
+            };
+            let mut need = |name: &str| {
+                let columns = &names[place].1.columns;
+                let is_it = |name: &str| {
+                    let mut all = columns.iter();
+                    all.position(|column| column.name.eq_ignore_ascii_case(name))
+                };
+                // Only a part of a struct is there as `column.part`.
+                let whole = || {
+                    name.match_indices('.')
+                        .find_map(|(at, _)| is_it(&name[..at]))
+                };
+                scan.columns.extend(is_it(name).or_else(whole));
+            };
+            for column in operation.list("Projections") {
+                need(column);
+            }
+            let filters = operation.list("Filters");
+            for filter in &filters {
+                if let Some(tree) = words.read(filter) {
+                    uses(&tree, &mut |parts| need(&parts.join(".")));
+                }
+            }
+            scan.table = place;
+            scan.filters.extend(filters.into_iter().map(str::to_owned));
+            found.push(scan);
+            return;
+        }
+        name => {
+            let (looks_up, finds) = (scan.looks_up, scan.finds);
+            scan = Scan::default();
+            let conditions = operation.list("Conditions");
+            // DuckDB looks rows up by their number, unless a table has a column
+            // with that name.
+            let mut columns = names.iter().flat_map(|(_, table)| &table.columns);
+            let is_column = columns.any(|column| column.name.eq_ignore_ascii_case("rowid"));
+            if name == "HASH_JOIN" && conditions == ["rowid = rowid"] && !is_column {
+                let [first, second] = &operation.children[..] else {
+                    return;
+                };
+                let limit = second.first_limit();
+                let first_scan = Scan {
+                    looks_up: true,
+                    enough: limit,
+                    ..Scan::default()
+                };
+                find_scans(first, &first_scan, names, words, found);
+                scan.finds = true;
+                find_scans(second, &scan, names, words, found);
+                return;
+            }
+            // What is below them still belongs to the same search.
+            (scan.looks_up, scan.finds) = (looks_up, finds);
+        }
+    }
+    for child in &operation.children {
+        find_scans(child, &scan, names, words, found);
+    }
+}
+
+impl Operation {
+    fn first_limit(&self) -> Option<f64> {
+        let below = || self.children.iter().find_map(Self::first_limit);
+        self.limit().or_else(below)
+    }
+}
+
+impl Scan {
+    /// How much this goes through.
+    pub fn part(&self, table: &Table, words: &Words<'_>) -> Option<Part> {
+        let is_text = table.whole.is_some();
+        // A text file is read once, with everything that is needed.
+        if is_text && self.finds {
+            return None;
+        }
+        let fields = fields(table);
+        let guess = Guess {
+            words,
+            fields: &fields,
+            rows: table.rows,
+        };
+        let kept = guess.filter(self.filters.iter().map(|text| &text[..]));
+        let is_needed = |ranges: &HashMap<usize, (f64, f64)>| {
+            kept.bounds.iter().all(|(column, (low, high))| {
+                let range = ranges.get(column);
+                range.is_none_or(|(first, last)| first <= high && last >= low)
+            })
+        };
+        let mut rows = match table.groups.is_empty() {
+            true => table.rows,
+            false => {
+                let needed = table.groups.iter().filter(|group| is_needed(&group.ranges));
+                needed.fold(0.0, |sum, group| sum + group.rows)
+            }
+        };
+        match self.enough {
+            Some(enough) if self.looks_up && !is_text => rows = rows.min(enough.max(AT_ONCE)),
+            Some(enough) if !self.looks_up => {
+                rows = rows.min((enough / kept.part.max(1e-9)).max(AT_ONCE));
+            }
+            _ => {}
+        }
+        let columns = self.columns.iter().map(|place| &table.columns[*place]);
+        let width: f64 = columns.map(super::look::Column::width).sum();
+        let bytes = match table.whole {
+            // Every line has to be read to find the next one.
+            Some(whole) if table.rows > 0.0 => whole * rows / table.rows,
+            Some(whole) => whole,
+            // Even without any column, the rows are counted.
+            None => rows * width.max(1.0),
+        };
+        Some(Part {
+            amount: Amount {
+                bytes: bytes.min(MOST),
+                values: (rows * self.columns.len() as f64).min(MOST),
+            },
+            growth: Growth {
+                power: 1,
+                log: false,
+            },
+            rows,
+        })
+    }
+}
+
+fn fields(table: &Table) -> Vec<Field> {
+    let columns = table.columns.iter();
+    let fields = columns.map(|column| Field {
+        name: column.name.clone(),
+        stat: Stat {
+            bytes: Some(column.width()),
+            ..column.stat.clone()
+        },
+        is_new: false,
+    });
+    fields.collect()
+}
+
+/// One table that a query reads.
+pub(super) struct Input<'a> {
+    /// How many rows its stand-in has. Different for each, to tell them apart.
+    pub stand_in: u64,
+    pub table: &'a Table,
+}
+
+pub(super) struct Plan {
+    /// What it does besides reading.
     pub parts: Vec<Part>,
     pub open: Option<Open>,
-    /// An estimate of how many rows come out.
+    /// What comes out.
     pub rows: f64,
+    pub fields: Vec<Field>,
+    /// The powers of `n` rows that are sorted somewhere.
+    pub sorted: Vec<u32>,
 }
 
 /// What comes out of one operation.
-#[derive(Clone, Copy)]
+#[derive(Clone, Default)]
 struct Rows {
     count: f64,
     /// How `count` grows with the data. 0 for one row, or for a fixed number.
     power: u32,
+    /// What DuckDB thinks `count` is.
+    theirs: Option<f64>,
+    fields: Vec<Field>,
 }
 
 struct Reader<'a> {
-    tables: &'a [Table],
+    inputs: &'a [Input<'a>],
+    words: &'a Words<'a>,
+    /// The size and the number of columns of the widest row that is read.
+    widest: (f64, f64),
     plan: Plan,
-    /// The powers of `n` rows that are sorted somewhere.
-    sorted: Vec<u32>,
     /// What each `WITH` gives, by its number.
     with: HashMap<String, Rows>,
 }
 
-/// Reads what `EXPLAIN (FORMAT json)` gave.
-pub(crate) fn read(json: &str, tables: &[Table]) -> Result<Plan, serde_json::Error> {
-    let mut deserializer = serde_json::Deserializer::from_str(json);
-    deserializer.disable_recursion_limit();
-    let operations = Vec::<Operation>::deserialize(&mut deserializer)?;
+/// Follows the rows through a plan, from the tables to the result.
+pub(super) fn follow(
+    plan: &[Operation],
+    inputs: &[Input<'_>],
+    words: &Words<'_>,
+    widest: (f64, f64),
+) -> Plan {
     let mut reader = Reader {
-        tables,
+        inputs,
+        words,
+        widest,
         plan: Plan {
             parts: Vec::new(),
             open: None,
             rows: 1.0,
+            fields: Vec::new(),
+            sorted: Vec::new(),
         },
-        sorted: Vec::new(),
         with: HashMap::new(),
     };
-    for operation in &operations {
-        reader.plan.rows = reader.follow(operation).count;
+    for operation in plan {
+        let rows = reader.follow(operation);
+        (reader.plan.rows, reader.plan.fields) = (rows.count, rows.fields);
     }
-    let Reader {
-        mut plan, sorted, ..
-    } = reader;
-    // Sorting is not another way through the data, but makes the way longer.
-    for part in &mut plan.parts {
-        part.growth.log = part.growth.power > 0 && sorted.contains(&part.growth.power);
-    }
-    Ok(plan)
+    reader.plan
 }
 
 impl Reader<'_> {
+    fn guess<'b>(&'b self, rows: &'b Rows) -> Guess<'b> {
+        Guess {
+            words: self.words,
+            fields: &rows.fields,
+            rows: rows.count,
+        }
+    }
+
     fn follow(&mut self, operation: &Operation) -> Rows {
+        let mut rows = self.after(operation);
+        rows.count = rows.count.clamp(0.0, MOST);
+        rows.theirs = operation.estimate();
+        rows
+    }
+
+    fn after(&mut self, operation: &Operation) -> Rows {
         let name = &operation.name[..];
         // The first part of a `WITH` has to be known before the second.
         let mut children = Vec::new();
@@ -111,81 +349,131 @@ impl Reader<'_> {
                 && position == 0
                 && let Some(number) = operation.text("Table Index")
             {
-                self.with.insert(number.to_owned(), rows);
+                self.with.insert(number.to_owned(), rows.clone());
             }
             children.push(rows);
         }
         let most = children.iter().map(|rows| rows.count).fold(0.0, f64::max);
         let power = children.iter().map(|rows| rows.power).max().unwrap_or(0);
-        let or = |other: f64| operation.estimate().unwrap_or(other).min(MOST);
+        // How many rows DuckDB expects, if as many go in as we expect.
+        let or = |other: f64| {
+            let theirs = children
+                .iter()
+                .map(|rows| rows.theirs.unwrap_or(rows.count));
+            let theirs = theirs.fold(0.0, f64::max);
+            let ours = if theirs > 0.0 { most / theirs } else { 1.0 };
+            operation.estimate().map_or(other, |rows| rows * ours)
+        };
 
         match name {
             _ if name.eq_ignore_ascii_case(STAND_IN) => self.table(operation),
+            "PROJECTION" if children.len() == 1 => {
+                let guess = self.guess(&children[0]);
+                let items = operation.list("Projections");
+                let fields = items.into_iter().map(|item| guess.item(item));
+                Rows {
+                    fields: fields.collect(),
+                    ..children[0].clone()
+                }
+            }
+            "FILTER" if children.len() == 1 => {
+                let guess = self.guess(&children[0]);
+                let kept = guess.filter(operation.text("Expression").into_iter());
+                let count = guess.rows * kept.part;
+                Rows {
+                    count,
+                    power,
+                    theirs: None,
+                    fields: guess.after(&kept, count),
+                }
+            }
+            name if name.ends_with("GROUP_BY") && children.len() == 1 => {
+                self.groups(operation, &children[0], or(most))
+            }
+            "HASH_JOIN" if children.len() == 2 => self.join(operation, &children, power),
             // They take each row on one side with each row on the other. For
             // `<` and `>` DuckDB sorts first, but as many rows can come out.
             "NESTED_LOOP_JOIN"
             | "BLOCKWISE_NL_JOIN"
             | "CROSS_PRODUCT"
             | "PIECEWISE_MERGE_JOIN"
-            | "IE_JOIN" => {
-                let pairs = children.iter().map(|rows| rows.count).product::<f64>();
-                let power = children.iter().map(|rows| rows.power).sum();
+            | "IE_JOIN"
+                if children.len() == 2 =>
+            {
+                let pairs = children[0].count * children[1].count;
                 // One row on one side only adds a column to the other. A table
                 // with one row today can have more tomorrow.
                 let is_one = |rows: &Rows| rows.power == 0 && rows.count <= 1.0;
+                let power = children.iter().map(|rows| rows.power).sum();
                 if !children.iter().any(is_one) {
-                    self.pairs(pairs.min(MOST), power, most);
+                    self.pairs(pairs, power, most);
                 }
-                let one_side = ["SEMI", "ANTI", "MARK", "SINGLE"];
-                let is_filter = operation
-                    .text("Join Type")
-                    .is_some_and(|kind| one_side.contains(&kind));
-                match is_filter {
-                    true => Rows {
-                        count: or(children[0].count),
-                        power: children[0].power,
-                    },
-                    false => Rows {
-                        count: or(pairs),
-                        power,
-                    },
+                self.join(operation, &children, power)
+            }
+            "ORDER_BY" => {
+                self.plan.sorted.push(power);
+                children.into_iter().next().unwrap_or_default()
+            }
+            "WINDOW" | "STREAMING_WINDOW" if children.len() == 1 => {
+                if name == "WINDOW" {
+                    self.plan.sorted.push(power);
+                }
+                let guess = self.guess(&children[0]);
+                let mut fields = children[0].fields.clone();
+                let items = operation.list("Projections");
+                fields.extend(items.into_iter().map(|item| window(&guess, item)));
+                Rows {
+                    fields,
+                    ..children[0].clone()
                 }
             }
-            "ORDER_BY" | "WINDOW" | "ASOF_JOIN" => {
-                self.sorted.push(power);
+            "ASOF_JOIN" => {
+                self.plan.sorted.push(power);
                 Rows {
-                    count: or(most),
+                    count: children.first().map_or(most, |rows| rows.count),
                     power,
+                    theirs: None,
+                    fields: together(&children),
                 }
             }
             "UNGROUPED_AGGREGATE" => Rows {
                 count: 1.0,
-                power: 0,
+                fields: operation
+                    .list("Aggregates")
+                    .into_iter()
+                    .map(single)
+                    .collect(),
+                ..Rows::default()
             },
             "TOP_N" | "LIMIT" | "STREAMING_LIMIT" => {
-                let limit = operation.text("Top").or_else(|| operation.text("Limit"));
-                match limit.and_then(|limit| limit.parse::<f64>().ok()) {
-                    Some(limit) => Rows {
-                        count: limit.min(most),
-                        power: 0,
-                    },
-                    None => Rows { count: most, power },
+                let child = children.into_iter().next().unwrap_or_default();
+                match operation.limit() {
+                    Some(limit) => {
+                        let count = limit.min(child.count);
+                        Rows {
+                            count,
+                            power: 0,
+                            theirs: None,
+                            fields: thin(&child.fields, child.count, count),
+                        }
+                    }
+                    None => child,
                 }
             }
             "UNION" => Rows {
-                count: or(children.iter().map(|rows| rows.count).sum()),
+                count: children.iter().map(|rows| rows.count).sum(),
                 power,
+                theirs: None,
+                fields: either(&children),
             },
-            "EMPTY_RESULT" => Rows {
-                count: 0.0,
-                power: 0,
-            },
-            "CTE" => *children.last().unwrap_or(&Rows { count: 1.0, power }),
+            "EMPTY_RESULT" => Rows::default(),
+            "CTE" => children.pop().unwrap_or_default(),
             "CTE_SCAN" => {
                 let known = operation.text("CTE Index").and_then(|n| self.with.get(n));
-                known.copied().unwrap_or(Rows {
+                known.cloned().unwrap_or(Rows {
                     count: or(1.0),
                     power: 1,
+                    ..Rows::default()
                 })
             }
             // Nobody knows how many rounds it takes.
@@ -194,6 +482,16 @@ impl Reader<'_> {
                 Rows {
                     count: or(most.max(1.0)),
                     power: 1,
+                    ..Rows::default()
+                }
+            }
+            // The first few rows of each group come out as one list.
+            "UNNEST" if first_few(&children).is_some() => {
+                let child = children.into_iter().next().unwrap_or_default();
+                let few = first_few(std::slice::from_ref(&child)).unwrap_or(1.0);
+                Rows {
+                    count: child.count * few,
+                    ..child
                 }
             }
             // Such as `unnest(x)` or `range(t.x)`, once for each row.
@@ -202,11 +500,19 @@ impl Reader<'_> {
                 Rows {
                     count: or(most),
                     power,
+                    theirs: None,
+                    fields: together(&children),
                 }
             }
+            // Rows that another part of the plan has already.
+            "DELIM_SCAN" => Rows {
+                count: or(1.0),
+                power: 1,
+                ..Rows::default()
+            },
             // Rows that the query makes itself, such as with `range`.
             _ if children.is_empty() => {
-                let count = or(1.0);
+                let count = or(1.0).min(MOST);
                 if count > 1.0 {
                     self.plan.parts.push(Part {
                         amount: Amount {
@@ -217,61 +523,367 @@ impl Reader<'_> {
                         rows: count,
                     });
                 }
-                Rows { count, power: 0 }
+                Rows {
+                    count,
+                    ..Rows::default()
+                }
             }
             _ => Rows {
                 count: or(most),
                 power,
+                theirs: None,
+                fields: together(&children),
             },
         }
     }
 
-    /// Reading a table counts whole, also when only a part is needed.
     fn table(&mut self, operation: &Operation) -> Rows {
         let estimate = operation.estimate();
-        let mut tables = self.tables.iter();
-        let found = tables.find(|table| Some(table.stand_in as f64) == estimate);
+        let mut inputs = self.inputs.iter();
+        let found = inputs.find(|input| Some(input.stand_in as f64) == estimate);
         // DuckDB sometimes leaves the number out, for example for a sample.
         let largest = || {
-            self.tables
-                .iter()
-                .max_by(|one, other| one.bytes.total_cmp(&other.bytes))
+            let inputs = self.inputs.iter();
+            inputs.max_by(|one, other| one.table.rows.total_cmp(&other.table.rows))
         };
-        let Some(table) = found.or_else(largest) else {
-            return Rows {
-                count: 1.0,
-                power: 0,
-            };
+        let Some(input) = found.or_else(largest) else {
+            return Rows::default();
         };
-        self.plan.parts.push(Part {
-            amount: Amount {
-                bytes: table.bytes.min(MOST),
-                values: (table.rows * table.columns as f64).min(MOST),
-            },
-            growth: Growth {
-                power: 1,
-                log: false,
-            },
-            rows: table.rows,
-        });
         Rows {
-            count: table.rows,
+            count: input.table.rows,
             power: 1,
+            theirs: None,
+            fields: fields(input.table),
         }
+    }
+
+    /// One row for each different combination.
+    fn groups(&self, operation: &Operation, child: &Rows, theirs: f64) -> Rows {
+        let guess = self.guess(child);
+        let groups = operation.list("Groups");
+        let mut fields: Vec<Field> = groups.iter().map(|item| guess.item(item)).collect();
+        let known = combined(fields.iter().map(|field| field.stat.distinct), child.count);
+        let count = known.unwrap_or(theirs).min(child.count);
+        for field in &mut fields {
+            // A single one is there once.
+            if groups.len() == 1 {
+                field.stat.distinct = Some(count);
+            }
+            field.stat.is_even = true;
+        }
+        let sums = operation.list("Aggregates").into_iter();
+        fields.extend(sums.map(|item| {
+            if let Some(few) = few(item) {
+                // `arg_min(row, by, 3)`: a list of three rows.
+                return Field {
+                    name: FEW.to_owned(),
+                    stat: guess.item(few).stat,
+                    is_new: true,
+                };
+            }
+            let kept = ["min(", "max(", "first(", "any_value(", "mode("];
+            let inner = kept.iter().find_map(|name| item.strip_prefix(name));
+            let inner = inner.map(|inner| guess.item(inner.trim_end_matches(')')).stat);
+            let stat = inner.unwrap_or_default();
+            Field {
+                name: item.to_owned(),
+                stat: Stat {
+                    distinct: Some(stat.distinct.unwrap_or(count).min(count.max(1.0))),
+                    is_even: true,
+                    ..stat
+                },
+                is_new: true,
+            }
+        }));
+        Rows {
+            count,
+            power: child.power,
+            theirs: None,
+            fields,
+        }
+    }
+
+    fn join(&mut self, operation: &Operation, children: &[Rows], power: u32) -> Rows {
+        let [left, right] = children else {
+            return Rows::default();
+        };
+        // What is left after `=`, and after all other conditions.
+        let (mut same, mut others) = (1.0, 1.0);
+        let (mut lefts, mut rights) = (Vec::new(), Vec::new());
+        let mut keys = Vec::new();
+        let mut ranges: Vec<((usize, usize), f64)> = Vec::new();
+        for condition in operation.list("Conditions") {
+            let Some(condition) = self.condition(condition, left, right) else {
+                // Rather too many rows than too few.
+                continue;
+            };
+            if !condition.is_equal {
+                let both = condition.columns.0.zip(condition.columns.1);
+                let earlier = ranges
+                    .iter_mut()
+                    .find(|(columns, _)| both == Some(*columns));
+                match earlier {
+                    // `a >= b` and `a <= b + 5`: what is above the one and what
+                    // is above the other overlap.
+                    Some((_, kept)) => *kept = (*kept + condition.kept - 1.0).max(1e-6),
+                    None if both.is_some() => ranges.extend(both.map(|it| (it, condition.kept))),
+                    None => others *= condition.kept,
+                }
+            } else {
+                same *= condition.kept;
+                lefts.push(Some(condition.left.min(left.count.max(1.0))));
+                rights.push(Some(condition.right.min(right.count.max(1.0))));
+                keys.push(condition);
+            }
+        }
+        let (mut lefts_all, mut rights_all) = (1.0, 1.0);
+        if !keys.is_empty() {
+            lefts_all = combined(lefts.into_iter(), left.count).unwrap_or(1.0);
+            rights_all = combined(rights.into_iter(), right.count).unwrap_or(1.0);
+            // Several columns together often say no more than one of them.
+            let least = 1.0 / f64::max(lefts_all, rights_all).max(1.0);
+            if keys.len() > 1 {
+                same = f64::max(same, least);
+            }
+        }
+        others *= ranges.iter().map(|(_, kept)| kept).product::<f64>();
+        let inner = left.count * right.count * same * others;
+        let found = (rights_all / lefts_all).min(1.0);
+        let join = operation.text("Join Type").unwrap_or("INNER");
+        let (count, from) = match join {
+            "SEMI" => (left.count * found, vec![left]),
+            "ANTI" => (left.count * (1.0 - found).max(0.1), vec![left]),
+            "RIGHT_SEMI" => (right.count * (lefts_all / rights_all).min(1.0), vec![right]),
+            "RIGHT_ANTI" => (
+                right.count * (1.0 - lefts_all / rights_all).max(0.1),
+                vec![right],
+            ),
+            "MARK" | "SINGLE" => (left.count, vec![left]),
+            "LEFT" => (inner.max(left.count), vec![left, right]),
+            "RIGHT" => (inner.max(right.count), vec![left, right]),
+            "FULL" | "OUTER" => (inner.max(left.count).max(right.count), vec![left, right]),
+            _ => (inner, vec![left, right]),
+        };
+        // Rows that find none on the other side are there with nothing from it.
+        let alone = |rows: f64, found: f64| rows * (1.0 - found.min(1.0)).max(0.1) / count.max(1.0);
+        let (left_less, right_less) = (
+            alone(right.count, lefts_all / rights_all),
+            alone(left.count, rights_all / lefts_all),
+        );
+        let missing = match join {
+            "LEFT" => [0.0, right_less],
+            "RIGHT" => [left_less, 0.0],
+            "FULL" | "OUTER" => [left_less, right_less],
+            _ => [0.0, 0.0],
+        };
+        let mut fields = Vec::new();
+        for (side, missing) in from.iter().zip(missing) {
+            let mut theirs = thin(&side.fields, side.count, count.min(side.count));
+            for field in &mut theirs {
+                let empty = &mut field.stat.empty;
+                *empty = empty.map(|empty| (empty + missing).min(1.0));
+            }
+            fields.extend(theirs);
+        }
+        if from.len() == 2 {
+            for key in &keys {
+                let places = [
+                    key.places.0,
+                    key.places.1.map(|place| place + left.fields.len()),
+                ];
+                for place in places.into_iter().flatten() {
+                    let stat = &mut fields[place].stat;
+                    let least = key.left.min(key.right);
+                    stat.distinct = stat.distinct.map(|all| all.min(least));
+                }
+            }
+        }
+        let is_all_with_all = operation.name != "HASH_JOIN";
+        if !is_all_with_all && count > left.count + right.count {
+            let (bytes, columns) = self.widest;
+            self.plan.parts.push(Part {
+                amount: Amount {
+                    bytes: (count * bytes).min(MOST),
+                    values: (count * columns).min(MOST),
+                },
+                growth: Growth { power, log: false },
+                rows: left.count.max(right.count),
+            });
+        }
+        let is_filter = from.len() == 1 && is_all_with_all;
+        Rows {
+            count,
+            power: if is_filter { from[0].power } else { power },
+            theirs: None,
+            fields,
+        }
+    }
+
+    fn condition(&self, text: &str, left: &Rows, right: &Rows) -> Option<Condition> {
+        let (ours, theirs) = (self.guess(left), self.guess(right));
+        let tree = self.words.read(text);
+        let (kind, sides) = match &tree {
+            Some(tree) if tree["class"] == "COMPARISON" => (
+                tree["type"].as_str().unwrap_or_default(),
+                (ours.side(&tree["left"]), theirs.side(&tree["right"])),
+            ),
+            // DuckDB writes names as they are, also those with a space.
+            _ => {
+                let (one, other) = text.split_once(" = ")?;
+                let side =
+                    |guess: &Guess<'_>, name| (guess.item(name).stat, find(guess.fields, name));
+                ("COMPARE_EQUAL", (side(&ours, one), side(&theirs, other)))
+            }
+        };
+        let ((one, left_place), (other, right_place)) = sides;
+        // If nothing is known, one of the two is taken for a list in which each
+        // value is there once.
+        let unknown = left.count.min(right.count).max(1.0);
+        let distinct = |stat: &Stat| stat.distinct.unwrap_or(unknown).max(1.0);
+        let (many, others) = (distinct(&one), distinct(&other));
+        let usual = 1.0 / many.max(others);
+        let is_equal = kind == "COMPARE_EQUAL" || kind == "COMPARE_NOT_DISTINCT_FROM";
+        let kept = match kind {
+            _ if is_equal => {
+                // Values that are common on both sides meet more often. In a list
+                // with each value once, nothing is common.
+                let is_list = many >= 0.9 * left.count || others >= 0.9 * right.count;
+                let met = || self.words.meet(&one, &other);
+                if is_list {
+                    usual
+                } else {
+                    met().unwrap_or(usual)
+                }
+            }
+            "COMPARE_NOTEQUAL" | "COMPARE_DISTINCT_FROM" => 1.0 - usual,
+            _ => match one.points.as_deref().zip(other.points.as_deref()) {
+                Some((one, other)) if kind.starts_with("COMPARE_LESS") => is_less(one, other),
+                Some((one, other)) if kind.starts_with("COMPARE_GREATER") => is_less(other, one),
+                _ => 0.5,
+            },
+        };
+        let base = |guess: &Guess<'_>, side: &str| guess.base(&tree.as_deref()?[side]);
+        Some(Condition {
+            kept,
+            is_equal,
+            left: many,
+            right: others,
+            places: (left_place, right_place),
+            columns: (base(&ours, "left"), base(&theirs, "right")),
+        })
     }
 
     /// Each pair is as much to look at as a row of the widest table.
     fn pairs(&mut self, pairs: f64, power: u32, rows: f64) {
-        let tables = || self.tables.iter().filter(|table| table.rows > 0.0);
-        let bytes = tables().map(|table| table.bytes / table.rows);
-        let columns = tables().map(|table| table.columns).max().unwrap_or(1);
+        let (bytes, columns) = self.widest;
         self.plan.parts.push(Part {
             amount: Amount {
-                bytes: (pairs * bytes.fold(1.0, f64::max)).min(MOST),
-                values: (pairs * columns as f64).min(MOST),
+                bytes: (pairs * bytes).min(MOST),
+                values: (pairs * columns).min(MOST),
             },
             growth: Growth { power, log: false },
             rows,
         });
+    }
+}
+
+/// One thing that has to be true for two rows to be joined.
+struct Condition {
+    /// Which part of all pairs it is true for.
+    kept: f64,
+    is_equal: bool,
+    /// How many different values each side has.
+    left: f64,
+    right: f64,
+    places: (Option<usize>, Option<usize>),
+    /// The column behind each side, also inside of an expression.
+    columns: (Option<usize>, Option<usize>),
+}
+
+/// Stands for a list with the first rows of a group. What is known about it is
+/// how many.
+const FEW: &str = "the first few";
+
+/// The last argument of `arg_min(row, by, how many)`.
+fn few(item: &str) -> Option<&str> {
+    let is_it = item.starts_with("arg_min") || item.starts_with("arg_max");
+    let inside = item.split_once('(')?.1.strip_suffix(')')?;
+    let mut arguments = inside.rsplit(", ");
+    let last = arguments.next()?;
+    (is_it && arguments.count() == 2).then_some(last)
+}
+
+fn first_few(children: &[Rows]) -> Option<f64> {
+    let mut fields = children.first()?.fields.iter();
+    let list = fields.find(|field| field.name == FEW)?;
+    list.stat.points.as_ref()?.first().copied()
+}
+
+fn single(item: &str) -> Field {
+    Field {
+        name: item.to_owned(),
+        stat: Stat {
+            distinct: Some(1.0),
+            ..Stat::default()
+        },
+        is_new: true,
+    }
+}
+
+fn together(children: &[Rows]) -> Vec<Field> {
+    let children = children.iter();
+    children.flat_map(|rows| rows.fields.clone()).collect()
+}
+
+/// Rows from one or the other. They often have the same values.
+fn either(children: &[Rows]) -> Vec<Field> {
+    let largest = children
+        .iter()
+        .max_by(|one, other| one.count.total_cmp(&other.count));
+    let mut fields = largest.map_or(Vec::new(), |rows| rows.fields.clone());
+    for (place, field) in fields.iter_mut().enumerate() {
+        for other in children {
+            let other = other.fields.get(place).map(|field| &field.stat);
+            let distinct = other.and_then(|stat| stat.distinct);
+            let own = &mut field.stat;
+            own.distinct = own
+                .distinct
+                .zip(distinct)
+                .map(|(one, other)| one.max(other));
+            own.looked = None;
+        }
+    }
+    fields
+}
+
+/// `row_number() OVER (PARTITION BY p …)` counts up to how many rows each `p`
+/// has. That tells how many are left after `= 1`.
+fn window(guess: &Guess<'_>, item: &str) -> Field {
+    let unknown = Field {
+        name: item.to_owned(),
+        stat: Stat::default(),
+        is_new: true,
+    };
+    let counts = ["row_number(", "rank(", "dense_rank("];
+    if !counts.iter().any(|name| item.starts_with(name)) {
+        return unknown;
+    }
+    let Some(tree) = guess.words.read(item) else {
+        return unknown;
+    };
+    let by = tree["partitions"].as_array().into_iter().flatten();
+    let by = by.map(|one| guess.side(one).0.distinct);
+    let Some(groups) = combined(by, guess.rows) else {
+        return unknown;
+    };
+    let each = (guess.rows / groups).max(1.0);
+    Field {
+        stat: Stat {
+            distinct: Some(each),
+            points: Some([1.0, each + 1.0].into()),
+            empty: Some(0.0),
+            ..Stat::default()
+        },
+        ..unknown
     }
 }
