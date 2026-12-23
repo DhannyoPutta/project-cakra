@@ -61,8 +61,9 @@ const MOST_RUNS: i64 = 1000;
 /// The longest text to keep, in characters. Some come from an agent.
 const LONGEST: usize = 200;
 
-/// How long to wait for another program that uses the wallet.
-const PATIENCE: Duration = Duration::from_secs(10);
+/// How long to wait for others that use the wallet. Long, because each of them
+/// waits for the disk, and a step stops if this is over.
+const PATIENCE: Duration = Duration::from_secs(60);
 const PAUSE: Duration = Duration::from_millis(5);
 
 const ENDS: &[(Ended, &str)] = &[
