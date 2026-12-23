@@ -1,5 +1,6 @@
 mod alias;
 pub mod approval;
+pub mod branch;
 pub mod choice;
 pub mod clear;
 pub mod command;

@@ -488,19 +488,25 @@ pub(crate) fn command_files(
     folder: &Path,
     command: &Command,
 ) -> Result<BTreeMap<String, String>, String> {
-    let named = command.with_settings().flat_map(|argument| {
-        let value = argument.split_once('=').map(|(_, value)| value.to_owned());
-        [Some(argument), value].into_iter().flatten()
-    });
-    let named = named.filter(|path| Path::new(path).is_relative() && folder.join(path).is_file());
-    named
-        .chain(command.python.iter().map(|python| python.code.clone()))
-        .chain(command.uses.iter().cloned())
+    named_files(folder, command)
         .map(|path| {
             let hash = files::hash(&folder.join(&path), Belongs::ToUser);
             Ok((path, hash.map_err(|error| error.to_string())?))
         })
         .collect()
+}
+
+/// The same without the hashes. A path can come twice.
+pub(crate) fn named_files(folder: &Path, command: &Command) -> impl Iterator<Item = String> {
+    let named = command.with_settings().flat_map(|argument| {
+        let value = argument.split_once('=').map(|(_, value)| value.to_owned());
+        [Some(argument), value].into_iter().flatten()
+    });
+    let named =
+        named.filter(move |path| Path::new(path).is_relative() && folder.join(path).is_file());
+    named
+        .chain(command.python.iter().map(|python| python.code.clone()))
+        .chain(command.uses.iter().cloned())
 }
 
 /// Adds what each input contains.

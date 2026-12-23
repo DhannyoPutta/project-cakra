@@ -34,7 +34,11 @@ type Outputs = BTreeMap<String, BTreeMap<String, Type>>;
 /// A project with no known problems.
 #[derive(Debug)]
 pub struct Project {
+    /// Where its steps are, and where they run.
     pub folder: PathBuf,
+    /// Where its data is. Only a branch has the two in different places, and the
+    /// locations of its data nodes are then complete paths.
+    pub data_folder: PathBuf,
     pub name: String,
     /// In run order: every node comes after its inputs.
     pub nodes: Vec<Node>,
@@ -225,6 +229,22 @@ pub fn load_reading(
     replaced: &Replaced,
     reader: remote::Reader,
 ) -> Result<Project, Vec<Problem>> {
+    load_from(folder, None, replaced, reader)
+}
+
+/// Loads a branch: the steps from `folder`, and the data from the project.
+pub(crate) fn load_branch(folder: &Path, project: &Path) -> Result<Project, Vec<Problem>> {
+    load_from(folder, Some(project), &Replaced::new(), Brand::read)
+}
+
+/// `project` is where the data is, if that is another folder.
+fn load_from(
+    folder: &Path,
+    project: Option<&Path>,
+    replaced: &Replaced,
+    reader: remote::Reader,
+) -> Result<Project, Vec<Problem>> {
+    let data_folder = project.unwrap_or(folder);
     if is_link_outside(folder, FILE) {
         let message = format!("this {LINK_OUTSIDE}");
         return Err(vec![Problem::new(FILE, None, message)]);
@@ -256,11 +276,17 @@ pub fn load_reading(
     let mut remote_code = BTreeMap::new();
     let mut outputs = Outputs::new();
     for node in &manifest.nodes {
+        if project.is_some()
+            && let Some(message) = refused_name(node)
+        {
+            problems.push(Problem::new(FILE, node.line, message));
+            continue;
+        }
         let single = |kind| BTreeMap::from([(OUTPUT.to_owned(), kind)]);
         let (gives, path) = match &node.kind {
             Kind::Data(location) => {
                 let is_given = replaced.contains_key(&node.name);
-                let kind = check_data(folder, node, location, is_given, &mut problems);
+                let kind = check_data(data_folder, node, location, is_given, &mut problems);
                 (single(kind), None)
             }
             Kind::Command(command) => {
@@ -307,6 +333,9 @@ pub fn load_reading(
         }
     }
 
+    if project.is_some() {
+        complete(&mut manifest.nodes, data_folder, &mut problems);
+    }
     // A broken node would only cause misleading follow-up errors here.
     if problems.is_empty() {
         check_wires(&manifest.nodes, &outputs, &mut problems);
@@ -332,6 +361,7 @@ pub fn load_reading(
     warnings.extend(manifest.warnings);
     Ok(Project {
         folder: folder.to_owned(),
+        data_folder: data_folder.to_owned(),
         name: manifest.name,
         warnings,
         merged: merge::merged(&nodes, &code, |_| false),
@@ -401,13 +431,61 @@ fn as_location(path: &Path) -> Result<String, String> {
     if !full.exists() {
         return Err(format!("there is no file or folder `{shown}`"));
     }
-    let text = full
+    as_text(&full)
+}
+
+fn as_text(path: &Path) -> Result<String, String> {
+    let text = path
         .to_str()
-        .ok_or_else(|| format!("the name of `{shown}` is not valid text"))?;
+        .ok_or_else(|| format!("the name of `{}` is not valid text", path.display()))?;
     Ok(match cfg!(windows) {
         true => text.replace('\\', "/"),
         false => text.to_owned(),
     })
+}
+
+/// Makes the locations of local data complete, because they do not start in the
+/// folder with the steps.
+fn complete(nodes: &mut [Node], data_folder: &Path, problems: &mut Vec<Problem>) {
+    for node in nodes {
+        let Kind::Data(location) = &mut node.kind else {
+            continue;
+        };
+        if recipe::is_remote(location) {
+            continue;
+        }
+        let full = std::path::absolute(data_folder.join(&*location));
+        match full
+            .map_err(|error| error.to_string())
+            .and_then(|full| as_text(&full))
+        {
+            Ok(full) => *location = full,
+            Err(message) => problems.push(Problem::new(FILE, node.line, message)),
+        }
+    }
+}
+
+/// What is wrong with the names of the files that a step of a branch reads.
+fn refused_name(node: &Node) -> Option<String> {
+    let names = match &node.kind {
+        Kind::Data(_) => Vec::new(),
+        Kind::Sql { path, .. } => vec![path],
+        Kind::Remote(remote) => vec![&remote.path],
+        Kind::Command(command) => {
+            let program = command
+                .run
+                .first()
+                .filter(|name| name.contains(['/', '\\']));
+            let code = command.python.iter().map(|python| &python.code);
+            code.chain(program).chain(&command.uses).collect()
+        }
+    };
+    let mut wrong = names
+        .into_iter()
+        .filter_map(|name| files::inside(name).err());
+    wrong
+        .next()
+        .map(|reason| format!("node `{}`: {reason}", node.name))
 }
 
 fn check_names(nodes: &[Node], parser: &sql::Parser, problems: &mut Vec<Problem>) {

@@ -6,6 +6,9 @@
 //! changes, and always in one step, so a crash cannot leave half a result.
 //! DuckDB writes different bytes each time, even for the same rows, so running
 //! a node twice gives two files.
+//!
+//! A branch shares the results, but has keys, logs and a ledger of its own. What
+//! it does can therefore not change what the project says about itself.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, TryLockError};
@@ -18,12 +21,19 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tempfile::{NamedTempFile, TempDir};
 
+use crate::branch;
 use crate::command::Type;
 use crate::files::{self, Belongs, Tree};
 use crate::recipe::{Key, Recipe};
 
+/// The folder of ours in a project.
+pub(crate) const ROOT: &str = ".cakrawala";
+
 pub struct Store {
     root: PathBuf,
+    /// Where the keys, the logs and the ledger are. The same as `root`, except in
+    /// a branch.
+    own: PathBuf,
     /// Held while a result moves into place, because steps that run at the same
     /// time can give the same content.
     placing: Mutex<()>,
@@ -171,8 +181,16 @@ fn held(locked: Result<(), TryLockError>) -> io::Result<bool> {
 impl Store {
     /// Nothing is written until the first draft.
     pub fn new(project_folder: &Path) -> Self {
+        let root = project_folder.join(ROOT);
+        Self::with_own(project_folder, root)
+    }
+
+    /// The store of a branch, which keeps its own part in `own`. That has to be on
+    /// the same disk.
+    pub(crate) fn with_own(project_folder: &Path, own: PathBuf) -> Self {
         Self {
-            root: project_folder.join(".cakrawala"),
+            root: project_folder.join(ROOT),
+            own,
             placing: Mutex::new(()),
             has_replaced: AtomicBool::new(false),
         }
@@ -180,7 +198,7 @@ impl Store {
 
     /// Whether anything was saved here before.
     pub fn has_results(&self) -> bool {
-        let keys = fs::read_dir(self.root.join("keys"));
+        let keys = fs::read_dir(self.own.join("keys"));
         keys.is_ok_and(|mut keys| keys.next().is_some())
     }
 
@@ -191,7 +209,22 @@ impl Store {
     }
 
     fn entry(&self, key: &Key) -> io::Result<Option<Entry>> {
-        let Some(text) = if_exists(fs::read(self.key_path(key)))? else {
+        let entry = self.entry_in(&self.own, key)?;
+        if entry.is_some() || self.own == self.root {
+            return Ok(entry);
+        }
+        let entry = self.entry_in(&self.root, key)?;
+        if let Some(entry) = &entry {
+            // From here on, the branch has it, whatever the project does. If this
+            // cannot be written, the branch looks here again.
+            let _ = self.write(&self.own, entry);
+        }
+        Ok(entry)
+    }
+
+    /// Looks in the keys of the project or in those of the branch.
+    fn entry_in(&self, place: &Path, key: &Key) -> io::Result<Option<Entry>> {
+        let Some(text) = if_exists(fs::read(key_path(place, key)))? else {
             return Ok(None);
         };
         let Ok(mut entry) = serde_json::from_slice::<Entry>(&text) else {
@@ -229,7 +262,7 @@ impl Store {
         }
         if moved {
             // Only saves time later, so it does not matter if it cannot be written.
-            let _ = self.write(&entry);
+            let _ = self.write(place, &entry);
         }
         Ok(Some(entry))
     }
@@ -307,7 +340,7 @@ impl Store {
     /// The path of a file of our own that is changed in place.
     pub(crate) fn own_file(&self, name: &str) -> io::Result<PathBuf> {
         self.prepare()?;
-        let path = self.root.join(name);
+        let path = self.own.join(name);
         if_exists(refuse_link(&path))?;
         Ok(path)
     }
@@ -326,7 +359,10 @@ impl Store {
     }
 
     fn lock_file(&self) -> io::Result<File> {
-        let path = self.own_file("lock")?;
+        self.prepare()?;
+        // One for the project and all its branches, because they share results.
+        let path = self.root.join("lock");
+        if_exists(refuse_link(&path))?;
         File::options()
             .write(true)
             .create(true)
@@ -342,6 +378,20 @@ impl Store {
         }
         let entries = fs::read_dir(folder)?;
         entries.map(|entry| Ok(entry?.path())).collect()
+    }
+
+    /// The files in `keys/` of every branch.
+    pub(crate) fn keys_of_branches(&self) -> io::Result<Vec<PathBuf>> {
+        let mut keys = Vec::new();
+        for own in branch::all_own(&self.root)? {
+            let folder = own.join("keys");
+            if if_exists(refuse_link(&folder))?.is_some() {
+                for key in fs::read_dir(folder)? {
+                    keys.push(key?.path());
+                }
+            }
+        }
+        Ok(keys)
     }
 
     /// The paths of the results that a file in `keys/` names.
@@ -385,18 +435,20 @@ impl Store {
     }
 
     pub(crate) fn look_path(&self, path: &Path) -> PathBuf {
+        // Complete, so that it does not matter from where someone looks.
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
         let name = blake3::hash(path.as_os_str().as_encoded_bytes());
         self.root.join("looks").join(format!("{name}.json"))
     }
 
     /// Where everything the last run of a step printed is.
     fn log(&self, node: &str) -> PathBuf {
-        self.root.join("logs").join(format!("{node}.log"))
+        self.own.join("logs").join(format!("{node}.log"))
     }
 
     /// Opens it, if there is one. A project can come with anything in its place.
     pub fn open_log(&self, node: &str) -> io::Result<Option<File>> {
-        if_exists(refuse_link(&self.root.join("logs")))?;
+        if_exists(refuse_link(&self.own.join("logs")))?;
         let path = self.log(node);
         let found = if_exists(fs::symlink_metadata(&path))?;
         match found.is_some_and(|found| found.is_file() && found.len() > 0) {
@@ -432,6 +484,17 @@ impl Store {
             let folder = self.root.join(folder);
             fs::create_dir_all(&folder)?;
             refuse_link(&folder)?;
+        }
+        if self.own != self.root {
+            for folder in ["", "keys", "logs"] {
+                // Joining "" would add a slash, which follows a link.
+                let folder = match folder {
+                    "" => self.own.clone(),
+                    folder => self.own.join(folder),
+                };
+                fs::create_dir_all(&folder)?;
+                refuse_link(&folder)?;
+            }
         }
         // Keeps the folder out of the user's repository. `create_new` leaves
         // whatever is already there alone, even a link to another file.
@@ -506,16 +569,18 @@ impl Store {
             recipe: recipe.clone(),
             made: now.ok().map(|now| now.as_secs()),
         };
-        self.write(&entry)?;
+        self.write(&self.own, &entry)?;
         Ok(self.saved(entry))
     }
 
-    fn write(&self, entry: &Entry) -> io::Result<()> {
+    /// Writes it to the keys of the project or to those of the branch.
+    fn write(&self, place: &Path, entry: &Entry) -> io::Result<()> {
         // Also reached without a draft, which is where links are refused otherwise.
         for folder in [
             &self.root,
             &self.root.join("drafts"),
-            &self.root.join("keys"),
+            place,
+            &place.join("keys"),
         ] {
             refuse_link(folder)?;
         }
@@ -525,7 +590,7 @@ impl Store {
             .write(true)
             .open(&key_draft)?
             .sync_all()?;
-        key_draft.persist(self.key_path(&entry.recipe.key()))?;
+        key_draft.persist(key_path(place, &entry.recipe.key()))?;
         Ok(())
     }
 
@@ -541,7 +606,8 @@ impl Store {
             return Ok(());
         };
         let mut known = BTreeSet::new();
-        for key in self.everything("keys")? {
+        let own = self.everything("keys")?;
+        for key in own.into_iter().chain(self.keys_of_branches()?) {
             known.extend(self.results_of(&key));
         }
         for path in self.everything("results")? {
@@ -558,14 +624,14 @@ impl Store {
         remove(&result.path)
     }
 
-    fn key_path(&self, key: &Key) -> PathBuf {
-        self.root.join("keys").join(format!("{key}.json"))
-    }
-
     /// The ending stays, because many programs go by it.
     fn result_path(&self, hash: &str, kind: &Type) -> PathBuf {
         self.root.join("results").join(kind.file_name(hash))
     }
+}
+
+fn key_path(place: &Path, key: &Key) -> PathBuf {
+    place.join("keys").join(format!("{key}.json"))
 }
 
 /// Results can come from files that only this user may read, so nobody else may
@@ -585,7 +651,7 @@ fn create_private(folder: &Path) -> io::Result<()> {
 
 /// A project from someone else could contain a link here, and then our files
 /// would land outside the project.
-fn refuse_link(folder: &Path) -> io::Result<()> {
+pub(crate) fn refuse_link(folder: &Path) -> io::Result<()> {
     if fs::symlink_metadata(folder)?.is_symlink() {
         return Err(io::Error::other(format!(
             "{} is a link to another place. Delete it, and a real folder is made instead",
@@ -607,7 +673,7 @@ pub(crate) fn remove(path: &Path) -> io::Result<()> {
     }
 }
 
-fn if_exists<T>(result: io::Result<T>) -> io::Result<Option<T>> {
+pub(crate) fn if_exists<T>(result: io::Result<T>) -> io::Result<Option<T>> {
     match result {
         Ok(value) => Ok(Some(value)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -755,6 +821,30 @@ mod tests {
         assert_eq!(files(&store, "drafts"), 0);
     }
 
+    /// Only answers of databases are replaced like this.
+    #[test]
+    fn sweeping_keeps_what_a_branch_uses() {
+        let folder = tempfile::tempdir().expect("folder");
+        let store = Store::new(folder.path());
+        let own = store.root.join("branches/x/.cakrawala");
+        let branch = Store::with_own(folder.path(), own);
+        save(&store, "a", "one");
+        save(&store, "b", "two");
+        branch.prepare().expect("folders");
+        assert_eq!(content(&branch, "a").as_deref(), Some("one"));
+        for (code, now) in [("a", "three"), ("b", "four")] {
+            let mut draft = store.draft().expect("draft");
+            fs::write(draft.result("output", &Type::Table), now).expect("write");
+            draft.identify("output", &now).expect("identify");
+            store.save(&recipe(code), draft, &gives()).expect("save");
+        }
+        let in_use = store.in_use().expect("lock").expect("free");
+        store.sweep(in_use).expect("sweep");
+        assert_eq!(files(&store, "results"), 3, "all but `two`");
+        assert_eq!(content(&branch, "a").as_deref(), Some("one"));
+        assert_eq!(content(&store, "a").as_deref(), Some("three"));
+    }
+
     #[test]
     fn an_unsaved_draft_disappears() {
         let folder = tempfile::tempdir().expect("folder");
@@ -783,7 +873,7 @@ mod tests {
             made: None,
         };
         let text = serde_json::to_vec(&entry).expect("json");
-        fs::write(store.key_path(&recipe("a").key()), text).expect("write");
+        fs::write(key_path(&store.root, &recipe("a").key()), text).expect("write");
         assert_eq!(content(&store, "a"), None);
     }
 
@@ -906,7 +996,7 @@ mod tests {
         fs::rename(store.root.join("keys"), outside.path().join("keys")).expect("move");
         std::os::unix::fs::symlink(outside.path().join("keys"), store.root.join("keys"))
             .expect("link");
-        let entry = store.key_path(&recipe("a").key());
+        let entry = key_path(&store.root, &recipe("a").key());
         let before = fs::read(&entry).expect("read");
         assert_eq!(content(&store, "a").as_deref(), Some("whole"));
         assert_eq!(fs::read(&entry).expect("read"), before);
@@ -934,7 +1024,7 @@ mod tests {
         save(&store, "a", "whole");
         assert_eq!(content(&store, "a").as_deref(), Some("whole"));
 
-        fs::write(store.key_path(&key), "{").expect("damage");
+        fs::write(key_path(&store.root, &key), "{").expect("damage");
         assert_eq!(content(&store, "a"), None);
         fs::remove_file(&saved.path).expect("delete");
         save(&store, "a", "whole");

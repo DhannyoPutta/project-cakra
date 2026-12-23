@@ -183,9 +183,9 @@ fn question(project: &Project, gets_data: bool, is_asked: &dyn Fn(&Login) -> boo
             Kind::Data(_) if project.given.contains(&node.name) => {}
             Kind::Data(location) => {
                 local = true;
-                let path = project.folder.join(location);
+                let path = project.data_folder.join(location);
                 // What cannot be listed here cannot be read later either.
-                if let Ok(Some(real)) = files::outside(&path, &project.folder) {
+                if let Ok(Some(real)) = files::outside(&path, &project.data_folder) {
                     want(
                         format!("read {}, which is outside the project", real.display()),
                         Vec::new(),

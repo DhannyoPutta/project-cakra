@@ -82,7 +82,7 @@ impl Leftovers {
             }
         }
         let looks = project.nodes.iter().filter_map(|node| match &node.kind {
-            Kind::Data(location) => Some(store.look_path(&project.folder.join(location))),
+            Kind::Data(location) => Some(store.look_path(&project.data_folder.join(location))),
             _ => None,
         });
         let looks: BTreeSet<PathBuf> = looks.collect();
@@ -95,6 +95,10 @@ impl Leftovers {
                 Some(_) => results.extend(store.results_of(&path)),
                 None => found.records.add(path)?,
             }
+        }
+        // A branch says itself what it uses, so nothing in it has to be looked at.
+        for path in store.keys_of_branches()? {
+            results.extend(store.results_of(&path));
         }
         for path in store.everything("results")? {
             if !results.contains(&path) {

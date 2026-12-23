@@ -8,6 +8,7 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
+use crate::approval::visible;
 use crate::command::Type;
 
 /// Programs write these while they read a folder. They are not its content.
@@ -316,6 +317,26 @@ fn settle_file(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Copies a file or folder that is `ToUser`. Links become the file behind them.
+pub fn copy(from: &Path, to: &Path) -> io::Result<()> {
+    if !fs::metadata(from)?.is_dir() {
+        if let Some(folder) = to.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        return fs::copy(from, to).map(|_| ());
+    }
+    fs::create_dir_all(to)?;
+    for entry in list(from, Belongs::ToUser)? {
+        let to = to.join(&entry.name);
+        if entry.name.ends_with('/') {
+            fs::create_dir_all(to)?;
+        } else {
+            copy(&entry.path, &to)?;
+        }
+    }
+    Ok(())
+}
+
 /// Everything in a folder, sorted by name.
 fn list(folder: &Path, belongs: Belongs) -> io::Result<Vec<Entry>> {
     let mut entries = Vec::new();
@@ -366,6 +387,50 @@ fn list(folder: &Path, belongs: Belongs) -> io::Result<Vec<Entry>> {
     }
     entries.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(entries)
+}
+
+/// Names that Windows keeps for devices, also with an ending, as in `nul.txt`.
+const DEVICES: &[&str] = &["con", "prn", "aux", "nul", "conin$", "conout$"];
+
+/// Whether Windows opens a device instead of a file with this name.
+pub fn is_device(name: &str) -> bool {
+    let name = name.split('.').next().unwrap_or_default();
+    let name = name.trim_end().to_lowercase();
+    // Windows takes some small raised digits for digits too.
+    let is_numbered = |rest: &str| {
+        let mut rest = rest.chars();
+        rest.next()
+            .is_some_and(|c| c.is_ascii_digit() || "\u{b9}\u{b2}\u{b3}".contains(c))
+            && rest.next().is_none()
+    };
+    let number = name.strip_prefix("com").or(name.strip_prefix("lpt"));
+    DEVICES.contains(&&name[..]) || number.is_some_and(is_numbered)
+}
+
+/// The parts of a path that stays in the folder where it starts, on every system.
+/// Links are another matter: they do not show in the path.
+pub fn inside(path: &str) -> Result<Vec<&str>, String> {
+    let is_bad = |c: char| c == '\\' || c == ':' || c.is_control();
+    if path.starts_with('/') || path.contains(is_bad) || path.split('/').any(|part| part == "..") {
+        let shown = visible(path);
+        return Err(format!(
+            "`{shown}` must be a path inside the project, written with `/`"
+        ));
+    }
+    let parts: Vec<&str> = path
+        .split('/')
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect();
+    let reason = if parts.is_empty() {
+        "is not a file"
+    } else if parts.iter().any(|part| is_device(part)) {
+        "has a name that Windows keeps for itself"
+    } else if parts.iter().any(|part| part.ends_with(['.', ' '])) {
+        "has a name that Windows would change"
+    } else {
+        return Ok(parts);
+    };
+    Err(format!("`{}` {reason}", visible(path)))
 }
 
 fn named(path: &Path, error: io::Error) -> io::Error {

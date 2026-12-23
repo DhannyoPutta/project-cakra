@@ -205,11 +205,11 @@ impl Look<'_> {
                     (true, _) => Ok(Source::Parquet(location.to_owned())),
                 };
             }
-            let path = self.project.folder.join(location);
+            let path = self.project.data_folder.join(location);
             let is_given = self.project.given.contains(&input.node);
             if !self.is_approved
                 && !is_given
-                && files::outside(&path, &self.project.folder)
+                && files::outside(&path, &self.project.data_folder)
                     .map_err(broken)?
                     .is_some()
             {
