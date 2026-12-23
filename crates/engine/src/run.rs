@@ -70,6 +70,8 @@ pub enum Source {
         names: Vec<String>,
         format: Format,
     },
+    /// A CSV file that we wrote, with the text columns `file` and `value`.
+    Values(PathBuf),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

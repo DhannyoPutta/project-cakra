@@ -76,6 +76,12 @@ fn run(job: &Job) -> Result<(), Failure> {
                 names,
                 format,
             } => many(folder, names, *format, &mut folders),
+            // Nothing is left for DuckDB to guess.
+            Source::Values(path) => format!(
+                "read_csv({}, auto_detect = false, header = true, delim = ',', quote = '\"', \
+                 escape = '\"', parallel = false, columns = {{'file': 'VARCHAR', 'value': 'VARCHAR'}})",
+                reader_options(&path.to_string_lossy(), &mut allowed)
+            ),
         };
         views += &format!("CREATE TEMP VIEW \"{}\" AS FROM {from};\n", input.name);
     }

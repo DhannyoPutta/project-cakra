@@ -167,7 +167,7 @@ What the next step gets:
 | Each run gives | Together |
 |---|---|
 | `csv` or `parquet` | One table, with the name of each file in an extra column `file` |
-| `value` | One table with the columns `file` and `value` |
+| `value` | One table with the columns `file` and `value`. They are numbers if all of them can be without losing anything, so `007` stays text |
 | Any other file | A folder with one file each: `a.jpg` becomes `a.png`. Two files that would get the same name are an error |
 | `folder` | A folder with one folder each |
 

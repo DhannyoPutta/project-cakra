@@ -10,8 +10,8 @@ use std::thread;
 use crate::command::{Command, TABLE_FORMATS, Type};
 use crate::files::{self, Belongs, Look, Tree};
 use crate::recipe::{self, Recipe};
-use crate::run::{Format, Given, Job, JobInput, Run, SavedInput, Source};
-use crate::store::{Draft, Saved};
+use crate::run::{Format, Given, Job, JobInput, Run, SavedInput, Source, read_value};
+use crate::store::{Draft, Saved, SavedResult};
 
 /// How many failed files to name in the message.
 const SHOWN: usize = 5;
@@ -300,35 +300,32 @@ impl Run<'_> {
             draft
                 .identify(output, &(&self.project.duckdb_version, kind, made_of))
                 .map_err(problem)?;
-            // Under their own names, because equal results are the same file.
-            let folder = draft.file(&format!("many-{output}"));
-            let mut names = Vec::new();
-            for (name, result) in results {
-                let place = folder.join(name);
-                if *kind == Type::Value {
-                    let value = crate::run::read_value(&result.path)?;
-                    let text = format!("value\n\"{}\"\n", value.replace('"', "\"\""));
-                    let parent = place.parent().unwrap_or(&folder);
-                    std::fs::create_dir_all(parent)
-                        .and_then(|()| std::fs::write(&place, text))
-                        .map_err(problem)?;
-                } else {
-                    files::link(&result.path, &place).map_err(problem)?;
+            let (sql, source) = if *kind == Type::Value {
+                values(results, draft.file(&format!("many-{output}.csv")))?
+            } else {
+                // Under their own names, because equal results are the same file.
+                let folder = draft.file(&format!("many-{output}"));
+                let mut names = Vec::new();
+                for (name, result) in results {
+                    files::link(&result.path, &folder.join(name)).map_err(problem)?;
+                    names.push(name.to_owned());
                 }
-                names.push(name.to_owned());
-            }
+                let format = match kind {
+                    Type::File(ending) if ending == "parquet" => Format::Parquet,
+                    _ => Format::Csv,
+                };
+                let source = Source::Many {
+                    folder,
+                    names,
+                    format,
+                };
+                ("FROM many".to_owned(), source)
+            };
             let job = Job {
-                sql: "FROM many".to_owned(),
+                sql,
                 inputs: vec![JobInput {
                     name: "many".to_owned(),
-                    source: Source::Many {
-                        folder,
-                        names,
-                        format: match kind {
-                            Type::File(ending) if ending == "parquet" => Format::Parquet,
-                            _ => Format::Csv,
-                        },
-                    },
+                    source,
                 }],
                 output: draft.result(output, &Type::Table),
                 format: Format::DuckDb,
@@ -348,6 +345,49 @@ impl Run<'_> {
                 })?;
         }
         Ok(())
+    }
+}
+
+/// Writes all values into one file. Returns that, and the SQL that reads it.
+fn values<'a>(
+    results: impl Iterator<Item = (&'a str, &'a SavedResult)>,
+    path: PathBuf,
+) -> Result<(String, Source), String> {
+    let quoted = |text: &str| format!("\"{}\"", text.replace('"', "\"\""));
+    let mut csv = "file,value\n".to_owned();
+    let mut values = Vec::new();
+    for (name, result) in results {
+        let value = read_value(&result.path)?;
+        csv += &format!("{},{}\n", quoted(name), quoted(&value));
+        values.push(value);
+    }
+    std::fs::write(&path, csv).map_err(|error| format!("could not write the values: {error}"))?;
+    let sql = format!(
+        "SELECT file, value::{} AS value FROM many",
+        number_type(&values)
+    );
+    Ok((sql, Source::Values(path)))
+}
+
+/// `007` and `1.10` are often codes or versions, so values are numbers only if
+/// all of them stay the same when written as one.
+fn number_type(values: &[String]) -> &'static str {
+    let whole = |text: &String| {
+        text.parse()
+            .is_ok_and(|number: i64| number.to_string() == *text)
+    };
+    let real = |text: &String| {
+        text.parse().is_ok_and(|number: f64| {
+            // Most languages print `29.0`, some print `29`.
+            number.to_string() == *text || format!("{number:?}") == *text
+        })
+    };
+    if values.iter().all(whole) {
+        "BIGINT"
+    } else if values.iter().all(real) {
+        "DOUBLE"
+    } else {
+        "VARCHAR"
     }
 }
 

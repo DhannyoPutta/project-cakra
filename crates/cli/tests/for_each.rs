@@ -519,3 +519,29 @@ fn once_per_file(step: &Script, arguments: &str, rest: &str) -> String {
         step.run
     )
 }
+
+/// `007` is a code and not the number 7.
+#[test]
+fn values_become_numbers_only_if_nothing_is_lost() {
+    let column = |one: &str, two: &str| {
+        let demo = copies("value", &[("sales/a", one), ("sales/b, \"c\"", two)]);
+        let saved = demo.run(&duck()).expect("it runs");
+        rows(only(&saved), "file, typeof(value), value")
+    };
+    if cfg!(windows) {
+        return; // No quotes in file names there. The rest is the same.
+    }
+    for (one, two, kind) in [
+        ("29", "-31", "BIGINT"),
+        ("29.0", "2.5", "DOUBLE"),
+        ("007", "8", "VARCHAR"),
+        ("1.10", "1.9", "VARCHAR"),
+        ("a, \"b\";c", "2026-01-02", "VARCHAR"),
+        ("12345678901234567890", "1", "VARCHAR"),
+    ] {
+        assert_eq!(
+            column(one, two),
+            [format!("a|{kind}|{one}"), format!("b, \"c\"|{kind}|{two}")]
+        );
+    }
+}
