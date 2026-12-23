@@ -202,7 +202,7 @@ fn running(seconds: u64, progress: &engine::Progress) -> String {
     }
     let more = match (&progress.printed, progress.read) {
         (Some(line), _) => plain(&line.replace('\t', " ")),
-        (None, Some(bytes)) => format!("read all {}", size(bytes)),
+        (None, Some(bytes)) => format!("read all {}", size(bytes as f64)),
         (None, None) => return format!("{seconds:>3} s"),
     };
     format!("{seconds:>3} s  {}", TO.grey(more))

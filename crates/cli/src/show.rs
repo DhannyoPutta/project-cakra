@@ -147,9 +147,13 @@ pub fn short(number: f64) -> String {
     }
 }
 
-pub fn size(bytes: u64) -> String {
-    let (unit, name) = unit_of(bytes as f64);
-    format!("{} {name}", short(bytes as f64 / unit))
+pub fn size(bytes: f64) -> String {
+    let (unit, name) = unit_of(bytes);
+    let count = bytes / unit;
+    match count < 999.5 {
+        true => format!("{} {name}", short(count)),
+        false => format!("{} {name}", number(count)),
+    }
 }
 
 /// The unit to write so many bytes in.
@@ -187,7 +191,7 @@ pub fn progress(count: &Count, to: To) -> String {
     };
     let speed = count.per_second.and_then(|speed| match count.of {
         Of::Things => Some(times(speed)),
-        Of::Bytes => Some(format!("{} per second", size(speed as u64))),
+        Of::Bytes => Some(format!("{} per second", size(speed))),
         Of::Percent => None,
     });
     let left = count
@@ -505,8 +509,11 @@ mod tests {
             (310_000_000, "310 MB"),
             (1_200_000_000, "1.2 GB"),
         ] {
-            assert_eq!(size(bytes), expected);
+            assert_eq!(size(bytes as f64), expected);
         }
+        // An estimate can be larger than any disk.
+        assert_eq!(size(4e19), "40 EB");
+        assert_eq!(size(4e24), "4 million EB");
     }
 
     #[test]

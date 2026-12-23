@@ -183,7 +183,7 @@ fn percent(share: f64) -> String {
 fn amount(amount: Amount) -> String {
     match amount.is_about_values() {
         true => format!("{} values", number(amount.values)),
-        false => size(amount.bytes as u64),
+        false => size(amount.bytes),
     }
 }
 
@@ -513,7 +513,7 @@ fn table(found: &Preflight<'_>, load: &Load<'_>) -> String {
             rows(work),
             work.columns.to_string(),
             amount(work.amount()),
-            size(work.amount().weight() as u64),
+            size(work.amount().weight()),
             work.shares()
                 .first()
                 .map_or_else(none, |(kind, _)| what(*kind).to_owned()),
@@ -594,7 +594,7 @@ fn axes(found: &Preflight<'_>, load: &Load<'_>) -> String {
     let total = load.amount();
     let mut data = format!(
         "{}, for {}{}",
-        size(total.weight() as u64),
+        size(total.weight()),
         amount(total),
         if total.is_about_values() {
             ""

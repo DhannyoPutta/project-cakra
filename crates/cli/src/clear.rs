@@ -73,7 +73,7 @@ fn list(found: &Leftovers) -> String {
             true => format!("{number} {name}"),
             false => count(number, name),
         };
-        (number.to_string().len(), name, size(pile.bytes))
+        (number.to_string().len(), name, size(pile.bytes as f64))
     })
     .collect();
     let digits = lines.iter().map(|line| line.0).max().unwrap_or(0);
