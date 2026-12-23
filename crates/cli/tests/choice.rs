@@ -589,3 +589,19 @@ fn a_saved_result_of_another_kind_does_not_count() {
         assert_eq!(ended.output, "n\n1\n", "{name}: {}", ended.errors);
     }
 }
+
+/// The program may have put another name of a user's file in that place.
+#[cfg(unix)]
+#[test]
+fn an_answer_never_changes_a_file_of_the_user() {
+    let step = script("ln mine.txt \"$1\"", "");
+    let nodes = format!(
+        "[nodes.x]\nrun = [{}, \"{{output}}\"]\ngives = \"choice\"\n",
+        step.run
+    );
+    let demo = Demo::new(&nodes, &[step.file, ("mine.txt", "yes\n")]);
+    let ended = cakrawala(&demo, &["run", "--out", "x"], "", true);
+    assert_eq!(ended.output, "yes\n", "{}", ended.errors);
+    let mine = fs::read_to_string(demo.folder.path().join("mine.txt")).expect("read");
+    assert_eq!(mine, "yes\n");
+}

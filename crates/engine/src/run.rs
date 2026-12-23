@@ -732,7 +732,10 @@ fn settle_answer(path: &Path) -> Result<(), String> {
         };
         format!("a choice has to answer `yes` or `no`, and this gave {gave}")
     })?;
-    std::fs::write(path, answer.to_string()).map_err(problem)
+    // A new file, because the old one can have a second name outside.
+    std::fs::remove_file(path)
+        .and_then(|()| std::fs::write(path, answer.to_string()))
+        .map_err(problem)
 }
 
 /// The text of a value, without the line end that most programs print.
