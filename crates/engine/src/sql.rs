@@ -1,6 +1,6 @@
 //! Finds out what a SQL node reads, using DuckDB's own parser. Nothing is run.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use duckdb::Connection;
 use serde::Deserialize;
@@ -101,6 +101,14 @@ pub struct Reads {
     pub varies: Vec<Place>,
     /// The tables that a recursive query reads, maybe again in every round.
     pub in_loops: HashSet<String>,
+    /// The `*` that hands on every column of some tables, if there is one.
+    pub star: Option<Star>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Star {
+    pub tables: Vec<String>,
+    pub offset: Option<usize>,
 }
 
 /// A name in the SQL text and the byte where it appears.
@@ -214,6 +222,7 @@ fn read_syntax_tree(json: &str, volatile: &HashSet<String>) -> Result<Reads, Sql
     }
     collect(&tree["statements"][0], &[], false, &mut reads);
     find_varying(&tree["statements"][0], volatile, &mut reads.varies);
+    reads.star = star(&tree["statements"][0]["node"], &HashMap::new());
     Ok(reads)
 }
 
@@ -299,6 +308,94 @@ fn collect(value: &Value, local: &[String], in_loop: bool, reads: &mut Reads) {
         if key != "cte_map" {
             collect(child, &visible, in_loop, reads);
         }
+    }
+}
+
+/// Finds the tables of which this query gives every column. `with` holds the
+/// same for each `WITH` name visible here.
+fn star(query: &Value, with: &HashMap<String, Vec<String>>) -> Option<Star> {
+    let mut with = with.clone();
+    for entry in query["cte_map"]["map"].as_array().into_iter().flatten() {
+        let name = entry["key"].as_str().unwrap_or_default().to_lowercase();
+        let found = star(&entry["value"]["query_node"], &with);
+        with.insert(name, found.map_or_else(Vec::new, |star| star.tables));
+    }
+    let mut tables = Vec::new();
+    let mut offset = None;
+    if query["type"] == "SET_OPERATION_NODE" {
+        for child in query["children"].as_array().into_iter().flatten() {
+            if let Some(found) = star(child, &with) {
+                tables.extend(found.tables);
+                offset = offset.or(found.offset);
+            }
+        }
+    } else if query["type"] == "SELECT_NODE" {
+        let mut sources = Vec::new();
+        find_sources(&query["from_table"], &with, &mut sources);
+        let is_given = |value: &Value| match value {
+            Value::Array(items) => !items.is_empty(),
+            other => !other.is_null(),
+        };
+        for item in query["select_list"].as_array().into_iter().flatten() {
+            // Someone who leaves columns out has thought about them.
+            if item["class"] != "STAR"
+                || ["exclude_list", "qualified_exclude_list", "expr"]
+                    .iter()
+                    .any(|key| is_given(&item[*key]))
+            {
+                continue;
+            }
+            let of = item["relation_name"].as_str().unwrap_or_default();
+            let found = sources
+                .iter()
+                .filter(|(name, _)| of.is_empty() || *name == of.to_lowercase())
+                .flat_map(|(_, tables)| tables.clone());
+            let before = tables.len();
+            tables.extend(found);
+            if tables.len() > before {
+                // `FROM trips` alone has a `*` that is not written down.
+                let place = offset_of(item).or_else(|| offset_of(&query["from_table"]));
+                offset = offset.or(place);
+            }
+        }
+    }
+    (!tables.is_empty()).then_some(Star { tables, offset })
+}
+
+/// What a `FROM` reads: the name of each part, and the tables of which it has
+/// every column.
+fn find_sources(
+    from: &Value,
+    with: &HashMap<String, Vec<String>>,
+    found: &mut Vec<(String, Vec<String>)>,
+) {
+    let text = |key: &str| from[key].as_str().unwrap_or_default().to_lowercase();
+    let named = |other: String| match text("alias") {
+        alias if alias.is_empty() => other,
+        alias => alias,
+    };
+    match from["type"].as_str() {
+        Some("BASE_TABLE") => {
+            let table = text("table_name");
+            let tables = with.get(&table).cloned();
+            let tables = tables.unwrap_or_else(|| vec![table.clone()]);
+            found.push((named(table), tables));
+        }
+        Some("SUBQUERY") => {
+            let inner = star(&from["subquery"]["node"], with);
+            found.push((
+                named(String::new()),
+                inner.map_or_else(Vec::new, |star| star.tables),
+            ));
+        }
+        Some("JOIN") => {
+            find_sources(&from["left"], with, found);
+            // These joins only filter the left side.
+            if from["join_type"] != "SEMI" && from["join_type"] != "ANTI" {
+                find_sources(&from["right"], with, found);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -437,6 +534,48 @@ mod tests {
             .map(|f| f.name.as_str())
             .collect();
         assert_eq!(names, ["read_csv"]);
+    }
+
+    #[test]
+    fn a_star_that_hands_on_every_column_is_found() {
+        let parser = Parser::new().expect("parser");
+        let star = |sql: &str| {
+            let star = parser.reads(sql).expect("valid SQL").star;
+            star.map(|star| (star.tables.join(" "), star.offset))
+        };
+        for (sql, tables, at) in [
+            ("SELECT * FROM t", "t", "*"),
+            ("FROM T", "t", "T"),
+            ("SELECT a, * FROM t JOIN u USING (id)", "t u", "*"),
+            ("SELECT x.*, u.a FROM t X JOIN u USING (id)", "t", "x.*"),
+            ("SELECT * REPLACE (1 AS a) FROM t", "t", "*"),
+            ("SELECT * FROM t SEMI JOIN u USING (id)", "t", "*"),
+            ("SELECT a FROM u UNION SELECT * FROM t", "t", "*"),
+            ("SELECT * FROM (SELECT DISTINCT * FROM t)", "t", "*"),
+            (
+                "WITH c AS (FROM t), d AS (FROM c) SELECT * FROM d",
+                "t",
+                "*",
+            ),
+        ] {
+            assert_eq!(star(sql), Some((tables.to_owned(), sql.find(at))), "{sql}");
+        }
+        for sql in [
+            "SELECT a, b FROM t",
+            "SELECT count(*) FROM t",
+            "SELECT * EXCLUDE (a) FROM t",
+            "SELECT * EXCLUDE (t.a) FROM t",
+            "SELECT COLUMNS('a.*') FROM t",
+            "SELECT min(COLUMNS(*)) FROM t",
+            "SELECT u.* FROM t, (SELECT a FROM t) u",
+            "WITH c AS (SELECT a FROM t) SELECT * FROM c",
+            "WITH t AS (SELECT a FROM t) SELECT * FROM t",
+            "SELECT a FROM t WHERE EXISTS (SELECT * FROM u)",
+            "SELECT * FROM range(3)",
+            "SELECT * FROM t PIVOT (sum(a) FOR b IN (1, 2))",
+        ] {
+            assert_eq!(star(sql), None, "{sql}");
+        }
     }
 
     fn varies(sql: &str) -> Vec<String> {

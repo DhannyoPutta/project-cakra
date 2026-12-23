@@ -345,6 +345,39 @@ fn only_sql_can_choose_whether_to_save() {
     );
 }
 
+/// Only if they come from a data file. A step that names its columns has
+/// already made the choice.
+#[test]
+fn python_that_gets_every_column_is_a_warning() {
+    let warnings = |a: &str, b: &str| {
+        let nodes = "[nodes.t]\ndata = \"t.csv\"\n\
+             [nodes.a]\ncode = \"a.sql\"\ninputs = { rows = \"t\" }\n\
+             [nodes.b]\ncode = \"b.sql\"\ninputs = [\"a\"]\n\
+             [nodes.p]\ncode = \"p.py\"\ninputs = [\"b\"]\n\
+             [nodes.q]\ncode = \"p.py\"\ninputs = [\"b\"]\n";
+        let files = [
+            ("t.csv", "x\n1\n"),
+            ("a.sql", a),
+            ("b.sql", b),
+            ("p.py", "def run(b): return b\n"),
+            ("pyproject.toml", ""),
+            ("uv.lock", ""),
+        ];
+        let project = load(&format!("{HEADER}{nodes}"), &files).expect("a valid project");
+        let warnings = project.warnings.iter().map(ToString::to_string);
+        warnings.collect::<Vec<_>>()
+    };
+    assert_eq!(
+        warnings("FROM rows", "SELECT\n  *\nFROM a"),
+        [
+            "b.sql:2: warning: `SELECT *` gives every column to the Python steps `p` and `q`;\n\
+             name the ones it uses, and the rest is left out"
+        ]
+    );
+    assert_eq!(warnings("SELECT x FROM rows", "FROM a"), [""; 0]);
+    assert_eq!(warnings("FROM rows", "SELECT x FROM a"), [""; 0]);
+}
+
 #[test]
 fn a_python_step_needs_its_packages_written_down() {
     let step = "[nodes.a]\ncode = \"a.py\"\npackages = \"charts\"\n";

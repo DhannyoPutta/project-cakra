@@ -92,6 +92,13 @@ fn check(folder: &Path) -> bool {
             node.name
         );
     }
+    if !project.warnings.is_empty() {
+        eprintln!();
+        for warning in &project.warnings {
+            eprintln!("{warning}");
+        }
+        eprintln!("\n{}", count(project.warnings.len(), "warning"));
+    }
     true
 }
 

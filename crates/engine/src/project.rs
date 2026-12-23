@@ -40,6 +40,8 @@ pub struct Project {
     pub duckdb_version: String,
     /// What each node gives.
     pub outputs: Outputs,
+    /// Advice. The project runs without following it.
+    pub warnings: Vec<Problem>,
     merged: Merged,
 }
 
@@ -75,6 +77,7 @@ pub struct Code {
     pub varies: Vec<String>,
     /// How often it reads each of its inputs. In a loop nobody can tell.
     pub(crate) reads: BTreeMap<String, usize>,
+    pub(crate) star: Option<sql::Star>,
 }
 
 /// Returns the project, or every problem found in it.
@@ -142,6 +145,7 @@ pub fn load(folder: &Path) -> Result<Project, Vec<Problem>> {
     Ok(Project {
         folder: folder.to_owned(),
         name: manifest.name,
+        warnings: warnings(&nodes, &code, &outputs),
         merged: merge::merged(&nodes, &code, |_| false),
         nodes,
         depth,
@@ -411,8 +415,60 @@ fn check_sql(
     Some(Code {
         varies: reads.varies.into_iter().map(|place| place.name).collect(),
         reads: used,
+        star: reads.star,
         text: code,
     })
+}
+
+/// Nobody can see which columns a Python function uses. So a step that hands it
+/// every column of a data file makes DuckDB read and save all of them.
+fn warnings(nodes: &[Node], code: &BTreeMap<String, Code>, outputs: &Outputs) -> Vec<Problem> {
+    let mut has_every_column = HashSet::new();
+    let mut warnings = Vec::new();
+    for node in nodes {
+        let path = match &node.kind {
+            Kind::Data(_) => {
+                if outputs[&node.name].values().any(Type::is_table) {
+                    has_every_column.insert(&node.name);
+                }
+                continue;
+            }
+            Kind::Sql { path, .. } => path,
+            Kind::Command(_) => continue,
+        };
+        let code = &code[&node.name];
+        let Some(star) = &code.star else { continue };
+        let hands_on = |input: &Input| {
+            star.tables.contains(&input.name) && has_every_column.contains(&input.node)
+        };
+        if !node.inputs.iter().any(hands_on) {
+            continue;
+        }
+        has_every_column.insert(&node.name);
+
+        let reads_it = |reader: &&Node| {
+            matches!(&reader.kind, Kind::Command(command) if command.python.is_some())
+                && reader.inputs.iter().any(|input| input.node == node.name)
+        };
+        let readers: Vec<String> = nodes
+            .iter()
+            .filter(reads_it)
+            .map(|reader| format!("`{}`", reader.name))
+            .collect();
+        let readers = match &readers[..] {
+            [] => continue,
+            [one] => format!("step {one}"),
+            many => format!("steps {}", many.join(" and ")),
+        };
+        warnings.push(Problem::new(
+            path,
+            star.offset.map(|offset| line_at(&code.text, offset)),
+            format!(
+                "warning: `SELECT *` gives every column to the Python {readers};\nname the ones it uses, and the rest is left out"
+            ),
+        ));
+    }
+    warnings
 }
 
 /// Every wire needs a node at its other end, and a result of the right type.
