@@ -153,11 +153,14 @@ impl Leftovers {
 fn size(path: &Path) -> io::Result<u64> {
     let found = fs::symlink_metadata(path)?;
     if found.is_dir() {
-        let mut bytes = 0;
-        for entry in fs::read_dir(path)? {
-            bytes += size(&entry?.path())?;
-        }
-        return Ok(bytes);
+        let bytes = fs::read_dir(path).and_then(|mut entries| {
+            entries.try_fold(0, |bytes, entry| Ok(bytes + size(&entry?.path())?))
+        });
+        return match bytes {
+            // A program closed it. It can be deleted anyway.
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => Ok(0),
+            bytes => bytes,
+        };
     }
     // `uv` keeps the same files in its own folder, under a second name.
     #[cfg(unix)]

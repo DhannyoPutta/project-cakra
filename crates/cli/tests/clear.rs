@@ -73,6 +73,43 @@ fn only_what_no_step_uses_is_deleted() {
     );
 }
 
+/// Left by a run that crashed. Its owner can still open them again.
+#[cfg(unix)]
+#[test]
+fn closed_folders_are_deleted_and_nothing_behind_a_link_changes() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let demo = Demo::new(
+        "[nodes.x]\ncode = \"x.sql\"\n",
+        &[("x.sql", "SELECT 1 AS a")],
+    );
+    run(&demo, None);
+    demo.write("mine/file", "1");
+    let folder = demo.folder.path();
+    let rights = |path: &str, mode| {
+        let rights = fs::Permissions::from_mode(mode);
+        fs::set_permissions(folder.join(path), rights).expect("change");
+    };
+    demo.write(".cakrawala/drafts/crashed/home/read/inner/x", "12345");
+    demo.write(".cakrawala/drafts/crashed/home/shut/x", "12345");
+    symlink(
+        folder.join("mine"),
+        folder.join(".cakrawala/drafts/crashed/home/link"),
+    )
+    .expect("link");
+    rights(".cakrawala/drafts/crashed/home/read/inner", 0o500);
+    rights(".cakrawala/drafts/crashed/home/read", 0o500);
+    rights(".cakrawala/drafts/crashed/home/shut", 0o000);
+    rights("mine", 0o500);
+    let found = find(&demo);
+    assert_eq!(found.drafts.paths.len(), 1);
+    found.delete(&found).expect("deleted");
+    assert!(find(&demo).is_empty());
+    let mine = fs::metadata(folder.join("mine")).expect("still there");
+    assert_eq!(mine.permissions().mode() & 0o777, 0o500);
+    assert!(folder.join("mine/file").exists());
+    rights("mine", 0o700);
+}
+
 #[test]
 fn files_that_went_well_are_kept_after_a_failure() {
     let step = script(

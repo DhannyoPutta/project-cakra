@@ -474,7 +474,7 @@ fn a_closed_folder_counts_as_it_was_seen_last() {
                 &format!("cd \"$TMPDIR\"\n{code}\nsleep 1\necho ok\n"),
             )],
         );
-        let ended = cakrawala(&demo, &["run"], "", true);
+        let ended = run(&demo);
         let code_of_run = i32::from(expected.is_some());
         assert_eq!(ended.code, Some(code_of_run), "{code}: {}", ended.errors);
         let message = expected.unwrap_or_default();
@@ -482,6 +482,22 @@ fn a_closed_folder_counts_as_it_was_seen_last() {
         let names_it =
             expected != Some(unknown) || ended.errors.contains("/home/d` cannot be read");
         assert!(names_it, "{}", ended.errors);
+    }
+}
+
+/// `go` for example takes away the right to write in the folders of its modules.
+/// The others are of steps that end by themselves.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_was_closed_is_deleted_too() {
+    let closes = "mkdir -p \"$HOME/go/m\"\necho x > \"$HOME/go/m/x\"\nchmod -R a-w \"$HOME/go\"\n";
+    for (end, code) in [("sleep 600", 1), ("echo ok", 0), ("exit 3", 1)] {
+        let demo = Demo::new(
+            "[nodes.x]\nrun = [\"bash\", \"step.sh\"]\ngives = \"txt\"\nlimits = { time = \"1 s\" }\n",
+            &[("step.sh", &format!("{closes}{end}\n"))],
+        );
+        // Looks whether anything is left.
+        assert_eq!(run(&demo).code, Some(code), "{end}");
     }
 }
 

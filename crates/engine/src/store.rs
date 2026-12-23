@@ -41,9 +41,19 @@ pub struct Store {
     has_replaced: AtomicBool,
 }
 
+/// A folder that goes away with everything in it, also with what a program closed.
+struct Scratch(TempDir);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        // What is left can still be found with `clear`.
+        let _ = remove(self.0.path());
+    }
+}
+
 /// A place to build a result. It is deleted unless it is saved.
 pub struct Draft {
-    folder: TempDir,
+    folder: Scratch,
     /// Results put together from saved ones. Their content is known already.
     collected: BTreeMap<String, Tree>,
     /// What says whether a result is the same as before, where that is not the
@@ -51,12 +61,12 @@ pub struct Draft {
     identities: BTreeMap<String, String>,
     /// Only in a branch: copies of saved results, for programs to read. They are
     /// not in `folder`, because they do not count as written by the step.
-    copies: Option<TempDir>,
+    copies: Option<Scratch>,
 }
 
 impl Draft {
     pub(crate) fn folder(&self) -> &Path {
-        self.folder.path()
+        self.folder.0.path()
     }
 
     /// Where to write one of the results. It does not exist yet.
@@ -106,7 +116,7 @@ impl Draft {
 
     /// A place for anything else that is needed only during the run.
     pub fn file(&self, name: &str) -> PathBuf {
-        self.folder.path().join(name)
+        self.folder.0.path().join(name)
     }
 
     /// Where a table is written out for a program that cannot read ours.
@@ -135,14 +145,14 @@ impl Draft {
 
     fn copy_of(&self, input: &str, saved: &Path) -> PathBuf {
         match (&self.copies, saved.file_name()) {
-            (Some(copies), Some(name)) => copies.path().join(input).join(name),
+            (Some(copies), Some(name)) => copies.0.path().join(input).join(name),
             _ => saved.to_owned(),
         }
     }
 
     /// A folder for temporary data. It does not exist yet.
     pub fn spill(&self) -> PathBuf {
-        self.folder.path().join("spill")
+        self.folder.0.path().join("spill")
     }
 }
 
@@ -545,8 +555,8 @@ impl Store {
         let folder = TempDir::new_in(drafts)?;
         fs::create_dir(folder.path().join(RESULTS))?;
         Ok(Draft {
-            copies: copies.transpose()?,
-            folder,
+            copies: copies.transpose()?.map(Scratch),
+            folder: Scratch(folder),
             collected: BTreeMap::new(),
             identities: BTreeMap::new(),
         })
@@ -773,11 +783,38 @@ pub(crate) fn remove(path: &Path) -> io::Result<()> {
     let Some(found) = if_exists(fs::symlink_metadata(path))? else {
         return Ok(());
     };
-    if found.is_dir() {
-        fs::remove_dir_all(path)
-    } else {
-        fs::remove_file(path)
+    if !found.is_dir() {
+        return fs::remove_file(path);
     }
+    fs::remove_dir_all(path).or_else(|error| {
+        if error.kind() != io::ErrorKind::PermissionDenied {
+            return Err(error);
+        }
+        open_up(path)?;
+        fs::remove_dir_all(path)
+    })
+}
+
+/// Some programs take away the right to write in their folders, or even to look
+/// into them. Then nothing in there can be deleted.
+fn open_up(folder: &Path) -> io::Result<()> {
+    // Not through a link, which can lead to a folder of the user.
+    let Ok(found) = fs::symlink_metadata(folder) else {
+        return Ok(());
+    };
+    if !found.is_dir() {
+        return Ok(());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = found.permissions().mode() | 0o700;
+        fs::set_permissions(folder, fs::Permissions::from_mode(mode))?;
+    }
+    for entry in fs::read_dir(folder)? {
+        open_up(&entry?.path())?;
+    }
+    Ok(())
 }
 
 pub(crate) fn if_exists<T>(result: io::Result<T>) -> io::Result<Option<T>> {
