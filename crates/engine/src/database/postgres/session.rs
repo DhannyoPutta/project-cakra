@@ -248,9 +248,6 @@ impl Server {
                 "cannot check certificates on this computer: {error}"
             ))
         };
-        // The other one does not build on Windows without extra tools. This one
-        // is only outdated against computers that do not exist yet.
-        #[expect(deprecated)]
         let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let config = ClientConfig::builder_with_provider(provider.clone())
             .with_safe_default_protocol_versions()
