@@ -169,7 +169,4 @@ Not needed now: cloud accounts, paid APIs, a website, a domain.
 
 ## 6. Working rules
 
-- `just check` passes before every merge. CI runs the tests on Linux x64 and ARM, Windows and Apple Silicon.
-- `main` always works. One change per commit.
-- A choice that is hard to undo gets an entry in `DECISIONS.md` with its reason.
-- Code in `spikes/` is never imported by `crates/`.
+See [CONTRIBUTING.md](../CONTRIBUTING.md).

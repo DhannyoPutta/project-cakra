@@ -1,0 +1,19 @@
+#!/bin/sh
+# Checks the commit rules in CONTRIBUTING.md.
+subject=$(head -n 1 "$1")
+
+case $subject in
+    "Merge "* | "Revert "* | "fixup! "* | "squash! "*) exit 0 ;;
+esac
+
+if ! printf '%s\n' "$subject" |
+    grep -Eq '^(feat|fix|test|docs|refactor|perf|build|ci|chore)(\([a-z0-9-]+\))?!?: [^ ].*[^.]$'; then
+    echo "Commit name should look like: feat(engine): load projects" >&2
+    echo "See CONTRIBUTING.md." >&2
+    exit 1
+fi
+
+if grep -Eiq '^co-authored-by:.*(claude|anthropic|copilot|cursor|openai|codex|gemini)|generated with .*(claude|copilot|cursor|codex|gemini)' "$1"; then
+    echo "Remove the AI credit from the commit message. See CONTRIBUTING.md." >&2
+    exit 1
+fi

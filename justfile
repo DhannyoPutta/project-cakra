@@ -2,6 +2,10 @@
 default:
     @just --list
 
+# Turn on the commit name check. Run once per clone.
+setup:
+    git config core.hooksPath .githooks
+
 # Check that the tools Cakrawala needs are installed.
 doctor:
     cargo run -q -p cakrawala -- doctor
