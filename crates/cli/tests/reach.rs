@@ -170,6 +170,28 @@ fn a_step_does_not_see_the_results_of_others() {
     assert!(!seen.contains("second"), "{seen}");
 }
 
+/// A link can lead to the folder around them too. Python's leftovers are not looked
+/// at, so nothing else would notice this one.
+#[test]
+fn a_step_cannot_use_the_whole_project() {
+    let place = Place::new(
+        "[nodes.b]\nrun = [\"echo\", \"second\"]\ngives = \"txt\"\n\
+         [nodes.x]\nrun = [\"bash\", \"x.sh\"]\nuses = [\"__pycache__/all\"]\nafter = [\"b\"]\ngives = \"txt\"\n",
+        &[
+            ("x.sh", "cat .cakrawala/results/* .env >&2; exit 1"),
+            ("__pycache__/own", ""),
+        ],
+    );
+    symlink("..", place.demo.folder.path().join("__pycache__/all")).expect("link");
+    let problem = place.run().expect_err("refused");
+    let log = place.log();
+    assert!(!log.contains("second") && !log.contains("decoy"), "{log}");
+    assert!(
+        problem.contains("`__pycache__/all` leads into `.cakrawala`"),
+        "{problem}"
+    );
+}
+
 /// A step may put a link in its own home. Handed to another step as data, that link
 /// would open any file of the user.
 #[test]

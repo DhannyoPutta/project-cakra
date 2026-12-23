@@ -152,12 +152,14 @@ impl Reach {
             let mut known = self.allowed.iter().chain([&self.project]);
             known.any(|known| real.starts_with(known))
         };
-        let ours = self.project.join(ROOT);
-        if real.iter().any(|real| real.starts_with(&ours)) {
-            return Err(format!(
-                "`{}` is in `{ROOT}`, where Cakrawala keeps what it saved; use an input instead",
-                visible(path)
-            ));
+        for real in &real {
+            let is_ours = store::is_ours(&self.project, real);
+            if is_ours.map_err(|error| format!("could not read `{}`: {error}", visible(path)))? {
+                return Err(format!(
+                    "`{}` leads into `{ROOT}`, where Cakrawala keeps what it saved; use an input instead",
+                    visible(path)
+                ));
+            }
         }
         match real.iter().find(|real| !is_known(real)) {
             None => Ok(()),
