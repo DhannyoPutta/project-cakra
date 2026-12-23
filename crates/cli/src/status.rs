@@ -279,7 +279,7 @@ pub fn log(folder: &Path, project: &Project, name: &str) -> Result<(), String> {
             println!(
                 "{}",
                 match node.kind {
-                    Kind::Sql { .. } => "SQL prints nothing",
+                    Kind::Sql { .. } | Kind::Remote(_) => "SQL prints nothing",
                     _ => "It printed nothing",
                 }
             );

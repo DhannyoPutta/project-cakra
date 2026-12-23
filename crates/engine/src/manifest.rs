@@ -5,11 +5,13 @@
 
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::time::Duration;
 
 use toml_edit::{Document, Item, TableLike, Value};
 
 use crate::choice::Answer;
 use crate::command::{Command, OUTPUT, Part, Python, Setting, Type, is_valid_name, parts};
+use crate::database::Brand;
 use crate::problem::{Problem, line_at};
 
 pub const FILE: &str = "cakrawala.toml";
@@ -17,6 +19,8 @@ const FORMAT: i64 = 1;
 
 pub struct Manifest {
     pub name: String,
+    /// The databases it needs, by the name it calls them.
+    pub connections: BTreeMap<String, Brand>,
     pub nodes: Vec<Node>,
 }
 
@@ -72,6 +76,29 @@ pub enum Kind {
         choice: bool,
     },
     Command(Command),
+    /// SQL that runs in a database of the user.
+    Remote(Remote),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Remote {
+    pub path: String,
+    /// The name of the connection.
+    pub connection: String,
+    /// Whether its result is a yes or no.
+    pub choice: bool,
+    pub reuse: Reuse,
+}
+
+/// How long the result of a database stays good. Its data can change without a
+/// sign that we could see.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reuse {
+    /// Every run asks again.
+    Never,
+    For(Duration),
+    /// Until the SQL or the server changes.
+    Always,
 }
 
 /// A wire that ends at this node.
@@ -118,6 +145,7 @@ impl Reader<'_> {
     fn manifest(&mut self) -> Manifest {
         let mut manifest = Manifest {
             name: String::new(),
+            connections: BTreeMap::new(),
             nodes: Vec::new(),
         };
         let document = match Document::parse(self.text) {

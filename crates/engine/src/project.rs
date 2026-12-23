@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::choice::Conditions;
 use crate::command::{Command, OUTPUT, Python, TABLE_FORMATS, Type};
+use crate::database::{self, Brand};
 use crate::files;
 use crate::graph;
 use crate::manifest::{self, FILE};
@@ -14,7 +15,7 @@ use crate::python::{LOCK_FILE, PROJECT_FILE, same_group};
 use crate::recipe;
 use crate::sql;
 
-pub use crate::manifest::{After, Input, Kind, Node};
+pub use crate::manifest::{After, Input, Kind, Node, Remote, Reuse};
 
 /// Python's reserved words that are also valid node names.
 const PYTHON_WORDS: &[&str] = &[
@@ -39,6 +40,10 @@ pub struct Project {
     pub depth: usize,
     /// The code of each SQL node, by node name.
     pub code: BTreeMap<String, Code>,
+    /// The databases it needs, by the name it calls them.
+    pub connections: BTreeMap<String, Brand>,
+    /// The SQL of each step that runs in one of them, by node name.
+    pub remote_code: BTreeMap<String, RemoteCode>,
     pub duckdb_version: String,
     /// What each node gives.
     pub outputs: Outputs,
@@ -100,6 +105,14 @@ pub struct Code {
     pub(crate) star: Option<sql::Star>,
 }
 
+/// The SQL of a step that runs in a database.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteCode {
+    /// The file as it was checked, with every line ending as `\n`.
+    pub text: String,
+    pub read: database::Text,
+}
+
 /// Other data for this run, by the name of the data node.
 pub type Replaced = BTreeMap<String, PathBuf>;
 
@@ -155,6 +168,13 @@ pub fn load_with(folder: &Path, replaced: &Replaced) -> Result<Project, Vec<Prob
                 }
                 (command.outputs(), None)
             }
+            Kind::Remote(remote) => {
+                let kind = match remote.choice {
+                    true => Type::Choice,
+                    false => Type::Table,
+                };
+                (single(kind), None)
+            }
             Kind::Sql { path, choice, .. } => (
                 single(match choice {
                     true => Type::Choice,
@@ -198,6 +218,8 @@ pub fn load_with(folder: &Path, replaced: &Replaced) -> Result<Project, Vec<Prob
         nodes,
         depth,
         code,
+        connections: manifest.connections,
+        remote_code: BTreeMap::new(),
         duckdb_version,
         outputs,
         given: replaced.keys().cloned().collect(),
@@ -585,7 +607,7 @@ fn warnings(nodes: &[Node], code: &BTreeMap<String, Code>, outputs: &Outputs) ->
                 continue;
             }
             Kind::Sql { path, .. } => path,
-            Kind::Command(_) => continue,
+            Kind::Command(_) | Kind::Remote(_) => continue,
         };
         let code = &code[&node.name];
         let Some(star) = &code.star else { continue };
@@ -718,7 +740,7 @@ fn check_type(nodes: &[Node], node: &Node, input: &Input, kind: &Type) -> Result
     let name = &input.name;
     let what = kind.describe();
     match &node.kind {
-        Kind::Data(_) => Ok(()),
+        Kind::Data(_) | Kind::Remote(_) => Ok(()),
         Kind::Sql { .. } if kind.is_table() => Ok(()),
         Kind::Sql { .. } => Err(format!("reads `{name}` as a table, but it is {what}")),
         Kind::Command(command) => {

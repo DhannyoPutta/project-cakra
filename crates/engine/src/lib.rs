@@ -4,6 +4,7 @@ pub mod choice;
 pub mod clear;
 pub mod command;
 pub mod complexity;
+pub mod database;
 pub mod doctor;
 pub mod duck;
 pub mod export;

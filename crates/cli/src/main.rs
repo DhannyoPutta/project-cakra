@@ -165,6 +165,7 @@ fn check(folder: &Path) -> bool {
         let (kind, location) = match &node.kind {
             Kind::Data(location) => ("data", location.clone()),
             Kind::Sql { path, .. } => ("sql", path.clone()),
+            Kind::Remote(remote) => ("sql", remote.path.clone()),
             Kind::Command(command) => match &command.python {
                 Some(python) => ("python", python.code.clone()),
                 None => ("run", command.run.join(" ")),

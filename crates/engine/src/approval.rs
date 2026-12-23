@@ -137,7 +137,7 @@ fn question(project: &Project, gets_data: bool) -> Question {
             });
         };
         match &node.kind {
-            Kind::Sql { .. } => {}
+            Kind::Sql { .. } | Kind::Remote(_) => {}
             Kind::Data(location) if is_remote(location) => remote.push((node, location)),
             // The user chose it.
             Kind::Data(_) if project.given.contains(&node.name) => {}

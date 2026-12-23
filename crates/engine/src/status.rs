@@ -534,6 +534,7 @@ fn name_of(node: &Node, part: &str, value: Option<&String>) -> Option<Named> {
     let (command, path) = match &node.kind {
         Kind::Command(command) => (Some(command), ""),
         Kind::Sql { path, .. } => (None, &path[..]),
+        Kind::Remote(remote) => (None, &remote.path[..]),
         Kind::Data(_) => (None, ""),
     };
     match (part.split_once(' '), part) {

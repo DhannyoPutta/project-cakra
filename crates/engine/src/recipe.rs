@@ -311,6 +311,7 @@ pub(crate) fn of_node(
             }
             with_inputs(recipe, project, node, known, store, is_open)
         }
+        Kind::Remote(_) => Ok(Err(unknown("not built yet".to_owned()))),
         Kind::Command(command) => match self::command(&project.folder, command, data) {
             Ok(mut recipe) => {
                 let joins = |kind: &Type| *kind == Type::Table;
