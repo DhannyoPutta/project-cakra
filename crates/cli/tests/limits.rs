@@ -399,6 +399,50 @@ fn the_memory_of_everything_that_a_program_started_counts_together() {
     );
 }
 
+/// Each file has a program of its own, and all of them run at the same time.
+#[test]
+fn all_files_of_a_step_share_its_memory() {
+    let long = script(
+        "perl -e '$x = \"x\" x 100_000_000; sleep 60'\n",
+        "$x = [byte[]]::new(100000000); [Array]::Fill($x, [byte]1); Start-Sleep 60\n",
+    );
+    // Long enough for all four to be there at once.
+    let short = script(
+        "perl -e '$x = \"x\" x 100_000_000; sleep 1'\necho ok\n",
+        "$x = [byte[]]::new(100000000); [Array]::Fill($x, [byte]1); Start-Sleep 5\n'ok'\n",
+    );
+    // PowerShell itself has about 100 MB.
+    let (little, enough) = match cfg!(windows) {
+        true => ("500 MB", "2 GB"),
+        false => ("300 MB", "900 MB"),
+    };
+    for (step, memory, is_over) in [(long, little, true), (short, enough, false)] {
+        let demo = Demo::new(
+            &format!(
+                "[nodes.s]\ndata = \"s/\"\n\
+                 [nodes.x]\nrun = [{}, \"{{s}}\"]\ninputs = [\"s\"]\nfor_each = \"s\"\nat_once = 4\n\
+                 gives = \"txt\"\nlimits = {{ memory = \"{memory}\" }}\n",
+                step.run
+            ),
+            &[
+                ("s/a", "a"),
+                ("s/b", "b"),
+                ("s/c", "c"),
+                ("s/d", "d"),
+                step.file,
+            ],
+        );
+        let ended = run(&demo);
+        match is_over {
+            true => {
+                let limit = format!("needed more than the limit of {memory} of memory");
+                assert_over(&ended, &demo, &limit);
+            }
+            false => assert_eq!(ended.code, Some(0), "{}", ended.errors),
+        }
+    }
+}
+
 /// A program that catches the error and says that all is well would otherwise
 /// give a wrong result.
 #[test]
