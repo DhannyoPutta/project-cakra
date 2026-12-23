@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use process_wrap::std::{ChildWrapper, CommandWrap};
 
-use crate::minder;
+use crate::minder::Group;
 
 /// The environment variables a command gets. Passwords and tokens that happen
 /// to be set stay out, and a result cannot quietly depend on anything else.
@@ -105,14 +105,13 @@ impl Program<'_> {
     /// Nothing goes through a pipe, only through files. A program that leaves
     /// something running in the background could otherwise keep us waiting.
     pub fn run(&self, stop: &AtomicBool) -> Result<(), String> {
-        let mut child = self
-            .start()
-            .map_err(|error| format!("could not start it: {error}"))?;
-        // Until it is certain that nothing is left.
-        let _minded = minder::mind(child.id());
+        let could_not = |error: io::Error| format!("could not start it: {error}");
+        let group = Group::new().map_err(could_not)?;
+        let mut child = self.start(&group).map_err(could_not)?;
         let ended = wait(&mut *child, stop);
         // What is still running now was left behind by the program.
         let _ = child.start_kill();
+        drop(group);
         let _ = child.wait();
         match ended.map_err(|error| format!("lost track of it: {error}"))? {
             None => Err("stopped".to_owned()),
@@ -124,7 +123,7 @@ impl Program<'_> {
         }
     }
 
-    fn start(&self) -> io::Result<Box<dyn ChildWrapper>> {
+    fn start(&self, group: &Group) -> io::Result<Box<dyn ChildWrapper>> {
         let log = File::create(self.log)?;
         let stdin = match self.stdin {
             Some(path) => File::open(path)?.into(),
@@ -147,16 +146,15 @@ impl Program<'_> {
                 .stdin(stdin)
                 .stdout(stdout)
                 .stderr(log);
+            group.add(command);
         });
-        #[cfg(unix)]
-        command.wrap(process_wrap::std::ProcessGroup::leader());
         #[cfg(windows)]
         command
             // Also ends everything when we crash. The job has to come after it,
             // because `wait` expects the program itself right inside.
             .wrap(process_wrap::std::KillOnDrop)
             .wrap(process_wrap::std::JobObject)
-            .wrap(process_wrap::std::CreationFlags(minder::NEW_GROUP));
+            .wrap(process_wrap::std::CreationFlags(crate::minder::NEW_GROUP));
         command.spawn()
     }
 }

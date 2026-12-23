@@ -15,7 +15,7 @@ static MINDER: Mutex<Minder> = Mutex::new(Minder {
 
 struct Minder {
     program: Option<PathBuf>,
-    /// Started together with the first program.
+    /// Started together with the first group.
     child: Option<Child>,
 }
 
@@ -30,23 +30,70 @@ fn lock() -> MutexGuard<'static, Minder> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// A process group that has to end when we do. It is forgotten when this is
-/// dropped.
-pub(crate) struct Minded(u32);
-
-pub(crate) fn mind(group: u32) -> Minded {
-    if cfg!(unix) {
-        tell('+', group);
-    }
-    Minded(group)
+/// A process group for one program and everything it starts. All of it ends when
+/// this is dropped, and also when Cakrawala is gone. Windows has something of its
+/// own for that, so there it does nothing.
+///
+/// The group exists before the program does. The other way around, nobody would
+/// end a program that starts just before we are gone.
+pub(crate) struct Group {
+    /// A shell that waits and does nothing, because a group needs a member. It
+    /// ends by itself when we are gone. Then no program can join any more.
+    holder: Option<Child>,
 }
 
-impl Drop for Minded {
-    fn drop(&mut self) {
-        if cfg!(unix) {
-            tell('-', self.0);
+impl Group {
+    pub fn new() -> io::Result<Self> {
+        if !cfg!(unix) {
+            return Ok(Self { holder: None });
         }
+        let mut command = Command::new("/bin/sh");
+        command
+            .args(["-c", "read -r line"])
+            .env_clear()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        alone(&mut command);
+        let holder = command.spawn()?;
+        tell('+', holder.id());
+        Ok(Self {
+            holder: Some(holder),
+        })
     }
+
+    /// Makes a program start inside the group.
+    pub fn add(&self, command: &mut Command) {
+        #[cfg(unix)]
+        if let Some(holder) = &self.holder {
+            let group = holder.id().cast_signed();
+            std::os::unix::process::CommandExt::process_group(command, group);
+        }
+        #[cfg(not(unix))]
+        let _ = command;
+    }
+}
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        let Some(holder) = &mut self.holder else {
+            return;
+        };
+        end(holder.id().cast_signed());
+        // Before `wait`, because the system can use the number again after it.
+        tell('-', holder.id());
+        let _ = holder.wait();
+    }
+}
+
+fn end(group: i32) {
+    #[cfg(unix)]
+    {
+        use nix::sys::signal::{Signal, killpg};
+        let _ = killpg(nix::unistd::Pid::from_raw(group), Signal::SIGKILL);
+    }
+    #[cfg(not(unix))]
+    let _ = group;
 }
 
 /// Without a minder everything still works, so nothing here is an error.
@@ -104,10 +151,6 @@ pub fn main() -> ExitCode {
             groups.push(group);
         }
     }
-    #[cfg(unix)]
-    for group in groups {
-        let group = nix::unistd::Pid::from_raw(group);
-        let _ = nix::sys::signal::killpg(group, nix::sys::signal::Signal::SIGKILL);
-    }
+    groups.into_iter().for_each(end);
     ExitCode::SUCCESS
 }

@@ -21,7 +21,7 @@ duckdb = "~1.20001.0"
 jiff = "1.1"
 # The version that `process-wrap` has anyway.
 nix = { version = "0.32", features = ["signal"] }
-process-wrap = { version = "11.1", default-features = false, features = ["std", "process-group", "job-object", "kill-on-drop", "creation-flags"] }
+process-wrap = { version = "11.1", default-features = false, features = ["std", "job-object", "kill-on-drop", "creation-flags"] }
 # Its own SQLite, so nothing has to be installed.
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }

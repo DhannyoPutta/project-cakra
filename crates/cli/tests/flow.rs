@@ -350,6 +350,45 @@ fn programs_end_when_cakrawala_is_killed() {
     assert_silence(&demo);
 }
 
+/// Nobody would know about the program if it could start before that. Several
+/// at the same time, because it takes a busy computer to notice.
+#[cfg(unix)]
+#[test]
+fn a_program_ends_even_if_cakrawala_is_killed_at_once() {
+    let step = script(
+        "kill -9 $PPID; for i in {1..100}; do echo x >> beats; sleep 0.05; done",
+        "",
+    );
+    let nodes = self::step(step.run, "slow", "", "");
+    let demos: Vec<Demo> = (0..ATTEMPTS)
+        .map(|_| Demo::new(&nodes, &[step.file]))
+        .collect();
+    std::thread::scope(|scope| {
+        for demo in &demos {
+            scope.spawn(|| {
+                let ended = command(demo, &["run"], true)
+                    .stdin(Stdio::null())
+                    .status()
+                    .expect("start");
+                let signal = std::os::unix::process::ExitStatusExt::signal(&ended);
+                assert_eq!(signal, Some(9));
+            });
+        }
+    });
+    // Time for the last ones to be ended.
+    std::thread::sleep(Duration::from_secs(1));
+    let before: Vec<u64> = demos.iter().map(beats).collect();
+    std::thread::sleep(Duration::from_millis(500));
+    let left = demos
+        .iter()
+        .zip(before)
+        .filter(|(demo, before)| beats(demo) != *before);
+    assert_eq!(left.count(), 0, "of {ATTEMPTS} are still running");
+}
+
+#[cfg(unix)]
+const ATTEMPTS: usize = 40;
+
 #[cfg(unix)]
 #[test]
 fn an_interrupted_run_stops_its_programs() {
