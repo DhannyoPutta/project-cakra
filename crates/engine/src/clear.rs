@@ -1,0 +1,124 @@
+//! Finds and deletes what a project saved but does not use any more.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use crate::ledger::Ledger;
+use crate::project::{Kind, Project};
+use crate::store::{Store, remove};
+
+/// Things of one kind, and how many bytes they take.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Pile {
+    pub paths: BTreeSet<PathBuf>,
+    pub bytes: u64,
+}
+
+impl Pile {
+    fn add(&mut self, path: PathBuf) -> io::Result<()> {
+        self.bytes += size(&path)?;
+        self.paths.insert(path);
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Leftovers {
+    pub results: Pile,
+    pub packages: Pile,
+    /// What runs left behind that did not end by themselves.
+    pub drafts: Pile,
+    /// Small files that say where the results are, and the like.
+    records: Pile,
+}
+
+impl Leftovers {
+    /// Looks for them. Nothing may run in the meantime.
+    pub fn find(project: &Project, store: &Store, ledger: &Ledger) -> io::Result<Self> {
+        let steps = project
+            .nodes
+            .iter()
+            .filter(|node| !matches!(node.kind, Kind::Data(_)));
+        let mut keys = BTreeSet::new();
+        let mut packages = BTreeSet::new();
+        for step in steps {
+            ledger
+                .still_used(&step.name, &mut keys, &mut packages)
+                .map_err(io::Error::other)?;
+        }
+
+        let mut found = Self::default();
+        let mut results = BTreeSet::new();
+        for path in store.everything("keys")? {
+            let key = path.file_stem().and_then(|key| key.to_str());
+            match key.filter(|key| keys.contains(*key)) {
+                Some(_) => results.extend(store.results_of(&path)),
+                None => found.records.add(path)?,
+            }
+        }
+        for path in store.everything("results")? {
+            if !results.contains(&path) {
+                found.results.add(path)?;
+            }
+        }
+        for path in store.everything("python")? {
+            let id = path.file_stem().and_then(|id| id.to_str());
+            if id.is_some_and(|id| packages.contains(id)) {
+                continue;
+            }
+            match path.extension() {
+                Some(_) => found.records.add(path)?,
+                None => found.packages.add(path)?,
+            }
+        }
+        for path in store.everything("drafts")? {
+            found.drafts.add(path)?;
+        }
+        // Costs one more look at the data, and no more than that.
+        for path in store.everything("looks")? {
+            found.records.add(path)?;
+        }
+        Ok(found)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        let piles = [&self.results, &self.packages, &self.drafts];
+        piles.iter().all(|pile| pile.paths.is_empty())
+    }
+
+    /// Deletes what is also in `agreed`, which is what the user saw.
+    pub fn delete(&self, agreed: &Self) -> io::Result<()> {
+        // The records first. Without one, nobody looks for its result.
+        for (pile, agreed) in [
+            (&self.records, &agreed.records),
+            (&self.results, &agreed.results),
+            (&self.packages, &agreed.packages),
+            (&self.drafts, &agreed.drafts),
+        ] {
+            for path in pile.paths.intersection(&agreed.paths) {
+                remove(path)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// How much space deleting this gives back. Never follows a link.
+fn size(path: &Path) -> io::Result<u64> {
+    let found = fs::symlink_metadata(path)?;
+    if found.is_dir() {
+        let mut bytes = 0;
+        for entry in fs::read_dir(path)? {
+            bytes += size(&entry?.path())?;
+        }
+        return Ok(bytes);
+    }
+    // `uv` keeps the same files in its own folder, under a second name.
+    #[cfg(unix)]
+    if std::os::unix::fs::MetadataExt::nlink(&found) > 1 {
+        return Ok(0);
+    }
+    Ok(found.len())
+}

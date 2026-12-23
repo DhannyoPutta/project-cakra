@@ -3,6 +3,7 @@
 //!
 //! Losing it is not a disaster. Saved results do not depend on it.
 
+use std::collections::BTreeSet;
 use std::io;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -26,7 +27,8 @@ const TABLES: &str = "
         seconds REAL NOT NULL,
         outcome TEXT NOT NULL,
         message TEXT NOT NULL,
-        packages TEXT
+        packages TEXT,
+        given INTEGER NOT NULL  -- whether data came from `--in`
     );
     CREATE INDEX runs_by_node ON runs (node, key);
     -- The files that a run with `for_each` worked on.
@@ -71,6 +73,7 @@ pub(crate) struct NewRun<'a> {
     pub node: &'a str,
     pub run: Run,
     pub packages: Option<&'a str>,
+    pub given: bool,
     pub items: &'a [String],
 }
 
@@ -126,8 +129,8 @@ impl Ledger {
         let started = run.started.duration_since(UNIX_EPOCH).unwrap_or_default();
         let change = self.db.transaction()?;
         change.execute(
-            "INSERT INTO runs (node, key, started, seconds, outcome, message, packages)
-             VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO runs (node, key, started, seconds, outcome, message, packages, given)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             params![
                 new.node,
                 run.key,
@@ -136,6 +139,7 @@ impl Ledger {
                 outcome.map(|(_, name)| *name),
                 run.message,
                 new.packages,
+                new.given,
             ],
         )?;
         let id = change.last_insert_rowid();
@@ -189,6 +193,44 @@ impl Ledger {
         Ok(text
             .and_then(|text: String| serde_json::from_str::<Recipe>(&text).ok())
             .filter(|recipe| recipe.key().to_string() == key))
+    }
+
+    /// Collects the keys of the results that a step still uses, and the ids of
+    /// its packages. After a failure that includes the files that went well.
+    pub(crate) fn still_used(
+        &self,
+        node: &str,
+        keys: &mut BTreeSet<String>,
+        packages: &mut BTreeSet<String>,
+    ) -> rusqlite::Result<()> {
+        let mut own: BTreeSet<String> = BTreeSet::new();
+        for find in [
+            "SELECT key FROM used WHERE node = ?",
+            "SELECT key FROM runs WHERE node = ? AND NOT given ORDER BY id DESC LIMIT 1",
+        ] {
+            let key = self.db.query_row(find, [node], |row| row.get(0));
+            own.extend(key.optional()?);
+        }
+        for key in own {
+            let mut items = self.db.prepare(
+                "SELECT items.key FROM items JOIN runs ON runs.id = items.run
+                 WHERE runs.node = ? AND runs.key = ?",
+            )?;
+            for item in items.query_map([node, &key], |row| row.get(0))? {
+                keys.insert(item?);
+            }
+            let find = "SELECT packages FROM runs
+                        WHERE node = ? AND key = ? AND packages IS NOT NULL";
+            for id in self
+                .db
+                .prepare(find)?
+                .query_map([node, &key], |row| row.get(0))?
+            {
+                packages.insert(id?);
+            }
+            keys.insert(key);
+        }
+        Ok(())
     }
 
     /// The last time a step ran, however it ended.
@@ -257,6 +299,7 @@ mod tests {
             node: "a",
             run: run(key, outcome),
             packages: None,
+            given: false,
             items: &[],
         };
         ledger.add(&new).expect("add");

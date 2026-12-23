@@ -1,4 +1,5 @@
 mod ask;
+mod clear;
 mod progress;
 mod run;
 mod show;
@@ -46,6 +47,12 @@ enum Command {
         #[arg(default_value = ".")]
         folder: PathBuf,
     },
+    /// Delete saved results that the project does not use any more
+    Clear {
+        /// The folder that contains cakrawala.toml
+        #[arg(default_value = ".")]
+        folder: PathBuf,
+    },
     /// Allow a project to run programs, without running it
     Approve {
         /// The folder that contains cakrawala.toml
@@ -80,6 +87,7 @@ fn main() -> ExitCode {
         Command::Log { node, folder } => {
             with(&folder, |project| status::log(&folder, project, &node))
         }
+        Command::Clear { folder } => with(&folder, clear::clear),
         Command::Approve { folder } => with(&folder, |project| {
             ask::approve(&folder, project).map(|text| println!("{text}"))
         }),

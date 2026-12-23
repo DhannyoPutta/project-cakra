@@ -373,6 +373,7 @@ fn record(
             .into_inner()
             .unwrap_or_default()
             .as_deref(),
+        given: plan.uses_given(name),
         items: &finished.used.items.into_inner().unwrap_or_default(),
     });
     note(report, added);

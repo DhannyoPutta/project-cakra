@@ -8,7 +8,7 @@
 //! a node twice gives two files.
 
 use std::collections::BTreeMap;
-use std::fs;
+use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -147,6 +147,14 @@ struct Known {
     files: Option<Tree>,
 }
 
+fn held(locked: Result<(), TryLockError>) -> io::Result<bool> {
+    match locked {
+        Ok(()) => Ok(true),
+        Err(TryLockError::WouldBlock) => Ok(false),
+        Err(TryLockError::Error(error)) => Err(error),
+    }
+}
+
 impl Store {
     /// Nothing is written until the first draft.
     pub fn new(project_folder: &Path) -> Self {
@@ -258,6 +266,47 @@ impl Store {
         let path = self.root.join(name);
         if_exists(refuse_link(&path))?;
         Ok(path)
+    }
+
+    /// Says that a run is going on, until the file is dropped. `None` if the
+    /// project is being cleared.
+    pub fn in_use(&self) -> io::Result<Option<File>> {
+        let file = self.lock_file()?;
+        held(file.try_lock_shared()).map(|held| held.then_some(file))
+    }
+
+    /// Makes sure that nothing else uses the store. `None` if something does.
+    pub fn alone(&self) -> io::Result<Option<File>> {
+        let file = self.lock_file()?;
+        held(file.try_lock()).map(|held| held.then_some(file))
+    }
+
+    fn lock_file(&self) -> io::Result<File> {
+        let path = self.own_file("lock")?;
+        File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)
+    }
+
+    /// What is in one of our folders, with complete paths.
+    pub(crate) fn everything(&self, folder: &str) -> io::Result<Vec<PathBuf>> {
+        let folder = self.root.join(folder);
+        if if_exists(refuse_link(&folder))?.is_none() {
+            return Ok(Vec::new());
+        }
+        let entries = fs::read_dir(folder)?;
+        entries.map(|entry| Ok(entry?.path())).collect()
+    }
+
+    /// The paths of the results that a file in `keys/` names.
+    pub(crate) fn results_of(&self, key: &Path) -> Vec<PathBuf> {
+        let entry = fs::read(key).ok();
+        let entry = entry.and_then(|text| serde_json::from_slice::<Entry>(&text).ok());
+        let results = entry.map(|entry| entry.results).unwrap_or_default();
+        let path = |result: &EntryResult| self.result_path(&result.hash, &result.kind);
+        results.values().map(path).collect()
     }
 
     /// What a file or folder of the user contained when it was last read, if it
@@ -448,7 +497,7 @@ fn refuse_link(folder: &Path) -> io::Result<()> {
 }
 
 /// Deletes one of our files or folders, if it is there.
-fn remove(path: &Path) -> io::Result<()> {
+pub(crate) fn remove(path: &Path) -> io::Result<()> {
     let Some(found) = if_exists(fs::symlink_metadata(path))? else {
         return Ok(());
     };

@@ -56,6 +56,25 @@ pub fn seconds(took: Duration) -> String {
     }
 }
 
+pub fn size(bytes: u64) -> String {
+    let mut number = bytes as f64;
+    let mut unit = "B";
+    for larger in ["kB", "MB", "GB", "TB"] {
+        // Rounded, so that this never says 1000 kB.
+        if number < 999.5 {
+            break;
+        }
+        number /= 1000.0;
+        unit = larger;
+    }
+    let short = format!("{number:.1}");
+    match short.strip_suffix(".0") {
+        Some(whole) => format!("{whole} {unit}"),
+        None if number < 9.95 => format!("{short} {unit}"),
+        None => format!("{number:.0} {unit}"),
+    }
+}
+
 /// A moment that has passed, such as `today 14:02`.
 pub fn when(moment: SystemTime) -> String {
     let zone = TimeZone::system();
@@ -110,6 +129,22 @@ pub fn command(words: &str, folder: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sizes_have_two_or_three_digits() {
+        for (bytes, expected) in [
+            (0, "0 B"),
+            (999, "999 B"),
+            (1000, "1 kB"),
+            (1249, "1.2 kB"),
+            (15_400, "15 kB"),
+            (999_700, "1 MB"),
+            (310_000_000, "310 MB"),
+            (1_200_000_000, "1.2 GB"),
+        ] {
+            assert_eq!(size(bytes), expected);
+        }
+    }
 
     #[test]
     fn moments_are_named_after_their_day() {

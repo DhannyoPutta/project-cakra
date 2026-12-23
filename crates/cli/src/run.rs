@@ -62,6 +62,11 @@ pub fn main(options: &Options) -> ExitCode {
 fn run(options: &Options) -> Result<ExitCode, String> {
     let folder = &options.folder;
     let store = Store::new(folder);
+    // Until the end. Nothing may be deleted while it is needed.
+    let in_use = store.in_use().map_err(|error| store_problem(&error))?;
+    let Some(_in_use) = in_use else {
+        return Err("this project is being cleared right now; try again in a moment".to_owned());
+    };
     let mut replaced = Replaced::new();
     let mut pipe = None;
     for input in &options.inputs {
