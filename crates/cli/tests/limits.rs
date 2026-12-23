@@ -480,6 +480,33 @@ fn what_a_program_writes_counts() {
     assert_over(&ended, &demo, "wrote more to disk than the limit of 1 MB");
 }
 
+/// Each table is less than the limit. For the second one, only a part of that was
+/// left, and nobody knows that number.
+#[test]
+fn a_table_that_is_written_for_a_program_counts_and_names_the_whole_limit() {
+    let step = script("wc -l < \"$1\"\n", "(Get-Content $args[0]).Length\n");
+    let nodes = |disk: &str| {
+        format!(
+            "[nodes.a]\ncode = \"t.sql\"\n[nodes.b]\ncode = \"t.sql\"\n\
+             [nodes.x]\nrun = [{}, \"{{a}}\", \"{{b}}\"]\ninputs = [\"a\", \"b\"]\ngives = \"txt\"\n\
+             limits = {{ disk = \"{disk}\" }}\n",
+            step.run
+        )
+    };
+    // About 600 kB as CSV.
+    let files = [
+        ("t.sql", "SELECT hash(i) AS h FROM range(30000) t(i)"),
+        step.file,
+    ];
+    let demo = Demo::new(&nodes("1 MB"), &files);
+    let ended = run(&demo);
+    let message = "\nx: it wrote more to disk than the limit of 1 MB in cakrawala.toml. ";
+    assert!(ended.errors.contains(message), "{}", ended.errors);
+    let enough = Demo::new(&nodes("2 MB"), &files);
+    let ended = run(&enough);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+}
+
 /// Python's `TemporaryFile` is one of these. It takes space until it is closed.
 #[cfg(target_os = "linux")]
 #[test]
