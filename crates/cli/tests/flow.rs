@@ -449,7 +449,8 @@ fn an_interrupted_run_stops_its_programs() {
 }
 
 /// `uv` asks the project's own build code which packages it needs, so even
-/// looking at such a project runs code.
+/// looking at such a project would run code. That is refused after the approval
+/// too, because it would run outside the sandbox.
 #[test]
 fn nothing_of_a_project_runs_before_it_is_approved() {
     let demo = Demo::new(
@@ -505,12 +506,20 @@ fn nothing_of_a_project_runs_before_it_is_approved() {
         }
         assert!(!ran.exists(), "{arguments:?}");
     }
-    // This test would be worth nothing if that code could not run at all. `uv`
-    // remembers the answer, so it needs an empty memory.
     let cache = tempfile::tempdir().expect("folder");
     let mut status = command(&demo, &["status"], true);
     status.env("UV_CACHE_DIR", cache.path());
-    status.output().expect("start");
+    let status = String::from_utf8(status.output().expect("start").stdout).expect("text");
+    assert!(status.contains("`dynamic` in `pyproject.toml`"), "{status}");
+    assert!(!ran.exists());
+    // This test would be worth nothing if that code could not run at all. `uv`
+    // remembers the answer, so it needs an empty memory.
+    let exported = std::process::Command::new("uv")
+        .args(["export", "--quiet", "--locked"])
+        .current_dir(demo.folder.path())
+        .env("UV_CACHE_DIR", cache.path())
+        .output();
+    exported.expect("uv");
     assert!(ran.exists());
 }
 

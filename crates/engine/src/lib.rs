@@ -40,6 +40,7 @@ pub mod status;
 pub mod store;
 mod undeclared;
 mod usage;
+mod uv_files;
 pub mod wallet;
 
 pub use problem::Problem;

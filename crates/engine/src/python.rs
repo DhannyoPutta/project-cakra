@@ -1,7 +1,8 @@
 //! Finds and installs the packages of Python steps, with the program `uv`.
 //!
 //! A project lists its packages in `pyproject.toml`, and `uv.lock` has the exact
-//! versions. Neither is ever changed here.
+//! versions. Neither is ever changed here. uv works outside the sandbox, so it
+//! must not run anything of the project or of a package.
 
 use std::ffi::OsString;
 use std::fs::{self, File, TryLockError};
@@ -13,6 +14,7 @@ use std::time::Duration;
 use crate::budget::Budget;
 use crate::program::{self, Program};
 use crate::run::Failure;
+use crate::uv_files;
 
 /// Runs inside the packages of a step and calls the user's function.
 pub(crate) const RUNNER: &str = include_str!("step.py");
@@ -26,6 +28,9 @@ const OLDEST: (u32, u32) = (3, 10);
 /// Where uv keeps its downloads, for people who moved them. Its other settings
 /// can hold passwords, so they stay out.
 const UV_ENVIRONMENT: &[&str] = &["UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR", "UV_LINK_MODE"];
+
+/// In a folder with packages, once everything is there.
+const COMPLETE: &str = "cakrawala-complete";
 
 /// Makes two runs of the same step as equal as Python allows.
 pub(crate) const STEP_ENVIRONMENT: &[(&str, &str)] = &[
@@ -48,14 +53,16 @@ pub(crate) struct Packages {
 
 /// What `group` contains, together with the packages that every step gets.
 pub(crate) fn packages(
-    folder: &Path,
+    project: &Path,
     group: Option<&str>,
     stop: &AtomicBool,
 ) -> Result<Packages, Failure> {
+    let copy = uv_files::copy(project)?;
+    let folder = copy.path();
     // `locked` refuses a lock file that no longer fits `pyproject.toml`.
     let mut export =
         words("export --quiet --locked --no-default-groups --no-emit-project --no-header");
-    export.push("--no-annotate".into());
+    export.extend(words("--no-annotate --no-build"));
     export.extend(in_group(group));
     let list = uv(folder, &export, &[], stop)?;
     if let Some(line) = list.lines().find(|line| is_local(line)) {
@@ -106,16 +113,11 @@ impl Packages {
     /// Python program inside.
     pub fn install(
         &self,
-        folder: &Path,
+        project: &Path,
         group: Option<&str>,
         to: &Path,
         stop: &AtomicBool,
     ) -> Result<PathBuf, Failure> {
-        let mut sync =
-            words("sync --quiet --locked --no-default-groups --no-install-project --python");
-        sync.push(self.python.clone().into());
-        sync.extend(in_group(group));
-        let place = [("UV_PROJECT_ENVIRONMENT", to.as_os_str().to_owned())];
         let program = to.join(match cfg!(windows) {
             true => "Scripts/python.exe",
             false => "bin/python",
@@ -124,13 +126,40 @@ impl Packages {
         // Without the lock, a folder that another step is still filling would
         // look like one that was left half done.
         let _lock = lock(&to.with_extension("lock"), stop)?;
-        // uv refuses to work in a folder that was left half done.
-        if to.exists() && !(program.exists() && to.join("pyvenv.cfg").exists()) {
+        if self.are_in(to, &program) {
+            return Ok(program);
+        }
+        // Always from the start: uv runs the Python that it finds there, and that
+        // runs code of the packages.
+        if to.exists() {
             fs::remove_dir_all(to)
                 .map_err(|error| format!("could not clear half installed packages: {error}"))?;
         }
-        uv(folder, &sync, &place, stop)?;
+        let mut sync = words("sync --quiet --locked --no-default-groups --no-install-project");
+        // Compiling them starts Python too.
+        sync.extend(words("--no-build --no-compile-bytecode --python"));
+        sync.push(self.python.clone().into());
+        sync.extend(in_group(group));
+        let place = std::path::absolute(to).map_err(|error| error.to_string())?;
+        let place = [("UV_PROJECT_ENVIRONMENT", place.into())];
+        let copy = uv_files::copy(project)?;
+        uv(copy.path(), &sync, &place, stop).map_err(|failure| {
+            failure.told(|message| needs_building(message).unwrap_or_else(|| message.to_owned()))
+        })?;
+        fs::write(to.join(COMPLETE), "")
+            .map_err(|error| format!("could not write to `.cakrawala`: {error}"))?;
         Ok(program)
+    }
+
+    /// Whether everything is there, with the right Python. The folder can have come
+    /// with the project, so nothing in it is started to find out.
+    fn are_in(&self, to: &Path, program: &Path) -> bool {
+        let is_right = match (program.canonicalize(), self.python.canonicalize()) {
+            // Windows has a small program there, and not a link.
+            (Ok(there), Ok(python)) => cfg!(windows) || there == python,
+            _ => false,
+        };
+        is_right && to.join("pyvenv.cfg").is_file() && to.join(COMPLETE).is_file()
     }
 }
 
@@ -164,7 +193,26 @@ pub(crate) fn same_group(a: &str, b: &str) -> bool {
     words(a) == words(b)
 }
 
-/// Runs uv in the project and returns what it prints.
+/// What to say if uv refused to build a package, from its own message:
+/// "Distribution `thing==1.0 @ registry+https://...` can't be installed because it
+/// is marked as `--no-build` but has no binary distribution".
+fn needs_building(message: &str) -> Option<String> {
+    let (_, rest) = message.split_once("Distribution `")?;
+    let (package, why) = rest.split_once('`')?;
+    if !why.contains("`--no-build`") {
+        return None;
+    }
+    let package = package.split(" @ ").next()?;
+    let package = match package.split_once("==") {
+        Some((name, version)) => format!("`{name}` {version}"),
+        None => format!("`{package}`"),
+    };
+    Some(format!(
+        "the package {package} has no ready-made file for this computer. Building it would run its code outside the sandbox, so Cakrawala does not do that: use another version or package"
+    ))
+}
+
+/// Runs uv in this folder and returns what it prints.
 fn uv(
     folder: &Path,
     arguments: &[OsString],
@@ -182,7 +230,9 @@ fn uv(
     environment.extend(
         UV_ENVIRONMENT
             .iter()
-            .filter_map(|name| Some((*name, std::env::var_os(name)?))),
+            .filter_map(|name| Some((*name, std::env::var_os(name)?)))
+            // The sandbox would not let a step follow the links.
+            .filter(|(_, value)| value != "symlink"),
     );
     Program {
         path: &path,
