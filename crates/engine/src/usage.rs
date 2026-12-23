@@ -14,16 +14,29 @@ pub(crate) use family::Family;
 pub(crate) const LOOK_AT_DISK: Duration = Duration::from_millis(250);
 pub(crate) const LOOK_AT_MEMORY: Duration = Duration::from_millis(50);
 
-/// The bytes of a file, or of everything in a folder. Follows no links.
+/// The bytes that a file, or everything in a folder, takes. Follows no links.
 pub(crate) fn on_disk(path: &Path) -> u64 {
     let Ok(found) = fs::symlink_metadata(path) else {
         return 0;
     };
     if !found.is_dir() {
-        return found.len();
+        return taken(&found);
     }
     let entries = fs::read_dir(path).into_iter().flatten().flatten();
     entries.map(|entry| on_disk(&entry.path())).sum()
+}
+
+/// A file can claim to be much larger than what is in it.
+#[cfg(unix)]
+fn taken(file: &fs::Metadata) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    // Always in units of 512 bytes, whatever the disk uses.
+    file.blocks() * 512
+}
+
+#[cfg(not(unix))]
+fn taken(file: &fs::Metadata) -> u64 {
+    file.len()
 }
 
 #[cfg(target_os = "linux")]
@@ -62,15 +75,14 @@ mod family {
         /// Counts memory that processes share for each of them, so it can be too
         /// high.
         pub fn memory(&self) -> u64 {
-            let used = |id| kilobytes(&format!("/proc/{id}/status"), &["VmRSS:", "VmSwap:"]);
-            1024 * self.members().into_iter().filter_map(used).sum::<u64>()
+            1024 * self.members().into_iter().filter_map(quickly).sum::<u64>()
         }
 
         /// Divides what processes share between them. Takes much longer.
         pub fn memory_exactly(&self) -> u64 {
             let used = |id| {
-                kilobytes(&format!("/proc/{id}/smaps_rollup"), &["Pss:", "SwapPss:"])
-                    .or_else(|| kilobytes(&format!("/proc/{id}/status"), &["VmRSS:", "VmSwap:"]))
+                let names = ["Pss_Anon:", "Pss_Shmem:", "SwapPss:"];
+                kilobytes(&format!("/proc/{id}/smaps_rollup"), names).or_else(|| quickly(id))
             };
             1024 * self.members().into_iter().filter_map(used).sum::<u64>()
         }
@@ -115,8 +127,15 @@ mod family {
         })
     }
 
-    /// The sum of these lines, or nothing if none is there.
-    fn kilobytes(file: &str, names: &[&str]) -> Option<u64> {
+    /// Without files that a program only reads through its memory. The system
+    /// takes that back when it needs it.
+    fn quickly(id: u32) -> Option<u64> {
+        let names = ["RssAnon:", "RssShmem:", "VmSwap:"];
+        kilobytes(&format!("/proc/{id}/status"), names)
+    }
+
+    /// The sum of these lines, or nothing if one is missing.
+    fn kilobytes(file: &str, names: [&str; 3]) -> Option<u64> {
         let text = fs::read_to_string(file).ok()?;
         let line = |line: &str| {
             let (name, rest) = line.split_once(char::is_whitespace)?;
@@ -124,7 +143,7 @@ mod family {
             names.contains(&name).then(|| number.parse::<u64>().ok())?
         };
         let found: Vec<u64> = text.lines().filter_map(line).collect();
-        (!found.is_empty()).then(|| found.iter().sum())
+        (found.len() == names.len()).then(|| found.iter().sum())
     }
 }
 

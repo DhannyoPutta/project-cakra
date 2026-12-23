@@ -470,6 +470,41 @@ fn shared_memory_counts_once() {
     );
 }
 
+/// The system takes the memory of a file that is only read back when it needs
+/// it. Not in the usual folder, because that can be in memory as a whole.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_large_file_that_is_only_read_does_not_count_as_memory() {
+    let large = concat!(env!("CARGO_TARGET_TMPDIR"), "/large");
+    let file = fs::File::create(large).expect("create");
+    file.set_len(600_000_000).expect("make it large");
+    let reads = script(
+        concat!(
+            "perl -e 'open my $file, \"<:mmap\", \"",
+            env!("CARGO_TARGET_TMPDIR"),
+            "/large\"; 1 while read $file, $part, 1_000_000; sleep 1; print \"ok\\n\"' > \"$1\"\n",
+        ),
+        "",
+    );
+    let (demo, ended) = program(reads, "memory = \"300 MB\"");
+    fs::remove_file(large).expect("delete");
+    let done = (ended.code, results(&demo));
+    assert_eq!(done, (Some(0), 1), "{}", ended.errors);
+}
+
+/// Some programs make a file as large as it may become, and fill it later.
+#[cfg(unix)]
+#[test]
+fn only_what_a_file_takes_on_the_disk_counts() {
+    let sparse = script(
+        "perl -e 'truncate STDOUT, 10_000_000_000; sleep 1; truncate STDOUT, 0; print \"ok\\n\"' > \"$1\"\n",
+        "",
+    );
+    let (demo, ended) = program(sparse, "disk = \"1 MB\"");
+    let done = (ended.code, results(&demo));
+    assert_eq!(done, (Some(0), 1), "{}", ended.errors);
+}
+
 #[test]
 fn a_project_can_only_make_the_limits_of_the_user_stricter() {
     let (yours, theirs) = (
