@@ -20,6 +20,8 @@ pub struct Command {
     pub gives: BTreeMap<String, Type>,
     /// The input that is a folder, if the step runs once for each file in it.
     pub for_each: Option<String>,
+    /// How many files to work on at the same time then, if the user chose.
+    pub at_once: Option<usize>,
     /// Files and folders in the project that it reads without naming them.
     pub uses: Vec<String>,
     /// False for a step that has to run every time, such as a download.

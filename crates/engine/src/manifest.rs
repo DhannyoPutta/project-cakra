@@ -60,7 +60,9 @@ pub struct After {
 }
 
 /// Settings that only make sense together with `run` or a Python file.
-const COMMAND_ONLY: &[&str] = &["for_each", "settings", "gives", "uses", "reuse", "packages"];
+const COMMAND_ONLY: &[&str] = &[
+    "for_each", "at_once", "settings", "gives", "uses", "reuse", "packages",
+];
 
 /// Returns whatever could be understood, plus every problem found on the way.
 pub fn parse(text: &str) -> (Manifest, Vec<Problem>) {
@@ -147,8 +149,8 @@ impl Reader<'_> {
         self.unknown_keys(
             table,
             &[
-                "data", "code", "run", "inputs", "for_each", "settings", "gives", "uses", "after",
-                "reuse", "packages", "save",
+                "data", "code", "run", "inputs", "for_each", "at_once", "settings", "gives",
+                "uses", "after", "reuse", "packages", "save",
             ],
             &format!("in node `{name}`"),
         );
@@ -284,6 +286,7 @@ impl Reader<'_> {
                 }
                 Some(name)
             }),
+            at_once: self.at_once(node, table),
             uses: table
                 .get("uses")
                 .map(|item| self.texts(item, "uses", node, r#"["lib/"]"#))
@@ -299,6 +302,28 @@ impl Reader<'_> {
         }
         self.check_ports(node, &command, run, inputs);
         Some(command)
+    }
+
+    fn at_once(&mut self, node: &str, table: &dyn TableLike) -> Option<usize> {
+        let (key, item) = table.get_key_value("at_once")?;
+        if !table.contains_key("for_each") {
+            self.report(
+                key.span(),
+                format!("node `{node}` has `at_once`, which needs `for_each`"),
+            );
+            return None;
+        }
+        let number = item
+            .as_integer()
+            .and_then(|number| usize::try_from(number).ok());
+        let number = number.filter(|number| *number > 0);
+        if number.is_none() {
+            self.report(
+                item.span(),
+                format!("`at_once` of node `{node}` must be a whole number, 1 or more"),
+            );
+        }
+        number
     }
 
     /// Every input, setting and result needs its own name, and a place to go.

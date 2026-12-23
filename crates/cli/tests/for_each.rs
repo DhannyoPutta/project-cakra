@@ -545,3 +545,49 @@ fn values_become_numbers_only_if_nothing_is_lost() {
         );
     }
 }
+
+/// Each run leaves a mark while it works, and says how many marks it saw.
+#[test]
+fn at_once_says_how_many_files_it_works_on() {
+    let step = script(
+        "mark=marks/$(basename \"$1\"); touch $mark\n\
+         for i in $(seq $2); do\n\
+           seen=$(ls marks | wc -l)\n\
+           if [ $seen -ge 3 ]; then echo $seen; exit; fi\n\
+           sleep 0.05\n\
+         done\n\
+         rm $mark; echo $seen\n",
+        "$mark = Join-Path marks (Split-Path -Leaf $args[0])\n\
+         New-Item $mark | Out-Null\n\
+         foreach ($i in 1..[int]$args[1]) {\n\
+           $seen = @(Get-ChildItem marks).Count\n\
+           if ($seen -ge 3) { $seen; exit }\n\
+           Start-Sleep -Milliseconds 50\n\
+         }\n\
+         Remove-Item $mark; $seen\n",
+    );
+    for (at_once, tries, seen) in [(1, 5, "1"), (3, 600, "3")] {
+        let nodes = format!(
+            "[nodes.files]\ndata = \"files/\"\n\
+             [nodes.x]\nrun = [{}, \"{{files}}\", \"{tries}\"]\ninputs = [\"files\"]\nfor_each = \"files\"\nat_once = {at_once}\ngives = \"value\"\n",
+            step.run
+        );
+        let files = [
+            step.file,
+            ("files/a", "1"),
+            ("files/b", "2"),
+            ("files/c", "3"),
+        ];
+        let demo = Demo::new(&nodes, &files);
+        std::fs::create_dir(demo.folder.path().join("marks")).expect("create");
+        let saved = demo.run(&duck()).expect("it runs");
+        assert_eq!(rows(only(&saved), "value"), [seen, seen, seen]);
+
+        // It is not part of what the result depends on.
+        let before = keys(&demo, "x");
+        let more = nodes.replace("at_once = ", "at_once = 1");
+        let start = "[project]\nname = \"demo\"\nformat = 1\n";
+        demo.write("cakrawala.toml", &format!("{start}{more}"));
+        assert_eq!(keys(&demo, "x"), before);
+    }
+}

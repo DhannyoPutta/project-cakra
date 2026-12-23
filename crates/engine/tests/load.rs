@@ -47,7 +47,7 @@ fn every_problem_is_reported_at_once() {
             "cakrawala.toml:4: node `trips`: there is no file or folder `missing.csv`",
             "cakrawala.toml:6: `Bad` cannot be a node name: use lowercase letters, digits and `_`, starting with a letter",
             "cakrawala.toml:8: node `x` needs `data`, `code` or `run`",
-            "cakrawala.toml:9: unknown setting `colour` in node `x`; expected `data`, `code`, `run`, `inputs`, `for_each`, `settings`, `gives`, `uses`, `after`, `reuse`, `packages` or `save`",
+            "cakrawala.toml:9: unknown setting `colour` in node `x`; expected `data`, `code`, `run`, `inputs`, `for_each`, `at_once`, `settings`, `gives`, `uses`, `after`, `reuse`, `packages` or `save`",
         ]
     );
 }
@@ -326,6 +326,30 @@ fn a_step_can_run_once_for_each_file_of_a_folder() {
         run_problems(&step("tyop", "csv")),
         ["cakrawala.toml:11: `for_each` of node `a` must be one of its inputs, but `tyop` is not"]
     );
+}
+
+#[test]
+fn at_once_is_a_number_of_files() {
+    let step = |more: &str| {
+        format!(
+            "[nodes.a]\nrun = [\"x\", \"{{reads}}\"]\ninputs = [\"reads\"]\ngives = \"csv\"\n{more}\n"
+        )
+    };
+    load(
+        &format!("{HEADER}{RUN}{}", step("for_each = \"reads\"\nat_once = 2")),
+        RUN_FILES,
+    )
+    .expect("valid");
+    assert_eq!(
+        run_problems(&step("at_once = 2")),
+        ["cakrawala.toml:12: node `a` has `at_once`, which needs `for_each`"]
+    );
+    for wrong in ["0", "-1", "1.5", "\"2\""] {
+        assert_eq!(
+            run_problems(&step(&format!("for_each = \"reads\"\nat_once = {wrong}"))),
+            ["cakrawala.toml:13: `at_once` of node `a` must be a whole number, 1 or more"]
+        );
+    }
 }
 
 #[test]

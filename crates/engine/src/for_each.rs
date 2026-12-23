@@ -63,7 +63,9 @@ impl Run<'_> {
         let folder = self.saved_inputs(None)?;
 
         // Many programs use several cores by themselves, so leave them some.
-        let cores = thread::available_parallelism().map_or(1, usize::from);
+        let at_once = command
+            .at_once
+            .unwrap_or_else(|| thread::available_parallelism().map_or(1, usize::from) / 2);
         let next = AtomicUsize::new(0);
         let ended = Mutex::new(BTreeMap::new());
         let work = || {
@@ -81,7 +83,7 @@ impl Run<'_> {
             }
         };
         thread::scope(|scope| {
-            for _ in 0..(cores / 2).clamp(1, items.len()) {
+            for _ in 0..at_once.clamp(1, items.len()) {
                 scope.spawn(work);
             }
         });
