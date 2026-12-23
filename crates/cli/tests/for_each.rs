@@ -473,11 +473,11 @@ fn leftovers_are_reported_together_with_failed_files() {
 #[test]
 fn a_run_that_writes_a_file_the_step_names_is_noticed() {
     let step = script(
-        "echo x > \"${2#--log=}\"\necho ok\n",
-        "param($from, $log)\n'x' | Set-Content $log.Substring(6)\n'ok'\n",
+        "echo x > \"${2#log=}\"\necho ok\n",
+        "param($from, $log)\n'x' | Set-Content $log.Substring(4)\n'ok'\n",
     );
     let demo = Demo::new(
-        &once_per_file(&step, "\"{s}\", \"--log=tool.log\"", "gives = \"txt\""),
+        &once_per_file(&step, "\"{s}\", \"log=tool.log\"", "gives = \"txt\""),
         &[("s/a.csv", "1\n"), step.file],
     );
     let problem = demo.run(&duck()).expect_err("a new file").to_string();
