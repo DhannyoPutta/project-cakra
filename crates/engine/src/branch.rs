@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::files;
+use crate::files::{self, Belongs};
 use crate::for_each;
 use crate::ledger::Ledger;
 use crate::manifest::FILE;
@@ -252,7 +252,8 @@ impl Branch {
                 ));
             }
             let to = self.folder.join(parts.join("/"));
-            files::copy(&from, &to).map_err(|error| could_not(error.to_string()))?;
+            files::copy(&from, &to, Belongs::ToUser)
+                .map_err(|error| could_not(error.to_string()))?;
         }
         Ok(())
     }

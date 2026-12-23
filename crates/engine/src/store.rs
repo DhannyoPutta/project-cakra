@@ -53,6 +53,9 @@ pub struct Draft {
     /// What says whether a result is the same as before, where that is not the
     /// hash of its content.
     identities: BTreeMap<String, String>,
+    /// Only in a branch: copies of saved results, for programs to read. They are
+    /// not in `folder`, because they do not count as written by the step.
+    copies: Option<TempDir>,
 }
 
 impl Draft {
@@ -113,6 +116,32 @@ impl Draft {
     /// Where a table is written out for a program that cannot read ours.
     pub fn converted(&self, input: &str, ending: &str) -> PathBuf {
         self.file(&format!("in-{input}.{ending}"))
+    }
+
+    /// Where a program finds a saved result. A program can change what it reads,
+    /// and in a branch that must not reach the results of the project. So it gets
+    /// a copy there.
+    pub(crate) fn hand_out(&self, input: &str, saved: &Path) -> io::Result<PathBuf> {
+        let copy = self.copy_of(input, saved);
+        if copy != saved && !copy.exists() {
+            files::copy(saved, &copy, Belongs::ToStore)?;
+        }
+        Ok(copy)
+    }
+
+    /// The same, but the saved result itself if nobody made a copy.
+    pub(crate) fn handed_out(&self, input: &str, saved: &Path) -> PathBuf {
+        match self.copy_of(input, saved) {
+            copy if copy.exists() => copy,
+            _ => saved.to_owned(),
+        }
+    }
+
+    fn copy_of(&self, input: &str, saved: &Path) -> PathBuf {
+        match (&self.copies, saved.file_name()) {
+            (Some(copies), Some(name)) => copies.path().join(input).join(name),
+            _ => saved.to_owned(),
+        }
     }
 
     /// A folder for temporary data. It does not exist yet.
@@ -475,9 +504,11 @@ impl Store {
         self.prepare()?;
         // A complete path, because an engine may work in another folder.
         let drafts = std::path::absolute(self.root.join("drafts"))?;
+        let copies = (self.own != self.root).then(|| TempDir::new_in(&drafts));
         let folder = TempDir::new_in(drafts)?;
         fs::create_dir(folder.path().join(RESULTS))?;
         Ok(Draft {
+            copies: copies.transpose()?,
             folder,
             collected: BTreeMap::new(),
             identities: BTreeMap::new(),

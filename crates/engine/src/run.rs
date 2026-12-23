@@ -290,7 +290,7 @@ pub fn node(
         None => {
             let given = run.given(command, None, &draft).map_err(problem)?;
             let saved = run
-                .saved_inputs(None)
+                .saved_inputs(None, &draft)
                 .map_err(|message| run.problem(message))?;
             let ended = run.command(command, given, &saved, &draft);
             // Without it, everything else still works.
@@ -775,15 +775,20 @@ impl<'a> Run<'a> {
     }
 
     /// The saved results this step reads, and how they look now. Leaves out the
-    /// input `except`.
-    pub(crate) fn saved_inputs(&self, except: Option<&str>) -> Result<Vec<SavedInput<'_>>, String> {
+    /// input `except`. Of what was handed out as a copy, that is the copy.
+    pub(crate) fn saved_inputs(
+        &self,
+        except: Option<&str>,
+        draft: &Draft,
+    ) -> Result<Vec<SavedInput<'_>>, String> {
         let is_saved = |input: &&Input| {
             self.project.data_location(input).is_none() && except != Some(&input.name)
         };
         let inputs = self.node.inputs.iter().filter(is_saved);
         inputs
             .map(|input| {
-                let saved = self.saved(input)?;
+                let mut saved = self.saved(input)?;
+                saved.path = draft.handed_out(&input.name, &saved.path);
                 let look = files::look(&saved.path, Belongs::ToStore)
                     .map_err(|error| format!("could not read `{}`: {error}", input.name))?;
                 Ok((&input.name[..], saved, look))
@@ -871,7 +876,7 @@ impl<'a> Run<'a> {
         }
         match self.project.data_location(input) {
             Some(location) => Ok(self.local(location)?),
-            None => Ok(self.saved(input)?.path),
+            None => Ok(self.handed(input, draft)?.path),
         }
     }
 
@@ -896,6 +901,15 @@ impl<'a> Run<'a> {
             .ok_or_else(|| format!("its input `{name}` has no saved result"))?;
         result.path = std::path::absolute(&result.path).map_err(|error| error.to_string())?;
         Ok(result)
+    }
+
+    /// The same, where a program may have it.
+    pub(crate) fn handed(&self, input: &Input, draft: &Draft) -> Result<SavedResult, String> {
+        let mut saved = self.saved(input)?;
+        saved.path = draft
+            .hand_out(&input.name, &saved.path)
+            .map_err(|error| format!("could not copy `{}`: {error}", input.name))?;
+        Ok(saved)
     }
 
     /// A file that changed while it was being read may be half old and half new.

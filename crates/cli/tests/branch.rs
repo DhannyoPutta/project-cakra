@@ -263,6 +263,55 @@ fn a_new_result_in_the_project_does_not_reach_a_branch() {
     assert_eq!(ran(&branch), [""; 0]);
 }
 
+/// Without the sandbox, a program can change a file that it only got to read. In a
+/// branch, that must not reach the result of the project.
+#[test]
+fn a_step_that_changes_its_input_does_no_harm_to_the_project() {
+    let make = script(
+        "if [ \"$1\" = many ]; then echo good > \"$2/a\"; else echo good; fi",
+        "if ($args[0] -eq 'many') { Set-Content \"$($args[1])/a\" good } else { 'good' }",
+    );
+    let nodes = format!(
+        "[nodes.one]\nrun = [{run}, \"one\"]\ngives = \"txt\"\n\
+         [nodes.many]\nrun = [{run}, \"many\", \"{{output}}\"]\ngives = \"folder\"\n\
+         [nodes.x]\n{FREE}run = [{use}, \"{{one}}\"]\ninputs = [\"one\"]\ngives = \"txt\"\n\
+         [nodes.y]\n{FREE}run = [{use}, \"{{many}}\"]\ninputs = [\"many\"]\nfor_each = \"many\"\ngives = \"txt\"\n",
+        run = make.run,
+        use = make.run.replace("step.", "use."),
+    );
+    let (name, reads, changes) = match cfg!(windows) {
+        true => (
+            "use.ps1",
+            "Get-Content $args[0]",
+            "Set-ItemProperty $args[0] IsReadOnly $false; Add-Content $args[0] bad; 'x'",
+        ),
+        false => (
+            "use.sh",
+            "cat \"$1\"",
+            "chmod u+w \"$1\"; echo bad >> \"$1\"; echo x",
+        ),
+    };
+    let demo = Demo::new(&nodes, &[make.file, (name, reads)]);
+    run_project(&demo);
+    let status = || cakrawala(&demo, &["status"], "", false).output;
+    let before = status();
+    let branch = start(&demo, "faster");
+    fs::write(branch.folder().join(name), changes).expect("write");
+    let report = run(&branch);
+    for step in ["x", "y"] {
+        // The branch still says that this is a mistake.
+        let End::Failed(_, problem) = &report.ends[step] else {
+            panic!("{step}: {report:?}");
+        };
+        assert!(problem.message.contains("changed"), "{problem}");
+    }
+    assert_eq!(status(), before);
+
+    // And without the mistake, the step still finds what it had.
+    fs::write(branch.folder().join(name), format!("{reads}\n")).expect("write");
+    assert_eq!(ran(&branch), ["x", "y"]);
+}
+
 fn clear(demo: &Demo) -> usize {
     let project = project::load(demo.folder.path()).expect("valid");
     let ledger = Ledger::open(&demo.store).expect("ledger");

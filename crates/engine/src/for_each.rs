@@ -79,7 +79,7 @@ impl Run<'_> {
         let logs = draft.file("logs");
         std::fs::create_dir(&logs)
             .map_err(|error| format!("could not write to `.cakrawala`: {error}"))?;
-        let items = self.items(input, &logs)?;
+        let items = self.items(input, &logs, draft)?;
         if items.is_empty() {
             return Err(Failure::new(format!("the folder `{input}` has no files")));
         }
@@ -89,9 +89,9 @@ impl Run<'_> {
         shared.extend(self.converted(input, draft)?);
         // They were fetched just now, once for all files.
         self.data_is_as_in_the_recipe(recipe::is_remote)?;
-        let saved = self.saved_inputs(Some(input))?;
+        let saved = self.saved_inputs(Some(input), draft)?;
         // The folder itself is looked at once at the end, because it can be long.
-        let folder = self.saved_inputs(None)?;
+        let folder = self.saved_inputs(None, draft)?;
 
         // Many programs use several cores by themselves, so leave them some.
         let at_once = command
@@ -201,7 +201,7 @@ impl Run<'_> {
         }
     }
 
-    fn items(&self, input: &str, logs: &Path) -> Result<Vec<Item>, String> {
+    fn items(&self, input: &str, logs: &Path, draft: &Draft) -> Result<Vec<Item>, String> {
         let gone = || format!("the folder `{input}` cannot be read");
         let found = self.node.inputs.iter().find(|found| found.name == input);
         let found = found.ok_or_else(gone)?;
@@ -213,7 +213,7 @@ impl Run<'_> {
                 (self.local(location)?, tree, look)
             }
             None => {
-                let saved = self.saved(found)?;
+                let saved = self.handed(found, draft)?;
                 let look = files::look(&saved.path, Belongs::ToStore)
                     .map_err(|error| format!("{}: {error}", gone()))?;
                 (saved.path, saved.files.ok_or_else(gone)?, look)

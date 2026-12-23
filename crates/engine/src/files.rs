@@ -326,8 +326,8 @@ fn settle_file(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Copies a file or folder that is `ToUser`. Links become the file behind them.
-pub fn copy(from: &Path, to: &Path) -> io::Result<()> {
+/// Copies a file or folder. Links of the user become the file behind them.
+pub fn copy(from: &Path, to: &Path, belongs: Belongs) -> io::Result<()> {
     if !fs::metadata(from)?.is_dir() {
         if let Some(folder) = to.parent() {
             fs::create_dir_all(folder)?;
@@ -335,12 +335,12 @@ pub fn copy(from: &Path, to: &Path) -> io::Result<()> {
         return fs::copy(from, to).map(|_| ());
     }
     fs::create_dir_all(to)?;
-    for entry in list(from, Belongs::ToUser)? {
+    for entry in list(from, belongs)? {
         let to = to.join(&entry.name);
         if entry.name.ends_with('/') {
             fs::create_dir_all(to)?;
         } else {
-            copy(&entry.path, &to)?;
+            copy(&entry.path, &to, belongs)?;
         }
     }
     Ok(())
