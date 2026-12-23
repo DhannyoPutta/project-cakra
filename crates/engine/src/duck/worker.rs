@@ -178,10 +178,14 @@ fn many(folder: &Path, names: &[String], format: Format, folders: &mut Vec<Strin
         Format::Csv => ("read_csv", ", header = true, compression = 'none'"),
         _ => ("read_parquet", ""),
     };
+    let mut name = format!("substr(file, {})", start.chars().count() + 1);
+    if cfg!(windows) {
+        // DuckDB turns `west/a.csv` into `west\\a.csv` there.
+        name = format!("replace({name}, '\\', '/')");
+    }
     format!(
-        "(SELECT substr(file, {}) AS file, * EXCLUDE (file) FROM {reader}([{}], \
+        "(SELECT {name} AS file, * EXCLUDE (file) FROM {reader}([{}], \
          filename = 'file', union_by_name = true, hive_partitioning = false{options}))",
-        start.chars().count() + 1,
         paths.join(", ")
     )
 }
