@@ -101,6 +101,11 @@ impl Project {
         self.logins = self.connections.iter().map(find).collect();
     }
 
+    /// The same, from a project that has looked them up already.
+    pub(crate) fn use_logins_of(&mut self, other: &Self) {
+        self.logins.clone_from(&other.logins);
+    }
+
     /// The login for a connection, or what the user has to do first.
     pub fn login(&self, connection: &str) -> Result<&Login, String> {
         let command = command(&format!("connect {connection}"), &self.folder);

@@ -8,9 +8,12 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
+use cakrawala_engine::branch::Branch;
 use cakrawala_engine::database::logins::Logins;
 use cakrawala_engine::database::{Brand, Limits, Login, Password};
-use common::{Demo, Ended, cakrawala, lines};
+use cakrawala_engine::project::{self, Project};
+use cakrawala_engine::recipe::{self, Data};
+use common::{Demo, Ended, KEEP_GOING, approved, cakrawala, duck, lines, only, rows};
 
 const PASSWORD: &str = "hunter2";
 
@@ -216,6 +219,41 @@ fn the_same_answer_runs_nothing_after_it_and_is_kept_once() {
         "SELECT n\nFROM orders\nWHERE n > 0\nORDER BY n",
     );
     assert_eq!(states(&demo), ["done", "done"]);
+}
+
+fn signed_in(demo: &Demo, mut project: Project) -> Project {
+    project.use_logins(&Logins::new(demo.home.path()));
+    project
+}
+
+/// The answer in a branch stays, also when nobody has looked at it before the
+/// project gets another one.
+#[test]
+fn a_branch_keeps_the_answer_of_a_database() {
+    let server = Server::start("SELECT unnest([1, 2, 3])::INTEGER AS n");
+    let demo = demo(&server);
+    approve(&demo);
+    assert_eq!(states(&demo), ["done", "done"]);
+    let project = signed_in(&demo, project::load(demo.folder.path()).expect("valid"));
+    let look =
+        |project: &Project, store| Data::look(project, store, &duck(), &approved(), &KEEP_GOING);
+    let data = look(&project, &demo.store);
+    let branch = Branch::create(&project, &data, &demo.store, "faster").expect("a branch");
+
+    server.change(|mind| mind.table = "SELECT unnest([7, 8])::INTEGER AS n".to_owned());
+    assert_eq!(states(&demo), ["done", "done"]);
+
+    let project = signed_in(&demo, branch.load().expect("valid"));
+    let store = branch.store();
+    let data = look(&project, &store);
+    let recipes = recipe::recipes(&project, &data, &store).expect("recipes");
+    let answer = |step: &str| {
+        let key = recipes[step].as_ref().expect("a recipe").key();
+        let saved = store.get(&key).expect("readable").expect("an answer");
+        rows(only(&saved), "n")
+    };
+    assert_eq!(answer("sales"), ["1", "2", "3"]);
+    assert_eq!(answer("best"), ["3"]);
 }
 
 #[test]

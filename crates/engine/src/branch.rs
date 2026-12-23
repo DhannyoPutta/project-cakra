@@ -58,7 +58,7 @@ pub struct Branch {
 
 impl Branch {
     /// Copies the files that the project names. `data` and `store` are those of the
-    /// project, and what is up to date there is up to date in the branch.
+    /// project, which needs its logins already, and what is up to date there is up to date in the branch.
     pub fn create(
         project: &Project,
         data: &Data,
@@ -89,7 +89,7 @@ impl Branch {
             project: branch.project.clone(),
         };
         new.copy(project)?;
-        new.fill(data)
+        new.fill(project, data)
             .map_err(|reason| format!("could not make the branch `{name}`: {reason}"))?;
         let branches = branch.project.join(ROOT).join(BRANCHES);
         fs::create_dir_all(&branches)
@@ -145,7 +145,8 @@ impl Branch {
         Store::with_own(&self.project, self.own())
     }
 
-    /// Loads the steps as they are in the branch now.
+    /// Loads the steps as they are in the branch now. It needs `use_logins`, as every
+    /// project does.
     pub fn load(&self) -> Result<Project, Vec<Problem>> {
         let mut problems = Vec::new();
         self.find_links(&self.folder, "", &mut problems);
@@ -257,7 +258,7 @@ impl Branch {
     }
 
     /// Makes the part of ours, and notes there what is up to date.
-    fn fill(&self, data: &Data) -> Result<(), String> {
+    fn fill(&self, from: &Project, data: &Data) -> Result<(), String> {
         let text = |error: io::Error| error.to_string();
         fs::create_dir_all(self.own()).map_err(text)?;
         let mark = serde_json::to_vec(&Mark { version: VERSION });
@@ -265,10 +266,12 @@ impl Branch {
             .and_then(|mark| fs::write(self.own().join(MARK), mark))
             .map_err(text)?;
 
-        let project = self.load().map_err(|problems| {
+        let mut project = self.load().map_err(|problems| {
             let problems: Vec<String> = problems.iter().map(ToString::to_string).collect();
             problems.join("\n")
         })?;
+        // Without them, nobody knows the keys of what came from a database.
+        project.use_logins_of(from);
         let store = self.store();
         let mut ledger = Ledger::open(&store).map_err(text)?;
         // Finding a result of the project makes it one of the branch too.
