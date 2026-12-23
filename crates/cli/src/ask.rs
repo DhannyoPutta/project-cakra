@@ -67,11 +67,15 @@ pub fn approval(project: &Project, answer: bool) -> Result<Approved, String> {
 /// not asked about before a run, but here nobody expects the internet to be used.
 pub fn approval_to_look(project: &Project) -> Result<Approved, String> {
     let approvals = approvals()?;
-    match approvals.question(project) {
-        Some(question) if !preflight::asks_nobody(project)? => {
-            answer_to(project, &approvals, &question, true)
-        }
-        _ => approval(project, true),
+    if preflight::asks_nobody(project)? {
+        return approval(project, true);
+    }
+    match approvals
+        .question(project)
+        .map_err(|error| problem(&error))?
+    {
+        Some(question) => answer_to(project, &approvals, &question, true),
+        None => approval(project, true),
     }
 }
 
@@ -101,7 +105,8 @@ fn answer_to(
 pub fn approve(folder: &Path, project: &Project) -> Result<String, String> {
     let name = visible(&project.name);
     let approvals = approvals()?;
-    let Some(question) = approvals.question(project) else {
+    let question = approvals.question(project);
+    let Some(question) = question.map_err(|error| problem(&error))? else {
         return Ok(format!("{name} does nothing that needs your approval"));
     };
     if approvals
@@ -202,7 +207,7 @@ mod tests {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/stores");
         let project = project::load(&folder).expect("valid");
         let question = Approvals::new(Path::new("nowhere")).question(&project);
-        let question = question.expect("a question");
+        let question = question.expect("readable").expect("a question");
         assert_eq!(
             text(&project.name, &question),
             "stores wants to do this on your computer:\n\

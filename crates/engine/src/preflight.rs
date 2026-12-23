@@ -251,9 +251,9 @@ impl Look<'_> {
             let is_given = self.project.given.contains(&input.node);
             if !self.is_approved
                 && !is_given
-                && files::outside(&path, &self.project.data_folder)
+                && !files::outside(&path, &self.project.data_folder)
                     .map_err(broken)?
-                    .is_some()
+                    .is_empty()
             {
                 return Err(Unknown::Outside);
             }

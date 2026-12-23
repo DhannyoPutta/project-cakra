@@ -246,9 +246,9 @@ impl Branch {
             }
             let from = self.project.join(name);
             let outside = files::outside(&from, &self.project);
-            if outside
+            if !outside
                 .map_err(|error| could_not(error.to_string()))?
-                .is_some()
+                .is_empty()
             {
                 return Err(could_not(
                     "it is a link to a file outside the project".to_owned(),

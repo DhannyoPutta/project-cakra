@@ -138,7 +138,12 @@ fn data_the_user_gives_is_only_asked_about_next_to_the_web() {
     let demo = Demo::new(&(data("https://example.com/a.csv") + SQL));
     assert_eq!(wants(demo.asks()), Vec::<String>::new());
     let project = demo.load(&Replaced::new());
-    assert!(demo.approvals().question(&project).is_some());
+    assert!(
+        demo.approvals()
+            .question(&project)
+            .expect("readable")
+            .is_some()
+    );
 }
 
 /// One of them can be a server that only this computer can reach, also
@@ -193,16 +198,104 @@ fn other_data_needs_a_data_node_and_a_file() {
     );
 }
 
-/// Its steps fail later and say why. The others go on.
+/// Every one of them, in the order of their names.
 #[cfg(unix)]
 #[test]
-fn a_folder_that_cannot_be_listed_does_not_stop_the_question() {
+fn no_file_outside_the_folder_hides_behind_another() {
+    use std::os::unix::fs::symlink;
     let demo = Demo::new(&(data("data/") + PROGRAM));
-    let link = demo.folder.path().join("project/data/link");
-    std::os::unix::fs::symlink(demo.folder.path(), link).expect("link");
-    assert_eq!(wants(demo.asks()), ["run a program"]);
+    let base = demo.folder.path().canonicalize().expect("real");
+    for name in ["harmless", "in/private", "shared/own"] {
+        demo.write(&format!("{name}.csv"), "a\n1\n");
+    }
+    let link = |to: &str, from: &str| symlink(base.join(to), base.join(from)).expect("link");
+    std::fs::create_dir(base.join("project/data/deep")).expect("create");
+    link("harmless.csv", "project/data/a.csv");
+    link("in/private.csv", "project/data/deep/z.csv");
+    link("harmless.csv", "project/data/y.csv");
+    link("project/a.csv", "project/data/own.csv");
+    let place = |name: &str| base.join(name);
+    let shown = |name: &str| {
+        let place = place(name);
+        format!("read {}, which is outside the project", place.display())
+    };
+    let found = |names: &[&str]| {
+        let shown = names.iter().map(|name| shown(name));
+        let shown: Vec<String> = shown.chain(["run a program".to_owned()]).collect();
+        assert_eq!(wants(demo.asks()), shown);
+        let news = news(&demo, &demo.load(&Replaced::new()));
+        let news: Vec<_> = news.into_iter().map(|asked| asked.permission).collect();
+        let written = demo.load(&Replaced::new());
+        let written = written.nodes.iter().find_map(|node| match &node.kind {
+            project::Kind::Data(location) => Some(location.clone()),
+            _ => None,
+        });
+        let expected = names.iter().map(|name| Permission::Data {
+            written: written.clone().expect("data"),
+            real: place(name),
+        });
+        assert_eq!(news, expected.collect::<Vec<_>>());
+    };
+    found(&["harmless.csv", "in/private.csv"]);
+
+    // A folder that is outside itself can lead somewhere else again.
+    link("in/private.csv", "shared/z.csv");
+    link("shared/own.csv", "shared/same.csv");
+    demo.fill(&(data("../shared/") + PROGRAM));
+    found(&["shared", "in/private.csv"]);
+
+    // The question has shown them, so a yes covers them. Another place is news.
     let project = demo.load(&Replaced::new());
     demo.approvals().allow(&project).expect("saved");
+    assert_eq!(news(&demo, &project), []);
+    link("harmless.csv", "shared/more.csv");
+    assert_eq!(news(&demo, &project).len(), 1);
+    demo.approvals().allow_with(&project, true).expect("saved");
+    assert_eq!(news(&demo, &project), []);
+}
+
+/// It could be listed later, and then lead to something that nobody was asked about.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_listed_stops_the_question() {
+    use std::os::unix::fs::symlink;
+    let demo = Demo::new(&(data("data/") + PROGRAM));
+    symlink(
+        demo.folder.path().join("outside.csv"),
+        demo.folder.path().join("project/data/c.csv"),
+    )
+    .expect("link");
+    let link = demo.folder.path().join("project/data/z");
+    for (to, reason) in [
+        // The yes makes this one.
+        ("../.cakrawala/id", "No such file"),
+        ("../..", "is a link to a folder"),
+    ] {
+        let _ = std::fs::remove_file(&link);
+        symlink(to, &link).expect("link");
+        let project = demo.load(&Replaced::new());
+        let approvals = demo.approvals();
+        let shown = [
+            approvals.check(&project).err(),
+            approvals.question(&project).err(),
+            approvals.news(&project, true).err(),
+            approvals.allow(&project).err(),
+            approvals.allow_with(&project, true).err(),
+        ];
+        for error in shown {
+            let error = error.expect("an error").to_string();
+            assert!(error.contains("`data/`"), "{error}");
+            assert!(error.contains(&link.display().to_string()), "{error}");
+            assert!(error.contains(reason), "{error}");
+        }
+        assert!(!approvals.is_approved(&project).expect("readable"));
+    }
+
+    // A project that the user knows still runs, and only the step says why it fails.
+    std::fs::remove_file(&link).expect("delete");
+    let project = demo.load(&Replaced::new());
+    demo.approvals().allow(&project).expect("saved");
+    symlink("../..", &link).expect("link");
     assert!(demo.asks().is_none());
 }
 

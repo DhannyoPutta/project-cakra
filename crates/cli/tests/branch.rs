@@ -629,7 +629,11 @@ fn data_outside_the_project_still_needs_approval() {
     let approvals = Approvals::new(demo.home.path());
     let wants = |branch: &Branch| {
         let question = approvals.question(&branch.load().expect("valid"));
-        let wants = question.expect("a question").wants.into_iter();
+        let wants = question
+            .expect("readable")
+            .expect("a question")
+            .wants
+            .into_iter();
         wants.map(|want| want.what).collect::<Vec<_>>()
     };
     // Its own data is inside, although it is not inside the branch.

@@ -1,6 +1,6 @@
 //! Hashes files and whole folders.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -236,23 +236,19 @@ pub fn print(path: &Path) -> io::Result<(String, SystemTime)> {
     Ok((hasher.finalize().to_string(), newest))
 }
 
-/// Where a file, or any file in a folder, really is, if that is not in `inside`.
-pub fn outside(path: &Path, inside: &Path) -> io::Result<Option<PathBuf>> {
-    let inside = inside.canonicalize()?;
-    let leaves = |path: &Path| -> io::Result<Option<PathBuf>> {
-        let real = path.canonicalize().map_err(|error| named(path, error))?;
-        Ok((!real.starts_with(&inside)).then_some(real))
-    };
-    let found = leaves(path)?;
-    if found.is_some() || !path.is_dir() {
-        return Ok(found);
-    }
-    for link in links(path)? {
-        if let Some(real) = leaves(&link)? {
-            return Ok(Some(real));
+/// Every place outside of `inside` that this file or folder leads to, itself first and
+/// then its links by name. What is in one of these places already is left out.
+pub fn outside(path: &Path, inside: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut known = HashSet::from([inside.canonicalize()?]);
+    let mut places = Vec::new();
+    for path in [path.to_owned()].into_iter().chain(links(path)?) {
+        let real = path.canonicalize().map_err(|error| named(&path, error))?;
+        if !real.ancestors().any(|place| known.contains(place)) {
+            known.insert(real.clone());
+            places.push(real);
         }
     }
-    Ok(None)
+    Ok(places)
 }
 
 /// The links in a folder of the user, however deep. None for a file.

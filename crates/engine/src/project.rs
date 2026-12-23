@@ -692,7 +692,7 @@ const LINK_OUTSIDE: &str =
 /// The files that say what a project does are read before the user has agreed to
 /// anything, so they have to be in the project.
 fn is_link_outside(folder: &Path, path: &str) -> bool {
-    files::outside(&folder.join(path), folder).is_ok_and(|real| real.is_some())
+    files::outside(&folder.join(path), folder).is_ok_and(|places| !places.is_empty())
 }
 
 /// Code has to live inside the project, so that a copy of the folder still works.
