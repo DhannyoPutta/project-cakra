@@ -8,45 +8,6 @@ Private for now. Before switching: a trademark search for "Cakrawala" (DJKI in I
 ### O2. Contributor sign-off
 **Proposed:** require a signed-off commit (DCO) from outside contributors. A sign-off keeps their work under Apache-2.0 only. If the company should ever get different terms, contributors would have to agree to that separately, so settle this before accepting the first outside contribution.
 
-### O4. How a step that runs a command is written in the project file
-People will keep these files, so this is agreed before it is built. It adds to format 1 (D7), and existing projects stay valid.
-
-**Proposed:**
-
-```toml
-[nodes.photos]
-data = "photos/"                      # any file or folder, not only tables
-
-[nodes.sizes]
-run = ["exiftool", "-csv", "-r", "{photos}"]
-inputs = ["photos"]
-gives = "csv"                         # a table, so SQL can read it
-
-[nodes.large]
-code = "nodes/large.sql"
-inputs = ["sizes"]
-
-[nodes.sheet]
-run = ["bash", "nodes/sheet.sh", "{photos}", "{large}", "{output}"]
-inputs = ["photos", "large"]
-gives = "png"
-
-[nodes.upload]
-run = ["pwsh", "nodes/upload.ps1", "{sheet}"]
-inputs = ["sheet"]
-gives = "txt"
-```
-
-- `run` is a program and its arguments, as a list. No shell reads it, so it means the same on every system. Pipes and loops go in a script, run by `bash` or `pwsh`.
-- `{name}` becomes the path of that input. An input that is not mentioned arrives on standard input, and only one may do so.
-- `{output}` becomes the path to write to. Without it, whatever the program prints is the result.
-- A table reaches a command as CSV. `{large.parquet}` asks for Parquet instead.
-- `gives` is the type of the result: a file ending such as `csv`, `txt` or `png`, or `folder`. `csv` and `parquet` are tables. Giving a SQL step anything else is an error when the project loads.
-- Steps that do not wait for each other run at the same time. `after = ["backup"]` waits for a step without using its result.
-- A command starts in the project folder. An exit code other than 0 fails the step, and error output becomes its log.
-- The result is reused while the command, its inputs and the project files it names stay the same. `uses = ["lib/"]` adds files it reads without naming them. `reuse = false` runs it every time, for example for a download.
-- `{print}` in an argument is an error when nothing has that name. `{{print}}` passes the text `{print}`.
-
 ## Made
 
 ### D1. DuckDB is linked in development and compiled in for releases
@@ -139,3 +100,48 @@ Known limits: approving a project with commands or Python means trusting it full
 - **A whole project can be used as a command** in Bash or PowerShell, reading and writing like any other.
 
 Commands, files and text come first. Data flowing on while a step is still working comes later, because saving and reusing results depends on each step finishing.
+
+### D12. How a step that runs a command is written (23 December 2026)
+Adds to format 1 (D7). Existing projects stay valid. Example: [`examples/reads`](../examples/reads/cakrawala.toml).
+
+The owner agreed to the format and asked for wiring like ComfyUI's, where every parameter has its own way in and out. So inputs, settings and results all have names, and a wire goes from one named result to one named input:
+
+```toml
+[nodes.trim]
+run = ["bash", "nodes/trim.sh", "{raw}", "{shortest}", "{percent}", "{clean}", "{report}"]
+inputs = { raw = "reads", shortest = "typical_length" }
+settings = { percent = 80 }
+gives = { clean = "folder", report = "csv" }
+
+[nodes.summary]
+code = "nodes/summary.sql"
+inputs = { counts = "trim.report" }
+```
+
+**Ways in**
+- `run` is a program and its arguments, as a list. No shell reads it, so it means the same on every system. Pipes and loops go in a script, run by `bash` or `pwsh`.
+- `inputs = ["trips"]` keeps the name of the node. `inputs = { rows = "trips" }` gives it another name. SQL steps can do both too.
+- `{name}` becomes the path of an input. One input may be left out, and then arrives on standard input.
+- `settings` are values typed into the project file. To wire one instead, move its name to `inputs` and connect a step that gives a `value`.
+- A table reaches a command as CSV. `{rows.parquet}` asks for Parquet. Large whole numbers become decimals there, because Parquet would round them.
+
+**Ways out**
+- `gives = "csv"` is one result, written to `{output}`. `gives = { clean = "folder", report = "csv" }` is several, each written to its own name. One may be left out, and is then whatever the program prints.
+- A type is a file ending, `folder`, or `value`: one line of text, passed on as the text itself.
+- `trim.report` is one result of `trim`. The name of the node is enough if it gives only one.
+- `csv` and `parquet` are tables. Wiring anything else into SQL is an error when the project loads.
+
+**Running**
+- A command starts in the project folder. An exit code other than 0 fails the step, and the message shows its last lines of output.
+- `after = ["backup"]` waits for a step without using its result.
+- When a step ends or is stopped, everything it started is ended too.
+- A command gets a fixed list of environment variables, such as `PATH` and `HOME`. Other variables, such as access tokens, do not reach it, and there is no way yet to ask for one. A password inside a proxy address does, because downloads need it.
+- A command cannot read a web address directly. A step that runs `curl` can download it.
+
+**Reuse**
+- A result is reused while the command, its settings, its inputs, the project files it names and the program itself stay the same. Updating the program therefore runs the step again.
+- `uses = ["lib/"]` adds files it reads without naming them. `reuse = false` runs it every time.
+- Nobody can tell whether a command gives the same result twice, so what follows it depends on the content of its result, as with SQL that varies (D8).
+- A step that changes its own inputs leaves no result. If it changed the saved result of another step, that one is deleted and has to run again.
+
+Braces around anything but a name stay as they are, so `awk '{print $1}'` works. `{{name}}` passes the text `{name}`.

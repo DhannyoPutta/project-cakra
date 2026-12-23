@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
+use cakrawala_engine::command::Type;
 use cakrawala_engine::project;
 use cakrawala_engine::recipe::{self, Data, Recipe, Unknown};
 use cakrawala_engine::run::{Engine, Failure, Job};
@@ -82,8 +83,9 @@ impl Demo {
         let recipe = self.recipes()[node].clone().expect("a recipe");
         let store = self.store();
         let draft = store.draft().expect("draft");
-        std::fs::write(draft.result(), content).expect("write draft");
-        store.save(&recipe, draft).expect("save");
+        std::fs::write(draft.result("output", &Type::Table), content).expect("write draft");
+        let gives = BTreeMap::from([("output".to_owned(), Type::Table)]);
+        store.save(&recipe, draft, &gives).expect("save");
     }
 }
 
@@ -255,7 +257,10 @@ fn a_saved_result_is_found_by_its_recipe() {
         .get(&recipe.key())
         .expect("get")
         .expect("saved");
-    assert_eq!(std::fs::read_to_string(&saved.path).expect("read"), "rows");
+    assert_eq!(
+        std::fs::read_to_string(&saved.results["output"].path).expect("read"),
+        "rows"
+    );
     assert_eq!(saved.recipe, recipe);
 
     demo.write("clean.sql", "SELECT 2 AS a FROM trips");

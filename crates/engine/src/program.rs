@@ -1,0 +1,181 @@
+//! Starts a program, waits for it, and stops it with everything it started.
+
+use std::ffi::OsString;
+use std::fs::File;
+use std::io::{self, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::process::{ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::Duration;
+
+use process_wrap::std::{ChildWrapper, CommandWrap};
+
+/// The environment variables a command gets. Passwords and tokens that happen
+/// to be set stay out, and a result cannot quietly depend on anything else.
+const ENVIRONMENT: &[&str] = &[
+    // To find programs, and for programs to find their own files.
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TZ",
+    "TMPDIR",
+    "LD_LIBRARY_PATH",
+    "DYLD_LIBRARY_PATH",
+    "DYLD_FALLBACK_LIBRARY_PATH",
+    "XDG_CACHE_HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "CONDA_PREFIX",
+    "VIRTUAL_ENV",
+    "JAVA_HOME",
+    // To reach the network from inside a company. A proxy address can hold a
+    // password, but without it no step could download anything there.
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+    "SSL_CERT_DIR",
+    "SSL_CERT_FILE",
+    // Windows programs expect these.
+    "SYSTEMROOT",
+    "SYSTEMDRIVE",
+    "WINDIR",
+    "COMSPEC",
+    "PATHEXT",
+    "TEMP",
+    "TMP",
+    "USERNAME",
+    "USERPROFILE",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "PROGRAMDATA",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "PROGRAMW6432",
+    "PSMODULEPATH",
+    "NUMBER_OF_PROCESSORS",
+    "PROCESSOR_ARCHITECTURE",
+];
+
+/// How often to look whether the program has finished or has to stop.
+const PAUSE: Duration = Duration::from_millis(5);
+
+/// How much of the end of a log to look at, and how many lines to show.
+const LOG_BYTES: u64 = 8 * 1024;
+const LOG_LINES: usize = 8;
+
+pub struct Program<'a> {
+    pub path: &'a Path,
+    pub arguments: &'a [OsString],
+    /// Where it starts.
+    pub folder: &'a Path,
+    pub stdin: Option<&'a Path>,
+    /// Where to keep what it prints. Otherwise that goes to the log too.
+    pub stdout: Option<&'a Path>,
+    pub log: &'a Path,
+}
+
+/// Finds a program by name on this computer, or by path in the project.
+pub fn find(folder: &Path, name: &str) -> Result<PathBuf, String> {
+    if name.contains('/') {
+        // Complete, because it starts in another folder than ours.
+        return std::path::absolute(folder.join(name)).map_err(|error| error.to_string());
+    }
+    which::which(name)
+        .map_err(|_| format!("the program `{name}` is not installed on this computer"))
+}
+
+impl Program<'_> {
+    /// Runs it to the end. Setting `stop` to true ends it early.
+    ///
+    /// Nothing goes through a pipe, only through files. A program that leaves
+    /// something running in the background could otherwise keep us waiting.
+    pub fn run(&self, stop: &AtomicBool) -> Result<(), String> {
+        let mut child = self
+            .start()
+            .map_err(|error| format!("could not start it: {error}"))?;
+        let ended = wait(&mut *child, stop);
+        // What is still running now was left behind by the program.
+        let _ = child.start_kill();
+        let _ = child.wait();
+        match ended.map_err(|error| format!("lost track of it: {error}"))? {
+            None => Err("stopped".to_owned()),
+            Some(status) if status.success() => Ok(()),
+            Some(status) => {
+                let lines = last_lines(self.log).unwrap_or_default();
+                Err(format!("it failed ({status}){lines}"))
+            }
+        }
+    }
+
+    fn start(&self) -> io::Result<Box<dyn ChildWrapper>> {
+        let log = File::create(self.log)?;
+        let stdin = match self.stdin {
+            Some(path) => File::open(path)?.into(),
+            None => Stdio::null(),
+        };
+        let stdout = match self.stdout {
+            Some(path) => File::create(path)?,
+            None => log.try_clone()?,
+        };
+        let environment = ENVIRONMENT
+            .iter()
+            .filter_map(|name| Some((name, std::env::var_os(name)?)));
+        let mut command = CommandWrap::with_new(self.path, |command| {
+            command
+                .args(self.arguments)
+                .current_dir(self.folder)
+                .env_clear()
+                .envs(environment)
+                .stdin(stdin)
+                .stdout(stdout)
+                .stderr(log);
+        });
+        #[cfg(unix)]
+        command.wrap(process_wrap::std::ProcessGroup::leader());
+        #[cfg(windows)]
+        command.wrap(process_wrap::std::JobObject);
+        command.spawn()
+    }
+}
+
+/// How the program itself ended, or `None` if it was told to stop.
+fn wait(child: &mut dyn ChildWrapper, stop: &AtomicBool) -> io::Result<Option<ExitStatus>> {
+    loop {
+        // The inner one is the program without the others it started.
+        if let Some(status) = child.inner_mut().try_wait()? {
+            return Ok(Some(status));
+        }
+        if stop.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        thread::sleep(PAUSE);
+    }
+}
+
+/// The end of the log, for an error message.
+fn last_lines(log: &Path) -> io::Result<String> {
+    let mut file = File::open(log)?;
+    let length = file.metadata()?.len();
+    file.seek(SeekFrom::Start(length.saturating_sub(LOG_BYTES)))?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    let text = String::from_utf8_lossy(&bytes);
+    let lines: Vec<String> = text
+        .lines()
+        .map(|line| line.chars().filter(|c| !c.is_control()).collect::<String>())
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    let shown = &lines[lines.len().saturating_sub(LOG_LINES)..];
+    Ok(shown.iter().map(|line| format!("\n  {line}")).collect())
+}

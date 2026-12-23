@@ -3,7 +3,6 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::fs::File;
 use std::io;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
@@ -11,7 +10,10 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
-use crate::project::{Kind, Node, Project};
+use crate::command::{Command, OUTPUT};
+use crate::files::{self, Belongs};
+use crate::program;
+use crate::project::{Input, Kind, Node, Project};
 use crate::run::Engine;
 use crate::store::Store;
 
@@ -52,10 +54,12 @@ impl Recipe {
         &self.0
     }
 
-    /// The key of one input, if this recipe has it.
+    /// The key of the step that made one input, if this recipe has it.
     pub fn input_key(&self, name: &str) -> Option<Key> {
         let value = self.0.get(&format!("input {name}"))?;
-        let key = value.split_once(' ').map_or(&value[..], |(key, _)| key);
+        let key = value
+            .split_once(['.', ' '])
+            .map_or(&value[..], |(key, _)| key);
         Some(Key(key.to_owned()))
     }
 
@@ -128,7 +132,19 @@ pub fn recipes(
             Kind::Python(_) => Err(unknown(
                 "Python environments are not tracked yet".to_owned(),
             )),
-            Kind::Sql(_) => sql(project, node, &recipes, store)?,
+            Kind::Sql(_) => {
+                let code = blake3::hash(project.code[&node.name].text.as_bytes());
+                let recipe = Recipe::new([
+                    ("kind", "sql".to_owned()),
+                    ("duckdb", project.duckdb_version.clone()),
+                    ("code", code.to_string()),
+                ]);
+                with_inputs(recipe, project, node, &recipes, store)?
+            }
+            Kind::Command(command) => match self::command(&project.folder, command) {
+                Ok(recipe) => with_inputs(recipe, project, node, &recipes, store)?,
+                Err(reason) => Err(unknown(reason)),
+            },
         };
         recipes.insert(node.name.clone(), recipe);
     }
@@ -139,14 +155,15 @@ pub(crate) fn is_remote(location: &str) -> bool {
     location.contains("://")
 }
 
-/// `csv` or `parquet`, from the end of the path. `project` allows no others.
+/// What the file is, from the end of its name, such as `csv`.
 pub(crate) fn format_of(location: &str) -> String {
     let path = if is_remote(location) {
         location.split(['?', '#']).next().unwrap_or(location)
     } else {
         location
     };
-    let extension = path.rsplit_once('.').map_or("", |(_, extension)| extension);
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let extension = name.rsplit_once('.').map_or("", |(_, extension)| extension);
     extension.to_lowercase()
 }
 
@@ -156,12 +173,21 @@ pub(crate) fn data_file(
     engine: &dyn Engine,
     stop: &AtomicBool,
 ) -> Result<Recipe, String> {
-    let mut recipe = Recipe::new([("kind", "data".to_owned()), ("format", format_of(location))]);
+    let path = folder.join(location);
     if !is_remote(location) {
-        let content = hash_file(&folder.join(location)).map_err(|error| error.to_string())?;
-        recipe.add("content", content);
-        return Ok(recipe);
+        let format = if path.is_dir() {
+            "folder".to_owned()
+        } else {
+            format_of(location)
+        };
+        let content = files::hash(&path, Belongs::ToUser).map_err(|error| error.to_string())?;
+        return Ok(Recipe::new([
+            ("kind", "data".to_owned()),
+            ("format", format),
+            ("content", content),
+        ]));
     }
+    let mut recipe = Recipe::new([("kind", "data".to_owned()), ("format", format_of(location))]);
     // Two servers may use the same version tag, so the address matters too.
     recipe.add("address", location.to_owned());
     match engine.remote_version(location, stop) {
@@ -173,49 +199,100 @@ pub(crate) fn data_file(
     Ok(recipe)
 }
 
-fn sql(
+fn command(folder: &Path, command: &Command) -> Result<Recipe, String> {
+    let program = program::find(folder, &command.run[0])?;
+    let program = files::hash(&program, Belongs::ToUser).map_err(|error| error.to_string())?;
+    let mut recipe = Recipe::new([
+        ("kind", "command".to_owned()),
+        ("program", program),
+        ("run", serde_json::json!(command.run).to_string()),
+    ]);
+    for (name, value) in &command.settings {
+        recipe.add(&format!("setting {name}"), value.clone());
+    }
+    for (name, kind) in &command.gives {
+        recipe.add(&format!("gives {name}"), kind.clone().into());
+    }
+    for (path, hash) in command_files(folder, command)? {
+        recipe.add(&format!("file {path}"), hash);
+    }
+    Ok(recipe)
+}
+
+/// The project files a command reads, and a hash of each: everything in `uses`,
+/// and every argument that is the path of a file, also after a `=`.
+pub(crate) fn command_files(
+    folder: &Path,
+    command: &Command,
+) -> Result<BTreeMap<String, String>, String> {
+    let named = command.with_settings().flat_map(|argument| {
+        let value = argument.split_once('=').map(|(_, value)| value.to_owned());
+        [Some(argument), value].into_iter().flatten()
+    });
+    let named = named.filter(|path| Path::new(path).is_relative() && folder.join(path).is_file());
+    named
+        .chain(command.uses.iter().cloned())
+        .map(|path| {
+            let hash = files::hash(&folder.join(&path), Belongs::ToUser);
+            Ok((path, hash.map_err(|error| error.to_string())?))
+        })
+        .collect()
+}
+
+/// Adds what each input contains.
+fn with_inputs(
+    mut recipe: Recipe,
     project: &Project,
     node: &Node,
     known: &BTreeMap<String, Result<Recipe, Unknown>>,
     store: &Store,
 ) -> io::Result<Result<Recipe, Unknown>> {
-    let code = blake3::hash(project.code[&node.name].text.as_bytes());
-    let mut recipe = Recipe::new([
-        ("kind", "sql".to_owned()),
-        ("duckdb", project.duckdb_version.clone()),
-        ("code", code.to_string()),
-    ]);
     for input in &node.inputs {
-        let key = match &known[&input.name] {
+        let key = match &known[&input.node] {
             Ok(recipe) => recipe.key(),
             Err(unknown) => return Ok(Err(unknown.clone())),
         };
         let mut value = key.to_string();
-        let code = project.code.get(&input.name);
-        if code.is_some_and(|code| !code.varies.is_empty()) {
+        let (output, kind) = project.source(input);
+        if output != OUTPUT {
+            value = format!("{value}.{output}");
+        }
+        if can_differ(project, input) {
             // The key does not settle what this input contains, so name its result too.
-            let Some(saved) = store.get(&key)? else {
+            let saved = store.get(&key)?;
+            let Some(result) = saved.as_ref().and_then(|saved| saved.results.get(output)) else {
                 return Ok(Err(Unknown {
-                    node: input.name.clone(),
+                    node: input.node.clone(),
                     reason: "it can differ between runs and has no saved result yet".to_owned(),
                 }));
             };
-            value = format!("{value} {}", saved.result);
+            value = format!("{value} {}", result.hash);
         }
         recipe.add(&format!("input {}", input.name), value);
+        if matches!(&node.kind, Kind::Command(command) if command.converts(&input.name, kind)) {
+            recipe.add("duckdb", project.duckdb_version.clone());
+        }
+        if let (Kind::Command(_), Some(location)) = (&node.kind, project.data_location(input)) {
+            // A program sees the name of the file, and may use it.
+            let name = location.trim_end_matches('/').rsplit('/').next();
+            recipe.add(
+                &format!("name {}", input.name),
+                name.unwrap_or_default().to_owned(),
+            );
+        }
     }
     Ok(Ok(recipe))
 }
 
-/// Reads the file piece by piece, so its size does not matter for memory.
-pub(crate) fn hash_file(path: &Path) -> io::Result<String> {
-    let mut hasher = blake3::Hasher::new();
-    let named =
-        |error: io::Error| io::Error::new(error.kind(), format!("{}: {error}", path.display()));
-    hasher
-        .update_reader(File::open(path).map_err(named)?)
-        .map_err(named)?;
-    Ok(hasher.finalize().to_string())
+/// Whether running the same step again can give something else. Nobody can tell
+/// for a command, and many write the time into their results.
+fn can_differ(project: &Project, input: &Input) -> bool {
+    let varies = |code: &crate::project::Code| !code.varies.is_empty();
+    project.code.get(&input.node).is_some_and(varies)
+        || project
+            .nodes
+            .iter()
+            .any(|node| node.name == input.node && matches!(node.kind, Kind::Command(_)))
 }
 
 #[cfg(test)]

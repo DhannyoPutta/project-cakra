@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use cakrawala_engine::duck;
-use cakrawala_engine::project::{self, Kind};
+use cakrawala_engine::project::{self, Input, Kind};
 use clap::{Parser, Subcommand};
 
 /// Know before you run.
@@ -66,15 +66,16 @@ fn check(folder: &Path) -> bool {
         .unwrap_or(0);
     for node in &project.nodes {
         let (kind, location) = match &node.kind {
-            Kind::Data(location) => ("data", location),
-            Kind::Sql(path) => ("sql", path),
-            Kind::Python(path) => ("python", path),
+            Kind::Data(location) => ("data", location.clone()),
+            Kind::Sql(path) => ("sql", path.clone()),
+            Kind::Python(path) => ("python", path.clone()),
+            Kind::Command(command) => ("run", command.run.join(" ")),
         };
-        let inputs: Vec<&str> = node
-            .inputs
-            .iter()
-            .map(|input| input.name.as_str())
-            .collect();
+        let from = |input: &Input| match &input.output {
+            Some(output) => format!("{}.{output}", input.node),
+            None => input.node.clone(),
+        };
+        let inputs: Vec<String> = node.inputs.iter().map(from).collect();
         let from = if inputs.is_empty() {
             String::new()
         } else {

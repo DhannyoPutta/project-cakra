@@ -3,10 +3,12 @@
 //! This module looks only at the manifest text. Checks that need other files
 //! or the whole graph are in `project`.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 
-use toml_edit::{Document, Item, TableLike};
+use toml_edit::{Document, Item, TableLike, Value};
 
+use crate::command::{Command, OUTPUT, Part, Type, is_valid_name, parts};
 use crate::problem::{Problem, line_at};
 
 pub const FILE: &str = "cakrawala.toml";
@@ -22,6 +24,8 @@ pub struct Node {
     pub name: String,
     pub kind: Kind,
     pub inputs: Vec<Input>,
+    /// Steps to wait for without using their results.
+    pub after: Vec<After>,
     pub line: usize,
 }
 
@@ -31,13 +35,29 @@ pub enum Kind {
     Data(String),
     Sql(String),
     Python(String),
+    Command(Command),
+}
+
+/// A wire that ends at this node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Input {
+    /// What this node calls it.
+    pub name: String,
+    /// The node it comes from.
+    pub node: String,
+    /// Which result of that node. It can be left out if there is only one.
+    pub output: Option<String>,
+    pub line: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Input {
-    pub name: String,
+pub struct After {
+    pub node: String,
     pub line: usize,
 }
+
+/// Settings that only make sense together with `run`.
+const COMMAND_ONLY: &[&str] = &["settings", "gives", "uses", "reuse"];
 
 /// Returns whatever could be understood, plus every problem found on the way.
 pub fn parse(text: &str) -> (Manifest, Vec<Problem>) {
@@ -123,7 +143,9 @@ impl Reader<'_> {
         };
         self.unknown_keys(
             table,
-            &["data", "code", "inputs"],
+            &[
+                "data", "code", "run", "inputs", "settings", "gives", "uses", "after", "reuse",
+            ],
             &format!("in node `{name}`"),
         );
 
@@ -131,37 +153,59 @@ impl Reader<'_> {
             .get("inputs")
             .map(|item| self.inputs(name, item))
             .unwrap_or_default();
-        let kind = match (table.get("data"), table.get("code")) {
-            (Some(data), None) => {
-                if let Some(first) = inputs.first() {
+        let after = table
+            .get("after")
+            .map(|item| self.after(name, item))
+            .unwrap_or_default();
+        if !table.contains_key("run") {
+            for setting in COMMAND_ONLY {
+                if let Some((key, _)) = table.get_key_value(setting) {
+                    self.report(
+                        key.span(),
+                        format!("node `{name}` has `{setting}`, which needs `run`"),
+                    );
+                }
+            }
+        }
+        let kind = match (table.get("data"), table.get("code"), table.get("run")) {
+            (Some(data), None, None) => {
+                let first = inputs.first().map(|input| (input.line, "inputs"));
+                let after = after.first().map(|after| (after.line, "`after`"));
+                if let Some((line, what)) = first.or(after) {
                     self.problems.push(Problem::new(
                         FILE,
-                        first.line,
-                        format!("node `{name}` is data, so it cannot have inputs"),
+                        line,
+                        format!("node `{name}` is data, so it cannot have {what}"),
                     ));
                 }
                 Kind::Data(self.text(data, "`data`")?)
             }
-            (None, Some(code)) => {
+            (None, Some(code), None) => {
                 let path = self.text(code, "`code`")?;
                 match path.rsplit_once('.').map(|(_, extension)| extension) {
                     Some("sql") => Kind::Sql(path),
                     Some("py") => Kind::Python(path),
                     _ => {
-                        self.report(code.span(), format!("`{path}` must end in `.sql` or `.py`"));
+                        self.report(
+                            code.span(),
+                            format!(
+                                "`{path}` must end in `.sql` or `.py`; start other programs with `run`"
+                            ),
+                        );
                         return None;
                     }
                 }
             }
-            (Some(_), Some(_)) => {
-                self.report(
-                    span,
-                    format!("node `{name}` has both `data` and `code`: keep one"),
-                );
+            (None, None, Some(run)) => Kind::Command(self.command(name, table, run, &inputs)?),
+            (None, None, None) => {
+                self.report(span, format!("node `{name}` needs `data`, `code` or `run`"));
                 return None;
             }
-            (None, None) => {
-                self.report(span, format!("node `{name}` needs `data` or `code`"));
+            _ => {
+                self.report(
+                    span,
+                    format!("node `{name}` needs only one of `data`, `code` and `run`"),
+                );
                 return None;
             }
         };
@@ -169,37 +213,304 @@ impl Reader<'_> {
             name: name.to_owned(),
             kind,
             inputs,
+            after,
             line,
         })
     }
 
-    fn inputs(&mut self, node: &str, item: &Item) -> Vec<Input> {
-        let Some(array) = item.as_array() else {
+    fn command(
+        &mut self,
+        node: &str,
+        table: &dyn TableLike,
+        run: &Item,
+        inputs: &[Input],
+    ) -> Option<Command> {
+        let command = Command {
+            run: self.texts(run, "run", node, r#"["python3", "clean.py"]"#),
+            settings: self.settings(node, table.get("settings")),
+            gives: self.gives(node, table.get("gives"), run),
+            uses: table
+                .get("uses")
+                .map(|item| self.texts(item, "uses", node, r#"["lib/"]"#))
+                .unwrap_or_default(),
+            reuse: match table.get("reuse") {
+                None => true,
+                Some(item) => item.as_bool().unwrap_or_else(|| {
+                    self.report(item.span(), "`reuse` must be `true` or `false`");
+                    true
+                }),
+            },
+        };
+        if command.run.is_empty() || command.gives.is_empty() {
+            // Reported already, unless the list itself is empty.
+            if run.as_array().is_some_and(|array| array.is_empty()) {
+                self.report(run.span(), format!("`run` of node `{node}` is empty"));
+            }
+            return None;
+        }
+        self.check_ports(node, &command, run, inputs);
+        Some(command)
+    }
+
+    /// Every input, setting and result needs its own name, and a place to go.
+    fn check_ports(&mut self, node: &str, command: &Command, run: &Item, inputs: &[Input]) {
+        let inputs: Vec<&str> = inputs.iter().map(|input| &input.name[..]).collect();
+        let settings: Vec<&str> = command.settings.keys().map(|name| &name[..]).collect();
+        let gives: Vec<&str> = command.gives.keys().map(|name| &name[..]).collect();
+        let all = [&inputs[..], &settings, &gives].concat();
+        for (index, name) in all.iter().enumerate() {
+            if all[..index].contains(name) {
+                self.report(
+                    run.span(),
+                    format!(
+                        "node `{node}` uses the name `{name}` twice: inputs, settings and results share their names"
+                    ),
+                );
+            }
+        }
+
+        for (index, argument) in run.as_array().into_iter().flatten().enumerate() {
+            for part in parts(argument.as_str().unwrap_or_default()) {
+                let Part::Mention(mention) = part else {
+                    continue;
+                };
+                let name = mention.name;
+                if index == 0 {
+                    self.report(
+                        argument.span(),
+                        format!("node `{node}`: the program cannot be `{{{name}}}`"),
+                    );
+                } else if !all.contains(&name) {
+                    self.report(
+                        argument.span(),
+                        format!(
+                            "node `{node}` has no input, setting or result called `{name}`; for the plain text write `{{{{{name}}}}}`"
+                        ),
+                    );
+                } else if mention.format.is_some() && !inputs.contains(&name) {
+                    self.report(
+                        argument.span(),
+                        format!(
+                            "node `{node}`: write `{{{name}}}`, because only inputs have formats"
+                        ),
+                    );
+                }
+            }
+        }
+
+        let unused = |names: &[&str]| -> Vec<String> {
+            let unused = names.iter().filter(|name| !command.is_mentioned(name));
+            unused.map(|name| (*name).to_owned()).collect()
+        };
+        for name in unused(&settings) {
+            self.report(
+                run.span(),
+                format!("node `{node}` never uses the setting `{name}`"),
+            );
+        }
+        for (names, channel) in [
+            (unused(&inputs), "arrive on standard input"),
+            (unused(&gives), "be what the program prints"),
+        ] {
+            if names.len() > 1 {
+                self.report(
+                    run.span(),
+                    format!(
+                        "`run` of node `{node}` does not mention `{{{}}}`, and only one can {channel}",
+                        names.join("}` and `{")
+                    ),
+                );
+            }
+        }
+        for name in unused(&gives) {
+            if command.gives[&name] == Type::Folder {
+                self.report(
+                    run.span(),
+                    format!("node `{node}` gives a folder, so `run` must mention `{{{name}}}`"),
+                );
+            }
+        }
+    }
+
+    fn settings(&mut self, node: &str, item: Option<&Item>) -> BTreeMap<String, String> {
+        let mut settings = BTreeMap::new();
+        for (name, value) in self.named(node, "settings", item, "{ quality = 20 }") {
+            let text = match value.as_value() {
+                Some(Value::String(text)) => text.value().clone(),
+                Some(Value::Integer(number)) => number.value().to_string(),
+                Some(Value::Boolean(yes)) => yes.value().to_string(),
+                // As typed, because `1e-5` and `0.00001` differ to some programs.
+                Some(Value::Float(number)) => number
+                    .span()
+                    .and_then(|span| self.text.get(span))
+                    .map_or_else(|| number.value().to_string(), |text| text.replace('_', "")),
+                _ => {
+                    self.report(
+                        value.span(),
+                        format!("setting `{name}` of node `{node}` must be text, a number, `true` or `false`"),
+                    );
+                    continue;
+                }
+            };
+            settings.insert(name, text);
+        }
+        settings
+    }
+
+    fn gives(&mut self, node: &str, item: Option<&Item>, run: &Item) -> BTreeMap<String, Type> {
+        let Some(item) = item else {
+            self.report(
+                run.span(),
+                format!("node `{node}` needs `gives`, the type of its result, such as `csv`"),
+            );
+            return BTreeMap::new();
+        };
+        let named = if item.is_str() {
+            vec![(OUTPUT.to_owned(), item)]
+        } else {
+            self.named(
+                node,
+                "gives",
+                Some(item),
+                r#"{ table = "csv", plot = "png" }"#,
+            )
+        };
+        if item.as_table_like().is_some_and(TableLike::is_empty) {
+            self.report(item.span(), format!("`gives` of node `{node}` is empty"));
+        }
+        let mut gives = BTreeMap::new();
+        for (name, item) in named {
+            let Some(text) = self.text(item, "a type in `gives`") else {
+                continue;
+            };
+            match Type::try_from(text) {
+                Ok(Type::Table) => self.report(
+                    item.span(),
+                    "a program writes a table as `csv` or `parquet`: use one of those",
+                ),
+                Ok(kind) => {
+                    gives.insert(name, kind);
+                }
+                Err(message) => self.report(item.span(), message),
+            }
+        }
+        gives
+    }
+
+    /// The entries of a table such as `{ quality = 20 }`.
+    fn named<'i>(
+        &mut self,
+        node: &str,
+        setting: &str,
+        item: Option<&'i Item>,
+        example: &str,
+    ) -> Vec<(String, &'i Item)> {
+        let Some(item) = item else {
+            return Vec::new();
+        };
+        let Some(table) = item.as_table_like() else {
             self.report(
                 item.span(),
-                format!("`inputs` of node `{node}` must be a list, like `[\"trips\"]`"),
+                format!("`{setting}` of node `{node}` must be written like `{example}`"),
             );
             return Vec::new();
         };
+        let mut entries = Vec::new();
+        for (name, value) in table.iter() {
+            if is_valid_name(name) {
+                entries.push((name.to_owned(), value));
+            } else {
+                let span = table.get_key_value(name).and_then(|(key, _)| key.span());
+                self.report(
+                    span,
+                    format!(
+                        "`{name}` cannot be a name in `{setting}`: use lowercase letters, digits and `_`, starting with a letter"
+                    ),
+                );
+            }
+        }
+        entries
+    }
+
+    /// `["trips"]` keeps the names of the nodes. `{ rows = "trips" }` renames.
+    fn inputs(&mut self, node: &str, item: &Item) -> Vec<Input> {
         let mut inputs: Vec<Input> = Vec::new();
+        if item.as_table_like().is_some() {
+            for (name, from) in self.named(node, "inputs", Some(item), r#"{ rows = "trips" }"#) {
+                let line = self.line(from.span());
+                if let Some(from) = self.text(from, &format!("input `{name}`")) {
+                    let (node, output) = split_source(&from);
+                    inputs.push(Input {
+                        name,
+                        node,
+                        output,
+                        line,
+                    });
+                }
+            }
+            return inputs;
+        }
+        let Some(array) = item.as_array() else {
+            self.report(
+                item.span(),
+                format!(
+                    "`inputs` of node `{node}` must be a list like `[\"trips\"]`, or names like `{{ rows = \"trips\" }}`"
+                ),
+            );
+            return inputs;
+        };
         for value in array {
             let line = self.line(value.span());
-            match value.as_str() {
-                Some(name) if inputs.iter().any(|input| input.name == name) => self.report(
-                    value.span(),
-                    format!("node `{node}` lists the input `{name}` twice"),
-                ),
-                Some(name) => inputs.push(Input {
-                    name: name.to_owned(),
-                    line,
-                }),
-                None => self.report(
+            let Some(from) = value.as_str() else {
+                self.report(
                     value.span(),
                     format!("inputs of node `{node}` must be node names in quotes"),
-                ),
+                );
+                continue;
+            };
+            let (from, output) = split_source(from);
+            let name = output.as_ref().unwrap_or(&from).clone();
+            if inputs.iter().any(|input| input.name == name) {
+                self.report(
+                    value.span(),
+                    format!("node `{node}` lists the input `{name}` twice"),
+                );
+            } else {
+                inputs.push(Input {
+                    name,
+                    node: from,
+                    output,
+                    line,
+                });
             }
         }
         inputs
+    }
+
+    fn after(&mut self, node: &str, item: &Item) -> Vec<After> {
+        let names = self.texts(item, "after", node, r#"["backup"]"#);
+        let lines = item.as_array().into_iter().flatten();
+        let lines = lines.map(|value| self.line(value.span()));
+        // The lists only differ in length if a problem was reported.
+        names
+            .into_iter()
+            .zip(lines)
+            .map(|(node, line)| After { node, line })
+            .collect()
+    }
+
+    fn texts(&mut self, item: &Item, setting: &str, node: &str, example: &str) -> Vec<String> {
+        let texts: Option<Vec<String>> = item
+            .as_array()
+            .map(|array| array.iter().map(|value| value.as_str().map(str::to_owned)))
+            .and_then(Iterator::collect);
+        texts.unwrap_or_else(|| {
+            self.report(
+                item.span(),
+                format!("`{setting}` of node `{node}` must be a list of texts, like `{example}`"),
+            );
+            Vec::new()
+        })
     }
 
     fn text(&mut self, item: &Item, what: &str) -> Option<String> {
@@ -238,12 +549,12 @@ impl Reader<'_> {
     }
 }
 
-/// Node names become table names in SQL and variable names in Python.
-fn is_valid_name(name: &str) -> bool {
-    name.starts_with(|c: char| c.is_ascii_lowercase())
-        && name
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+/// `trim.clean` is the result `clean` of the node `trim`.
+fn split_source(text: &str) -> (String, Option<String>) {
+    match text.split_once('.') {
+        Some((node, output)) => (node.to_owned(), Some(output.to_owned())),
+        None => (text.to_owned(), None),
+    }
 }
 
 fn list(names: &[&str]) -> String {

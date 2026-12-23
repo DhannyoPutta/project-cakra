@@ -16,8 +16,8 @@ What makes pipes good is that each program does one job, any program can join, a
 | From pipes | In Cakrawala | Today |
 |---|---|---|
 | Small steps joined together | Nodes and edges | Yes |
-| Any program can be a step | A node that runs any command, in any language | Only SQL. Commands come in step 1.4, Python in 1.5 |
-| Data can be anything | Edges that carry files or plain text, and not only tables | Only tables, until step 1.4 |
+| Any program can be a step | A node that runs any command, in any language | Commands and SQL. Python with its packages comes in step 1.5 |
+| Data can be anything | Edges that carry files or plain text, and not only tables | Yes |
 | One result feeds several commands | Flows that fork, with the branches running at the same time | The graph can fork. Running it comes in step 1.7 |
 | The next step starts before the first ends | Results flow on while they are made | SQL steps next to each other run as one query (D8). Others wait, and live flow comes after step 2 |
 | A pipeline works inside another pipeline | A board that runs as a command in a terminal, reading and writing like any other | Step 1.7 for a whole project. Boards inside boards stay in step 6 |
@@ -133,10 +133,10 @@ Targets are agreed before running anything.
 | 1.1 (built) | Manifest and graph: parse, validate, detect cycles, compare input names | Bad projects fail with an error naming the file and line |
 | 1.2 (built) | Artifact store and cache key. A node using `random()`, `now()` and similar is marked not repeatable | The same inputs give the same key on all three systems |
 | 1.3 (built) | The interface every engine plugs into (D9), and DuckDB behind it in a child process, with file and network access limited to the node's declared inputs. It runs the checked code from memory with fixed settings, such as the time zone, and looks up version tags of remote files | Killing it fails one node and leaves the engine up. A query calling `read_text('/etc/hostname')` or `getenv('HOME')` is refused. A data file that changes during a run leaves no saved result |
-| 1.4 | Steps that run any command, and results that are files, folders or text (D11). The format is agreed with the owner first (O4) | The same project gives the same results with a Bash step on Linux and macOS and a PowerShell step on Windows. A command that fails, or is stopped, leaves no saved result and no running program |
+| 1.4 (built) | Steps that run any command, results that are files, folders, text or single values, and named inputs, settings and results (D11, D12) | The same project gives the same results with a Bash step on Linux and macOS and a PowerShell step on Windows. A command that fails, or is stopped, leaves no saved result and no running program |
 | 1.5 | Python steps, as one case of 1.4: through uv, Arrow files in and out. The packages a node uses join its key | A node also runs as plain `python nodes/embed.py` |
 | 1.6 | Run units: merge neighbouring SQL nodes (D8), and warn about `SELECT *` into Python | Same result merged and unmerged |
-| 1.7 | Ledger, and `cakrawala run`, `status`, `why`. Branches run at the same time. A project works inside a Bash or PowerShell pipeline. The user approves a project once (D10). Unchanged data files are not hashed again, and old results and abandoned drafts can be cleared | `cakrawala why <node>` says exactly what made it stale. Two branches overlap in time, and one failing does not stop the other. `cat trips.csv \| cakrawala run … \| sort` works |
+| 1.7 | Ledger, and `cakrawala run`, `status`, `why`. Branches run at the same time. A project works inside a Bash or PowerShell pipeline. The user approves a project once (D10). Steps with `reuse = false` run every time, the output of each command is kept, and running commands end when Cakrawala is closed or crashes. Unchanged data files are not hashed again, and old results and abandoned drafts can be cleared | `cakrawala why <node>` says exactly what made it stale. Two branches overlap in time, and one failing does not stop the other. `cat trips.csv \| cakrawala run … \| sort` works |
 
 **Gate:** editing one node re-runs only what depends on it, on Linux, Windows and macOS in CI.
 

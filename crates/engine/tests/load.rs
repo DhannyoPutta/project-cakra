@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use cakrawala_engine::project::{self, Project};
+use cakrawala_engine::project::{self, Kind, Project};
 
 const HEADER: &str = "[project]\nname = \"demo\"\nformat = 1\n";
 
@@ -44,10 +44,10 @@ fn every_problem_is_reported_at_once() {
     assert_eq!(
         found,
         [
-            "cakrawala.toml:4: node `trips`: there is no file `missing.csv`",
+            "cakrawala.toml:4: node `trips`: there is no file or folder `missing.csv`",
             "cakrawala.toml:6: `Bad` cannot be a node name: use lowercase letters, digits and `_`, starting with a letter",
-            "cakrawala.toml:8: node `x` needs `data` or `code`",
-            "cakrawala.toml:9: unknown setting `colour` in node `x`; expected `data`, `code` or `inputs`",
+            "cakrawala.toml:8: node `x` needs `data`, `code` or `run`",
+            "cakrawala.toml:9: unknown setting `colour` in node `x`; expected `data`, `code`, `run`, `inputs`, `settings`, `gives`, `uses`, `after` or `reuse`",
         ]
     );
 }
@@ -184,6 +184,117 @@ fn windows_line_endings_keep_line_numbers_right() {
     let found = load(&manifest, &[]).expect_err("missing file");
     assert_eq!(
         found,
-        ["cakrawala.toml:4: node `a`: there is no file `gone.csv`"]
+        ["cakrawala.toml:4: node `a`: there is no file or folder `gone.csv`"]
+    );
+}
+
+const RUN: &str = "[nodes.reads]\ndata = \"reads/\"\n[nodes.t]\ndata = \"t.csv\"\n";
+const RUN_FILES: &[(&str, &str)] = &[
+    ("reads/a.fastq", "x"),
+    ("t.csv", "a\n1\n"),
+    ("trim.sh", ""),
+    ("q.sql", "SELECT * FROM stats"),
+    ("one.sql", "SELECT 1"),
+];
+
+fn run_problems(nodes: &str) -> Vec<String> {
+    problems(&format!("{RUN}{nodes}"), RUN_FILES)
+}
+
+#[test]
+fn every_input_setting_and_result_can_be_wired_by_name() {
+    let manifest = format!(
+        "{HEADER}{RUN}\
+         [nodes.best]\nrun = [\"tune\"]\ngives = \"value\"\n\
+         [nodes.trim]\nrun = [\"bash\", \"trim.sh\", \"{{from}}\", \"{{q}}\", \"-n{{n}}\", \"{{clean}}\", \"{{report}}\"]\n\
+         inputs = {{ from = \"reads\", q = \"best\" }}\nsettings = {{ n = 1e-5 }}\n\
+         gives = {{ clean = \"fastq.gz\", report = \"csv\" }}\nuses = [\"trim.sh\"]\nreuse = false\n\
+         [nodes.sum]\ncode = \"q.sql\"\ninputs = {{ stats = \"trim.report\" }}\nafter = [\"t\"]\n"
+    );
+    let project = load(&manifest, RUN_FILES).expect("valid");
+    let trim = project
+        .nodes
+        .iter()
+        .find(|node| node.name == "trim")
+        .expect("trim");
+    let Kind::Command(command) = &trim.kind else {
+        panic!("{trim:?}");
+    };
+    assert_eq!(command.settings["n"], "1e-5");
+    assert!(!command.reuse);
+    let sum = project.nodes.last().expect("a node");
+    let (output, kind) = project.source(&sum.inputs[0]);
+    assert_eq!((output, kind.is_table()), ("report", true));
+}
+
+#[test]
+fn mistakes_in_a_command_say_what_to_write() {
+    let found = run_problems(
+        "[nodes.a]\nrun = [\"x\", \"{reads}\", \"{tyop}\"]\ninputs = [\"reads\"]\nsettings = { n = 1 }\ngives = \"csv\"\n\
+         [nodes.b]\nrun = \"x y\"\ngives = \"csv\"\n\
+         [nodes.c]\nrun = [\"x\"]\n\
+         [nodes.d]\nrun = [\"x\"]\ngives = \"../csv\"\n\
+         [nodes.e]\nrun = [\"{t}\"]\ninputs = [\"t\"]\ngives = \"csv\"\n\
+         [nodes.f]\nrun = [\"x\"]\ninputs = [\"t\", \"reads\"]\ngives = { p = \"csv\", q = \"folder\" }\n\
+         [nodes.g]\nrun = [\"x\", \"{t}\"]\ninputs = [\"t\"]\nsettings = { t = 1 }\ngives = \"csv\"\n\
+         [nodes.h]\ncode = \"one.sql\"\ngives = \"csv\"\n\
+         [nodes.i]\nrun = [\"../x\"]\nuses = [\"./\", \"gone\"]\ngives = \"csv\"\n",
+    );
+    assert_eq!(
+        found,
+        [
+            "cakrawala.toml:9: node `a` has no input, setting or result called `tyop`; for the plain text write `{{tyop}}`",
+            "cakrawala.toml:9: node `a` never uses the setting `n`",
+            "cakrawala.toml:14: `run` of node `b` must be a list of texts, like `[\"python3\", \"clean.py\"]`",
+            "cakrawala.toml:17: node `c` needs `gives`, the type of its result, such as `csv`",
+            "cakrawala.toml:20: `../csv` is not a type: use `folder`, `value`, or a file ending in lowercase, such as `csv` or `fastq.gz`",
+            "cakrawala.toml:22: node `e`: the program cannot be `{t}`",
+            "cakrawala.toml:26: `run` of node `f` does not mention `{p}` and `{q}`, and only one can be what the program prints",
+            "cakrawala.toml:26: `run` of node `f` does not mention `{t}` and `{reads}`, and only one can arrive on standard input",
+            "cakrawala.toml:26: node `f` gives a folder, so `run` must mention `{q}`",
+            "cakrawala.toml:30: node `g` uses the name `t` twice: inputs, settings and results share their names",
+            "cakrawala.toml:36: node `h` has `gives`, which needs `run`",
+            "cakrawala.toml:37: node `i`: `../x` must be a path inside the project, written with `/`",
+            "cakrawala.toml:37: node `i`: `uses` cannot be the whole project",
+            "cakrawala.toml:37: node `i`: there is no file or folder `gone`",
+        ]
+    );
+}
+
+#[test]
+fn a_wire_has_to_fit_at_both_ends() {
+    let two =
+        "[nodes.two]\nrun = [\"x\", \"{a}\", \"{b}\"]\ngives = { a = \"csv\", b = \"png\" }\n";
+    let found = run_problems(&format!(
+        "{two}\
+         [nodes.a]\ncode = \"q.sql\"\ninputs = {{ stats = \"two\" }}\n\
+         [nodes.b]\ncode = \"q.sql\"\ninputs = {{ stats = \"two.c\" }}\n\
+         [nodes.c]\ncode = \"q.sql\"\ninputs = {{ stats = \"two.b\" }}\n\
+         [nodes.d]\nrun = [\"x\"]\ninputs = [\"reads\"]\ngives = \"csv\"\n\
+         [nodes.e]\nrun = [\"x\", \"{{b.csv}}\", \"{{t.xlsx}}\"]\ninputs = [\"two.b\", \"t\"]\ngives = \"csv\"\n\
+         [nodes.f]\nrun = [\"x\", \"{{far}}\"]\ninputs = [\"far\"]\ngives = \"csv\"\nafter = [\"ghost\"]\n\
+         [nodes.far]\ndata = \"https://example.invalid/a.csv\"\n"
+    ));
+    assert_eq!(
+        found,
+        [
+            "cakrawala.toml:13: node `a` needs one result of `two`, which gives several: write `two.a` or `two.b`",
+            "cakrawala.toml:16: node `b` needs `two.c`, which does not exist: write `two.a` or `two.b`",
+            "cakrawala.toml:19: node `c` reads `stats` as a table, but it is a `png` file",
+            "cakrawala.toml:22: node `d` takes the folder `reads`, so `run` must mention `{reads}`",
+            "cakrawala.toml:26: node `e` asks for `{b.csv}`, but `b` is a `png` file and not a table",
+            "cakrawala.toml:26: node `e` asks for `{t.xlsx}`: a table can be `csv` or `parquet`",
+            "cakrawala.toml:30: node `f` cannot read the web address of `far`; download it with a `run` step first",
+            "cakrawala.toml:32: node `f` waits for `ghost`, but no node has that name",
+        ]
+    );
+}
+
+#[test]
+fn data_cannot_be_the_folder_around_the_project() {
+    let found = problems("[nodes.a]\ndata = \"./\"\n", &[]);
+    assert_eq!(
+        found,
+        ["cakrawala.toml:4: node `a`: `./` contains the project itself"]
     );
 }

@@ -1,0 +1,33 @@
+# Drops short DNA reads and compares what is left per sample.
+# The scripts need Bash and awk.
+
+[project]
+name = "reads"
+format = 1
+
+[nodes.reads]
+data = "data/reads/"
+
+# Prints one line of text, which `trim` uses as a number.
+[nodes.typical_length]
+run = ["bash", "nodes/typical_length.sh", "{reads}"]
+inputs = ["reads"]
+gives = "value"
+
+# Two results, each with its own name.
+[nodes.trim]
+run = ["bash", "nodes/trim.sh", "{raw}", "{shortest}", "{percent}", "{clean}", "{report}"]
+inputs = { raw = "reads", shortest = "typical_length" }
+settings = { percent = 80 }
+gives = { clean = "folder", report = "csv" }
+
+# The report goes to SQL.
+[nodes.summary]
+code = "nodes/summary.sql"
+inputs = { counts = "trim.report" }
+
+# The clean reads go another way, at the same time.
+[nodes.bases]
+run = ["bash", "nodes/bases.sh", "{clean}"]
+inputs = ["trim.clean"]
+gives = "csv"

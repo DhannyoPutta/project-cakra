@@ -9,19 +9,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use cakrawala_engine::Problem;
-use cakrawala_engine::duck::Duck;
 use cakrawala_engine::project;
 use cakrawala_engine::recipe::{self, Data};
-use cakrawala_engine::run::{self, Engine, Failure, Job, JobInput, Source};
-use cakrawala_engine::store::{Saved, Store};
+use cakrawala_engine::run::{Engine, Failure, Format, Job, JobInput, Source};
+use cakrawala_engine::store::Store;
 
-const PROGRAM: &str = env!("CARGO_BIN_EXE_cakrawala");
-static KEEP_GOING: AtomicBool = AtomicBool::new(false);
+mod common;
 
-fn duck() -> Duck {
-    Duck::new(PROGRAM.into())
-}
+use common::{Demo, KEEP_GOING, PROGRAM, duck, only, rows, run_project};
 
 fn job(folder: &Path, sql: &str, inputs: &[(&str, Source)]) -> Job {
     Job {
@@ -34,6 +29,7 @@ fn job(folder: &Path, sql: &str, inputs: &[(&str, Source)]) -> Job {
             })
             .collect(),
         output: folder.join("result"),
+        format: Format::DuckDb,
         spill: folder.join("spill"),
     }
 }
@@ -44,69 +40,13 @@ fn run_raw(sql: &str) -> Result<(), Failure> {
     duck().run(&job(folder.path(), sql, &[]), &KEEP_GOING)
 }
 
-/// The result as text, one line per row.
-fn rows(result: &Path, columns: &str) -> Vec<String> {
-    let duckdb = duckdb::Connection::open_in_memory().expect("open");
-    let path = result.display().to_string().replace('\'', "''");
-    duckdb
-        .execute_batch(&format!("ATTACH '{path}' AS r (READ_ONLY)"))
-        .expect("attach");
-    duckdb
-        .prepare(&format!(
-            "SELECT concat_ws('|', {columns}) FROM r.result ORDER BY ALL"
-        ))
-        .expect("query")
-        .query_map([], |row| row.get(0))
-        .expect("query")
-        .collect::<Result<_, _>>()
-        .expect("rows")
-}
-
-struct Demo {
-    folder: tempfile::TempDir,
-    store: Store,
-}
-
-impl Demo {
-    fn new(nodes: &str, files: &[(&str, &str)]) -> Self {
-        let folder = tempfile::tempdir().expect("folder");
-        let manifest = format!("[project]\nname = \"demo\"\nformat = 1\n{nodes}");
-        std::fs::write(folder.path().join("cakrawala.toml"), manifest).expect("write");
-        for (path, content) in files {
-            std::fs::write(folder.path().join(path), content).expect("write");
-        }
-        let store = Store::new(folder.path());
-        Self { folder, store }
-    }
-
-    fn run(&self, engine: &dyn Engine) -> Result<Saved, Problem> {
-        run_project(self.folder.path(), &self.store, engine)
-    }
-}
-
-/// Runs every SQL node in order and returns the result of the last one.
-fn run_project(folder: &Path, store: &Store, engine: &dyn Engine) -> Result<Saved, Problem> {
-    let project = project::load(folder).expect("a valid project");
-    let data = Data::look(&project, engine, &KEEP_GOING);
-    let mut last = None;
-    for node in &project.nodes {
-        if project.code.contains_key(&node.name) {
-            let recipes = recipe::recipes(&project, &data, store).expect("recipes");
-            let recipe = recipes[&node.name].clone().expect("a recipe");
-            let saved = run::node(&project, node, &data, &recipe, store, engine, &KEEP_GOING)?;
-            last = Some(saved);
-        }
-    }
-    Ok(last.expect("a SQL node"))
-}
-
 #[test]
 fn the_example_project_runs() {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/taxi");
     let results = tempfile::tempdir().expect("folder");
     let saved = run_project(&folder, &Store::new(results.path()), &duck()).expect("it runs");
     assert_eq!(
-        rows(&saved.path, "zone, trips, average_fare"),
+        rows(only(&saved), "zone, trips, average_fare"),
         [
             "Airport|1|140000.0",
             "Harbour|1|96000.0",
@@ -134,7 +74,7 @@ fn large_whole_number_sums_stay_exact() {
         ],
     );
     let saved = demo.run(&duck()).expect("it runs");
-    assert_eq!(rows(&saved.path, "s, type"), ["18014398509481986|HUGEINT"]);
+    assert_eq!(rows(only(&saved), "s, type"), ["18014398509481986|HUGEINT"]);
 }
 
 #[test]
@@ -335,13 +275,13 @@ fn a_remote_file_counts_as_changed_when_its_version_does() {
     };
 
     let first = demo.run(&duck()).expect("it runs");
-    assert_eq!(rows(&first.path, "a"), ["1"]);
+    assert_eq!(rows(only(&first), "a"), ["1"]);
     assert_eq!(key(), first.recipe.key());
 
     version.store(2, Ordering::Relaxed);
     assert_ne!(key(), first.recipe.key());
     let second = demo.run(&duck()).expect("it runs");
-    assert_eq!(rows(&second.path, "a"), ["2"]);
+    assert_eq!(rows(only(&second), "a"), ["2"]);
 }
 
 const FAR_CHAIN: &str = "[nodes.x]\ncode = \"x.sql\"\ninputs = [\"t\"]\n\
@@ -355,7 +295,7 @@ fn a_chain_runs_on_a_remote_file_without_a_version() {
         &[("x.sql", "FROM t"), ("y.sql", "SELECT a + 1 AS a FROM x")],
     );
     let saved = demo.run(&duck()).expect("it runs");
-    assert_eq!(rows(&saved.path, "a"), ["2"]);
+    assert_eq!(rows(only(&saved), "a"), ["2"]);
 }
 
 /// A server that names a version at first, and stops doing so during the run.

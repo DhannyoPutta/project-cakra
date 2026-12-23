@@ -1,8 +1,11 @@
+pub mod command;
 pub mod doctor;
 pub mod duck;
+mod files;
 mod graph;
 mod manifest;
 mod problem;
+mod program;
 pub mod project;
 pub mod recipe;
 pub mod run;

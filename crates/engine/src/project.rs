@@ -3,12 +3,14 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use crate::command::{Command, OUTPUT, Type};
 use crate::graph;
 use crate::manifest::{self, FILE};
 use crate::problem::{Problem, line_at};
+use crate::recipe;
 use crate::sql;
 
-pub use crate::manifest::{Input, Kind, Node};
+pub use crate::manifest::{After, Input, Kind, Node};
 
 /// Python's reserved words that are also valid node names.
 const PYTHON_WORDS: &[&str] = &[
@@ -18,7 +20,9 @@ const PYTHON_WORDS: &[&str] = &[
 ];
 
 const REMOTE_SCHEMES: &[&str] = &["http", "https", "s3"];
-const DATA_EXTENSIONS: &[&str] = &["csv", "parquet"];
+
+/// The results of each node, by node name and then by result name.
+type Outputs = BTreeMap<String, BTreeMap<String, Type>>;
 
 /// A project with no known problems.
 #[derive(Debug)]
@@ -32,6 +36,24 @@ pub struct Project {
     /// The code of each SQL and Python node, by node name.
     pub code: BTreeMap<String, Code>,
     pub duckdb_version: String,
+    /// What each node gives.
+    pub outputs: Outputs,
+}
+
+impl Project {
+    /// Which result an input carries, and its type.
+    pub fn source(&self, input: &Input) -> (&str, &Type) {
+        source(&self.outputs, input).expect("`load` has checked every input")
+    }
+
+    /// The path or address behind an input, if that is a data node.
+    pub fn data_location(&self, input: &Input) -> Option<&str> {
+        let node = self.nodes.iter().find(|node| node.name == input.node)?;
+        match &node.kind {
+            Kind::Data(location) => Some(location),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,13 +90,23 @@ pub fn load(folder: &Path) -> Result<Project, Vec<Problem>> {
 
     check_names(&manifest.nodes, &parser, &mut problems);
     let mut code = BTreeMap::new();
+    let mut outputs = Outputs::new();
     for node in &manifest.nodes {
-        let path = match &node.kind {
+        let single = |kind| BTreeMap::from([(OUTPUT.to_owned(), kind)]);
+        let (gives, path) = match &node.kind {
             Kind::Data(location) => {
-                check_data(folder, node, location, &mut problems);
-                continue;
+                let kind = check_data(folder, node, location, &mut problems);
+                (single(kind), None)
             }
-            Kind::Python(path) | Kind::Sql(path) => path,
+            Kind::Command(command) => {
+                check_command_files(folder, node, command, &mut problems);
+                (command.gives.clone(), None)
+            }
+            Kind::Python(path) | Kind::Sql(path) => (single(Type::Table), Some(path)),
+        };
+        outputs.insert(node.name.clone(), gives);
+        let Some(path) = path else {
+            continue;
         };
         let Some(text) = check_code_file(folder, node, path, &mut problems) else {
             continue;
@@ -88,7 +120,7 @@ pub fn load(folder: &Path) -> Result<Project, Vec<Problem>> {
 
     // A broken node would only cause misleading follow-up errors here.
     if problems.is_empty() {
-        check_inputs_exist(&manifest.nodes, &mut problems);
+        check_wires(&manifest.nodes, &outputs, &mut problems);
     }
     if !problems.is_empty() {
         problems.sort();
@@ -102,6 +134,7 @@ pub fn load(folder: &Path) -> Result<Project, Vec<Problem>> {
         depth,
         code,
         duckdb_version,
+        outputs,
     })
 }
 
@@ -124,42 +157,87 @@ fn check_names(nodes: &[Node], parser: &sql::Parser, problems: &mut Vec<Problem>
             ),
         ));
     }
+    // An input can have a name of its own, and SQL uses that as a table.
+    for node in nodes
+        .iter()
+        .filter(|node| matches!(node.kind, Kind::Sql(_)))
+    {
+        for input in &node.inputs {
+            if input.name != input.node && reserved.contains(&input.name) {
+                problems.push(Problem::new(
+                    FILE,
+                    input.line,
+                    format!(
+                        "`{}` cannot be an input of a SQL node: SQL reserves the word",
+                        input.name
+                    ),
+                ));
+            }
+        }
+    }
 }
 
-fn check_data(folder: &Path, node: &Node, location: &str, problems: &mut Vec<Problem>) {
+/// Returns what the data is, as far as that is clear.
+fn check_data(folder: &Path, node: &Node, location: &str, problems: &mut Vec<Problem>) -> Type {
     let name = &node.name;
-    let mut report = |message: String| problems.push(Problem::new(FILE, node.line, message));
-
-    if location.contains(['*', '?', '[']) && !location.contains("://") {
-        return report(format!(
-            "node `{name}`: file patterns are not supported yet"
-        ));
-    }
-    let path = match location.split_once("://") {
-        Some((scheme, rest)) if REMOTE_SCHEMES.contains(&scheme) => {
-            rest.split(['?', '#']).next().unwrap_or(rest)
-        }
-        Some((scheme, _)) => {
-            return report(format!(
-                "node `{name}`: `{scheme}://` addresses are not supported"
-            ));
-        }
-        None if location.contains('\\') => {
-            return report(format!(
-                "node `{name}`: write `{location}` with `/` instead of `\\`"
-            ));
-        }
-        None if !folder.join(location).is_file() => {
-            return report(format!("node `{name}`: there is no file `{location}`"));
-        }
-        None => location,
+    let kind = Type::File(recipe::format_of(location));
+    let mut report = |message: String| {
+        let message = format!("node `{name}`: {message}");
+        problems.push(Problem::new(FILE, node.line, message));
     };
-    let extension = path.rsplit_once('.').map_or("", |(_, extension)| extension);
-    if !DATA_EXTENSIONS.contains(&extension.to_lowercase().as_str()) {
-        report(format!(
-            "node `{name}`: `{location}` must be a `.csv` or `.parquet` file"
-        ));
+
+    if let Some((scheme, _)) = location.split_once("://") {
+        if !REMOTE_SCHEMES.contains(&scheme) {
+            report(format!("`{scheme}://` addresses are not supported"));
+        } else if !kind.is_table() {
+            report(format!(
+                "`{location}` must be a `.csv` or `.parquet` file; download anything else with a `run` step"
+            ));
+        }
+        return kind;
     }
+    let path = folder.join(location);
+    if location.contains(['*', '?', '[']) {
+        report("file patterns are not supported yet; use the whole folder".to_owned());
+    } else if location.contains('\\') {
+        report(format!("write `{location}` with `/` instead of `\\`"));
+    } else if path.is_dir() {
+        // Its own results would then count as changed data.
+        let contains_project = match (path.canonicalize(), folder.canonicalize()) {
+            (Ok(path), Ok(project)) => project.starts_with(path),
+            _ => false,
+        };
+        if contains_project {
+            report(format!("`{location}` contains the project itself"));
+        }
+        return Type::Folder;
+    } else if !path.is_file() {
+        report(format!("there is no file or folder `{location}`"));
+    }
+    kind
+}
+
+fn check_command_files(folder: &Path, node: &Node, command: &Command, problems: &mut Vec<Problem>) {
+    let name = &node.name;
+    // Without a `/` it is a program that is installed on the computer.
+    let program = command.run.first();
+    let program = program.filter(|program| program.contains(['/', '\\']));
+    for path in program.into_iter().chain(&command.uses) {
+        let message = if is_outside(path) {
+            format!("node `{name}`: `{path}` must be a path inside the project, written with `/`")
+        } else if path.split('/').all(|part| part.is_empty() || part == ".") {
+            format!("node `{name}`: `uses` cannot be the whole project")
+        } else if !folder.join(path).exists() {
+            format!("node `{name}`: there is no file or folder `{path}`")
+        } else {
+            continue;
+        };
+        problems.push(Problem::new(FILE, node.line, message));
+    }
+}
+
+fn is_outside(path: &str) -> bool {
+    path.starts_with('/') || path.contains(['\\', ':']) || path.split('/').any(|part| part == "..")
 }
 
 /// Code has to live inside the project, so that a copy of the folder still works.
@@ -170,10 +248,7 @@ fn check_code_file(
     problems: &mut Vec<Problem>,
 ) -> Option<String> {
     let name = &node.name;
-    let outside = path.starts_with('/')
-        || path.contains(['\\', ':'])
-        || path.split('/').any(|part| part == "..");
-    let message = if outside {
+    let message = if is_outside(path) {
         format!("node `{name}`: `{path}` must be a path inside the project, written with `/`")
     } else {
         match std::fs::read_to_string(folder.join(path)) {
@@ -249,20 +324,99 @@ fn check_sql(
     reads.varies.into_iter().map(|place| place.name).collect()
 }
 
-fn check_inputs_exist(nodes: &[Node], problems: &mut Vec<Problem>) {
-    let names: HashSet<&str> = nodes.iter().map(|node| node.name.as_str()).collect();
+/// Every wire needs a node at its other end, and a result of the right type.
+fn check_wires(nodes: &[Node], outputs: &Outputs, problems: &mut Vec<Problem>) {
     for node in nodes {
-        for input in &node.inputs {
-            if !names.contains(input.name.as_str()) {
+        for after in &node.after {
+            if !outputs.contains_key(&after.node) {
                 problems.push(Problem::new(
                     FILE,
-                    input.line,
+                    after.line,
                     format!(
-                        "node `{}` needs `{}`, but no node has that name",
-                        node.name, input.name
+                        "node `{}` waits for `{}`, but no node has that name",
+                        node.name, after.node
                     ),
                 ));
             }
+        }
+        for input in &node.inputs {
+            let checked =
+                source(outputs, input).and_then(|(_, kind)| check_type(nodes, node, input, kind));
+            if let Err(message) = checked {
+                let message = format!("node `{}` {message}", node.name);
+                problems.push(Problem::new(FILE, input.line, message));
+            }
+        }
+    }
+}
+
+fn source<'a>(outputs: &'a Outputs, input: &Input) -> Result<(&'a str, &'a Type), String> {
+    let node = &input.node;
+    let gives = outputs
+        .get(node)
+        .ok_or_else(|| format!("needs `{node}`, but no node has that name"))?;
+    let choices = || {
+        let choices: Vec<String> = gives
+            .keys()
+            .map(|output| format!("`{node}.{output}`"))
+            .collect();
+        choices.join(" or ")
+    };
+    let found = match &input.output {
+        Some(output) => gives.get_key_value(output).ok_or_else(|| {
+            format!(
+                "needs `{node}.{output}`, which does not exist: write {}",
+                choices()
+            )
+        }),
+        None if gives.len() > 1 => Err(format!(
+            "needs one result of `{node}`, which gives several: write {}",
+            choices()
+        )),
+        None => gives
+            .iter()
+            .next()
+            .ok_or_else(|| format!("needs `{node}`, which gives nothing")),
+    };
+    found.map(|(output, kind)| (&output[..], kind))
+}
+
+fn check_type(nodes: &[Node], node: &Node, input: &Input, kind: &Type) -> Result<(), String> {
+    let name = &input.name;
+    let what = kind.describe();
+    match &node.kind {
+        Kind::Data(_) | Kind::Python(_) => Ok(()),
+        Kind::Sql(_) if kind.is_table() => Ok(()),
+        Kind::Sql(_) => Err(format!("reads `{name}` as a table, but it is {what}")),
+        Kind::Command(command) => {
+            let is_remote = nodes.iter().any(|source| {
+                source.name == input.node
+                    && matches!(&source.kind, Kind::Data(location) if recipe::is_remote(location))
+            });
+            if is_remote {
+                return Err(format!(
+                    "cannot read the web address of `{name}`; download it with a `run` step first"
+                ));
+            }
+            if *kind == Type::Folder && !command.is_mentioned(name) {
+                return Err(format!(
+                    "takes the folder `{name}`, so `run` must mention `{{{name}}}`"
+                ));
+            }
+            let asked = command.mentions().filter(|mention| mention.name == name);
+            for format in asked.filter_map(|mention| mention.format) {
+                if !kind.is_table() {
+                    return Err(format!(
+                        "asks for `{{{name}.{format}}}`, but `{name}` is {what} and not a table"
+                    ));
+                }
+                if format != "csv" && format != "parquet" {
+                    return Err(format!(
+                        "asks for `{{{name}.{format}}}`: a table can be `csv` or `parquet`"
+                    ));
+                }
+            }
+            Ok(())
         }
     }
 }
@@ -275,7 +429,8 @@ fn in_run_order(nodes: Vec<Node>) -> Result<(Vec<Node>, usize), Problem> {
             let inputs = node
                 .inputs
                 .iter()
-                .map(|input| input.name.as_str())
+                .map(|input| input.node.as_str())
+                .chain(node.after.iter().map(|after| after.node.as_str()))
                 .collect();
             (node.name.as_str(), inputs)
         })

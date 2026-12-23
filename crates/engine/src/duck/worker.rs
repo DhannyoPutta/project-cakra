@@ -10,7 +10,7 @@ use serde::Deserialize;
 
 use super::{Reply, Request};
 use crate::recipe::is_remote;
-use crate::run::{Failure, Job, Source};
+use crate::run::{Failure, Format, Job, Source};
 
 /// Names with a space cannot clash with node names.
 const OUTPUT: &str = "\"the output\"";
@@ -79,10 +79,14 @@ fn run(job: &Job) -> Result<(), Failure> {
     fs::create_dir_all(&job.spill).map_err(|error| Failure::new(error.to_string()))?;
     let output = quote(&job.output.to_string_lossy());
     let spill = quote(&job.spill.to_string_lossy());
-    duckdb.execute_batch(&format!(
+    if job.format == Format::DuckDb {
         // Small blocks, because many results have only a few rows.
-        "ATTACH {output} AS {OUTPUT} (BLOCK_SIZE 16384);
-         SET temp_directory = {spill};
+        duckdb.execute_batch(&format!("ATTACH {output} AS {OUTPUT} (BLOCK_SIZE 16384)"))?;
+    } else {
+        allowed.push(output.clone());
+    }
+    duckdb.execute_batch(&format!(
+        "SET temp_directory = {spill};
          SET allowed_paths = [{}];
          SET enable_external_access = false;
          SET lock_configuration = true;",
@@ -91,9 +95,27 @@ fn run(job: &Job) -> Result<(), Failure> {
 
     // From here on, DuckDB can reach only the files above.
     duckdb.execute_batch(&views)?;
+    let options = match job.format {
+        Format::DuckDb => return save(&duckdb, &job.sql),
+        Format::Csv => "FORMAT csv, HEADER",
+        Format::Parquet => "FORMAT parquet",
+    };
+    let exact = match job.format {
+        Format::Parquet => exact_numbers(&duckdb, &job.sql)?,
+        _ => String::new(),
+    };
+    duckdb.execute_batch(&format!(
+        // DuckDB would first write to another name, which is not allowed.
+        "COPY (SELECT * {exact} FROM ({})) TO {output} ({options}, USE_TMP_FILE false)",
+        job.sql
+    ))?;
+    Ok(())
+}
+
+fn save(duckdb: &Connection, sql: &str) -> Result<(), Failure> {
     let before = format!("CREATE TABLE {OUTPUT}.result AS\n");
     duckdb
-        .execute_batch(&format!("{before}{}", job.sql))
+        .execute_batch(&format!("{before}{sql}"))
         .map_err(|error| {
             let (mut failure, position) = explain(&error);
             failure.offset = position.and_then(|position| position.checked_sub(before.len()));
@@ -102,6 +124,33 @@ fn run(job: &Job) -> Result<(), Failure> {
     // Moves everything into the one file.
     duckdb.execute_batch(&format!("CHECKPOINT {OUTPUT}; DETACH {OUTPUT};"))?;
     Ok(())
+}
+
+/// Parquet has no type for DuckDB's largest whole numbers, which every `sum()`
+/// gives, and would round them. Decimals with 38 digits keep them exact.
+fn exact_numbers(duckdb: &Connection, sql: &str) -> Result<String, Failure> {
+    let columns: Vec<(String, String)> = duckdb
+        .prepare(&format!(
+            "SELECT column_name, column_type FROM (DESCRIBE {sql}) WHERE column_type LIKE '%HUGEINT%'"
+        ))?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let casts: Vec<String> = columns
+        .iter()
+        .map(|(column, kind)| {
+            let column = column.replace('"', "\"\"");
+            // Also inside lists and structs, such as `HUGEINT[]`.
+            let kind = kind
+                .replace("UHUGEINT", "HUGEINT")
+                .replace("HUGEINT", "DECIMAL(38, 0)");
+            format!("\"{column}\"::{kind} AS \"{column}\"")
+        })
+        .collect();
+    Ok(if casts.is_empty() {
+        String::new()
+    } else {
+        format!("REPLACE ({})", casts.join(", "))
+    })
 }
 
 /// The arguments that make DuckDB read exactly this file, and nothing else.

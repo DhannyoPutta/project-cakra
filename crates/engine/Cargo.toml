@@ -10,10 +10,12 @@ publish.workspace = true
 [dependencies]
 blake3.workspace = true
 duckdb.workspace = true
+process-wrap.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["unbounded_depth"] }
 tempfile.workspace = true
 toml_edit.workspace = true
+which.workspace = true
 
 [features]
 # Compiles DuckDB into the binary. Slow; used for release builds only.
