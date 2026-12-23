@@ -557,3 +557,35 @@ fn a_mistake_can_come_from_a_step_inside_the_choice() {
     let message = "This can also come from `clean`: they run inside this step";
     assert!(ended.errors.contains(message), "{}", ended.errors);
 }
+
+/// A project can come with results that somebody changed.
+#[test]
+fn a_saved_result_of_another_kind_does_not_count() {
+    for (name, kind) in [("ask", "choice"), ("a", "table")] {
+        let demo = sql("", &[]);
+        cakrawala(&demo, &["run"], "", true);
+        let folder = demo.folder.path().join(".cakrawala");
+        let is_changed = |path: &Path| {
+            let text = fs::read_to_string(path).expect("read");
+            let own = format!("\"kind\": \"{kind}\"");
+            let code = if name == "a" { "\"sql\"" } else { "\"choice\"" };
+            if !text.contains(&own) || !text.contains(code) {
+                return false;
+            }
+            fs::write(path, text.replace(&own, "\"kind\": \"value\"")).expect("write");
+            true
+        };
+        let keys = fs::read_dir(folder.join("keys")).expect("folder");
+        let changed = keys.filter(|key| is_changed(&key.as_ref().expect("key").path()));
+        assert!(changed.count() > 0);
+        // A value is saved with an ending, and a table is not.
+        for result in fs::read_dir(folder.join("results")).expect("folder") {
+            let path = result.expect("result").path();
+            if path.extension().is_none() {
+                fs::copy(&path, path.with_extension("txt")).expect("copy");
+            }
+        }
+        let ended = cakrawala(&demo, &["run", "--out", "a"], "", true);
+        assert_eq!(ended.output, "n\n1\n", "{name}: {}", ended.errors);
+    }
+}

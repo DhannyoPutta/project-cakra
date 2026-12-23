@@ -256,7 +256,7 @@ pub(crate) fn recipes_with(
         };
         let recipe = of_node(project, &node, data, store, &recipes, &|_| false)?;
         if let Ok(recipe) = &recipe
-            && let Some(saved) = store.get(&recipe.key())?
+            && let Some(saved) = store.get_as(&recipe.key(), &project.outputs[&node.name])?
             && let Ok(Some(answer)) = choice::answer(&saved)
         {
             answers.insert(node.name.clone(), answer);

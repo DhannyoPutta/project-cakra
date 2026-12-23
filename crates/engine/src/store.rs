@@ -210,6 +210,23 @@ impl Store {
         Ok(Some(self.saved(entry)))
     }
 
+    /// The same, but only if a step that gives this could have made them. A
+    /// project can come with results that somebody changed.
+    pub(crate) fn get_as(
+        &self,
+        key: &Key,
+        gives: &BTreeMap<String, Type>,
+    ) -> io::Result<Option<Saved>> {
+        let fits = |saved: &Saved| {
+            let kinds = saved
+                .results
+                .iter()
+                .map(|(name, result)| (name, &result.kind));
+            kinds.eq(gives.iter())
+        };
+        Ok(self.get(key)?.filter(fits))
+    }
+
     fn saved(&self, entry: Entry) -> Saved {
         let result = |result: EntryResult| SavedResult {
             path: self.result_path(&result.hash, &result.kind),

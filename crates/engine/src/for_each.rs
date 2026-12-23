@@ -287,7 +287,10 @@ impl Run<'_> {
     ) -> Result<Saved, String> {
         let store_error = |error| format!("could not use the saved results: {error}");
         if command.reuse
-            && let Some(saved) = self.store.get(&item.recipe.key()).map_err(store_error)?
+            && let Some(saved) = self
+                .store
+                .get_as(&item.recipe.key(), &command.gives)
+                .map_err(store_error)?
         {
             self.used_item(item);
             return Ok(saved);

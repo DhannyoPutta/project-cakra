@@ -324,7 +324,9 @@ impl Look<'_> {
             return Ok(Standing::WouldRun(Why::EveryTime));
         }
         if causes.is_empty() {
-            if let Ok(Some(saved)) = self.store.get(&recipe.key())
+            if let Ok(Some(saved)) = self
+                .store
+                .get_as(&recipe.key(), &self.project.outputs[name])
                 && let Ok(answer) = choice::answer(&saved)
             {
                 let made = self.ledger.made(name, &key)?;

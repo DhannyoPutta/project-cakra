@@ -335,7 +335,8 @@ fn decide(
     if matches!(node.kind, Kind::Command(Command { reuse: false, .. })) {
         return Some(Next::Start(now));
     }
-    match context.store.get(&recipe.key()) {
+    let gives = &context.project.outputs[&node.name];
+    match context.store.get_as(&recipe.key(), gives) {
         Ok(Some(saved)) => match choice::answer(&saved) {
             Ok(answer) => {
                 let answer = answer.map(|answer| (node.name.clone(), answer));
