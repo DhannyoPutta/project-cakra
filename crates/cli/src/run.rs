@@ -380,10 +380,9 @@ fn hand_out(wish: &Wish, result: &Exported) -> Result<(), String> {
     // In one step at the end, so that nobody sees half a file.
     let folder = file.parent().filter(|folder| *folder != Path::new(""));
     let mut new = tempfile::Builder::new();
+    let new = new.prefix(".cakrawala-");
     #[cfg(unix)]
-    let access = std::os::unix::fs::PermissionsExt::from_mode(0o666);
-    #[cfg(unix)]
-    new.permissions(access);
+    let new = new.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
     let mut to = new
         .tempfile_in(folder.unwrap_or(Path::new(".")))
         .map_err(problem)?;

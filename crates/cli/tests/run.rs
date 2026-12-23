@@ -16,9 +16,7 @@ use cakrawala_engine::store::Store;
 
 mod common;
 
-use common::{
-    Demo, KEEP_GOING, Meddler, PROGRAM, approved, duck, keys, only, rows, run_project, serve,
-};
+use common::{Demo, KEEP_GOING, Meddler, PROGRAM, approved, duck, only, rows, run_project, serve};
 
 fn job(folder: &Path, sql: &str, inputs: &[(&str, Source)]) -> Job {
     Job {
@@ -376,7 +374,7 @@ fn unchanged_data_is_not_read_again() {
         "[nodes.t]\ndata = \"t.csv\"\n[nodes.x]\ncode = \"x.sql\"\ninputs = [\"t\"]\n",
         &[("t.csv", "a\n1\n"), ("x.sql", "FROM t")],
     );
-    let key = || keys(&demo, "x").expect("a key");
+    let key = || common::keys(&demo, "x").expect("a key");
     let looks = demo.folder.path().join(".cakrawala/looks");
     let remembered = || std::fs::read_dir(&looks).map_or(0, Iterator::count);
     let first = key();

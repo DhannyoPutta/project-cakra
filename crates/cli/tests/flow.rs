@@ -1,7 +1,6 @@
 //! `cakrawala run`: whole projects, as a user starts them.
 
 use std::fs;
-use std::io::Write;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -495,6 +494,8 @@ fn a_result_cannot_become_a_new_file_of_its_own_data() {
 #[cfg(unix)]
 #[test]
 fn waiting_for_a_pipe_can_be_interrupted() {
+    use std::io::Write;
+
     let demo = taxi();
     let mut child = command(&demo, &["run", "--in", "trips"], false)
         .stdin(Stdio::piped())

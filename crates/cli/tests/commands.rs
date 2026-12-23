@@ -1,12 +1,9 @@
 //! Runs steps that start real programs: Bash on Linux and macOS, PowerShell on
 //! Windows. Each test has the same step in both.
 
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-
-use cakrawala_engine::store::Store;
 
 mod common;
 
@@ -78,9 +75,9 @@ fn an_input_and_a_result_that_are_not_named_go_through_like_a_pipe() {
 #[cfg(not(windows))]
 #[test]
 fn the_reads_example_runs() {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/reads");
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/reads");
     let results = tempfile::tempdir().expect("folder");
-    let store = Store::new(results.path());
+    let store = cakrawala_engine::store::Store::new(results.path());
     let saved = common::run_all(&folder, &store, &duck()).expect("it runs");
     assert_eq!(
         rows(only(&saved["summary"]), "sample, kept, percent_kept"),
@@ -425,9 +422,9 @@ fn a_result_that_is_linked_to_a_file_of_the_user_becomes_a_copy() {
 #[cfg(not(windows))]
 #[test]
 fn the_stores_example_runs() {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/stores");
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/stores");
     let results = tempfile::tempdir().expect("folder");
-    let store = Store::new(results.path());
+    let store = cakrawala_engine::store::Store::new(results.path());
     let saved = common::run_all(&folder, &store, &duck()).expect("it runs");
     assert_eq!(
         rows(only(&saved["quality"]), "shop, received, left_out"),

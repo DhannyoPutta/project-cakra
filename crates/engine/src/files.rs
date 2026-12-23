@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
@@ -180,8 +180,10 @@ pub fn print(path: &Path) -> io::Result<(String, SystemTime)> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
-            let seconds = Duration::from_secs(found.ctime().try_into().unwrap_or_default());
-            let rest = Duration::from_nanos(found.ctime_nsec().try_into().unwrap_or_default());
+            let seconds =
+                std::time::Duration::from_secs(found.ctime().try_into().unwrap_or_default());
+            let rest =
+                std::time::Duration::from_nanos(found.ctime_nsec().try_into().unwrap_or_default());
             times.push(SystemTime::UNIX_EPOCH + seconds + rest);
             numbers.extend([found.dev(), found.ino()]);
         }
