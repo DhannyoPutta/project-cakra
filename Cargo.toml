@@ -19,18 +19,26 @@ console = "0.16"
 ctrlc = { version = "3.5", features = ["termination"] }
 # The version encodes DuckDB's own: 1.20001.x is DuckDB 2.0.1.
 duckdb = "~1.20001.0"
+futures-util = { version = "0.3", default-features = false }
 jiff = "1.1"
 # The version that `process-wrap` has anyway.
 nix = { version = "0.32", features = ["signal"] }
 process-wrap = { version = "11.1", default-features = false, features = ["std", "job-object", "kill-on-drop", "creation-flags"] }
 # Its own SQLite, so nothing has to be installed.
 rusqlite = { version = "0.44", features = ["bundled"] }
-# The encryption of `ureq`. DuckDB's download already builds this cryptography,
+# The encryption for databases. DuckDB's download already builds this cryptography,
 # so it needs no tools that were not needed before.
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
+# Checks certificates the way the system does it, because companies have their own.
+rustls-platform-verifier = "0.7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
+# PostgreSQL can only be stopped from the side, so this uses its driver directly
+# and not the simpler `postgres`, which is built on it.
+tokio = { version = "1", features = ["net", "rt", "time"] }
+tokio-postgres = "0.7"
+tokio-postgres-rustls = { version = "0.14", default-features = false, features = ["aws-lc-rs"] }
 toml_edit = "0.25"
 # Web requests. Certificates are checked the way the system does it, because
 # companies have their own.
