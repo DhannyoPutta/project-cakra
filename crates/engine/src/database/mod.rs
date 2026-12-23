@@ -4,7 +4,9 @@
 //! The project says that it needs a database and which kind. The address, user
 //! and password are in the user's own folder, in `logins` (D24).
 
+pub mod address;
 pub mod clickhouse;
+pub mod limits;
 pub mod logins;
 pub mod postgres;
 pub(crate) mod query;
@@ -38,6 +40,11 @@ impl Brand {
 
     pub fn from_word(word: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|brand| brand.word() == word)
+    }
+
+    /// Whether it can stop a query that reads too much.
+    pub fn can_limit_reading(self) -> bool {
+        self == Self::ClickHouse
     }
 
     /// Reads the SQL of a step without running it.
