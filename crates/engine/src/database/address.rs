@@ -149,9 +149,9 @@ fn postgres(scheme: Option<&str>, host: &str, port: Option<u16>) -> Result<Strin
     }
 }
 
-/// Only what is surely this computer, because without encryption the password
-/// may not leave it.
-fn is_this_computer(host: &str) -> bool {
+/// Whether a `host` is surely this computer. Without encryption, a password may
+/// not leave it.
+pub fn is_this_computer(host: &str) -> bool {
     let inside = host.trim_start_matches('[').trim_end_matches(']');
     host == "localhost"
         || host.parse::<Ipv4Addr>().is_ok_and(|ip| ip.is_loopback())

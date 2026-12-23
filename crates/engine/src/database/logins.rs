@@ -103,6 +103,11 @@ impl Logins {
                 Some(text) if !text.is_empty() => text.into_string().map_err(|_| {
                     broken((place, format!("what is in `{name}` is not valid text")))
                 })?,
+                // It could be a password in the wrong place, so nobody may see it.
+                _ if name.contains(|c: char| c.is_ascii_lowercase()) => {
+                    let message = "names an environment variable that is not set";
+                    return Err(broken((place, format!("`password_env` {message}"))));
+                }
                 _ => return Err(Missing::NoVariable(name)),
             },
         };
@@ -532,6 +537,7 @@ password_env = "STOCK_PASSWORD"
             ("password = \"hunter2\"", "", 2, "`password = \"\"`"),
             ("password =", "password_env = \"A\"\npassword =", 7, "both"),
             ("password = ", "password_env = \"my-\" # ", 7, "the name of"),
+            ("password =", "password_env =", 2, "that is not set"),
             (
                 "60 minutes",
                 "60 minuts",
