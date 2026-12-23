@@ -1,0 +1,178 @@
+//! When a project has to ask before it runs.
+
+use std::path::Path;
+
+use cakrawala_engine::approval::{Approvals, Question};
+use cakrawala_engine::project::{self, Project, Replaced};
+
+const SQL: &str = "[nodes.x]\ncode = \"x.sql\"\ninputs = [\"a\"]\n";
+const PROGRAM: &str = "[nodes.x]\nrun = [\"echo\", \"{word}\"]\nsettings = { word = \"hi\" }\ngives = \"txt\"\nafter = [\"a\"]\n";
+
+struct Demo {
+    folder: tempfile::TempDir,
+}
+
+impl Demo {
+    /// `project/` is the project, and `home/` belongs to the user.
+    fn new(nodes: &str) -> Self {
+        let demo = Self {
+            folder: tempfile::tempdir().expect("folder"),
+        };
+        demo.write("outside.csv", "a\n1\n");
+        demo.fill(nodes);
+        demo
+    }
+
+    fn fill(&self, nodes: &str) {
+        let start = "[project]\nname = \"demo\"\nformat = 1\n";
+        self.write("project/cakrawala.toml", &format!("{start}{nodes}"));
+        self.write("project/a.csv", "a\n1\n");
+        self.write("project/data/b.csv", "a\n1\n");
+        self.write("project/x.sql", "SELECT a FROM a");
+    }
+
+    fn write(&self, path: &str, content: &str) {
+        let path = self.folder.path().join(path);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("create");
+        std::fs::write(path, content).expect("write");
+    }
+
+    fn load(&self, replaced: &Replaced) -> Project {
+        project::load_with(&self.folder.path().join("project"), replaced).expect("valid")
+    }
+
+    fn approvals(&self) -> Approvals {
+        Approvals::new(&self.folder.path().join("home"))
+    }
+
+    fn asks(&self) -> Option<Question> {
+        self.asks_with(&Replaced::new())
+    }
+
+    fn asks_with(&self, replaced: &Replaced) -> Option<Question> {
+        let checked = self.approvals().check(&self.load(replaced));
+        checked.expect("readable").err()
+    }
+}
+
+fn data(location: &str) -> String {
+    format!("[nodes.a]\ndata = \"{location}\"\n")
+}
+
+fn wants(question: Option<Question>) -> Vec<String> {
+    let wants = question.map(|question| question.wants).unwrap_or_default();
+    wants.into_iter().map(|want| want.what).collect()
+}
+
+#[test]
+fn a_project_that_stays_in_its_folder_does_not_ask() {
+    for location in ["a.csv", "data/../a.csv", "https://example.com/a.csv"] {
+        let demo = Demo::new(&(data(location) + SQL));
+        assert_eq!(wants(demo.asks()), Vec::<String>::new(), "{location}");
+    }
+}
+
+#[test]
+fn data_outside_the_folder_is_asked_about() {
+    let demo = Demo::new(&(data("../outside.csv") + SQL));
+    let asked = wants(demo.asks());
+    assert!(
+        asked[0].ends_with("outside.csv, which is outside the project"),
+        "{asked:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_out_of_the_folder_is_asked_about() {
+    let demo = Demo::new(
+        &(data("data/")
+            + "[nodes.x]\nrun = [\"ls\", \"{a}\"]\ninputs = [\"a\"]\ngives = \"txt\"\n"),
+    );
+    let from = demo.folder.path().join("outside.csv");
+    std::os::unix::fs::symlink(from, demo.folder.path().join("project/data/c.csv")).expect("link");
+    let asked = wants(demo.asks());
+    assert!(
+        asked[0].ends_with("outside.csv, which is outside the project"),
+        "{asked:?}"
+    );
+}
+
+#[test]
+fn programs_are_shown_with_their_settings() {
+    let question = Demo::new(&(data("a.csv") + PROGRAM)).asks().expect("asks");
+    assert!(question.runs_programs);
+    let want = &question.wants[0];
+    assert_eq!(want.arguments, ["echo", "{word}"]);
+    assert_eq!(want.settings, [("word".to_owned(), "hi".to_owned())]);
+}
+
+#[test]
+fn mixing_local_and_web_data_is_asked_about() {
+    let web = "[nodes.b]\ndata = \"https://example.com/b.csv\"\n";
+    let demo = Demo::new(&(data("a.csv") + web + SQL));
+    let asked = wants(demo.asks());
+    assert!(
+        asked[0].starts_with("read https://example.com/b.csv together"),
+        "{asked:?}"
+    );
+}
+
+#[test]
+fn data_the_user_gives_is_only_asked_about_next_to_the_web() {
+    let give =
+        |demo: &Demo| Replaced::from([("a".to_owned(), demo.folder.path().join("outside.csv"))]);
+    let demo = Demo::new(&(data("a.csv") + SQL));
+    assert_eq!(wants(demo.asks_with(&give(&demo))), Vec::<String>::new());
+
+    let web = "[nodes.b]\ndata = \"https://example.com/b.csv\"\n";
+    let demo = Demo::new(&(data("https://example.com/a.csv") + web + SQL));
+    assert_eq!(wants(demo.asks()), Vec::<String>::new());
+    assert_eq!(wants(demo.asks_with(&give(&demo))).len(), 1);
+    // `cakrawala approve` has to offer this too, or a pipe could never run.
+    let project = demo.load(&Replaced::new());
+    assert!(
+        demo.approvals()
+            .question(&project)
+            .expect("readable")
+            .is_some()
+    );
+}
+
+#[test]
+fn yes_counts_for_later_changes_but_not_for_another_project() {
+    let demo = Demo::new(&(data("a.csv") + PROGRAM));
+    let project = demo.load(&Replaced::new());
+    demo.approvals().allow(&project).expect("saved");
+    assert!(demo.asks().is_none());
+    demo.fill(&(data("../outside.csv") + PROGRAM));
+    assert!(demo.asks().is_none());
+
+    let folder = demo.folder.path().join("project");
+    std::fs::remove_dir_all(&folder).expect("delete");
+    demo.fill(&(data("a.csv") + PROGRAM));
+    assert!(demo.asks().is_some());
+    // Not even if it brings a code of its own.
+    for code in ["", "0123"] {
+        demo.write("project/.cakrawala/id", code);
+        assert!(demo.asks().is_some());
+    }
+}
+
+#[test]
+fn other_data_needs_a_data_node_and_a_file() {
+    let demo = Demo::new(&(data("a.csv") + SQL));
+    let try_with = |node: &str, file: &str| {
+        let replaced = Replaced::from([(node.to_owned(), Path::new(file).to_owned())]);
+        let problems = project::load_with(&demo.folder.path().join("project"), &replaced);
+        problems.expect_err("a problem")[0].to_string()
+    };
+    assert_eq!(
+        try_with("x", "."),
+        "--in x: there is no such data node; there is `a`"
+    );
+    assert_eq!(
+        try_with("a", "gone.csv"),
+        "--in a: there is no file or folder `gone.csv`"
+    );
+}

@@ -16,7 +16,7 @@ use cakrawala_engine::store::Store;
 
 mod common;
 
-use common::{Demo, KEEP_GOING, Meddler, PROGRAM, duck, only, rows, run_project, serve};
+use common::{Demo, KEEP_GOING, Meddler, PROGRAM, approved, duck, only, rows, run_project, serve};
 
 fn job(folder: &Path, sql: &str, inputs: &[(&str, Source)]) -> Job {
     Job {
@@ -242,7 +242,7 @@ fn a_remote_file_counts_as_changed_when_its_version_does() {
         let project = project::load(demo.folder.path()).expect("project");
         let recipes = recipe::recipes(
             &project,
-            &Data::look(&project, &duck(), &KEEP_GOING),
+            &Data::look(&project, &duck(), &approved(), &KEEP_GOING),
             &demo.store,
         )
         .expect("recipes");

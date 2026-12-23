@@ -1,0 +1,234 @@
+//! Asks the user once before a project may reach outside its folder (D10).
+
+use std::collections::hash_map::RandomState;
+use std::fs;
+use std::hash::{BuildHasher, Hasher};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use crate::files;
+use crate::project::{Kind, Project};
+use crate::recipe::is_remote;
+use crate::store::Store;
+
+/// Proof that the user allowed a project to do what it wants. Looking at the
+/// data of a project needs it, because even that can run code: `uv` builds
+/// packages, and those can come with the project.
+#[derive(Debug)]
+pub struct Approved(());
+
+impl Approved {
+    /// For callers that know the project themselves, such as tests.
+    pub fn without_asking() -> Self {
+        Self(())
+    }
+}
+
+/// Everything the user has to agree to.
+#[derive(Debug)]
+pub struct Question {
+    pub wants: Vec<Want>,
+    /// Whether any of it is a program, which can do everything the user can.
+    pub runs_programs: bool,
+}
+
+/// One thing a project wants to do.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Want {
+    pub node: String,
+    pub what: String,
+    /// The program and its arguments, or nothing.
+    pub arguments: Vec<String>,
+    /// The settings that appear in the arguments.
+    pub settings: Vec<(String, String)>,
+}
+
+/// What the user allowed so far. It is kept outside the projects, so that a
+/// project cannot approve itself.
+pub struct Approvals {
+    folder: PathBuf,
+}
+
+/// The name of the file in `.cakrawala` with a random code. Another project that
+/// later sits in the same place does not have that code.
+const CODE: &str = "id";
+
+impl Approvals {
+    /// `home` is a folder that belongs to the user.
+    pub fn new(home: &Path) -> Self {
+        Self {
+            folder: home.join("approved"),
+        }
+    }
+
+    /// Whether the project may run. If the user was not asked yet, returns the
+    /// question.
+    pub fn check(&self, project: &Project) -> io::Result<Result<Approved, Question>> {
+        let question = question(project, !project.given.is_empty())?;
+        if question.wants.is_empty() || self.is_approved(project)? {
+            return Ok(Ok(Approved(())));
+        }
+        Ok(Err(question))
+    }
+
+    /// The question without any answer from before. `None` if there is nothing
+    /// to ask. Data that the user may give later counts too.
+    pub fn question(&self, project: &Project) -> io::Result<Option<Question>> {
+        let question = question(project, true)?;
+        Ok((!question.wants.is_empty()).then_some(question))
+    }
+
+    pub fn is_approved(&self, project: &Project) -> io::Result<bool> {
+        let code = Store::new(&project.folder).read_small(CODE)?;
+        let known = match fs::read_to_string(self.place(project)?) {
+            Ok(known) => known,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        Ok(code.is_some_and(|code| !code.is_empty() && code == known))
+    }
+
+    /// Remembers that the user said yes.
+    pub fn allow(&self, project: &Project) -> io::Result<Approved> {
+        let code = new_code();
+        Store::new(&project.folder).write_small(CODE, &code)?;
+        fs::create_dir_all(&self.folder)?;
+        fs::write(self.place(project)?, code)?;
+        Ok(Approved(()))
+    }
+
+    fn place(&self, project: &Project) -> io::Result<PathBuf> {
+        let folder = project.folder.canonicalize()?;
+        let name = blake3::hash(folder.as_os_str().as_encoded_bytes());
+        Ok(self.folder.join(name.to_string()))
+    }
+}
+
+/// It only has to differ from every other code. The project was finished before
+/// we made it, so it cannot know it.
+fn new_code() -> String {
+    let mut hasher = blake3::Hasher::new();
+    for _ in 0..4 {
+        let random = RandomState::new().build_hasher().finish();
+        hasher.update(&random.to_le_bytes());
+    }
+    hasher.update(format!("{:?} {}", SystemTime::now(), std::process::id()).as_bytes());
+    hasher.finalize().to_string()
+}
+
+fn question(project: &Project, gets_data: bool) -> io::Result<Question> {
+    let mut question = Question {
+        wants: Vec::new(),
+        runs_programs: false,
+    };
+    let mut local = gets_data;
+    let mut remote = Vec::new();
+    for node in &project.nodes {
+        let mut want = |what: String, arguments: Vec<String>, settings| {
+            question.wants.push(Want {
+                node: node.name.clone(),
+                what,
+                arguments,
+                settings,
+            });
+        };
+        match &node.kind {
+            Kind::Sql { .. } => {}
+            Kind::Data(location) if is_remote(location) => remote.push((node, location)),
+            // The user chose it.
+            Kind::Data(_) if project.given.contains(&node.name) => {}
+            Kind::Data(location) => {
+                local = true;
+                let path = project.folder.join(location);
+                if let Some(real) = files::outside(&path, &project.folder)? {
+                    want(
+                        format!("read {}, which is outside the project", real.display()),
+                        Vec::new(),
+                        Vec::new(),
+                    );
+                }
+            }
+            Kind::Command(command) => {
+                let mut what = match &command.python {
+                    Some(python) => format!("run {}", python.code),
+                    None => "run a program".to_owned(),
+                };
+                if let Some(input) = &command.for_each {
+                    let input = node.inputs.iter().find(|found| found.name == *input);
+                    let folder = input.map_or("", |input| {
+                        project.data_location(input).unwrap_or(&input.node)
+                    });
+                    what += &format!(", once for each file in {folder}");
+                }
+                if command.python.is_some() {
+                    what += ", with packages from the internet";
+                }
+                let settings = command.settings.iter();
+                let settings = settings.filter(|_| command.python.is_none());
+                want(
+                    what,
+                    command.run.clone(),
+                    settings
+                        .map(|(name, value)| (name.clone(), value.text.clone()))
+                        .collect(),
+                );
+                question.runs_programs = true;
+            }
+        }
+    }
+    if local {
+        for (node, location) in remote {
+            question.wants.push(Want {
+                node: node.name.clone(),
+                what: format!(
+                    "read {location} together with files from this computer; that server could find out what is in them"
+                ),
+                arguments: Vec::new(),
+                settings: Vec::new(),
+            });
+        }
+    }
+    Ok(question)
+}
+
+/// Text from a project as it really is. Characters that a terminal would obey
+/// or not show are written out, so a command cannot look like another one.
+pub fn visible(text: &str) -> String {
+    let mut shown = String::new();
+    for c in text.chars() {
+        match c {
+            '\'' | '"' | '\\' => shown.push(c),
+            // Unlike a space, these can hide the rest of a line.
+            c if c.is_whitespace() && c != ' ' => shown.extend(c.escape_unicode()),
+            c => shown.extend(c.escape_debug()),
+        }
+    }
+    shown
+}
+
+/// An argument between backticks. One inside the text cannot end it early.
+pub fn quoted(argument: &str) -> String {
+    format!("`{}`", visible(argument).replace('`', "\\`"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_project_cannot_disguise_a_command() {
+        for (argument, expected) in [
+            ("a b", "`a b`"),
+            (r"C:\a\b", r"`C:\a\b`"),
+            ("caf\u{e9}", "`caf\u{e9}`"),
+            ("a\u{1b}[2K\rb", r"`a\u{1b}[2K\u{d}b`"),
+            ("rm\u{202e}gpj", r"`rm\u{202e}gpj`"),
+            ("a\u{200b}b", r"`a\u{200b}b`"),
+            ("a\nb", r"`a\u{a}b`"),
+            ("a` `b", r"`a\` \`b`"),
+        ] {
+            assert_eq!(quoted(argument), expected);
+        }
+    }
+}

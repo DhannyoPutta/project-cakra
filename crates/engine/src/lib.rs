@@ -1,3 +1,4 @@
+pub mod approval;
 pub mod command;
 pub mod doctor;
 pub mod duck;

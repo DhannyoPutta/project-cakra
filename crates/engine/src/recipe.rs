@@ -10,6 +10,7 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
+use crate::approval::Approved;
 use crate::command::{Command, Type};
 use crate::files::{self, Belongs, Look, Tree};
 use crate::merge::{self, Merged};
@@ -128,7 +129,7 @@ pub(crate) struct Found {
 impl Data {
     /// Reads every local data file, and asks the servers of remote ones whether
     /// they changed.
-    pub fn look(project: &Project, engine: &dyn Engine, stop: &AtomicBool) -> Self {
+    pub fn look(project: &Project, engine: &dyn Engine, _: &Approved, stop: &AtomicBool) -> Self {
         let look = |node: &Node| match &node.kind {
             Kind::Data(location) => Some((
                 node.name.clone(),

@@ -1,6 +1,6 @@
 //! Loads a project folder and checks that its parts agree with each other.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::command::{Command, OUTPUT, Python, TABLE_FORMATS, Type};
@@ -42,6 +42,8 @@ pub struct Project {
     pub outputs: Outputs,
     /// Advice. The project runs without following it.
     pub warnings: Vec<Problem>,
+    /// The data nodes whose data the user chose for this run.
+    pub given: BTreeSet<String>,
     merged: Merged,
 }
 
@@ -82,8 +84,16 @@ pub struct Code {
     pub(crate) star: Option<sql::Star>,
 }
 
+/// Other data for this run, by the name of the data node.
+pub type Replaced = BTreeMap<String, PathBuf>;
+
 /// Returns the project, or every problem found in it.
 pub fn load(folder: &Path) -> Result<Project, Vec<Problem>> {
+    load_with(folder, &Replaced::new())
+}
+
+/// The same, but with other data in the place of some data nodes.
+pub fn load_with(folder: &Path, replaced: &Replaced) -> Result<Project, Vec<Problem>> {
     let text = std::fs::read_to_string(folder.join(FILE)).map_err(|error| {
         let folder = folder.display();
         vec![Problem::new(
@@ -92,7 +102,10 @@ pub fn load(folder: &Path) -> Result<Project, Vec<Problem>> {
             format!("could not read it in `{folder}`: {error}"),
         )]
     })?;
-    let (manifest, mut problems) = manifest::parse(&text);
+    let (mut manifest, mut problems) = manifest::parse(&text);
+    if problems.is_empty() {
+        replace(&mut manifest.nodes, replaced, &mut problems);
+    }
     let (parser, duckdb_version) = sql::Parser::new()
         .and_then(|parser| parser.duckdb_version().map(|version| (parser, version)))
         .map_err(|error| {
@@ -110,7 +123,8 @@ pub fn load(folder: &Path) -> Result<Project, Vec<Problem>> {
         let single = |kind| BTreeMap::from([(OUTPUT.to_owned(), kind)]);
         let (gives, path) = match &node.kind {
             Kind::Data(location) => {
-                let kind = check_data(folder, node, location, &mut problems);
+                let is_given = replaced.contains_key(&node.name);
+                let kind = check_data(folder, node, location, is_given, &mut problems);
                 (single(kind), None)
             }
             Kind::Command(command) => {
@@ -154,6 +168,49 @@ pub fn load(folder: &Path) -> Result<Project, Vec<Problem>> {
         code,
         duckdb_version,
         outputs,
+        given: replaced.keys().cloned().collect(),
+    })
+}
+
+fn replace(nodes: &mut [Node], replaced: &Replaced, problems: &mut Vec<Problem>) {
+    for (name, path) in replaced {
+        let mut data = nodes.iter_mut().filter_map(|node| match &mut node.kind {
+            Kind::Data(location) => Some((&node.name, location)),
+            _ => None,
+        });
+        let changed = match data.find(|(node, _)| *node == name) {
+            None => {
+                let data = nodes
+                    .iter()
+                    .filter(|node| matches!(node.kind, Kind::Data(_)));
+                let names: Vec<String> = data.map(|node| format!("`{}`", node.name)).collect();
+                Err(match &names[..] {
+                    [] => "this project has no data nodes".to_owned(),
+                    names => format!("there is no such data node; there is {}", names.join(", ")),
+                })
+            }
+            Some((_, location)) => as_location(path).map(|path| *location = path),
+        };
+        if let Err(message) = changed {
+            problems.push(Problem::new(&format!("--in {name}"), None, message));
+        }
+    }
+}
+
+/// A path as it would be written in the project file. It is complete, because
+/// it does not start in the project folder.
+fn as_location(path: &Path) -> Result<String, String> {
+    let shown = path.display();
+    let full = std::path::absolute(path).map_err(|error| format!("`{shown}`: {error}"))?;
+    if !full.exists() {
+        return Err(format!("there is no file or folder `{shown}`"));
+    }
+    let text = full
+        .to_str()
+        .ok_or_else(|| format!("the name of `{shown}` is not valid text"))?;
+    Ok(match cfg!(windows) {
+        true => text.replace('\\', "/"),
+        false => text.to_owned(),
     })
 }
 
@@ -223,7 +280,13 @@ fn check_names(nodes: &[Node], parser: &sql::Parser, problems: &mut Vec<Problem>
 }
 
 /// Returns what the data is, as far as that is clear.
-fn check_data(folder: &Path, node: &Node, location: &str, problems: &mut Vec<Problem>) -> Type {
+fn check_data(
+    folder: &Path,
+    node: &Node,
+    location: &str,
+    is_given: bool,
+    problems: &mut Vec<Problem>,
+) -> Type {
     let name = &node.name;
     let kind = Type::File(recipe::format_of(location));
     let mut report = |message: String| {
@@ -242,9 +305,9 @@ fn check_data(folder: &Path, node: &Node, location: &str, problems: &mut Vec<Pro
         return kind;
     }
     let path = folder.join(location);
-    if location.contains(['*', '?', '[']) {
+    if !is_given && location.contains(['*', '?', '[']) {
         report("file patterns are not supported yet; use the whole folder".to_owned());
-    } else if location.contains('\\') {
+    } else if !is_given && location.contains('\\') {
         report(format!("write `{location}` with `/` instead of `\\`"));
     } else if path.is_dir() {
         // Its own results would then count as changed data.

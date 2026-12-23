@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
+use cakrawala_engine::approval::Approved;
 use cakrawala_engine::command::Type;
 use cakrawala_engine::project;
 use cakrawala_engine::recipe::{self, Data, Recipe, Unknown};
@@ -91,7 +92,12 @@ impl Demo {
 
 fn recipes(folder: &Path) -> BTreeMap<String, Result<Recipe, Unknown>> {
     let project = project::load(folder).expect("a valid project");
-    let data = Data::look(&project, &FakeEngine, &AtomicBool::new(false));
+    let data = Data::look(
+        &project,
+        &FakeEngine,
+        &Approved::without_asking(),
+        &AtomicBool::new(false),
+    );
     recipe::recipes(&project, &data, &Store::new(folder)).expect("readable store")
 }
 
@@ -279,7 +285,12 @@ fn a_new_duckdb_joins_the_tables_of_a_step_again() {
         let mut project = project::load(demo.folder.path()).expect("a valid project");
         let mut key = |version: &str| {
             version.clone_into(&mut project.duckdb_version);
-            let data = Data::look(&project, &FakeEngine, &AtomicBool::new(false));
+            let data = Data::look(
+                &project,
+                &FakeEngine,
+                &Approved::without_asking(),
+                &AtomicBool::new(false),
+            );
             let recipes = recipe::recipes(&project, &data, &demo.store()).expect("store");
             recipes["x"].clone().expect("a recipe").key()
         };

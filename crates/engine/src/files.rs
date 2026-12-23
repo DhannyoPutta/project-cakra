@@ -167,6 +167,27 @@ pub fn look(path: &Path, belongs: Belongs) -> io::Result<Look> {
     Ok(Look(look.collect()))
 }
 
+/// Where a file, or any file in a folder, really is, if that is not in `inside`.
+pub fn outside(path: &Path, inside: &Path) -> io::Result<Option<PathBuf>> {
+    let inside = inside.canonicalize()?;
+    let leaves = |path: &Path| -> io::Result<Option<PathBuf>> {
+        let real = path.canonicalize().map_err(|error| named(path, error))?;
+        Ok((!real.starts_with(&inside)).then_some(real))
+    };
+    let found = leaves(path)?;
+    if found.is_some() || !path.is_dir() {
+        return Ok(found);
+    }
+    for entry in list(path, Belongs::ToUser)? {
+        if fs::symlink_metadata(&entry.path)?.is_symlink()
+            && let Some(real) = leaves(&entry.path)?
+        {
+            return Ok(Some(real));
+        }
+    }
+    Ok(None)
+}
+
 /// Gives a file, or every file in a folder, a second name without copying it.
 /// Copies only where the disk cannot do that.
 pub fn link(from: &Path, to: &Path) -> io::Result<()> {
