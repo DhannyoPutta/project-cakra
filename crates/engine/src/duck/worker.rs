@@ -252,8 +252,11 @@ impl Sources<'_> {
                     Entry::Occupied(found) => found.into_mut(),
                     Entry::Vacant(place) => {
                         let path = quote(&path.to_string_lossy());
-                        self.duckdb
-                            .execute_batch(&format!("ATTACH {path} AS {next} (READ_ONLY)"))?;
+                        // Without the type, DuckDB would also open files of
+                        // other databases, and load an add-on for that.
+                        self.duckdb.execute_batch(&format!(
+                            "ATTACH {path} AS {next} (TYPE duckdb, READ_ONLY)"
+                        ))?;
                         place.insert(next)
                     }
                 };
@@ -492,6 +495,11 @@ pub(super) fn open() -> Result<Connection, Failure> {
     // Otherwise it is `.tmp` in the current folder, which DuckDB may always use.
     // A project can bring a link with that name that leads anywhere.
     duckdb.execute_batch("SET temp_directory = '';")?;
+    // Add-ons are programs from the internet. Only we decide to load one.
+    duckdb.execute_batch(
+        "SET autoinstall_known_extensions = false;
+         SET autoload_known_extensions = false;",
+    )?;
     duckdb.execute_batch(SETTINGS)?;
     Ok(duckdb)
 }
@@ -619,5 +627,17 @@ mod tests {
             .query_row(sql, [], |row| row.get(0))
             .expect("folders");
         assert_eq!(folders, "[]");
+    }
+
+    #[test]
+    fn duckdb_fetches_no_add_on_by_itself() {
+        let duckdb = open().expect("open");
+        for setting in ["autoinstall", "autoload"] {
+            let sql = format!("SELECT current_setting('{setting}_known_extensions')");
+            let is_on: bool = duckdb
+                .query_row(&sql, [], |row| row.get(0))
+                .expect("the setting");
+            assert!(!is_on, "{setting}");
+        }
     }
 }

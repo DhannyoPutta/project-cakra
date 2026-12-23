@@ -164,6 +164,25 @@ fn a_declared_input_does_not_open_its_neighbours() {
     assert!(failure.message.contains("disabled"), "{}", failure.message);
 }
 
+/// A project can come with saved results. DuckDB downloads and runs an add-on
+/// of its own accord for files that belong to other databases.
+#[test]
+fn a_saved_result_of_another_database_loads_no_add_on() {
+    let folder = tempfile::tempdir().expect("folder");
+    let saved = folder.path().join("saved");
+    let sqlite = rusqlite::Connection::open(&saved).expect("open");
+    sqlite
+        .execute_batch("CREATE TABLE result (a); INSERT INTO result VALUES (1)")
+        .expect("create");
+    drop(sqlite);
+    let job = job(folder.path(), "FROM t", &[("t", Source::Saved(saved))]);
+    let message = duck().run(&job, &KEEP_GOING).expect_err("SQLite").message;
+    assert!(
+        message.contains("not a valid DuckDB database file"),
+        "{message}"
+    );
+}
+
 const ENDLESS: &str =
     "SELECT count(*) FROM range(10000000) a, range(10000000) b WHERE hash(a, b) = 1";
 
