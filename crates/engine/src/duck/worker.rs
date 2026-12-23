@@ -310,7 +310,7 @@ impl Sources<'_> {
                 // A value is there if it has quotes, also an empty text.
                 format!(
                     "read_csv({}, auto_detect = false, header = false, delim = ',', \
-                     quote = '\"', escape = '\"', parallel = false, nullstr = '', \
+                     new_line = '\\n', max_line_size = 1000000000, quote = '\"', escape = '\"', parallel = false, nullstr = '', \
                      allow_quoted_nulls = false, columns = {{{columns}}})",
                     reader_options(path, allowed)
                 )

@@ -32,16 +32,32 @@ impl Query {
     fn add(&mut self, project: &Project, node: &Node) -> Result<(), String> {
         let gone = || format!("`{}` was added after the run started", node.name);
         let code = project.remote_code.get(&node.name).ok_or_else(gone)?;
-        // Each step sees only its own inputs, under its own names for them.
+        // Each step sees only its own inputs, under its own names for them. With
+        // several, they would also see each other, and `orders` in one could be
+        // another one and not the table. So they first get names that no SQL has.
+        let has_several = node.inputs.len() > 1;
         for (index, input) in node.inputs.iter().enumerate() {
             self.text += if index == 0 { "WITH " } else { ", " };
-            self.text += &format!("\"{}\" AS (\n", input.name);
+            self.text += &match has_several {
+                true => format!("\"{}\" AS (\n", own_name(index)),
+                false => format!("\"{}\" AS (\n", input.name),
+            };
             let mut nodes = project.nodes.iter();
             let source = nodes
                 .find(|node| node.name == input.node)
                 .ok_or_else(gone)?;
             self.add(project, source)?;
             self.text += "\n)";
+        }
+        if has_several {
+            // ClickHouse knows a name also before the place where it is made, so
+            // this has to be further inside.
+            self.text += "\nSELECT * FROM (\n";
+            for (index, input) in node.inputs.iter().enumerate() {
+                self.text += if index == 0 { "WITH " } else { ", " };
+                let own = own_name(index);
+                self.text += &format!("\"{}\" AS (SELECT * FROM \"{own}\")", input.name);
+            }
         }
         let sql = &code.read.sql;
         if !node.inputs.is_empty() {
@@ -55,6 +71,9 @@ impl Query {
             start: code.text.find(&sql[..]).unwrap_or(0),
         });
         if !node.inputs.is_empty() {
+            self.text += "\n) AS result";
+        }
+        if has_several {
             self.text += "\n) AS result";
         }
         Ok(())
@@ -98,6 +117,11 @@ pub(crate) fn parts<'a>(project: &'a Project, node: &'a Node) -> Vec<&'a Node> {
         }
     }
     found
+}
+
+/// No step can be called like this, because of the space.
+fn own_name(index: usize) -> String {
+    format!("cakrawala {}", index + 1)
 }
 
 #[cfg(test)]
@@ -153,10 +177,13 @@ mod tests {
         let query = Query::new(&project, node("c")).expect("a query");
         assert_eq!(
             query.text,
-            "WITH \"a\" AS (\nSELECT 1 AS n FROM t\n), \"b\" AS (\n\
+            "WITH \"cakrawala 1\" AS (\nSELECT 1 AS n FROM t\n), \"cakrawala 2\" AS (\n\
              WITH \"rows\" AS (\nSELECT 1 AS n FROM t\n)\n\
              SELECT * FROM (\nSELECT n FROM rows\n) AS result\n)\n\
-             SELECT * FROM (\nSELECT x FROM a , b -- the end\n) AS result"
+             SELECT * FROM (\n\
+             WITH \"a\" AS (SELECT * FROM \"cakrawala 1\"), \
+             \"b\" AS (SELECT * FROM \"cakrawala 2\")\n\
+             SELECT * FROM (\nSELECT x FROM a , b -- the end\n) AS result\n) AS result"
         );
         let at = |text: &str| query.place(query.text.find(text).expect("there"));
         // The first line of `a` with something on it is the third.

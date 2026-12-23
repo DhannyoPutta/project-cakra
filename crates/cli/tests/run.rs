@@ -615,3 +615,38 @@ fn unchanged_data_is_not_read_again() {
     file.set_modified(time).expect("set");
     assert_ne!(key(), first);
 }
+
+/// What a database sends as CSV arrives as it was: nothing is not an empty text,
+/// a line can end inside a text, and a value can be large.
+#[test]
+fn a_typed_file_is_read_as_it_was_written() {
+    let folder = tempfile::tempdir().expect("folder");
+    let file = folder.path().join("answer.csv");
+    let long = "x".repeat(3_000_000);
+    let text = format!(
+        "\"1\",\"a\r\nb\",\"0.10\"\n\"2\",\"\",\n\"3\",,\"-7.25\"\n\"4\",\"say \"\"hi\"\", ok\",\n\"5\",\"{long}\",\"1.00\"\n"
+    );
+    std::fs::write(&file, text).expect("write");
+    let columns = [
+        ("n", "BIGINT"),
+        ("it's", "VARCHAR"),
+        ("p", "DECIMAL(38, 2)"),
+    ];
+    let columns = columns.map(|(name, kind)| (name.to_owned(), kind.to_owned()));
+    let source = Source::Typed(file.display().to_string(), columns.to_vec());
+    let sql = "SELECT n, coalesce(replace(replace(CASE WHEN length(\"it's\") > 99
+                      THEN length(\"it's\")::VARCHAR ELSE \"it's\" END, chr(13), 'R'), chr(10), 'N'), 'none') AS t,
+                      coalesce(p::VARCHAR, 'none') AS p, typeof(p) AS kind FROM t";
+    let job = job(folder.path(), sql, &[("t", source)]);
+    duck().run(&job, &KEEP_GOING).expect("it runs");
+    assert_eq!(
+        rows(&job.output, "n, t, p, kind"),
+        [
+            "1|aRNb|0.10|DECIMAL(38,2)",
+            "2||none|DECIMAL(38,2)",
+            "3|none|-7.25|DECIMAL(38,2)",
+            "4|say \"hi\", ok|none|DECIMAL(38,2)",
+            "5|3000000|1.00|DECIMAL(38,2)",
+        ]
+    );
+}
