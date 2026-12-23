@@ -17,6 +17,9 @@ use crate::recipe::{self, Data, Recipes};
 use crate::run::{self, Context, Used, recipe_of};
 use crate::store::Saved;
 
+/// The most steps at the same time, so that each still gets 5% of the memory.
+const MOST: usize = 16;
+
 /// How often to report that time has passed.
 const TICK: Duration = Duration::from_millis(100);
 
@@ -166,7 +169,7 @@ pub fn run(
     // steps wait for a disk or the network.
     let most = thread::available_parallelism()
         .map_or(1, usize::from)
-        .max(2);
+        .clamp(2, MOST);
     let mut report = Report::default();
     let mut waiting = plan.nodes.clone();
     let mut running = 0;
