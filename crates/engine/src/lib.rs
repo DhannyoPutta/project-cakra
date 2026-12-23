@@ -1,3 +1,4 @@
+mod alias;
 pub mod approval;
 pub mod choice;
 pub mod clear;

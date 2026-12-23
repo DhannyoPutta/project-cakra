@@ -21,6 +21,9 @@ which.workspace = true
 [target.'cfg(unix)'.dependencies]
 nix.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
 [features]
 # Compiles DuckDB into the binary. Slow; used for release builds only.
 bundled = ["duckdb/bundled", "duckdb/icu", "duckdb/json", "duckdb/parquet"]

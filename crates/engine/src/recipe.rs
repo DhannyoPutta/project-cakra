@@ -10,6 +10,7 @@ use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 
+use crate::alias;
 use crate::approval::Approved;
 use crate::choice::{self, Said, State, Turn};
 use crate::command::{Command, Type};
@@ -397,8 +398,8 @@ fn command(folder: &Path, command: &Command, data: &Data) -> Result<Recipe, Stri
     let mut recipe = match &command.python {
         None => {
             let program = program::find(folder, &command.run[0])?;
-            let program =
-                files::hash(&program, Belongs::ToUser).map_err(|error| error.to_string())?;
+            let program = files::hash(&alias::real_file(&program), Belongs::ToUser)
+                .map_err(|error| error.to_string())?;
             Recipe::new([
                 ("kind", "command".to_owned()),
                 ("program", program),
