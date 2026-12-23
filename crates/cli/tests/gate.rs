@@ -298,39 +298,49 @@ const CHANGES: &[Change] = &[
     ("cakrawala.toml", "# Runs inside", "# It runs inside", &[]),
 ];
 
-#[test]
-fn an_edit_runs_only_what_depends_on_it() {
+/// In parts that run at the same time, because this starts many programs, and
+/// that is slow on Windows.
+const PARTS: usize = 4;
+
+fn check_part(part: usize) {
     let before = every_kind();
-    let edits: Vec<Edit<'_>> = CHANGES
-        .iter()
-        .map(|(path, from, to, ran)| {
-            let mut after = before.clone();
-            let text = after.entry((*path).to_owned()).or_default();
-            assert!(text.contains(from), "{path} has no {from}");
-            *text = text.replacen(from, to, 1);
-            Edit {
-                what: format!("{path}: {from} becomes {to}"),
-                after,
-                ran: ran.to_vec(),
-            }
-        })
-        .collect();
-    // Several copies, only to save time.
-    std::thread::scope(|scope| {
-        for edits in edits.chunks(edits.len().div_ceil(4)) {
-            let before = &before;
-            scope.spawn(move || {
-                let demo = make(before);
-                let (states, _) = run(&demo);
-                assert_eq!(states["few"], "skipped big said yes", "{states:?}");
-                assert_eq!(states.len(), 12, "{states:?}");
-                assert_eq!(done(&states).len(), 11, "{states:?}");
-                for edit in edits {
-                    check(&demo, before, edit, &ABLE);
-                }
-            });
-        }
-    });
+    let demo = make(&before);
+    let (states, _) = run(&demo);
+    assert_eq!(states["few"], "skipped big said yes", "{states:?}");
+    assert_eq!(states.len(), 12, "{states:?}");
+    assert_eq!(done(&states).len(), 11, "{states:?}");
+    for (path, from, to, ran) in CHANGES.iter().skip(part).step_by(PARTS) {
+        let mut after = before.clone();
+        let text = after.entry((*path).to_owned()).or_default();
+        assert!(text.contains(from), "{path} has no {from}");
+        *text = text.replacen(from, to, 1);
+        let edit = Edit {
+            what: format!("{path}: {from} becomes {to}"),
+            after,
+            ran: ran.to_vec(),
+        };
+        check(&demo, &before, &edit, &ABLE);
+    }
+}
+
+#[test]
+fn an_edit_runs_only_what_depends_on_it_1() {
+    check_part(0);
+}
+
+#[test]
+fn an_edit_runs_only_what_depends_on_it_2() {
+    check_part(1);
+}
+
+#[test]
+fn an_edit_runs_only_what_depends_on_it_3() {
+    check_part(2);
+}
+
+#[test]
+fn an_edit_runs_only_what_depends_on_it_4() {
+    check_part(3);
 }
 
 /// Numbers that look random and are the same each time.
@@ -387,42 +397,65 @@ fn random_project(dice: &mut Dice) -> (Files, Vec<BTreeSet<usize>>) {
     (all, reads)
 }
 
+fn check_random(seed: u64) {
+    let (before, reads) = random_project(&mut Dice(seed));
+    let demo = make(&before);
+    let (states, _) = run(&demo);
+    assert_eq!(done(&states).len(), states.len(), "{states:?}");
+    for edited in 0..NODES {
+        // A node comes after everything it reads.
+        let mut touched = BTreeSet::from([edited]);
+        for (node, from) in reads.iter().enumerate() {
+            if !from.is_disjoint(&touched) {
+                touched.insert(node);
+            }
+        }
+        let mut after = before.clone();
+        let sql = after.get_mut(&format!("n{edited}.sql")).expect("SQL");
+        // Not the same number for each: a step that is made exactly like an
+        // earlier one gets its result and does not run.
+        let number = 500 + edited;
+        *sql = sql.replace(&format!(" + {edited})"), &format!(" + {number})"));
+        // Without those that run inside others.
+        let names = states.keys().map(|name| &name[..]);
+        let ran = names.filter(|name| {
+            let node = name.trim_start_matches('n').parse().expect("number");
+            touched.contains(&node)
+        });
+        let edit = Edit {
+            what: format!("project {seed}, n{edited}"),
+            ran: ran.collect(),
+            after,
+        };
+        assert_ne!(edit.after, before);
+        check(&demo, &before, &edit, &[]);
+    }
+}
+
 #[test]
-fn an_edit_in_a_random_project_runs_only_what_depends_on_it() {
+fn an_edit_in_a_random_project_runs_only_what_depends_on_it_1() {
+    check_random(1);
+}
+
+#[test]
+fn an_edit_in_a_random_project_runs_only_what_depends_on_it_2() {
+    check_random(2);
+}
+
+/// `cargo test --test gate many -- --ignored` tries more of them.
+#[test]
+#[ignore = "takes a minute"]
+fn many_random_projects() {
+    let next = std::sync::atomic::AtomicU64::new(3);
     std::thread::scope(|scope| {
-        for seed in 1..=4 {
-            scope.spawn(move || {
-                let (before, reads) = random_project(&mut Dice(seed));
-                let demo = make(&before);
-                let (states, _) = run(&demo);
-                assert_eq!(done(&states).len(), states.len(), "{states:?}");
-                for edited in 0..NODES {
-                    // A node comes after everything it reads.
-                    let mut touched = BTreeSet::from([edited]);
-                    for (node, from) in reads.iter().enumerate() {
-                        if !from.is_disjoint(&touched) {
-                            touched.insert(node);
-                        }
+        for _ in 0..8 {
+            scope.spawn(|| {
+                loop {
+                    let seed = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if seed > 22 {
+                        break;
                     }
-                    let mut after = before.clone();
-                    let sql = after.get_mut(&format!("n{edited}.sql")).expect("SQL");
-                    // Not the same number for each: a step that is made exactly
-                    // like an earlier one gets its result and does not run.
-                    let number = 500 + edited;
-                    *sql = sql.replace(&format!(" + {edited})"), &format!(" + {number})"));
-                    // Without those that run inside others.
-                    let names = states.keys().map(|name| &name[..]);
-                    let ran = names.filter(|name| {
-                        let node = name.trim_start_matches('n').parse().expect("number");
-                        touched.contains(&node)
-                    });
-                    let edit = Edit {
-                        what: format!("project {seed}, n{edited}"),
-                        ran: ran.collect(),
-                        after,
-                    };
-                    assert_ne!(edit.after, before);
-                    check(&demo, &before, &edit, &[]);
+                    check_random(seed);
                 }
             });
         }
