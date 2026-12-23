@@ -99,6 +99,8 @@ pub struct Reads {
     /// causes do not show in the SQL and are missed: the last digits of a sum
     /// of floating-point numbers, and ties inside an `ORDER BY`.
     pub varies: Vec<Place>,
+    /// The tables that a recursive query reads, maybe again in every round.
+    pub in_loops: HashSet<String>,
 }
 
 /// A name in the SQL text and the byte where it appears.
@@ -210,7 +212,7 @@ fn read_syntax_tree(json: &str, volatile: &HashSet<String>) -> Result<Reads, Sql
             "a SQL node can only read: use a `run` step to write",
         ));
     }
-    collect(&tree["statements"][0], &[], &mut reads);
+    collect(&tree["statements"][0], &[], false, &mut reads);
     find_varying(&tree["statements"][0], volatile, &mut reads.varies);
     Ok(reads)
 }
@@ -230,11 +232,14 @@ fn writes(value: &Value) -> bool {
     }
 }
 
-/// Walks the syntax tree. `local` holds the `WITH` names visible at this point.
-fn collect(value: &Value, local: &[String], reads: &mut Reads) {
+/// Walks the syntax tree. `local` holds the `WITH` names visible at this point,
+/// and `in_loop` says whether this is part of a recursive query.
+fn collect(value: &Value, local: &[String], in_loop: bool, reads: &mut Reads) {
     let object = match value {
         Value::Array(items) => {
-            items.iter().for_each(|item| collect(item, local, reads));
+            items
+                .iter()
+                .for_each(|item| collect(item, local, in_loop, reads));
             return;
         }
         Value::Object(object) => object,
@@ -257,6 +262,9 @@ fn collect(value: &Value, local: &[String], reads: &mut Reads) {
                 .join(".")
                 .to_lowercase();
             if !local.contains(&name) {
+                if in_loop {
+                    reads.in_loops.insert(name.clone());
+                }
                 reads.tables.push(Place { name, offset });
             }
         }
@@ -282,20 +290,22 @@ fn collect(value: &Value, local: &[String], reads: &mut Reads) {
         if recursive {
             visible.push(name.clone());
         }
-        collect(&entry["value"], &visible, reads);
+        collect(&entry["value"], &visible, in_loop || recursive, reads);
         if !recursive {
             visible.push(name);
         }
     }
     for (key, child) in object {
         if key != "cte_map" {
-            collect(child, &visible, reads);
+            collect(child, &visible, in_loop, reads);
         }
     }
 }
 
 fn offset_of(value: &Value) -> Option<usize> {
-    usize::try_from(value["query_location"].as_u64()?).ok()
+    let offset = value["query_location"].as_u64()?;
+    // DuckDB's way to say that there is none.
+    (offset != u64::MAX).then(|| usize::try_from(offset).ok())?
 }
 
 fn is_ordered(function: &Value) -> bool {

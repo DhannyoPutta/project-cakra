@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::command::{Command, OUTPUT, Python, TABLE_FORMATS, Type};
 use crate::graph;
 use crate::manifest::{self, FILE};
+use crate::merge::{self, Merged};
 use crate::problem::{Problem, line_at};
 use crate::python::{LOCK_FILE, PROJECT_FILE, same_group};
 use crate::recipe;
@@ -39,9 +40,16 @@ pub struct Project {
     pub duckdb_version: String,
     /// What each node gives.
     pub outputs: Outputs,
+    merged: Merged,
 }
 
 impl Project {
+    /// The steps whose query takes this one along, as far as that is clear
+    /// without looking at the data. For a run, ask `Data::runs_inside`.
+    pub fn runs_inside(&self, node: &str) -> &[String] {
+        self.merged.get(node).map_or(&[], Vec::as_slice)
+    }
+
     /// Which result an input carries, and its type.
     pub fn source(&self, input: &Input) -> (&str, &Type) {
         source(&self.outputs, input).expect("`load` has checked every input")
@@ -65,6 +73,8 @@ pub struct Code {
     /// What can make the result differ between two runs, such as `random()`.
     /// The result must then be saved and shared, not worked out twice.
     pub varies: Vec<String>,
+    /// How often it reads each of its inputs. In a loop nobody can tell.
+    pub(crate) reads: BTreeMap<String, usize>,
 }
 
 /// Returns the project, or every problem found in it.
@@ -106,7 +116,7 @@ pub fn load(folder: &Path) -> Result<Project, Vec<Problem>> {
                 }
                 (command.outputs(), None)
             }
-            Kind::Sql(path) => (single(Type::Table), Some(path)),
+            Kind::Sql { path, .. } => (single(Type::Table), Some(path)),
         };
         outputs.insert(node.name.clone(), gives);
         let Some(path) = path else {
@@ -115,11 +125,9 @@ pub fn load(folder: &Path) -> Result<Project, Vec<Problem>> {
         let Some(text) = check_code_file(folder, node, path, &mut problems) else {
             continue;
         };
-        let varies = match node.kind {
-            Kind::Sql(_) => check_sql(node, path, &text, &parser, &mut problems),
-            _ => Vec::new(),
-        };
-        code.insert(node.name.clone(), Code { text, varies });
+        if let Some(checked) = check_sql(node, path, text, &parser, &mut problems) {
+            code.insert(node.name.clone(), checked);
+        }
     }
 
     // A broken node would only cause misleading follow-up errors here.
@@ -134,6 +142,7 @@ pub fn load(folder: &Path) -> Result<Project, Vec<Problem>> {
     Ok(Project {
         folder: folder.to_owned(),
         name: manifest.name,
+        merged: merge::merged(&nodes, &code, |_| false),
         nodes,
         depth,
         code,
@@ -190,7 +199,7 @@ fn check_names(nodes: &[Node], parser: &sql::Parser, problems: &mut Vec<Problem>
     // An input can have a name of its own, and SQL uses that as a table.
     for node in nodes
         .iter()
-        .filter(|node| matches!(node.kind, Kind::Sql(_)))
+        .filter(|node| matches!(node.kind, Kind::Sql { .. }))
     {
         for input in &node.inputs {
             if input.name != input.node && reserved.contains(&input.name) {
@@ -336,20 +345,19 @@ fn check_packages(folder: &Path, node: &Node, python: &Python, problems: &mut Ve
 }
 
 /// The inputs in the manifest and the tables in the SQL must be the same set.
-/// Returns what makes the result differ between runs.
 fn check_sql(
     node: &Node,
     path: &str,
-    code: &str,
+    code: String,
     parser: &sql::Parser,
     problems: &mut Vec<Problem>,
-) -> Vec<String> {
-    let line = |offset: Option<usize>| offset.map(|offset| line_at(code, offset));
-    let reads = match parser.reads(code) {
+) -> Option<Code> {
+    let line = |offset: Option<usize>| offset.map(|offset| line_at(&code, offset));
+    let reads = match parser.reads(&code) {
         Ok(reads) => reads,
         Err(error) => {
             problems.push(Problem::new(path, line(error.offset), error.message));
-            return Vec::new();
+            return None;
         }
     };
     for function in &reads.unsafe_functions {
@@ -368,9 +376,11 @@ fn check_sql(
         .iter()
         .map(|input| input.name.as_str())
         .collect();
-    let mut used = HashSet::new();
+    let mut used = BTreeMap::new();
     for table in &reads.tables {
-        if used.insert(table.name.as_str()) && !declared.contains(table.name.as_str()) {
+        let times = used.entry(table.name.clone()).or_insert(0);
+        *times += 1;
+        if *times == 1 && !declared.contains(table.name.as_str()) {
             problems.push(Problem::new(
                 path,
                 line(table.offset),
@@ -382,7 +392,7 @@ fn check_sql(
         }
     }
     for input in &node.inputs {
-        if !used.contains(input.name.as_str()) {
+        if !used.contains_key(&input.name) {
             problems.push(Problem::new(
                 FILE,
                 input.line,
@@ -393,7 +403,16 @@ fn check_sql(
             ));
         }
     }
-    reads.varies.into_iter().map(|place| place.name).collect()
+    for (table, times) in &mut used {
+        if reads.in_loops.contains(table) {
+            *times = usize::MAX;
+        }
+    }
+    Some(Code {
+        varies: reads.varies.into_iter().map(|place| place.name).collect(),
+        reads: used,
+        text: code,
+    })
 }
 
 /// Every wire needs a node at its other end, and a result of the right type.
@@ -458,8 +477,8 @@ fn check_type(nodes: &[Node], node: &Node, input: &Input, kind: &Type) -> Result
     let what = kind.describe();
     match &node.kind {
         Kind::Data(_) => Ok(()),
-        Kind::Sql(_) if kind.is_table() => Ok(()),
-        Kind::Sql(_) => Err(format!("reads `{name}` as a table, but it is {what}")),
+        Kind::Sql { .. } if kind.is_table() => Ok(()),
+        Kind::Sql { .. } => Err(format!("reads `{name}` as a table, but it is {what}")),
         Kind::Command(command) => {
             let is_remote = nodes.iter().any(|source| {
                 source.name == input.node

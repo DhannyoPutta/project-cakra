@@ -33,7 +33,11 @@ pub struct Node {
 pub enum Kind {
     /// A file or URL that is read as it is.
     Data(String),
-    Sql(String),
+    Sql {
+        path: String,
+        /// Whether to keep the result even if later SQL could take it along.
+        save: bool,
+    },
     Command(Command),
 }
 
@@ -144,7 +148,7 @@ impl Reader<'_> {
             table,
             &[
                 "data", "code", "run", "inputs", "for_each", "settings", "gives", "uses", "after",
-                "reuse", "packages",
+                "reuse", "packages", "save",
             ],
             &format!("in node `{name}`"),
         );
@@ -171,6 +175,13 @@ impl Reader<'_> {
                 }
             }
         }
+        let is_sql = code.is_some_and(|path| path.ends_with(".sql"));
+        if let Some((key, _)) = table.get_key_value("save").filter(|_| !is_sql) {
+            self.report(
+                key.span(),
+                format!("node `{name}` has `save`, which only SQL files can use"),
+            );
+        }
         let kind = match (table.get("data"), table.get("code"), table.get("run")) {
             (Some(data), None, None) => {
                 let first = inputs.first().map(|input| (input.line, "inputs"));
@@ -187,7 +198,10 @@ impl Reader<'_> {
             (None, Some(code), None) => {
                 let path = self.text(code, "`code`")?;
                 match path.rsplit_once('.').map(|(_, extension)| extension) {
-                    Some("sql") => Kind::Sql(path),
+                    Some("sql") => Kind::Sql {
+                        path,
+                        save: self.yes_or_no(table, "save", false),
+                    },
                     Some("py") => {
                         let packages = table.get("packages");
                         let python = Python {
@@ -274,13 +288,7 @@ impl Reader<'_> {
                 .get("uses")
                 .map(|item| self.texts(item, "uses", node, r#"["lib/"]"#))
                 .unwrap_or_default(),
-            reuse: match table.get("reuse") {
-                None => true,
-                Some(item) => item.as_bool().unwrap_or_else(|| {
-                    self.report(item.span(), "`reuse` must be `true` or `false`");
-                    true
-                }),
-            },
+            reuse: self.yes_or_no(table, "reuse", true),
         };
         if command.python.is_none() && command.run.is_empty() || command.gives.is_empty() {
             // Reported already, unless the list itself is empty.
@@ -539,6 +547,19 @@ impl Reader<'_> {
             .zip(lines)
             .map(|(node, line)| After { node, line })
             .collect()
+    }
+
+    fn yes_or_no(&mut self, table: &dyn TableLike, setting: &str, usual: bool) -> bool {
+        let Some(item) = table.get(setting) else {
+            return usual;
+        };
+        item.as_bool().unwrap_or_else(|| {
+            self.report(
+                item.span(),
+                format!("`{setting}` must be `true` or `false`"),
+            );
+            usual
+        })
     }
 
     fn texts(&mut self, item: &Item, setting: &str, node: &str, example: &str) -> Vec<String> {

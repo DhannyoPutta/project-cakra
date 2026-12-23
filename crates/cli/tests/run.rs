@@ -3,7 +3,7 @@
 
 use std::io::Write;
 use std::net::TcpListener;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -16,7 +16,7 @@ use cakrawala_engine::store::Store;
 
 mod common;
 
-use common::{Demo, KEEP_GOING, PROGRAM, duck, only, rows, run_project, serve};
+use common::{Demo, KEEP_GOING, Meddler, PROGRAM, duck, only, rows, run_project, serve};
 
 fn job(folder: &Path, sql: &str, inputs: &[(&str, Source)]) -> Job {
     Job {
@@ -28,6 +28,7 @@ fn job(folder: &Path, sql: &str, inputs: &[(&str, Source)]) -> Job {
                 source: source.clone(),
             })
             .collect(),
+        steps: Vec::new(),
         output: folder.join("result"),
         format: Format::DuckDb,
         spill: folder.join("spill"),
@@ -121,6 +122,24 @@ fn sql_cannot_reach_anything_it_was_not_given() {
     }
 }
 
+/// DuckDB can hide a statement that writes inside a query.
+#[test]
+fn sql_cannot_write_to_what_it_reads() {
+    let folder = tempfile::tempdir().expect("folder");
+    let data = folder.path().join("t.csv");
+    std::fs::write(&data, "a\n1\n").expect("write");
+    let data = data.display().to_string();
+    let sql = format!(
+        "WITH w AS (COPY (SELECT 9 AS a) TO '{data}' (USE_TMP_FILE false)) SELECT a FROM t"
+    );
+    for format in [Format::DuckDb, Format::Csv] {
+        let mut job = job(folder.path(), &sql, &[("t", Source::Csv(data.clone()))]);
+        job.format = format;
+        duck().run(&job, &KEEP_GOING).expect_err("it writes");
+        assert_eq!(std::fs::read_to_string(&data).expect("read"), "a\n1\n");
+    }
+}
+
 #[test]
 fn a_declared_input_does_not_open_its_neighbours() {
     let folder = tempfile::tempdir().expect("folder");
@@ -192,23 +211,6 @@ fn a_worker_ends_when_its_engine_is_gone() {
     }
 }
 
-/// Changes the data file just after the real engine has read it.
-struct Meddler {
-    file: PathBuf,
-}
-
-impl Engine for Meddler {
-    fn run(&self, job: &Job, stop: &AtomicBool) -> Result<(), Failure> {
-        let done = duck().run(job, stop);
-        std::fs::write(&self.file, "a\n2\n").expect("write");
-        done
-    }
-
-    fn remote_version(&self, _: &str, _: &AtomicBool) -> Result<Option<String>, Failure> {
-        unreachable!("this project has only local files")
-    }
-}
-
 #[test]
 fn data_that_changes_during_a_run_leaves_no_result() {
     let demo = Demo::new(
@@ -216,7 +218,9 @@ fn data_that_changes_during_a_run_leaves_no_result() {
         &[("t.csv", "a\n1\n"), ("x.sql", "FROM t")],
     );
     let file = demo.folder.path().join("t.csv");
-    let problem = demo.run(&Meddler { file }).expect_err("the file changed");
+    let problem = demo
+        .run(&Meddler { duck: duck(), file })
+        .expect_err("the file changed");
     assert_eq!(
         problem.to_string(),
         "cakrawala.toml:6: node `x`: the data of `t` changed during the run, so the result was not saved"

@@ -47,7 +47,7 @@ fn every_problem_is_reported_at_once() {
             "cakrawala.toml:4: node `trips`: there is no file or folder `missing.csv`",
             "cakrawala.toml:6: `Bad` cannot be a node name: use lowercase letters, digits and `_`, starting with a letter",
             "cakrawala.toml:8: node `x` needs `data`, `code` or `run`",
-            "cakrawala.toml:9: unknown setting `colour` in node `x`; expected `data`, `code`, `run`, `inputs`, `for_each`, `settings`, `gives`, `uses`, `after`, `reuse` or `packages`",
+            "cakrawala.toml:9: unknown setting `colour` in node `x`; expected `data`, `code`, `run`, `inputs`, `for_each`, `settings`, `gives`, `uses`, `after`, `reuse`, `packages` or `save`",
         ]
     );
 }
@@ -325,6 +325,23 @@ fn a_step_can_run_once_for_each_file_of_a_folder() {
     assert_eq!(
         run_problems(&step("tyop", "csv")),
         ["cakrawala.toml:11: `for_each` of node `a` must be one of its inputs, but `tyop` is not"]
+    );
+}
+
+#[test]
+fn only_sql_can_choose_whether_to_save() {
+    assert_eq!(
+        problems(
+            "[nodes.t]\ndata = \"t.csv\"\nsave = true\n\
+             [nodes.a]\ncode = \"a.sql\"\nsave = \"yes\"\n\
+             [nodes.b]\nrun = [\"x\"]\ngives = \"csv\"\nsave = true\n",
+            &[("t.csv", "a\n1\n"), ("a.sql", "SELECT 1")],
+        ),
+        [
+            "cakrawala.toml:6: node `t` has `save`, which only SQL files can use",
+            "cakrawala.toml:9: `save` must be `true` or `false`",
+            "cakrawala.toml:13: node `b` has `save`, which only SQL files can use"
+        ]
     );
 }
 

@@ -331,6 +331,7 @@ impl Run<'_> {
                     name: "many".to_owned(),
                     source,
                 }],
+                steps: Vec::new(),
                 output: draft.result(output, &Type::Table),
                 format: Format::DuckDb,
                 spill: draft.file("spill"),

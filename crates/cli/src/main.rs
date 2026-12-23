@@ -67,7 +67,7 @@ fn check(folder: &Path) -> bool {
     for node in &project.nodes {
         let (kind, location) = match &node.kind {
             Kind::Data(location) => ("data", location.clone()),
-            Kind::Sql(path) => ("sql", path.clone()),
+            Kind::Sql { path, .. } => ("sql", path.clone()),
             Kind::Command(command) => match &command.python {
                 Some(python) => ("python", python.code.clone()),
                 None => ("run", command.run.join(" ")),
@@ -83,7 +83,14 @@ fn check(folder: &Path) -> bool {
         } else {
             format!("  <- {}", inputs.join(", "))
         };
-        println!("  {:<width$}  {kind:<6}  {location}{from}", node.name);
+        let inside = match project.runs_inside(&node.name) {
+            [] => String::new(),
+            steps => format!("  (runs inside {})", steps.join(", ")),
+        };
+        println!(
+            "  {:<width$}  {kind:<6}  {location}{from}{inside}",
+            node.name
+        );
     }
     true
 }

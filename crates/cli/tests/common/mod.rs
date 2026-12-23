@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -13,7 +13,7 @@ use cakrawala_engine::Problem;
 use cakrawala_engine::duck::Duck;
 use cakrawala_engine::project::{self, Kind};
 use cakrawala_engine::recipe::{self, Data};
-use cakrawala_engine::run::{self, Engine};
+use cakrawala_engine::run::{self, Engine, Failure, Job};
 use cakrawala_engine::store::{Saved, Store};
 
 pub const PROGRAM: &str = env!("CARGO_BIN_EXE_cakrawala");
@@ -76,7 +76,26 @@ impl Demo {
     }
 }
 
-/// Runs every node in order and returns what each one gave.
+/// Changes the data file just after the real engine has read it.
+pub struct Meddler {
+    pub duck: Duck,
+    pub file: PathBuf,
+}
+
+impl Engine for Meddler {
+    fn run(&self, job: &Job, stop: &AtomicBool) -> Result<(), Failure> {
+        let done = self.duck.run(job, stop);
+        std::fs::write(&self.file, "a\n2\n").expect("write");
+        done
+    }
+
+    fn remote_version(&self, _: &str, _: &AtomicBool) -> Result<Option<String>, Failure> {
+        unreachable!("this project has only local files")
+    }
+}
+
+/// Runs every node in order and returns what each one gave. Steps that run
+/// inside others give nothing.
 pub fn run_all(
     folder: &Path,
     store: &Store,
@@ -86,10 +105,10 @@ pub fn run_all(
     let data = Data::look(&project, engine, &KEEP_GOING);
     let mut all = BTreeMap::new();
     for node in &project.nodes {
-        if !matches!(node.kind, Kind::Data(_)) {
+        let is_merged = !data.runs_inside(&node.name).is_empty();
+        if !matches!(node.kind, Kind::Data(_)) && !is_merged {
             let recipes = recipe::recipes(&project, &data, store).expect("recipes");
-            let recipe = recipes[&node.name].clone().expect("a recipe");
-            let saved = run::node(&project, node, &data, &recipe, store, engine, &KEEP_GOING)?;
+            let saved = run::node(&project, node, &data, &recipes, store, engine, &KEEP_GOING)?;
             all.insert(node.name.clone(), saved);
         }
     }
@@ -150,10 +169,9 @@ pub fn try_node(demo: &Demo, name: &str, stop: &AtomicBool) -> Result<Saved, Pro
     let project = project::load(demo.folder.path()).expect("a valid project");
     let data = Data::look(&project, &duck(), &KEEP_GOING);
     let recipes = recipe::recipes(&project, &data, &demo.store).expect("recipes");
-    let recipe = recipes[name].clone().expect("a recipe");
     let node = project.nodes.iter().find(|node| node.name == name);
     let node = node.expect("the node");
-    run::node(&project, node, &data, &recipe, &demo.store, &duck(), stop)
+    run::node(&project, node, &data, &recipes, &demo.store, &duck(), stop)
 }
 
 /// A small web server for one CSV file. Its content changes with each version.

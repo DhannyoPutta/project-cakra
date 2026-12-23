@@ -22,10 +22,17 @@ impl Request {
     fn uses_network(&self) -> bool {
         match self {
             Self::RemoteVersion(_) => true,
-            Self::Run(job) => job.inputs.iter().any(|input| match &input.source {
-                Source::Csv(location) | Source::Parquet(location) => is_remote(location),
-                Source::Saved(_) | Source::Many { .. } | Source::Values(_) => false,
-            }),
+            Self::Run(job) => {
+                let steps = job.steps.iter().flat_map(|step| &step.inputs);
+                let mut inputs = job.inputs.iter().chain(steps);
+                inputs.any(|input| match &input.source {
+                    Source::Csv(location) | Source::Parquet(location) => is_remote(location),
+                    Source::Saved(_)
+                    | Source::Step(_)
+                    | Source::Many { .. }
+                    | Source::Values(_) => false,
+                })
+            }
         }
     }
 }

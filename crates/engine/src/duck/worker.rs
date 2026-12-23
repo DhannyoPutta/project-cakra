@@ -1,8 +1,11 @@
 //! The worker's side: does one job and ends. DuckDB is locked down before it
 //! sees any of the user's SQL.
 
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::fs;
 use std::io::{self, BufRead, Write};
+use std::ops::Range;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -11,10 +14,13 @@ use serde::Deserialize;
 
 use super::{Reply, Request};
 use crate::recipe::is_remote;
-use crate::run::{Failure, Format, Job, Source};
+use crate::run::{Failure, Format, Job, JobInput, Source};
 
 /// Names with a space cannot clash with node names.
 const OUTPUT: &str = "\"the output\"";
+const RESULT: &str = "\"the result\"";
+/// The schema of the step that the job is about.
+const JOB: &str = "\"the job\"";
 
 pub fn main() -> ExitCode {
     let mut line = String::new();
@@ -56,9 +62,9 @@ fn run(job: &Job) -> Result<(), Failure> {
     let duckdb = open()?;
     let mut allowed = Vec::new();
     let mut folders = Vec::new();
-    let mut views = String::new();
-    for (number, input) in job.inputs.iter().enumerate() {
-        let from = match &input.source {
+    let mut saved = BTreeMap::new();
+    let mut from = |input: &JobInput| -> Result<String, Failure> {
+        Ok(match &input.source {
             Source::Csv(location) => {
                 format!("read_csv({})", reader_options(location, &mut allowed))
             }
@@ -66,11 +72,19 @@ fn run(job: &Job) -> Result<(), Failure> {
                 format!("read_parquet({})", reader_options(location, &mut allowed))
             }
             Source::Saved(path) => {
-                let path = quote(&path.to_string_lossy());
-                let database = format!("\"input {number}\"");
-                duckdb.execute_batch(&format!("ATTACH {path} AS {database} (READ_ONLY)"))?;
+                // DuckDB refuses to open the same file twice.
+                let next = format!("\"input {}\"", saved.len());
+                let database = match saved.entry(path.clone()) {
+                    Entry::Occupied(found) => found.into_mut(),
+                    Entry::Vacant(place) => {
+                        let path = quote(&path.to_string_lossy());
+                        duckdb.execute_batch(&format!("ATTACH {path} AS {next} (READ_ONLY)"))?;
+                        place.insert(next)
+                    }
+                };
                 format!("{database}.result")
             }
+            Source::Step(name) => format!("{}.{RESULT}", schema(name)),
             Source::Many {
                 folder,
                 names,
@@ -82,11 +96,19 @@ fn run(job: &Job) -> Result<(), Failure> {
                  escape = '\"', parallel = false, columns = {{'file': 'VARCHAR', 'value': 'VARCHAR'}})",
                 reader_options(&path.to_string_lossy(), &mut allowed)
             ),
-        };
-        views += &format!("CREATE TEMP VIEW \"{}\" AS FROM {from};\n", input.name);
+        })
+    };
+    let mut script = Script::default();
+    for step in &job.steps {
+        let inputs = views(&step.inputs, &mut from)?;
+        script.add(&schema(&step.name), &inputs, Some(&step.name), &step.sql);
     }
+    let inputs = views(&job.inputs, &mut from)?;
+    script.add(JOB, &inputs, None, &job.sql);
     if allowed.iter().any(|location| is_remote(location)) {
         load_httpfs(&duckdb)?;
+        // Every view asks the server about the file, and one answer is enough.
+        duckdb.execute_batch("SET enable_http_metadata_cache = true;")?;
     }
 
     fs::create_dir_all(&job.spill).map_err(|error| Failure::new(error.to_string()))?;
@@ -109,36 +131,94 @@ fn run(job: &Job) -> Result<(), Failure> {
     ))?;
 
     // From here on, DuckDB can reach only the files above.
-    duckdb.execute_batch(&views)?;
+    let everything = format!("FROM {JOB}.{RESULT}");
     let options = match job.format {
-        Format::DuckDb => return save(&duckdb, &job.sql),
+        Format::DuckDb => {
+            // Then moves everything into the one file.
+            script.text += &format!(
+                "CREATE TABLE {OUTPUT}.result AS {everything};
+                 CHECKPOINT {OUTPUT}; DETACH {OUTPUT};"
+            );
+            return script.run(&duckdb);
+        }
         Format::Csv => "FORMAT csv, HEADER",
         Format::Parquet => "FORMAT parquet",
     };
+    script.run(&duckdb)?;
     let exact = match job.format {
-        Format::Parquet => exact_numbers(&duckdb, &job.sql)?,
+        Format::Parquet => exact_numbers(&duckdb, &everything)?,
         _ => String::new(),
     };
     duckdb.execute_batch(&format!(
         // DuckDB would first write to another name, which is not allowed.
-        "COPY (SELECT * {exact} FROM ({})) TO {output} ({options}, USE_TMP_FILE false)",
-        job.sql
+        "COPY (SELECT * {exact} {everything}) TO {output} ({options}, USE_TMP_FILE false)"
     ))?;
     Ok(())
 }
 
-fn save(duckdb: &Connection, sql: &str) -> Result<(), Failure> {
-    let before = format!("CREATE TABLE {OUTPUT}.result AS\n");
-    duckdb
-        .execute_batch(&format!("{before}{sql}"))
-        .map_err(|error| {
+/// Each input as a name and what it reads.
+fn views(
+    inputs: &[JobInput],
+    from: &mut dyn FnMut(&JobInput) -> Result<String, Failure>,
+) -> Result<Vec<(String, String)>, Failure> {
+    let view = |input: &JobInput| Ok((input.name.clone(), from(input)?));
+    inputs.iter().map(view).collect()
+}
+
+/// The SQL of the user with ours around it. It runs in one go, because DuckDB
+/// counts positions from the start of what it was given.
+#[derive(Default)]
+struct Script<'a> {
+    text: String,
+    /// Where the code of each step is. The last one has no name.
+    places: Vec<(Range<usize>, Option<&'a str>)>,
+}
+
+impl<'a> Script<'a> {
+    /// Each step gets a schema of its own, because two steps can use the same
+    /// name for different tables. A view finds its tables in its own schema,
+    /// but after temporary ones, so there must be none of those.
+    ///
+    /// The SQL becomes a view too, because a view cannot write anything.
+    fn add(&mut self, schema: &str, inputs: &[(String, String)], step: Option<&'a str>, sql: &str) {
+        self.text += &format!("CREATE SCHEMA {schema};\n");
+        for (name, from) in inputs {
+            self.text += &format!("CREATE VIEW {schema}.\"{name}\" AS FROM {from};\n");
+        }
+        self.text += &format!("CREATE VIEW {schema}.{RESULT} AS\n");
+        let start = self.text.len();
+        self.text += sql;
+        self.places.push((start..self.text.len(), step));
+        // On a line of its own, because the SQL can end with a comment.
+        self.text += "\n;\n";
+    }
+
+    fn run(&self, duckdb: &Connection) -> Result<(), Failure> {
+        duckdb.execute_batch(&self.text).map_err(|error| {
             let (mut failure, position) = explain(&error);
-            failure.offset = position.and_then(|position| position.checked_sub(before.len()));
+            let place = position.and_then(|position| {
+                let mut places = self.places.iter();
+                let (range, step) = places.find(|(range, _)| range.contains(&position))?;
+                Some((position - range.start, *step))
+            });
+            let steps = self.places.iter().filter_map(|(_, step)| *step);
+            let steps: Vec<String> = steps.map(|step| format!("`{step}`")).collect();
+            if let Some((offset, step)) = place {
+                failure.offset = Some(offset);
+                failure.step = step.map(str::to_owned);
+            } else if !steps.is_empty() {
+                failure.message += &format!(
+                    "\nThis can also come from {}: they run inside this step",
+                    steps.join(", ")
+                );
+            }
             failure
-        })?;
-    // Moves everything into the one file.
-    duckdb.execute_batch(&format!("CHECKPOINT {OUTPUT}; DETACH {OUTPUT};"))?;
-    Ok(())
+        })
+    }
+}
+
+fn schema(step: &str) -> String {
+    format!("\"step {step}\"")
 }
 
 /// Parquet has no type for DuckDB's largest whole numbers, which every `sum()`

@@ -17,7 +17,7 @@ use crate::problem::{Problem, line_at};
 use crate::program::{self, Program};
 use crate::project::{Input, Kind, Node, Project};
 use crate::python;
-use crate::recipe::{self, Data, Recipe};
+use crate::recipe::{self, Data, Recipe, Recipes};
 use crate::store::{Draft, Saved, SavedResult, Store};
 
 /// Something that can run SQL. Several steps may use it at the same time.
@@ -36,11 +36,23 @@ pub trait Engine: Sync {
 pub struct Job {
     pub sql: String,
     pub inputs: Vec<JobInput>,
+    /// Earlier steps that run as part of this query. Each comes after the ones
+    /// it reads.
+    pub steps: Vec<Step>,
     /// Where the result goes.
     pub output: PathBuf,
     pub format: Format,
     /// A folder for data that does not fit in memory.
     pub spill: PathBuf,
+}
+
+/// SQL without a result of its own.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Step {
+    pub name: String,
+    pub sql: String,
+    /// The names here have nothing to do with those of other steps.
+    pub inputs: Vec<JobInput>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,6 +78,8 @@ pub enum Source {
     Parquet(String),
     /// The output of an earlier job.
     Saved(PathBuf),
+    /// One of the `steps` of this job.
+    Step(String),
     /// Many files that become one table, with their names in a column `file`.
     Many {
         folder: PathBuf,
@@ -81,6 +95,8 @@ pub struct Failure {
     pub message: String,
     /// The byte in the SQL that caused it, if known.
     pub offset: Option<usize>,
+    /// Whose SQL that is, if it is one of the `steps`.
+    pub step: Option<String>,
 }
 
 impl Failure {
@@ -88,35 +104,39 @@ impl Failure {
         Self {
             message: message.into(),
             offset: None,
+            step: None,
         }
     }
 }
 
-/// Runs one node and saves its results under `recipe`. The results of its
-/// inputs must be saved already. `data` and `recipe` are from before the run.
+/// Runs one node and saves its results under its recipe. The results of its
+/// inputs must be saved already, except of those that run inside it. `data` and
+/// `recipes` are from before the run.
 pub fn node(
     project: &Project,
     node: &Node,
     data: &Data,
-    recipe: &Recipe,
+    recipes: &Recipes,
     store: &Store,
     engine: &dyn Engine,
     stop: &AtomicBool,
 ) -> Result<Saved, Problem> {
+    let problem =
+        |message: String| Problem::new(FILE, node.line, format!("node `{}`: {message}", node.name));
+    let recipe = recipe_of(recipes, &node.name).map_err(problem)?;
     let run = Run {
         project,
         node,
         data,
+        recipes,
         recipe,
         store,
         engine,
         stop,
     };
-    let problem =
-        |message: String| Problem::new(FILE, node.line, format!("node `{}`: {message}", node.name));
     let mut draft = run.draft().map_err(problem)?;
     match &node.kind {
-        Kind::Sql(path) => run.sql(path, &draft)?,
+        Kind::Sql { path, .. } => run.sql(path, &draft)?,
         Kind::Command(command) => match &command.for_each {
             Some(input) => run.for_each(command, input, &mut draft).map_err(problem)?,
             None => {
@@ -129,7 +149,7 @@ pub fn node(
         },
         Kind::Data(_) => return Err(problem("data does not need to run".to_owned())),
     }
-    if matches!(node.kind, Kind::Sql(_)) {
+    if matches!(node.kind, Kind::Sql { .. }) {
         run.nothing_changed().map_err(problem)?;
     }
     store
@@ -137,41 +157,109 @@ pub fn node(
         .map_err(|error| problem(format!("could not save the result: {error}")))
 }
 
+fn recipe_of<'a>(recipes: &'a Recipes, node: &str) -> Result<&'a Recipe, String> {
+    match recipes.get(node) {
+        Some(Ok(recipe)) => Ok(recipe),
+        Some(Err(unknown)) => Err(format!("`{}`: {}", unknown.node, unknown.reason)),
+        None => Err("it was added after the run started".to_owned()),
+    }
+}
+
 /// Everything about one run of one node.
+#[derive(Clone, Copy)]
 pub(crate) struct Run<'a> {
     pub project: &'a Project,
     pub node: &'a Node,
     pub data: &'a Data,
+    pub recipes: &'a Recipes,
+    /// The one of `node`.
     pub recipe: &'a Recipe,
     pub store: &'a Store,
     pub engine: &'a dyn Engine,
     pub stop: &'a AtomicBool,
 }
 
-impl Run<'_> {
+impl<'a> Run<'a> {
     fn sql(&self, path: &str, draft: &Draft) -> Result<(), Problem> {
         let code = &self.project.code[&self.node.name].text;
-        let input = |input: &Input| {
-            Ok(JobInput {
-                name: input.name.clone(),
-                source: self.table(input)?,
-            })
-        };
-        let inputs: Result<_, String> = self.node.inputs.iter().map(input).collect();
+        let mut steps = Vec::new();
+        let inputs = self.sql_inputs(&mut steps).map_err(|message| {
+            let message = format!("node `{}`: {message}", self.node.name);
+            Problem::new(FILE, self.node.line, message)
+        })?;
         let job = Job {
             sql: code.clone(),
-            inputs: inputs.map_err(|message| {
-                let message = format!("node `{}`: {message}", self.node.name);
-                Problem::new(FILE, self.node.line, message)
-            })?,
+            inputs,
+            steps,
             output: draft.result(OUTPUT, &Type::Table),
             format: Format::DuckDb,
             spill: draft.file("spill"),
         };
         self.engine.run(&job, self.stop).map_err(|failure| {
+            // The mistake can be in a step that runs inside this one.
+            let step = failure.step.and_then(|name| self.other(&name).ok());
+            let (path, code) = match step.map(|step| (&step.node.kind, &step.node.name)) {
+                Some((Kind::Sql { path, .. }, name)) => (&path[..], &self.project.code[name].text),
+                _ => (path, code),
+            };
             let line = failure.offset.map(|offset| line_at(code, offset));
             Problem::new(path, line, failure.message)
         })
+    }
+
+    /// The same run, seen from another node.
+    fn other(&self, name: &str) -> Result<Self, String> {
+        let node = self.project.nodes.iter().find(|node| node.name == name);
+        Ok(Self {
+            node: node.ok_or_else(|| format!("there is no node `{name}`"))?,
+            recipe: recipe_of(self.recipes, name)?,
+            ..*self
+        })
+    }
+
+    /// What the SQL of this node reads. Collects the steps that run inside it.
+    fn sql_inputs(&self, steps: &mut Vec<Step>) -> Result<Vec<JobInput>, String> {
+        let mut inputs = Vec::new();
+        for input in &self.node.inputs {
+            let name = &input.node;
+            let source = if self.data.runs_inside(name).is_empty() {
+                self.table(input)?
+            } else {
+                if !steps.iter().any(|step| step.name == *name) {
+                    let inputs = self.other(name)?.sql_inputs(steps)?;
+                    steps.push(Step {
+                        name: name.clone(),
+                        sql: self.project.code[name].text.clone(),
+                        inputs,
+                    });
+                }
+                Source::Step(name.clone())
+            };
+            inputs.push(JobInput {
+                name: input.name.clone(),
+                source,
+            });
+        }
+        Ok(inputs)
+    }
+
+    /// Every input of this node and of the steps that run inside it.
+    fn all_inputs(&self) -> Vec<&'a Input> {
+        let mut nodes = vec![self.node];
+        let mut inputs = Vec::new();
+        let mut next = 0;
+        while let Some(node) = nodes.get(next) {
+            next += 1;
+            for input in &node.inputs {
+                inputs.push(input);
+                let is_new = !nodes.iter().any(|node| node.name == input.node);
+                if is_new && !self.data.runs_inside(&input.node).is_empty() {
+                    let all = &self.project.nodes;
+                    nodes.extend(all.iter().find(|node| node.name == input.node));
+                }
+            }
+        }
+        inputs
     }
 
     pub(crate) fn draft(&self) -> Result<Draft, String> {
@@ -446,6 +534,7 @@ impl Run<'_> {
                     name: input.name.clone(),
                     source: self.table(input)?,
                 }],
+                steps: Vec::new(),
                 output: output.clone(),
                 format: match ending {
                     "csv" => Format::Csv,
@@ -500,13 +589,15 @@ impl Run<'_> {
     /// Reads the data again, as far as its location is one to `check`.
     pub(crate) fn data_is_as_in_the_recipe(&self, check: fn(&str) -> bool) -> Result<(), String> {
         let folder = &self.project.folder;
-        for input in &self.node.inputs {
+        let mut checked = Vec::new();
+        for input in self.all_inputs() {
             let Some(location) = self.project.data_location(input) else {
                 continue;
             };
-            if !check(location) {
+            if !check(location) || checked.contains(&&input.node) {
                 continue;
             }
+            checked.push(&input.node);
             let before = self.data.recipe(&input.node)?;
             if before.is_unversioned() {
                 continue;

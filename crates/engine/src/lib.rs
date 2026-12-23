@@ -5,6 +5,7 @@ mod files;
 mod for_each;
 mod graph;
 mod manifest;
+mod merge;
 mod problem;
 mod program;
 pub mod project;

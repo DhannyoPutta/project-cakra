@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::command::{Command, Type};
 use crate::files::{self, Belongs, Look, Tree};
+use crate::merge::{self, Merged};
 use crate::program;
 use crate::project::{Input, Kind, Node, Project};
 use crate::python::{self, Packages};
@@ -112,6 +113,7 @@ pub struct Data {
     data: BTreeMap<String, Result<Found, String>>,
     /// By the name of the group in `pyproject.toml`.
     packages: BTreeMap<Option<String>, Result<Packages, String>>,
+    merged: Merged,
 }
 
 /// One data file or folder.
@@ -147,10 +149,25 @@ impl Data {
                     .or_insert_with(|| python::packages(&project.folder, group.as_deref(), stop));
             }
         }
+        let data: BTreeMap<_, _> = project.nodes.iter().filter_map(look).collect();
+        let may_change = |node: &str| {
+            let found: Option<&Result<Found, String>> = data.get(node);
+            found.is_some_and(|found| {
+                let found = found.as_ref();
+                found.is_ok_and(|found| found.recipe.is_unversioned())
+            })
+        };
         Self {
-            data: project.nodes.iter().filter_map(look).collect(),
+            merged: merge::merged(&project.nodes, &project.code, may_change),
+            data,
             packages,
         }
+    }
+
+    /// The steps whose query takes this one along. Such a step does not run by
+    /// itself and has no saved result. Empty for all others.
+    pub fn runs_inside(&self, node: &str) -> &[String] {
+        self.merged.get(node).map_or(&[], Vec::as_slice)
     }
 
     /// The recipe of a data node, or why its data cannot be read.
@@ -174,12 +191,11 @@ impl Data {
     }
 }
 
+/// The recipe of each node, or why it has none yet.
+pub type Recipes = BTreeMap<String, Result<Recipe, Unknown>>;
+
 /// What each node's result depends on, where that is known.
-pub fn recipes(
-    project: &Project,
-    data: &Data,
-    store: &Store,
-) -> io::Result<BTreeMap<String, Result<Recipe, Unknown>>> {
+pub fn recipes(project: &Project, data: &Data, store: &Store) -> io::Result<Recipes> {
     let mut recipes = BTreeMap::new();
     // Inputs come before the nodes that read them.
     for node in &project.nodes {
@@ -189,7 +205,7 @@ pub fn recipes(
         };
         let recipe = match &node.kind {
             Kind::Data(_) => data.recipe(&node.name).cloned().map_err(unknown),
-            Kind::Sql(_) => {
+            Kind::Sql { .. } => {
                 let code = blake3::hash(project.code[&node.name].text.as_bytes());
                 let recipe = Recipe::new([
                     ("kind", "sql".to_owned()),
@@ -347,7 +363,7 @@ fn with_inputs(
     mut recipe: Recipe,
     project: &Project,
     node: &Node,
-    known: &BTreeMap<String, Result<Recipe, Unknown>>,
+    known: &Recipes,
     store: &Store,
 ) -> io::Result<Result<Recipe, Unknown>> {
     for input in &node.inputs {
