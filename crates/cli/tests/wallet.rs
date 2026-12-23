@@ -4,7 +4,7 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use cakrawala_engine::approval::Approvals;
 use cakrawala_engine::ledger::Outcome;
@@ -60,7 +60,8 @@ fn file(demo: &Demo) -> std::path::PathBuf {
 }
 
 /// Not a test of its own. The others start it as another program, which takes 3
-/// from the data and 10 ms from the time, again and again.
+/// from the data and 10 ms from the time, again and again. With `UNTIL`, it goes
+/// on after a refusal, until there is a file in that place.
 #[test]
 #[ignore = "the other tests start it"]
 fn taker() {
@@ -70,11 +71,18 @@ fn taker() {
     let places: Vec<_> = std::env::split_paths(&places).collect();
     let wallet = Wallet::new(&places[0], &places[1]).expect("a project");
     let stays = std::env::var_os("STAYS").is_some();
+    let until = std::env::var_os("UNTIL");
+    let waits = || until.as_ref().is_some_and(|it| !Path::new(it).exists());
+    let start = Instant::now();
     loop {
         match wallet.take(&WORK, 3) {
             Ok(run) => {
                 let time = wallet.take_time(&run, Duration::from_millis(10));
                 println!("\ntook 3 {}", time.unwrap_or_default().as_micros());
+            }
+            // Not for ever, because the test can have failed.
+            Err(_) if start.elapsed() < MINUTE && waits() => {
+                std::thread::sleep(Duration::from_millis(1));
             }
             Err(Refused::NoData { .. } | Refused::NoTime) => return,
             Err(refused) => panic!("{refused:?}"),
@@ -86,22 +94,42 @@ fn taker() {
 }
 
 fn start_taker(demo: &Demo, stays: bool) -> Child {
-    let mut command = Command::new(std::env::current_exe().expect("this program"));
-    let places = [demo.home.path(), demo.folder.path()];
-    command
-        .args(["taker", "--exact", "--ignored", "--nocapture"])
-        .env("TAKER", std::env::join_paths(places).expect("paths"))
-        .stdout(Stdio::piped());
+    let mut command = taker_of(demo);
     if stays {
         command.env("STAYS", "yes");
     }
     command.spawn().expect("start")
 }
 
+fn taker_of(demo: &Demo) -> Command {
+    let mut command = Command::new(std::env::current_exe().expect("this program"));
+    let places = [demo.home.path(), demo.folder.path()];
+    command
+        .args(["taker", "--exact", "--ignored", "--nocapture"])
+        .env("TAKER", std::env::join_paths(places).expect("paths"))
+        .stdout(Stdio::piped());
+    command
+}
+
 /// What a taker says it got.
 fn took(line: &str) -> Option<(u64, u64)> {
     let (data, time) = line.strip_prefix("took ")?.split_once(' ')?;
     Some((data.parse().expect("data"), time.parse().expect("time")))
+}
+
+/// Waits for the takers, and adds up what they got.
+fn all_of(takers: Vec<Child>) -> (u64, u64) {
+    let (mut got, mut got_time) = (0, 0);
+    for taker in takers {
+        let ended = taker.wait_with_output().expect("wait");
+        assert!(ended.status.success());
+        let output = String::from_utf8_lossy(&ended.stdout);
+        for (data, time) in output.lines().filter_map(took) {
+            got += data;
+            got_time += time;
+        }
+    }
+    (got, got_time)
 }
 
 #[test]
@@ -111,18 +139,7 @@ fn many_programs_never_get_more_than_it_holds() {
         let demo = demo();
         let wallet = filled(&demo, data, time);
         let takers: Vec<Child> = (0..20).map(|_| start_taker(&demo, false)).collect();
-        let (mut got, mut got_time) = (0, 0);
-        for taker in takers {
-            let ended = taker.wait_with_output().expect("wait");
-            assert!(ended.status.success());
-            for (data, time) in String::from_utf8_lossy(&ended.stdout)
-                .lines()
-                .filter_map(took)
-            {
-                got += data;
-                got_time += time;
-            }
-        }
+        let (got, got_time) = all_of(takers);
         let now = state(&wallet);
         assert_eq!(now.data_used, got);
         assert_eq!(now.time_used, Duration::from_micros(got_time));
@@ -131,6 +148,40 @@ fn many_programs_never_get_more_than_it_holds() {
             200 => assert_eq!(got, 198),
             _ => assert_eq!(got_time, 605_000),
         }
+    }
+}
+
+/// The user fills it in several windows at once, which replaces the file, while
+/// agents ask for more all the time.
+#[test]
+fn a_damaged_wallet_is_replaced_only_once() {
+    for _ in 0..2 {
+        let demo = demo();
+        let wallet = filled(&demo, 0, MINUTE);
+        let until = demo.home.path().join("until");
+        let start = |_| taker_of(&demo).env("UNTIL", &until).spawn();
+        let takers = (0..8).map(|n| start(n).expect("start")).collect();
+        let lock = fs::File::options()
+            .write(true)
+            .open(file(&demo).with_extension("lock"))
+            .expect("open");
+        // Not in the middle of what a taker does, which could repair it.
+        lock.lock().expect("lock");
+        fs::write(file(&demo), "no wallet at all").expect("write");
+        drop(lock);
+
+        std::thread::scope(|scope| {
+            for _ in 0..6 {
+                scope.spawn(|| wallet.fill(&limits(200, MINUTE)).expect("filled"));
+            }
+        });
+        let start = Instant::now();
+        while state(&wallet).data_used < 198 && start.elapsed() < MINUTE / 6 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        fs::write(&until, "").expect("write");
+        let (got, _) = all_of(takers);
+        assert_eq!((got, state(&wallet).data_used), (198, 198));
     }
 }
 

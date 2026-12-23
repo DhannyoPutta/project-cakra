@@ -33,13 +33,20 @@ pub(crate) fn code(project_folder: &Path) -> io::Result<Option<String>> {
 /// The code for a new decision about the project. If an earlier one still counts,
 /// that is the same, so both go on. Otherwise the project gets a new code.
 pub(crate) fn settle(home: &Path, project_folder: &Path) -> io::Result<String> {
+    settle_with(home, project_folder, || wallet::code(home, project_folder))
+}
+
+/// The same for one that asks for the code in the wallet in its own way.
+pub(crate) fn settle_with(
+    home: &Path,
+    project_folder: &Path,
+    in_wallet: impl FnOnce() -> io::Result<Option<String>>,
+) -> io::Result<String> {
     if let Some(code) = code(project_folder)? {
         let is_same = |known: Option<String>| known.as_ref() == Some(&code);
         // The approval first. If it knows the code, a wallet that nobody can read
         // is no reason to stop.
-        if is_same(Approvals::new(home).code(project_folder)?)
-            || is_same(wallet::code(home, project_folder)?)
-        {
+        if is_same(Approvals::new(home).code(project_folder)?) || is_same(in_wallet()?) {
             return Ok(code);
         }
     }

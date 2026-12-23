@@ -64,7 +64,8 @@ const LONGEST: usize = 200;
 /// How long to wait for others that use the wallet. Long, because each of them
 /// waits for the disk, and a step stops if this is over.
 const PATIENCE: Duration = Duration::from_secs(60);
-const PAUSE: Duration = Duration::from_millis(5);
+/// Short, because one that asks again and again leaves only small gaps.
+const PAUSE: Duration = Duration::from_millis(1);
 
 const ENDS: &[(Ended, &str)] = &[
     (Ended::Refused, "refused"),
@@ -238,17 +239,21 @@ impl Wallet {
         }
 
         fs::create_dir_all(self.home.join(FOLDER)).map_err(unusable)?;
-        // The project keeps the code that the newer one knows.
-        if matches!(self.look(), Err(Refused::Newer)) {
-            return Err(Refused::Newer);
-        }
-        // Before the lock, because this looks into the wallet too.
-        let code = binding::settle(&self.home, &self.project).map_err(unusable)?;
-        // Nobody may still take from a file that is being replaced.
-        let _alone = self.lock(File::try_lock)?;
-        let mut db = match self.read() {
-            Err(Refused::Missing | Refused::Damaged) => self.start_over()?,
-            read => read.and_then(|_| self.connect())?,
+        // Also for the code of the project. If two could settle it at the same time,
+        // each would open a wallet that the other makes useless.
+        let _alone = self.lock()?;
+        let known = match self.read() {
+            Ok(current) => Some(current.code),
+            Err(Refused::Missing | Refused::Damaged) => None,
+            // For a newer one, the project keeps its code.
+            Err(refused) => return Err(refused),
+        };
+        let is_there = known.is_some();
+        let code = binding::settle_with(&self.home, &self.project, || Ok(known));
+        let code = code.map_err(unusable)?;
+        let mut db = match is_there {
+            true => self.connect()?,
+            false => self.start_over()?,
         };
         let change = begin(&mut db)?;
         let before = match current(&change) {
@@ -423,7 +428,7 @@ impl Wallet {
         if !self.file.exists() {
             return Err(Refused::Missing);
         }
-        let _shared = self.lock(File::try_lock_shared)?;
+        let _alone = self.lock()?;
         let mut db = self.connect()?;
         let change = begin(&mut db)?;
         let mut now = current(&change).map_err(refused)?;
@@ -462,7 +467,7 @@ impl Wallet {
         if !self.file.exists() {
             return Err(Refused::Missing);
         }
-        let _shared = self.lock(File::try_lock_shared)?;
+        let _alone = self.lock()?;
         self.read()
     }
 
@@ -495,10 +500,12 @@ impl Wallet {
         Ok(db)
     }
 
-    /// Everyone who uses the file shares this lock, and whoever replaces it has it
-    /// alone. Otherwise one could take from the old file while another takes from
-    /// the new one. Held until the file is dropped.
-    fn lock(&self, take: fn(&File) -> Result<(), TryLockError>) -> Result<File, Refused> {
+    /// Everyone who uses the file holds this lock. Otherwise one could take from the
+    /// old file while another takes from the new one. Nobody shares it: agents that
+    /// ask all the time would leave no gap, and keep the user out. It costs no
+    /// time, because SQLite lets in only one at a time anyway. Held until the file
+    /// is dropped.
+    fn lock(&self) -> Result<File, Refused> {
         let mut options = File::options();
         options.write(true).create(true).truncate(false);
         let file = options
@@ -506,7 +513,7 @@ impl Wallet {
             .map_err(unusable)?;
         let start = Instant::now();
         loop {
-            match take(&file) {
+            match file.try_lock() {
                 Ok(()) => return Ok(file),
                 Err(TryLockError::WouldBlock) if start.elapsed() < PATIENCE => {
                     thread::sleep(PAUSE);
