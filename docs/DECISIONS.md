@@ -67,7 +67,12 @@ A column with a clock's name, such as `localtime`, makes a node count as not rep
 
 A merged query skips columns that nobody reads, so a mistake in such a column does not show until something needs it.
 
-Not built yet: nodes that repeat the same work still run in separate DuckDB processes, so a remote file is fetched once for each. This was planned for step 1.7 and is now step 1.7c.
+Built in step 1.7c: nodes that are ready at the same moment and read the same remote file run at the same time in one DuckDB process, which then fetches it once ([test 1.7c](../spikes/03-shared-fetch/README.md)). Everything else keeps a process of its own, because a crash then costs only one node, and DuckDB reuses nothing else between queries. Each node of a group still ends, fails and is saved by itself. If the process crashes or runs out of memory, the nodes it lost run again, each alone.
+
+The file is still fetched more than once:
+- when the nodes are not ready at the same moment, for example because one also waits for a command
+- when the server names no version for it, because DuckDB then does not trust what it downloaded before
+- when commands or Python steps read it directly, because each gets a copy of its own. A SQL node with `save = true` in between avoids that, and helps in the first case too
 
 Accepted cost: a wasteful step can still read extra data, and a repeated node reads up to 1.53 times more when DuckDB cannot keep the data in memory.
 
