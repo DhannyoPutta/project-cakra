@@ -110,6 +110,10 @@ pub fn load(folder: &Path) -> Result<Project, Vec<Problem>> {
 
 /// The same, but with other data in the place of some data nodes.
 pub fn load_with(folder: &Path, replaced: &Replaced) -> Result<Project, Vec<Problem>> {
+    if is_link_outside(folder, FILE) {
+        let message = format!("this {LINK_OUTSIDE}");
+        return Err(vec![Problem::new(FILE, None, message)]);
+    }
     let text = std::fs::read_to_string(folder.join(FILE)).map_err(|error| {
         let folder = folder.display();
         vec![Problem::new(
@@ -163,15 +167,6 @@ pub fn load_with(folder: &Path, replaced: &Replaced) -> Result<Project, Vec<Prob
         let Some(path) = path else {
             continue;
         };
-        // The SQL is read before the user has agreed to anything.
-        if files::outside(&folder.join(path), folder).is_ok_and(|real| real.is_some()) {
-            let message = format!(
-                "node `{}`: `{path}` is a link to a file outside the project; copy the file into the project",
-                node.name
-            );
-            problems.push(Problem::new(FILE, node.line, message));
-            continue;
-        }
         let Some(text) = check_code_file(folder, node, path, &mut problems) else {
             continue;
         };
@@ -213,6 +208,9 @@ pub fn load_with(folder: &Path, replaced: &Replaced) -> Result<Project, Vec<Prob
 /// What the project file says about one data node. Works even if the data is
 /// not there.
 pub fn location(folder: &Path, node: &str) -> Option<String> {
+    if is_link_outside(folder, FILE) {
+        return None;
+    }
     let text = std::fs::read_to_string(folder.join(FILE)).ok()?;
     let mut nodes = manifest::parse(&text).0.nodes.into_iter();
     match nodes.find(|found| found.name == node)?.kind {
@@ -415,6 +413,15 @@ fn is_outside(path: &str) -> bool {
     path.starts_with('/') || path.contains(['\\', ':']) || path.split('/').any(|part| part == "..")
 }
 
+const LINK_OUTSIDE: &str =
+    "is a link to a file outside the project; copy the file into the project";
+
+/// The files that say what a project does are read before the user has agreed to
+/// anything, so they have to be in the project.
+fn is_link_outside(folder: &Path, path: &str) -> bool {
+    files::outside(&folder.join(path), folder).is_ok_and(|real| real.is_some())
+}
+
 /// Code has to live inside the project, so that a copy of the folder still works.
 fn check_code_file(
     folder: &Path,
@@ -425,6 +432,8 @@ fn check_code_file(
     let name = &node.name;
     let message = if is_outside(path) {
         format!("node `{name}`: `{path}` must be a path inside the project, written with `/`")
+    } else if is_link_outside(folder, path) {
+        format!("node `{name}`: `{path}` {LINK_OUTSIDE}")
     } else {
         match std::fs::read_to_string(folder.join(path)) {
             Ok(code) => return Some(code.replace("\r\n", "\n")),
@@ -444,6 +453,10 @@ fn check_packages(folder: &Path, node: &Node, python: &Python, problems: &mut Ve
         problems.push(Problem::new(file, None, message));
     };
     let name = &node.name;
+    if is_link_outside(folder, PROJECT_FILE) {
+        report(PROJECT_FILE, format!("this {LINK_OUTSIDE}"));
+        return;
+    }
     let Ok(text) = std::fs::read_to_string(folder.join(PROJECT_FILE)) else {
         report(
             PROJECT_FILE,

@@ -199,11 +199,65 @@ fn sql_cannot_be_a_link_to_a_file_outside_the_project() {
     symlink(elsewhere.path().join("a.sql"), at("nodes/a.sql")).expect("link");
     assert_eq!(problems(), expected);
 
+    // A path on another computer is refused before anyone looks at it.
+    let nodes = format!(
+        "[nodes.x]\ncode = '/{}/a.sql'\n",
+        elsewhere.path().display()
+    );
+    std::fs::write(at("cakrawala.toml"), format!("{HEADER}{nodes}")).expect("write");
+    assert!(problems()[0].contains("must be a path inside the project"));
+    let nodes = "[nodes.x]\ncode = \"nodes/a.sql\"\n";
+    std::fs::write(at("cakrawala.toml"), format!("{HEADER}{nodes}")).expect("write");
+
     // Inside the project, links are fine.
     std::fs::remove_file(at("nodes/a.sql")).expect("remove");
     std::fs::write(at("one.sql"), "SELECT 1 AS one").expect("write");
     symlink("../one.sql", at("nodes/a.sql")).expect("link");
     project::load(folder.path()).expect("valid");
+}
+
+/// They are read before the user has agreed to anything, like SQL.
+#[cfg(unix)]
+#[test]
+fn no_file_that_is_read_early_can_be_a_link_out_of_the_project() {
+    let elsewhere = tempfile::tempdir().expect("folder");
+    let folder = tempfile::tempdir().expect("folder");
+    let files = [
+        (
+            "cakrawala.toml",
+            format!("{HEADER}[nodes.x]\ncode = \"nodes/a.py\"\n"),
+        ),
+        ("pyproject.toml", "[project]\nname = \"a\"\n".to_owned()),
+        ("nodes/a.py", "def a():\n    pass\n".to_owned()),
+        ("uv.lock", String::new()),
+    ];
+    std::fs::create_dir(folder.path().join("nodes")).expect("create");
+    for (path, content) in &files {
+        std::fs::write(folder.path().join(path), content).expect("write");
+    }
+    project::load(folder.path()).expect("valid");
+    let end = "is a link to a file outside the project; copy the file into the project";
+    for (path, expected) in [
+        ("cakrawala.toml", format!("cakrawala.toml: this {end}")),
+        ("pyproject.toml", format!("pyproject.toml: this {end}")),
+        (
+            "nodes/a.py",
+            format!("cakrawala.toml:4: node `x`: `nodes/a.py` {end}"),
+        ),
+    ] {
+        let (own, other) = (folder.path().join(path), elsewhere.path().join("file"));
+        std::fs::rename(&own, &other).expect("move");
+        std::os::unix::fs::symlink(&other, &own).expect("link");
+        let found = project::load(folder.path()).expect_err("a problem");
+        let found: Vec<String> = found.iter().map(ToString::to_string).collect();
+        assert_eq!(found, [expected]);
+        std::fs::remove_file(&own).expect("remove");
+        std::fs::rename(&other, &own).expect("move");
+    }
+    let link = folder.path().join("cakrawala.toml");
+    std::fs::rename(&link, elsewhere.path().join("file")).expect("move");
+    std::os::unix::fs::symlink(elsewhere.path().join("file"), &link).expect("link");
+    assert_eq!(project::location(folder.path(), "x"), None);
 }
 
 #[test]
