@@ -191,6 +191,53 @@ fn uv_runs_no_program_of_the_project() {
     }
 }
 
+/// A virtual environment that came with a project can be switched on. `uv` would try
+/// each Python that it finds there, and be taken from there itself.
+#[test]
+fn uv_and_its_python_do_not_come_from_the_project() {
+    let place = Place::new();
+    let folder = place.demo.folder.path();
+    place.demo.write(".venv/pyvenv.cfg", "home = /usr/bin\n");
+    let elsewhere = tempfile::tempdir().expect("folder");
+    let link = elsewhere.path().join("link");
+    symlink(folder.join(".venv/bin"), &link).expect("link");
+    let path = std::env::var("PATH").expect("a path");
+    for name in ["uv", "python", "python3", "python3.12", "python3.13"] {
+        place.program(&folder.join(".venv/bin").join(name));
+    }
+    let bin = folder.join(".venv/bin").display().to_string();
+    for (variable, value) in [
+        ("PATH", format!("{bin}:{path}")),
+        ("PATH", format!(".venv/bin:{path}")),
+        ("PATH", format!("{}:{path}", link.display())),
+        ("VIRTUAL_ENV", folder.join(".venv").display().to_string()),
+        ("CONDA_PREFIX", folder.join(".venv").display().to_string()),
+        (
+            "UV_PYTHON_INSTALL_DIR",
+            folder.join("pythons").display().to_string(),
+        ),
+    ] {
+        place.program(&folder.join("pythons/cpython-3.12.3-linux-x86_64-gnu/bin/python3.12"));
+        let mut command = common::command(&place.demo, &["run"], true);
+        command
+            .env(variable, &value)
+            .stdin(std::process::Stdio::null());
+        let done = command.output().expect("start");
+        let errors = String::from_utf8_lossy(&done.stderr);
+        assert!(!place.ran().exists(), "{variable}={value}\n{errors}");
+        assert!(done.status.success(), "{variable}={value}\n{errors}");
+        fs::remove_dir_all(folder.join(".cakrawala/python")).expect("delete");
+    }
+
+    // Nobody else has it.
+    let mut command = common::command(&place.demo, &["run"], true);
+    let done = command.env("PATH", format!("{bin}:/usr/bin:/bin")).output();
+    let errors = String::from_utf8(done.expect("start").stderr).expect("text");
+    assert!(!place.ran().exists(), "{errors}");
+    let expected = "Python steps need the program `uv`, which is only in this project, and what comes with a project cannot run outside the sandbox: install it for yourself";
+    assert!(errors.contains(expected), "{errors}");
+}
+
 /// Everything in the two files that makes uv run code, or load something that
 /// was not checked.
 #[test]

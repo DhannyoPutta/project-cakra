@@ -21,7 +21,7 @@ use crate::usage::{Family, Gauge, Usage};
 /// to be set stay out, and a result cannot quietly depend on anything else.
 const ENVIRONMENT: &[&str] = &[
     // To find programs, and for programs to find their own files.
-    "PATH",
+    SEARCHED,
     "HOME",
     "USER",
     "LOGNAME",
@@ -73,6 +73,8 @@ const ENVIRONMENT: &[&str] = &[
     "PROCESSOR_ARCHITECTURE",
 ];
 
+/// Folders with programs.
+pub(crate) const SEARCHED: &str = "PATH";
 /// Folders that Linux searches for the libraries of a program.
 const LIBRARIES: &str = "LD_LIBRARY_PATH";
 
@@ -115,6 +117,33 @@ pub fn find(folder: &Path, name: &str) -> Result<PathBuf, String> {
     }
     which::which(name)
         .map_err(|_| format!("the program `{name}` is not installed on this computer"))
+}
+
+/// Finds a program that will work outside the sandbox. It never comes from the
+/// project, not even if the user has the project's own programs switched on.
+pub(crate) fn find_outside(project: &Path, name: &str) -> Option<PathBuf> {
+    which::which_in(name, folders_outside(project, SEARCHED), project).ok()
+}
+
+/// The user's list of folders in this variable, without those that are in the project
+/// or lead there. One that is not complete starts wherever a program does, so that is
+/// left out too.
+pub(crate) fn folders_outside(project: &Path, variable: &str) -> Option<OsString> {
+    let value = std::env::var_os(variable)?;
+    let folders = std::env::split_paths(&value);
+    let folders = folders.filter(|folder| folder.is_absolute() && !is_inside(project, folder));
+    std::env::join_paths(folders).ok()
+}
+
+/// Whether something is in the project, by its name or in truth.
+fn is_inside(project: &Path, path: &Path) -> bool {
+    // On some disks, small and capital letters are the same.
+    let small = |path: PathBuf| PathBuf::from(path.to_string_lossy().to_lowercase());
+    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    let project = small(real(project));
+    [path.to_owned(), real(path)]
+        .into_iter()
+        .any(|path| small(path).starts_with(&project))
 }
 
 impl Program<'_> {

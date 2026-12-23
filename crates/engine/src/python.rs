@@ -25,9 +25,11 @@ pub(crate) const LOCK_FILE: &str = "uv.lock";
 /// The oldest Python that understands `RUNNER`.
 const OLDEST: (u32, u32) = (3, 10);
 
-/// Where uv keeps its downloads, for people who moved them. Its other settings
-/// can hold passwords, so they stay out.
-const UV_ENVIRONMENT: &[&str] = &["UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR", "UV_LINK_MODE"];
+/// Where uv finds programs, and where it keeps its downloads, for people who moved
+/// them. It starts each Python in there. Its other settings can hold passwords, so
+/// they stay out.
+const UV_FOLDERS: &[&str] = &[program::SEARCHED, "UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR"];
+const UV_ENVIRONMENT: &[&str] = &["UV_LINK_MODE"];
 
 /// In a folder with packages, once everything is there.
 const COMPLETE: &str = "cakrawala-complete";
@@ -64,7 +66,7 @@ pub(crate) fn packages(
         words("export --quiet --locked --no-default-groups --no-emit-project --no-header");
     export.extend(words("--no-annotate --no-build"));
     export.extend(in_group(group));
-    let list = uv(folder, &export, &[], stop).map_err(|failure| {
+    let list = uv(project, folder, &export, &[], stop).map_err(|failure| {
         failure.told(|message| does_not_fit(message).unwrap_or_else(|| message.to_owned()))
     })?;
     if let Some(line) = list.lines().find(|line| is_local(line)) {
@@ -78,7 +80,7 @@ pub(crate) fn packages(
     let find = |more: &str| {
         let arguments = words(&format!("python find --system {more}"));
         // `--quiet` would leave out the answer.
-        let answer = uv(folder, &arguments, &[], stop)?;
+        let answer = uv(project, folder, &arguments, &[], stop)?;
         match answer.trim() {
             "" => Err(Failure::new("`uv` did not say which Python it uses")),
             answer => Ok(answer.to_owned()),
@@ -145,7 +147,7 @@ impl Packages {
         let place = std::path::absolute(to).map_err(|error| error.to_string())?;
         let place = [("UV_PROJECT_ENVIRONMENT", place.into())];
         let copy = uv_files::copy(project)?;
-        uv(copy.path(), &sync, &place, stop).map_err(|failure| {
+        uv(project, copy.path(), &sync, &place, stop).map_err(|failure| {
             failure.told(|message| needs_building(message).unwrap_or_else(|| message.to_owned()))
         })?;
         fs::write(to.join(COMPLETE), "")
@@ -230,21 +232,33 @@ fn needs_building(message: &str) -> Option<String> {
     ))
 }
 
-/// Runs uv in this folder and returns what it prints.
+/// Runs uv in this folder and returns what it prints. Nothing of the project may
+/// take part, because uv works outside the sandbox.
 fn uv(
+    project: &Path,
     folder: &Path,
     arguments: &[OsString],
     environment: &[(&str, OsString)],
     stop: &AtomicBool,
 ) -> Result<String, Failure> {
-    let path = program::find(folder, "uv").map_err(|_| {
-        "Python steps need the program `uv`, which is not installed on this computer: see https://docs.astral.sh/uv".to_owned()
+    let path = program::find_outside(project, "uv").ok_or_else(|| {
+        let why = match program::find(project, "uv") {
+            Ok(_) => "which is only in this project, and what comes with a project cannot run outside the sandbox: install it for yourself,",
+            Err(_) => "which is not installed on this computer:",
+        };
+        format!("Python steps need the program `uv`, {why} see https://docs.astral.sh/uv")
     })?;
     let output = tempfile::tempdir().map_err(|error| error.to_string())?;
     let printed = output.path().join("printed");
     let mut all = words("--no-progress");
     all.extend_from_slice(arguments);
     let mut environment = environment.to_vec();
+    environment.extend(
+        UV_FOLDERS
+            .iter()
+            .filter_map(|name| Some((*name, program::folders_outside(project, name)?)))
+            .filter(|(_, folders)| !folders.is_empty()),
+    );
     environment.extend(
         UV_ENVIRONMENT
             .iter()
