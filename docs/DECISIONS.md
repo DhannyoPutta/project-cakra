@@ -310,6 +310,7 @@ The owner agreed to the screens, the names `--in` and `--out`, and the setting `
 | `cakrawala why <node>` | Says what changed since the last run, and what did not |
 | `cakrawala log <node>` | Prints everything the last run of a step printed |
 | `cakrawala approve` | Asks the question of D10 without running |
+| `cakrawala connect <name>` | Sets up a database that a project needs, once per computer (D24) |
 | `cakrawala clear` | Deletes results and packages the project does not use any more, after asking |
 
 **`--in` and `--out` make a project work in a pipe:** `cat may.csv | cakrawala run --in trips --out by_zone | sort`.
@@ -462,3 +463,13 @@ reuse = "1 day"
 - a step inside more than 20 others
 
 The way out is a later step without `connection`, which reads the saved result.
+
+**What was settled while building it**
+
+- **An answer is compared by its rows**, without their order, together with the SQL that was sent. If a database says the same as last time, the steps after it do not run again, and the answer is not kept twice. An answer that was replaced is deleted at the end of the run.
+- **Grades say "at least"** for steps in a database. It says how much it reads, and not how much work it does with that. The mockup had shown a full grade such as "Heavy".
+- **Approval names the server and the user.** If either changes, only the database is asked about again. A project that uses a database counts as one that reads data from this computer (D10).
+- **The limits hold twice.** A step whose estimate is over the read limit does not start. If the estimate was too low, the server stops the query. A step with the word `LIMIT` always starts, because it often reads far less than the estimate says.
+- **Cakrawala only reads.** Each query is sent in a mode that refuses changes, and inside `SELECT * FROM ( ... )`. ClickHouse can still have functions that reach other servers, so a login that may only read is the better protection, and `cakrawala connect` says so if the login may write.
+- **A login without encryption works only for a database on this computer.**
+- A company that allows the internet only through a proxy cannot connect yet, because the settings for a proxy are ignored. Otherwise a variable could pick who sees the password.
