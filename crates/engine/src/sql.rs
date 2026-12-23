@@ -269,7 +269,10 @@ fn collect(value: &Value, local: &[String], reads: &mut Reads) {
                 .collect::<Vec<_>>()
                 .join(".")
                 .to_lowercase();
-            if !local.contains(&name) {
+            // `WITH "a.b" AS ...` does not define `a.b`, which can be a table of
+            // another step.
+            let is_qualified = parts[..2].iter().any(|part| !part.is_empty());
+            if is_qualified || !local.contains(&name) {
                 reads.tables.push(Place { name, offset });
             }
         }
@@ -519,6 +522,16 @@ mod tests {
             tables("WITH trips AS (SELECT * FROM trips) SELECT * FROM trips"),
             ["trips"]
         );
+    }
+
+    #[test]
+    fn a_with_name_with_a_dot_does_not_hide_another_table() {
+        for table in [r#""input 0"."result""#, r#""input 0".main."result""#] {
+            let name = table.replace('"', "");
+            let sql = format!(r#"WITH "{name}" AS (SELECT 1) SELECT * FROM {table}"#);
+            assert_eq!(tables(&sql), [name]);
+        }
+        assert!(tables(r#"WITH "a.b" AS (SELECT 1) FROM "a.b""#).is_empty());
     }
 
     #[test]
