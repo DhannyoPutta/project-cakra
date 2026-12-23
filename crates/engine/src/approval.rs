@@ -8,13 +8,20 @@ use std::path::{Path, PathBuf};
 use crate::binding;
 use crate::database::Login;
 use crate::files;
+use crate::permission::{Asked, News, permissions};
 use crate::project::{Kind, Project};
 use crate::recipe::is_remote;
 use crate::store::if_exists;
 
+/// How the lines about permissions begin. After the first comes one as JSON, which
+/// has no line breaks.
+const ALLOWED: &str = "allow ";
+const WITH_SANDBOX: &str = "with a sandbox";
+const WITHOUT_SANDBOX: &str = "without a sandbox";
+
 /// Proof that the user allowed a project to do what it wants. Looking at the
-/// data of a project needs it, because even that can run code: `uv` builds
-/// packages, and those can come with the project.
+/// data of a project needs it, because even that opens files outside the project
+/// and asks other computers.
 #[derive(Debug)]
 pub struct Approved(());
 
@@ -114,14 +121,56 @@ impl Approvals {
         if_exists(fs::read_to_string(self.place(project_folder)?))
     }
 
-    /// Remembers that the user said yes.
+    /// What the project asks for with `allow` and the user has not seen yet.
+    /// `check` does not look at that. A yes from before Cakrawala had a sandbox
+    /// covers none of it.
+    pub fn news(&self, project: &Project, has_sandbox: bool) -> io::Result<News> {
+        let known = self.known(project)?.unwrap_or_default();
+        let allowed: Vec<Asked> = known
+            .iter()
+            .filter_map(|line| serde_json::from_str(line.strip_prefix(ALLOWED)?).ok())
+            .collect();
+        let mut permissions = permissions(project);
+        permissions.retain(|asked| !allowed.iter().any(|known| known.covers(asked)));
+        let mut kinds = project.nodes.iter().map(|node| &node.kind);
+        Ok(News {
+            permissions,
+            sandbox_is_gone: !has_sandbox
+                && known.contains(WITH_SANDBOX)
+                && kinds.any(|kind| matches!(kind, Kind::Command(_))),
+        })
+    }
+
+    /// Remembers that the user said yes, but not to anything in `news`.
     pub fn allow(&self, project: &Project) -> io::Result<Approved> {
+        let is_kept = |line: &String| {
+            line.starts_with(ALLOWED) || [WITH_SANDBOX, WITHOUT_SANDBOX].contains(&&line[..])
+        };
+        let known = self.known(project)?.unwrap_or_default();
+        self.remember(project, known.into_iter().filter(is_kept).collect())
+    }
+
+    /// Remembers that the user said yes, and saw everything the project asks for
+    /// with `allow`, and whether there is a sandbox.
+    pub fn allow_with(&self, project: &Project, has_sandbox: bool) -> io::Result<Approved> {
+        let permissions = permissions(project).into_iter();
+        let mut lines = permissions
+            .map(|asked| Ok(format!("{ALLOWED}{}", serde_json::to_string(&asked)?)))
+            .collect::<io::Result<Vec<_>>>()?;
+        lines.push(match has_sandbox {
+            true => WITH_SANDBOX.to_owned(),
+            false => WITHOUT_SANDBOX.to_owned(),
+        });
+        self.remember(project, lines)
+    }
+
+    fn remember(&self, project: &Project, more: Vec<String>) -> io::Result<Approved> {
         let code = binding::settle(&self.home, &project.folder)?;
         let place = self.place(&project.folder)?;
         fs::create_dir_all(place.parent().unwrap_or(&self.home))?;
-        // The code comes first, and then each database.
+        // The code comes first, then each database, and then the permissions.
         let databases = project.used_logins().map(|(_, login)| login.identity());
-        let lines: Vec<String> = [code].into_iter().chain(databases).collect();
+        let lines: Vec<String> = [code].into_iter().chain(databases).chain(more).collect();
         fs::write(place, lines.join("\n"))?;
         Ok(Approved(()))
     }

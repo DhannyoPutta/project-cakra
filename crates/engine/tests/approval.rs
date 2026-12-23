@@ -5,6 +5,7 @@ use std::path::Path;
 use cakrawala_engine::approval::{Approvals, Question};
 use cakrawala_engine::database::logins::Logins;
 use cakrawala_engine::database::{Brand, Login, Password};
+use cakrawala_engine::permission::{Asked, Permission};
 use cakrawala_engine::project::{self, Project, Replaced};
 
 const SQL: &str = "[nodes.x]\ncode = \"x.sql\"\ninputs = [\"a\"]\n";
@@ -263,4 +264,142 @@ fn each_new_server_or_user_of_a_database_is_asked_about() {
         asks().0,
         ["ask ClickHouse at other.example.com:8443, as sari"]
     );
+}
+
+const PLAIN: &str = "[nodes.x]\nrun = [\"echo\"]\ngives = \"txt\"\n";
+
+/// A project with one program `x` that asks for these.
+fn allowing(demo: &Demo, words: &str) -> Project {
+    demo.fill(&format!("{PLAIN}allow = [{words}]\n"));
+    demo.load(&Replaced::new())
+}
+
+fn news(demo: &Demo, project: &Project) -> Vec<Asked> {
+    let news = demo.approvals().news(project, true).expect("readable");
+    assert!(!news.sandbox_is_gone);
+    news.permissions
+}
+
+fn asked(permission: Permission) -> Asked {
+    let step = "x".to_owned();
+    Asked { step, permission }
+}
+
+#[test]
+fn only_what_a_project_newly_asks_for_is_news() {
+    let demo = Demo::new(PLAIN);
+    let approvals = demo.approvals();
+    let project = allowing(&demo, "\"network\"");
+    assert_eq!(news(&demo, &project), [asked(Permission::Network)]);
+    approvals.allow_with(&project, true).expect("saved");
+    assert_eq!(news(&demo, &project), []);
+
+    let project = allowing(&demo, "\"gpu\", \"network\"");
+    assert_eq!(news(&demo, &project), [asked(Permission::Gpu)]);
+    let project = allowing(&demo, "\"everything\"");
+    assert_eq!(news(&demo, &project), [asked(Permission::Everything)]);
+    // Who may do everything may do this too.
+    approvals.allow_with(&project, true).expect("saved");
+    let project = allowing(&demo, "\"gpu\", \"/\"");
+    assert_eq!(news(&demo, &project), []);
+    // But only this step.
+    demo.fill(&format!(
+        "{PLAIN}[nodes.y]\nrun = [\"echo\"]\ngives = \"txt\"\nallow = [\"gpu\"]\n"
+    ));
+    let step = "y".to_owned();
+    let permission = Permission::Gpu;
+    let project = demo.load(&Replaced::new());
+    assert_eq!(news(&demo, &project), [Asked { step, permission }]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_is_known_by_where_it_really_is() {
+    let demo = Demo::new(PLAIN);
+    demo.write("one/in/a.csv", "a\n1\n");
+    demo.write("one\nallow/a.csv", "a\n1\n");
+    demo.write("two/a.csv", "a\n1\n");
+    let base = demo.folder.path().canonicalize().expect("real");
+    let folder = |name: &str| format!("{:?}", base.join(name));
+    let link = |to: &str| {
+        let _ = std::fs::remove_file(base.join("link"));
+        std::os::unix::fs::symlink(base.join(to), base.join("link")).expect("link");
+    };
+    link("one");
+    let project = allowing(&demo, &folder("link"));
+    let permission = Permission::Read {
+        written: base.join("link").display().to_string(),
+        real: base.join("one"),
+    };
+    assert_eq!(news(&demo, &project), [asked(permission)]);
+    demo.approvals().allow_with(&project, true).expect("saved");
+    // The same place by another name, and something in it.
+    for same in ["link", "one", "one/in", "link/in/a.csv"] {
+        let project = allowing(&demo, &folder(same));
+        assert_eq!(news(&demo, &project), [], "{same}");
+    }
+    for other in ["two", "one\nallow", "", "one/none"] {
+        let project = allowing(&demo, &folder(other));
+        let expected = usize::from(other != "one/none");
+        assert_eq!(news(&demo, &project).len(), expected, "{other}");
+    }
+    link("two");
+    let project = allowing(&demo, &folder("link"));
+    assert_eq!(news(&demo, &project).len(), 1);
+}
+
+/// Today's question does not name what a project asks for with `allow`.
+#[test]
+fn a_yes_to_the_question_of_today_covers_no_new_permission() {
+    let demo = Demo::new(PLAIN);
+    let approvals = demo.approvals();
+    let project = allowing(&demo, "\"network\"");
+    approvals.allow(&project).expect("saved");
+    assert!(approvals.check(&project).expect("readable").is_ok());
+    assert_eq!(news(&demo, &project), [asked(Permission::Network)]);
+    // It said that programs can do everything, so no sandbox is no news.
+    let without = approvals.news(&project, false).expect("readable");
+    assert!(!without.sandbox_is_gone);
+
+    // A later one of those takes nothing back.
+    approvals.allow_with(&project, true).expect("saved");
+    approvals.allow(&project).expect("saved");
+    assert_eq!(news(&demo, &project), []);
+    // The other question still works as before.
+    assert!(approvals.check(&project).expect("readable").is_ok());
+    assert!(approvals.is_approved(&project).expect("readable"));
+}
+
+#[test]
+fn a_sandbox_that_is_gone_is_news_for_programs() {
+    let demo = Demo::new(PLAIN);
+    let approvals = demo.approvals();
+    let is_gone = |project: &Project, has_sandbox| {
+        let news = approvals.news(project, has_sandbox).expect("readable");
+        news.sandbox_is_gone
+    };
+    let project = allowing(&demo, "");
+    approvals.allow_with(&project, true).expect("saved");
+    assert!(is_gone(&project, false) && !is_gone(&project, true));
+    // The question of today says nothing about it.
+    approvals.allow(&project).expect("saved");
+    assert!(is_gone(&project, false));
+    approvals.allow_with(&project, false).expect("saved");
+    assert!(!is_gone(&project, false));
+
+    approvals.allow_with(&project, true).expect("saved");
+    demo.fill(&(data("a.csv") + SQL));
+    assert!(!is_gone(&demo.load(&Replaced::new()), false));
+}
+
+/// Another project in the same place has another code.
+#[test]
+fn permissions_belong_to_one_project() {
+    let demo = Demo::new(PLAIN);
+    let project = allowing(&demo, "\"network\"");
+    demo.approvals().allow_with(&project, true).expect("saved");
+    demo.write("project/.cakrawala/id", "another");
+    assert_eq!(news(&demo, &project), [asked(Permission::Network)]);
+    demo.approvals().allow(&project).expect("saved");
+    assert_eq!(news(&demo, &project), [asked(Permission::Network)]);
 }

@@ -23,6 +23,7 @@ pub mod limits;
 mod manifest;
 mod merge;
 pub mod minder;
+pub mod permission;
 pub mod preflight;
 mod problem;
 mod program;
