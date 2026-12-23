@@ -284,3 +284,26 @@ def run(daily: pl.DataFrame, days: int):
 **Known limits:** packages from a folder on the same computer are refused. A private package server that needs a password is not supported, because passwords do not reach any step (D12).
 
 Tables travel as Parquet and not as Arrow files, which the plan had said. Parquet was there already, every table library reads it, and the next Python step gets the same file. Arrow can be added later without changing a project.
+
+### D18. The commands that run a project (23 December 2026)
+The owner agreed to the screens, the names `--in` and `--out`, and the setting `at_once`.
+
+| Command | What it does |
+|---|---|
+| `cakrawala run` | Runs what is not up to date. Steps that do not need each other run at the same time. When one fails, only the steps that need it are skipped |
+| `cakrawala status` | Says for each step whether it is up to date, would run, or may run. Runs nothing |
+| `cakrawala why <node>` | Says what changed since the last run, and what did not |
+| `cakrawala log <node>` | Prints everything the last run of a step printed |
+| `cakrawala approve` | Asks the question of D10 without running |
+| `cakrawala clear` | Deletes results and packages the project does not use any more, after asking |
+
+**`--in` and `--out` make a project work in a pipe:** `cat may.csv | cakrawala run --in trips --out by_zone | sort`.
+
+- `--in trips` puts what arrives in the place of a data node. `--in trips=may.csv` does the same with a file.
+- `--out by_zone` prints a result, and `--out by_zone=zones.csv` writes it to a file. Only the steps it needs run. With several results, `--out forecast.cups` says which.
+- Tables come out as CSV with a header line, or in the format of the file name. Everything else comes out as it is.
+- Progress and questions go to the error output, so they never mix with a result.
+
+**`at_once = 2`** in a step with `for_each` sets how many files it works on at the same time. It suits programs that need much memory and websites that allow few requests. Without it, Cakrawala uses half of the processor cores. Changing it does not make the step run again.
+
+**The approval of D10** is kept in the user's own data folder, together with a random code that is also written into `.cakrawala`. A different project that later sits at the same path is therefore asked about again. Data given with `--in` needs no approval, because the user chose it, unless the project also reads from the web.
