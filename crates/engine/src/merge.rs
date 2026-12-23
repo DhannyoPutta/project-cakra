@@ -8,11 +8,11 @@ use crate::project::{Code, Kind, Node};
 /// How often the work of one step may be repeated before its result is saved
 /// after all. Without a limit it doubles with every step that reads the one
 /// before it twice.
-const MOST_COPIES: usize = 10;
+pub(crate) const MOST_COPIES: usize = 10;
 
 /// How many steps can be inside each other. DuckDB refuses SQL that is nested
 /// too deeply, and each step may have subqueries of its own.
-const MOST_NESTED: usize = 20;
+pub(crate) const MOST_NESTED: usize = 20;
 
 /// The steps that run inside others, and the ones they end up in.
 pub(crate) type Merged = BTreeMap<String, Vec<String>>;

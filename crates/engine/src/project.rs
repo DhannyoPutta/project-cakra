@@ -14,6 +14,7 @@ use crate::merge::{self, Merged};
 use crate::problem::{Problem, line_at};
 use crate::python::{LOCK_FILE, PROJECT_FILE, same_group};
 use crate::recipe;
+use crate::remote;
 use crate::sql;
 
 pub use crate::manifest::{After, Input, Kind, Node, Remote, Reuse};
@@ -179,6 +180,17 @@ pub fn load(folder: &Path) -> Result<Project, Vec<Problem>> {
 
 /// The same, but with other data in the place of some data nodes.
 pub fn load_with(folder: &Path, replaced: &Replaced) -> Result<Project, Vec<Problem>> {
+    load_reading(folder, replaced, Brand::read)
+}
+
+/// The same, with something else than `Brand::read` for the SQL of databases.
+/// Only for tests.
+#[doc(hidden)]
+pub fn load_reading(
+    folder: &Path,
+    replaced: &Replaced,
+    reader: remote::Reader,
+) -> Result<Project, Vec<Problem>> {
     if is_link_outside(folder, FILE) {
         let message = format!("this {LINK_OUTSIDE}");
         return Err(vec![Problem::new(FILE, None, message)]);
@@ -207,6 +219,7 @@ pub fn load_with(folder: &Path, replaced: &Replaced) -> Result<Project, Vec<Prob
 
     check_names(&manifest.nodes, &parser, &mut problems);
     let mut code = BTreeMap::new();
+    let mut remote_code = BTreeMap::new();
     let mut outputs = Outputs::new();
     for node in &manifest.nodes {
         let single = |kind| BTreeMap::from([(OUTPUT.to_owned(), kind)]);
@@ -225,6 +238,15 @@ pub fn load_with(folder: &Path, replaced: &Replaced) -> Result<Project, Vec<Prob
                 (command.outputs(), None)
             }
             Kind::Remote(remote) => {
+                let path = &remote.path;
+                // Without a brand, the connection has a mistake of its own.
+                if let Some(text) = check_code_file(folder, node, path, &mut problems)
+                    && let Some(brand) = manifest.connections.get(&remote.connection)
+                    && let Some(checked) =
+                        remote::check_sql(node, path, *brand, text, reader, &mut problems)
+                {
+                    remote_code.insert(node.name.clone(), checked);
+                }
                 let kind = match remote.choice {
                     true => Type::Choice,
                     false => Type::Table,
@@ -262,21 +284,26 @@ pub fn load_with(folder: &Path, replaced: &Replaced) -> Result<Project, Vec<Prob
     let (nodes, depth) = in_run_order(manifest.nodes).map_err(|problem| vec![problem])?;
     let conditions = Conditions::new(&nodes);
     let mut problems = conditions.problems(&nodes);
+    problems.extend(remote::check_repeats(&nodes, &remote_code, &conditions));
     if !problems.is_empty() {
         problems.sort();
         return Err(problems);
     }
+    let mut warnings = warnings(&nodes, &code, &outputs);
+    let is_choice = |node: &str| outputs[node].get(OUTPUT) == Some(&Type::Choice);
+    warnings.extend(remote::warnings(&nodes, &remote_code, is_choice));
+    warnings.extend(manifest.warnings);
     Ok(Project {
         folder: folder.to_owned(),
         name: manifest.name,
-        warnings: warnings(&nodes, &code, &outputs),
+        warnings,
         merged: merge::merged(&nodes, &code, |_| false),
         nodes,
         depth,
         code,
         connections: manifest.connections,
         logins: BTreeMap::new(),
-        remote_code: BTreeMap::new(),
+        remote_code,
         duckdb_version,
         outputs,
         given: replaced.keys().cloned().collect(),
@@ -396,7 +423,7 @@ fn check_names(nodes: &[Node], parser: &sql::Parser, problems: &mut Vec<Problem>
     // An input can have a name of its own, and SQL uses that as a table.
     for node in nodes
         .iter()
-        .filter(|node| matches!(node.kind, Kind::Sql { .. }))
+        .filter(|node| matches!(node.kind, Kind::Sql { .. } | Kind::Remote(_)))
     {
         let mut reported = HashSet::new();
         for input in &node.inputs {
@@ -730,7 +757,13 @@ fn check_wires(nodes: &[Node], outputs: &Outputs, problems: &mut Vec<Problem>) {
             let checked =
                 source(outputs, input).and_then(|(_, kind)| check_type(nodes, node, input, kind));
             if let Err(message) = checked {
-                let message = format!("node `{}` {message}", node.name);
+                let is_table =
+                    matches!(node.kind, Kind::Remote(_)) && !outputs.contains_key(&input.node);
+                let hint = match is_table {
+                    true => "; tables of the database do not have to be listed",
+                    false => "",
+                };
+                let message = format!("node `{}` {message}{hint}", node.name);
                 problems.push(Problem::new(FILE, input.line, message));
                 continue;
             }
@@ -797,7 +830,11 @@ fn check_type(nodes: &[Node], node: &Node, input: &Input, kind: &Type) -> Result
     let name = &input.name;
     let what = kind.describe();
     match &node.kind {
-        Kind::Data(_) | Kind::Remote(_) => Ok(()),
+        Kind::Data(_) => Ok(()),
+        Kind::Remote(remote) => {
+            let from = nodes.iter().find(|from| from.name == input.node);
+            from.map_or(Ok(()), |from| remote::check_input(remote, from))
+        }
         Kind::Sql { .. } if kind.is_table() => Ok(()),
         Kind::Sql { .. } => Err(format!("reads `{name}` as a table, but it is {what}")),
         Kind::Command(command) => {

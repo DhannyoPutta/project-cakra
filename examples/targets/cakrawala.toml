@@ -1,0 +1,34 @@
+# How did every shop do against its target? The orders are in a ClickHouse
+# database, the targets in a file on this computer.
+#
+# The database needs a table `orders` with the columns `shop_id`, `ordered_at`,
+# `amount` and `status`. Its address and your password do not belong here:
+# `cakrawala connect shop` asks for them once.
+
+[project]
+name = "targets"
+format = 1
+
+[connections.shop]
+type = "clickhouse"
+
+[nodes.targets]
+data = "data/targets.csv"
+
+# Runs in the database. Only the result comes back.
+[nodes.daily_sales]
+code = "nodes/daily_sales.sql"
+connection = "shop"
+
+# Reads the step above. Both run in the database as one query.
+# The result is kept for a day, and then the database is asked again.
+[nodes.best_days]
+code = "nodes/best_days.sql"
+connection = "shop"
+inputs = ["daily_sales"]
+reuse = "1 day"
+
+# Has no connection, so it runs on this computer.
+[nodes.against_target]
+code = "nodes/against_target.sql"
+inputs = ["best_days", "targets"]

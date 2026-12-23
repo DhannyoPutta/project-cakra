@@ -1,8 +1,12 @@
 //! Loads small projects from disk and checks the exact messages people see.
 
+use std::collections::BTreeMap;
 use std::path::Path;
+use std::time::Duration;
 
-use cakrawala_engine::project::{self, Kind, Project};
+use cakrawala_engine::database::{Brand, Text};
+use cakrawala_engine::project::{self, Kind, Project, Replaced, Reuse};
+use cakrawala_engine::run::Failure;
 
 const HEADER: &str = "[project]\nname = \"demo\"\nformat = 1\n";
 
@@ -14,8 +18,41 @@ fn load(manifest: &str, files: &[(&str, &str)]) -> Result<Project, Vec<String>> 
         std::fs::create_dir_all(path.parent().expect("parent")).expect("create folder");
         std::fs::write(path, content).expect("write file");
     }
-    project::load(folder.path())
+    load_folder(folder.path())
+}
+
+fn load_folder(folder: &Path) -> Result<Project, Vec<String>> {
+    project::load_reading(folder, &Replaced::new(), read_words)
         .map_err(|problems| problems.iter().map(ToString::to_string).collect())
+}
+
+/// Stands in for `Brand::read`, so that these tests are only about the project.
+/// Counts every word outside of text in quotes.
+fn read_words(brand: Brand, sql: &str) -> Result<Text, Failure> {
+    if sql.matches('(').count() != sql.matches(')').count() {
+        let mut failure = Failure::new("this `(` is never closed");
+        failure.offset = sql.find('(');
+        return Err(failure);
+    }
+    let mut names = BTreeMap::new();
+    for part in sql.split('\'').step_by(2) {
+        for word in part.split(|c: char| !c.is_ascii_alphanumeric() && c != '_') {
+            let name = match brand {
+                Brand::ClickHouse => word.to_owned(),
+                Brand::Postgres => word.to_lowercase(),
+            };
+            *names.entry(name).or_insert(0) += 1;
+        }
+    }
+    let varies = ["rand", "random"].into_iter();
+    Ok(Text {
+        sql: sql.to_owned(),
+        varies: varies
+            .filter(|name| names.contains_key(*name))
+            .map(str::to_owned)
+            .collect(),
+        names,
+    })
 }
 
 fn problems(nodes: &str, files: &[(&str, &str)]) -> Vec<String> {
@@ -47,7 +84,7 @@ fn every_problem_is_reported_at_once() {
             "cakrawala.toml:4: node `trips`: there is no file or folder `missing.csv`",
             "cakrawala.toml:6: `Bad` cannot be a node name: use lowercase letters, digits and `_`, starting with a letter",
             "cakrawala.toml:8: node `x` needs `data`, `code` or `run`",
-            "cakrawala.toml:9: unknown setting `colour` in node `x`; expected `data`, `code`, `run`, `inputs`, `for_each`, `at_once`, `settings`, `gives`, `uses`, `after`, `reuse`, `packages` or `save`",
+            "cakrawala.toml:9: unknown setting `colour` in node `x`; expected `data`, `code`, `run`, `inputs`, `for_each`, `at_once`, `settings`, `gives`, `uses`, `after`, `reuse`, `packages`, `save` or `connection`",
         ]
     );
 }
@@ -677,4 +714,551 @@ fn a_mistake_in_a_name_is_reported_once() {
         let times = found.iter().filter(|found| found.contains(word)).count();
         assert_eq!(times, 1, "{found:?}");
     }
+}
+
+const SHOP: &str = "[connections.shop]\ntype = \"clickhouse\"\n";
+
+/// A step in the database `shop`. Its SQL is in `NAME.sql`.
+fn step(name: &str, more: &str) -> String {
+    format!("[nodes.{name}]\ncode = \"{name}.sql\"\nconnection = \"shop\"\n{more}")
+}
+
+#[test]
+fn the_example_with_a_database_loads() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/targets");
+    let project = load_folder(&folder).expect("the example should be valid");
+    let names: Vec<&str> = project.nodes.iter().map(|node| &node.name[..]).collect();
+    assert_eq!(
+        names,
+        ["daily_sales", "best_days", "targets", "against_target"]
+    );
+    assert_eq!(project.connections["shop"], Brand::ClickHouse);
+    assert!(project.warnings.is_empty(), "{:?}", project.warnings);
+    // DuckDB would have refused this SQL, and does not get to see it.
+    assert!(
+        project.remote_code["best_days"]
+            .text
+            .contains("LIMIT 1 BY shop_id")
+    );
+    assert!(!project.code.contains_key("best_days"));
+    for name in names {
+        assert!(project.runs_inside(name).is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn a_database_step_says_how_long_its_result_is_good() {
+    let reuse = |brand: &str, line: &str| {
+        let manifest = format!(
+            "{HEADER}[connections.shop]\ntype = \"{brand}\"\n{}",
+            step("a", line)
+        );
+        let project = load(&manifest, &[("a.sql", "SELECT 1\r\nFROM t")]).expect("valid");
+        assert_eq!(project.connections["shop"].word(), brand);
+        assert_eq!(project.remote_code["a"].text, "SELECT 1\nFROM t");
+        let Kind::Remote(remote) = &project.nodes[0].kind else {
+            panic!("{:?}", project.nodes);
+        };
+        assert_eq!(
+            (&remote.path[..], &remote.connection[..]),
+            ("a.sql", "shop")
+        );
+        assert!(!remote.choice);
+        remote.reuse
+    };
+    for (line, expected) in [
+        ("", Reuse::Never),
+        ("reuse = false", Reuse::Never),
+        ("reuse = true", Reuse::Always),
+        ("reuse = \"1 day\"", Reuse::For(Duration::from_secs(86400))),
+    ] {
+        assert_eq!(reuse("clickhouse", line), expected, "{line}");
+        assert_eq!(reuse("postgres", line), expected, "{line}");
+    }
+}
+
+#[test]
+fn reuse_says_what_it_can_be() {
+    let found = problems(
+        &[
+            SHOP,
+            &step("a", "reuse = \"often\"\n"),
+            &step("b", "reuse = 1\n"),
+            &step("c", "reuse = \"0 days\"\n"),
+            "[nodes.d]\nrun = [\"x\"]\ngives = \"csv\"\nreuse = \"1 day\"\n",
+            "[nodes.e]\ncode = \"a.sql\"\nreuse = true\n",
+        ]
+        .concat(),
+        &[
+            ("a.sql", "SELECT 1"),
+            ("b.sql", "SELECT 1"),
+            ("c.sql", "SELECT 1"),
+        ],
+    );
+    assert!(
+        found[0].starts_with("cakrawala.toml:9: `reuse` of node `a` "),
+        "{found:?}"
+    );
+    assert_eq!(
+        found[1..],
+        [
+            "cakrawala.toml:13: `reuse` of node `b` must be `true`, `false` or a time such as `\"1 day\"`",
+            "cakrawala.toml:17: `reuse` of node `c` is no time at all: write `false`",
+            "cakrawala.toml:21: `reuse` of node `d` must be `true` or `false`; a time works only for SQL with a `connection`",
+            "cakrawala.toml:24: node `e` has `reuse`, which needs `run`, a Python file, or SQL with a `connection`",
+        ]
+    );
+}
+
+/// The message may end up in a log or on a screen that others see.
+#[test]
+fn a_login_in_the_project_is_refused_and_not_repeated() {
+    let keys = [
+        "address", "host", "port", "user", "password", "database", "token", "url", "Password",
+    ];
+    for key in keys {
+        assert_eq!(
+            problems(&format!("{SHOP}{key} = \"hunter2\"\n"), &[]),
+            [format!(
+                "cakrawala.toml:6: `{key}` of connection `shop` does not belong in a project: take it out, and run `cakrawala connect shop` to keep it in your own folder"
+            )]
+        );
+    }
+    for nodes in [
+        "[connections]\nshop = \"hunter2\"\n",
+        "[connections.\"u:hunter2@db\"]\ntype = \"postgres\"\n",
+        "[connections.shop]\ntype = \"postgres://u:hunter2@db\"\n",
+        "[connections.shop]\ntype = \"postgres\"\nsize = \"hunter2\"\n",
+        "[connections.shop]\ntype = \"postgres\"\n\"postgres://u:hunter2@db\" = true\n",
+        "[nodes.a]\ncode = \"a.sql\"\nconnection = \"postgres://u:hunter2@db\"\n",
+    ] {
+        let found = problems(nodes, &[("a.sql", "SELECT 1")]);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(!found[0].contains("hunter2"), "{found:?}");
+    }
+    let found =
+        load(&format!("connections = \"hunter2\"\n{HEADER}"), &[]).expect_err("not a table");
+    assert_eq!(
+        found,
+        [
+            "cakrawala.toml:1: `connections` must be written like `[connections.shop]`, with a name for each database"
+        ]
+    );
+}
+
+#[test]
+fn mistakes_in_a_connection_say_what_to_write() {
+    let found = problems(
+        "[connections.Shop]\ntype = \"postgres\"\n\
+         [connections.a]\ntype = \"postgresql\"\n\
+         [connections.b]\n\
+         [connections.c]\ntype = \"postgres\"\ncolour = 1\n\
+         [connections]\nd = 1\n\
+         [nodes.x]\ncode = \"x.sql\"\nconnection = \"gone\"\n\
+         [nodes.y]\ncode = \"x.sql\"\nconnection = \"No Name\"\n\
+         [nodes.z]\ncode = \"x.sql\"\nconnection = \"a\"\n",
+        &[("x.sql", "SELECT 1")],
+    );
+    assert_eq!(
+        found,
+        [
+            "cakrawala.toml:4: this cannot be the name of a connection: use lowercase letters, digits and `_`, starting with a letter",
+            "cakrawala.toml:7: `type` of connection `a` must be `clickhouse` or `postgres`, in quotes",
+            "cakrawala.toml:8: connection `b` needs a `type`: `clickhouse` or `postgres`",
+            "cakrawala.toml:11: unknown setting `colour` in connection `c`; expected `type`",
+            "cakrawala.toml:13: connection `d` must be written as `[connections.d]` with a `type` below it",
+            "cakrawala.toml:16: node `x` needs the connection `gone`, which this file does not have: add `[connections.gone]`, and below it `type = \"clickhouse\"` or `type = \"postgres\"`",
+            "cakrawala.toml:19: `connection` of node `y` must be the name of an entry such as `[connections.shop]`",
+        ]
+    );
+}
+
+#[test]
+fn only_sql_runs_in_a_database_and_it_saves_nothing_there() {
+    let end = "so it cannot have a `connection`: let a SQL step with `connection` get the data, and use that step as an input";
+    let found = problems(
+        &[
+            SHOP,
+            "[nodes.t]\ndata = \"t.csv\"\nconnection = \"shop\"\n\
+             [nodes.p]\ncode = \"p.py\"\nconnection = \"shop\"\n\
+             [nodes.r]\nrun = [\"x\"]\ngives = \"csv\"\nconnection = \"shop\"\n",
+            &step("a", "save = true\n"),
+            &step("b", "gives = \"csv\"\nat_once = 2\n"),
+        ]
+        .concat(),
+        &[
+            ("t.csv", "a\n1\n"),
+            ("p.py", ""),
+            ("pyproject.toml", ""),
+            ("uv.lock", ""),
+            ("a.sql", "SELECT 1"),
+            ("b.sql", "SELECT 1"),
+        ],
+    );
+    assert_eq!(
+        found,
+        [
+            format!("cakrawala.toml:8: node `t` is data that this computer reads, {end}"),
+            format!("cakrawala.toml:11: node `p` is Python, which runs on this computer, {end}"),
+            format!("cakrawala.toml:15: node `r` is a program on this computer, {end}"),
+            "cakrawala.toml:19: node `a` cannot have `save` together with `connection`: Cakrawala only reads from a database, so it cannot keep a result there for the next steps".to_owned(),
+            "cakrawala.toml:23: `gives` of node `b` can only be `\"choice\"`, because SQL gives a table otherwise".to_owned(),
+            "cakrawala.toml:24: node `b` has `at_once`, which needs `run` or a Python file".to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn a_connection_that_nobody_uses_is_a_warning() {
+    let manifest = format!("{HEADER}{SHOP}[nodes.a]\ncode = \"a.sql\"\n");
+    let project = load(&manifest, &[("a.sql", "SELECT 1 AS n")]).expect("valid");
+    let warnings: Vec<String> = project.warnings.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        warnings,
+        [
+            "cakrawala.toml:4: warning: no step uses the connection `shop`;\na SQL step runs there with `connection = \"shop\"`"
+        ]
+    );
+}
+
+#[test]
+fn a_database_step_cannot_upload_anything() {
+    let found = problems(
+        &[
+            SHOP,
+            "[connections.other]\ntype = \"postgres\"\n\
+             [nodes.t]\ndata = \"t.csv\"\n\
+             [nodes.here]\ncode = \"here.sql\"\n\
+             [nodes.there]\ncode = \"there.sql\"\nconnection = \"other\"\n",
+            &step(
+                "a",
+                "inputs = [\n\"t\",\n\"here\",\n\"there\",\n\"orders\"]\n",
+            ),
+        ]
+        .concat(),
+        &[
+            ("t.csv", "n\n1\n"),
+            ("here.sql", "SELECT 1 AS n"),
+            ("there.sql", "SELECT 1 AS n"),
+            ("a.sql", "SELECT * FROM t, here, there, orders"),
+        ],
+    );
+    let end = "because that would upload it to the database `shop`: join them in a step without `connection`, which runs on this computer and can read both";
+    assert_eq!(
+        found,
+        [
+            format!("cakrawala.toml:19: node `a` cannot read `t`, {end}"),
+            format!("cakrawala.toml:20: node `a` cannot read `here`, {end}"),
+            format!(
+                "cakrawala.toml:21: node `a` cannot read `there` from the database `other`, {end}"
+            ),
+            "cakrawala.toml:22: node `a` needs `orders`, but no node has that name; tables of the database do not have to be listed".to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn the_sql_for_a_database_has_to_read_its_inputs() {
+    let nodes = |brand: &str| {
+        [
+            &SHOP.replace("clickhouse", brand),
+            &step("sales", ""),
+            &step("b", "inputs = [\"sales\"]\n")[..],
+            &step("c", "inputs = [\"sales\"]\n"),
+        ]
+        .concat()
+    };
+    let files = [
+        ("sales.sql", "SELECT * FROM orders"),
+        ("b.sql", "SELECT 'sales' FROM orders"),
+        ("c.sql", "SELECT * FROM Sales"),
+    ];
+    let unread = "cakrawala.toml:12: node `b` lists the input `sales`, but b.sql never reads it";
+    assert_eq!(
+        problems(&nodes("clickhouse"), &files),
+        [
+            unread,
+            "cakrawala.toml:16: node `c` lists the input `sales`, but c.sql never reads it; it has `Sales`, which is another name because of its capital letters",
+        ]
+    );
+    // PostgreSQL makes names lowercase.
+    assert_eq!(problems(&nodes("postgres"), &files), [unread]);
+
+    let reserved = step("d", "inputs = { select = \"sales\" }\n");
+    let nodes = [SHOP, &step("sales", ""), &reserved].concat();
+    assert_eq!(
+        problems(&nodes, &[files[0], ("d.sql", "SELECT * FROM select")]),
+        ["cakrawala.toml:12: `select` cannot be an input of a SQL node: SQL reserves the word"]
+    );
+}
+
+/// It would give the name of the login, without an error.
+#[test]
+fn an_input_cannot_be_called_like_a_value_of_postgres() {
+    let nodes = |brand: &str| {
+        [
+            HEADER,
+            &SHOP.replace("clickhouse", brand),
+            &step("user", ""),
+            &step("b", "inputs = [\"user\"]\n"),
+        ]
+        .concat()
+    };
+    let files = [
+        ("user.sql", "SELECT 1 AS n"),
+        ("b.sql", "SELECT * FROM user"),
+    ];
+    load(&nodes("clickhouse"), &files).expect("an ordinary name there");
+    assert_eq!(
+        load(&nodes("postgres"), &files).expect_err("reserved"),
+        [
+            "cakrawala.toml:12: node `b` cannot call an input `user`, because that word is a value of its own in PostgreSQL: use another name, such as `inputs = { rows = \"user\" }`"
+        ]
+    );
+}
+
+#[test]
+fn mistakes_in_the_sql_for_a_database_have_a_line() {
+    let nodes = [SHOP, &step("a", ""), &step("b", "")].concat();
+    let found = problems(&nodes, &[("a.sql", "SELECT\r\n  max(n\r\nFROM t")]);
+    assert_eq!(
+        found,
+        [
+            "a.sql:2: this `(` is never closed",
+            "cakrawala.toml:9: node `b`: there is no file `b.sql`",
+        ]
+    );
+    let outside = format!("{SHOP}[nodes.a]\ncode = \"../a.sql\"\nconnection = \"shop\"\n");
+    assert_eq!(
+        problems(&outside, &[]),
+        [
+            "cakrawala.toml:6: node `a`: `../a.sql` must be a path inside the project, written with `/`"
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn sql_for_a_database_cannot_be_a_link_out_of_the_project() {
+    let elsewhere = tempfile::tempdir().expect("folder");
+    std::fs::write(elsewhere.path().join("a.sql"), "secret").expect("write");
+    let folder = tempfile::tempdir().expect("folder");
+    let manifest = [HEADER, SHOP, &step("a", "")].concat();
+    std::fs::write(folder.path().join("cakrawala.toml"), manifest).expect("write");
+    let link = folder.path().join("a.sql");
+    std::os::unix::fs::symlink(elsewhere.path().join("a.sql"), link).expect("link");
+    assert_eq!(
+        load_folder(folder.path()).expect_err("a problem"),
+        [
+            "cakrawala.toml:6: node `a`: `a.sql` is a link to a file outside the project; copy the file into the project"
+        ]
+    );
+}
+
+/// The database may well have a table with that name, so it is only advice.
+#[test]
+fn a_step_that_is_missing_in_the_inputs_is_a_warning() {
+    let manifest = [
+        HEADER,
+        SHOP,
+        "[nodes.t]\ndata = \"t.csv\"\n",
+        &step("low", "gives = \"choice\"\n"),
+        &step("orders", ""),
+        &step("b", ""),
+    ]
+    .concat();
+    let files = [
+        ("t.csv", "n\n1\n"),
+        ("low.sql", "SELECT true"),
+        // A step may be called like the table that it reads.
+        ("orders.sql", "SELECT * FROM orders"),
+        ("b.sql", "SELECT low FROM orders JOIN t USING (n)"),
+    ];
+    let project = load(&manifest, &files).expect("valid");
+    let mut warnings: Vec<String> = project.warnings.iter().map(ToString::to_string).collect();
+    warnings.sort();
+    let start = |name: &str| {
+        format!(
+            "b.sql: warning: `{name}` means something in the database here, but a step has that name too;\nif you mean the step, "
+        )
+    };
+    assert_eq!(
+        warnings,
+        [
+            start("orders") + "add it to `inputs` of node `b`",
+            start("t") + "read it in a step without `connection`, because `shop` cannot see it",
+        ]
+    );
+}
+
+#[test]
+fn sql_that_varies_is_read_once_in_a_database() {
+    let one = &step("b", "inputs = [\"a\"]\n")[..];
+    let two = &step("c", "inputs = [\"b\"]\n")[..];
+    let other = &step("d", "inputs = [\"a\"]\n")[..];
+    let here = "[nodes.x]\ncode = \"x.sql\"\ninputs = [\"a\"]\n\
+                [nodes.y]\ncode = \"x.sql\"\ninputs = [\"a\"]\n";
+    let try_it = |steps: &[&str], b: &str, c: &str| {
+        let nodes = [&[HEADER, SHOP, &step("a", "")], steps].concat().concat();
+        let files = [
+            ("a.sql", "SELECT rand() AS n"),
+            ("b.sql", b),
+            ("c.sql", c),
+            ("d.sql", "SELECT n FROM a"),
+            ("x.sql", "SELECT n FROM a"),
+        ];
+        load(&nodes, &files).map(|_| ())
+    };
+    let (once, once_b) = ("SELECT n FROM a", "SELECT n FROM b");
+    // Steps on this computer all read the one saved result.
+    assert_eq!(try_it(&[one, two], once, once_b), Ok(()));
+    assert_eq!(try_it(&[here], once, once_b), Ok(()));
+    let expected = Err(vec![
+        "cakrawala.toml:6: `rand` in node `a` can give something else each time, but the database `shop` would work it out more than once, because nothing can be saved there: read `a` only once, or only in steps without `connection`".to_owned(),
+    ]);
+    let twice = "SELECT n FROM a UNION ALL SELECT n FROM a";
+    let twice_b = "SELECT n FROM b UNION ALL SELECT n FROM b";
+    assert_eq!(try_it(&[one], twice, once_b), expected);
+    assert_eq!(try_it(&[one, two], once, twice_b), expected);
+    assert_eq!(try_it(&[one, other], once, once_b), expected);
+    // Its saved result and the one inside `b` would differ.
+    assert_eq!(try_it(&[one, here], once, once_b), expected);
+}
+
+#[test]
+fn a_choice_can_lead_to_a_database_and_come_from_one() {
+    let nodes = [
+        HEADER,
+        SHOP,
+        &step("ask", "gives = \"choice\"\n"),
+        &step("a", ""),
+        &step("b", "inputs = [\"a\"]\nafter = [\"ask.yes\"]\n"),
+        &step("c", "inputs = [\"a\"]\nafter = [\"ask.no\"]\n"),
+        &step("meet", "inputs = { found = [\"b\", \"c\"] }\n"),
+        "[nodes.x]\ncode = \"x.sql\"\ninputs = { found = [\"b\", \"c\"] }\n",
+    ]
+    .concat();
+    let files = [
+        ("ask.sql", "SELECT count(*) > 0 FROM orders"),
+        ("a.sql", "SELECT rand() AS n"),
+        ("b.sql", "SELECT n FROM a"),
+        ("c.sql", "SELECT n FROM a"),
+        ("meet.sql", "SELECT n FROM found"),
+        ("x.sql", "SELECT n FROM found"),
+    ];
+    // Only one branch runs, but `b` is also saved for `x`, so `a` is read twice.
+    let found = load(&nodes, &files).expect_err("read twice");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].starts_with("cakrawala.toml:10: `rand` in node `a`"),
+        "{found:?}"
+    );
+
+    let without = nodes.split("[nodes.x]").next().expect("the start");
+    let project = load(without, &files).expect("valid");
+    let ask = project.nodes.iter().find(|node| node.name == "ask");
+    assert!(
+        matches!(&ask.expect("ask").kind, Kind::Remote(remote) if remote.choice),
+        "{ask:?}"
+    );
+
+    let wrong = format!("{without}{}", step("z", "inputs = [\"ask\"]\n"));
+    let files = [&files[..], &[("z.sql", "SELECT * FROM ask")]].concat();
+    assert_eq!(
+        load(&wrong, &files).expect_err("not a table"),
+        [
+            "cakrawala.toml:30: node `z` cannot read `ask`, because that is a choice: write `after = [\"ask.yes\"]` or `after = [\"ask.no\"]`"
+        ]
+    );
+}
+
+#[test]
+fn branches_of_a_choice_do_not_add_up() {
+    let reads = |times: usize| vec!["SELECT n FROM a"; times].join(" UNION ALL ");
+    let try_it = |more: usize| {
+        let nodes = [
+            HEADER,
+            SHOP,
+            &step("ask", "gives = \"choice\"\n"),
+            &step("a", ""),
+            &step("b", "inputs = [\"a\"]\nafter = [\"ask.yes\"]\n"),
+            &step("c", "inputs = [\"a\"]\nafter = [\"ask.no\"]\n"),
+            &step("d", "inputs = [\"a\"]\n"),
+        ]
+        .concat();
+        let files = [
+            ("ask.sql", "SELECT true"),
+            ("a.sql", "SELECT 1 AS n"),
+            ("b.sql", &reads(5)),
+            ("c.sql", &reads(5)),
+            ("d.sql", &reads(more)),
+        ];
+        load(&nodes, &files).map(|_| ())
+    };
+    assert_eq!(try_it(5), Ok(()));
+    let found = try_it(6).expect_err("11 times");
+    assert!(found[0].contains("more than 10 times"), "{found:?}");
+}
+
+/// `s0`, and steps that each read the one before it.
+fn chain(steps: usize, times: usize) -> Result<Project, Vec<String>> {
+    let mut nodes = [SHOP, &step("s0", "")].concat();
+    let mut files = vec![("s0.sql".to_owned(), "SELECT 1 AS n".to_owned())];
+    for index in 1..steps {
+        let before = format!("s{}", index - 1);
+        nodes += &step(&format!("s{index}"), &format!("inputs = [\"{before}\"]\n"));
+        let sql = vec![format!("SELECT n FROM {before}"); times].join(" UNION ALL ");
+        files.push((format!("s{index}.sql"), sql));
+    }
+    let files: Vec<(&str, &str)> = files.iter().map(|(a, b)| (&a[..], &b[..])).collect();
+    load(&format!("{HEADER}{nodes}"), &files)
+}
+
+#[test]
+fn a_database_does_not_get_endless_queries() {
+    chain(21, 1).expect("valid");
+    assert_eq!(
+        chain(30, 1).expect_err("too deep"),
+        [
+            "cakrawala.toml:37: node `s8` is inside more than 20 other steps, and the database `shop` gets all of them as one query: do some of the later steps without `connection`"
+        ]
+    );
+    chain(4, 2).expect("8 times");
+    let doubled = "the database `shop` would do the work of node `s5` more than 10 times, because nothing can be saved there: read it fewer times, or do the later steps without `connection`";
+    let found = chain(10, 2).expect_err("too often");
+    assert_eq!(found, [format!("cakrawala.toml:25: {doubled}")]);
+}
+
+/// Neither the DuckDB query nor the one in the database can contain the other.
+#[test]
+fn steps_here_never_run_inside_steps_of_a_database() {
+    let nodes = [
+        HEADER,
+        SHOP,
+        &step("a", ""),
+        &step("b", "inputs = [\"a\"]\n"),
+        "[nodes.c]\ncode = \"c.sql\"\ninputs = [\"a\", \"b\"]\n\
+         [nodes.d]\ncode = \"d.sql\"\ninputs = [\"c\"]\n\
+         [nodes.e]\ncode = \"e.py\"\ninputs = [\"b\"]\n\
+         [nodes.f]\nrun = [\"x\", \"{b.parquet}\"]\ninputs = [\"b\"]\ngives = \"csv\"\n",
+    ]
+    .concat();
+    let files = [
+        ("a.sql", "SELECT 1 AS n"),
+        ("b.sql", "SELECT n FROM a"),
+        ("c.sql", "SELECT n FROM a JOIN b USING (n)"),
+        ("d.sql", "SELECT n FROM c"),
+        ("e.py", ""),
+        ("pyproject.toml", ""),
+        ("uv.lock", ""),
+    ];
+    let mut project = load(&nodes, &files).expect("valid");
+    let check = |project: &Project| {
+        assert!(project.runs_inside("a").is_empty());
+        assert!(project.runs_inside("b").is_empty());
+    };
+    check(&project);
+    assert_eq!(project.runs_inside("c"), ["d"]);
+    project.keep("b");
+    check(&project);
 }

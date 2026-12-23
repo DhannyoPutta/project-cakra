@@ -13,6 +13,7 @@ use crate::choice::Answer;
 use crate::command::{Command, OUTPUT, Part, Python, Setting, Type, is_valid_name, parts};
 use crate::database::Brand;
 use crate::problem::{Problem, line_at};
+use crate::span;
 
 pub const FILE: &str = "cakrawala.toml";
 const FORMAT: i64 = 1;
@@ -22,6 +23,8 @@ pub struct Manifest {
     /// The databases it needs, by the name it calls them.
     pub connections: BTreeMap<String, Brand>,
     pub nodes: Vec<Node>,
+    /// Advice. The project runs without following it.
+    pub warnings: Vec<Problem>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,6 +141,22 @@ pub struct After {
     pub line: usize,
 }
 
+/// What belongs in the user's own folder and not in a project (D24).
+const PRIVATE: &[&str] = &[
+    "address",
+    "database",
+    "host",
+    "limits",
+    "password",
+    "password_env",
+    "port",
+    "server",
+    "token",
+    "url",
+    "user",
+    "username",
+];
+
 /// Settings that only make sense together with `run` or a Python file.
 const COMMAND_ONLY: &[&str] = &[
     "for_each", "at_once", "settings", "gives", "uses", "reuse", "packages",
@@ -164,6 +183,7 @@ impl Reader<'_> {
             name: String::new(),
             connections: BTreeMap::new(),
             nodes: Vec::new(),
+            warnings: Vec::new(),
         };
         let document = match Document::parse(self.text) {
             Ok(document) => document,
@@ -173,23 +193,140 @@ impl Reader<'_> {
             }
         };
         let root = document.as_table();
-        self.unknown_keys(root, &["project", "nodes"], "at the top level");
+        self.unknown_keys(
+            root,
+            &["project", "connections", "nodes"],
+            "at the top level",
+        );
 
         match root.get("project").map(|item| (item, item.as_table_like())) {
             Some((_, Some(project))) => manifest.name = self.project(project),
             Some((item, None)) => self.report(item.span(), "`project` must be a table"),
             None => self.report(None, "missing a `[project]` table"),
         }
+        let connections = root.get("connections");
+        if let Some(item) = connections {
+            manifest.connections = self.connections(item);
+        }
         match root.get("nodes").map(|item| (item, item.as_table_like())) {
             Some((_, Some(nodes))) => {
                 for (name, item) in nodes.iter() {
-                    manifest.nodes.extend(self.node(nodes, name, item));
+                    manifest
+                        .nodes
+                        .extend(self.node(nodes, name, item, connections));
                 }
             }
             Some((item, None)) => self.report(item.span(), "`nodes` must be a table"),
             None => {}
         }
+        if let Some(connections) = connections.and_then(Item::as_table_like) {
+            manifest.warnings = self.unused(connections, &manifest);
+        }
         manifest
+    }
+
+    /// No message here repeats what is written in the file, because it could be
+    /// a password.
+    fn connections(&mut self, item: &Item) -> BTreeMap<String, Brand> {
+        let mut brands = BTreeMap::new();
+        let Some(connections) = item.as_table_like() else {
+            self.report(
+                item.span(),
+                "`connections` must be written like `[connections.shop]`, with a name for each database",
+            );
+            return brands;
+        };
+        for (name, item) in connections.iter() {
+            let key = connections.get_key_value(name).map(|(key, _)| key);
+            let span = key.and_then(|key| key.span());
+            if !is_valid_name(name) {
+                self.report(
+                    span,
+                    "this cannot be the name of a connection: use lowercase letters, digits and `_`, starting with a letter",
+                );
+                continue;
+            }
+            let Some(connection) = item.as_table_like() else {
+                self.report(
+                    span,
+                    format!(
+                        "connection `{name}` must be written as `[connections.{name}]` with a `type` below it"
+                    ),
+                );
+                continue;
+            };
+            if let Some(brand) = self.connection(name, connection, span) {
+                brands.insert(name.to_owned(), brand);
+            }
+        }
+        brands
+    }
+
+    fn connection(
+        &mut self,
+        name: &str,
+        connection: &dyn TableLike,
+        span: Option<Range<usize>>,
+    ) -> Option<Brand> {
+        for (key, _) in connection.iter().filter(|(key, _)| *key != "type") {
+            let span = connection
+                .get_key_value(key)
+                .and_then(|(key, _)| key.span());
+            let message = if PRIVATE.contains(&key.to_lowercase().as_str()) {
+                format!(
+                    "`{key}` of connection `{name}` does not belong in a project: take it out, and run `cakrawala connect {name}` to keep it in your own folder"
+                )
+            } else if is_valid_name(key) {
+                format!("unknown setting `{key}` in connection `{name}`; expected `type`")
+            } else {
+                format!("unknown setting in connection `{name}`; expected `type`")
+            };
+            self.report(span, message);
+        }
+        let Some(kind) = connection.get("type") else {
+            self.report(
+                span,
+                format!(
+                    "connection `{name}` needs a `type`: {}",
+                    list(&Brand::ALL.map(Brand::word))
+                ),
+            );
+            return None;
+        };
+        let brand = kind.as_str().and_then(Brand::from_word);
+        if brand.is_none() {
+            self.report(
+                kind.span(),
+                format!(
+                    "`type` of connection `{name}` must be {}, in quotes",
+                    list(&Brand::ALL.map(Brand::word))
+                ),
+            );
+        }
+        brand
+    }
+
+    /// Connections that no step uses.
+    fn unused(&self, connections: &dyn TableLike, manifest: &Manifest) -> Vec<Problem> {
+        let is_used = |name: &str| {
+            manifest
+                .nodes
+                .iter()
+                .any(|node| matches!(&node.kind, Kind::Remote(remote) if remote.connection == name))
+        };
+        let names = manifest.connections.keys().filter(|name| !is_used(name));
+        names
+            .map(|name| {
+                let key = connections.get_key_value(name).map(|(key, _)| key);
+                Problem::new(
+                    FILE,
+                    self.line(key.and_then(|key| key.span())),
+                    format!(
+                        "warning: no step uses the connection `{name}`;\na SQL step runs there with `connection = \"{name}\"`"
+                    ),
+                )
+            })
+            .collect()
     }
 
     fn project(&mut self, project: &dyn TableLike) -> String {
@@ -211,7 +348,13 @@ impl Reader<'_> {
         }
     }
 
-    fn node(&mut self, nodes: &dyn TableLike, name: &str, item: &Item) -> Option<Node> {
+    fn node(
+        &mut self,
+        nodes: &dyn TableLike,
+        name: &str,
+        item: &Item,
+        connections: Option<&Item>,
+    ) -> Option<Node> {
         let span = nodes.get_key_value(name).and_then(|(key, _)| key.span());
         let line = self.line(span.clone());
         if !is_valid_name(name) {
@@ -229,8 +372,20 @@ impl Reader<'_> {
         self.unknown_keys(
             table,
             &[
-                "data", "code", "run", "inputs", "for_each", "at_once", "settings", "gives",
-                "uses", "after", "reuse", "packages", "save",
+                "data",
+                "code",
+                "run",
+                "inputs",
+                "for_each",
+                "at_once",
+                "settings",
+                "gives",
+                "uses",
+                "after",
+                "reuse",
+                "packages",
+                "save",
+                "connection",
             ],
             &format!("in node `{name}`"),
         );
@@ -246,24 +401,55 @@ impl Reader<'_> {
         let code = table.get("code").and_then(Item::as_str);
         let is_python = code.is_some_and(|path| path.ends_with(".py"));
         let is_sql = code.is_some_and(|path| path.ends_with(".sql"));
+        let is_remote = is_sql && table.contains_key("connection");
         if !table.contains_key("run") && !is_python {
-            let own = |setting: &&&str| !is_sql || **setting != "gives";
-            for setting in COMMAND_ONLY.iter().filter(own) {
+            let own = |setting: &str| match setting {
+                "gives" => is_sql,
+                "reuse" => is_remote,
+                _ => false,
+            };
+            for setting in COMMAND_ONLY.iter().filter(|setting| !own(setting)) {
                 if let Some((key, _)) = table.get_key_value(setting) {
+                    let needs = match *setting {
+                        "reuse" => "`run`, a Python file, or SQL with a `connection`",
+                        _ => "`run` or a Python file",
+                    };
                     self.report(
                         key.span(),
-                        format!(
-                            "node `{name}` has `{setting}`, which needs `run` or a Python file"
-                        ),
+                        format!("node `{name}` has `{setting}`, which needs {needs}"),
                     );
                 }
             }
         }
-        if let Some((key, _)) = table.get_key_value("save").filter(|_| !is_sql) {
-            self.report(
-                key.span(),
-                format!("node `{name}` has `save`, which only SQL files can use"),
-            );
+        if let Some((key, _)) = table.get_key_value("save") {
+            let message = if !is_sql {
+                Some("has `save`, which only SQL files can use")
+            } else if is_remote {
+                Some(
+                    "cannot have `save` together with `connection`: Cakrawala only reads from a database, so it cannot keep a result there for the next steps",
+                )
+            } else {
+                None
+            };
+            if let Some(message) = message {
+                self.report(key.span(), format!("node `{name}` {message}"));
+            }
+        }
+        if let Some((key, _)) = table.get_key_value("connection") {
+            let what = match code {
+                _ if table.contains_key("data") => Some("is data that this computer reads"),
+                _ if table.contains_key("run") => Some("is a program on this computer"),
+                _ if is_python => Some("is Python, which runs on this computer"),
+                _ => None,
+            };
+            if let Some(what) = what {
+                self.report(
+                    key.span(),
+                    format!(
+                        "node `{name}` {what}, so it cannot have a `connection`: let a SQL step with `connection` get the data, and use that step as an input"
+                    ),
+                );
+            }
         }
         let kind = match (table.get("data"), table.get("code"), table.get("run")) {
             (Some(data), None, None) => {
@@ -281,6 +467,13 @@ impl Reader<'_> {
             (None, Some(code), None) => {
                 let path = self.text(code, "`code`")?;
                 match path.rsplit_once('.').map(|(_, extension)| extension) {
+                    Some("sql") if is_remote => Kind::Remote(Remote {
+                        path,
+                        connection: self.used_connection(name, table, connections)?,
+                        choice: self.is_choice(name, table.get("gives")),
+                        reuse: self.reuse(name, table.get("reuse")),
+                        save: false,
+                    }),
                     Some("sql") => Kind::Sql {
                         path,
                         save: self.yes_or_no(table, "save", false),
@@ -333,6 +526,56 @@ impl Reader<'_> {
             after,
             line,
         })
+    }
+
+    /// The connection of a step. An unknown name is reported and still returned.
+    fn used_connection(
+        &mut self,
+        node: &str,
+        table: &dyn TableLike,
+        connections: Option<&Item>,
+    ) -> Option<String> {
+        let item = table.get("connection")?;
+        let name = self.text(item, "`connection`")?;
+        // It could be an address with a password in it, so it is not repeated.
+        if !is_valid_name(&name) {
+            self.report(
+                item.span(),
+                format!(
+                    "`connection` of node `{node}` must be the name of an entry such as `[connections.shop]`"
+                ),
+            );
+            return None;
+        }
+        let connections = connections.and_then(Item::as_table_like);
+        if !connections.is_some_and(|all| all.contains_key(&name)) {
+            self.report(
+                item.span(),
+                format!(
+                    "node `{node}` needs the connection `{name}`, which this file does not have: add `[connections.{name}]`, and below it `type = \"clickhouse\"` or `type = \"postgres\"`"
+                ),
+            );
+        }
+        Some(name)
+    }
+
+    /// The `reuse` of a step in a database.
+    fn reuse(&mut self, node: &str, item: Option<&Item>) -> Reuse {
+        let Some(item) = item else {
+            return Reuse::Never;
+        };
+        let wrong = match (item.as_bool(), item.as_str()) {
+            (Some(true), _) => return Reuse::Always,
+            (Some(false), _) => return Reuse::Never,
+            (None, Some(text)) => match span::parse(text) {
+                Ok(time) if time.is_zero() => "is no time at all: write `false`".to_owned(),
+                Ok(time) => return Reuse::For(time),
+                Err(message) => message,
+            },
+            (None, None) => "must be `true`, `false` or a time such as `\"1 day\"`".to_owned(),
+        };
+        self.report(item.span(), format!("`reuse` of node `{node}` {wrong}"));
+        Reuse::Never
     }
 
     /// The `gives` of a SQL step, which is a table otherwise.
@@ -388,7 +631,18 @@ impl Reader<'_> {
                 .get("uses")
                 .map(|item| self.texts(item, "uses", node, r#"["lib/"]"#))
                 .unwrap_or_default(),
-            reuse: self.yes_or_no(table, "reuse", true),
+            reuse: match table.get("reuse").filter(|item| item.is_str()) {
+                Some(item) => {
+                    self.report(
+                        item.span(),
+                        format!(
+                            "`reuse` of node `{node}` must be `true` or `false`; a time works only for SQL with a `connection`"
+                        ),
+                    );
+                    true
+                }
+                None => self.yes_or_no(table, "reuse", true),
+            },
         };
         if command.python.is_none() && command.run.is_empty() || command.gives.is_empty() {
             // Reported already, unless the list itself is empty.

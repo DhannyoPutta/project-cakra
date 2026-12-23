@@ -23,6 +23,7 @@ pub mod progress;
 pub mod project;
 mod python;
 pub mod recipe;
+mod remote;
 pub mod run;
 pub mod span;
 mod sql;
