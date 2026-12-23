@@ -10,7 +10,7 @@ use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::project;
 use cakrawala_engine::recipe::Data;
 
-use common::{Demo, FREE, KEEP_GOING, approved, cakrawala, duck, lines, script, without_times};
+use common::{Demo, KEEP_GOING, approved, cakrawala, duck, lines, script, without_times};
 
 /// `ask` decides between `low` and `fine`, and `text` takes the one that ran.
 /// Each of them prints its name and `add`, so what ran is easy to see.
@@ -582,6 +582,8 @@ fn a_saved_result_of_another_kind_does_not_count() {
 #[cfg(unix)]
 #[test]
 fn an_answer_never_changes_a_file_of_the_user() {
+    use common::FREE;
+
     let step = script("ln mine.txt \"$1\"", "");
     let nodes = format!(
         "[nodes.x]\n{FREE}run = [{}, \"{{output}}\"]\ngives = \"choice\"\n",

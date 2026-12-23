@@ -364,8 +364,8 @@ fn crash_message(status: ExitStatus, errors: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::limits::{Limits, SetBy};
-    use crate::run::{Format, Why};
+    use crate::limits::Limits;
+    use crate::run::Format;
 
     /// Stands in for a worker in which one step breaks DuckDB. Several steps at
     /// the same time get no answer then.
@@ -432,6 +432,10 @@ mod tests {
     #[test]
     fn a_job_that_does_not_react_is_ended_and_does_not_start_again() {
         use std::os::unix::fs::PermissionsExt;
+
+        use crate::limits::SetBy;
+        use crate::run::Why;
+
         let folder = tempfile::tempdir().expect("folder");
         let program = folder.path().join("worker");
         let line = |line: &Line| serde_json::to_string(line).expect("text");
