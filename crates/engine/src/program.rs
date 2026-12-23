@@ -1,11 +1,12 @@
 //! Starts a program, waits for it, and stops it with everything it started.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -128,7 +129,18 @@ pub(crate) fn find_outside(project: &Path, name: &str) -> Option<PathBuf> {
 /// The user's list of folders in this variable, without those that are in the project
 /// or lead there. One that is not complete starts wherever a program does, so that is
 /// left out too.
-pub(crate) fn folders_outside(project: &Path, variable: &str) -> Option<OsString> {
+pub(crate) fn folders_outside(project: &Path, variable: &'static str) -> Option<OsString> {
+    // Inside WSL, looking at the folders of Windows takes a quarter of a second, and
+    // a run needs this many times. No step can change the answer.
+    static KNOWN: Mutex<BTreeMap<(PathBuf, &str), Option<OsString>>> = Mutex::new(BTreeMap::new());
+    let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    let folders = known.entry((project.to_owned(), variable));
+    folders
+        .or_insert_with(|| look_outside(project, variable))
+        .clone()
+}
+
+fn look_outside(project: &Path, variable: &str) -> Option<OsString> {
     let value = std::env::var_os(variable)?;
     let folders = std::env::split_paths(&value);
     let folders = folders.filter(|folder| folder.is_absolute() && !is_inside(project, folder));
