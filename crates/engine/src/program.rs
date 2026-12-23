@@ -79,6 +79,8 @@ pub struct Program<'a> {
     pub arguments: &'a [OsString],
     /// Where it starts.
     pub folder: &'a Path,
+    /// Added to `ENVIRONMENT`.
+    pub environment: &'a [(&'a str, OsString)],
     pub stdin: Option<&'a Path>,
     /// Where to keep what it prints. Otherwise that goes to the log too.
     pub stdout: Option<&'a Path>,
@@ -137,6 +139,7 @@ impl Program<'_> {
                 .current_dir(self.folder)
                 .env_clear()
                 .envs(environment)
+                .envs(self.environment.iter().map(|(name, value)| (name, value)))
                 .stdin(stdin)
                 .stdout(stdout)
                 .stderr(log);

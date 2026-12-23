@@ -1,7 +1,7 @@
 //! Runs real nodes in real worker processes. The worker is a command of this
 //! program, so these tests live here and not with the engine.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -16,7 +16,7 @@ use cakrawala_engine::store::Store;
 
 mod common;
 
-use common::{Demo, KEEP_GOING, PROGRAM, duck, only, rows, run_project};
+use common::{Demo, KEEP_GOING, PROGRAM, duck, only, rows, run_project, serve};
 
 fn job(folder: &Path, sql: &str, inputs: &[(&str, Source)]) -> Job {
     Job {
@@ -223,35 +223,6 @@ fn data_that_changes_during_a_run_leaves_no_result() {
     );
     let results = demo.folder.path().join(".cakrawala/results");
     assert_eq!(std::fs::read_dir(results).expect("folder").count(), 0);
-}
-
-/// A small web server for one CSV file. Its content changes with each version.
-fn serve(headers: fn(usize) -> String) -> (String, Arc<AtomicUsize>) {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-    let address = format!("http://{}/t.csv", listener.local_addr().expect("address"));
-    let version = Arc::new(AtomicUsize::new(1));
-    let current = Arc::clone(&version);
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let mut stream = stream.expect("stream");
-            let number = current.load(Ordering::Relaxed);
-            let request: Vec<String> = BufReader::new(stream.try_clone().expect("clone"))
-                .lines()
-                .map_while(Result::ok)
-                .take_while(|line| !line.is_empty())
-                .collect();
-            let body = format!("a\n{number}\n");
-            let head_only = request.first().is_some_and(|line| line.starts_with("HEAD"));
-            let _ = write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n{}\r\n{}",
-                body.len(),
-                headers(number),
-                if head_only { "" } else { &body }
-            );
-        }
-    });
-    (address, version)
 }
 
 #[test]

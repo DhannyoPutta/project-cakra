@@ -142,7 +142,8 @@ fn save(duckdb: &Connection, sql: &str) -> Result<(), Failure> {
 }
 
 /// Parquet has no type for DuckDB's largest whole numbers, which every `sum()`
-/// gives, and would round them. Decimals with 38 digits keep them exact.
+/// gives, and would round them. Nearly always the numbers themselves are small
+/// enough for the usual type. If not, decimals with 38 digits keep them exact.
 fn exact_numbers(duckdb: &Connection, sql: &str) -> Result<String, Failure> {
     let columns: Vec<(String, String)> = duckdb
         .prepare(&format!(
@@ -150,17 +151,29 @@ fn exact_numbers(duckdb: &Connection, sql: &str) -> Result<String, Failure> {
         ))?
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<Result<_, _>>()?;
-    let casts: Vec<String> = columns
+    let casts = columns
         .iter()
         .map(|(column, kind)| {
             let column = column.replace('"', "\"\"");
+            if kind == "HUGEINT" || kind == "UHUGEINT" {
+                let fits: bool = duckdb.query_row(
+                    &format!(
+                        "SELECT count(\"{column}\") = count(TRY_CAST(\"{column}\" AS BIGINT)) FROM ({sql})"
+                    ),
+                    [],
+                    |row| row.get(0),
+                )?;
+                if fits {
+                    return Ok(format!("\"{column}\"::BIGINT AS \"{column}\""));
+                }
+            }
             // Also inside lists and structs, such as `HUGEINT[]`.
             let kind = kind
                 .replace("UHUGEINT", "HUGEINT")
                 .replace("HUGEINT", "DECIMAL(38, 0)");
-            format!("\"{column}\"::{kind} AS \"{column}\"")
+            Ok(format!("\"{column}\"::{kind} AS \"{column}\""))
         })
-        .collect();
+        .collect::<Result<Vec<String>, Failure>>()?;
     Ok(if casts.is_empty() {
         String::new()
     } else {

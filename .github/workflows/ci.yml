@@ -27,7 +27,9 @@ jobs:
       - run: cargo clean -p libduckdb-sys
       - uses: taiki-e/install-action@v2
         with:
-          tool: nextest
+          tool: nextest,uv
+      # For the Python steps. Without it, each test would look for its own.
+      - run: uv python install 3.13
       - run: cargo nextest run --workspace --no-fail-fast
 
   lint:

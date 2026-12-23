@@ -212,6 +212,20 @@ impl Store {
         }
     }
 
+    /// Where the Python packages with this id are, or go. Several steps can use
+    /// the same ones, so there is also a file to lock, with the ending `lock`.
+    pub fn packages(&self, id: &str) -> io::Result<PathBuf> {
+        let folder = std::path::absolute(self.root.join("python"))?;
+        create_private(&self.root)?;
+        fs::create_dir_all(&folder)?;
+        refuse_link(&folder)?;
+        let packages = folder.join(id);
+        for path in [&packages, &packages.with_extension("lock")] {
+            if_exists(refuse_link(path))?;
+        }
+        Ok(packages)
+    }
+
     pub fn draft(&self) -> io::Result<Draft> {
         create_private(&self.root)?;
         for folder in ["drafts", "keys", "results"] {
@@ -436,6 +450,21 @@ mod tests {
             assert!(store.draft().is_err(), "{link:?} is a link");
             let written = fs::read_dir(outside.path()).expect("folder").count();
             assert_eq!(written, 0, "{link:?} is a link");
+        }
+    }
+
+    /// uv would change or empty whatever is behind the link.
+    #[cfg(unix)]
+    #[test]
+    fn shipped_packages_cannot_be_a_link() {
+        for link in ["python", "python/a", "python/a.lock"] {
+            let folder = tempfile::tempdir().expect("folder");
+            let outside = tempfile::tempdir().expect("folder");
+            let store = Store::new(folder.path());
+            let from = store.root.join(link);
+            fs::create_dir_all(from.parent().expect("parent")).expect("create");
+            std::os::unix::fs::symlink(outside.path(), from).expect("link");
+            assert!(store.packages("a").is_err(), "{link:?} is a link");
         }
     }
 

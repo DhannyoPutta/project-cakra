@@ -68,8 +68,10 @@ fn check(folder: &Path) -> bool {
         let (kind, location) = match &node.kind {
             Kind::Data(location) => ("data", location.clone()),
             Kind::Sql(path) => ("sql", path.clone()),
-            Kind::Python(path) => ("python", path.clone()),
-            Kind::Command(command) => ("run", command.run.join(" ")),
+            Kind::Command(command) => match &command.python {
+                Some(python) => ("python", python.code.clone()),
+                None => ("run", command.run.join(" ")),
+            },
         };
         let from = |input: &Input| match &input.output {
             Some(output) => format!("{}.{output}", input.node),

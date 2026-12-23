@@ -3,8 +3,11 @@
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use cakrawala_engine::Problem;
 use cakrawala_engine::duck::Duck;
@@ -151,4 +154,33 @@ pub fn try_node(demo: &Demo, name: &str, stop: &AtomicBool) -> Result<Saved, Pro
     let node = project.nodes.iter().find(|node| node.name == name);
     let node = node.expect("the node");
     run::node(&project, node, &data, &recipe, &demo.store, &duck(), stop)
+}
+
+/// A small web server for one CSV file. Its content changes with each version.
+pub fn serve(headers: fn(usize) -> String) -> (String, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let address = format!("http://{}/t.csv", listener.local_addr().expect("address"));
+    let version = Arc::new(AtomicUsize::new(1));
+    let current = Arc::clone(&version);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.expect("stream");
+            let number = current.load(Ordering::Relaxed);
+            let request: Vec<String> = BufReader::new(stream.try_clone().expect("clone"))
+                .lines()
+                .map_while(Result::ok)
+                .take_while(|line| !line.is_empty())
+                .collect();
+            let body = format!("a\n{number}\n");
+            let head_only = request.first().is_some_and(|line| line.starts_with("HEAD"));
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n{}\r\n{}",
+                body.len(),
+                headers(number),
+                if head_only { "" } else { &body }
+            );
+        }
+    });
+    (address, version)
 }

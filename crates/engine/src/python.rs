@@ -1,0 +1,234 @@
+//! Finds and installs the packages of Python steps, with the program `uv`.
+//!
+//! A project lists its packages in `pyproject.toml`, and `uv.lock` has the exact
+//! versions. Neither is ever changed here.
+
+use std::ffi::OsString;
+use std::fs::{self, File, TryLockError};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::Duration;
+
+use crate::program::{self, Program};
+
+/// Runs inside the packages of a step and calls the user's function.
+pub(crate) const RUNNER: &str = include_str!("step.py");
+
+pub(crate) const PROJECT_FILE: &str = "pyproject.toml";
+pub(crate) const LOCK_FILE: &str = "uv.lock";
+
+/// The oldest Python that understands `RUNNER`.
+const OLDEST: (u32, u32) = (3, 10);
+
+/// Where uv keeps its downloads, for people who moved them. Its other settings
+/// can hold passwords, so they stay out.
+const UV_ENVIRONMENT: &[&str] = &["UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR", "UV_LINK_MODE"];
+
+/// Makes two runs of the same step as equal as Python allows.
+pub(crate) const STEP_ENVIRONMENT: &[(&str, &str)] = &[
+    // Otherwise the order inside a `set` is different each time.
+    ("PYTHONHASHSEED", "0"),
+    ("PYTHONUTF8", "1"),
+    // Charts go to files. Without this, matplotlib can try to open a window.
+    ("MPLBACKEND", "Agg"),
+];
+
+/// The packages a step gets, before they are installed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Packages {
+    /// Changes with every version, but not with packages of other groups.
+    pub hash: String,
+    /// The version of Python itself, such as `3.12.3`.
+    pub version: String,
+    python: PathBuf,
+}
+
+/// What `group` contains, together with the packages that every step gets.
+pub(crate) fn packages(
+    folder: &Path,
+    group: Option<&str>,
+    stop: &AtomicBool,
+) -> Result<Packages, String> {
+    // `locked` refuses a lock file that no longer fits `pyproject.toml`.
+    let mut export = words("export --locked --no-default-groups --no-emit-project --no-header");
+    export.push("--no-annotate".into());
+    export.extend(in_group(group));
+    let list = uv(folder, &export, &[], stop)?;
+    if let Some(line) = list.lines().find(|line| is_local(line)) {
+        return Err(format!(
+            "the package `{}` comes from a folder on this computer, which is not supported yet: a change in it would go unnoticed",
+            line.trim()
+        ));
+    }
+
+    // Without `system`, a `.venv` that happens to be there would be used.
+    let find = |more: &str| {
+        let arguments = words(&format!("python find --system {more}"));
+        uv(folder, &arguments, &[], stop).map(|text| text.trim().to_owned())
+    };
+    let version = find("--show-version")?;
+    let numbers: Vec<u32> = version
+        .split('.')
+        .map_while(|part| part.parse().ok())
+        .collect();
+    if let [major, minor, ..] = numbers[..]
+        && (major, minor) < OLDEST
+    {
+        return Err(format!(
+            "Python {version} is too old: write `requires-python = \">={}.{}\"` in `{PROJECT_FILE}`",
+            OLDEST.0, OLDEST.1
+        ));
+    }
+    Ok(Packages {
+        hash: blake3::hash(list.as_bytes()).to_string(),
+        python: find("")?.into(),
+        version,
+    })
+}
+
+impl Packages {
+    /// A name for the folder with exactly these packages.
+    pub fn id(&self) -> String {
+        let python = self.python.to_string_lossy();
+        blake3::hash(format!("{}\n{python}\n{}", self.hash, self.version).as_bytes()).to_string()
+    }
+
+    /// Installs them in `to`, or checks that they are there, and returns the
+    /// Python program inside.
+    pub fn install(
+        &self,
+        folder: &Path,
+        group: Option<&str>,
+        to: &Path,
+        stop: &AtomicBool,
+    ) -> Result<PathBuf, String> {
+        let mut sync = words("sync --locked --no-default-groups --no-install-project --python");
+        sync.push(self.python.clone().into());
+        sync.extend(in_group(group));
+        let place = [("UV_PROJECT_ENVIRONMENT", to.as_os_str().to_owned())];
+        let program = to.join(match cfg!(windows) {
+            true => "Scripts/python.exe",
+            false => "bin/python",
+        });
+
+        // Without the lock, a folder that another step is still filling would
+        // look like one that was left half done.
+        let _lock = lock(&to.with_extension("lock"), stop)?;
+        // uv refuses to work in a folder that was left half done.
+        if to.exists() && !(program.exists() && to.join("pyvenv.cfg").exists()) {
+            fs::remove_dir_all(to)
+                .map_err(|error| format!("could not clear half installed packages: {error}"))?;
+        }
+        uv(folder, &sync, &place, stop)?;
+        Ok(program)
+    }
+}
+
+/// Waits until no other step or Cakrawala has this file locked.
+fn lock(path: &Path, stop: &AtomicBool) -> Result<File, String> {
+    let problem = |error| format!("could not lock `{}`: {error}", path.display());
+    let file = File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .map_err(problem)?;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(TryLockError::WouldBlock) if stop.load(Ordering::Relaxed) => {
+                return Err("stopped".to_owned());
+            }
+            Err(TryLockError::WouldBlock) => thread::sleep(Duration::from_millis(20)),
+            Err(TryLockError::Error(error)) => return Err(problem(error)),
+        }
+    }
+}
+
+/// Whether two names mean the same group: `My-Charts` is also `my_charts`.
+pub(crate) fn same_group(a: &str, b: &str) -> bool {
+    let words = |name: &str| -> Vec<String> {
+        let words = name.split(['-', '_', '.']).filter(|word| !word.is_empty());
+        words.map(str::to_lowercase).collect()
+    };
+    words(a) == words(b)
+}
+
+/// Runs uv in the project and returns what it prints.
+fn uv(
+    folder: &Path,
+    arguments: &[OsString],
+    environment: &[(&str, OsString)],
+    stop: &AtomicBool,
+) -> Result<String, String> {
+    let path = program::find(folder, "uv").map_err(|_| {
+        "Python steps need the program `uv`, which is not installed on this computer: see https://docs.astral.sh/uv".to_owned()
+    })?;
+    let output = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let printed = output.path().join("printed");
+    let mut all = words("--quiet --no-progress");
+    all.extend_from_slice(arguments);
+    let mut environment = environment.to_vec();
+    environment.extend(
+        UV_ENVIRONMENT
+            .iter()
+            .filter_map(|name| Some((*name, std::env::var_os(name)?))),
+    );
+    Program {
+        path: &path,
+        arguments: &all,
+        folder,
+        environment: &environment,
+        stdin: None,
+        stdout: Some(&printed),
+        log: &output.path().join("log"),
+    }
+    .run(stop)
+    .map_err(|message| match &message[..] {
+        "stopped" => message,
+        _ => format!("`uv` could not prepare the Python packages: {message}"),
+    })?;
+    fs::read_to_string(&printed).map_err(|error| format!("could not read what uv printed: {error}"))
+}
+
+fn words(text: &str) -> Vec<OsString> {
+    text.split_whitespace().map(Into::into).collect()
+}
+
+fn in_group(group: Option<&str>) -> Vec<OsString> {
+    group.map_or_else(Vec::new, |group| vec!["--group".into(), group.into()])
+}
+
+/// Whether a line of uv's list names a folder or file and not a fixed version.
+fn is_local(line: &str) -> bool {
+    let is_package = !line.starts_with([' ', '#']) && !line.trim().is_empty();
+    let from = line.split_once(" @ ").map(|(_, from)| from);
+    let is_fixed = match from {
+        Some(from) => from.starts_with("git+") || from.starts_with("http"),
+        None => line.contains("=="),
+    };
+    is_package && !is_fixed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packages_without_a_fixed_version_are_recognised() {
+        for line in [
+            "polars==2.2.0 \\",
+            "    --hash=sha256:89",
+            "colorama==0.4.6 ; sys_platform == 'win32' \\",
+            "tool @ git+https://example.com/tool@0a1b",
+            "tool @ https://example.com/tool.whl \\",
+            "",
+        ] {
+            assert!(!is_local(line), "{line}");
+        }
+        for line in ["-e ./lib", "./lib", "tool @ file:///home/me/tool.whl"] {
+            assert!(is_local(line), "{line}");
+        }
+    }
+}

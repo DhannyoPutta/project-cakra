@@ -49,6 +49,8 @@ impl Run<'_> {
         let mut shared = self.shared(command, input)?;
         let given = self.given(command, Some(input), draft)?;
         shared.extend(self.converted(input, draft)?);
+        // They were fetched just now, once for all files.
+        self.data_is_as_in_the_recipe(recipe::is_remote)?;
         let saved = self.saved_inputs(Some(input))?;
         // The folder itself is looked at once at the end, because it can be long.
         let folder = self.saved_inputs(None)?;
@@ -83,7 +85,7 @@ impl Run<'_> {
         if let Some(name) = damaged {
             return Err(format!(
                 "`{}` changed its input `{name}`; let it work on a copy",
-                command.run[0]
+                command.name()
             ));
         }
 
@@ -165,7 +167,9 @@ impl Run<'_> {
     fn shared(&self, command: &Command, each: &str) -> Result<Vec<Shared>, String> {
         let mut shared = Vec::new();
         for input in self.node.inputs.iter().filter(|input| input.name != each) {
-            if let Some(location) = self.project.data_location(input) {
+            if let Some(location) = self.project.data_location(input)
+                && !recipe::is_remote(location)
+            {
                 let look = self.data.found(&input.node)?.look.clone();
                 shared.push(Shared {
                     name: input.name.clone(),

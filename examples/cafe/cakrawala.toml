@@ -1,0 +1,33 @@
+# A café wants to know how many cups it will sell next week. SQL adds up the
+# days, Python predicts and draws. Needs uv, which installs the packages in
+# `pyproject.toml`.
+
+[project]
+name = "cafe"
+format = 1
+
+[nodes.sales]
+data = "data/sales.csv"
+
+[nodes.daily]
+code = "nodes/daily.sql"
+inputs = ["sales"]
+
+# A Python file with a function `run`. Its parameters are named after the inputs,
+# the settings and, if it writes a file itself, the results.
+[nodes.forecast]
+code = "nodes/forecast.py"
+inputs = ["daily"]
+settings = { days = 7 }
+gives = { cups = "parquet", busiest = "value" }
+
+# `packages` adds the group `charts` from `pyproject.toml`, only for this step.
+[nodes.chart]
+code = "nodes/chart.py"
+inputs = { daily = "daily", forecast = "forecast.cups", busiest = "forecast.busiest" }
+packages = "charts"
+gives = { picture = "png" }
+
+[nodes.shopping]
+code = "nodes/shopping.sql"
+inputs = { forecast = "forecast.cups" }

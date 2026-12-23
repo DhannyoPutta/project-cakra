@@ -8,6 +8,7 @@ mod manifest;
 mod problem;
 mod program;
 pub mod project;
+mod python;
 pub mod recipe;
 pub mod run;
 mod sql;

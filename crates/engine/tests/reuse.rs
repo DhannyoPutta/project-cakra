@@ -112,7 +112,7 @@ fn every_system_gives_the_example_the_same_key() {
     let recipe = recipes(&folder)["by_zone"].clone().expect("a recipe");
     assert_eq!(
         recipe.key().to_string(),
-        "8062c48fc4c238eaf2df39e7035a7fd73a561413af6a6c2b89c85272de3c0c59"
+        "a2d377312b2b5ba8e365366feac3ff15904043d697c9a691df48438a8b8350f3"
     );
 }
 
@@ -211,18 +211,15 @@ fn nodes_after_a_random_one_follow_its_saved_result() {
 fn what_cannot_be_pinned_down_has_a_reason_and_no_key() {
     let demo = Demo::new(
         "[nodes.far]\ndata = \"https://example.invalid/a.parquet\"\n\
-         [nodes.model]\ncode = \"model.py\"\n\
+         [nodes.model]\nrun = [\"cakrawala-no-such-program\"]\ngives = \"csv\"\n\
          [nodes.join]\ncode = \"join.sql\"\ninputs = [\"far\", \"model\"]\n",
-        &[
-            ("model.py", "print(1)"),
-            ("join.sql", "SELECT * FROM far, model"),
-        ],
+        &[("join.sql", "SELECT * FROM far, model")],
     );
     let keys = demo.keys();
     assert_eq!(keys["far"], "far: no such server");
     assert_eq!(
         keys["model"],
-        "model: Python environments are not tracked yet"
+        "model: the program `cakrawala-no-such-program` is not installed on this computer"
     );
     assert_eq!(keys["join"], keys["far"]);
 }

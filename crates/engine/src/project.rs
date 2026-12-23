@@ -3,10 +3,11 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use crate::command::{Command, OUTPUT, TABLE_FORMATS, Type};
+use crate::command::{Command, OUTPUT, Python, TABLE_FORMATS, Type};
 use crate::graph;
 use crate::manifest::{self, FILE};
 use crate::problem::{Problem, line_at};
+use crate::python::{LOCK_FILE, PROJECT_FILE, same_group};
 use crate::recipe;
 use crate::sql;
 
@@ -33,7 +34,7 @@ pub struct Project {
     pub nodes: Vec<Node>,
     /// The number of nodes on the longest chain.
     pub depth: usize,
-    /// The code of each SQL and Python node, by node name.
+    /// The code of each SQL node, by node name.
     pub code: BTreeMap<String, Code>,
     pub duckdb_version: String,
     /// What each node gives.
@@ -63,7 +64,6 @@ pub struct Code {
     pub text: String,
     /// What can make the result differ between two runs, such as `random()`.
     /// The result must then be saved and shared, not worked out twice.
-    /// Always empty for Python, which is not inspected.
     pub varies: Vec<String>,
 }
 
@@ -100,9 +100,13 @@ pub fn load(folder: &Path) -> Result<Project, Vec<Problem>> {
             }
             Kind::Command(command) => {
                 check_command_files(folder, node, command, &mut problems);
+                if let Some(python) = &command.python {
+                    check_code_file(folder, node, &python.code, &mut problems);
+                    check_packages(folder, node, python, &mut problems);
+                }
                 (command.outputs(), None)
             }
-            Kind::Python(path) | Kind::Sql(path) => (single(Type::Table), Some(path)),
+            Kind::Sql(path) => (single(Type::Table), Some(path)),
         };
         outputs.insert(node.name.clone(), gives);
         let Some(path) = path else {
@@ -156,6 +160,32 @@ fn check_names(nodes: &[Node], parser: &sql::Parser, problems: &mut Vec<Problem>
                 node.name
             ),
         ));
+    }
+    for node in nodes {
+        let Kind::Command(Command {
+            python: Some(_),
+            settings,
+            gives,
+            ..
+        }) = &node.kind
+        else {
+            continue;
+        };
+        let inputs = node.inputs.iter().map(|input| &input.name);
+        for name in inputs.chain(settings.keys()).chain(gives.keys()) {
+            // The names of nodes are checked above.
+            let is_node = nodes.iter().any(|node| node.name == *name);
+            if PYTHON_WORDS.contains(&&name[..]) && !is_node {
+                problems.push(Problem::new(
+                    FILE,
+                    node.line,
+                    format!(
+                        "node `{}` cannot use the name `{name}`: Python reserves the word",
+                        node.name
+                    ),
+                ));
+            }
+        }
     }
     // An input can have a name of its own, and SQL uses that as a table.
     for node in nodes
@@ -261,6 +291,48 @@ fn check_code_file(
     };
     problems.push(Problem::new(FILE, node.line, message));
     None
+}
+
+/// Whether the packages of a Python step are written down.
+fn check_packages(folder: &Path, node: &Node, python: &Python, problems: &mut Vec<Problem>) {
+    let mut report = |file: &str, message: String| {
+        problems.push(Problem::new(file, None, message));
+    };
+    let name = &node.name;
+    let Ok(text) = std::fs::read_to_string(folder.join(PROJECT_FILE)) else {
+        report(
+            PROJECT_FILE,
+            format!(
+                "node `{name}` is Python, so the project needs this file with its packages: run `uv init --bare` and then for example `uv add polars`"
+            ),
+        );
+        return;
+    };
+    if !folder.join(LOCK_FILE).is_file() {
+        report(
+            LOCK_FILE,
+            format!(
+                "node `{name}` needs this file with the exact versions of its packages: run `uv lock`"
+            ),
+        );
+    }
+    if let Some(group) = &python.packages {
+        let found = text.parse::<toml_edit::DocumentMut>();
+        // A file with mistakes in it is reported by uv.
+        let known = found.map_or(true, |found| {
+            let groups = found.get("dependency-groups");
+            let groups = groups.and_then(|groups| groups.as_table_like());
+            groups.is_some_and(|groups| groups.iter().any(|(name, _)| same_group(name, group)))
+        });
+        if !known {
+            report(
+                PROJECT_FILE,
+                format!(
+                    "node `{name}` asks for the packages `{group}`, but `[dependency-groups]` has no `{group}`"
+                ),
+            );
+        }
+    }
 }
 
 /// The inputs in the manifest and the tables in the SQL must be the same set.
@@ -385,7 +457,7 @@ fn check_type(nodes: &[Node], node: &Node, input: &Input, kind: &Type) -> Result
     let name = &input.name;
     let what = kind.describe();
     match &node.kind {
-        Kind::Data(_) | Kind::Python(_) => Ok(()),
+        Kind::Data(_) => Ok(()),
         Kind::Sql(_) if kind.is_table() => Ok(()),
         Kind::Sql(_) => Err(format!("reads `{name}` as a table, but it is {what}")),
         Kind::Command(command) => {
@@ -393,7 +465,8 @@ fn check_type(nodes: &[Node], node: &Node, input: &Input, kind: &Type) -> Result
                 source.name == input.node
                     && matches!(&source.kind, Kind::Data(location) if recipe::is_remote(location))
             });
-            if is_remote {
+            // DuckDB fetches tables for Python, because it writes them out anyway.
+            if is_remote && !(command.python.is_some() && kind.is_table()) {
                 return Err(format!(
                     "cannot read the web address of `{name}`; download it with a `run` step first"
                 ));

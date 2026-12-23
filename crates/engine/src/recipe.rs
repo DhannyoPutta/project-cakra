@@ -14,12 +14,13 @@ use crate::command::{Command, Type};
 use crate::files::{self, Belongs, Look, Tree};
 use crate::program;
 use crate::project::{Input, Kind, Node, Project};
+use crate::python::{self, Packages};
 use crate::run::Engine;
 use crate::store::Store;
 
 /// Raise this when the same parts start to mean something else, for example
 /// when SQL runs with different settings. Every node then runs again.
-const VERSION: &str = "1";
+const VERSION: &str = "2";
 
 /// The DuckDB that makes one table out of the results of `for_each`. A single
 /// run has nothing to do with it.
@@ -107,7 +108,11 @@ pub struct Unknown {
 
 /// What the data files contain. Look once at the start of a run and use it for
 /// every node, so that all of them agree on which data they are about.
-pub struct Data(BTreeMap<String, Result<Found, String>>);
+pub struct Data {
+    data: BTreeMap<String, Result<Found, String>>,
+    /// By the name of the group in `pyproject.toml`.
+    packages: BTreeMap<Option<String>, Result<Packages, String>>,
+}
 
 /// One data file or folder.
 pub(crate) struct Found {
@@ -129,7 +134,23 @@ impl Data {
             )),
             _ => None,
         };
-        Self(project.nodes.iter().filter_map(look).collect())
+        let mut packages = BTreeMap::new();
+        for node in &project.nodes {
+            if let Kind::Command(Command {
+                python: Some(python),
+                ..
+            }) = &node.kind
+            {
+                let group = &python.packages;
+                packages
+                    .entry(group.clone())
+                    .or_insert_with(|| python::packages(&project.folder, group.as_deref(), stop));
+            }
+        }
+        Self {
+            data: project.nodes.iter().filter_map(look).collect(),
+            packages,
+        }
     }
 
     /// The recipe of a data node, or why its data cannot be read.
@@ -138,9 +159,17 @@ impl Data {
     }
 
     pub(crate) fn found(&self, node: &str) -> Result<&Found, String> {
-        match self.0.get(node) {
+        match self.data.get(node) {
             Some(found) => found.as_ref().map_err(Clone::clone),
             None => Err(format!("`{node}` was added after the run started")),
+        }
+    }
+
+    /// The packages of a Python step.
+    pub(crate) fn packages(&self, group: &Option<String>) -> Result<&Packages, String> {
+        match self.packages.get(group) {
+            Some(packages) => packages.as_ref().map_err(Clone::clone),
+            None => Err("this step was added after the run started".to_owned()),
         }
     }
 }
@@ -160,9 +189,6 @@ pub fn recipes(
         };
         let recipe = match &node.kind {
             Kind::Data(_) => data.recipe(&node.name).cloned().map_err(unknown),
-            Kind::Python(_) => Err(unknown(
-                "Python environments are not tracked yet".to_owned(),
-            )),
             Kind::Sql(_) => {
                 let code = blake3::hash(project.code[&node.name].text.as_bytes());
                 let recipe = Recipe::new([
@@ -172,7 +198,7 @@ pub fn recipes(
                 ]);
                 with_inputs(recipe, project, node, &recipes, store)?
             }
-            Kind::Command(command) => match self::command(&project.folder, command) {
+            Kind::Command(command) => match self::command(&project.folder, command, data) {
                 Ok(mut recipe) => {
                     let joins = |kind: &Type| *kind == Type::Table;
                     if command.for_each.is_some() && command.outputs().values().any(joins) {
@@ -248,16 +274,39 @@ pub(crate) fn data_file(
     })
 }
 
-fn command(folder: &Path, command: &Command) -> Result<Recipe, String> {
-    let program = program::find(folder, &command.run[0])?;
-    let program = files::hash(&program, Belongs::ToUser).map_err(|error| error.to_string())?;
-    let mut recipe = Recipe::new([
-        ("kind", "command".to_owned()),
-        ("program", program),
-        ("run", serde_json::json!(command.run).to_string()),
-    ]);
+fn command(folder: &Path, command: &Command, data: &Data) -> Result<Recipe, String> {
+    let mut recipe = match &command.python {
+        None => {
+            let program = program::find(folder, &command.run[0])?;
+            let program =
+                files::hash(&program, Belongs::ToUser).map_err(|error| error.to_string())?;
+            Recipe::new([
+                ("kind", "command".to_owned()),
+                ("program", program),
+                ("run", serde_json::json!(command.run).to_string()),
+            ])
+        }
+        Some(step) => {
+            let packages = data.packages(&step.packages)?;
+            Recipe::new([
+                ("kind", "python".to_owned()),
+                ("code", step.code.clone()),
+                ("packages", packages.hash.clone()),
+                ("python", packages.version.clone()),
+                (
+                    "runner",
+                    blake3::hash(python::RUNNER.as_bytes()).to_string(),
+                ),
+            ])
+        }
+    };
     for (name, value) in &command.settings {
-        recipe.add(&format!("setting {name}"), value.clone());
+        let text = match command.python {
+            // `80` and `"80"` are different things there.
+            Some(_) => format!("{} {}", value.kind, value.text),
+            None => value.text.clone(),
+        };
+        recipe.add(&format!("setting {name}"), text);
     }
     for (name, kind) in &command.gives {
         recipe.add(&format!("gives {name}"), kind.clone().into());
@@ -271,7 +320,8 @@ fn command(folder: &Path, command: &Command) -> Result<Recipe, String> {
     Ok(recipe)
 }
 
-/// The project files a command reads, and a hash of each: everything in `uses`,
+/// The project files a command reads, and a hash of each: its Python file,
+/// everything in `uses`,
 /// and every argument that is the path of a file, also after a `=`.
 pub(crate) fn command_files(
     folder: &Path,
@@ -283,6 +333,7 @@ pub(crate) fn command_files(
     });
     let named = named.filter(|path| Path::new(path).is_relative() && folder.join(path).is_file());
     named
+        .chain(command.python.iter().map(|python| python.code.clone()))
         .chain(command.uses.iter().cloned())
         .map(|path| {
             let hash = files::hash(&folder.join(&path), Belongs::ToUser);
@@ -323,7 +374,9 @@ fn with_inputs(
             value = format!("{}: {}", String::from(kind.clone()), result.identity);
         }
         recipe.add(&format!("input {}", input.name), value);
-        if matches!(&node.kind, Kind::Command(command) if command.converts(&input.name, kind)) {
+        let is_remote = project.data_location(input).is_some_and(is_remote);
+        if matches!(&node.kind, Kind::Command(command) if is_remote || command.converts(&input.name, kind))
+        {
             recipe.add("duckdb", project.duckdb_version.clone());
         }
         if let (Kind::Command(_), Some(location)) = (&node.kind, project.data_location(input)) {

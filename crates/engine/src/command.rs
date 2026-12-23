@@ -10,10 +10,12 @@ pub const OUTPUT: &str = "output";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Command {
-    /// The program and its arguments, as written.
+    /// The program and its arguments, as written. Empty for a Python step.
     pub run: Vec<String>,
+    /// The file, if this is a Python step. It gets everything by name.
+    pub python: Option<Python>,
     /// Values typed into the project file, by name.
-    pub settings: BTreeMap<String, String>,
+    pub settings: BTreeMap<String, Setting>,
     /// What one run gives.
     pub gives: BTreeMap<String, Type>,
     /// The input that is a folder, if the step runs once for each file in it.
@@ -24,7 +26,31 @@ pub struct Command {
     pub reuse: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Python {
+    /// A file with a function called `run`.
+    pub code: String,
+    /// The group in `pyproject.toml` with the extra packages it needs.
+    pub packages: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Setting {
+    /// As typed, because `1e-5` and `0.00001` differ to some programs.
+    pub text: String,
+    /// `text`, `integer`, `float` or `boolean`. Only Python can tell them apart.
+    pub kind: &'static str,
+}
+
 impl Command {
+    /// What to call it in messages.
+    pub fn name(&self) -> &str {
+        match &self.python {
+            Some(python) => &python.code,
+            None => &self.run[0],
+        }
+    }
+
     /// What the next steps get. The results of many runs are put together.
     pub fn outputs(&self) -> BTreeMap<String, Type> {
         let together = |kind: &Type| match kind {
@@ -52,7 +78,21 @@ impl Command {
     }
 
     pub fn is_mentioned(&self, name: &str) -> bool {
-        self.mentions().any(|mention| mention.name == name)
+        self.python.is_some() || self.mentions().any(|mention| mention.name == name)
+    }
+
+    /// The formats in which this input is needed. `None` is the usual one.
+    pub fn formats(&self, input: &str) -> Vec<Option<&str>> {
+        if self.python.is_some() {
+            // CSV has no types, and Python would guess them again.
+            return vec![Some("parquet")];
+        }
+        let mentions = self.mentions().filter(|mention| mention.name == input);
+        let formats: Vec<_> = mentions.map(|mention| mention.format).collect();
+        match formats[..] {
+            [] => vec![None],
+            _ => formats,
+        }
     }
 
     /// The arguments with the settings filled in, and the rest as written.
@@ -63,7 +103,7 @@ impl Command {
                 match part {
                     Part::Text(text) => filled.push_str(text),
                     Part::Mention(Mention { name, .. }) => match self.settings.get(name) {
-                        Some(value) => filled.push_str(value),
+                        Some(value) => filled.push_str(&value.text),
                         None => filled.push_str(&format!("{{{name}}}")),
                     },
                 }
@@ -75,10 +115,7 @@ impl Command {
     /// Whether DuckDB has to write this input out in another format first.
     pub fn converts(&self, input: &str, kind: &Type) -> bool {
         let is_other = |format: Option<&str>| *kind != Type::File(table_format(format).to_owned());
-        let mut mentions = self.mentions().filter(|mention| mention.name == input);
-        kind.is_table()
-            && (mentions.any(|mention| is_other(mention.format))
-                || !self.is_mentioned(input) && is_other(None))
+        kind.is_table() && self.formats(input).into_iter().any(is_other)
     }
 }
 

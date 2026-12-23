@@ -1,0 +1,282 @@
+"""Runs one Python step. Cakrawala starts this file inside the packages of the
+step, with the path of a job file as its only argument.
+
+The user's file never imports this one, so it works without Cakrawala too."""
+
+import importlib
+import importlib.machinery
+import importlib.util
+import inspect
+import json
+import shutil
+import sys
+import traceback
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+
+
+# What can become a `value`, written the way Python prints it.
+VALUES = (str, int, float, Decimal, date)
+
+
+class Mistake(Exception):
+    """Something to correct in the step. Shown without a traceback."""
+
+
+def main(job):
+    project = Path.cwd()
+    code = project / job["code"]
+    # The folder of this file comes first by default, and is of no use to the step.
+    # The folder of the step comes last, so that a file there cannot replace a package.
+    del sys.path[0]
+    sys.path.append(str(code.parent))
+    ignore_compiled(project)
+
+    found = importlib.util.find_spec(code.stem)
+    if found is None or not found.has_location or not Path(found.origin).samefile(code):
+        raise Mistake(f"`{code.name}` has the same name as a Python package: rename the file")
+    run = getattr(importlib.import_module(code.stem), "run", None)
+    if not callable(run):
+        raise Mistake("it needs a function called `run`")
+    check_files(project, job)
+
+    arguments, paths = fill(run, job)
+    returned = run(**arguments)
+    save(returned, {name: to for name, to in job["gives"].items() if name not in paths})
+    # Again, because a function can import files too.
+    check_files(project, job)
+
+
+def ignore_compiled(project):
+    """Makes Python read the source of the project's own files. In `__pycache__` it
+    would accept an older version that has the same size and time."""
+    look = importlib.machinery.SourceFileLoader.path_stats
+
+    def path_stats(self, path):
+        if is_own(Path(path), project):
+            # Python then takes the source, without a further check.
+            raise OSError("not looked up")
+        return look(self, path)
+
+    importlib.machinery.SourceFileLoader.path_stats = path_stats
+
+
+def is_own(file, project):
+    """Whether this is a file of the project, and not of an installed package."""
+    return file.is_relative_to(project) and not file.is_relative_to(project / ".cakrawala")
+
+
+def fill(run, job):
+    """The arguments for `run`, and the names of the results that it writes itself."""
+    try:
+        parameters = inspect.signature(run, eval_str=True).parameters
+    except Exception as error:
+        raise Mistake(f"could not read the parameters of `run`: {error}") from error
+    inputs, settings, gives = job["inputs"], job["settings"], job["gives"]
+    arguments, paths = {}, set()
+    for name, parameter in parameters.items():
+        kind = parameter.annotation
+        if parameter.kind in (parameter.VAR_POSITIONAL, parameter.VAR_KEYWORD):
+            continue
+        if parameter.kind == parameter.POSITIONAL_ONLY:
+            raise Mistake("`run` cannot have a `/` in its parameters")
+        if name in inputs:
+            arguments[name] = read(name, inputs[name], kind)
+        elif name in settings:
+            arguments[name] = setting(settings[name])
+        elif name in gives:
+            arguments[name] = Path(gives[name]["path"])
+            paths.add(name)
+        elif parameter.default is parameter.empty:
+            raise Mistake(
+                f"`run` takes `{name}`, which is not an input, a setting or a result of this step"
+            )
+    for name in [*inputs, *settings]:
+        if name not in arguments:
+            raise Mistake(f"`run` does not take `{name}`, which this step gives it")
+    return arguments, paths
+
+
+def setting(given):
+    text = given["text"]
+    match given["kind"]:
+        case "integer":
+            return int(text)
+        case "float":
+            return float(text)
+        case "boolean":
+            return text == "true"
+    return text
+
+
+def read(name, given, kind):
+    if given["kind"] == "table":
+        return read_table(name, given["path"], kind)
+    if given["kind"] == "value":
+        return read_value(name, given["path"], kind)
+    return given["path"] if kind is str else Path(given["path"])
+
+
+def read_value(name, text, kind):
+    if kind is bool:
+        if text.lower() in ("true", "false"):
+            return text.lower() == "true"
+    elif kind in (int, float):
+        try:
+            return kind(text)
+        except ValueError:
+            pass
+    else:
+        return text
+    raise Mistake(f"`{name}` is `{text}`, which is not {kind.__name__}")
+
+
+def read_table(name, path, kind):
+    if kind is Path:
+        return Path(path)
+    package = "polars" if kind is inspect.Parameter.empty else kind.__module__.split(".")[0]
+    what = "DataFrame" if kind is inspect.Parameter.empty else getattr(kind, "__name__", "")
+    try:
+        match package, what:
+            case "polars", "DataFrame":
+                import polars
+
+                return polars.read_parquet(path, glob=False)
+            case "polars", "LazyFrame":
+                import polars
+
+                return polars.scan_parquet(path, glob=False)
+            case "pandas", "DataFrame":
+                import pandas
+
+                return pandas.read_parquet(path)
+            case "pyarrow", "Table":
+                import pyarrow.parquet
+
+                return pyarrow.parquet.read_table(path)
+    except ImportError as error:
+        missing = "pyarrow" if package == "pandas" else package
+        raise Mistake(
+            f"`{name}` is a table, which needs the package `{missing}`: run `uv add {missing}`"
+        ) from error
+    raise Mistake(
+        f"`{name}` is a table: its type can be `pl.DataFrame`, `pl.LazyFrame`, `pd.DataFrame`, `pa.Table` or `Path`"
+    )
+
+
+def save(returned, gives):
+    if not gives:
+        if returned is not None:
+            raise Mistake("`run` returned something, but writes all its results itself")
+        return
+    names = " and ".join(f"`{name}`" for name in gives)
+    if isinstance(returned, dict) and set(returned) == set(gives):
+        results = returned
+    elif len(gives) == 1 and not isinstance(returned, dict):
+        results = {name: returned for name in gives}
+    else:
+        got = f"a dict with {list(returned)}" if isinstance(returned, dict) else type(returned).__name__
+        raise Mistake(f"`run` must return a dict with {names}, but returned {got}")
+    for name, value in results.items():
+        if value is None:
+            raise Mistake(
+                f"there is no result `{name}`: return it, or take a parameter `{name}` and write to that path"
+            )
+        write(name, value, gives[name])
+
+
+def write(name, value, given):
+    kind, path = given["kind"], given["path"]
+    if kind == "table":
+        write_table(name, value, path)
+    elif kind == "value" and isinstance(one := plain(value), VALUES):
+        text = str(one).lower() if isinstance(one, bool) else str(one)
+        Path(path).write_text(text, encoding="utf-8")
+    elif kind == "file" and isinstance(value, bytes):
+        Path(path).write_bytes(value)
+    elif kind == "file" and isinstance(value, str):
+        Path(path).write_text(value, encoding="utf-8", newline="")
+    elif kind == "file" and isinstance(value, Path):
+        shutil.copyfile(value, path)
+    else:
+        raise Mistake(
+            f"`{name}` cannot be made from {type(value).__name__}: take a parameter `{name}` and write to that path"
+        )
+
+
+def plain(value):
+    """The number, text or date inside something of NumPy, Polars or pandas."""
+    if not hasattr(value, "item"):
+        return value
+    if type(value).__name__ in ("datetime64", "timedelta64") and value.dtype != "datetime64[D]":
+        # With nanoseconds, `item` gives a count of those instead of a date.
+        value = value.astype(f"{value.dtype.kind}8[us]")
+    try:
+        return value.item()
+    except ValueError:
+        # There is more than one thing inside.
+        return None
+
+
+def write_table(name, value, path):
+    package, what = type(value).__module__.split(".")[0], type(value).__name__
+    csv = path.endswith(".csv")
+    match package, what:
+        case "polars", "DataFrame":
+            value.write_csv(path) if csv else value.write_parquet(path)
+        case "polars", "LazyFrame":
+            value.sink_csv(path) if csv else value.sink_parquet(path)
+        case "pandas", "DataFrame":
+            # `groupby` moves columns into the index, and `describe` puts labels
+            # there. Numbers without a name only count the rows, so they are not data.
+            index = value.index
+            if any(label is not None for label in index.names) or index.dtype.kind not in "iu":
+                value = value.reset_index()
+            value.to_csv(path, index=False) if csv else value.to_parquet(path, index=False)
+        case "pyarrow", "Table":
+            import pyarrow.csv
+            import pyarrow.parquet
+
+            if csv:
+                pyarrow.csv.write_csv(value, path)
+            else:
+                pyarrow.parquet.write_table(value, path)
+        case _:
+            raise Mistake(f"`{name}` must be a table from Polars, pandas or Arrow, but is {what}")
+
+
+def check_files(project, job):
+    """A file that nobody declared could change without the step running again."""
+    project = project.resolve()
+    declared = [(project / path).resolve() for path in [job["code"], *job["uses"]]]
+    for module in list(sys.modules.values()):
+        file = getattr(module, "__file__", None)
+        # Python always gives the full path. PyTorch makes up names without one.
+        if not file or not Path(file).is_absolute():
+            continue
+        file = Path(file).resolve()
+        if not is_own(file, project) or any(file.is_relative_to(path) for path in declared):
+            continue
+        name = file.relative_to(project).as_posix()
+        raise Mistake(f'it imports `{name}`, so the step needs `uses = ["{name}"]`')
+
+
+def explain(error, project):
+    """What went wrong, and the user's own lines that led there. The lines inside
+    packages would only hide those."""
+    lines = []
+    for frame in traceback.extract_tb(error.__traceback__):
+        if is_own(Path(frame.filename), project):
+            lines += traceback.format_list([frame])
+    lines += traceback.format_exception_only(type(error), error)
+    return "".join(lines).replace(str(project / "x")[:-1], "")
+
+
+if __name__ == "__main__":
+    try:
+        main(json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")))
+    except Mistake as mistake:
+        sys.exit(str(mistake))
+    except Exception as error:
+        sys.exit(explain(error, Path.cwd()))

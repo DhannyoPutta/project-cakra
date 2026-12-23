@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use toml_edit::{Document, Item, TableLike, Value};
 
-use crate::command::{Command, OUTPUT, Part, Type, is_valid_name, parts};
+use crate::command::{Command, OUTPUT, Part, Python, Setting, Type, is_valid_name, parts};
 use crate::problem::{Problem, line_at};
 
 pub const FILE: &str = "cakrawala.toml";
@@ -34,7 +34,6 @@ pub enum Kind {
     /// A file or URL that is read as it is.
     Data(String),
     Sql(String),
-    Python(String),
     Command(Command),
 }
 
@@ -56,8 +55,8 @@ pub struct After {
     pub line: usize,
 }
 
-/// Settings that only make sense together with `run`.
-const COMMAND_ONLY: &[&str] = &["for_each", "settings", "gives", "uses", "reuse"];
+/// Settings that only make sense together with `run` or a Python file.
+const COMMAND_ONLY: &[&str] = &["for_each", "settings", "gives", "uses", "reuse", "packages"];
 
 /// Returns whatever could be understood, plus every problem found on the way.
 pub fn parse(text: &str) -> (Manifest, Vec<Problem>) {
@@ -145,7 +144,7 @@ impl Reader<'_> {
             table,
             &[
                 "data", "code", "run", "inputs", "for_each", "settings", "gives", "uses", "after",
-                "reuse",
+                "reuse", "packages",
             ],
             &format!("in node `{name}`"),
         );
@@ -158,12 +157,16 @@ impl Reader<'_> {
             .get("after")
             .map(|item| self.after(name, item))
             .unwrap_or_default();
-        if !table.contains_key("run") {
+        let code = table.get("code").and_then(Item::as_str);
+        let is_python = code.is_some_and(|path| path.ends_with(".py"));
+        if !table.contains_key("run") && !is_python {
             for setting in COMMAND_ONLY {
                 if let Some((key, _)) = table.get_key_value(setting) {
                     self.report(
                         key.span(),
-                        format!("node `{name}` has `{setting}`, which needs `run`"),
+                        format!(
+                            "node `{name}` has `{setting}`, which needs `run` or a Python file"
+                        ),
                     );
                 }
             }
@@ -185,7 +188,14 @@ impl Reader<'_> {
                 let path = self.text(code, "`code`")?;
                 match path.rsplit_once('.').map(|(_, extension)| extension) {
                     Some("sql") => Kind::Sql(path),
-                    Some("py") => Kind::Python(path),
+                    Some("py") => {
+                        let packages = table.get("packages");
+                        let python = Python {
+                            code: path,
+                            packages: packages.and_then(|item| self.text(item, "`packages`")),
+                        };
+                        Kind::Command(self.command(name, table, code, Some(python), &inputs)?)
+                    }
                     _ => {
                         self.report(
                             code.span(),
@@ -197,7 +207,15 @@ impl Reader<'_> {
                     }
                 }
             }
-            (None, None, Some(run)) => Kind::Command(self.command(name, table, run, &inputs)?),
+            (None, None, Some(run)) => {
+                if let Some((key, _)) = table.get_key_value("packages") {
+                    self.report(
+                        key.span(),
+                        format!("node `{name}` has `packages`, which only Python files can use"),
+                    );
+                }
+                Kind::Command(self.command(name, table, run, None, &inputs)?)
+            }
             (None, None, None) => {
                 self.report(span, format!("node `{name}` needs `data`, `code` or `run`"));
                 return None;
@@ -224,12 +242,23 @@ impl Reader<'_> {
         node: &str,
         table: &dyn TableLike,
         run: &Item,
+        python: Option<Python>,
         inputs: &[Input],
     ) -> Option<Command> {
+        let gives = match (&python, table.get("gives")) {
+            (Some(_), None) => {
+                BTreeMap::from([(OUTPUT.to_owned(), Type::File("parquet".to_owned()))])
+            }
+            (_, gives) => self.gives(node, gives, run),
+        };
         let command = Command {
-            run: self.texts(run, "run", node, r#"["python3", "clean.py"]"#),
+            run: match python {
+                Some(_) => Vec::new(),
+                None => self.texts(run, "run", node, r#"["python3", "clean.py"]"#),
+            },
+            python,
             settings: self.settings(node, table.get("settings")),
-            gives: self.gives(node, table.get("gives"), run),
+            gives,
             for_each: table.get("for_each").and_then(|item| {
                 let name = self.text(item, "`for_each`")?;
                 if !inputs.iter().any(|input| input.name == name) {
@@ -253,7 +282,7 @@ impl Reader<'_> {
                 }),
             },
         };
-        if command.run.is_empty() || command.gives.is_empty() {
+        if command.python.is_none() && command.run.is_empty() || command.gives.is_empty() {
             // Reported already, unless the list itself is empty.
             if run.as_array().is_some_and(|array| array.is_empty()) {
                 self.report(run.span(), format!("`run` of node `{node}` is empty"));
@@ -344,18 +373,19 @@ impl Reader<'_> {
         }
     }
 
-    fn settings(&mut self, node: &str, item: Option<&Item>) -> BTreeMap<String, String> {
+    fn settings(&mut self, node: &str, item: Option<&Item>) -> BTreeMap<String, Setting> {
         let mut settings = BTreeMap::new();
         for (name, value) in self.named(node, "settings", item, "{ quality = 20 }") {
-            let text = match value.as_value() {
-                Some(Value::String(text)) => text.value().clone(),
-                Some(Value::Integer(number)) => number.value().to_string(),
-                Some(Value::Boolean(yes)) => yes.value().to_string(),
-                // As typed, because `1e-5` and `0.00001` differ to some programs.
-                Some(Value::Float(number)) => number
-                    .span()
-                    .and_then(|span| self.text.get(span))
-                    .map_or_else(|| number.value().to_string(), |text| text.replace('_', "")),
+            let (kind, text) = match value.as_value() {
+                Some(Value::String(text)) => ("text", text.value().clone()),
+                Some(Value::Integer(number)) => ("integer", number.value().to_string()),
+                Some(Value::Boolean(yes)) => ("boolean", yes.value().to_string()),
+                Some(Value::Float(number)) => {
+                    let typed = number.span().and_then(|span| self.text.get(span));
+                    let text = typed.map(|text| text.replace('_', ""));
+                    let text = text.unwrap_or_else(|| number.value().to_string());
+                    ("float", text)
+                }
                 _ => {
                     self.report(
                         value.span(),
@@ -364,7 +394,7 @@ impl Reader<'_> {
                     continue;
                 }
             };
-            settings.insert(name, text);
+            settings.insert(name, Setting { text, kind });
         }
         settings
     }

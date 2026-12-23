@@ -47,7 +47,7 @@ fn every_problem_is_reported_at_once() {
             "cakrawala.toml:4: node `trips`: there is no file or folder `missing.csv`",
             "cakrawala.toml:6: `Bad` cannot be a node name: use lowercase letters, digits and `_`, starting with a letter",
             "cakrawala.toml:8: node `x` needs `data`, `code` or `run`",
-            "cakrawala.toml:9: unknown setting `colour` in node `x`; expected `data`, `code`, `run`, `inputs`, `for_each`, `settings`, `gives`, `uses`, `after` or `reuse`",
+            "cakrawala.toml:9: unknown setting `colour` in node `x`; expected `data`, `code`, `run`, `inputs`, `for_each`, `settings`, `gives`, `uses`, `after`, `reuse` or `packages`",
         ]
     );
 }
@@ -220,7 +220,7 @@ fn every_input_setting_and_result_can_be_wired_by_name() {
     let Kind::Command(command) = &trim.kind else {
         panic!("{trim:?}");
     };
-    assert_eq!(command.settings["n"], "1e-5");
+    assert_eq!(command.settings["n"].text, "1e-5");
     assert!(!command.reuse);
     let sum = project.nodes.last().expect("a node");
     let (output, kind) = project.source(&sum.inputs[0]);
@@ -253,7 +253,7 @@ fn mistakes_in_a_command_say_what_to_write() {
             "cakrawala.toml:26: `run` of node `f` does not mention `{t}` and `{reads}`, and only one can arrive on standard input",
             "cakrawala.toml:26: node `f` gives a folder, so `run` must mention `{q}`",
             "cakrawala.toml:30: node `g` uses the name `t` twice: inputs, settings and results share their names",
-            "cakrawala.toml:36: node `h` has `gives`, which needs `run`",
+            "cakrawala.toml:36: node `h` has `gives`, which needs `run` or a Python file",
             "cakrawala.toml:37: node `i`: `../x` must be a path inside the project, written with `/`",
             "cakrawala.toml:37: node `i`: `uses` cannot be the whole project",
             "cakrawala.toml:37: node `i`: there is no file or folder `gone`",
@@ -325,5 +325,52 @@ fn a_step_can_run_once_for_each_file_of_a_folder() {
     assert_eq!(
         run_problems(&step("tyop", "csv")),
         ["cakrawala.toml:11: `for_each` of node `a` must be one of its inputs, but `tyop` is not"]
+    );
+}
+
+#[test]
+fn a_python_step_needs_its_packages_written_down() {
+    let step = "[nodes.a]\ncode = \"a.py\"\npackages = \"charts\"\n";
+    let code = ("a.py", "def run(): pass\n");
+    let packages = "[project]\nname = \"x\"\n[dependency-groups]\ncharts = []\n";
+    let lock = ("uv.lock", "");
+    assert_eq!(
+        problems(step, &[code]),
+        [
+            "pyproject.toml: node `a` is Python, so the project needs this file with its packages: run `uv init --bare` and then for example `uv add polars`"
+        ]
+    );
+    assert_eq!(
+        problems(step, &[code, ("pyproject.toml", packages)]),
+        [
+            "uv.lock: node `a` needs this file with the exact versions of its packages: run `uv lock`"
+        ]
+    );
+    assert_eq!(
+        problems(
+            step,
+            &[code, ("pyproject.toml", "[project]\nname = \"x\"\n"), lock]
+        ),
+        [
+            "pyproject.toml: node `a` asks for the packages `charts`, but `[dependency-groups]` has no `charts`"
+        ]
+    );
+    let good = &[code, ("pyproject.toml", packages), lock];
+    load(&format!("{HEADER}{step}"), good).expect("a valid project");
+    // uv sees these as the same name.
+    let spelled = step.replace("charts", "My-Charts");
+    let packages = packages.replace("charts", "my__charts");
+    let same = &[code, ("pyproject.toml", &packages[..]), lock];
+    load(&format!("{HEADER}{spelled}"), same).expect("a valid project");
+    assert_eq!(
+        problems(
+            "[nodes.a]\ncode = \"a.py\"\nsettings = { lambda = 1 }\n\
+             [nodes.b]\nrun = [\"x\"]\ngives = \"csv\"\npackages = \"charts\"\n",
+            good
+        ),
+        [
+            "cakrawala.toml:4: node `a` cannot use the name `lambda`: Python reserves the word",
+            "cakrawala.toml:10: node `b` has `packages`, which only Python files can use"
+        ]
     );
 }

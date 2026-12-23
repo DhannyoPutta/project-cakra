@@ -1,0 +1,9 @@
+# The packages for the tests of Python steps.
+[project]
+name = "steps"
+version = "0"
+requires-python = ">=3.12"
+dependencies = ["polars"]
+
+[dependency-groups]
+pandas = ["pandas", "pyarrow"]

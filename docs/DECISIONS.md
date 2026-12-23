@@ -123,7 +123,7 @@ inputs = { counts = "trim.report" }
 - `inputs = ["trips"]` keeps the name of the node. `inputs = { rows = "trips" }` gives it another name. SQL steps can do both too.
 - `{name}` becomes the path of an input. One input may be left out, and then arrives on standard input.
 - `settings` are values typed into the project file. To wire one instead, move its name to `inputs` and connect a step that gives a `value`.
-- A table reaches a command as CSV. `{rows.parquet}` asks for Parquet. Large whole numbers become decimals there, because Parquet would round them.
+- A table reaches a command as CSV. `{rows.parquet}` asks for Parquet. Whole numbers above 9 quintillion become decimals there, because Parquet would round them.
 
 **Ways out**
 - `gives = "csv"` is one result, written to `{output}`. `gives = { clean = "folder", report = "csv" }` is several, each written to its own name. One may be left out, and is then whatever the program prints.
@@ -233,3 +233,40 @@ inputs = { text = ["order_list", "all_good"] }
 - If the answer is the same as last time, nothing after it runs again.
 
 The other way considered was a setting on each step, such as `only_if = "low_stock"`. It is shorter, but needs a second setting for "no", and the board would have no wire to show.
+
+### D17. How a Python step is written (23 December 2026)
+Adds to format 1 (D7, D12). The owner chose both main points from alternatives. Example: [`examples/cafe`](../examples/cafe/cakrawala.toml).
+
+```toml
+[nodes.forecast]
+code = "nodes/forecast.py"
+inputs = ["daily"]
+settings = { days = 7 }
+gives = { cups = "parquet", busiest = "value" }
+```
+
+```python
+def run(daily: pl.DataFrame, days: int):
+    ...
+    return {"cups": cups, "busiest": busiest}
+```
+
+**The file has a function `run`.** It contains nothing of Cakrawala, so it can also be imported in Jupyter, tested, or used without the app. The alternative, a file that works like a notebook cell with variables that simply exist, was turned down because it cannot run anywhere else.
+
+- **Ways in:** each parameter has the name of an input or a setting. The function has to take all of them.
+- **Tables** arrive as Polars. Writing a type asks for another kind: `pl.LazyFrame`, `pd.DataFrame`, `pa.Table`, or `Path` for the path of a Parquet file.
+- **Values** arrive as text, or as `int`, `float` or `bool` if the type says so. Files and folders arrive as a `Path`. Settings keep the type they have in the project file.
+- **Ways out:** `run` returns its result, or a dict if there are several. A parameter with the name of a result is the path to write that result to, which suits charts and models. Without `gives`, the result is one table. Row labels of pandas become a column, and plain row numbers are left out.
+- `for_each`, `uses`, `reuse` and `after` work as in other steps.
+- Scripts that read arguments still work as before, with `run = ["python3", …]`.
+
+**Packages are listed in `pyproject.toml`**, the standard file, and `uv.lock` has the exact versions. Every step gets `dependencies`. `packages = "charts"` adds a group from `[dependency-groups]`, so a large package is only installed for the step that needs it. The alternative, a list at the top of each file, was turned down because the lists repeat and can drift apart.
+
+- Cakrawala installs them inside `.cakrawala` and never touches a `.venv`, `pyproject.toml` or `uv.lock`. If the lock file is out of date, it says so.
+- A step runs again when its own packages or the version of Python change, and not when another group changes.
+- Python 3.10 or newer is needed.
+- A project file that a step imports has to be listed in `uses`. If it is not, the step fails and says what to add, because a change in that file would otherwise go unnoticed. Data files that the code opens by itself cannot be noticed.
+
+**Known limits:** packages from a folder on the same computer are refused. A private package server that needs a password is not supported, because passwords do not reach any step (D12).
+
+Tables travel as Parquet and not as Arrow files, which the plan had said. Parquet was there already, every table library reads it, and the next Python step gets the same file. Arrow can be added later without changing a project.

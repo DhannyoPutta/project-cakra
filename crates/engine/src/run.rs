@@ -8,13 +8,15 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
-use crate::command::{Command, Mention, OUTPUT, Part, Type, parts, table_format};
+use crate::command::{Command, Mention, OUTPUT, Part, Python, Type, parts, table_format};
 use crate::files::{self, Belongs, Look};
 use crate::manifest::FILE;
 use crate::problem::{Problem, line_at};
 use crate::program::{self, Program};
 use crate::project::{Input, Kind, Node, Project};
+use crate::python;
 use crate::recipe::{self, Data, Recipe};
 use crate::store::{Draft, Saved, SavedResult, Store};
 
@@ -126,9 +128,6 @@ pub fn node(
             }
         },
         Kind::Data(_) => return Err(problem("data does not need to run".to_owned())),
-        Kind::Python(_) => {
-            return Err(problem("Python nodes cannot run yet".to_owned()));
-        }
     }
     if matches!(node.kind, Kind::Sql(_)) {
         run.nothing_changed().map_err(problem)?;
@@ -190,25 +189,100 @@ impl Run<'_> {
     ) -> Result<Given, String> {
         let mut given = Given::default();
         for (setting, value) in &command.settings {
-            given.set(setting, None, value.into());
+            given.set(setting, None, (&value.text).into());
         }
+        given.program = match &command.python {
+            None => program::find(&self.project.folder, &command.run[0])?,
+            Some(python) => self.install(python)?,
+        };
         for input in &self.node.inputs {
             let name = &input.name;
             if later == Some(name) {
                 continue;
             }
-            if !command.is_mentioned(name) {
-                given.stdin = Some(self.file(input, None, draft)?);
-            }
-            for mention in command.mentions().filter(|found| found.name == name) {
-                let mut text = self.file(input, mention.format, draft)?.into_os_string();
-                if *self.project.source(input).1 == Type::Value {
-                    text = read_value(Path::new(&text))?.into();
+            for format in command.formats(name) {
+                let path = self.file(input, format, draft)?;
+                if !command.is_mentioned(name) {
+                    given.stdin = Some(path);
+                } else if *self.project.source(input).1 == Type::Value {
+                    given.set(name, format, read_value(&path)?.into());
+                } else {
+                    given.set(name, format, path.into());
                 }
-                given.set(name, mention.format, text);
             }
         }
         Ok(given)
+    }
+
+    /// Makes sure the packages of a Python step are there, and returns the Python
+    /// that has them.
+    fn install(&self, python: &Python) -> Result<PathBuf, String> {
+        let folder = &self.project.folder;
+        let group = python.packages.as_deref();
+        let packages = self.data.packages(&python.packages)?;
+        if python::packages(folder, group, self.stop)? != *packages {
+            return Err("the Python packages changed since the run started".to_owned());
+        }
+        let place = self
+            .store
+            .packages(&packages.id())
+            .map_err(|error| format!("could not write to `.cakrawala`: {error}"))?;
+        packages.install(folder, group, &place, self.stop)
+    }
+
+    /// Writes down what a Python step gets, and returns the arguments that make
+    /// Python run it.
+    fn python(
+        &self,
+        python: &Python,
+        command: &Command,
+        given: &Given,
+        draft: &Draft,
+    ) -> Result<Vec<OsString>, String> {
+        let text = |name: &str| {
+            let found = given.texts.iter().find(|((given, _), _)| given == name);
+            let text = found.and_then(|(_, text)| text.to_str());
+            text.ok_or_else(|| format!("the path of `{name}` is not valid text"))
+        };
+        let kind_of = |kind: &Type| match kind {
+            kind if kind.is_table() => "table",
+            Type::Value => "value",
+            Type::Folder => "folder",
+            _ => "file",
+        };
+        let mut inputs = BTreeMap::new();
+        for input in &self.node.inputs {
+            let kind = match command.for_each.as_ref() == Some(&input.name) {
+                true => "file",
+                false => kind_of(self.project.source(input).1),
+            };
+            inputs.insert(
+                &input.name,
+                json!({ "kind": kind, "path": text(&input.name)? }),
+            );
+        }
+        let mut gives = BTreeMap::new();
+        for (name, kind) in &command.gives {
+            gives.insert(name, json!({ "kind": kind_of(kind), "path": text(name)? }));
+        }
+        let settings = command.settings.iter();
+        let settings: BTreeMap<_, _> = settings
+            .map(|(name, value)| (name, json!({ "kind": value.kind, "text": value.text })))
+            .collect();
+        let job = json!({
+            "code": python.code,
+            "uses": command.uses,
+            "inputs": inputs,
+            "settings": settings,
+            "gives": gives,
+        });
+        let runner = draft.file("step.py");
+        let place = draft.file("step.json");
+        std::fs::write(&runner, python::RUNNER)
+            .and_then(|()| std::fs::write(&place, job.to_string()))
+            .map_err(|error| format!("could not write to `.cakrawala`: {error}"))?;
+        // Without packages of the user and without writing `__pycache__`.
+        Ok(vec!["-s".into(), "-B".into(), runner.into(), place.into()])
     }
 
     /// Runs the program once and leaves its results in the draft.
@@ -219,8 +293,7 @@ impl Run<'_> {
         saved: &[SavedInput<'_>],
         draft: &Draft,
     ) -> Result<(), String> {
-        let name = &command.run[0];
-        let path = program::find(&self.project.folder, name)?;
+        let name = command.name();
         for (output, kind) in &command.gives {
             let path = draft.result(output, kind);
             if *kind == Type::Folder {
@@ -241,16 +314,28 @@ impl Run<'_> {
             }
             filled
         };
-        let arguments: Vec<OsString> = command.run[1..].iter().map(fill).collect();
+        let (arguments, environment) = match &command.python {
+            None => (command.run[1..].iter().map(fill).collect(), Vec::new()),
+            Some(python) => {
+                let environment = python::STEP_ENVIRONMENT.iter();
+                (
+                    self.python(python, command, &given, draft)?,
+                    environment
+                        .map(|(name, value)| (*name, (*value).into()))
+                        .collect(),
+                )
+            }
+        };
         let printed = command
             .gives
             .iter()
             .find(|(output, _)| !command.is_mentioned(output))
             .map(|(output, kind)| draft.result(output, kind));
         let ended = Program {
-            path: &path,
+            path: &given.program,
             arguments: &arguments,
             folder: &self.project.folder,
+            environment: &environment,
             stdin: given.stdin.as_deref(),
             stdout: printed.as_deref(),
             log: &draft.file("log"),
@@ -349,7 +434,11 @@ impl Run<'_> {
     fn file(&self, input: &Input, format: Option<&str>, draft: &Draft) -> Result<PathBuf, String> {
         let kind = self.project.source(input).1;
         let ending = table_format(format);
-        if kind.is_table() && *kind != Type::File(ending.to_owned()) {
+        let is_remote = self
+            .project
+            .data_location(input)
+            .is_some_and(recipe::is_remote);
+        if kind.is_table() && (is_remote || *kind != Type::File(ending.to_owned())) {
             let output = draft.converted(&input.name, ending);
             let job = Job {
                 sql: format!("FROM \"{}\"", input.name),
@@ -404,11 +493,20 @@ impl Run<'_> {
 
     /// A file that changed while it was being read may be half old and half new.
     fn nothing_changed(&self) -> Result<(), String> {
+        self.data_is_as_in_the_recipe(|_| true)?;
+        self.files_are_as_in_the_recipe()
+    }
+
+    /// Reads the data again, as far as its location is one to `check`.
+    pub(crate) fn data_is_as_in_the_recipe(&self, check: fn(&str) -> bool) -> Result<(), String> {
         let folder = &self.project.folder;
         for input in &self.node.inputs {
             let Some(location) = self.project.data_location(input) else {
                 continue;
             };
+            if !check(location) {
+                continue;
+            }
             let before = self.data.recipe(&input.node)?;
             if before.is_unversioned() {
                 continue;
@@ -420,7 +518,7 @@ impl Run<'_> {
                 ));
             }
         }
-        self.files_are_as_in_the_recipe()
+        Ok(())
     }
 
     /// The project files a command uses, such as its script.
@@ -446,6 +544,8 @@ pub(crate) type SavedInput<'a> = (&'a str, SavedResult, Look);
 pub(crate) struct Given {
     /// By name and format.
     texts: BTreeMap<(String, Option<String>), OsString>,
+    /// The path of what to start.
+    program: PathBuf,
     pub stdin: Option<PathBuf>,
 }
 
