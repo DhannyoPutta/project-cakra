@@ -279,6 +279,32 @@ fn a_step_that_reads_too_much_does_not_run() {
     assert!(server.ran().is_empty());
 }
 
+#[test]
+fn a_mistake_says_in_which_line_it_is() {
+    let server = Server::start("SELECT 1::INTEGER AS n");
+    let demo = demo(&server);
+    approve(&demo);
+    for (code, text, line) in [
+        (47, "Unknown expression identifier `orders` in scope x", 2),
+        (
+            60,
+            "Unknown table expression identifier 'orders' in scope x",
+            2,
+        ),
+        (
+            62,
+            "Syntax error: failed at position 45 (WHERE) (line 4, col 1): W",
+            3,
+        ),
+    ] {
+        server.change(|mind| mind.error = Some((code, text.to_owned())));
+        let ended = run(&demo);
+        assert_eq!(ended.code, Some(1));
+        let expected = format!("sales: sales.sql:{line}: ClickHouse");
+        assert!(ended.errors.contains(&expected), "{}", ended.errors);
+    }
+}
+
 /// Some databases have no type of their own for yes and no.
 #[test]
 fn a_database_can_answer_yes_or_no() {

@@ -91,7 +91,7 @@ impl Run<'_> {
     }
 
     fn explain_remote(&self, query: &Query, failure: Failure) -> Problem {
-        let place = failure.offset.and_then(|offset| query.place(offset));
+        let place = place(query, &failure);
         let step = place.map_or(&self.node.name[..], |(step, _)| step);
         let (Some(path), Some(code)) =
             (path(self.project, step), self.project.remote_code.get(step))
@@ -111,6 +111,18 @@ fn too_much(bytes: f64, login: &Login, name: &str) -> String {
         super::size(bytes),
         super::size(login.limits.read as f64),
     )
+}
+
+/// Where the mistake is. Some errors only name something that does not exist, and
+/// then it is there where that name is.
+fn place<'a>(query: &'a Query, failure: &Failure) -> Option<(&'a str, usize)> {
+    let named = || {
+        let (_, rest) = failure.message.split_once("Unknown ")?;
+        let (_, rest) = rest.split_once(" identifier ")?;
+        let quote = rest.chars().next().filter(|quote| "`'".contains(*quote))?;
+        query.only(rest[1..].split(quote).next()?)
+    };
+    query.place(failure.offset.or_else(named)?)
 }
 
 fn path<'a>(project: &'a Project, step: &str) -> Option<&'a str> {
@@ -167,7 +179,7 @@ pub(crate) fn estimate(
 ) -> Result<Option<Amount>, Failure> {
     let query = Query::new(project, node).map_err(Failure::new)?;
     database.estimate(&query.text, stop).map_err(|mut failure| {
-        let place = failure.offset.and_then(|offset| query.place(offset));
+        let place = place(&query, &failure);
         let place = place.map(|(step, offset)| (step.to_owned(), offset));
         failure.step = place.as_ref().map(|(step, _)| step.clone());
         failure.offset = place.map(|(_, offset)| offset);

@@ -60,6 +60,19 @@ impl Query {
         Ok(())
     }
 
+    /// Where this name is, if it is in only one place.
+    pub fn only(&self, name: &str) -> Option<usize> {
+        let is_part = |letter: Option<char>| {
+            letter.is_some_and(|letter| letter.is_alphanumeric() || letter == '_')
+        };
+        let mut places = self.text.match_indices(name).filter(|(at, name)| {
+            let (before, after) = (&self.text[..*at], &self.text[at + name.len()..]);
+            !is_part(before.chars().next_back()) && !is_part(after.chars().next())
+        });
+        let (at, _) = places.next().filter(|_| !name.is_empty())?;
+        places.next().is_none().then_some(at)
+    }
+
     /// Whose SQL is at this byte of the text, and where in its file.
     pub fn place(&self, offset: usize) -> Option<(&str, usize)> {
         let part = self
