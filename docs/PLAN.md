@@ -168,7 +168,7 @@ Run 0.3 first. Host mode, workers, leases, a quote per place. **Gate:** unplug a
 Subboards as tools, ComfyUI, more cloud executors, 3D. Plan this once people are using step 3.
 
 ### Later, without a step yet
-Skins and icon sets: people can change all colours, fonts, shapes and icons of the board (asked for by the owner on 23 December 2026). To make that possible, the board of step 3 takes all of these from one theme file, and nothing is written into the parts themselves. What a skin may not remove is the meaning: the grade, the type of a connection point and whether a step failed always also show as text or shape.
+Skins and icon sets: people can change all colours, fonts, shapes and icons of the board (asked for by the owner on 23 December 2026). To make that possible, the board of step 3 takes all of these from one theme file, and nothing is written into the parts themselves. The first skin is dark, after a colour scheme the owner likes: page `#282828`, cards `#181818`, lines `#363636`, blue `#3987e5` for data and the selected step, orange `#d95926` only for the heaviest, and grey for the rest. What a skin may not remove is the meaning: the grade, the type of a connection point and whether a step failed always also show as text or shape.
 
 A switch for exact repeats: the project runs on one core, so even sums of floating-point numbers and ties come out the same each time. In a small test this took 1.6 to 4 times longer.
 
