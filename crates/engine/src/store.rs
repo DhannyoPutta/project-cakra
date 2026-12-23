@@ -347,7 +347,26 @@ impl Store {
         for path in [&packages, &packages.with_extension("lock")] {
             if_exists(refuse_link(path))?;
         }
+        self.note_packages(id)?;
         Ok(packages)
+    }
+
+    /// Writes down that the branch uses these packages, so that clearing the
+    /// project keeps them. An empty file with the name is enough. The project
+    /// itself has its ledger for this.
+    pub(crate) fn note_packages(&self, id: &str) -> io::Result<()> {
+        if self.own == self.root {
+            return Ok(());
+        }
+        let folder = self.own.join("python");
+        refuse_link(&self.own)?;
+        if if_exists(refuse_link(&folder))?.is_none() {
+            fs::create_dir_all(&folder)?;
+        }
+        match File::create_new(folder.join(id)) {
+            Err(error) if error.kind() != io::ErrorKind::AlreadyExists => Err(error),
+            _ => Ok(()),
+        }
     }
 
     /// Reads a short text of our own. A project can come with anything in its
@@ -422,16 +441,28 @@ impl Store {
 
     /// The files in `keys/` of every branch.
     pub(crate) fn keys_of_branches(&self) -> io::Result<Vec<PathBuf>> {
-        let mut keys = Vec::new();
+        self.in_branches("keys")
+    }
+
+    /// The ids of the packages that a branch uses.
+    pub(crate) fn packages_of_branches(&self) -> io::Result<BTreeSet<String>> {
+        let noted = self.in_branches("python")?;
+        let ids = noted.iter().filter_map(|note| note.file_name()?.to_str());
+        Ok(ids.map(str::to_owned).collect())
+    }
+
+    /// What is in this folder of every branch.
+    fn in_branches(&self, folder: &str) -> io::Result<Vec<PathBuf>> {
+        let mut found = Vec::new();
         for own in branch::all_own(&self.root)? {
-            let folder = own.join("keys");
+            let folder = own.join(folder);
             if if_exists(refuse_link(&folder))?.is_some() {
-                for key in fs::read_dir(folder)? {
-                    keys.push(key?.path());
+                for entry in fs::read_dir(folder)? {
+                    found.push(entry?.path());
                 }
             }
         }
-        Ok(keys)
+        Ok(found)
     }
 
     /// The paths of the results that a file in `keys/` names.

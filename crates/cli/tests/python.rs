@@ -1,15 +1,25 @@
 //! Python steps with real packages. Needs uv.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
+use cakrawala_engine::branch::Branch;
+use cakrawala_engine::clear::Leftovers;
 use cakrawala_engine::command::Type;
+use cakrawala_engine::flow::{self, End, Plan};
+use cakrawala_engine::ledger::Ledger;
+use cakrawala_engine::limits::Limits;
+use cakrawala_engine::project::{self, Project};
+use cakrawala_engine::recipe::Data;
+use cakrawala_engine::run::Context;
 use cakrawala_engine::store::Store;
 
 mod common;
 
 use common::{
-    Demo, FREE, duck, in_parts, keys, only, read, results, rows, run_all, serve, try_node,
+    Demo, FREE, KEEP_GOING, approved, duck, guard, in_parts, keys, only, read, results, rows,
+    run_all, serve, try_node,
 };
 
 const PROJECT: &str = include_str!("python/pyproject.toml");
@@ -677,3 +687,84 @@ fn check_answers(part: usize, parts: usize) {
 }
 
 in_parts! { check_answers: a_function_can_answer_yes_or_no => one two three four }
+
+/// Two steps with different packages. In the branch, one of them asks for others.
+#[test]
+fn clearing_keeps_the_packages_of_branches() {
+    let look = |project: &Project, store: &Store| {
+        Data::look(project, store, &duck(), &approved(), &KEEP_GOING)
+    };
+    let packages = |demo: &Demo| -> BTreeSet<PathBuf> {
+        let folder = demo.folder.path().join(".cakrawala/python");
+        let found = std::fs::read_dir(folder).expect("packages");
+        found
+            .map(|entry| entry.expect("entry").path())
+            .filter(|path| path.is_dir())
+            .collect()
+    };
+    let clear = |demo: &Demo| {
+        let project = project::load(demo.folder.path()).expect("valid");
+        let ledger = Ledger::open(&demo.store).expect("ledger");
+        let data = look(&project, &demo.store);
+        let found = Leftovers::find(&project, &data, &demo.store, &ledger).expect("readable");
+        found.delete(&found).expect("deleted");
+    };
+    let nodes = "[nodes.x]\ncode = \"x.py\"\ngives = \"value\"\n";
+    let demo = Demo::new(nodes, &[("x.py", "def run():\n    return 1\n")]);
+    demo.write("pyproject.toml", PROJECT);
+    demo.write("uv.lock", LOCK);
+    run_all(demo.folder.path(), &demo.store, &duck()).expect("it runs");
+    let plain = packages(&demo);
+    assert_eq!(plain.len(), 1);
+
+    // Nothing ran in this one yet.
+    let project = project::load(demo.folder.path()).expect("valid");
+    let start = |name| Branch::create(&project, &look(&project, &demo.store), &demo.store, name);
+    start("fresh").expect("a branch");
+    // This one gets packages that the project never had.
+    let other = start("other").expect("a branch");
+    let file = other.path("cakrawala.toml").expect("a file");
+    let text = read(&file) + "packages = \"pandas\"\n";
+    std::fs::write(file, text).expect("write");
+    let changed = other.load().expect("valid");
+    let store = other.store();
+    let data = look(&changed, &store);
+    let context = Context {
+        project: &changed,
+        data: &data,
+        store: &store,
+        engine: &duck(),
+        stop: &KEEP_GOING,
+        limits: Limits::default(),
+        guard: &guard(),
+    };
+    let mut ledger = Ledger::open(&store).expect("ledger");
+    let plan = Plan::new(&changed, &data, &[]);
+    let ends = flow::run(&context, &plan, &mut ledger, |_| {}).ends;
+    assert!(
+        ends.iter().all(|(_, end)| matches!(end, End::Done(_))),
+        "{ends:?}"
+    );
+    let both = packages(&demo);
+    assert_eq!(both.len(), 2);
+
+    // The project itself has no use for Python any more.
+    let text = read(&demo.folder.path().join("cakrawala.toml"));
+    demo.write(
+        "cakrawala.toml",
+        &text
+            .replace("x.py", "y.sql")
+            .replace("gives = \"value\"\n", ""),
+    );
+    demo.write("y.sql", "SELECT 1 AS n");
+    clear(&demo);
+    assert_eq!(packages(&demo), both);
+
+    let branches = demo.folder.path().join(".cakrawala/branches");
+    std::fs::remove_dir_all(branches.join("other")).expect("deleted");
+    clear(&demo);
+    assert_eq!(packages(&demo), plain);
+    std::fs::remove_dir_all(branches.join("fresh")).expect("deleted");
+    clear(&demo);
+    assert_eq!(packages(&demo), BTreeSet::new());
+}

@@ -55,6 +55,7 @@ impl Leftovers {
                 .still_used(&step.name, &mut keys, &mut packages)
                 .map_err(io::Error::other)?;
         }
+        packages.extend(store.packages_of_branches()?);
         // What a run would use now. The ledger only knows what was used, and
         // it can be lost.
         let sources = project.nodes.iter().flat_map(|node| {

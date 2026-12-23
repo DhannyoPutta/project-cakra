@@ -5,8 +5,9 @@
 //!
 //! - `.cakrawala/branches/NAME/` has the copy, with the same paths as in the
 //!   project
-//! - `.cakrawala/` inside of that has the keys, logs and ledger of the branch, and
-//!   `branch.json` with the version of all this
+//! - `.cakrawala/` inside of that has the keys, logs and ledger of the branch, the
+//!   names of the Python packages it uses, and `branch.json` with the version of
+//!   all this
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -58,7 +59,8 @@ pub struct Branch {
 
 impl Branch {
     /// Copies the files that the project names. `data` and `store` are those of the
-    /// project, which needs its logins already, and what is up to date there is up to date in the branch.
+    /// project, which needs its logins already. What is up to date there is up to
+    /// date in the branch.
     pub fn create(
         project: &Project,
         data: &Data,
@@ -279,6 +281,12 @@ impl Branch {
         // Finding a result of the project makes it one of the branch too.
         let recipes = recipe::recipes(&project, data, &store).map_err(text)?;
         for node in &project.nodes {
+            if let Kind::Command(command) = &node.kind
+                && let Some(python) = &command.python
+                && let Ok(packages) = data.packages(&python.packages)
+            {
+                store.note_packages(&packages.id()).map_err(text)?;
+            }
             let Some(Ok(recipe)) = recipes.get(&node.name) else {
                 continue;
             };
