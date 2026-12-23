@@ -4,6 +4,7 @@ use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
 
 use cakrawala_engine::approval::{Approvals, Approved, Question, quoted, visible};
+use cakrawala_engine::database::logins::Logins;
 use cakrawala_engine::project::Project;
 
 use crate::{preflight, show};
@@ -34,6 +35,10 @@ pub fn home() -> Result<PathBuf, String> {
 
 pub fn approvals() -> Result<Approvals, String> {
     Ok(Approvals::new(&home()?))
+}
+
+pub fn logins() -> Result<Logins, String> {
+    Ok(Logins::new(&home()?))
 }
 
 fn problem(error: &io::Error) -> String {

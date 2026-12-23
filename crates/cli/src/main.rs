@@ -1,5 +1,6 @@
 mod ask;
 mod clear;
+mod connect;
 mod preflight;
 mod progress;
 mod run;
@@ -71,6 +72,14 @@ enum Command {
         #[arg(default_value = ".")]
         folder: PathBuf,
     },
+    /// Set up a database that a project needs, once per computer
+    Connect {
+        /// What the project calls the database
+        name: String,
+        /// The folder that contains cakrawala.toml
+        #[arg(default_value = ".")]
+        folder: PathBuf,
+    },
     /// Check a project for mistakes and show its nodes in run order
     Check {
         /// The folder that contains cakrawala.toml
@@ -106,6 +115,9 @@ fn main() -> ExitCode {
         Command::Approve { folder } => with(&folder, |project| {
             ask::approve(&folder, project).map(|text| println!("{text}"))
         }),
+        Command::Connect { name, folder } => {
+            with(&folder, |project| connect::connect(&folder, project, &name))
+        }
         Command::Check { folder } => check(&folder),
         Command::Doctor => doctor(),
         Command::Worker => return duck::worker::main(),
