@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use cakrawala_engine::command::Type;
-use cakrawala_engine::database::logins::Logins;
 use cakrawala_engine::duck::{self, Duck};
 use cakrawala_engine::minder;
 use cakrawala_engine::project::{self, Input, Kind, Project};
@@ -142,8 +141,8 @@ fn load(folder: &Path) -> Option<Project> {
 /// Finds the user's logins for the databases of a project. Without them,
 /// everything that needs none still works.
 fn use_logins(project: &mut Project) {
-    if let Ok(home) = ask::home() {
-        project.use_logins(&Logins::new(&home));
+    if let Ok(logins) = ask::logins() {
+        project.use_logins(&logins);
     }
 }
 

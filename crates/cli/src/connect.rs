@@ -24,7 +24,6 @@ const WIDTH: usize = 9;
 const UNSEEN: &str = "has a character in it that cannot be seen, so type it again";
 
 /// More names than this say less than how many there are.
-#[cfg_attr(not(test), expect(dead_code))]
 const MOST_NAMES: usize = 3;
 
 /// `cakrawala connect`.
@@ -85,8 +84,6 @@ fn no_terminal(folder: &Path, name: &str, brand: Brand, logins: &Logins) -> Stri
 
 /// What to say when steps need a database that is not there. It has colours for
 /// the error output, and everything from the project is harmless already.
-// Until steps can run in a database, only the tests need it.
-#[cfg_attr(not(test), expect(dead_code))]
 pub fn missing(
     folder: &Path,
     steps: &[&str],
@@ -125,7 +122,7 @@ pub fn missing(
             plain(message).replace('\n', "\n  ")
         ),
     };
-    format!("{start}{rest}\n\nNothing was run.")
+    format!("{start}{rest}")
 }
 
 /// Who answers the questions.
@@ -867,9 +864,7 @@ mod tests {
             "daily_sales needs the database shop (ClickHouse),\n\
              which is not set up on this computer.\n\
              \n\
-             \x20 Set it up once:  cakrawala connect shop\n\
-             \n\
-             Nothing was run."
+             \x20 Set it up once:  cakrawala connect shop"
         );
         let why = Missing::NoVariable("SHOP_PASSWORD".to_owned());
         assert_eq!(
@@ -877,9 +872,7 @@ mod tests {
             "a and b need the database shop (ClickHouse).\n\
              Its password comes from the environment variable SHOP_PASSWORD, which is not set.\n\
              \n\
-             \x20 Set it, and try again.\n\
-             \n\
-             Nothing was run."
+             \x20 Set it, and try again."
         );
         let why = Missing::Broken("connections.toml:4: no\u{1b}[2J".to_owned());
         assert_eq!(
@@ -887,13 +880,11 @@ mod tests {
             "a, b and 2 more steps need the database shop (ClickHouse),\n\
              but its login cannot be used:\n\
              \n\
-             \x20 connections.toml:4: no\\u{1b}[2J\n\
-             \n\
-             Nothing was run."
+             \x20 connections.toml:4: no\\u{1b}[2J"
         );
         let elsewhere = text(Path::new("targets"), &["a", "b", "c"], &Missing::NotSetUp);
         assert!(elsewhere.starts_with("a, b and c need the database"));
-        assert!(elsewhere.contains("cakrawala connect shop targets\n"));
+        assert!(elsewhere.ends_with("cakrawala connect shop targets"));
     }
 
     #[test]

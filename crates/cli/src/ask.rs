@@ -10,7 +10,7 @@ use cakrawala_engine::project::Project;
 use crate::{preflight, show};
 
 /// The user's own folder for Cakrawala, outside of every project.
-pub fn home() -> Result<PathBuf, String> {
+fn home() -> Result<PathBuf, String> {
     let from = |name: &str| std::env::var_os(name).map(PathBuf::from);
     if let Some(chosen) = from("CAKRAWALA_HOME") {
         // Otherwise a project could bring its own approval.
