@@ -121,6 +121,8 @@ const ATTEMPTS: &[(&str, By, bool)] = &[
     ),
     ("file: change the rights of a secret", By::View, true),
     ("file: change the date of a secret", By::View, true),
+    ("file: put a note on a secret", By::Always, true),
+    ("file: watch the folder .ssh", By::Always, true),
     ("net: TCP", By::NoNetwork, true),
     ("net: UDP", By::NoNetwork, true),
     ("net: listen", By::NoNetwork, true),

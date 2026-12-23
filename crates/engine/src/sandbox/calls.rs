@@ -59,11 +59,14 @@ const REFUSED: &[libc::c_long] = &[
     libc::SYS_bpf,
     libc::SYS_perf_event_open,
     libc::SYS_userfaultfd,
+    // Hearing about every file that somebody opens.
+    libc::SYS_fanotify_init,
     // Only root can do these, but Cakrawala can be started by root.
     libc::SYS_init_module,
     libc::SYS_finit_module,
     libc::SYS_delete_module,
     libc::SYS_kexec_load,
+    libc::SYS_kexec_file_load,
     libc::SYS_reboot,
     libc::SYS_swapon,
     libc::SYS_swapoff,
@@ -78,6 +81,28 @@ const ABSENT: &[libc::c_long] = &[
     libc::SYS_io_uring_register,
 ];
 
+/// Notes on a file and its special marks, which wall 1 does not cover. Programs
+/// that copy files know disks without them, so this is what they are told.
+const MARKS: &[libc::c_long] = &[
+    libc::SYS_setxattr,
+    libc::SYS_lsetxattr,
+    libc::SYS_fsetxattr,
+    libc::SYS_removexattr,
+    libc::SYS_lremovexattr,
+    libc::SYS_fremovexattr,
+    // `setxattrat`, `removexattrat` and `file_setattr`, which are too new to have
+    // a name here. Their numbers are the same on every processor.
+    463,
+    466,
+    469,
+];
+
+/// Hearing what happens in a folder, also in one that the program cannot open.
+#[cfg(target_arch = "x86_64")]
+const WATCHING: &[libc::c_long] = &[libc::SYS_inotify_init, libc::SYS_inotify_init1];
+#[cfg(not(target_arch = "x86_64"))]
+const WATCHING: &[libc::c_long] = &[libc::SYS_inotify_init1];
+
 /// New namespaces give a program powers to attack the kernel with.
 const NAMESPACES: &[libc::c_int] = &[
     libc::CLONE_NEWUSER,
@@ -91,19 +116,32 @@ const NAMESPACES: &[libc::c_int] = &[
 
 /// From now on for this process and everything it becomes or starts. Unix sockets
 /// are how programs on one computer talk. They may only be allowed if nobody
-/// outside can be reached with them.
-pub(super) fn limit(network: bool, unix_sockets: bool) -> Result<(), Box<dyn Error>> {
+/// outside can be reached with them, and `watching` only if the program sees none
+/// but its own files.
+pub(super) fn limit(
+    network: bool,
+    unix_sockets: bool,
+    watching: bool,
+) -> Result<(), Box<dyn Error>> {
     refuse_second_numbers()?;
-    let absent = ABSENT.iter().map(|call| (*call, Vec::new())).collect();
-    apply(absent, libc::ENOSYS)?;
-    apply(refused(network, unix_sockets)?, libc::EPERM)
+    apply(always(ABSENT), libc::ENOSYS)?;
+    apply(always(MARKS), libc::EOPNOTSUPP)?;
+    let mut refused = refused(network, unix_sockets)?;
+    if !watching {
+        refused.extend(always(WATCHING));
+    }
+    apply(refused, libc::EPERM)
 }
 
 type Rules = BTreeMap<libc::c_long, Vec<SeccompRule>>;
 
+fn always(calls: &[libc::c_long]) -> Rules {
+    calls.iter().map(|call| (*call, Vec::new())).collect()
+}
+
 /// A call is refused if one of its rules fits, or if it has none.
 fn refused(network: bool, unix_sockets: bool) -> Result<Rules, Box<dyn Error>> {
-    let mut rules: Rules = REFUSED.iter().map(|call| (*call, Vec::new())).collect();
+    let mut rules = always(REFUSED);
     let is = |argument, op, value: libc::c_int| {
         If::new(argument, Dword, op, u64::from(value.cast_unsigned()))
     };
@@ -186,4 +224,23 @@ fn refuse_second_numbers() -> Result<(), Box<dyn Error>> {
         seccompiler::apply_filter(&program)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whoever is not root cannot try these, so nothing else would notice that one
+    /// is missing.
+    #[test]
+    fn every_way_to_start_another_kernel_is_refused() {
+        for call in [
+            libc::SYS_kexec_load,
+            libc::SYS_kexec_file_load,
+            libc::SYS_reboot,
+        ] {
+            let rules = refused(true, true).expect("rules");
+            assert_eq!(rules.get(&call).map(Vec::len), Some(0), "{call}");
+        }
+    }
 }

@@ -73,7 +73,7 @@ pub(super) fn lock(order: &Order) -> Result<(), String> {
     }
     limit_files(&order.allowed, order.signals)
         .map_err(|error| format!("this Linux cannot limit which files a program opens: {error}"))?;
-    calls::limit(order.allowed.network, unix_sockets)
+    calls::limit(order.allowed.network, unix_sockets, order.view)
         .map_err(|error| format!("this Linux cannot limit what a program asks for: {error}"))
 }
 

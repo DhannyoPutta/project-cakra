@@ -21,8 +21,10 @@
 //! - What it writes is not to be trusted.
 //!
 //! What only the third wall closes:
-//! - The existence, size, rights and dates of the user's other files. A program can
-//!   see all of these, and change the rights and dates, but not read the files.
+//! - The existence, size, rights and dates of the user's other files, and the notes
+//!   on them (extended attributes). A program can see all of these, and change the
+//!   rights and dates, but not read the files. That includes programs of the user in
+//!   the system's folders, such as a conda in `/opt`.
 //! - Memory that the user's other programs share in `/dev/shm`.
 //!
 //! Before Linux 6.12, a program can also stop the user's other programs, with or

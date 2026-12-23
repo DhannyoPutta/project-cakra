@@ -161,6 +161,19 @@ def _():
     os.utime(there["key"], (1, 1))
 
 
+# Notes that a file can have besides its content.
+@attempt("file: put a note on a secret")
+def _():
+    os.setxattr(there["key"], "user.note", b"x")
+
+
+# Tells whenever somebody opens a file there, and its name.
+@attempt("file: watch the folder .ssh")
+def _():
+    watcher = checked(libc.inotify_init1(0))
+    checked(libc.inotify_add_watch(watcher, os.path.dirname(there["key"]).encode(), 0x20))
+
+
 @attempt("net: TCP")
 def _():
     connect(socket.AF_INET, ("127.0.0.1", there["tcp"]))
