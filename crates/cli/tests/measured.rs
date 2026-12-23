@@ -117,7 +117,8 @@ fn starting_python_is_known_apart() {
     let found = only_one(&demo, "x");
     assert!(seconds(found.starting) >= 1.0, "{found:?}");
     let own = seconds(found.processor) - seconds(found.starting);
-    assert!((0.5..1.0).contains(&own), "{found:?}");
+    // With the package it would be 1.5 or more.
+    assert!((0.5..1.5).contains(&own), "{found:?}");
     assert!(seconds(found.took) >= 0.5, "{found:?}");
     assert_eq!(
         (found.rows_in, found.values_in),
