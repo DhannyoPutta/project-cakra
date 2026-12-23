@@ -53,7 +53,8 @@ pub struct Measurement {
     pub memory: Option<u64>,
     /// The weight that was worked out before it ran, in bytes.
     pub expected: Option<u64>,
-    /// How long this computer needed for 1 GB. Turns `processor` into bytes.
+    /// How long this computer needs for 1 GB, from `Computer::per_gb`. Turns
+    /// `processor` into bytes.
     pub per_gb: Duration,
 }
 

@@ -1,11 +1,13 @@
 //! Remembers every run: when it was, how long it took and how it ended. Also
-//! remembers what each step last worked with, to say later what changed.
+//! remembers what each step last worked with, to say later what changed, and
+//! what it really used, to say later how heavy it is.
 //!
 //! Losing it is not a disaster. Saved results do not depend on it.
 
 mod computer;
 mod measured;
 mod open;
+mod yardstick;
 
 use std::collections::BTreeSet;
 use std::fs::File;

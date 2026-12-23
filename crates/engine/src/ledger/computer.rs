@@ -3,9 +3,12 @@
 
 use std::fs;
 use std::io::{self, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use tempfile::NamedTempFile;
+
+use super::yardstick;
 
 /// The name of the file with the code.
 const CODE: &str = "computer";
@@ -21,6 +24,7 @@ type Code = [u8; 32];
 /// the user's folder. A ledger gets only what can be worked out from it, so
 /// nobody who once saw a ledger can make measurements that count here.
 pub struct Computer {
+    home: PathBuf,
     name: String,
     key: [u8; 32],
 }
@@ -52,9 +56,17 @@ impl Computer {
             code => code?,
         };
         Ok(Self {
+            home: home.to_owned(),
             name: blake3::Hash::from(blake3::derive_key(NAME, &code)).to_string(),
             key: blake3::derive_key(SEAL, &code),
         })
+    }
+
+    /// How long one core of this computer needs to go through 1 GB. Measured the
+    /// first time, which takes about half a second, and the same ever after. Ask
+    /// before anything heavy runs, because that would make it slower.
+    pub fn per_gb(&self) -> io::Result<Duration> {
+        yardstick::per_gb(&self.home)
     }
 
     /// What a ledger calls this computer.
