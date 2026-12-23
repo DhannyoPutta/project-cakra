@@ -12,7 +12,11 @@ use crate::show;
 fn home() -> Result<PathBuf, String> {
     let from = |name: &str| std::env::var_os(name).map(PathBuf::from);
     if let Some(chosen) = from("CAKRAWALA_HOME") {
-        return Ok(chosen);
+        // Otherwise a project could bring its own approval.
+        return match chosen.is_absolute() {
+            true => Ok(chosen),
+            false => Err("CAKRAWALA_HOME has to be a complete path".to_owned()),
+        };
     }
     let own = std::env::home_dir();
     let base = if cfg!(windows) {
@@ -64,10 +68,7 @@ pub fn approval(project: &Project, answer: bool) -> Result<Approved, String> {
 pub fn approve(folder: &Path, project: &Project) -> Result<String, String> {
     let name = visible(&project.name);
     let approvals = approvals()?;
-    let question = approvals
-        .question(project)
-        .map_err(|error| problem(&error))?;
-    let Some(question) = question else {
+    let Some(question) = approvals.question(project) else {
         return Ok(format!("{name} does nothing that needs your approval"));
     };
     if approvals
@@ -143,7 +144,7 @@ mod tests {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/stores");
         let project = project::load(&folder).expect("valid");
         let question = Approvals::new(Path::new("nowhere")).question(&project);
-        let question = question.expect("readable").expect("a question");
+        let question = question.expect("a question");
         assert_eq!(
             text(&project.name, &question),
             "stores wants to do this on your computer:\n\

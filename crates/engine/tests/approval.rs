@@ -131,12 +131,7 @@ fn data_the_user_gives_is_only_asked_about_next_to_the_web() {
     assert_eq!(wants(demo.asks_with(&give(&demo))).len(), 1);
     // `cakrawala approve` has to offer this too, or a pipe could never run.
     let project = demo.load(&Replaced::new());
-    assert!(
-        demo.approvals()
-            .question(&project)
-            .expect("readable")
-            .is_some()
-    );
+    assert!(demo.approvals().question(&project).is_some());
 }
 
 #[test]
@@ -175,4 +170,17 @@ fn other_data_needs_a_data_node_and_a_file() {
         try_with("a", "gone.csv"),
         "--in a: there is no file or folder `gone.csv`"
     );
+}
+
+/// Its steps fail later and say why. The others go on.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_listed_does_not_stop_the_question() {
+    let demo = Demo::new(&(data("data/") + PROGRAM));
+    let link = demo.folder.path().join("project/data/link");
+    std::os::unix::fs::symlink(demo.folder.path(), link).expect("link");
+    assert_eq!(wants(demo.asks()), ["run a program"]);
+    let project = demo.load(&Replaced::new());
+    demo.approvals().allow(&project).expect("saved");
+    assert!(demo.asks().is_none());
 }

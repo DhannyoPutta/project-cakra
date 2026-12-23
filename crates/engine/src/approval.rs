@@ -65,18 +65,21 @@ impl Approvals {
     /// Whether the project may run. If the user was not asked yet, returns the
     /// question.
     pub fn check(&self, project: &Project) -> io::Result<Result<Approved, Question>> {
-        let question = question(project, !project.given.is_empty())?;
-        if question.wants.is_empty() || self.is_approved(project)? {
+        if self.is_approved(project)? {
             return Ok(Ok(Approved(())));
         }
-        Ok(Err(question))
+        let question = question(project, !project.given.is_empty());
+        Ok(match question.wants.is_empty() {
+            true => Ok(Approved(())),
+            false => Err(question),
+        })
     }
 
     /// The question without any answer from before. `None` if there is nothing
     /// to ask. Data that the user may give later counts too.
-    pub fn question(&self, project: &Project) -> io::Result<Option<Question>> {
-        let question = question(project, true)?;
-        Ok((!question.wants.is_empty()).then_some(question))
+    pub fn question(&self, project: &Project) -> Option<Question> {
+        let question = question(project, true);
+        (!question.wants.is_empty()).then_some(question)
     }
 
     pub fn is_approved(&self, project: &Project) -> io::Result<bool> {
@@ -117,7 +120,7 @@ fn new_code() -> String {
     hasher.finalize().to_string()
 }
 
-fn question(project: &Project, gets_data: bool) -> io::Result<Question> {
+fn question(project: &Project, gets_data: bool) -> Question {
     let mut question = Question {
         wants: Vec::new(),
         runs_programs: false,
@@ -141,7 +144,8 @@ fn question(project: &Project, gets_data: bool) -> io::Result<Question> {
             Kind::Data(location) => {
                 local = true;
                 let path = project.folder.join(location);
-                if let Some(real) = files::outside(&path, &project.folder)? {
+                // What cannot be listed here cannot be read later either.
+                if let Ok(Some(real)) = files::outside(&path, &project.folder) {
                     want(
                         format!("read {}, which is outside the project", real.display()),
                         Vec::new(),
@@ -189,7 +193,7 @@ fn question(project: &Project, gets_data: bool) -> io::Result<Question> {
             });
         }
     }
-    Ok(question)
+    question
 }
 
 /// Text from a project as it really is. Characters that a terminal would obey
