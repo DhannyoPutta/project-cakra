@@ -7,7 +7,7 @@
 //! a node twice gives two files.
 
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -88,10 +88,17 @@ impl Store {
     pub fn draft(&self) -> io::Result<Draft> {
         create_private(&self.root)?;
         for folder in ["drafts", "keys", "results"] {
-            fs::create_dir_all(self.root.join(folder))?;
+            let folder = self.root.join(folder);
+            fs::create_dir_all(&folder)?;
+            refuse_link(&folder)?;
         }
-        // Keeps the folder out of the user's repository.
-        fs::write(self.root.join(".gitignore"), "*\n")?;
+        // Keeps the folder out of the user's repository. `create_new` leaves
+        // whatever is already there alone, even a link to another file.
+        match fs::File::create_new(self.root.join(".gitignore")) {
+            Ok(mut file) => file.write_all(b"*\n")?,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
         // A complete path, because an engine may work in another folder.
         let drafts = std::path::absolute(self.root.join("drafts"))?;
         Ok(Draft {
@@ -143,7 +150,24 @@ fn create_private(folder: &Path) -> io::Result<()> {
     builder.recursive(true);
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(folder)
+    builder.create(folder)?;
+    refuse_link(folder)?;
+    // The project may have come with this folder already in it.
+    #[cfg(unix)]
+    fs::set_permissions(folder, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    Ok(())
+}
+
+/// A project from someone else could contain a link here, and then our files
+/// would land outside the project.
+fn refuse_link(folder: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(folder)?.is_symlink() {
+        return Err(io::Error::other(format!(
+            "{} is a link to another place. Delete it, and a real folder is made instead",
+            folder.display()
+        )));
+    }
+    Ok(())
 }
 
 /// Makes sure the file is on the disk and not only in memory. Returns its size.
@@ -199,6 +223,59 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let folder = tempfile::tempdir().expect("folder");
         let store = Store::new(folder.path());
+        save(&store, "a", "one");
+        let mode = fs::metadata(&store.root)
+            .expect("folder")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o700);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_shipped_folder_cannot_redirect_writes() {
+        use std::os::unix::fs::symlink;
+        for link in ["", "drafts", "keys", "results"] {
+            let folder = tempfile::tempdir().expect("folder");
+            let outside = tempfile::tempdir().expect("folder");
+            let store = Store::new(folder.path());
+            if !link.is_empty() {
+                fs::create_dir(&store.root).expect("create");
+            }
+            // Joining "" adds a slash, which would follow the link.
+            let from = if link.is_empty() {
+                store.root.clone()
+            } else {
+                store.root.join(link)
+            };
+            symlink(outside.path(), from).expect("link");
+            assert!(store.draft().is_err(), "{link:?} is a link");
+            let written = fs::read_dir(outside.path()).expect("folder").count();
+            assert_eq!(written, 0, "{link:?} is a link");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_shipped_gitignore_cannot_overwrite_another_file() {
+        let folder = tempfile::tempdir().expect("folder");
+        let precious = folder.path().join("precious");
+        fs::write(&precious, "keep me").expect("write");
+        let store = Store::new(folder.path());
+        fs::create_dir(&store.root).expect("create");
+        std::os::unix::fs::symlink(&precious, store.root.join(".gitignore")).expect("link");
+        save(&store, "a", "one");
+        assert_eq!(fs::read_to_string(&precious).expect("read"), "keep me");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_shipped_folder_is_made_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().expect("folder");
+        let store = Store::new(folder.path());
+        fs::create_dir(&store.root).expect("create");
+        fs::set_permissions(&store.root, fs::Permissions::from_mode(0o755)).expect("open up");
         save(&store, "a", "one");
         let mode = fs::metadata(&store.root)
             .expect("folder")
