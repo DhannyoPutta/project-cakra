@@ -514,6 +514,36 @@ fn files_of_a_branch_stay_inside() {
     }
     let problem = refused("reuse = false", "uses = [\"nul\"]");
     assert!(problem.contains("nul"), "{problem}");
+
+    // Also in the arguments, if there is such a file.
+    let own = step_name();
+    for argument in [
+        format!("../../../{own}"),
+        format!("--file=../../../{own}"),
+        format!("nodes/../{own}"),
+    ] {
+        let problem = refused(&format!("\"{own}\""), &format!("\"{argument}\""));
+        assert!(problem.contains(&format!("../{own}")), "{problem}");
+    }
+}
+
+/// What `noisy` calls its script.
+fn step_name() -> &'static str {
+    noisy().file.0
+}
+
+/// Windows itself writes paths like this, and programs there expect it.
+#[cfg(windows)]
+#[test]
+fn arguments_can_have_paths_as_windows_writes_them() {
+    let step =
+        "[nodes.x]\nrun = [\"pwsh\", \"-NoProfile\", \"-File\", 'nodes\\x.ps1']\ngives = \"txt\"\n";
+    let demo = Demo::new(step, &[("nodes/x.ps1", "'hello'")]);
+    run_project(&demo);
+    let branch = start(&demo, "faster");
+    assert_eq!(ran(&branch), [""; 0]);
+    edit(branch.folder(), "nodes/x.ps1", "hello", "other");
+    assert_eq!(ran(&branch), ["x"]);
 }
 
 #[cfg(unix)]

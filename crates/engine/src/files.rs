@@ -419,6 +419,15 @@ pub fn is_device(name: &str) -> bool {
     DEVICES.contains(&&name[..]) || number.is_some_and(is_numbered)
 }
 
+/// An argument of a command as a path for `inside`. On Windows people write `\` in
+/// those. Everywhere else, that is a character like any other.
+pub fn with_slashes(argument: &str) -> String {
+    match cfg!(windows) {
+        true => argument.replace('\\', "/"),
+        false => argument.to_owned(),
+    }
+}
+
 /// The parts of a path that stays in the folder where it starts, on every system.
 /// Links are another matter: they do not show in the path.
 pub fn inside(path: &str) -> Result<Vec<&str>, String> {

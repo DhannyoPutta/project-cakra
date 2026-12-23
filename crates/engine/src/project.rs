@@ -282,7 +282,7 @@ fn load_from(
     let mut outputs = Outputs::new();
     for node in &manifest.nodes {
         if project.is_some()
-            && let Some(message) = refused_name(node)
+            && let Some(message) = refused_name(folder, node)
         {
             problems.push(Problem::new(FILE, node.line, message));
             continue;
@@ -471,23 +471,22 @@ fn complete(nodes: &mut [Node], data_folder: &Path, problems: &mut Vec<Problem>)
 }
 
 /// What is wrong with the names of the files that a step of a branch reads.
-fn refused_name(node: &Node) -> Option<String> {
+fn refused_name(folder: &Path, node: &Node) -> Option<String> {
     let names = match &node.kind {
         Kind::Data(_) => Vec::new(),
-        Kind::Sql { path, .. } => vec![path],
-        Kind::Remote(remote) => vec![&remote.path],
+        Kind::Sql { path, .. } => vec![path.clone()],
+        Kind::Remote(remote) => vec![remote.path.clone()],
         Kind::Command(command) => {
-            let program = command
-                .run
-                .first()
-                .filter(|name| name.contains(['/', '\\']));
-            let code = command.python.iter().map(|python| &python.code);
-            code.chain(program).chain(&command.uses).collect()
+            let program = command.run.first();
+            let program = program.filter(|name| name.contains(['/', '\\']));
+            let named = recipe::named_files(folder, command);
+            let named = named.map(|name| files::with_slashes(&name));
+            named.chain(program.cloned()).collect()
         }
     };
     let mut wrong = names
         .into_iter()
-        .filter_map(|name| files::inside(name).err());
+        .filter_map(|name| files::inside(&name).err());
     wrong
         .next()
         .map(|reason| format!("node `{}`: {reason}", node.name))

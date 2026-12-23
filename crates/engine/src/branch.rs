@@ -225,7 +225,8 @@ impl Branch {
                     names.insert(remote.path.clone());
                 }
                 Kind::Command(command) => {
-                    names.extend(recipe::named_files(&self.project, command));
+                    let named = recipe::named_files(&self.project, command);
+                    names.extend(named.map(|name| files::with_slashes(&name)));
                     if command.python.is_some() {
                         let there = FOR_PYTHON
                             .iter()
