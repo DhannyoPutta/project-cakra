@@ -16,7 +16,7 @@ use crate::budget::Budget;
 use crate::minder::Group;
 use crate::progress::{Eyes, Watch};
 use crate::run::Failure;
-use crate::usage::{Family, Gauge, Usage};
+use crate::usage::{Family, Gauge, SEES_MEMORY, Usage};
 
 /// The environment variables a command gets. Passwords and tokens that happen
 /// to be set stay out, and a result cannot quietly depend on anything else.
@@ -164,6 +164,11 @@ impl Program<'_> {
     /// Nothing goes through a pipe, only through files. A program that leaves
     /// something running in the background could otherwise keep us waiting.
     pub fn run(&self, budget: &Budget<'_>) -> Result<(), Failure> {
+        if !SEES_MEMORY && budget.memory().is_some() {
+            return Err(Failure::new(
+                "this system does not tell how much memory a program uses, so a limit for `memory` cannot hold here",
+            ));
+        }
         let could_not = |error: io::Error| format!("could not start it: {error}");
         let mut group = Group::new().map_err(could_not)?;
         let open = |path| File::open(path).map(|file| (path, file));

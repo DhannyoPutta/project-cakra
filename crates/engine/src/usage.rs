@@ -13,6 +13,9 @@ pub(crate) use family::Family;
 pub(crate) const LOOK_AT_DISK: Duration = Duration::from_millis(250);
 pub(crate) const LOOK_AT_MEMORY: Duration = Duration::from_millis(50);
 
+/// Whether this system tells how much memory a program has. See the last `Family`.
+pub(crate) const SEES_MEMORY: bool = cfg!(any(target_os = "linux", target_os = "macos", windows));
+
 /// What a program and everything it started used. `None` where nobody could tell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct Usage {
@@ -625,7 +628,7 @@ mod family {
     }
 }
 
-/// Nothing is known about other systems.
+/// Nothing is known about other systems, so a limit for memory is refused there.
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 mod family {
     use std::path::Path;
