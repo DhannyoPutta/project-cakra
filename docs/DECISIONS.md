@@ -360,10 +360,9 @@ Adds to D6 and D14. The owner agreed to the screens and the limits, and asked fo
 
 Known limits:
 
-- A step counts all columns and rows of its files, also those it does not need. Step 2.2 changes that.
-- The size of a result that is not there yet is DuckDB's guess, and can be far too high after a `GROUP BY`. The table marks it.
+- What a step needs of its files, and the size of results that are not there yet, are estimates. D22 says how they are made.
 - A join on equal values counts as `O(n)`. If the same value appears often on both sides, more comes out than that says.
-- Python steps, programs and data from the web are "not known yet". The first two change with step 2.5 and the last one with step 2.2.
+- Python steps and programs are "not known yet", until step 2.5.
 - For a recursive query, and for rows made out of lists or functions, the growth is unknown and the grade says "at least".
 - How much memory a step needs is not part of the score. The blueprint had it under data.
 
@@ -386,3 +385,21 @@ Known limits:
 - The position in the input is seen on Linux, and on Windows only for a file that arrives on standard input. On macOS it is not seen. The other three ways work everywhere.
 - Programs that jump around in their input or load it in another way, such as DuckDB and Polars, show no position. SQL steps show the dots and the time.
 - Many programs hold back what they print until there is a lot of it. Python steps do not. A Python script that runs as a command needs `print(..., flush=True)`.
+
+### D22. How data sizes are estimated (23 December 2026)
+Adds to D20. The screens stay as they are, and only the numbers got better.
+
+- **Only what a query needs counts**: the columns it uses, and the parts of a Parquet file that can have rows it wants. DuckDB's own plan tells which. **A CSV file always counts whole**, because every line has to be read to find the next one.
+- **Preflight looks at a sample of the values**, up to 65,000 rows from all over a file, and for at most 4 seconds for each step. From that it estimates how many rows a filter keeps, how many groups there are and how many rows a join gives. Each result that is not there yet becomes the input of the next estimate.
+- **Only queries of our own run on the data.** A filter on texts is tried on the sample, but it is written again first, from a short list of harmless functions. The SQL of the project is only planned, in a second DuckDB that has no data and cannot reach any file.
+- **Of a file on the web, only a little is fetched**: the end of a Parquet file or the first lines of a CSV file, 67 to 266 kB in our tests. A file over 1 MB on a server that sends only whole files stays "not known yet". Without approval (D10), no server is asked.
+- **The name of a type in a saved result is checked before use.** DuckDB lets a file call a type anything, also something that would run as SQL. Together with a link called `.tmp` in the project, that could write files outside of it. DuckDB now also gets no folder for temporary files while it looks.
+
+The test had [20 flows that were written before the estimator](../spikes/04-data-sizes/README.md) and ran once. The size was right within a factor of 3 for 19 of 20 (target 17, before 6), and the grade for all 20 (target 19, before 12). **The order of two flows by time was right for 84% of the pairs, and the target was 90%.** The amount of data that was measured gets only 87%, so the score itself has to change to get there, not the estimates. Sorting and working with texts take longer than their amount of data says.
+
+Known limits:
+
+- If a few values are far more common than others, a join on them can be several times larger or smaller than estimated.
+- Two filters count as independent of each other. If they are not, such as a city and its country, more rows are left than estimated.
+- What functions give is mostly guessed, for example how long the list from `string_split` is.
+- A server that answers slowly makes preflight slow too: about 2 seconds for one file from Amazon's network and 3.5 from Hugging Face.
