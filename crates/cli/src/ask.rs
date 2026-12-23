@@ -3,10 +3,11 @@
 use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
 
-use cakrawala_engine::approval::{Approvals, Approved, Question, quoted, visible};
+use cakrawala_engine::approval::{Approvals, Approved, Question, Want, quoted, visible};
 use cakrawala_engine::database::logins::Logins;
 use cakrawala_engine::project::Project;
 
+use crate::show::To;
 use crate::{preflight, show};
 
 /// The user's own folder for Cakrawala, outside of every project.
@@ -136,12 +137,25 @@ pub fn yes() -> bool {
     read.is_ok() && is_yes
 }
 
+/// Where a question to a database goes is not in the project, so it stands out.
+fn what(want: &Want) -> String {
+    let what = visible(&want.what);
+    let place = what.split_once(" at ").filter(|_| want.is_database);
+    match place.and_then(|(start, rest)| Some((start, rest.rsplit_once(", as ")?))) {
+        Some((start, (server, user))) => {
+            let (server, user) = (To::Errors.yellow(server), To::Errors.yellow(user));
+            format!("{start} at {server}, as {user}")
+        }
+        None => what,
+    }
+}
+
 fn text(name: &str, question: &Question) -> String {
     let mut text = format!("{} wants to do this on your computer:\n", visible(name));
     let names = question.wants.iter().map(|want| want.node.len());
     let width = names.max().unwrap_or(0);
     for want in &question.wants {
-        text += &format!("\n  {:<width$}  {}", want.node, visible(&want.what));
+        text += &format!("\n  {:<width$}  {}", want.node, what(want));
         if !want.arguments.is_empty() {
             let arguments: Vec<String> = want.arguments.iter().map(|text| quoted(text)).collect();
             text += &format!("\n  {:<width$}  {}", "", arguments.join(" "));

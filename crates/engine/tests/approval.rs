@@ -3,6 +3,8 @@
 use std::path::Path;
 
 use cakrawala_engine::approval::{Approvals, Question};
+use cakrawala_engine::database::logins::Logins;
+use cakrawala_engine::database::{Brand, Login, Password};
 use cakrawala_engine::project::{self, Project, Replaced};
 
 const SQL: &str = "[nodes.x]\ncode = \"x.sql\"\ninputs = [\"a\"]\n";
@@ -199,4 +201,60 @@ fn a_folder_that_cannot_be_listed_does_not_stop_the_question() {
     let project = demo.load(&Replaced::new());
     demo.approvals().allow(&project).expect("saved");
     assert!(demo.asks().is_none());
+}
+
+/// The project does not say which server that is, so the question does.
+#[test]
+fn each_new_server_or_user_of_a_database_is_asked_about() {
+    let shop = "[connections.shop]\ntype = \"clickhouse\"\n\
+                [nodes.sales]\ncode = \"x.sql\"\nconnection = \"shop\"\n";
+    let demo = Demo::new(shop);
+    demo.write("project/x.sql", "SELECT 1 AS n");
+    let logins = Logins::new(&demo.folder.path().join("home"));
+    let sign_in = |server: &str, user: &str, password: &str| {
+        let login = Login {
+            brand: Brand::ClickHouse,
+            address: format!("https://{server}"),
+            database: "shop".to_owned(),
+            user: user.to_owned(),
+            password: Password::new(password),
+            limits: Default::default(),
+        };
+        logins.set("shop", &login).expect("saved");
+    };
+    let asks = || {
+        let mut project = demo.load(&Replaced::new());
+        project.use_logins(&logins);
+        let question = demo.approvals().check(&project).expect("readable").err();
+        (wants(question), project)
+    };
+
+    // Without a login, nobody can be asked for data.
+    let (found, project) = asks();
+    assert_eq!(found, Vec::<String>::new());
+    assert_eq!(project.missing_logins().len(), 1);
+
+    sign_in("db.example.com:8443", "sari", "one");
+    let (found, project) = asks();
+    let first = "ask ClickHouse at db.example.com:8443, as sari";
+    assert_eq!(found, [first]);
+    demo.approvals().allow(&project).expect("saved");
+    assert_eq!(asks().0, Vec::<String>::new());
+    assert!(demo.approvals().is_approved(&project).expect("readable"));
+
+    // The same user of the same server sees the same data.
+    sign_in("db.example.com:8443", "sari", "two");
+    assert_eq!(asks().0, Vec::<String>::new());
+
+    sign_in("db.example.com:8443", "budi", "two");
+    let (found, project) = asks();
+    assert_eq!(found, ["ask ClickHouse at db.example.com:8443, as budi"]);
+    assert!(!demo.approvals().is_approved(&project).expect("readable"));
+    sign_in("other.example.com", "sari", "two");
+    assert_eq!(asks().0, ["ask ClickHouse at other.example.com, as sari"]);
+
+    // What was allowed before is not asked about again.
+    demo.fill(&format!("{shop}{}", data("a.csv") + PROGRAM));
+    demo.write("project/x.sql", "SELECT 1 AS n");
+    assert_eq!(asks().0, ["ask ClickHouse at other.example.com, as sari"]);
 }
