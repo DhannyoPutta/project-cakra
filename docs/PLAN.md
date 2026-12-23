@@ -150,7 +150,7 @@ After every edit, all of this has to hold:
 2. Every result is the same as in a fresh copy of the edited project that never ran before.
 3. A second run does nothing, and neither does a run after undoing the edit.
 
-The gate passes if there is no exception on any of the five systems in CI.
+The gate passes if there is no exception on any of the four systems in CI (Linux x64 and ARM, Windows, macOS).
 
 **Passed** on 23 December 2026: 17 edits of the first project and 24 of two random ones, on every system. 20 more random projects with 240 edits passed on Linux x64 only.
 - The first runs failed because of the test and not the engine: two edits happened to lead to the same work, and Cakrawala rightly used the result it had.
