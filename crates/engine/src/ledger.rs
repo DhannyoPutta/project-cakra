@@ -17,7 +17,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
 pub use computer::Computer;
-pub use measured::{Ended, Limit, MadeOf, Measurement};
+pub use measured::{Ended, MadeOf, Measurement};
 
 use crate::recipe::{Recipe, Recipes};
 use crate::store::Store;

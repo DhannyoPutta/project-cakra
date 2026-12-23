@@ -8,6 +8,7 @@ use rusqlite::{Row, ToSql, params, params_from_iter};
 use serde::Serialize;
 
 use super::{Computer, Ledger, NewRun};
+use crate::limits::{Limit, Over, SetBy};
 use crate::recipe::{JOINED_BY, Recipe};
 
 /// What a step is made of: its code, settings and packages, but not the data
@@ -65,24 +66,56 @@ pub enum Ended {
     /// The user stopped it.
     Stopped,
     /// It went over a limit, so it would have needed at least this much.
-    Over(Limit),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Limit {
-    Time,
-    Memory,
-    Disk,
+    Over(Over),
 }
 
 const ENDS: &[(Ended, &str)] = &[
     (Ended::Done, "done"),
     (Ended::Failed, "failed"),
     (Ended::Stopped, "stopped"),
-    (Ended::Over(Limit::Time), "over time"),
-    (Ended::Over(Limit::Memory), "over memory"),
-    (Ended::Over(Limit::Disk), "over disk"),
 ];
+
+const SET_BY: &[(SetBy, &str)] = &[(SetBy::Project, "project"), (SetBy::User, "user")];
+
+impl Ended {
+    /// One word, or such as `over memory 4000000000 user`. Times are in
+    /// microseconds.
+    fn to_text(self) -> String {
+        let (which, most, set_by) = match self {
+            Self::Over(Over::Time(limit)) => ("time", micros(limit.most), limit.set_by),
+            Self::Over(Over::Memory(limit)) => ("memory", whole(limit.most), limit.set_by),
+            Self::Over(Over::Disk(limit)) => ("disk", whole(limit.most), limit.set_by),
+            _ => {
+                let found = ENDS.iter().find(|(ended, _)| *ended == self);
+                return found.map_or("", |(_, name)| name).to_owned();
+            }
+        };
+        let who = SET_BY.iter().find(|(found, _)| *found == set_by);
+        format!("over {which} {most} {}", who.map_or("", |(_, name)| name))
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        let Some(over) = text.strip_prefix("over ") else {
+            let found = ENDS.iter().find(|(_, name)| *name == text);
+            return found.map(|(ended, _)| *ended);
+        };
+        let [which, most, who] = over.split(' ').collect::<Vec<_>>()[..] else {
+            return None;
+        };
+        let most: u64 = most.parse().ok()?;
+        let (set_by, _) = *SET_BY.iter().find(|(_, name)| *name == who)?;
+        let bytes = Limit { most, set_by };
+        Some(Self::Over(match which {
+            "time" => Over::Time(Limit {
+                most: Duration::from_micros(most),
+                set_by,
+            }),
+            "memory" => Over::Memory(bytes),
+            "disk" => Over::Disk(bytes),
+            _ => return None,
+        }))
+    }
+}
 
 /// How long a key is. Anything longer is not from us, and is never loaded.
 const KEY: usize = blake3::OUT_LEN * 2;
@@ -104,10 +137,9 @@ impl Stored {
     fn new(one: &Measurement) -> Self {
         let number = |number: Option<u64>| number.map(whole);
         let time = |time: Option<Duration>| time.map(micros);
-        let ended = ENDS.iter().find(|(ended, _)| *ended == one.ended);
         Self {
             file: one.file.clone().unwrap_or_default(),
-            ended: ended.map_or("", |(_, name)| name).to_owned(),
+            ended: one.ended.to_text(),
             numbers: [
                 number(one.rows_in),
                 number(one.values_in),
@@ -154,10 +186,9 @@ impl Stored {
             memory,
             expected,
         ] = self.numbers;
-        let (ended, _) = ENDS.iter().find(|(_, name)| *name == self.ended)?;
         Some(Measurement {
             file: Some(self.file).filter(|file| !file.is_empty()),
-            ended: *ended,
+            ended: Ended::parse(&self.ended)?,
             rows_in: number(rows_in),
             values_in: number(values_in),
             bytes_in: number(bytes_in),
@@ -468,9 +499,37 @@ mod tests {
     }
 
     #[test]
+    fn a_limit_comes_back_as_it_was() {
+        for set_by in [SetBy::Project, SetBy::User] {
+            let bytes = Limit { most: 5, set_by };
+            let time = Limit {
+                most: Duration::from_millis(1500),
+                set_by,
+            };
+            for over in [Over::Time(time), Over::Memory(bytes), Over::Disk(bytes)] {
+                let over = Ended::Over(over);
+                assert_eq!(Ended::parse(&over.to_text()), Some(over));
+            }
+        }
+        for text in [
+            "",
+            "over",
+            "over time",
+            "over time x user",
+            "over sleep 5 user",
+            "over disk 5 me",
+        ] {
+            assert_eq!(Ended::parse(text), None, "{text}");
+        }
+    }
+
+    #[test]
     fn a_run_without_an_end_says_nothing_about_the_step() {
         let place = place();
-        let over = ended(Ended::Over(Limit::Memory));
+        let over = ended(Ended::Over(Over::Memory(Limit {
+            most: 4_000_000_000,
+            set_by: SetBy::User,
+        })));
         place.ran("x", std::slice::from_ref(&over));
         for end in [Ended::Failed, Ended::Stopped] {
             place.ran("x", &[ended(end)]);
@@ -519,7 +578,7 @@ mod tests {
             "bytes_in = 1e15",
             "per_gb = 9000000",
             "ended = 'failed'",
-            "ended = 'over time'",
+            "ended = 'over time 1000000 user'",
             "file = 'f'",
             "run = run + 1",
             "seal = ''",
