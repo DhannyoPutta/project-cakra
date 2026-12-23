@@ -9,8 +9,8 @@ use std::sync::atomic::AtomicBool;
 
 use serde::{Deserialize, Serialize};
 
-use crate::command::{Command, OUTPUT, Part, Type, parts, table_format};
-use crate::files::{self, Look};
+use crate::command::{Command, Mention, OUTPUT, Part, Type, parts, table_format};
+use crate::files::{self, Belongs, Look};
 use crate::manifest::FILE;
 use crate::problem::{Problem, line_at};
 use crate::program::{self, Program};
@@ -18,8 +18,8 @@ use crate::project::{Input, Kind, Node, Project};
 use crate::recipe::{self, Data, Recipe};
 use crate::store::{Draft, Saved, SavedResult, Store};
 
-/// Something that can run SQL.
-pub trait Engine {
+/// Something that can run SQL. Several steps may use it at the same time.
+pub trait Engine: Sync {
     /// Runs the job and leaves its result in `job.output`. Setting `stop` to
     /// true ends it early.
     fn run(&self, job: &Job, stop: &AtomicBool) -> Result<(), Failure>;
@@ -64,6 +64,12 @@ pub enum Source {
     Parquet(String),
     /// The output of an earlier job.
     Saved(PathBuf),
+    /// Many files that become one table, with their names in a column `file`.
+    Many {
+        folder: PathBuf,
+        names: Vec<String>,
+        format: Format,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,32 +110,41 @@ pub fn node(
     };
     let problem =
         |message: String| Problem::new(FILE, node.line, format!("node `{}`: {message}", node.name));
-    let draft = store
-        .draft()
-        .map_err(|error| problem(format!("could not write to `.cakrawala`: {error}")))?;
+    let mut draft = run.draft().map_err(problem)?;
     match &node.kind {
         Kind::Sql(path) => run.sql(path, &draft)?,
-        Kind::Command(command) => run.command(command, &draft).map_err(problem)?,
+        Kind::Command(command) => match &command.for_each {
+            Some(input) => run.for_each(command, input, &mut draft).map_err(problem)?,
+            None => {
+                let given = run.given(command, None, &draft).map_err(problem)?;
+                let saved = run.saved_inputs(None).map_err(problem)?;
+                run.command(command, given, &saved, &draft)
+                    .map_err(problem)?;
+                run.nothing_changed().map_err(problem)?;
+            }
+        },
         Kind::Data(_) => return Err(problem("data does not need to run".to_owned())),
         Kind::Python(_) => {
             return Err(problem("Python nodes cannot run yet".to_owned()));
         }
     }
-    run.nothing_changed().map_err(problem)?;
+    if matches!(node.kind, Kind::Sql(_)) {
+        run.nothing_changed().map_err(problem)?;
+    }
     store
         .save(recipe, draft, &project.outputs[&node.name])
         .map_err(|error| problem(format!("could not save the result: {error}")))
 }
 
 /// Everything about one run of one node.
-struct Run<'a> {
-    project: &'a Project,
-    node: &'a Node,
-    data: &'a Data,
-    recipe: &'a Recipe,
-    store: &'a Store,
-    engine: &'a dyn Engine,
-    stop: &'a AtomicBool,
+pub(crate) struct Run<'a> {
+    pub project: &'a Project,
+    pub node: &'a Node,
+    pub data: &'a Data,
+    pub recipe: &'a Recipe,
+    pub store: &'a Store,
+    pub engine: &'a dyn Engine,
+    pub stop: &'a AtomicBool,
 }
 
 impl Run<'_> {
@@ -158,34 +173,59 @@ impl Run<'_> {
         })
     }
 
-    fn command(&self, command: &Command, draft: &Draft) -> Result<(), String> {
+    pub(crate) fn draft(&self) -> Result<Draft, String> {
+        self.store
+            .draft()
+            .map_err(|error| format!("could not write to `.cakrawala`: {error}"))
+    }
+
+    /// Prepares the settings and inputs of a command, except the input `later`.
+    pub(crate) fn given(
+        &self,
+        command: &Command,
+        later: Option<&str>,
+        draft: &Draft,
+    ) -> Result<Given, String> {
+        let mut given = Given::default();
+        for (setting, value) in &command.settings {
+            given.set(setting, None, value.into());
+        }
+        for input in &self.node.inputs {
+            let name = &input.name;
+            if later == Some(name) {
+                continue;
+            }
+            if !command.is_mentioned(name) {
+                given.stdin = Some(self.file(input, None, draft)?);
+            }
+            for mention in command.mentions().filter(|found| found.name == name) {
+                let mut text = self.file(input, mention.format, draft)?.into_os_string();
+                if *self.project.source(input).1 == Type::Value {
+                    text = read_value(Path::new(&text))?.into();
+                }
+                given.set(name, mention.format, text);
+            }
+        }
+        Ok(given)
+    }
+
+    /// Runs the program once and leaves its results in the draft.
+    pub(crate) fn command(
+        &self,
+        command: &Command,
+        mut given: Given,
+        saved: &[SavedInput<'_>],
+        draft: &Draft,
+    ) -> Result<(), String> {
         let name = &command.run[0];
         let path = program::find(&self.project.folder, name)?;
-        // What each `{name}` in the arguments stands for.
-        let mut texts: BTreeMap<(&str, Option<&str>), OsString> = BTreeMap::new();
-        for (setting, value) in &command.settings {
-            texts.insert((setting, None), value.into());
-        }
         for (output, kind) in &command.gives {
             let path = draft.result(output, kind);
             if *kind == Type::Folder {
                 std::fs::create_dir(&path)
                     .map_err(|error| format!("could not make a folder: {error}"))?;
             }
-            texts.insert((output, None), path.into());
-        }
-        let mut stdin = None;
-        for input in &self.node.inputs {
-            if !command.is_mentioned(&input.name) {
-                stdin = Some(self.file(input, None, draft)?);
-            }
-            for mention in command.mentions().filter(|found| found.name == input.name) {
-                let mut text = self.file(input, mention.format, draft)?.into_os_string();
-                if *self.project.source(input).1 == Type::Value {
-                    text = read_value(Path::new(&text))?.into();
-                }
-                texts.insert((mention.name, mention.format), text);
-            }
+            given.set(output, None, path.into());
         }
         let fill = |argument: &String| {
             let mut filled = OsString::new();
@@ -193,7 +233,7 @@ impl Run<'_> {
                 match part {
                     Part::Text(text) => filled.push(text),
                     Part::Mention(mention) => {
-                        filled.push(&texts[&(mention.name, mention.format)]);
+                        filled.push(given.text(mention));
                     }
                 }
             }
@@ -205,12 +245,11 @@ impl Run<'_> {
             .iter()
             .find(|(output, _)| !command.is_mentioned(output))
             .map(|(output, kind)| draft.result(output, kind));
-        let before = self.saved_inputs()?;
         let ended = Program {
             path: &path,
             arguments: &arguments,
             folder: &self.project.folder,
-            stdin: stdin.as_deref(),
+            stdin: given.stdin.as_deref(),
             stdout: printed.as_deref(),
             log: &draft.file("log"),
         }
@@ -220,7 +259,7 @@ impl Run<'_> {
             _ => format!("`{name}`: {message}"),
         });
         // Also after a failure, because the damage is done either way.
-        let damaged = self.discard_changed(before)?;
+        let damaged = self.discard_changed(saved)?;
         ended?;
         if let Some(input) = damaged {
             return Err(format!(
@@ -243,14 +282,17 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// The saved results this step reads, and how they look now.
-    fn saved_inputs(&self) -> Result<Vec<(&str, SavedResult, Look)>, String> {
-        let is_saved = |input: &&Input| self.project.data_location(input).is_none();
+    /// The saved results this step reads, and how they look now. Leaves out the
+    /// input `except`.
+    pub(crate) fn saved_inputs(&self, except: Option<&str>) -> Result<Vec<SavedInput<'_>>, String> {
+        let is_saved = |input: &&Input| {
+            self.project.data_location(input).is_none() && except != Some(&input.name)
+        };
         let inputs = self.node.inputs.iter().filter(is_saved);
         inputs
             .map(|input| {
                 let saved = self.saved(input)?;
-                let look = files::look(&saved.path)
+                let look = files::look(&saved.path, Belongs::ToStore)
                     .map_err(|error| format!("could not read `{}`: {error}", input.name))?;
                 Ok((&input.name[..], saved, look))
             })
@@ -259,19 +301,19 @@ impl Run<'_> {
 
     /// Deletes the results that do not look the same any more, so that the
     /// steps that made them run again. Returns the name of one, if any.
-    fn discard_changed<'n>(
+    pub(crate) fn discard_changed<'n>(
         &self,
-        before: Vec<(&'n str, SavedResult, Look)>,
+        before: &[SavedInput<'n>],
     ) -> Result<Option<&'n str>, String> {
         let mut changed = None;
         for (name, saved, look) in before {
-            if files::look(&saved.path).is_ok_and(|now| now == look) {
+            if files::look(&saved.path, Belongs::ToStore).is_ok_and(|now| now == *look) {
                 continue;
             }
             self.store
-                .discard(&saved)
+                .discard(saved)
                 .map_err(|error| format!("could not delete the damaged `{name}`: {error}"))?;
-            changed = Some(name);
+            changed = Some(*name);
         }
         Ok(changed)
     }
@@ -306,7 +348,7 @@ impl Run<'_> {
         let kind = self.project.source(input).1;
         let ending = table_format(format);
         if kind.is_table() && *kind != Type::File(ending.to_owned()) {
-            let output = draft.file(&format!("in-{}.{ending}", input.name));
+            let output = draft.converted(&input.name, ending);
             let job = Job {
                 sql: format!("FROM \"{}\"", input.name),
                 inputs: vec![JobInput {
@@ -336,12 +378,12 @@ impl Run<'_> {
     }
 
     /// Programs work in other folders, so the path has to be complete.
-    fn local(&self, location: &str) -> Result<PathBuf, String> {
+    pub(crate) fn local(&self, location: &str) -> Result<PathBuf, String> {
         let path = self.project.folder.join(location.trim_end_matches('/'));
         std::path::absolute(path).map_err(|error| format!("could not find `{location}`: {error}"))
     }
 
-    fn saved(&self, input: &Input) -> Result<SavedResult, String> {
+    pub(crate) fn saved(&self, input: &Input) -> Result<SavedResult, String> {
         let name = &input.name;
         let saved = self
             .recipe
@@ -369,15 +411,20 @@ impl Run<'_> {
             if before.is_unversioned() {
                 continue;
             }
-            if recipe::data_file(folder, location, self.engine, self.stop)? != *before {
+            if recipe::data_file(folder, location, self.engine, self.stop)?.recipe != *before {
                 return Err(format!(
                     "the data of `{}` changed during the run, so the result was not saved",
                     input.node
                 ));
             }
         }
+        self.files_are_as_in_the_recipe()
+    }
+
+    /// The project files a command uses, such as its script.
+    pub(crate) fn files_are_as_in_the_recipe(&self) -> Result<(), String> {
         if let Kind::Command(command) = &self.node.kind {
-            for (path, hash) in recipe::command_files(folder, command)? {
+            for (path, hash) in recipe::command_files(&self.project.folder, command)? {
                 if self.recipe.parts().get(&format!("file {path}")) != Some(&hash) {
                     return Err(format!(
                         "`{path}` changed during the run, so the result was not saved; a step can write only to its own results"
@@ -389,8 +436,30 @@ impl Run<'_> {
     }
 }
 
+/// The name of an input, the saved result behind it, and how that looked.
+pub(crate) type SavedInput<'a> = (&'a str, SavedResult, Look);
+
+/// What the arguments of a command stand for.
+#[derive(Clone, Default)]
+pub(crate) struct Given {
+    /// By name and format.
+    texts: BTreeMap<(String, Option<String>), OsString>,
+    pub stdin: Option<PathBuf>,
+}
+
+impl Given {
+    pub fn set(&mut self, name: &str, format: Option<&str>, text: OsString) {
+        let key = (name.to_owned(), format.map(str::to_owned));
+        self.texts.insert(key, text);
+    }
+
+    fn text(&self, mention: Mention<'_>) -> &OsString {
+        &self.texts[&(mention.name.to_owned(), mention.format.map(str::to_owned))]
+    }
+}
+
 /// The text of a value, without the line end that most programs print.
-fn read_value(path: &Path) -> Result<String, String> {
+pub(crate) fn read_value(path: &Path) -> Result<String, String> {
     let bytes = std::fs::read(path).map_err(|error| format!("could not read a value: {error}"))?;
     let text = String::from_utf8(bytes).map_err(|_| "a value has to be text".to_owned())?;
     let value = text.trim_end_matches(['\r', '\n']);

@@ -6,59 +6,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use cakrawala_engine::project;
-use cakrawala_engine::recipe::{self, Data};
-use cakrawala_engine::run;
 use cakrawala_engine::store::Store;
 
 mod common;
 
-use common::{Demo, KEEP_GOING, duck, only, rows};
-
-/// A script as a file, and the start of the `run` list that starts it.
-struct Script {
-    file: (&'static str, &'static str),
-    run: &'static str,
-}
-
-fn script(bash: &'static str, powershell: &'static str) -> Script {
-    if cfg!(windows) {
-        Script {
-            file: ("step.ps1", powershell),
-            run: r#""pwsh", "-NoProfile", "-File", "step.ps1""#,
-        }
-    } else {
-        Script {
-            file: ("step.sh", bash),
-            run: r#""bash", "step.sh""#,
-        }
-    }
-}
+use common::{Demo, Script, duck, keys, only, read, results, rows, script, try_node};
 
 fn text(demo: &Demo) -> String {
     let saved = demo.run(&duck()).expect("it runs");
     read(only(&saved))
-}
-
-/// Without the line ends of the system.
-fn read(path: &Path) -> String {
-    let text = std::fs::read_to_string(path).expect("read");
-    text.replace("\r\n", "\n")
-}
-
-fn keys(demo: &Demo, node: &str) -> Result<String, String> {
-    let project = project::load(demo.folder.path()).expect("a valid project");
-    let data = Data::look(&project, &duck(), &KEEP_GOING);
-    let recipes = recipe::recipes(&project, &data, &demo.store).expect("recipes");
-    match &recipes[node] {
-        Ok(recipe) => Ok(recipe.key().to_string()),
-        Err(unknown) => Err(unknown.reason.clone()),
-    }
-}
-
-fn results(demo: &Demo) -> usize {
-    let results = demo.folder.path().join(".cakrawala/results");
-    std::fs::read_dir(results).expect("folder").count()
 }
 
 /// One step with two results, one value and one setting, and SQL on one of the
@@ -291,11 +247,6 @@ fn assert_no_beat(demo: &Demo) {
 #[test]
 fn stopping_a_step_also_ends_what_it_started() {
     let demo = heart_demo("wait");
-    let project = project::load(demo.folder.path()).expect("project");
-    let data = Data::look(&project, &duck(), &KEEP_GOING);
-    let recipes = recipe::recipes(&project, &data, &demo.store).expect("recipes");
-    let recipe = recipes["x"].clone().expect("a recipe");
-
     let stop = Arc::new(AtomicBool::new(false));
     let later = Arc::clone(&stop);
     let beat = demo.folder.path().join("beat.txt");
@@ -306,9 +257,7 @@ fn stopping_a_step_also_ends_what_it_started() {
         }
         later.store(true, Ordering::Relaxed);
     });
-    let node = &project.nodes[0];
-    let problem = run::node(&project, node, &data, &recipe, &demo.store, &duck(), &stop)
-        .expect_err("stopped");
+    let problem = try_node(&demo, "x", &stop).expect_err("stopped");
     assert_eq!(problem.to_string(), "cakrawala.toml:4: node `x`: stopped");
     assert_no_beat(&demo);
     assert_eq!(results(&demo), 0);
@@ -471,4 +420,30 @@ fn a_result_that_is_linked_to_a_file_of_the_user_becomes_a_copy() {
     let saved = demo.run(&duck()).expect("it runs");
     demo.write("t.txt", "new\n");
     assert_eq!(read(only(&saved)), "mine\n");
+}
+
+#[cfg(not(windows))]
+#[test]
+fn the_stores_example_runs() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/stores");
+    let results = tempfile::tempdir().expect("folder");
+    let store = Store::new(results.path());
+    let saved = common::run_all(&folder, &store, &duck()).expect("it runs");
+    assert_eq!(
+        rows(only(&saved["quality"]), "shop, received, left_out"),
+        ["bandung|9|2", "jakarta|14|3", "surabaya|11|2"]
+    );
+    assert_eq!(
+        rows(only(&saved["monthly"]), "shop, month, total"),
+        [
+            "bandung|2026-10|864000",
+            "bandung|2026-11|370000",
+            "jakarta|2026-10|1038000",
+            "jakarta|2026-11|661000",
+            "jakarta|2026-12|822000",
+            "surabaya|2026-10|332000",
+            "surabaya|2026-11|444000",
+            "surabaya|2026-12|1489000",
+        ]
+    );
 }

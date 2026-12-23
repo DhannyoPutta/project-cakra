@@ -1,9 +1,12 @@
 //! Hashes files and whole folders.
 
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
+
+use serde::{Deserialize, Serialize};
 
 use crate::command::Type;
 
@@ -26,24 +29,59 @@ struct Entry {
     modified: SystemTime,
 }
 
-/// A hash of the content. It depends on the names inside a folder, but not on
-/// the name of the file or folder itself.
-pub fn hash(path: &Path, belongs: Belongs) -> io::Result<String> {
-    if !fs::metadata(path)
-        .map_err(|error| named(path, error))?
-        .is_dir()
-    {
-        return hash_file(path);
+/// What a folder contains: the name of each file with a hash of its content.
+/// Folders are listed too, with a `/` at the end and no hash.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tree(pub Vec<(String, String)>);
+
+impl Tree {
+    fn read(folder: &Path, belongs: Belongs) -> io::Result<Self> {
+        let entries = list(folder, belongs)?.into_iter().map(|entry| {
+            let hash = if entry.name.ends_with('/') {
+                String::new()
+            } else {
+                hash_file(&entry.path)?
+            };
+            Ok((entry.name, hash))
+        });
+        Ok(Self(entries.collect::<io::Result<_>>()?))
     }
-    let mut hasher = blake3::Hasher::new();
-    for entry in list(path, belongs)? {
-        hasher.update(&(entry.name.len() as u64).to_le_bytes());
-        hasher.update(entry.name.as_bytes());
-        if !entry.name.ends_with('/') {
-            hasher.update(hash_file(&entry.path)?.as_bytes());
+
+    /// Only the files, without the hidden ones that systems and editors leave
+    /// behind, such as `.DS_Store`.
+    pub fn visible_files(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.0
+            .iter()
+            .map(|(name, hash)| (&name[..], &hash[..]))
+            .filter(|(name, _)| !name.ends_with('/'))
+            .filter(|(name, _)| !name.split('/').any(|part| part.starts_with('.')))
+    }
+
+    pub fn hash(&self) -> String {
+        let mut hasher = blake3::Hasher::new();
+        for (name, hash) in &self.0 {
+            hasher.update(&(name.len() as u64).to_le_bytes());
+            hasher.update(name.as_bytes());
+            hasher.update(hash.as_bytes());
         }
+        hasher.finalize().to_string()
     }
-    Ok(hasher.finalize().to_string())
+}
+
+/// A hash of the content, and the list behind it for a folder. It depends on
+/// the names inside a folder, but not on the name of the file or folder itself.
+pub fn read(path: &Path, belongs: Belongs) -> io::Result<(String, Option<Tree>)> {
+    let found = fs::metadata(path).map_err(|error| named(path, error))?;
+    if found.is_dir() {
+        let tree = Tree::read(path, belongs)?;
+        Ok((tree.hash(), Some(tree)))
+    } else {
+        Ok((hash_file(path)?, None))
+    }
+}
+
+pub fn hash(path: &Path, belongs: Belongs) -> io::Result<String> {
+    Ok(read(path, belongs)?.0)
 }
 
 /// Reads the file piece by piece, so its size does not matter for memory.
@@ -77,19 +115,76 @@ pub fn size(path: &Path, kind: &Type) -> io::Result<u64> {
     }
 }
 
-/// Names, sizes and times: enough to notice that a program changed a result, and
-/// much faster than hashing it.
-#[derive(PartialEq, Eq)]
-pub struct Look(Vec<(String, u64, SystemTime)>);
+/// Names, sizes and times: enough to notice that a program changed something,
+/// and much faster than hashing it. A single file has the name "".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Look(BTreeMap<String, (u64, SystemTime)>);
 
-pub fn look(result: &Path) -> io::Result<Look> {
-    let found = fs::symlink_metadata(result)?;
-    if !found.is_dir() {
-        return Ok(Look(vec![(String::new(), found.len(), found.modified()?)]));
+impl Look {
+    /// The same for one file in the folder.
+    pub fn file(&self, name: &str) -> Option<Self> {
+        let found = *self.0.get(name)?;
+        Some(Self(BTreeMap::from([(String::new(), found)])))
     }
-    let entries = list(result, Belongs::ToStore)?.into_iter();
-    let look = entries.map(|entry| (entry.name, entry.bytes, entry.modified));
+
+    /// The first name that is new, gone or different in `other`.
+    pub fn first_change<'a>(&'a self, other: &'a Self) -> Option<&'a str> {
+        let names = self.0.keys().chain(other.0.keys());
+        let changed = names.filter(|name| self.0.get(*name) != other.0.get(*name));
+        changed.min().map(|name| &name[..])
+    }
+
+    /// A short text that is different when anything here is.
+    pub fn stamp(&self) -> String {
+        let mut hasher = blake3::Hasher::new();
+        for (name, (bytes, modified)) in &self.0 {
+            let since = modified.duration_since(SystemTime::UNIX_EPOCH);
+            hasher.update(&(name.len() as u64).to_le_bytes());
+            hasher.update(name.as_bytes());
+            hasher.update(&bytes.to_le_bytes());
+            hasher.update(&since.map_or(0, |since| since.as_nanos()).to_le_bytes());
+        }
+        hasher.finalize().to_string()
+    }
+}
+
+pub fn look(path: &Path, belongs: Belongs) -> io::Result<Look> {
+    let found = match belongs {
+        Belongs::ToUser => fs::metadata(path)?,
+        Belongs::ToStore => fs::symlink_metadata(path)?,
+    };
+    if !found.is_dir() {
+        let look = (found.len(), found.modified()?);
+        return Ok(Look(BTreeMap::from([(String::new(), look)])));
+    }
+    let entries = list(path, belongs)?.into_iter();
+    let look = entries.map(|entry| (entry.name, (entry.bytes, entry.modified)));
     Ok(Look(look.collect()))
+}
+
+/// Gives a file, or every file in a folder, a second name without copying it.
+/// Copies only where the disk cannot do that.
+pub fn link(from: &Path, to: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(from)?.is_dir() {
+        fs::create_dir_all(to)?;
+        for entry in list(from, Belongs::ToStore)? {
+            let to = to.join(&entry.name);
+            if entry.name.ends_with('/') {
+                fs::create_dir_all(to)?;
+            } else {
+                link_file(&entry.path, &to)?;
+            }
+        }
+        return Ok(());
+    }
+    link_file(from, to)
+}
+
+fn link_file(from: &Path, to: &Path) -> io::Result<()> {
+    if let Some(folder) = to.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    fs::hard_link(from, to).or_else(|_| fs::copy(from, to).map(|_| ()))
 }
 
 /// Makes sure a result is on the disk and not only in memory, and that a later

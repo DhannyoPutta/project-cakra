@@ -47,7 +47,7 @@ fn every_problem_is_reported_at_once() {
             "cakrawala.toml:4: node `trips`: there is no file or folder `missing.csv`",
             "cakrawala.toml:6: `Bad` cannot be a node name: use lowercase letters, digits and `_`, starting with a letter",
             "cakrawala.toml:8: node `x` needs `data`, `code` or `run`",
-            "cakrawala.toml:9: unknown setting `colour` in node `x`; expected `data`, `code`, `run`, `inputs`, `settings`, `gives`, `uses`, `after` or `reuse`",
+            "cakrawala.toml:9: unknown setting `colour` in node `x`; expected `data`, `code`, `run`, `inputs`, `for_each`, `settings`, `gives`, `uses`, `after` or `reuse`",
         ]
     );
 }
@@ -296,5 +296,34 @@ fn data_cannot_be_the_folder_around_the_project() {
     assert_eq!(
         found,
         ["cakrawala.toml:4: node `a`: `./` contains the project itself"]
+    );
+}
+
+#[test]
+fn a_step_can_run_once_for_each_file_of_a_folder() {
+    let step = |each: &str, gives: &str| {
+        format!(
+            "[nodes.a]\nrun = [\"x\", \"{{reads}}\", \"{{t}}\"]\ninputs = [\"reads\", \"t\"]\n\
+             for_each = \"{each}\"\ngives = \"{gives}\"\n\
+             [nodes.b]\ncode = \"q.sql\"\ninputs = {{ stats = \"a\" }}\n"
+        )
+    };
+    for gives in ["csv", "parquet", "value"] {
+        let manifest = format!("{HEADER}{RUN}{}", step("reads", gives));
+        load(&manifest, RUN_FILES).expect("many tables or values become one table");
+    }
+    assert_eq!(
+        run_problems(&step("reads", "png")),
+        ["cakrawala.toml:15: node `b` reads `stats` as a table, but it is a folder"]
+    );
+    assert_eq!(
+        run_problems(&step("t", "csv")),
+        [
+            "cakrawala.toml:10: node `a` runs for each file in `t`, so that must be a folder, but it is a `csv` file"
+        ]
+    );
+    assert_eq!(
+        run_problems(&step("tyop", "csv")),
+        ["cakrawala.toml:11: `for_each` of node `a` must be one of its inputs, but `tyop` is not"]
     );
 }

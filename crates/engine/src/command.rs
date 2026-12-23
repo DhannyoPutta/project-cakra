@@ -14,7 +14,10 @@ pub struct Command {
     pub run: Vec<String>,
     /// Values typed into the project file, by name.
     pub settings: BTreeMap<String, String>,
+    /// What one run gives.
     pub gives: BTreeMap<String, Type>,
+    /// The input that is a folder, if the step runs once for each file in it.
+    pub for_each: Option<String>,
     /// Files and folders in the project that it reads without naming them.
     pub uses: Vec<String>,
     /// False for a step that has to run every time, such as a download.
@@ -22,6 +25,21 @@ pub struct Command {
 }
 
 impl Command {
+    /// What the next steps get. The results of many runs are put together.
+    pub fn outputs(&self) -> BTreeMap<String, Type> {
+        let together = |kind: &Type| match kind {
+            _ if self.for_each.is_none() => kind.clone(),
+            Type::Folder => Type::Folder,
+            Type::Value => Type::Table,
+            kind if kind.is_table() => Type::Table,
+            _ => Type::Folder,
+        };
+        let gives = self.gives.iter();
+        gives
+            .map(|(name, kind)| (name.clone(), together(kind)))
+            .collect()
+    }
+
     /// Every `{name}` in the arguments.
     pub fn mentions(&self) -> impl Iterator<Item = Mention<'_>> {
         self.run
@@ -64,10 +82,16 @@ impl Command {
     }
 }
 
+/// Files with these endings are tables.
+pub const TABLE_FORMATS: &[&str] = &["csv", "parquet"];
+
 /// The format in which a program gets a table.
 pub fn table_format(asked: Option<&str>) -> &str {
     asked.unwrap_or("csv")
 }
+
+/// Endings that come after the real one, as in `a.csv.gz`.
+const COMPRESSED: &[&str] = &["gz", "bz2", "xz", "zst"];
 
 /// What travels along a wire.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -86,7 +110,7 @@ impl Type {
     pub fn is_table(&self) -> bool {
         match self {
             Self::Table => true,
-            Self::File(ending) => ending == "csv" || ending == "parquet",
+            Self::File(ending) => TABLE_FORMATS.contains(&&ending[..]),
             Self::Folder | Self::Value => false,
         }
     }
@@ -99,6 +123,30 @@ impl Type {
             Self::File(ending) if ending.is_empty() => name.to_owned(),
             Self::File(ending) => format!("{name}.{ending}"),
         }
+    }
+
+    /// The name for a result made from the file `name`: the same, but with this
+    /// ending. `a.jpg` gives `a.png`, and `b.fastq.gz` gives `b.bam`.
+    pub fn renamed(&self, name: &str) -> String {
+        let own = self.file_name("");
+        if !own.is_empty() && name.ends_with(&own) {
+            return name.to_owned();
+        }
+        let strip = |name: &str| {
+            let start = name.rfind('/').map_or(0, |slash| slash + 1);
+            match name[start..].rfind('.') {
+                Some(dot) if dot > 0 => (
+                    name[..start + dot].to_owned(),
+                    name[start + dot + 1..].to_owned(),
+                ),
+                _ => (name.to_owned(), String::new()),
+            }
+        };
+        let (mut stem, ending) = strip(name);
+        if COMPRESSED.contains(&&ending[..]) {
+            stem = strip(&stem).0;
+        }
+        self.file_name(&stem)
     }
 
     /// For messages, such as "a folder".
@@ -248,6 +296,20 @@ mod tests {
             ("é{a}é", "é<a>é"),
         ] {
             assert_eq!(show(argument), expected, "{argument}");
+        }
+    }
+
+    #[test]
+    fn a_result_keeps_the_name_of_its_file() {
+        for (ending, name, expected) in [
+            ("png", "cats/a.b.jpg", "cats/a.b.png"),
+            ("bam", "s1.fastq.gz", "s1.bam"),
+            ("fastq.gz", "s1.fastq.gz", "s1.fastq.gz"),
+            ("txt", "v1.2/README", "v1.2/README.txt"),
+            ("folder", "a.zip", "a"),
+        ] {
+            let kind = Type::try_from(ending.to_owned()).expect("valid");
+            assert_eq!(kind.renamed(name), expected);
         }
     }
 

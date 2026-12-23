@@ -24,7 +24,7 @@ impl Request {
             Self::RemoteVersion(_) => true,
             Self::Run(job) => job.inputs.iter().any(|input| match &input.source {
                 Source::Csv(location) | Source::Parquet(location) => is_remote(location),
-                Source::Saved(_) => false,
+                Source::Saved(_) | Source::Many { .. } => false,
             }),
         }
     }

@@ -10,8 +10,8 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
-use crate::command::{Command, OUTPUT};
-use crate::files::{self, Belongs};
+use crate::command::{Command, Type};
+use crate::files::{self, Belongs, Look, Tree};
 use crate::program;
 use crate::project::{Input, Kind, Node, Project};
 use crate::run::Engine;
@@ -21,10 +21,19 @@ use crate::store::Store;
 /// when SQL runs with different settings. Every node then runs again.
 const VERSION: &str = "1";
 
+/// The DuckDB that makes one table out of the results of `for_each`. A single
+/// run has nothing to do with it.
+const JOINED_BY: &str = "joined by duckdb";
+
 /// Everything a result depends on, by name. Kept with the result, so two
 /// recipes can be compared to say what changed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Recipe(BTreeMap<String, String>);
+pub struct Recipe {
+    parts: BTreeMap<String, String>,
+    /// The key of the step that made each saved input. It is not part of our own
+    /// key: when that step runs again and gives the same, nothing changes here.
+    made_by: BTreeMap<String, String>,
+}
 
 /// The name a result is saved under: a hash of its recipe.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,7 +47,10 @@ impl fmt::Display for Key {
 
 impl Recipe {
     fn new<const N: usize>(parts: [(&str, String); N]) -> Self {
-        let mut recipe = Self(BTreeMap::new());
+        let mut recipe = Self {
+            parts: BTreeMap::new(),
+            made_by: BTreeMap::new(),
+        };
         recipe.add("recipe", VERSION.to_owned());
         for (name, value) in parts {
             recipe.add(name, value);
@@ -47,30 +59,36 @@ impl Recipe {
     }
 
     fn add(&mut self, name: &str, value: String) {
-        self.0.insert(name.to_owned(), value);
+        self.parts.insert(name.to_owned(), value);
     }
 
     pub fn parts(&self) -> &BTreeMap<String, String> {
-        &self.0
+        &self.parts
     }
 
-    /// The key of the step that made one input, if this recipe has it.
+    /// The key of the step that made one input, if it was saved.
     pub fn input_key(&self, name: &str) -> Option<Key> {
-        let value = self.0.get(&format!("input {name}"))?;
-        let key = value
-            .split_once(['.', ' '])
-            .map_or(&value[..], |(key, _)| key);
-        Some(Key(key.to_owned()))
+        self.made_by.get(name).cloned().map(Key)
+    }
+
+    /// The recipe for one file of the folder `input`, in a step that runs once
+    /// for each. The other files do not matter to it.
+    pub(crate) fn for_file(&self, input: &str, file: &str, hash: &str) -> Self {
+        let mut recipe = self.clone();
+        recipe.add(&format!("input {input}"), hash.to_owned());
+        recipe.add(&format!("name {input}"), file.to_owned());
+        recipe.parts.remove(JOINED_BY);
+        recipe
     }
 
     /// Whether this is a remote file whose changes cannot be seen.
     pub fn is_unversioned(&self) -> bool {
-        self.0.contains_key("unversioned")
+        self.parts.contains_key("unversioned")
     }
 
     pub fn key(&self) -> Key {
         let mut hasher = blake3::Hasher::new();
-        for text in self.0.iter().flat_map(|(name, value)| [name, value]) {
+        for text in self.parts.iter().flat_map(|(name, value)| [name, value]) {
             // The length keeps "ab" + "c" apart from "a" + "bc".
             hasher.update(&(text.len() as u64).to_le_bytes());
             hasher.update(text.as_bytes());
@@ -89,7 +107,16 @@ pub struct Unknown {
 
 /// What the data files contain. Look once at the start of a run and use it for
 /// every node, so that all of them agree on which data they are about.
-pub struct Data(BTreeMap<String, Result<Recipe, String>>);
+pub struct Data(BTreeMap<String, Result<Found, String>>);
+
+/// One data file or folder.
+pub(crate) struct Found {
+    pub recipe: Recipe,
+    /// How it looked just before it was read. Remote files have none.
+    pub look: Option<Look>,
+    /// The content, if it is a folder.
+    pub files: Option<Tree>,
+}
 
 impl Data {
     /// Reads every local data file, and asks the servers of remote ones whether
@@ -107,8 +134,12 @@ impl Data {
 
     /// The recipe of a data node, or why its data cannot be read.
     pub(crate) fn recipe(&self, node: &str) -> Result<&Recipe, String> {
+        Ok(&self.found(node)?.recipe)
+    }
+
+    pub(crate) fn found(&self, node: &str) -> Result<&Found, String> {
         match self.0.get(node) {
-            Some(recipe) => recipe.as_ref().map_err(Clone::clone),
+            Some(found) => found.as_ref().map_err(Clone::clone),
             None => Err(format!("`{node}` was added after the run started")),
         }
     }
@@ -142,7 +173,13 @@ pub fn recipes(
                 with_inputs(recipe, project, node, &recipes, store)?
             }
             Kind::Command(command) => match self::command(&project.folder, command) {
-                Ok(recipe) => with_inputs(recipe, project, node, &recipes, store)?,
+                Ok(mut recipe) => {
+                    let joins = |kind: &Type| *kind == Type::Table;
+                    if command.for_each.is_some() && command.outputs().values().any(joins) {
+                        recipe.add(JOINED_BY, project.duckdb_version.clone());
+                    }
+                    with_inputs(recipe, project, node, &recipes, store)?
+                }
                 Err(reason) => Err(unknown(reason)),
             },
         };
@@ -172,7 +209,7 @@ pub(crate) fn data_file(
     location: &str,
     engine: &dyn Engine,
     stop: &AtomicBool,
-) -> Result<Recipe, String> {
+) -> Result<Found, String> {
     let path = folder.join(location);
     if !is_remote(location) {
         let format = if path.is_dir() {
@@ -180,12 +217,20 @@ pub(crate) fn data_file(
         } else {
             format_of(location)
         };
-        let content = files::hash(&path, Belongs::ToUser).map_err(|error| error.to_string())?;
-        return Ok(Recipe::new([
-            ("kind", "data".to_owned()),
-            ("format", format),
-            ("content", content),
-        ]));
+        let read = || {
+            let look = files::look(&path, Belongs::ToUser)?;
+            Ok((look, files::read(&path, Belongs::ToUser)?))
+        };
+        let (look, (content, files)) = read().map_err(|error: io::Error| error.to_string())?;
+        return Ok(Found {
+            recipe: Recipe::new([
+                ("kind", "data".to_owned()),
+                ("format", format),
+                ("content", content),
+            ]),
+            look: Some(look),
+            files,
+        });
     }
     let mut recipe = Recipe::new([("kind", "data".to_owned()), ("format", format_of(location))]);
     // Two servers may use the same version tag, so the address matters too.
@@ -196,7 +241,11 @@ pub(crate) fn data_file(
         Ok(None) => recipe.add("unversioned", format!("{:?}", SystemTime::now())),
         Err(failure) => return Err(failure.message),
     }
-    Ok(recipe)
+    Ok(Found {
+        recipe,
+        look: None,
+        files: None,
+    })
 }
 
 fn command(folder: &Path, command: &Command) -> Result<Recipe, String> {
@@ -212,6 +261,9 @@ fn command(folder: &Path, command: &Command) -> Result<Recipe, String> {
     }
     for (name, kind) in &command.gives {
         recipe.add(&format!("gives {name}"), kind.clone().into());
+    }
+    if let Some(input) = &command.for_each {
+        recipe.add("for each", input.clone());
     }
     for (path, hash) in command_files(folder, command)? {
         recipe.add(&format!("file {path}"), hash);
@@ -252,13 +304,13 @@ fn with_inputs(
             Ok(recipe) => recipe.key(),
             Err(unknown) => return Ok(Err(unknown.clone())),
         };
-        let mut value = key.to_string();
         let (output, kind) = project.source(input);
-        if output != OUTPUT {
-            value = format!("{value}.{output}");
+        let mut value = key.to_string();
+        if project.data_location(input).is_none() {
+            recipe.made_by.insert(input.name.clone(), key.to_string());
         }
         if can_differ(project, input) {
-            // The key does not settle what this input contains, so name its result too.
+            // The key does not settle what this input contains, but its result does.
             let saved = store.get(&key)?;
             let Some(result) = saved.as_ref().and_then(|saved| saved.results.get(output)) else {
                 return Ok(Err(Unknown {
@@ -266,7 +318,7 @@ fn with_inputs(
                     reason: "it can differ between runs and has no saved result yet".to_owned(),
                 }));
             };
-            value = format!("{value} {}", result.hash);
+            value = kind.file_name(&result.identity);
         }
         recipe.add(&format!("input {}", input.name), value);
         if matches!(&node.kind, Kind::Command(command) if command.converts(&input.name, kind)) {

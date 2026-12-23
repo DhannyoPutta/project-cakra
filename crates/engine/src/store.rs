@@ -11,21 +11,30 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use tempfile::{NamedTempFile, TempDir};
 
 use crate::command::Type;
-use crate::files::{self, Belongs};
+use crate::files::{self, Belongs, Tree};
 use crate::recipe::{Key, Recipe};
 
 pub struct Store {
     root: PathBuf,
+    /// Held while a result moves into place, because steps that run at the same
+    /// time can give the same content.
+    placing: Mutex<()>,
 }
 
 /// A place to build a result. It is deleted unless it is saved.
 pub struct Draft {
     folder: TempDir,
+    /// Results put together from saved ones. Their content is known already.
+    collected: BTreeMap<String, Tree>,
+    /// What says whether a result is the same as before, where that is not the
+    /// hash of its content.
+    identities: BTreeMap<String, String>,
 }
 
 impl Draft {
@@ -34,9 +43,53 @@ impl Draft {
         self.file(&kind.file_name(&format!("out-{name}")))
     }
 
+    /// Makes a result, which is a folder, out of saved results. Each comes with
+    /// its name in the folder. Nothing is copied or read again.
+    pub fn collect(&mut self, name: &str, parts: &[(String, &SavedResult)]) -> io::Result<()> {
+        let folder = self.result(name, &Type::Folder);
+        fs::create_dir_all(&folder)?;
+        let mut tree = BTreeMap::new();
+        for (place, part) in parts {
+            files::link(&part.path, &folder.join(place))?;
+            // The folders on the way are part of the content too.
+            for (end, _) in place.match_indices('/') {
+                tree.insert(place[..=end].to_owned(), String::new());
+            }
+            match &part.files {
+                None => {
+                    tree.insert(place.clone(), part.hash.clone());
+                }
+                Some(files) => {
+                    tree.insert(format!("{place}/"), String::new());
+                    let files = files.0.iter();
+                    tree.extend(
+                        files.map(|(name, hash)| (format!("{place}/{name}"), hash.clone())),
+                    );
+                }
+            }
+        }
+        let tree = Tree(tree.into_iter().collect());
+        self.collected.insert(name.to_owned(), tree);
+        Ok(())
+    }
+
+    /// DuckDB writes different bytes each time, so for a table made out of
+    /// saved results, what it was made of says whether it is the same.
+    pub fn identify(&mut self, name: &str, made_of: &impl Serialize) -> io::Result<()> {
+        let identity = blake3::hash(&serde_json::to_vec(made_of)?);
+        self.identities
+            .insert(name.to_owned(), identity.to_string());
+        Ok(())
+    }
+
     /// A place for anything else that is needed only during the run.
     pub fn file(&self, name: &str) -> PathBuf {
         self.folder.path().join(name)
+    }
+
+    /// Where a table is written out for a program that cannot read ours.
+    pub fn converted(&self, input: &str, ending: &str) -> PathBuf {
+        self.file(&format!("in-{input}.{ending}"))
     }
 
     /// A folder for temporary data. It does not exist yet.
@@ -58,6 +111,10 @@ pub struct SavedResult {
     pub kind: Type,
     /// A hash of the content.
     pub hash: String,
+    /// The same for two results that mean the same, even if their bytes differ.
+    pub identity: String,
+    /// What is in it, if it is a folder.
+    pub files: Option<Tree>,
 }
 
 /// What a file in `keys/` contains.
@@ -72,6 +129,14 @@ struct EntryResult {
     hash: String,
     kind: Type,
     bytes: u64,
+    /// The times and sizes of its files when its content was last checked.
+    #[serde(default)]
+    stamp: String,
+    #[serde(default)]
+    identity: Option<String>,
+    /// The content of a folder.
+    #[serde(default)]
+    files: Option<Tree>,
 }
 
 impl Store {
@@ -79,26 +144,52 @@ impl Store {
     pub fn new(project_folder: &Path) -> Self {
         Self {
             root: project_folder.join(".cakrawala"),
+            placing: Mutex::new(()),
         }
     }
 
-    /// The saved results for this key. If one is missing or has the wrong size,
-    /// none of them count. Checking the content too would read all of it.
+    /// The saved results for this key. If one is missing or damaged, none of
+    /// them count.
     pub fn get(&self, key: &Key) -> io::Result<Option<Saved>> {
         let Some(text) = if_exists(fs::read(self.key_path(key)))? else {
             return Ok(None);
         };
-        let Ok(entry) = serde_json::from_slice::<Entry>(&text) else {
+        let Ok(mut entry) = serde_json::from_slice::<Entry>(&text) else {
             return Ok(None);
         };
-        let is_whole = |result: &EntryResult| {
+        if entry.recipe.key() != *key {
+            return Ok(None);
+        }
+        let mut moved = false;
+        for result in entry.results.values_mut() {
             // Anything but a hash could name a file outside the store.
-            blake3::Hash::from_hex(&result.hash).is_ok()
-                && files::size(&self.result_path(&result.hash, &result.kind), &result.kind)
-                    .is_ok_and(|bytes| bytes == result.bytes)
-        };
-        if entry.recipe.key() != *key || !entry.results.values().all(is_whole) {
-            return Ok(None);
+            if blake3::Hash::from_hex(&result.hash).is_err() {
+                return Ok(None);
+            }
+            let path = self.result_path(&result.hash, &result.kind);
+            if !files::size(&path, &result.kind).is_ok_and(|bytes| bytes == result.bytes) {
+                return Ok(None);
+            }
+            let listed = result.files.as_ref().map(Tree::hash);
+            if (result.kind == Type::Folder) != listed.is_some()
+                || listed.is_some_and(|hash| hash != result.hash)
+            {
+                return Ok(None);
+            }
+            // Reading everything each time would be slow, so that only happens
+            // when a time is different, for example in a copy of the project.
+            let stamp = files::look(&path, Belongs::ToStore)?.stamp();
+            if result.stamp != stamp {
+                if files::hash(&path, Belongs::ToStore)? != result.hash {
+                    return Ok(None);
+                }
+                result.stamp = stamp;
+                moved = true;
+            }
+        }
+        if moved {
+            // Only saves time later, so it does not matter if it cannot be written.
+            let _ = self.write(&entry);
         }
         Ok(Some(self.saved(entry)))
     }
@@ -107,7 +198,9 @@ impl Store {
         let result = |result: EntryResult| SavedResult {
             path: self.result_path(&result.hash, &result.kind),
             kind: result.kind,
+            identity: result.identity.unwrap_or_else(|| result.hash.clone()),
             hash: result.hash,
+            files: result.files,
         };
         Saved {
             results: entry
@@ -137,6 +230,8 @@ impl Store {
         let drafts = std::path::absolute(self.root.join("drafts"))?;
         Ok(Draft {
             folder: TempDir::new_in(drafts)?,
+            collected: BTreeMap::new(),
+            identities: BTreeMap::new(),
         })
     }
 
@@ -151,31 +246,59 @@ impl Store {
         for (name, kind) in gives {
             let draft_path = draft.result(name, kind);
             let bytes = files::size(&draft_path, kind)?;
-            files::settle(&draft_path)?;
-            let hash = files::hash(&draft_path, Belongs::ToStore)?;
+            let (hash, files) = match draft.collected.get(name) {
+                Some(tree) => (tree.hash(), Some(tree.clone())),
+                None => {
+                    files::settle(&draft_path)?;
+                    files::read(&draft_path, Belongs::ToStore)?
+                }
+            };
             let path = self.result_path(&hash, kind);
+            let placing = self.placing.lock();
             // Leave an intact copy alone: it may be open in another program,
             // and Windows refuses to replace an open file.
-            if if_exists(files::hash(&path, Belongs::ToStore))?.as_ref() != Some(&hash) {
+            if !files::hash(&path, Belongs::ToStore).is_ok_and(|found| found == hash) {
                 remove(&path)?;
                 fs::rename(&draft_path, &path)?;
             }
-            let kind = kind.clone();
-            results.insert(name.clone(), EntryResult { hash, kind, bytes });
+            let stamp = files::look(&path, Belongs::ToStore)?.stamp();
+            drop(placing);
+            let result = EntryResult {
+                hash,
+                kind: kind.clone(),
+                bytes,
+                stamp,
+                identity: draft.identities.get(name).cloned(),
+                files,
+            };
+            results.insert(name.clone(), result);
         }
 
         let entry = Entry {
             results,
             recipe: recipe.clone(),
         };
+        self.write(&entry)?;
+        Ok(self.saved(entry))
+    }
+
+    fn write(&self, entry: &Entry) -> io::Result<()> {
+        // Also reached without a draft, which is where links are refused otherwise.
+        for folder in [
+            &self.root,
+            &self.root.join("drafts"),
+            &self.root.join("keys"),
+        ] {
+            refuse_link(folder)?;
+        }
         let key_draft = NamedTempFile::new_in(self.root.join("drafts"))?.into_temp_path();
-        fs::write(&key_draft, serde_json::to_vec_pretty(&entry)?)?;
+        fs::write(&key_draft, serde_json::to_vec_pretty(entry)?)?;
         fs::OpenOptions::new()
             .write(true)
             .open(&key_draft)?
             .sync_all()?;
-        key_draft.persist(self.key_path(&recipe.key()))?;
-        Ok(self.saved(entry))
+        key_draft.persist(self.key_path(&entry.recipe.key()))?;
+        Ok(())
     }
 
     /// Deletes a result that is no longer what its hash says.
@@ -245,7 +368,8 @@ mod tests {
     use super::*;
 
     fn recipe(code: &str) -> Recipe {
-        serde_json::from_value(serde_json::json!({ "code": code })).expect("recipe")
+        serde_json::from_value(serde_json::json!({ "parts": { "code": code }, "made_by": {} }))
+            .expect("recipe")
     }
 
     fn gives() -> BTreeMap<String, Type> {
@@ -382,6 +506,9 @@ mod tests {
             hash: "../../secret".to_owned(),
             kind: Type::Table,
             bytes: 3,
+            stamp: String::new(),
+            identity: None,
+            files: None,
         };
         let entry = Entry {
             results: BTreeMap::from([("output".to_owned(), result)]),
@@ -390,6 +517,131 @@ mod tests {
         let text = serde_json::to_vec(&entry).expect("json");
         fs::write(store.key_path(&recipe("a").key()), text).expect("write");
         assert_eq!(content(&store, "a"), None);
+    }
+
+    /// Copying a project changes the times of its files.
+    #[test]
+    fn a_result_with_another_time_counts_if_its_content_is_right() {
+        let folder = tempfile::tempdir().expect("folder");
+        let store = Store::new(folder.path());
+        let saved = save(&store, "a", "whole");
+        fs::remove_file(&saved.path).expect("delete");
+        fs::write(&saved.path, "whole").expect("write");
+        assert_eq!(content(&store, "a").as_deref(), Some("whole"));
+    }
+
+    #[test]
+    fn a_collected_folder_has_the_same_hash_as_one_made_by_hand() {
+        let folder = tempfile::tempdir().expect("folder");
+        let store = Store::new(folder.path());
+        let one = save(&store, "a", "1");
+        let gives = BTreeMap::from([("output".to_owned(), Type::Folder)]);
+
+        let draft = store.draft().expect("draft");
+        let inner = draft.result("output", &Type::Folder);
+        fs::create_dir(&inner).expect("create");
+        fs::write(inner.join("x"), "2").expect("write");
+        let two = store.save(&recipe("b"), draft, &gives).expect("save");
+
+        let mut draft = store.draft().expect("draft");
+        let parts = [
+            ("sub/a.txt".to_owned(), &one),
+            ("two".to_owned(), &two.results["output"]),
+        ];
+        draft.collect("output", &parts).expect("collect");
+        let saved = store.save(&recipe("c"), draft, &gives).expect("save");
+        let result = &saved.results["output"];
+        assert_eq!(
+            files::hash(&result.path, Belongs::ToStore).expect("hash"),
+            result.hash
+        );
+        assert_eq!(
+            fs::read_to_string(result.path.join("two/x")).expect("read"),
+            "2"
+        );
+    }
+
+    /// Changes a file on purpose, at another time than it was made.
+    fn change(path: &Path, text: &str) {
+        fs::remove_file(path).expect("delete");
+        fs::write(path, text).expect("write");
+        touch(path);
+    }
+
+    fn touch(path: &Path) {
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(9);
+        let file = fs::OpenOptions::new().append(true).open(path);
+        file.and_then(|file| file.set_modified(later))
+            .expect("set the time");
+    }
+
+    /// Saves a folder with the result of `a` in it.
+    fn collect(store: &Store) -> SavedResult {
+        let one = save(store, "a", "1");
+        let mut draft = store.draft().expect("draft");
+        let parts = [("one.txt".to_owned(), &one)];
+        draft.collect("output", &parts).expect("collect");
+        let gives = BTreeMap::from([("output".to_owned(), Type::Folder)]);
+        let saved = store.save(&recipe("all"), draft, &gives).expect("save");
+        saved.results["output"].clone()
+    }
+
+    #[test]
+    fn a_damaged_folder_counts_as_missing_and_can_be_repaired() {
+        let folder = tempfile::tempdir().expect("folder");
+        let store = Store::new(folder.path());
+        let inside = collect(&store).path.join("one.txt");
+        let found = |code: &str| store.get(&recipe(code).key()).expect("get").is_some();
+        assert!(found("all"));
+        change(&inside, "X");
+        assert!(!found("all"), "same size, other content");
+        collect(&store);
+        assert_eq!(fs::read_to_string(&inside).expect("read"), "1");
+        assert!(found("all"));
+    }
+
+    /// The files in a collected folder are the saved results themselves.
+    #[test]
+    fn a_change_in_a_collected_folder_shows_in_its_parts() {
+        let folder = tempfile::tempdir().expect("folder");
+        let store = Store::new(folder.path());
+        let inside = collect(&store).path.join("one.txt");
+        let mut permissions = fs::metadata(&inside).expect("file").permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        fs::set_permissions(&inside, permissions).expect("make writable");
+        fs::write(&inside, "X").expect("write in place");
+        touch(&inside);
+        for code in ["a", "all"] {
+            let found = store.get(&recipe(code).key()).expect("get");
+            assert!(found.is_none(), "{code}");
+        }
+    }
+
+    /// Many ways to copy a project leave out empty folders.
+    #[test]
+    fn a_result_can_be_read_where_nothing_can_be_written() {
+        let folder = tempfile::tempdir().expect("folder");
+        let store = Store::new(folder.path());
+        change(&save(&store, "a", "whole").path, "whole");
+        fs::remove_dir(store.root.join("drafts")).expect("delete");
+        assert_eq!(content(&store, "a").as_deref(), Some("whole"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn looking_for_a_result_does_not_write_through_a_link() {
+        let folder = tempfile::tempdir().expect("folder");
+        let outside = tempfile::tempdir().expect("folder");
+        let store = Store::new(folder.path());
+        change(&save(&store, "a", "whole").path, "whole");
+        fs::rename(store.root.join("keys"), outside.path().join("keys")).expect("move");
+        std::os::unix::fs::symlink(outside.path().join("keys"), store.root.join("keys"))
+            .expect("link");
+        let entry = store.key_path(&recipe("a").key());
+        let before = fs::read(&entry).expect("read");
+        assert_eq!(content(&store, "a").as_deref(), Some("whole"));
+        assert_eq!(fs::read(&entry).expect("read"), before);
     }
 
     #[test]
@@ -401,8 +653,7 @@ mod tests {
         let saved = save(&store, "a", "whole");
         let damage = |text: &str| {
             // Results are read-only, so this takes some force.
-            fs::remove_file(&saved.path).expect("delete");
-            fs::write(&saved.path, text).expect("damage");
+            change(&saved.path, text);
         };
         damage("ha");
         assert_eq!(content(&store, "a"), None);
@@ -411,6 +662,7 @@ mod tests {
 
         // Damage that does not show in the size.
         damage("wXole");
+        assert_eq!(content(&store, "a"), None);
         save(&store, "a", "whole");
         assert_eq!(content(&store, "a").as_deref(), Some("whole"));
 

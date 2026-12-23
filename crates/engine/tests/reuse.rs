@@ -267,3 +267,27 @@ fn a_saved_result_is_found_by_its_recipe() {
     let edited = demo.recipes()["clean"].clone().expect("a recipe");
     assert!(demo.store().get(&edited.key()).expect("get").is_none());
 }
+
+/// Another DuckDB may see other types in the same files.
+#[test]
+fn a_new_duckdb_joins_the_tables_of_a_step_again() {
+    let step = |gives: &str| {
+        let nodes = format!(
+            "[nodes.t]\ndata = \"t\"\n\
+             [nodes.x]\nrun = [\"cargo\", \"{{t}}\"]\ninputs = [\"t\"]\nfor_each = \"t\"\ngives = \"{gives}\"\n"
+        );
+        let demo = Demo::new(&nodes, &[]);
+        std::fs::create_dir(demo.folder.path().join("t")).expect("folder");
+        demo.write("t/a.csv", "n\n1\n");
+        let mut project = project::load(demo.folder.path()).expect("a valid project");
+        let mut key = |version: &str| {
+            version.clone_into(&mut project.duckdb_version);
+            let data = Data::look(&project, &FakeEngine, &AtomicBool::new(false));
+            let recipes = recipe::recipes(&project, &data, &demo.store()).expect("store");
+            recipes["x"].clone().expect("a recipe").key()
+        };
+        key("one") == key("two")
+    };
+    assert!(!step("csv") && !step("value"), "DuckDB joins these");
+    assert!(step("txt"), "and has nothing to do with these");
+}

@@ -1,0 +1,27 @@
+# Every shop sends its own file, each a bit messy. Cleans them one by one and
+# adds them up. A new or changed file is the only one that is cleaned again.
+# The script needs Python 3.
+
+[project]
+name = "stores"
+format = 1
+
+[nodes.sales]
+data = "data/sales/"
+
+# Runs once for each shop.
+[nodes.clean]
+run = ["python3", "nodes/clean.py", "{sales}", "{least}", "{rows}", "{report}"]
+inputs = ["sales"]
+for_each = "sales"
+settings = { least = 25000 }
+gives = { rows = "csv", report = "csv" }
+
+# The tables of all shops arrive as one, with the shop's file in `file`.
+[nodes.monthly]
+code = "nodes/monthly.sql"
+inputs = { sales = "clean.rows" }
+
+[nodes.quality]
+code = "nodes/quality.sql"
+inputs = { reports = "clean.report" }

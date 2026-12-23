@@ -2,6 +2,7 @@ pub mod command;
 pub mod doctor;
 pub mod duck;
 mod files;
+mod for_each;
 mod graph;
 mod manifest;
 mod problem;

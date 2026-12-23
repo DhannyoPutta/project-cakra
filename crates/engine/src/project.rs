@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use crate::command::{Command, OUTPUT, Type};
+use crate::command::{Command, OUTPUT, TABLE_FORMATS, Type};
 use crate::graph;
 use crate::manifest::{self, FILE};
 use crate::problem::{Problem, line_at};
@@ -100,7 +100,7 @@ pub fn load(folder: &Path) -> Result<Project, Vec<Problem>> {
             }
             Kind::Command(command) => {
                 check_command_files(folder, node, command, &mut problems);
-                (command.gives.clone(), None)
+                (command.outputs(), None)
             }
             Kind::Python(path) | Kind::Sql(path) => (single(Type::Table), Some(path)),
         };
@@ -398,7 +398,13 @@ fn check_type(nodes: &[Node], node: &Node, input: &Input, kind: &Type) -> Result
                     "cannot read the web address of `{name}`; download it with a `run` step first"
                 ));
             }
-            if *kind == Type::Folder && !command.is_mentioned(name) {
+            if command.for_each.as_ref() == Some(name) {
+                if *kind != Type::Folder {
+                    return Err(format!(
+                        "runs for each file in `{name}`, so that must be a folder, but it is {what}"
+                    ));
+                }
+            } else if *kind == Type::Folder && !command.is_mentioned(name) {
                 return Err(format!(
                     "takes the folder `{name}`, so `run` must mention `{{{name}}}`"
                 ));
@@ -410,7 +416,7 @@ fn check_type(nodes: &[Node], node: &Node, input: &Input, kind: &Type) -> Result
                         "asks for `{{{name}.{format}}}`, but `{name}` is {what} and not a table"
                     ));
                 }
-                if format != "csv" && format != "parquet" {
+                if !TABLE_FORMATS.contains(&format) {
                     return Err(format!(
                         "asks for `{{{name}.{format}}}`: a table can be `csv` or `parquet`"
                     ));

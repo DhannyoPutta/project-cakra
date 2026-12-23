@@ -1,0 +1,376 @@
+//! Runs a command once for each file in a folder, several at the same time, and
+//! puts the results together.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+
+use crate::command::{Command, TABLE_FORMATS, Type};
+use crate::files::{self, Belongs, Look, Tree};
+use crate::recipe::{self, Recipe};
+use crate::run::{Format, Given, Job, JobInput, Run, SavedInput, Source};
+use crate::store::{Draft, Saved};
+
+/// How many failed files to name in the message.
+const SHOWN: usize = 5;
+
+/// One file of the folder.
+struct Item {
+    /// Its path inside the folder, with `/` on every system.
+    name: String,
+    path: PathBuf,
+    recipe: Recipe,
+    look: Look,
+}
+
+/// Something all runs read, and how it looked when the step started.
+struct Shared {
+    name: String,
+    path: PathBuf,
+    look: Look,
+}
+
+impl Run<'_> {
+    /// The runs that succeed are saved even if others fail, so only the failed
+    /// and changed ones run the next time.
+    pub(crate) fn for_each(
+        &self,
+        command: &Command,
+        input: &str,
+        draft: &mut Draft,
+    ) -> Result<(), String> {
+        let items = self.items(input)?;
+        if items.is_empty() {
+            return Err(format!("the folder `{input}` has no files"));
+        }
+        check_names(command, &items)?;
+        let mut shared = self.shared(command, input)?;
+        let given = self.given(command, Some(input), draft)?;
+        shared.extend(self.converted(input, draft)?);
+        let saved = self.saved_inputs(Some(input))?;
+        // The folder itself is looked at once at the end, because it can be long.
+        let folder = self.saved_inputs(None)?;
+
+        // Many programs use several cores by themselves, so leave them some.
+        let cores = thread::available_parallelism().map_or(1, usize::from);
+        let next = AtomicUsize::new(0);
+        let ended = Mutex::new(BTreeMap::new());
+        let work = || {
+            while let Some((index, item)) = {
+                let index = next.fetch_add(1, Ordering::Relaxed);
+                items.get(index).map(|item| (index, item))
+            } {
+                if self.stop.load(Ordering::Relaxed) {
+                    return;
+                }
+                let result = self.one(command, input, item, &given, &shared, &saved);
+                if let Ok(mut ended) = ended.lock() {
+                    ended.insert(index, result);
+                }
+            }
+        };
+        thread::scope(|scope| {
+            for _ in 0..(cores / 2).clamp(1, items.len()) {
+                scope.spawn(work);
+            }
+        });
+        let damaged = self.discard_changed(&folder)?;
+        if self.stop.load(Ordering::Relaxed) {
+            return Err("stopped".to_owned());
+        }
+        if let Some(name) = damaged {
+            return Err(format!(
+                "`{}` changed its input `{name}`; let it work on a copy",
+                command.run[0]
+            ));
+        }
+
+        let mut done = Vec::new();
+        let mut failed = Vec::new();
+        let ended = ended.into_inner().unwrap_or_default();
+        for (index, result) in ended {
+            let name = &items[index].name;
+            match result {
+                Ok(saved) => done.push((&name[..], saved)),
+                Err(message) => failed.push(format!("`{name}`: {message}")),
+            }
+        }
+        if done.len() == items.len() {
+            self.folder_is_as_before(input)?;
+            return self.together(command, &done, draft);
+        }
+        let more = failed.len().saturating_sub(SHOWN);
+        let mut message = format!(
+            "{} of {} files failed; the results of the others are kept\n{}",
+            items.len() - done.len(),
+            items.len(),
+            failed[..failed.len() - more].join("\n")
+        );
+        if more > 0 {
+            message += &format!("\nand {more} more");
+        }
+        Err(message)
+    }
+
+    fn items(&self, input: &str) -> Result<Vec<Item>, String> {
+        let gone = || format!("the folder `{input}` cannot be read");
+        let found = self.node.inputs.iter().find(|found| found.name == input);
+        let found = found.ok_or_else(gone)?;
+        let (folder, tree, look): (PathBuf, Tree, Look) = match self.project.data_location(found) {
+            Some(location) => {
+                let data = self.data.found(&found.node)?;
+                let tree = data.files.clone().ok_or_else(gone)?;
+                let look = data.look.clone().ok_or_else(gone)?;
+                (self.local(location)?, tree, look)
+            }
+            None => {
+                let saved = self.saved(found)?;
+                let look = files::look(&saved.path, Belongs::ToStore)
+                    .map_err(|error| format!("{}: {error}", gone()))?;
+                (saved.path, saved.files.ok_or_else(gone)?, look)
+            }
+        };
+        tree.visible_files()
+            .map(|(name, hash)| {
+                Ok(Item {
+                    name: name.to_owned(),
+                    // Piece by piece, because Windows has its own separator.
+                    path: name
+                        .split('/')
+                        .fold(folder.clone(), |path, part| path.join(part)),
+                    recipe: self.recipe.for_file(input, name, hash),
+                    look: look.file(name).ok_or_else(gone)?,
+                })
+            })
+            .collect()
+    }
+
+    /// Checked after each run by looking only. Reading everything again for
+    /// every file could take longer than the work itself.
+    fn shared(&self, command: &Command, each: &str) -> Result<Vec<Shared>, String> {
+        let mut shared = Vec::new();
+        for input in self.node.inputs.iter().filter(|input| input.name != each) {
+            if let Some(location) = self.project.data_location(input) {
+                let look = self.data.found(&input.node)?.look.clone();
+                shared.push(Shared {
+                    name: input.name.clone(),
+                    path: self.local(location)?,
+                    look: look.ok_or_else(|| format!("`{}` cannot be read", input.name))?,
+                });
+            }
+        }
+        let folder = &self.project.folder;
+        for path in recipe::command_files(folder, command)?.into_keys() {
+            let full = folder.join(&path);
+            let look = files::look(&full, Belongs::ToUser)
+                .map_err(|error| format!("could not read `{path}`: {error}"))?;
+            shared.push(Shared {
+                name: path,
+                path: full,
+                look,
+            });
+        }
+        self.files_are_as_in_the_recipe()?;
+        Ok(shared)
+    }
+
+    /// The tables that were written out for this step. All runs read the same ones.
+    fn converted(&self, each: &str, draft: &Draft) -> Result<Vec<Shared>, String> {
+        let mut converted = Vec::new();
+        for input in self.node.inputs.iter().filter(|input| input.name != each) {
+            for ending in TABLE_FORMATS {
+                let path = draft.converted(&input.name, ending);
+                if path.exists() {
+                    let look = files::look(&path, Belongs::ToUser)
+                        .map_err(|error| format!("could not read `{}`: {error}", input.name))?;
+                    converted.push(Shared {
+                        name: input.name.clone(),
+                        path,
+                        look,
+                    });
+                }
+            }
+        }
+        Ok(converted)
+    }
+
+    /// A program that leaves files next to its input would get them as input the
+    /// next time. Saved folders are checked in `discard_changed`.
+    fn folder_is_as_before(&self, input: &str) -> Result<(), String> {
+        let Some(found) = self.node.inputs.iter().find(|found| found.name == input) else {
+            return Ok(());
+        };
+        let Some(location) = self.project.data_location(found) else {
+            return Ok(());
+        };
+        let now = files::look(&self.local(location)?, Belongs::ToUser)
+            .map_err(|error| format!("could not read `{input}`: {error}"))?;
+        let before = self.data.found(&found.node)?.look.as_ref();
+        match before.and_then(|before| before.first_change(&now)) {
+            None => Ok(()),
+            Some(name) => Err(format!(
+                "`{name}` in `{input}` is new or changed since the run started, so the results were not put together; a step can write only to its own results"
+            )),
+        }
+    }
+
+    fn one(
+        &self,
+        command: &Command,
+        input: &str,
+        item: &Item,
+        given: &Given,
+        shared: &[Shared],
+        saved: &[SavedInput<'_>],
+    ) -> Result<Saved, String> {
+        let store_error = |error| format!("could not use the saved results: {error}");
+        if command.reuse
+            && let Some(saved) = self.store.get(&item.recipe.key()).map_err(store_error)?
+        {
+            return Ok(saved);
+        }
+        let mut given = given.clone();
+        if command.is_mentioned(input) {
+            given.set(input, None, item.path.clone().into());
+        } else {
+            given.stdin = Some(item.path.clone());
+        }
+        let draft = self.draft()?;
+        self.command(command, given, saved, &draft)?;
+
+        let looks_same = |path: &PathBuf, look: &Look| {
+            files::look(path, Belongs::ToUser).is_ok_and(|now| now == *look)
+        };
+        let changed = if looks_same(&item.path, &item.look) {
+            let changed = shared
+                .iter()
+                .find(|file| !looks_same(&file.path, &file.look));
+            changed.map(|file| &file.name)
+        } else {
+            Some(&item.name)
+        };
+        if let Some(name) = changed {
+            return Err(format!(
+                "`{name}` changed during the run, so the result was not saved"
+            ));
+        }
+        self.store
+            .save(&item.recipe, draft, &command.gives)
+            .map_err(|error| format!("could not save the result: {error}"))
+    }
+
+    /// Files become a folder, and tables and values become one table.
+    fn together(
+        &self,
+        command: &Command,
+        done: &[(&str, Saved)],
+        draft: &mut Draft,
+    ) -> Result<(), String> {
+        for (output, kind) in &command.gives {
+            let problem = |error| format!("could not put `{output}` together: {error}");
+            let results = done
+                .iter()
+                .map(|(name, saved)| (*name, &saved.results[output]));
+            if !kind.is_table() && *kind != Type::Value {
+                let parts: Vec<_> = results
+                    .map(|(name, result)| (kind.renamed(name), result))
+                    .collect();
+                draft.collect(output, &parts).map_err(problem)?;
+                continue;
+            }
+            let made_of: Vec<_> = results
+                .clone()
+                .map(|(name, result)| (name, &result.hash))
+                .collect();
+            draft
+                .identify(output, &(&self.project.duckdb_version, kind, made_of))
+                .map_err(problem)?;
+            // Under their own names, because equal results are the same file.
+            let folder = draft.file(&format!("many-{output}"));
+            let mut names = Vec::new();
+            for (name, result) in results {
+                let place = folder.join(name);
+                if *kind == Type::Value {
+                    let value = crate::run::read_value(&result.path)?;
+                    let text = format!("value\n\"{}\"\n", value.replace('"', "\"\""));
+                    let parent = place.parent().unwrap_or(&folder);
+                    std::fs::create_dir_all(parent)
+                        .and_then(|()| std::fs::write(&place, text))
+                        .map_err(problem)?;
+                } else {
+                    files::link(&result.path, &place).map_err(problem)?;
+                }
+                names.push(name.to_owned());
+            }
+            let job = Job {
+                sql: "FROM many".to_owned(),
+                inputs: vec![JobInput {
+                    name: "many".to_owned(),
+                    source: Source::Many {
+                        folder,
+                        names,
+                        format: match kind {
+                            Type::File(ending) if ending == "parquet" => Format::Parquet,
+                            _ => Format::Csv,
+                        },
+                    },
+                }],
+                output: draft.result(output, &Type::Table),
+                format: Format::DuckDb,
+                spill: draft.file("spill"),
+            };
+            self.engine
+                .run(&job, self.stop)
+                .map_err(|failure| match &failure.message[..] {
+                    "stopped" => failure.message,
+                    // DuckDB's advice is about an option that only we can set.
+                    message if message.contains("filename adds column") => format!(
+                        "could not put the tables of `{output}` together: a table already has a column `file`, which Cakrawala adds itself: give it another name"
+                    ),
+                    message => {
+                        format!("could not put the tables of `{output}` together: {message}")
+                    }
+                })?;
+        }
+        Ok(())
+    }
+}
+
+/// Checks before anything runs that every result gets a place of its own.
+fn check_names(command: &Command, items: &[Item]) -> Result<(), String> {
+    let place = |name: &str| {
+        // These systems treat `A.png` and `a.png` as the same file.
+        if cfg!(any(windows, target_os = "macos")) {
+            name.to_lowercase()
+        } else {
+            name.to_owned()
+        }
+    };
+    for (output, together) in &command.outputs() {
+        if *together != Type::Folder {
+            continue;
+        }
+        let kind = &command.gives[output];
+        let mut taken = BTreeMap::new();
+        for Item { name, .. } in items {
+            let result = kind.renamed(name);
+            if let Some((other, _)) = taken.insert(place(&result), (name, result.clone())) {
+                return Err(format!(
+                    "`{other}` and `{name}` would both give `{result}`: rename one of them"
+                ));
+            }
+        }
+        for (path, (name, result)) in &taken {
+            for (end, _) in path.match_indices('/') {
+                if let Some((other, outer)) = taken.get(&path[..end]) {
+                    return Err(format!(
+                        "`{name}` would give `{result}`, inside the result `{outer}` of `{other}`: rename one of them"
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}

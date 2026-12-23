@@ -145,3 +145,34 @@ inputs = { counts = "trim.report" }
 - A step that changes its own inputs leaves no result. If it changed the saved result of another step, that one is deleted and has to run again.
 
 Braces around anything but a name stay as they are, so `awk '{print $1}'` works. `{{name}}` passes the text `{name}`.
+
+### D13. A step can run once for each file in a folder (23 December 2026)
+Adds to format 1 (D7, D12). Example: [`examples/stores`](../examples/stores/cakrawala.toml), where every shop sends its own sales file.
+
+```toml
+[nodes.clean]
+run = ["python3", "nodes/clean.py", "{sales}", "{least}", "{rows}", "{report}"]
+inputs = ["sales"]
+for_each = "sales"
+settings = { least = 25000 }
+gives = { rows = "csv", report = "csv" }
+```
+
+- `for_each` names one input, which must be a folder. The command runs once for each file in it, also in folders inside it. In each run `{sales}` is one file. Files and folders whose name starts with a `.` are skipped. Other inputs and settings are the same for every run.
+- **Only new, changed and failed files run again**, because the result of each file is saved by itself. If some fail, the results of the others are kept and the message names the files that failed.
+- Several run at the same time, on half of the processor cores. This cannot be set yet.
+
+What the next step gets:
+
+| Each run gives | Together |
+|---|---|
+| `csv` or `parquet` | One table, with the name of each file in an extra column `file` |
+| `value` | One table with the columns `file` and `value` |
+| Any other file | A folder with one file each: `a.jpg` becomes `a.png`. Two files that would get the same name are an error |
+| `folder` | A folder with one folder each |
+
+Tables may have different columns. A column that is missing in one file is empty there. A table that already has a column called `file` is an error.
+
+A step that changes its folder, or leaves files next to its input, fails: it would work on its own leftovers the next time.
+
+This also changed how reuse works after any command: what follows a command depends on the content of its result and no longer on how it was made. If a step runs again and gives the same as before, the steps after it are not run again.

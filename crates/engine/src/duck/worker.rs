@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::io::{self, BufRead, Write};
+use std::path::Path;
 use std::process::ExitCode;
 
 use duckdb::Connection;
@@ -54,6 +55,7 @@ fn answer(request: Request) -> Reply {
 fn run(job: &Job) -> Result<(), Failure> {
     let duckdb = open()?;
     let mut allowed = Vec::new();
+    let mut folders = Vec::new();
     let mut views = String::new();
     for (number, input) in job.inputs.iter().enumerate() {
         let from = match &input.source {
@@ -69,6 +71,11 @@ fn run(job: &Job) -> Result<(), Failure> {
                 duckdb.execute_batch(&format!("ATTACH {path} AS {database} (READ_ONLY)"))?;
                 format!("{database}.result")
             }
+            Source::Many {
+                folder,
+                names,
+                format,
+            } => many(folder, names, *format, &mut folders),
         };
         views += &format!("CREATE TEMP VIEW \"{}\" AS FROM {from};\n", input.name);
     }
@@ -88,9 +95,11 @@ fn run(job: &Job) -> Result<(), Failure> {
     duckdb.execute_batch(&format!(
         "SET temp_directory = {spill};
          SET allowed_paths = [{}];
+         SET allowed_directories = [{}];
          SET enable_external_access = false;
          SET lock_configuration = true;",
-        allowed.join(", ")
+        allowed.join(", "),
+        folders.join(", ")
     ))?;
 
     // From here on, DuckDB can reach only the files above.
@@ -153,20 +162,47 @@ fn exact_numbers(duckdb: &Connection, sql: &str) -> Result<String, Failure> {
     })
 }
 
+/// One table out of many files. Their first lines have to be column names, and
+/// a column that only some files have is empty for the others.
+fn many(folder: &Path, names: &[String], format: Format, folders: &mut Vec<String>) -> String {
+    let start = format!("{}/", folder.to_string_lossy());
+    // In both forms, as in `reader_options`.
+    folders.push(quote(&start));
+    folders.push(quote(&no_pattern(&start)));
+    let paths: Vec<String> = names
+        .iter()
+        .map(|name| quote(&no_pattern(&format!("{start}{name}"))))
+        .collect();
+    let (reader, options) = match format {
+        // The names keep endings such as `.gz`, which would mislead DuckDB.
+        Format::Csv => ("read_csv", ", header = true, compression = 'none'"),
+        _ => ("read_parquet", ""),
+    };
+    format!(
+        "(SELECT substr(file, {}) AS file, * EXCLUDE (file) FROM {reader}([{}], \
+         filename = 'file', union_by_name = true, hive_partitioning = false{options}))",
+        start.chars().count() + 1,
+        paths.join(", ")
+    )
+}
+
 /// The arguments that make DuckDB read exactly this file, and nothing else.
 fn reader_options(location: &str, allowed: &mut Vec<String>) -> String {
     allowed.push(quote(location));
     let mut path = location.to_owned();
     if !is_remote(location) {
         // Otherwise a folder called `data[1]` would be read as a pattern.
-        path = path
-            .replace('[', "[[]")
-            .replace('*', "[*]")
-            .replace('?', "[?]");
+        path = no_pattern(&path);
         allowed.push(quote(&path));
     }
     // Otherwise a folder called `year=2026` would add or replace a column.
     format!("{}, hive_partitioning = false", quote(&path))
+}
+
+fn no_pattern(path: &str) -> String {
+    path.replace('[', "[[]")
+        .replace('*', "[*]")
+        .replace('?', "[?]")
 }
 
 /// The settings that could change a result are fixed here. Changing one means

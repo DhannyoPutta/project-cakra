@@ -57,7 +57,7 @@ pub struct After {
 }
 
 /// Settings that only make sense together with `run`.
-const COMMAND_ONLY: &[&str] = &["settings", "gives", "uses", "reuse"];
+const COMMAND_ONLY: &[&str] = &["for_each", "settings", "gives", "uses", "reuse"];
 
 /// Returns whatever could be understood, plus every problem found on the way.
 pub fn parse(text: &str) -> (Manifest, Vec<Problem>) {
@@ -144,7 +144,8 @@ impl Reader<'_> {
         self.unknown_keys(
             table,
             &[
-                "data", "code", "run", "inputs", "settings", "gives", "uses", "after", "reuse",
+                "data", "code", "run", "inputs", "for_each", "settings", "gives", "uses", "after",
+                "reuse",
             ],
             &format!("in node `{name}`"),
         );
@@ -229,6 +230,17 @@ impl Reader<'_> {
             run: self.texts(run, "run", node, r#"["python3", "clean.py"]"#),
             settings: self.settings(node, table.get("settings")),
             gives: self.gives(node, table.get("gives"), run),
+            for_each: table.get("for_each").and_then(|item| {
+                let name = self.text(item, "`for_each`")?;
+                if !inputs.iter().any(|input| input.name == name) {
+                    self.report(
+                        item.span(),
+                        format!("`for_each` of node `{node}` must be one of its inputs, but `{name}` is not"),
+                    );
+                    return None;
+                }
+                Some(name)
+            }),
             uses: table
                 .get("uses")
                 .map(|item| self.texts(item, "uses", node, r#"["lib/"]"#))

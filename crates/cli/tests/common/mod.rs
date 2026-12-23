@@ -100,3 +100,55 @@ pub fn run_project(folder: &Path, store: &Store, engine: &dyn Engine) -> Result<
     let mut all = run_all(folder, store, engine)?;
     Ok(all.remove(last).expect("a node that runs"))
 }
+
+/// A script as a file, and the start of the `run` list that starts it.
+pub struct Script {
+    pub file: (&'static str, &'static str),
+    pub run: &'static str,
+}
+
+pub fn script(bash: &'static str, powershell: &'static str) -> Script {
+    if cfg!(windows) {
+        Script {
+            file: ("step.ps1", powershell),
+            run: r#""pwsh", "-NoProfile", "-File", "step.ps1""#,
+        }
+    } else {
+        Script {
+            file: ("step.sh", bash),
+            run: r#""bash", "step.sh""#,
+        }
+    }
+}
+
+/// Without the line ends of the system.
+pub fn read(path: &Path) -> String {
+    let text = std::fs::read_to_string(path).expect("read");
+    text.replace("\r\n", "\n")
+}
+
+pub fn keys(demo: &Demo, node: &str) -> Result<String, String> {
+    let project = project::load(demo.folder.path()).expect("a valid project");
+    let data = Data::look(&project, &duck(), &KEEP_GOING);
+    let recipes = recipe::recipes(&project, &data, &demo.store).expect("recipes");
+    match &recipes[node] {
+        Ok(recipe) => Ok(recipe.key().to_string()),
+        Err(unknown) => Err(unknown.reason.clone()),
+    }
+}
+
+pub fn results(demo: &Demo) -> usize {
+    let results = demo.folder.path().join(".cakrawala/results");
+    std::fs::read_dir(results).expect("folder").count()
+}
+
+/// Runs one node that needs no other to run first.
+pub fn try_node(demo: &Demo, name: &str, stop: &AtomicBool) -> Result<Saved, Problem> {
+    let project = project::load(demo.folder.path()).expect("a valid project");
+    let data = Data::look(&project, &duck(), &KEEP_GOING);
+    let recipes = recipe::recipes(&project, &data, &demo.store).expect("recipes");
+    let recipe = recipes[name].clone().expect("a recipe");
+    let node = project.nodes.iter().find(|node| node.name == name);
+    let node = node.expect("the node");
+    run::node(&project, node, &data, &recipe, &demo.store, &duck(), stop)
+}
