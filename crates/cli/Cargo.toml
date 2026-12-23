@@ -21,7 +21,7 @@ rusqlite.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]
-nix = { workspace = true, features = ["term"] }
+nix = { workspace = true, features = ["signal", "term"] }
 
 [features]
 bundled = ["cakrawala-engine/bundled"]

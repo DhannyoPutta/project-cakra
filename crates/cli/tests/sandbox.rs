@@ -8,10 +8,14 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::os::fd::AsRawFd;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 
 use cakrawala_engine::sandbox::{Access, Allowed, Sandbox, Walls};
+
+use nix::sys::signal::{Signal, kill, killpg};
+use nix::unistd::Pid;
 
 mod common;
 
@@ -579,4 +583,182 @@ fn without_namespaces_a_program_gets_no_view_of_its_own() {
     let refused = echo(three_walls());
     assert_eq!(text(&refused.stdout), "");
     assert_eq!(refused.status.code(), Some(126));
+}
+
+/// Starts it the way the engine starts a Python step, with packages from uv.
+/// Returns what it printed and whether it ended well.
+fn python_step(step: &mut Step, access: Option<Walls>, code: &str) -> (bool, String) {
+    let write = |name: &str, content: &str| {
+        let path = step.folder.path().join(name);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("create");
+        std::fs::write(&path, content).expect("write");
+        path
+    };
+    write("pyproject.toml", include_str!("python/pyproject.toml"));
+    write("uv.lock", include_str!("python/uv.lock"));
+    write(".env", "PASSWORD=decoy");
+    let packages = step.folder.path().join(".cakrawala/packages");
+    let installed = Command::new("uv")
+        .args(["sync", "--quiet", "--locked", "--no-default-groups"])
+        .arg("--no-install-project")
+        .current_dir(step.folder.path())
+        .env("UV_PROJECT_ENVIRONMENT", &packages)
+        .status();
+    assert!(installed.expect("these tests need uv").success());
+    let python = packages.join("bin/python");
+    let real = std::fs::canonicalize(&python).expect("python");
+
+    let input = step.path("input.parquet");
+    let duckdb = duckdb::Connection::open_in_memory().expect("open");
+    duckdb
+        .execute_batch(&format!(
+            "COPY (SELECT 1 AS n UNION ALL SELECT 2) TO '{input}'"
+        ))
+        .expect("write");
+    let job = serde_json::json!({
+        "code": "nodes/x.py",
+        "uses": [],
+        "inputs": { "t": { "kind": "table", "path": input } },
+        "settings": {},
+        "gives": { "output": { "kind": "table", "path": step.path("out/output.parquet") } },
+    });
+    let runner = write(
+        ".cakrawala/step.py",
+        include_str!("../../engine/src/step.py"),
+    );
+    let job = write(".cakrawala/step.json", &job.to_string());
+    step.access.read = vec![
+        packages,
+        // Where the packages take Python itself from.
+        real.ancestors().nth(2).expect("folder").to_owned(),
+        write("nodes/x.py", code),
+        input.into(),
+        runner.clone(),
+        job.clone(),
+    ];
+    step.access.list = vec![step.folder.path().join("nodes")];
+
+    let (python, runner, job) = (python.to_str(), runner.to_str(), job.to_str());
+    let arguments = ["-s", "-B", runner.expect("text"), job.expect("text")];
+    let python = python.expect("text");
+    let mut command = match access {
+        Some(walls) => step.command(walls, python, &arguments),
+        None => {
+            let mut command = Command::new(python);
+            command.args(arguments).current_dir(step.folder.path());
+            command
+        }
+    };
+    let done = command.output().expect("start");
+    let printed = [&done.stdout[..], &done.stderr].concat();
+    (done.status.success(), text(&printed).to_owned())
+}
+
+#[test]
+fn a_python_step_reads_its_input_and_writes_its_result() {
+    let code = "import polars as pl\n\
+                def run(t):\n    return t.with_columns(double=pl.col('n') * 2)\n";
+    for walls in [two_walls(), three_walls()] {
+        let mut step = Step::new(&[]);
+        let done = python_step(&mut step, Some(walls), code);
+        assert_eq!(done, (true, String::new()));
+        let duckdb = duckdb::Connection::open_in_memory().expect("open");
+        let sum: String = duckdb
+            .query_row(
+                &format!(
+                    "SELECT concat_ws('|', count(*), sum(double)) FROM read_parquet('{}')",
+                    step.path("out/output.parquet")
+                ),
+                [],
+                |row| row.get(0),
+            )
+            .expect("read");
+        assert_eq!(sum, "2|6");
+    }
+}
+
+/// The aim of step 2.8 in the plan.
+#[test]
+fn a_python_step_reaches_no_undeclared_file_and_no_connection() {
+    let undeclared = "def run(t):\n    print(open('.env').read())\n    return t\n";
+    let connection = "import socket\n\
+                      def run(t):\n    socket.socket()\n    print('open')\n    return t\n";
+    for (code, printed) in [(undeclared, "PASSWORD=decoy\n"), (connection, "open\n")] {
+        let free = python_step(&mut Step::new(&[]), None, code);
+        assert_eq!(free, (true, printed.to_owned()));
+        for walls in [two_walls(), three_walls()] {
+            let (is_good, message) = python_step(&mut Step::new(&[]), Some(walls), code);
+            assert!(!is_good);
+            assert!(message.starts_with("  File \"nodes/x.py\""), "{message}");
+            assert!(!message.contains(printed), "{message}");
+        }
+    }
+}
+
+#[test]
+fn the_end_of_a_program_is_seen_as_it_was() {
+    for walls in [two_walls(), three_walls()] {
+        let step = Step::new(&[]);
+        let end = |script: &str| {
+            let mut command = step.command(walls.clone(), "/bin/sh", &["-c", script]);
+            command.status().expect("start")
+        };
+        assert_eq!(end("exit 7").code(), Some(7));
+        assert_eq!(end("kill -TERM $$").signal(), Some(15));
+        // Its own programs can be stopped too.
+        assert_eq!(end("sleep 60 & kill $!; wait $!").code(), Some(143));
+
+        // From outside, and also what it started.
+        let script = "trap 'echo stopping; exit 3' TERM; sleep 60 & echo ready; wait";
+        let mut command = step.command(walls.clone(), "/bin/sh", &["-c", script]);
+        let mut program = command
+            .process_group(0)
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("start");
+        let mut lines = BufReader::new(program.stdout.take().expect("output")).lines();
+        assert_eq!(lines.next().expect("a line").expect("read"), "ready");
+        let group = Pid::from_raw(program.id().cast_signed());
+        kill(group, Signal::SIGTERM).expect("stop");
+        assert_eq!(lines.next().expect("a line").expect("read"), "stopping");
+        assert_eq!(program.wait().expect("wait").code(), Some(3));
+        killpg(group, Signal::SIGKILL).expect("stop the rest");
+        // The output closes only when nobody has it any more.
+        assert!(lines.next().is_none());
+    }
+}
+
+/// The bar in the terminal comes from this (D21).
+#[test]
+fn how_far_a_program_has_read_can_be_seen_from_outside() {
+    for walls in [two_walls(), three_walls()] {
+        let mut step = Step::new(&[]);
+        let input = step.folder.path().join("input");
+        std::fs::write(&input, vec![b'x'; 5000]).expect("write");
+        step.access.read.push(input.clone());
+        let script = "import sys, time\n\
+                      file = open(sys.argv[1], 'rb', buffering=0)\n\
+                      file.read(3000)\nprint('ready', flush=True)\ntime.sleep(60)";
+        let input = input.to_str().expect("text");
+        let mut program = step
+            .command(walls, PYTHON, &["-c", script, input])
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("start");
+        let mut line = String::new();
+        BufReader::new(program.stdout.take().expect("output"))
+            .read_line(&mut line)
+            .expect("read");
+        assert_eq!(line, "ready\n");
+        let folder = PathBuf::from(format!("/proc/{}", program.id()));
+        let open = std::fs::read_dir(folder.join("fd")).expect("files");
+        let number = open
+            .map(|file| file.expect("file"))
+            .find(|file| std::fs::read_link(file.path()).is_ok_and(|path| path == Path::new(input)))
+            .expect("the input");
+        let about = std::fs::read_to_string(folder.join("fdinfo").join(number.file_name()));
+        assert!(about.expect("read").starts_with("pos:\t3000\n"));
+        program.kill().expect("stop");
+        program.wait().expect("wait");
+    }
 }
