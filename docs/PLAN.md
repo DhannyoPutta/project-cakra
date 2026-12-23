@@ -47,7 +47,7 @@ Cakrawala gives a **complexity score**, not an exact price (decision D6). It has
 4. **The growth**, as Big O: what happens to the work when the data grows. "Unknown" where it cannot be worked out.
 
 ```
-Heavy (O(n²))
+Heavy  [O(n²)]
 Heaviest: scan_images, 94% of the 2.2 TB to read. Grows fastest: match_pairs.
 ```
 
@@ -156,7 +156,7 @@ Targets are agreed before running anything.
 **First public release candidate:** a command-line tool and MCP server that grade work before running it. It is useful without the board and tests the main bet with real users.
 
 ### Step 3: board
-Canvas, code drawer, previews, grades on nodes with the heaviest ones highlighted, the grade and growth at the top with the full table behind it (D14), scratchpad. **Gate:** you choose it over Jupyter for two weeks of your own work.
+Canvas, code drawer, previews, grades on nodes with the heaviest ones highlighted, the grade and growth at the top with the full table behind it (D14), a grid that cards snap to (D15), scratchpad. **Gate:** you choose it over Jupyter for two weeks of your own work.
 
 ### Step 4: lasso
 2D map, selection files, live grades. **Gate:** lasso, close, reopen, run headless: same rows.

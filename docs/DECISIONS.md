@@ -180,9 +180,21 @@ This also changed how reuse works after any command: what follows a command depe
 ### D14. How complexity is shown (23 December 2026)
 Adds to D6. The owner chose this from mockups.
 
-- **At the top: the grade and the growth together**, such as **Heavy (O(n²))**. The grade says how heavy the work is with today's data. The growth says what happens when the data grows, with `n` as the size of the data going in.
+- **At the top: the grade, with the growth next to it as a rectangular tag**: **Heavy** `O(n²)`. The card of the fastest-growing step carries the same tag, and so does every step in the full table. The grade says how heavy the work is with today's data. The growth says what happens when the data grows, with `n` as the size of the data going in.
 - **Below it the weight line**, a scale from light to extreme with a mark for each step. The heaviest is named.
 - **Opening the line gives the full table**, with the weight, size and growth of each step. There the growth is in plain words, such as "4 times the work when the data doubles", with the Big O next to it.
 - The growth at the top is that of the fastest-growing step. This need not be the heaviest one, so the text names both. If a light step will overtake the heaviest as the data grows, it says so.
 - **Growth that is not known shows as "growth unknown".** For SQL it can often be worked out from the query. For a command it can only be learned from earlier runs on data of different sizes.
 - Of the four axes, structure, external and money show at the top only when they matter. The full table always has all four.
+
+### D15. The board has a grid that cards snap to (23 December 2026)
+The owner asked for a grid like in a studio program, because a free board becomes a mess quickly, and agreed to the mockup.
+
+- Cards land on the grid. While one is dragged, an outline shows where it will land and lines show which cards it is level with.
+- Cards do not cover each other. One dropped on another goes to the nearest free place.
+- The size of a card is a whole number of squares, and connection points lie on grid lines, so wires between level cards are straight.
+- **Tidy up** puts all cards in order of work, each level with what feeds it.
+- Arrow keys move the selected card one square, and Escape cancels a drag.
+- Snapping can be turned off. Turning it on again puts every card back on the grid.
+
+Positions are kept outside `cakrawala.toml`, as in the blueprint, so moving a card does not change the project.
