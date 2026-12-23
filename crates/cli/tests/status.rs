@@ -163,9 +163,6 @@ fn a_step_can_run_every_time_or_have_failed() {
     assert!(why.contains("it failed ("), "{why}");
 }
 
-/// A project can come with a ledger of its own, and names of files can contain
-/// anything.
-#[cfg(unix)]
 /// A run may read one file from the web without a question. Whoever only looks
 /// does not expect the internet to be used.
 #[test]
@@ -191,6 +188,8 @@ fn looking_asks_no_server_without_approval() {
     }
 }
 
+/// A project can come with a ledger of its own, and names of files can contain
+/// anything.
 #[test]
 fn nothing_from_a_project_can_control_the_terminal() {
     let demo = Demo::new(
