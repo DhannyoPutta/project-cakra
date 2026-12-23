@@ -24,7 +24,7 @@ jiff = "1.1"
 # The two locks of the sandbox. Linux only.
 landlock = "0.4.8"
 # The version that `process-wrap` has anyway.
-nix = { version = "0.32", features = ["signal"] }
+nix = { version = "0.32", features = ["signal", "time"] }
 process-wrap = { version = "11.1", default-features = false, features = ["std", "job-object", "kill-on-drop", "creation-flags"] }
 # Its own SQLite, so nothing has to be installed.
 rusqlite = { version = "0.44", features = ["bundled"] }
@@ -48,7 +48,7 @@ toml_edit = "0.25"
 ureq = { version = "3.6", default-features = false, features = ["platform-verifier", "rustls-no-provider"] }
 which = "8"
 # The version that `tempfile` has anyway.
-windows-sys = { version = "0.61", features = ["Wdk_Storage_FileSystem", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_JobObjects"] }
+windows-sys = { version = "0.61", features = ["Wdk_Storage_FileSystem", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

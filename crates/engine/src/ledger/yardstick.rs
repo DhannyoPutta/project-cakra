@@ -13,7 +13,7 @@ use tempfile::NamedTempFile;
 const FILE: &str = "speed";
 
 /// Raise this when the work below changes. Every computer then measures again.
-const VERSION: &str = "1";
+const VERSION: &str = "2";
 
 /// With fewer, opening the file would count too much. With more, one time takes
 /// so long that a busy computer always interrupts it.
@@ -35,10 +35,13 @@ const TRIPS: &str = "
         CASE WHEN hash(i + 5) % 100 = 0 THEN 'Y' ELSE 'N' END AS h";
 const BYTES_PER_ROW: u64 = 8 + 8 + 8 + 4 + 8 + 8 + 8 + 1;
 
-/// How long to repeat it, and how often at least. The fastest time counts,
-/// because everything else that runs can only make it slower.
+/// How long to repeat it, in processor time, because that is also how the work of
+/// a program is measured. By the clock, a busy computer looked up to nine times
+/// slower than it is, and that number would stay.
 const REPEAT: Duration = Duration::from_millis(250);
-const LEAST: usize = 5;
+
+/// By the clock, for a computer on which hardly any time is left.
+const PATIENCE: Duration = Duration::from_secs(3);
 
 /// Anything else is a mistake, such as a file that was changed.
 const SENSIBLE: RangeInclusive<Duration> = Duration::from_millis(10)..=Duration::from_secs(100);
@@ -95,10 +98,10 @@ fn measure(home: &Path) -> io::Result<Duration> {
         "SELECT max(COLUMNS(*)) FROM read_parquet({}, hive_partitioning = false)",
         quote(&path.replace('?', "[?]"))
     );
-    fastest(&write, &read).map_err(io::Error::other)
+    average(&write, &read).map_err(io::Error::other)
 }
 
-fn fastest(write: &str, read: &str) -> duckdb::Result<Duration> {
+fn average(write: &str, read: &str) -> duckdb::Result<Duration> {
     let duckdb = duckdb::Connection::open_in_memory()?;
     // One core, no add-ons and no files in the current folder. And the file has
     // statistics that would answer the question without reading it.
@@ -110,17 +113,51 @@ fn fastest(write: &str, read: &str) -> duckdb::Result<Duration> {
          SET disabled_optimizers = 'statistics_propagation';",
     )?;
     duckdb.execute_batch(write)?;
-    let mut fastest = Duration::MAX;
+    // The first time also makes room in memory.
+    duckdb.execute_batch(read)?;
+    let clock = Instant::now();
+    let now = || worked().unwrap_or_else(|| clock.elapsed());
+    let start = now();
     let mut times = 0;
-    let start = Instant::now();
-    while times < LEAST || start.elapsed() < REPEAT {
-        let one = Instant::now();
+    loop {
         duckdb.execute_batch(read)?;
-        fastest = fastest.min(one.elapsed());
         times += 1;
+        let all = now().saturating_sub(start);
+        if all >= REPEAT || clock.elapsed() >= PATIENCE {
+            let bytes = (times * ROWS * BYTES_PER_ROW) as f64;
+            return Ok(all.mul_f64(1e9 / bytes));
+        }
     }
-    let bytes = (ROWS * BYTES_PER_ROW) as f64;
-    Ok(fastest.mul_f64(1e9 / bytes))
+}
+
+/// The processor time of this thread. With one core, DuckDB works on it too.
+#[cfg(unix)]
+fn worked() -> Option<Duration> {
+    use nix::time::{ClockId, clock_gettime};
+    Some(clock_gettime(ClockId::CLOCK_THREAD_CPUTIME_ID).ok()?.into())
+}
+
+/// The same. Windows counts in steps of 16 ms.
+#[cfg(windows)]
+#[expect(unsafe_code, reason = "Rust has no way to ask Windows for this")]
+fn worked() -> Option<Duration> {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
+    let mut times = [FILETIME::default(); 4];
+    let [made, ended, system, user] = &mut times;
+    // SAFETY: Windows fills in all four, and they live longer than the call.
+    let went_well = unsafe { GetThreadTimes(GetCurrentThread(), made, ended, system, user) };
+    let time = |time: &FILETIME| {
+        // In units of 100 ns.
+        let units = u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime);
+        Duration::from_nanos(units.saturating_mul(100))
+    };
+    (went_well != 0).then(|| time(&times[2]) + time(&times[3]))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn worked() -> Option<Duration> {
+    None
 }
 
 fn quote(text: &str) -> String {
@@ -154,12 +191,12 @@ mod tests {
         for content in [
             "",
             "1",
-            "1 0",
-            "1 -5",
-            "1 99999999999999999999999",
-            "1 999999999999999999",
-            "2 570000000",
-            "1 570000000 1",
+            "2 0",
+            "2 -5",
+            "2 99999999999999999999999",
+            "2 999999999999999999",
+            "1 570000000",
+            "2 570000000 1",
             &long,
         ] {
             let home = tempfile::tempdir().expect("folder");
@@ -169,7 +206,7 @@ mod tests {
             assert_eq!(per_gb(home.path()).expect("read"), found);
         }
         let home = tempfile::tempdir().expect("folder");
-        fs::write(home.path().join(FILE), "1 570000000\n").expect("write");
+        fs::write(home.path().join(FILE), "2 570000000\n").expect("write");
         let found = per_gb(home.path()).expect("read");
         assert_eq!(found, Duration::from_millis(570));
     }
