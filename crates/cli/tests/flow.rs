@@ -644,6 +644,56 @@ fn a_link_in_the_project_cannot_send_a_result_elsewhere() {
     assert_eq!(fs::read_to_string(&mine).expect("read"), BY_ZONE);
 }
 
+/// The same link, with other ways to say where it is.
+#[cfg(unix)]
+#[test]
+fn a_link_in_the_project_is_found_from_every_folder() {
+    let demo = taxi();
+    let other = tempfile::tempdir().expect("folder");
+    let mine = other.path().join("mine.csv");
+    fs::write(&mine, "mine").expect("write");
+    let project = demo.folder.path();
+    fs::create_dir(project.join("docs")).expect("create");
+    let link = |from: &Path, to: &Path| {
+        std::os::unix::fs::symlink(from, to).expect("link");
+    };
+    link(&mine, &project.join("docs/out.csv"));
+    link(other.path(), &project.join("folder"));
+    link(Path::new("docs"), &project.join("inside"));
+    let alias = other.path().join("alias");
+    link(project, &alias);
+    let content = |file: &Path| fs::read_to_string(file).expect("read");
+    let docs = project.join("docs");
+    let full = docs.join("out.csv").display().to_string();
+    let through = alias.join("docs/out.csv").display().to_string();
+    let run = |place: &Path, project: &str, file: &str| {
+        let wish = format!("by_zone={file}");
+        let mut started = command(&demo, &["run", project, "--out", &wish], false);
+        let ended = started.current_dir(place).stdin(Stdio::null()).output();
+        String::from_utf8(ended.expect("start").stderr).expect("text")
+    };
+    for (place, project, file) in [
+        (&*docs, "..", "out.csv"),
+        (&docs, "..", "../folder/mine.csv"),
+        (&docs, "..", "../new/../folder/mine.csv"),
+        (&docs, "..", "../inside/out.csv"),
+        (other.path(), "alias", &full),
+        (&docs, "..", &through),
+    ] {
+        let errors = run(place, project, file);
+        let refused = "the project has a link there, which leads out of its folder\n";
+        assert!(errors.ends_with(refused), "{file}: {errors}");
+        assert_eq!(content(&mine), "mine", "{file}");
+    }
+
+    // The folder that the link leads to belongs to the user.
+    run(&docs, "..", "../inside/good.csv");
+    assert_eq!(content(&docs.join("good.csv")), BY_ZONE);
+    let file = mine.display().to_string();
+    run(&docs, "..", &file);
+    assert_eq!(content(&mine), BY_ZONE);
+}
+
 /// A project can come with a log of its own.
 #[cfg(unix)]
 #[test]

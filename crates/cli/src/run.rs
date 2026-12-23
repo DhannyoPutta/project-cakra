@@ -2,7 +2,7 @@
 
 use std::fs::File;
 use std::io::{self, ErrorKind, IsTerminal, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -333,28 +333,30 @@ fn ending(kind: &Type, file: Option<&Path>) -> Result<String, String> {
 /// A project from someone else can have a link where its own instructions tell
 /// the user to write, and that could lead to any file of the user.
 fn refuse_link(project: &Project, file: &Path) -> Result<(), String> {
-    let (Ok(shown), Ok(folder)) = (
-        std::path::absolute(file),
-        std::path::absolute(&project.folder),
-    ) else {
+    let (Ok(shown), Ok(folder)) = (std::path::absolute(file), project.folder.canonicalize()) else {
         return Ok(());
     };
-    // Each part of the path inside the project can be a link.
-    let mut place = shown.clone();
-    while place.starts_with(&folder) && place != folder {
+    // Goes to the file as the system does, because the same folder can have
+    // several names: through `..`, a link, or another spelling on Windows.
+    let mut place = PathBuf::new();
+    for part in shown.components() {
+        let is_ours = place.starts_with(&folder);
+        if part == Component::ParentDir {
+            place.pop();
+            continue;
+        }
+        place.push(part);
+        // `C:` alone means the current folder there.
+        if matches!(part, Component::Prefix(_)) {
+            continue;
+        }
         let is_link = std::fs::symlink_metadata(&place).is_ok_and(|found| found.is_symlink());
-        let inside = || {
-            Some(
-                place
-                    .canonicalize()
-                    .ok()?
-                    .starts_with(folder.canonicalize().ok()?),
-            )
-        };
-        if is_link && inside() != Some(true) {
+        let real = place.canonicalize();
+        if is_link && is_ours && !real.as_ref().is_ok_and(|real| real.starts_with(&folder)) {
             return Err("the project has a link there, which leads out of its folder".to_owned());
         }
-        place.pop();
+        // What is not there yet can still be made, also a folder.
+        place = real.unwrap_or(place);
     }
     Ok(())
 }
