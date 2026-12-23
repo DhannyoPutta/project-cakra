@@ -64,6 +64,7 @@ pub(super) fn become_program(program: &[OsString]) -> Result<(), String> {
 /// Has to work completely or not at all.
 pub(super) fn lock(order: &Order) -> Result<(), String> {
     order.allowed.paths().try_for_each(check)?;
+    refuse_nested(&order.allowed)?;
     close_leftovers().map_err(|error| format!("could not close open files: {error}"))?;
     let places = places(&order.allowed);
     let unix_sockets = order.view && !reaches_others(order, &places);
@@ -90,21 +91,50 @@ fn check((word, path): (&str, &PathBuf)) -> Result<(), String> {
     Ok(())
 }
 
+/// Wall 1 adds up what the folders around a file allow, so a stricter word inside
+/// one of these would mean nothing.
+fn refuse_nested(allowed: &Allowed) -> Result<(), String> {
+    let (read, list) = (&allowed.read, &allowed.list);
+    let (write, temporary) = (&allowed.write, &allowed.temporary);
+    for (outer, inner) in [
+        (write, vec![read, list]),
+        (temporary, vec![read, list, write]),
+    ] {
+        for (outer, inner) in outer.iter().flat_map(|outer| {
+            inner
+                .iter()
+                .copied()
+                .flatten()
+                .map(move |inner| (outer, inner))
+        }) {
+            if inner.starts_with(outer) {
+                return Err(format!(
+                    "`{}` is in `{}`, where more is allowed",
+                    inner.display(),
+                    outer.display()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Everything that wall 1 allows, for wall 3. Shared memory is made new there.
 fn places(allowed: &Allowed) -> Vec<Place> {
-    let mut system: Vec<PathBuf> = [SYSTEM, &["/proc", "/sys"], DEVICES]
-        .iter()
-        .flat_map(|paths| paths.iter().map(PathBuf::from))
-        .collect();
+    let all = |paths: &[&str]| paths.iter().map(PathBuf::from).collect::<Vec<_>>();
+    // Most of it belongs to nobody, but `/opt` can have programs of the user.
+    let mut system = all(SYSTEM);
+    let mut devices = [all(&["/proc", "/sys"]), all(DEVICES)].concat();
     if allowed.network {
         system.extend(fs::canonicalize(NAME_SERVERS));
     }
     if allowed.gpu {
-        system.extend(gpus());
+        devices.extend(gpus());
     }
-    let system = system.into_iter().map(|path| Place {
-        path,
-        read_only: false,
+    let system = [(system, true), (devices, false)];
+    let system = system.into_iter().flat_map(|(paths, read_only)| {
+        let place = move |path| Place { path, read_only };
+        paths.into_iter().map(place)
     });
     let own = allowed.paths().map(|(word, path)| Place {
         path: path.clone(),
@@ -123,15 +153,29 @@ fn reaches_others(order: &Order, places: &[Place]) -> bool {
     let Ok(all) = fs::read("/proc/net/unix") else {
         return true;
     };
-    all.split(|byte| *byte == b'\n').any(|line| {
-        // The path is the last thing in the line, and nothing before it has a slash.
-        let Some(start) = line.iter().position(|byte| *byte == b'/') else {
-            return false;
-        };
-        let path = Path::new(OsStr::from_bytes(&line[start..]));
-        let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-        places.iter().any(|place| path.starts_with(&place.path))
+    // The first line names the columns.
+    let mut names = all.split(|byte| *byte == b'\n').skip(1).map(socket_name);
+    names.any(|name| match name.first() {
+        // It has no name, or one without a file. See above.
+        None | Some(b'@') => false,
+        Some(b'/') => {
+            let path = Path::new(OsStr::from_bytes(name));
+            let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+            places.iter().any(|place| path.starts_with(&place.path))
+        }
+        // It starts in a folder that nobody can tell any more.
+        Some(_) => true,
     })
+}
+
+/// The last of eight columns in `/proc/net/unix`. It can have spaces.
+fn socket_name(line: &[u8]) -> &[u8] {
+    let mut rest = line.trim_ascii_start();
+    for _ in 0..7 {
+        let end = rest.iter().position(u8::is_ascii_whitespace);
+        rest = rest[end.unwrap_or(rest.len())..].trim_ascii_start();
+    }
+    rest
 }
 
 /// Files that whoever started us left open would stay open for the program.

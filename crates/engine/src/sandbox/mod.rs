@@ -34,7 +34,9 @@
 //! is as good as being root. Python's `forkserver` and PyTorch's loader need them.
 //! They are allowed only with the third wall, and only if no socket of another
 //! program is in an allowed folder at the start. One that appears there later, or
-//! that belongs to a container, is not noticed.
+//! that belongs to a container, is not noticed. Neither is one whose folder got
+//! another name since, because Linux only knows the old one. While any program has a
+//! socket whose name does not start with `/`, they stay closed.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -58,6 +60,9 @@ pub enum Access {
 /// Everything that is not in here is refused, so an empty one allows nothing but
 /// the installed programs of the system. Paths have to be complete and without
 /// links in them, and must exist.
+///
+/// A path for less inside a folder for more would be worth nothing, so that is
+/// refused: `read` and `list` inside `write`, and all three inside `temporary`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Allowed {
     /// Files and folders. Programs in them can also be started.

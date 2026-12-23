@@ -2,8 +2,10 @@
 //! "user namespaces", which some systems keep from ordinary programs, such as
 //! Ubuntu and Docker.
 
+use std::ffi::OsString;
 use std::fmt::Display;
 use std::fs;
+use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
@@ -21,7 +23,7 @@ const NEW: &str = "/new";
 /// Something that also exists in the view, at the same path.
 pub(super) struct Place {
     pub path: PathBuf,
-    /// For what belongs to the user. Otherwise a program could still change its
+    /// For what can belong to the user. Otherwise a program could still change its
     /// rights and dates.
     pub read_only: bool,
 }
@@ -36,6 +38,7 @@ pub(super) fn enter(mut places: Vec<Place>, network: bool) -> Result<(), String>
     for place in &places {
         show(place).map_err(at(&place.path))?;
     }
+    protect(&places)?;
     // Shared memory of its own, and names that programs expect.
     let memory = inside(NEW, "/dev/shm");
     fs::create_dir_all(&memory).map_err(at(&memory))?;
@@ -123,18 +126,61 @@ fn show(place: &Place) -> std::io::Result<()> {
             false => fs::write(&to, "")?,
         }
     }
-    bind(&from, &to)?;
-    if place.read_only {
-        // Linux refuses to lose limits that the place already has.
-        let old = statvfs(&to)?.flags();
-        let mut flags = MsFlags::MS_BIND | MsFlags::MS_REMOUNT | MsFlags::MS_RDONLY;
-        flags |= MsFlags::MS_NOSUID | MsFlags::MS_NODEV;
-        if old.contains(FsFlags::ST_NOEXEC) {
-            flags |= MsFlags::MS_NOEXEC;
+    Ok(bind(&from, &to)?)
+}
+
+/// Makes places read-only. Each disk inside a folder has a switch of its own.
+fn protect(places: &[Place]) -> Result<(), String> {
+    let list = inside(OLD, "/proc/self/mountinfo");
+    let list = fs::read(&list).map_err(at(&list))?;
+    for line in list.split(|byte| *byte == b'\n') {
+        let Some(path) = line.split(|byte| *byte == b' ').nth(4).map(unescaped) else {
+            continue;
+        };
+        let Ok(shown) = path.strip_prefix(NEW) else {
+            continue;
+        };
+        let shown = Path::new("/").join(shown);
+        let around = places.iter().filter(|place| shown.starts_with(&place.path));
+        // The innermost one decides.
+        let place = around.max_by_key(|place| place.path.as_os_str().len());
+        if place.is_some_and(|place| place.read_only) {
+            make_read_only(&path).map_err(at(&shown))?;
         }
-        mount(NONE, &to, NONE, flags, NONE)?;
     }
     Ok(())
+}
+
+/// `mountinfo` writes a space as `\040`, and three other characters like that.
+fn unescaped(text: &[u8]) -> PathBuf {
+    let mut path = Vec::new();
+    let mut rest = text;
+    while let Some((first, after)) = rest.split_first() {
+        let code = after.get(..3).filter(|_| *first == b'\\');
+        let code = code.and_then(|code| str::from_utf8(code).ok());
+        match code.and_then(|code| u8::from_str_radix(code, 8).ok()) {
+            Some(byte) => {
+                path.push(byte);
+                rest = &after[3..];
+            }
+            None => {
+                path.push(*first);
+                rest = after;
+            }
+        }
+    }
+    OsString::from_vec(path).into()
+}
+
+fn make_read_only(path: &Path) -> nix::Result<()> {
+    // Linux refuses to lose limits that the place already has.
+    let old = statvfs(path)?.flags();
+    let mut flags = MsFlags::MS_BIND | MsFlags::MS_REMOUNT | MsFlags::MS_RDONLY;
+    flags |= MsFlags::MS_NOSUID | MsFlags::MS_NODEV;
+    if old.contains(FsFlags::ST_NOEXEC) {
+        flags |= MsFlags::MS_NOEXEC;
+    }
+    mount(NONE, path, NONE, flags, NONE)
 }
 
 fn bind(from: &Path, to: &Path) -> nix::Result<()> {

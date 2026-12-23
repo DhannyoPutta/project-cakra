@@ -353,6 +353,135 @@ fn results_go_into_folders_only() {
     );
 }
 
+/// Linux adds up what the folders around a file allow, so the stricter word would
+/// be worth nothing.
+#[test]
+fn nothing_is_stricter_inside_a_folder_for_writing() {
+    let folder = tempfile::tempdir().expect("folder");
+    let inner = folder.path().join("inner");
+    std::fs::create_dir(&inner).expect("create");
+    let nothing = Allowed::default;
+    let outer = || vec![folder.path().to_owned()];
+    for (inside, word) in [
+        (
+            Allowed {
+                read: vec![inner.clone()],
+                ..nothing()
+            },
+            "write",
+        ),
+        (
+            Allowed {
+                list: vec![inner.clone()],
+                ..nothing()
+            },
+            "write",
+        ),
+        (
+            Allowed {
+                write: vec![inner.clone()],
+                ..nothing()
+            },
+            "temporary",
+        ),
+        (
+            Allowed {
+                read: vec![folder.path().to_owned()],
+                ..nothing()
+            },
+            "temporary",
+        ),
+    ] {
+        let mut allowed = inside;
+        match word {
+            "write" => allowed.write = outer(),
+            _ => allowed.temporary = outer(),
+        }
+        let message = refused(allowed);
+        let expected = format!("in `{}`, where more is allowed\n", folder.path().display());
+        assert!(message.ends_with(&expected), "{message}");
+    }
+}
+
+/// A socket keeps the name it was given, also one that starts in some folder.
+#[test]
+fn a_socket_with_a_relative_name_keeps_all_of_them_closed() {
+    let folder = tempfile::tempdir().expect("folder");
+    let server = "import socket, subprocess, sys\none = socket.socket(socket.AF_UNIX)\n\
+                  one.bind('stream')\none.listen()\nsys.exit(subprocess.call(sys.argv[1:]))";
+    let client = "import socket, sys\nsocket.socket(socket.AF_UNIX).connect(sys.argv[1])";
+    let socket = folder.path().join("stream");
+    let socket = socket.to_str().expect("text");
+    let connect = |access: &Access| {
+        let inner = command(three_walls(), access, PYTHON, &["-c", client, socket]);
+        // In a network of its own, or other tests would see this socket too.
+        let mut command = Command::new("unshare");
+        command
+            .args(["--user", "--map-root-user", "--net"])
+            .args([PYTHON, "-c", server])
+            .arg(inner.get_program())
+            .args(inner.get_args())
+            .current_dir(folder.path());
+        let done = command.output().expect("start");
+        std::fs::remove_file(socket).expect("remove");
+        done
+    };
+    let free = connect(&Access::Everything);
+    assert!(free.status.success(), "{}", errors(&free));
+    let locked = connect(&Access::Only(Allowed {
+        read: vec![folder.path().to_owned()],
+        ..Allowed::default()
+    }));
+    assert!(errors(&locked).contains("PermissionError"), "{locked:?}");
+}
+
+/// A computer with more disks, and with system folders that belong to the user, as
+/// with conda in `/opt`. Built by the user in a view, so it needs no root.
+#[test]
+fn a_view_is_read_only_down_to_the_last_disk() {
+    let folder = tempfile::tempdir().expect("folder");
+    let data = folder.path().join("data");
+    std::fs::create_dir(&data).expect("create");
+    let build = "mount -t tmpfs disk /opt; echo x > /opt/conda; echo x > \"$1/file\"; \
+                 mkdir \"$1/a disk\"; mount -t tmpfs disk \"$1/a disk\"; echo x > \"$1/a disk/file\"; \
+                 shift; exec \"$@\"";
+    let try_all = "for file in /opt/conda \"$1/file\" \"$1/a disk/file\"; do \
+                   cat \"$file\"; chmod 777 \"$file\" 2>/dev/null && echo changed; done; true";
+    let data = data.to_str().expect("text");
+    let run = |access: &Access| {
+        let inner = command(
+            three_walls(),
+            access,
+            "/bin/sh",
+            &["-c", try_all, "sh", data],
+        );
+        let done = Command::new("unshare")
+            .args([
+                "--user",
+                "--map-root-user",
+                "--mount",
+                "/bin/sh",
+                "-c",
+                build,
+                "sh",
+                data,
+            ])
+            .arg(inner.get_program())
+            .args(inner.get_args())
+            .output()
+            .expect("start");
+        assert!(done.status.success(), "{}", errors(&done));
+        text(&done.stdout).to_owned()
+    };
+    assert_eq!(run(&Access::Everything), "x\nchanged\n".repeat(3));
+    std::fs::remove_dir(Path::new(data).join("a disk")).expect("remove");
+    let allowed = Allowed {
+        read: vec![data.into()],
+        ..Allowed::default()
+    };
+    assert_eq!(run(&Access::Only(allowed)), "x\n".repeat(3));
+}
+
 /// Names in a project can come from a stranger.
 #[test]
 fn a_path_is_never_taken_for_a_permission() {
