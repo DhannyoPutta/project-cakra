@@ -273,29 +273,45 @@ pub fn try_node(demo: &Demo, name: &str, stop: &AtomicBool) -> Result<Saved, Pro
 
 /// A small web server for one CSV file. Its content changes with each version.
 pub fn serve(headers: fn(usize) -> String) -> (String, Arc<AtomicUsize>) {
+    let (address, version, _) = serve_and_count(headers);
+    (address, version)
+}
+
+/// Also counts how often the content was sent. Answers several requests at the
+/// same time.
+pub fn serve_and_count(
+    headers: fn(usize) -> String,
+) -> (String, Arc<AtomicUsize>, Arc<AtomicUsize>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let address = format!("http://{}/t.csv", listener.local_addr().expect("address"));
     let version = Arc::new(AtomicUsize::new(1));
-    let current = Arc::clone(&version);
+    let sent = Arc::new(AtomicUsize::new(0));
+    let (current, count) = (Arc::clone(&version), Arc::clone(&sent));
     std::thread::spawn(move || {
         for stream in listener.incoming() {
-            let mut stream = stream.expect("stream");
-            let number = current.load(Ordering::Relaxed);
-            let request: Vec<String> = BufReader::new(stream.try_clone().expect("clone"))
-                .lines()
-                .map_while(Result::ok)
-                .take_while(|line| !line.is_empty())
-                .collect();
-            let body = format!("a\n{number}\n");
-            let head_only = request.first().is_some_and(|line| line.starts_with("HEAD"));
-            let _ = write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n{}\r\n{}",
-                body.len(),
-                headers(number),
-                if head_only { "" } else { &body }
-            );
+            let (current, count) = (Arc::clone(&current), Arc::clone(&count));
+            std::thread::spawn(move || {
+                let mut stream = stream.expect("stream");
+                let number = current.load(Ordering::Relaxed);
+                let request: Vec<String> = BufReader::new(stream.try_clone().expect("clone"))
+                    .lines()
+                    .map_while(Result::ok)
+                    .take_while(|line| !line.is_empty())
+                    .collect();
+                let body = format!("a\n{number}\n");
+                let head_only = request.first().is_some_and(|line| line.starts_with("HEAD"));
+                if !head_only {
+                    count.fetch_add(1, Ordering::Relaxed);
+                }
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n{}\r\n{}",
+                    body.len(),
+                    headers(number),
+                    if head_only { "" } else { &body }
+                );
+            });
         }
     });
-    (address, version)
+    (address, version, sent)
 }

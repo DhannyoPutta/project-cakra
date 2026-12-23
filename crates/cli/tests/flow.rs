@@ -3,11 +3,12 @@
 use std::fs;
 use std::path::Path;
 use std::process::Stdio;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 mod common;
 
-use common::{Demo, cakrawala, command, script, without_times};
+use common::{Demo, cakrawala, command, script, serve_and_count, without_times};
 
 /// The taxi example, in a folder of its own.
 fn taxi() -> Demo {
@@ -624,5 +625,63 @@ fn a_log_cannot_be_a_link_to_another_file() {
         ended.output.ends_with("SQL prints nothing\n"),
         "{}",
         ended.output
+    );
+}
+
+/// Two branches that both read a file from the web, one of them through a step
+/// that runs inside it.
+fn branches(address: &str) -> String {
+    format!(
+        "[nodes.far]\ndata = \"{address}\"\n\
+         [nodes.clean]\ncode = \"clean.sql\"\ninputs = [\"far\"]\n\
+         [nodes.left]\ncode = \"left.sql\"\ninputs = [\"clean\"]\n\
+         [nodes.right]\ncode = \"right.sql\"\ninputs = [\"far\"]\n"
+    )
+}
+
+const TAGGED: fn(usize) -> String = |number| format!("ETag: \"v{number}\"\r\n");
+
+const BRANCHES: [(&str, &str); 3] = [
+    ("clean.sql", "SELECT a + 1 AS a FROM far"),
+    ("left.sql", "SELECT a * 10 AS a FROM clean"),
+    ("right.sql", "SELECT a * 100 AS a FROM far"),
+];
+
+#[test]
+fn a_remote_file_that_two_branches_read_is_fetched_once() {
+    let (address, _, sent) = serve_and_count(TAGGED);
+    let alone = Demo::new(&branches(&address), &BRANCHES);
+    let ended = cakrawala(&alone, &["run", "--out", "right"], "", true);
+    assert_eq!(ended.output, "a\n100\n", "{}", ended.errors);
+    let by_one = sent.swap(0, Ordering::Relaxed);
+
+    let both = Demo::new(&branches(&address), &BRANCHES);
+    let ended = cakrawala(&both, &["run"], "", true);
+    assert!(
+        ended.errors.contains("\n2 steps done in "),
+        "{}",
+        ended.errors
+    );
+    assert_eq!(sent.load(Ordering::Relaxed), by_one);
+    let left = cakrawala(&both, &["run", "--out", "left"], "", true);
+    assert_eq!(left.output, "a\n20\n", "{}", left.errors);
+}
+
+#[test]
+fn a_mistake_in_one_branch_leaves_the_other_alone() {
+    let (address, _, _) = serve_and_count(TAGGED);
+    let mut files = BRANCHES;
+    files[0].1 = "SELECT a\n  + oops AS a FROM far";
+    let demo = Demo::new(&branches(&address), &files);
+    let ended = cakrawala(&demo, &["run"], "", true);
+    assert_eq!(ended.code, Some(1), "{}", ended.errors);
+    assert!(ended.errors.contains("\n  right  done"), "{}", ended.errors);
+    assert!(ended.errors.contains("clean.sql:2: "), "{}", ended.errors);
+    let right = cakrawala(&demo, &["run", "--out", "right"], "", true);
+    assert_eq!(right.output, "a\n100\n", "{}", right.errors);
+    assert!(
+        right.errors.contains("right  unchanged"),
+        "{}",
+        right.errors
     );
 }

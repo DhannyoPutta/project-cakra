@@ -3,23 +3,23 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::Ordering;
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::choice::{self, Answer, Said, State, Turn};
 use crate::command::Command;
-use crate::ledger::{Ledger, NewRun, Outcome, Run};
+use crate::ledger::{self, Ledger, NewRun, Outcome};
 use crate::manifest::FILE;
 use crate::problem::Problem;
 use crate::project::{Kind, Node, Project};
 use crate::recipe::{self, Data, Recipes};
-use crate::run::{self, Context, Used, recipe_of};
+use crate::run::{self, Context, Run, Used, recipe_of};
 use crate::store::Saved;
 
 /// The most steps at the same time, so that each still gets 5% of the memory.
-const MOST: usize = 16;
+pub(crate) const MOST: usize = 16;
 
 /// How often to report that time has passed.
 const TICK: Duration = Duration::from_millis(100);
@@ -164,9 +164,36 @@ impl<'a> Plan<'a> {
     }
 }
 
+/// Steps that run in one process of the engine, because they read the same
+/// remote files. Nearly always there is only one.
+struct Group<'a> {
+    members: Vec<Member<'a>>,
+    remote_files: BTreeSet<String>,
+    /// For how many steps it counts. A step may join when there is no place for
+    /// another one, and the group then does not get more memory.
+    places: usize,
+}
+
+impl Group<'_> {
+    /// Like the one of a member, but for all of them together.
+    fn sharing(&self) -> usize {
+        let most = self.members.iter().map(|member| member.sharing).max();
+        most.unwrap_or(1).div_ceil(self.places)
+    }
+}
+
+struct Member<'a> {
+    node: &'a Node,
+    /// The node as it runs this time.
+    now: Box<Node>,
+    sharing: usize,
+}
+
 /// What a thread sends back.
 struct Finished<'a> {
     node: &'a Node,
+    /// The position of its group, in the order in which they started.
+    group: usize,
     started: SystemTime,
     took: Duration,
     result: Result<Saved, Problem>,
@@ -187,10 +214,14 @@ pub fn run(
         .clamp(2, MOST);
     let mut report = Report::default();
     let mut waiting = plan.nodes.clone();
-    let mut running = 0;
+    // How many steps of each group are still running, and its places.
+    let mut running: Vec<(usize, usize)> = Vec::new();
     let (send, receive) = mpsc::channel();
     thread::scope(|scope| {
         loop {
+            let busy = running.iter().filter(|(left, _)| *left > 0);
+            let mut free = most.saturating_sub(busy.map(|(_, places)| places).sum());
+            let mut groups: Vec<Group<'_>> = Vec::new();
             // In run order, so whatever this settles counts for the next one.
             let mut index = 0;
             while let Some(node) = waiting.get(index).copied() {
@@ -200,19 +231,17 @@ pub fn run(
                     continue;
                 };
                 let end = match next {
-                    Next::Start(_) if running >= most => {
-                        index += 1;
-                        continue;
-                    }
                     Next::Start(now) => {
-                        let sharing = plan.sharing(&node.name, &report.ends, most);
-                        let recipes = report.recipes.clone();
-                        let send = send.clone();
-                        let context = *context;
-                        scope.spawn(move || {
-                            let _ = send.send(work(&context, node, &now, &recipes, sharing));
-                        });
-                        running += 1;
+                        let member = Member {
+                            node,
+                            sharing: plan.sharing(&node.name, &report.ends, most),
+                            now,
+                        };
+                        let files = run::remote_files(context.project, context.data, &member.now);
+                        if !join(&mut groups, member, files, &mut free) {
+                            index += 1;
+                            continue;
+                        }
                         tell(Event::Started(&node.name));
                         None
                     }
@@ -232,12 +261,20 @@ pub fn run(
                     report.ends.insert(node.name.clone(), end);
                 }
             }
-            if running == 0 {
+            for group in groups {
+                let place = running.len();
+                running.push((group.members.len(), group.places));
+                let recipes = report.recipes.clone();
+                let send = send.clone();
+                let context = *context;
+                scope.spawn(move || work(&context, &group, place, &recipes, &send));
+            }
+            if running.iter().all(|(left, _)| *left == 0) {
                 break;
             }
             match receive.recv_timeout(TICK) {
                 Ok(finished) => {
-                    running -= 1;
+                    running[finished.group].0 -= 1;
                     let node = finished.node;
                     let end = record(context, plan, finished, ledger, &mut report);
                     let answer = report.answers.get(&node.name).copied();
@@ -350,30 +387,142 @@ fn decide(
     }
 }
 
-/// On a thread of its own. `now` is the node as it runs this time.
+/// Adds a step to the groups that start now. Returns false if it has to wait,
+/// because it would need a new group and there is no `free` place.
+fn join<'a>(
+    groups: &mut Vec<Group<'a>>,
+    member: Member<'a>,
+    remote_files: BTreeSet<String>,
+    free: &mut usize,
+) -> bool {
+    let shares = |group: &mut Group<'_>| !group.remote_files.is_disjoint(&remote_files);
+    // It can also be what connects several of them.
+    let mut found = groups
+        .extract_if(.., shares)
+        .collect::<Vec<_>>()
+        .into_iter();
+    let mut group = match found.next() {
+        Some(group) => group,
+        None if *free == 0 => return false,
+        None => Group {
+            members: Vec::new(),
+            remote_files: BTreeSet::new(),
+            places: 0,
+        },
+    };
+    for other in found {
+        group.members.extend(other.members);
+        group.remote_files.extend(other.remote_files);
+        group.places += other.places;
+    }
+    if *free > 0 {
+        *free -= 1;
+        group.places += 1;
+    }
+    group.members.push(member);
+    group.remote_files.extend(remote_files);
+    groups.push(group);
+    true
+}
+
+/// On a thread of its own. Sends one answer for every member.
 fn work<'a>(
     context: &Context<'_>,
-    node: &'a Node,
-    now: &Node,
+    group: &Group<'a>,
+    place: usize,
     recipes: &Recipes,
-    sharing: usize,
-) -> Finished<'a> {
+    send: &Sender<Finished<'a>>,
+) {
     let started = SystemTime::now();
     let clock = Instant::now();
-    let used = Used::default();
-    let run = || run::node(context, now, recipes, sharing, &used);
-    // Without this, everyone would wait for a thread that is gone.
-    let result = catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|_| {
-        let message = format!("node `{}`: Cakrawala itself made a mistake here", node.name);
-        Err(Problem::new(FILE, node.line, message))
-    });
-    Finished {
-        node,
-        started,
-        took: clock.elapsed(),
-        result,
-        used,
+    let finish = |member: &Member<'a>, result, used| {
+        let _ = send.send(Finished {
+            node: member.node,
+            group: place,
+            started,
+            took: clock.elapsed(),
+            result,
+            used,
+        });
+    };
+    let members = &group.members;
+    if let [member] = &members[..] {
+        let used = Used::default();
+        let result = guarded(member.node, || {
+            run::node(context, &member.now, recipes, member.sharing, &used)
+        });
+        return finish(member, result, used);
     }
+    let left: Vec<AtomicBool> = members.iter().map(|_| AtomicBool::new(true)).collect();
+    let once = |index: usize, result| {
+        if left[index].swap(false, Ordering::Relaxed) {
+            finish(&members[index], result, Used::default());
+        }
+    };
+    let all = || work_together(context, group, recipes, &once);
+    let _ = catch_unwind(AssertUnwindSafe(all));
+    // Only after a mistake of ours is anything left.
+    for (index, member) in members.iter().enumerate() {
+        once(index, Err(our_mistake(member.node)));
+    }
+}
+
+/// Runs SQL steps in one process of the engine. Each is saved as soon as it
+/// ends, while the others go on.
+fn work_together(
+    context: &Context<'_>,
+    group: &Group<'_>,
+    recipes: &Recipes,
+    finish: &(dyn Fn(usize, Result<Saved, Problem>) + Sync),
+) {
+    let used = Used::default();
+    let members = &group.members;
+    // The folder of a step is gone when it ends, so none of them can hold what
+    // does not fit in memory.
+    let shared = context.store.draft();
+    let spill = shared.as_ref().map(|shared| shared.file("spill"));
+    let mut jobs = Vec::new();
+    let mut queries = Vec::new();
+    for (index, member) in members.iter().enumerate() {
+        let prepare = || {
+            let run = Run::new(context, &member.now, recipes, group.sharing(), &used)?;
+            let mut query = run.query()?;
+            query.job.spill = spill.clone().map_err(|error| {
+                run.problem(format!("could not write to `.cakrawala`: {error}"))
+            })?;
+            Ok((run, query))
+        };
+        match prepare() {
+            Ok((run, query)) => {
+                jobs.push(query.job.clone());
+                queries.push(Some((index, run, query)));
+            }
+            Err(problem) => finish(index, Err(problem)),
+        }
+    }
+    thread::scope(|scope| {
+        let engine = context.engine;
+        engine.run_together(&jobs, context.stop, &mut |job, result| {
+            let Some((index, run, query)) = queries[job].take() else {
+                return;
+            };
+            // Saving can take a while, and another one may end in that time.
+            scope.spawn(move || {
+                let save = || run.save_query(query, result);
+                finish(index, guarded(members[index].node, save));
+            });
+        });
+    });
+}
+
+/// Without this, everyone would wait for a thread that is gone.
+fn guarded(node: &Node, work: impl FnOnce() -> Result<Saved, Problem>) -> Result<Saved, Problem> {
+    catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| Err(our_mistake(node)))
+}
+
+fn our_mistake(node: &Node) -> Problem {
+    let message = format!("node `{}`: Cakrawala itself made a mistake here", node.name);
+    Problem::new(FILE, node.line, message)
 }
 
 fn record(
@@ -412,7 +561,7 @@ fn record(
     let key = recipe.map(|recipe| recipe.key().to_string());
     let added = ledger.add(&NewRun {
         node: name,
-        run: Run {
+        run: ledger::Run {
             key: key.unwrap_or_default(),
             started: finished.started,
             took,
@@ -439,5 +588,71 @@ fn record(
 fn note(report: &mut Report, written: rusqlite::Result<()>) {
     if let Err(error) = written {
         report.not_recorded.get_or_insert(error.to_string());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The groups for these steps, each as its members and how many shares of
+    /// the memory it gets. A step reads the files after its `:`.
+    fn groups(steps: &[&str], most: usize) -> (Vec<(String, usize)>, Vec<String>) {
+        let nodes: Vec<Node> = steps
+            .iter()
+            .map(|step| Node {
+                name: step.split(':').next().expect("a name").to_owned(),
+                line: 1,
+                inputs: Vec::new(),
+                after: Vec::new(),
+                kind: Kind::Data(String::new()),
+            })
+            .collect();
+        let (mut groups, mut waiting, mut free) = (Vec::new(), Vec::new(), most);
+        for (node, step) in nodes.iter().zip(steps) {
+            let member = Member {
+                node,
+                now: Box::new(node.clone()),
+                sharing: most.min(steps.len()),
+            };
+            let files = step.split(':').nth(1).unwrap_or_default();
+            let files = files.split_whitespace().map(str::to_owned).collect();
+            if !join(&mut groups, member, files, &mut free) {
+                waiting.push(node.name.clone());
+            }
+        }
+        // Everything that runs at the same time fits in what DuckDB takes alone.
+        let total: f64 = groups
+            .iter()
+            .map(|group| 1.0 / group.sharing() as f64)
+            .sum();
+        assert!(total <= 1.0, "{total}");
+        let members = |group: &Group<'_>| {
+            let names = group.members.iter().map(|member| &member.node.name[..]);
+            (names.collect::<Vec<_>>().join(" "), group.places)
+        };
+        (groups.iter().map(members).collect(), waiting)
+    }
+
+    fn all(found: &[(&str, usize)]) -> Vec<(String, usize)> {
+        let owned = |(names, places): &(&str, usize)| ((*names).to_owned(), *places);
+        found.iter().map(owned).collect()
+    }
+
+    #[test]
+    fn steps_with_the_same_remote_file_share_a_process() {
+        let (found, waiting) = groups(&["a:x", "b", "c:x y", "d:z"], 8);
+        assert_eq!(found, all(&[("b", 1), ("a c", 2), ("d", 1)]));
+        assert!(waiting.is_empty());
+        // The last one connects the others.
+        let (found, _) = groups(&["a:x", "b:y", "c:x y"], 8);
+        assert_eq!(found, all(&[("a b c", 3)]));
+    }
+
+    #[test]
+    fn a_full_group_takes_more_steps_but_not_more_memory() {
+        let (found, waiting) = groups(&["a:x", "b", "c:x", "d", "e:x"], 2);
+        assert_eq!(found, all(&[("b", 1), ("a c e", 1)]));
+        assert_eq!(waiting, ["d"]);
     }
 }

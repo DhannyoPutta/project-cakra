@@ -1,7 +1,7 @@
 //! Runs nodes. Knows nothing about DuckDB: anything that implements `Engine`
 //! can do the work.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
@@ -28,6 +28,21 @@ pub trait Engine: Sync {
     /// Runs the job and leaves its result in `job.output`. Setting `stop` to
     /// true ends it early.
     fn run(&self, job: &Job, stop: &AtomicBool) -> Result<(), Failure>;
+
+    /// Runs jobs that have remote files in common, if possible in such a way
+    /// that each file is fetched once. Reports every job once, as soon as it
+    /// ends. They all have the same `spill` and `sharing`, which are then for
+    /// all of them together.
+    fn run_together(
+        &self,
+        jobs: &[Job],
+        stop: &AtomicBool,
+        done: &mut dyn FnMut(usize, Result<(), Failure>),
+    ) {
+        for (index, job) in jobs.iter().enumerate() {
+            done(index, self.run(job, stop));
+        }
+    }
 
     /// A text that changes when the remote file does, or `None` if its server
     /// does not say.
@@ -148,54 +163,36 @@ pub fn node(
     sharing: usize,
     used: &Used,
 ) -> Result<Saved, Problem> {
-    let Context {
-        project,
-        data,
-        store,
-        engine,
-        stop,
-    } = *context;
-    let problem =
-        |message: String| Problem::new(FILE, node.line, format!("node `{}`: {message}", node.name));
-    let recipe = recipe_of(recipes, &node.name).map_err(problem)?;
-    let run = Run {
-        project,
-        node,
-        data,
-        recipes,
-        recipe,
-        store,
-        engine,
-        stop,
-        sharing,
-        used,
-    };
-    let mut draft = run.draft().map_err(problem)?;
-    store
-        .forget_log(&node.name)
-        .map_err(|error| problem(format!("could not write to `.cakrawala`: {error}")))?;
-    match &node.kind {
-        Kind::Sql { path, choice, .. } => run.sql(path, *choice, &draft)?,
-        Kind::Command(command) => match &command.for_each {
-            Some(input) => run.for_each(command, input, &mut draft).map_err(problem)?,
-            None => {
-                let given = run.given(command, None, &draft).map_err(problem)?;
-                let saved = run.saved_inputs(None).map_err(problem)?;
-                let ended = run.command(command, given, &saved, &draft);
-                // Without it, everything else still works.
-                let _ = store.keep_log(&node.name, &draft.file("log"));
-                ended.map_err(problem)?;
-                run.nothing_changed().map_err(problem)?;
-            }
-        },
-        Kind::Data(_) => return Err(problem("data does not need to run".to_owned())),
-    }
+    let run = Run::new(context, node, recipes, sharing, used)?;
+    let problem = |message: String| run.problem(message);
     if matches!(node.kind, Kind::Sql { .. }) {
-        run.nothing_changed().map_err(problem)?;
+        let query = run.query()?;
+        let result = context.engine.run(&query.job, context.stop);
+        return run.save_query(query, result);
     }
-    store
-        .save(recipe, draft, &project.outputs[&node.name])
-        .map_err(|error| problem(format!("could not save the result: {error}")))
+    let mut draft = run.begin().map_err(problem)?;
+    let Kind::Command(command) = &node.kind else {
+        return Err(run.problem("data does not need to run"));
+    };
+    match &command.for_each {
+        Some(input) => run.for_each(command, input, &mut draft).map_err(problem)?,
+        None => {
+            let given = run.given(command, None, &draft).map_err(problem)?;
+            let saved = run.saved_inputs(None).map_err(problem)?;
+            let ended = run.command(command, given, &saved, &draft);
+            // Without it, everything else still works.
+            let _ = context.store.keep_log(&node.name, &draft.file("log"));
+            ended.map_err(problem)?;
+            run.nothing_changed().map_err(problem)?;
+        }
+    }
+    run.save(draft).map_err(problem)
+}
+
+/// A SQL node that is ready for the engine.
+pub(crate) struct Query {
+    pub job: Job,
+    draft: Draft,
 }
 
 pub(crate) fn recipe_of<'a>(recipes: &'a Recipes, node: &str) -> Result<&'a Recipe, String> {
@@ -204,6 +201,41 @@ pub(crate) fn recipe_of<'a>(recipes: &'a Recipes, node: &str) -> Result<&'a Reci
         Some(Err(unknown)) => Err(format!("`{}`: {}", unknown.node, unknown.reason)),
         None => Err("it was added after the run started".to_owned()),
     }
+}
+
+fn all_inputs<'a>(project: &'a Project, data: &Data, node: &'a Node) -> Vec<&'a Input> {
+    let mut nodes = vec![node];
+    let mut inputs = Vec::new();
+    let mut next = 0;
+    while let Some(node) = nodes.get(next) {
+        next += 1;
+        for input in &node.inputs {
+            inputs.push(input);
+            let is_new = !nodes.iter().any(|node| node.name == input.node);
+            if is_new && !data.runs_inside(&input.node).is_empty() {
+                nodes.extend(project.nodes.iter().find(|node| node.name == input.node));
+            }
+        }
+    }
+    inputs
+}
+
+/// The remote files that a SQL node reads, also through steps that run inside
+/// it. Leaves out those without a version: DuckDB fetches them each time anyway.
+pub(crate) fn remote_files(project: &Project, data: &Data, node: &Node) -> BTreeSet<String> {
+    if !matches!(node.kind, Kind::Sql { .. }) {
+        return BTreeSet::new();
+    }
+    all_inputs(project, data, node)
+        .into_iter()
+        .filter(|input| {
+            let recipe = data.recipe(&input.node);
+            recipe.is_ok_and(|recipe| !recipe.is_unversioned())
+        })
+        .filter_map(|input| project.data_location(input))
+        .filter(|location| recipe::is_remote(location))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Everything about one run of one node.
@@ -223,19 +255,49 @@ pub(crate) struct Run<'a> {
 }
 
 impl<'a> Run<'a> {
-    fn sql(&self, path: &str, choice: bool, draft: &Draft) -> Result<(), Problem> {
-        let code = &self.project.code[&self.node.name].text;
-        let mut steps = Vec::new();
-        let inputs = self.sql_inputs(&mut steps).map_err(|message| {
-            let message = format!("node `{}`: {message}", self.node.name);
-            Problem::new(FILE, self.node.line, message)
+    pub fn new(
+        context: &Context<'a>,
+        node: &'a Node,
+        recipes: &'a Recipes,
+        sharing: usize,
+        used: &'a Used,
+    ) -> Result<Self, Problem> {
+        let recipe = recipe_of(recipes, &node.name).map_err(|message| {
+            let message = format!("node `{}`: {message}", node.name);
+            Problem::new(FILE, node.line, message)
         })?;
-        let (kind, format) = match choice {
-            true => (Type::Choice, Format::Choice),
-            false => (Type::Table, Format::DuckDb),
+        Ok(Self {
+            project: context.project,
+            node,
+            data: context.data,
+            recipes,
+            recipe,
+            store: context.store,
+            engine: context.engine,
+            stop: context.stop,
+            sharing,
+            used,
+        })
+    }
+
+    pub fn problem(&self, message: impl std::fmt::Display) -> Problem {
+        let message = format!("node `{}`: {message}", self.node.name);
+        Problem::new(FILE, self.node.line, message)
+    }
+
+    /// The first half of running a SQL node.
+    pub fn query(&self) -> Result<Query, Problem> {
+        let draft = self.begin().map_err(|message| self.problem(message))?;
+        let mut steps = Vec::new();
+        let inputs = self
+            .sql_inputs(&mut steps)
+            .map_err(|message| self.problem(message))?;
+        let (kind, format) = match self.node.kind {
+            Kind::Sql { choice: true, .. } => (Type::Choice, Format::Choice),
+            _ => (Type::Table, Format::DuckDb),
         };
         let job = Job {
-            sql: code.clone(),
+            sql: self.project.code[&self.node.name].text.clone(),
             inputs,
             steps,
             output: draft.result(OUTPUT, &kind),
@@ -243,16 +305,35 @@ impl<'a> Run<'a> {
             spill: draft.file("spill"),
             sharing: self.sharing,
         };
-        self.engine.run(&job, self.stop).map_err(|failure| {
-            // The mistake can be in a step that runs inside this one.
-            let step = failure.step.and_then(|name| self.other(&name).ok());
-            let (path, code) = match step.map(|step| (&step.node.kind, &step.node.name)) {
-                Some((Kind::Sql { path, .. }, name)) => (&path[..], &self.project.code[name].text),
-                _ => (path, code),
-            };
-            let line = failure.offset.map(|offset| line_at(code, offset));
-            Problem::new(path, line, failure.message)
-        })
+        Ok(Query { job, draft })
+    }
+
+    /// The second half, after the engine.
+    pub fn save_query(&self, query: Query, result: Result<(), Failure>) -> Result<Saved, Problem> {
+        result.map_err(|failure| self.explain(failure))?;
+        self.nothing_changed()
+            .and_then(|()| self.save(query.draft))
+            .map_err(|message| self.problem(message))
+    }
+
+    /// Says where in the SQL the mistake is.
+    fn explain(&self, failure: Failure) -> Problem {
+        // It can be in a step that runs inside this one.
+        let step = failure.step.and_then(|name| self.other(&name).ok());
+        let node = step.map_or(self.node, |step| step.node);
+        let Kind::Sql { path, .. } = &node.kind else {
+            return self.problem(failure.message);
+        };
+        let code = &self.project.code[&node.name].text;
+        let line = failure.offset.map(|offset| line_at(code, offset));
+        Problem::new(path, line, failure.message)
+    }
+
+    fn save(&self, draft: Draft) -> Result<Saved, String> {
+        let gives = &self.project.outputs[&self.node.name];
+        self.store
+            .save(self.recipe, draft, gives)
+            .map_err(|error| format!("could not save the result: {error}"))
     }
 
     /// The same run, seen from another node.
@@ -293,21 +374,16 @@ impl<'a> Run<'a> {
 
     /// Every input of this node and of the steps that run inside it.
     fn all_inputs(&self) -> Vec<&'a Input> {
-        let mut nodes = vec![self.node];
-        let mut inputs = Vec::new();
-        let mut next = 0;
-        while let Some(node) = nodes.get(next) {
-            next += 1;
-            for input in &node.inputs {
-                inputs.push(input);
-                let is_new = !nodes.iter().any(|node| node.name == input.node);
-                if is_new && !self.data.runs_inside(&input.node).is_empty() {
-                    let all = &self.project.nodes;
-                    nodes.extend(all.iter().find(|node| node.name == input.node));
-                }
-            }
-        }
-        inputs
+        all_inputs(self.project, self.data, self.node)
+    }
+
+    /// A place for the results. What the last run printed is out of date now.
+    fn begin(&self) -> Result<Draft, String> {
+        let draft = self.draft()?;
+        self.store
+            .forget_log(&self.node.name)
+            .map_err(|error| format!("could not write to `.cakrawala`: {error}"))?;
+        Ok(draft)
     }
 
     pub(crate) fn draft(&self) -> Result<Draft, String> {
@@ -315,7 +391,6 @@ impl<'a> Run<'a> {
             .draft()
             .map_err(|error| format!("could not write to `.cakrawala`: {error}"))
     }
-
     /// Prepares the settings and inputs of a command, except the input `later`.
     pub(crate) fn given(
         &self,

@@ -1,24 +1,26 @@
-//! The worker's side: does one job and ends. DuckDB is locked down before it
-//! sees any of the user's SQL.
+//! The worker's side: does what it was asked and ends. DuckDB is locked down
+//! before it sees any of the user's SQL.
 
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::fs;
 use std::io::{self, BufRead, Write};
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Mutex;
+use std::thread;
 
 use duckdb::Connection;
 use serde::Deserialize;
 
-use super::{Reply, Request};
-use crate::choice::Answer;
+use super::{Answer, Reply, Request};
+use crate::choice;
+use crate::flow::MOST;
 use crate::recipe::is_remote;
 use crate::run::{Failure, Format, Job, JobInput, Source};
 
 /// Names with a space cannot clash with node names.
-const OUTPUT: &str = "\"the output\"";
 const RESULT: &str = "\"the result\"";
 /// The schema of the step that the job is about.
 const JOB: &str = "\"the job\"";
@@ -33,53 +35,216 @@ pub fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
     end_with_the_engine();
-    let reply = answer(request);
-    let sent = serde_json::to_vec(&reply)
-        .map_err(io::Error::from)
-        .and_then(|bytes| io::stdout().write_all(&bytes));
-    match sent {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(_) => ExitCode::FAILURE,
+    match request {
+        Request::Run(jobs) => run(&jobs),
+        Request::RemoteVersion(address) => tell(0, remote_version(&address)),
+    }
+    ExitCode::SUCCESS
+}
+
+/// The engine sees from the end of our output which answers are missing, so it
+/// does not matter if one cannot be sent.
+fn tell(job: usize, reply: Reply) {
+    if let Ok(mut line) = serde_json::to_vec(&Answer { job, reply }) {
+        line.push(b'\n');
+        let mut output = io::stdout().lock();
+        let _ = output.write_all(&line).and_then(|()| output.flush());
     }
 }
 
 /// The engine never sends a second line. When reading ends, the engine has
 /// closed or crashed, and nobody is waiting for the answer.
 fn end_with_the_engine() {
-    std::thread::spawn(|| {
+    thread::spawn(|| {
         let _ = io::stdin().lock().skip_until(b'\n');
         std::process::exit(1);
     });
 }
 
-fn answer(request: Request) -> Reply {
-    match request {
-        Request::Run(job) => run(&job).map(|()| None),
-        Request::RemoteVersion(address) => remote_version(&address),
+/// Runs them at the same time. DuckDB divides the computer between them.
+fn run(jobs: &[Job]) {
+    let prepared = match prepare(jobs) {
+        Ok(prepared) => prepared,
+        // With several, nobody knows whose mistake it is. Without an answer,
+        // the engine runs each of them alone.
+        Err(_) if jobs.len() > 1 => return,
+        Err(failure) => return tell(0, Err(failure)),
+    };
+    let at_once = prepared.len().min(MOST);
+    let waiting = Mutex::new(prepared.into_iter().enumerate());
+    let next = || waiting.lock().ok()?.next();
+    thread::scope(|scope| {
+        for _ in 0..at_once {
+            scope.spawn(|| {
+                while let Some((index, job)) = next() {
+                    tell(index, job.run().map(|()| None));
+                }
+            });
+        }
+    });
+}
+
+/// A job for which only its SQL still has to run.
+struct Prepared<'a> {
+    job: &'a Job,
+    /// A connection of its own to the same DuckDB. It works in a database of
+    /// its own, because two jobs can use the same names.
+    duckdb: Connection,
+    script: Script<'a>,
+    /// The database for the result, if it becomes one.
+    output: String,
+}
+
+/// Opens DuckDB with everything the jobs need, and then locks it.
+fn prepare(jobs: &[Job]) -> Result<Vec<Prepared<'_>>, Failure> {
+    let duckdb = open()?;
+    let mut sources = Sources {
+        duckdb: &duckdb,
+        allowed: Vec::new(),
+        folders: Vec::new(),
+        saved: BTreeMap::new(),
+    };
+    let mut prepared = Vec::new();
+    for (index, job) in jobs.iter().enumerate() {
+        let mut script = Script::default();
+        for step in &job.steps {
+            let inputs = sources.views(&step.inputs)?;
+            script.add(&schema(&step.name), &inputs, Some(&step.name), &step.sql);
+        }
+        let inputs = sources.views(&job.inputs)?;
+        script.add(JOB, &inputs, None, &job.sql);
+
+        let own = duckdb.try_clone()?;
+        own.execute_batch(SETTINGS)?;
+        own.execute_batch(&format!(
+            "ATTACH ':memory:' AS \"job {index}\"; USE \"job {index}\";"
+        ))?;
+        let path = quote(&job.output.to_string_lossy());
+        let output = format!("\"output {index}\"");
+        match job.format {
+            // Small blocks, because many results have only a few rows.
+            Format::DuckDb => {
+                own.execute_batch(&format!("ATTACH {path} AS {output} (BLOCK_SIZE 16384)"))?;
+            }
+            Format::Csv | Format::Parquet => sources.allowed.push(path),
+            // Written without DuckDB.
+            Format::Choice => {}
+        }
+        prepared.push(Prepared {
+            job,
+            duckdb: own,
+            script,
+            output,
+        });
+    }
+    let Sources {
+        allowed, folders, ..
+    } = sources;
+    if allowed.iter().any(|location| is_remote(location)) {
+        load_httpfs(&duckdb)?;
+        // Every view asks the server about the file, and one answer is enough.
+        duckdb.execute_batch("SET enable_http_metadata_cache = true;")?;
+    }
+
+    if let Some(job) = jobs.first() {
+        if job.sharing > 1 {
+            // Alone, DuckDB takes 80%.
+            let percent = (80 / job.sharing).max(1);
+            duckdb.execute_batch(&format!("SET memory_limit = '{percent}%';"))?;
+        }
+        fs::create_dir_all(&job.spill).map_err(|error| Failure::new(error.to_string()))?;
+        let spill = quote(&job.spill.to_string_lossy());
+        duckdb.execute_batch(&format!("SET temp_directory = {spill};"))?;
+    }
+    // From here on, DuckDB can reach only the files above.
+    duckdb.execute_batch(&format!(
+        "SET allowed_paths = [{}];
+         SET allowed_directories = [{}];
+         SET enable_external_access = false;
+         SET lock_configuration = true;",
+        allowed.join(", "),
+        folders.join(", ")
+    ))?;
+    Ok(prepared)
+}
+
+impl Prepared<'_> {
+    fn run(self) -> Result<(), Failure> {
+        let Self {
+            job,
+            duckdb,
+            mut script,
+            output,
+        } = self;
+        let everything = format!("FROM {JOB}.{RESULT}");
+        let options = match job.format {
+            Format::DuckDb => {
+                // Then moves everything into the one file.
+                script.text +=
+                    &format!("CREATE TABLE {output}.result AS {everything}; CHECKPOINT {output};");
+                let done = script.run(&duckdb);
+                // Also after a mistake, because others may still be running, and
+                // Windows does not delete an open file.
+                let closed = duckdb.execute_batch(&format!("DETACH {output}"));
+                return done.and(closed.map_err(Failure::from));
+            }
+            Format::Choice => {
+                script.run(&duckdb)?;
+                let answer = one_answer(&duckdb, &everything, &script)?;
+                return fs::write(&job.output, answer.to_string())
+                    .map_err(|error| Failure::new(error.to_string()));
+            }
+            Format::Csv => "FORMAT csv, HEADER",
+            Format::Parquet => "FORMAT parquet",
+        };
+        script.run(&duckdb)?;
+        let exact = match job.format {
+            Format::Parquet => exact_numbers(&duckdb, &everything)?,
+            _ => String::new(),
+        };
+        let path = quote(&job.output.to_string_lossy());
+        duckdb.execute_batch(&format!(
+            // DuckDB would first write to another name, which is not allowed.
+            "COPY (SELECT * {exact} {everything}) TO {path} ({options}, USE_TMP_FILE false)"
+        ))?;
+        Ok(())
     }
 }
 
-fn run(job: &Job) -> Result<(), Failure> {
-    let duckdb = open()?;
-    let mut allowed = Vec::new();
-    let mut folders = Vec::new();
-    let mut saved = BTreeMap::new();
-    let mut from = |input: &JobInput| -> Result<String, Failure> {
-        Ok(match &input.source {
+/// What the jobs read. Collects what DuckDB has to be allowed to open.
+struct Sources<'a> {
+    duckdb: &'a Connection,
+    allowed: Vec<String>,
+    folders: Vec<String>,
+    /// The names of the results that are open.
+    saved: BTreeMap<PathBuf, String>,
+}
+
+impl Sources<'_> {
+    /// Each input as a name and what it reads.
+    fn views(&mut self, inputs: &[JobInput]) -> Result<Vec<(String, String)>, Failure> {
+        let view = |input: &JobInput| Ok((input.name.clone(), self.from(&input.source)?));
+        inputs.iter().map(view).collect()
+    }
+
+    fn from(&mut self, source: &Source) -> Result<String, Failure> {
+        let allowed = &mut self.allowed;
+        Ok(match source {
             Source::Csv(location) => {
-                format!("read_csv({})", reader_options(location, &mut allowed))
+                format!("read_csv({})", reader_options(location, allowed))
             }
             Source::Parquet(location) => {
-                format!("read_parquet({})", reader_options(location, &mut allowed))
+                format!("read_parquet({})", reader_options(location, allowed))
             }
             Source::Saved(path) => {
                 // DuckDB refuses to open the same file twice.
-                let next = format!("\"input {}\"", saved.len());
-                let database = match saved.entry(path.clone()) {
+                let next = format!("\"input {}\"", self.saved.len());
+                let database = match self.saved.entry(path.clone()) {
                     Entry::Occupied(found) => found.into_mut(),
                     Entry::Vacant(place) => {
                         let path = quote(&path.to_string_lossy());
-                        duckdb.execute_batch(&format!("ATTACH {path} AS {next} (READ_ONLY)"))?;
+                        self.duckdb
+                            .execute_batch(&format!("ATTACH {path} AS {next} (READ_ONLY)"))?;
                         place.insert(next)
                     }
                 };
@@ -90,89 +255,23 @@ fn run(job: &Job) -> Result<(), Failure> {
                 folder,
                 names,
                 format,
-            } => many(folder, names, *format, &mut folders),
+            } => many(folder, names, *format, &mut self.folders),
             // Nothing is left for DuckDB to guess.
             Source::Values(path) => format!(
                 "read_csv({}, auto_detect = false, header = true, delim = ',', quote = '\"', \
                  escape = '\"', parallel = false, columns = {{'file': 'VARCHAR', 'value': 'VARCHAR'}})",
-                reader_options(&path.to_string_lossy(), &mut allowed)
+                reader_options(&path.to_string_lossy(), allowed)
             ),
         })
-    };
-    let mut script = Script::default();
-    for step in &job.steps {
-        let inputs = views(&step.inputs, &mut from)?;
-        script.add(&schema(&step.name), &inputs, Some(&step.name), &step.sql);
     }
-    let inputs = views(&job.inputs, &mut from)?;
-    script.add(JOB, &inputs, None, &job.sql);
-    if allowed.iter().any(|location| is_remote(location)) {
-        load_httpfs(&duckdb)?;
-        // Every view asks the server about the file, and one answer is enough.
-        duckdb.execute_batch("SET enable_http_metadata_cache = true;")?;
-    }
-
-    fs::create_dir_all(&job.spill).map_err(|error| Failure::new(error.to_string()))?;
-    let output = quote(&job.output.to_string_lossy());
-    let spill = quote(&job.spill.to_string_lossy());
-    match job.format {
-        // Small blocks, because many results have only a few rows.
-        Format::DuckDb => {
-            duckdb.execute_batch(&format!("ATTACH {output} AS {OUTPUT} (BLOCK_SIZE 16384)"))?;
-        }
-        Format::Csv | Format::Parquet => allowed.push(output.clone()),
-        // Written without DuckDB.
-        Format::Choice => {}
-    }
-    if job.sharing > 1 {
-        // Alone, DuckDB takes 80%.
-        let percent = (80 / job.sharing).max(1);
-        duckdb.execute_batch(&format!("SET memory_limit = '{percent}%';"))?;
-    }
-    duckdb.execute_batch(&format!(
-        "SET temp_directory = {spill};
-         SET allowed_paths = [{}];
-         SET allowed_directories = [{}];
-         SET enable_external_access = false;
-         SET lock_configuration = true;",
-        allowed.join(", "),
-        folders.join(", ")
-    ))?;
-
-    // From here on, DuckDB can reach only the files above.
-    let everything = format!("FROM {JOB}.{RESULT}");
-    let options = match job.format {
-        Format::DuckDb => {
-            // Then moves everything into the one file.
-            script.text += &format!(
-                "CREATE TABLE {OUTPUT}.result AS {everything};
-                 CHECKPOINT {OUTPUT}; DETACH {OUTPUT};"
-            );
-            return script.run(&duckdb);
-        }
-        Format::Choice => {
-            script.run(&duckdb)?;
-            let answer = one_answer(&duckdb, &everything, &script)?;
-            return fs::write(&job.output, answer.to_string())
-                .map_err(|error| Failure::new(error.to_string()));
-        }
-        Format::Csv => "FORMAT csv, HEADER",
-        Format::Parquet => "FORMAT parquet",
-    };
-    script.run(&duckdb)?;
-    let exact = match job.format {
-        Format::Parquet => exact_numbers(&duckdb, &everything)?,
-        _ => String::new(),
-    };
-    duckdb.execute_batch(&format!(
-        // DuckDB would first write to another name, which is not allowed.
-        "COPY (SELECT * {exact} {everything}) TO {output} ({options}, USE_TMP_FILE false)"
-    ))?;
-    Ok(())
 }
 
 /// Reads a yes or no. Never guesses, because a wrong guess would go unnoticed.
-fn one_answer(duckdb: &Connection, sql: &str, script: &Script<'_>) -> Result<Answer, Failure> {
+fn one_answer(
+    duckdb: &Connection,
+    sql: &str,
+    script: &Script<'_>,
+) -> Result<choice::Answer, Failure> {
     let columns: Vec<(String, String)> = duckdb
         .prepare(&format!(
             "SELECT column_name, column_type FROM (DESCRIBE {sql})"
@@ -216,15 +315,6 @@ fn one_answer(duckdb: &Connection, sql: &str, script: &Script<'_>) -> Result<Ans
             "there is more than one answer. A choice needs one row",
         )),
     }
-}
-
-/// Each input as a name and what it reads.
-fn views(
-    inputs: &[JobInput],
-    from: &mut dyn FnMut(&JobInput) -> Result<String, Failure>,
-) -> Result<Vec<(String, String)>, Failure> {
-    let view = |input: &JobInput| Ok((input.name.clone(), from(input)?));
-    inputs.iter().map(view).collect()
 }
 
 /// The SQL of the user with ours around it. It runs in one go, because DuckDB
@@ -379,14 +469,14 @@ fn no_pattern(path: &str) -> String {
 }
 
 /// The settings that could change a result are fixed here. Changing one means
-/// raising `VERSION` in `recipe`.
+/// raising `VERSION` in `recipe`. Every connection needs them again.
+const SETTINGS: &str = "SET errors_as_json = true;
+     SET allow_persistent_secrets = false;
+     SET TimeZone = 'UTC';";
+
 fn open() -> Result<Connection, Failure> {
     let duckdb = Connection::open_in_memory()?;
-    duckdb.execute_batch(
-        "SET errors_as_json = true;
-         SET allow_persistent_secrets = false;
-         SET TimeZone = 'UTC';",
-    )?;
+    duckdb.execute_batch(SETTINGS)?;
     Ok(duckdb)
 }
 

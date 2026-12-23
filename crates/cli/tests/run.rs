@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use cakrawala_engine::project;
 use cakrawala_engine::recipe::{self, Data};
-use cakrawala_engine::run::{Engine, Failure, Format, Job, JobInput, Source};
+use cakrawala_engine::run::{Engine, Failure, Format, Job, JobInput, Source, Step};
 use cakrawala_engine::store::Store;
 
 mod common;
@@ -185,6 +185,112 @@ fn stopping_a_job_ends_it_and_leaves_the_engine_working() {
     run_raw("SELECT 1").expect("the next job works");
 }
 
+/// Jobs in one DuckDB, each with a folder of its own. Returns how each ended,
+/// in the order in which they did.
+fn run_together(
+    jobs: &[Job],
+    stop: &AtomicBool,
+    mut after: impl FnMut(),
+) -> Vec<(usize, Result<(), String>)> {
+    let mut ended = Vec::new();
+    duck().run_together(jobs, stop, &mut |job, result| {
+        ended.push((job, result.map_err(|failure| failure.message)));
+        after();
+    });
+    ended
+}
+
+type Inputs<'a> = &'a [(&'a str, Source)];
+
+fn jobs(folder: &Path, all: &[(&str, Inputs<'_>)]) -> Vec<Job> {
+    let mut jobs = Vec::new();
+    for (index, (sql, inputs)) in all.iter().enumerate() {
+        let own = folder.join(index.to_string());
+        std::fs::create_dir(&own).expect("create");
+        let mut job = job(&own, sql, inputs);
+        job.spill = folder.join("spill");
+        jobs.push(job);
+    }
+    jobs
+}
+
+#[test]
+fn jobs_in_one_process_end_by_themselves() {
+    let folder = tempfile::tempdir().expect("folder");
+    let jobs = jobs(
+        folder.path(),
+        &[(ENDLESS, &[]), ("SELECT 1 AS a", &[]), ("SELECT oops", &[])],
+    );
+    let stop = AtomicBool::new(false);
+    let mut count = 0;
+    let started = Instant::now();
+    let ended = run_together(&jobs, &stop, || {
+        count += 1;
+        stop.store(count == 2, Ordering::Relaxed);
+    });
+    assert!(started.elapsed() < Duration::from_secs(20));
+    assert_eq!(ended.len(), 3, "{ended:?}");
+    assert_eq!(ended[2], (0, Err("stopped".to_owned())));
+    assert!(ended.contains(&(1, Ok(()))), "{ended:?}");
+    let failed = ended.iter().find(|(job, _)| *job == 2).expect("an end");
+    let message = failed.1.as_ref().expect_err("a mistake");
+    assert!(message.contains("oops"), "{message}");
+    assert_eq!(rows(&jobs[1].output, "a"), ["1"]);
+}
+
+#[test]
+fn a_job_that_breaks_the_process_does_not_take_the_others_along() {
+    let folder = tempfile::tempdir().expect("folder");
+    let gone = Source::Saved(folder.path().join("gone"));
+    let jobs = jobs(
+        folder.path(),
+        &[
+            ("SELECT 1 AS a", &[]),
+            ("FROM t", &[("t", gone)]),
+            ("SELECT 3 AS a", &[]),
+        ],
+    );
+    let ended = run_together(&jobs, &KEEP_GOING, || {});
+    assert_eq!(ended.len(), 3, "{ended:?}");
+    let message = ended[1].1.as_ref().expect_err("no such file");
+    assert!(message.contains("gone"), "{message}");
+    assert_eq!(rows(&jobs[0].output, "a"), ["1"]);
+    assert_eq!(rows(&jobs[2].output, "a"), ["3"]);
+}
+
+#[test]
+fn jobs_in_one_process_can_use_the_same_names() {
+    let folder = tempfile::tempdir().expect("folder");
+    let mut inputs = Vec::new();
+    for value in ["1", "2"] {
+        let file = folder.path().join(format!("{value}.csv"));
+        std::fs::write(&file, format!("a\n{value}\n")).expect("write");
+        inputs.push([("t", Source::Csv(file.display().to_string()))]);
+    }
+    let mut jobs = jobs(
+        folder.path(),
+        &[("FROM t", &inputs[0]), ("FROM t", &inputs[1])],
+    );
+    for job in &mut jobs {
+        // The same step inside both, but reading something else.
+        job.steps = vec![Step {
+            name: "clean".to_owned(),
+            sql: "SELECT a * 10 AS a FROM t".to_owned(),
+            inputs: std::mem::take(&mut job.inputs),
+        }];
+        job.inputs = vec![JobInput {
+            name: "t".to_owned(),
+            source: Source::Step("clean".to_owned()),
+        }];
+    }
+    jobs[1].format = Format::Csv;
+    let ended = run_together(&jobs, &KEEP_GOING, || {});
+    assert!(ended.iter().all(|(_, result)| result.is_ok()), "{ended:?}");
+    assert_eq!(rows(&jobs[0].output, "a"), ["10"]);
+    let csv = std::fs::read_to_string(&jobs[1].output).expect("read");
+    assert_eq!(csv, "a\n20\n");
+}
+
 #[test]
 fn a_worker_ends_when_its_engine_is_gone() {
     let folder = tempfile::tempdir().expect("folder");
@@ -196,7 +302,7 @@ fn a_worker_ends_when_its_engine_is_gone() {
         .spawn()
         .expect("start");
     let mut input = worker.stdin.take().expect("input");
-    let request = serde_json::json!({ "Run": job(folder.path(), ENDLESS, &[]) });
+    let request = serde_json::json!({ "Run": [job(folder.path(), ENDLESS, &[])] });
     writeln!(input, "{request}").expect("send");
     std::thread::sleep(Duration::from_millis(500));
     assert!(worker.try_wait().expect("status").is_none(), "still busy");

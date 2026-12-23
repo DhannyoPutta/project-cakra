@@ -1,5 +1,8 @@
 //! The built-in engine: DuckDB, in a process of its own for each job. If it
 //! crashes or runs out of memory, only that job is lost.
+//!
+//! Jobs that read the same remote file share a process, because DuckDB then
+//! downloads it once. If one of them breaks it, the others run again alone.
 
 mod child;
 pub mod worker;
@@ -14,7 +17,7 @@ use crate::run::{Failure, Job, Source};
 /// What the engine asks of a worker: one line of JSON on its standard input.
 #[derive(Serialize, Deserialize)]
 enum Request {
-    Run(Job),
+    Run(Vec<Job>),
     RemoteVersion(String),
 }
 
@@ -22,9 +25,10 @@ impl Request {
     fn uses_network(&self) -> bool {
         match self {
             Self::RemoteVersion(_) => true,
-            Self::Run(job) => {
-                let steps = job.steps.iter().flat_map(|step| &step.inputs);
-                let mut inputs = job.inputs.iter().chain(steps);
+            Self::Run(jobs) => {
+                let steps = jobs.iter().flat_map(|job| &job.steps);
+                let inputs = jobs.iter().flat_map(|job| &job.inputs);
+                let mut inputs = inputs.chain(steps.flat_map(|step| &step.inputs));
                 inputs.any(|input| match &input.source {
                     Source::Csv(location) | Source::Parquet(location) => is_remote(location),
                     Source::Saved(_)
@@ -39,3 +43,11 @@ impl Request {
 
 /// The worker's answer to `RemoteVersion`. `Run` answers with `None`.
 type Reply = Result<Option<String>, Failure>;
+
+/// One line of JSON on the worker's standard output, as soon as a job ends.
+#[derive(Serialize, Deserialize)]
+struct Answer {
+    /// The position in `Request::Run`, otherwise 0.
+    job: usize,
+    reply: Reply,
+}

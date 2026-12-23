@@ -1,13 +1,16 @@
 //! The engine's side: starts a worker, waits for it, stops it.
 
-use std::io::{self, Read, Write};
+use std::collections::BTreeSet;
+use std::fs;
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::Duration;
 
-use super::{Reply, Request};
+use super::{Answer, Reply, Request};
 use crate::minder;
 use crate::run::{Engine, Failure, Job};
 
@@ -54,20 +57,25 @@ impl Duck {
         Self { program }
     }
 
-    fn ask(&self, request: &Request, stop: &AtomicBool) -> Reply {
-        let mut child = self
-            .start(request.uses_network())
-            .map_err(|error| Failure::new(format!("could not start DuckDB: {error}")))?;
-        let finished = talk(&mut child, request, stop);
+    /// Passes on each answer as it comes. Returns why there are no more.
+    fn ask(
+        &self,
+        request: &Request,
+        stop: &AtomicBool,
+        tell: &mut dyn FnMut(usize, Reply),
+    ) -> Failure {
+        let mut child = match self.start(request.uses_network()) {
+            Ok(child) => child,
+            Err(error) => return Failure::new(format!("could not start DuckDB: {error}")),
+        };
+        let finished = talk(&mut child, request, stop, tell);
         // Does nothing if the worker has already ended.
         let _ = child.kill();
         let _ = child.wait();
-        let (status, answer, errors) =
-            finished.map_err(|error| Failure::new(format!("lost contact with DuckDB: {error}")))?;
-        match serde_json::from_slice(&answer) {
-            Ok(reply) => reply,
-            Err(_) if stop.load(Ordering::Relaxed) => Err(Failure::new("stopped")),
-            Err(_) => Err(Failure::new(crash_message(status, &errors))),
+        match finished {
+            _ if stop.load(Ordering::Relaxed) => Failure::new("stopped"),
+            Ok((status, errors)) => Failure::new(crash_message(status, &errors)),
+            Err(error) => Failure::new(format!("lost contact with DuckDB: {error}")),
         }
     }
 
@@ -92,42 +100,116 @@ impl Duck {
 
 impl Engine for Duck {
     fn run(&self, job: &Job, stop: &AtomicBool) -> Result<(), Failure> {
-        self.ask(&Request::Run(job.clone()), stop).map(|_| ())
+        let mut result = None;
+        let request = Request::Run(vec![job.clone()]);
+        let ended = self.ask(&request, stop, &mut |_, reply| {
+            result = Some(reply.map(|_| ()));
+        });
+        result.unwrap_or(Err(ended))
+    }
+
+    fn run_together(
+        &self,
+        jobs: &[Job],
+        stop: &AtomicBool,
+        done: &mut dyn FnMut(usize, Result<(), Failure>),
+    ) {
+        let mut left: BTreeSet<usize> = (0..jobs.len()).collect();
+        self.ask(&Request::Run(jobs.to_vec()), stop, &mut |job, reply| {
+            let is_lost = reply.as_ref().is_err_and(can_come_from_others);
+            if !is_lost && left.remove(&job) {
+                done(job, reply.map(|_| ()));
+            }
+        });
+        // Company must not make a job fail, so these get another chance.
+        for index in left {
+            let job = &jobs[index];
+            let result = match stop.load(Ordering::Relaxed) {
+                true => Err(Failure::new("stopped")),
+                false => match forget(job) {
+                    Ok(()) => self.run(job, stop),
+                    Err(error) => Err(Failure::new(format!("could not start again: {error}"))),
+                },
+            };
+            done(index, result);
+        }
     }
 
     fn remote_version(&self, address: &str, stop: &AtomicBool) -> Reply {
-        self.ask(&Request::RemoteVersion(address.to_owned()), stop)
+        let mut result = None;
+        let request = Request::RemoteVersion(address.to_owned());
+        let ended = self.ask(&request, stop, &mut |_, reply| result = Some(reply));
+        result.unwrap_or(Err(ended))
     }
 }
 
-/// Returns how the worker ended, its answer and its error output.
+/// Whether another job in the same DuckDB can be the reason. All of them share
+/// its memory, and after a serious error it refuses to do anything more.
+fn can_come_from_others(failure: &Failure) -> bool {
+    let kinds = ["out of memory error", "fatal error", "internal error"];
+    let message = failure.message.to_lowercase();
+    kinds.iter().any(|kind| message.starts_with(kind))
+}
+
+/// Deletes what an attempt left behind. DuckDB would go on with the result, and
+/// what did not fit in memory can fill the disk.
+fn forget(job: &Job) -> io::Result<()> {
+    let mut log = job.output.clone().into_os_string();
+    log.push(".wal");
+    let deleted = [
+        fs::remove_file(&job.output),
+        fs::remove_file(log),
+        fs::remove_dir_all(&job.spill),
+    ];
+    let is_real = |error: &io::Error| error.kind() != io::ErrorKind::NotFound;
+    match deleted.into_iter().filter_map(Result::err).find(is_real) {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
+/// Returns how the worker ended and its error output.
 fn talk(
     child: &mut Child,
     request: &Request,
     stop: &AtomicBool,
-) -> io::Result<(ExitStatus, Vec<u8>, Vec<u8>)> {
+    tell: &mut dyn FnMut(usize, Reply),
+) -> io::Result<(ExitStatus, Vec<u8>)> {
     // Kept open until the end: a worker whose standard input closes knows that
     // the engine is gone, and ends itself.
     let mut input = child.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
-    let answer = read_all(child.stdout.take());
+    let output = child.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?;
     let errors = read_all(child.stderr.take());
+    let (send, answers) = mpsc::channel();
+    thread::spawn(move || {
+        for line in BufReader::new(output).lines().map_while(Result::ok) {
+            // One that is cut off counts as no answer.
+            let answer = serde_json::from_str::<Answer>(&line);
+            if answer.is_ok_and(|answer| send.send(answer).is_err()) {
+                break;
+            }
+        }
+    });
 
     let mut line = serde_json::to_vec(request)?;
     line.push(b'\n');
     // If the worker died at once, its exit status says more than this error.
     let _ = input.write_all(&line);
 
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
+    loop {
+        match answers.recv_timeout(PAUSE) {
+            Ok(answer) => tell(answer.job, answer.reply),
+            Err(RecvTimeoutError::Timeout) => {
+                if stop.load(Ordering::Relaxed) {
+                    child.kill()?;
+                }
+            }
+            // The worker closed its output, so it has ended or is about to.
+            Err(RecvTimeoutError::Disconnected) => break,
         }
-        if stop.load(Ordering::Relaxed) {
-            child.kill()?;
-        }
-        thread::sleep(PAUSE);
-    };
-    let finish = |reader: thread::JoinHandle<Vec<u8>>| reader.join().unwrap_or_default();
-    Ok((status, finish(answer), finish(errors)))
+    }
+    let status = child.wait()?;
+    Ok((status, errors.join().unwrap_or_default()))
 }
 
 /// Reads on another thread, because a full pipe would block the worker.
@@ -146,5 +228,32 @@ fn crash_message(status: ExitStatus, errors: &[u8]) -> String {
     match errors.lines().rfind(|line| !line.trim().is_empty()) {
         Some(last) => format!("DuckDB ended unexpectedly ({status}): {}", last.trim()),
         None => format!("DuckDB ended unexpectedly ({status})"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::run::Format;
+
+    #[test]
+    fn a_second_attempt_finds_nothing_of_the_first() {
+        let folder = tempfile::tempdir().expect("folder");
+        let job = Job {
+            sql: String::new(),
+            inputs: Vec::new(),
+            steps: Vec::new(),
+            output: folder.path().join("result"),
+            format: Format::DuckDb,
+            spill: folder.path().join("spill"),
+            sharing: 1,
+        };
+        forget(&job).expect("there may be nothing");
+        fs::write(&job.output, "half").expect("write");
+        fs::write(folder.path().join("result.wal"), "half").expect("write");
+        fs::create_dir(&job.spill).expect("create");
+        fs::write(job.spill.join("block"), "large").expect("write");
+        forget(&job).expect("delete");
+        assert_eq!(fs::read_dir(&folder).expect("folder").count(), 0);
     }
 }
