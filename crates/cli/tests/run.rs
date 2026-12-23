@@ -486,8 +486,14 @@ fn unchanged_data_is_not_read_again() {
     let first = key();
     // It is too new to trust its time.
     assert_eq!(remembered(), 0);
-    std::thread::sleep(Duration::from_millis(3200));
-    assert_eq!(key(), first);
+    // Not one long sleep: WSL sometimes sets its clock back by a second or two,
+    // and then the file looks new for longer.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while remembered() == 0 {
+        assert!(Instant::now() < deadline, "it is never remembered");
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(key(), first);
+    }
     assert_eq!(remembered(), 1);
 
     // A wrong note shows that it is used.
