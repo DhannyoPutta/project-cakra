@@ -41,6 +41,8 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+#[cfg(target_os = "linux")]
+use std::{fmt::Display, io};
 
 #[cfg(target_os = "linux")]
 mod calls;
@@ -166,7 +168,8 @@ impl Walls {
         }
         let message = String::from_utf8_lossy(&done.stderr);
         let message = message.trim();
-        match message.strip_prefix(NOT_STARTED) {
+        let known = message.strip_prefix(NOT_STARTED);
+        match known.filter(|_| done.stdout.starts_with(CANNOT_BUILD.as_bytes())) {
             Some(message) => Ok(Err(message.to_owned())),
             None => {
                 let message = format!("the sandbox ended with {}: {message}", done.status);
@@ -228,6 +231,46 @@ const ONLY_LINUX: &str = "only Linux has a sandbox so far";
 const NOT_STARTED: &str = "not started: ";
 /// What the helper prints when it only had to try.
 const BUILT: &str = "built";
+/// The same if this computer does not have such a wall. Without this word, something
+/// else went wrong.
+const CANNOT_BUILD: &str = "cannot build";
+
+/// Why the helper did not start a program.
+#[derive(Debug)]
+struct Refusal {
+    why: String,
+    /// Whether this Linux does not know or permit what was needed. Trying again will
+    /// not help then.
+    is_for_good: bool,
+}
+
+impl Refusal {
+    #[cfg(target_os = "linux")]
+    fn new(what: impl Display, error: &io::Error) -> Self {
+        Self {
+            why: format!("{what}: {error}"),
+            is_for_good: linux::is_unknown(error),
+        }
+    }
+
+    /// Puts something in front of the reason.
+    #[cfg(target_os = "linux")]
+    fn about(self, what: &str) -> Self {
+        Self {
+            why: format!("{what}: {}", self.why),
+            ..self
+        }
+    }
+}
+
+impl From<String> for Refusal {
+    fn from(why: String) -> Self {
+        Self {
+            why,
+            is_for_good: false,
+        }
+    }
+}
 
 /// What the helper is told.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -290,18 +333,26 @@ impl Order {
 /// The helper's side. It ends here only if there is no program, or if that was
 /// not started.
 pub fn main(words: Vec<OsString>) -> ExitCode {
-    let done = Order::parse(words).and_then(|order| {
-        let has_tmp = lock(&order)?;
-        let program = order.program.as_deref();
-        program.map_or(Ok(()), |program| become_program(program, has_tmp))
-    });
+    let mut only_tries = false;
+    let done = Order::parse(words)
+        .map_err(Refusal::from)
+        .and_then(|order| {
+            only_tries = order.program.is_none();
+            let has_tmp = lock(&order)?;
+            let program = order.program.as_deref();
+            program.map_or(Ok(()), |program| Ok(become_program(program, has_tmp)?))
+        });
     match done {
         Ok(()) => {
             println!("{BUILT}");
             ExitCode::SUCCESS
         }
-        Err(message) => {
-            eprintln!("{NOT_STARTED}{message}");
+        Err(refusal) => {
+            // Otherwise this would get into what the program prints.
+            if only_tries && refusal.is_for_good {
+                println!("{CANNOT_BUILD}");
+            }
+            eprintln!("{NOT_STARTED}{}", refusal.why);
             // What shells say about a program that cannot be started.
             ExitCode::from(126)
         }
@@ -312,8 +363,11 @@ pub fn main(words: Vec<OsString>) -> ExitCode {
 use linux::{become_program, lock};
 
 #[cfg(not(target_os = "linux"))]
-fn lock(_: &Order) -> Result<bool, String> {
-    Err(ONLY_LINUX.to_owned())
+fn lock(_: &Order) -> Result<bool, Refusal> {
+    Err(Refusal {
+        why: ONLY_LINUX.to_owned(),
+        is_for_good: true,
+    })
 }
 
 #[cfg(not(target_os = "linux"))]

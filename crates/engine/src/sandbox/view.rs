@@ -3,16 +3,19 @@
 //! Ubuntu and Docker.
 
 use std::ffi::OsString;
-use std::fmt::Display;
 use std::fs;
+use std::io;
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
+use nix::errno::Errno;
 use nix::mount::{MntFlags, MsFlags, mount, umount2};
 use nix::sched::{CloneFlags, unshare};
 use nix::sys::statvfs::{FsFlags, statvfs};
 use nix::unistd::{getgid, getuid, pivot_root};
+
+use super::Refusal;
 
 const NONE: Option<&str> = None;
 
@@ -40,8 +43,9 @@ pub(super) fn enter(
     mut places: Vec<Place>,
     temporary: Option<&PathBuf>,
     network: bool,
-) -> Result<bool, String> {
-    let here = std::env::current_dir().map_err(|error| format!("the current folder: {error}"))?;
+) -> Result<bool, Refusal> {
+    let here =
+        std::env::current_dir().map_err(|error| Refusal::new("the current folder", &error))?;
     become_owner(network)?;
     make_room()?;
     // Outer folders first, or they would cover the inner ones.
@@ -82,13 +86,21 @@ pub(super) fn enter(
 }
 
 /// Only the owner of a namespace may build a view. The user stays the same.
-fn become_owner(network: bool) -> Result<(), String> {
+fn become_owner(network: bool) -> Result<(), Refusal> {
     let (user, group) = (getuid(), getgid());
     let mut parts = CloneFlags::CLONE_NEWUSER | CloneFlags::CLONE_NEWNS | CloneFlags::CLONE_NEWIPC;
     if !network {
         parts |= CloneFlags::CLONE_NEWNET;
     }
-    unshare(parts).map_err(|error| format!("a new namespace: {error}"))?;
+    unshare(parts).map_err(|error| {
+        let refusal = Refusal::new("a new namespace", &error.into());
+        // Systems that keep them from ordinary programs do it with a limit of 0.
+        let is_limit = matches!(error, Errno::ENOSPC | Errno::EUSERS);
+        Refusal {
+            is_for_good: refusal.is_for_good || is_limit,
+            ..refusal
+        }
+    })?;
     // Linux wants the groups fixed first.
     for (file, text) in [
         ("/proc/self/setgroups", "deny".to_owned()),
@@ -101,7 +113,7 @@ fn become_owner(network: bool) -> Result<(), String> {
 }
 
 /// An empty root with `OLD` and `NEW` in it.
-fn make_room() -> Result<(), String> {
+fn make_room() -> Result<(), Refusal> {
     // Nothing from here on may show up outside.
     let private = MsFlags::MS_REC | MsFlags::MS_PRIVATE;
     mount(NONE, "/", NONE, private, NONE).map_err(at("/"))?;
@@ -116,7 +128,7 @@ fn make_room() -> Result<(), String> {
     bind(Path::new(NEW), Path::new(NEW)).map_err(at(NEW))
 }
 
-fn leave_old() -> Result<(), String> {
+fn leave_old() -> Result<(), Refusal> {
     umount2(OLD, MntFlags::MNT_DETACH).map_err(at(OLD))?;
     std::env::set_current_dir(NEW).map_err(at(NEW))?;
     // Both at the same place: the old root ends up on top, and is taken off.
@@ -124,7 +136,7 @@ fn leave_old() -> Result<(), String> {
     umount2(".", MntFlags::MNT_DETACH).map_err(at(NEW))
 }
 
-fn show(place: &Place) -> std::io::Result<()> {
+fn show(place: &Place) -> io::Result<()> {
     let (from, to) = (inside(OLD, &place.path), inside(NEW, &place.path));
     let Ok(found) = fs::symlink_metadata(&from) else {
         return Ok(());
@@ -153,7 +165,7 @@ fn show(place: &Place) -> std::io::Result<()> {
 }
 
 /// Makes places read-only. Each disk inside a folder has a switch of its own.
-fn protect(places: &[Place]) -> Result<(), String> {
+fn protect(places: &[Place]) -> Result<(), Refusal> {
     let list = inside(OLD, "/proc/self/mountinfo");
     let list = fs::read(&list).map_err(at(&list))?;
     for line in list.split(|byte| *byte == b'\n') {
@@ -217,7 +229,7 @@ fn bind(from: &Path, to: &Path) -> nix::Result<()> {
 }
 
 /// A new and empty folder that is only in memory.
-fn empty(path: &Path, mode: &str) -> Result<(), String> {
+fn empty(path: &Path, mode: &str) -> Result<(), Refusal> {
     let flags = MsFlags::MS_NOSUID | MsFlags::MS_NODEV;
     mount(Some("tmpfs"), path, Some("tmpfs"), flags, Some(mode)).map_err(at(path))
 }
@@ -227,6 +239,6 @@ fn inside(root: &str, path: impl AsRef<Path>) -> PathBuf {
     Path::new(root).join(path.strip_prefix("/").unwrap_or(path))
 }
 
-fn at<E: Display>(path: impl AsRef<Path>) -> impl Fn(E) -> String {
-    move |error| format!("`{}`: {error}", path.as_ref().display())
+fn at<E: Into<io::Error>>(path: impl AsRef<Path>) -> impl Fn(E) -> Refusal {
+    move |error| Refusal::new(format!("`{}`", path.as_ref().display()), &error.into())
 }

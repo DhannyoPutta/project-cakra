@@ -1,5 +1,6 @@
 //! Locks this process in, on Linux.
 
+use std::error::Error;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
@@ -11,12 +12,14 @@ use std::process::Command;
 
 use landlock::{
     ABI, Access as _, AccessFs, AccessNet, BitFlags, CompatLevel, Compatible, PathBeneath, PathFd,
-    Ruleset, RulesetAttr, RulesetCreated, RulesetCreatedAttr, RulesetError, RulesetStatus, Scope,
+    PathFdError, Ruleset, RulesetAttr, RulesetCreated, RulesetCreatedAttr, RulesetError,
+    RulesetStatus, Scope,
 };
+use nix::libc;
 use nix::sys::stat::{SFlag, fstat};
 
 use super::view::{self, Place};
-use super::{Allowed, Order, SYSTEM, calls};
+use super::{Allowed, Order, Refusal, SYSTEM, calls};
 
 /// About the computer and its programs. DuckDB and joblib do not work without the
 /// whole of `/proc`. Linux itself keeps the memory and settings in it closed.
@@ -61,9 +64,41 @@ pub(super) fn become_program(program: &[OsString], has_tmp: bool) -> Result<(), 
     ))
 }
 
+/// Whether Linux says with this that it does not know or permit something. It has
+/// other errors for trouble that passes, such as too little memory.
+pub(super) fn is_unknown(error: &io::Error) -> bool {
+    let known = [
+        libc::ENOSYS,
+        libc::EOPNOTSUPP,
+        libc::EPERM,
+        libc::EACCES,
+        // A part of a request, or a kind of disk.
+        libc::EINVAL,
+        libc::ENODEV,
+    ];
+    error
+        .raw_os_error()
+        .is_some_and(|code| known.contains(&code))
+}
+
+/// The same for the error of a library, which has the one of Linux inside. Without
+/// that, the library itself found that Linux or the processor is not enough.
+fn refused(what: &str, error: &(dyn Error + 'static)) -> Refusal {
+    let mut cause = Some(error);
+    let mut linux = None;
+    while let Some(error) = cause {
+        linux = linux.or(error.downcast_ref::<io::Error>());
+        cause = error.source();
+    }
+    Refusal {
+        why: format!("{what}: {error}"),
+        is_for_good: linux.is_none_or(is_unknown),
+    }
+}
+
 /// Has to work completely or not at all. Returns whether the program has a `/tmp`
 /// of its own.
-pub(super) fn lock(order: &Order) -> Result<bool, String> {
+pub(super) fn lock(order: &Order) -> Result<bool, Refusal> {
     order.allowed.paths().try_for_each(check)?;
     refuse_nested(&order.allowed)?;
     close_leftovers().map_err(|error| format!("could not close open files: {error}"))?;
@@ -73,12 +108,16 @@ pub(super) fn lock(order: &Order) -> Result<bool, String> {
     if order.view {
         let temporary = order.allowed.temporary.first();
         has_tmp = view::enter(places, temporary, order.allowed.network)
-            .map_err(|error| format!("this Linux gives programs no view of their own: {error}"))?;
+            .map_err(|refusal| refusal.about("this Linux gives programs no view of their own"))?;
     }
-    limit_files(&order.allowed, order.signals)
-        .map_err(|error| format!("this Linux cannot limit which files a program opens: {error}"))?;
+    limit_files(&order.allowed, order.signals).map_err(|error| {
+        refused(
+            "this Linux cannot limit which files a program opens",
+            &*error,
+        )
+    })?;
     calls::limit(order.allowed.network, unix_sockets, order.view)
-        .map_err(|error| format!("this Linux cannot limit what a program asks for: {error}"))?;
+        .map_err(|error| refused("this Linux cannot limit what a program asks for", &*error))?;
     Ok(has_tmp)
 }
 
@@ -212,7 +251,7 @@ fn close_leftovers() -> io::Result<()> {
 }
 
 /// Wall 1, Landlock: which files, and no signals to programs outside.
-fn limit_files(allowed: &Allowed, signals: bool) -> Result<(), Box<dyn std::error::Error>> {
+fn limit_files(allowed: &Allowed, signals: bool) -> Result<(), Box<dyn Error>> {
     let look = AccessFs::ReadFile | AccessFs::ReadDir;
     let start = look | AccessFs::Execute;
     let device = AccessFs::ReadFile | AccessFs::WriteFile;
@@ -299,14 +338,24 @@ impl Rules {
         Ok(())
     }
 
-    /// Skips what this system does not have.
+    /// Skips what this system does not have, or does not show to the user.
     fn system(
         &mut self,
         paths: &[impl AsRef<Path>],
         access: BitFlags<AccessFs>,
-    ) -> Result<(), RulesetError> {
-        let mut there = paths.iter().filter_map(|path| PathFd::new(path).ok());
-        there.try_for_each(|place| self.add(place, access))
+    ) -> Result<(), Box<dyn Error>> {
+        for path in paths {
+            match PathFd::new(path) {
+                Ok(place) => self.add(place, access)?,
+                Err(PathFdError::OpenCall { source, .. })
+                    if matches!(
+                        source.kind(),
+                        io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+                    ) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(())
     }
 }
 

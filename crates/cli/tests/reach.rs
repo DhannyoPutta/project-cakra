@@ -847,7 +847,10 @@ fn helper(place: &Place, script: &str) -> Guard {
 #[test]
 fn a_computer_without_a_sandbox_runs_the_step_and_says_so() {
     let place = Place::bash("cat .env", "");
-    let guard = helper(&place, "echo 'not started: too old' >&2; exit 126");
+    let guard = helper(
+        &place,
+        "echo 'cannot build'; echo 'not started: too old' >&2; exit 126",
+    );
     assert_eq!(guard.found(), None);
     let saved = common::try_node_with(&place.demo, "x", &KEEP_GOING, &guard).expect("it runs");
     assert_eq!(read(common::only(&saved)), "PASSWORD=decoy\n");
@@ -867,6 +870,10 @@ fn nothing_starts_if_the_sandbox_breaks() {
     for (script, expected) in [
         // It cannot say whether there is one.
         ("exit 1", "so nothing was started"),
+        (
+            "echo 'not started: too many open files' >&2; exit 126",
+            "so nothing was started: the sandbox ended with exit status: 126: not started: too many open files",
+        ),
         // It said yes, and then cannot keep it.
         (
             &format!(

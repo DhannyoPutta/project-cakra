@@ -696,6 +696,55 @@ fn without_landlock_there_is_no_sandbox() {
     assert_eq!(done.status.code(), Some(126));
 }
 
+/// Trouble that passes says nothing about the computer. Going on without a sandbox
+/// because of it would let everything out.
+#[test]
+fn a_computer_in_trouble_is_not_one_without_a_sandbox() {
+    use nix::libc;
+    let folder = tempfile::tempdir().expect("folder");
+    let filter = folder.path().join("fails.py");
+    std::fs::write(&filter, include_str!("sandbox/fails.py")).expect("write");
+    let look = |request: libc::c_long, error: i32| {
+        let filter = filter.display();
+        let become_it = format!("exec {PYTHON} '{filter}' {request} {error} '{PROGRAM}' \"$@\"");
+        Walls::look(&poorer(folder.path(), &become_it))
+    };
+    let landlock = libc::SYS_landlock_create_ruleset;
+    let restrict = libc::SYS_landlock_restrict_self;
+    for (request, error) in [
+        (landlock, libc::EMFILE),
+        (landlock, libc::ENOMEM),
+        (restrict, libc::E2BIG),
+        (libc::SYS_landlock_add_rule, libc::ENOMEM),
+        (libc::SYS_seccomp, libc::ENOMEM),
+        // The first two walls would be left, but this computer has three.
+        (libc::SYS_unshare, libc::ENOMEM),
+        (libc::SYS_mount, libc::ENOMEM),
+        (libc::SYS_pivot_root, libc::EBUSY),
+    ] {
+        let found = look(request, error);
+        let is_unclear = matches!(found, Err(Missing::Unclear(_)));
+        assert!(is_unclear, "{request} {error}: {found:?}");
+    }
+    for error in [libc::ENOSYS, libc::EOPNOTSUPP, libc::EPERM] {
+        for request in [landlock, restrict] {
+            let found = look(request, error);
+            let is_missing = matches!(found, Err(Missing::NotHere(_)));
+            assert!(is_missing, "{request} {error}: {found:?}");
+        }
+        let walls = look(libc::SYS_unshare, error).expect("two walls");
+        assert!(walls.view.is_err());
+    }
+
+    // The real thing. The program can start, but not open what it needs.
+    let program = poorer(
+        folder.path(),
+        &format!("ulimit -n 4; exec '{PROGRAM}' \"$@\""),
+    );
+    let found = Walls::look(&program);
+    assert!(matches!(found, Err(Missing::Unclear(_))), "{found:?}");
+}
+
 #[test]
 fn without_namespaces_a_program_gets_no_view_of_its_own() {
     let folder = tempfile::tempdir().expect("folder");
