@@ -329,3 +329,12 @@ Known limits:
 - Nobody can approve a project where no one can answer, such as in CI, and an approval cannot be taken back with a command yet.
 - The first read of a large data file shows nothing on the screen.
 - `clear` asks for approval first when the project runs programs, because it has to work out which results are still in use.
+
+### D19. How views on the board are made (23 December 2026)
+The owner asked for much freedom in how things look, and for our own set of visual components. Agreed as the direction for step 3, in three layers:
+
+- **Our own components**, such as tables and charts, in the style of the current skin.
+- **An AI puts them together.** It can use only these components, so a view it makes contains no code of its own.
+- **Any program can draw what it wants.** A step can give a page or a picture as its result, which a command can already do today. The board shows it in a frame that cannot reach the board, the project or the network.
+
+No library is chosen. Our components must not depend on the one that puts them together. OpenUI and json-render are both tried on the same screen before step 3 is built. Mosaic (charts on DuckDB), anywidget (widgets from Jupyter) and MCP Apps (views inside other AI programs) are candidates for the other parts. So far only their own descriptions have been read.
