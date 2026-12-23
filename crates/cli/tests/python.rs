@@ -745,6 +745,8 @@ fn clearing_keeps_the_packages_of_branches() {
         ends.iter().all(|(_, end)| matches!(end, End::Done(_))),
         "{ends:?}"
     );
+    // Windows deletes no file that is open, and the branch goes below.
+    drop(ledger);
     let both = packages(&demo);
     assert_eq!(both.len(), 2);
 
