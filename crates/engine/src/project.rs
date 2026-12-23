@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::choice::Conditions;
 use crate::command::{Command, OUTPUT, Python, TABLE_FORMATS, Type};
+use crate::files;
 use crate::graph;
 use crate::manifest::{self, FILE};
 use crate::merge::{self, Merged};
@@ -162,6 +163,15 @@ pub fn load_with(folder: &Path, replaced: &Replaced) -> Result<Project, Vec<Prob
         let Some(path) = path else {
             continue;
         };
+        // The SQL is read before the user has agreed to anything.
+        if files::outside(&folder.join(path), folder).is_ok_and(|real| real.is_some()) {
+            let message = format!(
+                "node `{}`: `{path}` is a link to a file outside the project; copy the file into the project",
+                node.name
+            );
+            problems.push(Problem::new(FILE, node.line, message));
+            continue;
+        }
         let Some(text) = check_code_file(folder, node, path, &mut problems) else {
             continue;
         };

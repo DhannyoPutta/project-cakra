@@ -172,6 +172,40 @@ fn code_cannot_live_outside_the_project() {
     );
 }
 
+/// A mistake in the SQL would show a part of that file.
+#[cfg(unix)]
+#[test]
+fn sql_cannot_be_a_link_to_a_file_outside_the_project() {
+    use std::os::unix::fs::symlink;
+
+    let elsewhere = tempfile::tempdir().expect("folder");
+    std::fs::write(elsewhere.path().join("a.sql"), "secret").expect("write");
+    let folder = tempfile::tempdir().expect("folder");
+    let at = |path: &str| folder.path().join(path);
+    let nodes = "[nodes.x]\ncode = \"nodes/a.sql\"\n";
+    std::fs::write(at("cakrawala.toml"), format!("{HEADER}{nodes}")).expect("write");
+    let problems = || {
+        let found = project::load(folder.path()).expect_err("a problem");
+        found.iter().map(ToString::to_string).collect::<Vec<_>>()
+    };
+    let expected = [
+        "cakrawala.toml:4: node `x`: `nodes/a.sql` is a link to a file outside the project; copy the file into the project",
+    ];
+    // The folder can be the link as well.
+    symlink(elsewhere.path(), at("nodes")).expect("link");
+    assert_eq!(problems(), expected);
+    std::fs::remove_file(at("nodes")).expect("remove");
+    std::fs::create_dir(at("nodes")).expect("create");
+    symlink(elsewhere.path().join("a.sql"), at("nodes/a.sql")).expect("link");
+    assert_eq!(problems(), expected);
+
+    // Inside the project, links are fine.
+    std::fs::remove_file(at("nodes/a.sql")).expect("remove");
+    std::fs::write(at("one.sql"), "SELECT 1 AS one").expect("write");
+    symlink("../one.sql", at("nodes/a.sql")).expect("link");
+    project::load(folder.path()).expect("valid");
+}
+
 #[test]
 fn web_addresses_are_accepted_without_being_opened() {
     let manifest =
