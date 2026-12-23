@@ -18,6 +18,7 @@ mod python;
 pub mod recipe;
 pub mod run;
 mod sql;
+pub mod status;
 pub mod store;
 
 pub use problem::Problem;

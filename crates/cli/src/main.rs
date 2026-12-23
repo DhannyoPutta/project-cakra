@@ -2,6 +2,7 @@ mod ask;
 mod progress;
 mod run;
 mod show;
+mod status;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -25,6 +26,26 @@ struct Cli {
 enum Command {
     /// Run every step that is not up to date
     Run(run::Options),
+    /// Show for each step whether it is up to date
+    Status {
+        /// The folder that contains cakrawala.toml
+        #[arg(default_value = ".")]
+        folder: PathBuf,
+    },
+    /// Say why a step would run again
+    Why {
+        node: String,
+        /// The folder that contains cakrawala.toml
+        #[arg(default_value = ".")]
+        folder: PathBuf,
+    },
+    /// Print what a step printed the last time it ran
+    Log {
+        node: String,
+        /// The folder that contains cakrawala.toml
+        #[arg(default_value = ".")]
+        folder: PathBuf,
+    },
     /// Allow a project to run programs, without running it
     Approve {
         /// The folder that contains cakrawala.toml
@@ -50,6 +71,15 @@ enum Command {
 fn main() -> ExitCode {
     let healthy = match Cli::parse().command {
         Command::Run(options) => return run::main(&options),
+        Command::Status { folder } => with(&folder, |project| {
+            status::status(project).map(|text| println!("{text}"))
+        }),
+        Command::Why { node, folder } => with(&folder, |project| {
+            status::why(project, &node).map(|text| println!("{text}"))
+        }),
+        Command::Log { node, folder } => {
+            with(&folder, |project| status::log(&folder, project, &node))
+        }
         Command::Approve { folder } => with(&folder, |project| {
             ask::approve(&folder, project).map(|text| println!("{text}"))
         }),

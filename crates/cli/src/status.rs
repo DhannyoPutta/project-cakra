@@ -1,0 +1,256 @@
+//! `cakrawala status`, `why` and `log`.
+
+use std::fs::File;
+use std::io::{self, ErrorKind};
+use std::path::Path;
+
+use cakrawala_engine::ledger::{Ledger, Outcome, Run};
+use cakrawala_engine::project::{Kind, Project};
+use cakrawala_engine::recipe::Data;
+use cakrawala_engine::status::{self, Change, Comparison, Standing, Why};
+use cakrawala_engine::store::Store;
+
+use crate::show::{To, plain, seconds, when};
+use crate::{ask, engine};
+
+const TO: To = To::Output;
+
+fn look(project: &Project) -> Result<Vec<(String, Standing)>, String> {
+    let approved = ask::approval(project, true)?;
+    let store = Store::new(&project.folder);
+    let engine = engine()?;
+    let data = Data::look(project, &engine, &approved, &false.into());
+    let problem = |error| format!("could not use the saved results: {error}");
+    let ledger = Ledger::open(&store).map_err(problem)?;
+    status::all(project, &data, &store, &ledger).map_err(problem)
+}
+
+pub fn status(project: &Project) -> Result<String, String> {
+    let nodes = look(project)?;
+    let steps = nodes
+        .iter()
+        .filter(|(_, standing)| !matches!(standing, Standing::Data));
+    let width = steps.clone().map(|(name, _)| name.len()).max().unwrap_or(0);
+    let mut text = format!("{}\n", plain(&project.name));
+    for (name, standing) in steps {
+        let start = format!("\n  {name:<width$}  ");
+        text += &start;
+        text += &match standing {
+            Standing::Data => String::new(),
+            Standing::Inside(steps) => TO
+                .grey(format!("runs inside {}", steps.join(", ")))
+                .to_string(),
+            Standing::UpToDate(None) => "up to date".to_owned(),
+            Standing::UpToDate(Some(run)) => {
+                let details = format!("{}, took {}", when(run.started), seconds(run.took));
+                format!("up to date  {}", TO.grey(details))
+            }
+            Standing::WouldRun(why) => format!("{}   {}", TO.blue("would run"), short(why)),
+            Standing::MayRun(steps, _) => {
+                format!("{}     {}", TO.blue("may run"), if_changes(steps))
+            }
+            Standing::Cannot(reason) => format!("{}  {}", TO.orange("cannot run"), plain(reason)),
+        };
+    }
+    Ok(text)
+}
+
+fn if_changes(steps: &[String]) -> String {
+    match steps {
+        [one] => format!("if the result of {one} changes"),
+        many => format!("if a result of {} changes", many.join(" or ")),
+    }
+}
+
+/// One reason, and how many more there are.
+fn short(why: &Why) -> String {
+    match why {
+        Why::NeverFinished => "has not run yet".to_owned(),
+        Why::EveryTime => "runs every time".to_owned(),
+        Why::Failed(_) => "failed last time".to_owned(),
+        Why::Stopped(_) => "was stopped last time".to_owned(),
+        Why::ResultGone => "its saved result is gone".to_owned(),
+        Why::Changed(comparison) => {
+            let Some(first) = comparison.changed.first() else {
+                return String::new();
+            };
+            let how = match first.how.starts_with("was ") {
+                true => "changed",
+                false => &first.how,
+            };
+            let more = match comparison.changed.len() - 1 {
+                0 => String::new(),
+                more => format!(", and {more} more"),
+            };
+            format!("{} {how}{more}", first.what)
+        }
+    }
+}
+
+pub fn why(project: &Project, name: &str) -> Result<String, String> {
+    let Some(node) = project.nodes.iter().find(|node| node.name == name) else {
+        return Err(unknown(project, name));
+    };
+    if matches!(node.kind, Kind::Data(_)) {
+        return Ok(format!("{name} is data, so it does not run"));
+    }
+    let nodes = look(project)?;
+    let found = nodes.into_iter().find(|(found, _)| found == name);
+    let standing = found.map_or(Standing::Data, |(_, standing)| standing);
+    let ran = |run: &Run| when(run.started).replacen(' ', " at ", 1);
+    Ok(match standing {
+        Standing::Data => format!("{name} is data, so it does not run"),
+        Standing::Inside(steps) => {
+            let steps = steps.join(" and ");
+            format!("{name} has no result of its own. It runs inside {steps}")
+        }
+        Standing::UpToDate(None) => format!("{name} is up to date"),
+        Standing::UpToDate(Some(run)) => {
+            format!(
+                "{name} is up to date. It ran {}, and took {}",
+                ran(&run),
+                seconds(run.took)
+            )
+        }
+        Standing::Cannot(reason) => format!("{name} cannot run: {}", plain(&reason)),
+        Standing::WouldRun(why) => match why {
+            Why::NeverFinished => {
+                format!("{name} would run, because it has not finished a run yet")
+            }
+            Why::EveryTime => format!("{name} runs every time, because it has `reuse = false`"),
+            Why::Failed(run) => format!(
+                "{name} would run again, because it failed {}:\n\n{}",
+                ran(&run),
+                plain(&run.message)
+            ),
+            Why::Stopped(run) => {
+                format!(
+                    "{name} would run again, because it was stopped {}",
+                    ran(&run)
+                )
+            }
+            Why::ResultGone => {
+                format!("{name} would run again, because its saved result is gone or damaged")
+            }
+            Why::Changed(comparison) => {
+                let since = comparison.last_run.as_ref();
+                let since = since.map_or(String::new(), |run| format!(", {}", ran(run)));
+                format!(
+                    "{name} would run again. Since the last run{since}:\n\n{}{}",
+                    changes(&comparison.changed),
+                    same(&comparison)
+                )
+            }
+        },
+        Standing::MayRun(steps, comparison) => {
+            format!(
+                "{name} may run again, {}\n{}",
+                if_changes(&steps),
+                same(&comparison)
+            )
+        }
+    })
+}
+
+fn changes(changed: &[Change]) -> String {
+    fn lines<'a>(changed: &'a [Change], depth: usize, all: &mut Vec<(usize, &'a Change)>) {
+        for change in changed {
+            all.push((depth, change));
+            lines(&change.because, depth + 1, all);
+        }
+    }
+    let mut all = Vec::new();
+    lines(changed, 1, &mut all);
+    let long = |(depth, change): &(usize, &Change)| depth * 2 + change.what.chars().count();
+    let width = all.iter().map(long).max().unwrap_or(0);
+    let line = |line: &(usize, &Change)| {
+        let (depth, change) = line;
+        let because = if change.because.is_empty() {
+            ""
+        } else {
+            ", because"
+        };
+        let space = " ".repeat(width - long(line) + 2);
+        format!(
+            "{}{}{space}{}{because}\n",
+            "  ".repeat(*depth),
+            change.what,
+            change.how
+        )
+    };
+    all.iter().map(line).collect()
+}
+
+fn same(comparison: &Comparison) -> String {
+    match &comparison.same[..] {
+        [] => String::new(),
+        same => format!("\nThe same as before: {}", same.join(", ")),
+    }
+}
+
+fn unknown(project: &Project, name: &str) -> String {
+    let steps = project
+        .nodes
+        .iter()
+        .filter(|node| !matches!(node.kind, Kind::Data(_)));
+    let steps: Vec<&str> = steps.map(|node| &node.name[..]).collect();
+    format!(
+        "there is no step `{}`; there is {}",
+        plain(&name),
+        steps.join(", ")
+    )
+}
+
+/// Prints what a step printed.
+pub fn log(folder: &Path, project: &Project, name: &str) -> Result<(), String> {
+    let node = project.nodes.iter().find(|node| node.name == name);
+    let Some(node) = node.filter(|node| !matches!(node.kind, Kind::Data(_))) else {
+        return Err(unknown(project, name));
+    };
+    let store = Store::new(folder);
+    let problem = |error: io::Error| format!("could not read the log of {name}: {error}");
+    let ledger = Ledger::open(&store).map_err(problem)?;
+    let last = ledger
+        .last_run(name)
+        .map_err(io::Error::other)
+        .map_err(problem)?;
+    let Some(run) = last else {
+        return Err(format!("{name} has not run yet"));
+    };
+    let ended = match run.outcome {
+        Outcome::Done => "took",
+        Outcome::Failed => "failed after",
+        Outcome::Stopped => "stopped after",
+    };
+    println!(
+        "{}",
+        TO.grey(format!(
+            "{}, {ended} {}",
+            when(run.started),
+            seconds(run.took)
+        ))
+    );
+    let mut log = match File::open(store.log(name)) {
+        Ok(log) if log.metadata().is_ok_and(|log| log.len() > 0) => log,
+        Err(error) if error.kind() != ErrorKind::NotFound => return Err(problem(error)),
+        // SQL prints nothing, but it can fail.
+        _ if run.outcome == Outcome::Failed => {
+            println!("{}", plain(&run.message));
+            return Ok(());
+        }
+        _ => {
+            println!(
+                "{}",
+                match node.kind {
+                    Kind::Sql { .. } => "SQL prints nothing",
+                    _ => "It printed nothing",
+                }
+            );
+            return Ok(());
+        }
+    };
+    match io::copy(&mut log, &mut io::stdout().lock()) {
+        Err(error) if error.kind() != ErrorKind::BrokenPipe => Err(problem(error)),
+        _ => Ok(()),
+    }
+}
