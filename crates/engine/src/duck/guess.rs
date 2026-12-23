@@ -29,6 +29,8 @@ pub(super) struct Field {
     /// The name was given to an expression. In `hour(d) AS d`, the second `d` is
     /// not the first one.
     pub is_new: bool,
+    /// Whether it is a text for sure.
+    pub is_text: bool,
 }
 
 /// Turns the texts of a plan into trees, with DuckDB's own parser.
@@ -37,7 +39,7 @@ pub(super) struct Words<'a> {
     /// Has some of the texts that filters are about.
     looked: Option<&'a Connection>,
     /// What the names after `AS` stand for. The plan shows only the names.
-    named: HashMap<String, Value>,
+    named: HashMap<String, Rc<Value>>,
     known: RefCell<HashMap<String, Option<Rc<Value>>>>,
 }
 
@@ -65,7 +67,10 @@ impl<'a> Words<'a> {
         Self {
             duckdb,
             looked: None,
-            named,
+            named: named
+                .into_iter()
+                .map(|(name, tree)| (name, Rc::new(tree)))
+                .collect(),
             known: RefCell::default(),
         }
     }
@@ -173,7 +178,7 @@ fn parts(tree: &Value) -> Vec<&str> {
 
 /// The column behind a reference. The plan leaves out which table it is from,
 /// and a part of a struct counts as the whole.
-fn column(fields: &[Field], tree: &Value) -> Option<usize> {
+pub(super) fn column(fields: &[Field], tree: &Value) -> Option<usize> {
     if tree["class"] != "COLUMN_REF" {
         return None;
     }
@@ -194,7 +199,7 @@ pub(super) fn uses(tree: &Value, tell: &mut dyn FnMut(&[&str])) {
     }
 }
 
-fn arguments(tree: &Value) -> Vec<&Value> {
+pub(super) fn arguments(tree: &Value) -> Vec<&Value> {
     let arguments = tree["arguments"].as_array();
     arguments.map_or(Vec::new(), |arguments| {
         arguments.iter().map(|one| &one["expression"]).collect()
@@ -437,24 +442,31 @@ impl Guess<'_> {
     /// What is known about one item of a plan, such as a name, `#1` or an
     /// expression.
     pub fn item(&self, item: &str) -> Field {
-        let found = find(self.fields, item).map(|place| &self.fields[place]);
-        let named = self.words.named.get(item).filter(|tree| !tree.is_null());
-        match (found, named) {
-            (Some(field), None) => return field.clone(),
-            (Some(field), Some(_)) if field.is_new || item.starts_with('#') => {
-                return field.clone();
-            }
-            _ => {}
-        }
-        let read = || self.words.read(item);
-        let stat = match named {
-            Some(tree) => self.stat(tree, 0),
-            None => read().map_or_else(Stat::default, |tree| self.stat(&tree, 0)),
+        let Some(tree) = self.tree(item) else {
+            let found = find(self.fields, item).map(|place| self.fields[place].clone());
+            return found.unwrap_or_else(|| Field {
+                name: item.to_owned(),
+                is_new: true,
+                ..Field::default()
+            });
         };
         Field {
             name: item.to_owned(),
-            stat,
+            stat: self.stat(&tree, 0),
             is_new: true,
+            is_text: false,
+        }
+    }
+
+    /// The expression behind an item. `None` if it is a column that is there.
+    pub fn tree(&self, item: &str) -> Option<Rc<Value>> {
+        let found = find(self.fields, item).map(|place| &self.fields[place]);
+        let named = self.words.named.get(item).filter(|tree| !tree.is_null());
+        match (found, named) {
+            (Some(_), None) => None,
+            (Some(field), Some(_)) if field.is_new || item.starts_with('#') => None,
+            (_, Some(tree)) => Some(Rc::clone(tree)),
+            (None, None) => self.words.read(item),
         }
     }
 
@@ -1014,6 +1026,7 @@ mod tests {
                 ..Stat::default()
             },
             is_new: false,
+            is_text: false,
         };
         let year = 1_735_689_600.0;
         let skew = (0..=32).map(|step| if step < 30 { 1.0 } else { f64::from(step) });

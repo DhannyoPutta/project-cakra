@@ -6,9 +6,10 @@ use std::collections::{BTreeSet, HashMap};
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::cost;
 use super::guess::{Field, Guess, Words, combined, find, is_less, thin, uses};
 use super::look::{Stat, Table};
-use crate::complexity::{Amount, Growth, Open, Part};
+use crate::complexity::{Amount, Growth, Kind, Open, Part};
 
 /// The function behind our stand-ins for the tables of a query. The SQL of a
 /// step may not use it, so whoever reads it reads one of them.
@@ -231,9 +232,11 @@ impl Scan {
             None => rows * width.max(1.0),
         };
         Some(Part {
+            kind: Kind::Through,
             amount: Amount {
                 bytes: bytes.min(MOST),
                 values: (rows * self.columns.len() as f64).min(MOST),
+                extra: 0.0,
             },
             growth: Growth {
                 power: 1,
@@ -253,6 +256,7 @@ fn fields(table: &Table) -> Vec<Field> {
             ..column.stat.clone()
         },
         is_new: false,
+        is_text: column.kind == "VARCHAR",
     });
     fields.collect()
 }
@@ -262,6 +266,8 @@ pub(super) struct Input<'a> {
     /// How many rows its stand-in has. Different for each, to tell them apart.
     pub stand_in: u64,
     pub table: &'a Table,
+    /// The places of the columns that the query uses.
+    pub needed: &'a BTreeSet<usize>,
 }
 
 pub(super) struct Plan {
@@ -270,9 +276,9 @@ pub(super) struct Plan {
     pub open: Option<Open>,
     /// What comes out.
     pub rows: f64,
+    /// How that grows with the data.
+    pub power: u32,
     pub fields: Vec<Field>,
-    /// The powers of `n` rows that are sorted somewhere.
-    pub sorted: Vec<u32>,
 }
 
 /// What comes out of one operation.
@@ -294,6 +300,10 @@ struct Reader<'a> {
     plan: Plan,
     /// What each `WITH` gives, by its number.
     with: HashMap<String, Rows>,
+    /// Whatever is below ends as soon as so many rows are there.
+    enough: Option<f64>,
+    /// How many rows went into the last `unnest`.
+    before_unnest: f64,
 }
 
 /// Follows the rows through a plan, from the tables to the result.
@@ -311,14 +321,17 @@ pub(super) fn follow(
             parts: Vec::new(),
             open: None,
             rows: 1.0,
+            power: 0,
             fields: Vec::new(),
-            sorted: Vec::new(),
         },
         with: HashMap::new(),
+        enough: None,
+        before_unnest: f64::INFINITY,
     };
     for operation in plan {
         let rows = reader.follow(operation);
-        (reader.plan.rows, reader.plan.fields) = (rows.count, rows.fields);
+        (reader.plan.rows, reader.plan.power) = (rows.count, rows.power);
+        reader.plan.fields = rows.fields;
     }
     reader.plan
 }
@@ -339,8 +352,48 @@ impl Reader<'_> {
         rows
     }
 
+    /// Adds work that is not simply going through data: so much for each row.
+    fn extra(&mut self, kind: Kind, each: f64, rows: f64, power: u32) {
+        if each <= 0.0 || rows <= 0.0 {
+            return;
+        }
+        self.plan.parts.push(Part {
+            kind,
+            amount: Amount {
+                extra: (each * rows).min(MOST),
+                ..Amount::default()
+            },
+            growth: Growth {
+                power,
+                log: power > 0 && kind == Kind::Sort,
+            },
+            rows,
+        });
+    }
+
+    fn sort(&mut self, rows: &Rows) {
+        self.extra(Kind::Sort, cost::sort(&rows.fields), rows.count, rows.power);
+    }
+
+    /// What the items of an operation take for each row.
+    fn cost(&self, rows: &Rows, items: &[&str]) -> f64 {
+        let guess = self.guess(rows);
+        items.iter().map(|item| guess.cost(item)).sum()
+    }
+
+    fn cost_of_aggregates(&self, rows: &Rows, items: &[&str]) -> f64 {
+        let guess = self.guess(rows);
+        items.iter().map(|item| guess.cost_of_aggregate(item)).sum()
+    }
+
     fn after(&mut self, operation: &Operation) -> Rows {
         let name = &operation.name[..];
+        let enough = self.enough.take();
+        self.enough = match name {
+            "LIMIT" | "STREAMING_LIMIT" => operation.limit().or(enough),
+            "PROJECTION" | "FILTER" => enough,
+            _ => None,
+        };
         // The first part of a `WITH` has to be known before the second.
         let mut children = Vec::new();
         for (position, child) in operation.children.iter().enumerate() {
@@ -353,6 +406,8 @@ impl Reader<'_> {
             }
             children.push(rows);
         }
+        self.enough = enough;
+        let in_time = |rows: f64| enough.map_or(rows, |enough| rows.min(enough.max(AT_ONCE)));
         let most = children.iter().map(|rows| rows.count).fold(0.0, f64::max);
         let power = children.iter().map(|rows| rows.power).max().unwrap_or(0);
         // How many rows DuckDB expects, if as many go in as we expect.
@@ -368,8 +423,15 @@ impl Reader<'_> {
         match name {
             _ if name.eq_ignore_ascii_case(STAND_IN) => self.table(operation),
             "PROJECTION" if children.len() == 1 => {
-                let guess = self.guess(&children[0]);
                 let items = operation.list("Projections");
+                let each = self.cost(&children[0], &items);
+                let rows = match operation.children[0].name == "UNNEST" {
+                    // The plan shows only here what was taken apart.
+                    true => children[0].count.min(self.before_unnest),
+                    false => children[0].count,
+                };
+                self.extra(Kind::Compute, each, in_time(rows), power);
+                let guess = self.guess(&children[0]);
                 let fields = items.into_iter().map(|item| guess.item(item));
                 Rows {
                     fields: fields.collect(),
@@ -377,20 +439,47 @@ impl Reader<'_> {
                 }
             }
             "FILTER" if children.len() == 1 => {
+                let text = operation.text("Expression");
+                let each = self.cost(&children[0], text.as_slice());
                 let guess = self.guess(&children[0]);
-                let kept = guess.filter(operation.text("Expression").into_iter());
+                let kept = guess.filter(text.into_iter());
                 let count = guess.rows * kept.part;
-                Rows {
+                let looked_at = enough.map_or(f64::INFINITY, |enough| {
+                    (enough / kept.part.max(1e-9)).max(AT_ONCE)
+                });
+                let rows = Rows {
                     count,
                     power,
                     theirs: None,
                     fields: guess.after(&kept, count),
-                }
+                };
+                let before = guess.rows.min(looked_at);
+                self.extra(Kind::Compute, each, before, power);
+                rows
             }
             name if name.ends_with("GROUP_BY") && children.len() == 1 => {
-                self.groups(operation, &children[0], or(most))
+                let items = operation.list("Aggregates");
+                let each = self.cost(&children[0], &operation.list("Groups"))
+                    + self.cost_of_aggregates(&children[0], &items);
+                self.extra(Kind::Compute, each, children[0].count, power);
+                let rows = self.groups(operation, &children[0], or(most));
+                self.extra(
+                    Kind::Match,
+                    cost::group(rows.count),
+                    children[0].count,
+                    power,
+                );
+                rows
             }
-            "HASH_JOIN" if children.len() == 2 => self.join(operation, &children, power),
+            "HASH_JOIN" if children.len() == 2 => {
+                let conditions = operation.list("Conditions");
+                let both = both(&children);
+                let each = self.cost(&both, &conditions);
+                self.extra(Kind::Compute, each, most, power);
+                let each = cost::join(children[1].count);
+                self.extra(Kind::Match, each, both.count, power);
+                self.join(operation, &children, power)
+            }
             // They take each row on one side with each row on the other. For
             // `<` and `>` DuckDB sorts first, but as many rows can come out.
             "NESTED_LOOP_JOIN"
@@ -408,19 +497,29 @@ impl Reader<'_> {
                 if !children.iter().any(is_one) {
                     self.pairs(pairs, power, most);
                 }
+                if name == "PIECEWISE_MERGE_JOIN" || name == "IE_JOIN" {
+                    children.iter().for_each(|rows| self.sort(rows));
+                }
+                let mut conditions = operation.list("Conditions");
+                conditions.extend(operation.text("Condition"));
+                let each = self.cost(&both(&children), &conditions);
+                self.extra(Kind::Compute, each, pairs, power);
                 self.join(operation, &children, power)
             }
             "ORDER_BY" => {
-                self.plan.sorted.push(power);
-                children.into_iter().next().unwrap_or_default()
+                let rows = children.into_iter().next().unwrap_or_default();
+                self.sort(&rows);
+                rows
             }
             "WINDOW" | "STREAMING_WINDOW" if children.len() == 1 => {
+                let items = operation.list("Projections");
                 if name == "WINDOW" {
-                    self.plan.sorted.push(power);
+                    self.sort(&children[0]);
+                    let each = cost::WINDOW * items.len() as f64;
+                    self.extra(Kind::Compute, each, most, power);
                 }
                 let guess = self.guess(&children[0]);
                 let mut fields = children[0].fields.clone();
-                let items = operation.list("Projections");
                 fields.extend(items.into_iter().map(|item| window(&guess, item)));
                 Rows {
                     fields,
@@ -428,7 +527,7 @@ impl Reader<'_> {
                 }
             }
             "ASOF_JOIN" => {
-                self.plan.sorted.push(power);
+                children.iter().for_each(|rows| self.sort(rows));
                 Rows {
                     count: children.first().map_or(most, |rows| rows.count),
                     power,
@@ -436,17 +535,24 @@ impl Reader<'_> {
                     fields: together(&children),
                 }
             }
-            "UNGROUPED_AGGREGATE" => Rows {
-                count: 1.0,
-                fields: operation
-                    .list("Aggregates")
-                    .into_iter()
-                    .map(single)
-                    .collect(),
-                ..Rows::default()
-            },
+            "UNGROUPED_AGGREGATE" => {
+                let items = operation.list("Aggregates");
+                if let [child] = &children[..] {
+                    let each = self.cost_of_aggregates(child, &items);
+                    self.extra(Kind::Compute, each, child.count, power);
+                }
+                Rows {
+                    count: 1.0,
+                    fields: items.into_iter().map(single).collect(),
+                    ..Rows::default()
+                }
+            }
             "TOP_N" | "LIMIT" | "STREAMING_LIMIT" => {
                 let child = children.into_iter().next().unwrap_or_default();
+                if let ("TOP_N", Some(limit)) = (name, operation.limit()) {
+                    let each = cost::first(limit, &child.fields);
+                    self.extra(Kind::Compute, each, child.count, power);
+                }
                 match operation.limit() {
                     Some(limit) => {
                         let count = limit.min(child.count);
@@ -496,6 +602,7 @@ impl Reader<'_> {
             }
             // Such as `unnest(x)` or `range(t.x)`, once for each row.
             "UNNEST" | "INOUT_FUNCTION" => {
+                self.before_unnest = most;
                 self.plan.open = self.plan.open.or(Some(Open::Lists));
                 Rows {
                     count: or(most),
@@ -515,9 +622,11 @@ impl Reader<'_> {
                 let count = or(1.0).min(MOST);
                 if count > 1.0 {
                     self.plan.parts.push(Part {
+                        kind: Kind::Through,
                         amount: Amount {
                             bytes: count * 8.0,
                             values: count,
+                            extra: 0.0,
                         },
                         growth: Growth::default(),
                         rows: count,
@@ -549,11 +658,19 @@ impl Reader<'_> {
         let Some(input) = found.or_else(largest) else {
             return Rows::default();
         };
+        // The stand-in gives all columns, but the real table only these.
+        let fields = fields(input.table).into_iter().enumerate();
+        let fields = fields.map(|(place, mut field)| {
+            if !input.needed.contains(&place) {
+                field.stat.bytes = Some(0.0);
+            }
+            field
+        });
         Rows {
             count: input.table.rows,
             power: 1,
             theirs: None,
-            fields: fields(input.table),
+            fields: fields.collect(),
         }
     }
 
@@ -579,6 +696,7 @@ impl Reader<'_> {
                     name: FEW.to_owned(),
                     stat: guess.item(few).stat,
                     is_new: true,
+                    is_text: false,
                 };
             }
             let kept = ["min(", "max(", "first(", "any_value(", "mode("];
@@ -593,6 +711,7 @@ impl Reader<'_> {
                     ..stat
                 },
                 is_new: true,
+                is_text: false,
             }
         }));
         Rows {
@@ -702,9 +821,11 @@ impl Reader<'_> {
         if !is_all_with_all && count > left.count + right.count {
             let (bytes, columns) = self.widest;
             self.plan.parts.push(Part {
+                kind: Kind::Through,
                 amount: Amount {
                     bytes: (count * bytes).min(MOST),
                     values: (count * columns).min(MOST),
+                    extra: 0.0,
                 },
                 growth: Growth { power, log: false },
                 rows: left.count.max(right.count),
@@ -777,9 +898,11 @@ impl Reader<'_> {
     fn pairs(&mut self, pairs: f64, power: u32, rows: f64) {
         let (bytes, columns) = self.widest;
         self.plan.parts.push(Part {
+            kind: Kind::Through,
             amount: Amount {
                 bytes: (pairs * bytes).min(MOST),
                 values: (pairs * columns).min(MOST),
+                extra: 0.0,
             },
             growth: Growth { power, log: false },
             rows,
@@ -827,6 +950,17 @@ fn single(item: &str) -> Field {
             ..Stat::default()
         },
         is_new: true,
+        is_text: false,
+    }
+}
+
+/// Both sides of a join, for conditions that use columns of both.
+fn both(children: &[Rows]) -> Rows {
+    Rows {
+        count: children.iter().map(|rows| rows.count).sum(),
+        power: 1,
+        theirs: None,
+        fields: together(children),
     }
 }
 
@@ -863,6 +997,7 @@ fn window(guess: &Guess<'_>, item: &str) -> Field {
         name: item.to_owned(),
         stat: Stat::default(),
         is_new: true,
+        is_text: false,
     };
     let counts = ["row_number(", "rank(", "dense_rank("];
     if !counts.iter().any(|name| item.starts_with(name)) {

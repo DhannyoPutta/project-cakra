@@ -173,7 +173,7 @@ fn weight_line(load: &Load<'_>) -> String {
             // Not exact, because of the root.
             let amount = Amount {
                 bytes: bytes * 1.001,
-                values: 0.0,
+                ..Amount::default()
             };
             amount.grade() >= grade
         });
@@ -503,7 +503,11 @@ mod tests {
             (1e30, 47),
         ] {
             let part = Part {
-                amount: Amount { bytes, values: 0.0 },
+                kind: Default::default(),
+                amount: Amount {
+                    bytes,
+                    ..Amount::default()
+                },
                 growth: Default::default(),
                 rows: 1.0,
             };

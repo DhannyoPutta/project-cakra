@@ -221,7 +221,7 @@ def ask(repository, flows, folder):
         worker.stdin.flush()
         lines = [json.loads(line) for line in worker.stdout]
         worker.wait()
-        bytes_, values, detail = 0.0, 0.0, []
+        bytes_, values, extra, detail = 0.0, 0.0, 0.0, []
         for line in lines:
             reply = line["reply"]
             if "Err" in reply:
@@ -230,9 +230,12 @@ def ask(repository, flows, folder):
             work = json.loads(reply["Ok"])
             bytes_ += sum(part["amount"]["bytes"] for part in work["parts"])
             values += sum(part["amount"]["values"] for part in work["parts"])
-            parts = ", ".join(f"{part['rows']:.3g}→{part['amount']['values']:.3g}" for part in work["parts"])
+            # Since step 2.2b.
+            extra += sum(part["amount"].get("extra", 0) for part in work["parts"])
+            parts = ", ".join(f"{part.get('kind', '')} {part['rows']:.3g}→{part['amount']['values'] or part['amount'].get('extra') or 0:.3g}"
+                              for part in work["parts"])
             detail.append(f"{steps[line['job']][0]}: {work['rows']:.3g} x {work['columns']} [{parts}]")
-        answers[name] = {"weight": max(bytes_, values * 10), "seconds": time.monotonic() - start, "detail": detail,
+        answers[name] = {"weight": max(bytes_, values * 10) + extra, "seconds": time.monotonic() - start, "detail": detail,
                          "fetched": server.sent}
     return answers
 

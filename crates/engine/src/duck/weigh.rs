@@ -13,11 +13,12 @@ use std::time::{Duration, Instant};
 
 use duckdb::Connection;
 
+use super::cost;
 use super::guess::{Words, find};
 use super::look::{self, Column, Table, Tables};
 use super::plan::{self, Input, STAND_IN, Scan};
 use super::worker;
-use crate::complexity::{Basis, Work};
+use crate::complexity::{Amount, Basis, Growth, Kind, Part, Work};
 use crate::run::{Failure, Step};
 
 /// Enough for a plan as deep as DuckDB makes it.
@@ -174,10 +175,11 @@ fn one(
         tables.learn(&input.source, &columns, until);
     }
 
-    let inputs = step.inputs.iter().zip(stand_ins);
-    let inputs = inputs.map(|(input, stand_in)| {
+    let inputs = step.inputs.iter().zip(stand_ins).zip(&needed);
+    let inputs = inputs.map(|((input, stand_in), needed)| {
         Ok(Input {
             stand_in,
+            needed,
             table: tables.get(&input.source)?,
         })
     });
@@ -227,18 +229,24 @@ fn judge(
         widest.0 = f64::max(widest.0, part.amount.bytes / each);
         widest.1 = f64::max(widest.1, part.amount.values / each);
         parts.push(part);
+        if table.whole.is_some() {
+            parts.push(Part {
+                kind: Kind::TextFile,
+                amount: Amount {
+                    extra: part.amount.bytes * cost::TEXT_FILE,
+                    ..Amount::default()
+                },
+                ..part
+            });
+        }
     }
     let plan = plan::follow(plan, inputs, words, widest);
     parts.extend(plan.parts);
-    // Sorting is not another way through the data, but makes the way longer.
-    for part in &mut parts {
-        part.growth.log = part.growth.power > 0 && plan.sorted.contains(&part.growth.power);
-    }
 
     let largest = (0..inputs.len()).max_by(|one, other| rows[*one].total_cmp(&rows[*other]));
     let used = inputs.iter().zip(needed).zip(&rows);
     let used = used.filter(|((_, needed), rows)| !needed.is_empty() || **rows > 0.0);
-    let work = Work {
+    let mut work = Work {
         rows: rows.iter().fold(0.0, |sum, rows| sum + rows),
         columns: largest.map_or(0, |place| needed[place].len()),
         basis: used
@@ -260,5 +268,18 @@ fn judge(
             column.settle();
         }
     }
+    let width: f64 = columns.iter().map(Column::width).sum();
+    work.parts.push(Part {
+        kind: Kind::Save,
+        amount: Amount {
+            extra: (width * plan.rows * cost::SAVE).min(1e30),
+            ..Amount::default()
+        },
+        growth: Growth {
+            power: plan.power,
+            log: false,
+        },
+        rows: plan.rows,
+    });
     (work, Table::guessed(columns, plan.rows))
 }

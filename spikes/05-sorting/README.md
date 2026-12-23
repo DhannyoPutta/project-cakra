@@ -1,0 +1,33 @@
+# Test 2.2b: does the score say which flow takes longer?
+
+[Test 2.2](../04-data-sizes/README.md) missed one target: the order of flows by time was right for 84% of the pairs instead of 90%. The score counted only how much data goes through, and sorting, working with texts and saving take longer than that says. Now they count extra.
+
+## What counts extra
+
+Measured with DuckDB 2.0.1 on one core. Going through a byte took 0.57 billionths of a second there, and everything else is written as the number of bytes that take as long:
+
+| Work | Counts as |
+|---|---|
+| Sorting | 150 bytes for each row, and 4 times the size of the row |
+| Finding equal values, for `GROUP BY` | 5 bytes for each row with few groups, up to 250 with many millions |
+| The same for a join | 5 to 120 bytes for each row |
+| Functions on texts | From half of the text (`LIKE`) to 40 times (`regexp_replace`). Comparing two texts letter by letter: 5 for each pair of letters |
+| Other functions | 40 bytes for each row, and nothing for `+` or `sum` |
+| Taking a CSV file apart | 5 times its size |
+| Saving the result | 8 times its size, only for steps that are saved |
+
+## How it is tested
+
+[`flows.py`](flows.py) has 24 new flows with other data. An agent wrote them that was told not to read the estimator or its tests, and whoever built the score has not seen them. They run once, one after the other, when the score is finished. [`measure.py`](measure.py) compares the score with the processor time.
+
+The score was built with the flows of `04-data-sizes/dev.py` and with measurements of single operations.
+
+## Targets, set before any of the 24 flows ran
+
+| | Target |
+|---|---|
+| **Order:** of two flows where one takes at least 3 times as long, that one also has the higher score | 90% of such pairs |
+| **Size:** the score, turned into seconds with the speed above, is within a factor of 4 of the time | 18 of 24 flows |
+| **Speed:** preflight for one flow, on the owner's computer | At most 5 seconds |
+
+The second one is new. The score does not promise seconds, but it should not be far off for one kind of work.

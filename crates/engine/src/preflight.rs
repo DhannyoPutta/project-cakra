@@ -7,7 +7,7 @@ use std::sync::atomic::AtomicBool;
 
 use crate::approval::Approved;
 use crate::command::Type;
-use crate::complexity::{Load, Work, longest_chain};
+use crate::complexity::{self, Load, Work, longest_chain};
 use crate::files;
 use crate::project::{Input, Kind, Node, Project};
 use crate::recipe::{Recipes, format_of, is_remote};
@@ -90,7 +90,12 @@ pub fn look<'a>(
     let mut known: BTreeMap<&str, Work> = BTreeMap::new();
     for ((name, step), answer) in asked.iter().zip(answers) {
         match answer {
-            Ok(work) => {
+            Ok(mut work) => {
+                // What runs inside of another step is not saved.
+                if !project.runs_inside(name).is_empty() {
+                    work.parts
+                        .retain(|part| part.kind != complexity::Kind::Save);
+                }
                 let weight = |work: &Work| work.amount().weight();
                 // Of several ways to run, the heaviest counts.
                 let is_more = |old: &Work| weight(old) < weight(&work);

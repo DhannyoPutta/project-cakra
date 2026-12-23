@@ -98,18 +98,27 @@ pub struct Amount {
     pub bytes: f64,
     /// Rows times columns.
     pub values: f64,
+    /// What there is to do besides going through the data once, such as sorting
+    /// it, as the number of bytes that would take as long to go through.
+    pub extra: f64,
 }
 
 impl Amount {
-    /// One number to compare by: the worse of size and values, in bytes.
+    /// One number to compare by, in bytes: the worse of size and values, and
+    /// what there is to do besides.
     pub fn weight(self) -> f64 {
+        self.through() + self.extra
+    }
+
+    /// The worse of size and values, in bytes.
+    fn through(self) -> f64 {
         self.bytes.max(self.values * PER_VALUE)
     }
 
     /// Whether the values say more about the weight than the size. That is so
     /// for many small numbers.
     pub fn is_about_values(self) -> bool {
-        self.grade() > Grade::new(self.bytes, BYTES)
+        Grade::new(self.through(), BYTES) > Grade::new(self.bytes, BYTES)
     }
 
     pub fn grade(self) -> Grade {
@@ -120,6 +129,7 @@ impl Amount {
         Self {
             bytes: self.bytes * factor,
             values: self.values * factor,
+            extra: self.extra * factor,
         }
     }
 }
@@ -129,13 +139,32 @@ impl std::iter::Sum for Amount {
         all.fold(Self::default(), |sum, one| Self {
             bytes: sum.bytes + one.bytes,
             values: sum.values + one.values,
+            extra: sum.extra + one.extra,
         })
     }
+}
+
+/// What a part of the work is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
+pub enum Kind {
+    /// Going through data, or through every pair of rows.
+    #[default]
+    Through,
+    /// Taking a text file apart.
+    TextFile,
+    Sort,
+    /// Finding equal values, for a `GROUP BY` or a join.
+    Match,
+    /// Functions, such as a search in texts.
+    Compute,
+    /// Writing the result to disk.
+    Save,
 }
 
 /// One part of the work of a step, such as reading a table.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Part {
+    pub kind: Kind,
     pub amount: Amount,
     pub growth: Growth,
     /// What `n` is today.
@@ -353,7 +382,12 @@ mod tests {
 
     fn part(bytes: f64, values: f64, power: u32, log: bool) -> Part {
         Part {
-            amount: Amount { bytes, values },
+            kind: Kind::Through,
+            amount: Amount {
+                bytes,
+                values,
+                extra: 0.0,
+            },
             growth: Growth { power, log },
             rows: 30_000.0,
         }
@@ -396,11 +430,11 @@ mod tests {
         ] {
             let size = Amount {
                 bytes: gigabytes * 1e9,
-                values: 0.0,
+                ..Amount::default()
             };
             let values = Amount {
-                bytes: 0.0,
                 values: gigabytes * 1e8,
+                ..Amount::default()
             };
             assert_eq!((size.grade(), values.grade()), (grade, grade));
         }
@@ -504,9 +538,11 @@ mod tests {
             let steps: Vec<Work> = (0..random.below(4))
                 .map(|_| {
                     let parts = (0..=random.below(2)).map(|_| Part {
+                        kind: Kind::Sort,
                         amount: Amount {
                             bytes: random.number(14),
                             values: random.number(13),
+                            extra: random.number(14),
                         },
                         growth: ONCE,
                         rows: 10.0,
@@ -522,16 +558,19 @@ mod tests {
                 external: random.number(6) as usize,
             };
 
-            let (mut bytes, mut values, mut peak) = (0.0, 0.0, 0.0);
+            let (mut bytes, mut values, mut extra, mut peak) = (0.0, 0.0, 0.0, 0.0);
             for step in &steps {
-                let (mut own_bytes, mut own_values) = (0.0, 0.0);
+                let (mut own_bytes, mut own_values, mut own_extra) = (0.0, 0.0, 0.0);
                 for part in &step.parts {
                     own_bytes += part.amount.bytes;
                     own_values += part.amount.values;
+                    own_extra += part.amount.extra;
                 }
                 bytes += own_bytes;
                 values += own_values;
-                peak = f64::max(peak, f64::max(own_bytes, own_values * 10.0));
+                extra += own_extra;
+                let own = f64::max(own_bytes, own_values * 10.0) + own_extra;
+                peak = f64::max(peak, own);
             }
             let close = |one: f64, other: f64| (one - other).abs() <= other * 1e-9;
             assert!(close(load.amount().bytes, bytes));
@@ -545,8 +584,11 @@ mod tests {
             let level = |is: [bool; 3]| is.iter().filter(|is| **is).count();
             let (chain, external) = (load.chain, load.external);
             let worst = [
-                level([bytes >= 1e9, bytes >= 100e9, bytes >= 10e12]),
-                level([values >= 100e6, values >= 10e9, values >= 1e12]),
+                level([
+                    f64::max(bytes, values * 10.0) + extra >= 1e9,
+                    f64::max(bytes, values * 10.0) + extra >= 100e9,
+                    f64::max(bytes, values * 10.0) + extra >= 10e12,
+                ]),
                 level([chain >= 20, chain >= 100, chain >= 1_000]),
                 level([external >= 10, external >= 1_000, external >= 100_000]),
             ];

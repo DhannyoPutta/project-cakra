@@ -8,8 +8,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use cakrawala_engine::complexity::{Basis, Work};
+use cakrawala_engine::complexity::{Basis, Kind, Work};
 use cakrawala_engine::run::{Engine, Failure, JobInput, Source, Step};
+use cakrawala_engine::{preflight, project};
 
 mod common;
 
@@ -221,6 +222,121 @@ fn work_is_what_is_read_and_what_is_compared() {
         (work.rows, work.columns, work.basis),
         (6e3, 2, Basis::Counted)
     );
+}
+
+/// The work besides going through the data, in bytes that would take as long.
+#[test]
+fn sorting_functions_and_saving_count_extra() {
+    let (folder, mut inputs) = tables();
+    let extra = |sql: &str, kind: Kind, inputs: &[(&str, Source)]| -> f64 {
+        let parts = weigh_one(sql, inputs).parts.into_iter();
+        let parts = parts.filter(|part| part.kind == kind);
+        parts.map(|part| part.amount.extra).sum()
+    };
+    let of = |sql: &str, kind| extra(sql, kind, &inputs);
+
+    // 150 bytes to put a row in order, and four times its 8 bytes to move it.
+    assert_eq!(of("SELECT a FROM t ORDER BY a", Kind::Sort), 182e3);
+    let wide = of("SELECT * FROM t ORDER BY a", Kind::Sort);
+    assert!((205e3..215e3).contains(&wide), "{wide}");
+    assert_eq!(of("SELECT a FROM t", Kind::Sort), 0.0);
+    // The first few are found without sorting.
+    let few = "SELECT a FROM t ORDER BY a LIMIT 5";
+    assert_eq!(
+        (of(few, Kind::Sort), of(few, Kind::Compute)),
+        (0.0, 5.0 * 1e3)
+    );
+
+    // Sums are part of going through the data.
+    assert_eq!(of("SELECT sum(a), max(d) FROM t", Kind::Compute), 0.0);
+    let functions = [
+        "b LIKE '%7%'",
+        "lower(b)",
+        "regexp_replace(b, '[0-7]', '', 'g')",
+    ];
+    let mut last = 0.0;
+    for function in functions {
+        let cost = of(&format!("SELECT {function} AS x FROM t"), Kind::Compute);
+        assert!(cost > last, "{function}: {cost}");
+        last = cost;
+    }
+    // Two long texts are compared letter by letter.
+    let long = "SELECT levenshtein(repeat(b, 1), 'a text with about thirty letters') AS x FROM t";
+    assert!(of(long, Kind::Compute) > 2.0 * last);
+    // In a filter as well, and in a sum.
+    for sql in [
+        "SELECT a FROM t WHERE regexp_replace(b, '1', '') = '2'",
+        "SELECT sum(length(regexp_replace(b, '1', ''))) AS x FROM t",
+        "SELECT b FROM t GROUP BY b, regexp_replace(b, '1', '')",
+    ] {
+        assert!(of(sql, Kind::Compute) >= 100e3, "{sql}");
+    }
+    // It stops after a few rows.
+    let sql = "SELECT lower(b) AS x FROM t";
+    let first = "SELECT lower(x) AS y FROM (SELECT b AS x FROM u, t LIMIT 5)";
+    assert!(of(first, Kind::Compute) < of(sql, Kind::Compute));
+
+    // A result of 1,000 rows with 8 bytes each.
+    assert_eq!(of("SELECT a FROM t", Kind::Save), 64e3);
+    assert_eq!(of("SELECT max(a) AS a FROM t", Kind::Save), 64.0);
+
+    let text = path(folder.path(), "t.csv");
+    std::fs::write(&text, "a,b\n1,2\n").expect("write");
+    inputs[0].1 = Source::Csv(text);
+    assert_eq!(extra("SELECT a FROM t", Kind::TextFile, &inputs), 5.0 * 8.0);
+}
+
+/// Finding equal rows is quick as long as there are few different ones.
+#[test]
+fn many_groups_count_more_than_few() {
+    let folder = tempfile::tempdir().expect("folder");
+    let file = path(folder.path(), "t.parquet");
+    duckdb(&format!(
+        "COPY (SELECT i AS id, i % 10 AS kind FROM range(2000000) _(i)) TO '{file}'"
+    ));
+    let inputs = [("t", Source::Parquet(file))];
+    let matching = |sql: &str| -> f64 {
+        let parts = weigh_one(sql, &inputs).parts.into_iter();
+        let parts = parts.filter(|part| part.kind == Kind::Match);
+        parts.map(|part| part.amount.extra).sum()
+    };
+    let few = matching("SELECT kind, count(*) AS n FROM t GROUP BY 1");
+    let many = matching("SELECT id, count(*) AS n FROM t GROUP BY 1");
+    assert!(many > 10.0 * few, "{many} and {few}");
+    let small = matching("SELECT x.id FROM t x JOIN (FROM t WHERE id < 1000) y USING (id)");
+    let large = matching("SELECT x.id FROM t x JOIN t y USING (id)");
+    assert!(large > 5.0 * small, "{large} and {small}");
+}
+
+/// A step that runs inside of another one writes nothing.
+#[test]
+fn only_what_is_saved_counts_as_saving() {
+    let nodes = |save: &str| {
+        format!(
+            "[nodes.t]\ndata = \"t.csv\"\n\
+             [nodes.first]\ncode = \"first.sql\"\ninputs = [\"t\"]\n{save}\
+             [nodes.last]\ncode = \"last.sql\"\ninputs = [\"first\"]\n"
+        )
+    };
+    let files = [
+        ("t.csv", "a\n1\n2\n"),
+        ("first.sql", "FROM t"),
+        ("last.sql", "SELECT a FROM first"),
+    ];
+    for (save, expected) in [("", false), ("save = true\n", true)] {
+        let demo = Demo::new(&nodes(save), &files);
+        let project = project::load(demo.folder.path()).expect("a valid project");
+        let found = preflight::look(&project, None, false, None, &duck(), &KEEP_GOING);
+        let saves: Vec<bool> = found
+            .steps
+            .iter()
+            .map(|(name, work)| {
+                let work = work.as_ref().unwrap_or_else(|_| panic!("{name}"));
+                work.parts.iter().any(|part| part.kind == Kind::Save)
+            })
+            .collect();
+        assert_eq!(saves, [expected, true], "{save}");
+    }
 }
 
 /// 100,000 trips in ten parts, in the order of their time.

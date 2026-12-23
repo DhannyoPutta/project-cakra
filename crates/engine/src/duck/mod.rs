@@ -5,6 +5,7 @@
 //! downloads it once. If one of them breaks it, the others run again alone.
 
 mod child;
+mod cost;
 mod guess;
 mod kind;
 mod look;
