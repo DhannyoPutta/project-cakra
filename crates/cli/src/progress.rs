@@ -165,27 +165,31 @@ impl<'a> Progress<'a> {
             State::Ended(end, answer) => match end {
                 End::Unchanged => {
                     let said = answer.map_or(String::new(), |answer| format!("  said {answer}"));
-                    start("") + &TO.grey(format!("unchanged{said}")).to_string()
+                    start("") + &format!("{}{}", TO.green("unchanged"), TO.grey(said))
                 }
                 End::Done(took) => {
                     let said = answer.map_or(String::new(), |answer| format!("   said {answer}"));
                     let files = progress.files.map_or(String::new(), |files| {
                         format!("  {}", show::count(files as usize, "file"))
                     });
-                    start("done       ") + &seconds(*took) + &files + &said
+                    start("")
+                        + &format!("{}       {}", TO.green("done"), seconds(*took))
+                        + &files
+                        + &said
                 }
                 End::Failed(took, _) => {
-                    let word = TO.orange("failed   ");
+                    let word = TO.red("failed   ");
                     start("") + &format!("{word}  {}", seconds(*took))
                 }
                 End::Skipped(cause) => {
-                    start("") + &TO.grey(format!("skipped    needs {cause}")).to_string()
+                    let why = TO.grey(format!("needs {cause}"));
+                    start("") + &format!("{}    {why}", TO.yellow("skipped"))
                 }
                 End::LeftOut(Said { choice, answer }) => {
                     let why = format!("skipped    {choice} said {answer}");
                     start("") + &TO.grey(why).to_string()
                 }
-                End::Stopped => start("") + &TO.grey("stopped").to_string(),
+                End::Stopped => start("") + &TO.yellow("stopped").to_string(),
             },
         }
     }

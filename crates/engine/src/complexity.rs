@@ -220,8 +220,9 @@ impl Work {
             .sum()
     }
 
-    /// What most of the work is. Reading a text file counts as going through it.
-    pub fn mostly(&self) -> Option<Kind> {
+    /// What the work consists of and which share each has, the largest first.
+    /// Reading a text file counts as going through it.
+    pub fn shares(&self) -> Vec<(Kind, f64)> {
         let mut all: BTreeMap<Kind, Amount> = BTreeMap::new();
         for part in &self.parts {
             let kind = match part.kind {
@@ -231,11 +232,14 @@ impl Work {
             let sum = all.entry(kind).or_default();
             *sum = [*sum, part.amount].into_iter().sum();
         }
-        let most = all
-            .into_iter()
-            .map(|(kind, amount)| (kind, amount.weight()));
-        let most = most.max_by(|one, other| one.1.total_cmp(&other.1))?;
-        (most.1 > 0.0).then_some(most.0)
+        let weights = all.into_iter().map(|(kind, sum)| (kind, sum.weight()));
+        let mut shares: Vec<(Kind, f64)> = weights.filter(|(_, weight)| *weight > 0.0).collect();
+        let whole: f64 = shares.iter().map(|(_, weight)| weight).sum();
+        for (_, share) in &mut shares {
+            *share /= whole;
+        }
+        shares.sort_by(|one, other| other.1.total_cmp(&one.1));
+        shares
     }
 
     pub fn growth(&self) -> Option<Growth> {

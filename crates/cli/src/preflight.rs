@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use cakrawala_engine::approval::Approved;
-use cakrawala_engine::complexity::{self, Amount, Axis, Basis, Grade, Load, Open, Work};
+use cakrawala_engine::complexity::{self, Amount, Axis, Basis, Grade, Growth, Load, Open, Work};
 use cakrawala_engine::duck::Duck;
 use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::preflight::{self, Before, Now, Preflight, Unknown};
@@ -28,6 +28,12 @@ const START: f64 = 1e3;
 
 /// More names than this say less than how many there are.
 const MOST_NAMES: usize = 3;
+
+/// Names of steps that are longer than this together get no column.
+const WIDE: usize = 30;
+
+/// So many steps get a bar. The others share a line.
+const MOST_BARS: usize = 5;
 
 pub fn preflight(folder: &Path, project: &Project, all: bool) -> Result<String, String> {
     let engine = engine()?;
@@ -103,25 +109,46 @@ pub fn on_one_line(
 /// Such as **Heavy** `O(n²)`.
 fn headline(load: &Load<'_>, to: To) -> String {
     let overall = load.overall();
-    let growth = match load.growth() {
-        Some(growth) => growth.to_string(),
-        None => "growth unknown".to_owned(),
+    let (at_least, first) = match overall.complete {
+        true => (String::new(), true),
+        false => (format!("{} ", to.yellow("At least")), false),
     };
-    let mut grade = grade(overall);
-    if let Some(first) = grade.get_mut(..1) {
+    let mut grade = overall.grade.to_string();
+    if first && let Some(first) = grade.get_mut(..1) {
         first.make_ascii_uppercase();
     }
-    let grade = coloured(to, overall.grade, grade).bold();
-    format!("{grade} {}", to.tag(&growth))
+    let grade = colour_of(overall.grade)(to, grade).bold();
+    format!("{at_least}{grade} {}", tag(load.growth(), to))
 }
 
-/// Blue is usual, orange is a lot and red is far too much.
-fn coloured<T>(to: To, grade: Grade, text: T) -> StyledObject<T> {
+type Colour = fn(To, String) -> StyledObject<String>;
+
+/// The same everywhere, so that a colour alone says how heavy something is.
+fn colour_of(grade: Grade) -> Colour {
     match grade {
-        Grade::Light | Grade::Medium => to.blue(text),
-        Grade::Heavy => to.orange(text),
-        Grade::Extreme => to.red(text),
+        Grade::Light => To::green,
+        Grade::Medium => To::blue,
+        Grade::Heavy => To::orange,
+        Grade::Extreme => To::red,
     }
+}
+
+/// As if it were a grade, because fast growth makes light work heavy.
+fn colour_of_growth(growth: Option<Growth>) -> Colour {
+    match growth {
+        None => To::yellow,
+        Some(Growth { power: 0 | 1, log }) => match log {
+            true => To::blue,
+            false => To::green,
+        },
+        Some(Growth { power: 2, .. }) => To::orange,
+        Some(_) => To::red,
+    }
+}
+
+fn tag(growth: Option<Growth>, to: To) -> String {
+    let text = growth.map_or("growth unknown".to_owned(), |growth| growth.to_string());
+    to.tag(&text, colour_of_growth(growth))
 }
 
 fn grade(axis: Axis) -> String {
@@ -131,16 +158,24 @@ fn grade(axis: Axis) -> String {
     }
 }
 
-/// What most of the work of a step is.
-fn mostly(work: &Work) -> Option<&'static str> {
-    Some(match work.mostly()? {
-        complexity::Kind::Through | complexity::Kind::TextFile => "reading",
-        complexity::Kind::Pairs => "comparing rows",
-        complexity::Kind::Sort => "sorting",
-        complexity::Kind::Match => "matching rows",
-        complexity::Kind::Compute => "functions",
-        complexity::Kind::Save => "saving",
-    })
+fn what(kind: complexity::Kind) -> &'static str {
+    use complexity::Kind;
+    match kind {
+        Kind::Through | Kind::TextFile => "reading",
+        Kind::Pairs => "comparing rows",
+        Kind::Sort => "sorting",
+        Kind::Match => "matching rows",
+        Kind::Compute => "functions",
+        Kind::Save => "saving",
+    }
+}
+
+/// Such as "73%". What is there but rounds to nothing is "<1%".
+fn percent(share: f64) -> String {
+    match share * 100.0 {
+        some if some > 0.0 && some < 0.5 => "<1%".to_owned(),
+        some => format!("{some:.0}%"),
+    }
 }
 
 /// How much data there is, by its size or its values, whichever says more about
@@ -172,13 +207,17 @@ fn text(
     if !load.known.is_empty() {
         text += &format!("{}\n\n", weight_line(&load));
     }
-    text += &unknown(found);
-    text += &heaviest(&load);
-    if let Some(now) = now.and_then(|now| if_run_now(found, now)) {
-        text += &format!("\n{now}");
+    let parts = [
+        unknown(found),
+        where_the_work_is(&load),
+        now.and_then(|now| if_run_now(found, now))
+            .unwrap_or_default(),
+    ];
+    for part in parts.iter().filter(|part| !part.is_empty()) {
+        text += &format!("{part}\n");
     }
-    let more = show::command("preflight --all", folder);
-    text + &format!("\nEvery step: {more}")
+    let more = format!("Every step: {}", show::command("preflight --all", folder));
+    format!("{text}{}", TO.grey(more))
 }
 
 /// A scale with a mark for each step. The heaviest is named.
@@ -204,85 +243,121 @@ fn weight_line(load: &Load<'_>) -> String {
         (first.unwrap_or(width), grade)
     });
 
-    let mut words = "light".to_owned();
-    for (place, grade) in limits {
-        words = format!("{words:<place$}{grade}");
+    let grade_at = |position: usize| {
+        let reached = limits.iter().rev().find(|(place, _)| *place <= position);
+        reached.map_or(Grade::Light, |(_, grade)| *grade)
+    };
+    let mut words = String::new();
+    let ends = limits.iter().map(|(place, _)| *place).chain([width]);
+    let starts = [0]
+        .into_iter()
+        .chain(limits.iter().map(|(place, _)| *place));
+    for (start, end) in starts.zip(ends) {
+        let grade = grade_at(start);
+        let word = match end == width {
+            true => grade.to_string(),
+            false => format!("{:<1$}", grade.to_string(), end - start),
+        };
+        words += &colour_of(grade)(TO, word).to_string();
     }
     let marks = load.known.iter();
     let marks: BTreeSet<usize> = marks
         .map(|(_, work)| place(work.amount().weight()))
         .collect();
-    let heaviest = load.heaviest();
-    let top = heaviest.map(|(_, work)| place(work.amount().weight()));
-    let mark = |position: usize| match marks.contains(&position) {
-        true => '●',
-        false if limits.iter().any(|(place, _)| *place == position) => '┼',
-        false => '─',
-    };
-    // The first place that is extreme.
-    let too_much = limits[2].0;
     let mut line = String::new();
-    let mut between = String::new();
     for position in 0..width {
-        let mark = mark(position);
-        if mark != '●' {
-            between.push(mark);
-            continue;
+        let colour = colour_of(grade_at(position));
+        line += &match marks.contains(&position) {
+            true => colour(TO, "●".to_owned()).bold(),
+            false if limits.iter().any(|(place, _)| *place == position) => {
+                colour(TO, "┼".to_owned()).dim()
+            }
+            false => colour(TO, "─".to_owned()).dim(),
         }
-        line += &TO.grey(std::mem::take(&mut between)).to_string();
-        line += &match top == Some(position) {
-            _ if position >= too_much => TO.red(mark).to_string(),
-            true => TO.orange(mark).to_string(),
-            false => TO.blue(mark).to_string(),
-        };
+        .to_string();
     }
-    line += &TO.grey(between).to_string();
-    let mut text = format!("  {}\n  {line}", TO.grey(words));
-    if let Some(((name, _), top)) = heaviest.zip(top) {
-        text += &format!("\n  {:top$}{}", "", name_of_heaviest(name, load));
+    let mut text = format!("  {words}\n  {line}");
+    if let Some((name, work)) = load.heaviest() {
+        let top = place(work.amount().weight());
+        let so_far = match load.data().complete {
+            true => "",
+            false => ", so far",
+        };
+        let name = colour_of(grade_at(top))(TO, format!("▲ {name}")).bold();
+        text += &format!("\n  {:top$}{name}{so_far}", "");
     }
     text
 }
 
-fn name_of_heaviest<'a>(name: &'a str, load: &Load<'_>) -> StyledObject<&'a str> {
-    let grade = load.heaviest().map(|(_, work)| work.amount().grade());
-    match grade {
-        Some(Grade::Extreme) => TO.red(name),
-        _ => TO.orange(name),
-    }
-}
-
-/// The heaviest step, and the one that grows fastest if that is another.
-fn heaviest(load: &Load<'_>) -> String {
-    let Some((name, work)) = load.heaviest() else {
+/// A bar for each of the heaviest steps, and the step that grows fastest if that
+/// is another.
+fn where_the_work_is(load: &Load<'_>) -> String {
+    let is_complete = load.data().complete;
+    let Some((heaviest, work)) = load.heaviest() else {
         return String::new();
     };
-    if !load.data().complete {
-        let word = if work.rows == 1.0 { "row" } else { "rows" };
-        let columns = count(work.columns, "column");
-        let table = format!("{} {word} and {columns}", rows(work));
-        return format!(
-            "  Heaviest so far: {}, {table}.\n",
-            name_of_heaviest(name, load)
-        );
+    // One of an unknown number of steps would have a bar that is always full.
+    if !is_complete && load.known.len() == 1 {
+        return String::new();
     }
-    let share = format!("{:.0}%", load.share(work) * 100.0);
-    let mut text = format!(
-        "  Heaviest: {}, {share} of the work{}.\n",
-        name_of_heaviest(name, load),
-        mostly(work).map_or(String::new(), |most| format!(", mostly {}", TO.blue(most)))
-    );
-    if let Some((fastest, other)) = load.fastest()
+    let mut steps = load.known.clone();
+    steps.sort_by(|(_, one), (_, other)| {
+        let weights = (one.amount().weight(), other.amount().weight());
+        weights.1.total_cmp(&weights.0)
+    });
+    let rest = steps.split_off(steps.len().min(MOST_BARS));
+    let rest_name = format!("{} more", rest.len());
+    let names = steps.iter().map(|(name, _)| name.chars().count());
+    let width = names.chain((!rest.is_empty()).then_some(rest_name.len()));
+    let width = width.max().unwrap_or(0);
+
+    let title = match is_complete {
+        true => "where the work is",
+        false => "where the work is, as far as known",
+    };
+    let mut text = format!("  {}\n", TO.grey(title));
+    for (name, work) in &steps {
+        let share = load.share(work);
+        let bar = TO.bar(share, colour_of(work.amount().grade()));
+        let space = " ".repeat(width - name.chars().count());
+        let name = match *name == heaviest {
+            true => TO.bold(name).to_string(),
+            false => (*name).to_owned(),
+        };
+        let shares = work.shares();
+        let shares = shares.iter().enumerate().filter(|(place, (_, share))| {
+            // The largest always, and one more if it says something.
+            *place == 0 || (*place == 1 && *share >= 0.1)
+        });
+        let shares = shares.map(|(place, (kind, share))| {
+            let share = percent(*share);
+            match place {
+                0 => format!("{} {}", TO.bold(what(*kind)), TO.grey(share)),
+                _ => TO.grey(format!("{} {share}", what(*kind))).to_string(),
+            }
+        });
+        let shares: Vec<String> = shares.collect();
+        let shares = shares.join(&TO.grey(", ").to_string());
+        let line = format!("  {name}{space}  {bar}  {:>4}  {shares}", percent(share));
+        text += &format!("{}\n", line.trim_end());
+    }
+    if !rest.is_empty() {
+        let share: f64 = rest.iter().map(|(_, work)| load.share(work)).sum();
+        let bar = TO.bar(share, To::grey);
+        text += &format!("  {rest_name:<width$}  {bar}  {:>4}\n", percent(share));
+    }
+    if is_complete
+        && let Some((fastest, other)) = load.fastest()
         && other.growth() > work.growth()
     {
-        text += &format!("  Grows fastest: {fastest}.");
+        text += &format!("\n  {} {fastest}.", TO.yellow("Grows fastest:"));
         if let Some(times) = other.overtakes(work) {
             let times = match times < 1.05 {
                 true => "slightly".to_owned(),
                 false if times < 1000.0 => format!("{} times", short(times)),
                 false => format!("{} times", number(times)),
             };
-            text += &format!(" It overtakes {name} when the data is {times} larger.");
+            text += &format!(" It overtakes {heaviest} when the data is {times} larger.");
         }
         text.push('\n');
     }
@@ -306,22 +381,8 @@ fn unknown(found: &Preflight<'_>) -> String {
             reasons.entry(reason).or_default().push(name);
         }
     }
-    let open = |reason: Open| {
-        let known = found.steps.iter().filter(|(_, work)| {
-            let work = work.as_ref();
-            work.is_ok_and(|work| work.open == Some(reason))
-        });
-        let names: Vec<&str> = known.map(|(name, _)| *name).collect();
-        let why = match reason {
-            Open::Rounds => "how many rounds a recursive query takes",
-            Open::Lists => "how many rows come out of its lists or functions",
-        };
-        match names.is_empty() {
-            true => String::new(),
-            false => format!("  Not known for {}: {why}.\n", names.join(", ")),
-        }
-    };
-    let line = |(reason, names): (&Unknown, Vec<&str>)| {
+    let mut lines: Vec<(String, String)> = Vec::new();
+    for (reason, names) in reasons {
         let one = names.len() == 1;
         let pick = |single: &str, many: &str| if one { single } else { many }.to_owned();
         let why = match reason {
@@ -345,53 +406,77 @@ fn unknown(found: &Preflight<'_>) -> String {
                 "It needs a result that is not there yet.",
                 "They need results that are not there yet.",
             ),
-            Unknown::Broken(message) => plain(message).replace('\n', "\n  "),
+            Unknown::Broken(message) => plain(message),
         };
-        format!("  Not known yet: {}. {why}\n", names.join(", "))
+        lines.push((names.join(", "), why));
+    }
+    for reason in [Open::Rounds, Open::Lists] {
+        let known = found.steps.iter().filter(|(_, work)| {
+            let work = work.as_ref();
+            work.is_ok_and(|work| work.open == Some(reason))
+        });
+        let names: Vec<&str> = known.map(|(name, _)| *name).collect();
+        let why = match reason {
+            Open::Rounds => "Nobody knows how many rounds a recursive query takes.",
+            Open::Lists => "Nobody knows how many rows come out of its lists or functions.",
+        };
+        if !names.is_empty() {
+            lines.push((names.join(", "), why.to_owned()));
+        }
+    }
+    // A long list of names does not push all the reasons to the right.
+    let widths = lines.iter().map(|(names, _)| names.chars().count());
+    let width = widths.filter(|width| *width <= WIDE).max().unwrap_or(0);
+    let line = |(names, why): (String, String)| {
+        let why = why.replace('\n', "\n    ");
+        format!("  {} {names:<width$}  {}\n", TO.yellow("?"), TO.grey(why))
     };
-    let unknown: String = reasons.into_iter().map(line).collect();
-    unknown + &open(Open::Rounds) + &open(Open::Lists)
+    lines.into_iter().map(line).collect()
 }
 
-/// Such as "a, b and c are", or how many if that is shorter.
+/// Such as "a, b and c", or how many if that is shorter.
 fn who(names: &[&str], all: usize) -> String {
     match names {
-        [one] => format!("{one} is"),
+        [one] => (*one).to_owned(),
         [most @ .., last] if names.len() <= MOST_NAMES => {
-            format!("{} and {last} are", most.join(", "))
+            format!("{} and {last}", most.join(", "))
         }
-        many => format!("{} of {all} steps are", many.len()),
+        many => format!("{} of {all} steps", many.len()),
     }
 }
 
 /// Nothing if everything would run, because the grade says that already.
 fn if_run_now(found: &Preflight<'_>, now: &Now<'_>) -> Option<String> {
     let all = found.steps.len();
-    let steps = found.steps.iter().map(|(name, _)| *name);
-    let rest = steps.filter(|name| !now.runs.contains(name));
-    let (skipped, done): (Vec<&str>, Vec<&str>) = rest.partition(|name| now.skipped.contains(name));
-    let mut text = match now.runs.is_empty() {
-        _ if done.len() + skipped.len() == 0 => return None,
-        true => TO.green("nothing to do.").to_string(),
-        false => {
+    let names = found.steps.iter().map(|(name, _)| *name);
+    let (runs, rest): (Vec<&str>, Vec<&str>) = names.partition(|name| now.runs.contains(name));
+    let (skipped, done): (Vec<&str>, Vec<&str>) =
+        rest.iter().partition(|name| now.skipped.contains(*name));
+    let are = |names: &[&str]| if names.len() == 1 { "is" } else { "are" };
+    let mut parts = match &runs[..] {
+        _ if rest.is_empty() => return None,
+        [] => vec![TO.green("nothing to do").to_string()],
+        runs => {
             let left = found.load_of(&|step| now.runs.contains(step)).overall();
-            let text = grade(left);
-            let text = match left.grade < found.load().overall().grade {
-                true => TO.green(text),
-                false => coloured(TO, left.grade, text),
-            };
-            format!("{}.", text.bold())
+            let has = if runs.len() == 1 { "has" } else { "have" };
+            let grade = colour_of(left.grade)(TO, grade(left)).bold();
+            vec![format!("{grade}  only {} {has} to run", who(runs, all))]
         }
     };
+    let check = TO.green("✓");
     if done.len() == all {
-        text += " Every step is up to date.";
+        parts.push(format!("{check} every step is up to date"));
     } else if !done.is_empty() {
-        text += &format!(" {} up to date.", who(&done, all));
+        parts.push(format!(
+            "{check} {} {} up to date",
+            who(&done, all),
+            are(&done)
+        ));
     }
     if !skipped.is_empty() {
-        text += &format!(" {} skipped.", who(&skipped, all));
+        parts.push(format!("{} {} skipped", who(&skipped, all), are(&skipped)));
     }
-    Some(format!("  If you run it now: {text}\n"))
+    Some(format!("  {}  {}\n", TO.grey("now"), parts.join(", ")))
 }
 
 fn table(found: &Preflight<'_>, load: &Load<'_>) -> String {
@@ -429,7 +514,9 @@ fn table(found: &Preflight<'_>, load: &Load<'_>) -> String {
             work.columns.to_string(),
             amount(work.amount()),
             size(work.amount().weight() as u64),
-            mostly(work).map_or_else(none, str::to_owned),
+            work.shares()
+                .first()
+                .map_or_else(none, |(kind, _)| what(*kind).to_owned()),
             doubled,
             growth.unwrap_or_else(|| "unknown".to_owned()),
         ]
@@ -442,25 +529,37 @@ fn table(found: &Preflight<'_>, load: &Load<'_>) -> String {
     let widths: Vec<usize> = (0..HEAD.len()).map(width).collect();
     let heaviest = load.heaviest().map(|(name, _)| name);
 
-    let head: Vec<String> = HEAD
-        .iter()
-        .zip(&widths)
-        .map(|(cell, width)| format!("{cell:<width$}"))
-        .collect();
-    let mut text = format!("  {}\n", TO.grey(head.join("  ").trim_end()));
-    for (row, (_, work)) in rows.iter().zip(&found.steps) {
-        let grade = work.as_ref().ok().map(|work| work.amount().grade());
-        text.push_str("  ");
+    let head = HEAD.iter().zip(&widths);
+    let head = head.map(|(cell, width)| format!("{cell:<width$}"));
+    let head = head.collect::<Vec<_>>().join("  ");
+    let mut text = format!("    {}\n", TO.grey(head.trim_end()));
+    for (row, (name, work)) in rows.iter().zip(&found.steps) {
+        let work = work.as_ref().ok();
+        let growth = work.and_then(Work::growth);
+        let weight: Colour = match work {
+            Some(work) => colour_of(work.amount().grade()),
+            None => To::yellow,
+        };
+        let is_heaviest = heaviest == Some(name);
+        text += &match is_heaviest {
+            true => format!("  {} ", weight(TO, "▲".to_owned()).bold()),
+            false => "    ".to_owned(),
+        };
         for (column, cell) in row.iter().enumerate() {
             let space = " ".repeat(widths[column] - cell.chars().count() + 2);
+            let own = || cell.to_owned();
             text += &match column {
-                0 if heaviest == Some(cell) => {
-                    format!("{}{space}", name_of_heaviest(cell, load))
-                }
-                1 if let Some(grade) = grade => format!("{}{space}", coloured(TO, grade, cell)),
-                8 => TO.tag(cell),
-                _ => format!("{cell}{space}"),
+                0 if is_heaviest => weight(TO, own()).bold().to_string(),
+                1 => weight(TO, own()).to_string(),
+                2 if let Some(rows) = cell.strip_prefix('~') => format!("{}{rows}", TO.yellow("~")),
+                5 => TO.bold(cell).to_string(),
+                7 if growth.is_some() => colour_of_growth(growth)(TO, own()).to_string(),
+                8 => TO.tag(cell, colour_of_growth(growth)),
+                _ => own(),
             };
+            if column + 1 < row.len() {
+                text += &space;
+            }
         }
         text.push('\n');
     }
@@ -469,15 +568,19 @@ fn table(found: &Preflight<'_>, load: &Load<'_>) -> String {
         .iter()
         .filter_map(|(_, work)| work.as_ref().ok());
     if !load.known.is_empty() {
-        text += "\n  work: takes about as long as reading this much data.\n";
+        let work = "work: takes about as long as reading this much data.";
+        text += &format!("\n  {}\n", TO.grey(work));
     }
-    text += match known.map(|work| work.basis).max() {
-        Some(Basis::Sampled) => "  ~ is an estimate.\n",
+    let estimate = match known.map(|work| work.basis).max() {
+        Some(Basis::Sampled) => "is an estimate.",
         Some(Basis::Guessed) => {
-            "  ~ is an estimate. It can be far off for a result that is not there yet.\n"
+            "is an estimate. It can be far off for a result that is not there yet."
         }
         _ => "",
     };
+    if !estimate.is_empty() {
+        text += &format!("  {} {}\n", TO.yellow("~"), TO.grey(estimate));
+    }
     let unknown = unknown(found);
     if !unknown.is_empty() {
         text += &format!("\n{unknown}");
@@ -527,12 +630,18 @@ fn axes(found: &Preflight<'_>, load: &Load<'_>) -> String {
     let width = axes.iter().map(|(_, axis, _)| grade(*axis).len()).max();
     let width = width.unwrap_or(0);
     let lines = axes.into_iter().map(|(name, axis, why)| {
-        let text = format!("{:<width$}", grade(axis));
-        let text = match axis.grade == worst && worst > Grade::Light {
-            true => coloured(TO, axis.grade, text).bold().to_string(),
-            false => text,
+        let space = " ".repeat(width - grade(axis).len());
+        let text = colour_of(axis.grade)(TO, axis.grade.to_string());
+        let at_least = match axis.complete {
+            true => String::new(),
+            false => format!("{} ", TO.yellow("at least")),
         };
-        format!("  {name:<9}  {text}  {why}")
+        let name = format!("{name:<9}");
+        let (name, text) = match axis.grade == worst && worst > Grade::Light {
+            true => (TO.bold(name).to_string(), text.bold()),
+            false => (name, text),
+        };
+        format!("  {name}  {at_least}{text}{space}  {why}")
     });
     lines.collect::<Vec<_>>().join("\n")
 }
@@ -577,5 +686,33 @@ mod tests {
             let place = line.chars().position(|c| c == '●').expect("a mark") - 2;
             assert_eq!(place, expected, "{bytes}");
         }
+    }
+
+    #[test]
+    fn many_steps_share_a_line() {
+        let work = |bytes: f64| Work {
+            parts: vec![Part {
+                kind: Default::default(),
+                amount: Amount {
+                    bytes,
+                    ..Amount::default()
+                },
+                growth: Default::default(),
+                rows: 1.0,
+            }],
+            ..Work::default()
+        };
+        let works: Vec<Work> = (1..=8).map(|n| work(f64::from(n) * 1e3)).collect();
+        let names = ["a", "b", "c", "d", "e", "f", "g", "h"];
+        let load = Load {
+            known: names.into_iter().zip(&works).collect(),
+            ..Load::default()
+        };
+        let text = where_the_work_is(&load);
+        let first = |line: &str| line.trim().split("  ").next().map(str::to_owned);
+        let lines: Vec<String> = text.lines().filter_map(first).collect();
+        let expected = ["where the work is", "h", "g", "f", "e", "d", "3 more"];
+        assert_eq!(lines, expected, "{text}");
+        assert!(text.trim_end().ends_with("17%"), "{text}");
     }
 }

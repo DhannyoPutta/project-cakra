@@ -47,19 +47,23 @@ pub fn status(project: &Project) -> Result<String, String> {
                         .map(|run| format!("{}, took {}", when(run.started), seconds(run.took))),
                 );
                 match &details[..] {
-                    [] => "up to date".to_owned(),
-                    details => format!("up to date  {}", TO.grey(details.join(", "))),
+                    [] => TO.green("up to date").to_string(),
+                    details => format!(
+                        "{}  {}",
+                        TO.green("up to date"),
+                        TO.grey(details.join(", "))
+                    ),
                 }
             }
             Standing::WouldRun(why) => format!("{}   {}", TO.blue("would run"), short(why)),
-            Standing::IfSaid(said, _) => format!("{}     {}", TO.blue("may run"), if_says(said)),
+            Standing::IfSaid(said, _) => format!("{}     {}", TO.yellow("may run"), if_says(said)),
             Standing::LeftOut(Said { choice, answer }, _) => TO
                 .grey(format!("skipped     {choice} said {answer}"))
                 .to_string(),
             Standing::MayRun(steps, _) => {
-                format!("{}     {}", TO.blue("may run"), if_changes(steps))
+                format!("{}     {}", TO.yellow("may run"), if_changes(steps))
             }
-            Standing::Cannot(reason) => format!("{}  {}", TO.orange("cannot run"), plain(reason)),
+            Standing::Cannot(reason) => format!("{}  {}", TO.red("cannot run"), plain(reason)),
         };
     }
     Ok(text)

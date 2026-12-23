@@ -28,46 +28,61 @@ impl To {
         }
     }
 
-    /// Something is happening, or would.
+    /// Something is happening, or would. As a grade: medium.
     pub fn blue<T>(self, text: T) -> StyledObject<T> {
         self.style().color256(75).apply_to(text)
     }
 
-    /// Something went wrong.
+    /// As a grade: heavy.
     pub fn orange<T>(self, text: T) -> StyledObject<T> {
         self.style().color256(173).apply_to(text)
     }
 
-    /// Far too much.
+    /// Something went wrong. As a grade: extreme.
     pub fn red<T>(self, text: T) -> StyledObject<T> {
         self.style().color256(203).apply_to(text)
     }
 
-    /// Less work than it could be.
+    /// It is done, or there is nothing to do. As a grade: light.
     pub fn green<T>(self, text: T) -> StyledObject<T> {
         self.style().color256(114).apply_to(text)
     }
 
-    /// A rectangular label. Without colours, it gets brackets.
-    pub fn tag(self, text: &str) -> String {
-        let coloured = match self {
-            Self::Output => console::colors_enabled(),
-            Self::Errors => console::colors_enabled_stderr(),
-        };
-        if !coloured {
-            return format!("[{text}]");
-        }
-        let style = self.style().color256(255).on_color256(237);
-        style.apply_to(format!(" {text} ")).to_string()
+    /// Notice this: what nobody knows yet, and what did not happen.
+    pub fn yellow<T>(self, text: T) -> StyledObject<T> {
+        self.style().color256(221).apply_to(text)
     }
 
-    /// A bar that is full up to this part, from 0 to 1.
-    pub fn bar(self, part: f64) -> String {
+    pub fn bold<T>(self, text: T) -> StyledObject<T> {
+        self.style().bold().apply_to(text)
+    }
+
+    fn has_colours(self) -> bool {
+        match self {
+            Self::Output => console::colors_enabled(),
+            Self::Errors => console::colors_enabled_stderr(),
+        }
+    }
+
+    /// A rectangular label. Without colours, it gets brackets.
+    pub fn tag(self, text: &str, colour: fn(Self, String) -> StyledObject<String>) -> String {
+        match self.has_colours() {
+            true => colour(self, format!(" {text} "))
+                .on_color256(237)
+                .to_string(),
+            false => format!("[{text}]"),
+        }
+    }
+
+    /// A bar that is full up to this part, from 0 to 1. Without colours, the rest
+    /// of it is thin.
+    pub fn bar(self, part: f64, colour: fn(Self, String) -> StyledObject<String>) -> String {
         let halves = (part.clamp(0.0, 1.0) * (BAR * 2) as f64).round() as usize;
         let full = "━".repeat(halves / 2) + if halves % 2 == 1 { "╸" } else { "" };
-        let empty = "━".repeat(BAR - halves.div_ceil(2));
+        let empty = if self.has_colours() { "━" } else { "─" };
+        let empty = empty.repeat(BAR - halves.div_ceil(2));
         let empty = self.style().color256(239).apply_to(empty);
-        format!("{}{empty}", self.blue(full))
+        format!("{}{empty}", colour(self, full))
     }
 
     /// Less important than the rest.
@@ -182,7 +197,7 @@ pub fn progress(count: &Count, to: To) -> String {
             left => format!("{} left", whole_seconds(left)),
         });
     let rest: Vec<String> = speed.into_iter().chain(left).collect();
-    let bar = to.bar(count.done / count.total);
+    let bar = to.bar(count.done / count.total, To::blue);
     let line = format!("{done:<13}  {bar}  {}", rest.join(", "));
     line.trim_end().to_owned()
 }
@@ -465,7 +480,7 @@ mod tests {
                 format!(" 99%           {bar}  almost done"),
             ),
         ] {
-            let shown = shown.replace('╸', "━");
+            let shown = shown.replace(['╸', '─'], "━");
             assert_eq!(shown, expected);
         }
     }
@@ -473,7 +488,7 @@ mod tests {
     #[test]
     fn a_bar_is_always_as_wide() {
         for part in [-1.0, 0.0, 0.01, 0.49, 0.5, 0.99, 1.0, 2.0, f64::NAN] {
-            let bar = To::Errors.bar(part);
+            let bar = To::Errors.bar(part, To::blue);
             assert_eq!(console::measure_text_width(&bar), BAR, "{part}");
         }
     }

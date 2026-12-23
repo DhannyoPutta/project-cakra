@@ -209,7 +209,7 @@ fn failures(steps: &[&str], report: &Report, store: &Store, folder: &Path) -> St
         // The step is named already.
         let own = problem.message.strip_prefix(&format!("node `{step}`: "));
         let message = own.map_or_else(|| problem.to_string(), str::to_owned);
-        text += &format!("{}: {}\n", To::Errors.orange(step), plain(&message));
+        text += &format!("{}: {}\n", To::Errors.red(step), plain(&message));
         if store.open_log(step).is_ok_and(|log| log.is_some()) {
             let command = show::command(&format!("log {step}"), folder);
             text += &format!("Everything it printed: {command}\n");

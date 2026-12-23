@@ -852,17 +852,19 @@ fn it_shows_the_grade_the_growth_and_the_heaviest_step() {
          \n  Light [O(n²)]\n\
          \n  light                   medium  heavy   extreme\
          \n  ──●─────────●───────────┼───────┼───────┼───────\
-         \n              similar\n\
-         \n  Heaviest: similar, 100% of the work, mostly saving.\n\
+         \n              ▲ similar\n\
+         \n  where the work is\
+         \n  similar  ━━━━━━━━━━━━━━━━━━━━━━━━  100%  saving 92%\
+         \n  towns    ────────────────────────   <1%  reading 71%, saving 18%\n\
          \nEvery step: cakrawala preflight --all\n"
     );
     assert_eq!(
         ask(&demo, &["preflight", "--all"]),
         "demo\n\
          \n  Light [O(n²)]\n\
-         \n  step     weight  rows  columns  data   work    mostly   twice the data    growth\
-         \n  similar  light   100   1        51 kB  1.4 MB  saving   4 times the work  [O(n²)]\
-         \n  towns    light   100   1        500 B  4.9 kB  reading  2 times the work  [O(n)]\n\
+         \n    step     weight  rows  columns  data   work    mostly   twice the data    growth\
+         \n  ▲ similar  light   100   1        51 kB  1.4 MB  saving   4 times the work  [O(n²)]\
+         \n    towns    light   100   1        500 B  4.9 kB  reading  2 times the work  [O(n)]\n\
          \n  work: takes about as long as reading this much data.\n\
          \n  work       light  1.4 MB, for 52 kB of data\
          \n  structure  light  2 steps, the longest chain is 1\
@@ -881,7 +883,7 @@ fn it_says_how_much_is_left_to_do() {
         run.errors
     );
     let text = ask(&demo, &["preflight"]);
-    let done = "  If you run it now: nothing to do. Every step is up to date.\n";
+    let done = "  now  nothing to do, ✓ every step is up to date\n";
     assert!(text.contains(done), "{text}");
 
     demo.write(
@@ -889,7 +891,7 @@ fn it_says_how_much_is_left_to_do() {
         "SELECT town, max(shop) AS n FROM shops GROUP BY town",
     );
     let text = ask(&demo, &["preflight"]);
-    let left = "  If you run it now: light. similar is up to date.\n";
+    let left = "  now  light  only towns has to run, ✓ similar is up to date\n";
     assert!(text.contains(left), "{text}");
     // The project itself is as heavy as before.
     assert!(text.contains("Light [O(n²)]"), "{text}");
@@ -923,11 +925,11 @@ fn it_says_what_it_does_not_know() {
     let text = ended.output;
     for expected in [
         "  At least light [growth unknown]\n",
-        "  Not known yet: program. It runs a program, which does not tell.\n",
-        "  Not known yet: far. It reads data from the web, which is not looked up yet.\n",
-        "  Not known yet: later. It needs a result that is not there yet.\n",
-        "  Not known yet: wrong. Binder error: ",
-        "  Heaviest so far: fine, 1 row and 1 column.\n",
+        "  ? program  It runs a program, which does not tell.\n",
+        "  ? far      It reads data from the web, which is not looked up yet.\n",
+        "  ? later    It needs a result that is not there yet.\n",
+        "  ? wrong    Binder error: ",
+        "\n  ▲ fine, so far\n",
     ] {
         assert!(text.contains(expected), "{expected:?} is not in:\n{text}");
     }
@@ -948,13 +950,10 @@ fn it_stays_inside_the_project_without_approval() {
         &[("a.sql", "SELECT nothing FROM t")],
     );
     let approved = ask(&demo, &["preflight"]);
-    assert!(
-        approved.contains("Not known yet: every. Binder error"),
-        "{approved}"
-    );
+    assert!(approved.contains("? every  Binder error"), "{approved}");
     demo.write(".cakrawala/id", "another project");
     let ended = cakrawala(&demo, &["preflight"], "", false);
-    let expected = "Not known yet: every. It reads a file outside the project, which needs your approval first.";
+    let expected = "? every  It reads a file outside the project, which needs your approval first.";
     assert!(ended.output.contains(expected), "{}", ended.output);
     assert!(!ended.output.contains("secret_name"));
 }
@@ -974,7 +973,7 @@ fn a_recursive_query_is_never_simply_light() {
         text.contains("  At least light [growth unknown]\n"),
         "{text}"
     );
-    let why = "  Not known for count: how many rounds a recursive query takes.\n";
+    let why = "  ? count  Nobody knows how many rounds a recursive query takes.\n";
     assert!(text.contains(why), "{text}");
 }
 
@@ -1014,7 +1013,7 @@ fn of_several_ways_to_run_the_heaviest_counts() {
         ],
     );
     let text = ask(&demo, &["preflight", "--all"]);
-    let line = text.lines().find(|line| line.starts_with("  pairs"));
+    let line = text.lines().find(|line| line.starts_with("  ▲ pairs"));
     let line = line.unwrap_or_else(|| panic!("{text}"));
     assert!(line.contains("~2,000") && line.contains("8 MB"), "{text}");
 }
@@ -1033,7 +1032,7 @@ fn a_skipped_step_is_not_called_up_to_date() {
     let run = cakrawala(&demo, &["run"], "", true);
     assert_eq!(run.code, Some(0), "{}", run.errors);
     let text = ask(&demo, &["preflight"]);
-    let left = "  If you run it now: nothing to do. rain and wet are up to date. dry is skipped.\n";
+    let left = "  now  nothing to do, ✓ rain and wet are up to date, dry is skipped\n";
     assert!(text.contains(left), "{text}");
 }
 
@@ -1270,7 +1269,7 @@ fn a_file_on_the_web_counts_after_approval() {
         &[("far.sql", "SELECT kind, count(*) AS n FROM web GROUP BY 1")],
     );
     let before = cakrawala(&demo, &["preflight"], "", false).output;
-    let expected = "Not known yet: far. It reads data from the web, which is not looked up yet.";
+    let expected = "? far  It reads data from the web, which is not looked up yet.";
     assert!(before.contains(expected), "{before}");
     assert_eq!(sent.load(Ordering::Relaxed), 0);
     let run = cakrawala(&demo, &["run"], "", true);
