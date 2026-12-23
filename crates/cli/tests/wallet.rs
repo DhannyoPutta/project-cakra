@@ -307,6 +307,24 @@ fn a_closed_wallet_refuses_until_a_new_one_is_opened() {
 }
 
 #[test]
+fn a_run_does_not_go_on_with_the_next_wallet() {
+    let demo = demo();
+    let wallet = filled(&demo, 10, MINUTE);
+    let run = wallet.take(&WORK, 1).expect("enough");
+    wallet.close().expect("closed");
+    wallet.fill(&limits(10, MINUTE)).expect("a new one");
+    let refused = wallet.take_time(&run, MINUTE);
+    assert_eq!(refused, Err(Refused::Closed));
+    // What it used is not the business of the new one either.
+    let used = Some(5);
+    wallet
+        .finish(&run, Outcome::Stopped, "", used)
+        .expect("known");
+    let state = state(&wallet);
+    assert_eq!((state.data_used, state.time_used), (0, Duration::ZERO));
+}
+
+#[test]
 fn a_wallet_that_is_missing_or_damaged_refuses() {
     let demo = demo();
     let wallet = wallet(&demo);

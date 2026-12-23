@@ -347,7 +347,11 @@ impl Wallet {
     pub fn take_time(&self, run: &RunId, time: Duration) -> Result<Duration, Refused> {
         self.change(|change, now| {
             now.must_be_open()?;
-            let (number, _) = running(change, run)?;
+            let Running { number, wallet, .. } = running(change, run)?;
+            // The user closed the wallet of this run, and opened another one since.
+            if wallet != now.number {
+                return Err(Refused::Closed);
+            }
             // Upwards, because many tiny pieces would otherwise be free.
             let asked = time.as_nanos().div_ceil(1000);
             let given = i64::try_from(asked)
@@ -377,11 +381,16 @@ impl Wallet {
         message: &str,
         data: Option<u64>,
     ) -> Result<(), Refused> {
-        self.change(|change, now| {
-            let (number, taken) = running(change, run)?;
+        self.change(|change, _| {
+            let Running {
+                number,
+                wallet,
+                wallet_used,
+                taken,
+            } = running(change, run)?;
             let used = data.map_or(taken, |data| i64::try_from(data).unwrap_or(i64::MAX));
             let used = used.max(taken);
-            add(change, "data_used", now.number, now.data_used, used - taken)?;
+            add(change, "data_used", wallet, wallet_used, used - taken)?;
             change
                 .execute(
                     "UPDATE runs SET data = ?, ended = ?, message = ? WHERE number = ?",
@@ -567,10 +576,28 @@ fn current(change: &Transaction<'_>) -> rusqlite::Result<Current> {
     })
 }
 
-/// The number of a run that has not ended, and the data that it took.
-fn running(change: &Transaction<'_>, run: &RunId) -> Result<(i64, i64), Refused> {
-    let find = "SELECT number, data FROM runs WHERE id = ? AND ended IS NULL";
-    let found = change.query_row(find, [&run.0], |row| Ok((row.get(0)?, amount(row, 1)?)));
+/// A run that has not ended.
+struct Running {
+    number: i64,
+    /// The wallet that it took from, and all data that was used from there.
+    wallet: i64,
+    wallet_used: i64,
+    /// The data that it took.
+    taken: i64,
+}
+
+fn running(change: &Transaction<'_>, run: &RunId) -> Result<Running, Refused> {
+    let find = "SELECT runs.number, wallet, data_used, runs.data
+                FROM runs JOIN wallets ON wallets.number = wallet
+                WHERE id = ? AND ended IS NULL";
+    let found = change.query_row(find, [&run.0], |row| {
+        Ok(Running {
+            number: row.get(0)?,
+            wallet: row.get(1)?,
+            wallet_used: amount(row, 2)?,
+            taken: amount(row, 3)?,
+        })
+    });
     let found = found.optional().map_err(refused)?;
     found.ok_or(Refused::UnknownRun)
 }
