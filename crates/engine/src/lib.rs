@@ -24,6 +24,7 @@ pub mod project;
 mod python;
 pub mod recipe;
 pub mod run;
+pub mod span;
 mod sql;
 pub mod status;
 pub mod store;
