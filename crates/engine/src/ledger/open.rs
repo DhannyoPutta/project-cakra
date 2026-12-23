@@ -317,12 +317,13 @@ fn schema_of(versions: &[&str]) -> rusqlite::Result<String> {
 }
 
 fn is_broken(error: &rusqlite::Error) -> bool {
-    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+    // Ours fit into `MEMORY` many times.
+    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase, OutOfMemory};
     match error {
         rusqlite::Error::InvalidQuery => true,
         error => matches!(
             error.sqlite_error_code(),
-            Some(DatabaseCorrupt | NotADatabase)
+            Some(DatabaseCorrupt | NotADatabase | OutOfMemory)
         ),
     }
 }
@@ -614,6 +615,20 @@ mod tests {
             assert!(ledger.made("a", "k").expect("read").is_some(), "{sql}");
             assert_eq!(files(&store), ["ledger-damaged-1.db", "ledger.db"], "{sql}");
         }
+    }
+
+    /// A small file can say that it holds something huge.
+    #[test]
+    fn a_huge_value_does_not_take_all_the_memory() {
+        let huge = "CAST(zeroblob(80000000) AS TEXT)";
+        let (_folder, store) = project(&format!(
+            "{VERSION_1} INSERT INTO used VALUES ('a', 'k');
+             INSERT INTO recipes VALUES ('k', {huge});
+             INSERT INTO runs VALUES (1, 'a', 'k', 0, 0, 'done', {huge}, NULL, 0);"
+        ));
+        let ledger = Ledger::open(&store).expect("open");
+        assert!(ledger.last_recipe("a").is_err());
+        assert!(ledger.last_run("a").is_err());
     }
 
     #[test]

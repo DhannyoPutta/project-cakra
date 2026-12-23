@@ -4,6 +4,7 @@
 //! Losing it is not a disaster. Saved results do not depend on it.
 
 mod computer;
+mod measured;
 mod open;
 
 use std::collections::BTreeSet;
@@ -14,6 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
 pub use computer::Computer;
+pub use measured::{Ended, Limit, MadeOf, Measurement};
 
 use crate::recipe::{Recipe, Recipes};
 use crate::store::Store;
@@ -98,30 +100,8 @@ impl Ledger {
     }
 
     pub(crate) fn add(&mut self, new: &NewRun<'_>) -> rusqlite::Result<()> {
-        let run = &new.run;
-        let outcome = OUTCOMES.iter().find(|(outcome, _)| *outcome == run.outcome);
-        let started = run.started.duration_since(UNIX_EPOCH).unwrap_or_default();
         let change = self.change()?;
-        change.execute(
-            "INSERT INTO runs (node, key, started, seconds, outcome, message, packages, given)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            params![
-                new.node,
-                run.key,
-                i64::try_from(started.as_millis()).unwrap_or(i64::MAX),
-                run.took.as_secs_f64(),
-                outcome.map(|(_, name)| *name),
-                run.message,
-                new.packages,
-                new.given,
-            ],
-        )?;
-        let id = change.last_insert_rowid();
-        let mut add = change.prepare("INSERT INTO items (run, key) VALUES (?, ?)")?;
-        for item in new.items {
-            add.execute(params![id, item])?;
-        }
-        drop(add);
+        add_run(&change, new)?;
         change.commit()
     }
 
@@ -220,6 +200,33 @@ impl Ledger {
                     WHERE node = ? AND key = ? AND outcome = 'done' ORDER BY id DESC LIMIT 1";
         self.db()?.query_row(find, [node, key], to_run).optional()
     }
+}
+
+/// Returns the number of the run.
+fn add_run(change: &Transaction<'_>, new: &NewRun<'_>) -> rusqlite::Result<i64> {
+    let run = &new.run;
+    let outcome = OUTCOMES.iter().find(|(outcome, _)| *outcome == run.outcome);
+    let started = run.started.duration_since(UNIX_EPOCH).unwrap_or_default();
+    change.execute(
+        "INSERT INTO runs (node, key, started, seconds, outcome, message, packages, given)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        params![
+            new.node,
+            run.key,
+            i64::try_from(started.as_millis()).unwrap_or(i64::MAX),
+            run.took.as_secs_f64(),
+            outcome.map(|(_, name)| *name),
+            run.message,
+            new.packages,
+            new.given,
+        ],
+    )?;
+    let id = change.last_insert_rowid();
+    let mut add = change.prepare("INSERT INTO items (run, key) VALUES (?, ?)")?;
+    for item in new.items {
+        add.execute(params![id, item])?;
+    }
+    Ok(id)
 }
 
 fn to_run(row: &Row<'_>) -> rusqlite::Result<Run> {

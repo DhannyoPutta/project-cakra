@@ -58,13 +58,11 @@ impl Computer {
     }
 
     /// What a ledger calls this computer.
-    #[cfg_attr(not(test), expect(dead_code, reason = "measurements will need it"))]
     pub(super) fn name(&self) -> &str {
         &self.name
     }
 
     /// Something that only this computer can make out of this content.
-    #[cfg_attr(not(test), expect(dead_code, reason = "measurements will need it"))]
     pub(super) fn seal(&self, content: &[u8]) -> String {
         blake3::keyed_hash(&self.key, content).to_string()
     }
