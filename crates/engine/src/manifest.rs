@@ -1059,3 +1059,22 @@ fn list(names: &[&str]) -> String {
         _ => quoted.concat(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_is_good_until_it_is_too_old() {
+        let ago = |seconds| SystemTime::now().checked_sub(Duration::from_secs(seconds));
+        let day = Reuse::For(Duration::from_secs(86_400));
+        assert!(day.allows(ago(80_000)));
+        assert!(!day.allows(ago(90_000)));
+        // Nobody knows when, or it has not been that late yet.
+        assert!(!day.allows(None));
+        let later = SystemTime::now().checked_add(Duration::from_secs(1_000));
+        assert!(!day.allows(later));
+        assert!(!Reuse::Never.allows(ago(0)));
+        assert!(Reuse::Always.allows(None));
+    }
+}

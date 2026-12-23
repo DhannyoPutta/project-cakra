@@ -741,7 +741,9 @@ fn the_example_with_a_database_loads() {
             .contains("LIMIT 1 BY shop_id")
     );
     assert!(!project.code.contains_key("best_days"));
-    for name in names {
+    // The database gets both as one query.
+    assert_eq!(project.runs_inside("daily_sales"), ["best_days"]);
+    for name in &names[1..] {
         assert!(project.runs_inside(name).is_empty(), "{name}");
     }
 }

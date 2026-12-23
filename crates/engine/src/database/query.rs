@@ -86,3 +86,76 @@ pub(crate) fn parts<'a>(project: &'a Project, node: &'a Node) -> Vec<&'a Node> {
     }
     found
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+    use crate::database::{Brand, Text};
+    use crate::project::{self, Replaced};
+    use crate::run::Failure;
+
+    /// Good enough for SQL without quotes.
+    fn read(_: Brand, sql: &str) -> Result<Text, Failure> {
+        let mut text = Text {
+            sql: sql.trim().trim_end_matches(';').to_owned(),
+            ..Text::default()
+        };
+        for word in sql.split_whitespace() {
+            *text.names.entry(word.to_owned()).or_default() += 1;
+        }
+        Ok(text)
+    }
+
+    #[test]
+    fn steps_become_one_query_and_mistakes_find_their_way_back() {
+        let folder = tempfile::tempdir().expect("folder");
+        let step = |name: &str, inputs: &str| {
+            format!(
+                "[nodes.{name}]\ncode = \"{name}.sql\"\nconnection = \"shop\"\ninputs = {inputs}\n"
+            )
+        };
+        let manifest = [
+            "[project]\nname = \"demo\"\nformat = 1\n[connections.shop]\ntype = \"clickhouse\"\n",
+            &step("a", "[]"),
+            &step("b", "{ rows = \"a\" }"),
+            &step("c", "[\"a\", \"b\"]"),
+        ]
+        .concat();
+        let files = [
+            ("cakrawala.toml", &manifest[..]),
+            ("a.sql", "\n\nSELECT 1 AS n FROM t;\n"),
+            ("b.sql", "SELECT n FROM rows"),
+            ("c.sql", "SELECT x FROM a , b -- the end"),
+        ];
+        for (name, text) in files {
+            fs::write(folder.path().join(name), text).expect("write");
+        }
+        let project = project::load_reading(folder.path(), &Replaced::new(), read).expect("valid");
+        let node = |name: &str| {
+            let mut nodes = project.nodes.iter();
+            nodes.find(|node| node.name == name).expect("a node")
+        };
+        let query = Query::new(&project, node("c")).expect("a query");
+        assert_eq!(
+            query.text,
+            "WITH \"a\" AS (\nSELECT 1 AS n FROM t\n), \"b\" AS (\n\
+             WITH \"rows\" AS (\nSELECT 1 AS n FROM t\n)\n\
+             SELECT * FROM (\nSELECT n FROM rows\n) AS result\n)\n\
+             SELECT * FROM (\nSELECT x FROM a , b -- the end\n) AS result"
+        );
+        let at = |text: &str| query.place(query.text.find(text).expect("there"));
+        // The first line of `a` with something on it is the third.
+        assert_eq!(at("1 AS n"), Some(("a", 9)));
+        assert_eq!(at("n FROM rows"), Some(("b", 7)));
+        assert_eq!(at("x FROM a"), Some(("c", 7)));
+        assert_eq!(at("WITH"), None);
+        let names = parts(&project, node("c")).into_iter();
+        let names: Vec<&str> = names.map(|node| &node.name[..]).collect();
+        assert_eq!(names, ["c", "a", "b"]);
+        // It runs alone if nobody reads it.
+        let query = Query::new(&project, node("a")).expect("a query");
+        assert_eq!(query.text, "SELECT 1 AS n FROM t");
+    }
+}
