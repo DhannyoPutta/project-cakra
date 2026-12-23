@@ -1,0 +1,38 @@
+{
+  "Parquet, same columns": {
+    "by one": 5419938,
+    "apart": 10839876,
+    "in_turn": 5419938,
+    "together": 5419938
+  },
+  "Parquet, different columns": {
+    "by one": 5419938,
+    "apart": 6248260,
+    "in_turn": 5419938,
+    "together": 5419938
+  },
+  "CSV": {
+    "by one": 44865069,
+    "apart": 89730138,
+    "in_turn": 44865069,
+    "together": 44865069
+  },
+  "Parquet, only a date": {
+    "by one": 5419938,
+    "apart": 10839876,
+    "in_turn": 5419938,
+    "together": 5419938
+  },
+  "Parquet, no version": {
+    "by one": 5400552,
+    "apart": 10801104,
+    "in_turn": 10801104,
+    "together": 10801104
+  },
+  "CSV, no version": {
+    "by one": 57730138,
+    "apart": 115460276,
+    "in_turn": 102595207,
+    "together": 115460276
+  }
+}

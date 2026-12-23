@@ -33,3 +33,20 @@ If neither way passes for one kind of file, that kind stays apart, and step 1.7c
 ## Run
 
 `uv run --no-project --with duckdb==2.0.1 python run.py`
+
+## Result: passed, together (23 December 2026)
+
+Everything above this line was committed before the run, and the numbers are in `results.json`. A first try with 3 million rows did not finish in the time it had, because this web server is slow, and showed no numbers. A try with 300,000 rows followed, and gave the same picture as the run below with 1 million. All ways returned the same rows.
+
+| Case | Apart | In turn | Together |
+|---|---|---|---|
+| Parquet, same columns | 2.00 | 1.00 | 1.00 |
+| Parquet, different columns | 1.15 | 1.00 | 1.00 |
+| CSV | 2.00 | 1.00 | 1.00 |
+| Parquet, server gives only a date (added after the target was set) | 2.00 | 1.00 | 1.00 |
+| Parquet, no version (not scored) | 2.00 | 2.00 | 2.00 |
+| CSV, no version (not scored) | 2.00 | 1.78 | 2.00 |
+
+Both ways passed, so the queries run together. If a server names no version, DuckDB fetches the file again, and a shared process gains nothing.
+
+Limits: one generated dataset, a local server, two queries, and memory large enough to hold everything.

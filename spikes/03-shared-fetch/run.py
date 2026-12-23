@@ -3,6 +3,7 @@ import http.server, json, os, pathlib, re, subprocess, sys, tempfile, threading
 
 import duckdb
 
+ROWS = 1_000_000
 SETTINGS = "INSTALL httpfs; LOAD httpfs; SET enable_http_metadata_cache = true;"
 
 
@@ -22,6 +23,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(end - start + 1))
         if version == "tagged":
             self.send_header("ETag", '"v1"')
+        if version == "dated":
+            self.send_header("Last-Modified", "Tue, 22 Dec 2026 10:00:00 GMT")
         if match:
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         self.end_headers()
@@ -87,8 +90,8 @@ def main():
     results = {}
     with tempfile.TemporaryDirectory() as folder:
         Handler.folder = folder
-        rows = """SELECT i AS id, (i * 7919) % 1000 AS price, hash(i) % 100000 AS amount,
-                  'shop ' || (hash(i) % 50) AS shop, hash(i + 1) AS extra FROM range(3000000) _(i)"""
+        rows = f"""SELECT i AS id, (i * 7919) % 1000 AS price, hash(i) % 100000 AS amount,
+                  'shop ' || (hash(i) % 50) AS shop, hash(i + 1) AS extra FROM range({ROWS}) _(i)"""
         duckdb.sql(f"COPY ({rows}) TO '{folder}/t.parquet' (FORMAT parquet, ROW_GROUP_SIZE 200000)")
         duckdb.sql(f"COPY ({rows}) TO '{folder}/t.csv' (FORMAT csv, HEADER)")
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -121,6 +124,7 @@ def main():
         case("Parquet, same columns", "tagged", "t.parquet", *same)
         case("Parquet, different columns", "tagged", "t.parquet", *different)
         case("CSV", "tagged", "t.csv", *same)
+        case("Parquet, only a date", "dated", "t.parquet", *same)
         case("Parquet, no version", "silent", "t.parquet", *same)
         case("CSV, no version", "silent", "t.csv", *same)
     pathlib.Path(__file__).with_name("results.json").write_text(json.dumps(results, indent=2) + "\n")
