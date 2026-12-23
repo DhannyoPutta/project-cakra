@@ -369,6 +369,7 @@ fn servers_that_say_less_are_understood_too() {
 }
 
 /// Large data takes long to read, so that only happens after a change.
+#[cfg(unix)]
 #[test]
 fn unchanged_data_is_not_read_again() {
     let demo = Demo::new(
@@ -407,12 +408,10 @@ fn unchanged_data_is_not_read_again() {
     std::fs::write(&note, &text).expect("write");
     assert_eq!(key(), first);
     demo.write("t.csv", "a\n2\n");
-    if cfg!(unix) {
-        let file = std::fs::File::options()
-            .write(true)
-            .open(&path)
-            .expect("open");
-        file.set_modified(time).expect("set");
-    }
+    let file = std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .expect("open");
+    file.set_modified(time).expect("set");
     assert_ne!(key(), first);
 }

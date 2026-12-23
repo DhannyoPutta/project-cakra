@@ -318,6 +318,11 @@ const SETTLED: Duration = Duration::from_secs(3);
 /// The content of a file or folder of the user. Reading everything takes long
 /// for large data, so that only happens after a change.
 fn content(path: &Path, store: &Store) -> io::Result<(String, Option<Tree>)> {
+    // Rust cannot ask Windows when a file really changed, only for the time that
+    // every program can set. That is not certain enough to skip reading.
+    if cfg!(windows) {
+        return files::read(path, Belongs::ToUser);
+    }
     let start = SystemTime::now();
     let (print, newest) = files::print(path)?;
     if let Some(known) = store.known_content(path, &print) {

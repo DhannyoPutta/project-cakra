@@ -168,7 +168,8 @@ pub fn look(path: &Path, belongs: Belongs) -> io::Result<Look> {
 }
 
 /// How a file or folder of the user looks, in more detail than `Look`, and when
-/// it last changed. It includes what a program cannot set as it likes.
+/// it last changed. On Unix that includes a time that programs cannot set.
+#[cfg_attr(windows, allow(unused_mut))]
 pub fn print(path: &Path) -> io::Result<(String, SystemTime)> {
     let mut hasher = blake3::Hasher::new();
     let mut newest = SystemTime::UNIX_EPOCH;
@@ -184,9 +185,6 @@ pub fn print(path: &Path) -> io::Result<(String, SystemTime)> {
             times.push(SystemTime::UNIX_EPOCH + seconds + rest);
             numbers.extend([found.dev(), found.ino()]);
         }
-        // Windows does not tell Rust when a file changed, only when it was made.
-        #[cfg(windows)]
-        times.push(found.created()?);
         for time in times {
             newest = newest.max(time);
             let since = time
