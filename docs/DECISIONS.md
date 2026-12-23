@@ -8,14 +8,44 @@ Private for now. Before switching: a trademark search for "Cakrawala" (DJKI in I
 ### O2. Contributor sign-off
 **Proposed:** require a signed-off commit (DCO) from outside contributors. A sign-off keeps their work under Apache-2.0 only. If the company should ever get different terms, contributors would have to agree to that separately, so settle this before accepting the first outside contribution.
 
-### O3. What a project from someone else may read and send
-Settle this before `cakrawala run` exists (step 1.6). Two things are possible today:
-- A data file may be anywhere on the computer, also through `..` or a link.
-- A node that reads a local file and a remote Parquet file can leak the first to the owner of the second. DuckDB chooses which parts of the remote file to fetch, and the SQL can make that choice depend on the local data. The other server sees which parts were asked for. A second node reading the saved result of the first can do the same.
+### O4. How a step that runs a command is written in the project file
+People will keep these files, so this is agreed before it is built. It adds to format 1 (D7), and existing projects stay valid.
 
-The security review of step 1.3 showed this with the DuckDB program and a local server, not yet with Cakrawala itself.
+**Proposed:**
 
-**Proposed:** a data file outside the project, and any mix of local and remote data, needs the user's approval once per project. The approval is stored outside the project, so a project cannot approve itself.
+```toml
+[nodes.photos]
+data = "photos/"                      # any file or folder, not only tables
+
+[nodes.sizes]
+run = ["exiftool", "-csv", "-r", "{photos}"]
+inputs = ["photos"]
+gives = "csv"                         # a table, so SQL can read it
+
+[nodes.large]
+code = "nodes/large.sql"
+inputs = ["sizes"]
+
+[nodes.sheet]
+run = ["bash", "nodes/sheet.sh", "{photos}", "{large}", "{output}"]
+inputs = ["photos", "large"]
+gives = "png"
+
+[nodes.upload]
+run = ["pwsh", "nodes/upload.ps1", "{sheet}"]
+inputs = ["sheet"]
+gives = "txt"
+```
+
+- `run` is a program and its arguments, as a list. No shell reads it, so it means the same on every system. Pipes and loops go in a script, run by `bash` or `pwsh`.
+- `{name}` becomes the path of that input. An input that is not mentioned arrives on standard input, and only one may do so.
+- `{output}` becomes the path to write to. Without it, whatever the program prints is the result.
+- A table reaches a command as CSV. `{large.parquet}` asks for Parquet instead.
+- `gives` is the type of the result: a file ending such as `csv`, `txt` or `png`, or `folder`. `csv` and `parquet` are tables. Giving a SQL step anything else is an error when the project loads.
+- Steps that do not wait for each other run at the same time. `after = ["backup"]` waits for a step without using its result.
+- A command starts in the project folder. An exit code other than 0 fails the step, and error output becomes its log.
+- The result is reused while the command, its inputs and the project files it names stay the same. `uses = ["lib/"]` adds files it reads without naming them. `reuse = false` runs it every time, for example for a download.
+- `{print}` in an argument is an error when nothing has that name. `{{print}}` passes the text `{print}`.
 
 ## Made
 
@@ -88,3 +118,24 @@ Answers that change between runs were a reason to doubt DuckDB. Checked with 20 
 DuckDB varies most, but every engine varies when a question has several right answers, so D8 is needed with any of them.
 
 A Rust program also connected to a local ClickHouse server. It got a row estimate before running (1,007,616 for a query that needs 1,000,000) and had a query over its limit refused. Passwords and encryption were not tested.
+
+### D10. A project asks once before it reaches outside its folder (23 December 2026)
+Settles O3. The user approves a project once, before its first run, if it does any of these:
+- reads a data file outside the project folder, also through `..` or a link
+- uses both local and remote data
+- runs commands or Python
+
+The approval is stored outside the project, so a project cannot approve itself. The question lists what the project wants to do.
+
+Why mixing data matters: DuckDB chooses which parts of a remote Parquet file to fetch, and SQL can make that choice depend on local data. The other server sees which parts were asked for, so a hostile project could leak a local file that way, also through a saved result. The security review of step 1.3 showed this with the DuckDB program and a local server, not with Cakrawala itself.
+
+Known limits: approving a project with commands or Python means trusting it fully, because those run as the user until there is a sandbox (step 2.8). Changes that arrive later, for example through `git pull`, are not asked about again.
+
+### D11. Linux pipes with a UI: what that means (23 December 2026)
+- **Any command or program can be a step**, including Bash and PowerShell scripts. Python is one case of this, not a separate design.
+- **Steps pass files and text**, and not only tables.
+- **Steps are declared in our own project file.** Notebooks share everything through one hidden kernel. Here each step says what it takes and what it gives.
+- **Flows can fork.** One result can feed several branches. Steps run one after another where one needs the other, and at the same time where not.
+- **A whole project can be used as a command** in Bash or PowerShell, reading and writing like any other.
+
+Commands, files and text come first. Data flowing on while a step is still working comes later, because saving and reusing results depends on each step finishing.
