@@ -31,7 +31,7 @@ If chains fail, every edge saves its result. If the shared group fails, shared n
 
 ## Result: chains missed the target (23 December 2026)
 
-Everything above this line was committed before the run. Bytes are in `results.json`. All versions returned the same rows, and both repeats always read the same number of bytes.
+Everything above this line was committed before the run. Bytes are in `results.json`. All versions returned the same rows, and both runs of a version read the same number of bytes, except the one-statement version of "different days" (24.5 and 22.9 MB).
 
 | Case | Split / by hand |
 |---|---|
@@ -56,7 +56,7 @@ Everything above this line was committed before the run. Bytes are in `results.j
 
 These questions came after seeing the result (`after.py`), so they explain it and do not change it.
 
-- **Why the group case missed.** The nodes total by day and zone, then by day. The hand-written version goes straight to days and never reads `zone`. Hand-written SQL that keeps both steps reads the same 3,875,519 bytes as the split version in this setup. The cost comes from an extra grouping step that DuckDB does not remove, whether or not it sits in its own node.
+- **Why the group case missed.** The nodes total by day and zone, then by day. The hand-written version goes straight to days and never reads `zone`. Hand-written SQL that keeps both steps reads the same 3,839,136 bytes as the split version. The cost comes from an extra grouping step that DuckDB does not remove, whether or not it sits in its own node.
 - **What the written fallback would cost.** Saving every edge reads 120.6 to 142.8 MB on the four chains, against 2.5 to 12.2 MB by hand. That is 12 to 49 times more.
 - **Repeat depends on DuckDB's memory.** Blocks downloaded for the first consumer are reused by the second in the same process. With that cache off, repeat read up to 1.53 times the hand-written amount. The shared node's work is also computed once per consumer.
 
