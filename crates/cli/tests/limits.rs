@@ -99,10 +99,12 @@ const TOO_LONG: &str =
 #[test]
 fn an_endless_query_and_an_endless_program_end_and_leave_nothing() {
     let step = endless();
+    // PowerShell can need more than a second to start twice.
+    let time = if cfg!(windows) { "8 s" } else { "1 s" };
     let demo = Demo::new(
         &format!(
             "[nodes.query]\ncode = \"query.sql\"\nlimits = {{ time = \"1 s\" }}\n\
-             [nodes.program]\nrun = [{}]\ngives = \"txt\"\nlimits = {{ time = \"1 s\" }}\n\
+             [nodes.program]\nrun = [{}]\ngives = \"txt\"\nlimits = {{ time = \"{time}\" }}\n\
              [nodes.next]\ncode = \"next.sql\"\ninputs = [\"query\"]\n\
              [nodes.other]\ncode = \"other.sql\"\n",
             step.run
@@ -121,8 +123,8 @@ fn an_endless_query_and_an_endless_program_end_and_leave_nothing() {
     assert!(lines["program"].starts_with("failed"), "{}", ended.errors);
     assert_eq!(lines["next"], "skipped needs query");
     assert!(lines["other"].starts_with("done"), "{}", ended.errors);
-    for step in ["query", "program"] {
-        let message = format!("\n{step}: {TOO_LONG}\n");
+    for (step, time) in [("query", "1 s"), ("program", time)] {
+        let message = format!("\n{step}: {}\n", TOO_LONG.replace("1 s", time));
         assert!(ended.errors.contains(&message), "{}", ended.errors);
     }
     assert!(demo.folder.path().join("beats").exists());
