@@ -230,6 +230,12 @@ fn every_type_arrives_right_or_says_how_to_convert_it() {
         ),
         ("3.5::price", "DECIMAL(8,2)", "3.50"),
         ("12345::numeric(3, -2)", "DECIMAL(38,0)", "12300"),
+        // The server believes this size without looking.
+        (
+            "(SELECT p FROM unnest(ARRAY[ROW(1234.5678)]) AS t (p numeric(10, 2)))",
+            "DECIMAL(38,4)",
+            "1234.5678",
+        ),
         ("''::text", "VARCHAR", "''"),
         (
             "E'a \"b\", ''c''\\r\\n\\\\N \\\\. é 猫 \\t'::text",
@@ -476,6 +482,7 @@ fn nothing_can_be_changed() {
     cluster.boss(
         "CREATE TABLE t (a int);
          CREATE SEQUENCE s;
+         CREATE FUNCTION write_nothing() RETURNS int LANGUAGE sql AS 'SELECT 1';
          CREATE FUNCTION write() RETURNS int LANGUAGE sql AS 'INSERT INTO t VALUES (1) RETURNING a';
          CREATE FUNCTION allow_and_write() RETURNS int LANGUAGE plpgsql AS $$
          BEGIN
@@ -504,10 +511,56 @@ fn nothing_can_be_changed() {
         "SELECT * FROM (INSERT INTO t VALUES (1) RETURNING a) AS x",
         "SELECT 1; INSERT INTO t VALUES (1)",
         "SELECT 1) AS a) TO PROGRAM 'touch /tmp/cakrawala' --",
-        "SELECT ('statement_timeout').set_config",
     ] {
         refusal(&postgres, sql);
         let _ = postgres.estimate(sql, &go());
+    }
+    // These work in a read-only transaction, and stay after it.
+    let missing = "a function that can do more";
+    for (sql, name) in [
+        ("SELECT 1, pg_reload_conf()", "pg_reload_conf"),
+        (
+            "SELECT pg_create_physical_replication_slot('s', true)::text",
+            "pg_create_physical",
+        ),
+        (
+            "SELECT t.pg_terminate_backend FROM generate_series(0, 0) AS t",
+            "pg_terminate",
+        ),
+        ("SELECT (0).pg_terminate_backend", "pg_terminate"),
+        (
+            "SELECT pg_catalog.\"pg_stat_reset\" ()::text",
+            "\"pg_stat_reset",
+        ),
+        (
+            "SELECT * FROM ts_stat($$SELECT to_tsvector(pg_reload_conf()::text)$$)",
+            "ts_stat",
+        ),
+        (
+            "SELECT query_to_xml('SELECT 1', true, true, '')::text",
+            "query_to_xml",
+        ),
+        ("SELECT lo_create(0)", "lo_create"),
+    ] {
+        for failure in [
+            refusal(&postgres, sql),
+            postgres.estimate(sql, &go()).expect_err(missing),
+        ] {
+            assert!(
+                failure.message.contains("more than read"),
+                "{sql}: {failure:?}"
+            );
+            let at = failure.offset.expect("a place");
+            assert!(sql[at..].starts_with(name), "{sql}: {failure:?}");
+        }
+    }
+    // These have the same mark but are fine.
+    for sql in [
+        "SELECT pg_relation_size('t'), random(), gen_random_uuid(), pg_sleep(0)::text",
+        "SELECT * FROM t TABLESAMPLE system (10)",
+        "SELECT write_nothing()",
+    ] {
+        ask(&postgres, sql).expect("an answer");
     }
     assert_eq!(cluster.boss("SELECT count(*) FROM t"), "0");
     assert_eq!(cluster.boss("SELECT is_called FROM s"), "f");
@@ -692,6 +745,8 @@ fn a_login_that_may_write_is_known() {
          GRANT UPDATE (note) ON shop.orders TO editor;
          CREATE ROLE writers; GRANT USAGE, CREATE ON SCHEMA shop TO writers;
          CREATE USER member PASSWORD 'correct horse battery' NOINHERIT IN ROLE writers;
+         CREATE USER copier PASSWORD 'correct horse battery' REPLICATION;
+         CREATE USER runner PASSWORD 'correct horse battery' IN ROLE pg_execute_server_program;
          -- Without the schema, the table cannot be reached.
          CREATE USER outside PASSWORD 'correct horse battery';
          GRANT INSERT ON shop.orders TO outside",
@@ -710,6 +765,8 @@ fn a_login_that_may_write_is_known() {
         ("reader", false),
         ("editor", true),
         ("member", true),
+        ("copier", true),
+        ("runner", true),
         ("outside", false),
     ] {
         assert_eq!(about(user).may_write, Some(may_write), "{user}");

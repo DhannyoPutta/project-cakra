@@ -189,7 +189,10 @@ impl Digits {
     /// `None` if the numbers do not fit.
     fn kind(&self) -> Option<String> {
         let fits = |after: &usize| self.whole + after <= DIGITS;
-        let (all, after) = match self.fixed {
+        // In some places PostgreSQL believes the size without checking it.
+        let is_true =
+            |(all, after): &(usize, usize)| self.needed <= *after && self.whole <= all - after;
+        let (all, after) = match self.fixed.filter(is_true) {
             Some(fixed) => fixed,
             None => {
                 let after = [self.after, self.needed].into_iter().find(fits)?;
@@ -566,6 +569,15 @@ mod tests {
         assert_eq!(
             kind(sized(60, 3), "1.000").expect("a good value"),
             "DECIMAL(38, 3)"
+        );
+        // The server can be wrong about the size.
+        assert_eq!(
+            kind(sized(10, 2), "1.2345").expect("a good value"),
+            "DECIMAL(38, 4)"
+        );
+        assert_eq!(
+            kind(sized(3, 2), "12").expect("a good value"),
+            "DECIMAL(38, 0)"
         );
         // Zeros at the end can go if there is no space for them.
         let long = format!("{}.500", "9".repeat(36));

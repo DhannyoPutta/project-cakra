@@ -40,7 +40,9 @@ const MAY_WRITE: &str = "
 SELECT EXISTS (
     SELECT FROM pg_roles AS r
     WHERE pg_has_role(current_user, r.oid, 'MEMBER') AND (
-        r.rolsuper
+        r.rolsuper OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication
+        OR r.rolname IN ('pg_execute_server_program', 'pg_maintain', 'pg_signal_backend',
+                         'pg_write_all_data', 'pg_write_server_files')
         OR has_database_privilege(r.oid, current_database(), 'CREATE')
         OR EXISTS (
             SELECT FROM pg_namespace AS n
@@ -78,6 +80,20 @@ FROM unnest($1::text[], $2::text[]) AS wanted (schema, name)
 JOIN pg_namespace AS n ON n.nspname = wanted.schema
 JOIN pg_class AS c ON c.relnamespace = n.oid AND c.relname = wanted.name";
 
+/// The first of these functions that comes with PostgreSQL or an extension and
+/// can have side effects. They have to be marked as volatile. A read-only
+/// transaction does not stop most of them, and ending it does not undo them.
+const SIDE_EFFECTS: &str = "
+SELECT p.proname::text FROM pg_catalog.pg_proc AS p
+WHERE p.proname::text = ANY ($1::text[]) AND p.proname::text <> ALL ($2::text[])
+  AND p.provolatile = 'v'
+  AND (p.pronamespace = 'pg_catalog'::pg_catalog.regnamespace OR EXISTS (
+      SELECT FROM pg_catalog.pg_depend AS d
+      WHERE d.classid = 'pg_catalog.pg_proc'::pg_catalog.regclass
+        AND d.objid = p.oid AND d.deptype = 'e'
+  ))
+ORDER BY 1 LIMIT 1";
+
 /// With these, a plan shows how many rows an index finds before other
 /// conditions.
 const ONLY_BITMAPS: &str = "
@@ -89,7 +105,7 @@ SET LOCAL enable_seqscan = off";
 const OWN_NAMES: &str = "SET LOCAL search_path = pg_catalog";
 
 pub(super) fn read(sql: &str) -> Result<Text, Failure> {
-    text::read(sql)
+    Ok(text::read(sql)?.text)
 }
 
 pub(super) fn open(login: &Login) -> Result<Box<dyn Database>, Failure> {
@@ -147,9 +163,11 @@ impl Database for Postgres {
     /// that it always gives the same for the same values. So this has the same
     /// rules as a real run, and needs the same approval.
     fn estimate(&self, sql: &str, stop: &AtomicBool) -> Result<Option<Amount>, Failure> {
-        let (text, place) = text::read_with_place(sql)?;
+        let query = text::read(sql)?;
+        let start = query.place.start;
         let found = self.server.with(stop, LOOK, async |client| {
-            let sql = &text.sql;
+            refuse_side_effects(client, &query).await?;
+            let sql = &query.text.sql;
             // With several workers, the plan says how much each of them does.
             client
                 .batch_execute("SET LOCAL max_parallel_workers_per_gather = 0")
@@ -175,7 +193,7 @@ impl Database for Postgres {
         match found {
             // A plan that takes this long says nothing about how much is read.
             Err(failure) if failure == too_long() => Ok(None),
-            Err(failure) => Err(moved_by(failure, place.start)),
+            Err(failure) => Err(moved_by(failure, start)),
             Ok(amount) => Ok(amount),
         }
     }
@@ -188,11 +206,13 @@ impl Database for Postgres {
         _moved: &mut dyn FnMut(&Moved),
         stop: &AtomicBool,
     ) -> Result<Answer, Failure> {
-        let (text, place) = text::read_with_place(sql)?;
+        let query = text::read(sql)?;
+        let start = query.place.start;
         let path = folder.join("answer.csv");
         let file = File::create_new(&path).map_err(|error| Failure::new(cannot_save(&error)))?;
         let done = self.server.with(stop, self.time, async |client| {
-            self.copy(client, &text.sql, file).await
+            refuse_side_effects(client, &query).await?;
+            self.copy(client, &query.text.sql, file).await
         });
         match done {
             Ok(columns) => Ok(Answer {
@@ -203,7 +223,7 @@ impl Database for Postgres {
             Err(failure) => {
                 // Half an answer is of no use.
                 let _ = fs::remove_file(&path);
-                Err(moved_by(failure, place.start))
+                Err(moved_by(failure, start))
             }
         }
     }
@@ -252,6 +272,24 @@ impl Postgres {
 async fn own_names(client: &Client) -> Result<(), Failure> {
     let done = client.batch_execute(OWN_NAMES).await;
     done.map_err(|error| failure(&error))
+}
+
+async fn refuse_side_effects(client: &Client, query: &text::Query) -> Result<(), Failure> {
+    let calls: Vec<_> = query.calls.keys().collect();
+    let found = client
+        .query_opt(SIDE_EFFECTS, &[&calls, &text::harmless()])
+        .await
+        .map_err(|error| failure(&error))?;
+    let Some(row) = found else {
+        return Ok(());
+    };
+    let name: String = row.try_get(0).map_err(|error| failure(&error))?;
+    let at = query.calls.get(&name);
+    Err(Failure {
+        // Like all others, counted from where the query begins.
+        offset: at.map(|at| at - query.place.start),
+        ..Failure::new(text::cannot_use(&name))
+    })
 }
 
 /// Asks how the server would work the query out.

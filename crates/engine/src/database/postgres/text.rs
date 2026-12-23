@@ -5,6 +5,7 @@
 //! comments and brackets as PostgreSQL does (`scan.l` in its source). Where
 //! versions or settings differ, the SQL is refused.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use crate::database::Text;
@@ -19,6 +20,7 @@ const VARYING: &[&str] = &[
     "gen_random_bytes",
     "gen_random_uuid",
     "gen_salt",
+    "normal_rand",
     "random",
     "random_normal",
     "timeofday",
@@ -29,33 +31,38 @@ const VARYING: &[&str] = &[
     "uuidv7",
 ];
 
-/// Functions that do more than read, although the transaction is read-only.
-/// This stops the ones that everybody has. It is not a wall, because somebody
-/// can make such a function in their database under any name.
-const REFUSED: &[&str] = &[
-    "http",
-    "http_delete",
-    "http_get",
-    "http_head",
-    "http_patch",
-    "http_post",
-    "http_put",
-    "lo_export",
-    "lo_import",
-    "pg_cancel_backend",
-    "pg_notify",
-    "pg_terminate_backend",
-    // Could change how the answer is written.
-    "set_config",
-    // These run SQL that they get as text, and nobody has looked at that.
-    "connectby",
-    "ts_rewrite",
-    "ts_stat",
-    "xpath_table",
-];
+/// Functions that change the answer or run SQL that they get as text, where
+/// nobody has looked at it. The server is asked about all others, but it says
+/// that some of these are harmless.
+const REFUSED: &[&str] = &["connectby", "set_config", "xpath_table"];
 
 /// The same, for every function that begins with this.
-const REFUSED_BEGINNINGS: &[&str] = &["crosstab", "dblink", "query_export_to_s3", "query_to_xml"];
+const REFUSED_BEGINNINGS: &[&str] = &["crosstab", "dblink"];
+
+/// Functions that PostgreSQL marks like those with side effects, but that only
+/// read, wait or choose rows.
+const HARMLESS: &[&str] = &[
+    "bernoulli",
+    "pg_database_size",
+    "pg_indexes_size",
+    "pg_is_in_recovery",
+    "pg_last_xact_replay_timestamp",
+    "pg_partition_ancestors",
+    "pg_partition_tree",
+    "pg_relation_size",
+    "pg_sleep",
+    "pg_sleep_for",
+    "pg_sleep_until",
+    "pg_stat_statements",
+    "pg_table_size",
+    "pg_tablespace_size",
+    "pg_total_relation_size",
+    "setseed",
+    "system",
+    "system_rows",
+    "system_time",
+    "timezone",
+];
 
 /// PostgreSQL cuts off the rest of a name.
 const LONGEST_NAME: usize = 63;
@@ -77,13 +84,26 @@ enum Piece {
     Other,
 }
 
-pub(super) fn read(sql: &str) -> Result<Text, Failure> {
-    let (text, _) = read_with_place(sql)?;
-    Ok(text)
+/// What is known about the SQL before it goes to a server.
+#[derive(Debug)]
+pub(super) struct Query {
+    pub text: Text,
+    /// Where the query is in the SQL that was given.
+    pub place: Range<usize>,
+    /// Every name that could be a function, and where it is first.
+    pub calls: BTreeMap<String, usize>,
 }
 
-/// Also returns where in `sql` the query is.
-pub(super) fn read_with_place(sql: &str) -> Result<(Text, Range<usize>), Failure> {
+/// The functions that are fine although PostgreSQL warns about them.
+pub(super) fn harmless() -> Vec<&'static str> {
+    [HARMLESS, VARYING].concat()
+}
+
+pub(super) fn cannot_use(name: &str) -> String {
+    format!("`{name}` can do more than read, so a step cannot use it")
+}
+
+pub(super) fn read(sql: &str) -> Result<Query, Failure> {
     // Some editors put this at the start of a file. PostgreSQL would take it
     // for a part of the first word.
     let start = sql.len() - sql.trim_start_matches('\u{feff}').len();
@@ -97,15 +117,19 @@ pub(super) fn read_with_place(sql: &str) -> Result<(Text, Range<usize>), Failure
     only_asks(&pieces, start)?;
     brackets(&pieces)?;
 
-    let query = &sql[start..end];
-    let start = start + (query.len() - query.trim_ascii_start().len());
-    let query = query.trim_ascii();
-    let mut text = Text {
-        sql: query.to_owned(),
-        ..Text::default()
+    let all = &sql[start..end];
+    let start = start + (all.len() - all.trim_ascii_start().len());
+    let all = all.trim_ascii();
+    let mut query = Query {
+        text: Text {
+            sql: all.to_owned(),
+            ..Text::default()
+        },
+        place: start..start + all.len(),
+        calls: BTreeMap::new(),
     };
-    names(&pieces, &mut text)?;
-    Ok((text, start..start + query.len()))
+    names(&pieces, &mut query)?;
+    Ok(query)
 }
 
 fn wrong(at: usize, message: impl Into<String>) -> Failure {
@@ -174,57 +198,63 @@ fn brackets(pieces: &[(usize, Piece)]) -> Result<(), Failure> {
 }
 
 /// Sorts the names into tables and functions.
-fn names(pieces: &[(usize, Piece)], text: &mut Text) -> Result<(), Failure> {
-    let mut samples = 0;
+fn names(pieces: &[(usize, Piece)], query: &mut Query) -> Result<(), Failure> {
     for (index, (at, piece)) in pieces.iter().enumerate() {
         let Piece::Name { name, quoted } = piece else {
             continue;
         };
         let near = |index: Option<usize>| index.and_then(|i| pieces.get(i)).map(|(_, p)| p);
-        let before = near(index.checked_sub(1));
+        let is_behind = near(index.checked_sub(1)) == Some(&Piece::Dot);
         let after = near(Some(index + 1));
-        let has_bracket = after == Some(&Piece::Open(b'('));
-        // `(4).sqrt` is the same as `sqrt(4)`.
-        let is_behind = before == Some(&Piece::Dot)
-            && matches!(near(index.checked_sub(2)), Some(Piece::Close(_)));
-        if has_bracket || is_behind {
-            function(*at, name, text)?;
-        } else if before != Some(&Piece::Dot) && after != Some(&Piece::Dot) {
+        // `t.f` can be the same as `f(t)`.
+        if after == Some(&Piece::Open(b'(')) || is_behind {
+            function(*at, name, query)?;
+        } else if after != Some(&Piece::Dot) {
             // In `sales.orders` neither can be the name of a step.
-            *text.names.entry(name.clone()).or_default() += 1;
+            *query.text.names.entry(name.clone()).or_default() += 1;
         }
-        match &name[..] {
-            "tablesample" if !quoted => samples += 1,
-            // The same rows every time.
-            "repeatable"
-                if !quoted && has_bracket && matches!(before, Some(Piece::Close(b')'))) =>
-            {
-                samples -= 1;
-            }
-            _ => {}
+        if name == "tablesample" && !quoted && !is_repeatable(&pieces[index..]) {
+            varies(name, query);
         }
-    }
-    if samples > 0 {
-        text.varies.push("tablesample".to_owned());
     }
     Ok(())
 }
 
-fn function(at: usize, name: &str, text: &mut Text) -> Result<(), Failure> {
-    let refused = REFUSED.contains(&name)
-        || REFUSED_BEGINNINGS
-            .iter()
-            .any(|start| name.starts_with(start));
-    if refused {
-        return Err(wrong(
-            at,
-            format!("`{name}` can do more than read, so a step cannot use it"),
-        ));
+/// Whether `TABLESAMPLE method (...)` ends with `REPEATABLE (...)`, and so
+/// chooses the same rows every time.
+fn is_repeatable(sample: &[(usize, Piece)]) -> bool {
+    let mut depth = 0_usize;
+    for (index, (_, piece)) in sample.iter().enumerate() {
+        match piece {
+            Piece::Open(_) => depth += 1,
+            Piece::Close(_) => depth = depth.saturating_sub(1),
+            _ => continue,
+        }
+        if depth == 0 {
+            let next = sample.get(index + 1).map(|(_, piece)| piece);
+            return matches!(next, Some(Piece::Name { name, quoted: false }) if name == "repeatable");
+        }
     }
-    if VARYING.contains(&name) && !text.varies.iter().any(|known| known == name) {
-        text.varies.push(name.to_owned());
+    false
+}
+
+fn function(at: usize, name: &str, query: &mut Query) -> Result<(), Failure> {
+    let begins = |start: &&str| name.starts_with(start);
+    if REFUSED.contains(&name) || REFUSED_BEGINNINGS.iter().any(begins) {
+        return Err(wrong(at, cannot_use(name)));
     }
+    if VARYING.contains(&name) {
+        varies(name, query);
+    }
+    query.calls.entry(name.to_owned()).or_insert(at);
     Ok(())
+}
+
+fn varies(name: &str, query: &mut Query) {
+    let known = &mut query.text.varies;
+    if !known.iter().any(|known| known == name) {
+        known.push(name.to_owned());
+    }
 }
 
 /// Goes through the SQL from left to right.
@@ -490,6 +520,7 @@ mod tests {
     fn has(sql: &str, name: &str) -> usize {
         read(sql)
             .expect("good SQL")
+            .text
             .names
             .get(name)
             .copied()
@@ -509,8 +540,8 @@ mod tests {
             ("VALUES (1)", "VALUES (1)"),
             ("TABLE orders", "TABLE orders"),
         ] {
-            assert_eq!(read(sql).expect("good SQL").sql, query);
-            let (_, place) = read_with_place(sql).expect("good SQL");
+            assert_eq!(read(sql).expect("good SQL").text.sql, query);
+            let place = read(sql).expect("good SQL").place;
             assert_eq!(&sql[place], query);
         }
     }
@@ -681,7 +712,7 @@ mod tests {
 
     #[test]
     fn functions_that_vary_are_found() {
-        let varies = |sql: &str| read(sql).expect("good SQL").varies;
+        let varies = |sql: &str| read(sql).expect("good SQL").text.varies;
         assert_eq!(
             varies("SELECT random(), Gen_Random_UUID (), pg_catalog.random(), clock_timestamp()"),
             ["random", "gen_random_uuid", "clock_timestamp"]
@@ -698,7 +729,21 @@ mod tests {
             varies("SELECT repeatable FROM t TABLESAMPLE system (1)"),
             ["tablesample"]
         );
+        assert_eq!(
+            varies("SELECT * FROM t TABLESAMPLE system (50), (SELECT 1) repeatable (x)"),
+            ["tablesample"]
+        );
         assert_eq!(varies("SELECT (8).gen_random_bytes"), ["gen_random_bytes"]);
+        assert_eq!(varies("SELECT t.gen_salt FROM t"), ["gen_salt"]);
+    }
+
+    #[test]
+    fn every_possible_function_is_known() {
+        let sql = "SELECT Abs(1), t.half, (2).sqrt, pg_catalog.\"Odd\" (3), abs(4), plain FROM t";
+        let calls = read(sql).expect("good SQL").calls;
+        let names: Vec<_> = calls.keys().map(String::as_str).collect();
+        assert_eq!(names, ["Odd", "abs", "half", "sqrt"]);
+        assert_eq!(calls["abs"], 7);
     }
 
     #[test]
@@ -708,18 +753,14 @@ mod tests {
             "SELECT pg_catalog . \"set_config\" /* */ ('a', 'b', true)",
             "SELECT * FROM DBLINK('host=evil', 'SELECT 1') AS t (a int)",
             "SELECT dblink_exec('host=evil', 'SELECT 1')",
-            "SELECT query_to_xml('SELECT set_config(1)', true, true, '')",
-            "SELECT pg_terminate_backend(1)",
-            // PostgreSQL has a second way to write this.
-            "SELECT (1).pg_terminate_backend",
-            "SELECT x[1] . \"pg_terminate_backend\"",
-            "SELECT * FROM ts_stat($$SELECT to_tsvector(set_config('a', 'b', true))$$)",
-            "SELECT ts_rewrite('a'::tsquery, 'SELECT 1')",
             "SELECT * FROM crosstab('SELECT 1') AS t (a int)",
+            // PostgreSQL has a second way to write this.
+            "SELECT ('host=evil'::text).dblink_connect",
+            "SELECT t . \"dblink_connect\" FROM CAST('host=evil' AS text) AS t",
         ] {
             let message = failure(sql).message;
             assert!(message.contains("more than read"), "{sql}: {message}");
         }
-        assert!(read("SELECT set_config, t.set_config FROM t").is_ok());
+        assert!(read("SELECT set_config FROM t").is_ok());
     }
 }
