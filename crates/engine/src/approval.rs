@@ -181,17 +181,22 @@ fn question(project: &Project, gets_data: bool) -> Question {
             }
         }
     }
-    if local {
-        for (node, location) in remote {
-            question.wants.push(Want {
-                node: node.name.clone(),
-                what: format!(
-                    "read {location} together with files from this computer; that server could find out what is in them"
-                ),
-                arguments: Vec::new(),
-                settings: Vec::new(),
-            });
-        }
+    // Two addresses on the web count too. One of them can lead to a server that
+    // only this computer can reach, and DuckDB follows redirects.
+    let others = match (local, remote.len()) {
+        (true, _) => "files from this computer",
+        (false, 2..) => "other data from the web",
+        _ => return question,
+    };
+    for (node, location) in remote {
+        question.wants.push(Want {
+            node: node.name.clone(),
+            what: format!(
+                "read {location} together with {others}; that server could find out what is in there"
+            ),
+            arguments: Vec::new(),
+            settings: Vec::new(),
+        });
     }
     question
 }
@@ -205,10 +210,28 @@ pub fn visible(text: &str) -> String {
             '\'' | '"' | '\\' => shown.push(c),
             // Unlike a space, these can hide the rest of a line.
             c if c.is_whitespace() && c != ' ' => shown.extend(c.escape_unicode()),
+            c if is_accent(c) => shown.push(c),
             c => shown.extend(c.escape_debug()),
         }
     }
     shown
+}
+
+/// Accents and vowel signs, which many languages write as characters of their
+/// own. Rust would write them out, like the invisible ones.
+fn is_accent(c: char) -> bool {
+    let invisible = [
+        '\u{34f}'..='\u{34f}',
+        '\u{600}'..='\u{605}',
+        '\u{61c}'..='\u{61c}',
+        '\u{6dd}'..='\u{6dd}',
+        '\u{70f}'..='\u{70f}',
+        '\u{890}'..='\u{891}',
+        '\u{8e2}'..='\u{8e2}',
+        '\u{115f}'..='\u{1160}',
+        '\u{17b4}'..='\u{17b5}',
+    ];
+    ('\u{300}'..='\u{17d3}').contains(&c) && !invisible.iter().any(|range| range.contains(&c))
 }
 
 /// An argument between backticks. One inside the text cannot end it early.
@@ -226,6 +249,10 @@ mod tests {
             ("a b", "`a b`"),
             (r"C:\a\b", r"`C:\a\b`"),
             ("caf\u{e9}", "`caf\u{e9}`"),
+            (
+                "cafe\u{301} \u{0e17}\u{0e35}\u{0e48}",
+                "`cafe\u{301} \u{0e17}\u{0e35}\u{0e48}`",
+            ),
             ("a\u{1b}[2K\rb", r"`a\u{1b}[2K\u{d}b`"),
             ("rm\u{202e}gpj", r"`rm\u{202e}gpj`"),
             ("a\u{200b}b", r"`a\u{200b}b`"),

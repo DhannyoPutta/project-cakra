@@ -98,11 +98,14 @@ A Rust program also connected to a local ClickHouse server. It got a row estimat
 Settles O3. The user approves a project once, before its first run, if it does any of these:
 - reads a data file outside the project folder, also through `..` or a link
 - uses both local and remote data
+- reads more than one file from the web (added when step 1.7 was reviewed)
 - runs commands or Python
 
 The approval is stored outside the project, so a project cannot approve itself. The question lists what the project wants to do.
 
 Why mixing data matters: DuckDB chooses which parts of a remote Parquet file to fetch, and SQL can make that choice depend on local data. The other server sees which parts were asked for, so a hostile project could leak a local file that way, also through a saved result. The security review of step 1.3 showed this with the DuckDB program and a local server, not with Cakrawala itself.
+
+The same leak works between two web addresses. One of them can be a server that only the user's computer can reach, such as one inside a company, and the other a stranger's. Looking at the addresses is not enough to tell, because DuckDB follows redirects.
 
 Known limits: approving a project with commands or Python means trusting it fully, because those run as the user until there is a sandbox (step 2.8). Changes that arrive later, for example through `git pull`, are not asked about again.
 

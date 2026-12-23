@@ -126,12 +126,28 @@ fn data_the_user_gives_is_only_asked_about_next_to_the_web() {
     assert_eq!(wants(demo.asks_with(&give(&demo))), Vec::<String>::new());
 
     let web = "[nodes.b]\ndata = \"https://example.com/b.csv\"\n";
-    let demo = Demo::new(&(data("https://example.com/a.csv") + web + SQL));
-    assert_eq!(wants(demo.asks()), Vec::<String>::new());
+    let demo = Demo::new(&(data("a.csv") + web + SQL));
     assert_eq!(wants(demo.asks_with(&give(&demo))).len(), 1);
+
     // `cakrawala approve` has to offer this too, or a pipe could never run.
+    let demo = Demo::new(&(data("https://example.com/a.csv") + SQL));
+    assert_eq!(wants(demo.asks()), Vec::<String>::new());
     let project = demo.load(&Replaced::new());
     assert!(demo.approvals().question(&project).is_some());
+}
+
+/// One of them can be a server that only this computer can reach, also
+/// through a redirect.
+#[test]
+fn reading_several_files_from_the_web_is_asked_about() {
+    let web = "[nodes.b]\ndata = \"https://example.com/b.csv\"\n";
+    let demo = Demo::new(&(data("https://example.com/a.csv") + web + SQL));
+    let asked = wants(demo.asks());
+    assert_eq!(asked.len(), 2);
+    assert!(
+        asked[0].starts_with("read https://example.com/a.csv together with other data"),
+        "{asked:?}"
+    );
 }
 
 #[test]
