@@ -1,0 +1,310 @@
+//! Steps that run in a database, in the real program. The database is a small
+//! server in the test that says what a ClickHouse would say.
+
+mod common;
+
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+use cakrawala_engine::database::logins::Logins;
+use cakrawala_engine::database::{Brand, Limits, Login, Password};
+use common::{Demo, Ended, cakrawala, lines};
+
+const PASSWORD: &str = "hunter2";
+
+/// What the server says next.
+#[derive(Default)]
+struct Mind {
+    /// SQL for DuckDB that makes the answer of every step.
+    table: String,
+    /// How many rows a step reads, with eight bytes each.
+    rows: u64,
+    /// An error for every step, with its number.
+    error: Option<(u32, String)>,
+    /// The SQL of the steps that ran.
+    ran: Vec<String>,
+}
+
+struct Server {
+    address: String,
+    mind: Arc<Mutex<Mind>>,
+}
+
+impl Server {
+    fn start(table: &str) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("free port");
+        let address = format!("http://{}", listener.local_addr().expect("address"));
+        let mind = Arc::new(Mutex::new(Mind {
+            table: table.to_owned(),
+            rows: 1000,
+            ..Mind::default()
+        }));
+        let own = Arc::clone(&mind);
+        thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mind = Arc::clone(&own);
+                thread::spawn(move || answer(stream, &mind));
+            }
+        });
+        Self { address, mind }
+    }
+
+    fn change(&self, change: impl FnOnce(&mut Mind)) {
+        change(&mut self.mind.lock().expect("mind"));
+    }
+
+    /// The SQL of the steps that ran since the last time.
+    fn ran(&self) -> Vec<String> {
+        std::mem::take(&mut self.mind.lock().expect("mind").ran)
+    }
+
+    fn sign_in(&self, demo: &Demo, limits: Limits) {
+        let login = Login {
+            brand: Brand::ClickHouse,
+            address: self.address.clone(),
+            database: "shop".to_owned(),
+            user: "sari".to_owned(),
+            password: Password::new(PASSWORD),
+            limits,
+        };
+        let logins = Logins::new(demo.home.path());
+        logins.set("shop", &login).expect("saved");
+    }
+}
+
+fn answer(mut stream: TcpStream, mind: &Mutex<Mind>) {
+    let mut request = Vec::new();
+    let mut piece = [0; 4096];
+    let sql = loop {
+        let length = stream.read(&mut piece).unwrap_or(0);
+        if length == 0 {
+            return;
+        }
+        request.extend(&piece[..length]);
+        let text = String::from_utf8_lossy(&request).into_owned();
+        let Some((head, body)) = text.split_once("\r\n\r\n") else {
+            continue;
+        };
+        let head = head.to_ascii_lowercase();
+        let size = head
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length: "));
+        if body.len() >= size.map_or(0, |size| size.parse().expect("number")) {
+            assert!(head.contains("authorization: basic "), "{head}");
+            assert!(head.contains("readonly=1"), "{head}");
+            break body.to_owned();
+        }
+    };
+    let mut mind = mind.lock().expect("mind");
+    let is_step = sql.starts_with("SELECT * FROM (");
+    let (status, body) = match &mind.error {
+        Some((code, text)) if is_step || sql.starts_with("DESCRIBE") => (
+            format!("500 Error\r\nX-ClickHouse-Exception-Code: {code}"),
+            format!("Code: {code}. DB::Exception: {text}").into_bytes(),
+        ),
+        _ => {
+            let body = if sql.starts_with("DESCRIBE") {
+                b"n\tInt32\t\t\t\t\t\n".to_vec()
+            } else if sql.starts_with("EXPLAIN ESTIMATE") {
+                format!("shop\torders\t1\t{}\t1\n", mind.rows).into_bytes()
+            } else if sql.contains("system.columns") {
+                b"shop\torders\tn\tInt64\t\t8000\t1000\t8000\n".to_vec()
+            } else if is_step {
+                mind.ran.push(sql);
+                parquet(&mind.table)
+            } else {
+                b"26.8\n".to_vec()
+            };
+            let summary = r#"{"read_rows":"7","read_bytes":"70"}"#;
+            (format!("200 OK\r\nX-ClickHouse-Summary: {summary}"), body)
+        }
+    };
+    let head = format!(
+        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(&body);
+}
+
+fn parquet(table: &str) -> Vec<u8> {
+    let folder = tempfile::tempdir().expect("folder");
+    let file = folder.path().join("answer.parquet");
+    let path = file.display().to_string().replace('\'', "''");
+    duckdb::Connection::open_in_memory()
+        .expect("DuckDB")
+        .execute_batch(&format!("COPY ({table}) TO '{path}' (FORMAT parquet)"))
+        .expect("answer");
+    std::fs::read(file).expect("answer")
+}
+
+const SHOP: &str = "[connections.shop]\ntype = \"clickhouse\"\n";
+/// One step in the database, and one on this computer that reads it.
+const TWO: &str = "[nodes.sales]\ncode = \"sales.sql\"\nconnection = \"shop\"\n\
+                   [nodes.best]\ncode = \"best.sql\"\ninputs = [\"sales\"]\n";
+
+fn demo(server: &Server) -> Demo {
+    let demo = Demo::new(
+        &format!("{SHOP}{TWO}"),
+        &[
+            ("sales.sql", "SELECT n\nFROM orders\nWHERE n > 0"),
+            ("best.sql", "SELECT max(n) AS n FROM sales"),
+        ],
+    );
+    server.sign_in(&demo, Limits::default());
+    demo
+}
+
+fn approve(demo: &Demo) {
+    let mut project = cakrawala_engine::project::load(demo.folder.path()).expect("valid");
+    project.use_logins(&Logins::new(demo.home.path()));
+    let approvals = cakrawala_engine::approval::Approvals::new(demo.home.path());
+    approvals.allow(&project).expect("approve");
+}
+
+fn run(demo: &Demo) -> Ended {
+    let ended = cakrawala(demo, &["run"], "", false);
+    assert!(!ended.errors.contains(PASSWORD), "{}", ended.errors);
+    ended
+}
+
+fn states(demo: &Demo) -> Vec<String> {
+    let ended = run(demo);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    let lines = lines(&ended.errors);
+    ["sales", "best"]
+        .map(|step| lines[step].split(' ').next().expect("word").to_owned())
+        .to_vec()
+}
+
+fn results(demo: &Demo) -> usize {
+    let folder = demo.folder.path().join(".cakrawala/results");
+    std::fs::read_dir(folder).expect("results").count()
+}
+
+#[test]
+fn the_same_answer_runs_nothing_after_it_and_is_kept_once() {
+    let server = Server::start("SELECT unnest([1, 2, 3])::INTEGER AS n");
+    let demo = demo(&server);
+    approve(&demo);
+    assert_eq!(states(&demo), ["done", "done"]);
+    assert_eq!(server.ran().len(), 1);
+    assert_eq!(results(&demo), 2);
+
+    // The same rows. Without `ORDER BY`, the order means nothing.
+    server.change(|mind| mind.table = "SELECT unnest([3, 1, 2])::INTEGER AS n".to_owned());
+    assert_eq!(states(&demo), ["done", "unchanged"]);
+    assert_eq!(server.ran().len(), 1);
+    assert_eq!(results(&demo), 2);
+
+    // Other rows. Nothing can use the answer from before any more.
+    server.change(|mind| mind.table = "SELECT unnest([1, 2, 4])::INTEGER AS n".to_owned());
+    assert_eq!(states(&demo), ["done", "done"]);
+    assert_eq!(results(&demo), 3);
+
+    // Other types, and no rows at all.
+    server.change(|mind| mind.table = "SELECT 1::INTEGER AS n WHERE false".to_owned());
+    assert_eq!(states(&demo), ["done", "done"]);
+    server.change(|mind| mind.table = "SELECT 1::BIGINT AS n WHERE false".to_owned());
+    assert_eq!(states(&demo), ["done", "done"]);
+
+    // The user may want another order.
+    demo.write(
+        "sales.sql",
+        "SELECT n\nFROM orders\nWHERE n > 0\nORDER BY n",
+    );
+    assert_eq!(states(&demo), ["done", "done"]);
+}
+
+#[test]
+fn an_answer_is_kept_for_as_long_as_the_step_says() {
+    let server = Server::start("SELECT 5::INTEGER AS n");
+    let demo = demo(&server);
+    let text = TWO.replace(
+        "connection = \"shop\"",
+        "connection = \"shop\"\nreuse = \"1 day\"",
+    );
+    let head = "[project]\nname = \"demo\"\nformat = 1\n";
+    demo.write("cakrawala.toml", &format!("{head}{SHOP}{text}"));
+    approve(&demo);
+    assert_eq!(states(&demo), ["done", "done"]);
+    assert_eq!(states(&demo), ["unchanged", "unchanged"]);
+    assert_eq!(server.ran().len(), 1);
+}
+
+#[test]
+fn nothing_is_asked_before_the_user_agrees() {
+    let server = Server::start("SELECT 1::INTEGER AS n");
+    let demo = demo(&server);
+    let ended = run(&demo);
+    assert_eq!(ended.code, Some(1));
+    assert!(
+        ended.errors.contains("needs your approval first"),
+        "{}",
+        ended.errors
+    );
+    let ended = cakrawala(&demo, &["preflight"], "", false);
+    assert!(
+        ended.output.contains("needs your approval first"),
+        "{}",
+        ended.output
+    );
+    assert!(server.ran().is_empty());
+
+    approve(&demo);
+    let ended = cakrawala(&demo, &["preflight", "--all"], "", false);
+    assert!(ended.output.contains("~1,000"), "{}", ended.output);
+    assert!(server.ran().is_empty());
+}
+
+#[test]
+fn a_step_that_reads_too_much_does_not_run() {
+    let server = Server::start("SELECT 1::INTEGER AS n");
+    server.change(|mind| mind.rows = 1_000_000_000);
+    let demo = demo(&server);
+    let limits = Limits {
+        read: 5_000_000_000,
+        ..Limits::default()
+    };
+    server.sign_in(&demo, limits);
+    approve(&demo);
+    let ended = run(&demo);
+    assert_eq!(ended.code, Some(1));
+    let expected = "sales: it would read about 8 GB in shop, and your limit is 5 GB for each step.\n  \
+                    Read less, for example with a shorter time in WHERE,\n  \
+                    or change the limit:  cakrawala connect shop\n";
+    assert!(ended.errors.contains(expected), "{}", ended.errors);
+    assert!(server.ran().is_empty());
+}
+
+/// Some databases have no type of their own for yes and no.
+#[test]
+fn a_database_can_answer_yes_or_no() {
+    let server = Server::start("SELECT 1::UTINYINT AS n");
+    let choice = "[nodes.busy]\ncode = \"busy.sql\"\nconnection = \"shop\"\ngives = \"choice\"\n";
+    let demo = Demo::new(&format!("{SHOP}{choice}"), &[("busy.sql", "SELECT 1 AS n")]);
+    server.sign_in(&demo, Limits::default());
+    approve(&demo);
+    for (answer, said) in [
+        ("1::UTINYINT", "yes"),
+        ("0::UTINYINT", "no"),
+        ("true", "yes"),
+    ] {
+        server.change(|mind| mind.table = format!("SELECT {answer} AS n"));
+        let ended = run(&demo);
+        assert!(
+            ended.errors.contains(&format!("said {said}")),
+            "{}",
+            ended.errors
+        );
+    }
+    server.change(|mind| mind.table = "SELECT 7 AS n".to_owned());
+    let ended = run(&demo);
+    assert!(
+        ended.errors.contains("a choice has to give"),
+        "{}",
+        ended.errors
+    );
+}

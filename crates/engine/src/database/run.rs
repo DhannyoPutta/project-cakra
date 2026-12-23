@@ -1,5 +1,6 @@
 //! Runs a step in its database and brings the result home.
 
+use std::fs;
 use std::sync::atomic::AtomicBool;
 
 use super::query::Query;
@@ -12,7 +13,7 @@ use crate::run::{Failure, Format, Job, JobInput, Run, Source};
 use crate::store::{Draft, Saved};
 
 impl Run<'_> {
-    pub(crate) fn remote(&self, remote: &Remote, draft: Draft) -> Result<Saved, Problem> {
+    pub(crate) fn remote(&self, remote: &Remote, mut draft: Draft) -> Result<Saved, Problem> {
         let problem = |message: String| self.problem(message);
         let login = self.project.login(&remote.connection).map_err(problem)?;
         let query = Query::new(self.project, self.node).map_err(problem)?;
@@ -28,7 +29,40 @@ impl Run<'_> {
             .run(&job, self.stop)
             // The query of this job is ours, so a place in it says nothing.
             .map_err(|failure| problem(failure.message))?;
+        if !remote.choice {
+            self.compare_by_rows(&query, &mut draft).map_err(problem)?;
+        }
         self.save(draft).map_err(problem)
+    }
+
+    /// The database is asked again and again, and often says the same. The steps
+    /// after this one then do not have to run. Without `ORDER BY`, the same rows
+    /// come in another order each time, so that does not count. If the user
+    /// changes the order, the query is another one.
+    fn compare_by_rows(&self, query: &Query, draft: &mut Draft) -> Result<(), String> {
+        let rows = draft.file("rows.csv");
+        let job = Job {
+            sql: "SELECT count(*) AS rows, sum(hash(*COLUMNS(*))) AS sum,
+                      typeof(any_value(\"the row\")) AS columns
+                  FROM answer AS \"the row\""
+                .to_owned(),
+            inputs: vec![JobInput {
+                name: "answer".to_owned(),
+                source: Source::Saved(draft.result(OUTPUT, &Type::Table)),
+            }],
+            steps: Vec::new(),
+            output: rows.clone(),
+            format: Format::Csv,
+            spill: draft.file("spill"),
+            sharing: self.sharing,
+        };
+        self.engine
+            .run(&job, self.stop)
+            .map_err(|failure| failure.message)?;
+        let unread = |error| format!("could not look at the result: {error}");
+        let rows = fs::read_to_string(rows).map_err(unread)?;
+        let made_of = (&self.project.duckdb_version, &query.text, rows);
+        draft.identify(OUTPUT, &made_of).map_err(unread)
     }
 
     /// The database stops at the limit too, but only after reading that much.

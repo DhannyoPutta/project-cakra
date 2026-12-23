@@ -7,11 +7,12 @@
 //! DuckDB writes different bytes each time, even for the same rows, so running
 //! a node twice gives two files.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -26,6 +27,8 @@ pub struct Store {
     /// Held while a result moves into place, because steps that run at the same
     /// time can give the same content.
     placing: Mutex<()>,
+    /// Whether a new result came in the place of an older one.
+    has_replaced: AtomicBool,
 }
 
 /// A place to build a result. It is deleted unless it is saved.
@@ -171,6 +174,7 @@ impl Store {
         Self {
             root: project_folder.join(".cakrawala"),
             placing: Mutex::new(()),
+            has_replaced: AtomicBool::new(false),
         }
     }
 
@@ -183,6 +187,10 @@ impl Store {
     /// The saved results for this key. If one is missing or damaged, none of
     /// them count.
     pub fn get(&self, key: &Key) -> io::Result<Option<Saved>> {
+        Ok(self.entry(key)?.map(|entry| self.saved(entry)))
+    }
+
+    fn entry(&self, key: &Key) -> io::Result<Option<Entry>> {
         let Some(text) = if_exists(fs::read(self.key_path(key)))? else {
             return Ok(None);
         };
@@ -223,7 +231,7 @@ impl Store {
             // Only saves time later, so it does not matter if it cannot be written.
             let _ = self.write(&entry);
         }
-        Ok(Some(self.saved(entry)))
+        Ok(Some(entry))
     }
 
     /// The same, but only if a step that gives this could have made them. A
@@ -435,15 +443,33 @@ impl Store {
         Ok(())
     }
 
-    /// Saves a finished draft, replacing any earlier results of this recipe.
+    /// Saves a finished draft, replacing any earlier results of this recipe. One
+    /// that means the same stays, so that it is there only once.
     pub fn save(
         &self,
         recipe: &Recipe,
         draft: Draft,
         gives: &BTreeMap<String, Type>,
     ) -> io::Result<Saved> {
+        let mut before = match draft.identities.is_empty() {
+            true => BTreeMap::new(),
+            false => self
+                .entry(&recipe.key())?
+                .map_or_else(BTreeMap::new, |old| old.results),
+        };
         let mut results = BTreeMap::new();
         for (name, kind) in gives {
+            let identity = draft.identities.get(name);
+            let is_same = |old: &EntryResult| {
+                identity.is_some() && old.identity.as_ref() == identity && old.kind == *kind
+            };
+            if let Some(old) = before.remove(name) {
+                if is_same(&old) {
+                    results.insert(name.clone(), old);
+                    continue;
+                }
+                self.has_replaced.store(true, Ordering::Relaxed);
+            }
             let draft_path = draft.result(name, kind);
             let bytes = files::size(&draft_path, kind)?;
             let (hash, files) = match draft.collected.get(name) {
@@ -468,7 +494,7 @@ impl Store {
                 kind: kind.clone(),
                 bytes,
                 stamp,
-                identity: draft.identities.get(name).cloned(),
+                identity: identity.cloned(),
                 files,
             };
             results.insert(name.clone(), result);
@@ -500,6 +526,30 @@ impl Store {
             .open(&key_draft)?
             .sync_all()?;
         key_draft.persist(self.key_path(&entry.recipe.key()))?;
+        Ok(())
+    }
+
+    /// Deletes the older answers of databases that this run has replaced, because
+    /// nothing refers to them any more. `in_use` is what says that this run goes
+    /// on. If another one does, everything stays until later.
+    pub fn sweep(&self, in_use: File) -> io::Result<()> {
+        drop(in_use);
+        if !self.has_replaced.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let Some(_alone) = self.alone()? else {
+            return Ok(());
+        };
+        let mut known = BTreeSet::new();
+        for key in self.everything("keys")? {
+            known.extend(self.results_of(&key));
+        }
+        for path in self.everything("results")? {
+            if !known.contains(&path) {
+                // Another program can have it open.
+                let _ = remove(&path);
+            }
+        }
         Ok(())
     }
 

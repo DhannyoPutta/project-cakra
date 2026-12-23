@@ -73,9 +73,17 @@ fn run(options: &Options) -> Result<ExitCode, String> {
     let store = Store::new(folder);
     // Until the end. Nothing may be deleted while it is needed.
     let in_use = store.in_use().map_err(|error| store_problem(&error))?;
-    let Some(_in_use) = in_use else {
+    let Some(in_use) = in_use else {
         return Err("this project is being cleared right now; try again in a moment".to_owned());
     };
+    let code = run_with(options, &store);
+    // The work is done, so a file that cannot be deleted now is no failure.
+    let _ = store.sweep(in_use);
+    code
+}
+
+fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
+    let folder = &options.folder;
     let mut replaced = Replaced::new();
     let mut pipe = None;
     for input in &options.inputs {
@@ -86,7 +94,7 @@ fn run(options: &Options) -> Result<ExitCode, String> {
                 return Err("only one `--in` can take what arrives through the pipe".to_owned());
             }
             None => {
-                let new = Pipe::new(folder, node, &store)?;
+                let new = Pipe::new(folder, node, store)?;
                 let path = new.path.clone();
                 pipe = Some(new);
                 path
@@ -134,19 +142,19 @@ fn run(options: &Options) -> Result<ExitCode, String> {
     .map_err(|error| format!("could not listen for Ctrl-C: {error}"))?;
 
     let engine: Duck = engine()?;
-    let mut ledger = Ledger::open(&store).map_err(|error| store_problem(&error))?;
+    let mut ledger = Ledger::open(store).map_err(|error| store_problem(&error))?;
     // In one line, also if the name has several.
     let title = visible(&project.name);
     eprint!("{title}");
     let clock = Instant::now();
-    let data = progress::look(&project, &store, &engine, &approved, &STOP, Some(&title));
-    let grade = preflight::on_one_line(&project, &approved, &data, &store, &engine, &STOP);
+    let data = progress::look(&project, store, &engine, &approved, &STOP, Some(&title));
+    let grade = preflight::on_one_line(&project, &approved, &data, store, &engine, &STOP);
     eprintln!("{grade}\n");
     let plan = Plan::new(&project, &data, &targets);
     let context = Context {
         project: &project,
         data: &data,
-        store: &store,
+        store,
         engine: &engine,
         stop: &STOP,
     };
@@ -154,7 +162,7 @@ fn run(options: &Options) -> Result<ExitCode, String> {
     let report = flow::run(&context, &plan, &mut ledger, |event| progress.tell(&event));
 
     let steps: Vec<&str> = plan.steps().collect();
-    let failed = failures(&steps, &report, &store, folder);
+    let failed = failures(&steps, &report, store, folder);
     let summary = progress::summary(&report.ends, &steps, clock.elapsed());
     eprintln!("\n{failed}{summary}");
     if let Some(reason) = &report.not_recorded {
