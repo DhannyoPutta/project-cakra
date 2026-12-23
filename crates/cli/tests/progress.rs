@@ -138,7 +138,9 @@ fn files_are_counted_and_not_what_is_printed_about_one() {
         ["0/4", "1/4", "2/4", "3/4"],
         "{first:?}"
     );
-    assert!(first.iter().all(|progress| progress.files == Some(4)));
+    // Finding the files can take a while. Until then there is nothing to say.
+    let mut found = first.iter().skip_while(|it| **it == Progress::default());
+    assert!(found.all(|progress| progress.files == Some(4)), "{first:?}");
     // Even if it ends before anyone looked.
     demo.write("notes/a.txt", "changed");
     let again = heard(&demo);
