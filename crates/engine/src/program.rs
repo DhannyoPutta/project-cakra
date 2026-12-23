@@ -152,9 +152,10 @@ impl Program<'_> {
         command.wrap(process_wrap::std::ProcessGroup::leader());
         #[cfg(windows)]
         command
-            .wrap(process_wrap::std::JobObject)
-            // Also ends everything when we crash.
+            // Also ends everything when we crash. The job has to come after it,
+            // because `wait` expects the program itself right inside.
             .wrap(process_wrap::std::KillOnDrop)
+            .wrap(process_wrap::std::JobObject)
             .wrap(process_wrap::std::CreationFlags(minder::NEW_GROUP));
         command.spawn()
     }
