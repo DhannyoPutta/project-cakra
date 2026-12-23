@@ -46,7 +46,9 @@ def main(job):
     check_files(project, job)
 
     arguments, paths = fill(run, job)
-    note_start(job["began"])
+    # A step works the same if nobody measures it.
+    if "began" in job:
+        note_start(job["began"])
     returned = run(**arguments)
     save(returned, {name: to for name, to in job["gives"].items() if name not in paths})
     # Again, because a function can import files too.
