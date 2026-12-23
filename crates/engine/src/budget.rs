@@ -99,6 +99,11 @@ impl<'a> Budget<'a> {
         })
     }
 
+    /// The most bytes of memory for everything in the step together.
+    pub fn memory(&self) -> Option<u64> {
+        self.limits.memory.map(|limit| limit.most)
+    }
+
     /// The engine knows only what was left for its job. People want to hear the
     /// limit that they know.
     pub fn explain(&self, failure: Failure) -> Failure {

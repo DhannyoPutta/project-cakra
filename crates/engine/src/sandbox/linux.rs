@@ -107,7 +107,7 @@ pub(super) fn lock(order: &Order) -> Result<bool, Refusal> {
     let mut has_tmp = false;
     if order.view {
         let temporary = order.allowed.temporary.first();
-        has_tmp = view::enter(places, temporary, order.allowed.network)
+        has_tmp = view::enter(places, temporary, &order.allowed)
             .map_err(|refusal| refusal.about("this Linux gives programs no view of their own"))?;
     }
     limit_files(&order.allowed, order.signals).map_err(|error| {

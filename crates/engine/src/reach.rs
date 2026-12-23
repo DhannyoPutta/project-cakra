@@ -221,13 +221,15 @@ impl Reach {
     }
 
     /// The program to start instead of this one, its arguments and what to add to
-    /// its environment. It writes only into these two folders, which exist.
+    /// its environment. It writes only into these two folders, which exist, and as
+    /// much as `memory` into the one that is only in memory.
     pub fn start(
         &self,
         program: &Path,
         arguments: &[OsString],
         results: &Path,
         home: &Path,
+        memory: Option<u64>,
     ) -> Result<Start, String> {
         let problem = |error| format!("could not prepare the sandbox: {error}");
         let mut trail = self.files.trail.clone();
@@ -241,6 +243,7 @@ impl Reach {
             temporary: vec![home.clone()],
             network: self.command.allow.network,
             gpu: self.command.allow.gpu,
+            shared_memory: memory,
         });
         let (program, arguments) = self.sandbox.start(&access, program, arguments);
         let mut environment: Vec<(&str, OsString)> = [

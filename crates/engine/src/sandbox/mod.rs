@@ -89,6 +89,9 @@ pub struct Allowed {
     pub network: bool,
     /// The graphics card.
     pub gpu: bool,
+    /// The most bytes in `/dev/shm`, in a view of its own. Linux allows no more than
+    /// half of the memory of the computer anyway.
+    pub shared_memory: Option<u64>,
 }
 
 impl Allowed {
@@ -298,6 +301,9 @@ impl Order {
                 words.push(word.into());
             }
         }
+        if let Some(bytes) = allowed.shared_memory {
+            words.extend(["--shared-memory".into(), bytes.to_string().into()]);
+        }
         words
     }
 
@@ -316,6 +322,10 @@ impl Order {
                 Some("--temporary") => order.allowed.temporary.push(path()?),
                 Some("--network") => order.allowed.network = true,
                 Some("--gpu") => order.allowed.gpu = true,
+                Some("--shared-memory") => {
+                    let bytes = words.next().and_then(|bytes| bytes.to_str()?.parse().ok());
+                    order.allowed.shared_memory = Some(bytes.ok_or("a size is missing")?);
+                }
                 Some("--signals") => order.signals = true,
                 Some("--view") => order.view = true,
                 Some("--try") if words.len() == 0 => return Ok(order),
@@ -389,6 +399,7 @@ mod tests {
             temporary: vec!["/d e".into()],
             network: false,
             gpu: true,
+            shared_memory: Some(5),
         };
         let walls = Walls {
             signals: true,
@@ -411,6 +422,7 @@ mod tests {
             &["--read", "/a"],
             &["--read", "--"],
             &["--everything", "--", "program"],
+            &["--shared-memory", "--", "program"],
             &["program"],
             &["--try", "--", "program"],
         ] {

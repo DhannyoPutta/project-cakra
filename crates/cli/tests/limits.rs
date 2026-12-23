@@ -641,6 +641,40 @@ fn shared_memory_counts_once() {
     );
 }
 
+/// Files there are in memory, but only those that a program maps count as its own.
+/// Without a view of its own, a step has the `/dev/shm` of the computer.
+#[cfg(target_os = "linux")]
+#[test]
+fn files_in_shared_memory_stay_under_the_limit_for_memory() {
+    if !matches!(guard().walls(), Ok(walls) if walls.view.is_ok()) {
+        return;
+    }
+    let writes = || {
+        script(
+            "set -e\nhead -c 60000000 /dev/zero > /dev/shm/x\necho ok > \"$1\"\n",
+            "",
+        )
+    };
+    let (demo, ended) = program(writes(), "memory = \"50 MB\"");
+    assert_eq!((ended.code, results(&demo)), (Some(1), 0));
+    assert!(ended.errors.contains("No space left"), "{}", ended.errors);
+    let (_, ended) = program(writes(), "memory = \"200 MB\"");
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    // A large limit gives no more than there is without one.
+    let room = |limits| {
+        let shows = script(
+            "df --output=size /dev/shm | tail -n 1 > \"$1\"\ncat \"$1\" >&2\n",
+            "",
+        );
+        let (demo, ended) = program(shows, limits);
+        assert_eq!(ended.code, Some(0), "{}", ended.errors);
+        // Above it is when the step ran.
+        let log = cakrawala(&demo, &["log", "x"], "", true).output;
+        log.lines().last().map(str::to_owned)
+    };
+    assert_eq!(room("memory = \"9000 TB\""), room("time = \"1 h\""));
+}
+
 /// The system takes the memory of a file that is only read back when it needs
 /// it. Not in the usual folder, because that can be in memory as a whole.
 #[cfg(target_os = "linux")]

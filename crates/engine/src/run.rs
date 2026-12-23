@@ -744,7 +744,9 @@ impl<'a> Run<'a> {
                 reach.input(&draft.file("step.py"), Belongs::ToStore)?;
                 reach.input(&draft.file("step.json"), Belongs::ToStore)?;
             }
-            let start = reach.start(&given.program, &arguments, &draft.file(RESULTS), &home)?;
+            let results = draft.file(RESULTS);
+            let memory = self.budget.memory();
+            let start = reach.start(&given.program, &arguments, &results, &home, memory)?;
             given.program = start.program;
             arguments = start.arguments;
             environment.extend(start.environment);

@@ -15,7 +15,7 @@ use nix::sched::{CloneFlags, unshare};
 use nix::sys::statvfs::{FsFlags, statvfs};
 use nix::unistd::{getgid, getuid, pivot_root};
 
-use super::Refusal;
+use super::{Allowed, Refusal};
 
 const NONE: Option<&str> = None;
 
@@ -42,11 +42,11 @@ pub(super) struct Place {
 pub(super) fn enter(
     mut places: Vec<Place>,
     temporary: Option<&PathBuf>,
-    network: bool,
+    allowed: &Allowed,
 ) -> Result<bool, Refusal> {
     let here =
         std::env::current_dir().map_err(|error| Refusal::new("the current folder", &error))?;
-    become_owner(network)?;
+    become_owner(allowed.network)?;
     make_room()?;
     // Outer folders first, or they would cover the inner ones.
     places.sort_by(|a, b| a.path.cmp(&b.path));
@@ -58,6 +58,9 @@ pub(super) fn enter(
     let memory = inside(NEW, "/dev/shm");
     fs::create_dir_all(&memory).map_err(at(&memory))?;
     empty(&memory, "mode=1777")?;
+    if let Some(bytes) = allowed.shared_memory {
+        shrink(&memory, bytes).map_err(at(&memory))?;
+    }
     for (name, to) in [
         ("fd", "/proc/self/fd"),
         ("stdin", "/proc/self/fd/0"),
@@ -232,6 +235,17 @@ fn bind(from: &Path, to: &Path) -> nix::Result<()> {
 fn empty(path: &Path, mode: &str) -> Result<(), Refusal> {
     let flags = MsFlags::MS_NOSUID | MsFlags::MS_NODEV;
     mount(Some("tmpfs"), path, Some("tmpfs"), flags, Some(mode)).map_err(at(path))
+}
+
+/// Gives such a folder room for this many bytes, if that is less than it has.
+fn shrink(path: &Path, bytes: u64) -> nix::Result<()> {
+    let found = statvfs(path)?;
+    if bytes >= found.blocks().saturating_mul(found.fragment_size()) {
+        return Ok(());
+    }
+    let flags = MsFlags::MS_REMOUNT | MsFlags::MS_NOSUID | MsFlags::MS_NODEV;
+    let size = format!("size={bytes}");
+    mount(NONE, path, NONE, flags, Some(&size[..]))
 }
 
 fn inside(root: &str, path: impl AsRef<Path>) -> PathBuf {
