@@ -229,6 +229,19 @@ pub struct Context<'a> {
     pub store: &'a Store,
     pub engine: &'a dyn Engine,
     pub stop: &'a AtomicBool,
+    /// The user's own limits for each step. A project can only make them
+    /// stricter.
+    pub limits: Limits,
+}
+
+impl Context<'_> {
+    /// The limits that hold for a step. In a database, those of the login do.
+    pub(crate) fn limits_of(&self, node: &Node) -> Limits {
+        match node.kind {
+            Kind::Remote(_) => Limits::default(),
+            _ => node.limits.stricter(self.limits),
+        }
+    }
 }
 
 /// What a step used that its result does not show. Filled in on the way, so
@@ -253,7 +266,7 @@ pub fn node(
     sharing: usize,
     used: &Used,
 ) -> Result<Saved, Broken> {
-    let budget = Budget::new(context.stop, node.limits);
+    let budget = Budget::new(context.stop, context.limits_of(node));
     let run = Run::new(context, node, recipes, sharing, used, &budget)?;
     let problem = |failure: Failure| run.broken(failure);
     if matches!(node.kind, Kind::Sql { .. }) {

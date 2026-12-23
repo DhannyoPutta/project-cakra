@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 
 mod common;
 
-use cakrawala_engine::flow::{self, End, Plan};
+use cakrawala_engine::flow::{self, End, Plan, Report};
 use cakrawala_engine::ledger::Ledger;
+use cakrawala_engine::limits::{Limits, SetBy};
 use cakrawala_engine::project;
 use cakrawala_engine::recipe::Data;
 use cakrawala_engine::run::{Context, Engine, Failure, Job};
@@ -44,6 +45,23 @@ fn run(demo: &Demo) -> Ended {
     assert!(left.is_empty(), "{left:?}");
     assert_no_process(demo.folder.path());
     ended
+}
+
+/// The same inside this process, with limits of the user.
+fn run_with(demo: &Demo, engine: &dyn Engine, stop: &AtomicBool, limits: Limits) -> Report {
+    let project = project::load(demo.folder.path()).expect("a valid project");
+    let data = Data::look(&project, &demo.store, &duck(), &approved(), &KEEP_GOING);
+    let context = Context {
+        project: &project,
+        data: &data,
+        store: &demo.store,
+        engine,
+        stop,
+        limits,
+    };
+    let plan = Plan::new(&project, &data, &[]);
+    let mut ledger = Ledger::open(&demo.store).expect("ledger");
+    flow::run(&context, &plan, &mut ledger, |_| {})
 }
 
 /// All our processes work in the folder of the project.
@@ -163,19 +181,8 @@ fn a_mistake_is_not_lost_while_a_run_is_stopped() {
         "[nodes.a]\ncode = \"a.sql\"\nsave = true\n[nodes.b]\ncode = \"b.sql\"\ninputs = [\"a\"]\n",
         &[("a.sql", "SELECT 1 AS a"), ("b.sql", "FROM a")],
     );
-    let project = project::load(demo.folder.path()).expect("a valid project");
-    let data = Data::look(&project, &demo.store, &duck(), &approved(), &KEEP_GOING);
     let engine = Unlucky(AtomicBool::new(false));
-    let context = Context {
-        project: &project,
-        data: &data,
-        store: &demo.store,
-        engine: &engine,
-        stop: &engine.0,
-    };
-    let plan = Plan::new(&project, &data, &[]);
-    let mut ledger = Ledger::open(&demo.store).expect("ledger");
-    let report = flow::run(&context, &plan, &mut ledger, |_| {});
+    let report = run_with(&demo, &engine, &engine.0, Limits::default());
     let End::Failed(_, problem) = &report.ends["a"] else {
         panic!("{:?}", report.ends);
     };
@@ -282,19 +289,7 @@ fn a_step_with_a_limit_for_memory_has_a_duckdb_of_its_own() {
             &[("a.sql", "FROM t")],
         );
         let before = sent.load(Ordering::Relaxed);
-        let project = project::load(demo.folder.path()).expect("a valid project");
-        let engine = duck();
-        let data = Data::look(&project, &demo.store, &engine, &approved(), &KEEP_GOING);
-        let context = Context {
-            project: &project,
-            data: &data,
-            store: &demo.store,
-            engine: &engine,
-            stop: &KEEP_GOING,
-        };
-        let plan = Plan::new(&project, &data, &[]);
-        let mut ledger = Ledger::open(&demo.store).expect("ledger");
-        let report = flow::run(&context, &plan, &mut ledger, |_| {});
+        let report = run_with(&demo, &duck(), &KEEP_GOING, Limits::default());
         let is_done = |end: &End| matches!(end, End::Done(_));
         assert!(report.ends.values().all(is_done), "{:?}", report.ends);
         let sent = sent.load(Ordering::Relaxed) - before;
@@ -450,4 +445,35 @@ fn shared_memory_counts_once() {
         "{}",
         ended.errors
     );
+}
+
+#[test]
+fn a_project_can_only_make_the_limits_of_the_user_stricter() {
+    let (yours, theirs) = (
+        "it went over your limit of 1 s.",
+        "it went over the limit of 1 s in cakrawala.toml.",
+    );
+    let step = endless();
+    for (user, project, expected) in [
+        (1, "", yours),
+        (1, "limits = { time = \"1 h\" }", yours),
+        (3600, "limits = { time = \"1 s\" }", theirs),
+    ] {
+        let nodes = format!(
+            "[nodes.x]\ncode = \"x.sql\"\n{project}\n\
+             [nodes.y]\nrun = [{}]\ngives = \"txt\"\n{project}\n",
+            step.run
+        );
+        let demo = Demo::new(&nodes, &[("x.sql", ENDLESS), step.file]);
+        let time = Some(Duration::from_secs(user));
+        let limits = Limits::new(SetBy::User, time, None, None);
+        let report = run_with(&demo, &duck(), &KEEP_GOING, limits);
+        for step in ["x", "y"] {
+            let End::Failed(_, problem) = &report.ends[step] else {
+                panic!("{:?}", report.ends);
+            };
+            let message = format!("node `{step}`: {expected} Its unfinished result was deleted.");
+            assert_eq!(problem.message, message);
+        }
+    }
 }

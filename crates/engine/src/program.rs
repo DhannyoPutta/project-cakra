@@ -134,7 +134,7 @@ impl Program<'_> {
             meter.look()
         });
         let ended = ended.map(|ended| match ended {
-            // It may have hidden that something was refused, or been quick.
+            // It can have been quicker than the looks before.
             Ok(status) => meter.last_look().map(|()| status),
             Err(failure) => {
                 family.end();

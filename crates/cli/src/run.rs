@@ -14,6 +14,7 @@ use cakrawala_engine::duck::Duck;
 use cakrawala_engine::export::{Exported, export};
 use cakrawala_engine::flow::{self, End, Plan, Report};
 use cakrawala_engine::ledger::Ledger;
+use cakrawala_engine::limits::Limits;
 use cakrawala_engine::project::{self, Kind, Project, Replaced, command};
 use cakrawala_engine::run::Context;
 use cakrawala_engine::store::{Draft, Store};
@@ -157,6 +158,7 @@ fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
         store,
         engine: &engine,
         stop: &STOP,
+        limits: Limits::default(),
     };
     let mut progress = Progress::new(&plan);
     let report = flow::run(&context, &plan, &mut ledger, |event| progress.tell(&event));

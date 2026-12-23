@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use cakrawala_engine::flow::{self, Event, Plan};
 use cakrawala_engine::ledger::Ledger;
+use cakrawala_engine::limits::Limits;
 use cakrawala_engine::progress::{Of, Progress};
 use cakrawala_engine::project;
 use cakrawala_engine::recipe::Data;
@@ -24,6 +25,7 @@ fn heard(demo: &Demo) -> Vec<Progress> {
         store: &demo.store,
         engine: &engine,
         stop: &KEEP_GOING,
+        limits: Limits::default(),
     };
     let mut ledger = Ledger::open(&demo.store).expect("ledger");
     let mut all: Vec<Progress> = Vec::new();

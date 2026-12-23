@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use cakrawala_engine::Problem;
 use cakrawala_engine::approval::{Approvals, Approved};
 use cakrawala_engine::duck::Duck;
+use cakrawala_engine::limits::Limits;
 use cakrawala_engine::project::{self, Kind, Node, Project};
 use cakrawala_engine::recipe::{self, Data, Recipes};
 use cakrawala_engine::run::{self, Context, Engine, Failure, Job, Used};
@@ -236,6 +237,7 @@ fn run_node(
         store,
         engine,
         stop,
+        limits: Limits::default(),
     };
     run::node(&context, node, recipes, 1, &Used::default()).map_err(|broken| broken.problem)
 }
