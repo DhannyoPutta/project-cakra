@@ -366,7 +366,10 @@ fn look_at_address(source: &Source, address: &str) -> Result<Table, Failure> {
     };
     let path = quote(address);
     if matches!(source, Source::Parquet(_)) {
-        duckdb.execute_batch("SET parquet_metadata_cache = true;")?;
+        // One answer about the file and one look at its end are enough.
+        duckdb.execute_batch(
+            "SET parquet_metadata_cache = true; SET enable_http_metadata_cache = true;",
+        )?;
         lock(&duckdb, &[path], &[])?;
         let from = format!(
             "read_parquet({}, hive_partitioning = false)",
