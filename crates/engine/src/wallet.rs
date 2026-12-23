@@ -454,9 +454,7 @@ impl Wallet {
         }
         // Without this flag, SQLite would make a new file.
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let db = Connection::open_with_flags(&self.file, flags).map_err(refused)?;
-        db.busy_timeout(PATIENCE).map_err(refused)?;
-        Ok(db)
+        prepared(Connection::open_with_flags(&self.file, flags))
     }
 
     /// The last wallet in the file, whoever it is for.
@@ -487,7 +485,7 @@ impl Wallet {
                 _ => {}
             }
         }
-        let mut db = Connection::open(&self.file).map_err(refused)?;
+        let mut db = prepared(Connection::open(&self.file))?;
         let change = db.transaction().map_err(refused)?;
         change
             .execute_batch(TABLES)
@@ -530,6 +528,17 @@ pub(crate) fn code(home: &Path, project_folder: &Path) -> io::Result<Option<Stri
         )),
         Err(_) => Ok(None),
     }
+}
+
+/// What every connection to the file needs.
+fn prepared(db: rusqlite::Result<Connection>) -> Result<Connection, Refused> {
+    let db = db.map_err(refused)?;
+    db.busy_timeout(PATIENCE).map_err(refused)?;
+    // A change is over when SQLite deletes its journal. With less than `extra`,
+    // that can still be undone by a power cut, and what was taken comes back.
+    db.pragma_update(None, "synchronous", "extra")
+        .map_err(refused)?;
+    Ok(db)
 }
 
 /// Starts a change that others have to wait for, and checks that the file is ours.
@@ -748,6 +757,22 @@ mod tests {
         assert_eq!(wallet.take(&WORK, 1), Err(Refused::Ended));
         let state = wallet.state().expect("a wallet");
         assert_eq!((state.standing, state.data_used), (Standing::Ended, 7));
+    }
+
+    /// Nobody can cut the power in a test, so this looks at the setting. 3 is
+    /// `extra`.
+    #[test]
+    fn every_change_waits_until_the_disk_has_it() {
+        let folder = tempfile::tempdir().expect("folder");
+        let wallet = Wallet::new(&folder.path().join("home"), folder.path()).expect("a project");
+        fs::create_dir_all(wallet.home.join(FOLDER)).expect("folder");
+        for db in [wallet.start_over(), wallet.connect()] {
+            let db = db.expect("a wallet");
+            let set: i64 = db
+                .pragma_query_value(None, "synchronous", |row| row.get(0))
+                .expect("set");
+            assert_eq!(set, 3);
+        }
     }
 
     #[test]
