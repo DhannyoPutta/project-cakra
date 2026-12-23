@@ -172,3 +172,56 @@ impl Run<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spent(note: &Path) -> Spent {
+        let second = Duration::from_secs(1);
+        let usage = Usage {
+            took: second,
+            processor: Some(second),
+            memory: None,
+        };
+        Spent::new(usage, Some(note))
+    }
+
+    /// The code of the step can write anything there.
+    #[test]
+    fn a_note_that_makes_no_sense_does_no_harm() {
+        let folder = tempfile::tempdir().expect("folder");
+        let note = folder.path().join("began");
+        let long = "1".repeat(1_000_000);
+        for text in [
+            "", "1", "x y", "-1 -1", "nan nan", "inf inf", "1e300 1", &long,
+        ] {
+            std::fs::write(&note, text).expect("write");
+            let found = spent(&note);
+            assert_eq!(found.starting, None, "{text:.20}");
+            assert_eq!(found.usage.took, Duration::from_secs(1), "{text:.20}");
+        }
+        // Never more than all of it, and never longer than it took.
+        for text in ["9 0", "9 1e18", "9 99999999999"] {
+            std::fs::write(&note, text).expect("write");
+            let found = spent(&note);
+            assert_eq!(found.starting, Some(Duration::from_secs(1)), "{text}");
+            assert!(found.usage.took <= Duration::from_secs(1), "{text}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_note_that_is_no_file_is_not_opened() {
+        use nix::sys::stat::Mode;
+        let folder = tempfile::tempdir().expect("folder");
+        let note = folder.path().join("began");
+        // Opening a pipe would wait for a writer who never comes.
+        nix::unistd::mkfifo(&note, Mode::S_IRWXU).expect("pipe");
+        assert_eq!(spent(&note).starting, None);
+        std::fs::remove_file(&note).expect("remove");
+        std::fs::write(folder.path().join("other"), "0.5 1").expect("write");
+        std::os::unix::fs::symlink(folder.path().join("other"), &note).expect("link");
+        assert_eq!(spent(&note).starting, None);
+    }
+}
