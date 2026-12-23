@@ -240,6 +240,38 @@ fn what_a_stopped_program_left_next_to_its_input_is_named() {
     assert!(ended.errors.contains("a.half"), "{}", ended.errors);
 }
 
+/// The step that made the input runs again the next time, and this says why.
+#[test]
+fn an_input_that_a_stopped_program_changed_is_named_next_to_the_limit() {
+    let step = script(
+        "case \"$1\" in\n\
+         make) echo 1 > \"$2/a.txt\";;\n\
+         *) if [ -d \"$2\" ]; then echo 2 > \"$2/b.txt\"; else echo 2 > \"$2.more\"; fi; sleep 600;;\n\
+         esac\n",
+        "param($what, $path)\n\
+         if ($what -eq 'make') { '1' | Set-Content \"$path/a.txt\"; exit }\n\
+         if (Test-Path $path -PathType Container) { '2' | Set-Content \"$path/b.txt\" }\n\
+         else { '2' | Set-Content \"$path.more\" }\nStart-Sleep 600\n",
+    );
+    let time = if cfg!(windows) { "5 s" } else { "1 s" };
+    for each in ["", "for_each = \"made\"\n"] {
+        let demo = Demo::new(
+            &format!(
+                "[nodes.made]\n{FREE}run = [{0}, \"make\", \"{{output}}\"]\ngives = \"folder\"\n\
+                 [nodes.x]\n{FREE}run = [{0}, \"use\", \"{{made}}\"]\ninputs = [\"made\"]\n{each}\
+                 gives = \"txt\"\nlimits = {{ time = \"{time}\" }}\n",
+                step.run
+            ),
+            &[step.file],
+        );
+        let ended = run(&demo);
+        let message = format!("\nx: {}\n", TOO_LONG.replace("1 s", time));
+        assert!(ended.errors.contains(&message), "{each}{}", ended.errors);
+        let change = "changed its input `made`; let it work on a copy\n";
+        assert!(ended.errors.contains(change), "{each}{}", ended.errors);
+    }
+}
+
 const BIG_SORT: &str = "SELECT hash(i) AS h, i::VARCHAR AS s FROM range(60000000) t(i) ORDER BY h";
 /// Has to be in memory as a whole.
 const BIG_LIST: &str = "SELECT length(list(i ORDER BY hash(i))) AS n FROM range(100000000) t(i)";

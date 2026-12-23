@@ -178,19 +178,21 @@ impl Run<'_> {
         });
         // Without it, everything else still works.
         let _ = self.keep_logs(&items, draft);
-        let damaged = self.discard_changed(&folder)?;
-        if let Some(name) = damaged {
-            return Err(Failure::new(format!(
+        let damaged = self.discard_changed(&folder)?.map(|name| {
+            format!(
                 "`{}` changed its input `{name}`; let it work on a copy",
                 command.name()
-            )));
-        }
+            )
+        });
 
         // Also after a failure. What a program leaves behind would otherwise be
         // part of the input the next time, without a word.
-        let unchanged = self
-            .folder_is_as_before(input)
-            .and_then(|()| self.files_are_as_in_the_recipe());
+        let unchanged = match &damaged {
+            Some(damaged) => Err(damaged.clone()),
+            None => self
+                .folder_is_as_before(input)
+                .and_then(|()| self.files_are_as_in_the_recipe()),
+        };
 
         let mut done = Vec::new();
         let mut failed = Vec::new();
@@ -217,12 +219,15 @@ impl Run<'_> {
         if failed.is_empty()
             && let Some(mut failure) = ended_early
         {
-            if failure.why != Why::Stopped
-                && let Err(changed) = unchanged
-            {
-                failure.message += &format!("\n{changed}");
-            }
-            return Err(failure);
+            return Err(match (failure.why, unchanged, damaged) {
+                // It says more than that the run was stopped.
+                (Why::Stopped, _, Some(damaged)) => damaged.into(),
+                (Why::Stopped, ..) | (_, Ok(()), _) => failure,
+                (_, Err(changed), _) => {
+                    failure.message += &format!("\n{changed}");
+                    failure
+                }
+            });
         }
         let more = failed.len().saturating_sub(SHOWN);
         let mut message = format!(

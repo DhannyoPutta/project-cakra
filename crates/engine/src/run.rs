@@ -781,11 +781,20 @@ impl<'a> Run<'a> {
         }
         // Also after a failure, because the damage is done either way.
         let damaged = self.discard_changed(saved)?;
-        ended?;
-        if let Some(input) = damaged {
-            return Err(Failure::new(format!(
-                "`{name}` changed its input `{input}`, so the result was not saved; let it work on a copy"
-            )));
+        match (ended, damaged) {
+            (Ok(()), None) => {}
+            (Ok(()), Some(input)) => {
+                return Err(Failure::new(format!(
+                    "`{name}` changed its input `{input}`, so the result was not saved; let it work on a copy"
+                )));
+            }
+            // Otherwise nobody would know why the step that made it runs again.
+            (Err(mut failure), Some(input)) if failure.why != Why::Stopped => {
+                failure.message +=
+                    &format!("\n`{name}` changed its input `{input}`; let it work on a copy");
+                return Err(failure);
+            }
+            (Err(failure), _) => return Err(failure),
         }
 
         for (output, kind) in &command.gives {

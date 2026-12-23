@@ -359,7 +359,7 @@ fn a_step_cannot_change_the_result_of_another() {
          else { '2' | Set-Content \"$folder/b.txt\" }\n\
          if ($what -eq 'fail') { exit 1 }\n",
     );
-    for (what, expected) in [("add", "changed its input `made`"), ("fail", "it failed")] {
+    for (what, expected) in [("add", ""), ("fail", "it failed")] {
         let demo = Demo::new(
             &format!(
                 "[nodes.made]\n{FREE}run = [{0}, \"make\", \"{{output}}\"]\ngives = \"folder\"\n\
@@ -370,6 +370,7 @@ fn a_step_cannot_change_the_result_of_another() {
         );
         let problem = demo.run(&duck()).expect_err(what).to_string();
         assert!(problem.contains(expected), "{problem}");
+        assert!(problem.contains("changed its input `made`"), "{problem}");
         // The damaged result is gone, so its step runs again.
         assert_eq!(results(&demo), 0, "{what}");
         assert!(keys(&demo, "next").is_err());
