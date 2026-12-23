@@ -89,29 +89,32 @@ const NAMESPACES: &[libc::c_int] = &[
     libc::CLONE_NEWCGROUP,
 ];
 
-/// From now on for this process and everything it becomes or starts.
-pub(super) fn limit(network: bool) -> Result<(), Box<dyn Error>> {
+/// From now on for this process and everything it becomes or starts. Unix sockets
+/// are how programs on one computer talk. They may only be allowed if nobody
+/// outside can be reached with them.
+pub(super) fn limit(network: bool, unix_sockets: bool) -> Result<(), Box<dyn Error>> {
     refuse_second_numbers()?;
     let absent = ABSENT.iter().map(|call| (*call, Vec::new())).collect();
     apply(absent, libc::ENOSYS)?;
-    apply(refused(network)?, libc::EPERM)
+    apply(refused(network, unix_sockets)?, libc::EPERM)
 }
 
 type Rules = BTreeMap<libc::c_long, Vec<SeccompRule>>;
 
 /// A call is refused if one of its rules fits, or if it has none.
-fn refused(network: bool) -> Result<Rules, Box<dyn Error>> {
+fn refused(network: bool, unix_sockets: bool) -> Result<Rules, Box<dyn Error>> {
     let mut rules: Rules = REFUSED.iter().map(|call| (*call, Vec::new())).collect();
     let is = |argument, op, value: libc::c_int| {
         If::new(argument, Dword, op, u64::from(value.cast_unsigned()))
     };
 
-    // With permission only the internet, because behind a Unix socket sits for
-    // example Docker, and whoever reaches Docker can become root.
-    let families: &[libc::c_int] = match network {
-        true => &[libc::AF_INET, libc::AF_INET6, libc::AF_NETLINK],
-        false => &[],
-    };
+    let mut families = Vec::new();
+    if network {
+        families.extend([libc::AF_INET, libc::AF_INET6, libc::AF_NETLINK]);
+    }
+    if unix_sockets {
+        families.push(libc::AF_UNIX);
+    }
     let others: Vec<If> = families
         .iter()
         .map(|family| is(0, Op::Ne, *family))
@@ -124,11 +127,11 @@ fn refused(network: bool) -> Result<Rules, Box<dyn Error>> {
 
     // Two ends that are connected to each other, which programs use inside
     // themselves. The datagram kind can still be pointed at somebody else.
-    let pairs = [
-        is(0, Op::Ne, libc::AF_UNIX),
-        is(1, Op::MaskedEq(0xf), libc::SOCK_DGRAM),
-        is(1, Op::MaskedEq(0xf), libc::SOCK_RAW),
-    ];
+    let mut pairs = vec![is(0, Op::Ne, libc::AF_UNIX)];
+    if !unix_sockets {
+        pairs.push(is(1, Op::MaskedEq(0xf), libc::SOCK_DGRAM));
+        pairs.push(is(1, Op::MaskedEq(0xf), libc::SOCK_RAW));
+    }
     rules.insert(libc::SYS_socketpair, any_of(pairs)?);
 
     let namespaces = NAMESPACES.iter().map(|kind| {

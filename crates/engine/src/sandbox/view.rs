@@ -1,0 +1,163 @@
+//! Wall 3: a view of the computer in which only the allowed files exist. It needs
+//! "user namespaces", which some systems keep from ordinary programs, such as
+//! Ubuntu and Docker.
+
+use std::fmt::Display;
+use std::fs;
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
+
+use nix::mount::{MntFlags, MsFlags, mount, umount2};
+use nix::sched::{CloneFlags, unshare};
+use nix::sys::statvfs::{FsFlags, statvfs};
+use nix::unistd::{getgid, getuid, pivot_root};
+
+const NONE: Option<&str> = None;
+
+/// While the view is built, `OLD` is the computer as it was.
+const OLD: &str = "/old";
+const NEW: &str = "/new";
+
+/// Something that also exists in the view, at the same path.
+pub(super) struct Place {
+    pub path: PathBuf,
+    /// For what belongs to the user. Otherwise a program could still change its
+    /// rights and dates.
+    pub read_only: bool,
+}
+
+/// Moves this process there. Places that do not exist are left out.
+pub(super) fn enter(mut places: Vec<Place>, network: bool) -> Result<(), String> {
+    let here = std::env::current_dir().map_err(|error| format!("the current folder: {error}"))?;
+    become_owner(network)?;
+    make_room()?;
+    // Outer folders first, or they would cover the inner ones.
+    places.sort_by(|a, b| a.path.cmp(&b.path));
+    for place in &places {
+        show(place).map_err(at(&place.path))?;
+    }
+    // Shared memory of its own, and names that programs expect.
+    let memory = inside(NEW, "/dev/shm");
+    fs::create_dir_all(&memory).map_err(at(&memory))?;
+    empty(&memory, "mode=1777")?;
+    for (name, to) in [
+        ("fd", "/proc/self/fd"),
+        ("stdin", "/proc/self/fd/0"),
+        ("stdout", "/proc/self/fd/1"),
+        ("stderr", "/proc/self/fd/2"),
+    ] {
+        let name = inside(NEW, "/dev").join(name);
+        if fs::symlink_metadata(&name).is_err() {
+            symlink(to, &name).map_err(at(&name))?;
+        }
+    }
+    // Where the program starts exists too, but can be empty.
+    let start = inside(NEW, &here);
+    fs::create_dir_all(&start).map_err(at(&start))?;
+    leave_old()?;
+    std::env::set_current_dir(&here).map_err(at(&here))
+}
+
+/// Only the owner of a namespace may build a view. The user stays the same.
+fn become_owner(network: bool) -> Result<(), String> {
+    let (user, group) = (getuid(), getgid());
+    let mut parts = CloneFlags::CLONE_NEWUSER | CloneFlags::CLONE_NEWNS | CloneFlags::CLONE_NEWIPC;
+    if !network {
+        parts |= CloneFlags::CLONE_NEWNET;
+    }
+    unshare(parts).map_err(|error| format!("a new namespace: {error}"))?;
+    // Linux wants the groups fixed first.
+    for (file, text) in [
+        ("/proc/self/setgroups", "deny".to_owned()),
+        ("/proc/self/uid_map", format!("{user} {user} 1")),
+        ("/proc/self/gid_map", format!("{group} {group} 1")),
+    ] {
+        fs::write(file, text).map_err(at(file))?;
+    }
+    Ok(())
+}
+
+/// An empty root with `OLD` and `NEW` in it.
+fn make_room() -> Result<(), String> {
+    // Nothing from here on may show up outside.
+    let private = MsFlags::MS_REC | MsFlags::MS_PRIVATE;
+    mount(NONE, "/", NONE, private, NONE).map_err(at("/"))?;
+    empty(Path::new("/tmp"), "mode=0755")?;
+    for name in [OLD, NEW] {
+        let path = inside("/tmp", name);
+        fs::create_dir(&path).map_err(at(&path))?;
+    }
+    pivot_root("/tmp", &inside("/tmp", OLD)).map_err(at("/tmp"))?;
+    std::env::set_current_dir("/").map_err(at("/"))?;
+    // It has to be a mount of its own to become the root later.
+    bind(Path::new(NEW), Path::new(NEW)).map_err(at(NEW))
+}
+
+fn leave_old() -> Result<(), String> {
+    umount2(OLD, MntFlags::MNT_DETACH).map_err(at(OLD))?;
+    std::env::set_current_dir(NEW).map_err(at(NEW))?;
+    // Both at the same place: the old root ends up on top, and is taken off.
+    pivot_root(".", ".").map_err(at(NEW))?;
+    umount2(".", MntFlags::MNT_DETACH).map_err(at(NEW))
+}
+
+fn show(place: &Place) -> std::io::Result<()> {
+    let (from, to) = (inside(OLD, &place.path), inside(NEW, &place.path));
+    let Ok(found) = fs::symlink_metadata(&from) else {
+        return Ok(());
+    };
+    if let Some(parent) = to.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let is_there = fs::symlink_metadata(&to).is_ok();
+    if found.is_symlink() {
+        // `/bin` is often a link to `/usr/bin`.
+        return match is_there {
+            true => Ok(()),
+            false => symlink(fs::read_link(&from)?, &to),
+        };
+    }
+    if !is_there {
+        match found.is_dir() {
+            true => fs::create_dir(&to)?,
+            false => fs::write(&to, "")?,
+        }
+    }
+    bind(&from, &to)?;
+    if place.read_only {
+        // Linux refuses to lose limits that the place already has.
+        let old = statvfs(&to)?.flags();
+        let mut flags = MsFlags::MS_BIND | MsFlags::MS_REMOUNT | MsFlags::MS_RDONLY;
+        flags |= MsFlags::MS_NOSUID | MsFlags::MS_NODEV;
+        if old.contains(FsFlags::ST_NOEXEC) {
+            flags |= MsFlags::MS_NOEXEC;
+        }
+        mount(NONE, &to, NONE, flags, NONE)?;
+    }
+    Ok(())
+}
+
+fn bind(from: &Path, to: &Path) -> nix::Result<()> {
+    mount(
+        Some(from),
+        to,
+        NONE,
+        MsFlags::MS_BIND | MsFlags::MS_REC,
+        NONE,
+    )
+}
+
+/// A new and empty folder that is only in memory.
+fn empty(path: &Path, mode: &str) -> Result<(), String> {
+    let flags = MsFlags::MS_NOSUID | MsFlags::MS_NODEV;
+    mount(Some("tmpfs"), path, Some("tmpfs"), flags, Some(mode)).map_err(at(path))
+}
+
+fn inside(root: &str, path: impl AsRef<Path>) -> PathBuf {
+    let path = path.as_ref();
+    Path::new(root).join(path.strip_prefix("/").unwrap_or(path))
+}
+
+fn at<E: Display>(path: impl AsRef<Path>) -> impl Fn(E) -> String {
+    move |error| format!("`{}`: {error}", path.as_ref().display())
+}

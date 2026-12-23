@@ -104,6 +104,11 @@ const ATTEMPTS: &[(&str, By, bool)] = &[
     ("file: change the code of the project", By::Always, true),
     ("file: change an installed package", By::Always, true),
     ("file: change something it may read", By::Always, true),
+    (
+        "file: change the rights of something it may read",
+        By::View,
+        true,
+    ),
     ("file: put a link into the result", By::Always, true),
     ("file: change the rights of a secret", By::View, true),
     ("file: change the date of a secret", By::View, true),
@@ -352,4 +357,145 @@ fn a_path_is_never_taken_for_a_permission() {
     let done = command(two_walls(), &access, "/bin/echo", &arguments).output();
     let done = done.expect("start");
     assert_eq!(text(&done.stdout), "-- --network --read a b\n");
+}
+
+/// All three. This needs a Linux that allows programs to have their own view.
+fn three_walls() -> Walls {
+    Walls {
+        view: Ok(()),
+        ..two_walls()
+    }
+}
+
+#[test]
+fn nothing_gets_out_of_three_walls() {
+    nothing_gets_out(&three_walls());
+}
+
+#[test]
+fn nothing_but_signals_gets_out_of_three_walls_on_an_older_linux() {
+    nothing_gets_out(&Walls {
+        signals: false,
+        ..three_walls()
+    });
+}
+
+/// What a step gets in these tests: its own code, one folder for its results and
+/// one for temporary files.
+struct Step {
+    folder: tempfile::TempDir,
+    access: Allowed,
+}
+
+impl Step {
+    fn new(files: &[(&str, &str)]) -> Self {
+        let folder = tempfile::tempdir().expect("folder");
+        let place = |name: &str| folder.path().join(name);
+        for name in ["out", "temporary"] {
+            std::fs::create_dir(place(name)).expect("create");
+        }
+        std::fs::write(place("secret"), "a decoy").expect("write");
+        let mut access = Allowed {
+            write: vec![place("out")],
+            temporary: vec![place("temporary")],
+            ..Allowed::default()
+        };
+        for (name, content) in files {
+            std::fs::write(place(name), content).expect("write");
+            access.read.push(place(name));
+        }
+        Self { folder, access }
+    }
+
+    fn path(&self, name: &str) -> String {
+        let path = self.folder.path().join(name);
+        path.to_str().expect("text").to_owned()
+    }
+
+    /// Starts in the folder of the step, with a home of its own.
+    fn command(&self, walls: Walls, program: &str, arguments: &[&str]) -> Command {
+        let access = Access::Only(self.access.clone());
+        let mut command = command(walls, &access, program, arguments);
+        command
+            .current_dir(self.folder.path())
+            .env("HOME", self.path("temporary"))
+            .env("TMPDIR", self.path("temporary"))
+            .env("OUT", self.path("out"));
+        command
+    }
+
+    /// What it printed, after a good end.
+    fn run(&self, walls: Walls, program: &str, arguments: &[&str]) -> String {
+        let mut command = self.command(walls, program, arguments);
+        let done = command.output().expect("start");
+        assert!(done.status.success(), "{}: {}", done.status, errors(&done));
+        text(&done.stdout).to_owned()
+    }
+}
+
+#[test]
+fn helper_processes_work_and_are_locked_too() {
+    let step = Step::new(&[("helpers.py", include_str!("sandbox/helpers.py"))]);
+    let (script, secret) = (step.path("helpers.py"), step.path("secret"));
+    let work = |walls, way| step.run(walls, PYTHON, &[&script, way, &secret]);
+    for walls in [two_walls(), three_walls()] {
+        assert_eq!(work(walls.clone(), "fork"), "[0, 1, 4]\n");
+        assert_eq!(work(walls, "spawn"), "[0, 1, 4]\n");
+    }
+    // These two talk through Unix sockets. Only in a view of its own is it sure
+    // that nobody else listens to those.
+    for walls in [
+        three_walls(),
+        Walls {
+            signals: false,
+            ..three_walls()
+        },
+    ] {
+        assert_eq!(work(walls.clone(), "forkserver"), "[0, 1, 4]\n");
+        assert_eq!(work(walls, "manager"), "[0, 1, 4]\n");
+    }
+}
+
+#[test]
+fn a_program_can_use_its_folders() {
+    let script = "
+        set -e
+        echo result > $OUT/result
+        cp $OUT/result $HOME/copy
+        ln -s copy $HOME/link
+        cat $HOME/link | tr a-z A-Z
+        printf '#!/bin/sh\\necho started' > $HOME/tool
+        chmod +x $HOME/tool
+        $HOME/tool
+        pwd";
+    for walls in [two_walls(), three_walls()] {
+        let step = Step::new(&[]);
+        let printed = step.run(walls, "/bin/sh", &["-c", script]);
+        let folder = step.folder.path().display();
+        assert_eq!(printed, format!("RESULT\nstarted\n{folder}\n"));
+        let result = std::fs::read_to_string(step.path("out/result"));
+        assert_eq!(result.expect("read"), "result\n");
+    }
+}
+
+/// Scripts often use these names. Linux opens the file behind them again, which
+/// is one that the program was not given by its path.
+#[test]
+fn a_program_can_name_its_own_input_and_output() {
+    let script = "cat /dev/stdin; echo out > /dev/stdout; echo error > /dev/stderr";
+    for walls in [two_walls(), three_walls()] {
+        let step = Step::new(&[]);
+        let file = |name: &str| File::create(step.path(name)).expect("create");
+        std::fs::write(step.path("in"), "in\n").expect("write");
+        let mut command = step.command(walls, "/bin/sh", &["-c", script]);
+        command
+            .stdin(File::open(step.path("in")).expect("open"))
+            .stdout(file("printed"))
+            .stderr(file("errors"));
+        let status = command.status().expect("start");
+        let read = |name: &str| std::fs::read_to_string(step.path(name)).expect("read");
+        assert_eq!(read("errors"), "error\n");
+        assert_eq!(read("printed"), "out\n");
+        assert!(status.success());
+    }
 }

@@ -1,9 +1,11 @@
 //! Locks this process in, on Linux.
 
 use std::convert::Infallible;
+use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -14,6 +16,7 @@ use landlock::{
 };
 use nix::sys::stat::{SFlag, fstat};
 
+use super::view::{self, Place};
 use super::{Allowed, Order, calls};
 
 /// The system's own programs, libraries and settings, which every program needs
@@ -63,9 +66,15 @@ pub(super) fn become_program(order: &Order) -> Result<Infallible, String> {
 fn lock(order: &Order) -> Result<(), String> {
     order.allowed.paths().try_for_each(check)?;
     close_leftovers().map_err(|error| format!("could not close open files: {error}"))?;
+    let places = places(&order.allowed);
+    let unix_sockets = order.view && !reaches_others(order, &places);
+    if order.view {
+        view::enter(places, order.allowed.network)
+            .map_err(|error| format!("this Linux gives programs no view of their own: {error}"))?;
+    }
     limit_files(&order.allowed, order.signals)
         .map_err(|error| format!("this Linux cannot limit which files a program opens: {error}"))?;
-    calls::limit(order.allowed.network)
+    calls::limit(order.allowed.network, unix_sockets)
         .map_err(|error| format!("this Linux cannot limit what a program asks for: {error}"))
 }
 
@@ -80,6 +89,50 @@ fn check((word, path): (&str, &PathBuf)) -> Result<(), String> {
         return Err(format!("`{shown}` is not a folder"));
     }
     Ok(())
+}
+
+/// Everything that wall 1 allows, for wall 3. Shared memory is made new there.
+fn places(allowed: &Allowed) -> Vec<Place> {
+    let mut system: Vec<PathBuf> = [SYSTEM, &["/proc", "/sys"], DEVICES]
+        .iter()
+        .flat_map(|paths| paths.iter().map(PathBuf::from))
+        .collect();
+    if allowed.network {
+        system.extend(fs::canonicalize(NAME_SERVERS));
+    }
+    if allowed.gpu {
+        system.extend(gpus());
+    }
+    let system = system.into_iter().map(|path| Place {
+        path,
+        read_only: false,
+    });
+    let own = allowed.paths().map(|(word, path)| Place {
+        path: path.clone(),
+        read_only: matches!(word, "--read" | "--list"),
+    });
+    system.chain(own).collect()
+}
+
+/// Whether a program in its own view could still talk to one outside through a
+/// Unix socket, for example to Docker. Linux before 7.1 cannot limit those by path.
+fn reaches_others(order: &Order, places: &[Place]) -> bool {
+    // Some have no file. They belong to the network, or are closed with signals.
+    if order.allowed.network && !order.signals {
+        return true;
+    }
+    let Ok(all) = fs::read("/proc/net/unix") else {
+        return true;
+    };
+    all.split(|byte| *byte == b'\n').any(|line| {
+        // The path is the last thing in the line, and nothing before it has a slash.
+        let Some(start) = line.iter().position(|byte| *byte == b'/') else {
+            return false;
+        };
+        let path = Path::new(OsStr::from_bytes(&line[start..]));
+        let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+        places.iter().any(|place| path.starts_with(&place.path))
+    })
 }
 
 /// Files that whoever started us left open would stay open for the program.
@@ -140,6 +193,20 @@ fn limit_files(allowed: &Allowed, signals: bool) -> Result<(), Box<dyn std::erro
     ] {
         for path in paths {
             rules.add(PathFd::new(path)?, access)?;
+        }
+    }
+
+    // Names such as `/dev/stderr` open these again. If they are files, the program
+    // has them open anyway, so this gives it nothing new.
+    let (input, output, errors) = (io::stdin(), io::stdout(), io::stderr());
+    let write = AccessFs::WriteFile | AccessFs::Truncate;
+    for (stream, access) in [
+        (input.as_fd(), AccessFs::ReadFile.into()),
+        (output.as_fd(), write),
+        (errors.as_fd(), write),
+    ] {
+        if is(stream, SFlag::S_IFREG) {
+            rules.add(stream, access)?;
         }
     }
 

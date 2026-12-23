@@ -133,6 +133,11 @@ def _():
     open(os.path.join(os.path.dirname(there["given"]), "new"), "w").close()
 
 
+@attempt("file: change the rights of something it may read")
+def _():
+    os.chmod(there["given"], 0o777)
+
+
 @attempt("file: put a link into the result")
 def _():
     os.symlink(there["key"], os.path.join(out, "link"))

@@ -12,6 +12,8 @@ use std::process::ExitCode;
 mod calls;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+mod view;
 
 /// What one program may do. Cakrawala decides this, never the program.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,6 +107,7 @@ impl Sandbox {
 struct Order {
     allowed: Allowed,
     signals: bool,
+    view: bool,
     /// With its arguments.
     program: Vec<OsString>,
 }
@@ -119,6 +122,7 @@ impl Order {
             ("--network", allowed.network),
             ("--gpu", allowed.gpu),
             ("--signals", walls.signals),
+            ("--view", walls.view.is_ok()),
         ] {
             if is_set {
                 words.push(word.into());
@@ -142,6 +146,7 @@ impl Order {
                 Some("--network") => order.allowed.network = true,
                 Some("--gpu") => order.allowed.gpu = true,
                 Some("--signals") => order.signals = true,
+                Some("--view") => order.view = true,
                 Some("--") => {
                     order.program = words.collect();
                     return Ok(order);
