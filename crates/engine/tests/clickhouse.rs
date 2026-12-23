@@ -342,6 +342,10 @@ fn estimates(server: &Server) {
     let narrow = estimate("SELECT sum(amount) AS a FROM orders").expect("estimate");
     let wide = estimate("SELECT * FROM orders").expect("estimate");
     assert!(narrow.bytes < wide.bytes);
+    // A step inside another one, as Cakrawala sends it.
+    let inside = "WITH \"sums\" AS (\nSELECT sum(amount) AS a FROM orders\n)\n\
+                  SELECT * FROM (\nSELECT a FROM sums\n) AS result";
+    assert_eq!(estimate(inside).expect("estimate").bytes, narrow.bytes);
     assert_eq!(estimate("SELECT 1"), None);
 }
 

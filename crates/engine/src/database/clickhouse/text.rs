@@ -584,7 +584,75 @@ pub(super) fn has_star(tokens: &[Token]) -> bool {
             Kind::Name(_) | Kind::Text => true,
             Kind::Sign(sign) => b"([{-".contains(sign),
         });
-        !(ends_a_value && begins_a_value)
+        !(ends_a_value && begins_a_value) && !passes_on(tokens, at)
+    })
+}
+
+/// Whether the `*` at this place only takes what a query inside this one has
+/// picked: `SELECT * FROM (SELECT ...)`, or a name from `WITH`. No if in doubt.
+fn passes_on(tokens: &[Token], star: usize) -> bool {
+    let is_whole = |at: usize| tokens[at].is_any_word(&["select", "distinct"]);
+    if !star.checked_sub(1).is_some_and(is_whole)
+        || !tokens.get(star + 1).is_some_and(|t| t.is_word("from"))
+    {
+        return false;
+    }
+    let source = star + 2;
+    let mut at = match tokens.get(source) {
+        Some(token) if token.is_sign(b'(') => match closing(tokens, source) {
+            Some(end) => end + 1,
+            None => return false,
+        },
+        Some(token) if token.name().is_some_and(|name| is_made(tokens, star, name)) => source + 1,
+        _ => return false,
+    };
+    // Its own name can follow. After a comma, there would be a second source.
+    let is_word = |at: usize| tokens.get(at).is_some_and(|token| token.name().is_some());
+    if tokens.get(at).is_some_and(|token| token.is_word("as")) {
+        at += 1;
+    }
+    if is_word(at) {
+        at += 1;
+    }
+    if !is_word(at) && tokens.get(at).is_some_and(|token| !token.is_sign(b')')) {
+        return false;
+    }
+    // The same for a join, wherever it is. The word before could be one too.
+    let end = tokens.len();
+    let mut at = at - 1;
+    while at < end && !tokens[at].is_sign(b')') {
+        if tokens[at].is_word("join") {
+            return false;
+        }
+        at = match tokens[at].is_sign(b'(') {
+            true => closing(tokens, at).unwrap_or(end),
+            false => at,
+        } + 1;
+    }
+    true
+}
+
+/// Whether `WITH name AS (...)` ended before this place. Inside of it, the same
+/// name means a table of the database.
+fn is_made(tokens: &[Token], place: usize, name: &str) -> bool {
+    (0..place).any(|at| {
+        tokens[at].name() == Some(name)
+            && tokens[at + 1].is_word("as")
+            && tokens[at + 2].is_sign(b'(')
+            && closing(tokens, at + 2).is_some_and(|end| end < place)
+    })
+}
+
+/// The bracket that closes the one at this place.
+fn closing(tokens: &[Token], open: usize) -> Option<usize> {
+    let mut depth = 0;
+    (open..tokens.len()).find(|at| {
+        match tokens[*at].kind {
+            Kind::Sign(b'(') => depth += 1,
+            Kind::Sign(b')') => depth -= 1,
+            _ => {}
+        }
+        depth == 0
     })
 }
 
@@ -752,12 +820,29 @@ mod tests {
             "SELECT DISTINCT ON (a) * FROM t",
             "SELECT COLUMNS('a') FROM t",
             "FROM t SELECT *",
+            "SELECT * FROM (SELECT * FROM t)",
+            "SELECT * FROM (SELECT a FROM t) AS x JOIN u USING (a)",
+            "SELECT * FROM (SELECT a FROM t) JOIN u USING (a)",
+            "SELECT * FROM (SELECT a FROM t) AS x LEFT JOIN (SELECT b FROM t) AS y ON a = b",
+            "SELECT * FROM (SELECT a FROM t) AS x, u",
+            "SELECT * FROM (SELECT a FROM t), u",
+            "SELECT u.*, x.a FROM (SELECT a FROM t) AS x, u",
+            "WITH x AS (SELECT a FROM t) SELECT * FROM x, u",
+            "WITH x AS (SELECT a FROM t) SELECT * FROM x.t",
+            "WITH x AS (SELECT * FROM x) SELECT a FROM x",
+            "SELECT * FROM x",
         ] {
             assert!(star(sql), "{sql}");
         }
         for sql in [
             "SELECT count(*) FROM t",
             "SELECT a * b, 2 * (a), (a) * -1, `a` * `b` FROM t",
+            // What is inside has picked the columns.
+            "SELECT * FROM (SELECT a FROM t) AS result",
+            "SELECT DISTINCT * FROM (SELECT a FROM t) WHERE a IN (1, 2) ORDER BY a, b",
+            "(SELECT * FROM (SELECT a FROM t))",
+            "WITH \"x\" AS (SELECT a FROM t) SELECT * FROM x WHERE a = 1 LIMIT 5",
+            "WITH x AS (SELECT a FROM x) SELECT * FROM (SELECT * FROM x AS y) AS result",
         ] {
             assert!(!star(sql), "{sql}");
         }
