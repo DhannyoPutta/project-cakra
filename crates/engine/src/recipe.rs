@@ -318,7 +318,9 @@ fn with_inputs(
                     reason: "it can differ between runs and has no saved result yet".to_owned(),
                 }));
             };
-            value = kind.file_name(&result.identity);
+            // A value and a `txt` file can hold the same, but reach a program in
+            // different ways.
+            value = format!("{}: {}", String::from(kind.clone()), result.identity);
         }
         recipe.add(&format!("input {}", input.name), value);
         if matches!(&node.kind, Kind::Command(command) if command.converts(&input.name, kind)) {

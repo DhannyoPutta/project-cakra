@@ -447,3 +447,23 @@ fn the_stores_example_runs() {
         ]
     );
 }
+
+/// `{first}` is the text of a value, but the path of a file.
+#[test]
+fn a_result_of_another_type_makes_the_next_step_run_again() {
+    let step = script("echo \"${1:-abc}\"\n", "param($text = 'abc')\n$text\n");
+    let nodes = |gives: &str| {
+        format!(
+            "[nodes.first]\nrun = [{0}]\ngives = \"{gives}\"\n\
+             [nodes.next]\nrun = [{0}, \"{{first}}\"]\ninputs = [\"first\"]\ngives = \"txt\"\n",
+            step.run
+        )
+    };
+    let demo = Demo::new(&nodes("value"), &[step.file]);
+    demo.run(&duck()).expect("it runs");
+    let before = keys(&demo, "next").expect("a key");
+    let header = "[project]\nname = \"demo\"\nformat = 1\n";
+    demo.write("cakrawala.toml", &format!("{header}{}", nodes("txt")));
+    demo.run(&duck()).expect("it runs");
+    assert_ne!(keys(&demo, "next"), Ok(before));
+}
