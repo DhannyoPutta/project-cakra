@@ -56,3 +56,7 @@ unwrap_used = "warn"
 
 [profile.dev]
 debug = "line-tables-only"
+
+# Nobody looks into the libraries, and without this every build is a third slower.
+[profile.dev.package."*"]
+debug = false
