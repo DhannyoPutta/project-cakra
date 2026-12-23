@@ -243,6 +243,7 @@ fn uv(
         stdout: Some(&printed),
         log: &output.path().join("log"),
         watched: None,
+        usage: None,
     }
     .run(&Budget::without_limits(stop))
     .map_err(|failure| {

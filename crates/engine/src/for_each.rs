@@ -5,13 +5,14 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::thread;
 
 use crate::command::{Command, TABLE_FORMATS, Type};
 use crate::files::{self, Belongs, Look, Tree};
 use crate::limits::Limits;
+use crate::measure::Spent;
 use crate::project::{Input, Node, Project};
 use crate::recipe::{self, Data, Key, Recipe};
 use crate::run::{Failure, Format, Given, Job, JobInput, Run, SavedInput, Source, Why, read_value};
@@ -90,6 +91,7 @@ impl Run<'_> {
         // They were fetched just now, once for all files.
         self.data_is_as_in_the_recipe(recipe::is_remote)?;
         let saved = self.saved_inputs(Some(input), draft)?;
+        let load = self.load(&given, &saved, Some(input));
         // The folder itself is looked at once at the end, because it can be long.
         let folder = self.saved_inputs(None, draft)?;
 
@@ -112,7 +114,14 @@ impl Run<'_> {
                 let is_known = matches!(known, Ok(Some(_)));
                 let result = match known {
                     Ok(Some(saved)) => Ok(saved),
-                    Ok(None) => self.one(command, input, item, &given, &shared, &saved),
+                    Ok(None) => {
+                        let spent = OnceLock::new();
+                        let one = self.one(command, input, item, &given, &shared, &saved, &spent);
+                        let load = load.with_file(&item.look);
+                        let file = Some(item.recipe.key().to_string());
+                        self.note(file, load, spent, &command.gives, one.as_ref());
+                        one
+                    }
                     Err(message) => Err(message.into()),
                 };
                 self.used.watch.file_ended(is_known);
@@ -320,6 +329,7 @@ impl Run<'_> {
         Ok(saved)
     }
 
+    #[expect(clippy::too_many_arguments, reason = "all of it is ready before")]
     fn one(
         &self,
         command: &Command,
@@ -328,6 +338,7 @@ impl Run<'_> {
         given: &Given,
         shared: &[Shared],
         saved: &[SavedInput<'_>],
+        spent: &OnceLock<Spent>,
     ) -> Result<Saved, Failure> {
         let mut given = given.clone();
         given.may_read(&item.path)?;
@@ -337,7 +348,7 @@ impl Run<'_> {
             given.stdin = Some(item.path.clone());
         }
         let draft = self.draft()?;
-        let ended = self.command(command, given, saved, &draft);
+        let ended = self.command(command, given, saved, &draft, spent);
         let _ = std::fs::rename(draft.file("log"), &item.log);
         ended?;
 

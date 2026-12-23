@@ -5,6 +5,7 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
+use std::sync::OnceLock;
 use std::thread;
 use std::time::Duration;
 
@@ -14,7 +15,7 @@ use crate::budget::Budget;
 use crate::minder::Group;
 use crate::progress::{Eyes, Watch};
 use crate::run::Failure;
-use crate::usage::Family;
+use crate::usage::{Family, Gauge, Usage};
 
 /// The environment variables a command gets. Passwords and tokens that happen
 /// to be set stay out, and a result cannot quietly depend on anything else.
@@ -96,6 +97,8 @@ pub struct Program<'a> {
     pub log: &'a Path,
     /// Where to say how far it is.
     pub watched: Option<Watched<'a>>,
+    /// Where to note what it used, also if it fails or is stopped.
+    pub usage: Option<&'a OnceLock<Usage>>,
 }
 
 pub struct Watched<'a> {
@@ -130,12 +133,19 @@ impl Program<'_> {
         group.started(program);
         let family = Family::new(&group, &*child);
         let mut meter = budget.meter(&family, self.log.parent());
-        let ended = wait(&mut *child, budget, &mut || {
+        let mut gauge = Gauge::new(&family, program, self.usage.is_some());
+        let ended = wait(&mut *child, budget, &mut gauge, &mut || {
             if let Some(eyes) = &mut eyes {
                 eyes.look(program);
             }
             meter.look()
         });
+        if let Some(place) = self.usage {
+            let _ = place.set(match &ended {
+                Ok(Err(_)) => gauge.so_far(),
+                _ => gauge.at_the_end(),
+            });
+        }
         let ended = ended.map(|ended| match ended {
             // It can have been quicker than the looks before.
             Ok(status) => meter.last_look().map(|()| status),
@@ -224,13 +234,17 @@ fn passed_on(name: &str) -> Option<OsString> {
 fn wait(
     child: &mut dyn ChildWrapper,
     budget: &Budget<'_>,
+    gauge: &mut Gauge<'_>,
     look: &mut dyn FnMut() -> Result<(), Failure>,
 ) -> io::Result<Result<ExitStatus, Failure>> {
     loop {
         // The inner one is the program without the others it started.
-        if let Some(status) = child.inner_mut().try_wait()? {
+        if gauge.may_ask()
+            && let Some(status) = child.inner_mut().try_wait()?
+        {
             return Ok(Ok(status));
         }
+        gauge.look();
         if let Err(failure) = budget.check().and_then(|()| look()) {
             return Ok(Err(failure));
         }

@@ -1,0 +1,174 @@
+//! Puts together what one run of a program really used: the work, the memory, and
+//! the data that went in and came out. Only notes it. A step never fails because
+//! something could not be measured.
+
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
+use std::sync::OnceLock;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use crate::command::Type;
+use crate::files::{self, Look};
+use crate::ledger::{Ended, Measurement};
+use crate::run::{Failure, Given, Run, SavedInput, Why};
+use crate::store::Saved;
+use crate::tally::{Tally, tally};
+use crate::usage::Usage;
+
+/// The file in which a Python step notes that its own work begins now. It is in the
+/// home of the step, because the sandbox lets it write there.
+pub(crate) const BEGAN: &str = "home/step.began";
+
+/// The data that goes into one run of a program.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Load {
+    /// Of all tables, if there are any and all could be counted.
+    tables: Option<Counted>,
+    /// The size of every input as it is kept, before it is written out for the
+    /// program.
+    bytes: Option<u64>,
+}
+
+impl Load {
+    /// The same with one file of a folder.
+    pub fn with_file(self, file: &Look) -> Self {
+        let bytes = self.bytes.map(|bytes| bytes + file.bytes());
+        Self { bytes, ..self }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Counted {
+    rows: u64,
+    values: u64,
+}
+
+fn count(tables: impl Iterator<Item = Option<Tally>>) -> Option<Counted> {
+    let add = |sum: Counted, one: Option<Tally>| {
+        let Tally { rows, columns } = one?;
+        Some(Counted {
+            rows: sum.rows.checked_add(rows)?,
+            values: sum.values.checked_add(rows.checked_mul(columns)?)?,
+        })
+    };
+    let mut tables = tables.peekable();
+    tables.peek()?;
+    tables.try_fold(Counted::default(), add)
+}
+
+/// What one run of a program used.
+pub(crate) struct Spent {
+    usage: Usage,
+    /// The processor time before the user's own function began.
+    starting: Option<Duration>,
+}
+
+impl Spent {
+    /// `began` is the note of a Python step. Starting Python and loading packages
+    /// takes a second or more, and says nothing about the step.
+    pub fn new(mut usage: Usage, began: Option<&Path>) -> Self {
+        let Some((worked, at)) = began.and_then(read) else {
+            let starting = None;
+            return Self { usage, starting };
+        };
+        // The clock can jump, or the step can have changed its own note.
+        let since = UNIX_EPOCH.checked_add(at);
+        let own = since.and_then(|at| SystemTime::now().duration_since(at).ok());
+        usage.took = usage.took.min(own.unwrap_or(usage.took));
+        Self {
+            usage,
+            starting: usage.processor.map(|all| all.min(worked)),
+        }
+    }
+}
+
+/// The processor time and the time of day, each in seconds.
+fn read(note: &Path) -> Option<(Duration, Duration)> {
+    // The step could have put a pipe there, and opening one waits forever.
+    if !note.symlink_metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut text = String::new();
+    let file = File::open(note).ok()?;
+    file.take(100).read_to_string(&mut text).ok()?;
+    let (worked, at) = text.trim_end().split_once(' ')?;
+    let seconds = |text: &str| Duration::try_from_secs_f64(text.parse().ok()?).ok();
+    Some((seconds(worked)?, seconds(at)?))
+}
+
+impl Run<'_> {
+    /// What every run of the program gets. Has to be asked before one starts,
+    /// because a program can do anything to its input. `later` is the folder of
+    /// which each run gets one file.
+    pub fn load(&self, given: &Given, saved: &[SavedInput<'_>], later: Option<&str>) -> Load {
+        if self.used.per_gb.is_none() {
+            return Load::default();
+        }
+        let sizes = self.node.inputs.iter().map(|input| {
+            if later == Some(&input.name) {
+                return Some(0);
+            }
+            if self.project.data_location(input).is_some() {
+                // Files on the web have none.
+                return Some(self.data.found(&input.node).ok()?.look.as_ref()?.bytes());
+            }
+            let found = saved.iter().find(|(name, ..)| *name == input.name);
+            found.map(|(_, _, look)| look.bytes())
+        });
+        Load {
+            bytes: sizes.sum(),
+            tables: count(given.tables.iter().map(|path| tally(path))),
+        }
+    }
+
+    /// Notes one run of the program, however it ended. `file` is the key of the
+    /// file it worked on, in a step with `for_each`.
+    pub fn note(
+        &self,
+        file: Option<String>,
+        load: Load,
+        spent: OnceLock<Spent>,
+        gives: &BTreeMap<String, Type>,
+        result: Result<&Saved, &Failure>,
+    ) {
+        // Without the second, it did not start.
+        let (Some(per_gb), Some(Spent { usage, starting })) =
+            (self.used.per_gb, spent.into_inner())
+        else {
+            return;
+        };
+        let results = result.ok().map(|saved| &saved.results);
+        let results = || results.into_iter().flat_map(BTreeMap::values);
+        let tables = results().filter(|result| result.kind.is_table());
+        let sizes = gives.iter().map(|(name, kind)| {
+            let result = result.ok()?.results.get(name)?;
+            files::size(&result.path, kind).ok()
+        });
+        let came_out = count(tables.map(|result| tally(&result.path)));
+        let measurement = Measurement {
+            file,
+            ended: match result.map_err(|failure| failure.why) {
+                Ok(_) => Ended::Done,
+                Err(Why::Mistake) => Ended::Failed,
+                Err(Why::Stopped) => Ended::Stopped,
+                Err(Why::Over(over)) => Ended::Over(over),
+            },
+            rows_in: load.tables.map(|tables| tables.rows),
+            values_in: load.tables.map(|tables| tables.values),
+            bytes_in: load.bytes,
+            rows_out: came_out.map(|tables| tables.rows),
+            bytes_out: sizes.sum(),
+            took: Some(usage.took),
+            processor: usage.processor,
+            starting,
+            memory: usage.memory,
+            expected: None,
+            per_gb,
+        };
+        if let Ok(mut all) = self.used.measured.lock() {
+            all.push(measurement);
+        }
+    }
+}

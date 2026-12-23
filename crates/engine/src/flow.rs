@@ -12,7 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::budget::Budget;
 use crate::choice::{self, Answer, Said, State, Turn};
 use crate::command::Command;
-use crate::ledger::{self, Ledger, NewRun, Outcome};
+use crate::ledger::{self, Ledger, MadeOf, NewRun, Outcome};
 use crate::manifest::FILE;
 use crate::problem::Problem;
 use crate::progress::{Progress, Watch};
@@ -219,6 +219,9 @@ pub fn run(
     // How many steps of each group are still running, and its places.
     let mut running: Vec<(usize, usize)> = Vec::new();
     let mut watches: BTreeMap<&str, Arc<Watch>> = BTreeMap::new();
+    // Looked up when the first step starts, because a run that has nothing to do
+    // does not need it.
+    let mut per_gb: Option<Option<Duration>> = None;
     let (send, receive) = mpsc::channel();
     thread::scope(|scope| {
         loop {
@@ -272,13 +275,17 @@ pub fn run(
                     report.ends.insert(node.name.clone(), end);
                 }
             }
+            if !groups.is_empty() && per_gb.is_none() {
+                per_gb = Some(speed(plan, ledger));
+            }
+            let per_gb = per_gb.flatten();
             for group in groups {
                 let place = running.len();
                 running.push((group.members.len(), group.places));
                 let recipes = report.recipes.clone();
                 let send = send.clone();
                 let context = *context;
-                scope.spawn(move || work(&context, &group, place, &recipes, &send));
+                scope.spawn(move || work(&context, &group, place, &recipes, per_gb, &send));
             }
             if running.iter().all(|(left, _)| *left == 0) {
                 break;
@@ -309,6 +316,14 @@ pub fn run(
         }
     });
     report
+}
+
+/// How long this computer needs for 1 GB, if there is a program to measure. The
+/// first time this takes a moment, so nothing may run yet.
+fn speed(plan: &Plan<'_>, ledger: &Ledger) -> Option<Duration> {
+    let mut nodes = plan.nodes.iter();
+    let is_wanted = nodes.any(|node| matches!(node.kind, Kind::Command(_)));
+    ledger.computer().filter(|_| is_wanted)?.per_gb().ok()
 }
 
 /// What happens to a node whose turn it could be.
@@ -463,6 +478,7 @@ fn work<'a>(
     group: &Group<'a>,
     place: usize,
     recipes: &Recipes,
+    per_gb: Option<Duration>,
     send: &Sender<Finished<'a>>,
 ) {
     let started = SystemTime::now();
@@ -481,6 +497,7 @@ fn work<'a>(
     if let [member] = &members[..] {
         let used = Used {
             watch: Arc::clone(&member.watch),
+            per_gb,
             ..Used::default()
         };
         let result = guarded(member.node, || {
@@ -596,7 +613,11 @@ fn record(
         .get(name)
         .and_then(|recipe| recipe.as_ref().ok());
     let key = recipe.map(|recipe| recipe.key().to_string());
-    let added = ledger.add(&NewRun {
+    let used = finished.used;
+    let packages = used.packages.into_inner().unwrap_or_default();
+    let items = used.items.into_inner().unwrap_or_default();
+    let made_of = recipe.map(MadeOf::new);
+    let new = NewRun {
         node: name,
         run: ledger::Run {
             key: key.unwrap_or_default(),
@@ -605,15 +626,19 @@ fn record(
             outcome,
             message,
         },
-        packages: finished
-            .used
-            .packages
-            .into_inner()
-            .unwrap_or_default()
-            .as_deref(),
+        packages: packages.as_deref(),
         given: plan.uses_given(name),
-        items: &finished.used.items.into_inner().unwrap_or_default(),
-    });
+        items: &items,
+    };
+    let measured = used.measured.into_inner().unwrap_or_default();
+    let added = match (made_of, ledger.computer().cloned()) {
+        (Some(made_of), Some(computer)) if !measured.is_empty() => {
+            let added = ledger.add_measured(&new, &made_of, &computer, &measured);
+            // Losing the run too would be worse.
+            added.or_else(|_| ledger.add(&new))
+        }
+        _ => ledger.add(&new),
+    };
     note(report, added);
     if outcome == Outcome::Done && !plan.uses_given(name) {
         let kept = ledger.use_recipe(name, &report.recipes);

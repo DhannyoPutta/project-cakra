@@ -10,6 +10,7 @@ import inspect
 import json
 import shutil
 import sys
+import time
 import traceback
 from datetime import date
 from decimal import Decimal
@@ -45,10 +46,20 @@ def main(job):
     check_files(project, job)
 
     arguments, paths = fill(run, job)
+    note_start(job["began"])
     returned = run(**arguments)
     save(returned, {name: to for name, to in job["gives"].items() if name not in paths})
     # Again, because a function can import files too.
     check_files(project, job)
+
+
+def note_start(path):
+    """Starting Python and importing packages is not the work of the step."""
+    try:
+        Path(path).write_text(f"{time.process_time()} {time.time()}", encoding="utf-8")
+    except OSError:
+        # Then nobody knows, and the step works all the same.
+        pass
 
 
 def ignore_compiled(project):

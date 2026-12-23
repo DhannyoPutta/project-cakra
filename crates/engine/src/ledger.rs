@@ -26,6 +26,7 @@ pub struct Ledger {
     /// `None` if it cannot be used. Then the notice says why.
     db: Option<Connection>,
     notice: Option<String>,
+    computer: Option<Computer>,
     /// Rust drops these in this order, so the database is closed by then.
     _in_use: Option<File>,
 }
@@ -77,6 +78,7 @@ impl Ledger {
         Ok(Self {
             db: opened.db,
             notice: opened.notice,
+            computer: None,
             _in_use: opened.in_use,
         })
     }
@@ -85,6 +87,17 @@ impl Ledger {
     /// cannot be used. Nothing if all is well.
     pub fn notice(&self) -> Option<&str> {
         self.notice.as_deref()
+    }
+
+    /// Turns measuring on. What runs from now on was measured on this computer.
+    #[must_use]
+    pub fn on(self, computer: Computer) -> Self {
+        let computer = Some(computer);
+        Self { computer, ..self }
+    }
+
+    pub fn computer(&self) -> Option<&Computer> {
+        self.computer.as_ref()
     }
 
     fn db(&self) -> rusqlite::Result<&Connection> {

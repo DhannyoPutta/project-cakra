@@ -23,6 +23,7 @@ type Code = [u8; 32];
 /// This computer, for the user who runs Cakrawala. The code itself never leaves
 /// the user's folder. A ledger gets only what can be worked out from it, so
 /// nobody who once saw a ledger can make measurements that count here.
+#[derive(Clone)]
 pub struct Computer {
     home: PathBuf,
     name: String,

@@ -1,0 +1,198 @@
+//! What a run notes about each program: how long it worked, its memory and its
+//! data. Nothing of this shows on a screen.
+
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+
+use cakrawala_engine::ledger::{Computer, Ended, Ledger, MadeOf, Measurement};
+use cakrawala_engine::limits::Over;
+use cakrawala_engine::project;
+use cakrawala_engine::recipe::{self, Data};
+
+mod common;
+
+use common::{Demo, approved, cakrawala, duck, script};
+
+/// Everything that is known about a step, the newest first.
+fn measured(demo: &Demo, step: &str) -> Vec<Measurement> {
+    let project = project::load(demo.folder.path()).expect("a valid project");
+    let never = AtomicBool::new(false);
+    let data = Data::look(&project, &demo.store, &duck(), &approved(), &never);
+    let recipes = recipe::recipes(&project, &data, &demo.store).expect("recipes");
+    let made_of = MadeOf::new(recipes[step].as_ref().expect("a recipe"));
+    let computer = Computer::this(demo.home.path()).expect("computer");
+    let ledger = Ledger::open(&demo.store).expect("ledger");
+    let found = ledger.measurements(step, &made_of, &computer, usize::MAX);
+    found.expect("read")
+}
+
+/// The only measurement of a step, after a run that went well.
+fn only_one(demo: &Demo, step: &str) -> Measurement {
+    let ended = cakrawala(demo, &["run"], "", true);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    let mut found = measured(demo, step);
+    assert_eq!(found.len(), 1, "{found:?}");
+    found.remove(0)
+}
+
+/// Runs a script as the step `x`, without any input.
+fn run_script(bash: &'static str, powershell: &'static str) -> Measurement {
+    let step = script(bash, powershell);
+    let nodes = format!("[nodes.x]\nrun = [{}]\ngives = \"txt\"\n", step.run);
+    only_one(&Demo::new(&nodes, &[step.file]), "x")
+}
+
+fn seconds(time: Option<Duration>) -> f64 {
+    time.expect("measured").as_secs_f64()
+}
+
+/// A child that works for one second, however busy the computer is.
+const CHILD: (&str, &str) = (
+    "python3 -c 'import time\nwhile time.process_time() < 1: pass'\necho ok\n",
+    "pwsh -NoProfile -Command '$me = Get-Process -Id $PID; $end = $me.TotalProcessorTime.TotalSeconds + 1; \
+     do { foreach ($i in 1..100000) { }; $me.Refresh() } while ($me.TotalProcessorTime.TotalSeconds -lt $end)'\n'ok'\n",
+);
+
+#[test]
+fn work_in_a_child_that_has_ended_counts() {
+    let found = run_script(CHILD.0, CHILD.1);
+    // PowerShell itself needs up to a second for each start.
+    let most = if cfg!(windows) { 4.0 } else { 1.4 };
+    let worked = seconds(found.processor);
+    assert!((0.9..most).contains(&worked), "{found:?}");
+    assert!(seconds(found.took) >= 0.9, "{found:?}");
+    assert_eq!(found.starting, None);
+}
+
+/// Nobody waits for it, so the program that started it does not know its time.
+#[test]
+fn work_in_a_child_that_was_left_behind_counts() {
+    let found = run_script(
+        "(python3 -c 'import time\nwhile time.process_time() < 1: pass\ntime.sleep(9)' &)\nsleep 2.5\necho ok\n",
+        "Start-Process pwsh -NoNewWindow -ArgumentList '-NoProfile', '-Command', \
+         '$me = Get-Process -Id $PID; do { foreach ($i in 1..100000) { }; $me.Refresh() } \
+         while ($me.TotalProcessorTime.TotalSeconds -lt 1); Start-Sleep 9'\nStart-Sleep 5\n'ok'\n",
+    );
+    let worked = seconds(found.processor);
+    assert!((0.8..4.0).contains(&worked), "{found:?}");
+}
+
+#[test]
+fn waiting_is_not_work_and_memory_is_seen() {
+    let found = run_script(
+        "python3 -c 'import time\nx = b\"1\" * 300_000_000\ntime.sleep(1.5)'\necho ok\n",
+        "$x = [byte[]]::new(300000000); for ($i = 0; $i -lt $x.Length; $i += 4096) { $x[$i] = 1 }\nStart-Sleep 3\n'ok'\n",
+    );
+    let (worked, took) = (seconds(found.processor), seconds(found.took));
+    assert!(took >= 1.5 && worked < took - 1.0, "{found:?}");
+    let memory = found.memory.expect("measured");
+    assert!((300_000_000..700_000_000).contains(&memory), "{found:?}");
+}
+
+/// Python itself starts, loads a package that takes a while, and then works.
+#[test]
+fn starting_python_is_known_apart() {
+    let demo = Demo::new(
+        "[nodes.t]\ncode = \"t.sql\"\n[nodes.x]\ncode = \"x.py\"\ninputs = [\"t\"]\ngives = \"parquet\"\n",
+        &[
+            (
+                "t.sql",
+                "SELECT i, i * 2 AS b, 'x' AS c FROM range(1234) _(i)",
+            ),
+            (
+                "x.py",
+                "import time\n\
+                 def work(seconds):\n\
+                 \x20   end = time.process_time() + seconds\n\
+                 \x20   while time.process_time() < end: pass\n\
+                 work(1)\n\
+                 def run(t):\n\
+                 \x20   work(0.5)\n\
+                 \x20   return t.head(7)\n",
+            ),
+            ("pyproject.toml", include_str!("python/pyproject.toml")),
+            ("uv.lock", include_str!("python/uv.lock")),
+        ],
+    );
+    let found = only_one(&demo, "x");
+    assert!(seconds(found.starting) >= 1.0, "{found:?}");
+    let own = seconds(found.processor) - seconds(found.starting);
+    assert!((0.5..1.0).contains(&own), "{found:?}");
+    assert!(seconds(found.took) >= 0.5, "{found:?}");
+    assert_eq!(
+        (found.rows_in, found.values_in),
+        (Some(1234), Some(3 * 1234))
+    );
+    assert_eq!(found.rows_out, Some(7));
+    assert!(
+        found.bytes_in > Some(0) && found.bytes_out > Some(0),
+        "{found:?}"
+    );
+}
+
+/// Of the other files nothing is known, because they did not run.
+#[test]
+fn each_file_is_measured_by_itself() {
+    let step = script("cat \"$1\"\n", "Get-Content $args[0]\n");
+    let nodes = format!(
+        "[nodes.many]\ndata = \"many\"\n[nodes.x]\nrun = [{}, \"{{many}}\"]\n\
+         inputs = [\"many\"]\nfor_each = \"many\"\ngives = \"txt\"\n",
+        step.run
+    );
+    let demo = Demo::new(&nodes, &[step.file, ("many/a", "1"), ("many/b", "22")]);
+    let sizes = || {
+        let ended = cakrawala(&demo, &["run"], "", true);
+        assert_eq!(ended.code, Some(0), "{}", ended.errors);
+        let found = measured(&demo, "x");
+        let mut sizes: Vec<_> = found.iter().map(|one| one.bytes_in).collect();
+        assert!(found.iter().all(|one| one.file.is_some()), "{found:?}");
+        sizes.sort_unstable();
+        sizes
+    };
+    assert_eq!(sizes(), [Some(1), Some(2)]);
+    demo.write("many/c", "333");
+    assert_eq!(sizes(), [Some(1), Some(2), Some(3)]);
+}
+
+#[test]
+fn a_step_that_fails_or_goes_too_far_is_measured_too() {
+    let step = script(
+        "[ -z \"$1\" ] && exit 3\npython3 -c 'while True: pass'\n",
+        "if (!$args) { exit 3 }\nwhile ($true) { }\n",
+    );
+    let nodes = format!(
+        "[nodes.x]\nrun = [{0}]\ngives = \"txt\"\n\
+         [nodes.y]\nrun = [{0}, \"y\"]\ngives = \"txt\"\nlimits = {{ time = \"2 s\" }}\n",
+        step.run
+    );
+    let demo = Demo::new(&nodes, &[step.file]);
+    assert_eq!(cakrawala(&demo, &["run"], "", true).code, Some(1));
+    assert_eq!(measured(&demo, "x")[0].ended, Ended::Failed);
+    let over = &measured(&demo, "y")[0];
+    assert!(matches!(over.ended, Ended::Over(Over::Time(_))), "{over:?}");
+    // It is only seen from outside, while it still runs.
+    assert!(cfg!(windows) || seconds(over.processor) > 0.1, "{over:?}");
+}
+
+/// The ledger can be damaged by a stranger, or by a disk that is full.
+#[test]
+fn a_measurement_that_cannot_be_written_does_no_harm() {
+    let step = script("echo ok\n", "'ok'\n");
+    let nodes = format!("[nodes.x]\nrun = [{}]\ngives = \"txt\"\n", step.run);
+    let demo = Demo::new(&nodes, &[step.file]);
+    // Something is where the speed of this computer should be.
+    std::fs::create_dir(demo.home.path().join("speed")).expect("create");
+    let ended = cakrawala(&demo, &["run"], "", true);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    assert!(!ended.errors.contains("ledger"), "{}", ended.errors);
+    assert_eq!(measured(&demo, "x"), []);
+    let ledger = Ledger::open(&demo.store).expect("ledger");
+    assert!(ledger.last_run("x").expect("read").is_some());
+
+    // The same where the code of this computer should be.
+    let demo = Demo::new(&nodes, &[step.file]);
+    common::approve(&demo);
+    std::fs::create_dir(demo.home.path().join("computer")).expect("create");
+    let ended = cakrawala(&demo, &["run"], "", false);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+}

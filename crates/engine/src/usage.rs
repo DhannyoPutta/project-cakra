@@ -1,12 +1,13 @@
-//! How much memory and disk something uses right now. Only looks, and what cannot
-//! be seen counts as nothing: it may just have ended or been deleted.
+//! How much memory and disk something uses right now, and what a program used by
+//! the time it ended. Only looks. For limits, what cannot be seen counts as
+//! nothing: it may just have ended or been deleted. In a `Usage` it is missing.
 //!
 //! Every system has its own way to say what a program and all that it started
 //! use, so each has a `Family` here.
 
 use std::fs;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub(crate) use family::Family;
 
@@ -39,10 +40,112 @@ fn taken(file: &fs::Metadata) -> u64 {
     file.len()
 }
 
+/// What a program and everything it started used. `None` where nobody could tell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Usage {
+    pub took: Duration,
+    /// Added up over all processes, also those that ended before.
+    pub processor: Option<Duration>,
+    /// The most that was seen at one time.
+    pub memory: Option<u64>,
+}
+
+/// When to look for the first time. A shorter program is over before looking
+/// could tell much.
+const FIRST_LOOK: Duration = Duration::from_millis(100);
+
+/// Looking may take this part of the time, on a thread that only waits. Nobody
+/// asked for it, so it costs less than the looks for a limit.
+const PART: u32 = 20;
+
+/// Follows one program until it ends, to fill in a `Usage`.
+pub(crate) struct Gauge<'a> {
+    family: &'a Family,
+    program: u32,
+    started: Instant,
+    next: Option<Instant>,
+    has_looked: bool,
+    memory: Option<u64>,
+    /// What the program itself worked, once it has ended.
+    own: Option<Option<Duration>>,
+}
+
+impl<'a> Gauge<'a> {
+    /// Only what `is_wanted` is looked for on the way.
+    pub fn new(family: &'a Family, program: u32, is_wanted: bool) -> Self {
+        let started = Instant::now();
+        Self {
+            family,
+            program,
+            started,
+            next: is_wanted.then(|| started + FIRST_LOOK),
+            has_looked: false,
+            memory: None,
+            own: None,
+        }
+    }
+
+    /// Whether to ask the program now how it ended. The system forgets what it
+    /// used as soon as somebody does, so this has to come first.
+    pub fn may_ask(&mut self) -> bool {
+        if self.own.is_none() {
+            self.own = self.family.ended(self.program);
+        }
+        self.own.is_some() || !Family::FORGETS
+    }
+
+    /// Does nothing if the last look was not long ago.
+    pub fn look(&mut self) {
+        let start = Instant::now();
+        if self.next.is_none_or(|next| start < next) {
+            return;
+        }
+        self.has_looked = true;
+        self.memory = self.family.most_memory(self.memory);
+        self.next = Some(start + LOOK_AT_MEMORY.max(start.elapsed() * PART));
+    }
+
+    /// After the program has ended by itself, and before what it left behind is
+    /// ended too.
+    pub fn at_the_end(&self) -> Usage {
+        let took = self.started.elapsed();
+        let processor = match self.own {
+            // It had no time to leave much behind, and finding that takes a while.
+            Some(own) if !self.has_looked => own,
+            Some(own) => own.map(|own| {
+                let others = self.family.worked(Some(self.program));
+                own + others.unwrap_or_default()
+            }),
+            None => self.family.worked(None),
+        };
+        Usage {
+            took,
+            processor,
+            memory: match Family::FORGETS {
+                true => self.memory,
+                false => self.family.most_memory(self.memory),
+            },
+        }
+    }
+
+    /// While it still runs, before we end it.
+    pub fn so_far(&self) -> Usage {
+        Usage {
+            took: self.started.elapsed(),
+            processor: self.family.worked(None),
+            memory: self.family.most_memory(self.memory),
+        }
+    }
+}
+
 #[cfg(target_os = "linux")]
 mod family {
-    use std::collections::BTreeSet;
+    use std::cell::RefCell;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::fs;
+    use std::time::Duration;
+
+    use nix::libc;
 
     use nix::sys::signal::{Signal, kill};
     use nix::unistd::Pid;
@@ -54,61 +157,153 @@ mod family {
     /// what those processes started, even if it left the group.
     pub struct Family {
         groups: Vec<u32>,
+        /// What those worked whose parent is gone, by number and start. Nobody
+        /// else remembers it when they end.
+        orphans: RefCell<BTreeMap<(u32, u64), u64>>,
     }
 
     struct Process {
         id: u32,
         parent: u32,
         group: u32,
+        /// With all of its children that have ended.
+        worked: u64,
+        started: u64,
     }
+
+    /// Linux tells every program that this many are a second.
+    const TICKS: u64 = 100;
 
     impl Family {
         /// Whether `memory` is as good as `memory_exactly`.
         pub const IS_EXACT: bool = false;
 
+        /// Whether what a program used is gone once it was asked how it ended.
+        pub const FORGETS: bool = true;
+
         pub fn new(group: &Group, _: &dyn ChildWrapper) -> Self {
             Self {
                 groups: group.numbers(),
+                orphans: RefCell::default(),
             }
+        }
+
+        /// What a program worked that has ended, with its children that it waited
+        /// for. The other `None` is for one that still runs.
+        #[expect(unsafe_code, reason = "Rust has no way to ask without forgetting")]
+        #[expect(clippy::unused_self, reason = "other systems need it")]
+        pub fn ended(&self, program: u32) -> Option<Option<Duration>> {
+            // SAFETY: both are only numbers, for which 0 is fine.
+            let (mut info, mut used): (libc::siginfo_t, libc::rusage) =
+                unsafe { (std::mem::zeroed(), std::mem::zeroed()) };
+            // SAFETY: Linux fills in both, and they live longer than the call.
+            // `WNOWAIT` leaves the program as it is, so Rust can still ask.
+            let result = unsafe {
+                libc::syscall(
+                    libc::SYS_waitid,
+                    libc::P_PID,
+                    program,
+                    &raw mut info,
+                    libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+                    &raw mut used,
+                )
+            };
+            if result != 0 {
+                return Some(None);
+            }
+            // SAFETY: for a program that has ended, Linux fills in this part.
+            // Otherwise it is still 0.
+            let found = unsafe { info.si_pid() };
+            let time = |time: libc::timeval| {
+                let seconds = u64::try_from(time.tv_sec).ok()?;
+                let micros = u64::try_from(time.tv_usec).ok()?;
+                Some(Duration::from_secs(seconds) + Duration::from_micros(micros))
+            };
+            (found != 0).then(|| Some(time(used.ru_utime)? + time(used.ru_stime)?))
+        }
+
+        /// What all of it worked so far, except this one. In steps of 10 ms for
+        /// each process.
+        pub fn worked(&self, except: Option<u32>) -> Option<Duration> {
+            let members = self.members();
+            if members.is_empty() {
+                return None;
+            }
+            let is_there = |id: u32, started: u64| {
+                let mut members = members.iter();
+                members.any(|process| (process.id, process.started) == (id, started))
+            };
+            let orphans = self.orphans.borrow();
+            let gone = orphans
+                .iter()
+                .filter(|((id, started), _)| Some(*id) != except && !is_there(*id, *started));
+            let rest = members.iter().filter(|process| Some(process.id) != except);
+            let ticks = rest.map(|process| process.worked).sum::<u64>()
+                + gone.map(|(_, worked)| worked).sum::<u64>();
+            Some(Duration::from_millis(ticks * 1000 / TICKS))
+        }
+
+        /// The larger one of `before` and now. Also remembers who has no parent.
+        pub fn most_memory(&self, before: Option<u64>) -> Option<u64> {
+            let members = self.members();
+            let ids: BTreeSet<u32> = members.iter().map(|process| process.id).collect();
+            for process in &members {
+                let is_ours = self.groups.contains(&process.id);
+                if !is_ours && !ids.contains(&process.parent) {
+                    let place = (process.id, process.started);
+                    self.orphans.borrow_mut().insert(place, process.worked);
+                }
+            }
+            let used: Vec<u64> = ids.iter().copied().filter_map(quickly).collect();
+            let quick = 1024 * used.iter().sum::<u64>();
+            // One is the holder of the group, and shares nothing.
+            let now = match used.len() > 2 && Some(quick) > before {
+                true => exactly(&ids),
+                false => quick,
+            };
+            before.max((!used.is_empty()).then_some(now))
         }
 
         /// Counts memory that processes share for each of them, so it can be too
         /// high.
         pub fn memory(&self) -> u64 {
-            1024 * self.members().into_iter().filter_map(quickly).sum::<u64>()
+            1024 * self.ids().into_iter().filter_map(quickly).sum::<u64>()
         }
 
         /// Divides what processes share between them. Takes much longer.
         pub fn memory_exactly(&self) -> u64 {
-            let used = |id| {
-                let names = ["Pss_Anon:", "Pss_Shmem:", "SwapPss:"];
-                kilobytes(&format!("/proc/{id}/smaps_rollup"), names).or_else(|| quickly(id))
-            };
-            1024 * self.members().into_iter().filter_map(used).sum::<u64>()
+            exactly(&self.ids())
         }
 
         /// Ends all of it at once. Ending the groups would miss who left them.
         pub fn end(&self) {
-            for id in self.members() {
+            for id in self.ids() {
                 let _ = kill(Pid::from_raw(id.cast_signed()), Signal::SIGKILL);
             }
         }
 
-        fn members(&self) -> BTreeSet<u32> {
+        fn ids(&self) -> BTreeSet<u32> {
+            let members = self.members().into_iter();
+            members.map(|process| process.id).collect()
+        }
+
+        fn members(&self) -> Vec<Process> {
             let entries = fs::read_dir("/proc").into_iter().flatten().flatten();
             let mut others: Vec<Process> = entries
                 .filter_map(|entry| process(entry.file_name().to_str()?.parse().ok()?))
                 .collect();
-            let mut found = BTreeSet::new();
+            let mut ids = BTreeSet::new();
+            let mut found = Vec::new();
             loop {
                 let is_member = |process: &mut Process| {
-                    self.groups.contains(&process.group) || found.contains(&process.parent)
+                    self.groups.contains(&process.group) || ids.contains(&process.parent)
                 };
                 let more: Vec<Process> = others.extract_if(.., is_member).collect();
                 if more.is_empty() {
                     break;
                 }
-                found.extend(more.into_iter().map(|process| process.id));
+                ids.extend(more.iter().map(|process| process.id));
+                found.extend(more);
             }
             found
         }
@@ -118,13 +313,26 @@ mod family {
         let text = fs::read_to_string(format!("/proc/{id}/stat")).ok()?;
         // The name of a program can contain anything, also brackets.
         let (_, rest) = text.rsplit_once(')')?;
-        let mut words = rest.split_whitespace().skip(1);
-        let mut number = || words.next()?.parse().ok();
+        let words: Vec<&str> = rest.split_whitespace().collect();
+        let number = |place: usize| words.get(place)?.parse::<u64>().ok();
+        let id_at = |place| u32::try_from(number(place)?).ok();
         Some(Process {
             id,
-            parent: number()?,
-            group: number()?,
+            parent: id_at(1)?,
+            group: id_at(2)?,
+            // Its own time and that of its children, each with the part that the
+            // system worked for them.
+            worked: number(11)? + number(12)? + number(13)? + number(14)?,
+            started: number(19)?,
         })
+    }
+
+    fn exactly(ids: &BTreeSet<u32>) -> u64 {
+        let used = |id: &u32| {
+            let names = ["Pss_Anon:", "Pss_Shmem:", "SwapPss:"];
+            kilobytes(&format!("/proc/{id}/smaps_rollup"), names).or_else(|| quickly(*id))
+        };
+        1024 * ids.iter().filter_map(used).sum::<u64>()
     }
 
     /// Without files that a program only reads through its memory. The system
@@ -145,11 +353,31 @@ mod family {
         let found: Vec<u64> = text.lines().filter_map(line).collect();
         (found.len() == names.len()).then(|| found.iter().sum())
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// Zero would mean that it did nothing.
+        #[test]
+        fn what_nobody_can_tell_is_missing_and_not_zero() {
+            let nobody = Family {
+                groups: Vec::new(),
+                orphans: RefCell::default(),
+            };
+            assert_eq!(nobody.worked(None), None);
+            assert_eq!(nobody.most_memory(None), None);
+            // Not started by us.
+            assert_eq!(nobody.ended(1), Some(None));
+        }
+    }
 }
 
 /// Nobody could try this one yet. A program that leaves its group is not seen.
 #[cfg(target_os = "macos")]
 mod family {
+    use std::time::Duration;
+
     use nix::libc;
     use process_wrap::std::ChildWrapper;
 
@@ -165,6 +393,7 @@ mod family {
 
     impl Family {
         pub const IS_EXACT: bool = true;
+        pub const FORGETS: bool = true;
 
         pub fn new(group: &Group, _: &dyn ChildWrapper) -> Self {
             Self {
@@ -172,9 +401,46 @@ mod family {
             }
         }
 
+        #[expect(unsafe_code, reason = "Rust has no way to ask without forgetting")]
+        #[expect(clippy::unused_self, reason = "other systems need it")]
+        pub fn ended(&self, program: u32) -> Option<Option<Duration>> {
+            // SAFETY: it is only numbers, for which 0 is fine.
+            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            let how = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
+            // SAFETY: macOS fills in `info`, which lives longer than the call.
+            // `WNOWAIT` leaves the program as it is, so Rust can still ask.
+            let result = unsafe { libc::waitid(libc::P_PID, program, &raw mut info, how) };
+            if result != 0 {
+                return Some(None);
+            }
+            (info.si_pid != 0).then(|| worked(program.cast_signed()))
+        }
+
+        /// What all of it worked so far, except this one. What the system does not
+        /// tell makes the whole unknown only if it tells nothing at all.
+        pub fn worked(&self, except: Option<u32>) -> Option<Duration> {
+            let except = except.map(u32::cast_signed);
+            let members = self.members().into_iter();
+            let times = members.filter(|id| Some(*id) != except).filter_map(worked);
+            times.reduce(|one, other| one + other)
+        }
+
+        pub fn most_memory(&self, before: Option<u64>) -> Option<u64> {
+            let members = self.members().into_iter();
+            let now = members
+                .filter_map(footprint)
+                .reduce(|one, other| one + other);
+            before.max(now)
+        }
+
+        /// The program can have a group of its own, or be in the first one.
+        fn members(&self) -> Vec<libc::pid_t> {
+            let all = self.groups.iter().flat_map(|group| members(*group));
+            all.collect()
+        }
+
         pub fn memory(&self) -> u64 {
-            let members = self.groups.iter().flat_map(|group| members(*group));
-            members.filter_map(footprint).sum()
+            self.members().into_iter().filter_map(footprint).sum()
         }
 
         /// The system counts shared memory only once by itself.
@@ -204,14 +470,43 @@ mod family {
     }
 
     /// What the system's own Activity Monitor calls memory.
-    #[expect(unsafe_code, reason = "Rust has no way to ask macOS for this")]
     fn footprint(id: libc::pid_t) -> Option<u64> {
+        Some(ask(id)?.ri_phys_footprint)
+    }
+
+    /// What one process worked, with its children that it waited for.
+    #[expect(unsafe_code, reason = "Rust has no way to ask macOS for this")]
+    fn worked(id: libc::pid_t) -> Option<Duration> {
+        let found = ask(id)?;
+        let parts = [
+            found.ri_user_time,
+            found.ri_system_time,
+            found.ri_child_user_time,
+            found.ri_child_system_time,
+        ];
+        // The times are in a unit that differs between processors.
+        #[expect(deprecated, reason = "the new place would be another dependency")]
+        let mut unit = libc::mach_timebase_info { numer: 0, denom: 0 };
+        // SAFETY: macOS fills in `unit`, which lives longer than the call.
+        #[expect(deprecated, reason = "the new place would be another dependency")]
+        let result = unsafe { libc::mach_timebase_info(&raw mut unit) };
+        if result != 0 || unit.denom == 0 {
+            return None;
+        }
+        let nanos = parts.into_iter().map(u128::from).sum::<u128>() * u128::from(unit.numer)
+            / u128::from(unit.denom);
+        Some(Duration::from_nanos(u64::try_from(nanos).ok()?))
+    }
+
+    /// Also answers for one that has ended, until somebody asks how it ended.
+    #[expect(unsafe_code, reason = "Rust has no way to ask macOS for this")]
+    fn ask(id: libc::pid_t) -> Option<libc::rusage_info_v1> {
         // SAFETY: it is only numbers, for which 0 is fine.
-        let mut found: libc::rusage_info_v0 = unsafe { std::mem::zeroed() };
-        // SAFETY: `found` is what macOS fills in for `RUSAGE_INFO_V0`.
+        let mut found: libc::rusage_info_v1 = unsafe { std::mem::zeroed() };
+        // SAFETY: `found` is what macOS fills in for `RUSAGE_INFO_V1`.
         let result =
-            unsafe { libc::proc_pid_rusage(id, libc::RUSAGE_INFO_V0, (&raw mut found).cast()) };
-        (result == 0).then_some(found.ri_phys_footprint)
+            unsafe { libc::proc_pid_rusage(id, libc::RUSAGE_INFO_V1, (&raw mut found).cast()) };
+        (result == 0).then_some(found)
     }
 }
 
@@ -219,10 +514,12 @@ mod family {
 mod family {
     use std::any::Any;
     use std::os::windows::io::{AsHandle, AsRawHandle};
+    use std::time::Duration;
 
     use process_wrap::std::{ChildWrapper, JobObjectChild, JobObjectHandle};
     use windows_sys::Win32::System::JobObjects::{
-        JOBOBJECT_BASIC_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_BASIC_LIMIT_INFORMATION,
+        JOBOBJECTINFOCLASS, JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
         QueryInformationJobObject,
     };
 
@@ -247,6 +544,7 @@ mod family {
 
     impl Family {
         pub const IS_EXACT: bool = true;
+        pub const FORGETS: bool = false;
 
         pub fn new(_: &Group, child: &dyn ChildWrapper) -> Self {
             let child = (child as &dyn Any).downcast_ref::<JobObjectChild>();
@@ -258,27 +556,48 @@ mod family {
         /// The most that it had at any time, so nothing is missed between two
         /// looks. Windows is not told to refuse more: a program could hide that,
         /// and say that all is well.
-        #[expect(unsafe_code, reason = "Rust has no way to ask Windows for this")]
         pub fn memory(&self) -> u64 {
-            let Some(job) = &self.job else {
-                return 0;
-            };
-            let mut found = Extended::default();
+            self.most_memory(None).unwrap_or(0)
+        }
+
+        pub fn most_memory(&self, _: Option<u64>) -> Option<u64> {
+            let found: Extended = self.ask(JobObjectExtendedLimitInformation)?;
+            Some(found.peak_job_memory as u64)
+        }
+
+        /// A job remembers everything until the end.
+        #[expect(clippy::unused_self, reason = "other systems need it")]
+        pub fn ended(&self, _: u32) -> Option<Option<Duration>> {
+            None
+        }
+
+        /// What all of it worked so far, also those that have ended.
+        pub fn worked(&self, _: Option<u32>) -> Option<Duration> {
+            let found: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION =
+                self.ask(JobObjectBasicAccountingInformation)?;
+            let time = found.TotalUserTime.checked_add(found.TotalKernelTime)?;
+            // In units of 100 ns.
+            let nanos = u64::try_from(time).ok()?.checked_mul(100)?;
+            Some(Duration::from_nanos(nanos))
+        }
+
+        /// `T` has to be what Windows fills in for this class.
+        #[expect(unsafe_code, reason = "Rust has no way to ask Windows for this")]
+        fn ask<T: Default>(&self, class: JOBOBJECTINFOCLASS) -> Option<T> {
+            let job = self.job.as_ref()?;
+            let mut found = T::default();
             // SAFETY: the job stays open during the call, and Windows writes no
             // more than the size it is given into `found`.
             let went_well = unsafe {
                 QueryInformationJobObject(
                     job.as_handle().as_raw_handle(),
-                    JobObjectExtendedLimitInformation,
+                    class,
                     (&raw mut found).cast(),
-                    size_of::<Extended>() as u32,
+                    size_of::<T>() as u32,
                     std::ptr::null_mut(),
                 )
             };
-            match went_well {
-                0 => 0,
-                _ => found.peak_job_memory as u64,
-            }
+            (went_well != 0).then_some(found)
         }
 
         pub fn memory_exactly(&self) -> u64 {
@@ -294,6 +613,8 @@ mod family {
 /// Nothing is known about other systems.
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 mod family {
+    use std::time::Duration;
+
     use process_wrap::std::ChildWrapper;
 
     use crate::minder::Group;
@@ -302,9 +623,22 @@ mod family {
 
     impl Family {
         pub const IS_EXACT: bool = true;
+        pub const FORGETS: bool = false;
 
         pub fn new(_: &Group, _: &dyn ChildWrapper) -> Self {
             Self
+        }
+
+        pub fn ended(&self, _: u32) -> Option<Option<Duration>> {
+            None
+        }
+
+        pub fn worked(&self, _: Option<u32>) -> Option<Duration> {
+            None
+        }
+
+        pub fn most_memory(&self, _: Option<u64>) -> Option<u64> {
+            None
         }
 
         pub fn memory(&self) -> u64 {

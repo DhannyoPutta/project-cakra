@@ -146,6 +146,9 @@ fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
     let engine: Duck = engine()?;
     let guard = Guard::new(own_program()?);
     let mut ledger = Ledger::open(store).map_err(|error| store_problem(&error))?;
+    if let Some(computer) = ask::computer() {
+        ledger = ledger.on(computer);
+    }
     // In one line, also if the name has several.
     let title = visible(&project.name);
     eprint!("{title}");

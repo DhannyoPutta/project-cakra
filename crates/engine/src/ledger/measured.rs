@@ -226,7 +226,6 @@ fn json(value: &impl Serialize) -> Vec<u8> {
 impl Ledger {
     /// Adds a run like `add`, and what it used: one measurement, or one for each
     /// file that ran.
-    #[cfg_attr(not(test), expect(dead_code, reason = "nothing measures yet"))]
     pub(crate) fn add_measured(
         &mut self,
         new: &NewRun<'_>,

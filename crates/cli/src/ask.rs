@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use cakrawala_engine::approval::{Approvals, Approved, Question, Want, quoted, visible};
 use cakrawala_engine::database::logins::Logins;
+use cakrawala_engine::ledger::Computer;
 use cakrawala_engine::project::{Project, command};
 
 use crate::preflight;
@@ -40,6 +41,11 @@ pub fn approvals() -> Result<Approvals, String> {
 
 pub fn logins() -> Result<Logins, String> {
     Ok(Logins::new(&home()?))
+}
+
+/// `None` if the user's own folder cannot be used. Then nothing is measured.
+pub fn computer() -> Option<Computer> {
+    Computer::this(&home().ok()?).ok()
 }
 
 fn problem(error: &io::Error) -> String {

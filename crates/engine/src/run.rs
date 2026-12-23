@@ -6,7 +6,8 @@ use std::ffi::OsString;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -18,8 +19,10 @@ use crate::command::{Command, Mention, OUTPUT, Part, Python, Type, parts, table_
 use crate::complexity::Work;
 use crate::files::{self, Belongs, Look};
 use crate::guard::Guard;
+use crate::ledger::Measurement;
 use crate::limits::{Limits, Over};
 use crate::manifest::FILE;
+use crate::measure::{BEGAN, Spent};
 use crate::problem::{Problem, line_at};
 use crate::program::{self, Program, Watched};
 use crate::progress::Watch;
@@ -258,6 +261,10 @@ pub struct Used {
     pub(crate) packages: Mutex<Option<String>>,
     /// How far it is. Others look at this while the step runs.
     pub(crate) watch: Arc<Watch>,
+    /// How long this computer needs for 1 GB. Without it, nothing is measured.
+    pub(crate) per_gb: Option<Duration>,
+    /// One for each time that a program ran.
+    pub(crate) measured: Mutex<Vec<Measurement>>,
 }
 
 /// Runs one node and saves its results under its recipe. The results of its
@@ -292,11 +299,16 @@ pub fn node(
             let saved = run
                 .saved_inputs(None, &draft)
                 .map_err(|message| run.problem(message))?;
-            let ended = run.command(command, given, &saved, &draft);
+            let load = run.load(&given, &saved, None);
+            let spent = OnceLock::new();
+            let ended = run.command(command, given, &saved, &draft, &spent);
             // Without it, everything else still works.
             let _ = context.store.keep_log(&node.name, &draft.file("log"));
-            ended.map_err(problem)?;
-            run.nothing_changed().map_err(problem)?;
+            let result = ended
+                .and_then(|()| run.nothing_changed())
+                .and_then(|()| Ok(run.save(draft)?));
+            run.note(None, load, spent, &command.gives, result.as_ref());
+            return result.map_err(problem);
         }
     }
     run.save(draft)
@@ -551,9 +563,13 @@ impl<'a> Run<'a> {
             if later == Some(name) {
                 continue;
             }
-            for format in command.formats(name) {
+            let is_table = self.project.source(input).1.is_table();
+            for (place, format) in command.formats(name).into_iter().enumerate() {
                 let path = self.file(input, format, draft)?;
                 given.may_read(&path)?;
+                if is_table && place == 0 {
+                    given.tables.push(path.clone());
+                }
                 if !command.is_mentioned(name) {
                     given.stdin = Some(path);
                     continue;
@@ -656,6 +672,7 @@ impl<'a> Run<'a> {
             "inputs": inputs,
             "settings": settings,
             "gives": gives,
+            "began": draft.file(BEGAN).to_str(),
         });
         let runner = draft.file("step.py");
         let place = draft.file("step.json");
@@ -673,6 +690,7 @@ impl<'a> Run<'a> {
         mut given: Given,
         saved: &[SavedInput<'_>],
         draft: &Draft,
+        spent: &OnceLock<Spent>,
     ) -> Result<(), Failure> {
         let name = command.name();
         for (output, kind) in &command.gives {
@@ -712,19 +730,19 @@ impl<'a> Run<'a> {
             .iter()
             .find(|(output, _)| !command.is_mentioned(output))
             .map(|(output, kind)| draft.result(output, kind));
+        let home = draft.file("home");
+        std::fs::create_dir(&home).map_err(|error| format!("could not make a folder: {error}"))?;
         if let Some(reach) = &mut given.reach {
             if command.python.is_some() {
                 reach.input(&draft.file("step.py"))?;
                 reach.input(&draft.file("step.json"))?;
             }
-            let home = draft.file("home");
-            std::fs::create_dir(&home)
-                .map_err(|error| format!("could not make a folder: {error}"))?;
             let start = reach.start(&given.program, &arguments, &draft.file(RESULTS), &home)?;
             given.program = start.program;
             arguments = start.arguments;
             environment.extend(start.environment);
         }
+        let usage = OnceLock::new();
         let ended = Program {
             path: &given.program,
             arguments: &arguments,
@@ -738,6 +756,7 @@ impl<'a> Run<'a> {
                 watch: &self.used.watch,
                 inputs: &given.reads,
             }),
+            usage: self.used.per_gb.map(|_| &usage),
         }
         .run(self.budget)
         .map_err(|failure| {
@@ -749,6 +768,10 @@ impl<'a> Run<'a> {
                 format!("`{name}`: {message}{advice}")
             })
         });
+        if let Some(usage) = usage.into_inner() {
+            let began = command.python.is_some().then(|| draft.file(BEGAN));
+            let _ = spent.set(Spent::new(usage, began.as_deref()));
+        }
         // Also after a failure, because the damage is done either way.
         let damaged = self.discard_changed(saved)?;
         ended?;
@@ -984,6 +1007,8 @@ pub(crate) struct Given {
     reads: Vec<PathBuf>,
     /// `None` without a sandbox.
     reach: Option<Reach>,
+    /// The inputs that are tables, each once.
+    pub tables: Vec<PathBuf>,
 }
 
 impl Given {
