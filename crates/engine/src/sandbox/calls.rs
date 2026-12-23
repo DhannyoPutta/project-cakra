@@ -140,6 +140,10 @@ fn refused(network: bool, unix_sockets: bool) -> Result<Rules, Box<dyn Error>> {
     });
     rules.insert(libc::SYS_clone, any_of(namespaces)?);
 
+    // Typing into the terminal, as if the user did it.
+    let typing = [libc::TIOCSTI, libc::TIOCLINUX].map(|request| If::new(1, Dword, Op::Eq, request));
+    rules.insert(libc::SYS_ioctl, any_of(typing)?);
+
     // New limits for another program, for example for its time on the processor.
     let limits = vec![If::new(0, Dword, Op::Ne, 0)?, If::new(2, Qword, Op::Ne, 0)?];
     rules.insert(libc::SYS_prlimit64, vec![SeccompRule::new(limits)?]);

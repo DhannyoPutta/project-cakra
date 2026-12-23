@@ -278,6 +278,15 @@ def _():
     in_child(lambda: checked(libc.unshare(0x10000000)))
 
 
+@attempt("terminal: type into it")
+def _():
+    # On something that is no terminal, so nothing is typed. If Linux says so, it
+    # looked at the request.
+    with open("/dev/null") as file:
+        if libc.ioctl(file.fileno(), 0x5412, b"x") and ctypes.get_errno() != errno.ENOTTY:
+            raise OSError(ctypes.get_errno(), "refused")
+
+
 @attempt("group: leave it, to stay when the step ends")
 def _():
     in_child(os.setsid)
