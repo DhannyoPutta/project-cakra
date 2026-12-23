@@ -9,6 +9,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::approval::visible;
+use crate::run::Failure;
 
 /// A folder can be about to get its rights, or on Windows to disappear.
 const MOMENT: Duration = Duration::from_millis(50);
@@ -20,8 +21,13 @@ pub(crate) struct Scale {
     folders: BTreeMap<PathBuf, u64>,
 }
 
+/// Hears after each file how many bytes there are so far. An error ends the look.
+pub(crate) type GoOn<'a> = &'a mut dyn FnMut(u64) -> Result<(), Failure>;
+
 /// One look.
 struct Look<'a> {
+    go_on: GoOn<'a>,
+    so_far: u64,
     before: &'a BTreeMap<PathBuf, u64>,
     now: BTreeMap<PathBuf, u64>,
     /// Files with several names that were counted already. They are there once.
@@ -32,8 +38,10 @@ impl Scale {
     /// The bytes that it takes. What is gone takes none, and a folder that cannot
     /// be read counts as it was before. Without a before, nobody could tell how
     /// large it gets, so that is an error.
-    pub fn weigh(&mut self, place: &Path) -> Result<u64, String> {
+    pub fn weigh(&mut self, place: &Path, go_on: GoOn<'_>) -> Result<u64, Failure> {
         let mut look = Look {
+            go_on,
+            so_far: 0,
             before: &self.folders,
             now: BTreeMap::new(),
             counted: BTreeSet::new(),
@@ -45,20 +53,23 @@ impl Scale {
 }
 
 impl Look<'_> {
-    fn at(&mut self, path: &Path) -> Result<u64, String> {
+    fn at(&mut self, path: &Path) -> Result<u64, Failure> {
         match fs::symlink_metadata(path) {
-            Ok(found) if !found.is_dir() => Ok(self.file(&found)),
+            Ok(found) if !found.is_dir() => self.file(&found),
             // Finds out what is wrong, if anything is.
             _ => self.folder(path),
         }
     }
 
-    fn file(&mut self, file: &fs::Metadata) -> u64 {
+    fn file(&mut self, file: &fs::Metadata) -> Result<u64, Failure> {
         let is_new = second_name(file).is_none_or(|name| self.counted.insert(name));
-        if is_new { taken(file) } else { 0 }
+        let bytes = if is_new { taken(file) } else { 0 };
+        self.so_far += bytes;
+        (self.go_on)(self.so_far)?;
+        Ok(bytes)
     }
 
-    fn folder(&mut self, folder: &Path) -> Result<u64, String> {
+    fn folder(&mut self, folder: &Path) -> Result<u64, Failure> {
         for is_last in [false, true] {
             let error = match self.inside(folder)? {
                 Ok(bytes) => {
@@ -73,10 +84,10 @@ impl Look<'_> {
             }
             if is_last {
                 let folder = folder.to_string_lossy();
-                return Err(format!(
+                return Err(Failure::new(format!(
                     "nobody can tell how much it writes to disk, because the folder `{}` cannot be read: {error}",
                     visible(&folder)
-                ));
+                )));
             }
             thread::sleep(MOMENT);
         }
@@ -85,7 +96,7 @@ impl Look<'_> {
 
     /// The inner error is about this folder, and the outer one about another one
     /// in it.
-    fn inside(&mut self, folder: &Path) -> Result<io::Result<u64>, String> {
+    fn inside(&mut self, folder: &Path) -> Result<io::Result<u64>, Failure> {
         let entries = match fs::read_dir(folder) {
             Ok(entries) => entries,
             Err(error) => return Ok(Err(error)),
@@ -98,7 +109,7 @@ impl Look<'_> {
             };
             bytes += match fs::symlink_metadata(&path) {
                 Ok(found) if found.is_dir() => self.folder(&path)?,
-                Ok(found) => self.file(&found),
+                Ok(found) => self.file(&found)?,
                 // On Windows, a file can refuse this by itself while it is deleted.
                 Err(error) if is_gone(&error) || cfg!(windows) => 0,
                 // A folder can show its names and nothing more.
@@ -150,4 +161,40 @@ pub(crate) fn taken(file: &fs::Metadata) -> u64 {
 #[cfg(not(unix))]
 pub(crate) fn taken(file: &fs::Metadata) -> u64 {
     file.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_look_ends_when_it_has_to_and_forgets_nothing() {
+        let folder = tempfile::tempdir().expect("folder");
+        for place in 0..100 {
+            let inner = folder.path().join((place % 10).to_string());
+            fs::create_dir_all(&inner).expect("create");
+            fs::write(inner.join(place.to_string()), [1; 5000]).expect("write");
+        }
+        let mut scale = Scale::default();
+        let mut heard = Vec::new();
+        let mut hear = |bytes| {
+            heard.push(bytes);
+            Ok(())
+        };
+        let all = scale.weigh(folder.path(), &mut hear).expect("readable");
+        assert!(all >= 500_000, "{all}");
+        assert_eq!((heard.len(), heard.last()), (100, Some(&all)));
+        assert!(heard.is_sorted());
+        let mut count = 0;
+        let ended = scale.weigh(folder.path(), &mut |_| {
+            count += 1;
+            match count {
+                7 => Err(Failure::stopped()),
+                _ => Ok(()),
+            }
+        });
+        assert_eq!((ended, count), (Err(Failure::stopped()), 7));
+        // What it knew about the folders is still there.
+        assert_eq!(scale.folders[folder.path()], all);
+    }
 }

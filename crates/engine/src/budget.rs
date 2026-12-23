@@ -52,11 +52,14 @@ impl<'a> Budget<'a> {
 
     /// Why the step has to end now, if it has to.
     pub fn check(&self) -> Result<(), Failure> {
-        if let Some(limit) = self.limits.time
-            && self.time_left(limit).is_zero()
-        {
+        if let Some(limit) = self.time_is_over() {
             self.is_over(Over::Time(limit));
         }
+        self.goes_on()
+    }
+
+    /// The same, but the time does not end it.
+    fn goes_on(&self) -> Result<(), Failure> {
         if let Some(over) = self.over.get() {
             return Err(Failure::over(*over));
         }
@@ -64,6 +67,17 @@ impl<'a> Budget<'a> {
             true => Err(Failure::stopped()),
             false => Ok(()),
         }
+    }
+
+    /// Only looks. Nothing in the step ends because of this.
+    fn has_to_end(&self) -> bool {
+        self.time_is_over().is_some() || self.goes_on().is_err()
+    }
+
+    /// The limit, if so.
+    fn time_is_over(&self) -> Option<Limit<Duration>> {
+        let limit = self.limits.time?;
+        self.time_left(limit).is_zero().then_some(limit)
     }
 
     /// The limits for the next job of the engine.
@@ -101,22 +115,46 @@ impl<'a> Budget<'a> {
 
     /// Counts a file or folder as it is now.
     pub fn wrote(&self, place: &Path) -> Result<(), Failure> {
-        self.wrote_with(place, &mut Scale::default(), || 0)
+        self.wrote_with(place, 0, &mut Scale::default(), &mut || Ok(true))
     }
 
-    /// The same, with more bytes that cannot be found there.
+    /// The same, with more bytes that cannot be found there. A large folder takes
+    /// a while, so `go_on` is asked all the time. If it says no, nothing is
+    /// counted.
     fn wrote_with(
         &self,
         place: &Path,
+        more: u64,
         scale: &mut Scale,
-        more: impl FnOnce() -> u64,
+        go_on: &mut dyn FnMut() -> Result<bool, Failure>,
     ) -> Result<(), Failure> {
         let Some(limit) = self.limits.disk else {
             return Ok(());
         };
-        let bytes = scale.weigh(place)? + more();
+        let is_other = |other: &Path| !other.starts_with(place);
+        let others = lock(&self.disk)
+            .iter()
+            .filter_map(|(other, bytes)| is_other(other).then_some(bytes))
+            .sum::<u64>();
+        let mut has_ended = false;
+        let found = scale.weigh(place, &mut |so_far| {
+            if others + more + so_far > limit.most {
+                return Err(self.is_over(Over::Disk(limit)));
+            }
+            has_ended = !go_on()?;
+            // Nobody hears this one.
+            if has_ended {
+                Err(Failure::stopped())
+            } else {
+                Ok(())
+            }
+        });
+        if has_ended {
+            return Ok(());
+        }
+        let bytes = found? + more;
         let mut disk = lock(&self.disk);
-        disk.retain(|other, _| !other.starts_with(place));
+        disk.retain(|other, _| is_other(other));
         disk.insert(place.to_owned(), bytes);
         match disk.values().sum::<u64>() > limit.most {
             true => Err(self.is_over(Over::Disk(limit))),
@@ -167,15 +205,20 @@ const PART: u32 = 5;
 impl Meter<'_> {
     /// Does nothing if the last look was just now.
     pub fn look(&mut self) -> Result<(), Failure> {
-        let started = Instant::now();
-        if self.budget.limits.memory.is_some() && started >= self.next_memory {
-            self.look_at_memory()?;
-            self.next_memory = after(started, LOOK_AT_MEMORY);
-        }
+        self.look_at_memory_in_time()?;
         let started = Instant::now();
         if self.budget.limits.disk.is_some() && started >= self.next_disk {
             self.look_at_disk()?;
             self.next_disk = after(started, LOOK_AT_DISK);
+        }
+        Ok(())
+    }
+
+    fn look_at_memory_in_time(&mut self) -> Result<(), Failure> {
+        let started = Instant::now();
+        if self.budget.limits.memory.is_some() && started >= self.next_memory {
+            self.look_at_memory()?;
+            self.next_memory = after(started, LOOK_AT_MEMORY);
         }
         Ok(())
     }
@@ -188,18 +231,31 @@ impl Meter<'_> {
 
     /// When nothing of it runs any more, so no file without a name is left.
     pub fn last_look_at_disk(&mut self) -> Result<(), Failure> {
-        let Some(place) = self.folder else {
+        let (budget, Some(place)) = (self.budget, self.folder) else {
             return Ok(());
         };
-        self.budget.wrote_with(place, &mut self.scale, || 0)
+        // The program was in time, however long this takes. Only the user can end it.
+        let go_on = &mut || match budget.stop.load(Ordering::Relaxed) {
+            true => Err(Failure::stopped()),
+            false => Ok(true),
+        };
+        budget.wrote_with(place, 0, &mut self.scale, go_on)
     }
 
     fn look_at_disk(&mut self) -> Result<(), Failure> {
-        let Some(place) = self.folder else {
+        let (budget, Some(place)) = (self.budget, self.folder) else {
             return Ok(());
         };
-        let nameless = || self.family.nameless(place);
-        self.budget.wrote_with(place, &mut self.scale, nameless)
+        let nameless = self.family.nameless(place);
+        let mut scale = std::mem::take(&mut self.scale);
+        let looked = budget.wrote_with(place, nameless, &mut scale, &mut || {
+            self.look_at_memory_in_time()?;
+            // Whether the program has ended by itself in the meantime is not known
+            // here, so this is no reason yet.
+            Ok(!budget.has_to_end())
+        });
+        self.scale = scale;
+        looked
     }
 
     fn look_at_memory(&self) -> Result<(), Failure> {
@@ -233,4 +289,44 @@ fn after(started: Instant, pause: Duration) -> Instant {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::limits::SetBy;
+
+    fn folder(files: usize) -> tempfile::TempDir {
+        let folder = tempfile::tempdir().expect("folder");
+        for file in 0..files {
+            std::fs::write(folder.path().join(file.to_string()), [1; 8192]).expect("write");
+        }
+        folder
+    }
+
+    /// Nobody would look at the time and at Ctrl-C while it takes long.
+    #[test]
+    fn a_look_at_many_files_can_be_ended() {
+        let folder = folder(100);
+        let stop = AtomicBool::new(false);
+        let limit = |bytes| Limits::new(SetBy::User, None, None, Some(bytes));
+        let look = |budget: &Budget<'_>, most: usize| {
+            let mut asked = 0;
+            let looked = budget.wrote_with(folder.path(), 0, &mut Scale::default(), &mut || {
+                asked += 1;
+                Ok(asked < most)
+            });
+            (looked, asked)
+        };
+        let budget = Budget::new(&stop, limit(1_000_000));
+        assert_eq!(look(&budget, 5), (Ok(()), 5));
+        let left = || budget.left().expect("a limit").disk.expect("a limit").most;
+        assert_eq!(left(), 1_000_000, "what is only half known does not count");
+        assert_eq!(look(&budget, usize::MAX), (Ok(()), 100));
+        assert!(left() < 200_000);
+        // Also ends when it knows enough.
+        let budget = Budget::new(&stop, limit(50_000));
+        let (looked, asked) = look(&budget, usize::MAX);
+        assert!(looked.is_err() && asked < 10, "{asked}");
+    }
 }

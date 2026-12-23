@@ -279,8 +279,8 @@ fn too_large(job: &Job) -> Option<Over> {
     let limit = job.limits.disk?;
     let places = [&job.output, &log_of(&job.output), &job.spill];
     // DuckDB never closes a folder, so what cannot be read is not there.
-    let bytes = places.map(|place| Scale::default().weigh(place).unwrap_or(0));
-    let bytes: u64 = bytes.iter().sum();
+    let weigh = |place: &PathBuf| Scale::default().weigh(place, &mut |_| Ok(()));
+    let bytes: u64 = places.iter().map(|place| weigh(place).unwrap_or(0)).sum();
     (bytes > limit.most).then_some(Over::Disk(limit))
 }
 
