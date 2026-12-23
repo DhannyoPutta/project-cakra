@@ -396,6 +396,34 @@ fn the_parts_of_a_join_have_their_own_kind_and_growth() {
     assert!(read <= 10e3, "{read}");
 }
 
+/// The values of the other columns still say how many rows are kept.
+#[test]
+fn a_damaged_column_does_not_hide_the_others() {
+    let folder = tempfile::tempdir().expect("folder");
+    let file = path(folder.path(), "t.parquet");
+    let duckdb = duckdb::Connection::open_in_memory().expect("open");
+    duckdb
+        .execute_batch(&format!(
+            "COPY (SELECT 'text ' || i % 100 AS a, 'other ' || hash(i) AS b FROM range(100000) _(i))
+             TO '{file}'"
+        ))
+        .expect("written");
+    let places =
+        "SELECT min(least(data_page_offset, coalesce(dictionary_page_offset, data_page_offset))),
+                         sum(total_compressed_size)::BIGINT
+                  FROM parquet_metadata(?) WHERE path_in_schema = 'b' AND row_group_id = 0";
+    let (start, length): (usize, usize) = duckdb
+        .query_row(places, [&file], |row| Ok((row.get(0)?, row.get(1)?)))
+        .expect("its place");
+    let mut bytes = std::fs::read(&file).expect("read");
+    bytes[start..start + length].fill(0xff);
+    std::fs::write(&file, bytes).expect("written");
+
+    let inputs = [("t", Source::Parquet(file))];
+    let rows = rows_of("SELECT a, b FROM t WHERE a LIKE '%7'", &inputs);
+    assert!((8e3..12e3).contains(&rows), "{rows}");
+}
+
 /// Each step gets as good an estimate as if it were alone, however many there
 /// are and whatever they look at.
 #[test]

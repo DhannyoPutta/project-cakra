@@ -2,7 +2,7 @@
 //! and columns there are, how large they are, and what the values are like.
 //! Only queries of our own run here, never one of the project.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
@@ -288,8 +288,8 @@ pub(super) struct Learned {
 struct Lesson {
     /// Those whose values were looked at, also if that did not work.
     known: HashMap<usize, Stat>,
-    /// Whether a thread looks at some now.
-    is_busy: bool,
+    /// Those that a thread looks at now.
+    busy: HashSet<usize>,
 }
 
 impl Learned {
@@ -323,24 +323,26 @@ impl Learned {
                 }
                 return Arc::new(table);
             }
-            if lesson.is_busy {
+            // Others can be looked at while a thread is busy with some of them.
+            let missing = missing.into_iter();
+            let missing: Vec<usize> = missing.filter(|it| !lesson.busy.contains(it)).collect();
+            if missing.is_empty() {
                 let waited = self.changed.wait_timeout(tables, left);
                 tables = waited.unwrap_or_else(PoisonError::into_inner).0;
                 continue;
             }
-            lesson.is_busy = true;
+            lesson.busy.extend(&missing);
             let look = self.looks.fetch_add(1, Ordering::Relaxed);
-            let looked = format!("\"looked {look}\"");
             drop(tables);
             let mut learned = Table::clone(table);
-            let done = learn_until(duckdb, &mut learned, &missing, &looked, until);
+            let done = learn_until(duckdb, &mut learned, &missing, look, until);
             tables = self.tables.lock().unwrap_or_else(PoisonError::into_inner);
             let lesson = tables.entry(name.clone()).or_default();
             for place in done {
                 let stat = learned.columns[place].stat.clone();
                 lesson.known.insert(place, stat);
             }
-            lesson.is_busy = false;
+            lesson.busy.retain(|place| !missing.contains(place));
             self.changed.notify_all();
         }
     }
@@ -351,7 +353,7 @@ fn learn_until(
     duckdb: &Connection,
     table: &mut Table,
     columns: &[usize],
-    looked: &str,
+    look: usize,
     until: Instant,
 ) -> Vec<usize> {
     let handle = duckdb.interrupt_handle();
@@ -365,17 +367,24 @@ fn learn_until(
                 wait = Duration::from_millis(50);
             }
         });
-        let known = learn(duckdb, table, columns, looked, until);
-        drop(done);
-        // Anything but the time that is over would happen again.
-        let is_late = Instant::now() >= until;
-        known.unwrap_or_else(|_| {
-            if is_late {
-                Vec::new()
-            } else {
-                columns.to_vec()
+        let is_late = || Instant::now() >= until;
+        let looked = format!("\"looked {look}\"");
+        let known = learn(duckdb, table, columns, &looked, until);
+        let known = known.unwrap_or_else(|_| {
+            // One that cannot be read says nothing about the others.
+            let mut known = Vec::new();
+            for place in columns {
+                let looked = format!("\"looked {look} {place}\"");
+                let found = learn(duckdb, table, &[*place], &looked, until);
+                // A failure would happen again, unless the time was over.
+                if found.is_ok_and(|found| !found.is_empty()) || !is_late() {
+                    known.push(*place);
+                }
             }
-        })
+            known
+        });
+        drop(done);
+        known
     })
 }
 
@@ -989,9 +998,10 @@ fn from_ranges(groups: &[Group], column: usize) -> Option<Arc<[f64]>> {
     Some(Arc::from(points))
 }
 
-/// All pieces together take up to 64 MB.
+/// All pieces together take up to 64 MB, unless there are very many columns. Fewer
+/// rows would say too little.
 fn rows_in_piece(bytes_of_row: f64) -> u64 {
-    ((64e6 / PIECES as f64 / bytes_of_row.max(1.0)) as u64).clamp(16, PIECE_ROWS)
+    ((64e6 / PIECES as f64 / bytes_of_row.max(1.0)) as u64).clamp(64, PIECE_ROWS)
 }
 
 /// Where the pieces to look at are: their first row, and how many there are.
@@ -1105,6 +1115,32 @@ fn distinct(rows: f64, seen: f64, found: f64, piece: Option<f64>, pieces: f64) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_column_does_not_wait_for_another() {
+        let duckdb = Connection::open_in_memory().expect("open");
+        let made = "CREATE TABLE t AS SELECT i AS a, i % 7 AS b FROM range(1000) _(i)";
+        duckdb.execute_batch(made).expect("made");
+        let table = Table {
+            columns: columns(&duckdb, "t").expect("columns"),
+            rows: 1000.0,
+            place: Place::Saved("t".to_owned(), 16.0),
+            ..Table::guessed(Vec::new(), 0.0)
+        };
+        let source = Source::Saved(PathBuf::from("t"));
+        let learned = Learned::default();
+        let busy = Lesson {
+            busy: HashSet::from([0]),
+            ..Lesson::default()
+        };
+        let lessons = HashMap::from([(name_of(&source), busy)]);
+        *learned.tables.lock().expect("lock") = lessons;
+
+        let until = Instant::now() + Duration::from_secs(5);
+        let table = learned.get(&duckdb, &source, &Arc::new(table), &[1], until);
+        assert!(Instant::now() < until);
+        assert_eq!(table.columns[1].stat.distinct, Some(7.0));
+    }
 
     /// Takes `pieces` pieces of 2,048 out of a million rows, as `learn` does.
     fn guess(value: impl Fn(u64) -> u64) -> f64 {
