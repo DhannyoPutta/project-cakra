@@ -26,6 +26,8 @@ const REFUSED: [&str; 6] = [
     "python-install-mirror",
     "pypy-install-mirror",
 ];
+/// This one makes uv ask a program called `keyring` for the user's passwords.
+const KEYRING: &str = "keyring-provider";
 /// Lists in `[tool.uv]` that name packages.
 const MORE_PACKAGES: [&str; 4] = [
     "dev-dependencies",
@@ -135,11 +137,22 @@ fn check_project(file: &DocumentMut) -> Result<(), String> {
             let mut keys = source.iter().map(|(key, _)| key);
             keys.any(|key| matches!(key, "path" | "workspace" | "editable"))
         };
-        let one = source.as_table_like().is_some_and(is_local);
-        let list = source.as_array().into_iter().flatten();
-        let mut list = list.filter_map(|source| source.as_inline_table());
-        let mut tables = source.as_array_of_tables().into_iter().flatten();
-        if one || list.any(|source| is_local(source)) || tables.any(|source| is_local(source)) {
+        let is_git = |source: &dyn TableLike| {
+            let url = source.get("url").and_then(Item::as_str);
+            source.contains_key("git") || url.is_some_and(is_repository)
+        };
+        let any = |is: &dyn Fn(&dyn TableLike) -> bool| {
+            let list = source.as_array().into_iter().flatten();
+            let mut list = list.filter_map(|source| source.as_inline_table());
+            let mut tables = source.as_array_of_tables().into_iter().flatten();
+            source.as_table_like().is_some_and(is)
+                || list.any(|source| is(source))
+                || tables.any(|source| is(source))
+        };
+        if any(&is_git) {
+            return Err(from_git(name, PROJECT_FILE));
+        }
+        if any(&is_local) {
             return Err(local(name, PROJECT_FILE));
         }
     }
@@ -151,10 +164,15 @@ fn check_project(file: &DocumentMut) -> Result<(), String> {
     let own = project.and_then(|project| project.get("dependencies"));
     let more = MORE_PACKAGES.map(|name| uv.and_then(|uv| uv.get(name)));
     let lists = groups.map(|(_, list)| Some(list)).chain([own]).chain(more);
-    match lists.flat_map(texts).find(|package| is_local(package)) {
-        Some(package) => Err(local(package, PROJECT_FILE)),
-        None => Ok(()),
+    for package in lists.flat_map(texts) {
+        if address(package).is_some_and(is_repository) {
+            return Err(from_git(package, PROJECT_FILE));
+        }
+        if is_local(package) {
+            return Err(local(package, PROJECT_FILE));
+        }
     }
+    Ok(())
 }
 
 /// uv asks each folder in here what it needs, before it compares the two files.
@@ -167,18 +185,25 @@ fn check_lock(text: &str, own_name: Option<&str>) -> Result<(), String> {
     }
     for package in packages.into_iter().flatten() {
         let source = package.get("source").and_then(Item::as_table_like);
-        let mut places = source.into_iter().flat_map(TableLike::iter);
+        let places = || source.into_iter().flat_map(TableLike::iter);
         let name = package.get("name").and_then(Item::as_str);
         let is_project = own_name
             .zip(name)
             .is_some_and(|(own, name)| same_group(own, name));
+        let shown = name.unwrap_or("a package");
+        let is_git = |(kind, place): (&str, &Item)| {
+            kind == "git" || kind == "url" && place.as_str().is_some_and(is_repository)
+        };
+        if places().any(is_git) {
+            return Err(from_git(shown, LOCK_FILE));
+        }
         // The project itself is `.`.
         let is_other = |(kind, place): (&str, &Item)| {
             let is_own = is_project && place.as_str() == Some(".");
-            !matches!(kind, "registry" | "git" | "url") && !is_own
+            !matches!(kind, "registry" | "url") && !is_own
         };
-        if places.any(is_other) {
-            return Err(local(name.unwrap_or("a package"), LOCK_FILE));
+        if places().any(is_other) {
+            return Err(local(shown, LOCK_FILE));
         }
     }
     Ok(())
@@ -189,7 +214,10 @@ fn check_settings(text: &str) -> Result<(), String> {
 }
 
 fn check_keys(settings: &dyn TableLike, file: &str) -> Result<(), String> {
-    match REFUSED.iter().find(|name| settings.contains_key(name)) {
+    let keyring = settings.get(KEYRING);
+    let keyring = keyring.filter(|provider| provider.as_str() != Some("disabled"));
+    let mut refused = REFUSED.iter().filter(|name| settings.contains_key(name));
+    match keyring.map(|_| &KEYRING).or_else(|| refused.next()) {
         Some(name) => Err(format!(
             "`{name}` in `{file}` is not allowed, because it could bring a program that runs outside the sandbox: put it in your own settings of uv instead"
         )),
@@ -213,21 +241,45 @@ fn check_version(text: &str, file: &str) -> Result<(), String> {
     }
 }
 
-/// The texts in a list. Groups also have tables in them, which name other groups.
+/// The texts in a list, also in tables in it. Those name other groups, or say when
+/// uv takes another version.
 fn texts(list: Option<&Item>) -> impl Iterator<Item = &str> {
     let list = list.and_then(Item::as_array).into_iter().flatten();
-    list.filter_map(|text| text.as_str())
+    list.flat_map(|entry| {
+        let table = entry.as_inline_table().into_iter();
+        let inside = table.flat_map(|table| table.iter().map(|(_, value)| value));
+        inside.chain([entry]).filter_map(|text| text.as_str())
+    })
 }
 
-/// Whether a package such as `tool @ file:///home/me/tool` is on this computer.
-fn is_local(package: &str) -> bool {
-    let from = package.split_once('@');
+/// Where a package such as `tool @ https://example.com/tool.whl` comes from.
+fn address(package: &str) -> Option<&str> {
+    let (name, from) = package.split_once('@')?;
     // Behind a `;` comes only where it is needed.
-    let from = from.filter(|(name, _)| !name.contains(';'));
-    from.is_some_and(|(_, from)| {
-        let known = ["https://", "http://", "git+"];
-        !known.iter().any(|start| from.trim().starts_with(start))
-    })
+    (!name.contains(';')).then(|| from.trim())
+}
+
+/// Whether that is on this computer.
+fn is_local(package: &str) -> bool {
+    let known = ["https://", "http://"];
+    address(package).is_some_and(|from| !known.iter().any(|start| from.starts_with(start)))
+}
+
+/// Whether uv gets it with `git`. The end of the name is enough for that.
+fn is_repository(address: &str) -> bool {
+    // uv does not see these either.
+    let address: String = address.chars().filter(|c| !c.is_control()).collect();
+    let address = address.to_lowercase();
+    let end = address.find(['?', '#', ';', ' ']).unwrap_or(address.len());
+    let path = address[..end].trim_end_matches(['/', '\\']);
+    address.starts_with("git+") || path.ends_with(".git")
+}
+
+fn from_git(package: &str, file: &str) -> String {
+    format!(
+        "`{}` in `{file}` comes from `git`, which is not supported: uv would start that program outside the sandbox, with your own settings and keys. Use a released version, or the address of a `.whl` file",
+        visible(package)
+    )
 }
 
 fn local(package: &str, file: &str) -> String {

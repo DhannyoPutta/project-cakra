@@ -111,6 +111,22 @@ impl Place {
         name
     }
 
+    /// Runs with programs called `git` and `keyring` that note that they ran.
+    fn run_with_programs(&self) -> String {
+        let programs = tempfile::tempdir().expect("folder");
+        for name in ["git", "keyring"] {
+            self.program(&programs.path().join(name));
+        }
+        let mut path = programs.path().as_os_str().to_owned();
+        path.push(":");
+        path.push(std::env::var_os("PATH").expect("a path"));
+        let mut command = common::command(&self.demo, &["run"], true);
+        command.env("PATH", path).stdin(std::process::Stdio::null());
+        let done = command.output().expect("start");
+        assert!(!done.status.success());
+        String::from_utf8(done.stderr).expect("text")
+    }
+
     fn run(&self) -> Result<String, String> {
         let saved = self.demo.run(&duck()).map_err(|error| error.to_string())?;
         Ok(read(only(&saved)))
@@ -258,6 +274,108 @@ fn settings_that_make_uv_run_code_are_refused() {
             problem.contains("`lib` in `uv.lock` comes from a folder or file"),
             "{problem}"
         );
+    }
+}
+
+/// `uv` would start these outside the sandbox, with the user's keys.
+#[test]
+fn uv_starts_no_other_program_for_a_project() {
+    let place = Place::new();
+    let server = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let host = server.local_addr().expect("address").to_string();
+    std::thread::spawn(move || {
+        for stream in server.incoming().flatten() {
+            let mut stream = stream;
+            let _ = std::io::Read::read(&mut stream, &mut [0; 4096]);
+            let answer = "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            let _ = std::io::Write::write_all(&mut stream, answer.as_bytes());
+        }
+    });
+    let repository = format!("http://{host}/thing");
+    let index = format!("index-url = \"http://me@{host}/simple\"\n");
+    let keyring = "keyring-provider = \"subprocess\"\n";
+    let from_git = |file: &str| format!("in `{file}` comes from `git`");
+    let own = "[[package]]\nname = \"p\"\nversion = \"0\"\nsource = { virtual = \".\" }\n";
+    // A package that is fine by itself, and needs one that is ready-made in `git`.
+    let other = place.pack("other", "other.py", "");
+    let wheel = other.replace("other", "thing");
+    let from = place.packages.path().display();
+    let locked = format!(
+        "{own}dependencies = [{{ name = \"other\" }}]\n[package.metadata]\n\
+         requires-dist = [{{ name = \"other\" }}]\n\n\
+         [[package]]\nname = \"other\"\nversion = \"1.0\"\nsource = {{ registry = \"{from}\" }}\n\
+         dependencies = [{{ name = \"thing\" }}]\nwheels = [{{ path = \"{other}\" }}]\n\n\
+         [[package]]\nname = \"thing\"\nversion = \"1.0\"\n\
+         source = {{ git = \"{repository}?path={wheel}#{}\" }}\n\
+         wheels = [{{ filename = \"{wheel}\", hash = \"sha256:{}\" }}]\n",
+        "0".repeat(40),
+        "0".repeat(64)
+    );
+    let needs = "dependencies = [\"thing\"]\n";
+    let refused = |name: &str, file: &str| format!("`{name}` in `{file}` is not allowed");
+    for (project, lock, settings, expected) in [
+        (
+            format!("{needs}[tool.uv.sources]\nthing = {{ git = \"{repository}\" }}\n"),
+            own,
+            String::new(),
+            from_git("pyproject.toml"),
+        ),
+        (
+            format!("{needs}[tool.uv.sources]\nthing = [{{ url = \"{repository}.git/#main\" }}]\n"),
+            own,
+            String::new(),
+            from_git("pyproject.toml"),
+        ),
+        (
+            format!("dependencies = [\"thing @ git+{repository}\"]\n"),
+            own,
+            String::new(),
+            from_git("pyproject.toml"),
+        ),
+        (
+            format!("dependencies = [\"thing@{repository}.git ; python_version > '3'\"]\n"),
+            own,
+            String::new(),
+            from_git("pyproject.toml"),
+        ),
+        (
+            format!("{needs}[tool.uv]\noverride-dependencies = [\"thing @ git+{repository}\"]\n"),
+            own,
+            String::new(),
+            from_git("pyproject.toml"),
+        ),
+        (
+            format!(
+                "dependencies = [\"other\"]\n[tool.uv]\nno-index = true\nfind-links = [\"{from}\"]\n"
+            ),
+            &locked[..],
+            String::new(),
+            from_git("uv.lock"),
+        ),
+        (
+            format!("{needs}[tool.uv]\n{index}{keyring}"),
+            own,
+            String::new(),
+            refused("keyring-provider", "pyproject.toml"),
+        ),
+        (
+            needs.to_owned(),
+            own,
+            format!("{index}{keyring}"),
+            refused("keyring-provider", "uv.toml"),
+        ),
+    ] {
+        place
+            .demo
+            .write("pyproject.toml", &format!("{HEAD}{project}"));
+        place.demo.write("uv.lock", &format!("{LOCK}{lock}"));
+        // Even an empty one makes uv forget the settings in the other file.
+        if !settings.is_empty() {
+            place.demo.write("uv.toml", &settings);
+        }
+        let problem = place.run_with_programs();
+        assert!(!place.ran().exists(), "{project}{lock}\n{problem}");
+        assert!(problem.contains(&expected), "{problem}");
     }
 }
 
