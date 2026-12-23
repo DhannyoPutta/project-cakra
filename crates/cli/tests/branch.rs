@@ -11,7 +11,7 @@ use cakrawala_engine::clear::Leftovers;
 use cakrawala_engine::flow::{self, End, Plan, Report};
 use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::limits::Limits;
-use cakrawala_engine::project::{self, Kind, Project, Reuse};
+use cakrawala_engine::project::{self, Project};
 use cakrawala_engine::recipe::Data;
 use cakrawala_engine::run::Context;
 use cakrawala_engine::status::{self, Standing};
@@ -235,21 +235,6 @@ fn a_step_that_runs_every_time_uses_the_saved_result() {
     assert_eq!(ran(&branch), [""; 0]);
     assert_eq!(read(&branch.folder().join("ran")), "x\n");
     assert_eq!(read(&demo.folder.path().join("ran")), "x\n");
-}
-
-/// Asking again could give other rows, and then nobody could compare the steps.
-#[test]
-fn a_branch_does_not_ask_a_database_again() {
-    let demo = Demo::new(
-        "[connections.shop]\ntype = \"postgres\"\n\
-         [nodes.x]\ncode = \"x.sql\"\nconnection = \"shop\"\n",
-        &[("x.sql", "SELECT 1 AS a")],
-    );
-    let project = start(&demo, "faster").load().expect("valid");
-    let Kind::Remote(remote) = &project.nodes[0].kind else {
-        panic!("{:?}", project.nodes[0]);
-    };
-    assert_eq!(remote.reuse, Reuse::Always);
 }
 
 /// The user goes on in the meantime.

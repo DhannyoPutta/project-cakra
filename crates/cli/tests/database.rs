@@ -11,9 +11,12 @@ use std::thread;
 use cakrawala_engine::branch::Branch;
 use cakrawala_engine::database::logins::Logins;
 use cakrawala_engine::database::{Brand, Limits, Login, Password};
+use cakrawala_engine::flow::{self, End, Plan};
+use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::project::{self, Project};
 use cakrawala_engine::recipe::{self, Data};
-use common::{Demo, Ended, KEEP_GOING, approved, cakrawala, duck, lines, only, rows};
+use cakrawala_engine::run::Context;
+use common::{Demo, Ended, KEEP_GOING, approved, cakrawala, duck, guard, lines, only, rows};
 
 const PASSWORD: &str = "hunter2";
 
@@ -254,6 +257,57 @@ fn a_branch_keeps_the_answer_of_a_database() {
     };
     assert_eq!(answer("sales"), ["1", "2", "3"]);
     assert_eq!(answer("best"), ["3"]);
+}
+
+/// It would compare the steps on other rows, and cost the database something.
+#[test]
+fn running_a_branch_does_not_ask_the_database_again() {
+    let server = Server::start("SELECT unnest([1, 2, 3])::INTEGER AS n");
+    let demo = demo(&server);
+    approve(&demo);
+    assert_eq!(states(&demo), ["done", "done"]);
+    // The project asks each time.
+    assert_eq!(states(&demo), ["done", "unchanged"]);
+    assert_eq!(server.ran().len(), 2);
+
+    let project = signed_in(&demo, project::load(demo.folder.path()).expect("valid"));
+    let data = Data::look(&project, &demo.store, &duck(), &approved(), &KEEP_GOING);
+    let branch = Branch::create(&project, &data, &demo.store, "faster").expect("a branch");
+    let path = branch.path("best.sql").expect("a file");
+    std::fs::write(path, "SELECT min(n) AS n FROM sales").expect("write");
+    server.change(|mind| mind.table = "SELECT unnest([7, 8])::INTEGER AS n".to_owned());
+    // The project gets another answer.
+    assert_eq!(states(&demo), ["done", "done"]);
+    assert_eq!(server.ran().len(), 1);
+
+    let project = signed_in(&demo, branch.load().expect("valid"));
+    let store = branch.store();
+    let data = Data::look(&project, &store, &duck(), &approved(), &KEEP_GOING);
+    let context = Context {
+        project: &project,
+        data: &data,
+        store: &store,
+        engine: &duck(),
+        stop: &KEEP_GOING,
+        limits: cakrawala_engine::limits::Limits::default(),
+        guard: &guard(),
+    };
+    let mut ledger = Ledger::open(&store).expect("ledger");
+    let plan = Plan::new(&project, &data, &[]);
+    let ends = flow::run(&context, &plan, &mut ledger, |_| {}).ends;
+    let ends: std::collections::BTreeMap<_, _> = ends.into_iter().collect();
+    assert_eq!(server.ran(), [""; 0]);
+    assert!(
+        matches!(ends["sales"], End::Unchanged),
+        "{:?}",
+        ends["sales"]
+    );
+    assert!(matches!(ends["best"], End::Done(_)), "{:?}", ends["best"]);
+    let recipes = recipe::recipes(&project, &data, &store).expect("recipes");
+    let key = recipes["best"].as_ref().expect("a recipe").key();
+    let saved = store.get(&key).expect("readable").expect("a result");
+    // From the rows that the project had at first.
+    assert_eq!(rows(only(&saved), "n"), ["1"]);
 }
 
 #[test]
