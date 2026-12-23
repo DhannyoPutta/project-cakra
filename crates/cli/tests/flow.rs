@@ -608,6 +608,25 @@ fn approvals_are_never_looked_up_in_the_current_folder() {
     }
 }
 
+/// On Windows, looking at such a path contacts the other computer. Here it is
+/// a folder, which would be noticed.
+#[cfg(unix)]
+#[test]
+fn a_pipe_does_not_look_for_data_on_another_computer() {
+    let other = tempfile::tempdir().expect("folder");
+    let place = other.path().join("t.csv");
+    fs::create_dir(&place).expect("create");
+    let demo = Demo::new(
+        &format!(
+            "[nodes.t]\ndata = \"/{}\"\n[nodes.s]\ncode = \"s.sql\"\ninputs = [\"t\"]\n",
+            place.display()
+        ),
+        &[("s.sql", "FROM t")],
+    );
+    let ended = cakrawala(&demo, &["run", "--in", "t", "--out", "s"], "a\n1\n", false);
+    assert_eq!(ended.output, "a\n1\n", "{}", ended.errors);
+}
+
 /// Following the project's own instructions must not change the user's files.
 #[cfg(unix)]
 #[test]

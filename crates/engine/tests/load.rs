@@ -216,12 +216,14 @@ fn web_addresses_are_accepted_without_being_opened() {
 /// On Windows, only looking at such a path already contacts that computer.
 #[test]
 fn data_on_another_computer_is_refused() {
-    assert_eq!(
-        problems("[nodes.t]\ndata = \"//server/share/t.csv\"\n", &[]),
-        [
-            "cakrawala.toml:4: node `t`: `//server/share/t.csv` is on another computer, which is not supported"
-        ]
-    );
+    for path in ["//server/share/t.csv", r"\\server\share\t.csv"] {
+        assert_eq!(
+            problems(&format!("[nodes.t]\ndata = '{path}'\n"), &[]),
+            [format!(
+                "cakrawala.toml:4: node `t`: `{path}` is on another computer, which is not supported"
+            )]
+        );
+    }
 }
 
 #[test]

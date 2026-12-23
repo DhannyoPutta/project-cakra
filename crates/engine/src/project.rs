@@ -221,6 +221,12 @@ pub fn location(folder: &Path, node: &str) -> Option<String> {
     }
 }
 
+/// Windows contacts another computer as soon as anyone looks at such a path. It
+/// takes `\` for `/` too.
+pub fn is_on_another_computer(location: &str) -> bool {
+    location.replace('\\', "/").starts_with("//")
+}
+
 fn replace(nodes: &mut [Node], replaced: &Replaced, problems: &mut Vec<Problem>) {
     for (name, path) in replaced {
         let mut data = nodes.iter_mut().filter_map(|node| match &mut node.kind {
@@ -359,8 +365,7 @@ fn check_data(
         }
         return kind;
     }
-    if !is_given && location.starts_with("//") {
-        // Windows contacts that computer as soon as anyone looks at the path.
+    if !is_given && is_on_another_computer(location) {
         report(format!(
             "`{location}` is on another computer, which is not supported"
         ));

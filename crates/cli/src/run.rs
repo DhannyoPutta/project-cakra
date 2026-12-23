@@ -235,7 +235,8 @@ impl Pipe {
         }
         // A node that does not exist is reported when the project is loaded.
         let location = project::location(folder, node).unwrap_or_default();
-        if folder.join(&location).is_dir() && !location.is_empty() {
+        let may_look = !location.is_empty() && !project::is_on_another_computer(&location);
+        if may_look && folder.join(&location).is_dir() {
             return Err(format!(
                 "`{node}` is a folder, and a pipe carries one file; write `--in {node}=FOLDER`"
             ));
