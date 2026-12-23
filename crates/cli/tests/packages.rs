@@ -69,21 +69,32 @@ impl Place {
     }
 
     fn wheel(&self) -> String {
+        let name = self.pack(
+            "thing",
+            "thing.pth",
+            &format!("import os; {}\n", self.note()),
+        );
+        format!("wheels = [{{ path = \"{name}\" }}]")
+    }
+
+    /// Makes a package with one file, for `uv` to find, and returns its name.
+    fn pack(&self, package: &str, file: &str, text: &str) -> String {
         let folder = tempfile::tempdir().expect("folder");
-        let name = "thing-1.0-py3-none-any.whl";
+        let about = format!("{package}-1.0.dist-info");
+        let name = format!("{package}-1.0-py3-none-any.whl");
         for (path, text) in [
-            ("thing.pth", format!("import os; {}\n", self.note())),
+            (file.to_owned(), text.to_owned()),
             (
-                "thing-1.0.dist-info/METADATA",
-                "Metadata-Version: 2.1\nName: thing\nVersion: 1.0\n".to_owned(),
+                format!("{about}/METADATA"),
+                format!("Metadata-Version: 2.1\nName: {package}\nVersion: 1.0\n"),
             ),
             (
-                "thing-1.0.dist-info/WHEEL",
+                format!("{about}/WHEEL"),
                 "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n".to_owned(),
             ),
             (
-                "thing-1.0.dist-info/RECORD",
-                "thing.pth,,\nthing-1.0.dist-info/METADATA,,\nthing-1.0.dist-info/WHEEL,,\nthing-1.0.dist-info/RECORD,,\n".to_owned(),
+                format!("{about}/RECORD"),
+                format!("{file},,\n{about}/METADATA,,\n{about}/WHEEL,,\n{about}/RECORD,,\n"),
             ),
         ] {
             let path = folder.path().join(path);
@@ -92,12 +103,12 @@ impl Place {
         }
         let done = Command::new("python3")
             .args(["-m", "zipfile", "-c"])
-            .arg(self.packages.path().join(name))
-            .args(["thing.pth", "thing-1.0.dist-info/"])
+            .arg(self.packages.path().join(&name))
+            .args([file, &format!("{about}/")])
             .current_dir(folder.path())
             .status();
         assert!(done.expect("start").success());
-        format!("wheels = [{{ path = \"{name}\" }}]")
+        name
     }
 
     fn run(&self) -> Result<String, String> {
@@ -207,6 +218,15 @@ fn settings_that_make_uv_run_code_are_refused() {
             "[tool.uv]\ncache-dir = \"cache\"\n".to_owned(),
             "`cache-dir` in `pyproject.toml`",
         ),
+        (
+            "[tool.uv.extra-build-dependencies]\np = [\"backend\"]\n".to_owned(),
+            "`extra-build-dependencies` in `pyproject.toml`",
+        ),
+        // Python takes a folder with code from there.
+        (
+            "[tool.uv.extra-build-variables]\np = { PYTHONPATH = \"/nowhere\" }\n".to_owned(),
+            "`extra-build-variables` in `pyproject.toml`",
+        ),
     ] {
         let place = Place::new();
         place.demo.write("pyproject.toml", &format!("{HEAD}{project}"));
@@ -225,16 +245,20 @@ fn settings_that_make_uv_run_code_are_refused() {
     assert!(problem.contains("`cache-dir` in `uv.toml`"), "{problem}");
     fs::remove_file(place.demo.folder.path().join("uv.toml")).expect("delete");
 
-    // The other file can lead to a folder too, even if nothing asks for it.
+    // The other file can lead to a folder too, even if nothing asks for it. Only the
+    // project itself may be in its own folder.
     let lock = read(&place.demo.folder.path().join("uv.lock"));
-    let folder =
-        "\n[[package]]\nname = \"lib\"\nversion = \"0\"\nsource = { editable = \"lib\" }\n";
-    place.demo.write("uv.lock", &format!("{lock}{folder}"));
-    let problem = place.run().expect_err("a folder");
-    assert!(
-        problem.contains("`lib` in `uv.lock` comes from a folder or file"),
-        "{problem}"
-    );
+    for folder in ["lib", "."] {
+        let package = format!(
+            "\n[[package]]\nname = \"lib\"\nversion = \"0\"\nsource = {{ editable = \"{folder}\" }}\n"
+        );
+        place.demo.write("uv.lock", &format!("{lock}{package}"));
+        let problem = place.run().expect_err("a folder");
+        assert!(
+            problem.contains("`lib` in `uv.lock` comes from a folder or file"),
+            "{problem}"
+        );
+    }
 }
 
 /// Only the version comes from the project's own code, and nobody needs it.
@@ -251,6 +275,44 @@ fn a_project_can_work_out_its_own_version() {
         &format!("{LOCK}[[package]]\nname = \"p\"\nsource = {{ editable = \".\" }}\n"),
     );
     assert_eq!(place.run().as_deref(), Ok("ok"));
+}
+
+/// `uv` asks the project's own build program for what the project needs if the two
+/// files do not fit each other, and `--no-build` does not keep it from that.
+#[test]
+fn a_project_cannot_bring_its_own_build_program() {
+    let place = Place::new();
+    let code = format!("{}\n", place.note());
+    place.pack("backend", "backend.py", &code);
+    // What uv takes if the project names none.
+    place.pack("setuptools", "setuptools.py", &code);
+    place.demo.write("own/local.py", &code);
+    let from = place.packages.path().display();
+    let find = format!("[tool.uv]\nno-index = true\nfind-links = [\"{from}\"]\n");
+    let head = "[project]\nname = \"p\"\ndynamic = [\"version\"]\nrequires-python = \">=3.10\"\n";
+    let needs = "dependencies = [\"thing\"]\n";
+    let brought = "[build-system]\nrequires = [\"backend\"]\nbuild-backend = \"backend\"\n";
+    let own =
+        "[build-system]\nrequires = []\nbuild-backend = \"local\"\nbackend-path = [\"own\"]\n";
+    let package = "package = true\n";
+    for project in [
+        format!("{head}{needs}{brought}{find}"),
+        format!("{head}{needs}{own}{find}"),
+        format!("{head}{needs}{find}"),
+        format!("{head}{needs}{find}{package}"),
+        format!("{HEAD}{needs}{brought}{find}"),
+    ] {
+        for source in ["editable", "virtual", "directory"] {
+            place.demo.write("pyproject.toml", &project);
+            let own = format!("[[package]]\nname = \"p\"\nsource = {{ {source} = \".\" }}\n");
+            place.demo.write("uv.lock", &format!("{LOCK}{own}"));
+            let problem = place.run().expect_err("the files do not fit");
+            assert!(!place.ran().exists(), "{source}\n{project}\n{problem}");
+            // With a version of its own, uv needs no code to look for packages.
+            let is_plain = project.contains("\nversion") || problem.contains("run `uv lock`");
+            assert!(is_plain, "{source}\n{project}\n{problem}");
+        }
+    }
 }
 
 /// A downloaded project can bring a `.cakrawala` folder too.

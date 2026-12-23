@@ -64,7 +64,9 @@ pub(crate) fn packages(
         words("export --quiet --locked --no-default-groups --no-emit-project --no-header");
     export.extend(words("--no-annotate --no-build"));
     export.extend(in_group(group));
-    let list = uv(folder, &export, &[], stop)?;
+    let list = uv(folder, &export, &[], stop).map_err(|failure| {
+        failure.told(|message| does_not_fit(message).unwrap_or_else(|| message.to_owned()))
+    })?;
     if let Some(line) = list.lines().find(|line| is_local(line)) {
         return Err(Failure::new(format!(
             "the package `{}` comes from a folder on this computer, which is not supported yet: a change in it would go unnoticed",
@@ -191,6 +193,22 @@ pub(crate) fn same_group(a: &str, b: &str) -> bool {
         words.map(str::to_lowercase).collect()
     };
     words(a) == words(b)
+}
+
+/// What to say if uv wanted to build the project itself. It only wants that if the
+/// lock file is not enough.
+fn does_not_fit(message: &str) -> Option<String> {
+    // Other packages from a folder were refused before.
+    let signs = [
+        uv_files::NO_BUILD_PROGRAM,
+        " @ file://",
+        " @ editable+",
+        " @ virtual+",
+        " @ directory+",
+    ];
+    signs.iter().any(|sign| message.contains(sign)).then(|| {
+        format!("`{LOCK_FILE}` does not fit `{PROJECT_FILE}`: run `uv lock`, and then try again")
+    })
 }
 
 /// What to say if uv refused to build a package, from its own message:
