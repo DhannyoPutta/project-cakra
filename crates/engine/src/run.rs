@@ -12,10 +12,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::approval::visible;
+use crate::budget::Budget;
 use crate::choice::Answer;
 use crate::command::{Command, Mention, OUTPUT, Part, Python, Type, parts, table_format};
 use crate::complexity::Work;
 use crate::files::{self, Belongs, Look};
+use crate::limits::{Limits, Over};
 use crate::manifest::FILE;
 use crate::problem::{Problem, line_at};
 use crate::program::{self, Program, Watched};
@@ -73,6 +75,8 @@ pub struct Job {
     pub spill: PathBuf,
     /// How many jobs may have to share the memory of the computer.
     pub sharing: usize,
+    /// The time counts from when it gets its turn.
+    pub limits: Limits,
 }
 
 /// SQL without a result of its own.
@@ -138,6 +142,19 @@ pub struct Failure {
     /// The user's login for a database is the reason, or one of its limits.
     #[serde(default)]
     pub is_login: bool,
+    #[serde(default)]
+    pub why: Why,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Why {
+    /// Something is wrong, in the project, with its data or on this computer.
+    #[default]
+    Mistake,
+    /// The user stopped the whole run.
+    Stopped,
+    /// We ended it, because it went over a limit.
+    Over(Over),
 }
 
 impl Failure {
@@ -147,7 +164,31 @@ impl Failure {
             offset: None,
             step: None,
             is_login: false,
+            why: Why::Mistake,
         }
+    }
+
+    pub fn stopped() -> Self {
+        Self {
+            why: Why::Stopped,
+            ..Self::new("stopped")
+        }
+    }
+
+    pub fn over(over: Over) -> Self {
+        Self {
+            why: Why::Over(over),
+            ..Self::new(over.to_string())
+        }
+    }
+
+    /// Says more about a mistake. What we ended ourselves needs no explanation.
+    #[must_use]
+    pub(crate) fn told(mut self, tell: impl FnOnce(&str) -> String) -> Self {
+        if self.why == Why::Mistake {
+            self.message = tell(&self.message);
+        }
+        self
     }
 
     pub(crate) fn of_login(message: impl Into<String>) -> Self {
@@ -155,6 +196,27 @@ impl Failure {
             is_login: true,
             ..Self::new(message)
         }
+    }
+}
+
+impl From<String> for Failure {
+    fn from(message: String) -> Self {
+        Self::new(message)
+    }
+}
+
+/// Why a step gave no result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Broken {
+    pub why: Why,
+    /// The same for people.
+    pub problem: Problem,
+}
+
+impl From<Problem> for Broken {
+    fn from(problem: Problem) -> Self {
+        let why = Why::Mistake;
+        Self { why, problem }
     }
 }
 
@@ -190,26 +252,29 @@ pub fn node(
     recipes: &Recipes,
     sharing: usize,
     used: &Used,
-) -> Result<Saved, Problem> {
-    let run = Run::new(context, node, recipes, sharing, used)?;
-    let problem = |message: String| run.problem(message);
+) -> Result<Saved, Broken> {
+    let budget = Budget::new(context.stop, node.limits);
+    let run = Run::new(context, node, recipes, sharing, used, &budget)?;
+    let problem = |failure: Failure| run.broken(failure);
     if matches!(node.kind, Kind::Sql { .. }) {
         let query = run.query()?;
         let result = context.engine.run(&query.job, context.stop);
         return run.save_query(query, result);
     }
-    let mut draft = run.begin().map_err(problem)?;
+    let mut draft = run.begin().map_err(|message| run.problem(message))?;
     if let Kind::Remote(remote) = &node.kind {
         return run.remote(remote, draft);
     }
     let Kind::Command(command) = &node.kind else {
-        return Err(run.problem("data does not need to run"));
+        return Err(run.problem("data does not need to run").into());
     };
     match &command.for_each {
         Some(input) => run.for_each(command, input, &mut draft).map_err(problem)?,
         None => {
             let given = run.given(command, None, &draft).map_err(problem)?;
-            let saved = run.saved_inputs(None).map_err(problem)?;
+            let saved = run
+                .saved_inputs(None)
+                .map_err(|message| run.problem(message))?;
             let ended = run.command(command, given, &saved, &draft);
             // Without it, everything else still works.
             let _ = context.store.keep_log(&node.name, &draft.file("log"));
@@ -217,7 +282,8 @@ pub fn node(
             run.nothing_changed().map_err(problem)?;
         }
     }
-    run.save(draft).map_err(problem)
+    run.save(draft)
+        .map_err(|message| run.problem(message).into())
 }
 
 /// A SQL node that is ready for the engine.
@@ -283,6 +349,7 @@ pub(crate) struct Run<'a> {
     pub stop: &'a AtomicBool,
     pub sharing: usize,
     pub used: &'a Used,
+    pub budget: &'a Budget<'a>,
 }
 
 impl<'a> Run<'a> {
@@ -292,6 +359,7 @@ impl<'a> Run<'a> {
         recipes: &'a Recipes,
         sharing: usize,
         used: &'a Used,
+        budget: &'a Budget<'a>,
     ) -> Result<Self, Problem> {
         let recipe = recipe_of(recipes, &node.name).map_err(|message| {
             let message = format!("node `{}`: {message}", node.name);
@@ -308,6 +376,7 @@ impl<'a> Run<'a> {
             stop: context.stop,
             sharing,
             used,
+            budget,
         })
     }
 
@@ -316,8 +385,22 @@ impl<'a> Run<'a> {
         Problem::new(FILE, self.node.line, message)
     }
 
+    pub fn broken(&self, failure: Failure) -> Broken {
+        Broken {
+            why: failure.why,
+            problem: self.problem(failure.message),
+        }
+    }
+
+    /// Runs a job that is only a part of the work of this step.
+    pub fn engine_job(&self, mut job: Job) -> Result<(), Failure> {
+        job.limits = self.budget.left()?;
+        let ended = self.engine.run(&job, self.stop);
+        ended.map_err(|failure| self.budget.explain(failure))
+    }
+
     /// The first half of running a SQL node.
-    pub fn query(&self) -> Result<Query, Problem> {
+    pub fn query(&self) -> Result<Query, Broken> {
         let draft = self.begin().map_err(|message| self.problem(message))?;
         let mut steps = Vec::new();
         let inputs = self
@@ -335,29 +418,33 @@ impl<'a> Run<'a> {
             format,
             spill: draft.file("spill"),
             sharing: self.sharing,
+            limits: self.budget.left().map_err(|failure| self.broken(failure))?,
         };
         Ok(Query { job, draft })
     }
 
     /// The second half, after the engine.
-    pub fn save_query(&self, query: Query, result: Result<(), Failure>) -> Result<Saved, Problem> {
-        result.map_err(|failure| self.explain(failure))?;
+    pub fn save_query(&self, query: Query, result: Result<(), Failure>) -> Result<Saved, Broken> {
+        result.map_err(|failure| self.explain(self.budget.explain(failure)))?;
         self.nothing_changed()
-            .and_then(|()| self.save(query.draft))
-            .map_err(|message| self.problem(message))
+            .and_then(|()| Ok(self.save(query.draft)?))
+            .map_err(|failure| self.broken(failure))
     }
 
     /// Says where in the SQL the mistake is.
-    fn explain(&self, failure: Failure) -> Problem {
+    fn explain(&self, failure: Failure) -> Broken {
+        if failure.why != Why::Mistake {
+            return self.broken(failure);
+        }
         // It can be in a step that runs inside this one.
         let step = failure.step.and_then(|name| self.other(&name).ok());
         let node = step.map_or(self.node, |step| step.node);
         let Kind::Sql { path, .. } = &node.kind else {
-            return self.problem(failure.message);
+            return self.problem(failure.message).into();
         };
         let code = &self.project.code[&node.name].text;
         let line = failure.offset.map(|offset| line_at(code, offset));
-        Problem::new(path, line, failure.message)
+        Problem::new(path, line, failure.message).into()
     }
 
     pub(crate) fn save(&self, draft: Draft) -> Result<Saved, String> {
@@ -428,7 +515,7 @@ impl<'a> Run<'a> {
         command: &Command,
         later: Option<&str>,
         draft: &Draft,
-    ) -> Result<Given, String> {
+    ) -> Result<Given, Failure> {
         let mut given = Given::default();
         for (setting, value) in &command.settings {
             given.set(setting, None, (&value.text).into());
@@ -437,6 +524,8 @@ impl<'a> Run<'a> {
             None => program::find(&self.project.folder, &command.run[0])?,
             Some(python) => self.install(python)?,
         };
+        // Packages are there from now on, so they do not count.
+        self.budget.start();
         for input in &self.node.inputs {
             let name = &input.name;
             if later == Some(name) {
@@ -461,12 +550,14 @@ impl<'a> Run<'a> {
 
     /// Makes sure the packages of a Python step are there, and returns the Python
     /// that has them.
-    fn install(&self, python: &Python) -> Result<PathBuf, String> {
+    fn install(&self, python: &Python) -> Result<PathBuf, Failure> {
         let folder = &self.project.folder;
         let group = python.packages.as_deref();
         let packages = self.data.packages(&python.packages)?;
         if python::packages(folder, group, self.stop)? != *packages {
-            return Err("the Python packages changed since the run started".to_owned());
+            return Err(Failure::new(
+                "the Python packages changed since the run started",
+            ));
         }
         if let Ok(mut used) = self.used.packages.lock() {
             *used = Some(packages.id());
@@ -541,7 +632,7 @@ impl<'a> Run<'a> {
         mut given: Given,
         saved: &[SavedInput<'_>],
         draft: &Draft,
-    ) -> Result<(), String> {
+    ) -> Result<(), Failure> {
         let name = command.name();
         for (output, kind) in &command.gives {
             let path = draft.result(output, kind);
@@ -594,18 +685,15 @@ impl<'a> Run<'a> {
                 inputs: &given.reads,
             }),
         }
-        .run(self.stop)
-        .map_err(|message| match &message[..] {
-            "stopped" => message,
-            _ => format!("`{name}`: {message}"),
-        });
+        .run(self.budget)
+        .map_err(|failure| failure.told(|message| format!("`{name}`: {message}")));
         // Also after a failure, because the damage is done either way.
         let damaged = self.discard_changed(saved)?;
         ended?;
         if let Some(input) = damaged {
-            return Err(format!(
+            return Err(Failure::new(format!(
                 "`{name}` changed its input `{input}`, so the result was not saved; let it work on a copy"
-            ));
+            )));
         }
 
         for (output, kind) in &command.gives {
@@ -686,7 +774,7 @@ impl<'a> Run<'a> {
 
     /// An input as a file or folder that a program can open. A table is written
     /// out as CSV, unless the step asks for another format.
-    fn file(&self, input: &Input, format: Option<&str>, draft: &Draft) -> Result<PathBuf, String> {
+    fn file(&self, input: &Input, format: Option<&str>, draft: &Draft) -> Result<PathBuf, Failure> {
         let kind = self.project.source(input).1;
         let ending = table_format(format);
         let is_remote = self
@@ -709,18 +797,16 @@ impl<'a> Run<'a> {
                 },
                 spill: draft.file("spill"),
                 sharing: self.sharing,
+                limits: Limits::default(),
             };
-            return match self.engine.run(&job, self.stop) {
-                Ok(()) => Ok(output),
-                Err(failure) if failure.message == "stopped" => Err(failure.message),
-                Err(failure) => Err(format!(
-                    "could not write `{}` as `{ending}`: {}",
-                    input.name, failure.message
-                )),
-            };
+            let written = self.engine_job(job);
+            let name = &input.name;
+            return written.map(|()| output).map_err(|failure| {
+                failure.told(|message| format!("could not write `{name}` as `{ending}`: {message}"))
+            });
         }
         match self.project.data_location(input) {
-            Some(location) => self.local(location),
+            Some(location) => Ok(self.local(location)?),
             None => Ok(self.saved(input)?.path),
         }
     }
@@ -749,13 +835,13 @@ impl<'a> Run<'a> {
     }
 
     /// A file that changed while it was being read may be half old and half new.
-    fn nothing_changed(&self) -> Result<(), String> {
+    fn nothing_changed(&self) -> Result<(), Failure> {
         self.data_is_as_in_the_recipe(|_| true)?;
-        self.files_are_as_in_the_recipe()
+        Ok(self.files_are_as_in_the_recipe()?)
     }
 
     /// Reads the data again, as far as its location is one to `check`.
-    pub(crate) fn data_is_as_in_the_recipe(&self, check: fn(&str) -> bool) -> Result<(), String> {
+    pub(crate) fn data_is_as_in_the_recipe(&self, check: fn(&str) -> bool) -> Result<(), Failure> {
         let folder = &self.project.folder;
         let mut checked = Vec::new();
         for input in self.all_inputs() {
@@ -781,10 +867,10 @@ impl<'a> Run<'a> {
             .recipe
                 != *before
             {
-                return Err(format!(
+                return Err(Failure::new(format!(
                     "the data of `{}` changed during the run, so the result was not saved",
                     input.node
-                ));
+                )));
             }
         }
         Ok(())

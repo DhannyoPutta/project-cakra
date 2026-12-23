@@ -237,7 +237,7 @@ fn run_node(
         engine,
         stop,
     };
-    run::node(&context, node, recipes, 1, &Used::default())
+    run::node(&context, node, recipes, 1, &Used::default()).map_err(|broken| broken.problem)
 }
 
 /// Runs every node in order and returns what each one gave. Steps that run

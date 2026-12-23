@@ -515,6 +515,62 @@ fn a_stopped_function_leaves_nothing() {
     assert_eq!(results(&demo), 0);
 }
 
+/// Stands in for uv on a slow connection.
+#[cfg(unix)]
+#[test]
+fn installing_packages_does_not_count_for_the_time_of_a_step() {
+    use std::os::unix::fs::PermissionsExt;
+    let files = |code| {
+        [
+            ("x.py", code),
+            ("pyproject.toml", PROJECT),
+            ("uv.lock", LOCK),
+        ]
+    };
+    let nodes = "[nodes.x]\ncode = \"x.py\"\ngives = \"txt\"\nlimits = { time = \"5 s\" }\n";
+    let folder = tempfile::tempdir().expect("folder");
+    let slow = folder.path().join("uv");
+    let real = which("uv");
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in *' sync '*) sleep 6;; esac\nexec '{}' \"$@\"\n",
+        real.display()
+    );
+    std::fs::write(&slow, script).expect("write");
+    std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o700)).expect("allow");
+    let path = std::env::var("PATH").expect("a path");
+    let run = |demo: &Demo, path: &str| {
+        let ended = common::command(demo, &["run"], true)
+            .env("PATH", path)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("start");
+        String::from_utf8_lossy(&ended.stderr).into_owned()
+    };
+    let quick = Demo::new(nodes, &files("def run():\n    return 'ok'\n"));
+    let errors = run(&quick, &format!("{}:{path}", folder.path().display()));
+    assert!(errors.contains("  x  done "), "{errors}");
+
+    let endless = Demo::new(
+        &nodes.replace("5 s", "1 s"),
+        &files("import time\ndef run():\n    time.sleep(600)\n"),
+    );
+    let errors = run(&endless, &path);
+    assert!(
+        errors.contains("\nx: it went over the limit of 1 s in cakrawala.toml. "),
+        "{errors}"
+    );
+    assert_eq!(results(&endless), 0);
+}
+
+#[cfg(unix)]
+fn which(program: &str) -> PathBuf {
+    let path = std::env::var_os("PATH").expect("a path");
+    let mut places = std::env::split_paths(&path).map(|folder| folder.join(program));
+    places
+        .find(|place| place.is_file())
+        .expect("uv is installed")
+}
+
 /// The folder with the packages of the only Python step.
 fn environment(demo: &Demo) -> PathBuf {
     let all = std::fs::read_dir(demo.folder.path().join(".cakrawala/python"));

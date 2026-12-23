@@ -11,9 +11,10 @@ use std::thread;
 
 use crate::command::{Command, TABLE_FORMATS, Type};
 use crate::files::{self, Belongs, Look, Tree};
+use crate::limits::Limits;
 use crate::project::{Input, Node, Project};
 use crate::recipe::{self, Data, Key, Recipe};
-use crate::run::{Format, Given, Job, JobInput, Run, SavedInput, Source, read_value};
+use crate::run::{Failure, Format, Given, Job, JobInput, Run, SavedInput, Source, Why, read_value};
 use crate::store::{Draft, Saved, SavedResult, Store};
 
 /// How many failed files to name in the message.
@@ -74,13 +75,13 @@ impl Run<'_> {
         command: &Command,
         input: &str,
         draft: &mut Draft,
-    ) -> Result<(), String> {
+    ) -> Result<(), Failure> {
         let logs = draft.file("logs");
         std::fs::create_dir(&logs)
             .map_err(|error| format!("could not write to `.cakrawala`: {error}"))?;
         let items = self.items(input, &logs)?;
         if items.is_empty() {
-            return Err(format!("the folder `{input}` has no files"));
+            return Err(Failure::new(format!("the folder `{input}` has no files")));
         }
         check_names(command, &items)?;
         let mut shared = self.shared(command, input)?;
@@ -104,15 +105,16 @@ impl Run<'_> {
                 let index = next.fetch_add(1, Ordering::Relaxed);
                 items.get(index).map(|item| (index, item))
             } {
-                if self.stop.load(Ordering::Relaxed) {
+                if self.budget.check().is_err() {
                     return;
                 }
                 let known = self.known(command, item);
                 let is_known = matches!(known, Ok(Some(_)));
-                let result = known.and_then(|known| match known {
-                    Some(saved) => Ok(saved),
-                    None => self.one(command, input, item, &given, &shared, &saved),
-                });
+                let result = match known {
+                    Ok(Some(saved)) => Ok(saved),
+                    Ok(None) => self.one(command, input, item, &given, &shared, &saved),
+                    Err(message) => Err(message.into()),
+                };
                 self.used.watch.file_ended(is_known);
                 if let Ok(mut ended) = ended.lock() {
                     ended.insert(index, result);
@@ -127,14 +129,11 @@ impl Run<'_> {
         // Without it, everything else still works.
         let _ = self.keep_logs(&items, draft);
         let damaged = self.discard_changed(&folder)?;
-        if self.stop.load(Ordering::Relaxed) {
-            return Err("stopped".to_owned());
-        }
         if let Some(name) = damaged {
-            return Err(format!(
+            return Err(Failure::new(format!(
                 "`{}` changed its input `{name}`; let it work on a copy",
                 command.name()
-            ));
+            )));
         }
 
         // Also after a failure. What a program leaves behind would otherwise be
@@ -145,24 +144,37 @@ impl Run<'_> {
 
         let mut done = Vec::new();
         let mut failed = Vec::new();
+        // Why some have no result although nothing is wrong with them.
+        let mut ended_early = None;
         let ended = ended.into_inner().unwrap_or_default();
         for (index, result) in ended {
             let name = &items[index].name;
             match result {
                 Ok(saved) => done.push((&name[..], saved)),
-                Err(message) => failed.push(format!("`{name}`: {message}")),
+                Err(failure) if failure.why == Why::Mistake => {
+                    failed.push(format!("`{name}`: {}", failure.message));
+                }
+                Err(failure) => ended_early = Some(failure),
             }
         }
         if done.len() == items.len() {
             unchanged?;
             return self.together(command, &done, draft);
         }
+        if ended_early.is_none() && done.len() + failed.len() < items.len() {
+            ended_early = self.budget.check().err();
+        }
+        if failed.is_empty()
+            && let Some(failure) = ended_early
+        {
+            return Err(failure);
+        }
         let more = failed.len().saturating_sub(SHOWN);
         let mut message = format!(
             "{} of {} files failed{}\n{}",
-            items.len() - done.len(),
+            failed.len(),
             items.len(),
-            match command.reuse {
+            match command.reuse && ended_early.is_none() {
                 true => "; the results of the others are kept",
                 false => "",
             },
@@ -174,7 +186,14 @@ impl Run<'_> {
         if let Err(changed) = unchanged {
             message += &format!("\n{changed}");
         }
-        Err(message)
+        match ended_early {
+            Some(mut failure) if failure.why != Why::Stopped => {
+                failure.message += &format!("\n{message}");
+                Err(failure)
+            }
+            // A real mistake says more than that the run was stopped.
+            _ => Err(message.into()),
+        }
     }
 
     fn items(&self, input: &str, logs: &Path) -> Result<Vec<Item>, String> {
@@ -304,7 +323,7 @@ impl Run<'_> {
         given: &Given,
         shared: &[Shared],
         saved: &[SavedInput<'_>],
-    ) -> Result<Saved, String> {
+    ) -> Result<Saved, Failure> {
         let mut given = given.clone();
         if command.is_mentioned(input) {
             given.set(input, None, item.path.clone().into());
@@ -328,9 +347,9 @@ impl Run<'_> {
             Some(&item.name)
         };
         if let Some(name) = changed {
-            return Err(format!(
+            return Err(Failure::new(format!(
                 "`{name}` changed during the run, so the result was not saved"
-            ));
+            )));
         }
         let saved = self
             .store
@@ -370,7 +389,7 @@ impl Run<'_> {
         command: &Command,
         done: &[(&str, Saved)],
         draft: &mut Draft,
-    ) -> Result<(), String> {
+    ) -> Result<(), Failure> {
         for (output, kind) in &command.gives {
             let problem = |error| format!("could not put `{output}` together: {error}");
             let results = done
@@ -422,19 +441,19 @@ impl Run<'_> {
                 format: Format::DuckDb,
                 spill: draft.file("spill"),
                 sharing: self.sharing,
+                limits: Limits::default(),
             };
-            self.engine
-                .run(&job, self.stop)
-                .map_err(|failure| match &failure.message[..] {
-                    "stopped" => failure.message,
-                    // DuckDB's advice is about an option that only we can set.
-                    message if message.contains("filename adds column") => format!(
-                        "could not put the tables of `{output}` together: a table already has a column `file`, which Cakrawala adds itself: give it another name"
-                    ),
-                    message => {
-                        format!("could not put the tables of `{output}` together: {message}")
+            let tell = |message: &str| {
+                // DuckDB's advice is about an option that only we can set.
+                let message = match message.contains("filename adds column") {
+                    true => {
+                        "a table already has a column `file`, which Cakrawala adds itself: give it another name"
                     }
-                })?;
+                    false => message,
+                };
+                format!("could not put the tables of `{output}` together: {message}")
+            };
+            self.engine_job(job).map_err(|failure| failure.told(tell))?;
         }
         Ok(())
     }

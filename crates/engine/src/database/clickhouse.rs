@@ -25,7 +25,7 @@ use self::text::{Kind, Token};
 use self::trouble::Place;
 use super::limits::{size_in_words, time_in_words};
 use super::{About, Amount, Answer, Database, Form, Limits, Login, Text};
-use crate::run::Failure;
+use crate::run::{Failure, Why};
 
 /// The server gets this much longer than the limit, so that it is the one that
 /// stops the query and says so.
@@ -248,7 +248,7 @@ impl ClickHouse {
     fn lost(&self, lost: Lost, wait: &Wait) -> Failure {
         let name = &self.server.name;
         Failure::of_login(match lost {
-            Lost::Stopped => return Failure::new("stopped"),
+            Lost::Stopped => return Failure::stopped(),
             Lost::TooLong if wait.is_look => return self.slow(),
             Lost::TooLong => format!(
                 "this query took longer than your limit of {} (`time` in the limits of this login)",
@@ -451,7 +451,7 @@ impl Database for ClickHouse {
         // do not know `FINAL`, which includes the rights from roles.
         let may_write = match self.ask(Query::own("SHOW GRANTS FINAL"), wait, stop) {
             Ok(grants) => Some(grants.iter().flatten().any(|grant| may_write(grant))),
-            Err(failure) if failure.message == "stopped" => return Err(failure),
+            Err(failure) if failure.why == Why::Stopped => return Err(failure),
             Err(_) => None,
         };
         Ok(About {
@@ -485,7 +485,7 @@ impl Database for ClickHouse {
         }
         let names: Vec<_> = tables.iter().map(|(name, _)| *name).collect();
         let widths = match self.widths(sql, &names, wait, stop) {
-            Err(failure) if failure.message == "stopped" => return Err(failure),
+            Err(failure) if failure.why == Why::Stopped => return Err(failure),
             // Not every login may see the sizes, and old versions do not know them.
             other => other.unwrap_or_default(),
         };

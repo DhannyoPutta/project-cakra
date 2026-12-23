@@ -9,16 +9,19 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Mutex;
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread;
+use std::time::Duration;
 
 use duckdb::Connection;
 use serde::Deserialize;
 
 use super::crew;
 use super::kind;
-use super::{Answer, Reply, Request};
+use super::{Answer, Line, Reply, Request};
 use crate::choice;
 use crate::flow::MOST;
+use crate::limits::Over;
 use crate::recipe::is_remote;
 use crate::run::{Failure, Format, Job, JobInput, Source};
 
@@ -56,7 +59,11 @@ pub fn main() -> ExitCode {
 /// The engine sees from the end of our output which answers are missing, so it
 /// does not matter if one cannot be sent.
 pub(super) fn tell(job: usize, reply: Reply) {
-    if let Ok(mut line) = serde_json::to_vec(&Answer { job, reply }) {
+    say(&Line::Ended(Answer { job, reply }));
+}
+
+fn say(line: &Line) {
+    if let Ok(mut line) = serde_json::to_vec(line) {
         line.push(b'\n');
         let mut output = io::stdout().lock();
         let _ = output.write_all(&line).and_then(|()| output.flush());
@@ -88,6 +95,7 @@ fn run(jobs: &[Job]) {
         for _ in 0..at_once {
             scope.spawn(|| {
                 while let Some((index, job)) = next() {
+                    say(&Line::Started(index));
                     tell(index, job.run().map(|()| None));
                 }
             });
@@ -207,36 +215,52 @@ pub(super) fn check_saved(duckdb: &Connection, database: &str) -> Result<(), Fai
 
 impl Prepared<'_> {
     fn run(self) -> Result<(), Failure> {
+        let time = self.job.limits.time;
+        let clock = time.map(|limit| (limit, Clock::start(limit.most, &self.duckdb)));
+        let done = self.work();
+        let over = clock.and_then(|(limit, clock)| clock.end().then_some(Over::Time(limit)));
+        // Also after a mistake, because others may still be running, and
+        // Windows does not delete an open file.
+        let closed = match self.job.format {
+            Format::DuckDb => self
+                .duckdb
+                .execute_batch(&format!("DETACH {}", self.output)),
+            _ => Ok(()),
+        };
+        match (done, over) {
+            (Err(_), Some(over)) => Err(Failure::over(over)),
+            (done, _) => done.and(closed.map_err(Failure::from)),
+        }
+    }
+
+    fn work(&self) -> Result<(), Failure> {
         let Self {
             job,
             duckdb,
-            mut script,
+            script,
             output,
         } = self;
         let everything = format!("FROM {JOB}.{RESULT}");
         let options = match job.format {
             Format::DuckDb => {
                 // Then moves everything into the one file.
-                script.text +=
-                    &format!("CREATE TABLE {output}.result AS {everything}; CHECKPOINT {output};");
-                let done = script.run(&duckdb);
-                // Also after a mistake, because others may still be running, and
-                // Windows does not delete an open file.
-                let closed = duckdb.execute_batch(&format!("DETACH {output}"));
-                return done.and(closed.map_err(Failure::from));
+                return script.run_and(
+                    duckdb,
+                    &format!("CREATE TABLE {output}.result AS {everything}; CHECKPOINT {output};"),
+                );
             }
             Format::Choice => {
-                script.run(&duckdb)?;
-                let answer = one_answer(&duckdb, &everything, &script)?;
+                script.run_and(duckdb, "")?;
+                let answer = one_answer(duckdb, &everything, script)?;
                 return fs::write(&job.output, answer.to_string())
                     .map_err(|error| Failure::new(error.to_string()));
             }
             Format::Csv => "FORMAT csv, HEADER",
             Format::Parquet => "FORMAT parquet",
         };
-        script.run(&duckdb)?;
+        script.run_and(duckdb, "")?;
         let exact = match job.format {
-            Format::Parquet => exact_numbers(&duckdb, &everything)?,
+            Format::Parquet => exact_numbers(duckdb, &everything)?,
             _ => String::new(),
         };
         let path = quote(&job.output.to_string_lossy());
@@ -245,6 +269,42 @@ impl Prepared<'_> {
             "COPY (SELECT * {exact} {everything}) TO {path} ({options}, USE_TMP_FILE false)"
         ))?;
         Ok(())
+    }
+}
+
+/// Interrupts a connection when its time is over. DuckDB has a setting for this
+/// too, but that counts every statement by itself.
+struct Clock {
+    /// The thread hears when this is dropped.
+    running: Sender<()>,
+    thread: thread::JoinHandle<bool>,
+}
+
+/// An interruption between two statements has no effect, so one is not enough.
+const AGAIN: Duration = Duration::from_millis(20);
+
+impl Clock {
+    fn start(time: Duration, duckdb: &Connection) -> Self {
+        let (running, heard) = mpsc::channel::<()>();
+        let duckdb = duckdb.interrupt_handle();
+        let is_over = move |time| heard.recv_timeout(time) == Err(RecvTimeoutError::Timeout);
+        let thread = thread::spawn(move || {
+            if !is_over(time) {
+                return false;
+            }
+            duckdb.interrupt();
+            while is_over(AGAIN) {
+                duckdb.interrupt();
+            }
+            true
+        });
+        Self { running, thread }
+    }
+
+    /// Nothing is interrupted after this. Returns whether the time was over.
+    fn end(self) -> bool {
+        drop(self.running);
+        self.thread.join().unwrap_or(false)
     }
 }
 
@@ -424,8 +484,10 @@ impl<'a> Script<'a> {
         self.text += "\n;\n";
     }
 
-    fn run(&self, duckdb: &Connection) -> Result<(), Failure> {
-        duckdb.execute_batch(&self.text).map_err(|error| {
+    /// Runs it with something of ours after it.
+    fn run_and(&self, duckdb: &Connection, more: &str) -> Result<(), Failure> {
+        let text = format!("{}{more}", self.text);
+        duckdb.execute_batch(&text).map_err(|error| {
             let (mut failure, position) = explain(&error);
             let place = position.and_then(|position| {
                 let mut places = self.places.iter();

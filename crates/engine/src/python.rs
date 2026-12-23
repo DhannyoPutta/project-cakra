@@ -10,7 +10,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
+use crate::budget::Budget;
 use crate::program::{self, Program};
+use crate::run::Failure;
 
 /// Runs inside the packages of a step and calls the user's function.
 pub(crate) const RUNNER: &str = include_str!("step.py");
@@ -49,7 +51,7 @@ pub(crate) fn packages(
     folder: &Path,
     group: Option<&str>,
     stop: &AtomicBool,
-) -> Result<Packages, String> {
+) -> Result<Packages, Failure> {
     // `locked` refuses a lock file that no longer fits `pyproject.toml`.
     let mut export =
         words("export --quiet --locked --no-default-groups --no-emit-project --no-header");
@@ -57,10 +59,10 @@ pub(crate) fn packages(
     export.extend(in_group(group));
     let list = uv(folder, &export, &[], stop)?;
     if let Some(line) = list.lines().find(|line| is_local(line)) {
-        return Err(format!(
+        return Err(Failure::new(format!(
             "the package `{}` comes from a folder on this computer, which is not supported yet: a change in it would go unnoticed",
             line.trim()
-        ));
+        )));
     }
 
     // Without `system`, a `.venv` that happens to be there would be used.
@@ -69,7 +71,7 @@ pub(crate) fn packages(
         // `--quiet` would leave out the answer.
         let answer = uv(folder, &arguments, &[], stop)?;
         match answer.trim() {
-            "" => Err("`uv` did not say which Python it uses".to_owned()),
+            "" => Err(Failure::new("`uv` did not say which Python it uses")),
             answer => Ok(answer.to_owned()),
         }
     };
@@ -81,10 +83,10 @@ pub(crate) fn packages(
     if let [major, minor, ..] = numbers[..]
         && (major, minor) < OLDEST
     {
-        return Err(format!(
+        return Err(Failure::new(format!(
             "Python {version} is too old: write `requires-python = \">={}.{}\"` in `{PROJECT_FILE}`",
             OLDEST.0, OLDEST.1
-        ));
+        )));
     }
     Ok(Packages {
         hash: blake3::hash(list.as_bytes()).to_string(),
@@ -108,7 +110,7 @@ impl Packages {
         group: Option<&str>,
         to: &Path,
         stop: &AtomicBool,
-    ) -> Result<PathBuf, String> {
+    ) -> Result<PathBuf, Failure> {
         let mut sync =
             words("sync --quiet --locked --no-default-groups --no-install-project --python");
         sync.push(self.python.clone().into());
@@ -133,7 +135,7 @@ impl Packages {
 }
 
 /// Waits until no other step or Cakrawala has this file locked.
-fn lock(path: &Path, stop: &AtomicBool) -> Result<File, String> {
+fn lock(path: &Path, stop: &AtomicBool) -> Result<File, Failure> {
     let problem = |error| format!("could not lock `{}`: {error}", path.display());
     let file = File::options()
         .write(true)
@@ -145,10 +147,10 @@ fn lock(path: &Path, stop: &AtomicBool) -> Result<File, String> {
         match file.try_lock() {
             Ok(()) => return Ok(file),
             Err(TryLockError::WouldBlock) if stop.load(Ordering::Relaxed) => {
-                return Err("stopped".to_owned());
+                return Err(Failure::stopped());
             }
             Err(TryLockError::WouldBlock) => thread::sleep(Duration::from_millis(20)),
-            Err(TryLockError::Error(error)) => return Err(problem(error)),
+            Err(TryLockError::Error(error)) => return Err(problem(error).into()),
         }
     }
 }
@@ -168,7 +170,7 @@ fn uv(
     arguments: &[OsString],
     environment: &[(&str, OsString)],
     stop: &AtomicBool,
-) -> Result<String, String> {
+) -> Result<String, Failure> {
     let path = program::find(folder, "uv").map_err(|_| {
         "Python steps need the program `uv`, which is not installed on this computer: see https://docs.astral.sh/uv".to_owned()
     })?;
@@ -192,12 +194,12 @@ fn uv(
         log: &output.path().join("log"),
         watched: None,
     }
-    .run(stop)
-    .map_err(|message| match &message[..] {
-        "stopped" => message,
-        _ => format!("`uv` could not prepare the Python packages: {message}"),
+    .run(&Budget::without_limits(stop))
+    .map_err(|failure| {
+        failure.told(|message| format!("`uv` could not prepare the Python packages: {message}"))
     })?;
-    fs::read_to_string(&printed).map_err(|error| format!("could not read what uv printed: {error}"))
+    let printed = fs::read_to_string(&printed);
+    Ok(printed.map_err(|error| format!("could not read what uv printed: {error}"))?)
 }
 
 fn words(text: &str) -> Vec<OsString> {

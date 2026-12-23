@@ -20,7 +20,7 @@ use crate::program;
 use crate::progress::{Count, Reading};
 use crate::project::{Kind, Node, Project};
 use crate::python::{self, Packages};
-use crate::run::Engine;
+use crate::run::{Engine, Failure};
 use crate::store::Store;
 
 /// Raise this when the same parts start to mean something else, for example
@@ -167,7 +167,7 @@ impl Data {
                 let folder = &project.folder;
                 let mut tell = |count: &Count| tell(location, count);
                 let found = data_file(folder, location, store, engine, stop, &mut tell);
-                Some((node.name.clone(), found))
+                Some((node.name.clone(), found.map_err(|failure| failure.message)))
             }
             _ => None,
         };
@@ -179,9 +179,10 @@ impl Data {
             }) = &node.kind
             {
                 let group = &python.packages;
-                packages
-                    .entry(group.clone())
-                    .or_insert_with(|| python::packages(&project.folder, group.as_deref(), stop));
+                packages.entry(group.clone()).or_insert_with(|| {
+                    let found = python::packages(&project.folder, group.as_deref(), stop);
+                    found.map_err(|failure| failure.message)
+                });
             }
         }
         let data: BTreeMap<_, _> = project.nodes.iter().filter_map(look).collect();
@@ -363,7 +364,7 @@ pub(crate) fn data_file(
     engine: &dyn Engine,
     stop: &AtomicBool,
     tell: &mut dyn FnMut(&Count),
-) -> Result<Found, String> {
+) -> Result<Found, Failure> {
     let path = folder.join(location);
     if !is_remote(location) {
         let format = if path.is_dir() {
@@ -371,19 +372,25 @@ pub(crate) fn data_file(
         } else {
             format_of(location)
         };
+        let mut is_stopped = false;
         let mut read = || {
             let look = files::look(&path, Belongs::ToUser)?;
             let mut reading = Reading::new(look.bytes(), tell);
             let mut heed = |bytes| {
                 reading.add(bytes);
-                match stop.load(Ordering::Relaxed) {
+                is_stopped = stop.load(Ordering::Relaxed);
+                match is_stopped {
                     true => Err(io::Error::other("stopped")),
                     false => Ok(()),
                 }
             };
             Ok((look, content(&path, store, &mut heed)?))
         };
-        let (look, (content, files)) = read().map_err(|error: io::Error| error.to_string())?;
+        let found = read();
+        if is_stopped {
+            return Err(Failure::stopped());
+        }
+        let (look, (content, files)) = found.map_err(|error: io::Error| error.to_string())?;
         return Ok(Found {
             recipe: Recipe::new([
                 ("kind", "data".to_owned()),
@@ -401,7 +408,7 @@ pub(crate) fn data_file(
         Ok(Some(version)) => recipe.add("version", version),
         // A new value each time, so the file is read again on every run.
         Ok(None) => recipe.add("unversioned", format!("{:?}", SystemTime::now())),
-        Err(failure) => return Err(failure.message),
+        Err(failure) => return Err(failure),
     }
     Ok(Found {
         recipe,

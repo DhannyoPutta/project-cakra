@@ -5,14 +5,15 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
 use process_wrap::std::{ChildWrapper, CommandWrap};
 
+use crate::budget::Budget;
 use crate::minder::Group;
 use crate::progress::{Eyes, Watch};
+use crate::run::Failure;
 
 /// The environment variables a command gets. Passwords and tokens that happen
 /// to be set stay out, and a result cannot quietly depend on anything else.
@@ -109,11 +110,11 @@ pub fn find(folder: &Path, name: &str) -> Result<PathBuf, String> {
 }
 
 impl Program<'_> {
-    /// Runs it to the end. Setting `stop` to true ends it early.
+    /// Runs it to the end, or until `budget` says that it has to stop.
     ///
     /// Nothing goes through a pipe, only through files. A program that leaves
     /// something running in the background could otherwise keep us waiting.
-    pub fn run(&self, stop: &AtomicBool) -> Result<(), String> {
+    pub fn run(&self, budget: &Budget<'_>) -> Result<(), Failure> {
         let could_not = |error: io::Error| format!("could not start it: {error}");
         let mut group = Group::new().map_err(could_not)?;
         let open = |path| File::open(path).map(|file| (path, file));
@@ -122,7 +123,7 @@ impl Program<'_> {
         let mut child = self.start(&group, stdin).map_err(could_not)?;
         let program = child.id();
         group.started(program);
-        let ended = wait(&mut *child, stop, &mut || {
+        let ended = wait(&mut *child, budget, &mut || {
             if let Some(eyes) = &mut eyes {
                 eyes.look(program);
             }
@@ -135,11 +136,11 @@ impl Program<'_> {
         drop(group);
         let _ = child.wait();
         match ended.map_err(|error| format!("lost track of it: {error}"))? {
-            None => Err("stopped".to_owned()),
-            Some(status) if status.success() => Ok(()),
-            Some(status) => {
+            Err(failure) => Err(failure),
+            Ok(status) if status.success() => Ok(()),
+            Ok(status) => {
                 let lines = last_lines(self.log).unwrap_or_default();
-                Err(format!("it failed ({status}){lines}"))
+                Err(Failure::new(format!("it failed ({status}){lines}")))
             }
         }
     }
@@ -188,19 +189,19 @@ impl Program<'_> {
     }
 }
 
-/// How the program itself ended, or `None` if it was told to stop.
+/// How the program itself ended, or why it has to.
 fn wait(
     child: &mut dyn ChildWrapper,
-    stop: &AtomicBool,
+    budget: &Budget<'_>,
     look: &mut dyn FnMut(),
-) -> io::Result<Option<ExitStatus>> {
+) -> io::Result<Result<ExitStatus, Failure>> {
     loop {
         // The inner one is the program without the others it started.
         if let Some(status) = child.inner_mut().try_wait()? {
-            return Ok(Some(status));
+            return Ok(Ok(status));
         }
-        if stop.load(Ordering::Relaxed) {
-            return Ok(None);
+        if let Err(failure) = budget.check() {
+            return Ok(Err(failure));
         }
         look();
         thread::sleep(PAUSE);

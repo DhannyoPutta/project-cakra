@@ -86,6 +86,8 @@ pub(crate) fn merged(
             // Only a run finds out which of them it reads.
             && !node.has_several_sources()
             && !waited_for.contains(&node.name)
+            // Inside another step, nobody could tell how far this one is.
+            && node.limits.is_empty()
             && readers.iter().all(|reader| {
                 code.get(&reader.name).is_some_and(|code| !code.needs_saved)
                     && !reader.has_several_sources()

@@ -66,7 +66,15 @@ fn is_on_web(input: &JobInput) -> bool {
 /// `Weigh`. `Run` answers with `None`.
 type Reply = Result<Option<String>, Failure>;
 
-/// One line of JSON on the worker's standard output, as soon as a job ends.
+/// One line of JSON on the worker's standard output.
+#[derive(Serialize, Deserialize)]
+enum Line {
+    /// This job of `Run` has got its turn. Its time counts from now.
+    Started(usize),
+    /// Comes as soon as a job ends.
+    Ended(Answer),
+}
+
 #[derive(Serialize, Deserialize)]
 struct Answer {
     /// The position in `Run` or `Weigh`, otherwise 0.

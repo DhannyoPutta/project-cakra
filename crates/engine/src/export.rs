@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use crate::command::Type;
+use crate::limits::Limits;
 use crate::recipe::Recipes;
 use crate::run::{Context, Format, Job, JobInput, Source, recipe_of};
 use crate::store::Draft;
@@ -59,6 +60,7 @@ pub fn export(
             "parquet" => Format::Parquet,
             _ => Format::Csv,
         },
+        limits: Limits::default(),
         spill: draft.file("spill"),
         sharing: 1,
     };

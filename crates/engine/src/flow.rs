@@ -9,6 +9,7 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::budget::Budget;
 use crate::choice::{self, Answer, Said, State, Turn};
 use crate::command::Command;
 use crate::ledger::{self, Ledger, NewRun, Outcome};
@@ -17,7 +18,7 @@ use crate::problem::Problem;
 use crate::progress::{Progress, Watch};
 use crate::project::{Kind, Node, Project};
 use crate::recipe::{self, Data, Recipes};
-use crate::run::{self, Context, Run, Used, recipe_of};
+use crate::run::{self, Broken, Context, Run, Used, Why, recipe_of};
 use crate::store::Saved;
 
 /// The most steps at the same time, so that each still gets 5% of the memory.
@@ -197,7 +198,7 @@ struct Finished<'a> {
     group: usize,
     started: SystemTime,
     took: Duration,
-    result: Result<Saved, Problem>,
+    result: Result<Saved, Broken>,
     used: Used,
 }
 
@@ -287,7 +288,7 @@ pub fn run(
                             tell(Event::Moved(&node.name, &progress));
                         }
                     }
-                    let end = record(context, plan, finished, ledger, &mut report);
+                    let end = record(plan, finished, ledger, &mut report);
                     let answer = report.answers.get(&node.name).copied();
                     tell(Event::Ended(&node.name, &end, answer));
                     report.ends.insert(node.name.clone(), end);
@@ -492,7 +493,7 @@ fn work<'a>(
     let _ = catch_unwind(AssertUnwindSafe(all));
     // Only after a mistake of ours is anything left.
     for (index, member) in members.iter().enumerate() {
-        once(index, Err(our_mistake(member.node)));
+        once(index, Err(our_mistake(member.node).into()));
     }
 }
 
@@ -502,10 +503,12 @@ fn work_together(
     context: &Context<'_>,
     group: &Group<'_>,
     recipes: &Recipes,
-    finish: &(dyn Fn(usize, Result<Saved, Problem>) + Sync),
+    finish: &(dyn Fn(usize, Result<Saved, Broken>) + Sync),
 ) {
     let used = Used::default();
     let members = &group.members;
+    let budget = |member: &Member<'_>| Budget::new(context.stop, member.now.limits);
+    let budgets: Vec<Budget<'_>> = members.iter().map(budget).collect();
     // The folder of a step is gone when it ends, so none of them can hold what
     // does not fit in memory.
     let shared = context.store.draft();
@@ -514,19 +517,20 @@ fn work_together(
     let mut queries = Vec::new();
     for (index, member) in members.iter().enumerate() {
         let prepare = || {
-            let run = Run::new(context, &member.now, recipes, group.sharing(), &used)?;
+            let (node, budget) = (&member.now, &budgets[index]);
+            let run = Run::new(context, node, recipes, group.sharing(), &used, budget)?;
             let mut query = run.query()?;
             query.job.spill = spill.clone().map_err(|error| {
                 run.problem(format!("could not write to `.cakrawala`: {error}"))
             })?;
-            Ok((run, query))
+            Ok::<_, Broken>((run, query))
         };
         match prepare() {
             Ok((run, query)) => {
                 jobs.push(query.job.clone());
                 queries.push(Some((index, run, query)));
             }
-            Err(problem) => finish(index, Err(problem)),
+            Err(broken) => finish(index, Err(broken)),
         }
     }
     thread::scope(|scope| {
@@ -545,8 +549,8 @@ fn work_together(
 }
 
 /// Without this, everyone would wait for a thread that is gone.
-fn guarded(node: &Node, work: impl FnOnce() -> Result<Saved, Problem>) -> Result<Saved, Problem> {
-    catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| Err(our_mistake(node)))
+fn guarded(node: &Node, work: impl FnOnce() -> Result<Saved, Broken>) -> Result<Saved, Broken> {
+    catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| Err(our_mistake(node).into()))
 }
 
 fn our_mistake(node: &Node) -> Problem {
@@ -555,7 +559,6 @@ fn our_mistake(node: &Node) -> Problem {
 }
 
 fn record(
-    context: &Context<'_>,
     plan: &Plan<'_>,
     finished: Finished<'_>,
     ledger: &mut Ledger,
@@ -566,7 +569,7 @@ fn record(
     let answered = finished.result.and_then(|saved| {
         choice::answer(&saved).map_err(|message| {
             let message = format!("node `{name}`: {message}");
-            Problem::new(FILE, finished.node.line, message)
+            Broken::from(Problem::new(FILE, finished.node.line, message))
         })
     });
     let (end, outcome, message) = match answered {
@@ -575,10 +578,10 @@ fn record(
             report.answers.extend(answer);
             (End::Done(took), Outcome::Done, String::new())
         }
-        Err(_) if context.stop.load(Ordering::Relaxed) => {
-            (End::Stopped, Outcome::Stopped, String::new())
-        }
-        Err(problem) => {
+        Err(Broken {
+            why: Why::Stopped, ..
+        }) => (End::Stopped, Outcome::Stopped, String::new()),
+        Err(Broken { problem, .. }) => {
             let message = problem.to_string();
             (End::Failed(took, problem), Outcome::Failed, message)
         }

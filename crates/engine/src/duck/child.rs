@@ -8,10 +8,11 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use super::{Answer, Reply, Request, TOO_LONG};
+use super::{Answer, Line, Reply, Request, TOO_LONG};
 use crate::complexity::Work;
+use crate::limits::Over;
 use crate::minder;
 use crate::run::{Engine, Failure, Job, Step};
 
@@ -48,6 +49,10 @@ const NETWORK_ENVIRONMENT: &[&str] = &[
 /// How often to look whether a worker has finished or has to stop.
 const PAUSE: Duration = Duration::from_millis(5);
 
+/// How much longer than its limit a job may take to end by itself. While DuckDB
+/// plans or waits for a server, it does not react.
+const GRACE: Duration = Duration::from_millis(700);
+
 /// How often to start again when something goes wrong while weighing.
 const MOST_ATTEMPTS: usize = 4;
 
@@ -77,7 +82,7 @@ impl Duck {
         let _ = child.kill();
         let _ = child.wait();
         match finished {
-            _ if stop.load(Ordering::Relaxed) => Failure::new("stopped"),
+            _ if stop.load(Ordering::Relaxed) => Failure::stopped(),
             Ok((status, errors)) => Failure::new(crash_message(status, &errors)),
             Err(error) => Failure::new(format!("lost contact with DuckDB: {error}")),
         }
@@ -107,7 +112,8 @@ impl Engine for Duck {
         let mut result = None;
         let request = Request::Run(vec![job.clone()]);
         let ended = self.ask(&request, stop, &mut |_, reply| {
-            result = Some(reply.map(|_| ()));
+            // One that was ended by us can still have sent another answer.
+            result.get_or_insert(reply.map(|_| ()));
         });
         result.unwrap_or(Err(ended))
     }
@@ -129,7 +135,7 @@ impl Engine for Duck {
         for index in left {
             let job = &jobs[index];
             let result = match stop.load(Ordering::Relaxed) {
-                true => Err(Failure::new("stopped")),
+                true => Err(Failure::stopped()),
                 false => match forget(job) {
                     Ok(()) => self.run(job, stop),
                     Err(error) => Err(Failure::new(format!("could not start again: {error}"))),
@@ -216,6 +222,40 @@ fn forget(job: &Job) -> io::Result<()> {
     }
 }
 
+/// Since when each job of a request is running, as far as its time is limited.
+struct Clocks<'a> {
+    jobs: &'a [Job],
+    started: Vec<Option<Instant>>,
+}
+
+impl<'a> Clocks<'a> {
+    fn new(request: &'a Request) -> Self {
+        let jobs = match request {
+            Request::Run(jobs) => &jobs[..],
+            _ => &[],
+        };
+        let started = vec![None; jobs.len()];
+        Self { jobs, started }
+    }
+
+    fn set(&mut self, job: usize, started: Option<Instant>) {
+        if let Some(place) = self.started.get_mut(job) {
+            *place = started;
+        }
+    }
+
+    /// The jobs that should have ended by themselves.
+    fn overdue(&self) -> Vec<(usize, Over)> {
+        let jobs = self.jobs.iter().zip(&self.started).enumerate();
+        let over = jobs.filter_map(|(index, (job, started))| {
+            let limit = job.limits.time?;
+            let is_over = started.as_ref()?.elapsed() > limit.most.saturating_add(GRACE);
+            is_over.then_some((index, Over::Time(limit)))
+        });
+        over.collect()
+    }
+}
+
 /// Returns how the worker ended and its error output.
 fn talk(
     child: &mut Child,
@@ -232,7 +272,7 @@ fn talk(
     thread::spawn(move || {
         for line in BufReader::new(output).lines().map_while(Result::ok) {
             // One that is cut off counts as no answer.
-            let answer = serde_json::from_str::<Answer>(&line);
+            let answer = serde_json::from_str::<Line>(&line);
             if answer.is_ok_and(|answer| send.send(answer).is_err()) {
                 break;
             }
@@ -244,10 +284,21 @@ fn talk(
     // If the worker died at once, its exit status says more than this error.
     let _ = input.write_all(&line);
 
+    let mut clocks = Clocks::new(request);
     loop {
         match answers.recv_timeout(PAUSE) {
-            Ok(answer) => tell(answer.job, answer.reply),
+            Ok(Line::Started(job)) => clocks.set(job, Some(Instant::now())),
+            Ok(Line::Ended(Answer { job, reply })) => {
+                clocks.set(job, None);
+                tell(job, reply);
+            }
             Err(RecvTimeoutError::Timeout) => {
+                for (job, over) in clocks.overdue() {
+                    // Others in this process get another one.
+                    clocks.set(job, None);
+                    tell(job, Err(Failure::over(over)));
+                    child.kill()?;
+                }
                 if stop.load(Ordering::Relaxed) {
                     child.kill()?;
                 }
@@ -282,7 +333,8 @@ fn crash_message(status: ExitStatus, errors: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::run::Format;
+    use crate::limits::{Limits, SetBy};
+    use crate::run::{Format, Why};
 
     /// Stands in for a worker in which one step breaks DuckDB. Several steps at
     /// the same time get no answer then.
@@ -295,7 +347,7 @@ mod tests {
         let work = serde_json::to_string(&Work::default()).expect("text");
         let answer = |job| {
             let reply = Ok(Some(work.clone()));
-            serde_json::to_string(&Answer { job, reply }).expect("text")
+            serde_json::to_string(&Line::Ended(Answer { job, reply })).expect("text")
         };
         let script = format!(
             "#!/bin/sh
@@ -332,6 +384,7 @@ mod tests {
             format: Format::DuckDb,
             spill: folder.path().join("spill"),
             sharing: 1,
+            limits: Limits::default(),
         };
         forget(&job).expect("there may be nothing");
         fs::write(&job.output, "half").expect("write");
@@ -340,5 +393,56 @@ mod tests {
         fs::write(job.spill.join("block"), "large").expect("write");
         forget(&job).expect("delete");
         assert_eq!(fs::read_dir(&folder).expect("folder").count(), 0);
+    }
+
+    /// Stands in for a DuckDB that does not react, as while it waits for a
+    /// server. The second job did nothing wrong, and gets a process of its own.
+    #[cfg(unix)]
+    #[test]
+    fn a_job_that_does_not_react_is_ended_and_does_not_start_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().expect("folder");
+        let program = folder.path().join("worker");
+        let line = |line: &Line| serde_json::to_string(line).expect("text");
+        let done = Line::Ended(Answer {
+            job: 0,
+            reply: Ok(None),
+        });
+        let script = format!(
+            "#!/bin/sh
+             read -r line
+             echo '{}'
+             case $line in
+                 *endless*) echo again >> '{}'; exec sleep 60 ;;
+             esac
+             echo '{}'",
+            line(&Line::Started(0)),
+            folder.path().join("starts").display(),
+            line(&done)
+        );
+        fs::write(&program, script).expect("write");
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).expect("allow");
+        let time = Some(Duration::from_millis(200));
+        let job = |sql: &str, limits| Job {
+            sql: sql.to_owned(),
+            inputs: Vec::new(),
+            steps: Vec::new(),
+            output: folder.path().join(sql),
+            format: Format::DuckDb,
+            spill: folder.path().join("spill"),
+            sharing: 1,
+            limits,
+        };
+        let limits = Limits::new(SetBy::User, time, None, None);
+        let jobs = [job("endless", limits), job("quick", Limits::default())];
+        let mut ended = Vec::new();
+        let stop = AtomicBool::new(false);
+        Duck::new(program).run_together(&jobs, &stop, &mut |job, result| {
+            ended.push((job, result.map_err(|failure| failure.why)));
+        });
+        let over = Over::Time(limits.time.expect("a limit"));
+        assert_eq!(ended, [(0, Err(Why::Over(over))), (1, Ok(()))]);
+        let starts = fs::read_to_string(folder.path().join("starts")).expect("read");
+        assert_eq!(starts, "again\n");
     }
 }

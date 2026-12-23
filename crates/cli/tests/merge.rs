@@ -369,3 +369,17 @@ fn an_order_survives_the_merge() {
     };
     assert_eq!(sorted(only(&saved))[0], "0");
 }
+
+/// Its limit is about its own work, and nobody can tell that apart inside
+/// another step.
+#[test]
+fn a_step_with_limits_runs_by_itself() {
+    let demo = |limits: &str| {
+        let nodes = NODES.replace("[nodes.names]\n", &format!("[nodes.names]\n{limits}\n"));
+        Demo::new(&nodes, FILES)
+    };
+    assert_eq!(runs_inside(&demo(""), "names"), ["report"]);
+    let limited = demo("limits = { time = \"1 h\" }");
+    assert!(runs_inside(&limited, "names").is_empty());
+    assert_eq!(runs_inside(&limited, "best"), ["report"]);
+}

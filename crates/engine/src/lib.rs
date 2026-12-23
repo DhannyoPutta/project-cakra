@@ -2,6 +2,7 @@ mod alias;
 pub mod approval;
 mod binding;
 pub mod branch;
+mod budget;
 pub mod choice;
 pub mod clear;
 pub mod command;

@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use cakrawala_engine::limits::{Limits, SetBy};
 use cakrawala_engine::project;
 use cakrawala_engine::recipe::{self, Data};
 use cakrawala_engine::run::{Engine, Failure, Format, Job, JobInput, Source, Step};
@@ -33,6 +34,7 @@ fn job(folder: &Path, sql: &str, inputs: &[(&str, Source)]) -> Job {
         format: Format::DuckDb,
         spill: folder.join("spill"),
         sharing: 1,
+        limits: Limits::default(),
     }
 }
 
@@ -326,6 +328,19 @@ fn jobs_in_one_process_end_by_themselves() {
     let message = failed.1.as_ref().expect_err("a mistake");
     assert!(message.contains("oops"), "{message}");
     assert_eq!(rows(&jobs[1].output, "a"), ["1"]);
+}
+
+#[test]
+fn jobs_in_one_process_can_have_different_limits() {
+    let folder = tempfile::tempdir().expect("folder");
+    let slow = "SELECT count(*) AS n FROM range(60000) a, range(60000) b WHERE hash(a, b) = 1";
+    let mut jobs = jobs(folder.path(), &[(ENDLESS, &[]), (slow, &[])]);
+    let time = Some(Duration::from_millis(300));
+    jobs[0].limits = Limits::new(SetBy::User, time, None, None);
+    let ended = run_together(&jobs, &KEEP_GOING, || {});
+    let over = "it went over your limit of 0 s. Its unfinished result was deleted.";
+    assert_eq!(ended, [(0, Err(over.to_owned())), (1, Ok(()))]);
+    assert_eq!(rows(&jobs[1].output, "count(*)"), ["1"]);
 }
 
 #[test]

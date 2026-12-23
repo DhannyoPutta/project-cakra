@@ -338,7 +338,7 @@ fn rules(time: Duration) -> String {
 }
 
 pub(super) fn stopped() -> Failure {
-    Failure::new("stopped")
+    Failure::stopped()
 }
 
 pub(super) fn too_long() -> Failure {
