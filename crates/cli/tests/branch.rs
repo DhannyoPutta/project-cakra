@@ -10,6 +10,7 @@ use cakrawala_engine::branch::Branch;
 use cakrawala_engine::clear::Leftovers;
 use cakrawala_engine::flow::{self, End, Plan, Report};
 use cakrawala_engine::ledger::Ledger;
+use cakrawala_engine::limits::Limits;
 use cakrawala_engine::project::{self, Kind, Project, Reuse};
 use cakrawala_engine::recipe::Data;
 use cakrawala_engine::run::Context;
@@ -46,6 +47,7 @@ fn run(branch: &Branch) -> Report {
         store: &store,
         engine: &duck(),
         stop: &KEEP_GOING,
+        limits: Limits::default(),
     };
     let plan = Plan::new(&project, &data, &[]);
     flow::run(&context, &plan, &mut ledger, |_| {})
