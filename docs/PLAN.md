@@ -3,7 +3,7 @@
 Turns [BLUEPRINT.md](BLUEPRINT.md) into an order of work. Written 22 December 2026.
 The blueprint is the original and stays unedited, including the old name Cakra. Read `cakra` there as `cakrawala`, `cakra.toml` as `cakrawala.toml`, and `.cakra/` as `.cakrawala/`. Where the two differ, this file wins.
 
-Status: **Step 1, engine.** Open choices are in [DECISIONS.md](DECISIONS.md).
+Status: **Step 1, engine, is done. Next is step 2, preflight and agents.** Open choices are in [DECISIONS.md](DECISIONS.md).
 
 ## 1. Changes to the blueprint
 
@@ -151,6 +151,11 @@ After every edit, all of this has to hold:
 3. A second run does nothing, and neither does a run after undoing the edit.
 
 The gate passes if there is no exception on any of the five systems in CI.
+
+**Passed** on 23 December 2026: 17 edits of the first project and 24 of two random ones, on every system. 20 more random projects with 240 edits passed on Linux x64 only.
+- The first runs failed because of the test and not the engine: two edits happened to lead to the same work, and Cakrawala rightly used the result it had.
+- The first run in CI ran out of time on Windows, where starting a program is slow. The tests were then split and given more time, and the random projects went from four to two.
+- To see whether the gate can fail, the engine was broken on purpose in two ways, one that runs too little and one that runs too much. It noticed both.
 
 ### Step 2: preflight and agents
 
