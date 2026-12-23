@@ -1,6 +1,7 @@
 ---
 name: engine-builder
 description: Builds one agreed slice of the Rust engine or command line, test first, and hands back a diff that passes `just check`. Use for a step of docs/PLAN.md or a bug whose behaviour is already decided. Not for open design questions or board UI.
+effort: medium
 skills:
   - tdd
 ---
