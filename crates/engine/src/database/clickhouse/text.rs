@@ -509,10 +509,16 @@ fn check_clauses(tokens: &[Token]) -> Result<(), Failure> {
         }
         let next = tokens.get(at + 1);
         let after = tokens.get(at + 2);
-        if token.is_word("settings")
-            && next.is_some_and(|next| next.name().is_some())
-            && after.is_some_and(|after| after.is_sign(b'='))
-        {
+        // `FROM format AS f` is a table with that name.
+        let is_clause = at > 0
+            && match &tokens[at - 1] {
+                before if before.is_any_word(&["as", "from", "join", "select"]) => false,
+                before => !matches!(before.kind, Kind::Sign(sign) if !b")]}*".contains(&sign)),
+            };
+        // A setting can also be without a value, as in `SETTINGS final`.
+        let sets = after.is_some_and(|after| after.is_sign(b'='))
+            || is_clause && after.is_none_or(|after| after.is_sign(b',') || after.is_sign(b')'));
+        if token.is_word("settings") && next.is_some_and(|next| next.name().is_some()) && sets {
             return Err(refuse(
                 "leave out `SETTINGS`: only the limits of your own login count here",
                 token.start,
@@ -524,12 +530,6 @@ fn check_clauses(tokens: &[Token]) -> Result<(), Failure> {
                 token.start,
             ));
         }
-        // `FROM format AS f` is a table with that name.
-        let is_clause = at > 0
-            && match &tokens[at - 1] {
-                before if before.is_any_word(&["as", "from", "join", "select"]) => false,
-                before => !matches!(before.kind, Kind::Sign(sign) if !b")]}*".contains(&sign)),
-            };
         if depth == 0
             && token.is_word("format")
             && is_clause
@@ -700,6 +700,7 @@ mod tests {
             "SELECT [1, 2][1], {'a': 1}, t.1, a -> b, a::Int8 FROM t",
             "SELECT 'é ( ‘' AS `é`",
             "SELECT format, settings FROM format AS f WHERE settings = 1",
+            "SELECT settings a, 1 FROM format",
             "SELECT format('{}', a) FROM t",
         ] {
             assert_eq!(clean(sql), sql);
@@ -783,6 +784,8 @@ mod tests {
     fn the_end_of_a_query_belongs_to_cakrawala() {
         for (sql, word) in [
             ("SELECT 1 SETTINGS max_threads = 1", "SETTINGS"),
+            ("SELECT 1 SETTINGS final, readonly = 0", "SETTINGS"),
+            ("SELECT * FROM (SELECT 1 SETTINGS final)", "SETTINGS"),
             (
                 "SELECT * FROM (SELECT 1 settings/**/readonly=0)",
                 "SETTINGS",

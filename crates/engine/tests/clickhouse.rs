@@ -462,6 +462,7 @@ fn breaking_out(server: &Server) {
         "SELECT 1\n) SETTINGS readonly = 0 --",
         "SELECT x'\\') SETTINGS readonly = 0 -- '",
         "SELECT 1 SETTINGS readonly = 0",
+        "SELECT * FROM (SELECT 1 SETTINGS final, readonly = 0)",
         "SELECT * FROM (BACKUP TABLE shop.orders TO File('out'))",
         "SELECT * FROM (INSERT INTO orders SELECT * FROM orders)",
         "WITH a AS (DROP TABLE orders) SELECT * FROM a",
