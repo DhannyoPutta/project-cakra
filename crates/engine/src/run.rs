@@ -41,7 +41,8 @@ pub trait Engine: Sync {
     /// Runs jobs that have remote files in common, if possible in such a way
     /// that each file is fetched once. Reports every job once, as soon as it
     /// ends. They all have the same `spill` and `sharing`, which are then for
-    /// all of them together. None of them has a limit for memory or disk.
+    /// all of them together. None of them has a limit for memory or disk. One that
+    /// has to start again because of the others goes on with the time it has left.
     fn run_together(
         &self,
         jobs: &[Job],

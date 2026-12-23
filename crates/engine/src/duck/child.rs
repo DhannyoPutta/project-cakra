@@ -1,6 +1,6 @@
 //! The engine's side: starts a worker, waits for it, stops it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -12,9 +12,9 @@ use std::time::{Duration, Instant};
 
 use super::{Answer, Line, Reply, Request, TOO_LONG};
 use crate::complexity::Work;
-use crate::limits::Over;
+use crate::limits::{Limit, Over};
 use crate::minder;
-use crate::run::{Engine, Failure, Job, Step};
+use crate::run::{Engine, Failure, Job, Step, Why};
 use crate::usage::{LOOK_AT_DISK, on_disk};
 
 /// The only environment variables a worker gets, so passwords and tokens that
@@ -74,6 +74,15 @@ impl Duck {
         stop: &AtomicBool,
         tell: &mut dyn FnMut(usize, Reply),
     ) -> Failure {
+        self.hear(request, stop, &mut |line| {
+            if let Line::Ended(Answer { job, reply }) = line {
+                tell(job, reply);
+            }
+        })
+    }
+
+    /// The same, and also says when each job begins.
+    fn hear(&self, request: &Request, stop: &AtomicBool, tell: &mut dyn FnMut(Line)) -> Failure {
         let mut child = match self.start(request.uses_network()) {
             Ok(child) => child,
             Err(error) => return Failure::new(format!("could not start DuckDB: {error}")),
@@ -106,6 +115,25 @@ impl Duck {
             .stderr(Stdio::piped())
             .spawn()
     }
+
+    /// With the time that is left after an attempt that took this long.
+    fn run_again(&self, job: &Job, used: Duration, stop: &AtomicBool) -> Result<(), Failure> {
+        let Some(limit) = job.limits.time else {
+            return self.run(job, stop);
+        };
+        // People know the whole limit, and not what was left of it.
+        let over = Failure::over(Over::Time(limit));
+        let most = limit.most.saturating_sub(used);
+        if most.is_zero() {
+            return Err(over);
+        }
+        let mut job = job.clone();
+        job.limits.time = Some(Limit { most, ..limit });
+        self.run(&job, stop).map_err(|failure| match failure.why {
+            Why::Over(Over::Time(_)) => over,
+            _ => failure,
+        })
+    }
 }
 
 impl Engine for Duck {
@@ -131,19 +159,31 @@ impl Engine for Duck {
         done: &mut dyn FnMut(usize, Result<(), Failure>),
     ) {
         let mut left: BTreeSet<usize> = (0..jobs.len()).collect();
-        self.ask(&Request::Run(jobs.to_vec()), stop, &mut |job, reply| {
-            let is_lost = reply.as_ref().is_err_and(can_come_from_others);
-            if !is_lost && left.remove(&job) {
-                done(job, reply.map(|_| ()));
+        let mut started: BTreeMap<usize, Instant> = BTreeMap::new();
+        let mut used: BTreeMap<usize, Duration> = BTreeMap::new();
+        self.hear(&Request::Run(jobs.to_vec()), stop, &mut |line| match line {
+            Line::Started(job) => {
+                started.insert(job, Instant::now());
+            }
+            Line::Ended(Answer { job, reply }) => {
+                if reply.as_ref().is_err_and(can_come_from_others) {
+                    used.extend(started.remove(&job).map(|start| (job, start.elapsed())));
+                } else if left.remove(&job) {
+                    done(job, reply.map(|_| ()));
+                }
             }
         });
-        // Company must not make a job fail, so these get another chance.
+        // These were still running when the process ended.
+        used.extend(started.iter().map(|(job, start)| (*job, start.elapsed())));
+        // Company must not make a job fail, so these get another chance. It is not
+        // a reason to go further than the limit either.
         for index in left {
             let job = &jobs[index];
+            let used = used.get(&index).copied().unwrap_or_default();
             let result = match stop.load(Ordering::Relaxed) {
                 true => Err(Failure::stopped()),
                 false => match forget(job) {
-                    Ok(()) => self.run(job, stop),
+                    Ok(()) => self.run_again(job, used, stop),
                     Err(error) => Err(Failure::new(format!("could not start again: {error}"))),
                 },
             };
@@ -292,7 +332,7 @@ fn talk(
     child: &mut Child,
     request: &Request,
     stop: &AtomicBool,
-    tell: &mut dyn FnMut(usize, Reply),
+    tell: &mut dyn FnMut(Line),
 ) -> io::Result<(ExitStatus, Vec<u8>)> {
     // Kept open until the end: a worker whose standard input closes knows that
     // the engine is gone, and ends itself.
@@ -318,10 +358,12 @@ fn talk(
     let mut running = Running::new(request);
     loop {
         match answers.recv_timeout(PAUSE) {
-            Ok(Line::Started(job)) => running.set(job, Some(Instant::now())),
-            Ok(Line::Ended(Answer { job, reply })) => {
-                running.set(job, None);
-                tell(job, reply);
+            Ok(line) => {
+                match &line {
+                    Line::Started(job) => running.set(*job, Some(Instant::now())),
+                    Line::Ended(answer) => running.set(answer.job, None),
+                }
+                tell(line);
             }
             Err(RecvTimeoutError::Timeout) => {
                 let over = running.over();
@@ -333,7 +375,8 @@ fn talk(
                 }
                 for (job, over) in over {
                     running.set(job, None);
-                    tell(job, Err(Failure::over(over)));
+                    let reply = Err(Failure::over(over));
+                    tell(Line::Ended(Answer { job, reply }));
                 }
                 if stop.load(Ordering::Relaxed) {
                     child.kill()?;
@@ -373,8 +416,6 @@ mod tests {
     #[cfg(unix)]
     use crate::limits::SetBy;
     use crate::run::Format;
-    #[cfg(unix)]
-    use crate::run::Why;
 
     /// A shell script instead of a worker.
     #[cfg(unix)]
@@ -504,5 +545,41 @@ mod tests {
             is_running = Some(nix::sys::signal::kill(number, None).is_ok());
         });
         assert_eq!(is_running, Some(false));
+    }
+
+    /// The second step breaks the process of both after a second. The first one
+    /// then has the rest of its time, and hangs.
+    #[cfg(unix)]
+    #[test]
+    fn the_time_before_a_crash_of_others_counts() {
+        let folder = tempfile::tempdir().expect("folder");
+        let asked = folder.path().join("asked");
+        let script = format!(
+            "printf '%s\\n' \"$line\" >> '{}'\necho '{}'\n\
+             case $line in *breaks*) echo '{}'; sleep 1; exit 3 ;; esac\nexec sleep 60",
+            asked.display(),
+            text(&Line::Started(0)),
+            text(&Line::Started(1)),
+        );
+        let limits = Limits::new(SetBy::Project, Some(Duration::from_secs(2)), None, None);
+        let jobs = [
+            job(folder.path(), "endless", limits),
+            job(folder.path(), "breaks", Limits::default()),
+        ];
+        let mut ended = BTreeMap::new();
+        let stop = AtomicBool::new(false);
+        stand_in(folder.path(), &script).run_together(&jobs, &stop, &mut |job, result| {
+            ended.insert(job, result.map_err(|failure| failure.why));
+        });
+        let asked = fs::read_to_string(asked).expect("read");
+        let Ok(Request::Run(again)) = serde_json::from_str(asked.lines().nth(1).expect("again"))
+        else {
+            panic!("{asked}");
+        };
+        let left = again[0].limits.time.expect("a limit").most;
+        assert!(left <= Duration::from_secs(1), "{left:?}");
+        // People hear the limit that they know.
+        let over = Over::Time(limits.time.expect("a limit"));
+        assert_eq!(ended[&0], Err(Why::Over(over)));
     }
 }
