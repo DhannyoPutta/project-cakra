@@ -4,7 +4,7 @@
 
 **Think of Linux pipes, but with a UI.** Small steps that each do one job, connected so that the output of one feeds the next. It is meant to be more than a step-by-step notebook or a canvas for simple analytics.
 
-Early work. Today it runs projects from the command line, with steps in SQL, in Python or as any other program. It does not grade how heavy the work is yet, and there is no UI.
+Early work. Today it runs projects from the command line, with steps in SQL, in Python or as any other program, whatever language it is written in. A step can also answer yes or no and decide which steps come next. It does not grade how heavy the work is yet, and there is no UI.
 
 - [Blueprint](docs/BLUEPRINT.md): the vision
 - [Plan](docs/PLAN.md): changes to the blueprint, stack, order of work

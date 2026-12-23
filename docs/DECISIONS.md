@@ -110,7 +110,7 @@ The same leak works between two web addresses. One of them can be a server that 
 Known limits: approving a project with commands or Python means trusting it fully, because those run as the user until there is a sandbox (step 2.8). Changes that arrive later, for example through `git pull`, are not asked about again.
 
 ### D11. Linux pipes with a UI: what that means (23 December 2026)
-- **Any command or program can be a step**, including Bash and PowerShell scripts. Python is one case of this, not a separate design.
+- **Any command or program can be a step**, including Bash and PowerShell scripts. Python is one case of this, not a separate design. So is a compiled program in any language: what counts is what goes in, what comes out and whether it ended without an error (the owner's words, 23 December 2026). The content of the program file is part of what decides whether a step runs again.
 - **Steps pass files and text**, and not only tables.
 - **Steps are declared in our own project file.** Notebooks share everything through one hidden kernel. Here each step says what it takes and what it gives.
 - **Flows can fork.** One result can feed several branches. Steps run one after another where one needs the other, and at the same time where not. A fork can also be a yes/no choice, as in a flowchart: only the branch that was chosen runs (confirmed by the owner on 23 December 2026). How that is written is decision D16.
@@ -217,37 +217,42 @@ The owner asked for a grid like in a studio program, because a free board become
 Positions are kept outside `cakrawala.toml`, as in the blueprint, so moving a card does not change the project.
 
 ### D16. How a yes/no choice is written (23 December 2026)
-Adds to format 1 (D7, D12). A flow can take one branch or the other (D11). The owner agreed to this format. It is built in step 1.7b.
+Adds to format 1 (D7, D12). A flow can take one branch or the other (D11). The owner agreed to this format, and to the screens when step 1.7b was built.
 
 A choice is a step whose result is `choice`, and it has two ways out, `yes` and `no`. Other steps connect to one of them with `after`, which exists already.
 
 ```toml
 [nodes.low_stock]
-code = "nodes/low_stock.sql"      # SELECT count(*) > 0 FROM stock WHERE left < 10
+code = "nodes/low_stock.sql"      # SELECT count(*) > 0 FROM stock WHERE cups_left < 10
 inputs = ["stock"]
 gives = "choice"
 
 [nodes.order_list]
-run = ["python3", "nodes/order_list.py", "{stock}"]
+code = "nodes/order_list.py"
 inputs = ["stock"]
-gives = "txt"
+gives = "value"
 after = ["low_stock.yes"]
 
 [nodes.all_good]
-run = ["echo", "Nothing to order today."]
-gives = "txt"
+code = "nodes/all_good.py"
+gives = "value"
 after = ["low_stock.no"]
 
 [nodes.message]
-run = ["python3", "nodes/send.py", "{text}"]
+code = "nodes/message.py"
 inputs = { text = ["order_list", "all_good"] }
+gives = "txt"
 ```
 
-- SQL answers with one row and one column that is true or false. A command prints `yes` or `no`. Anything else is an error and not a "no".
-- A step on the branch that was not chosen is **skipped**, and so is everything that needs its result. Skipped is not failed.
-- An input can list several sources. It gets the one that ran, so the branches can come together again. If two of them ran, that is an error.
+This is [examples/restock](../examples/restock/cakrawala.toml). The first version of the example did not work: `left` is a reserved word in SQL, and `echo` is not a program on Windows.
+
+- SQL answers with one row and one column that is true or false. A Python function returns `True` or `False`. A command prints `yes` or `no`. Anything else is an error and not a "no", also an empty answer (`NULL`).
+- A step on the branch that was not chosen is **skipped**, and so is everything that needs its result. Skipped is not failed. A step that only waits for a skipped one, with a plain `after`, does run, because it does not need the result.
+- An input can list several sources. It gets the one that ran, so the branches can come together again. If two of them ran, that is an error. Where the project file already shows that two would run, or that a step never could, the project does not load. All sources of an input give the same type.
 - Before the run, the grade is that of the heavier branch, and the text gives both.
-- If the answer is the same as last time, nothing after it runs again.
+- If the answer is the same as last time, nothing after it runs again. The results of the other branch are kept, so they are still there when the answer changes back.
+- Asking for a skipped result with `--out` is an error, so that nobody takes nothing for a result.
+- No step can read the answer itself, and a step with `for_each` cannot be a choice. Both can be allowed later.
 
 The other way considered was a setting on each step, such as `only_if = "low_stock"`. It is shorter, but needs a second setting for "no", and the board would have no wire to show.
 

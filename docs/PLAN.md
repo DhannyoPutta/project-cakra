@@ -18,7 +18,7 @@ What makes pipes good is that each program does one job, any program can join, a
 | Small steps joined together | Nodes and edges | Yes |
 | Any program can be a step | A node that runs any command, in any language | Yes |
 | Data can be anything | Edges that carry files or plain text, and not only tables | Yes |
-| One result feeds several commands | Flows that fork, with the branches running at the same time | Yes. Yes/no choices come in step 1.7b |
+| One result feeds several commands | Flows that fork, with the branches running at the same time | Yes, also with yes/no choices (D16) |
 | The next step starts before the first ends | Results flow on while they are made | SQL steps next to each other run as one query (D8). Others wait, and live flow comes after step 2 |
 | A pipeline works inside another pipeline | A board that runs as a command in a terminal, reading and writing like any other | Yes for a whole project (D18). Boards inside boards stay in step 6 |
 
@@ -136,7 +136,7 @@ Targets are agreed before running anything.
 | 1.5 (built) | Python steps, as one case of 1.4: a function `run`, with packages through uv (D17). The packages a node uses join its key | The file also works without Cakrawala. A change in the packages of one group does not run the steps of another |
 | 1.6 (built) | Run units: merge neighbouring SQL nodes (D8), and warn about `SELECT *` into Python | Same result merged and unmerged |
 | 1.7 (built) | Ledger, and `cakrawala run`, `status`, `why`. Branches run at the same time. A project works inside a Bash or PowerShell pipeline. The user approves a project once (D10). The question shows each argument apart and control characters as text, so a project cannot disguise its commands. It comes before the keys are worked out, also for `status` and `why`, because with Python steps `uv` can already run code from the project at that point. Steps with `reuse = false` run every time, the output of each command is kept, and running commands end when Cakrawala is closed or crashes. Unchanged data files are not hashed again, except on Windows (D18), and old results, installed Python packages and abandoned drafts can be cleared. The number of files that `for_each` works on at once can be set | `cakrawala why <node>` says exactly what made it stale. Two branches overlap in time, and one failing does not stop the other. `cat trips.csv \| cakrawala run … \| sort` works |
-| 1.7b | Yes/no choices: only the chosen branch runs (D16) | The branch that was not chosen is skipped and not failed. The same answer again runs nothing. A step after both branches gets the result of the one that ran |
+| 1.7b (built) | Yes/no choices: only the chosen branch runs (D16) | The branch that was not chosen is skipped and not failed. The same answer again runs nothing. A step after both branches gets the result of the one that ran |
 | 1.7c | SQL nodes that repeat the same step share one DuckDB process (D8). Moved out of 1.7, because it mostly helps data from the web | A remote file that two branches read is fetched once |
 
 **Gate:** editing one node re-runs only what depends on it, on Linux, Windows and macOS in CI.
