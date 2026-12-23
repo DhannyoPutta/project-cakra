@@ -23,6 +23,7 @@ use serde::Deserialize;
 use self::http::{Lost, Reply, Server};
 use self::text::{Kind, Token};
 use self::trouble::Place;
+use super::limits::{size_in_words, time_in_words};
 use super::{About, Amount, Answer, Database, Form, Limits, Login, Moved, Text};
 use crate::run::Failure;
 
@@ -200,7 +201,7 @@ impl ClickHouse {
             Lost::Stopped => "stopped".to_owned(),
             Lost::TooLong => format!(
                 "this query took longer than your limit of {} (`time` in the limits of this login)",
-                trouble::time(self.limits.time)
+                time_in_words(self.limits.time)
             ),
             Lost::Broken(error) => self.server.explain(&error),
             Lost::Other(why) => format!("the connection to {name} broke: {why}"),
@@ -425,7 +426,7 @@ impl ClickHouse {
                 return Err(Failure::new(format!(
                     "the result is larger than your limit of {} (`result` in the limits of this \
                      login). It was not saved",
-                    trouble::size(self.limits.result)
+                    size_in_words(self.limits.result)
                 )));
             }
             file.write_all(&bytes).map_err(unsaved)?;

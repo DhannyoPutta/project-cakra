@@ -371,7 +371,10 @@ fn a_server_that_never_answers_runs_into_the_time_limit() {
     };
     let (result, _folder) = run(&database, "SELECT 1");
     let message = result.expect_err("a failure").message;
-    assert!(message.contains("100 milliseconds (`time`"), "{message}");
+    assert!(
+        message.contains("than your limit of 1 second (`time`"),
+        "{message}"
+    );
     fake.gone
         .recv_timeout(Duration::from_secs(5))
         .expect("the other side is gone");

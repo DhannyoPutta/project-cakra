@@ -1,9 +1,8 @@
 //! Turns an error of ClickHouse into a short sentence, and finds the place in
 //! the SQL of the step.
 
-use std::time::Duration;
-
 use crate::database::Limits;
+use crate::database::limits::{size_in_words, time_in_words};
 use crate::run::Failure;
 
 const LONGEST: usize = 500;
@@ -32,9 +31,9 @@ pub(super) fn explain(
     };
     let said = tidy(text);
     match code {
-        159 | 160 => limit("took longer", "time", time(limits.time)),
-        307 => limit("read more", "read", size(limits.read)),
-        396 => limit("gave back more", "result", size(limits.result)),
+        159 | 160 => limit("took longer", "time", time_in_words(limits.time)),
+        307 => limit("read more", "read", size_in_words(limits.read)),
+        396 => limit("gave back more", "result", size_in_words(limits.result)),
         // Which of the two is wrong is not said, on purpose.
         192..=194 | 516 => Failure::new(format!(
             "{name} did not let `{user}` in: the user name or the password is wrong"
@@ -143,40 +142,6 @@ fn short(text: &str) -> String {
     line
 }
 
-/// Such as `100 GB`.
-pub(super) fn size(bytes: u64) -> String {
-    let units = [
-        ("TB", 1_000_000_000_000),
-        ("GB", 1_000_000_000),
-        ("MB", 1_000_000),
-        ("kB", 1000),
-    ];
-    match units.into_iter().find(|(_, unit)| bytes >= *unit) {
-        Some((name, unit)) => {
-            let tenths = u128::from(bytes) * 10 / u128::from(unit);
-            match (tenths / 10, tenths % 10) {
-                (whole, 0) => format!("{whole} {name}"),
-                (whole, tenth) => format!("{whole}.{tenth} {name}"),
-            }
-        }
-        None => format!("{bytes} bytes"),
-    }
-}
-
-/// Such as `10 minutes`.
-pub(super) fn time(time: Duration) -> String {
-    let count = |number: u64, unit: &str| match number {
-        1 => format!("1 {unit}"),
-        _ => format!("{number} {unit}s"),
-    };
-    match time.as_secs() {
-        0 => format!("{} milliseconds", time.as_millis()),
-        seconds if seconds.is_multiple_of(3600) => count(seconds / 3600, "hour"),
-        seconds if seconds.is_multiple_of(60) => count(seconds / 60, "minute"),
-        seconds => count(seconds, "second"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -256,14 +221,5 @@ mod tests {
         let found = say(1, &text).message;
         assert!(!found.contains(char::is_control));
         assert!(found.len() < 600);
-    }
-
-    #[test]
-    fn limits_look_like_the_user_wrote_them() {
-        assert_eq!(size(100_000_000_000), "100 GB");
-        assert_eq!(size(1_500_000), "1.5 MB");
-        assert_eq!(size(12), "12 bytes");
-        assert_eq!(time(Duration::from_secs(600)), "10 minutes");
-        assert_eq!(time(Duration::from_secs(90)), "90 seconds");
     }
 }

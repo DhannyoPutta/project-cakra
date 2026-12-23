@@ -179,6 +179,7 @@ impl Look<'_> {
         match &node.kind {
             Kind::Sql { .. } => {}
             Kind::Command(command) if command.python.is_some() => return Err(Unknown::Python),
+            Kind::Remote(_) => return Err(Unknown::Silent),
             _ => return Err(Unknown::Program),
         }
         let inputs = node.inputs.iter().map(|input| {
