@@ -324,11 +324,16 @@ fn talk(
                 tell(job, reply);
             }
             Err(RecvTimeoutError::Timeout) => {
-                for (job, over) in running.over() {
-                    // Others in this process get another one.
+                let over = running.over();
+                if !over.is_empty() {
+                    // First, because whoever hears it deletes the files. Others in
+                    // this process get another one.
+                    child.kill()?;
+                    child.wait()?;
+                }
+                for (job, over) in over {
                     running.set(job, None);
                     tell(job, Err(Failure::over(over)));
-                    child.kill()?;
                 }
                 if stop.load(Ordering::Relaxed) {
                     child.kill()?;
@@ -365,25 +370,53 @@ fn crash_message(status: ExitStatus, errors: &[u8]) -> String {
 mod tests {
     use super::*;
     use crate::limits::Limits;
+    #[cfg(unix)]
+    use crate::limits::SetBy;
     use crate::run::Format;
+    #[cfg(unix)]
+    use crate::run::Why;
+
+    /// A shell script instead of a worker.
+    #[cfg(unix)]
+    fn stand_in(folder: &Path, script: &str) -> Duck {
+        use std::os::unix::fs::PermissionsExt;
+        let program = folder.join("worker");
+        fs::write(&program, format!("#!/bin/sh\nread -r line\n{script}")).expect("write");
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).expect("allow");
+        Duck::new(program)
+    }
+
+    #[cfg(unix)]
+    fn text(line: &Line) -> String {
+        serde_json::to_string(line).expect("text")
+    }
+
+    fn job(folder: &Path, sql: &str, limits: Limits) -> Job {
+        Job {
+            sql: sql.to_owned(),
+            inputs: Vec::new(),
+            steps: Vec::new(),
+            output: folder.join("result"),
+            format: Format::DuckDb,
+            spill: folder.join("spill"),
+            sharing: 1,
+            limits,
+        }
+    }
 
     /// Stands in for a worker in which one step breaks DuckDB. Several steps at
     /// the same time get no answer then.
     #[cfg(unix)]
     #[test]
     fn a_crash_costs_only_the_step_that_caused_it() {
-        use std::os::unix::fs::PermissionsExt;
         let folder = tempfile::tempdir().expect("folder");
-        let program = folder.path().join("worker");
         let work = serde_json::to_string(&Work::default()).expect("text");
         let answer = |job| {
             let reply = Ok(Some(work.clone()));
-            serde_json::to_string(&Line::Ended(Answer { job, reply })).expect("text")
+            text(&Line::Ended(Answer { job, reply }))
         };
         let script = format!(
-            "#!/bin/sh
-             read -r line
-             case $line in
+            "case $line in
                  *breaks*'\"one_by_one\":false'*) exit 3 ;;
              esac
              echo '{}'
@@ -392,14 +425,12 @@ mod tests {
             answer(0),
             answer(1)
         );
-        fs::write(&program, script).expect("write");
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).expect("allow");
         let steps = ["first", "breaks", "last"].map(|name| Step {
             name: name.to_owned(),
             sql: String::new(),
             inputs: Vec::new(),
         });
-        let all = Duck::new(program).weigh(&steps, &AtomicBool::new(false));
+        let all = stand_in(folder.path(), &script).weigh(&steps, &AtomicBool::new(false));
         let known: Vec<bool> = all.iter().map(Result::is_ok).collect();
         assert_eq!(known, [true, false, true], "{all:?}");
     }
@@ -407,16 +438,7 @@ mod tests {
     #[test]
     fn a_second_attempt_finds_nothing_of_the_first() {
         let folder = tempfile::tempdir().expect("folder");
-        let job = Job {
-            sql: String::new(),
-            inputs: Vec::new(),
-            steps: Vec::new(),
-            output: folder.path().join("result"),
-            format: Format::DuckDb,
-            spill: folder.path().join("spill"),
-            sharing: 1,
-            limits: Limits::default(),
-        };
+        let job = job(folder.path(), "", Limits::default());
         forget(&job).expect("there may be nothing");
         fs::write(&job.output, "half").expect("write");
         fs::write(folder.path().join("result.wal"), "half").expect("write");
@@ -431,53 +453,56 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_job_that_does_not_react_is_ended_and_does_not_start_again() {
-        use std::os::unix::fs::PermissionsExt;
-
-        use crate::limits::SetBy;
-        use crate::run::Why;
-
         let folder = tempfile::tempdir().expect("folder");
-        let program = folder.path().join("worker");
-        let line = |line: &Line| serde_json::to_string(line).expect("text");
         let done = Line::Ended(Answer {
             job: 0,
             reply: Ok(None),
         });
         let script = format!(
-            "#!/bin/sh
-             read -r line
-             echo '{}'
+            "echo '{}'
              case $line in
                  *endless*) echo again >> '{}'; exec sleep 60 ;;
              esac
              echo '{}'",
-            line(&Line::Started(0)),
+            text(&Line::Started(0)),
             folder.path().join("starts").display(),
-            line(&done)
+            text(&done)
         );
-        fs::write(&program, script).expect("write");
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).expect("allow");
-        let time = Some(Duration::from_millis(200));
-        let job = |sql: &str, limits| Job {
-            sql: sql.to_owned(),
-            inputs: Vec::new(),
-            steps: Vec::new(),
-            output: folder.path().join(sql),
-            format: Format::DuckDb,
-            spill: folder.path().join("spill"),
-            sharing: 1,
-            limits,
-        };
-        let limits = Limits::new(SetBy::User, time, None, None);
+        let limits = Limits::new(SetBy::User, Some(Duration::from_millis(200)), None, None);
+        let job = |sql, limits| job(folder.path(), sql, limits);
         let jobs = [job("endless", limits), job("quick", Limits::default())];
         let mut ended = Vec::new();
         let stop = AtomicBool::new(false);
-        Duck::new(program).run_together(&jobs, &stop, &mut |job, result| {
+        stand_in(folder.path(), &script).run_together(&jobs, &stop, &mut |job, result| {
             ended.push((job, result.map_err(|failure| failure.why)));
         });
         let over = Over::Time(limits.time.expect("a limit"));
         assert_eq!(ended, [(0, Err(Why::Over(over))), (1, Ok(()))]);
         let starts = fs::read_to_string(folder.path().join("starts")).expect("read");
         assert_eq!(starts, "again\n");
+    }
+
+    /// Who hears that a step is over deletes its files. Windows does not delete
+    /// one that is still open.
+    #[cfg(unix)]
+    #[test]
+    fn a_job_is_over_only_when_its_process_is_gone() {
+        let folder = tempfile::tempdir().expect("folder");
+        let place = folder.path().join("number");
+        let script = format!(
+            "echo $$ > '{}'\necho '{}'\nexec sleep 60",
+            place.display(),
+            text(&Line::Started(0)),
+        );
+        let limits = Limits::new(SetBy::User, Some(Duration::from_millis(200)), None, None);
+        let jobs = [job(folder.path(), "endless", limits)];
+        let mut is_running = None;
+        let stop = AtomicBool::new(false);
+        stand_in(folder.path(), &script).run_together(&jobs, &stop, &mut |_, _| {
+            let number = fs::read_to_string(&place).expect("read");
+            let number = nix::unistd::Pid::from_raw(number.trim().parse().expect("a number"));
+            is_running = Some(nix::sys::signal::kill(number, None).is_ok());
+        });
+        assert_eq!(is_running, Some(false));
     }
 }
