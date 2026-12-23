@@ -404,6 +404,27 @@ fn what_a_program_writes_counts() {
     assert_over(&ended, &demo, "wrote more to disk than the limit of 1 MB");
 }
 
+/// Python's `TemporaryFile` is one of these. It takes space until it is closed.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_without_a_name_counts_once() {
+    let source = |bytes: &str| {
+        format!(
+            "exec 3<> \"$TMPDIR/x\"\nrm \"$TMPDIR/x\"\nhead -c {bytes} /dev/zero >&3\n\
+             sleep 2 &\nwait\necho ok > \"$1\"\n"
+        )
+    };
+    let nodes = "[nodes.x]\nrun = [\"bash\", \"step.sh\", \"{output}\"]\ngives = \"txt\"\n\
+                 limits = { disk = \"10 MB\" }\n";
+    let demo = Demo::new(nodes, &[("step.sh", &source("20000000"))]);
+    let ended = run(&demo);
+    assert_over(&ended, &demo, "wrote more to disk than the limit of 10 MB");
+    // Two programs have it open.
+    let demo = Demo::new(nodes, &[("step.sh", &source("6000000"))]);
+    let ended = run(&demo);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+}
+
 /// It would go on while the many files are measured, and all of it be saved.
 #[cfg(unix)]
 #[test]

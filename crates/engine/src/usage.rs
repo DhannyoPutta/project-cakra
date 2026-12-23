@@ -143,6 +143,8 @@ mod family {
     use std::cell::RefCell;
     use std::collections::{BTreeMap, BTreeSet};
     use std::fs;
+    use std::os::unix::fs::MetadataExt;
+    use std::path::Path;
     use std::time::Duration;
 
     use nix::libc;
@@ -275,6 +277,30 @@ mod family {
             exactly(&self.ids())
         }
 
+        /// The bytes of open files without a name on the same disk as this folder.
+        /// Nobody finds them by looking into folders, and they take space until
+        /// they are closed. Programs that hide from others are not seen.
+        pub fn nameless(&self, beside: &Path) -> u64 {
+            let Ok(disk) = fs::metadata(beside).map(|folder| folder.dev()) else {
+                return 0;
+            };
+            // Several programs can have the same file open.
+            let mut files = BTreeMap::new();
+            for id in self.ids() {
+                let open = fs::read_dir(format!("/proc/{id}/fd")).into_iter();
+                for file in open.flatten().flatten() {
+                    // This is the file itself, not the link in this folder.
+                    let Ok(file) = fs::metadata(file.path()) else {
+                        continue;
+                    };
+                    if file.is_file() && file.nlink() == 0 && file.dev() == disk {
+                        files.insert(file.ino(), super::taken(&file));
+                    }
+                }
+            }
+            files.values().sum()
+        }
+
         /// Ends all of it at once. Ending the groups would miss who left them.
         pub fn end(&self) {
             for id in self.ids() {
@@ -376,6 +402,7 @@ mod family {
 /// Nobody could try this one yet. A program that leaves its group is not seen.
 #[cfg(target_os = "macos")]
 mod family {
+    use std::path::Path;
     use std::time::Duration;
 
     use nix::libc;
@@ -448,6 +475,13 @@ mod family {
             self.memory()
         }
 
+        /// macOS has these files too, but tells it only in a way that is not used
+        /// here.
+        #[expect(clippy::unused_self, reason = "other systems need it")]
+        pub fn nameless(&self, _: &Path) -> u64 {
+            0
+        }
+
         #[expect(clippy::unused_self, reason = "other systems need it")]
         pub fn end(&self) {}
     }
@@ -514,6 +548,7 @@ mod family {
 mod family {
     use std::any::Any;
     use std::os::windows::io::{AsHandle, AsRawHandle};
+    use std::path::Path;
     use std::time::Duration;
 
     use process_wrap::std::{ChildWrapper, JobObjectChild, JobObjectHandle};
@@ -604,6 +639,12 @@ mod family {
             self.memory()
         }
 
+        /// Every file on Windows has a name until it is closed.
+        #[expect(clippy::unused_self, reason = "other systems need it")]
+        pub fn nameless(&self, _: &Path) -> u64 {
+            0
+        }
+
         /// The job ends all of it.
         #[expect(clippy::unused_self, reason = "other systems need it")]
         pub fn end(&self) {}
@@ -613,6 +654,7 @@ mod family {
 /// Nothing is known about other systems.
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 mod family {
+    use std::path::Path;
     use std::time::Duration;
 
     use process_wrap::std::ChildWrapper;
@@ -646,6 +688,10 @@ mod family {
         }
 
         pub fn memory_exactly(&self) -> u64 {
+            0
+        }
+
+        pub fn nameless(&self, _: &Path) -> u64 {
             0
         }
 

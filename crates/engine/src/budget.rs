@@ -100,10 +100,15 @@ impl<'a> Budget<'a> {
 
     /// Counts a file or folder as it is now.
     pub fn wrote(&self, place: &Path) -> Result<(), Failure> {
+        self.wrote_with(place, || 0)
+    }
+
+    /// The same, with more bytes that cannot be found there.
+    fn wrote_with(&self, place: &Path, more: impl FnOnce() -> u64) -> Result<(), Failure> {
         let Some(limit) = self.limits.disk else {
             return Ok(());
         };
-        let bytes = on_disk(place);
+        let bytes = on_disk(place) + more();
         let mut disk = lock(&self.disk);
         disk.retain(|other, _| !other.starts_with(place));
         disk.insert(place.to_owned(), bytes);
@@ -173,13 +178,17 @@ impl Meter<'_> {
         self.look_at_memory()
     }
 
-    /// When nothing of it runs any more.
+    /// When nothing of it runs any more, so no file without a name is left.
     pub fn last_look_at_disk(&self) -> Result<(), Failure> {
-        self.look_at_disk()
+        self.folder.map_or(Ok(()), |place| self.budget.wrote(place))
     }
 
     fn look_at_disk(&self) -> Result<(), Failure> {
-        self.folder.map_or(Ok(()), |place| self.budget.wrote(place))
+        let Some(place) = self.folder else {
+            return Ok(());
+        };
+        let nameless = || self.family.nameless(place);
+        self.budget.wrote_with(place, nameless)
     }
 
     fn look_at_memory(&self) -> Result<(), Failure> {

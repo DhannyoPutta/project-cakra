@@ -28,7 +28,9 @@ pub struct Limits {
     pub time: Option<Limit<Duration>>,
     /// Bytes of everything the step started, together.
     pub memory: Option<Limit<u64>>,
-    /// Bytes of the result and the temporary files in `.cakrawala`.
+    /// Bytes of the result and the temporary files in `.cakrawala`. Programs can
+    /// also have files without a name, such as Python's `TemporaryFile`. Linux
+    /// shows those while they are open. On macOS they do not count.
     pub disk: Option<Limit<u64>>,
 }
 
