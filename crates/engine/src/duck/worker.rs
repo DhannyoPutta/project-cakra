@@ -147,7 +147,10 @@ fn prepare(jobs: &[Job]) -> Result<Vec<Prepared<'_>>, Failure> {
         });
     }
     let Sources {
-        allowed, folders, ..
+        allowed,
+        folders,
+        saved,
+        ..
     } = sources;
     if allowed.iter().any(|location| is_remote(location)) {
         load_httpfs(&duckdb)?;
@@ -174,7 +177,30 @@ fn prepare(jobs: &[Job]) -> Result<Vec<Prepared<'_>>, Failure> {
         allowed.join(", "),
         folders.join(", ")
     ))?;
+    for database in saved.values() {
+        check_saved(&duckdb, database)?;
+    }
     Ok(prepared)
+}
+
+/// A saved result can come with the project, and could contain a query instead
+/// of rows, also in a single column. Comes after the lock, like everything that
+/// looks into one.
+pub(super) fn check_saved(duckdb: &Connection, database: &str) -> Result<(), Failure> {
+    let is_table: bool = duckdb.query_row(
+        "SELECT count(*) = 1 AND NOT EXISTS (
+             FROM duckdb_columns()
+             WHERE database_name = $1 AND table_name = 'result' AND is_generated
+         )
+         FROM duckdb_tables()
+         WHERE database_name = $1 AND schema_name = 'main' AND table_name = 'result'",
+        [database.trim_matches('"')],
+        |row| row.get(0),
+    )?;
+    match is_table {
+        true => Ok(()),
+        false => Err(Failure::new("this saved result is not a table")),
+    }
 }
 
 impl Prepared<'_> {

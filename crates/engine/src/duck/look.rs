@@ -500,16 +500,7 @@ fn count(duckdb: &Connection, from: &str) -> Result<f64, Failure> {
 }
 
 fn look_at_saved(duckdb: &Connection, path: &Path, from: &str) -> Result<Table, Failure> {
-    let database = from.trim_end_matches(".result").trim_matches('"');
-    let is_table: bool = duckdb.query_row(
-        "SELECT count(*) = 1 FROM duckdb_tables()
-         WHERE database_name = ? AND schema_name = 'main' AND table_name = 'result'",
-        [database],
-        |row| row.get(0),
-    )?;
-    if !is_table {
-        return Err(Failure::new("this saved result is not a table"));
-    }
+    worker::check_saved(duckdb, from.trim_end_matches(".result"))?;
     let rows = count(duckdb, from)?;
     let bytes = std::fs::metadata(path).map_err(problem)?.len() as f64;
     let mut columns = columns(duckdb, &format!("FROM {from}"))?;

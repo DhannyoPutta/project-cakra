@@ -183,6 +183,51 @@ fn a_saved_result_of_another_database_loads_no_add_on() {
     );
 }
 
+/// Such a query could tell a server where the project is, and so the name of
+/// the user. The project's own SQL cannot ask for that.
+#[test]
+fn a_query_in_a_saved_result_never_runs() {
+    let place = "current_setting('temp_directory')";
+    for (what, sql) in [
+        (
+            "view",
+            format!("CREATE VIEW s.result AS SELECT {place} AS a"),
+        ),
+        (
+            "column",
+            format!(
+                "CREATE TABLE s.result (n INTEGER, a VARCHAR GENERATED ALWAYS AS ({place}));
+                 INSERT INTO s.result VALUES (1)"
+            ),
+        ),
+    ] {
+        let folder = tempfile::tempdir().expect("folder");
+        let saved = folder.path().join("saved");
+        duckdb::Connection::open_in_memory()
+            .expect("open")
+            .execute_batch(&format!(
+                "ATTACH '{}' AS s; {sql}; DETACH s",
+                saved.display()
+            ))
+            .expect("create");
+        let inputs = [("t", Source::Saved(saved))];
+        for format in [Format::DuckDb, Format::Csv] {
+            let mut job = job(folder.path(), "SELECT a FROM t", &inputs);
+            job.format = format;
+            let message = duck().run(&job, &KEEP_GOING).expect_err(what).message;
+            assert_eq!(message, "this saved result is not a table", "{what}");
+        }
+        let step = Step {
+            name: "one".to_owned(),
+            inputs: job(folder.path(), "", &inputs).inputs,
+            sql: "SELECT a FROM t".to_owned(),
+        };
+        let weighed = duck().weigh(&[step], &KEEP_GOING);
+        let message = &weighed[0].as_ref().expect_err(what).message;
+        assert_eq!(message, "this saved result is not a table", "{what}");
+    }
+}
+
 const ENDLESS: &str =
     "SELECT count(*) FROM range(10000000) a, range(10000000) b WHERE hash(a, b) = 1";
 
