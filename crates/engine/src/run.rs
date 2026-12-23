@@ -565,8 +565,8 @@ impl<'a> Run<'a> {
             }
             let is_table = self.project.source(input).1.is_table();
             for (place, format) in command.formats(name).into_iter().enumerate() {
-                let path = self.file(input, format, draft)?;
-                given.may_read(&path)?;
+                let (path, belongs) = self.file(input, format, draft)?;
+                given.may_read(&path, belongs)?;
                 if is_table && place == 0 {
                     given.tables.push(path.clone());
                 }
@@ -595,7 +595,13 @@ impl<'a> Run<'a> {
         };
         let project = &self.project.folder;
         let installed = self.guard.installed(project);
-        let mut reach = Reach::new(sandbox, project, command, installed)?;
+        let mut reach = Reach::new(
+            sandbox,
+            project,
+            &self.project.data_folder,
+            command,
+            installed,
+        )?;
         reach.program(program)?;
         if command.python.is_some()
             && let Some(packages) = program.ancestors().nth(2)
@@ -734,8 +740,8 @@ impl<'a> Run<'a> {
         std::fs::create_dir(&home).map_err(|error| format!("could not make a folder: {error}"))?;
         if let Some(reach) = &mut given.reach {
             if command.python.is_some() {
-                reach.input(&draft.file("step.py"))?;
-                reach.input(&draft.file("step.json"))?;
+                reach.input(&draft.file("step.py"), Belongs::ToStore)?;
+                reach.input(&draft.file("step.json"), Belongs::ToStore)?;
             }
             let start = reach.start(&given.program, &arguments, &draft.file(RESULTS), &home)?;
             given.program = start.program;
@@ -863,8 +869,13 @@ impl<'a> Run<'a> {
     }
 
     /// An input as a file or folder that a program can open. A table is written
-    /// out as CSV, unless the step asks for another format.
-    fn file(&self, input: &Input, format: Option<&str>, draft: &Draft) -> Result<PathBuf, Failure> {
+    /// out as CSV, unless the step asks for another format. Also says whose it is.
+    fn file(
+        &self,
+        input: &Input,
+        format: Option<&str>,
+        draft: &Draft,
+    ) -> Result<(PathBuf, Belongs), Failure> {
         let kind = self.project.source(input).1;
         let ending = table_format(format);
         let is_remote = self
@@ -895,11 +906,19 @@ impl<'a> Run<'a> {
                 failure.told(|message| format!("could not write `{name}` as `{ending}`: {message}"))
             })?;
             self.budget.wrote(&output)?;
-            return Ok(output);
+            return Ok((output, Belongs::ToStore));
         }
         match self.project.data_location(input) {
-            Some(location) => Ok(self.local(location)?),
-            None => Ok(self.handed(input, draft)?.path),
+            Some(location) => Ok((self.local(location)?, self.owner(input))),
+            None => Ok((self.handed(input, draft)?.path, Belongs::ToStore)),
+        }
+    }
+
+    /// Whose the data of a data node is.
+    pub(crate) fn owner(&self, input: &Input) -> Belongs {
+        match self.project.piped.contains(&input.node) {
+            true => Belongs::ToStore,
+            false => Belongs::ToUser,
         }
     }
 
@@ -1018,9 +1037,9 @@ impl Given {
     }
 
     /// Lets the step open an input.
-    pub fn may_read(&mut self, path: &Path) -> Result<(), String> {
+    pub fn may_read(&mut self, path: &Path, belongs: Belongs) -> Result<(), String> {
         match &mut self.reach {
-            Some(reach) => reach.input(path),
+            Some(reach) => reach.input(path, belongs),
             None => Ok(()),
         }
     }

@@ -16,7 +16,7 @@ use cakrawala_engine::flow::{self, End, Plan, Report};
 use cakrawala_engine::guard::Guard;
 use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::limits::Limits;
-use cakrawala_engine::project::{self, Kind, Project, Replaced, command};
+use cakrawala_engine::project::{self, Given, Kind, Project, Replaced, command};
 use cakrawala_engine::run::Context;
 use cakrawala_engine::store::{Draft, Store};
 
@@ -90,8 +90,8 @@ fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
     let mut pipe = None;
     for input in &options.inputs {
         let (node, file) = split(input, "in")?;
-        let path = match file {
-            Some(file) => file,
+        let given = match file {
+            Some(file) => Given::File(file),
             None if pipe.is_some() => {
                 return Err("only one `--in` can take what arrives through the pipe".to_owned());
             }
@@ -99,10 +99,10 @@ fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
                 let new = Pipe::new(folder, node, store)?;
                 let path = new.path.clone();
                 pipe = Some(new);
-                path
+                Given::Pipe(path)
             }
         };
-        if replaced.insert(node.to_owned(), path).is_some() {
+        if replaced.insert(node.to_owned(), given).is_some() {
             return Err(format!("`--in {node}` is there twice"));
         }
     }

@@ -513,6 +513,48 @@ fn data_cannot_be_the_folder_around_the_project() {
     );
 }
 
+/// It has the results of all steps, and changes while they run.
+#[test]
+fn data_cannot_be_what_cakrawala_saved() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let folder = folder.path();
+    fs::create_dir_all(folder.join(".cakrawala/results/b")).expect("create");
+    fs::create_dir_all(folder.join("data")).expect("create");
+    fs::write(folder.join(".cakrawala/results/a.csv"), "a\n1\n").expect("write");
+    let check = |location: &str| {
+        let manifest = format!("{HEADER}[nodes.a]\ndata = \"{location}\"\n");
+        fs::write(folder.join("cakrawala.toml"), manifest).expect("write");
+        let expected = format!(
+            "cakrawala.toml:4: node `a`: `{location}` leads into `.cakrawala`, where Cakrawala keeps what it saved: use the step that made it as an input"
+        );
+        assert_eq!(load_folder(folder).expect_err(location), [expected]);
+    };
+    for location in [
+        ".cakrawala/",
+        ".cakrawala/results/",
+        "data/../.cakrawala/results/b/",
+        ".cakrawala/results/a.csv",
+    ] {
+        check(location);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink("../.cakrawala/results/a.csv", folder.join("data/a.csv")).expect("link");
+        symlink(".cakrawala/results", folder.join("kept")).expect("link");
+        for location in ["data/", "data/a.csv", "kept/", "kept/b/"] {
+            check(location);
+        }
+        // The folder of ours can be a link too, and then this is around it.
+        let elsewhere = tempfile::tempdir().expect("temporary folder");
+        let ours = elsewhere.path().join("in/ours");
+        fs::create_dir_all(elsewhere.path().join("in")).expect("create");
+        fs::rename(folder.join(".cakrawala"), &ours).expect("move");
+        symlink(&ours, folder.join(".cakrawala")).expect("link");
+        check(&format!("{}/", elsewhere.path().display()));
+    }
+}
+
 #[test]
 fn a_step_can_run_once_for_each_file_of_a_folder() {
     let step = |each: &str, gives: &str| {

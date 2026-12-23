@@ -10,11 +10,12 @@ use std::path::{Component, Path, PathBuf};
 use crate::allow::{self, ALLOW};
 use crate::approval::visible;
 use crate::command::Command;
-use crate::files;
+use crate::files::{self, Belongs};
 use crate::installed::Installed;
+use crate::project::in_ours;
 use crate::recipe;
 use crate::sandbox::{Access, Allowed, Sandbox, is_system};
-use crate::store::ROOT;
+use crate::store::{self, ROOT};
 use crate::undeclared;
 
 /// More links than this in one path are a circle.
@@ -87,6 +88,8 @@ pub(crate) struct Reach {
     sandbox: Sandbox,
     /// Without links.
     project: PathBuf,
+    /// Where the data is, which only a branch has somewhere else.
+    data_folder: PathBuf,
     files: Installed,
     /// Folders in which it sees the names of files.
     list: Vec<PathBuf>,
@@ -100,6 +103,7 @@ impl Reach {
     pub fn new(
         sandbox: Sandbox,
         project: &Path,
+        data_folder: &Path,
         command: &Command,
         installed: &Installed,
     ) -> Result<Self, String> {
@@ -107,6 +111,7 @@ impl Reach {
         let mut reach = Self {
             sandbox,
             project: real.map_err(|error| format!("the project cannot be found: {error}"))?,
+            data_folder: data_folder.to_owned(),
             files: installed.clone(),
             list: Vec::new(),
             allowed: Vec::new(),
@@ -187,12 +192,18 @@ impl Reach {
     }
 
     /// An input or another file that Cakrawala hands to the step. The user has
-    /// agreed to data that is somewhere else.
-    pub fn input(&mut self, path: &Path) -> Result<(), String> {
+    /// agreed to data that is somewhere else. Only what Cakrawala saved may be in
+    /// `ROOT`: data there would have the results and temporary files of others.
+    pub fn input(&mut self, path: &Path, belongs: Belongs) -> Result<(), String> {
         let name = path.to_string_lossy();
-        self.real(path, &name)?;
-        for link in links(path, &name)? {
-            self.real(&link, &name)?;
+        for place in [path.to_owned()].into_iter().chain(links(path, &name)?) {
+            let real = self.real(&place, &name)?;
+            if belongs == Belongs::ToUser {
+                let is_ours = store::is_ours(&self.data_folder, &real);
+                if is_ours.map_err(|error| format!("could not read `{name}`: {error}"))? {
+                    return Err(in_ours(&name));
+                }
+            }
         }
         Ok(())
     }

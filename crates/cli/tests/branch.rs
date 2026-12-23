@@ -297,6 +297,32 @@ fn a_step_that_changes_its_input_does_no_harm_to_the_project() {
     assert_eq!(ran(&branch), ["x", "y"]);
 }
 
+/// Both are inside `.cakrawala`, where data may not be.
+#[test]
+fn a_step_in_its_sandbox_reads_the_copy_and_the_data_of_the_project() {
+    let show = script(
+        "cat \"$1\" \"$2\"/*",
+        "Get-Content $args[0], \"$($args[1])/*\"",
+    );
+    let nodes = format!(
+        "[nodes.many]\ndata = \"data/\"\n\
+         [nodes.one]\ncode = \"one.sql\"\nsave = true\n\
+         [nodes.x]\nrun = [{}, \"{{one}}\", \"{{many}}\"]\ninputs = [\"one\", \"many\"]\ngives = \"txt\"\n",
+        show.run
+    );
+    let files = [
+        show.file,
+        ("one.sql", "SELECT 1 AS a"),
+        ("data/b.csv", "two\n"),
+    ];
+    let demo = Demo::new(&nodes, &files);
+    run_project(&demo);
+    let branch = start(&demo, "faster");
+    let script = branch.folder().join(show.file.0);
+    fs::write(&script, format!("{}\n", show.file.1)).expect("write");
+    assert_eq!(ran(&branch), ["x"]);
+}
+
 fn clear(demo: &Demo) -> usize {
     let project = project::load(demo.folder.path()).expect("valid");
     let ledger = Ledger::open(&demo.store).expect("ledger");

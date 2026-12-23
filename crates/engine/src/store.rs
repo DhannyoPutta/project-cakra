@@ -724,6 +724,38 @@ fn create_private(folder: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Whether this leads into the folder of ours in a project, or to a folder around
+/// it. Data there could change while steps run, and has the results of all of them.
+pub(crate) fn is_ours(project: &Path, path: &Path) -> io::Result<bool> {
+    let path = path.canonicalize()?;
+    let Some(ours) = if_exists(project.join(ROOT).canonicalize())? else {
+        return Ok(false);
+    };
+    let is_in = |inner: &Path, outer: &Path| -> io::Result<bool> {
+        for folder in inner.ancestors() {
+            if is_same(folder, outer)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
+    Ok(is_in(&path, &ours)? || is_in(&ours, &path)?)
+}
+
+/// By what it is and not by its name: on a disk of Windows, `.CAKRAWALA` is the same
+/// folder, and Linux does not say so.
+fn is_same(one: &Path, other: &Path) -> io::Result<bool> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let (one, other) = (fs::metadata(one)?, fs::metadata(other)?);
+        Ok((one.dev(), one.ino()) == (other.dev(), other.ino()))
+    }
+    // The real path has the letters as they are on the disk.
+    #[cfg(not(unix))]
+    Ok(one == other)
+}
+
 /// A project from someone else could contain a link here, and then our files
 /// would land outside the project.
 pub(crate) fn refuse_link(folder: &Path) -> io::Result<()> {

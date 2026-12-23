@@ -26,6 +26,7 @@ struct Item {
     /// Its path inside the folder, with `/` on every system.
     name: String,
     path: PathBuf,
+    belongs: Belongs,
     recipe: Recipe,
     look: Look,
     /// Where to keep what the program prints about it.
@@ -254,20 +255,26 @@ impl Run<'_> {
         let gone = || format!("the folder `{input}` cannot be read");
         let found = self.node.inputs.iter().find(|found| found.name == input);
         let found = found.ok_or_else(gone)?;
-        let (folder, tree, look): (PathBuf, Tree, Look) = match self.project.data_location(found) {
-            Some(location) => {
-                let data = self.data.found(&found.node)?;
-                let tree = data.files.clone().ok_or_else(gone)?;
-                let look = data.look.clone().ok_or_else(gone)?;
-                (self.local(location)?, tree, look)
-            }
-            None => {
-                let saved = self.handed(found, draft)?;
-                let look = files::look(&saved.path, Belongs::ToStore)
-                    .map_err(|error| format!("{}: {error}", gone()))?;
-                (saved.path, saved.files.ok_or_else(gone)?, look)
-            }
-        };
+        let (folder, belongs, tree, look): (PathBuf, Belongs, Tree, Look) =
+            match self.project.data_location(found) {
+                Some(location) => {
+                    let data = self.data.found(&found.node)?;
+                    let tree = data.files.clone().ok_or_else(gone)?;
+                    let look = data.look.clone().ok_or_else(gone)?;
+                    (self.local(location)?, self.owner(found), tree, look)
+                }
+                None => {
+                    let saved = self.handed(found, draft)?;
+                    let look = files::look(&saved.path, Belongs::ToStore)
+                        .map_err(|error| format!("{}: {error}", gone()))?;
+                    (
+                        saved.path,
+                        Belongs::ToStore,
+                        saved.files.ok_or_else(gone)?,
+                        look,
+                    )
+                }
+            };
         tree.visible_files()
             .enumerate()
             .map(|(index, (name, hash))| {
@@ -278,6 +285,7 @@ impl Run<'_> {
                     path: name
                         .split('/')
                         .fold(folder.clone(), |path, part| path.join(part)),
+                    belongs,
                     recipe: self.recipe.for_file(input, name, hash),
                     look: look.file(name).ok_or_else(gone)?,
                 })
@@ -381,7 +389,7 @@ impl Run<'_> {
         spent: &OnceLock<Spent>,
     ) -> Result<Saved, Failure> {
         let mut given = given.clone();
-        given.may_read(&item.path)?;
+        given.may_read(&item.path, item.belongs)?;
         if command.is_mentioned(input) {
             given.set(input, None, item.path.clone().into());
         } else {

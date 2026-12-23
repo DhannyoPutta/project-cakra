@@ -89,6 +89,12 @@ impl Place {
         Ok(read(&result.expect("the result").path()))
     }
 
+    /// What `x` printed, if it was started.
+    fn log(&self) -> String {
+        let log = self.demo.folder.path().join(".cakrawala/logs/x.log");
+        fs::read_to_string(log).unwrap_or_default()
+    }
+
     fn write_nodes(&self, nodes: &str) {
         let header = "[project]\nname = \"demo\"\nformat = 1\n";
         self.demo
@@ -162,6 +168,77 @@ fn a_step_does_not_see_the_results_of_others() {
     let seen = place.run().expect("it runs");
     assert!(seen.ends_with("\nfirst\n"), "{seen}");
     assert!(!seen.contains("second"), "{seen}");
+}
+
+/// A step may put a link in its own home. Handed to another step as data, that link
+/// would open any file of the user.
+#[test]
+fn a_step_does_not_get_the_home_of_another_as_data() {
+    let place = Place::new(
+        "[nodes.d]\ndata = \".cakrawala/drafts/\"\n\
+         [nodes.a]\nrun = [\"bash\", \"a.sh\"]\ngives = \"txt\"\n\
+         [nodes.b]\nrun = [\"sleep\", \"1\"]\ngives = \"txt\"\n\
+         [nodes.x]\nrun = [\"bash\", \"x.sh\", \"{d}\"]\ninputs = [\"d\"]\nafter = [\"b\"]\ngives = \"txt\"\n",
+        &[
+            ("x.sh", "cat \"$1\"/.[!.]*/home/key >&2; exit 1"),
+            (".cakrawala/drafts/one", ""),
+        ],
+    );
+    let decoy = place.home.path().join(".ssh/id_test");
+    let script = format!("ln -s '{}' ~/key; sleep 4", decoy.display());
+    place.demo.write("a.sh", &script);
+    let mut command = Command::new(common::PROGRAM);
+    command
+        .arg("run")
+        .current_dir(place.demo.folder.path())
+        .env("CAKRAWALA_HOME", place.demo.home.path())
+        .stdin(std::process::Stdio::null());
+    if cakrawala_engine::project::load(place.demo.folder.path()).is_ok() {
+        common::approve(&place.demo);
+    }
+    let problem = place.ended(&mut command).expect_err("refused");
+    let log = place.log();
+    assert!(!log.contains("a decoy key"), "{problem}\n{log}");
+    let expected = "node `d`: `.cakrawala/drafts/` leads into `.cakrawala`";
+    assert!(problem.contains(expected), "{problem}");
+}
+
+/// Cakrawala keeps that in the same place, but the project has no say in it.
+#[test]
+fn a_step_reads_what_arrives_through_a_pipe() {
+    let nodes = "[nodes.d]\ndata = \"d.txt\"\n\
+                 [nodes.x]\nrun = [\"cat\", \"{d}\"]\ninputs = [\"d\"]\ngives = \"txt\"\n";
+    let place = Place::new(nodes, &[("d.txt", "from the project\n")]);
+    let arguments = ["run", "--in", "d", "--out", "x"];
+    let done = common::cakrawala(&place.demo, &arguments, "from the pipe\n", true);
+    assert_eq!(done.output, "from the pipe\n", "{}", done.errors);
+}
+
+/// The project was fine when it was loaded.
+#[test]
+fn data_that_leads_to_the_results_of_others_later_is_refused() {
+    for change in [
+        "rm -r data; ln -s .cakrawala/results data",
+        "rm -r data; ln -s .cakrawala data",
+        "for file in .cakrawala/results/*; do ln -s ../$file data/; done",
+    ] {
+        let place = Place::new(
+            &format!(
+                "[nodes.d]\ndata = \"data/\"\n\
+                 [nodes.b]\nrun = [\"echo\", \"second\"]\ngives = \"txt\"\n\
+                 [nodes.a]\nrun = [\"bash\", \"-c\", {change:?}]\nafter = [\"b\"]\ngives = \"txt\"\nallow = [\"everything\"]\n\
+                 [nodes.x]\nrun = [\"bash\", \"x.sh\", \"{{d}}\"]\ninputs = [\"d\"]\nafter = [\"a\"]\ngives = \"txt\"\n"
+            ),
+            &[
+                ("x.sh", "cat \"$1\"/*.txt \"$1\"/results/* >&2; exit 1"),
+                ("data/one.txt", "one\n"),
+            ],
+        );
+        let problem = place.run().expect_err("refused");
+        let log = place.log();
+        assert!(!log.contains("second"), "{change}\n{problem}\n{log}");
+        assert!(problem.contains("leads into `.cakrawala`"), "{problem}");
+    }
 }
 
 #[test]

@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use crate::approval::visible;
 use crate::choice::Conditions;
 use crate::command::{Command, OUTPUT, Python, TABLE_FORMATS, Type};
 use crate::database::logins::{Logins, Missing};
@@ -16,6 +17,7 @@ use crate::python::{LOCK_FILE, PROJECT_FILE, same_group};
 use crate::recipe;
 use crate::remote;
 use crate::sql;
+use crate::store::{self, ROOT};
 
 pub use crate::manifest::{After, Input, Kind, Node, Remote, Reuse};
 
@@ -59,6 +61,8 @@ pub struct Project {
     pub warnings: Vec<Problem>,
     /// The data nodes whose data the user chose for this run.
     pub given: BTreeSet<String>,
+    /// Those of them whose data arrived through a pipe, so it is with our files.
+    pub(crate) piped: BTreeSet<String>,
     merged: Merged,
     /// Which answers each node needs to run.
     pub(crate) conditions: Conditions,
@@ -214,7 +218,24 @@ pub fn command(words: &str, folder: &Path) -> String {
 }
 
 /// Other data for this run, by the name of the data node.
-pub type Replaced = BTreeMap<String, PathBuf>;
+pub type Replaced = BTreeMap<String, Given>;
+
+/// Data that comes from the user and not from the project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Given {
+    /// A file or folder that the user named.
+    File(PathBuf),
+    /// Where Cakrawala keeps what arrives through a pipe.
+    Pipe(PathBuf),
+}
+
+impl Given {
+    fn path(&self) -> &Path {
+        match self {
+            Self::File(path) | Self::Pipe(path) => path,
+        }
+    }
+}
 
 /// Returns the project, or every problem found in it.
 pub fn load(folder: &Path) -> Result<Project, Vec<Problem>> {
@@ -290,8 +311,8 @@ fn load_from(
         let single = |kind| BTreeMap::from([(OUTPUT.to_owned(), kind)]);
         let (gives, path) = match &node.kind {
             Kind::Data(location) => {
-                let is_given = replaced.contains_key(&node.name);
-                let kind = check_data(data_folder, node, location, is_given, &mut problems);
+                let given = replaced.get(&node.name);
+                let kind = check_data(data_folder, node, location, given, &mut problems);
                 (single(kind), None)
             }
             Kind::Command(command) => {
@@ -379,6 +400,11 @@ fn load_from(
         duckdb_version,
         outputs,
         given: replaced.keys().cloned().collect(),
+        piped: replaced
+            .iter()
+            .filter(|(_, given)| matches!(given, Given::Pipe(_)))
+            .map(|(node, _)| node.clone())
+            .collect(),
         conditions,
     })
 }
@@ -420,7 +446,7 @@ fn replace(nodes: &mut [Node], replaced: &Replaced, problems: &mut Vec<Problem>)
                     names => format!("there is no such data node; there is {}", names.join(", ")),
                 })
             }
-            Some((_, location)) => as_location(path).map(|path| *location = path),
+            Some((_, location)) => as_location(path.path()).map(|path| *location = path),
         };
         if let Err(message) = changed {
             problems.push(Problem::new(&format!("--in {name}"), None, message));
@@ -568,9 +594,11 @@ fn check_data(
     folder: &Path,
     node: &Node,
     location: &str,
-    is_given: bool,
+    given: Option<&Given>,
     problems: &mut Vec<Problem>,
 ) -> Type {
+    let is_given = given.is_some();
+    let is_piped = matches!(given, Some(Given::Pipe(_)));
     let name = &node.name;
     let kind = Type::File(recipe::format_of(location));
     let mut report = |message: String| {
@@ -607,12 +635,32 @@ fn check_data(
         };
         if contains_project {
             report(format!("`{location}` contains the project itself"));
+        } else if leads_to_ours(folder, &path) {
+            report(in_ours(location));
         }
         return Type::Folder;
     } else if !path.is_file() {
         report(format!("there is no file or folder `{location}`"));
+    } else if !is_piped && leads_to_ours(folder, &path) {
+        report(in_ours(location));
     }
     kind
+}
+
+/// Also if only a link in a folder does. What cannot be read is a mistake of
+/// another kind, which the step reports.
+fn leads_to_ours(project: &Path, path: &Path) -> bool {
+    let links = files::links(path).unwrap_or_default();
+    let mut all = links.iter().map(PathBuf::as_path).chain([path]);
+    all.any(|path| store::is_ours(project, path).unwrap_or(false))
+}
+
+/// What is wrong with such data.
+pub(crate) fn in_ours(location: &str) -> String {
+    let shown = visible(location);
+    format!(
+        "`{shown}` leads into `{ROOT}`, where Cakrawala keeps what it saved: use the step that made it as an input"
+    )
 }
 
 fn check_command_files(folder: &Path, node: &Node, command: &Command, problems: &mut Vec<Problem>) {

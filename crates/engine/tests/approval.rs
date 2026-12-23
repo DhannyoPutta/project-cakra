@@ -1,12 +1,10 @@
 //! When a project has to ask before it runs.
 
-use std::path::Path;
-
 use cakrawala_engine::approval::{Approvals, Question};
 use cakrawala_engine::database::logins::Logins;
 use cakrawala_engine::database::{Brand, Login, Password};
 use cakrawala_engine::permission::{Asked, Permission};
-use cakrawala_engine::project::{self, Project, Replaced};
+use cakrawala_engine::project::{self, Given, Project, Replaced};
 
 const SQL: &str = "[nodes.x]\ncode = \"x.sql\"\ninputs = [\"a\"]\n";
 const PROGRAM: &str = "[nodes.x]\nrun = [\"echo\", \"{word}\"]\nsettings = { word = \"hi\" }\ngives = \"txt\"\nafter = [\"a\"]\n";
@@ -123,8 +121,12 @@ fn mixing_local_and_web_data_is_asked_about() {
 
 #[test]
 fn data_the_user_gives_is_only_asked_about_next_to_the_web() {
-    let give =
-        |demo: &Demo| Replaced::from([("a".to_owned(), demo.folder.path().join("outside.csv"))]);
+    let give = |demo: &Demo| {
+        Replaced::from([(
+            "a".to_owned(),
+            Given::File(demo.folder.path().join("outside.csv")),
+        )])
+    };
     let demo = Demo::new(&(data("a.csv") + SQL));
     assert_eq!(wants(demo.asks_with(&give(&demo))), Vec::<String>::new());
 
@@ -177,7 +179,7 @@ fn yes_counts_for_later_changes_but_not_for_another_project() {
 fn other_data_needs_a_data_node_and_a_file() {
     let demo = Demo::new(&(data("a.csv") + SQL));
     let try_with = |node: &str, file: &str| {
-        let replaced = Replaced::from([(node.to_owned(), Path::new(file).to_owned())]);
+        let replaced = Replaced::from([(node.to_owned(), Given::File(file.into()))]);
         let problems = project::load_with(&demo.folder.path().join("project"), &replaced);
         problems.expect_err("a problem")[0].to_string()
     };
