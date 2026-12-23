@@ -154,6 +154,17 @@ pub fn without_times(text: &str) -> String {
     text.lines().map(line).collect::<Vec<_>>().join("\n")
 }
 
+/// The state of each step, without how long it took.
+pub fn lines(text: &str) -> BTreeMap<String, String> {
+    let lines = without_times(text);
+    let steps = lines.lines().filter_map(|line| {
+        let (name, rest) = line.strip_prefix("  ")?.split_once(' ')?;
+        let words: Vec<&str> = rest.split_whitespace().collect();
+        Some((name.to_owned(), words.join(" ")))
+    });
+    steps.collect()
+}
+
 /// Changes the data file just after the real engine has read it.
 pub struct Meddler {
     pub duck: Duck,

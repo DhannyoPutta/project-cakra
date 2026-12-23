@@ -1,6 +1,5 @@
 //! Yes/no choices: only the chosen branch runs.
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -11,7 +10,7 @@ use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::project;
 use cakrawala_engine::recipe::Data;
 
-use common::{Demo, KEEP_GOING, approved, cakrawala, duck, script, without_times};
+use common::{Demo, KEEP_GOING, approved, cakrawala, duck, lines, script, without_times};
 
 /// `ask` decides between `low` and `fine`, and `text` takes the one that ran.
 /// Each of them prints its name and `add`, so what ran is easy to see.
@@ -35,17 +34,6 @@ fn demo(answer: &str) -> Demo {
 
 const YES: &str = "a\n1\n";
 const NO: &str = "a\n50\n";
-
-/// The state of each step, without how long it took.
-fn lines(text: &str) -> BTreeMap<String, String> {
-    let lines = without_times(text);
-    let steps = lines.lines().filter_map(|line| {
-        let (name, rest) = line.strip_prefix("  ")?.split_once(' ')?;
-        let words: Vec<&str> = rest.split_whitespace().collect();
-        Some((name.to_owned(), words.join(" ")))
-    });
-    steps.collect()
-}
 
 #[track_caller]
 fn expect(text: &str, expected: &[(&str, &str)]) {
