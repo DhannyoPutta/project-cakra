@@ -117,7 +117,7 @@ fn with(folder: &Path, act: impl FnOnce(&Project) -> Result<(), String>) -> bool
     };
     let done = act(&project);
     if let Err(message) = &done {
-        eprintln!("{message}");
+        eprintln!("{}", plain(message));
     }
     done.is_ok()
 }

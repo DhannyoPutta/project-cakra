@@ -346,8 +346,19 @@ impl Store {
     }
 
     /// Where everything the last run of a step printed is.
-    pub fn log(&self, node: &str) -> PathBuf {
+    fn log(&self, node: &str) -> PathBuf {
         self.root.join("logs").join(format!("{node}.log"))
+    }
+
+    /// Opens it, if there is one. A project can come with anything in its place.
+    pub fn open_log(&self, node: &str) -> io::Result<Option<File>> {
+        if_exists(refuse_link(&self.root.join("logs")))?;
+        let path = self.log(node);
+        let found = if_exists(fs::symlink_metadata(&path))?;
+        match found.is_some_and(|found| found.is_file() && found.len() > 0) {
+            true => File::open(path).map(Some),
+            false => Ok(None),
+        }
     }
 
     pub(crate) fn forget_log(&self, node: &str) -> io::Result<()> {

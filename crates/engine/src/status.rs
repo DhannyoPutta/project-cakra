@@ -347,11 +347,11 @@ fn name_of(node: &Node, part: &str, value: Option<&String>) -> Option<Named> {
         Kind::Data(_) => (None, ""),
     };
     match (part.split_once(' '), part) {
-        (Some(("input", name)), _) => named(format!("input `{name}`"), 1, false),
-        (Some(("setting", name)), _) => named(format!("setting `{name}`"), 2, true),
+        (Some(("input", name)), _) => named(format!("input `{}`", visible(name)), 1, false),
+        (Some(("setting", name)), _) => named(format!("setting `{}`", visible(name)), 2, true),
         (Some(("file", path)), _) => named(visible(path), 3, false),
-        (Some(("gives", name)), _) => quiet(format!("result `{name}`"), true),
-        (Some(("name", name)), _) => quiet(format!("the file name of `{name}`"), true),
+        (Some(("gives", name)), _) => quiet(format!("result `{}`", visible(name)), true),
+        (Some(("name", name)), _) => quiet(format!("the file name of `{}`", visible(name)), true),
         (_, "code") if path.is_empty() => quiet("the Python file".to_owned(), true),
         (_, "code") => named(visible(path), 3, false),
         (_, "run") => quiet("`run`".to_owned(), false),

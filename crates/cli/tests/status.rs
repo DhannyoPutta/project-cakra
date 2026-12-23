@@ -1,5 +1,8 @@
 //! `cakrawala status` and `why`.
 
+use cakrawala_engine::ledger::Ledger;
+use cakrawala_engine::recipe::Recipe;
+
 mod common;
 
 use common::{Demo, cakrawala, script};
@@ -156,4 +159,37 @@ fn a_step_can_run_every_time_or_have_failed() {
         "{why}"
     );
     assert!(why.contains("it failed ("), "{why}");
+}
+
+/// A project can come with a ledger of its own, and names of files can contain
+/// anything.
+#[cfg(unix)]
+#[test]
+fn nothing_from_a_project_can_control_the_terminal() {
+    let demo = Demo::new(
+        "[nodes.x]\ncode = \"x.sql\"\n",
+        &[("x.sql", "SELECT 1 AS a")],
+    );
+    ask(&demo, &["run"]);
+    let ledger = Ledger::open(&demo.store).expect("ledger");
+    let recipe = ledger.last_recipe("x").expect("read").expect("a recipe");
+    drop(ledger);
+    let mut forged = serde_json::to_value(&recipe).expect("json");
+    for part in ["input", "setting", "gives", "name", "file"] {
+        forged["parts"][format!("{part} \u{1b}[2J")] = "x".into();
+    }
+    let forged: Recipe = serde_json::from_value(forged).expect("recipe");
+    let db = rusqlite::Connection::open(demo.folder.path().join(".cakrawala/ledger.db"));
+    let db = db.expect("open");
+    let text = serde_json::to_string(&forged).expect("json");
+    let key = forged.key().to_string();
+    db.execute("INSERT INTO recipes VALUES (?, ?)", [&key, &text])
+        .expect("insert");
+    db.execute("UPDATE used SET key = ?", [&key])
+        .expect("update");
+    drop(db);
+    demo.write("x.sql", "SELECT 2 AS a");
+    let why = ask(&demo, &["why", "x"]);
+    assert!(why.contains("is gone"), "{why}");
+    assert!(!why.contains('\u{1b}'), "{why:?}");
 }

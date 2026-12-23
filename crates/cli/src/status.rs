@@ -1,6 +1,5 @@
 //! `cakrawala status`, `why` and `log`.
 
-use std::fs::File;
 use std::io::{self, ErrorKind};
 use std::path::Path;
 
@@ -10,7 +9,7 @@ use cakrawala_engine::recipe::Data;
 use cakrawala_engine::status::{self, Change, Comparison, Standing, Why};
 use cakrawala_engine::store::Store;
 
-use crate::show::{To, plain, seconds, when};
+use crate::show::{self, To, plain, seconds, when};
 use crate::{ask, engine};
 
 const TO: To = To::Output;
@@ -230,9 +229,8 @@ pub fn log(folder: &Path, project: &Project, name: &str) -> Result<(), String> {
             seconds(run.took)
         ))
     );
-    let mut log = match File::open(store.log(name)) {
-        Ok(log) if log.metadata().is_ok_and(|log| log.len() > 0) => log,
-        Err(error) if error.kind() != ErrorKind::NotFound => return Err(problem(error)),
+    let mut log = match store.open_log(name).map_err(problem)? {
+        Some(log) => log,
         // SQL prints nothing, but it can fail.
         _ if run.outcome == Outcome::Failed => {
             println!("{}", plain(&run.message));
@@ -249,8 +247,12 @@ pub fn log(folder: &Path, project: &Project, name: &str) -> Result<(), String> {
             return Ok(());
         }
     };
-    match io::copy(&mut log, &mut io::stdout().lock()) {
-        Err(error) if error.kind() != ErrorKind::BrokenPipe => Err(problem(error)),
-        _ => Ok(()),
+    match show::print(&mut log) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(format!(
+            "what {name} printed is not text; send it to a file with `> FILE`"
+        )),
+        Err(error) if error.kind() == ErrorKind::BrokenPipe => Ok(()),
+        Err(error) => Err(problem(error)),
     }
 }

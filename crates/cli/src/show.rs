@@ -1,6 +1,8 @@
 //! How things look in the terminal.
 
 use std::fmt::Display;
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
@@ -104,6 +106,70 @@ fn relative(then: &ZonedDateTime, now: &ZonedDateTime) -> String {
     format!("{day} {}", then.strftime("%H:%M"))
 }
 
+/// What a program printed, or a result. Only its colours reach the terminal.
+pub fn harmless(text: &str) -> String {
+    let mut shown = String::new();
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        if let Some(length) = colour(rest) {
+            shown.push_str(&rest[..length]);
+            rest = &rest[length..];
+            continue;
+        }
+        rest = &rest[c.len_utf8()..];
+        match c {
+            // The end of a line on Windows, or the next state of a progress bar.
+            '\r' if rest.starts_with('\n') => {}
+            '\r' => shown.push('\n'),
+            c if c.is_control() && !matches!(c, '\n' | '\t') => shown.extend(c.escape_unicode()),
+            c => shown.push(c),
+        }
+    }
+    shown
+}
+
+/// The length of the colour code at the start of `text`, such as `ESC[31m`.
+fn colour(text: &str) -> Option<usize> {
+    let inside = text.strip_prefix("\u{1b}[")?;
+    let end = inside.find(|c: char| !c.is_ascii_digit() && c != ';')?;
+    inside[end..].starts_with('m').then_some(end + 3)
+}
+
+/// Prints a text file. A terminal would obey what is in it, so there only the
+/// harmless parts arrive. Returns false if it is not text.
+pub fn print(file: &mut File) -> io::Result<bool> {
+    let mut output = io::stdout().lock();
+    if !output.is_terminal() {
+        io::copy(file, &mut output)?;
+        output.flush()?;
+        return Ok(true);
+    }
+    let mut start = Vec::new();
+    (&mut *file).take(8192).read_to_end(&mut start)?;
+    // A character that is cut off at the end is fine.
+    let is_text = |start: &[u8]| {
+        std::str::from_utf8(start).map_or_else(|error| error.error_len().is_none(), |_| true)
+    };
+    if start.contains(&0) || !is_text(&start) {
+        return Ok(false);
+    }
+    let mut all = BufReader::new(start.chain(file));
+    let mut line = Vec::new();
+    let mut coloured = false;
+    while all.read_until(b'\n', &mut line)? > 0 {
+        let text = harmless(&String::from_utf8_lossy(&line));
+        coloured |= text.contains('\u{1b}');
+        output.write_all(text.as_bytes())?;
+        line.clear();
+    }
+    if coloured {
+        // A colour that was never switched off would go on.
+        output.write_all(b"\x1b[0m")?;
+    }
+    output.flush()?;
+    Ok(true)
+}
+
 /// Text that may contain something from a project, line by line.
 pub fn plain(text: &impl Display) -> String {
     let text = text.to_string();
@@ -148,6 +214,21 @@ mod tests {
             ("$HOME", "cakrawala log x '$HOME'"),
         ] {
             assert_eq!(command("log x", Path::new(folder)), expected);
+        }
+    }
+
+    #[test]
+    fn printed_text_keeps_its_colours_and_nothing_else() {
+        for (text, expected) in [
+            ("a\tb\n", "a\tb\n"),
+            ("caf\u{e9}\r\n", "caf\u{e9}\n"),
+            ("\u{1b}[31mred\u{1b}[0m", "\u{1b}[31mred\u{1b}[0m"),
+            ("1%\r2%", "1%\n2%"),
+            ("\u{1b}[2J", "\\u{1b}[2J"),
+            ("\u{1b}]52;c;eA==\u{7}", "\\u{1b}]52;c;eA==\\u{7}"),
+            ("\u{1b}", "\\u{1b}"),
+        ] {
+            assert_eq!(harmless(text), expected, "{text:?}");
         }
     }
 

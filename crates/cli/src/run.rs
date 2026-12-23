@@ -1,7 +1,7 @@
 //! `cakrawala run`, also as a part of a pipe.
 
 use std::fs::File;
-use std::io::{self, ErrorKind, IsTerminal, Read, Write};
+use std::io::{self, ErrorKind, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -192,7 +192,7 @@ fn failures(steps: &[&str], report: &Report, store: &Store, folder: &Path) -> St
         let own = problem.message.strip_prefix(&format!("node `{step}`: "));
         let message = own.map_or_else(|| problem.to_string(), str::to_owned);
         text += &format!("{}: {}\n", To::Errors.orange(step), plain(&message));
-        if std::fs::metadata(store.log(step)).is_ok_and(|log| log.len() > 0) {
+        if store.open_log(step).is_ok_and(|log| log.is_some()) {
             let command = show::command(&format!("log {step}"), folder);
             text += &format!("Everything it printed: {command}\n");
         }
@@ -278,7 +278,9 @@ fn wishes(outputs: &[String], project: &Project) -> Result<Vec<Wish>, String> {
             file,
         };
         if let Some(file) = &wish.file {
-            keep_data(project, file).map_err(|message| format!("`--out {text}`: {message}"))?;
+            refuse_link(project, file)
+                .and_then(|()| keep_data(project, file))
+                .map_err(|message| format!("`--out {text}`: {message}"))?;
         } else if wishes.iter().any(|wish: &Wish| wish.file.is_none()) {
             return Err(
                 "only one `--out` can go through the pipe; write the others to a file, such as `--out x=x.csv`"
@@ -308,6 +310,35 @@ fn ending(kind: &Type, file: Option<&Path>) -> Result<String, String> {
         }
         _ => Ok("csv".to_owned()),
     }
+}
+
+/// A project from someone else can have a link where its own instructions tell
+/// the user to write, and that could lead to any file of the user.
+fn refuse_link(project: &Project, file: &Path) -> Result<(), String> {
+    let (Ok(shown), Ok(folder)) = (
+        std::path::absolute(file),
+        std::path::absolute(&project.folder),
+    ) else {
+        return Ok(());
+    };
+    // Each part of the path inside the project can be a link.
+    let mut place = shown.clone();
+    while place.starts_with(&folder) && place != folder {
+        let is_link = std::fs::symlink_metadata(&place).is_ok_and(|found| found.is_symlink());
+        let inside = || {
+            Some(
+                place
+                    .canonicalize()
+                    .ok()?
+                    .starts_with(folder.canonicalize().ok()?),
+            )
+        };
+        if is_link && inside() != Some(true) {
+            return Err("the project has a link there, which leads out of its folder".to_owned());
+        }
+        place.pop();
+    }
+    Ok(())
 }
 
 /// A result must not land on top of the data it was made from.
@@ -394,18 +425,8 @@ fn print(name: &str, result: &Exported) -> Result<(), String> {
             writeln!(output, "{}", text.trim_end())?;
             return output.flush().map(|()| true);
         }
-        let mut file = File::open(&result.path)?;
-        if output.is_terminal() {
-            let mut start = Vec::new();
-            (&mut file).take(8192).read_to_end(&mut start)?;
-            if start.contains(&0) || is_not_text(&start) {
-                return Ok(false);
-            }
-            output.write_all(&start)?;
-        }
-        io::copy(&mut file, &mut output)?;
-        output.flush()?;
-        Ok(true)
+        drop(output);
+        show::print(&mut File::open(&result.path)?)
     };
     match written() {
         Ok(true) => Ok(()),
@@ -416,9 +437,4 @@ fn print(name: &str, result: &Exported) -> Result<(), String> {
         Err(error) if error.kind() == ErrorKind::BrokenPipe => Ok(()),
         Err(error) => Err(format!("could not print `{name}`: {error}")),
     }
-}
-
-fn is_not_text(start: &[u8]) -> bool {
-    // A character that is cut off at the end is fine.
-    std::str::from_utf8(start).is_err_and(|error| error.error_len().is_some())
 }

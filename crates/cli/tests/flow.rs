@@ -533,3 +533,56 @@ fn approvals_are_never_looked_up_in_the_current_folder() {
         );
     }
 }
+
+/// Following the project's own instructions must not change the user's files.
+#[cfg(unix)]
+#[test]
+fn a_link_in_the_project_cannot_send_a_result_elsewhere() {
+    let demo = taxi();
+    let other = tempfile::tempdir().expect("folder");
+    let mine = other.path().join("mine");
+    fs::write(&mine, "mine").expect("write");
+    let link = |from: &Path, to: &str| {
+        std::os::unix::fs::symlink(from, demo.folder.path().join(to)).expect("link");
+    };
+    link(&mine, "out.csv");
+    link(&other.path().join("new"), "new.csv");
+    link(other.path(), "folder");
+    for file in ["out.csv", "new.csv", "folder/mine"] {
+        let wish = format!("by_zone={file}");
+        let ended = cakrawala(&demo, &["run", "--out", &wish], "", false);
+        assert_eq!(
+            ended.errors,
+            format!(
+                "`--out {wish}`: the project has a link there, which leads out of its folder\n"
+            )
+        );
+    }
+    assert_eq!(fs::read_to_string(&mine).expect("read"), "mine");
+    assert_eq!(fs::read_dir(other.path()).expect("list").count(), 1);
+
+    // A link of the user's own is fine.
+    let own = other.path().join("own.csv");
+    std::os::unix::fs::symlink(&mine, &own).expect("link");
+    let wish = format!("by_zone={}", own.display());
+    let ended = cakrawala(&demo, &["run", "--out", &wish], "", false);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    assert_eq!(fs::read_to_string(&mine).expect("read"), BY_ZONE);
+}
+
+/// A project can come with a log of its own.
+#[cfg(unix)]
+#[test]
+fn a_log_cannot_be_a_link_to_another_file() {
+    let demo = taxi();
+    cakrawala(&demo, &["run"], "", false);
+    demo.write("secret", "secret");
+    let log = demo.folder.path().join(".cakrawala/logs/by_zone.log");
+    std::os::unix::fs::symlink(demo.folder.path().join("secret"), log).expect("link");
+    let ended = cakrawala(&demo, &["log", "by_zone"], "", false);
+    assert!(
+        ended.output.ends_with("SQL prints nothing\n"),
+        "{}",
+        ended.output
+    );
+}
