@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
@@ -249,6 +249,41 @@ pub fn outside(path: &Path, inside: &Path) -> io::Result<Vec<PathBuf>> {
         }
     }
     Ok(places)
+}
+
+/// Whether any part of a path begins with a dot. Such files often have passwords.
+pub fn is_hidden(path: &Path) -> bool {
+    let starts_with_dot = |part: Component| matches!(part, Component::Normal(name) if name.to_string_lossy().starts_with('.'));
+    path.components().any(starts_with_dot)
+}
+
+/// What is hidden in a file or folder of the project, by its name or behind a link,
+/// and where that really is. A hidden folder counts as one.
+pub fn hidden(project: &Path, path: &str) -> io::Result<Vec<(String, PathBuf)>> {
+    let inside = project.canonicalize()?;
+    let full = project.join(path);
+    let mut known = HashSet::new();
+    let mut found = Vec::new();
+    let mut look = |name: String, place: &Path| -> io::Result<()> {
+        let real = place.canonicalize().map_err(|error| named(place, error))?;
+        let is_known = real.ancestors().any(|place| known.contains(place));
+        let behind = real.strip_prefix(&inside).is_ok_and(is_hidden);
+        if !is_known && (is_hidden(Path::new(&name)) || behind) {
+            known.insert(real.clone());
+            found.push((name, real));
+        }
+        Ok(())
+    };
+    look(path.to_owned(), &full)?;
+    if full.is_dir() {
+        let folder = path.trim_end_matches('/');
+        for entry in list(&full, Belongs::ToUser)? {
+            if entry.is_link || is_hidden(Path::new(&entry.name)) {
+                look(format!("{folder}/{}", entry.name), &entry.path)?;
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// The links in a folder of the user, however deep. None for a file.

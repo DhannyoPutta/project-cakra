@@ -122,9 +122,10 @@ impl Approvals {
         if_exists(fs::read_to_string(self.place(project_folder)?))
     }
 
-    /// What the project asks for with `allow`, and every place outside of it where its
-    /// data is, if the user has not seen that yet. `check` does not look at it. A yes
-    /// from before Cakrawala had a sandbox covers none of it.
+    /// What the project asks for with `allow`, the hidden files in `uses`, and every
+    /// place outside of the project where its data is, if the user has not seen that
+    /// yet. `check` does not look at it. A yes from before Cakrawala had a sandbox
+    /// covers none of it.
     pub fn news(&self, project: &Project, has_sandbox: bool) -> io::Result<News> {
         let known = self.known(project)?.unwrap_or_default();
         let allowed: Vec<Asked> = known

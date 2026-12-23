@@ -487,6 +487,68 @@ fn a_sandbox_that_is_gone_is_news_for_programs() {
     assert!(!is_gone(&demo.load(&Replaced::new()), false));
 }
 
+/// They often have passwords, so the user hears about them.
+#[test]
+fn hidden_files_that_a_step_uses_are_news() {
+    let demo = Demo::new(PLAIN);
+    let base = demo.folder.path().canonicalize().expect("real");
+    let project = base.join("project");
+    for file in [
+        ".env",
+        "lib/tool.sh",
+        "lib/deep/.token",
+        "lib/.keys/a",
+        "lib/.keys/.b",
+        ".config/a/b.toml",
+    ] {
+        demo.write(&format!("project/{file}"), "x");
+    }
+    let uses = |files: &str| {
+        demo.fill(&format!("{PLAIN}uses = [{files}]\n"));
+        demo.load(&Replaced::new())
+    };
+    let hidden = |written: &str, real: &str| {
+        asked(Permission::Hidden {
+            written: written.to_owned(),
+            real: project.join(real),
+        })
+    };
+    for (files, expected) in [
+        ("\"lib/tool.sh\", \"./lib/tool.sh\"", vec![]),
+        ("\"x.sql\", \".env\"", vec![hidden(".env", ".env")]),
+        ("\".config/a/\"", vec![hidden(".config/a/", ".config/a")]),
+        (
+            "\"lib/\"",
+            vec![
+                hidden("lib/.keys/", "lib/.keys"),
+                hidden("lib/deep/.token", "lib/deep/.token"),
+            ],
+        ),
+    ] {
+        assert_eq!(news(&demo, &uses(files)), expected, "{files}");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink(".env", project.join("settings")).expect("link");
+        symlink("../.env", project.join("data/settings")).expect("link");
+        for file in ["settings", "data/settings"] {
+            let found = news(&demo, &uses(&format!("\"{file}\"")));
+            assert_eq!(found, [hidden(file, ".env")]);
+        }
+        let found = news(&demo, &uses("\"data/\""));
+        assert_eq!(found, [hidden("data/settings", ".env")]);
+    }
+
+    // Seen once, it is known, but only for this step and this file.
+    let loaded = uses("\".env\"");
+    demo.approvals().allow(&loaded).expect("saved");
+    assert_eq!(news(&demo, &loaded).len(), 1);
+    demo.approvals().allow_with(&loaded, true).expect("saved");
+    assert_eq!(news(&demo, &loaded), []);
+    assert_eq!(news(&demo, &uses("\".env\", \"lib/deep/\"")).len(), 1);
+}
+
 /// Another project in the same place has another code.
 #[test]
 fn permissions_belong_to_one_project() {

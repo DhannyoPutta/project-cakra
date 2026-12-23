@@ -205,6 +205,7 @@ impl Branch {
         let is_missed = |name: &String| {
             let is_file = |folder: &Path| folder.join(name).is_file();
             files::inside(name).is_ok_and(|parts| parts[0] != ROOT)
+                && !files::is_hidden(Path::new(name))
                 && is_file(&self.project)
                 && !is_file(&self.folder)
         };

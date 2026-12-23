@@ -330,6 +330,7 @@ fn a_file_that_was_not_declared_is_named_with_the_line_to_add() {
     let files: &[(&str, &str)] = &[
         ("data/extra list.csv", "a\n1\n"),
         ("lib/tools.sh", "echo tool\n"),
+        ("lib/.token", "decoy\n"),
         ("nodes/helper.py", "x = 1\n"),
         ("nodes/x.py", ""),
         ("nodes/y.py", ""),
@@ -391,10 +392,16 @@ fn a_file_that_was_not_declared_is_named_with_the_line_to_add() {
             "{step}: {message}"
         );
     }
-    // Nothing is suggested that would not help.
+    // Nothing is suggested that would not help, or that would open a password.
     for (step, x) in [
         ("run = [\"cat\", \"data/none.csv\"]", ""),
         ("run = [\"cat\", \".cakrawala/lock\"]", ""),
+        ("run = [\"bash\", \"-c\", \"cat .env\"]", ""),
+        ("run = [\"bash\", \"-c\", \"cat lib/.token\"]", ""),
+        (
+            "code = \"nodes/x.py\"",
+            "def run(): return open('.env').read()",
+        ),
         ("run = [\"cat\", \"../../etc/none\"]", ""),
         ("code = \"nodes/x.py\"", "def run(): return 1 / 0"),
     ] {

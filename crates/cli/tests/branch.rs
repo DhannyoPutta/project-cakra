@@ -415,7 +415,14 @@ fn a_helper_that_nobody_declared_is_missed() {
         "Get-Content words/helper.txt -ErrorAction Stop",
     );
     let nodes = format!("[nodes.x]\n{FREE}run = [{}]\ngives = \"txt\"\n", step.run);
-    let demo = Demo::new(&nodes, &[step.file, ("words/helper.txt", "hello")]);
+    let demo = Demo::new(
+        &nodes,
+        &[
+            step.file,
+            ("words/helper.txt", "hello"),
+            ("words/.env", "decoy"),
+        ],
+    );
     run_project(&demo);
     let branch = start(&demo, "faster");
     let file = branch.folder().join(step.file.0);
@@ -432,7 +439,11 @@ fn a_helper_that_nobody_declared_is_missed() {
             "`words/helper.txt` is in the project but not in the branch, because no step names it: add it to `uses` of the step that reads it"
         )
     );
-    assert_eq!(branch.undeclared("no words/other.txt or ../x"), None);
+    // Nor is a file with passwords suggested.
+    assert_eq!(
+        branch.undeclared("no words/other.txt, words/.env or ../x"),
+        None
+    );
 }
 
 #[test]

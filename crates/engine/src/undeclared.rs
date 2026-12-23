@@ -5,6 +5,7 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::approval::visible;
 use crate::command::Command;
+use crate::files;
 use crate::recipe;
 use crate::store::ROOT;
 
@@ -46,6 +47,12 @@ pub(crate) fn advice(
         let mut found = named(project, command, line).into_iter();
         found.find(is_missing)
     })?;
+    // They often have passwords. Whoever wants a step to have those adds it unasked.
+    let real = project.join(&path).canonicalize().ok()?;
+    if files::is_hidden(Path::new(&path)) || real.strip_prefix(project).is_ok_and(files::is_hidden)
+    {
+        return None;
+    }
     let shown = visible(&path);
     let does = match path.ends_with(".py") {
         true => "imports",
