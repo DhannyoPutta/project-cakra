@@ -3,7 +3,7 @@
 Turns [BLUEPRINT.md](BLUEPRINT.md) into an order of work. Written 22 December 2026.
 The blueprint is the original and stays unedited, including the old name Cakra. Read `cakra` there as `cakrawala`, `cakra.toml` as `cakrawala.toml`, and `.cakra/` as `.cakrawala/`. Where the two differ, this file wins.
 
-Status: **Step 1, engine, is done. Next is step 2, preflight and agents.** Open choices are in [DECISIONS.md](DECISIONS.md).
+Status: **Step 1, engine, is done. Step 2, preflight and agents, is under way: 2.1 is built.** Open choices are in [DECISIONS.md](DECISIONS.md).
 
 ## 1. Changes to the blueprint
 
@@ -161,8 +161,8 @@ The gate passes if there is no exception on any of the four systems in CI (Linux
 
 | | Build | Done when |
 |---|---|---|
-| 2.1 | The four axes, the overall grade, the heaviest parts and the growth of each step (D14) | Property tests: sums, peaks and longest paths match brute force. The grade always equals the worst axis |
-| 2.2 | Data sizes for SQL and Parquet, `cakrawala preflight` | On queries not used while building it: the right size class, and the right order when comparing two flows. Targets are set before the test |
+| 2.1 (built) | The four axes, the overall grade, the heaviest parts and the growth of each step (D14, D20), and `cakrawala preflight`, which was planned for 2.2 | Property tests: sums, peaks and longest paths match brute force. The grade always equals the worst axis |
+| 2.2 | Better data sizes for SQL and Parquet: only the columns and rows a query needs, results that are not there yet, and files on the web | On queries not used while building it: the right size class, and the right order when comparing two flows. Targets are set before the test |
 | 2.3 | Connections in the project file, with ClickHouse first and PostgreSQL next (D9). The format is agreed with the owner before it is built | A node runs in ClickHouse with a grade and a hard limit, and a DuckDB node joins its result with a local file |
 | 2.4 | Caps and policy: re-run, wait or refuse | A query over its cap is stopped, not only warned about |
 | 2.5 | Sample runs and learning from the ledger | A Python node goes from "unknown" to a grade after its first run |

@@ -338,3 +338,32 @@ The owner asked for much freedom in how things look, and for our own set of visu
 - **Any program can draw what it wants.** A step can give a page or a picture as its result, which a command can already do today. The board shows it in a frame that cannot reach the board, the project or the network.
 
 No library is chosen. Our components must not depend on the one that puts them together. OpenUI and json-render are both tried on the same screen before step 3 is built. Mosaic (charts on DuckDB), anywidget (widgets from Jupyter) and MCP Apps (views inside other AI programs) are candidates for the other parts. So far only their own descriptions have been read.
+
+### D20. What the complexity score counts (23 December 2026)
+Adds to D6 and D14. The owner agreed to the screens and the limits, and asked for rows and columns to count too.
+
+`cakrawala preflight` shows the grade, and `--all` every step and the four parts. It runs nothing. `cakrawala run` shows the grade in its first line. **The grade is for the whole project from the start.** A smaller line says how heavy it is to run it now.
+
+| Part | What counts | Medium from | Heavy from | Extreme from |
+|---|---|---|---|---|
+| Data: size | Unpacked size to go through | 1 GB | 100 GB | 10 TB |
+| Data: values | Rows times columns, after growth | 100 million | 10 billion | 1 trillion |
+| Structure | Steps in the longest chain | 20 | 100 | 1,000 |
+| External | Web files and outside services | 10 | 1,000 | 100,000 |
+| Money | Decided with the first paid service | | | |
+
+- **The limits are the same on every computer**, so everyone sees the same grade for the same project.
+- **Size and values both count, and the worse one decides.** In a test, a file of 0.6 MB with 200 million rows took over three times as long as one of 98 MB with 20 million. So did a file with only 30,000 rows of long text.
+- **`n` in the growth is the number of rows.** It comes from DuckDB's own plan for the query, so the same join gets the same growth however it is written. To make that plan, DuckDB gets empty tables with the right columns and number of rows. It cannot reach any file by then. The parts of DuckDB that calculate in advance are turned off, and a step that still takes longer than 10 seconds counts as not known.
+- **Rows** are counted for Parquet, for saved results and for CSV files up to 8 MB. For larger CSV files they are estimated from 32 pieces.
+- **Without approval** (D10), preflight stays inside the project folder and asks no server. For a project with data from the web, it then does not use earlier results either.
+- **A saved result can come with a downloaded project**, so DuckDB may open only the files that a step reads before it looks at any of them.
+
+Known limits:
+
+- A step counts all columns and rows of its files, also those it does not need. Step 2.2 changes that.
+- The size of a result that is not there yet is DuckDB's guess, and can be far too high after a `GROUP BY`. The table marks it.
+- A join on equal values counts as `O(n)`. If the same value appears often on both sides, more comes out than that says.
+- Python steps, programs and data from the web are "not known yet". The first two change with step 2.5 and the last one with step 2.2.
+- For a recursive query, and for rows made out of lists or functions, the growth is unknown and the grade says "at least".
+- How much memory a step needs is not part of the score. The blueprint had it under data.
