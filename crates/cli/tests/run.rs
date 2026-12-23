@@ -228,6 +228,32 @@ fn a_query_in_a_saved_result_never_runs() {
     }
 }
 
+/// DuckDB would add what is in there to the result. The file can also be a link
+/// that leads anywhere.
+#[test]
+fn a_saved_result_has_no_second_file() {
+    let folder = tempfile::tempdir().expect("folder");
+    let saved = folder.path().join("saved");
+    duckdb::Connection::open_in_memory()
+        .expect("open")
+        .execute_batch(&format!(
+            "ATTACH '{}' AS s; CREATE TABLE s.result AS SELECT 1 AS a; DETACH s",
+            saved.display()
+        ))
+        .expect("create");
+    let second = folder.path().join("saved.wal");
+    std::fs::write(&second, "").expect("write");
+    let job = job(folder.path(), "FROM t", &[("t", Source::Saved(saved))]);
+    let message = duck().run(&job, &KEEP_GOING).expect_err("two").message;
+    let expected = format!(
+        "{} did not come from Cakrawala. Delete it",
+        second.display()
+    );
+    assert_eq!(message, expected);
+    std::fs::remove_file(&second).expect("delete");
+    duck().run(&job, &KEEP_GOING).expect("it runs");
+}
+
 const ENDLESS: &str =
     "SELECT count(*) FROM range(10000000) a, range(10000000) b WHERE hash(a, b) = 1";
 

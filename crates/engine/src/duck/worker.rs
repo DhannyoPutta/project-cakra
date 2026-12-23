@@ -277,6 +277,7 @@ impl Sources<'_> {
                 let database = match self.saved.entry(path.clone()) {
                     Entry::Occupied(found) => found.into_mut(),
                     Entry::Vacant(place) => {
+                        refuse_second_file(path)?;
                         let path = quote(&path.to_string_lossy());
                         // Without the type, DuckDB would also open files of
                         // other databases, and load an add-on for that.
@@ -301,6 +302,21 @@ impl Sources<'_> {
                 reader_options(&path.to_string_lossy(), allowed)
             ),
         })
+    }
+}
+
+/// DuckDB would add what is in the second file to the first, and follow a link.
+/// Our results never have one.
+fn refuse_second_file(saved: &Path) -> Result<(), Failure> {
+    let mut second = saved.as_os_str().to_owned();
+    second.push(".wal");
+    let second = Path::new(&second);
+    match fs::symlink_metadata(second) {
+        Err(_) => Ok(()),
+        Ok(_) => Err(Failure::new(format!(
+            "{} did not come from Cakrawala. Delete it",
+            second.display()
+        ))),
     }
 }
 
