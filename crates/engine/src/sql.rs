@@ -17,6 +17,73 @@ const SAFE_FUNCTIONS: &[&str] = &[
     "unnest",
 ];
 
+/// Functions that read the clock or the computer's settings. DuckDB marks these
+/// the same way as harmless ones like `date_trunc`, so they are listed here.
+const CLOCK_FUNCTIONS: &[&str] = &[
+    "ago",
+    "current_date",
+    "current_localtime",
+    "current_localtimestamp",
+    "current_setting",
+    "get_current_time",
+    "get_current_timestamp",
+    "now",
+    "pg_conf_load_time",
+    "pg_postmaster_start_time",
+    "today",
+    "transaction_timestamp",
+    "txid_current",
+];
+
+/// The clock can also be read without brackets, which looks like a column.
+const CLOCK_WORDS: &[&str] = &[
+    "current_date",
+    "current_time",
+    "current_timestamp",
+    "localtime",
+    "localtimestamp",
+];
+
+/// Functions whose answer depends on the order rows arrive in, which changes
+/// between runs because DuckDB works on several parts at once. With an
+/// `ORDER BY` of their own they are repeatable.
+const ORDER_FUNCTIONS: &[&str] = &[
+    "any_value",
+    "approx_quantile",
+    "approx_top_k",
+    "arbitrary",
+    "arg_max",
+    "arg_max_null",
+    "arg_max_nulls_last",
+    "arg_min",
+    "arg_min_null",
+    "arg_min_nulls_last",
+    "argmax",
+    "argmin",
+    "array_agg",
+    "first",
+    "first_value",
+    "group_concat",
+    "json_group_array",
+    "json_group_object",
+    "json_group_structure",
+    "lag",
+    "last",
+    "last_value",
+    "lead",
+    "list",
+    "listagg",
+    "max_by",
+    "min_by",
+    "mode",
+    "nth_value",
+    "ntile",
+    "reservoir_quantile",
+    "row_number",
+    "string_agg",
+    "variant_group_array",
+];
+
 /// Enough for the deepest expression DuckDB accepts by default.
 const STACK_BYTES: usize = 64 * 1024 * 1024;
 
@@ -24,6 +91,10 @@ const STACK_BYTES: usize = 64 * 1024 * 1024;
 pub struct Reads {
     pub tables: Vec<Place>,
     pub unsafe_functions: Vec<Place>,
+    /// What can make the result differ between two runs on the same data. Two
+    /// causes do not show in the SQL and are missed: the last digits of a sum
+    /// of floating-point numbers, and ties inside an `ORDER BY`.
+    pub varies: Vec<Place>,
 }
 
 /// A name in the SQL text and the byte where it appears.
@@ -50,13 +121,27 @@ impl SqlError {
 
 pub struct Parser {
     connection: Connection,
+    /// Functions that DuckDB itself says change on every call.
+    volatile: HashSet<String>,
 }
 
 impl Parser {
     pub fn new() -> Result<Self, duckdb::Error> {
+        let connection = Connection::open_in_memory()?;
+        let volatile = connection
+            .prepare("SELECT function_name FROM duckdb_functions() WHERE stability = 'VOLATILE'")?
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
         Ok(Self {
-            connection: Connection::open_in_memory()?,
+            connection,
+            volatile,
         })
+    }
+
+    /// Part of every key, since another version may give other results.
+    pub fn duckdb_version(&self) -> Result<String, duckdb::Error> {
+        self.connection
+            .query_row("SELECT version()", [], |row| row.get(0))
     }
 
     /// Words SQL reserves, so they cannot be node names.
@@ -78,10 +163,11 @@ impl Parser {
                 |row| row.get(0),
             )
             .map_err(|error| SqlError::new(error.to_string()))?;
+        let volatile = &self.volatile;
         std::thread::scope(|scope| {
             std::thread::Builder::new()
                 .stack_size(STACK_BYTES)
-                .spawn_scoped(scope, || read_syntax_tree(&json))
+                .spawn_scoped(scope, || read_syntax_tree(&json, volatile))
                 .map_err(|error| SqlError::new(error.to_string()))?
                 .join()
                 .unwrap_or_else(|_| Err(SqlError::new("this SQL is too complex to check")))
@@ -89,7 +175,7 @@ impl Parser {
     }
 }
 
-fn read_syntax_tree(json: &str) -> Result<Reads, SqlError> {
+fn read_syntax_tree(json: &str, volatile: &HashSet<String>) -> Result<Reads, SqlError> {
     let mut deserializer = serde_json::Deserializer::from_str(json);
     deserializer.disable_recursion_limit();
     let tree = Value::deserialize(&mut deserializer).map_err(|e| SqlError::new(e.to_string()))?;
@@ -116,6 +202,7 @@ fn read_syntax_tree(json: &str) -> Result<Reads, SqlError> {
     }
     let mut reads = Reads::default();
     collect(&tree["statements"][0], &[], &mut reads);
+    find_varying(&tree["statements"][0], volatile, &mut reads.varies);
     Ok(reads)
 }
 
@@ -130,10 +217,7 @@ fn collect(value: &Value, local: &[String], reads: &mut Reads) {
         _ => return,
     };
 
-    let offset = object
-        .get("query_location")
-        .and_then(Value::as_u64)
-        .and_then(|offset| usize::try_from(offset).ok());
+    let offset = offset_of(value);
     match object.get("type").and_then(Value::as_str) {
         Some("BASE_TABLE") => {
             let part = |key: &str| object.get(key).and_then(Value::as_str).unwrap_or_default();
@@ -183,6 +267,77 @@ fn collect(value: &Value, local: &[String], reads: &mut Reads) {
         if key != "cte_map" {
             collect(child, &visible, reads);
         }
+    }
+}
+
+fn offset_of(value: &Value) -> Option<usize> {
+    usize::try_from(value["query_location"].as_u64()?).ok()
+}
+
+fn is_ordered(function: &Value) -> bool {
+    [
+        &function["order_bys"]["orders"],
+        &function["orders"],
+        &function["arg_orders"],
+    ]
+    .iter()
+    .any(|orders| orders.as_array().is_some_and(|orders| !orders.is_empty()))
+}
+
+fn find_varying(value: &Value, volatile: &HashSet<String>, found: &mut Vec<Place>) {
+    let object = match value {
+        Value::Array(items) => {
+            for item in items {
+                find_varying(item, volatile, found);
+            }
+            return;
+        }
+        Value::Object(object) => object,
+        _ => return,
+    };
+    let mut report = |name: String| {
+        found.push(Place {
+            name,
+            offset: offset_of(value),
+        });
+    };
+
+    if let Some(name) = object.get("function_name").and_then(Value::as_str) {
+        let name = name.to_lowercase();
+        // `age` compares with today when it is given one date.
+        let one_age = name == "age" && value["arguments"].as_array().map_or(0, Vec::len) == 1;
+        if one_age || volatile.contains(&name) || CLOCK_FUNCTIONS.contains(&name.as_str()) {
+            report(format!("{name}()"));
+        } else if ORDER_FUNCTIONS.contains(&name.as_str()) && !is_ordered(value) {
+            report(format!("{name}() without an order"));
+        }
+    }
+    if let Some([column]) = value["column_names"].as_array().map(Vec::as_slice) {
+        let column = column.as_str().unwrap_or_default().to_lowercase();
+        if CLOCK_WORDS.contains(&column.as_str()) {
+            report(column);
+        }
+    }
+    let modifiers = value["modifiers"].as_array().map_or(&[][..], Vec::as_slice);
+    let modifier = |kind: &str| modifiers.iter().find(|modifier| modifier["type"] == kind);
+    // Sorting first does not settle which of several equal rows makes the cut.
+    if modifier("LIMIT_MODIFIER").is_some() || modifier("LIMIT_PERCENT_MODIFIER").is_some() {
+        report("LIMIT".to_owned());
+    }
+    let distinct_on = modifier("DISTINCT_MODIFIER")
+        .and_then(|distinct| distinct["distinct_on_targets"].as_array())
+        .is_some_and(|targets| !targets.is_empty());
+    if distinct_on && modifier("ORDER_MODIFIER").is_none() {
+        report("DISTINCT ON without an order".to_owned());
+    }
+    // DuckDB's `system` sampling differs between runs even with a fixed seed.
+    if let Some(sample) = object.get("sample").filter(|sample| sample.is_object())
+        && (sample["repeatable"] != true || sample["method"] == "System")
+    {
+        report("a random sample".to_owned());
+    }
+    for child in object.values() {
+        find_varying(child, volatile, found);
     }
 }
 
@@ -248,6 +403,136 @@ mod tests {
             .map(|f| f.name.as_str())
             .collect();
         assert_eq!(names, ["read_csv"]);
+    }
+
+    fn varies(sql: &str) -> Vec<String> {
+        let reads = Parser::new()
+            .expect("parser")
+            .reads(sql)
+            .expect("valid SQL");
+        reads.varies.into_iter().map(|place| place.name).collect()
+    }
+
+    #[test]
+    fn random_and_clock_values_are_noticed() {
+        for (sql, expected) in [
+            ("SELECT Random()", "random()"),
+            ("SELECT main.uuid()", "uuid()"),
+            ("SELECT now()", "now()"),
+            ("SELECT current_date", "current_date"),
+            ("SELECT CURRENT_TIMESTAMP", "current_timestamp"),
+            ("SELECT age(d) FROM t", "age()"),
+            ("SELECT sum(random()) OVER () FROM t", "random()"),
+            ("SELECT list_transform([1], lambda x: random())", "random()"),
+            (
+                "WITH a AS (SELECT now() AS t) SELECT * FROM (FROM a)",
+                "now()",
+            ),
+            ("SELECT * FROM t USING SAMPLE 10", "a random sample"),
+            (
+                "SELECT * FROM t TABLESAMPLE system(10%) REPEATABLE (1)",
+                "a random sample",
+            ),
+        ] {
+            assert_eq!(varies(sql), [expected], "{sql}");
+        }
+    }
+
+    #[test]
+    fn answers_that_depend_on_row_order_are_noticed() {
+        for (sql, expected) in [
+            ("SELECT any_value(a) FROM t", "any_value() without an order"),
+            ("SELECT list(a) FROM t", "list() without an order"),
+            (
+                "SELECT row_number() OVER (PARTITION BY a) FROM t",
+                "row_number() without an order",
+            ),
+            (
+                "SELECT DISTINCT ON (a) b FROM t",
+                "DISTINCT ON without an order",
+            ),
+            ("SELECT a FROM t LIMIT 5", "LIMIT"),
+            ("SELECT a FROM t ORDER BY a LIMIT 5", "LIMIT"),
+            ("SELECT a FROM t LIMIT 5%", "LIMIT"),
+            ("SELECT a FROM t OFFSET 5", "LIMIT"),
+            ("SELECT * FROM (SELECT 1 UNION SELECT 2 LIMIT 1)", "LIMIT"),
+        ] {
+            assert_eq!(varies(sql), [expected], "{sql}");
+        }
+    }
+
+    #[test]
+    fn repeatable_sql_is_left_alone() {
+        for sql in [
+            "SELECT date_trunc('month', d), age(d, e), d + INTERVAL 1 DAY FROM t",
+            "SELECT 'random()' AS now FROM t -- now()",
+            "SELECT * FROM t TABLESAMPLE reservoir(10) REPEATABLE (42)",
+            "SELECT * FROM t TABLESAMPLE bernoulli(10%) REPEATABLE (42)",
+            "SELECT list(a ORDER BY b), first(a) OVER (ORDER BY b), sum(a) OVER () FROM t",
+            "SELECT DISTINCT ON (a) b FROM t ORDER BY a, b",
+            "SELECT DISTINCT a FROM t",
+        ] {
+            assert_eq!(varies(sql), Vec::<String>::new(), "{sql}");
+        }
+    }
+
+    /// If this fails after a DuckDB upgrade, decide whether the new function
+    /// reads the clock. If it does, add it to `CLOCK_FUNCTIONS`.
+    #[test]
+    fn every_function_tied_to_one_query_has_been_looked_at() {
+        const HARMLESS: &str = "+ - age century current_database current_schema current_schemas \
+            date_diff date_part date_sub date_trunc datediff datepart datesub datetrunc day dayname \
+            dayofmonth dayofweek dayofyear decade era generate_series getvariable hour in_search_path \
+            isodow isoyear julian last_day make_timestamptz microsecond millennium millisecond minute \
+            month monthname quarter range second strftime time_bucket timezone timezone_hour \
+            timezone_minute week weekday weekofyear year yearweek";
+        let parser = Parser::new().expect("parser");
+        let names: Vec<String> = parser
+            .connection
+            .prepare(
+                "SELECT DISTINCT function_name FROM duckdb_functions()
+                 WHERE stability = 'CONSISTENT_WITHIN_QUERY' ORDER BY 1",
+            )
+            .expect("query")
+            .query_map([], |row| row.get(0))
+            .expect("query")
+            .collect::<Result<_, _>>()
+            .expect("names");
+        let harmless: HashSet<&str> = HARMLESS.split_whitespace().collect();
+        let new: Vec<&String> = names
+            .iter()
+            .filter(|name| !harmless.contains(name.as_str()))
+            .filter(|name| !CLOCK_FUNCTIONS.contains(&name.as_str()))
+            .collect();
+        assert!(new.is_empty(), "{new:?}");
+    }
+
+    /// DuckDB does not classify its built-in macros, so look inside each one.
+    #[test]
+    fn built_in_macros_that_vary_are_known_by_name() {
+        let parser = Parser::new().expect("parser");
+        let macros: Vec<(String, String)> = parser
+            .connection
+            .prepare(
+                "SELECT DISTINCT function_name, macro_definition FROM duckdb_functions()
+                 WHERE function_type = 'macro' AND macro_definition IS NOT NULL",
+            )
+            .expect("query")
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .expect("query")
+            .collect::<Result<_, _>>()
+            .expect("macros");
+        assert!(macros.len() > 50, "only {} macros", macros.len());
+        let varies = |sql: String| !parser.reads(&sql).expect("valid SQL").varies.is_empty();
+        let missed: Vec<&String> = macros
+            .iter()
+            .filter(|(_, definition)| varies(format!("SELECT {definition}")))
+            .map(|(name, _)| name)
+            // These wait or stop the query. Their answer is always the same.
+            .filter(|name| !["assert_true", "pg_sleep"].contains(&name.as_str()))
+            .filter(|name| !varies(format!("SELECT {name}(a)")))
+            .collect();
+        assert!(missed.is_empty(), "{missed:?}");
     }
 
     #[test]

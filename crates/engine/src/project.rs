@@ -1,6 +1,6 @@
 //! Loads a project folder and checks that its parts agree with each other.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::graph;
@@ -29,6 +29,20 @@ pub struct Project {
     pub nodes: Vec<Node>,
     /// The number of nodes on the longest chain.
     pub depth: usize,
+    /// The code of each SQL and Python node, by node name.
+    pub code: BTreeMap<String, Code>,
+    pub duckdb_version: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Code {
+    /// The file as it was checked, with every line ending as `\n`. Run this and
+    /// not the file, which may have changed since.
+    pub text: String,
+    /// What can make the result differ between two runs, such as `random()`.
+    /// The result must then be saved and shared, not worked out twice.
+    /// Always empty for Python, which is not inspected.
+    pub varies: Vec<String>,
 }
 
 /// Returns the project, or every problem found in it.
@@ -42,27 +56,34 @@ pub fn load(folder: &Path) -> Result<Project, Vec<Problem>> {
         )]
     })?;
     let (manifest, mut problems) = manifest::parse(&text);
-    let parser = sql::Parser::new().map_err(|error| {
-        vec![Problem::new(
-            FILE,
-            None,
-            format!("could not start DuckDB: {error}"),
-        )]
-    })?;
+    let (parser, duckdb_version) = sql::Parser::new()
+        .and_then(|parser| parser.duckdb_version().map(|version| (parser, version)))
+        .map_err(|error| {
+            vec![Problem::new(
+                FILE,
+                None,
+                format!("could not start DuckDB: {error}"),
+            )]
+        })?;
 
     check_names(&manifest.nodes, &parser, &mut problems);
+    let mut code = BTreeMap::new();
     for node in &manifest.nodes {
-        match &node.kind {
-            Kind::Data(location) => check_data(folder, node, location, &mut problems),
-            Kind::Python(path) => {
-                check_code_file(folder, node, path, &mut problems);
+        let path = match &node.kind {
+            Kind::Data(location) => {
+                check_data(folder, node, location, &mut problems);
+                continue;
             }
-            Kind::Sql(path) => {
-                if let Some(sql) = check_code_file(folder, node, path, &mut problems) {
-                    check_sql(node, path, &sql, &parser, &mut problems);
-                }
-            }
-        }
+            Kind::Python(path) | Kind::Sql(path) => path,
+        };
+        let Some(text) = check_code_file(folder, node, path, &mut problems) else {
+            continue;
+        };
+        let varies = match node.kind {
+            Kind::Sql(_) => check_sql(node, path, &text, &parser, &mut problems),
+            _ => Vec::new(),
+        };
+        code.insert(node.name.clone(), Code { text, varies });
     }
 
     // A broken node would only cause misleading follow-up errors here.
@@ -73,7 +94,15 @@ pub fn load(folder: &Path) -> Result<Project, Vec<Problem>> {
         problems.sort();
         return Err(problems);
     }
-    in_run_order(folder, manifest.name, manifest.nodes).map_err(|problem| vec![problem])
+    let (nodes, depth) = in_run_order(manifest.nodes).map_err(|problem| vec![problem])?;
+    Ok(Project {
+        folder: folder.to_owned(),
+        name: manifest.name,
+        nodes,
+        depth,
+        code,
+        duckdb_version,
+    })
 }
 
 fn check_names(nodes: &[Node], parser: &sql::Parser, problems: &mut Vec<Problem>) {
@@ -148,7 +177,7 @@ fn check_code_file(
         format!("node `{name}`: `{path}` must be a path inside the project, written with `/`")
     } else {
         match std::fs::read_to_string(folder.join(path)) {
-            Ok(code) => return Some(code),
+            Ok(code) => return Some(code.replace("\r\n", "\n")),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 format!("node `{name}`: there is no file `{path}`")
             }
@@ -160,19 +189,20 @@ fn check_code_file(
 }
 
 /// The inputs in the manifest and the tables in the SQL must be the same set.
+/// Returns what makes the result differ between runs.
 fn check_sql(
     node: &Node,
     path: &str,
     code: &str,
     parser: &sql::Parser,
     problems: &mut Vec<Problem>,
-) {
+) -> Vec<String> {
     let line = |offset: Option<usize>| offset.map(|offset| line_at(code, offset));
     let reads = match parser.reads(code) {
         Ok(reads) => reads,
         Err(error) => {
             problems.push(Problem::new(path, line(error.offset), error.message));
-            return;
+            return Vec::new();
         }
     };
     for function in &reads.unsafe_functions {
@@ -216,6 +246,7 @@ fn check_sql(
             ));
         }
     }
+    reads.varies.into_iter().map(|place| place.name).collect()
 }
 
 fn check_inputs_exist(nodes: &[Node], problems: &mut Vec<Problem>) {
@@ -236,7 +267,8 @@ fn check_inputs_exist(nodes: &[Node], problems: &mut Vec<Problem>) {
     }
 }
 
-fn in_run_order(folder: &Path, name: String, nodes: Vec<Node>) -> Result<Project, Problem> {
+/// The nodes sorted so that inputs come first, and the length of the longest chain.
+fn in_run_order(nodes: Vec<Node>) -> Result<(Vec<Node>, usize), Problem> {
     let edges: graph::Edges<'_> = nodes
         .iter()
         .map(|node| {
@@ -270,10 +302,5 @@ fn in_run_order(folder: &Path, name: String, nodes: Vec<Node>) -> Result<Project
 
     let mut nodes = nodes;
     nodes.sort_by_key(|node| positions.get(&node.name).copied());
-    Ok(Project {
-        folder: folder.to_owned(),
-        name,
-        nodes,
-        depth,
-    })
+    Ok((nodes, depth))
 }

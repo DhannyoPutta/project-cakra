@@ -102,7 +102,7 @@ Targets are agreed before running anything.
 
 **0.1 Is preflight honest?** Closed. It tested exact byte ranges and failed, 7 of 20 against a target of 18. That bar was stricter than a complexity score needs, so there is no second round. What it taught about DuckDB's reads feeds step 2. [Write-up](../spikes/01-preflight-honesty/README.md).
 
-**0.2 Do lazy edges work?** Run, and missed its target: three of four chains matched hand-written SQL and one read 55% more, against a limit of 10% for all four. The agreed fallback reads far more, so what to do is open decision O3 in [DECISIONS.md](DECISIONS.md), needed before 1.5. [Write-up](../spikes/02-lazy-edges/README.md).
+**0.2 Do lazy edges work?** Run, and missed its target: three of four chains matched hand-written SQL and one read 55% more, against a limit of 10% for all four. The agreed fallback reads far more, so edges stay lazy anyway: decision D8 in [DECISIONS.md](DECISIONS.md). [Write-up](../spikes/02-lazy-edges/README.md).
 
 **0.3 Do two machines cooperate?** Arrow batches over iroh between Windows and another machine on a different network, with one killed midway.
 - Target: no lost or duplicated rows.
@@ -114,11 +114,11 @@ Targets are agreed before running anything.
 | | Build | Done when |
 |---|---|---|
 | 1.1 (built) | Manifest and graph: parse, validate, detect cycles, compare input names | Bad projects fail with an error naming the file and line |
-| 1.2 | Artifact store and cache key. A node using `random()`, `now()` and similar is marked not repeatable | The same inputs give the same key on all three systems |
-| 1.3 | DuckDB executor in a child process, with file and network access limited to the node's declared inputs | Killing it fails one node and leaves the engine up. A query calling `read_text('/etc/hostname')` or `getenv('HOME')` is refused |
-| 1.4 | Python executor through uv, Arrow files in and out | A node also runs as plain `python nodes/embed.py` |
-| 1.5 | Run units: merge neighbouring SQL nodes | Same result merged and unmerged |
-| 1.6 | Ledger, and `cakrawala run`, `status`, `why` | `cakrawala why <node>` says exactly what made it stale |
+| 1.2 (built) | Artifact store and cache key. A node using `random()`, `now()` and similar is marked not repeatable | The same inputs give the same key on all three systems |
+| 1.3 | DuckDB executor in a child process, with file and network access limited to the node's declared inputs. It runs the checked code from memory with fixed settings, such as the time zone, and looks up version tags of remote files | Killing it fails one node and leaves the engine up. A query calling `read_text('/etc/hostname')` or `getenv('HOME')` is refused. A data file that changes during a run leaves no saved result |
+| 1.4 | Python executor through uv, Arrow files in and out. The packages a node uses join its key | A node also runs as plain `python nodes/embed.py` |
+| 1.5 | Run units: merge neighbouring SQL nodes (D8), and warn about `SELECT *` into Python | Same result merged and unmerged |
+| 1.6 | Ledger, and `cakrawala run`, `status`, `why`. Unchanged data files are not hashed again, and old results and abandoned drafts can be cleared | `cakrawala why <node>` says exactly what made it stale |
 
 **Gate:** editing one node re-runs only what depends on it, on Linux, Windows and macOS in CI.
 

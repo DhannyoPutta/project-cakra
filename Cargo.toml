@@ -12,10 +12,11 @@ publish = false
 
 [workspace.dependencies]
 cakrawala-engine = { path = "crates/engine" }
+blake3 = "1.8"
 clap = { version = "4.6", features = ["derive"] }
 # The version encodes DuckDB's own: 1.20001.x is DuckDB 2.0.1.
 duckdb = "~1.20001.0"
-serde = "1"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
 toml_edit = "0.25"
