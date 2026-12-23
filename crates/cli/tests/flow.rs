@@ -1,6 +1,7 @@
 //! `cakrawala run`: whole projects, as a user starts them.
 
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -163,7 +164,7 @@ fn a_wrong_in_or_out_is_reported_before_anything_runs() {
         ),
         (
             &["--out", "by_zone=data/trips.csv"],
-            "`--out by_zone=data/trips.csv`: that would replace the data of `trips`",
+            "`--out by_zone=data/trips.csv`: that would change the data of `trips`",
         ),
         (
             &["--out", "by_zone", "--out", "long_trips"],
@@ -439,4 +440,96 @@ fn nothing_of_a_project_runs_before_it_is_approved() {
     status.env("UV_CACHE_DIR", cache.path());
     status.output().expect("start");
     assert!(ran.exists());
+}
+
+#[test]
+fn a_wrong_folder_is_left_alone() {
+    let demo = taxi();
+    fs::create_dir(demo.folder.path().join("empty")).expect("create");
+    for folder in ["typo/taxi", "empty"] {
+        let ended = cakrawala(&demo, &["run", folder, "--in", "trips"], "x", false);
+        assert_eq!(ended.code, Some(1));
+        assert!(
+            ended
+                .errors
+                .starts_with("cakrawala.toml: could not read it"),
+            "{}",
+            ended.errors
+        );
+    }
+    assert!(!demo.folder.path().join("typo").exists());
+    assert!(!demo.folder.path().join("empty/.cakrawala").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_private_file_stays_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let demo = taxi();
+    demo.write("out.csv", "old");
+    let path = demo.folder.path().join("out.csv");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("change");
+    let ended = cakrawala(&demo, &["run", "--out", "by_zone=out.csv"], "", false);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    assert_eq!(fs::read_to_string(&path).expect("read"), BY_ZONE);
+    let mode = fs::metadata(&path).expect("look").permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+}
+
+#[test]
+fn a_result_cannot_become_a_new_file_of_its_own_data() {
+    let step = script("ls $1", "(Get-ChildItem $args[0]).Name");
+    let nodes = format!(
+        "[nodes.files]\ndata = \"files/\"\n\
+         [nodes.x]\nrun = [{}, \"{{files}}\"]\ninputs = [\"files\"]\ngives = \"txt\"\n",
+        step.run
+    );
+    let demo = Demo::new(&nodes, &[step.file, ("files/a", "one")]);
+    let ended = cakrawala(&demo, &["run", "--out", "x=files/new.txt"], "", true);
+    assert_eq!(
+        ended.errors,
+        "`--out x=files/new.txt`: that would change the data of `files`\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn waiting_for_a_pipe_can_be_interrupted() {
+    let demo = taxi();
+    let mut child = command(&demo, &["run", "--in", "trips"], false)
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("start");
+    // Long enough to be waiting for the rest.
+    child
+        .stdin
+        .as_mut()
+        .expect("input")
+        .write_all(b"start")
+        .expect("write");
+    std::thread::sleep(Duration::from_secs(1));
+    let sent = std::process::Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status();
+    assert!(sent.expect("kill").success());
+    let start = Instant::now();
+    while child.try_wait().expect("wait").is_none() {
+        assert!(start.elapsed() < Duration::from_secs(5), "it goes on");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Otherwise a project could bring its own approval.
+#[test]
+fn approvals_are_never_looked_up_in_the_current_folder() {
+    let demo = taxi();
+    for home in ["", "home"] {
+        let mut started = command(&demo, &["approve"], false);
+        started.env("CAKRAWALA_HOME", home).stdin(Stdio::null());
+        let ended = started.output().expect("start");
+        assert_eq!(
+            String::from_utf8_lossy(&ended.stderr).trim_end(),
+            "CAKRAWALA_HOME has to be a complete path"
+        );
+    }
 }

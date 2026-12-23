@@ -120,15 +120,36 @@ pub fn problems(problems: &[Problem]) {
 
 /// A command to type, for the same project as now.
 pub fn command(words: &str, folder: &Path) -> String {
-    match folder == Path::new(".") {
-        true => format!("cakrawala {words}"),
-        false => format!("cakrawala {words} {}", folder.display()),
+    if folder == Path::new(".") {
+        return format!("cakrawala {words}");
     }
+    let folder = folder.display().to_string();
+    let is_simple = |c: char| c.is_alphanumeric() || "_-./\\:~".contains(c);
+    let folder = match folder.chars().all(is_simple) {
+        true => folder,
+        false if cfg!(windows) => format!("\"{folder}\""),
+        false => format!("'{}'", folder.replace('\'', r"'\''")),
+    };
+    format!("cakrawala {words} {folder}")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_command_can_be_typed_as_shown() {
+        for (folder, expected) in [
+            (".", "cakrawala log x"),
+            ("../a-b/c_1.2", "cakrawala log x ../a-b/c_1.2"),
+            ("My Project", "cakrawala log x 'My Project'"),
+            ("it's", r"cakrawala log x 'it'\''s'"),
+            ("$HOME", "cakrawala log x '$HOME'"),
+        ] {
+            assert_eq!(command("log x", Path::new(folder)), expected);
+        }
+    }
 
     #[test]
     fn sizes_have_two_or_three_digits() {

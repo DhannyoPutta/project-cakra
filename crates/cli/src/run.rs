@@ -61,6 +61,13 @@ pub fn main(options: &Options) -> ExitCode {
 
 fn run(options: &Options) -> Result<ExitCode, String> {
     let folder = &options.folder;
+    if !folder.join("cakrawala.toml").is_file()
+        && let Err(problems) = project::load(folder)
+    {
+        // Without making anything in a folder that is not a project.
+        show::problems(&problems);
+        return Ok(ExitCode::FAILURE);
+    }
     let store = Store::new(folder);
     // Until the end. Nothing may be deleted while it is needed.
     let in_use = store.in_use().map_err(|error| store_problem(&error))?;
@@ -101,6 +108,11 @@ fn run(options: &Options) -> Result<ExitCode, String> {
     }
 
     let approved = ask::approval(&project, pipe.is_none())?;
+    if let Some(pipe) = &pipe {
+        pipe.fill()
+            .map_err(|error| format!("could not read what arrives through the pipe: {error}"))?;
+    }
+    // Before this, an interruption can simply end everything.
     ctrlc::set_handler(|| {
         // The second time, whoever pressed it does not want to wait.
         if STOP.swap(true, Ordering::Relaxed) {
@@ -109,10 +121,6 @@ fn run(options: &Options) -> Result<ExitCode, String> {
     })
     .map_err(|error| format!("could not listen for Ctrl-C: {error}"))?;
 
-    if let Some(pipe) = &pipe {
-        pipe.fill()
-            .map_err(|error| format!("could not read what arrives through the pipe: {error}"))?;
-    }
     let engine: Duck = engine()?;
     let mut ledger = Ledger::open(&store).map_err(|error| store_problem(&error))?;
     eprintln!("{}\n", plain(&project.name));
@@ -304,7 +312,10 @@ fn ending(kind: &Type, file: Option<&Path>) -> Result<String, String> {
 
 /// A result must not land on top of the data it was made from.
 fn keep_data(project: &Project, file: &Path) -> Result<(), String> {
-    let Ok(file) = file.canonicalize() else {
+    let folder = file.parent().filter(|folder| *folder != Path::new(""));
+    let folder = folder.unwrap_or(Path::new("."));
+    // A new file could still land in a folder with data.
+    let Ok(file) = file.canonicalize().or_else(|_| folder.canonicalize()) else {
         return Ok(());
     };
     for node in &project.nodes {
@@ -312,7 +323,7 @@ fn keep_data(project: &Project, file: &Path) -> Result<(), String> {
             && let Ok(data) = project.folder.join(location).canonicalize()
             && file.starts_with(data)
         {
-            return Err(format!("that would replace the data of `{}`", node.name));
+            return Err(format!("that would change the data of `{}`", node.name));
         }
     }
     Ok(())
@@ -346,6 +357,11 @@ fn hand_out(wish: &Wish, result: &Exported) -> Result<(), String> {
         .tempfile_in(folder.unwrap_or(Path::new(".")))
         .map_err(problem)?;
     io::copy(&mut from, &mut to).map_err(problem)?;
+    if let Ok(old) = std::fs::metadata(&file) {
+        // A private file stays private.
+        let access = old.permissions();
+        to.as_file().set_permissions(access).map_err(problem)?;
+    }
     to.persist(&file)
         .map(|_| ())
         .map_err(|error| problem(error.error))
