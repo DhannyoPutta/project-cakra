@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use cakrawala_engine::approval::{Approvals, Approved, Question, quoted, visible};
 use cakrawala_engine::project::Project;
 
-use crate::show;
+use crate::{preflight, show};
 
 /// The user's own folder for Cakrawala, outside of every project.
 fn home() -> Result<PathBuf, String> {
@@ -48,6 +48,27 @@ pub fn approval(project: &Project, answer: bool) -> Result<Approved, String> {
         Ok(approved) => return Ok(approved),
         Err(question) => question,
     };
+    answer_to(project, &approvals, &question, answer)
+}
+
+/// The same for looking at a project without running it. One web file alone is
+/// not asked about before a run, but here nobody expects the internet to be used.
+pub fn approval_to_look(project: &Project) -> Result<Approved, String> {
+    let approvals = approvals()?;
+    match approvals.question(project) {
+        Some(question) if !preflight::asks_nobody(project)? => {
+            answer_to(project, &approvals, &question, true)
+        }
+        _ => approval(project, true),
+    }
+}
+
+fn answer_to(
+    project: &Project,
+    approvals: &Approvals,
+    question: &Question,
+    answer: bool,
+) -> Result<Approved, String> {
     let folder = &project.folder;
     if !answer || !can_answer() {
         return Err(format!(
@@ -56,7 +77,7 @@ pub fn approval(project: &Project, answer: bool) -> Result<Approved, String> {
             show::command("approve", folder)
         ));
     }
-    match ask(project, &question) {
+    match ask(project, question) {
         true => approvals
             .allow(project)
             .map_err(|error| format!("could not save your answer: {error}")),

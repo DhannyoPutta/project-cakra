@@ -73,7 +73,7 @@ pub fn preflight(folder: &Path, project: &Project, all: bool) -> Result<String, 
 /// Whether comparing with earlier runs stays on this computer, or the user has
 /// said yes to this project. One web file alone is not asked about before a run,
 /// but here nobody expects the internet to be used.
-fn asks_nobody(project: &Project) -> Result<bool, String> {
+pub fn asks_nobody(project: &Project) -> Result<bool, String> {
     let is_web = |node: &Node| matches!(&node.kind, Kind::Data(at) if at.contains("://"));
     if !project.nodes.iter().any(is_web) {
         return Ok(true);

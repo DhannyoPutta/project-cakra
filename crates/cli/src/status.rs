@@ -15,7 +15,7 @@ use crate::{ask, engine, progress};
 const TO: To = To::Output;
 
 fn look(project: &Project) -> Result<Vec<(String, Standing)>, String> {
-    let approved = ask::approval(project, true)?;
+    let approved = ask::approval_to_look(project)?;
     let store = Store::new(&project.folder);
     let engine = engine()?;
     let data = progress::look(project, &store, &engine, &approved, &false.into(), None);

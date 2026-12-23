@@ -17,7 +17,7 @@ pub fn clear(project: &Project) -> Result<(), String> {
     let problem = |error: io::Error| format!("could not clear `.cakrawala`: {error}");
     let store = Store::new(&project.folder);
     // Finding out what is still used can already run code of the project.
-    let approved = ask::approval(project, true)?;
+    let approved = ask::approval_to_look(project)?;
     let engine = engine()?;
     let find = || -> Result<(File, Leftovers), String> {
         let alone = store.alone().map_err(problem)?;

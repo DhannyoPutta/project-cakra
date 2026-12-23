@@ -1,5 +1,7 @@
 //! `cakrawala status` and `why`.
 
+use std::net::TcpListener;
+
 use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::recipe::Recipe;
 
@@ -164,6 +166,31 @@ fn a_step_can_run_every_time_or_have_failed() {
 /// A project can come with a ledger of its own, and names of files can contain
 /// anything.
 #[cfg(unix)]
+/// A run may read one file from the web without a question. Whoever only looks
+/// does not expect the internet to be used.
+#[test]
+fn looking_asks_no_server_without_approval() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    listener.set_nonblocking(true).expect("set");
+    let address = listener.local_addr().expect("address");
+    let demo = Demo::new(
+        &format!(
+            "[nodes.web]\ndata = \"http://{address}/t.csv\"\n\
+             [nodes.far]\ncode = \"far.sql\"\ninputs = [\"web\"]\n"
+        ),
+        &[("far.sql", "FROM web")],
+    );
+    for arguments in [&["status"][..], &["why", "far"], &["clear"]] {
+        let ended = cakrawala(&demo, arguments, "", false);
+        let asked = listener.accept().map(|(_, from)| from);
+        assert!(asked.is_err(), "{arguments:?}: {asked:?}");
+        assert_eq!(
+            ended.errors,
+            "demo needs your approval first: run `cakrawala approve` in a terminal\n"
+        );
+    }
+}
+
 #[test]
 fn nothing_from_a_project_can_control_the_terminal() {
     let demo = Demo::new(
