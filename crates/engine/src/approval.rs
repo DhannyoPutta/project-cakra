@@ -1,18 +1,16 @@
 //! Asks the user once before a project may reach outside its folder (D10).
 
 use std::collections::BTreeSet;
-use std::collections::hash_map::RandomState;
 use std::fs;
-use std::hash::{BuildHasher, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
+use crate::binding;
 use crate::database::Login;
 use crate::files;
 use crate::project::{Kind, Project};
 use crate::recipe::is_remote;
-use crate::store::Store;
+use crate::store::if_exists;
 
 /// Proof that the user allowed a project to do what it wants. Looking at the
 /// data of a project needs it, because even that can run code: `uv` builds
@@ -52,18 +50,14 @@ pub struct Want {
 /// What the user allowed so far. It is kept outside the projects, so that a
 /// project cannot approve itself.
 pub struct Approvals {
-    folder: PathBuf,
+    home: PathBuf,
 }
-
-/// The name of the file in `.cakrawala` with a random code. Another project that
-/// later sits in the same place does not have that code.
-const CODE: &str = "id";
 
 impl Approvals {
     /// `home` is a folder that belongs to the user.
     pub fn new(home: &Path) -> Self {
         Self {
-            folder: home.join("approved"),
+            home: home.to_owned(),
         }
     }
 
@@ -101,46 +95,41 @@ impl Approvals {
 
     /// The databases that the project may ask, if the user has said yes to it.
     fn known(&self, project: &Project) -> io::Result<Option<BTreeSet<String>>> {
-        let code = Store::new(&project.folder).read_small(CODE)?;
-        let known = match fs::read_to_string(self.place(project)?) {
-            Ok(known) => known,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error),
+        let code = binding::code(&project.folder)?;
+        let Some(known) = self.read(&project.folder)? else {
+            return Ok(None);
         };
         let mut lines = known.lines();
-        let is_same = code.is_some_and(|code| !code.is_empty() && lines.next() == Some(&code));
+        let is_same = code.is_some_and(|code| lines.next() == Some(&code));
         Ok(is_same.then(|| lines.map(str::to_owned).collect()))
+    }
+
+    /// The code of the project that was approved in this place.
+    pub(crate) fn code(&self, project_folder: &Path) -> io::Result<Option<String>> {
+        let known = self.read(project_folder)?;
+        Ok(known.and_then(|known| known.lines().next().map(str::to_owned)))
+    }
+
+    fn read(&self, project_folder: &Path) -> io::Result<Option<String>> {
+        if_exists(fs::read_to_string(self.place(project_folder)?))
     }
 
     /// Remembers that the user said yes.
     pub fn allow(&self, project: &Project) -> io::Result<Approved> {
-        let code = new_code();
-        Store::new(&project.folder).write_small(CODE, &code)?;
-        fs::create_dir_all(&self.folder)?;
+        let code = binding::settle(&self.home, &project.folder)?;
+        let place = self.place(&project.folder)?;
+        fs::create_dir_all(place.parent().unwrap_or(&self.home))?;
         // The code comes first, and then each database.
         let databases = project.used_logins().map(|(_, login)| login.identity());
         let lines: Vec<String> = [code].into_iter().chain(databases).collect();
-        fs::write(self.place(project)?, lines.join("\n"))?;
+        fs::write(place, lines.join("\n"))?;
         Ok(Approved(()))
     }
 
-    fn place(&self, project: &Project) -> io::Result<PathBuf> {
-        let folder = project.folder.canonicalize()?;
-        let name = blake3::hash(folder.as_os_str().as_encoded_bytes());
-        Ok(self.folder.join(name.to_string()))
+    fn place(&self, project_folder: &Path) -> io::Result<PathBuf> {
+        let name = binding::place(project_folder)?;
+        Ok(self.home.join("approved").join(name))
     }
-}
-
-/// It only has to differ from every other code. The project was finished before
-/// we made it, so it cannot know it.
-fn new_code() -> String {
-    let mut hasher = blake3::Hasher::new();
-    for _ in 0..4 {
-        let random = RandomState::new().build_hasher().finish();
-        hasher.update(&random.to_le_bytes());
-    }
-    hasher.update(format!("{:?} {}", SystemTime::now(), std::process::id()).as_bytes());
-    hasher.finalize().to_string()
 }
 
 fn question(project: &Project, gets_data: bool, is_asked: &dyn Fn(&Login) -> bool) -> Question {

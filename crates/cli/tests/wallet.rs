@@ -1,0 +1,441 @@
+//! Wallets, as several programs use them at the same time.
+
+use std::fs;
+use std::io::{BufRead, BufReader};
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, SystemTime};
+
+use cakrawala_engine::approval::Approvals;
+use cakrawala_engine::ledger::Outcome;
+use cakrawala_engine::project;
+use cakrawala_engine::wallet::{Ended, Limits, Refused, RunId, Standing, State, Wallet, Work};
+
+mod common;
+
+use common::Demo;
+
+const GB: u64 = 1_000_000_000;
+const MINUTE: Duration = Duration::from_secs(60);
+
+const WORK: Work<'_> = Work {
+    branch: "faster",
+    steps: "by_zone",
+    on_sample: false,
+};
+
+fn limits(data: u64, time: Duration) -> Limits {
+    Limits {
+        data,
+        time,
+        ends: SystemTime::now() + Duration::from_secs(3600),
+    }
+}
+
+fn demo() -> Demo {
+    Demo::new("", &[])
+}
+
+fn wallet(demo: &Demo) -> Wallet {
+    Wallet::new(demo.home.path(), demo.folder.path()).expect("a project")
+}
+
+fn filled(demo: &Demo, data: u64, time: Duration) -> Wallet {
+    let wallet = wallet(demo);
+    wallet.fill(&limits(data, time)).expect("filled");
+    wallet
+}
+
+fn state(wallet: &Wallet) -> State {
+    wallet.state().expect("a wallet")
+}
+
+/// The file of the only wallet.
+fn file(demo: &Demo) -> std::path::PathBuf {
+    let files = fs::read_dir(demo.home.path().join("wallets")).expect("folder");
+    let mut files = files.map(|file| file.expect("file").path());
+    files
+        .find(|file| file.extension().is_some_and(|end| end == "db"))
+        .expect("a wallet")
+}
+
+/// Not a test of its own. The others start it as another program, which takes 3
+/// from the data and 10 ms from the time, again and again.
+#[test]
+#[ignore = "the other tests start it"]
+fn taker() {
+    let Some(places) = std::env::var_os("TAKER") else {
+        return;
+    };
+    let places: Vec<_> = std::env::split_paths(&places).collect();
+    let wallet = Wallet::new(&places[0], &places[1]).expect("a project");
+    let stays = std::env::var_os("STAYS").is_some();
+    loop {
+        match wallet.take(&WORK, 3) {
+            Ok(run) => {
+                let time = wallet.take_time(&run, Duration::from_millis(10));
+                println!("\ntook 3 {}", time.unwrap_or_default().as_micros());
+            }
+            Err(Refused::NoData { .. } | Refused::NoTime) => return,
+            Err(refused) => panic!("{refused:?}"),
+        }
+        if stays {
+            std::thread::sleep(MINUTE);
+        }
+    }
+}
+
+fn start_taker(demo: &Demo, stays: bool) -> Child {
+    let mut command = Command::new(std::env::current_exe().expect("this program"));
+    let places = [demo.home.path(), demo.folder.path()];
+    command
+        .args(["taker", "--exact", "--ignored", "--nocapture"])
+        .env("TAKER", std::env::join_paths(places).expect("paths"))
+        .stdout(Stdio::piped());
+    if stays {
+        command.env("STAYS", "yes");
+    }
+    command.spawn().expect("start")
+}
+
+/// What a taker says it got.
+fn took(line: &str) -> Option<(u64, u64)> {
+    let (data, time) = line.strip_prefix("took ")?.split_once(' ')?;
+    Some((data.parse().expect("data"), time.parse().expect("time")))
+}
+
+#[test]
+fn many_programs_never_get_more_than_it_holds() {
+    // Once the data ends first, and once the time.
+    for (data, time) in [(200, MINUTE), (1_000_000, Duration::from_millis(605))] {
+        let demo = demo();
+        let wallet = filled(&demo, data, time);
+        let takers: Vec<Child> = (0..20).map(|_| start_taker(&demo, false)).collect();
+        let (mut got, mut got_time) = (0, 0);
+        for taker in takers {
+            let ended = taker.wait_with_output().expect("wait");
+            assert!(ended.status.success());
+            for (data, time) in String::from_utf8_lossy(&ended.stdout)
+                .lines()
+                .filter_map(took)
+            {
+                got += data;
+                got_time += time;
+            }
+        }
+        let now = state(&wallet);
+        assert_eq!(now.data_used, got);
+        assert_eq!(now.time_used, Duration::from_micros(got_time));
+        match data {
+            // Another 3 do not fit.
+            200 => assert_eq!(got, 198),
+            _ => assert_eq!(got_time, 605_000),
+        }
+    }
+}
+
+#[test]
+fn a_killed_program_gives_nothing_back() {
+    let demo = demo();
+    let wallet = filled(&demo, 10, MINUTE);
+    let mut taker = start_taker(&demo, true);
+    let lines = BufReader::new(taker.stdout.take().expect("output")).lines();
+    let mut lines = lines.map_while(Result::ok);
+    assert!(lines.any(|line| took(&line).is_some()));
+    taker.kill().expect("kill");
+    taker.wait().expect("wait");
+    let now = state(&wallet);
+    assert_eq!(now.data_used, 3);
+    assert_eq!(now.time_used, Duration::from_millis(10));
+    assert_eq!(now.runs[0].ended, None);
+}
+
+#[test]
+fn it_is_all_or_nothing() {
+    let demo = demo();
+    let wallet = filled(&demo, 20 * GB, MINUTE);
+    wallet.take(&WORK, 17 * GB).expect("enough");
+    let refused = wallet.take(&WORK, 4 * GB).expect_err("too much");
+    let (needs, left) = (4 * GB, 3 * GB);
+    assert_eq!(refused, Refused::NoData { needs, left });
+    wallet.take(&WORK, 3 * GB).expect("exactly enough");
+    let now = state(&wallet);
+    assert_eq!(now.data_used, 20 * GB);
+    let ended: Vec<_> = now.runs.iter().map(|run| run.ended).collect();
+    assert_eq!(ended, [None, Some(Ended::Refused), None]);
+    assert_eq!(now.runs[1].data, 4 * GB);
+    assert_eq!(now.runs[1].branch, "faster");
+}
+
+#[test]
+fn time_is_taken_while_a_run_goes_on() {
+    let demo = demo();
+    let wallet = filled(&demo, GB, Duration::from_millis(2500));
+    let run = wallet.take(&WORK, 0).expect("open");
+    let second = Duration::from_secs(1);
+    assert_eq!(wallet.take_time(&run, second), Ok(second));
+    assert_eq!(wallet.take_time(&run, second), Ok(second));
+    assert_eq!(
+        wallet.take_time(&run, second),
+        Ok(Duration::from_millis(500))
+    );
+    assert_eq!(wallet.take_time(&run, second), Err(Refused::NoTime));
+    // Then nothing starts either, also if it goes through no data.
+    assert_eq!(wallet.take(&WORK, 0), Err(Refused::NoTime));
+    let now = state(&wallet);
+    assert_eq!(now.runs.last().expect("a run").time, now.limits.time);
+}
+
+/// Otherwise many short runs would be free.
+#[test]
+fn the_smallest_time_is_not_free() {
+    let demo = demo();
+    let wallet = filled(&demo, GB, Duration::from_micros(2));
+    let run = wallet.take(&WORK, 0).expect("open");
+    for _ in 0..2 {
+        wallet
+            .take_time(&run, Duration::from_nanos(1))
+            .expect("left");
+    }
+    let last = wallet.take_time(&run, Duration::from_nanos(1));
+    assert_eq!(last, Err(Refused::NoTime));
+}
+
+#[test]
+fn nothing_comes_back_when_a_run_ends() {
+    let demo = demo();
+    let wallet = filled(&demo, 100, MINUTE);
+    let end = |run: &RunId, outcome, data| wallet.finish(run, outcome, "", data);
+    let less = wallet.take(&WORK, 10).expect("enough");
+    end(&less, Outcome::Failed, Some(1)).expect("known");
+    assert_eq!(state(&wallet).data_used, 10);
+    // It went through more than expected.
+    let more = wallet.take(&WORK, 10).expect("enough");
+    end(&more, Outcome::Done, Some(25)).expect("known");
+    assert_eq!(state(&wallet).data_used, 35);
+    // Only once.
+    let again = end(&more, Outcome::Done, Some(90));
+    assert_eq!(again, Err(Refused::UnknownRun));
+    assert_eq!(wallet.take_time(&more, MINUTE), Err(Refused::UnknownRun));
+    let much = wallet.take(&WORK, 0).expect("open");
+    end(&much, Outcome::Done, Some(u64::MAX)).expect("known");
+    let refused = wallet.take(&WORK, 1);
+    assert_eq!(refused, Err(Refused::NoData { needs: 1, left: 0 }));
+    let ended: Vec<_> = state(&wallet).runs.iter().map(|run| run.ended).collect();
+    let done = Some(Ended::Run(Outcome::Done));
+    let failed = Some(Ended::Run(Outcome::Failed));
+    assert_eq!(ended, [Some(Ended::Refused), done, done, failed]);
+}
+
+#[test]
+fn numbers_cannot_overflow() {
+    let demo = demo();
+    let wallet = wallet(&demo);
+    let most = i64::MAX as u64;
+    let too_much = [
+        limits(most + 1, MINUTE),
+        limits(u64::MAX, MINUTE),
+        limits(GB, Duration::MAX),
+        Limits {
+            ends: SystemTime::now(),
+            ..limits(GB, MINUTE)
+        },
+        Limits {
+            ends: SystemTime::UNIX_EPOCH,
+            ..limits(GB, MINUTE)
+        },
+    ];
+    for limits in too_much {
+        let refused = wallet.fill(&limits);
+        assert!(matches!(refused, Err(Refused::BadLimits(_))), "{limits:?}");
+    }
+    assert_eq!(wallet.state().err(), Some(Refused::Missing));
+
+    wallet.fill(&limits(most, MINUTE)).expect("filled");
+    wallet.take(&WORK, most - 1).expect("enough");
+    for data in [2, most, most + 1, u64::MAX] {
+        let refused = wallet.take(&WORK, data).expect_err("too much");
+        assert_eq!(
+            refused,
+            Refused::NoData {
+                needs: data,
+                left: 1
+            }
+        );
+    }
+    let run = wallet.take(&WORK, 1).expect("enough");
+    assert_eq!(wallet.take_time(&run, Duration::MAX), Ok(MINUTE));
+}
+
+#[test]
+fn changing_it_keeps_what_is_used() {
+    let demo = demo();
+    let wallet = filled(&demo, 20, MINUTE);
+    let run = wallet.take(&WORK, 15).expect("enough");
+    wallet.take_time(&run, MINUTE / 2).expect("enough");
+    wallet.fill(&limits(40, 2 * MINUTE)).expect("changed");
+    let now = state(&wallet);
+    assert_eq!((now.data_used, now.limits.data), (15, 40));
+    assert_eq!(now.time_used, MINUTE / 2);
+    // Less than what is used already.
+    wallet.fill(&limits(10, MINUTE)).expect("changed");
+    let refused = wallet.take(&WORK, 1);
+    assert_eq!(refused, Err(Refused::NoData { needs: 1, left: 0 }));
+}
+
+#[test]
+fn a_closed_wallet_refuses_until_a_new_one_is_opened() {
+    let demo = demo();
+    let wallet = filled(&demo, 20, MINUTE);
+    let run = wallet.take(&WORK, 15).expect("enough");
+    wallet.close().expect("closed");
+    assert_eq!(state(&wallet).standing, Standing::Closed);
+    assert_eq!(wallet.take(&WORK, 1), Err(Refused::Closed));
+    let second = Duration::from_secs(1);
+    assert_eq!(wallet.take_time(&run, second), Err(Refused::Closed));
+    // How it went is still worth knowing.
+    wallet
+        .finish(&run, Outcome::Stopped, "stopped", None)
+        .expect("known");
+    assert_eq!(state(&wallet).runs[0].message, "stopped");
+
+    let old = wallet.fill(&limits(20, MINUTE));
+    old.expect("a new one");
+    let now = state(&wallet);
+    assert_eq!((now.data_used, now.runs.len()), (0, 0));
+    assert_eq!(now.standing, Standing::Open);
+}
+
+#[test]
+fn a_wallet_that_is_missing_or_damaged_refuses() {
+    let demo = demo();
+    let wallet = wallet(&demo);
+    assert_eq!(wallet.take(&WORK, 0), Err(Refused::Missing));
+    assert_eq!(wallet.close(), Err(Refused::Missing));
+    assert!(!demo.home.path().join("wallets").exists());
+
+    wallet.fill(&limits(20, MINUTE)).expect("filled");
+    let file = file(&demo);
+    let whole = fs::read(&file).expect("read");
+    let with = |sql: &str| {
+        fs::write(&file, &whole).expect("write");
+        let db = rusqlite::Connection::open(&file).expect("open");
+        db.execute_batch(sql).expect(sql);
+    };
+    let is_damaged = |what: &str| {
+        assert_eq!(wallet.take(&WORK, 0), Err(Refused::Damaged), "{what}");
+        assert_eq!(wallet.state().err(), Some(Refused::Damaged), "{what}");
+    };
+    for (what, bytes) in [
+        ("empty", &b""[..]),
+        ("half", &whole[..whole.len() / 2]),
+        (
+            "text",
+            b"this is not a wallet, but it is long enough for one",
+        ),
+    ] {
+        fs::write(&file, bytes).expect("write");
+        is_damaged(what);
+    }
+    for sql in [
+        "DELETE FROM wallets",
+        "DROP TABLE runs",
+        "PRAGMA user_version = 0",
+        "PRAGMA ignore_check_constraints = 1; UPDATE wallets SET data_used = -5",
+        "PRAGMA ignore_check_constraints = 1; UPDATE wallets SET time_used = -5",
+        "CREATE TRIGGER t AFTER INSERT ON runs BEGIN UPDATE wallets SET data_used = 0; END",
+    ] {
+        with(sql);
+        is_damaged(sql);
+    }
+    // The user can start again.
+    wallet.fill(&limits(20, MINUTE)).expect("filled");
+    wallet.take(&WORK, 20).expect("enough");
+
+    let set_version = |version: i64| {
+        let db = rusqlite::Connection::open(&file).expect("open");
+        let set = db.pragma_update(None, "user_version", version);
+        set.expect("set the version");
+    };
+    set_version(2);
+    assert_eq!(wallet.take(&WORK, 0), Err(Refused::Newer));
+    assert_eq!(wallet.fill(&limits(20, MINUTE)), Err(Refused::Newer));
+    // That one still belongs to this project.
+    set_version(1);
+    assert_eq!(state(&wallet).data_used, 20);
+
+    fs::remove_file(&file).expect("delete");
+    assert_eq!(wallet.take(&WORK, 0), Err(Refused::Missing));
+}
+
+#[test]
+fn it_belongs_to_one_project() {
+    let demo = demo();
+    let wallet = filled(&demo, 20, MINUTE);
+    let code = demo.folder.path().join(".cakrawala/id");
+    let own = fs::read(&code).expect("a code");
+    // Another project has come to the same place, with or without a code.
+    fs::write(&code, "0123").expect("write");
+    assert_eq!(wallet.take(&WORK, 1), Err(Refused::OtherProject));
+    fs::remove_file(&code).expect("delete");
+    assert_eq!(wallet.take(&WORK, 1), Err(Refused::OtherProject));
+    fs::write(&code, own).expect("write");
+    wallet.take(&WORK, 1).expect("as before");
+
+    // A wallet for the new one starts empty, and the old one never comes back.
+    fs::write(&code, "0123").expect("write");
+    wallet.fill(&limits(20, MINUTE)).expect("filled");
+    assert_eq!(state(&wallet).data_used, 0);
+    assert_ne!(fs::read(&code).expect("a code"), b"0123");
+}
+
+/// Both use one code, so a yes to one must not break the other.
+#[test]
+fn a_wallet_and_an_approval_go_together() {
+    let approve = |demo: &Demo| {
+        let project = project::load(demo.folder.path()).expect("valid");
+        let approvals = Approvals::new(demo.home.path());
+        approvals.allow(&project).expect("approve");
+    };
+    let is_approved = |demo: &Demo| {
+        let project = project::load(demo.folder.path()).expect("valid");
+        Approvals::new(demo.home.path()).is_approved(&project)
+    };
+    let demo = demo();
+    let wallet = filled(&demo, 20, MINUTE);
+    assert!(!is_approved(&demo).expect("readable"));
+    approve(&demo);
+    wallet.take(&WORK, 1).expect("still open");
+    wallet.fill(&limits(30, MINUTE)).expect("changed");
+    assert!(is_approved(&demo).expect("readable"));
+    approve(&demo);
+    wallet.take(&WORK, 1).expect("still open");
+}
+
+#[test]
+fn long_texts_are_cut() {
+    let demo = demo();
+    let wallet = filled(&demo, 20, MINUTE);
+    let long = "é".repeat(5000);
+    let work = Work {
+        branch: &long,
+        steps: &long,
+        on_sample: true,
+    };
+    let run = wallet.take(&work, 1).expect("enough");
+    wallet
+        .finish(&run, Outcome::Failed, &long, None)
+        .expect("known");
+    let now = state(&wallet);
+    let run = &now.runs[0];
+    assert!(run.on_sample);
+    for text in [&run.branch, &run.steps, &run.message] {
+        assert_eq!(text.chars().count(), 200);
+    }
+}
+
+#[test]
+fn the_project_has_to_be_there() {
+    let demo = demo();
+    assert!(Wallet::new(demo.home.path(), Path::new("not there")).is_err());
+}

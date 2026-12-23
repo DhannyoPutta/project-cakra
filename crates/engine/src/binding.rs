@@ -1,0 +1,60 @@
+//! Ties what the user decided about a project to that one project (D10).
+//!
+//! The decision is in the user's own folder, under a name made of the place of the
+//! project. It starts with a random code that is also in `.cakrawala`. Another
+//! project that later sits in the same place does not have that code.
+
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher, Hasher};
+use std::io;
+use std::path::Path;
+use std::time::SystemTime;
+
+use crate::approval::Approvals;
+use crate::store::Store;
+use crate::wallet;
+
+/// The name of the file in `.cakrawala` with the code.
+const CODE: &str = "id";
+
+/// The name for everything about the project in this folder.
+pub(crate) fn place(project_folder: &Path) -> io::Result<String> {
+    let folder = project_folder.canonicalize()?;
+    Ok(blake3::hash(folder.as_os_str().as_encoded_bytes()).to_string())
+}
+
+/// The code that the project has now. It can have come with the project, so it
+/// says nothing by itself.
+pub(crate) fn code(project_folder: &Path) -> io::Result<Option<String>> {
+    let code = Store::new(project_folder).read_small(CODE)?;
+    Ok(code.filter(|code| !code.is_empty()))
+}
+
+/// The code for a new decision about the project. If an earlier one still counts,
+/// that is the same, so both go on. Otherwise the project gets a new code.
+pub(crate) fn settle(home: &Path, project_folder: &Path) -> io::Result<String> {
+    if let Some(code) = code(project_folder)? {
+        let known = [
+            Approvals::new(home).code(project_folder)?,
+            wallet::code(home, project_folder)?,
+        ];
+        if known.iter().flatten().any(|known| *known == code) {
+            return Ok(code);
+        }
+    }
+    let code = random();
+    Store::new(project_folder).write_small(CODE, &code)?;
+    Ok(code)
+}
+
+/// It only has to differ from every other one. A project was finished before we
+/// made it, so it cannot know it.
+pub(crate) fn random() -> String {
+    let mut hasher = blake3::Hasher::new();
+    for _ in 0..4 {
+        let random = RandomState::new().build_hasher().finish();
+        hasher.update(&random.to_le_bytes());
+    }
+    hasher.update(format!("{:?} {}", SystemTime::now(), std::process::id()).as_bytes());
+    hasher.finalize().to_string()
+}

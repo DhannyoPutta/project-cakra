@@ -1,5 +1,6 @@
 mod alias;
 pub mod approval;
+mod binding;
 pub mod branch;
 pub mod choice;
 pub mod clear;
@@ -31,5 +32,6 @@ pub mod span;
 mod sql;
 pub mod status;
 pub mod store;
+pub mod wallet;
 
 pub use problem::Problem;

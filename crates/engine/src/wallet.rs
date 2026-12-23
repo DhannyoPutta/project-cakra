@@ -1,0 +1,751 @@
+//! The wallet: how much an agent may still run in one project. The user fills it,
+//! and every run takes from it. Nothing ever comes back.
+//!
+//! It is a SQLite file in the user's own folder, so that several programs can take
+//! from it at the same time and a crash cannot leave half a change. This file
+//! knows what is in there, and nothing else does.
+
+use std::fs::{self, File, TryLockError};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use rusqlite::{
+    Connection, ErrorCode, OpenFlags, OptionalExtension, Row, Transaction, TransactionBehavior,
+    params,
+};
+
+use crate::binding;
+use crate::ledger::Outcome;
+
+/// The folder for all wallets, in the user's own folder.
+const FOLDER: &str = "wallets";
+
+/// Raise this when `TABLES` changes.
+const VERSION: i64 = 1;
+
+/// Data is in bytes, time in microseconds, and moments in milliseconds since 1970.
+/// The last wallet is the one that counts.
+const TABLES: &str = "
+    CREATE TABLE wallets (
+        number INTEGER PRIMARY KEY,
+        code TEXT NOT NULL,  -- also in the project
+        opened INTEGER NOT NULL,
+        ends INTEGER NOT NULL,
+        seen INTEGER NOT NULL,  -- the latest moment at which someone looked
+        closed INTEGER NOT NULL CHECK (closed IN (0, 1)),
+        data INTEGER NOT NULL CHECK (data >= 0),
+        data_used INTEGER NOT NULL CHECK (data_used >= 0),
+        time INTEGER NOT NULL CHECK (time >= 0),
+        time_used INTEGER NOT NULL CHECK (time_used >= 0)
+    ) STRICT;
+    CREATE TABLE runs (
+        number INTEGER PRIMARY KEY,
+        id TEXT NOT NULL UNIQUE,
+        wallet INTEGER NOT NULL,
+        started INTEGER NOT NULL,
+        branch TEXT NOT NULL,
+        steps TEXT NOT NULL,
+        on_sample INTEGER NOT NULL CHECK (on_sample IN (0, 1)),
+        data INTEGER NOT NULL CHECK (data >= 0),
+        time INTEGER NOT NULL CHECK (time >= 0),
+        ended TEXT,
+        message TEXT NOT NULL
+    ) STRICT;
+";
+
+/// How many runs to remember. An agent could ask again and again.
+const MOST_RUNS: i64 = 1000;
+
+/// The longest text to keep, in characters. Some come from an agent.
+const LONGEST: usize = 200;
+
+/// How long to wait for another program that uses the wallet.
+const PATIENCE: Duration = Duration::from_secs(10);
+const PAUSE: Duration = Duration::from_millis(5);
+
+const ENDS: &[(Ended, &str)] = &[
+    (Ended::Refused, "refused"),
+    (Ended::Run(Outcome::Done), "done"),
+    (Ended::Run(Outcome::Failed), "failed"),
+    (Ended::Run(Outcome::Stopped), "stopped"),
+];
+
+/// What the user puts in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Limits {
+    /// How many bytes all runs together may go through.
+    pub data: u64,
+    /// How long steps may run. Two at the same time use twice as much.
+    pub time: Duration,
+    pub ends: SystemTime,
+}
+
+/// What a run is for. Only for the user to read.
+#[derive(Debug, Clone, Copy)]
+pub struct Work<'a> {
+    pub branch: &'a str,
+    pub steps: &'a str,
+    pub on_sample: bool,
+}
+
+/// A run that got its data. Other programs can go on with it, too.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunId(pub String);
+
+/// Why a wallet does not give anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refused {
+    /// The user never opened one for this project.
+    Missing,
+    /// It was for another project that was in the same place.
+    OtherProject,
+    Closed,
+    /// Its last day is over.
+    Ended,
+    /// Nobody can tell what is left.
+    Damaged,
+    /// Only a newer Cakrawala understands it.
+    Newer,
+    NoData {
+        needs: u64,
+        left: u64,
+    },
+    NoTime,
+    /// There is no such run, or it has ended.
+    UnknownRun,
+    /// No wallet can have these limits. With the reason.
+    BadLimits(&'static str),
+    /// It cannot be read or written now.
+    Unusable(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    Open,
+    Closed,
+    Ended,
+}
+
+#[derive(Debug, Clone)]
+pub struct State {
+    pub standing: Standing,
+    pub limits: Limits,
+    /// Can be more than the limit, if a run went through more than expected.
+    pub data_used: u64,
+    pub time_used: Duration,
+    /// The newest first.
+    pub runs: Vec<PastRun>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PastRun {
+    pub started: SystemTime,
+    pub branch: String,
+    pub steps: String,
+    pub on_sample: bool,
+    /// What it took. What it asked for, if that was refused.
+    pub data: u64,
+    pub time: Duration,
+    /// Nothing while it runs, and also if it was killed.
+    pub ended: Option<Ended>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    /// It never started, because too little was left.
+    Refused,
+    Run(Outcome),
+}
+
+/// The wallet of one project, whether it is there or not. Every question looks in
+/// the file again, because others use it at the same time.
+pub struct Wallet {
+    home: PathBuf,
+    project: PathBuf,
+    file: PathBuf,
+    clock: fn() -> SystemTime,
+}
+
+/// A row of `wallets`.
+struct Current {
+    number: i64,
+    code: String,
+    ends: i64,
+    seen: i64,
+    is_closed: bool,
+    data: i64,
+    data_used: i64,
+    time: i64,
+    time_used: i64,
+}
+
+impl Current {
+    fn standing(&self) -> Standing {
+        match (self.is_closed, self.seen >= self.ends) {
+            (true, _) => Standing::Closed,
+            (false, true) => Standing::Ended,
+            (false, false) => Standing::Open,
+        }
+    }
+
+    fn must_be_open(&self) -> Result<(), Refused> {
+        match self.standing() {
+            Standing::Open => Ok(()),
+            Standing::Closed => Err(Refused::Closed),
+            Standing::Ended => Err(Refused::Ended),
+        }
+    }
+
+    /// Never below zero, because a run can use more than it took at first.
+    fn data_left(&self) -> i64 {
+        self.data.saturating_sub(self.data_used).max(0)
+    }
+
+    fn time_left(&self) -> i64 {
+        self.time.saturating_sub(self.time_used).max(0)
+    }
+}
+
+impl Wallet {
+    /// `home` is a folder that belongs to the user, as for the approvals. For a
+    /// branch, this needs the folder of the project itself.
+    pub fn new(home: &Path, project_folder: &Path) -> io::Result<Self> {
+        let name = binding::place(project_folder)?;
+        Ok(Self {
+            home: home.to_owned(),
+            project: project_folder.to_owned(),
+            file: home.join(FOLDER).join(format!("{name}.db")),
+            clock: SystemTime::now,
+        })
+    }
+
+    /// Opens a wallet, or changes the limits of the open one. What was used from
+    /// that stays used. Only for the user: nothing that an agent can reach may
+    /// call this.
+    pub fn fill(&self, limits: &Limits) -> Result<(), Refused> {
+        let data = i64::try_from(limits.data);
+        let data = data.map_err(|_| Refused::BadLimits("that is more data than anyone has"))?;
+        let time = i64::try_from(limits.time.as_micros());
+        let time = time.map_err(|_| Refused::BadLimits("that is too much time"))?;
+        let now = millis((self.clock)());
+        let ends = millis(limits.ends);
+        if ends <= now {
+            return Err(Refused::BadLimits("it would end before it starts"));
+        }
+
+        fs::create_dir_all(self.home.join(FOLDER)).map_err(unusable)?;
+        // The project keeps the code that the newer one knows.
+        if matches!(self.look(), Err(Refused::Newer)) {
+            return Err(Refused::Newer);
+        }
+        // Before the lock, because this looks into the wallet too.
+        let code = binding::settle(&self.home, &self.project).map_err(unusable)?;
+        // Nobody may still take from a file that is being replaced.
+        let _alone = self.lock(File::try_lock)?;
+        let mut db = match self.read() {
+            Err(Refused::Missing | Refused::Damaged) => self.start_over()?,
+            read => read.and_then(|_| self.connect())?,
+        };
+        let change = begin(&mut db)?;
+        let before = match current(&change) {
+            // A new one has none yet.
+            Err(rusqlite::Error::QueryReturnedNoRows) => None,
+            before => Some(before.map_err(refused)?),
+        };
+        let open = before.filter(|before| {
+            let is_over = before.seen.max(now) >= before.ends;
+            before.code == code && !before.is_closed && !is_over
+        });
+        match open {
+            Some(open) => change.execute(
+                "UPDATE wallets SET data = ?, time = ?, ends = ?, seen = ? WHERE number = ?",
+                params![data, time, ends, now, open.number],
+            ),
+            None => change.execute(
+                "INSERT INTO wallets
+                     (code, opened, ends, seen, closed, data, data_used, time, time_used)
+                 VALUES (?, ?, ?, ?, 0, ?, 0, ?, 0)",
+                params![code, now, ends, now, data, time],
+            ),
+        }
+        .and_then(|_| change.commit())
+        .map_err(refused)
+    }
+
+    /// What is in it, also if it is closed or has ended.
+    pub fn state(&self) -> Result<State, Refused> {
+        self.change(|change, now| {
+            let find = "SELECT started, branch, steps, on_sample, data, time, ended, message
+                        FROM runs WHERE wallet = ? ORDER BY number DESC";
+            let mut runs = change.prepare(find).map_err(refused)?;
+            let runs = runs.query_map([now.number], past_run).map_err(refused)?;
+            Ok(State {
+                standing: now.standing(),
+                limits: Limits {
+                    data: now.data.unsigned_abs(),
+                    time: micros(now.time),
+                    ends: moment(now.ends),
+                },
+                data_used: now.data_used.unsigned_abs(),
+                time_used: micros(now.time_used),
+                runs: runs.collect::<Result<_, _>>().map_err(refused)?,
+            })
+        })
+    }
+
+    /// Takes the data for a run, before it starts. All of it or nothing.
+    pub fn take(&self, work: &Work<'_>, data: u64) -> Result<RunId, Refused> {
+        self.change(|change, now| {
+            now.must_be_open()?;
+            let left = now.data_left();
+            let price = i64::try_from(data).ok().filter(|price| *price <= left);
+            let answer = match price {
+                _ if now.time_left() == 0 => Err(Refused::NoTime),
+                Some(price) => Ok(price),
+                None => Err(Refused::NoData {
+                    needs: data,
+                    left: left.unsigned_abs(),
+                }),
+            };
+            let run = RunId(binding::random());
+            let ended = answer.is_err().then_some(word(Ended::Refused));
+            change
+                .execute(
+                    "INSERT INTO runs
+                         (id, wallet, started, branch, steps, on_sample, data, time, ended, message)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, '')",
+                    params![
+                        run.0,
+                        now.number,
+                        now.seen,
+                        cut(work.branch),
+                        cut(work.steps),
+                        work.on_sample,
+                        i64::try_from(data).unwrap_or(i64::MAX),
+                        ended,
+                    ],
+                )
+                .map_err(refused)?;
+            // One that still runs has to be found later.
+            change
+                .execute(
+                    "DELETE FROM runs WHERE number <= ? AND ended IS NOT NULL",
+                    [change.last_insert_rowid().saturating_sub(MOST_RUNS)],
+                )
+                .map_err(refused)?;
+            let price = answer?;
+            add(change, "data_used", now.number, now.data_used, price)?;
+            Ok(run)
+        })
+    }
+
+    /// Takes time for a step that runs, best before it uses it. Gives less if less
+    /// is left, and refuses when nothing is. The step has to stop then.
+    pub fn take_time(&self, run: &RunId, time: Duration) -> Result<Duration, Refused> {
+        self.change(|change, now| {
+            now.must_be_open()?;
+            let (number, _) = running(change, run)?;
+            // Upwards, because many tiny pieces would otherwise be free.
+            let asked = time.as_nanos().div_ceil(1000);
+            let given = i64::try_from(asked)
+                .unwrap_or(i64::MAX)
+                .min(now.time_left());
+            if now.time_left() == 0 {
+                return Err(Refused::NoTime);
+            }
+            add(change, "time_used", now.number, now.time_used, given)?;
+            change
+                .execute(
+                    "UPDATE runs SET time = min(time, ?1 - ?2) + ?2 WHERE number = ?3",
+                    params![i64::MAX, given, number],
+                )
+                .map_err(refused)?;
+            Ok(micros(given))
+        })
+    }
+
+    /// Notes how a run ended, also after the wallet was closed. If it went through
+    /// more `data` than it took, the rest is taken now, even if that is more than
+    /// there is. If it was less, nothing comes back.
+    pub fn finish(
+        &self,
+        run: &RunId,
+        outcome: Outcome,
+        message: &str,
+        data: Option<u64>,
+    ) -> Result<(), Refused> {
+        self.change(|change, now| {
+            let (number, taken) = running(change, run)?;
+            let used = data.map_or(taken, |data| i64::try_from(data).unwrap_or(i64::MAX));
+            let used = used.max(taken);
+            add(change, "data_used", now.number, now.data_used, used - taken)?;
+            change
+                .execute(
+                    "UPDATE runs SET data = ?, ended = ?, message = ? WHERE number = ?",
+                    params![used, word(Ended::Run(outcome)), cut(message), number],
+                )
+                .map(|_| ())
+                .map_err(refused)
+        })
+    }
+
+    /// Ends it now. Every step that still runs stops when it asks for more time.
+    pub fn close(&self) -> Result<(), Refused> {
+        self.change(|change, now| {
+            change
+                .execute(
+                    "UPDATE wallets SET closed = 1 WHERE number = ?",
+                    [now.number],
+                )
+                .map(|_| ())
+                .map_err(refused)
+        })
+    }
+
+    /// Does something with the wallet that no other program can come between.
+    fn change<T>(
+        &self,
+        act: impl FnOnce(&Transaction<'_>, &Current) -> Result<T, Refused>,
+    ) -> Result<T, Refused> {
+        if !self.file.exists() {
+            return Err(Refused::Missing);
+        }
+        let _shared = self.lock(File::try_lock_shared)?;
+        let mut db = self.connect()?;
+        let change = begin(&mut db)?;
+        let mut now = current(&change).map_err(refused)?;
+        let code = binding::code(&self.project).map_err(unusable)?;
+        if code.as_ref() != Some(&now.code) {
+            return Err(Refused::OtherProject);
+        }
+        // A clock that was set back does not open a wallet again.
+        now.seen = now.seen.max(millis((self.clock)()));
+        change
+            .execute(
+                "UPDATE wallets SET seen = ? WHERE number = ?",
+                [now.seen, now.number],
+            )
+            .map_err(refused)?;
+        let answer = act(&change, &now);
+        // Also after most refusals, because the user can read about them. After
+        // these, SQLite goes back to what was there before.
+        if !matches!(answer, Err(Refused::Damaged | Refused::Unusable(_))) {
+            change.commit().map_err(refused)?;
+        }
+        answer
+    }
+
+    fn connect(&self) -> Result<Connection, Refused> {
+        if !self.file.exists() {
+            return Err(Refused::Missing);
+        }
+        // Without this flag, SQLite would make a new file.
+        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let db = Connection::open_with_flags(&self.file, flags).map_err(refused)?;
+        db.busy_timeout(PATIENCE).map_err(refused)?;
+        Ok(db)
+    }
+
+    /// The last wallet in the file, whoever it is for.
+    fn look(&self) -> Result<Current, Refused> {
+        if !self.file.exists() {
+            return Err(Refused::Missing);
+        }
+        let _shared = self.lock(File::try_lock_shared)?;
+        self.read()
+    }
+
+    /// The same for one that has the lock already.
+    fn read(&self) -> Result<Current, Refused> {
+        let mut db = self.connect()?;
+        current(&begin(&mut db)?).map_err(refused)
+    }
+
+    /// Makes an empty file with the tables. The caller has it alone.
+    fn start_over(&self) -> Result<Connection, Refused> {
+        // SQLite would take what an older file left for a part of the new one.
+        for end in ["-journal", "-wal", "-shm", ""] {
+            let mut path = self.file.clone().into_os_string();
+            path.push(end);
+            match fs::remove_file(path) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                    return Err(unusable(error));
+                }
+                _ => {}
+            }
+        }
+        let mut db = Connection::open(&self.file).map_err(refused)?;
+        let change = db.transaction().map_err(refused)?;
+        change
+            .execute_batch(TABLES)
+            .and_then(|()| change.pragma_update(None, "user_version", VERSION))
+            .and_then(|()| change.commit())
+            .map_err(refused)?;
+        Ok(db)
+    }
+
+    /// Everyone who uses the file shares this lock, and whoever replaces it has it
+    /// alone. Otherwise one could take from the old file while another takes from
+    /// the new one. Held until the file is dropped.
+    fn lock(&self, take: fn(&File) -> Result<(), TryLockError>) -> Result<File, Refused> {
+        let mut options = File::options();
+        options.write(true).create(true).truncate(false);
+        let file = options
+            .open(self.file.with_extension("lock"))
+            .map_err(unusable)?;
+        let start = Instant::now();
+        loop {
+            match take(&file) {
+                Ok(()) => return Ok(file),
+                Err(TryLockError::WouldBlock) if start.elapsed() < PATIENCE => {
+                    thread::sleep(PAUSE);
+                }
+                Err(error) => return Err(unusable(error.into())),
+            }
+        }
+    }
+}
+
+/// The code of the project that the wallet in this place is for.
+pub(crate) fn code(home: &Path, project_folder: &Path) -> io::Result<Option<String>> {
+    match Wallet::new(home, project_folder)?.look() {
+        Ok(current) => Ok(Some(current.code)),
+        Err(Refused::Unusable(reason)) => Err(io::Error::other(reason)),
+        Err(_) => Ok(None),
+    }
+}
+
+/// Starts a change that others have to wait for, and checks that the file is ours.
+fn begin(db: &mut Connection) -> Result<Transaction<'_>, Refused> {
+    let change = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(refused)?;
+    let version: i64 = change
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(refused)?;
+    if version > VERSION {
+        return Err(Refused::Newer);
+    }
+    let whole: String = change
+        .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
+        .map_err(refused)?;
+    let ours = Connection::open_in_memory()
+        .and_then(|ours| ours.execute_batch(TABLES).and_then(|()| schema(&ours)));
+    if version != VERSION
+        || whole != "ok"
+        || schema(&change).map_err(refused)? != ours.map_err(refused)?
+    {
+        return Err(Refused::Damaged);
+    }
+    Ok(change)
+}
+
+/// The text that made every table, and whatever else is in there.
+fn schema(db: &Connection) -> rusqlite::Result<String> {
+    let find = "SELECT coalesce(group_concat(sql, ';' ORDER BY name), '') FROM sqlite_schema";
+    db.query_row(find, [], |row| row.get(0))
+}
+
+fn current(change: &Transaction<'_>) -> rusqlite::Result<Current> {
+    let find = "SELECT number, code, ends, seen, closed, data, data_used, time, time_used
+                FROM wallets ORDER BY number DESC LIMIT 1";
+    change.query_row(find, [], |row| {
+        Ok(Current {
+            number: row.get(0)?,
+            code: row.get(1)?,
+            ends: row.get(2)?,
+            seen: row.get(3)?,
+            is_closed: row.get(4)?,
+            data: amount(row, 5)?,
+            data_used: amount(row, 6)?,
+            time: amount(row, 7)?,
+            time_used: amount(row, 8)?,
+        })
+    })
+}
+
+/// The number of a run that has not ended, and the data that it took.
+fn running(change: &Transaction<'_>, run: &RunId) -> Result<(i64, i64), Refused> {
+    let find = "SELECT number, data FROM runs WHERE id = ? AND ended IS NULL";
+    let found = change.query_row(find, [&run.0], |row| Ok((row.get(0)?, amount(row, 1)?)));
+    let found = found.optional().map_err(refused)?;
+    found.ok_or(Refused::UnknownRun)
+}
+
+/// Adds to what is used. `column` is one of ours.
+fn add(
+    change: &Transaction<'_>,
+    column: &str,
+    wallet: i64,
+    used: i64,
+    more: i64,
+) -> Result<(), Refused> {
+    let used = used.saturating_add(more);
+    let update = format!("UPDATE wallets SET {column} = ? WHERE number = ?");
+    let done = change.execute(&update, [used, wallet]).map(|_| ());
+    done.map_err(refused)
+}
+
+fn past_run(row: &Row<'_>) -> rusqlite::Result<PastRun> {
+    let ended: Option<String> = row.get(6)?;
+    let ended = ended.map(|word| {
+        let found = ENDS.iter().find(|(_, name)| *name == word);
+        found.map(|(ended, _)| *ended).ok_or(NOT_OURS)
+    });
+    Ok(PastRun {
+        started: moment(row.get(0)?),
+        branch: row.get(1)?,
+        steps: row.get(2)?,
+        on_sample: row.get(3)?,
+        data: amount(row, 4)?.unsigned_abs(),
+        time: micros(amount(row, 5)?),
+        ended: ended.transpose()?,
+        message: row.get(7)?,
+    })
+}
+
+/// Stands for a value that we never write.
+const NOT_OURS: rusqlite::Error = rusqlite::Error::InvalidQuery;
+
+/// An amount below zero would give something back.
+fn amount(row: &Row<'_>, column: usize) -> rusqlite::Result<i64> {
+    let amount: i64 = row.get(column)?;
+    match amount < 0 {
+        true => Err(NOT_OURS),
+        false => Ok(amount),
+    }
+}
+
+fn word(ended: Ended) -> &'static str {
+    let found = ENDS.iter().find(|(known, _)| *known == ended);
+    found.map_or("failed", |(_, word)| *word)
+}
+
+fn cut(text: &str) -> String {
+    text.chars().take(LONGEST).collect()
+}
+
+fn millis(moment: SystemTime) -> i64 {
+    let since = moment.duration_since(UNIX_EPOCH).unwrap_or_default();
+    i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
+}
+
+fn moment(millis: i64) -> SystemTime {
+    let since = Duration::from_millis(millis.max(0).unsigned_abs());
+    UNIX_EPOCH.checked_add(since).unwrap_or(UNIX_EPOCH)
+}
+
+fn micros(amount: i64) -> Duration {
+    Duration::from_micros(amount.max(0).unsigned_abs())
+}
+
+fn unusable(error: io::Error) -> Refused {
+    Refused::Unusable(error.to_string())
+}
+
+/// What a problem of SQLite means. Whatever it is, nothing is taken.
+fn refused(error: rusqlite::Error) -> Refused {
+    use rusqlite::Error::{
+        FromSqlConversionFailure, IntegralValueOutOfRange, InvalidColumnType, InvalidQuery,
+        QueryReturnedNoRows,
+    };
+    let is_broken = match &error {
+        FromSqlConversionFailure(..)
+        | IntegralValueOutOfRange(..)
+        | InvalidColumnType(..)
+        | InvalidQuery
+        | QueryReturnedNoRows => true,
+        error => matches!(
+            error.sqlite_error_code(),
+            Some(
+                ErrorCode::DatabaseCorrupt
+                    | ErrorCode::NotADatabase
+                    | ErrorCode::ConstraintViolation
+            )
+        ),
+    };
+    match is_broken {
+        true => Refused::Damaged,
+        false => Refused::Unusable(error.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DAY: Duration = Duration::from_secs(86_400);
+    const WORK: Work<'_> = Work {
+        branch: "a",
+        steps: "x",
+        on_sample: false,
+    };
+
+    fn today() -> SystemTime {
+        UNIX_EPOCH + 20_000 * DAY
+    }
+
+    #[test]
+    fn a_clock_that_jumps_does_not_refill_it() {
+        let folder = tempfile::tempdir().expect("folder");
+        let home = folder.path().join("home");
+        let mut wallet = Wallet::new(&home, folder.path()).expect("a project");
+        wallet.clock = today;
+        let limits = Limits {
+            data: 10,
+            time: DAY,
+            ends: today() + DAY,
+        };
+        wallet.fill(&limits).expect("filled");
+        wallet.take(&WORK, 6).expect("enough");
+
+        wallet.clock = || today() - 30 * DAY;
+        let refused = wallet.take(&WORK, 6);
+        assert_eq!(refused, Err(Refused::NoData { needs: 6, left: 4 }));
+        wallet.take(&WORK, 1).expect("enough");
+        // The user can still change it, and that is no refill either.
+        wallet.fill(&limits).expect("changed");
+        assert_eq!(wallet.state().expect("a wallet").data_used, 7);
+
+        wallet.clock = || today() + DAY;
+        assert_eq!(wallet.take(&WORK, 1), Err(Refused::Ended));
+        wallet.clock = || today() - 30 * DAY;
+        assert_eq!(wallet.take(&WORK, 1), Err(Refused::Ended));
+        let state = wallet.state().expect("a wallet");
+        assert_eq!((state.standing, state.data_used), (Standing::Ended, 7));
+    }
+
+    #[test]
+    fn only_the_last_runs_are_remembered() {
+        let folder = tempfile::tempdir().expect("folder");
+        let wallet = Wallet::new(&folder.path().join("home"), folder.path()).expect("a project");
+        let ends = SystemTime::now() + DAY;
+        let limits = Limits {
+            data: 1,
+            time: DAY,
+            ends,
+        };
+        wallet.fill(&limits).expect("filled");
+        let first = wallet.take(&WORK, 1).expect("enough");
+        wallet.take(&WORK, 1).expect_err("too much");
+        let db = Connection::open(&wallet.file).expect("open");
+        db.execute(
+            "UPDATE runs SET number = number + 5000 WHERE number = 2",
+            [],
+        )
+        .expect("as if there were many");
+        wallet.take(&WORK, 1).expect_err("too much");
+        assert_eq!(wallet.state().expect("a wallet").runs.len(), 3);
+        db.execute("UPDATE runs SET number = 1000 WHERE number = 5002", [])
+            .expect("as if there were many");
+        wallet.take(&WORK, 1).expect_err("too much");
+        assert_eq!(wallet.state().expect("a wallet").runs.len(), 3);
+        // The first one still runs.
+        wallet
+            .finish(&first, Outcome::Done, "", None)
+            .expect("known");
+    }
+}
