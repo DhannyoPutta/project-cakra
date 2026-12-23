@@ -176,3 +176,13 @@ Tables may have different columns. A column that is missing in one file is empty
 A step that changes its folder, or leaves files next to its input, fails: it would work on its own leftovers the next time.
 
 This also changed how reuse works after any command: what follows a command depends on the content of its result and no longer on how it was made. If a step runs again and gives the same as before, the steps after it are not run again.
+
+### D14. How complexity is shown (23 December 2026)
+Adds to D6. The owner chose this from mockups.
+
+- **At the top: the grade and the growth together**, such as **Heavy (O(n²))**. The grade says how heavy the work is with today's data. The growth says what happens when the data grows, with `n` as the size of the data going in.
+- **Below it the weight line**, a scale from light to extreme with a mark for each step. The heaviest is named.
+- **Opening the line gives the full table**, with the weight, size and growth of each step. There the growth is in plain words, such as "4 times the work when the data doubles", with the Big O next to it.
+- The growth at the top is that of the fastest-growing step. This need not be the heaviest one, so the text names both. If a light step will overtake the heaviest as the data grows, it says so.
+- **Growth that is not known shows as "growth unknown".** For SQL it can often be worked out from the query. For a command it can only be learned from earlier runs on data of different sizes.
+- Of the four axes, structure, external and money show at the top only when they matter. The full table always has all four.

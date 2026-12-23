@@ -39,18 +39,16 @@ Two things pipes lack stay central: seeing how heavy the work is before it runs,
 
 ### The complexity score
 
-Cakrawala gives a **complexity score**, not an exact price (decision D6). It has three parts, always shown together:
+Cakrawala gives a **complexity score**, not an exact price (decision D6). It has four parts. How they are shown is decision D14:
 
 1. **An overall grade:** light, medium, heavy or extreme. It is the worst of the four axes, never an average, so one huge scan cannot hide behind three easy axes.
 2. **A breakdown** by axis: structure, data, external, money.
 3. **The heaviest parts:** which nodes cause the grade and how much each contributes. For structure, the longest chain.
+4. **The growth**, as Big O: what happens to the work when the data grows. "Unknown" where it cannot be worked out.
 
 ```
-HEAVY    structure light · data heavy · external none · money light
-
-Heaviest
-  scan_images   data   2.1 TB   94% of all data read
-  embed         data   130 GB    6%
+Heavy (O(n²))
+Heaviest: scan_images, 94% of the 2.2 TB to read. Grows fastest: match_pairs.
 ```
 
 (Numbers are illustrative.) An axis that cannot be judged shows "unknown", and the overall grade says so instead of guessing low. Exact figures appear only when the source provides them, such as a BigQuery dry run. Where this plan or the blueprint says "price", read "complexity" unless a source gives real money.
@@ -145,7 +143,7 @@ Targets are agreed before running anything.
 
 | | Build | Done when |
 |---|---|---|
-| 2.1 | The four axes, the overall grade and the heaviest parts | Property tests: sums, peaks and longest paths match brute force. The grade always equals the worst axis |
+| 2.1 | The four axes, the overall grade, the heaviest parts and the growth of each step (D14) | Property tests: sums, peaks and longest paths match brute force. The grade always equals the worst axis |
 | 2.2 | Data sizes for SQL and Parquet, `cakrawala preflight` | On queries not used while building it: the right size class, and the right order when comparing two flows. Targets are set before the test |
 | 2.3 | Connections in the project file, with ClickHouse first and PostgreSQL next (D9). The format is agreed with the owner before it is built | A node runs in ClickHouse with a grade and a hard limit, and a DuckDB node joins its result with a local file |
 | 2.4 | Caps and policy: re-run, wait or refuse | A query over its cap is stopped, not only warned about |
@@ -158,7 +156,7 @@ Targets are agreed before running anything.
 **First public release candidate:** a command-line tool and MCP server that grade work before running it. It is useful without the board and tests the main bet with real users.
 
 ### Step 3: board
-Canvas, code drawer, previews, grades on nodes with the heaviest ones highlighted, scratchpad. **Gate:** you choose it over Jupyter for two weeks of your own work.
+Canvas, code drawer, previews, grades on nodes with the heaviest ones highlighted, the grade and growth at the top with the full table behind it (D14), scratchpad. **Gate:** you choose it over Jupyter for two weeks of your own work.
 
 ### Step 4: lasso
 2D map, selection files, live grades. **Gate:** lasso, close, reopen, run headless: same rows.
