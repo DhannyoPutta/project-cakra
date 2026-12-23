@@ -141,6 +141,17 @@ Targets are agreed before running anything.
 
 **Gate:** editing one node re-runs only what depends on it, on Linux, Windows and macOS in CI.
 
+How it is tested (written before the first run, in [`gate.rs`](../crates/cli/tests/gate.rs)). Two kinds of projects, run with the real program:
+- **One project with every kind of node**: SQL that is merged and SQL that is saved, commands, Python, `for_each`, a yes/no choice with both branches, and data as a file and as a folder. For each edit, the test lists by hand which steps have to run. Commands and Python steps also write down themselves that they ran, so Cakrawala's own word is not the only evidence.
+- **Random projects of SQL nodes**, where every node is edited once. What depends on it comes from the test and not from the engine.
+
+After every edit, all of this has to hold:
+1. Exactly the expected steps run. One step too many fails the gate, and so does one too few.
+2. Every result is the same as in a fresh copy of the edited project that never ran before.
+3. A second run does nothing, and neither does a run after undoing the edit.
+
+The gate passes if there is no exception on any of the five systems in CI.
+
 ### Step 2: preflight and agents
 
 | | Build | Done when |
