@@ -155,11 +155,16 @@ pub fn cakrawala(demo: &Demo, arguments: &[&str], input: &str, approved: bool) -
     }
 }
 
+/// Says yes for the user. That counts for later changes of the project too.
+pub fn approve(demo: &Demo) {
+    let project = project::load(demo.folder.path()).expect("a valid project");
+    let approvals = Approvals::new(demo.home.path());
+    approvals.allow(&project).expect("approve");
+}
+
 pub fn command(demo: &Demo, arguments: &[&str], approved: bool) -> Command {
     if approved {
-        let project = project::load(demo.folder.path()).expect("a valid project");
-        let approvals = Approvals::new(demo.home.path());
-        approvals.allow(&project).expect("approve");
+        approve(demo);
     }
     let mut command = Command::new(PROGRAM);
     command

@@ -11,7 +11,9 @@ use cakrawala_engine::command::Type;
 use cakrawala_engine::project;
 use cakrawala_engine::recipe::{self, Data};
 
-use common::{Demo, KEEP_GOING, approved, cakrawala, duck, in_parts, lines, read, rows, script};
+use common::{
+    Demo, KEEP_GOING, approve, approved, cakrawala, duck, in_parts, lines, read, rows, script,
+};
 
 /// The files of a project, by path.
 type Files = BTreeMap<String, String>;
@@ -27,6 +29,7 @@ fn files(all: &[(&str, &str)]) -> Files {
 fn make(files: &Files) -> Demo {
     let demo = Demo::new("", &[]);
     change(&demo, &Files::new(), files);
+    approve(&demo);
     demo
 }
 
@@ -48,7 +51,7 @@ fn run(demo: &Demo) -> (BTreeMap<String, String>, Vec<String>) {
     let place = demo.folder.path().join(RAN);
     let _ = fs::remove_dir_all(&place);
     fs::create_dir(&place).expect("create");
-    let ended = cakrawala(demo, &["run"], "", true);
+    let ended = cakrawala(demo, &["run"], "", false);
     assert_eq!(ended.code, Some(0), "{}", ended.errors);
     let name = |entry: std::io::Result<fs::DirEntry>| {
         let name = entry.expect("entry").file_name();
