@@ -1,20 +1,49 @@
-//! Opens the file of the ledger, and makes it if it is not there.
+//! Opens the file of the ledger. Makes it if it is not there, brings an older
+//! one to our version, and moves a damaged one aside.
 
-use std::fs::File;
+use std::fs::{self, File, TryLockError};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, Instant};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags};
 
 use crate::store::Store;
 
 const FILE: &str = "ledger.db";
 
-/// Raise this when the tables change. A ledger with another number is replaced.
-const VERSION: i64 = 1;
+/// What a run says about a ledger that only a newer Cakrawala understands.
+const NEWER: &str = "`.cakrawala/ledger.db` was written by a newer Cakrawala. \
+                     Update this one to use it";
 
-const TABLES: &str = "
+/// What a run says if it cannot move a damaged ledger.
+const USED: &str = "the ledger is damaged, and another Cakrawala still uses it. \
+                    Try again when that one has ended";
+
+/// The name of the file that `lock` needs.
+const LOCK: &str = "ledger.lock";
+
+/// How long to wait for another Cakrawala that is writing.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// How long to wait for one that moves the ledger, or may only have looked.
+const SHORTLY: Duration = Duration::from_secs(3);
+const PAUSE: Duration = Duration::from_millis(20);
+
+/// A damaged ledger larger than this is found only when it is read, because
+/// looking at every page takes about a second for each GB.
+const CHECKED: i64 = 100_000_000;
+
+/// The most memory that SQLite may take. A ledger that came with the project
+/// can say that a small value is huge.
+const MEMORY: i64 = 64 << 20;
+
+/// What made each version out of the one before, starting with an empty file.
+/// Ledgers made by these exist, so they never change. New tables or columns
+/// come as one more entry.
+const VERSIONS: &[&str] = &[
+    "
     CREATE TABLE runs (
         id INTEGER PRIMARY KEY,
         node TEXT NOT NULL,
@@ -33,55 +62,221 @@ const TABLES: &str = "
     -- What each step used the last time, without data from `--in`.
     CREATE TABLE used (node TEXT PRIMARY KEY, key TEXT NOT NULL);
     CREATE TABLE recipes (key TEXT PRIMARY KEY, recipe TEXT NOT NULL);
-";
+",
+    "
+    -- What a step really used, with one row for each run, or for each file of a
+    -- run with `for_each`. Times are in microseconds.
+    CREATE TABLE measured (
+        node TEXT NOT NULL,
+        made_of TEXT NOT NULL,  -- a hash of code, settings and packages
+        computer TEXT NOT NULL,
+        run INTEGER NOT NULL,
+        file TEXT NOT NULL,  -- the key of the file, or empty
+        ended TEXT NOT NULL,
+        rows_in INTEGER,
+        values_in INTEGER,
+        bytes_in INTEGER,
+        rows_out INTEGER,
+        bytes_out INTEGER,
+        took INTEGER,
+        processor INTEGER,
+        starting INTEGER,
+        memory INTEGER,
+        expected INTEGER,
+        per_gb INTEGER NOT NULL,
+        seal TEXT NOT NULL,  -- only this computer can make it
+        PRIMARY KEY (node, made_of, computer, run, file)
+    ) STRICT, WITHOUT ROWID;
+",
+];
+
+/// How the names of the files end that SQLite puts next to a database.
+///
+/// Only SQLite may open the database itself: on Linux and macOS, closing it once
+/// ends every lock that this program has on it.
+const SIDE_FILES: [&str; 3] = ["-journal", "-wal", "-shm"];
 
 /// How a journal of SQLite starts. One also ends with it if it names another
 /// file, which happens only when several databases change together.
 const JOURNAL_MARK: [u8; 8] = [0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7];
 
-pub(super) fn open(store: &Store) -> io::Result<Connection> {
-    let path = store.own_file(FILE)?;
-    let extra = ["-journal", "-wal", "-shm"].map(|end| format!("{FILE}{end}"));
-    for file in &extra {
-        // SQLite writes here too, and would follow a link.
-        refuse_foreign(&store.own_file(file)?)?;
-    }
-    match at(&path) {
-        Ok(db) => Ok(db),
-        // Also the case for one that came with the project and is broken.
-        Err(error) if is_broken(&error) => {
-            for file in extra.iter().map(|file| store.own_file(file)) {
-                let _ = std::fs::remove_file(file?);
-            }
-            std::fs::remove_file(&path)?;
-            at(&path).map_err(io::Error::other)
+/// The ledger, if it can be used, and what the user should know about it.
+pub(super) struct Opened {
+    pub db: Option<Connection>,
+    pub notice: Option<String>,
+    /// Keeps others from moving the database. Has to be dropped after it.
+    pub in_use: Option<File>,
+}
+
+impl Opened {
+    fn unusable(notice: &str) -> Self {
+        Self {
+            db: None,
+            notice: Some(notice.to_owned()),
+            in_use: None,
         }
-        Err(error) => Err(io::Error::other(error)),
     }
 }
 
-fn at(path: &Path) -> rusqlite::Result<Connection> {
-    let mut db = Connection::open(path)?;
-    db.busy_timeout(Duration::from_secs(10))?;
-    // It could have come with the project, so nothing in it may run code.
-    db.pragma_update(None, "trusted_schema", false)?;
-    // At most the last run is forgotten if the power fails.
-    db.pragma_update(None, "synchronous", "normal")?;
-    // Another Cakrawala may be doing the same.
-    let change = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let version: i64 = change.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version == 0 && schema(&change)?.is_empty() {
-        change.execute_batch(TABLES)?;
-        change.pragma_update(None, "user_version", VERSION)?;
+pub(super) fn open(store: &Store) -> io::Result<Opened> {
+    let path = store.own_file(FILE)?;
+    for file in SIDE_FILES.map(|end| format!("{FILE}{end}")) {
+        // SQLite writes here too, and would follow a link.
+        refuse_foreign(&store.own_file(&file)?)?;
     }
+    match open_or_repair(store, &path) {
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(Opened::unusable(USED)),
+        opened => opened,
+    }
+}
+
+fn open_or_repair(store: &Store, path: &Path) -> io::Result<Opened> {
+    let mut notice = None;
+    loop {
+        let in_use = lock(store, File::try_lock_shared)?;
+        match at(path) {
+            Ok(Some(db)) => {
+                return Ok(Opened {
+                    db: Some(db),
+                    notice,
+                    in_use: Some(in_use),
+                });
+            }
+            Ok(None) => return Ok(Opened::unusable(NEWER)),
+            Err(error) if is_broken(&error) && notice.is_none() => {}
+            Err(error) => return Err(io::Error::other(error)),
+        }
+        drop(in_use);
+        let _alone = lock(store, File::try_lock)?;
+        // Another Cakrawala may have found the same, and made a new one by now.
+        if at(path).is_err_and(|error| is_broken(&error)) {
+            let aside = move_aside(store)?;
+            notice = Some(format!(
+                "the ledger was damaged, so a new one was started. \
+                 The old one is now `.cakrawala/{aside}`"
+            ));
+        }
+    }
+}
+
+/// Opens it, and brings it to our version. `None` if it is a newer one.
+fn at(path: &Path) -> rusqlite::Result<Option<Connection>> {
+    if is_newer(path) {
+        return Ok(None);
+    }
+    let mut db = Connection::open(path)?;
+    guard(&db)?;
+    // Another Cakrawala may be doing the same. If this is interrupted, SQLite
+    // goes back to what was there before.
+    let change = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let version = version(&change)?;
+    let Ok(version) = usize::try_from(version) else {
+        return Err(rusqlite::Error::InvalidQuery);
+    };
+    if version > VERSIONS.len() {
+        return Ok(None);
+    }
+    let (before, after) = VERSIONS.split_at(version);
     // One that came with the project could also have triggers.
-    let ours = Connection::open_in_memory()?;
-    ours.execute_batch(TABLES)?;
-    if (version != 0 && version != VERSION) || schema(&change)? != schema(&ours)? {
+    if schema(&change)? != schema_of(before)? || !is_whole(&change)? {
         return Err(rusqlite::Error::InvalidQuery);
     }
+    if !after.is_empty() {
+        change.execute_batch(&after.concat())?;
+        // The number is small, and SQLite stores it as this type.
+        change.pragma_update(None, "user_version", VERSIONS.len() as i64)?;
+    }
     change.commit()?;
-    Ok(db)
+    // From here on, at most the last run is forgotten if the power fails.
+    db.pragma_update(None, "synchronous", "normal")?;
+    Ok(Some(db))
+}
+
+/// It could have come with the project, so nothing in it may run code or take
+/// all the memory.
+fn guard(db: &Connection) -> rusqlite::Result<()> {
+    db.busy_timeout(PATIENCE)?;
+    db.pragma_update(None, "trusted_schema", false)?;
+    // This one answers with a row.
+    db.query_row(
+        &format!("PRAGMA hard_heap_limit = {MEMORY}"),
+        [],
+        |_| Ok(()),
+    )
+}
+
+/// Looks without being able to write, because opening some databases in the
+/// usual way already changes them. Problems show later.
+fn is_newer(path: &Path) -> bool {
+    let newer = || -> rusqlite::Result<bool> {
+        let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        guard(&db)?;
+        Ok(version(&db)? > VERSIONS.len() as i64)
+    };
+    newer().unwrap_or(false)
+}
+
+fn version(db: &Connection) -> rusqlite::Result<i64> {
+    db.pragma_query_value(None, "user_version", |row| row.get(0))
+}
+
+/// Whether every page is as SQLite left it.
+fn is_whole(db: &Connection) -> rusqlite::Result<bool> {
+    let size = |name| db.pragma_query_value(None, name, |row| row.get::<_, i64>(0));
+    if size("page_count")?.saturating_mul(size("page_size")?) > CHECKED {
+        return Ok(true);
+    }
+    let found: String = db.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
+    Ok(found == "ok")
+}
+
+/// The files that SQLite puts next to a database, and then the database.
+fn files(name: &str) -> impl Iterator<Item = String> {
+    let ends = SIDE_FILES.into_iter().chain([""]);
+    ends.map(move |end| format!("{name}{end}"))
+}
+
+/// Everyone with an open ledger shares this lock, and whoever moves the ledger
+/// has it alone. SQLite finds a journal by the name of the database, so a program
+/// that still has the old one open would take the journal of the new one for its
+/// own. Held until the file is dropped.
+fn lock(store: &Store, take: fn(&File) -> Result<(), TryLockError>) -> io::Result<File> {
+    let mut options = File::options();
+    options.write(true).create(true).truncate(false);
+    let file = options.open(store.own_file(LOCK)?)?;
+    let start = Instant::now();
+    loop {
+        match take(&file) {
+            Ok(()) => return Ok(file),
+            Err(TryLockError::WouldBlock) if start.elapsed() < SHORTLY => {
+                thread::sleep(PAUSE);
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+/// Gives the ledger another name, and returns that. The files next to it go
+/// first. Without the database, SQLite would delete them.
+fn move_aside(store: &Store) -> io::Result<String> {
+    let mut number = 1;
+    let (name, places) = loop {
+        let name = format!("ledger-damaged-{number}.db");
+        let places = files(&name).map(|file| store.own_file(&file));
+        let places = places.collect::<io::Result<Vec<_>>>()?;
+        if places.iter().all(|place| place.symlink_metadata().is_err()) {
+            break (name, places);
+        }
+        number += 1;
+    };
+    for (from, to) in files(FILE).zip(places) {
+        if let Err(error) = fs::rename(store.own_file(&from)?, &to)
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            return Err(error);
+        }
+    }
+    Ok(name)
 }
 
 /// Our journals never name another file, so this one came with the project.
@@ -114,6 +309,13 @@ fn schema(db: &Connection) -> rusqlite::Result<String> {
     db.query_row(find, [], |row| row.get(0))
 }
 
+/// The same for a ledger that these made.
+fn schema_of(versions: &[&str]) -> rusqlite::Result<String> {
+    let db = Connection::open_in_memory()?;
+    db.execute_batch(&versions.concat())?;
+    schema(&db)
+}
+
 fn is_broken(error: &rusqlite::Error) -> bool {
     use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
     match error {
@@ -127,38 +329,301 @@ fn is_broken(error: &rusqlite::Error) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+    use std::time::UNIX_EPOCH;
+
     use super::*;
     use crate::ledger::tests::add;
     use crate::ledger::{Ledger, Outcome};
 
+    /// How Cakrawala made a ledger before it measured anything. A copy, because
+    /// this can never change.
+    const VERSION_1: &str = "
+    CREATE TABLE runs (
+        id INTEGER PRIMARY KEY,
+        node TEXT NOT NULL,
+        key TEXT NOT NULL,
+        started INTEGER NOT NULL,  -- milliseconds since 1970
+        seconds REAL NOT NULL,
+        outcome TEXT NOT NULL,
+        message TEXT NOT NULL,
+        packages TEXT,
+        given INTEGER NOT NULL  -- whether data came from `--in`
+    );
+    CREATE INDEX runs_by_node ON runs (node, key);
+    -- The files that a run with `for_each` worked on.
+    CREATE TABLE items (run INTEGER NOT NULL, key TEXT NOT NULL);
+    CREATE INDEX items_by_run ON items (run);
+    -- What each step used the last time, without data from `--in`.
+    CREATE TABLE used (node TEXT PRIMARY KEY, key TEXT NOT NULL);
+    CREATE TABLE recipes (key TEXT PRIMARY KEY, recipe TEXT NOT NULL);
+    PRAGMA user_version = 1;
+";
+
+    /// 500 runs of the step `a`, with the keys `k1` to `k500`.
+    const RUNS: &str = "
+    WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500)
+    INSERT INTO runs SELECT i, 'a', 'k' || i, i * 1000, 1.5, 'done', '', 'p' || i, 0 FROM n;
+    INSERT INTO items SELECT id, 'file of ' || key FROM runs;
+    INSERT INTO used VALUES ('a', 'k500');
+";
+
+    /// A project whose ledger was made by this SQL.
+    fn project(sql: &str) -> (tempfile::TempDir, Store) {
+        let folder = tempfile::tempdir().expect("folder");
+        let store = Store::new(folder.path());
+        let db = Connection::open(store.own_file(FILE).expect("path")).expect("open");
+        db.execute_batch(sql).expect("change");
+        (folder, store)
+    }
+
+    fn version_1() -> (tempfile::TempDir, Store) {
+        project(&format!("{VERSION_1}{RUNS}"))
+    }
+
+    fn assert_complete(ledger: &Ledger) {
+        for number in 1..=500 {
+            let run = ledger.made("a", &format!("k{number}")).expect("read");
+            let started = run.map(|run| run.started);
+            let expected = UNIX_EPOCH + Duration::from_secs(number);
+            assert_eq!(started, Some(expected), "{number}");
+        }
+        let (mut keys, mut packages) = (BTreeSet::new(), BTreeSet::new());
+        ledger
+            .still_used("a", &mut keys, &mut packages)
+            .expect("read");
+        // Its last run is one more.
+        keys.retain(|key| !key.starts_with("new"));
+        assert_eq!(keys, ["file of k500", "k500"].map(str::to_owned).into());
+        assert_eq!(packages, ["p500".to_owned()].into());
+    }
+
+    /// The names of everything next to the ledger, without the lock.
+    fn files(store: &Store) -> Vec<String> {
+        let path = store.own_file(FILE).expect("path");
+        let folder = fs::read_dir(path.parent().expect("folder")).expect("list");
+        let names = folder.map(|entry| entry.expect("entry").file_name());
+        let mut names: Vec<String> = names
+            .map(|name| name.to_string_lossy().into_owned())
+            .filter(|name| name.starts_with("ledger") && name != LOCK)
+            .collect();
+        names.sort();
+        names
+    }
+
     #[test]
-    fn one_with_other_tables_is_replaced() {
-        for extra in [
-            "CREATE TABLE runs (a)",
-            "PRAGMA user_version = 1",
-            "PRAGMA user_version = 7",
-        ] {
-            let folder = tempfile::tempdir().expect("folder");
-            let store = Store::new(folder.path());
-            let db = Connection::open(store.own_file(FILE).expect("path")).expect("open");
-            db.execute_batch(extra).expect("change");
-            drop(db);
+    fn an_older_one_keeps_everything() {
+        let (_folder, store) = version_1();
+        let mut ledger = Ledger::open(&store).expect("open");
+        assert_complete(&ledger);
+        assert_eq!(ledger.notice(), None);
+        add(&mut ledger, "new", Outcome::Done);
+        drop(ledger);
+
+        let ledger = Ledger::open(&store).expect("open again");
+        assert_complete(&ledger);
+        assert!(ledger.made("a", "new").expect("read").is_some());
+        assert_eq!(files(&store), ["ledger.db"]);
+    }
+
+    #[test]
+    fn several_can_change_the_same_older_one() {
+        let (_folder, store) = version_1();
+        at_once(|number| {
             let mut ledger = Ledger::open(&store).expect("open");
-            add(&mut ledger, "k", Outcome::Done);
+            assert_complete(&ledger);
+            add(&mut ledger, &format!("new {number}"), Outcome::Done);
+        });
+        let ledger = Ledger::open(&store).expect("open");
+        assert_complete(&ledger);
+        for number in 0..AT_ONCE {
+            let made = ledger.made("a", &format!("new {number}")).expect("read");
+            assert!(made.is_some(), "{number}");
+        }
+        assert_eq!(files(&store), ["ledger.db"]);
+    }
+
+    const AT_ONCE: usize = 8;
+
+    fn at_once(work: impl Fn(usize) + Sync) {
+        let start = std::sync::Barrier::new(AT_ONCE);
+        std::thread::scope(|scope| {
+            for number in 0..AT_ONCE {
+                let (start, work) = (&start, &work);
+                scope.spawn(move || {
+                    start.wait();
+                    work(number);
+                });
+            }
+        });
+    }
+
+    /// Like a crash or a power failure after some of it was already written.
+    #[test]
+    fn an_interrupted_change_loses_nothing() {
+        let (_folder, store) = version_1();
+        let path = store.own_file(FILE).expect("path");
+        let mut db = Connection::open(&path).expect("open");
+        // Without room in memory, it writes before the end.
+        db.pragma_update(None, "cache_size", 1).expect("cache");
+        let change = db.transaction().expect("change");
+        change
+            .execute_batch(
+                "UPDATE runs SET key = 'changed'; DELETE FROM items; PRAGMA user_version = 2;",
+            )
+            .expect("change");
+
+        let folder = tempfile::tempdir().expect("folder");
+        let crashed = Store::new(folder.path());
+        for name in ["ledger.db", "ledger.db-journal"] {
+            let from = store.own_file(name).expect("path");
+            fs::copy(from, crashed.own_file(name).expect("path")).expect("copy");
+        }
+        let halfway = fs::read(&path).expect("read");
+        assert!(halfway.windows(7).any(|part| part == b"changed"));
+
+        let ledger = Ledger::open(&crashed).expect("open");
+        assert_complete(&ledger);
+        assert_eq!(ledger.notice(), None);
+    }
+
+    /// Also if the newer one crashed and left a journal of another kind.
+    #[test]
+    fn a_newer_one_stays_as_it_is() {
+        for journal in ["delete", "wal"] {
+            let folder = tempfile::tempdir().expect("folder");
+            let running = Store::new(&folder.path().join("running"));
+            let store = Store::new(&folder.path().join("crashed"));
+            let db = Connection::open(running.own_file(FILE).expect("path")).expect("open");
+            db.execute_batch(&format!(
+                "PRAGMA journal_mode = {journal}; {VERSION_1} CREATE TABLE more (a);
+                 PRAGMA user_version = 99;"
+            ))
+            .expect("change");
+            let names = files(&running);
+            let names = names.iter().filter(|name| !name.ends_with("-shm"));
+            let mut before = Vec::new();
+            for name in names {
+                let to = store.own_file(name).expect("path");
+                fs::copy(running.own_file(name).expect("path"), &to).expect("copy");
+                before.push((fs::read(&to).expect("read"), to));
+            }
+
+            let mut ledger = Ledger::open(&store).expect("a run goes on without it");
+            assert_eq!(ledger.notice(), Some(NEWER));
+            // Nobody may think that nothing ran, or `clear` would delete results.
+            let read = ledger.last_run("a").map(|_| ());
+            assert_eq!(read.map_err(|error| error.to_string()), Err(NEWER.into()));
+            let run = crate::ledger::tests::new("k", Outcome::Done);
+            let written = ledger.add(&run);
+            assert_eq!(
+                written.map_err(|error| error.to_string()),
+                Err(NEWER.into())
+            );
+            drop(ledger);
+            for (content, path) in before {
+                let now = fs::read(&path).expect("still there");
+                assert!(now == content, "{}", path.display());
+            }
         }
     }
 
     #[test]
-    fn a_broken_one_is_replaced() {
-        for content in ["", "not a database, but long enough to look at"] {
+    fn a_damaged_one_is_moved_aside() {
+        let (_folder, whole) = version_1();
+        let whole = fs::read(whole.own_file(FILE).expect("path")).expect("read");
+        let mut inside = whole.clone();
+        // The header is fine, and a page in the middle is not.
+        inside[4096 * 5..4096 * 6].fill(0xaa);
+        let half = &whole[..whole.len() / 2];
+        let text = b"not a database, but long enough to look at";
+        for content in [&inside[..], half, text] {
             let folder = tempfile::tempdir().expect("folder");
             let store = Store::new(folder.path());
             let path = store.own_file(FILE).expect("path");
-            std::fs::write(&path, content).expect("write");
+            fs::write(&path, content).expect("write");
+            let mut ledger = Ledger::open(&store).expect("open");
+            let expected = "the ledger was damaged, so a new one was started. \
+                            The old one is now `.cakrawala/ledger-damaged-1.db`";
+            assert_eq!(ledger.notice(), Some(expected));
+            add(&mut ledger, "k", Outcome::Done);
+            drop(ledger);
+            let aside = store.own_file("ledger-damaged-1.db").expect("path");
+            assert!(fs::read(aside).expect("read") == content);
+
+            // Another one does not take its place.
+            fs::write(&path, "again").expect("write");
+            drop(Ledger::open(&store).expect("open"));
+            assert_eq!(
+                files(&store),
+                ["ledger-damaged-1.db", "ledger-damaged-2.db", "ledger.db"]
+            );
+            assert_eq!(Ledger::open(&store).expect("open").notice(), None);
+        }
+    }
+
+    /// The second one must not move the new ledger of the first one aside.
+    #[test]
+    fn several_can_find_the_same_damaged_one() {
+        let (_folder, store) = project("CREATE TABLE runs (a)");
+        at_once(|number| {
+            let mut ledger = Ledger::open(&store).expect("open");
+            add(&mut ledger, &format!("new {number}"), Outcome::Done);
+        });
+        let ledger = Ledger::open(&store).expect("open");
+        for number in 0..AT_ONCE {
+            let made = ledger.made("a", &format!("new {number}")).expect("read");
+            assert!(made.is_some(), "{number}");
+        }
+        assert_eq!(files(&store), ["ledger-damaged-1.db", "ledger.db"]);
+    }
+
+    /// A run can go on for hours after the file under it was damaged.
+    #[test]
+    fn a_damaged_one_stays_while_it_is_used() {
+        let (_folder, store) = version_1();
+        let path = store.own_file(FILE).expect("path");
+        let in_use = Ledger::open(&store).expect("open");
+        fs::write(&path, "damaged").expect("write");
+        let mut second = Ledger::open(&store).expect("a run goes on without it");
+        assert_eq!(second.notice(), Some(USED));
+        let run = crate::ledger::tests::new("k", Outcome::Done);
+        assert!(second.add(&run).is_err());
+        assert_eq!(files(&store), ["ledger.db"]);
+
+        drop(in_use);
+        drop(Ledger::open(&store).expect("open"));
+        assert_eq!(files(&store), ["ledger-damaged-1.db", "ledger.db"]);
+    }
+
+    /// Such as one that a stranger made. A trigger would run with our changes.
+    #[test]
+    fn one_with_other_tables_is_moved_aside() {
+        for sql in [
+            "CREATE TABLE runs (a)".to_owned(),
+            "PRAGMA user_version = 1".to_owned(),
+            "PRAGMA user_version = -1".to_owned(),
+            format!("{VERSION_1} PRAGMA user_version = 2"),
+            format!(
+                "{VERSION_1} CREATE TRIGGER t AFTER INSERT ON runs BEGIN DELETE FROM runs; END"
+            ),
+        ] {
+            let (_folder, store) = project(&sql);
             let mut ledger = Ledger::open(&store).expect("open");
             add(&mut ledger, "k", Outcome::Done);
-            assert!(ledger.last_run("a").expect("read").is_some());
+            assert!(ledger.made("a", "k").expect("read").is_some(), "{sql}");
+            assert_eq!(files(&store), ["ledger-damaged-1.db", "ledger.db"], "{sql}");
         }
+    }
+
+    #[test]
+    fn an_empty_file_becomes_a_ledger() {
+        let folder = tempfile::tempdir().expect("folder");
+        let store = Store::new(folder.path());
+        fs::write(store.own_file(FILE).expect("path"), "").expect("write");
+        let ledger = Ledger::open(&store).expect("open");
+        assert_eq!(ledger.notice(), None);
+        assert_eq!(files(&store), ["ledger.db"]);
     }
 
     #[cfg(unix)]

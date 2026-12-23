@@ -6,16 +6,21 @@
 mod open;
 
 use std::collections::BTreeSet;
+use std::fs::File;
 use std::io;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
 use crate::recipe::{Recipe, Recipes};
 use crate::store::Store;
 
 pub struct Ledger {
-    db: Connection,
+    /// `None` if it cannot be used. Then the notice says why.
+    db: Option<Connection>,
+    notice: Option<String>,
+    /// Rust drops these in this order, so the database is closed by then.
+    _in_use: Option<File>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,16 +58,47 @@ pub(crate) struct NewRun<'a> {
 }
 
 impl Ledger {
+    /// Opens the ledger of a project, or starts one. An older one is brought to
+    /// our version and keeps all its runs.
+    ///
+    /// One that a newer Cakrawala wrote stays as it is, and a damaged one is moved
+    /// aside unless someone still uses it. Everything asked of a ledger that
+    /// cannot be used fails with the text of `notice`, so a run goes on and says
+    /// so, and nobody thinks that nothing ran.
     pub fn open(store: &Store) -> io::Result<Self> {
-        let db = open::open(store)?;
-        Ok(Self { db })
+        let opened = open::open(store)?;
+        Ok(Self {
+            db: opened.db,
+            notice: opened.notice,
+            _in_use: opened.in_use,
+        })
+    }
+
+    /// What the user should know: where a damaged ledger is now, or why this one
+    /// cannot be used. Nothing if all is well.
+    pub fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
+    }
+
+    fn db(&self) -> rusqlite::Result<&Connection> {
+        self.db.as_ref().ok_or_else(|| self.closed())
+    }
+
+    fn change(&mut self) -> rusqlite::Result<Transaction<'_>> {
+        let closed = self.closed();
+        self.db.as_mut().ok_or(closed)?.transaction()
+    }
+
+    fn closed(&self) -> rusqlite::Error {
+        let code = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN);
+        rusqlite::Error::SqliteFailure(code, self.notice.clone())
     }
 
     pub(crate) fn add(&mut self, new: &NewRun<'_>) -> rusqlite::Result<()> {
         let run = &new.run;
         let outcome = OUTCOMES.iter().find(|(outcome, _)| *outcome == run.outcome);
         let started = run.started.duration_since(UNIX_EPOCH).unwrap_or_default();
-        let change = self.db.transaction()?;
+        let change = self.change()?;
         change.execute(
             "INSERT INTO runs (node, key, started, seconds, outcome, message, packages, given)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -91,7 +127,7 @@ impl Ledger {
         let Some(Ok(own)) = recipes.get(node) else {
             return Ok(());
         };
-        let change = self.db.transaction()?;
+        let change = self.change()?;
         change.execute(
             "INSERT OR REPLACE INTO used (node, key) VALUES (?, ?)",
             params![node, own.key().to_string()],
@@ -110,7 +146,7 @@ impl Ledger {
     /// What a step worked with the last time it was up to date.
     pub fn last_recipe(&self, node: &str) -> rusqlite::Result<Option<Recipe>> {
         let key: Option<String> = self
-            .db
+            .db()?
             .query_row("SELECT key FROM used WHERE node = ?", [node], |row| {
                 row.get(0)
             })
@@ -122,7 +158,7 @@ impl Ledger {
     pub fn recipe(&self, key: &str) -> rusqlite::Result<Option<Recipe>> {
         let find = "SELECT recipe FROM recipes WHERE key = ?";
         let text = self
-            .db
+            .db()?
             .query_row(find, [key], |row| row.get(0))
             .optional()?;
         Ok(text
@@ -143,11 +179,11 @@ impl Ledger {
             "SELECT key FROM used WHERE node = ?",
             "SELECT key FROM runs WHERE node = ? AND NOT given ORDER BY id DESC LIMIT 1",
         ] {
-            let key = self.db.query_row(find, [node], |row| row.get(0));
+            let key = self.db()?.query_row(find, [node], |row| row.get(0));
             own.extend(key.optional()?);
         }
         for key in own {
-            let mut items = self.db.prepare(
+            let mut items = self.db()?.prepare(
                 "SELECT items.key FROM items JOIN runs ON runs.id = items.run
                  WHERE runs.node = ? AND runs.key = ?",
             )?;
@@ -157,7 +193,7 @@ impl Ledger {
             let find = "SELECT packages FROM runs
                         WHERE node = ? AND key = ? AND packages IS NOT NULL";
             for id in self
-                .db
+                .db()?
                 .prepare(find)?
                 .query_map([node, &key], |row| row.get(0))?
             {
@@ -172,14 +208,14 @@ impl Ledger {
     pub fn last_run(&self, node: &str) -> rusqlite::Result<Option<Run>> {
         let find = "SELECT started, seconds, outcome, message, key FROM runs
                     WHERE node = ? ORDER BY id DESC LIMIT 1";
-        self.db.query_row(find, [node], to_run).optional()
+        self.db()?.query_row(find, [node], to_run).optional()
     }
 
     /// When the result with this key was made.
     pub fn made(&self, node: &str, key: &str) -> rusqlite::Result<Option<Run>> {
         let find = "SELECT started, seconds, outcome, message, key FROM runs
                     WHERE node = ? AND key = ? AND outcome = 'done' ORDER BY id DESC LIMIT 1";
-        self.db.query_row(find, [node, key], to_run).optional()
+        self.db()?.query_row(find, [node, key], to_run).optional()
     }
 }
 
@@ -212,15 +248,18 @@ mod tests {
         }
     }
 
-    pub(super) fn add(ledger: &mut Ledger, key: &str, outcome: Outcome) {
-        let new = NewRun {
+    pub(super) fn new(key: &str, outcome: Outcome) -> NewRun<'static> {
+        NewRun {
             node: "a",
             run: run(key, outcome),
             packages: None,
             given: false,
             items: &[],
-        };
-        ledger.add(&new).expect("add");
+        }
+    }
+
+    pub(super) fn add(ledger: &mut Ledger, key: &str, outcome: Outcome) {
+        ledger.add(&new(key, outcome)).expect("add");
     }
 
     #[test]
