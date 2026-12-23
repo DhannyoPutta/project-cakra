@@ -403,3 +403,30 @@ Known limits:
 - Two filters count as independent of each other. If they are not, such as a city and its country, more rows are left than estimated.
 - What functions give is mostly guessed, for example how long the list from `string_split` is.
 - A server that answers slowly makes preflight slow too: about 2 seconds for one file from Amazon's network and 3.5 from Hugging Face.
+
+### D23. Sorting and other heavy work count extra, and what the colours mean (24 December 2026)
+Changes D20 and D22. The owner asked for the extra work, for estimates at the same time, and agreed to the screen and its colours.
+
+- **The grade counts work, not only data.** Sorting, finding equal rows, functions, taking a CSV file apart and saving a result are added to the data that goes through, as the number of bytes that would take as long. The numbers come from [measuring DuckDB](../spikes/05-sorting/README.md) and are the same on every computer, so the limits of D20 stay.
+- **Saving counts only for steps that are saved.** Steps that run inside another one (D8) write nothing.
+- **Steps are estimated at the same time**, up to 8 of them. A step waits only for the files and steps it reads. One that takes longer than 10 seconds is given up, and the others go on. What a step gets does not depend on the other steps, so the numbers are the same every time.
+- **The screen shows work.** Each of the five heaviest steps has a bar for its share, and what most of its work is. `--all` shows the data and the work of every step.
+- **Every colour has one meaning on every screen.** Green is light or done, blue is medium or running, orange is heavy, red is extreme or failed. **Yellow means "notice this"**: estimates, what nobody knows yet, and what did not happen because of a problem. The words are always there too, so nothing depends on colour alone.
+
+The test had [24 flows that whoever built the score had not seen](../spikes/05-sorting/README.md) and ran once. **All targets were met.** The order of two flows by time was right for 93% of the pairs (target 90%, before 82%). Turned into seconds, the score was within a factor of 4 for 19 of 24 (target 18, before 4).
+
+Known limits:
+
+- The score is usually too low, often by half. One flow that compares texts took 39 times longer than it said.
+- The order was tested for DuckDB on one core of one computer.
+- One step can still slow the others down, because they share the processor.
+
+### D24. How a project uses a database (24 December 2026)
+Settles the format for D9, before step 2.3 is built. The owner agreed to all three choices.
+
+- **The project file says only that it needs a database and which kind**: `[connections.shop]` with `type = "clickhouse"` or `"postgres"`. A SQL step with `connection = "shop"` runs there, and steps next to each other in the same database run as one query (D8).
+- **The address, user name and password stay in each person's own folder**, written by `cakrawala connect shop`. An address in the project would let a downloaded project choose where a password is sent. The price is that everyone sets it up once.
+- **The database is asked on every run**, unless a step says `reuse = "1 day"`. Its data can change without a sign that Cakrawala could see, and an old number that looks new is worse than waiting.
+- **Each person sets the hard limits** for time, data read and size of the result, in the same folder. A project cannot raise them.
+- If something is missing, everything stops before the first step and names the command to type.
+- A step in a database cannot read files or results from this computer at first, because that would upload them.
