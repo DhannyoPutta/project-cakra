@@ -14,7 +14,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -38,9 +37,6 @@ pub struct Store {
     /// Where the keys, the logs and the ledger are. The same as `root`, except in
     /// a branch.
     own: PathBuf,
-    /// Held while a result moves into place, because steps that run at the same
-    /// time can give the same content.
-    placing: Mutex<()>,
     /// Whether a new result came in the place of an older one.
     has_replaced: AtomicBool,
 }
@@ -225,7 +221,6 @@ impl Store {
         Self {
             root: project_folder.join(ROOT),
             own,
-            placing: Mutex::new(()),
             has_replaced: AtomicBool::new(false),
         }
     }
@@ -294,7 +289,9 @@ impl Store {
                 moved = true;
             }
         }
-        if moved {
+        // A branch leaves the keys of the project alone. The project may have
+        // written a newer answer there since we read this one.
+        if moved && place == self.own {
             // Only saves time later, so it does not matter if it cannot be written.
             let _ = self.write(place, &entry);
         }
@@ -382,20 +379,29 @@ impl Store {
     /// Says that a run is going on, until the file is dropped. `None` if the
     /// project is being cleared.
     pub fn in_use(&self) -> io::Result<Option<File>> {
-        let file = self.lock_file()?;
+        let file = self.lock_file("lock")?;
         held(file.try_lock_shared()).map(|held| held.then_some(file))
     }
 
     /// Makes sure that nothing else uses the store. `None` if something does.
     pub fn alone(&self) -> io::Result<Option<File>> {
-        let file = self.lock_file()?;
+        let file = self.lock_file("lock")?;
         held(file.try_lock()).map(|held| held.then_some(file))
     }
 
-    fn lock_file(&self) -> io::Result<File> {
+    /// Held while a result moves into place, because steps that run at the same
+    /// time can give the same content, also in different programs. Waits for the
+    /// others.
+    fn placing(&self) -> io::Result<File> {
+        let file = self.lock_file("placing.lock")?;
+        file.lock()?;
+        Ok(file)
+    }
+
+    /// One for the project and all its branches, because they share results.
+    fn lock_file(&self, name: &str) -> io::Result<File> {
         self.prepare()?;
-        // One for the project and all its branches, because they share results.
-        let path = self.root.join("lock");
+        let path = self.root.join(name);
         if_exists(refuse_link(&path))?;
         File::options()
             .write(true)
@@ -581,7 +587,7 @@ impl Store {
                 }
             };
             let path = self.result_path(&hash, kind);
-            let placing = self.placing.lock();
+            let placing = self.placing()?;
             // Leave an intact copy alone: it may be open in another program,
             // and Windows refuses to replace an open file.
             if !files::hash(&path, Belongs::ToStore).is_ok_and(|found| found == hash) {
@@ -913,6 +919,61 @@ mod tests {
         let text = serde_json::to_vec(&entry).expect("json");
         fs::write(key_path(&store.root, &recipe("a").key()), text).expect("write");
         assert_eq!(content(&store, "a"), None);
+    }
+
+    /// The project may have written a newer answer in the meantime, and an older
+    /// one must not come back.
+    #[test]
+    fn reading_in_a_branch_writes_nothing_in_the_keys_of_the_project() {
+        let folder = tempfile::tempdir().expect("folder");
+        let store = Store::new(folder.path());
+        let branch = Store::with_own(folder.path(), store.root.join("branches/x/.cakrawala"));
+        branch.prepare().expect("folders");
+        let saved = save(&store, "a", "whole");
+        // With another time, the note about it is no longer right.
+        change(&saved.path, "whole");
+        let key = key_path(&store.root, &recipe("a").key());
+        let before = fs::read(&key).expect("read");
+        assert_eq!(content(&branch, "a").as_deref(), Some("whole"));
+        assert_eq!(fs::read(&key).expect("read"), before);
+        // The branch has noted it for itself.
+        let own = key_path(&branch.own, &recipe("a").key());
+        assert_ne!(fs::read(own).expect("read"), before);
+    }
+
+    /// Each has a store of its own, as two programs have.
+    #[test]
+    fn a_project_and_a_branch_can_save_the_same_at_once() {
+        let folder = tempfile::tempdir().expect("folder");
+        let store = Store::new(folder.path());
+        let branch = Store::with_own(folder.path(), store.root.join("branches/x/.cakrawala"));
+        branch.prepare().expect("folders");
+        let gives = BTreeMap::from([("output".to_owned(), Type::Folder)]);
+        let both = std::sync::Barrier::new(2);
+        let work = |store: &Store| {
+            let mut problems = Vec::new();
+            for round in 0..300 {
+                let draft = store.draft().expect("draft");
+                let result = draft.result("output", &Type::Folder);
+                fs::create_dir(&result).expect("create");
+                fs::write(result.join("x"), round.to_string()).expect("write");
+                both.wait();
+                let saved = store.save(&recipe(&round.to_string()), draft, &gives);
+                both.wait();
+                match saved {
+                    Ok(saved) if saved.results["output"].path.join("x").is_file() => {}
+                    Ok(_) => problems.push(format!("{round}: it is gone")),
+                    Err(error) => problems.push(format!("{round}: {error}")),
+                }
+            }
+            problems
+        };
+        let (one, two) = std::thread::scope(|scope| {
+            let one = scope.spawn(|| work(&store));
+            let two = scope.spawn(|| work(&branch));
+            (one.join().expect("one"), two.join().expect("two"))
+        });
+        assert_eq!([one, two].concat(), [""; 0]);
     }
 
     /// Copying a project changes the times of its files.
