@@ -327,6 +327,13 @@ fn check_data(
         }
         return kind;
     }
+    if !is_given && location.starts_with("//") {
+        // Windows contacts that computer as soon as anyone looks at the path.
+        report(format!(
+            "`{location}` is on another computer, which is not supported"
+        ));
+        return kind;
+    }
     let path = folder.join(location);
     if !is_given && location.contains(['*', '?', '[']) {
         report("file patterns are not supported yet; use the whole folder".to_owned());

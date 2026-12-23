@@ -163,6 +163,17 @@ fn web_addresses_are_accepted_without_being_opened() {
     assert_eq!(load(&manifest, &[]).expect("valid").nodes.len(), 1);
 }
 
+/// On Windows, only looking at such a path already contacts that computer.
+#[test]
+fn data_on_another_computer_is_refused() {
+    assert_eq!(
+        problems("[nodes.t]\ndata = \"//server/share/t.csv\"\n", &[]),
+        [
+            "cakrawala.toml:4: node `t`: `//server/share/t.csv` is on another computer, which is not supported"
+        ]
+    );
+}
+
 #[test]
 fn a_newer_format_is_refused() {
     let found = load("[project]\nname = \"demo\"\nformat = 2\n", &[]).expect_err("too new");
