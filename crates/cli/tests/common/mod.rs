@@ -52,22 +52,33 @@ macro_rules! in_parts {
 #[allow(unused_imports)]
 pub(crate) use in_parts;
 
+thread_local! {
+    /// Starting DuckDB takes longer than reading a small result, so all results
+    /// that one test looks at are read with the same one.
+    static READER: duckdb::Connection = duckdb::Connection::open_in_memory().expect("open");
+}
+
 /// The result as text, one line per row.
 pub fn rows(result: &Path, columns: &str) -> Vec<String> {
-    let duckdb = duckdb::Connection::open_in_memory().expect("open");
     let path = result.display().to_string().replace('\'', "''");
-    duckdb
-        .execute_batch(&format!("ATTACH '{path}' AS r (READ_ONLY)"))
-        .expect("attach");
-    duckdb
-        .prepare(&format!(
-            "SELECT concat_ws('|', {columns}) FROM r.result ORDER BY ALL"
-        ))
-        .expect("query")
-        .query_map([], |row| row.get(0))
-        .expect("query")
-        .collect::<Result<_, _>>()
-        .expect("rows")
+    READER.with(|duckdb| {
+        duckdb
+            .execute_batch(&format!("ATTACH '{path}' AS r (READ_ONLY)"))
+            .expect("attach");
+        let rows = duckdb
+            .prepare(&format!(
+                "SELECT concat_ws('|', {columns}) FROM r.result ORDER BY ALL"
+            ))
+            .expect("query")
+            .query_map([], |row| row.get(0))
+            .expect("query")
+            .collect::<Result<_, _>>()
+            .expect("rows");
+        // Closes the file. The next result has the same name here, and Windows
+        // does not delete an open file.
+        duckdb.execute_batch("DETACH r").expect("detach");
+        rows
+    })
 }
 
 /// The result of a step that gives one.
