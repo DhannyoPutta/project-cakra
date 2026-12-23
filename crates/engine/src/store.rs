@@ -244,6 +244,28 @@ impl Store {
         fs::File::create_new(path)?.write_all(text.as_bytes())
     }
 
+    /// The path of a file of our own that is changed in place.
+    pub(crate) fn own_file(&self, name: &str) -> io::Result<PathBuf> {
+        self.prepare()?;
+        let path = self.root.join(name);
+        if_exists(refuse_link(&path))?;
+        Ok(path)
+    }
+
+    /// Where everything the last run of a step printed is.
+    pub fn log(&self, node: &str) -> PathBuf {
+        self.root.join("logs").join(format!("{node}.log"))
+    }
+
+    pub(crate) fn forget_log(&self, node: &str) -> io::Result<()> {
+        remove(&self.log(node))
+    }
+
+    /// Keeps a finished log.
+    pub(crate) fn keep_log(&self, node: &str, log: &Path) -> io::Result<()> {
+        fs::rename(log, self.log(node))
+    }
+
     pub fn draft(&self) -> io::Result<Draft> {
         self.prepare()?;
         // A complete path, because an engine may work in another folder.
@@ -258,7 +280,7 @@ impl Store {
     /// Makes our folders.
     fn prepare(&self) -> io::Result<()> {
         create_private(&self.root)?;
-        for folder in ["drafts", "keys", "results"] {
+        for folder in ["drafts", "keys", "logs", "results"] {
             let folder = self.root.join(folder);
             fs::create_dir_all(&folder)?;
             refuse_link(&folder)?;

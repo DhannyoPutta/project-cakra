@@ -54,6 +54,18 @@ impl Project {
         self.merged.get(node).map_or(&[], Vec::as_slice)
     }
 
+    /// Makes a step run by itself, so that its result can be handed out.
+    pub fn keep(&mut self, node: &str) {
+        for found in &mut self.nodes {
+            if let Kind::Sql { save, .. } = &mut found.kind
+                && found.name == node
+            {
+                *save = true;
+            }
+        }
+        self.merged = merge::merged(&self.nodes, &self.code, |_| false);
+    }
+
     /// Which result an input carries, and its type.
     pub fn source(&self, input: &Input) -> (&str, &Type) {
         source(&self.outputs, input).expect("`load` has checked every input")
@@ -170,6 +182,17 @@ pub fn load_with(folder: &Path, replaced: &Replaced) -> Result<Project, Vec<Prob
         outputs,
         given: replaced.keys().cloned().collect(),
     })
+}
+
+/// What the project file says about one data node. Works even if the data is
+/// not there.
+pub fn location(folder: &Path, node: &str) -> Option<String> {
+    let text = std::fs::read_to_string(folder.join(FILE)).ok()?;
+    let mut nodes = manifest::parse(&text).0.nodes.into_iter();
+    match nodes.find(|found| found.name == node)?.kind {
+        Kind::Data(location) => Some(location),
+        _ => None,
+    }
 }
 
 fn replace(nodes: &mut [Node], replaced: &Replaced, problems: &mut Vec<Problem>) {

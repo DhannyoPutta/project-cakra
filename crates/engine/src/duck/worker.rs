@@ -120,6 +120,11 @@ fn run(job: &Job) -> Result<(), Failure> {
     } else {
         allowed.push(output.clone());
     }
+    if job.sharing > 1 {
+        // Alone, DuckDB takes 80%.
+        let percent = (80 / job.sharing).max(5);
+        duckdb.execute_batch(&format!("SET memory_limit = '{percent}%';"))?;
+    }
     duckdb.execute_batch(&format!(
         "SET temp_directory = {spill};
          SET allowed_paths = [{}];

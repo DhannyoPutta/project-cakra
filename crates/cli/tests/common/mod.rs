@@ -6,15 +6,16 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use cakrawala_engine::Problem;
-use cakrawala_engine::approval::Approved;
+use cakrawala_engine::approval::{Approvals, Approved};
 use cakrawala_engine::duck::Duck;
-use cakrawala_engine::project::{self, Kind};
-use cakrawala_engine::recipe::{self, Data};
-use cakrawala_engine::run::{self, Engine, Failure, Job};
+use cakrawala_engine::project::{self, Kind, Node, Project};
+use cakrawala_engine::recipe::{self, Data, Recipes};
+use cakrawala_engine::run::{self, Context, Engine, Failure, Job, Used};
 use cakrawala_engine::store::{Saved, Store};
 
 pub const PROGRAM: &str = env!("CARGO_BIN_EXE_cakrawala");
@@ -55,6 +56,8 @@ pub fn only(saved: &Saved) -> &Path {
 
 pub struct Demo {
     pub folder: tempfile::TempDir,
+    /// The user's own folder, with the approvals.
+    pub home: tempfile::TempDir,
     pub store: Store,
 }
 
@@ -64,7 +67,11 @@ impl Demo {
         let manifest = format!("[project]\nname = \"demo\"\nformat = 1\n{nodes}");
         std::fs::write(folder.path().join("cakrawala.toml"), manifest).expect("write");
         let store = Store::new(folder.path());
-        let demo = Self { folder, store };
+        let demo = Self {
+            folder,
+            home: tempfile::tempdir().expect("folder"),
+            store,
+        };
         for (path, content) in files {
             demo.write(path, content);
         }
@@ -80,6 +87,71 @@ impl Demo {
     pub fn run(&self, engine: &dyn Engine) -> Result<Saved, Problem> {
         run_project(self.folder.path(), &self.store, engine)
     }
+}
+
+/// What the program did.
+pub struct Ended {
+    pub code: Option<i32>,
+    pub output: String,
+    pub errors: String,
+}
+
+/// Runs the real program in the project, without a terminal. `approved` is
+/// what the user answered to the question before.
+pub fn cakrawala(demo: &Demo, arguments: &[&str], input: &str, approved: bool) -> Ended {
+    let mut child = command(demo, arguments, approved)
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("start");
+    // It may not want any input, and then this fails.
+    let _ = child
+        .stdin
+        .take()
+        .expect("input")
+        .write_all(input.as_bytes());
+    let ended = child.wait_with_output().expect("wait");
+    let text = |bytes| {
+        String::from_utf8(bytes)
+            .expect("text")
+            .replace("\r\n", "\n")
+    };
+    Ended {
+        code: ended.status.code(),
+        output: text(ended.stdout),
+        errors: text(ended.stderr),
+    }
+}
+
+pub fn command(demo: &Demo, arguments: &[&str], approved: bool) -> Command {
+    if approved {
+        let project = project::load(demo.folder.path()).expect("a valid project");
+        let approvals = Approvals::new(demo.home.path());
+        approvals.allow(&project).expect("approve");
+    }
+    let mut command = Command::new(PROGRAM);
+    command
+        .args(arguments)
+        .current_dir(demo.folder.path())
+        .env("CAKRAWALA_HOME", demo.home.path())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command
+}
+
+/// Without the times, which are different each time.
+pub fn without_times(text: &str) -> String {
+    let is_time = |word: &str| word.contains('.') && word.parse::<f64>().is_ok();
+    let line = |line: &str| {
+        let mut words: Vec<&str> = line.split(' ').collect();
+        for index in (1..words.len()).rev() {
+            if words[index].trim_end_matches(',') == "s" && is_time(words[index - 1]) {
+                words.remove(index);
+                words[index - 1] = "TIME";
+            }
+        }
+        words.join(" ")
+    };
+    text.lines().map(line).collect::<Vec<_>>().join("\n")
 }
 
 /// Changes the data file just after the real engine has read it.
@@ -100,6 +172,25 @@ impl Engine for Meddler {
     }
 }
 
+fn run_node(
+    project: &Project,
+    node: &Node,
+    data: &Data,
+    recipes: &Recipes,
+    store: &Store,
+    engine: &dyn Engine,
+    stop: &AtomicBool,
+) -> Result<Saved, Problem> {
+    let context = Context {
+        project,
+        data,
+        store,
+        engine,
+        stop,
+    };
+    run::node(&context, node, recipes, 1, &Used::default())
+}
+
 /// Runs every node in order and returns what each one gave. Steps that run
 /// inside others give nothing.
 pub fn run_all(
@@ -114,7 +205,7 @@ pub fn run_all(
         let is_merged = !data.runs_inside(&node.name).is_empty();
         if !matches!(node.kind, Kind::Data(_)) && !is_merged {
             let recipes = recipe::recipes(&project, &data, store).expect("recipes");
-            let saved = run::node(&project, node, &data, &recipes, store, engine, &KEEP_GOING)?;
+            let saved = run_node(&project, node, &data, &recipes, store, engine, &KEEP_GOING)?;
             all.insert(node.name.clone(), saved);
         }
     }
@@ -177,7 +268,7 @@ pub fn try_node(demo: &Demo, name: &str, stop: &AtomicBool) -> Result<Saved, Pro
     let recipes = recipe::recipes(&project, &data, &demo.store).expect("recipes");
     let node = project.nodes.iter().find(|node| node.name == name);
     let node = node.expect("the node");
-    run::node(&project, node, &data, &recipes, &demo.store, &duck(), stop)
+    run_node(&project, node, &data, &recipes, &demo.store, &duck(), stop)
 }
 
 /// A small web server for one CSV file. Its content changes with each version.

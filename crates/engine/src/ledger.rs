@@ -1,0 +1,312 @@
+//! Remembers every run: when it was, how long it took and how it ended. Also
+//! remembers what each step last worked with, to say later what changed.
+//!
+//! Losing it is not a disaster. Saved results do not depend on it.
+
+use std::io;
+use std::path::Path;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use rusqlite::{Connection, OptionalExtension, Row, params};
+
+use crate::recipe::{Recipe, Recipes};
+use crate::store::Store;
+
+const FILE: &str = "ledger.db";
+
+/// Raise this when the tables change. A ledger with another number is replaced.
+const VERSION: i64 = 1;
+
+const TABLES: &str = "
+    CREATE TABLE runs (
+        id INTEGER PRIMARY KEY,
+        node TEXT NOT NULL,
+        key TEXT NOT NULL,
+        started INTEGER NOT NULL,  -- milliseconds since 1970
+        seconds REAL NOT NULL,
+        outcome TEXT NOT NULL,
+        message TEXT NOT NULL,
+        packages TEXT
+    );
+    CREATE INDEX runs_by_node ON runs (node, key);
+    -- The files that a run with `for_each` worked on.
+    CREATE TABLE items (run INTEGER NOT NULL, key TEXT NOT NULL);
+    CREATE INDEX items_by_run ON items (run);
+    -- What each step used the last time, without data from `--in`.
+    CREATE TABLE used (node TEXT PRIMARY KEY, key TEXT NOT NULL);
+    CREATE TABLE recipes (key TEXT PRIMARY KEY, recipe TEXT NOT NULL);
+";
+
+pub struct Ledger {
+    db: Connection,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Done,
+    Failed,
+    Stopped,
+}
+
+const OUTCOMES: &[(Outcome, &str)] = &[
+    (Outcome::Done, "done"),
+    (Outcome::Failed, "failed"),
+    (Outcome::Stopped, "stopped"),
+];
+
+/// One time that a step ran.
+#[derive(Debug, Clone)]
+pub struct Run {
+    /// The key of what it worked with.
+    pub key: String,
+    pub started: SystemTime,
+    pub took: Duration,
+    pub outcome: Outcome,
+    /// Why it failed.
+    pub message: String,
+}
+
+/// What goes into the ledger after a step ran.
+pub(crate) struct NewRun<'a> {
+    pub node: &'a str,
+    pub run: Run,
+    pub packages: Option<&'a str>,
+    pub items: &'a [String],
+}
+
+impl Ledger {
+    pub fn open(store: &Store) -> io::Result<Self> {
+        let path = store.own_file(FILE)?;
+        let extra = [format!("{FILE}-journal"), format!("{FILE}-wal")];
+        for file in &extra {
+            // SQLite writes here too, and would follow a link.
+            store.own_file(file)?;
+        }
+        match Self::at(&path) {
+            Ok(ledger) => Ok(ledger),
+            // Also the case for one that came with the project and is broken.
+            Err(error) if is_broken(&error) => {
+                for file in extra.iter().map(|file| store.own_file(file)) {
+                    let _ = std::fs::remove_file(file?);
+                }
+                std::fs::remove_file(&path)?;
+                Self::at(&path).map_err(io::Error::other)
+            }
+            Err(error) => Err(io::Error::other(error)),
+        }
+    }
+
+    fn at(path: &Path) -> rusqlite::Result<Self> {
+        let mut db = Connection::open(path)?;
+        db.busy_timeout(Duration::from_secs(10))?;
+        // It could have come with the project, so nothing in it may run code.
+        db.pragma_update(None, "trusted_schema", false)?;
+        // At most the last run is forgotten if the power fails.
+        db.pragma_update(None, "synchronous", "normal")?;
+        // Another Cakrawala may be doing the same.
+        let change = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let version: i64 = change.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if version == 0 && schema(&change)?.is_empty() {
+            change.execute_batch(TABLES)?;
+            change.pragma_update(None, "user_version", VERSION)?;
+        }
+        // One that came with the project could also have triggers.
+        let ours = Connection::open_in_memory()?;
+        ours.execute_batch(TABLES)?;
+        if (version != 0 && version != VERSION) || schema(&change)? != schema(&ours)? {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        change.commit()?;
+        Ok(Self { db })
+    }
+
+    pub(crate) fn add(&mut self, new: &NewRun<'_>) -> rusqlite::Result<()> {
+        let run = &new.run;
+        let outcome = OUTCOMES.iter().find(|(outcome, _)| *outcome == run.outcome);
+        let started = run.started.duration_since(UNIX_EPOCH).unwrap_or_default();
+        let change = self.db.transaction()?;
+        change.execute(
+            "INSERT INTO runs (node, key, started, seconds, outcome, message, packages)
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
+            params![
+                new.node,
+                run.key,
+                i64::try_from(started.as_millis()).unwrap_or(i64::MAX),
+                run.took.as_secs_f64(),
+                outcome.map(|(_, name)| *name),
+                run.message,
+                new.packages,
+            ],
+        )?;
+        let id = change.last_insert_rowid();
+        let mut add = change.prepare("INSERT INTO items (run, key) VALUES (?, ?)")?;
+        for item in new.items {
+            add.execute(params![id, item])?;
+        }
+        drop(add);
+        change.commit()
+    }
+
+    /// Remembers what a step and everything before it were made of.
+    pub(crate) fn use_recipe(&mut self, node: &str, recipes: &Recipes) -> rusqlite::Result<()> {
+        let Some(Ok(own)) = recipes.get(node) else {
+            return Ok(());
+        };
+        let change = self.db.transaction()?;
+        change.execute(
+            "INSERT OR REPLACE INTO used (node, key) VALUES (?, ?)",
+            params![node, own.key().to_string()],
+        )?;
+        let mut add =
+            change.prepare("INSERT OR IGNORE INTO recipes (key, recipe) VALUES (?, ?)")?;
+        // Its own is there too. The others are needed to look further back.
+        for recipe in recipes.values().flatten() {
+            let text = serde_json::to_string(recipe).unwrap_or_default();
+            add.execute(params![recipe.key().to_string(), text])?;
+        }
+        drop(add);
+        change.commit()
+    }
+
+    /// What a step worked with the last time it was up to date.
+    pub fn last_recipe(&self, node: &str) -> rusqlite::Result<Option<Recipe>> {
+        let key: Option<String> = self
+            .db
+            .query_row("SELECT key FROM used WHERE node = ?", [node], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        key.map_or(Ok(None), |key| self.recipe(&key))
+    }
+
+    /// The recipe with this key, if it was seen before.
+    pub fn recipe(&self, key: &str) -> rusqlite::Result<Option<Recipe>> {
+        let find = "SELECT recipe FROM recipes WHERE key = ?";
+        let text = self
+            .db
+            .query_row(find, [key], |row| row.get(0))
+            .optional()?;
+        Ok(text
+            .and_then(|text: String| serde_json::from_str::<Recipe>(&text).ok())
+            .filter(|recipe| recipe.key().to_string() == key))
+    }
+
+    /// The last time a step ran, however it ended.
+    pub fn last_run(&self, node: &str) -> rusqlite::Result<Option<Run>> {
+        let find = "SELECT started, seconds, outcome, message, key FROM runs
+                    WHERE node = ? ORDER BY id DESC LIMIT 1";
+        self.db.query_row(find, [node], to_run).optional()
+    }
+
+    /// When the result with this key was made.
+    pub fn made(&self, node: &str, key: &str) -> rusqlite::Result<Option<Run>> {
+        let find = "SELECT started, seconds, outcome, message, key FROM runs
+                    WHERE node = ? AND key = ? AND outcome = 'done' ORDER BY id DESC LIMIT 1";
+        self.db.query_row(find, [node, key], to_run).optional()
+    }
+}
+
+/// The text that made every table.
+fn schema(db: &Connection) -> rusqlite::Result<String> {
+    let find = "SELECT coalesce(group_concat(sql, ';' ORDER BY name), '') FROM sqlite_schema";
+    db.query_row(find, [], |row| row.get(0))
+}
+
+fn to_run(row: &Row<'_>) -> rusqlite::Result<Run> {
+    let started: i64 = row.get(0)?;
+    let started = Duration::from_millis(started.try_into().unwrap_or_default());
+    let seconds: f64 = row.get(1)?;
+    let name: String = row.get(2)?;
+    let outcome = OUTCOMES.iter().find(|(_, found)| *found == name);
+    Ok(Run {
+        started: UNIX_EPOCH.checked_add(started).unwrap_or(UNIX_EPOCH),
+        took: Duration::try_from_secs_f64(seconds).unwrap_or_default(),
+        outcome: outcome.map_or(Outcome::Failed, |(outcome, _)| *outcome),
+        message: row.get(3)?,
+        key: row.get(4)?,
+    })
+}
+
+fn is_broken(error: &rusqlite::Error) -> bool {
+    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+    match error {
+        rusqlite::Error::InvalidQuery => true,
+        error => matches!(
+            error.sqlite_error_code(),
+            Some(DatabaseCorrupt | NotADatabase)
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(key: &str, outcome: Outcome) -> Run {
+        Run {
+            key: key.to_owned(),
+            started: SystemTime::now(),
+            took: Duration::from_millis(1500),
+            outcome,
+            message: String::new(),
+        }
+    }
+
+    fn add(ledger: &mut Ledger, key: &str, outcome: Outcome) {
+        let new = NewRun {
+            node: "a",
+            run: run(key, outcome),
+            packages: None,
+            items: &[],
+        };
+        ledger.add(&new).expect("add");
+    }
+
+    #[test]
+    fn it_remembers_runs_when_opened_again() {
+        let folder = tempfile::tempdir().expect("folder");
+        let store = Store::new(folder.path());
+        let mut ledger = Ledger::open(&store).expect("open");
+        add(&mut ledger, "k1", Outcome::Done);
+        add(&mut ledger, "k2", Outcome::Failed);
+        drop(ledger);
+
+        let ledger = Ledger::open(&store).expect("open");
+        let last = ledger.last_run("a").expect("read").expect("a run");
+        assert_eq!(last.outcome, Outcome::Failed);
+        assert_eq!(last.took, Duration::from_millis(1500));
+        assert!(ledger.made("a", "k1").expect("read").is_some());
+        assert!(ledger.made("a", "k2").expect("read").is_none());
+        assert!(ledger.last_run("b").expect("read").is_none());
+    }
+
+    #[test]
+    fn one_with_other_tables_is_replaced() {
+        for extra in [
+            "CREATE TABLE runs (a)",
+            "PRAGMA user_version = 1",
+            "PRAGMA user_version = 7",
+        ] {
+            let folder = tempfile::tempdir().expect("folder");
+            let store = Store::new(folder.path());
+            let db = Connection::open(store.own_file(FILE).expect("path")).expect("open");
+            db.execute_batch(extra).expect("change");
+            drop(db);
+            let mut ledger = Ledger::open(&store).expect("open");
+            add(&mut ledger, "k", Outcome::Done);
+        }
+    }
+
+    #[test]
+    fn a_broken_one_is_replaced() {
+        for content in ["", "not a database, but long enough to look at"] {
+            let folder = tempfile::tempdir().expect("folder");
+            let store = Store::new(folder.path());
+            let path = store.own_file(FILE).expect("path");
+            std::fs::write(&path, content).expect("write");
+            let mut ledger = Ledger::open(&store).expect("open");
+            add(&mut ledger, "k", Outcome::Done);
+            assert!(ledger.last_run("a").expect("read").is_some());
+        }
+    }
+}

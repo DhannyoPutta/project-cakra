@@ -32,6 +32,7 @@ fn job(folder: &Path, sql: &str, inputs: &[(&str, Source)]) -> Job {
         output: folder.join("result"),
         format: Format::DuckDb,
         spill: folder.join("spill"),
+        sharing: 1,
     }
 }
 

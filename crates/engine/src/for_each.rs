@@ -2,7 +2,9 @@
 //! puts the results together.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::fs::File;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
@@ -23,6 +25,8 @@ struct Item {
     path: PathBuf,
     recipe: Recipe,
     look: Look,
+    /// Where to keep what the program prints about it.
+    log: PathBuf,
 }
 
 /// Something all runs read, and how it looked when the step started.
@@ -41,7 +45,10 @@ impl Run<'_> {
         input: &str,
         draft: &mut Draft,
     ) -> Result<(), String> {
-        let items = self.items(input)?;
+        let logs = draft.file("logs");
+        std::fs::create_dir(&logs)
+            .map_err(|error| format!("could not write to `.cakrawala`: {error}"))?;
+        let items = self.items(input, &logs)?;
         if items.is_empty() {
             return Err(format!("the folder `{input}` has no files"));
         }
@@ -78,6 +85,8 @@ impl Run<'_> {
                 scope.spawn(work);
             }
         });
+        // Without it, everything else still works.
+        let _ = self.keep_logs(&items, draft);
         let damaged = self.discard_changed(&folder)?;
         if self.stop.load(Ordering::Relaxed) {
             return Err("stopped".to_owned());
@@ -129,7 +138,7 @@ impl Run<'_> {
         Err(message)
     }
 
-    fn items(&self, input: &str) -> Result<Vec<Item>, String> {
+    fn items(&self, input: &str, logs: &Path) -> Result<Vec<Item>, String> {
         let gone = || format!("the folder `{input}` cannot be read");
         let found = self.node.inputs.iter().find(|found| found.name == input);
         let found = found.ok_or_else(gone)?;
@@ -148,8 +157,10 @@ impl Run<'_> {
             }
         };
         tree.visible_files()
-            .map(|(name, hash)| {
+            .enumerate()
+            .map(|(index, (name, hash))| {
                 Ok(Item {
+                    log: logs.join(index.to_string()),
                     name: name.to_owned(),
                     // Piece by piece, because Windows has its own separator.
                     path: name
@@ -246,6 +257,7 @@ impl Run<'_> {
         if command.reuse
             && let Some(saved) = self.store.get(&item.recipe.key()).map_err(store_error)?
         {
+            self.used_item(item);
             return Ok(saved);
         }
         let mut given = given.clone();
@@ -255,7 +267,9 @@ impl Run<'_> {
             given.stdin = Some(item.path.clone());
         }
         let draft = self.draft()?;
-        self.command(command, given, saved, &draft)?;
+        let ended = self.command(command, given, saved, &draft);
+        let _ = std::fs::rename(draft.file("log"), &item.log);
+        ended?;
 
         let looks_same = |path: &PathBuf, look: &Look| {
             files::look(path, Belongs::ToUser).is_ok_and(|now| now == *look)
@@ -273,9 +287,36 @@ impl Run<'_> {
                 "`{name}` changed during the run, so the result was not saved"
             ));
         }
-        self.store
+        let saved = self
+            .store
             .save(&item.recipe, draft, &command.gives)
-            .map_err(|error| format!("could not save the result: {error}"))
+            .map_err(|error| format!("could not save the result: {error}"))?;
+        self.used_item(item);
+        Ok(saved)
+    }
+
+    fn used_item(&self, item: &Item) {
+        if let Ok(mut used) = self.used.items.lock() {
+            used.push(item.recipe.key().to_string());
+        }
+    }
+
+    /// Puts what the program printed for each file into one log.
+    fn keep_logs(&self, items: &[Item], draft: &Draft) -> io::Result<()> {
+        let path = draft.file("log");
+        let mut all = File::create(&path)?;
+        for item in items {
+            // There is none for a file whose result was there already.
+            let Ok(mut part) = File::open(&item.log) else {
+                continue;
+            };
+            if part.metadata()?.len() > 0 {
+                writeln!(all, "== {} ==", item.name)?;
+                io::copy(&mut part, &mut all)?;
+            }
+        }
+        drop(all);
+        self.store.keep_log(&self.node.name, &path)
     }
 
     /// Files become a folder, and tables and values become one table.
@@ -335,6 +376,7 @@ impl Run<'_> {
                 output: draft.result(output, &Type::Table),
                 format: Format::DuckDb,
                 spill: draft.file("spill"),
+                sharing: self.sharing,
             };
             self.engine
                 .run(&job, self.stop)

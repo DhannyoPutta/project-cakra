@@ -15,7 +15,7 @@ use crate::command::{Command, Type};
 use crate::files::{self, Belongs, Look, Tree};
 use crate::merge::{self, Merged};
 use crate::program;
-use crate::project::{Input, Kind, Node, Project};
+use crate::project::{Kind, Node, Project};
 use crate::python::{self, Packages};
 use crate::run::Engine;
 use crate::store::Store;
@@ -26,7 +26,7 @@ const VERSION: &str = "2";
 
 /// The DuckDB that makes one table out of the results of `for_each`. A single
 /// run has nothing to do with it.
-const JOINED_BY: &str = "joined by duckdb";
+pub(crate) const JOINED_BY: &str = "joined by duckdb";
 
 /// Everything a result depends on, by name. Kept with the result, so two
 /// recipes can be compared to say what changed.
@@ -200,35 +200,48 @@ pub fn recipes(project: &Project, data: &Data, store: &Store) -> io::Result<Reci
     let mut recipes = BTreeMap::new();
     // Inputs come before the nodes that read them.
     for node in &project.nodes {
-        let unknown = |reason| Unknown {
-            node: node.name.clone(),
-            reason,
-        };
-        let recipe = match &node.kind {
-            Kind::Data(_) => data.recipe(&node.name).cloned().map_err(unknown),
-            Kind::Sql { .. } => {
-                let code = blake3::hash(project.code[&node.name].text.as_bytes());
-                let recipe = Recipe::new([
-                    ("kind", "sql".to_owned()),
-                    ("duckdb", project.duckdb_version.clone()),
-                    ("code", code.to_string()),
-                ]);
-                with_inputs(recipe, project, node, &recipes, store)?
-            }
-            Kind::Command(command) => match self::command(&project.folder, command, data) {
-                Ok(mut recipe) => {
-                    let joins = |kind: &Type| *kind == Type::Table;
-                    if command.for_each.is_some() && command.outputs().values().any(joins) {
-                        recipe.add(JOINED_BY, project.duckdb_version.clone());
-                    }
-                    with_inputs(recipe, project, node, &recipes, store)?
-                }
-                Err(reason) => Err(unknown(reason)),
-            },
-        };
+        let recipe = of_node(project, node, data, store, &recipes, &|_| false)?;
         recipes.insert(node.name.clone(), recipe);
     }
     Ok(recipes)
+}
+
+/// The recipe of one node. `known` has those of its inputs. An input for which
+/// `is_open` is true has no result yet, and is left out.
+pub(crate) fn of_node(
+    project: &Project,
+    node: &Node,
+    data: &Data,
+    store: &Store,
+    known: &Recipes,
+    is_open: &dyn Fn(&str) -> bool,
+) -> io::Result<Result<Recipe, Unknown>> {
+    let unknown = |reason| Unknown {
+        node: node.name.clone(),
+        reason,
+    };
+    match &node.kind {
+        Kind::Data(_) => Ok(data.recipe(&node.name).cloned().map_err(unknown)),
+        Kind::Sql { .. } => {
+            let code = blake3::hash(project.code[&node.name].text.as_bytes());
+            let recipe = Recipe::new([
+                ("kind", "sql".to_owned()),
+                ("duckdb", project.duckdb_version.clone()),
+                ("code", code.to_string()),
+            ]);
+            with_inputs(recipe, project, node, known, store, is_open)
+        }
+        Kind::Command(command) => match self::command(&project.folder, command, data) {
+            Ok(mut recipe) => {
+                let joins = |kind: &Type| *kind == Type::Table;
+                if command.for_each.is_some() && command.outputs().values().any(joins) {
+                    recipe.add(JOINED_BY, project.duckdb_version.clone());
+                }
+                with_inputs(recipe, project, node, known, store, is_open)
+            }
+            Err(reason) => Ok(Err(unknown(reason))),
+        },
+    }
 }
 
 pub(crate) fn is_remote(location: &str) -> bool {
@@ -366,6 +379,7 @@ fn with_inputs(
     node: &Node,
     known: &Recipes,
     store: &Store,
+    is_open: &dyn Fn(&str) -> bool,
 ) -> io::Result<Result<Recipe, Unknown>> {
     for input in &node.inputs {
         let key = match &known[&input.node] {
@@ -377,7 +391,8 @@ fn with_inputs(
         if project.data_location(input).is_none() {
             recipe.made_by.insert(input.name.clone(), key.to_string());
         }
-        if can_differ(project, input) {
+        let is_open = is_open(&input.name);
+        if can_differ(project, &input.node) && !is_open {
             // The key does not settle what this input contains, but its result does.
             let saved = store.get(&key)?;
             let Some(result) = saved.as_ref().and_then(|saved| saved.results.get(output)) else {
@@ -390,7 +405,9 @@ fn with_inputs(
             // different ways.
             value = format!("{}: {}", String::from(kind.clone()), result.identity);
         }
-        recipe.add(&format!("input {}", input.name), value);
+        if !is_open {
+            recipe.add(&format!("input {}", input.name), value);
+        }
         let is_remote = project.data_location(input).is_some_and(is_remote);
         if matches!(&node.kind, Kind::Command(command) if is_remote || command.converts(&input.name, kind))
         {
@@ -410,13 +427,13 @@ fn with_inputs(
 
 /// Whether running the same step again can give something else. Nobody can tell
 /// for a command, and many write the time into their results.
-fn can_differ(project: &Project, input: &Input) -> bool {
+pub(crate) fn can_differ(project: &Project, step: &str) -> bool {
     let varies = |code: &crate::project::Code| !code.varies.is_empty();
-    project.code.get(&input.node).is_some_and(varies)
+    project.code.get(step).is_some_and(varies)
         || project
             .nodes
             .iter()
-            .any(|node| node.name == input.node && matches!(node.kind, Kind::Command(_)))
+            .any(|node| node.name == step && matches!(node.kind, Kind::Command(_)))
 }
 
 #[cfg(test)]

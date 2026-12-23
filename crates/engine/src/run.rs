@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 
 use serde::{Deserialize, Serialize};
@@ -44,6 +45,8 @@ pub struct Job {
     pub format: Format,
     /// A folder for data that does not fit in memory.
     pub spill: PathBuf,
+    /// How many jobs may have to share the memory of the computer.
+    pub sharing: usize,
 }
 
 /// SQL without a result of its own.
@@ -109,18 +112,44 @@ impl Failure {
     }
 }
 
+/// What every step of a run has in common.
+#[derive(Clone, Copy)]
+pub struct Context<'a> {
+    pub project: &'a Project,
+    /// From before the run.
+    pub data: &'a Data,
+    pub store: &'a Store,
+    pub engine: &'a dyn Engine,
+    pub stop: &'a AtomicBool,
+}
+
+/// What a step used that its result does not show. Filled in on the way, so
+/// that it is also there after a failure.
+#[derive(Debug, Default)]
+pub struct Used {
+    /// The keys of the results for single files, in a step with `for_each`.
+    pub(crate) items: Mutex<Vec<String>>,
+    /// The id of its Python packages.
+    pub(crate) packages: Mutex<Option<String>>,
+}
+
 /// Runs one node and saves its results under its recipe. The results of its
-/// inputs must be saved already, except of those that run inside it. `data` and
-/// `recipes` are from before the run.
+/// inputs must be saved already, except of those that run inside it. `sharing`
+/// is how many steps may run at the same time as this one, with itself.
 pub fn node(
-    project: &Project,
+    context: &Context<'_>,
     node: &Node,
-    data: &Data,
     recipes: &Recipes,
-    store: &Store,
-    engine: &dyn Engine,
-    stop: &AtomicBool,
+    sharing: usize,
+    used: &Used,
 ) -> Result<Saved, Problem> {
+    let Context {
+        project,
+        data,
+        store,
+        engine,
+        stop,
+    } = *context;
     let problem =
         |message: String| Problem::new(FILE, node.line, format!("node `{}`: {message}", node.name));
     let recipe = recipe_of(recipes, &node.name).map_err(problem)?;
@@ -133,8 +162,13 @@ pub fn node(
         store,
         engine,
         stop,
+        sharing,
+        used,
     };
     let mut draft = run.draft().map_err(problem)?;
+    store
+        .forget_log(&node.name)
+        .map_err(|error| problem(format!("could not write to `.cakrawala`: {error}")))?;
     match &node.kind {
         Kind::Sql { path, .. } => run.sql(path, &draft)?,
         Kind::Command(command) => match &command.for_each {
@@ -142,8 +176,10 @@ pub fn node(
             None => {
                 let given = run.given(command, None, &draft).map_err(problem)?;
                 let saved = run.saved_inputs(None).map_err(problem)?;
-                run.command(command, given, &saved, &draft)
-                    .map_err(problem)?;
+                let ended = run.command(command, given, &saved, &draft);
+                // Without it, everything else still works.
+                let _ = store.keep_log(&node.name, &draft.file("log"));
+                ended.map_err(problem)?;
                 run.nothing_changed().map_err(problem)?;
             }
         },
@@ -157,7 +193,7 @@ pub fn node(
         .map_err(|error| problem(format!("could not save the result: {error}")))
 }
 
-fn recipe_of<'a>(recipes: &'a Recipes, node: &str) -> Result<&'a Recipe, String> {
+pub(crate) fn recipe_of<'a>(recipes: &'a Recipes, node: &str) -> Result<&'a Recipe, String> {
     match recipes.get(node) {
         Some(Ok(recipe)) => Ok(recipe),
         Some(Err(unknown)) => Err(format!("`{}`: {}", unknown.node, unknown.reason)),
@@ -177,6 +213,8 @@ pub(crate) struct Run<'a> {
     pub store: &'a Store,
     pub engine: &'a dyn Engine,
     pub stop: &'a AtomicBool,
+    pub sharing: usize,
+    pub used: &'a Used,
 }
 
 impl<'a> Run<'a> {
@@ -194,6 +232,7 @@ impl<'a> Run<'a> {
             output: draft.result(OUTPUT, &Type::Table),
             format: Format::DuckDb,
             spill: draft.file("spill"),
+            sharing: self.sharing,
         };
         self.engine.run(&job, self.stop).map_err(|failure| {
             // The mistake can be in a step that runs inside this one.
@@ -310,6 +349,9 @@ impl<'a> Run<'a> {
         let packages = self.data.packages(&python.packages)?;
         if python::packages(folder, group, self.stop)? != *packages {
             return Err("the Python packages changed since the run started".to_owned());
+        }
+        if let Ok(mut used) = self.used.packages.lock() {
+            *used = Some(packages.id());
         }
         let place = self
             .store
@@ -541,6 +583,7 @@ impl<'a> Run<'a> {
                     _ => Format::Parquet,
                 },
                 spill: draft.file("spill"),
+                sharing: self.sharing,
             };
             return match self.engine.run(&job, self.stop) {
                 Ok(()) => Ok(output),
