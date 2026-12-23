@@ -21,6 +21,8 @@ ctrlc = { version = "3.5", features = ["termination"] }
 duckdb = "~1.20001.0"
 futures-util = { version = "0.3", default-features = false }
 jiff = "1.1"
+# The two locks of the sandbox. Linux only.
+landlock = "0.4.8"
 # The version that `process-wrap` has anyway.
 nix = { version = "0.32", features = ["signal"] }
 process-wrap = { version = "11.1", default-features = false, features = ["std", "job-object", "kill-on-drop", "creation-flags"] }
@@ -31,6 +33,7 @@ rusqlite = { version = "0.44", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
 # Checks certificates the way the system does it, because companies have their own.
 rustls-platform-verifier = "0.7"
+seccompiler = "0.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"

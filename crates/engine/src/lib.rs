@@ -25,6 +25,7 @@ mod python;
 pub mod recipe;
 mod remote;
 pub mod run;
+pub mod sandbox;
 pub mod span;
 mod sql;
 pub mod status;

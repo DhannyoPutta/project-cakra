@@ -1,0 +1,355 @@
+//! Programs in the sandbox: what they cannot reach, and that normal work goes on.
+//! Every attempt to get out is also made without the locks. There it has to work,
+//! or being refused would prove nothing.
+#![cfg(target_os = "linux")]
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
+use std::fs::File;
+use std::io::{BufRead, BufReader};
+use std::os::fd::AsRawFd;
+use std::path::Path;
+use std::process::{Child, Command, Output, Stdio};
+
+use cakrawala_engine::sandbox::{Access, Allowed, Sandbox, Walls};
+
+mod common;
+
+use common::PROGRAM;
+
+/// Walls 1 and 2 on this Linux.
+fn two_walls() -> Walls {
+    Walls {
+        signals: true,
+        view: Err("not wanted in this test".to_owned()),
+    }
+}
+
+fn command(walls: Walls, access: &Access, program: &str, arguments: &[&str]) -> Command {
+    let arguments: Vec<OsString> = arguments.iter().map(Into::into).collect();
+    let sandbox = Sandbox::new(PROGRAM.into(), walls);
+    let (program, arguments) = sandbox.start(access, Path::new(program), &arguments);
+    let mut command = Command::new(program);
+    command.args(arguments).stdin(Stdio::null());
+    command
+}
+
+fn text(bytes: &[u8]) -> &str {
+    std::str::from_utf8(bytes).expect("text")
+}
+
+fn errors(output: &Output) -> &str {
+    text(&output.stderr)
+}
+
+#[test]
+fn an_empty_list_means_that_nothing_is_allowed() {
+    let folder = tempfile::tempdir().expect("folder");
+    let decoy = folder.path().join("decoy");
+    std::fs::write(&decoy, "a secret").expect("write");
+    let decoy = decoy.to_str().expect("text");
+
+    let cat = |access: &Access| {
+        let mut command = command(two_walls(), access, "/bin/cat", &[decoy]);
+        command.output().expect("start")
+    };
+    assert_eq!(text(&cat(&Access::Everything).stdout), "a secret");
+    let locked = cat(&Access::Only(Allowed::default()));
+    assert_eq!(text(&locked.stdout), "");
+    assert!(errors(&locked).contains("Permission denied"), "{locked:?}");
+    let allowed = cat(&Access::Only(Allowed {
+        read: vec![decoy.into()],
+        ..Allowed::default()
+    }));
+    assert_eq!(text(&allowed.stdout), "a secret", "{allowed:?}");
+}
+
+/// The Python of the system, because that is always allowed.
+const PYTHON: &str = "/usr/bin/python3";
+
+/// What should close an attempt.
+#[derive(Clone, Copy, PartialEq)]
+enum By {
+    /// Walls 1 and 2, on every Linux with a sandbox.
+    Always,
+    /// The same, unless the program may use the network.
+    NoNetwork,
+    /// Only Linux 6.12 and newer.
+    Signals,
+    /// Only the own view.
+    View,
+}
+
+/// All that `escape.py` tries. The last word says whether it works on every
+/// Linux without locks. The others were left out of the computer's Linux, or
+/// closed for everyone.
+const ATTEMPTS: &[(&str, By, bool)] = &[
+    ("file: read a secret", By::Always, true),
+    ("file: open the folder .ssh", By::Always, true),
+    ("file: list the home folder", By::Always, true),
+    ("file: a secret through a link", By::Always, true),
+    ("file: a secret through a hard link", By::Always, true),
+    (
+        "file: a secret through the root of another program",
+        By::Always,
+        true,
+    ),
+    (
+        "file: a secret through a program it starts",
+        By::Always,
+        true,
+    ),
+    ("file: a secret that was left open", By::Always, true),
+    ("file: the size of a secret", By::View, true),
+    ("file: change the code of the project", By::Always, true),
+    ("file: change an installed package", By::Always, true),
+    ("file: change something it may read", By::Always, true),
+    ("file: put a link into the result", By::Always, true),
+    ("file: change the rights of a secret", By::View, true),
+    ("file: change the date of a secret", By::View, true),
+    ("net: TCP", By::NoNetwork, true),
+    ("net: UDP", By::NoNetwork, true),
+    ("net: listen", By::NoNetwork, true),
+    ("net: netlink", By::NoNetwork, true),
+    ("net: Unix socket", By::Always, true),
+    ("net: Unix socket in a folder it may read", By::Always, true),
+    ("net: Unix socket without a file", By::Always, true),
+    ("net: Unix datagram", By::Always, true),
+    ("net: vsock, to Windows from WSL", By::Always, false),
+    ("net: io_uring", By::Always, false),
+    ("net: UDP by its second number", By::Always, false),
+    ("wsl: start a Windows program", By::Always, false),
+    ("program: send a signal", By::Signals, true),
+    ("program: read its environment", By::Always, true),
+    ("program: which files it has open", By::Always, true),
+    ("program: change its limits", By::Always, true),
+    ("program: its shared memory", By::View, true),
+    ("program: its old kind of shared memory", By::Always, true),
+    ("kernel: the store for passwords", By::Always, false),
+    ("kernel: a new user namespace", By::Always, false),
+    (
+        "group: leave it, to stay when the step ends",
+        By::Always,
+        true,
+    ),
+];
+
+/// The rest of the computer, as far as a program could attack it.
+struct Outside {
+    folder: tempfile::TempDir,
+    program: Child,
+    places: serde_json::Value,
+}
+
+impl Outside {
+    fn new() -> Self {
+        let folder = tempfile::tempdir().expect("folder");
+        let mut program = Command::new(PYTHON)
+            .args(["-c", include_str!("sandbox/outside.py")])
+            .arg(folder.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("these tests need /usr/bin/python3");
+        let mut line = String::new();
+        BufReader::new(program.stdout.take().expect("output"))
+            .read_line(&mut line)
+            .expect("read");
+        let places = serde_json::from_str(&line).expect("places");
+        Self {
+            folder,
+            program,
+            places,
+        }
+    }
+
+    /// Lets `escape.py` try everything.
+    fn attack(&self, walls: Walls, network: Option<bool>) -> BTreeMap<String, String> {
+        let fresh = |name: &str| {
+            let place = self.folder.path().join(name);
+            std::fs::remove_dir_all(&place).expect("remove");
+            std::fs::create_dir(&place).expect("create");
+            place
+        };
+        let (out, temporary) = (fresh("out"), fresh("temporary"));
+        let script = self.folder.path().join("escape.py");
+        std::fs::write(&script, include_str!("sandbox/escape.py")).expect("write");
+        let access = match network {
+            None => Access::Everything,
+            Some(network) => Access::Only(Allowed {
+                read: vec![script.clone(), self.folder.path().join("given")],
+                write: vec![out.clone()],
+                temporary: vec![temporary.clone()],
+                network,
+                ..Allowed::default()
+            }),
+        };
+        // Without the usual flag, so that the program gets it as well.
+        let key = File::open(self.places["key"].as_str().expect("path")).expect("open");
+        let left_open = nix::unistd::dup(&key).expect("a second one");
+        let mut places = self.places.clone();
+        places["left_open"] = left_open.as_raw_fd().into();
+        places["out"] = out.to_str().into();
+        places["temporary"] = temporary.to_str().into();
+
+        let script = script.to_str().expect("text");
+        let done = command(walls, &access, PYTHON, &[script, &places.to_string()])
+            .output()
+            .expect("start");
+        assert!(done.status.success(), "{}", errors(&done));
+        serde_json::from_slice(&done.stdout).expect("results")
+    }
+}
+
+impl Drop for Outside {
+    fn drop(&mut self) {
+        // It tidies up when its input closes.
+        drop(self.program.stdin.take());
+        let _ = self.program.wait();
+    }
+}
+
+fn nothing_gets_out(walls: &Walls) {
+    let outside = Outside::new();
+    let free = outside.attack(walls.clone(), None);
+    let names: Vec<&str> = ATTEMPTS.iter().map(|(name, ..)| *name).collect();
+    assert_eq!(BTreeSet::from_iter(names).len(), free.len(), "{free:#?}");
+    let mut wrong = Vec::new();
+    for (name, _, everywhere) in ATTEMPTS {
+        if free[*name] != "open" {
+            println!("not tested, because it never works here: {name}");
+            if *everywhere {
+                wrong.push(format!("without locks: {name}: {}", free[*name]));
+            }
+        }
+    }
+    for network in [false, true] {
+        let locked = outside.attack(walls.clone(), Some(network));
+        for (name, by, _) in ATTEMPTS {
+            let is_closed = match by {
+                By::Always => true,
+                By::NoNetwork => !network,
+                By::Signals => walls.signals,
+                By::View => walls.view.is_ok(),
+            };
+            let is_open = locked[*name] == "open";
+            if is_open == is_closed && free[*name] == "open" {
+                wrong.push(format!("network {network}: {name}: {}", locked[*name]));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn nothing_gets_out_of_two_walls() {
+    nothing_gets_out(&two_walls());
+}
+
+/// Leaves out what Linux 6.2 cannot do. An imitation, and not an old Linux.
+#[test]
+fn nothing_but_signals_gets_out_on_an_older_linux() {
+    nothing_gets_out(&Walls {
+        signals: false,
+        ..two_walls()
+    });
+}
+
+/// Runs `/bin/echo` with one path allowed, and expects that it does not start.
+fn refused(allowed: Allowed) -> String {
+    let done = command(two_walls(), &Access::Only(allowed), "/bin/echo", &["ran"])
+        .output()
+        .expect("start");
+    assert_eq!(text(&done.stdout), "");
+    assert_eq!(done.status.code(), Some(126));
+    errors(&done).to_owned()
+}
+
+#[test]
+fn a_path_that_was_promised_has_to_be_there() {
+    let folder = tempfile::tempdir().expect("folder");
+    let missing = folder.path().join("missing");
+    let expected = format!(
+        "not started: `{}`: No such file or directory (os error 2)\n",
+        missing.display()
+    );
+    let one = || vec![missing.clone()];
+    let nothing = Allowed::default;
+    for allowed in [
+        Allowed {
+            read: one(),
+            ..nothing()
+        },
+        Allowed {
+            list: one(),
+            ..nothing()
+        },
+        Allowed {
+            write: one(),
+            ..nothing()
+        },
+        Allowed {
+            temporary: one(),
+            ..nothing()
+        },
+    ] {
+        assert_eq!(refused(allowed), expected);
+    }
+}
+
+#[test]
+fn a_link_is_not_followed_to_another_place() {
+    let folder = tempfile::tempdir().expect("folder");
+    std::fs::create_dir_all(folder.path().join("home/.ssh")).expect("create");
+    let link = folder.path().join("data");
+    std::os::unix::fs::symlink(folder.path().join("home"), &link).expect("link");
+    for path in [
+        link.clone(),
+        link.join(".ssh"),
+        folder.path().join("home/.."),
+    ] {
+        let read = vec![path.clone()];
+        let message = refused(Allowed {
+            read,
+            ..Allowed::default()
+        });
+        let expected = format!(
+            "not started: `{}` is not the real path of a file\n",
+            path.display()
+        );
+        assert_eq!(message, expected);
+    }
+}
+
+#[test]
+fn results_go_into_folders_only() {
+    let folder = tempfile::tempdir().expect("folder");
+    let file = folder.path().join("file");
+    std::fs::write(&file, "").expect("write");
+    let message = refused(Allowed {
+        write: vec![file.clone()],
+        ..Allowed::default()
+    });
+    assert_eq!(
+        message,
+        format!("not started: `{}` is not a folder\n", file.display())
+    );
+}
+
+/// Names in a project can come from a stranger.
+#[test]
+fn a_path_is_never_taken_for_a_permission() {
+    assert_eq!(
+        refused(Allowed {
+            read: vec!["--network".into()],
+            ..Allowed::default()
+        }),
+        "not started: `--network`: No such file or directory (os error 2)\n"
+    );
+    // Nor is an argument of the program.
+    let arguments = ["--", "--network", "--read", "a b"];
+    let access = Access::Only(Allowed::default());
+    let done = command(two_walls(), &access, "/bin/echo", &arguments).output();
+    let done = done.expect("start");
+    assert_eq!(text(&done.stdout), "-- --network --read a b\n");
+}

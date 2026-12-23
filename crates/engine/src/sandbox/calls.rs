@@ -1,0 +1,182 @@
+//! Wall 2, seccomp: the requests that Linux refuses to a program. They cover
+//! what wall 1 does not see, above all connections.
+
+use std::collections::BTreeMap;
+use std::error::Error;
+
+use nix::libc;
+use seccompiler::SeccompCmpArgLen::{Dword, Qword};
+use seccompiler::{
+    BackendError, BpfProgram, SeccompAction, SeccompCmpOp as Op, SeccompCondition as If,
+    SeccompFilter, SeccompRule, TargetArch, sock_filter,
+};
+
+/// Always refused.
+const REFUSED: &[libc::c_long] = &[
+    // Other programs and their memory.
+    libc::SYS_ptrace,
+    libc::SYS_process_vm_readv,
+    libc::SYS_process_vm_writev,
+    libc::SYS_pidfd_getfd,
+    libc::SYS_kcmp,
+    // Passwords that Linux keeps for the user.
+    libc::SYS_keyctl,
+    libc::SYS_add_key,
+    libc::SYS_request_key,
+    // Old ways to share memory and messages between any two programs.
+    libc::SYS_shmget,
+    libc::SYS_shmat,
+    libc::SYS_shmctl,
+    libc::SYS_semget,
+    libc::SYS_semctl,
+    libc::SYS_semop,
+    libc::SYS_semtimedop,
+    libc::SYS_msgget,
+    libc::SYS_msgsnd,
+    libc::SYS_msgrcv,
+    libc::SYS_msgctl,
+    libc::SYS_mq_open,
+    libc::SYS_mq_unlink,
+    // Leaving the group of programs that Cakrawala stops when the step ends.
+    libc::SYS_setsid,
+    libc::SYS_setpgid,
+    // Another view of the files, in which wall 1 could be avoided.
+    libc::SYS_unshare,
+    libc::SYS_setns,
+    libc::SYS_mount,
+    libc::SYS_umount2,
+    libc::SYS_pivot_root,
+    libc::SYS_chroot,
+    libc::SYS_open_tree,
+    libc::SYS_move_mount,
+    libc::SYS_fsopen,
+    libc::SYS_fsconfig,
+    libc::SYS_fsmount,
+    libc::SYS_fspick,
+    libc::SYS_mount_setattr,
+    libc::SYS_open_by_handle_at,
+    // Parts of the kernel that data science does not need and attacks like.
+    libc::SYS_bpf,
+    libc::SYS_perf_event_open,
+    libc::SYS_userfaultfd,
+    // Only root can do these, but Cakrawala can be started by root.
+    libc::SYS_init_module,
+    libc::SYS_finit_module,
+    libc::SYS_delete_module,
+    libc::SYS_kexec_load,
+    libc::SYS_reboot,
+    libc::SYS_swapon,
+    libc::SYS_swapoff,
+];
+
+/// These "do not exist", so that programs use an older way, which the rules can
+/// see. `io_uring` can open a socket without asking for one.
+const ABSENT: &[libc::c_long] = &[
+    libc::SYS_clone3,
+    libc::SYS_io_uring_setup,
+    libc::SYS_io_uring_enter,
+    libc::SYS_io_uring_register,
+];
+
+/// New namespaces give a program powers to attack the kernel with.
+const NAMESPACES: &[libc::c_int] = &[
+    libc::CLONE_NEWUSER,
+    libc::CLONE_NEWNS,
+    libc::CLONE_NEWNET,
+    libc::CLONE_NEWPID,
+    libc::CLONE_NEWIPC,
+    libc::CLONE_NEWUTS,
+    libc::CLONE_NEWCGROUP,
+];
+
+/// From now on for this process and everything it becomes or starts.
+pub(super) fn limit(network: bool) -> Result<(), Box<dyn Error>> {
+    refuse_second_numbers()?;
+    let absent = ABSENT.iter().map(|call| (*call, Vec::new())).collect();
+    apply(absent, libc::ENOSYS)?;
+    apply(refused(network)?, libc::EPERM)
+}
+
+type Rules = BTreeMap<libc::c_long, Vec<SeccompRule>>;
+
+/// A call is refused if one of its rules fits, or if it has none.
+fn refused(network: bool) -> Result<Rules, Box<dyn Error>> {
+    let mut rules: Rules = REFUSED.iter().map(|call| (*call, Vec::new())).collect();
+    let is = |argument, op, value: libc::c_int| {
+        If::new(argument, Dword, op, u64::from(value.cast_unsigned()))
+    };
+
+    // With permission only the internet, because behind a Unix socket sits for
+    // example Docker, and whoever reaches Docker can become root.
+    let families: &[libc::c_int] = match network {
+        true => &[libc::AF_INET, libc::AF_INET6, libc::AF_NETLINK],
+        false => &[],
+    };
+    let others: Vec<If> = families
+        .iter()
+        .map(|family| is(0, Op::Ne, *family))
+        .collect::<Result<_, _>>()?;
+    let sockets = match others.is_empty() {
+        true => Vec::new(),
+        false => vec![SeccompRule::new(others)?],
+    };
+    rules.insert(libc::SYS_socket, sockets);
+
+    // Two ends that are connected to each other, which programs use inside
+    // themselves. The datagram kind can still be pointed at somebody else.
+    let pairs = [
+        is(0, Op::Ne, libc::AF_UNIX),
+        is(1, Op::MaskedEq(0xf), libc::SOCK_DGRAM),
+        is(1, Op::MaskedEq(0xf), libc::SOCK_RAW),
+    ];
+    rules.insert(libc::SYS_socketpair, any_of(pairs)?);
+
+    let namespaces = NAMESPACES.iter().map(|kind| {
+        let bit = u64::from(kind.cast_unsigned());
+        If::new(0, Dword, Op::MaskedEq(bit), bit)
+    });
+    rules.insert(libc::SYS_clone, any_of(namespaces)?);
+
+    // New limits for another program, for example for its time on the processor.
+    let limits = vec![If::new(0, Dword, Op::Ne, 0)?, If::new(2, Qword, Op::Ne, 0)?];
+    rules.insert(libc::SYS_prlimit64, vec![SeccompRule::new(limits)?]);
+    Ok(rules)
+}
+
+fn any_of(
+    conditions: impl IntoIterator<Item = Result<If, BackendError>>,
+) -> Result<Vec<SeccompRule>, BackendError> {
+    let rules = conditions.into_iter();
+    rules
+        .map(|condition| SeccompRule::new(vec![condition?]))
+        .collect()
+}
+
+fn apply(rules: Rules, answer: libc::c_int) -> Result<(), Box<dyn Error>> {
+    let filter = SeccompFilter::new(
+        rules,
+        SeccompAction::Allow,
+        SeccompAction::Errno(answer.cast_unsigned()),
+        TargetArch::try_from(std::env::consts::ARCH)?,
+    )?;
+    let program: BpfProgram = filter.try_into()?;
+    Ok(seccompiler::apply_filter(&program)?)
+}
+
+/// On x86-64 every request also exists under a second number, the "x32" one.
+/// `seccompiler` does not look at those, so without this all of them were open.
+fn refuse_second_numbers() -> Result<(), Box<dyn Error>> {
+    if cfg!(target_arch = "x86_64") {
+        let step = |code, jt, jf, k| sock_filter { code, jt, jf, k };
+        let program: BpfProgram = vec![
+            // Load the number. Is it one of those? Then it does not exist.
+            step(0x20, 0, 0, 0),
+            step(0x35, 0, 1, 0x4000_0000),
+            step(0x06, 0, 0, 0x0005_0000 | libc::ENOSYS.cast_unsigned()),
+            // Otherwise the other rules decide.
+            step(0x06, 0, 0, 0x7fff_0000),
+        ];
+        seccompiler::apply_filter(&program)?;
+    }
+    Ok(())
+}

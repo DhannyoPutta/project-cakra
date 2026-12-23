@@ -7,6 +7,7 @@ mod run;
 mod show;
 mod status;
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -14,6 +15,7 @@ use cakrawala_engine::command::Type;
 use cakrawala_engine::duck::{self, Duck};
 use cakrawala_engine::minder;
 use cakrawala_engine::project::{self, Input, Kind, Project};
+use cakrawala_engine::sandbox;
 use clap::{Parser, Subcommand};
 
 use show::{count, plain};
@@ -93,6 +95,12 @@ enum Command {
     /// Ends the programs of steps if Cakrawala crashes
     #[command(hide = true)]
     Minder,
+    /// Locks itself in and then becomes the program of a step
+    #[command(hide = true)]
+    Sandbox {
+        #[arg(last = true)]
+        words: Vec<OsString>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -121,6 +129,7 @@ fn main() -> ExitCode {
         Command::Doctor => doctor(),
         Command::Worker => return duck::worker::main(),
         Command::Minder => return minder::main(),
+        Command::Sandbox { words } => return sandbox::main(words),
     };
     if healthy {
         ExitCode::SUCCESS

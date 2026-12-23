@@ -1,0 +1,195 @@
+//! Locks this process in, on Linux.
+
+use std::convert::Infallible;
+use std::fs;
+use std::io;
+use std::os::fd::{AsFd, BorrowedFd};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use landlock::{
+    ABI, Access as _, AccessFs, AccessNet, BitFlags, CompatLevel, Compatible, PathBeneath, PathFd,
+    Ruleset, RulesetAttr, RulesetCreated, RulesetCreatedAttr, RulesetError, RulesetStatus, Scope,
+};
+use nix::sys::stat::{SFlag, fstat};
+
+use super::{Allowed, Order, calls};
+
+/// The system's own programs, libraries and settings, which every program needs
+/// to start at all. None of it belongs to the user. What is missing is skipped.
+const SYSTEM: &[&str] = &[
+    "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/opt", "/etc",
+];
+/// About the computer and its programs. DuckDB and joblib do not work without the
+/// whole of `/proc`. Linux itself keeps the memory and settings in it closed.
+const ABOUT: &[&str] = &[
+    "/proc",
+    "/sys/devices/system",
+    "/sys/fs/cgroup",
+    "/sys/kernel/mm",
+];
+const DEVICES: &[&str] = &[
+    "/dev/null",
+    "/dev/zero",
+    "/dev/full",
+    "/dev/random",
+    "/dev/urandom",
+];
+/// `multiprocessing` keeps its locks here.
+const SHARED_MEMORY: &str = "/dev/shm";
+/// How the devices of graphics cards begin. `dxg` is the one inside WSL.
+const GPUS: &[&str] = &["nvidia", "dri", "kfd", "dxg"];
+/// Where to ask for the address of a website. Often a link to a place that is not
+/// in `SYSTEM`.
+const NAME_SERVERS: &str = "/etc/resolv.conf";
+
+/// The oldest Linux with a sandbox is 6.2.
+const OLDEST: ABI = ABI::V3;
+/// From Linux 6.12 on, signals are limited too.
+const WITH_SIGNALS: ABI = ABI::V6;
+
+pub(super) fn become_program(order: &Order) -> Result<Infallible, String> {
+    lock(order)?;
+    let (program, arguments) = order.program.split_first().ok_or("there is no program")?;
+    let error = Command::new(program).args(arguments).exec();
+    Err(format!(
+        "could not start `{}` inside its sandbox: {error}",
+        program.display()
+    ))
+}
+
+/// Has to work completely or not at all.
+fn lock(order: &Order) -> Result<(), String> {
+    order.allowed.paths().try_for_each(check)?;
+    close_leftovers().map_err(|error| format!("could not close open files: {error}"))?;
+    limit_files(&order.allowed, order.signals)
+        .map_err(|error| format!("this Linux cannot limit which files a program opens: {error}"))?;
+    calls::limit(order.allowed.network)
+        .map_err(|error| format!("this Linux cannot limit what a program asks for: {error}"))
+}
+
+/// A link could lead somewhere else than when the user was asked.
+fn check((word, path): (&str, &PathBuf)) -> Result<(), String> {
+    let shown = path.display();
+    let real = fs::canonicalize(path).map_err(|error| format!("`{shown}`: {error}"))?;
+    if real != *path {
+        return Err(format!("`{shown}` is not the real path of a file"));
+    }
+    if word != "--read" && !real.is_dir() {
+        return Err(format!("`{shown}` is not a folder"));
+    }
+    Ok(())
+}
+
+/// Files that whoever started us left open would stay open for the program.
+fn close_leftovers() -> io::Result<()> {
+    let open: Vec<i32> = fs::read_dir("/proc/self/fd")?
+        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
+        .filter(|number| *number > 2)
+        .collect();
+    for number in open {
+        // One of them is the list itself, which is closed already.
+        let _ = nix::unistd::close(number);
+    }
+    Ok(())
+}
+
+/// Wall 1, Landlock: which files, and no signals to programs outside.
+fn limit_files(allowed: &Allowed, signals: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let look = AccessFs::ReadFile | AccessFs::ReadDir;
+    let start = look | AccessFs::Execute;
+    let device = AccessFs::ReadFile | AccessFs::WriteFile;
+    let everything = AccessFs::from_all(WITH_SIGNALS);
+    let temporary = everything & !(AccessFs::MakeChar | AccessFs::MakeBlock | AccessFs::IoctlDev);
+    let result = temporary
+        & !(AccessFs::MakeSym | AccessFs::MakeSock | AccessFs::MakeFifo | AccessFs::Execute);
+
+    let abi = if signals { WITH_SIGNALS } else { OLDEST };
+    let mut ruleset = Ruleset::default()
+        // An error instead of a weaker lock.
+        .set_compatibility(CompatLevel::HardRequirement)
+        .handle_access(AccessFs::from_all(abi))?;
+    if signals {
+        ruleset = ruleset.scope(Scope::Signal | Scope::AbstractUnixSocket)?;
+        if !allowed.network {
+            // Wall 2 refuses these as well.
+            ruleset = ruleset.handle_access(AccessNet::from_all(abi))?;
+        }
+    }
+    let mut rules = Rules {
+        ruleset: ruleset.create()?,
+        known: AccessFs::from_all(abi),
+    };
+
+    rules.system(SYSTEM, start)?;
+    rules.system(ABOUT, look)?;
+    rules.system(DEVICES, device)?;
+    rules.system(&[SHARED_MEMORY], result)?;
+    if allowed.network {
+        rules.system(&[NAME_SERVERS], AccessFs::ReadFile.into())?;
+    }
+    if allowed.gpu {
+        rules.system(&gpus(), device | AccessFs::ReadDir | AccessFs::IoctlDev)?;
+    }
+    for (paths, access) in [
+        (&allowed.read, start),
+        (&allowed.list, AccessFs::ReadDir.into()),
+        (&allowed.write, result),
+        (&allowed.temporary, temporary),
+    ] {
+        for path in paths {
+            rules.add(PathFd::new(path)?, access)?;
+        }
+    }
+
+    let status = rules.ruleset.restrict_self()?;
+    if status.ruleset != RulesetStatus::FullyEnforced || !status.no_new_privs {
+        return Err("only a part of it works".into());
+    }
+    Ok(())
+}
+
+struct Rules {
+    ruleset: RulesetCreated,
+    /// What this version of Landlock can refuse. It accepts no rule about more.
+    known: BitFlags<AccessFs>,
+}
+
+impl Rules {
+    fn add(&mut self, place: impl AsFd, access: BitFlags<AccessFs>) -> Result<(), RulesetError> {
+        let mut access = access & self.known;
+        if !is(place.as_fd(), SFlag::S_IFDIR) {
+            access &= AccessFs::from_file(WITH_SIGNALS);
+        }
+        (&mut self.ruleset).add_rule(PathBeneath::new(place, access))?;
+        Ok(())
+    }
+
+    /// Skips what this system does not have.
+    fn system(
+        &mut self,
+        paths: &[impl AsRef<Path>],
+        access: BitFlags<AccessFs>,
+    ) -> Result<(), RulesetError> {
+        let mut there = paths.iter().filter_map(|path| PathFd::new(path).ok());
+        there.try_for_each(|place| self.add(place, access))
+    }
+}
+
+fn is(place: BorrowedFd, kind: SFlag) -> bool {
+    let found = fstat(place).map(|found| SFlag::from_bits_truncate(found.st_mode));
+    found.is_ok_and(|found| found & SFlag::S_IFMT == kind)
+}
+
+fn gpus() -> Vec<PathBuf> {
+    let is_gpu = |path: &PathBuf| {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        GPUS.iter().any(|gpu| name.starts_with(gpu))
+    };
+    let devices = fs::read_dir("/dev").into_iter().flatten();
+    devices
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(is_gpu)
+        .collect()
+}
