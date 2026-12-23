@@ -87,8 +87,9 @@ impl Project {
                 .and_then(|login| match login.brand == *brand {
                     true => Ok(login),
                     false => Err(Missing::Broken(format!(
-                        "your `{name}` is {}, but this project needs {brand}",
-                        login.brand
+                        "your `{name}` is {}, but this project needs {brand}. Give it another name in {FILE}, such as `{name}_{}`",
+                        login.brand,
+                        brand.word()
                     ))),
                 });
             (name.clone(), found)
@@ -98,7 +99,7 @@ impl Project {
 
     /// The login for a connection, or what the user has to do first.
     pub fn login(&self, connection: &str) -> Result<&Login, String> {
-        let command = format!("cakrawala connect {connection}");
+        let command = command(&format!("connect {connection}"), &self.folder);
         match self.logins.get(connection) {
             Some(Ok(login)) => Ok(login),
             Some(Err(Missing::NoVariable(name))) => Err(format!("{name} is not set")),
@@ -116,14 +117,32 @@ impl Project {
         known.filter(|(name, _)| !self.steps_of(name).is_empty())
     }
 
-    /// The databases whose steps cannot run yet, with those steps and why.
-    pub fn missing_logins(&self) -> Vec<(&str, Brand, Vec<&str>, &Missing)> {
+    /// The databases whose steps cannot run yet, with those steps and why. Only
+    /// for the steps that `targets` need. Without targets, for all.
+    pub fn missing_logins(&self, targets: &[String]) -> Vec<(&str, Brand, Vec<&str>, &Missing)> {
+        let needed = self.needed(targets);
         let missing = self.logins.iter().filter_map(|(name, login)| {
-            let steps = self.steps_of(name);
+            let mut steps = self.steps_of(name);
+            steps.retain(|step| needed.contains(step));
             let missing = login.as_ref().err().filter(|_| !steps.is_empty())?;
             Some((&name[..], self.connections[name], steps, missing))
         });
         missing.collect()
+    }
+
+    /// These nodes and all that come before them. Without targets, every node.
+    pub(crate) fn needed(&self, targets: &[String]) -> BTreeSet<&str> {
+        let is_target = |node: &Node| targets.is_empty() || targets.contains(&node.name);
+        let mut needed = BTreeSet::new();
+        // Inputs come before the nodes that read them.
+        for node in self.nodes.iter().rev() {
+            if is_target(node) || needed.contains(&node.name[..]) {
+                needed.insert(&node.name[..]);
+                needed.extend(node.inputs.iter().map(|input| &input.node[..]));
+                needed.extend(node.after.iter().map(|after| &after.node[..]));
+            }
+        }
+        needed
     }
 
     fn steps_of(&self, connection: &str) -> Vec<&str> {
@@ -168,6 +187,21 @@ pub struct RemoteCode {
     /// The file as it was checked, with every line ending as `\n`.
     pub text: String,
     pub read: database::Text,
+}
+
+/// A command to type, for the same project as now.
+pub fn command(words: &str, folder: &Path) -> String {
+    if folder == Path::new(".") {
+        return format!("cakrawala {words}");
+    }
+    let folder = folder.display().to_string();
+    let is_simple = |c: char| c.is_alphanumeric() || "_-./\\:~".contains(c);
+    let folder = match folder.chars().all(is_simple) {
+        true => folder,
+        false if cfg!(windows) => format!("\"{folder}\""),
+        false => format!("'{}'", folder.replace('\'', r"'\''")),
+    };
+    format!("cakrawala {words} {folder}")
 }
 
 /// Other data for this run, by the name of the data node.
@@ -917,4 +951,22 @@ fn in_run_order(nodes: Vec<Node>) -> Result<(Vec<Node>, usize), Problem> {
     let mut nodes = nodes;
     nodes.sort_by_key(|node| positions.get(&node.name).copied());
     Ok((nodes, depth))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_command_can_be_typed_as_shown() {
+        for (folder, expected) in [
+            (".", "cakrawala log x"),
+            ("../a-b/c_1.2", "cakrawala log x ../a-b/c_1.2"),
+            ("My Project", "cakrawala log x 'My Project'"),
+            ("it's", r"cakrawala log x 'it'\''s'"),
+            ("$HOME", "cakrawala log x '$HOME'"),
+        ] {
+            assert_eq!(command("log x", Path::new(folder)), expected);
+        }
+    }
 }

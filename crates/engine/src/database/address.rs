@@ -123,7 +123,7 @@ fn clickhouse(scheme: Option<&str>, host: &str, port: Option<u16>) -> Result<Str
         }
         Some(_) | None => {
             return Err(format!(
-                "the address of ClickHouse has to start with `https://`, for example `{right}://{host}:{suggested}`"
+                "the address of ClickHouse has to start with `{right}://`, for example `{right}://{host}:{suggested}`"
             ));
         }
     };

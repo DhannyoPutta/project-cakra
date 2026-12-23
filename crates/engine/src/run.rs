@@ -121,7 +121,11 @@ pub enum Source {
     /// A CSV file that we wrote, with the text columns `file` and `value`.
     Values(PathBuf),
     /// What a database sent, as in `database::Form::Csv`.
-    Typed(String, Vec<(String, String)>),
+    Typed {
+        file: String,
+        columns: Vec<(String, String)>,
+        longest: usize,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,6 +135,9 @@ pub struct Failure {
     pub offset: Option<usize>,
     /// Whose SQL that is, if it is one of the `steps`.
     pub step: Option<String>,
+    /// The user's login for a database is the reason, or one of its limits.
+    #[serde(default)]
+    pub is_login: bool,
 }
 
 impl Failure {
@@ -139,6 +146,14 @@ impl Failure {
             message: message.into(),
             offset: None,
             step: None,
+            is_login: false,
+        }
+    }
+
+    pub(crate) fn of_login(message: impl Into<String>) -> Self {
+        Self {
+            is_login: true,
+            ..Self::new(message)
         }
     }
 }

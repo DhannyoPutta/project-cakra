@@ -45,7 +45,6 @@ pub(super) fn look<'a>(project: &'a Project, stop: &AtomicBool) -> BTreeMap<&'a 
     all.into_iter().map(work).collect()
 }
 
-/// A step can read the same through several sources. The first one stands for all.
 fn ask(project: &Project, node: &Node, stop: &AtomicBool) -> Result<database::Amount, Unknown> {
     let Kind::Remote(remote) = &node.kind else {
         return Err(Unknown::Silent);
@@ -53,8 +52,7 @@ fn ask(project: &Project, node: &Node, stop: &AtomicBool) -> Result<database::Am
     let login = project.login(&remote.connection).map_err(Unknown::Broken)?;
     let broken = |failure: crate::run::Failure| Unknown::Broken(failure.message);
     let database = database::open(login).map_err(broken)?;
-    let node = node.with_sources(0);
-    let amount = run::estimate(project, &node, &*database, stop).map_err(broken)?;
+    let amount = run::estimate(project, node, &*database, stop).map_err(broken)?;
     amount.ok_or(Unknown::Silent)
 }
 

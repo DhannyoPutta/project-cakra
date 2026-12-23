@@ -65,7 +65,7 @@ fn start(steps: &[Step], threads: usize) -> Result<(Vec<DuckDbs>, Files), Failur
 }
 
 enum Task {
-    File(String, File),
+    File(String, Box<File>),
     Step(usize, Vec<Known>),
 }
 
@@ -192,7 +192,7 @@ impl<'a> Crew<'a> {
                 if let Need::File(name) = need
                     && let Some((name, file)) = state.files.remove_entry(name)
                 {
-                    return Some(Task::File(name, file));
+                    return Some(Task::File(name, Box::new(file)));
                 }
                 inputs.extend(state.get(need));
             }

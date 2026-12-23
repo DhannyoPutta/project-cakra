@@ -151,7 +151,7 @@ fn go() -> AtomicBool {
 
 fn ask(postgres: &Postgres, sql: &str) -> Result<(TempDir, Answer), Failure> {
     let folder = tempfile::tempdir().expect("a folder");
-    let answer = postgres.run(sql, folder.path(), &mut |_| {}, &go());
+    let answer = postgres.run(sql, folder.path(), &go());
     if answer.is_err() {
         let left = fs::read_dir(folder.path()).expect("a file").count();
         assert_eq!(left, 0, "a failed step leaves nothing behind");
@@ -168,7 +168,7 @@ fn refusal(postgres: &Postgres, sql: &str) -> Failure {
 
 /// Puts the answer into DuckDB as the table `answer`, the way a run does.
 fn in_duckdb(answer: &Answer) -> duckdb::Connection {
-    let Form::Csv(columns) = &answer.form else {
+    let Form::Csv { columns, .. } = &answer.form else {
         panic!("{answer:?}");
     };
     let columns: Vec<_> = columns
@@ -595,7 +595,7 @@ fn stopping_also_stops_the_server() {
         let stop = go();
         let folder = tempfile::tempdir().expect("a folder");
         std::thread::scope(|scope| {
-            let work = scope.spawn(|| postgres.run(sql, folder.path(), &mut |_| {}, &stop));
+            let work = scope.spawn(|| postgres.run(sql, folder.path(), &stop));
             std::thread::sleep(Duration::from_millis(700));
             assert!(!work.is_finished(), "{sql}");
             stop.store(true, Ordering::Relaxed);
@@ -612,13 +612,23 @@ fn stopping_also_stops_the_server() {
         assert_eq!(busy(), "0", "{sql}");
     }
 
+    // Nobody stops the work of a program that was killed, so the server looks.
+    let version = "SELECT current_setting('server_version_num')::int >= 140000
+                   AND version() ~ 'linux'";
+    if cluster.boss(version) == "t" {
+        let sql = "SELECT current_setting('client_connection_check_interval') AS a";
+        let (_folder, answer) = ask(&postgres, sql).expect("an answer");
+        let text = fs::read_to_string(&answer.file).expect("a file");
+        assert_eq!(text, "\"2s\"\n");
+    }
+
     let mut login = cluster.login("boss");
     login.limits.time = Duration::from_millis(500);
     let hasty = opened(&login);
     for sql in [endless, "SELECT no_limit() AS a"] {
         let begin = Instant::now();
         let message = refusal(&hasty, sql).message;
-        assert!(message.contains("time limit"), "{message}");
+        assert!(message.contains("longer than your limit"), "{message}");
         assert!(begin.elapsed() < Duration::from_secs(4), "{sql}");
         assert_eq!(busy(), "0", "{sql}");
     }
@@ -896,7 +906,7 @@ fn another_computer_needs_a_certificate_that_is_right() {
         let folder = tempfile::tempdir().expect("a folder");
         std::thread::scope(|scope| {
             let sql = "SELECT pg_sleep(60)::text AS a";
-            let work = scope.spawn(|| postgres.run(sql, folder.path(), &mut |_| {}, &stop));
+            let work = scope.spawn(|| postgres.run(sql, folder.path(), &stop));
             std::thread::sleep(Duration::from_millis(500));
             stop.store(true, Ordering::Relaxed);
             assert_eq!(

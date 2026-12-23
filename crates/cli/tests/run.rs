@@ -633,7 +633,11 @@ fn a_typed_file_is_read_as_it_was_written() {
         ("p", "DECIMAL(38, 2)"),
     ];
     let columns = columns.map(|(name, kind)| (name.to_owned(), kind.to_owned()));
-    let source = Source::Typed(file.display().to_string(), columns.to_vec());
+    let source = Source::Typed {
+        file: file.display().to_string(),
+        columns: columns.to_vec(),
+        longest: 3_000_100,
+    };
     let sql = "SELECT n, coalesce(replace(replace(CASE WHEN length(\"it's\") > 99
                       THEN length(\"it's\")::VARCHAR ELSE \"it's\" END, chr(13), 'R'), chr(10), 'N'), 'none') AS t,
                       coalesce(p::VARCHAR, 'none') AS p, typeof(p) AS kind FROM t";

@@ -146,7 +146,7 @@ fn request(stream: &mut impl Read) -> String {
 
 fn run(database: &dyn Database, sql: &str) -> (Result<Answer, Failure>, tempfile::TempDir) {
     let folder = tempfile::tempdir().expect("folder");
-    let result = database.run(sql, folder.path(), &mut |_| {}, &AtomicBool::new(false));
+    let result = database.run(sql, folder.path(), &AtomicBool::new(false));
     (result, folder)
 }
 
@@ -165,13 +165,11 @@ fn check_secret(text: &str) {
 fn a_query_is_sent_with_everything_it_needs() {
     let fake = Fake::new(vec![ok(COLUMNS), ok(PARQUET)]);
     let folder = tempfile::tempdir().expect("folder");
-    let mut progress = Vec::new();
     let answer = fake
         .open()
         .run(
             "SELECT a FROM t; -- )",
             folder.path(),
-            &mut |moved| progress.push(*moved),
             &AtomicBool::new(false),
         )
         .expect("request");
@@ -182,7 +180,6 @@ fn a_query_is_sent_with_everything_it_needs() {
         bytes: Some(70.0),
     };
     assert_eq!(answer.read, Some(read));
-    assert_eq!((progress.len(), progress[0].bytes), (1, 70.0));
 
     let requests = fake.requests();
     assert_eq!(requests.len(), 2);
@@ -332,7 +329,7 @@ fn stopping_ends_the_query_at_once() {
     let folder = tempfile::tempdir().expect("folder");
     let (result, waited) = thread::scope(|scope| {
         let work = scope.spawn(|| {
-            let result = database.run("SELECT 1", folder.path(), &mut |_| {}, &stop);
+            let result = database.run("SELECT 1", folder.path(), &stop);
             (result, Instant::now())
         });
         // Both requests are there, so the second one is waiting now.
@@ -380,6 +377,34 @@ fn a_server_that_never_answers_runs_into_the_time_limit() {
         .expect("the other side is gone");
 }
 
+/// Nobody wants to wait for as long as a real query may take.
+#[test]
+fn looking_at_a_silent_server_ends_early() {
+    let fake = Fake::new(vec![Do::Wait, Do::Wait]);
+    let database = ClickHouse {
+        server: Server::new(&fake.address, "sari", PASSWORD).expect("session"),
+        database: String::new(),
+        user: "sari".to_owned(),
+        limits: Limits::default(),
+        patience: Duration::ZERO,
+    };
+    let wait = database.look();
+    let left = wait.until - Instant::now();
+    assert!(left <= LOOK, "{left:?}");
+    let soon = Wait {
+        until: Instant::now() + Duration::from_millis(100),
+        ..wait
+    };
+    let query = Query::own("SELECT 1");
+    let stop = AtomicBool::new(false);
+    let failure = database.ask(query, &soon, &stop).expect_err("a failure");
+    assert!(
+        failure.message.contains("did not answer within 20 seconds"),
+        "{}",
+        failure.message
+    );
+}
+
 #[test]
 fn a_result_that_is_too_large_is_cut_off() {
     let fake = Fake::new(vec![ok(COLUMNS), Do::Flood]);
@@ -413,12 +438,7 @@ fn an_older_file_is_not_replaced() {
     let path = folder.path().join("answer.parquet");
     fs::write(&path, "older").expect("write");
     fake.open()
-        .run(
-            "SELECT 1",
-            folder.path(),
-            &mut |_| {},
-            &AtomicBool::new(false),
-        )
+        .run("SELECT 1", folder.path(), &AtomicBool::new(false))
         .expect_err("a failure");
     assert_eq!(fs::read_to_string(&path).expect("text"), "older");
 }
@@ -459,6 +479,46 @@ fn types_that_would_change_are_refused_before_the_query() {
     ] {
         assert_eq!(advice("a", kind), None, "{kind}");
     }
+}
+
+/// Servers before 24.12 write dates as numbers, and before 25.8 also names of an
+/// `Enum`.
+#[test]
+fn an_old_server_does_not_turn_dates_and_names_into_numbers() {
+    let all = "output_format_parquet_enum_as_byte_array\n\
+               output_format_parquet_date_as_uint16\n\
+               output_format_parquet_datetime_as_uint32\n";
+    let whole = [
+        ("Enum8('a' = 1)", "toString(`a`)"),
+        ("Nullable(Enum16('a' = 1))", "toString(`a`)"),
+        ("DateTime('UTC')", "toDateTime64(`a`, 0)"),
+        ("Date", "toDate32(`a`)"),
+    ];
+    let answers = |kind: &str, known: &str| {
+        let column = ok(format!("a\t{}\t\n", kind.replace('\'', "\\'")));
+        let fake = Fake::new(vec![column, ok(known), ok(PARQUET)]);
+        let (result, _folder) = run(&*fake.open(), "SELECT a FROM t");
+        (result, fake.requests())
+    };
+    for (kind, converted) in whole {
+        let (result, requests) = answers(kind, "");
+        result.expect("an answer");
+        let sent = format!("SELECT * REPLACE ({converted} AS `a`) FROM (\nSELECT a FROM t\n)");
+        assert!(requests[2].ends_with(&sent), "{}", requests[2]);
+
+        let (result, requests) = answers(kind, all);
+        result.expect("an answer");
+        assert!(requests[2].ends_with("SELECT * FROM (\nSELECT a FROM t\n)"));
+        for name in all.lines() {
+            let setting = format!("{name}={}", u8::from(name.contains("enum")));
+            assert!(requests[2].contains(&setting), "{}", requests[2]);
+        }
+    }
+    let (result, requests) = answers("Array(Date)", "");
+    let message = result.expect_err("a failure").message;
+    assert!(message.contains("too old"), "{message}");
+    assert!(message.contains("toString(`a`)"), "{message}");
+    assert_eq!(requests.len(), 2);
 }
 
 #[test]

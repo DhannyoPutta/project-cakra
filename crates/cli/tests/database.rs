@@ -219,6 +219,77 @@ fn the_same_answer_runs_nothing_after_it_and_is_kept_once() {
 }
 
 #[test]
+fn a_new_order_counts_if_the_step_asked_for_one() {
+    let server = Server::start("SELECT unnest([1, 2, 3])::INTEGER AS n");
+    let demo = demo(&server);
+    demo.write("sales.sql", "SELECT n FROM orders ORDER BY sold DESC");
+    approve(&demo);
+    assert_eq!(states(&demo), ["done", "done"]);
+    assert_eq!(states(&demo), ["done", "unchanged"]);
+    server.change(|mind| mind.table = "SELECT unnest([3, 1, 2])::INTEGER AS n".to_owned());
+    assert_eq!(states(&demo), ["done", "done"]);
+}
+
+/// Another step in the database reads one that has two possible sources.
+#[test]
+fn only_the_branch_that_ran_is_in_the_query() {
+    let server = Server::start("SELECT 1::INTEGER AS n");
+    let step = |name: &str, rest: &str| {
+        format!("[nodes.{name}]\ncode = \"{name}.sql\"\nconnection = \"shop\"\n{rest}\n")
+    };
+    let nodes = [
+        SHOP,
+        "[nodes.ask]\ncode = \"ask.sql\"\ngives = \"choice\"\n",
+        &step("a", "after = [\"ask.yes\"]"),
+        &step("b", "after = [\"ask.no\"]"),
+        &step("c", "inputs = { x = [\"a\", \"b\"] }"),
+        &step("d", "inputs = [\"c\"]"),
+    ]
+    .concat();
+    let demo = Demo::new(
+        &nodes,
+        &[
+            ("ask.sql", "SELECT false"),
+            ("a.sql", "SELECT 1 AS n FROM first"),
+            ("b.sql", "SELECT 2 AS n FROM second"),
+            ("c.sql", "SELECT n FROM x"),
+            ("d.sql", "SELECT n FROM c"),
+        ],
+    );
+    server.sign_in(&demo, Limits::default());
+    approve(&demo);
+    let ended = run(&demo);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    let ran = server.ran();
+    let last = ran.last().expect("a query");
+    assert!(last.contains("FROM second"), "{last}");
+    assert!(!last.contains("FROM first"), "{last}");
+}
+
+#[test]
+fn a_database_that_is_not_needed_is_not_missed() {
+    let server = Server::start("SELECT 1::INTEGER AS n");
+    let demo = demo(&server);
+    let head = "[project]\nname = \"demo\"\nformat = 1\n";
+    let own = "[nodes.own]\ncode = \"own.sql\"\n";
+    demo.write("cakrawala.toml", &format!("{head}{SHOP}{TWO}{own}"));
+    demo.write("own.sql", "SELECT 7 AS n");
+    approve(&demo);
+    let logins = Logins::new(demo.home.path());
+    std::fs::remove_file(logins.file()).expect("removed");
+    let ended = cakrawala(&demo, &["run", "--out", "own"], "", false);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    assert_eq!(ended.output, "n\n7\n");
+    let ended = cakrawala(&demo, &["run", "--out", "best"], "", false);
+    assert_eq!(ended.code, Some(1));
+    assert!(
+        ended.errors.contains("Nothing was run."),
+        "{}",
+        ended.errors
+    );
+}
+
+#[test]
 fn an_answer_is_kept_for_as_long_as_the_step_says() {
     let server = Server::start("SELECT 5::INTEGER AS n");
     let demo = demo(&server);
@@ -256,6 +327,10 @@ fn nothing_is_asked_before_the_user_agrees() {
     approve(&demo);
     let ended = cakrawala(&demo, &["preflight", "--all"], "", false);
     assert!(ended.output.contains("~1,000"), "{}", ended.output);
+    // Nobody knows how many columns a step in a database has.
+    let mut all = ended.output.lines();
+    let sales = all.find(|line| line.contains("sales ")).expect("a line");
+    assert!(sales.split_whitespace().any(|word| word == "-"), "{sales}");
     assert!(server.ran().is_empty());
 }
 
@@ -277,6 +352,14 @@ fn a_step_that_reads_too_much_does_not_run() {
                     or change the limit:  cakrawala connect shop\n";
     assert!(ended.errors.contains(expected), "{}", ended.errors);
     assert!(server.ran().is_empty());
+
+    // Only the word itself makes the estimate useless.
+    demo.write("sales.sql", "SELECT credit_limit FROM orders -- no limit");
+    assert_eq!(run(&demo).code, Some(1));
+    assert!(server.ran().is_empty());
+    demo.write("sales.sql", "SELECT n FROM orders Limit 5");
+    run(&demo);
+    assert_eq!(server.ran().len(), 1);
 }
 
 #[test]
@@ -302,6 +385,26 @@ fn a_mistake_says_in_which_line_it_is() {
         assert_eq!(ended.code, Some(1));
         let expected = format!("sales: sales.sql:{line}: ClickHouse");
         assert!(ended.errors.contains(&expected), "{}", ended.errors);
+    }
+}
+
+/// Someone who sees one of these has to know what to do next.
+#[test]
+fn a_login_that_fails_says_how_to_change_it() {
+    let server = Server::start("SELECT 1::INTEGER AS n");
+    let demo = demo(&server);
+    approve(&demo);
+    for (code, said) in [
+        (516, "the user name or the password is wrong"),
+        (159, "than your limit of 10 minutes"),
+    ] {
+        server.change(|mind| mind.error = Some((code, "No.".to_owned())));
+        let folder = demo.folder.path().display().to_string();
+        let ended = cakrawala(&demo, &["run", &folder], "", false);
+        assert_eq!(ended.code, Some(1));
+        assert!(ended.errors.contains(said), "{}", ended.errors);
+        let command = format!("Change the login or its limits:  cakrawala connect shop {folder}");
+        assert!(ended.errors.contains(&command), "{}", ended.errors);
     }
 }
 

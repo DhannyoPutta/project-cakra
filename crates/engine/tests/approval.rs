@@ -232,7 +232,7 @@ fn each_new_server_or_user_of_a_database_is_asked_about() {
     // Without a login, nobody can be asked for data.
     let (found, project) = asks();
     assert_eq!(found, Vec::<String>::new());
-    assert_eq!(project.missing_logins().len(), 1);
+    assert_eq!(project.missing_logins(&[]).len(), 1);
 
     sign_in("db.example.com:8443", "sari", "one");
     let (found, project) = asks();

@@ -10,6 +10,8 @@ use std::io::{BufWriter, Write};
 
 use tokio_postgres::types::{Kind, Type};
 
+use crate::database::Form;
+
 /// The most digits that an exact number can have in DuckDB.
 const DIGITS: usize = 38;
 
@@ -363,6 +365,8 @@ pub(super) struct Sheet {
     in_quotes: bool,
     /// Only here to be used again for every row.
     line: String,
+    /// The most bytes that were written at once, which are whole rows.
+    longest: usize,
 }
 
 impl Sheet {
@@ -373,6 +377,7 @@ impl Sheet {
             waiting: Vec::new(),
             in_quotes: false,
             line: String::new(),
+            longest: 0,
         }
     }
 
@@ -398,6 +403,7 @@ impl Sheet {
             true => rows,
             false => &self.line,
         };
+        self.longest = self.longest.max(written.len());
         self.out
             .write_all(written.as_bytes())
             .map_err(|error| cannot_save(&error))?;
@@ -406,13 +412,15 @@ impl Sheet {
         Ok(())
     }
 
-    /// Returns the names and DuckDB types of the columns.
-    pub fn finish(mut self) -> Result<Vec<(String, String)>, String> {
+    pub fn finish(mut self) -> Result<Form, String> {
         if !self.waiting.is_empty() {
             return Err("the answer stopped in the middle of a row".to_owned());
         }
         self.out.flush().map_err(|error| cannot_save(&error))?;
-        self.columns.types()
+        Ok(Form::Csv {
+            columns: self.columns.types()?,
+            longest: self.longest,
+        })
     }
 }
 
@@ -666,7 +674,12 @@ mod tests {
             for piece in sent.as_bytes().chunks(size) {
                 sheet.add(piece).expect("a good row");
             }
-            assert_eq!(sheet.finish().expect("a good row").len(), 3);
+            let form = sheet.finish().expect("a good row");
+            let Form::Csv { columns, longest } = form else {
+                panic!("{form:?}");
+            };
+            assert_eq!(columns.len(), 3);
+            assert!(right.lines().all(|line| line.len() < longest));
             assert_eq!(std::fs::read_to_string(&path).expect("a file"), right);
         }
     }

@@ -26,6 +26,8 @@ use crate::run::{Failure, Format, Job, JobInput, Source};
 const RESULT: &str = "\"the result\"";
 /// The schema of the step that the job is about.
 const JOB: &str = "\"the job\"";
+/// DuckDB reads CSV rows of up to about this many bytes without being asked.
+const LONGEST_ROW: usize = 2_000_000;
 
 pub fn main() -> ExitCode {
     let mut line = String::new();
@@ -301,18 +303,27 @@ impl Sources<'_> {
                  escape = '\"', parallel = false, columns = {{'file': 'VARCHAR', 'value': 'VARCHAR'}})",
                 reader_options(&path.to_string_lossy(), allowed)
             ),
-            Source::Typed(path, columns) => {
+            Source::Typed {
+                file,
+                columns,
+                longest,
+            } => {
                 let columns = columns.iter().map(|(name, kind)| {
                     let column = quote(name);
                     Ok(format!("{column}: {}", quote(kind)))
                 });
                 let columns = columns.collect::<Result<Vec<_>, Failure>>()?.join(", ");
+                // DuckDB takes this much memory at once, and by itself 16 times
+                // the longest row.
+                let longest = (*longest).max(LONGEST_ROW);
+                let buffer = (longest + 1).max(16 * LONGEST_ROW);
                 // A value is there if it has quotes, also an empty text.
                 format!(
                     "read_csv({}, auto_detect = false, header = false, delim = ',', \
-                     new_line = '\\n', max_line_size = 1000000000, quote = '\"', escape = '\"', parallel = false, nullstr = '', \
+                     new_line = '\\n', max_line_size = {longest}, buffer_size = {buffer}, \
+                     quote = '\"', escape = '\"', parallel = false, nullstr = '', \
                      allow_quoted_nulls = false, columns = {{{columns}}})",
-                    reader_options(path, allowed)
+                    reader_options(file, allowed)
                 )
             }
         })

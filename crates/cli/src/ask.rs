@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 
 use cakrawala_engine::approval::{Approvals, Approved, Question, Want, quoted, visible};
 use cakrawala_engine::database::logins::Logins;
-use cakrawala_engine::project::Project;
+use cakrawala_engine::project::{Project, command};
 
+use crate::preflight;
 use crate::show::To;
-use crate::{preflight, show};
 
 /// The user's own folder for Cakrawala, outside of every project.
 fn home() -> Result<PathBuf, String> {
@@ -80,7 +80,7 @@ fn answer_to(
         return Err(format!(
             "{} needs your approval first: run `{}` in a terminal",
             visible(&project.name),
-            show::command("approve", folder)
+            command("approve", folder)
         ));
     }
     match ask(project, question) {
@@ -107,7 +107,7 @@ pub fn approve(folder: &Path, project: &Project) -> Result<String, String> {
     if !can_answer() {
         return Err(format!(
             "`{}` has to run in a terminal, because only you can answer it",
-            show::command("approve", folder)
+            command("approve", folder)
         ));
     }
     if !ask(project, &question) {

@@ -168,17 +168,10 @@ pub trait Database: Sync {
     fn estimate(&self, sql: &str, stop: &AtomicBool) -> Result<Option<Amount>, Failure>;
 
     /// Runs a query and leaves the answer in a new file in `folder`. Setting
-    /// `stop` to true ends it soon, also in the database. `moved` hears how much
-    /// was read so far, if the database says so.
+    /// `stop` to true ends it soon, also in the database.
     ///
     /// The `offset` of a failure is a place in `sql`.
-    fn run(
-        &self,
-        sql: &str,
-        folder: &Path,
-        moved: &mut dyn FnMut(&Moved),
-        stop: &AtomicBool,
-    ) -> Result<Answer, Failure>;
+    fn run(&self, sql: &str, folder: &Path, stop: &AtomicBool) -> Result<Answer, Failure>;
 }
 
 /// Opens the database of a login. This does not connect yet.
@@ -204,14 +197,6 @@ pub struct Amount {
     pub bytes: Option<f64>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Moved {
-    pub rows: f64,
-    pub bytes: f64,
-    /// How many rows there are to read, as far as the database knows.
-    pub all_rows: Option<f64>,
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Answer {
     pub file: PathBuf,
@@ -226,7 +211,11 @@ pub enum Form {
     Parquet,
     /// CSV with quotes around every value that is there, and nothing at all for
     /// a missing one. The columns have these names and DuckDB types.
-    Csv(Vec<(String, String)>),
+    Csv {
+        columns: Vec<(String, String)>,
+        /// Bytes of the longest row, or a little more.
+        longest: usize,
+    },
 }
 
 /// Such as `100 GB`.

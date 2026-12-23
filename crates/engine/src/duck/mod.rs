@@ -58,7 +58,7 @@ fn is_on_web(input: &JobInput) -> bool {
         | Source::Step(_)
         | Source::Many { .. }
         | Source::Values(_)
-        | Source::Typed(..) => false,
+        | Source::Typed { .. } => false,
     }
 }
 

@@ -9,13 +9,13 @@ use cakrawala_engine::complexity::{self, Amount, Axis, Basis, Grade, Growth, Loa
 use cakrawala_engine::duck::Duck;
 use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::preflight::{self, Before, Now, Preflight, Unknown};
-use cakrawala_engine::project::{Kind, Node, Project};
+use cakrawala_engine::project::{Kind, Node, Project, command};
 use cakrawala_engine::recipe::{self, Data};
 use cakrawala_engine::status;
 use cakrawala_engine::store::Store;
 use console::StyledObject;
 
-use crate::show::{self, To, count, number, plain, short, size};
+use crate::show::{To, count, number, plain, short, size};
 use crate::{ask, engine, progress};
 
 const TO: To = To::Output;
@@ -216,7 +216,7 @@ fn text(
     for part in parts.iter().filter(|part| !part.is_empty()) {
         text += &format!("{part}\n");
     }
-    let more = format!("Every step: {}", show::command("preflight --all", folder));
+    let more = format!("Every step: {}", command("preflight --all", folder));
     format!("{text}{}", TO.grey(more))
 }
 

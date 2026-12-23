@@ -8,7 +8,7 @@ use super::{Amount, Answer, Database, Form, Login};
 use crate::command::{OUTPUT, Type};
 use crate::manifest::{Kind, Node, Remote};
 use crate::problem::{Problem, line_at};
-use crate::project::Project;
+use crate::project::{Project, command};
 use crate::run::{Failure, Format, Job, JobInput, Run, Source};
 use crate::store::{Draft, Saved};
 
@@ -16,13 +16,21 @@ impl Run<'_> {
     pub(crate) fn remote(&self, remote: &Remote, mut draft: Draft) -> Result<Saved, Problem> {
         let problem = |message: String| self.problem(message);
         let login = self.project.login(&remote.connection).map_err(problem)?;
-        let query = Query::new(self.project, self.node).map_err(problem)?;
-        let explain = |failure| self.explain_remote(&query, failure);
+        // Of several sources, only the one that ran has a recipe.
+        let pick = |node: &Node| {
+            let mut node = node.clone();
+            if node.has_several_sources() {
+                node.inputs
+                    .retain(|input| self.recipes.contains_key(&input.node));
+            }
+            node
+        };
+        let query = Query::new(self.project, self.node, &pick).map_err(problem)?;
+        let explain = |failure| self.explain_remote(remote, &query, failure);
         let database = super::open(login).map_err(explain)?;
         self.refuse_too_much(&*database, login, remote, &query)?;
-        let mut moved = |moved: &super::Moved| self.used.watch.moved(moved);
         let answer = database
-            .run(&query.text, draft.folder(), &mut moved, self.stop)
+            .run(&query.text, draft.folder(), self.stop)
             .map_err(explain)?;
         let job = keep(answer, remote.choice, &draft, self.sharing);
         self.engine
@@ -37,15 +45,19 @@ impl Run<'_> {
 
     /// The database is asked again and again, and often says the same. The steps
     /// after this one then do not have to run. Without `ORDER BY`, the same rows
-    /// come in another order each time, so that does not count. If the user
-    /// changes the order, the query is another one.
+    /// come in another order each time, so that only counts with it.
     fn compare_by_rows(&self, query: &Query, draft: &mut Draft) -> Result<(), String> {
         let rows = draft.file("rows.csv");
+        let from = match query.has_order {
+            true => "(SELECT row_number() OVER () AS \"the place\", * FROM answer)",
+            false => "answer",
+        };
         let job = Job {
-            sql: "SELECT count(*) AS rows, sum(hash(*COLUMNS(*))) AS sum,
-                      typeof(any_value(\"the row\")) AS columns
-                  FROM answer AS \"the row\""
-                .to_owned(),
+            sql: format!(
+                "SELECT count(*) AS rows, sum(hash(*COLUMNS(*))) AS sum,
+                     typeof(any_value(\"the row\")) AS columns
+                 FROM {from} AS \"the row\""
+            ),
             inputs: vec![JobInput {
                 name: "answer".to_owned(),
                 source: Source::Saved(draft.result(OUTPUT, &Type::Table)),
@@ -73,8 +85,8 @@ impl Run<'_> {
         remote: &Remote,
         query: &Query,
     ) -> Result<(), Problem> {
-        // With this word it often reads far less than the estimate says.
-        if query.text.to_lowercase().contains("limit") {
+        // With `LIMIT` it often reads far less than the estimate says.
+        if !login.brand.can_limit_reading() || query.has_limit {
             return Ok(());
         }
         // A mistake in the SQL appears again when it runs, with more about it.
@@ -87,10 +99,20 @@ impl Run<'_> {
         if bytes <= login.limits.read as f64 {
             return Ok(());
         }
-        Err(self.problem(too_much(bytes, login, &remote.connection)))
+        Err(self.problem(too_much(bytes, login, remote, &self.connect(remote))))
     }
 
-    fn explain_remote(&self, query: &Query, failure: Failure) -> Problem {
+    fn connect(&self, remote: &Remote) -> String {
+        let words = format!("connect {}", remote.connection);
+        command(&words, &self.project.folder)
+    }
+
+    fn explain_remote(&self, remote: &Remote, query: &Query, mut failure: Failure) -> Problem {
+        if failure.is_login {
+            let command = self.connect(remote);
+            failure.message += &format!(".\n  Change the login or its limits:  {command}");
+            return self.problem(failure.message);
+        }
         let place = place(query, &failure);
         let step = place.map_or(&self.node.name[..], |(step, _)| step);
         let (Some(path), Some(code)) =
@@ -103,12 +125,13 @@ impl Run<'_> {
     }
 }
 
-fn too_much(bytes: f64, login: &Login, name: &str) -> String {
+fn too_much(bytes: f64, login: &Login, remote: &Remote, command: &str) -> String {
     format!(
-        "it would read about {} in {name}, and your limit is {} for each step.\n  \
+        "it would read about {} in {}, and your limit is {} for each step.\n  \
          Read less, for example with a shorter time in WHERE,\n  \
-         or change the limit:  cakrawala connect {name}",
+         or change the limit:  {command}",
         super::size(bytes),
+        remote.connection,
         super::size(login.limits.read as f64),
     )
 }
@@ -138,7 +161,11 @@ fn keep(answer: Answer, is_choice: bool, draft: &Draft, sharing: usize) -> Job {
     let file = answer.file.to_string_lossy().into_owned();
     let source = match answer.form {
         Form::Parquet => Source::Parquet(file),
-        Form::Csv(columns) => Source::Typed(file, columns),
+        Form::Csv { columns, longest } => Source::Typed {
+            file,
+            columns,
+            longest,
+        },
     };
     // Some databases say 1 and 0 for yes and no.
     let sql = match is_choice {
@@ -170,14 +197,16 @@ fn keep(answer: Answer, is_choice: bool, draft: &Draft, sharing: usize) -> Job {
 }
 
 /// What a step would read together with those that are a part of it, as far as
-/// the database says.
+/// the database says. A step can read the same through several sources, and
+/// the first one stands for all.
 pub(crate) fn estimate(
     project: &Project,
     node: &Node,
     database: &dyn Database,
     stop: &AtomicBool,
 ) -> Result<Option<Amount>, Failure> {
-    let query = Query::new(project, node).map_err(Failure::new)?;
+    let pick = |node: &Node| node.with_sources(0);
+    let query = Query::new(project, node, &pick).map_err(Failure::new)?;
     database.estimate(&query.text, stop).map_err(|mut failure| {
         let place = place(&query, &failure);
         let place = place.map(|(step, offset)| (step.to_owned(), offset));

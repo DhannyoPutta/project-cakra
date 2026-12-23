@@ -11,7 +11,14 @@ use crate::project::Project;
 pub(crate) struct Query {
     pub text: String,
     parts: Vec<Part>,
+    /// Whether a step in it uses `LIMIT`.
+    pub has_limit: bool,
+    /// Whether a step in it uses `ORDER BY`, also only for a part of its work.
+    pub has_order: bool,
 }
+
+/// Leaves only one source for each input of a node.
+pub(crate) type Pick<'a> = &'a dyn Fn(&Node) -> Node;
 
 #[derive(Debug)]
 struct Part {
@@ -22,14 +29,14 @@ struct Part {
 }
 
 impl Query {
-    /// `node` can have fewer sources than in the project.
-    pub fn new(project: &Project, node: &Node) -> Result<Self, String> {
+    pub fn new(project: &Project, node: &Node, pick: Pick<'_>) -> Result<Self, String> {
         let mut query = Self::default();
-        query.add(project, node)?;
+        query.add(project, node, pick)?;
         Ok(query)
     }
 
-    fn add(&mut self, project: &Project, node: &Node) -> Result<(), String> {
+    fn add(&mut self, project: &Project, node: &Node, pick: Pick<'_>) -> Result<(), String> {
+        let node = &pick(node);
         let gone = || format!("`{}` was added after the run started", node.name);
         let code = project.remote_code.get(&node.name).ok_or_else(gone)?;
         // Each step sees only its own inputs, under its own names for them. With
@@ -46,7 +53,7 @@ impl Query {
             let source = nodes
                 .find(|node| node.name == input.node)
                 .ok_or_else(gone)?;
-            self.add(project, source)?;
+            self.add(project, source, pick)?;
             self.text += "\n)";
         }
         if has_several {
@@ -60,6 +67,8 @@ impl Query {
             }
         }
         let sql = &code.read.sql;
+        self.has_limit |= has_word(sql, "limit");
+        self.has_order |= has_word(sql, "order");
         if !node.inputs.is_empty() {
             self.text += "\nSELECT * FROM (\n";
         }
@@ -81,14 +90,8 @@ impl Query {
 
     /// Where this name is, if it is in only one place.
     pub fn only(&self, name: &str) -> Option<usize> {
-        let is_part = |letter: Option<char>| {
-            letter.is_some_and(|letter| letter.is_alphanumeric() || letter == '_')
-        };
-        let mut places = self.text.match_indices(name).filter(|(at, name)| {
-            let (before, after) = (&self.text[..*at], &self.text[at + name.len()..]);
-            !is_part(before.chars().next_back()) && !is_part(after.chars().next())
-        });
-        let (at, _) = places.next().filter(|_| !name.is_empty())?;
+        let mut places = words(&self.text, name);
+        let at = places.next().filter(|_| !name.is_empty())?;
         places.next().is_none().then_some(at)
     }
 
@@ -100,6 +103,22 @@ impl Query {
             .find(|part| part.range.contains(&offset))?;
         Some((&part.step, offset - part.range.start + part.start))
     }
+}
+
+/// Where this stands as a whole word.
+fn words<'a>(text: &'a str, word: &'a str) -> impl Iterator<Item = usize> + 'a {
+    let is_part = |letter: Option<char>| {
+        letter.is_some_and(|letter| letter.is_alphanumeric() || letter == '_')
+    };
+    let places = text.match_indices(word).filter(move |(at, word)| {
+        let (before, after) = (&text[..*at], &text[at + word.len()..]);
+        !is_part(before.chars().next_back()) && !is_part(after.chars().next())
+    });
+    places.map(|(at, _)| at)
+}
+
+fn has_word(sql: &str, word: &str) -> bool {
+    words(&sql.to_ascii_lowercase(), word).next().is_some()
 }
 
 /// Every step whose SQL is a part of this one, with itself.
@@ -174,7 +193,7 @@ mod tests {
             let mut nodes = project.nodes.iter();
             nodes.find(|node| node.name == name).expect("a node")
         };
-        let query = Query::new(&project, node("c")).expect("a query");
+        let query = Query::new(&project, node("c"), &Node::clone).expect("a query");
         assert_eq!(
             query.text,
             "WITH \"cakrawala 1\" AS (\nSELECT 1 AS n FROM t\n), \"cakrawala 2\" AS (\n\
@@ -195,7 +214,7 @@ mod tests {
         let names: Vec<&str> = names.map(|node| &node.name[..]).collect();
         assert_eq!(names, ["c", "a", "b"]);
         // It runs alone if nobody reads it.
-        let query = Query::new(&project, node("a")).expect("a query");
+        let query = Query::new(&project, node("a"), &Node::clone).expect("a query");
         assert_eq!(query.text, "SELECT 1 AS n FROM t");
     }
 }

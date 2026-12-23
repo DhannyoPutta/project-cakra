@@ -24,7 +24,7 @@ pub(super) fn explain(
     place: Option<Place>,
 ) -> Failure {
     let limit = |what: &str, word: &str, value: String| {
-        Failure::new(format!(
+        Failure::of_login(format!(
             "this query {what} than your limit of {value} (`{word}` in the limits of this login). \
              ClickHouse stopped it"
         ))
@@ -35,10 +35,10 @@ pub(super) fn explain(
         307 => limit("read more", "read", size_in_words(limits.read)),
         396 => limit("gave back more", "result", size_in_words(limits.result)),
         // Which of the two is wrong is not said, on purpose.
-        192..=194 | 516 => Failure::new(format!(
+        192..=194 | 516 => Failure::of_login(format!(
             "{name} did not let `{user}` in: the user name or the password is wrong"
         )),
-        81 => Failure::new(format!("{name} has no database with this name: {said}")),
+        81 => Failure::of_login(format!("{name} has no database with this name: {said}")),
         164 if said.contains("Cannot modify") => Failure::new(format!(
             "the login `{user}` cannot be used: {name} fixed its settings with `readonly`, so \
              Cakrawala cannot set your limits. Ask the administrator for a login that may only \

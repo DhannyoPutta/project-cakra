@@ -14,7 +14,7 @@ use cakrawala_engine::duck::Duck;
 use cakrawala_engine::export::{Exported, export};
 use cakrawala_engine::flow::{self, End, Plan, Report};
 use cakrawala_engine::ledger::Ledger;
-use cakrawala_engine::project::{self, Kind, Project, Replaced};
+use cakrawala_engine::project::{self, Kind, Project, Replaced, command};
 use cakrawala_engine::run::Context;
 use cakrawala_engine::store::{Draft, Store};
 
@@ -118,7 +118,7 @@ fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
     }
 
     use_logins(&mut project);
-    let missing = project.missing_logins();
+    let missing = project.missing_logins(&targets);
     if !missing.is_empty() {
         for (name, brand, steps, missing) in missing {
             let text = connect::missing(folder, &steps, name, brand, missing);
@@ -229,7 +229,7 @@ fn failures(steps: &[&str], report: &Report, store: &Store, folder: &Path) -> St
         let message = own.map_or_else(|| problem.to_string(), str::to_owned);
         text += &format!("{}: {}\n", To::Errors.red(step), plain(&message));
         if store.open_log(step).is_ok_and(|log| log.is_some()) {
-            let command = show::command(&format!("log {step}"), folder);
+            let command = command(&format!("log {step}"), folder);
             text += &format!("Everything it printed: {command}\n");
         }
         text.push('\n');

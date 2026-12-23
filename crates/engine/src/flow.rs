@@ -92,13 +92,8 @@ impl<'a> Plan<'a> {
             needs.insert(&node.name[..], own);
             all_needs.insert(&node.name[..], all);
         }
-        let is_wanted = |node: &&Node| {
-            let mut targets = targets.iter();
-            targets.len() == 0
-                || targets.any(|target| {
-                    *target == node.name || all_needs[&target[..]].contains(&node.name[..])
-                })
-        };
+        let needed = project.needed(targets);
+        let is_wanted = |node: &&Node| needed.contains(&node.name[..]);
         Self {
             nodes: project.nodes.iter().filter(is_wanted).collect(),
             needs,

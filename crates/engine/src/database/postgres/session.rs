@@ -204,7 +204,7 @@ impl Server {
             Ok(Err(error)) => return Err(self.no_connection(&error)),
             Err(Halt::Stopped) => return Err(stopped()),
             Err(Halt::TooLong) => {
-                return Err(Failure::new(format!(
+                return Err(Failure::of_login(format!(
                     "PostgreSQL at {} does not answer; check the address, and whether you need a VPN",
                     self.address
                 )));
@@ -269,7 +269,7 @@ impl Server {
         let address = &self.address;
         if let Some(error) = error.as_db_error() {
             let user = &self.user;
-            return Failure::new(match *error.code() {
+            return Failure::of_login(match *error.code() {
                 SqlState::INVALID_PASSWORD => {
                     format!("PostgreSQL at {address} did not accept the password for `{user}`")
                 }
@@ -277,7 +277,7 @@ impl Server {
             });
         }
         let Some(cause) = error.source() else {
-            return Failure::new(format!(
+            return Failure::of_login(format!(
                 "cannot connect to PostgreSQL at {address}: {error}"
             ));
         };
@@ -285,7 +285,7 @@ impl Server {
         let inside = outside
             .and_then(io::Error::get_ref)
             .and_then(|cause| cause.downcast_ref::<rustls::Error>());
-        Failure::new(match (inside, &cause.to_string()[..]) {
+        Failure::of_login(match (inside, &cause.to_string()[..]) {
             (Some(error), _) => certificate(address, error),
             (None, "server does not support TLS") => format!(
                 "PostgreSQL at {address} does not offer encryption, so others could read your password on the way. Ask the people who run it to turn on `ssl`. Or, if you can sign in there with SSH, open a tunnel and use the address `localhost:5433`:  ssh -L 5433:localhost:5432 the-server"
@@ -327,7 +327,11 @@ fn rules(time: Duration) -> String {
          SET LOCAL bytea_output = 'hex';
          SET LOCAL extra_float_digits = 3;
          -- Otherwise a big table is not always read from its beginning.
-         SET LOCAL synchronize_seqscans = off;",
+         SET LOCAL synchronize_seqscans = off;
+         -- If this program is killed, the server notices and stops working. Only
+         -- newer servers can, and not on every system.
+         SELECT pg_catalog.set_config(name, '2s', true) FROM pg_catalog.pg_settings
+         WHERE name = 'client_connection_check_interval' AND pg_catalog.version() ~ 'linux';",
         milliseconds(time.saturating_add(GRACE)),
         milliseconds(IDLE),
     )

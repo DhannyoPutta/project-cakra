@@ -8,7 +8,7 @@ use cakrawala_engine::approval::visible;
 use cakrawala_engine::database::limits::{size, size_in_words, time, time_in_words};
 use cakrawala_engine::database::logins::{Logins, Missing};
 use cakrawala_engine::database::{self, About, Brand, Database, Limits, Login, Password, address};
-use cakrawala_engine::project::Project;
+use cakrawala_engine::project::{Project, command};
 use cakrawala_engine::run::Failure;
 use console::Term;
 
@@ -75,7 +75,7 @@ fn no_terminal(folder: &Path, name: &str, brand: Brand, logins: &Logins) -> Stri
          database = \"...\"\n\
          user = \"...\"\n\
          password_env = \"{}_PASSWORD\"",
-        show::command(&format!("connect {name}"), folder),
+        command(&format!("connect {name}"), folder),
         logins.file().display(),
         brand.word(),
         name.to_uppercase()
@@ -111,7 +111,7 @@ pub fn missing(
     let rest = match missing {
         Missing::NotSetUp => format!(
             ",\nwhich is not set up on this computer.\n\n  Set it up once:  {}",
-            TO.yellow(plain(&show::command(&format!("connect {name}"), folder)))
+            TO.yellow(plain(&command(&format!("connect {name}"), folder)))
         ),
         Missing::NoVariable(variable) => format!(
             ".\nIts password comes from the environment variable {}, which is not set.\n\n  Set it, and try again.",
@@ -522,7 +522,7 @@ mod tests {
     use std::path::PathBuf;
     use std::time::Duration;
 
-    use cakrawala_engine::database::{Amount, Answer, Moved};
+    use cakrawala_engine::database::{Amount, Answer};
     use cakrawala_engine::project;
 
     use super::*;
@@ -564,13 +564,7 @@ mod tests {
             unreachable!("nobody asks for this")
         }
 
-        fn run(
-            &self,
-            _: &str,
-            _: &Path,
-            _: &mut dyn FnMut(&Moved),
-            _: &AtomicBool,
-        ) -> Result<Answer, Failure> {
+        fn run(&self, _: &str, _: &Path, _: &AtomicBool) -> Result<Answer, Failure> {
             unreachable!("nobody asks for this")
         }
     }

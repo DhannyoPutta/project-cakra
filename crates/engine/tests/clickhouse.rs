@@ -145,7 +145,7 @@ impl Server {
 
 fn run(database: &dyn Database, sql: &str) -> Result<(Answer, tempfile::TempDir), Failure> {
     let folder = tempfile::tempdir().expect("folder");
-    let answer = database.run(sql, folder.path(), &mut |_| {}, &AtomicBool::new(false))?;
+    let answer = database.run(sql, folder.path(), &AtomicBool::new(false))?;
     Ok((answer, folder))
 }
 
@@ -175,7 +175,9 @@ fn values(answer: &Answer, sql: &str) -> String {
 
 #[test]
 fn a_real_server() {
-    let Ok(program) = which::which("clickhouse") else {
+    // Another version can be tried with this variable.
+    let program = std::env::var_os("CAKRAWALA_CLICKHOUSE").unwrap_or("clickhouse".into());
+    let Ok(program) = which::which(program) else {
         eprintln!("skipped: there is no program `clickhouse` on this computer");
         return;
     };
@@ -206,6 +208,7 @@ fn a_real_server() {
 
     logins(&server);
     results(&server);
+    dates_and_names(&server);
     mistakes(&server);
     estimates(&server);
     limits(&server);
@@ -217,9 +220,11 @@ fn a_real_server() {
 fn logins(server: &Server) {
     let stop = AtomicBool::new(false);
     let about = |user: &str| server.open(user).about(&stop).expect("about");
-    assert_eq!(about("reader").may_write, Some(false));
-    assert_eq!(about("writer").may_write, Some(true));
-    assert_eq!(about("boss").may_write, Some(true));
+    // Old servers do not say it.
+    let knows = server.try_admin("SHOW GRANTS FINAL").is_ok();
+    for (user, may_write) in [("reader", false), ("writer", true), ("boss", true)] {
+        assert_eq!(about(user).may_write, knows.then_some(may_write));
+    }
     let version = server.admin("SELECT version()");
     assert!(version.starts_with(&format!("{}.", about("reader").version)));
 
@@ -253,7 +258,7 @@ fn results(server: &Server) {
     let (answer, _folder) = run(
         &*database,
         "SELECT shop_id, sum(amount) AS takings, 'it''s ) é' AS word, -- )
-             toDate(min(ordered_at)) AS day, [1, 2] AS list, NULL::Nullable(String) AS nothing
+             toDate32(min(ordered_at)) AS day, [1, 2] AS list, NULL::Nullable(String) AS nothing
          FROM orders WHERE status = 'paid' GROUP BY shop_id ORDER BY shop_id LIMIT 3;",
     )
     .expect("request");
@@ -278,6 +283,41 @@ fn results(server: &Server) {
     assert_eq!(values(&answer, "count(id)"), "0");
 }
 
+/// They arrive as they are, or the way out works.
+fn dates_and_names(server: &Server) {
+    let database = server.open("reader");
+    let any = "any_value(COLUMNS(*))";
+    for (sql, look, right) in [
+        (
+            "toDateTime('2026-01-02 03:04:05', 'UTC')",
+            "epoch(any_value(COLUMNS(*)))",
+            "1767323045",
+        ),
+        ("toDate('2026-01-02')", any, "2026-01-02"),
+        ("CAST('paid' AS Enum8('open' = 1, 'paid' = 2))", any, "paid"),
+        (
+            "CAST('paid' AS Enum16('open' = 1, 'paid' = 2))",
+            any,
+            "paid",
+        ),
+        ("[toDate('2026-01-02')]", any, "[2026-01-02]"),
+    ] {
+        let sql = format!("SELECT {sql} AS a");
+        let answer = run(&*database, &sql).or_else(|failure| {
+            assert!(failure.message.contains("too old"), "{}", failure.message);
+            let way_out = failure.message.split_once("toString(`a`)");
+            let way_out = match way_out {
+                Some(_) => "toString(`a`)",
+                None => failure.message.rsplit_once("SQL: ").expect("a way out").1,
+            };
+            run(&*database, &format!("SELECT {way_out} AS b FROM ({sql})"))
+        });
+        let (answer, _folder) = answer.expect("an answer");
+        let value = values(&answer, look);
+        assert!(value.replace('\'', "").starts_with(right), "{value}");
+    }
+}
+
 fn mistakes(server: &Server) {
     let database = server.open("reader");
     let failure = problem(&*database, "SELECT 'é',\n  id FROM orders WERE id = 1");
@@ -288,7 +328,8 @@ fn mistakes(server: &Server) {
 
     let failure = problem(&*database, "SELECT amont FROM orders");
     assert_eq!(
-        failure.message,
+        // Older servers use other quotes.
+        failure.message.replace("'amont'", "`amont`"),
         "ClickHouse says: Unknown expression identifier `amont`. Maybe you meant: ['amount']"
     );
     let failure = problem(&*database, "SELECT id FROM orders WHERE");
@@ -310,7 +351,7 @@ fn mistakes(server: &Server) {
         "SELECT toStringCutToZero(toFixedString('1', 4)) AS a",
         "SELECT toString(toDecimal256(1, 0)) AS a",
         "SELECT CAST(toString(1) AS Nullable(String)) AS a",
-        "SELECT toString(toInt64(toIntervalDay(1))) AS a",
+        "SELECT toString(toInt64(toString(toIntervalDay(1)))) AS a",
         "SELECT toString(finalizeAggregation(sumState(1))) AS a",
     ] {
         let (answer, _folder) = run(&*database, sql).expect("answer");
@@ -394,7 +435,6 @@ fn stopping(server: &Server) {
             database.run(
                 "SELECT count() AS a FROM orders AS a CROSS JOIN orders AS b WHERE a.id + b.id = 7",
                 folder.path(),
-                &mut |_| {},
                 &stop,
             )
         });

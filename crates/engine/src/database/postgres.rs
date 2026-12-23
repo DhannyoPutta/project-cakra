@@ -21,7 +21,8 @@ use serde_json::Value;
 use tokio_postgres::Client;
 use tokio_postgres::types::{FromSql, Type};
 
-use super::{About, Amount, Answer, Database, Form, Login, Moved, Text};
+use super::limits::{size_in_words, time_in_words};
+use super::{About, Amount, Answer, Database, Form, Login, Text};
 use crate::run::Failure;
 use plan::{Matches, Reads, Size, Table};
 use session::{Server, failure, failure_in, too_long};
@@ -198,14 +199,7 @@ impl Database for Postgres {
         }
     }
 
-    fn run(
-        &self,
-        sql: &str,
-        folder: &Path,
-        // PostgreSQL does not say how much it has read.
-        _moved: &mut dyn FnMut(&Moved),
-        stop: &AtomicBool,
-    ) -> Result<Answer, Failure> {
+    fn run(&self, sql: &str, folder: &Path, stop: &AtomicBool) -> Result<Answer, Failure> {
         let query = text::read(sql)?;
         let start = query.place.start;
         let path = folder.join("answer.csv");
@@ -215,28 +209,28 @@ impl Database for Postgres {
             self.copy(client, &query.text.sql, file).await
         });
         match done {
-            Ok(columns) => Ok(Answer {
+            Ok(form) => Ok(Answer {
                 file: path,
-                form: Form::Csv(columns),
+                form,
                 read: None,
             }),
             Err(failure) => {
                 // Half an answer is of no use.
                 let _ = fs::remove_file(&path);
-                Err(moved_by(failure, start))
+                Err(match failure == too_long() {
+                    true => Failure::of_login(format!(
+                        "this query took longer than your limit of {} (`time` in the limits of this login)",
+                        time_in_words(self.time)
+                    )),
+                    false => moved_by(failure, start),
+                })
             }
         }
     }
 }
 
 impl Postgres {
-    /// Returns the names and types of the columns.
-    async fn copy(
-        &self,
-        client: &Client,
-        sql: &str,
-        file: File,
-    ) -> Result<Vec<(String, String)>, Failure> {
+    async fn copy(&self, client: &Client, sql: &str, file: File) -> Result<Form, Failure> {
         // Preparing it does not run it, but tells the columns.
         let query = client
             .prepare(&format!("{BEFORE}{sql}{AFTER}"))
@@ -259,9 +253,10 @@ impl Postgres {
             let piece = piece.map_err(wrong)?;
             bytes += piece.len() as u64;
             if bytes > self.most_bytes {
-                return Err(Failure::new(
-                    "the answer is larger than your limit for results, so it was stopped",
-                ));
+                return Err(Failure::of_login(format!(
+                    "the result is larger than your limit of {} (`result` in the limits of this login). It was not saved",
+                    size_in_words(self.most_bytes)
+                )));
             }
             sheet.add(&piece).map_err(Failure::new)?;
         }

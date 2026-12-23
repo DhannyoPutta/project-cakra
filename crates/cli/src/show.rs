@@ -3,7 +3,6 @@
 use std::fmt::Display;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};
-use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
 use cakrawala_engine::Problem;
@@ -371,38 +370,9 @@ pub fn problems(problems: &[Problem]) {
     eprintln!("\n{}", count(problems.len(), "problem"));
 }
 
-/// A command to type, for the same project as now.
-pub fn command(words: &str, folder: &Path) -> String {
-    if folder == Path::new(".") {
-        return format!("cakrawala {words}");
-    }
-    let folder = folder.display().to_string();
-    let is_simple = |c: char| c.is_alphanumeric() || "_-./\\:~".contains(c);
-    let folder = match folder.chars().all(is_simple) {
-        true => folder,
-        false if cfg!(windows) => format!("\"{folder}\""),
-        false => format!("'{}'", folder.replace('\'', r"'\''")),
-    };
-    format!("cakrawala {words} {folder}")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[cfg(unix)]
-    #[test]
-    fn a_command_can_be_typed_as_shown() {
-        for (folder, expected) in [
-            (".", "cakrawala log x"),
-            ("../a-b/c_1.2", "cakrawala log x ../a-b/c_1.2"),
-            ("My Project", "cakrawala log x 'My Project'"),
-            ("it's", r"cakrawala log x 'it'\''s'"),
-            ("$HOME", "cakrawala log x '$HOME'"),
-        ] {
-            assert_eq!(command("log x", Path::new(folder)), expected);
-        }
-    }
 
     #[test]
     fn printed_text_keeps_its_colours_and_nothing_else() {

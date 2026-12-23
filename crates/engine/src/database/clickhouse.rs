@@ -24,12 +24,14 @@ use self::http::{Lost, Reply, Server};
 use self::text::{Kind, Token};
 use self::trouble::Place;
 use super::limits::{size_in_words, time_in_words};
-use super::{About, Amount, Answer, Database, Form, Limits, Login, Moved, Text};
+use super::{About, Amount, Answer, Database, Form, Limits, Login, Text};
 use crate::run::Failure;
 
 /// The server gets this much longer than the limit, so that it is the one that
 /// stops the query and says so.
 const PATIENCE: Duration = Duration::from_secs(5);
+/// A look at the server should not take longer than this.
+const LOOK: Duration = Duration::from_secs(20);
 /// Enough for every answer that is not the result of a step.
 const SHORT: usize = 4 * 1024 * 1024;
 
@@ -46,6 +48,33 @@ const OVERFLOW: &[&str] = &[
     "sort_overflow_mode",
     "timeout_overflow_mode",
     "transfer_overflow_mode",
+];
+
+/// Types that older servers write as plain numbers, without a word about it, and
+/// the settings that decide. The last part converts them on a server without
+/// the setting. The one for `Date` came later than the change itself, which was
+/// together with `DateTime`.
+const AS_NUMBERS: &[(&[&str], &str, &str)] = &[
+    (
+        &["Enum8", "Enum16"],
+        "output_format_parquet_enum_as_byte_array",
+        "toString(%)",
+    ),
+    (
+        &["DateTime"],
+        "output_format_parquet_datetime_as_uint32",
+        "toDateTime64(%, 0)",
+    ),
+    (
+        &["Date"],
+        "output_format_parquet_datetime_as_uint32",
+        "toDate32(%)",
+    ),
+];
+const WANTED: &[(&str, &str)] = &[
+    ("output_format_parquet_enum_as_byte_array", "1"),
+    ("output_format_parquet_datetime_as_uint32", "0"),
+    ("output_format_parquet_date_as_uint16", "0"),
 ];
 
 pub(super) fn read(sql: &str) -> Result<Text, Failure> {
@@ -75,6 +104,26 @@ struct ClickHouse {
 struct Query {
     sql: String,
     place: Option<Place>,
+    settings: Settings,
+}
+
+type Settings = Vec<(&'static str, String)>;
+
+/// How to get the columns of a step as they are.
+struct Columns {
+    /// What stands before the SQL of the step.
+    before: String,
+    settings: Settings,
+}
+
+const EVERYTHING: &str = "SELECT * FROM ";
+
+/// How long to wait for the server, together with the other limits.
+struct Wait {
+    until: Instant,
+    limits: Limits,
+    /// This is not the work itself, and the limit is ours.
+    is_look: bool,
 }
 
 impl Query {
@@ -88,6 +137,7 @@ impl Query {
                 length: sql.len(),
             }),
             sql: format!("{before}(\n{sql}\n)"),
+            settings: Settings::new(),
         })
     }
 
@@ -96,12 +146,13 @@ impl Query {
         Self {
             sql: sql.into(),
             place: None,
+            settings: Settings::new(),
         }
     }
 }
 
 impl ClickHouse {
-    fn settings(&self, format: &str) -> Vec<(&'static str, String)> {
+    fn settings(&self, format: &str, limits: &Limits) -> Settings {
         // Zero would mean no limit.
         let at_least_one = |number: u64| number.max(1).to_string();
         let mut settings = vec![
@@ -112,12 +163,9 @@ impl ClickHouse {
                 "cancel_http_readonly_queries_on_client_close",
                 "1".to_owned(),
             ),
-            (
-                "max_execution_time",
-                at_least_one(self.limits.time.as_secs()),
-            ),
-            ("max_bytes_to_read", at_least_one(self.limits.read)),
-            ("max_result_bytes", at_least_one(self.limits.result)),
+            ("max_execution_time", at_least_one(limits.time.as_secs())),
+            ("max_bytes_to_read", at_least_one(limits.read)),
+            ("max_result_bytes", at_least_one(limits.result)),
             ("default_format", format.to_owned()),
         ];
         if !self.database.is_empty() {
@@ -136,14 +184,15 @@ impl ClickHouse {
         &self,
         query: Query,
         format: &str,
-        until: Instant,
+        wait: &Wait,
         stop: &'a AtomicBool,
     ) -> Result<Reply<'a>, Failure> {
-        let settings = self.settings(format);
-        let lost = |lost| self.lost(lost);
+        let mut settings = self.settings(format, &wait.limits);
+        settings.extend(query.settings);
+        let lost = |lost| self.lost(lost, wait);
         let mut reply = self
             .server
-            .send(query.sql, &settings, until, stop)
+            .send(query.sql, &settings, wait.until, stop)
             .map_err(lost)?;
         let name = &self.server.name;
         if (300..400).contains(&reply.status) {
@@ -170,8 +219,9 @@ impl ClickHouse {
         });
         // The text of something else is not shown. It could repeat the request.
         Err(match code {
+            Some(159 | 160) if wait.is_look => self.slow(),
             Some(code) => {
-                trouble::explain(code, &text, name, &self.user, &self.limits, query.place)
+                trouble::explain(code, &text, name, &self.user, &wait.limits, query.place)
             }
             None => Failure::new(format!(
                 "{name} does not answer like a ClickHouse (status {status}). Is the address right? \
@@ -184,21 +234,22 @@ impl ClickHouse {
     fn ask(
         &self,
         query: Query,
-        until: Instant,
+        wait: &Wait,
         stop: &AtomicBool,
     ) -> Result<Vec<Vec<String>>, Failure> {
-        let mut reply = self.send(query, "TabSeparated", until, stop)?;
-        let text = reply.text(SHORT).map_err(|lost| self.lost(lost))?;
+        let mut reply = self.send(query, "TabSeparated", wait, stop)?;
+        let text = reply.text(SHORT).map_err(|lost| self.lost(lost, wait))?;
         Ok(text
             .lines()
             .map(|line| line.split('\t').map(plain).collect())
             .collect())
     }
 
-    fn lost(&self, lost: Lost) -> Failure {
+    fn lost(&self, lost: Lost, wait: &Wait) -> Failure {
         let name = &self.server.name;
-        Failure::new(match lost {
-            Lost::Stopped => "stopped".to_owned(),
+        Failure::of_login(match lost {
+            Lost::Stopped => return Failure::new("stopped"),
+            Lost::TooLong if wait.is_look => return self.slow(),
             Lost::TooLong => format!(
                 "this query took longer than your limit of {} (`time` in the limits of this login)",
                 time_in_words(self.limits.time)
@@ -208,22 +259,92 @@ impl ClickHouse {
         })
     }
 
-    fn until(&self) -> Instant {
-        Instant::now() + self.limits.time + self.patience
+    fn slow(&self) -> Failure {
+        Failure::of_login(format!(
+            "{} did not answer within {}. It is busy, or the address is wrong",
+            self.server.name,
+            time_in_words(LOOK)
+        ))
     }
 
-    /// Refuses columns that would arrive as something else. This also finds
-    /// most mistakes in the SQL before the real work.
-    fn check_columns(&self, sql: &str, until: Instant, stop: &AtomicBool) -> Result<(), Failure> {
+    /// For the work itself.
+    fn work(&self) -> Wait {
+        Wait {
+            until: Instant::now() + self.limits.time + self.patience,
+            limits: self.limits,
+            is_look: false,
+        }
+    }
+
+    /// For questions about the server or about the work.
+    fn look(&self) -> Wait {
+        let limits = Limits {
+            time: LOOK.min(self.limits.time),
+            ..self.limits
+        };
+        Wait {
+            until: Instant::now() + limits.time + self.patience,
+            limits,
+            is_look: true,
+        }
+    }
+
+    /// Refuses columns that would arrive as something else, and returns how to
+    /// get the others. This also finds most mistakes in the SQL before the
+    /// real work.
+    fn check_columns(&self, sql: &str, wait: &Wait, stop: &AtomicBool) -> Result<Columns, Failure> {
         let query = Query::around("DESCRIBE TABLE ", sql)?;
-        for column in self.ask(query, until, stop)? {
-            if let [name, kind, ..] = column.as_slice()
-                && let Some(advice) = advice(name, kind)
-            {
+        let answer = self.ask(query, wait, stop)?;
+        let columns = answer.iter().filter_map(|row| match row.as_slice() {
+            [name, kind, ..] => Some((&name[..], &kind[..])),
+            _ => None,
+        });
+        let mut numbers = Vec::new();
+        for (name, kind) in columns {
+            if let Some(advice) = advice(name, kind) {
                 return Err(Failure::new(advice));
             }
+            for (types, setting, instead) in AS_NUMBERS {
+                let found = words(kind).into_iter().find(|w| types.contains(&&w[..]));
+                numbers.extend(found.map(|word| (name, kind, word, *setting, *instead)));
+            }
         }
-        Ok(())
+        if numbers.is_empty() {
+            return Ok(Columns {
+                before: EVERYTHING.to_owned(),
+                settings: Settings::new(),
+            });
+        }
+        let names: Vec<_> = WANTED.iter().map(|(name, _)| literal(name)).collect();
+        let query = format!(
+            "SELECT name FROM system.settings WHERE name IN ({})",
+            names.join(", ")
+        );
+        let known = self.ask(Query::own(query), wait, stop)?;
+        let is_known = |setting: &str| known.iter().flatten().any(|name| name == setting);
+        let mut converted = Vec::new();
+        for (name, kind, word, setting, instead) in numbers {
+            if is_known(setting) {
+                continue;
+            }
+            if !is_whole(kind, &word) {
+                let why = format!("{} is too old to send as it is", self.server.name);
+                return Err(Failure::new(way_out(name, kind, &word, instead, &why)));
+            }
+            let column = column(name);
+            converted.push(format!("{} AS {column}", instead.replace('%', &column)));
+        }
+        let wanted = WANTED.iter().filter(|(name, _)| is_known(name));
+        let before = match converted.is_empty() {
+            true => EVERYTHING.to_owned(),
+            false => format!("SELECT * REPLACE ({}) FROM ", converted.join(", ")),
+        };
+        Ok(Columns {
+            before,
+            settings: wanted
+                .map(|(name, value)| (*name, (*value).to_owned()))
+                .collect(),
+        })
     }
 
     /// How many bytes one row of each table has, without compression. Counts
@@ -232,7 +353,7 @@ impl ClickHouse {
         &self,
         sql: &str,
         tables: &[(&str, &str)],
-        until: Instant,
+        wait: &Wait,
         stop: &AtomicBool,
     ) -> Result<BTreeMap<(String, String), f64>, Failure> {
         let (_, tokens) = text::split(sql)?;
@@ -251,7 +372,7 @@ impl ClickHouse {
                  (SELECT * FROM system.tables WHERE (database, name) IN ({list})) AS t \
                  ON t.database = c.database AND t.name = c.table"
             )),
-            until,
+            wait,
             stop,
         )?;
         let mut tables: BTreeMap<(String, String), Vec<Column>> = BTreeMap::new();
@@ -323,12 +444,12 @@ fn width(columns: &[Column]) -> Option<f64> {
 
 impl Database for ClickHouse {
     fn about(&self, stop: &AtomicBool) -> Result<About, Failure> {
-        let until = self.until();
-        let version = self.ask(Query::own("SELECT version()"), until, stop)?;
+        let wait = &self.look();
+        let version = self.ask(Query::own("SELECT version()"), wait, stop)?;
         let version = version.first().and_then(|row| row.first());
         // `CHECK GRANT` always says no together with `readonly=1`. Old versions
         // do not know `FINAL`, which includes the rights from roles.
-        let may_write = match self.ask(Query::own("SHOW GRANTS FINAL"), until, stop) {
+        let may_write = match self.ask(Query::own("SHOW GRANTS FINAL"), wait, stop) {
             Ok(grants) => Some(grants.iter().flatten().any(|grant| may_write(grant))),
             Err(failure) if failure.message == "stopped" => return Err(failure),
             Err(_) => None,
@@ -342,9 +463,13 @@ impl Database for ClickHouse {
     }
 
     fn estimate(&self, sql: &str, stop: &AtomicBool) -> Result<Option<Amount>, Failure> {
-        let until = self.until();
+        let wait = &self.look();
         let query = Query::around("EXPLAIN ESTIMATE SELECT * FROM ", sql)?;
-        let answer = self.ask(query, until, stop)?;
+        let answer = match self.ask(query, wait, stop) {
+            // This says nothing about how much is read.
+            Err(failure) if failure == self.slow() => return Ok(None),
+            answer => answer?,
+        };
         // The columns are database, table, parts, rows and marks.
         let tables: Vec<((&str, &str), f64)> = answer
             .iter()
@@ -359,7 +484,7 @@ impl Database for ClickHouse {
             return Ok(None);
         }
         let names: Vec<_> = tables.iter().map(|(name, _)| *name).collect();
-        let widths = match self.widths(sql, &names, until, stop) {
+        let widths = match self.widths(sql, &names, wait, stop) {
             Err(failure) if failure.message == "stopped" => return Err(failure),
             // Not every login may see the sizes, and old versions do not know them.
             other => other.unwrap_or_default(),
@@ -377,29 +502,17 @@ impl Database for ClickHouse {
         }))
     }
 
-    fn run(
-        &self,
-        sql: &str,
-        folder: &Path,
-        moved: &mut dyn FnMut(&Moved),
-        stop: &AtomicBool,
-    ) -> Result<Answer, Failure> {
-        let until = self.until();
-        self.check_columns(sql, until, stop)?;
-        let query = Query::around("SELECT * FROM ", sql)?;
-        let mut reply = self.send(query, "Parquet", until, stop)?;
+    fn run(&self, sql: &str, folder: &Path, stop: &AtomicBool) -> Result<Answer, Failure> {
+        let wait = &self.work();
+        let columns = self.check_columns(sql, wait, stop)?;
+        let mut query = Query::around(&columns.before, sql)?;
+        query.settings = columns.settings;
+        let mut reply = self.send(query, "Parquet", wait, stop)?;
         let read = reply.header("x-clickhouse-summary").and_then(summary);
-        if let Some(read) = read {
-            moved(&Moved {
-                rows: read.rows,
-                bytes: read.bytes.unwrap_or_default(),
-                all_rows: None,
-            });
-        }
         let path = folder.join("answer.parquet");
         let unsaved = |error| Failure::new(format!("could not save the result: {error}"));
         let mut file = File::create_new(&path).map_err(unsaved)?;
-        let saved = self.save(&mut reply, &mut file);
+        let saved = self.save(&mut reply, &mut file, wait);
         if let Err(failure) = saved {
             drop(file);
             let _ = fs::remove_file(&path);
@@ -414,16 +527,16 @@ impl Database for ClickHouse {
 }
 
 impl ClickHouse {
-    fn save(&self, reply: &mut Reply<'_>, file: &mut File) -> Result<(), Failure> {
+    fn save(&self, reply: &mut Reply<'_>, file: &mut File, wait: &Wait) -> Result<(), Failure> {
         let unsaved = |error| Failure::new(format!("could not save the result: {error}"));
         let mut count = 0;
         let mut start: Vec<u8> = Vec::new();
         let mut end: Vec<u8> = Vec::new();
-        while let Some(bytes) = reply.next().map_err(|lost| self.lost(lost))? {
+        while let Some(bytes) = reply.next().map_err(|lost| self.lost(lost, wait))? {
             count += bytes.len() as u64;
             // The server counts in another way, so this is not said twice.
             if count > self.limits.result {
-                return Err(Failure::new(format!(
+                return Err(Failure::of_login(format!(
                     "the result is larger than your limit of {} (`result` in the limits of this \
                      login). It was not saved",
                     size_in_words(self.limits.result)
@@ -502,27 +615,60 @@ fn advice(name: &str, kind: &str) -> Option<String> {
             | "Geometry" => "toString(%)",
             "Nothing" => "CAST(% AS Nullable(String))",
             "AggregateFunction" => "finalizeAggregation(%)",
-            _ if word.starts_with("Interval") => "toInt64(%)",
+            _ if word.starts_with("Interval") => "toInt64(toString(%))",
             _ => return None,
         };
         Some((word, instead))
     });
     let (word, instead) = bad?;
-    let column = format!("`{}`", name.replace('\\', "\\\\").replace('`', "\\`"));
-    let is_whole = kind.starts_with(word.as_str())
+    Some(way_out(
+        name,
+        kind,
+        word,
+        instead,
+        "would not arrive as it is",
+    ))
+}
+
+/// The words of a type, without the names of parts.
+fn words(kind: &str) -> Vec<String> {
+    let tokens = text::split(kind).map_or(Vec::new(), |(_, tokens)| tokens);
+    let next = tokens.iter().skip(1).map(Some).chain([None]);
+    let words = tokens.iter().zip(next);
+    let words = words.filter_map(|(token, next)| match (&token.kind, next) {
+        (Kind::Word(_), Some(next)) if matches!(next.kind, Kind::Word(_)) => None,
+        (Kind::Word(word), _) => Some(word.clone()),
+        _ => None,
+    });
+    words.collect()
+}
+
+/// Whether the column itself has this type, and not only something inside it.
+fn is_whole(kind: &str, word: &str) -> bool {
+    kind.starts_with(word)
         || kind.starts_with(&format!("Nullable({word}"))
-        || kind.starts_with(&format!("LowCardinality({word}"));
-    Some(match is_whole {
+        || kind.starts_with(&format!("LowCardinality({word}"))
+}
+
+/// The name of a column, for SQL.
+fn column(name: &str) -> String {
+    format!("`{}`", name.replace('\\', "\\\\").replace('`', "\\`"))
+}
+
+/// How to change the SQL for a column with a type that does not work. `word` is
+/// the part of the type that is wrong.
+fn way_out(name: &str, kind: &str, word: &str, instead: &str, why: &str) -> String {
+    let column = column(name);
+    match is_whole(kind, word) {
         true => format!(
-            "the column {column} has the type {kind}, which would not arrive as it is. Convert it \
-             in the SQL: {}",
+            "the column {column} has the type {kind}, which {why}. Convert it in the SQL: {}",
             instead.replace('%', &column)
         ),
         false => format!(
-            "the column {column} has the type {kind}. The {word} in it would not arrive as it is, \
-             so convert it in the SQL, for example with toString({column})"
+            "the column {column} has the type {kind}. The {word} in it {why}, so convert it in \
+             the SQL, for example with toString({column})"
         ),
-    })
+    }
 }
 
 /// Undoes the escapes of ClickHouse's format `TabSeparated`.
