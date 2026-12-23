@@ -422,7 +422,22 @@ Known limits:
 - One step can still slow the others down, because they share the processor.
 
 ### D24. How a project uses a database (24 December 2026)
-Settles the format for D9, before step 2.3 is built. The owner agreed to all three choices.
+Settles the format for D9, before step 2.3 is built. The owner agreed to all three choices. Adds to format 1 (D7), so existing projects stay valid. Example: [`examples/targets`](../examples/targets/cakrawala.toml).
+
+```toml
+[connections.shop]
+type = "clickhouse"
+
+[nodes.daily_sales]
+code = "nodes/daily_sales.sql"
+connection = "shop"
+
+[nodes.best_days]
+code = "nodes/best_days.sql"
+connection = "shop"
+inputs = ["daily_sales"]
+reuse = "1 day"
+```
 
 - **The project file says only that it needs a database and which kind**: `[connections.shop]` with `type = "clickhouse"` or `"postgres"`. A SQL step with `connection = "shop"` runs there, and steps next to each other in the same database run as one query (D8).
 - **The address, user name and password stay in each person's own folder**, written by `cakrawala connect shop`. An address in the project would let a downloaded project choose where a password is sent. The price is that everyone sets it up once.
@@ -430,3 +445,20 @@ Settles the format for D9, before step 2.3 is built. The owner agreed to all thr
 - **Each person sets the hard limits** for time, data read and size of the result, in the same folder. A project cannot raise them.
 - If something is missing, everything stops before the first step and names the command to type.
 - A step in a database cannot read files or results from this computer at first, because that would upload them.
+
+**What the lines mean**
+
+- `[connections.shop]` holds only the `type`. An address, user, password or anything else of a login there is an error, and the message does not repeat the value. A connection that no step uses is a warning.
+- `connection` works for SQL files only. The SQL is written for that database, and DuckDB never reads it.
+- `inputs` lists earlier steps with the same `connection`, and the SQL has to read each of them. Tables of the database are not listed. If the SQL has the name of a step that is not in `inputs`, `cakrawala check` warns. It is not an error, because the database can have a table or column with that name.
+- `reuse` is `false` (the same as leaving it out), `true` for "until the SQL or the server changes", or a time: a whole number of seconds, minutes, hours, days or weeks. For commands and Python it stays `true` or `false`.
+- `gives = "choice"` and `after` work as in other SQL steps. Steps without `connection` read the result like any table.
+- `save` is refused, because Cakrawala only reads from a database and cannot keep a result there.
+
+**Repeated work.** Nothing can be saved between two steps in the database, so three things are errors there that are no problem for SQL on this computer (D8):
+
+- a step whose SQL varies, such as `rand()`, and whose work would be done more than once. Each time would give other values
+- a step whose work would be done more than 10 times
+- a step inside more than 20 others
+
+The way out is a later step without `connection`, which reads the saved result.
