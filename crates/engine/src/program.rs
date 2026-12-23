@@ -14,6 +14,7 @@ use crate::budget::Budget;
 use crate::minder::Group;
 use crate::progress::{Eyes, Watch};
 use crate::run::Failure;
+use crate::usage::Family;
 
 /// The environment variables a command gets. Passwords and tokens that happen
 /// to be set stay out, and a result cannot quietly depend on anything else.
@@ -88,6 +89,7 @@ pub struct Program<'a> {
     pub stdin: Option<&'a Path>,
     /// Where to keep what it prints. Otherwise that goes to the log too.
     pub stdout: Option<&'a Path>,
+    /// What is in the same folder counts as written by the program.
     pub log: &'a Path,
     /// Where to say how far it is.
     pub watched: Option<Watched<'a>>,
@@ -123,11 +125,24 @@ impl Program<'_> {
         let mut child = self.start(&group, stdin).map_err(could_not)?;
         let program = child.id();
         group.started(program);
+        let family = Family::new(&group, &*child);
+        let mut meter = budget.meter(&family, self.log.parent());
         let ended = wait(&mut *child, budget, &mut || {
             if let Some(eyes) = &mut eyes {
                 eyes.look(program);
             }
+            meter.look()
         });
+        let ended = ended.map(|ended| match ended {
+            // It may have hidden that something was refused, or been quick.
+            Ok(status) => meter.last_look().map(|()| status),
+            Err(failure) => {
+                family.end();
+                Err(failure)
+            }
+        });
+        drop(meter);
+        drop(family);
         // What is still running now was left behind by the program. On Windows
         // this ends all of it, elsewhere the group does.
         if cfg!(windows) {
@@ -193,17 +208,16 @@ impl Program<'_> {
 fn wait(
     child: &mut dyn ChildWrapper,
     budget: &Budget<'_>,
-    look: &mut dyn FnMut(),
+    look: &mut dyn FnMut() -> Result<(), Failure>,
 ) -> io::Result<Result<ExitStatus, Failure>> {
     loop {
         // The inner one is the program without the others it started.
         if let Some(status) = child.inner_mut().try_wait()? {
             return Ok(Ok(status));
         }
-        if let Err(failure) = budget.check() {
+        if let Err(failure) = budget.check().and_then(|()| look()) {
             return Ok(Err(failure));
         }
-        look();
         thread::sleep(PAUSE);
     }
 }

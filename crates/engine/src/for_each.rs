@@ -453,7 +453,9 @@ impl Run<'_> {
                 };
                 format!("could not put the tables of `{output}` together: {message}")
             };
+            let table = job.output.clone();
             self.engine_job(job).map_err(|failure| failure.told(tell))?;
+            self.budget.wrote(&table)?;
         }
         Ok(())
     }

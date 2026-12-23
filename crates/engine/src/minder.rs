@@ -82,6 +82,13 @@ impl Group {
         let _ = command;
     }
 
+    /// The numbers of the groups that the program can be in.
+    #[cfg(unix)]
+    pub fn numbers(&self) -> Vec<u32> {
+        let holder = self.holder.as_ref().map(Child::id);
+        holder.into_iter().chain(self.program).collect()
+    }
+
     /// Has to come right after the start of the program.
     pub fn started(&mut self, program: u32) {
         if self.holder.is_some() {

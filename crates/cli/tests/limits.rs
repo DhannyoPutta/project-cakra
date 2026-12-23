@@ -301,3 +301,153 @@ fn a_step_with_a_limit_for_memory_has_a_duckdb_of_its_own() {
         assert_eq!(sent, times, "{limits}");
     }
 }
+
+/// Six at the same time, each far below the limit.
+const SIX: &str = "for i in 1 2 3 4 5 6; do\n\
+     perl -e '$x = \"x\" x 250_000_000; sleep 60' &\ndone\nwait\n";
+
+fn program(source: Script, limits: &str) -> (Demo, Ended) {
+    let demo = Demo::new(
+        &format!(
+            "[nodes.x]\nrun = [{}, \"{{output}}\"]\ngives = \"txt\"\nlimits = {{ {limits} }}\n",
+            source.run
+        ),
+        &[source.file],
+    );
+    let ended = run(&demo);
+    (demo, ended)
+}
+
+fn assert_over(ended: &Ended, demo: &Demo, limit: &str) {
+    let message =
+        format!("\nx: it {limit} in cakrawala.toml. Its unfinished result was deleted.\n");
+    assert!(ended.errors.contains(&message), "{}", ended.errors);
+    assert_eq!((ended.code, results(demo)), (Some(1), 0));
+}
+
+#[test]
+fn the_memory_of_everything_that_a_program_started_counts_together() {
+    let (demo, ended) = program(
+        script(
+            SIX,
+            "1..6 | ForEach-Object { Start-Process pwsh -NoNewWindow -ArgumentList '-NoProfile', '-Command', \
+             \"`$x = [byte[]]::new(250000000); [Array]::Fill(`$x, [byte]1); Start-Sleep 60\" }\nStart-Sleep 60\n",
+        ),
+        "memory = \"1 GB\"",
+    );
+    assert_over(
+        &ended,
+        &demo,
+        "needed more than the limit of 1 GB of memory",
+    );
+}
+
+/// A program that catches the error and says that all is well would otherwise
+/// give a wrong result.
+#[test]
+fn a_program_cannot_hide_that_it_needed_too_much() {
+    let (demo, ended) = program(
+        script(
+            "perl -e '$x = \"x\" x 600_000_000; sleep 1' || true\necho fine > \"$1\"\nexit 0\n",
+            "try { $x = [byte[]]::new(600000000); [Array]::Fill($x, [byte]1) } catch { }\n\
+             'fine' | Set-Content $args[0]\nexit 0\n",
+        ),
+        "memory = \"300 MB\"",
+    );
+    assert_over(
+        &ended,
+        &demo,
+        "needed more than the limit of 300 MB of memory",
+    );
+}
+
+#[test]
+fn what_a_program_writes_counts() {
+    let endless = script(
+        "while true; do head -c 5000000 /dev/zero; done > \"$1\"\n",
+        "$file = [IO.File]::Create($args[0])\n$part = [byte[]]::new(5000000)\n\
+         while ($true) { $file.Write($part, 0, $part.Length) }\n",
+    );
+    let (demo, ended) = program(endless, "disk = \"50 MB\"");
+    assert_over(&ended, &demo, "wrote more to disk than the limit of 50 MB");
+    // Faster than anybody looks.
+    let quick = script(
+        "head -c 2000000 /dev/zero > \"$1\"\n",
+        "[IO.File]::WriteAllBytes($args[0], [byte[]]::new(2000000))\n",
+    );
+    let (demo, ended) = program(quick, "disk = \"1 MB\"");
+    assert_over(&ended, &demo, "wrote more to disk than the limit of 1 MB");
+}
+
+/// What it prints goes to the disk too.
+#[test]
+fn a_program_under_its_limits_just_runs() {
+    let quick = script(
+        "echo working\necho ok > \"$1\"\n",
+        "'working'\n'ok' | Set-Content $args[0]\n",
+    );
+    let (demo, ended) = program(quick, "time = \"1 h\", memory = \"1 GB\", disk = \"1 MB\"");
+    assert_eq!(
+        (ended.code, results(&demo)),
+        (Some(0), 1),
+        "{}",
+        ended.errors
+    );
+}
+
+#[test]
+fn all_files_of_a_step_share_its_disk() {
+    let step = script(
+        "head -c 400000 /dev/zero > \"$2\"\n",
+        "[IO.File]::WriteAllBytes($args[1], [byte[]]::new(400000))\n",
+    );
+    let nodes = |disk: &str| {
+        format!(
+            "[nodes.s]\ndata = \"s/\"\n\
+             [nodes.x]\nrun = [{}, \"{{s}}\", \"{{output}}\"]\ninputs = [\"s\"]\nfor_each = \"s\"\n\
+             at_once = 1\ngives = \"txt\"\nlimits = {{ disk = \"{disk}\" }}\n",
+            step.run
+        )
+    };
+    let files = [("s/a", "a"), ("s/b", "b"), ("s/c", "c"), step.file];
+    let demo = Demo::new(&nodes("1 MB"), &files);
+    let ended = run(&demo);
+    let message = "\nx: it wrote more to disk than the limit of 1 MB in cakrawala.toml. ";
+    assert!(ended.errors.contains(message), "{}", ended.errors);
+    let enough = Demo::new(&nodes("1300 kB"), &files);
+    let ended = run(&enough);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+}
+
+/// It has left the group of the step, and would go on after its end.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_with_a_session_of_its_own_counts_and_ends_too() {
+    let hidden = script(
+        "setsid perl -e '$x = \"x\" x 600_000_000; sleep 60' &\nwait\n",
+        "",
+    );
+    let (demo, ended) = program(hidden, "memory = \"300 MB\"");
+    assert_over(
+        &ended,
+        &demo,
+        "needed more than the limit of 300 MB of memory",
+    );
+}
+
+/// Memory that processes share is there only once.
+#[cfg(target_os = "linux")]
+#[test]
+fn shared_memory_counts_once() {
+    let forks = script(
+        "perl -e '$x = \"x\" x 200_000_000; for (1..5) { if (!fork) { sleep 1; exit } } wait for 1..5; print \"ok\\n\"' > \"$1\"\n",
+        "",
+    );
+    let (demo, ended) = program(forks, "memory = \"700 MB\"");
+    assert_eq!(
+        (ended.code, results(&demo)),
+        (Some(0), 1),
+        "{}",
+        ended.errors
+    );
+}

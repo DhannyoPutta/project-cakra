@@ -801,9 +801,11 @@ impl<'a> Run<'a> {
             };
             let written = self.engine_job(job);
             let name = &input.name;
-            return written.map(|()| output).map_err(|failure| {
+            written.map_err(|failure| {
                 failure.told(|message| format!("could not write `{name}` as `{ending}`: {message}"))
-            });
+            })?;
+            self.budget.wrote(&output)?;
+            return Ok(output);
         }
         match self.project.data_location(input) {
             Some(location) => Ok(self.local(location)?),
