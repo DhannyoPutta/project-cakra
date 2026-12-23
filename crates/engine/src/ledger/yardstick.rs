@@ -185,6 +185,19 @@ mod tests {
         assert_eq!(fs::read_dir(home.path()).expect("list").count(), 1);
     }
 
+    /// Otherwise everything else that runs would make this computer look slow.
+    #[test]
+    fn time_without_work_does_not_count() {
+        let start = worked().expect("time");
+        std::thread::sleep(Duration::from_millis(200));
+        let waited = worked().expect("time") - start;
+        assert!(waited < Duration::from_millis(100), "{waited:?}");
+        let clock = Instant::now();
+        while worked().expect("time") - start < Duration::from_millis(100) {
+            assert!(clock.elapsed() < Duration::from_secs(60), "never counts");
+        }
+    }
+
     #[test]
     fn what_makes_no_sense_is_measured_again() {
         let long = "1 ".repeat(1_000_000);
