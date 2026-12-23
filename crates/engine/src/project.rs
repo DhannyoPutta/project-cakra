@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use crate::choice::Conditions;
 use crate::command::{Command, OUTPUT, Python, TABLE_FORMATS, Type};
 use crate::graph;
 use crate::manifest::{self, FILE};
@@ -45,6 +46,8 @@ pub struct Project {
     /// The data nodes whose data the user chose for this run.
     pub given: BTreeSet<String>,
     merged: Merged,
+    /// Which answers each node needs to run.
+    pub(crate) conditions: Conditions,
 }
 
 impl Project {
@@ -147,7 +150,13 @@ pub fn load_with(folder: &Path, replaced: &Replaced) -> Result<Project, Vec<Prob
                 }
                 (command.outputs(), None)
             }
-            Kind::Sql { path, .. } => (single(Type::Table), Some(path)),
+            Kind::Sql { path, choice, .. } => (
+                single(match choice {
+                    true => Type::Choice,
+                    false => Type::Table,
+                }),
+                Some(path),
+            ),
         };
         outputs.insert(node.name.clone(), gives);
         let Some(path) = path else {
@@ -170,6 +179,12 @@ pub fn load_with(folder: &Path, replaced: &Replaced) -> Result<Project, Vec<Prob
         return Err(problems);
     }
     let (nodes, depth) = in_run_order(manifest.nodes).map_err(|problem| vec![problem])?;
+    let conditions = Conditions::new(&nodes);
+    let mut problems = conditions.problems(&nodes);
+    if !problems.is_empty() {
+        problems.sort();
+        return Err(problems);
+    }
     Ok(Project {
         folder: folder.to_owned(),
         name: manifest.name,
@@ -181,6 +196,7 @@ pub fn load_with(folder: &Path, replaced: &Replaced) -> Result<Project, Vec<Prob
         duckdb_version,
         outputs,
         given: replaced.keys().cloned().collect(),
+        conditions,
     })
 }
 
@@ -266,11 +282,13 @@ fn check_names(nodes: &[Node], parser: &sql::Parser, problems: &mut Vec<Problem>
         else {
             continue;
         };
-        let inputs = node.inputs.iter().map(|input| &input.name);
-        for name in inputs.chain(settings.keys()).chain(gives.keys()) {
+        let sources = node.sources();
+        let inputs = sources.keys().copied();
+        let others = settings.keys().chain(gives.keys());
+        for name in inputs.chain(others.map(String::as_str)) {
             // The names of nodes are checked above.
             let is_node = nodes.iter().any(|node| node.name == *name);
-            if PYTHON_WORDS.contains(&&name[..]) && !is_node {
+            if PYTHON_WORDS.contains(&name) && !is_node {
                 problems.push(Problem::new(
                     FILE,
                     node.line,
@@ -287,8 +305,12 @@ fn check_names(nodes: &[Node], parser: &sql::Parser, problems: &mut Vec<Problem>
         .iter()
         .filter(|node| matches!(node.kind, Kind::Sql { .. }))
     {
+        let mut reported = HashSet::new();
         for input in &node.inputs {
-            if input.name != input.node && reserved.contains(&input.name) {
+            if input.name != input.node
+                && reserved.contains(&input.name)
+                && reported.insert(&input.name)
+            {
                 problems.push(Problem::new(
                     FILE,
                     input.line,
@@ -490,8 +512,9 @@ fn check_sql(
             ));
         }
     }
+    let mut reported = HashSet::new();
     for input in &node.inputs {
-        if !used.contains_key(&input.name) {
+        if !used.contains_key(&input.name) && reported.insert(&input.name) {
             problems.push(Problem::new(
                 FILE,
                 input.line,
@@ -566,16 +589,26 @@ fn warnings(nodes: &[Node], code: &BTreeMap<String, Code>, outputs: &Outputs) ->
 fn check_wires(nodes: &[Node], outputs: &Outputs, problems: &mut Vec<Problem>) {
     for node in nodes {
         for after in &node.after {
-            if !outputs.contains_key(&after.node) {
-                problems.push(Problem::new(
-                    FILE,
-                    after.line,
-                    format!(
-                        "node `{}` waits for `{}`, but no node has that name",
-                        node.name, after.node
-                    ),
-                ));
-            }
+            let what = match outputs.get(&after.node) {
+                None => "no node has that name",
+                Some(gives)
+                    if after.answer.is_some() && gives.get(OUTPUT) != Some(&Type::Choice) =>
+                {
+                    "that is not a choice; one has `gives = \"choice\"`"
+                }
+                Some(_) => continue,
+            };
+            let answer = after
+                .answer
+                .map_or(String::new(), |answer| format!(".{answer}"));
+            problems.push(Problem::new(
+                FILE,
+                after.line,
+                format!(
+                    "node `{}` waits for `{}{answer}`, but {what}",
+                    node.name, after.node
+                ),
+            ));
         }
         for input in &node.inputs {
             let checked =
@@ -583,6 +616,26 @@ fn check_wires(nodes: &[Node], outputs: &Outputs, problems: &mut Vec<Problem>) {
             if let Err(message) = checked {
                 let message = format!("node `{}` {message}", node.name);
                 problems.push(Problem::new(FILE, input.line, message));
+                continue;
+            }
+            // Whoever reads it has to know what to expect.
+            let kind = |input| source(outputs, input).map(|(_, kind)| kind);
+            let first = node.inputs.iter().find(|first| first.name == input.name);
+            if let (Some(Ok(first_kind)), Ok(own_kind)) = (first.map(kind), kind(input))
+                && first_kind != own_kind
+                && !(first_kind.is_table() && own_kind.is_table())
+            {
+                problems.push(Problem::new(
+                    FILE,
+                    input.line,
+                    format!(
+                        "input `{}` of node `{}` can be {} or {}: every source has to give the same",
+                        input.name,
+                        node.name,
+                        first_kind.describe(),
+                        own_kind.describe()
+                    ),
+                ));
             }
         }
     }
@@ -593,6 +646,11 @@ fn source<'a>(outputs: &'a Outputs, input: &Input) -> Result<(&'a str, &'a Type)
     let gives = outputs
         .get(node)
         .ok_or_else(|| format!("needs `{node}`, but no node has that name"))?;
+    if gives.get(OUTPUT) == Some(&Type::Choice) {
+        return Err(format!(
+            "cannot read `{node}`, because that is a choice: write `after = [\"{node}.yes\"]` or `after = [\"{node}.no\"]`"
+        ));
+    }
     let choices = || {
         let choices: Vec<String> = gives
             .keys()

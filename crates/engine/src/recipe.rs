@@ -11,6 +11,7 @@ use std::time::{Duration, SystemTime};
 use serde::{Deserialize, Serialize};
 
 use crate::approval::Approved;
+use crate::choice::{self, Said, State, Turn};
 use crate::command::{Command, Type};
 use crate::files::{self, Belongs, Look, Tree};
 use crate::merge::{self, Merged};
@@ -36,6 +37,10 @@ pub struct Recipe {
     /// The key of the step that made each saved input. It is not part of our own
     /// key: when that step runs again and gives the same, nothing changes here.
     made_by: BTreeMap<String, String>,
+    /// The node that each input came from, which can change without a change in
+    /// our own key.
+    #[serde(default)]
+    from: BTreeMap<String, String>,
 }
 
 /// The name a result is saved under: a hash of its recipe.
@@ -53,6 +58,7 @@ impl Recipe {
         let mut recipe = Self {
             parts: BTreeMap::new(),
             made_by: BTreeMap::new(),
+            from: BTreeMap::new(),
         };
         recipe.add("recipe", VERSION.to_owned());
         for (name, value) in parts {
@@ -72,6 +78,11 @@ impl Recipe {
     /// The key of the step that made one input, if it was saved.
     pub fn input_key(&self, name: &str) -> Option<Key> {
         self.made_by.get(name).cloned().map(Key)
+    }
+
+    /// The node that an input came from.
+    pub(crate) fn source(&self, input: &str) -> Option<&String> {
+        self.from.get(input)
     }
 
     /// The recipe for one file of the folder `input`, in a step that runs once
@@ -201,12 +212,55 @@ impl Data {
 /// The recipe of each node, or why it has none yet.
 pub type Recipes = BTreeMap<String, Result<Recipe, Unknown>>;
 
-/// What each node's result depends on, where that is known.
+/// What each node's result depends on, where that is known. That includes the
+/// steps that the saved answers leave out, because an answer can change back.
 pub fn recipes(project: &Project, data: &Data, store: &Store) -> io::Result<Recipes> {
-    let mut recipes = BTreeMap::new();
+    recipes_with(project, data, store, None)
+}
+
+/// The same, but if there is a `pick`, every input with several sources comes
+/// from the one at this position, whatever the answers are.
+pub(crate) fn recipes_with(
+    project: &Project,
+    data: &Data,
+    store: &Store,
+    pick: Option<usize>,
+) -> io::Result<Recipes> {
+    let mut recipes = Recipes::new();
+    let mut answers = BTreeMap::new();
+    let mut left_out: BTreeMap<&str, Said> = BTreeMap::new();
     // Inputs come before the nodes that read them.
     for node in &project.nodes {
-        let recipe = of_node(project, node, data, store, &recipes, &|_| false)?;
+        let state = |need: &str| match left_out.get(need) {
+            Some(said) => State::LeftOut(said.clone()),
+            None => State::There,
+        };
+        let turn = choice::turn(project, node, state, |choice| answers.get(choice).copied());
+        let node = match turn {
+            _ if pick.is_some() => Box::new(node.with_sources(pick.unwrap_or_default())),
+            Turn::Go(node) => node,
+            turn => {
+                if let Turn::LeftOut(said) = turn {
+                    left_out.insert(&node.name, said);
+                }
+                if node.has_several_sources() {
+                    let unknown = Unknown {
+                        node: node.name.clone(),
+                        reason: "nobody knows yet which of its sources will run".to_owned(),
+                    };
+                    recipes.insert(node.name.clone(), Err(unknown));
+                    continue;
+                }
+                Box::new(node.clone())
+            }
+        };
+        let recipe = of_node(project, &node, data, store, &recipes, &|_| false)?;
+        if let Ok(recipe) = &recipe
+            && let Some(saved) = store.get(&recipe.key())?
+            && let Ok(Some(answer)) = choice::answer(&saved)
+        {
+            answers.insert(node.name.clone(), answer);
+        }
         recipes.insert(node.name.clone(), recipe);
     }
     Ok(recipes)
@@ -228,13 +282,16 @@ pub(crate) fn of_node(
     };
     match &node.kind {
         Kind::Data(_) => Ok(data.recipe(&node.name).cloned().map_err(unknown)),
-        Kind::Sql { .. } => {
+        Kind::Sql { choice, .. } => {
             let code = blake3::hash(project.code[&node.name].text.as_bytes());
-            let recipe = Recipe::new([
+            let mut recipe = Recipe::new([
                 ("kind", "sql".to_owned()),
                 ("duckdb", project.duckdb_version.clone()),
                 ("code", code.to_string()),
             ]);
+            if *choice {
+                recipe.add("gives output", Type::Choice.into());
+            }
             with_inputs(recipe, project, node, known, store, is_open)
         }
         Kind::Command(command) => match self::command(&project.folder, command, data) {
@@ -419,6 +476,7 @@ fn with_inputs(
             Err(unknown) => return Ok(Err(unknown.clone())),
         };
         let (output, kind) = project.source(input);
+        recipe.from.insert(input.name.clone(), input.node.clone());
         let mut value = key.to_string();
         if project.data_location(input).is_none() {
             recipe.made_by.insert(input.name.clone(), key.to_string());

@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::time::Instant;
 
+use cakrawala_engine::choice::{Answer, Said};
 use cakrawala_engine::flow::{End, Event, Plan};
 use console::{Term, truncate_str};
 
@@ -15,10 +16,11 @@ enum State {
     /// The steps it waits for.
     Waiting(Vec<String>),
     Running(Instant),
-    Ended(End),
+    Ended(End, Option<Answer>),
 }
 
-pub struct Progress {
+pub struct Progress<'a> {
+    plan: &'a Plan<'a>,
     term: Term,
     /// In run order.
     steps: Vec<(String, State)>,
@@ -30,8 +32,8 @@ pub struct Progress {
     drawn: usize,
 }
 
-impl Progress {
-    pub fn new(plan: &Plan<'_>) -> Self {
+impl<'a> Progress<'a> {
+    pub fn new(plan: &'a Plan<'a>) -> Self {
         let term = Term::stderr();
         let steps: Vec<_> = plan
             .steps()
@@ -43,6 +45,7 @@ impl Progress {
         // Lines that scrolled away cannot be changed any more.
         let fits = usize::from(term.size().0) > steps.len() + 8;
         Self {
+            plan,
             width: steps.iter().map(|(name, _)| name.len()).max().unwrap_or(0),
             live: term.features().is_attended() && fits,
             drawn: 0,
@@ -54,8 +57,8 @@ impl Progress {
     pub fn tell(&mut self, event: &Event<'_>) {
         match event {
             Event::Started(name) => self.set(name, State::Running(Instant::now())),
-            Event::Ended(name, end) => {
-                self.set(name, State::Ended((*end).clone()));
+            Event::Ended(name, end, answer) => {
+                self.set(name, State::Ended((*end).clone(), *answer));
                 if !self.live
                     && let Some((name, state)) = self.steps.iter().find(|(step, _)| step == name)
                 {
@@ -103,13 +106,22 @@ impl Progress {
                     let mut steps = self.steps.iter();
                     steps.any(|(name, state)| {
                         name == *need
-                            && !matches!(state, State::Ended(End::Done(_) | End::Unchanged))
+                            && !matches!(
+                                state,
+                                State::Ended(End::Done(_) | End::Unchanged | End::LeftOut(_), _)
+                            )
                     })
                 };
                 let needs: Vec<&str> = needs.iter().filter(running).map(|need| &need[..]).collect();
                 let rest = match &needs[..] {
                     [] => "waiting".to_owned(),
-                    needs => format!("waiting    for {}", needs.join(", ")),
+                    needs => {
+                        let or = match self.plan.needs_one_of(name, needs) {
+                            true => " or ",
+                            false => ", ",
+                        };
+                        format!("waiting    for {}", needs.join(or))
+                    }
                 };
                 start("") + &TO.grey(rest).to_string()
             }
@@ -117,15 +129,25 @@ impl Progress {
                 let word = TO.blue("running  ");
                 start("") + &format!("{word}  {} s", since.elapsed().as_secs())
             }
-            State::Ended(end) => match end {
-                End::Unchanged => start("") + &TO.grey("unchanged").to_string(),
-                End::Done(took) => start("done       ") + &seconds(*took),
+            State::Ended(end, answer) => match end {
+                End::Unchanged => {
+                    let said = answer.map_or(String::new(), |answer| format!("  said {answer}"));
+                    start("") + &TO.grey(format!("unchanged{said}")).to_string()
+                }
+                End::Done(took) => {
+                    let said = answer.map_or(String::new(), |answer| format!("   said {answer}"));
+                    start("done       ") + &seconds(*took) + &said
+                }
                 End::Failed(took, _) => {
                     let word = TO.orange("failed   ");
                     start("") + &format!("{word}  {}", seconds(*took))
                 }
                 End::Skipped(cause) => {
                     start("") + &TO.grey(format!("skipped    needs {cause}")).to_string()
+                }
+                End::LeftOut(Said { choice, answer }) => {
+                    let why = format!("skipped    {choice} said {answer}");
+                    start("") + &TO.grey(why).to_string()
                 }
                 End::Stopped => start("") + &TO.grey("stopped").to_string(),
             },
@@ -142,13 +164,20 @@ pub fn summary(ends: &BTreeMap<String, End>, steps: &[&str], took: std::time::Du
     let done = count(|end| matches!(end, End::Done(_)));
     let failed = count(|end| matches!(end, End::Failed(..)));
     let stopped = count(|end| *end == End::Stopped);
+    let skipped = count(|end| matches!(end, End::Skipped(_) | End::LeftOut(_)));
+    // Without a failure it only means that a choice led elsewhere.
+    let (bad, fine) = match failed + stopped {
+        0 => (0, skipped),
+        _ => (skipped, 0),
+    };
     let mut parts = Vec::new();
     for (number, word) in [
         (failed, "failed"),
         (stopped, "stopped"),
-        (count(|end| matches!(end, End::Skipped(_))), "skipped"),
+        (bad, "skipped"),
         (done, "done"),
         (count(|end| *end == End::Unchanged), "unchanged"),
+        (fine, "skipped"),
     ] {
         if number == 0 {
             continue;

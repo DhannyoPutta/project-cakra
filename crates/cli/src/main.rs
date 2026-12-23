@@ -8,6 +8,7 @@ mod status;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use cakrawala_engine::command::Type;
 use cakrawala_engine::duck::{self, Duck};
 use cakrawala_engine::minder;
 use cakrawala_engine::project::{self, Input, Kind, Project};
@@ -160,11 +161,32 @@ fn check(folder: &Path) -> bool {
             Some(output) => format!("{}.{output}", input.node),
             None => input.node.clone(),
         };
-        let inputs: Vec<String> = node.inputs.iter().map(from).collect();
+        let mut inputs: Vec<(&str, String)> = Vec::new();
+        for input in &node.inputs {
+            match inputs.iter_mut().find(|(name, _)| *name == input.name) {
+                // Whichever of them runs.
+                Some((_, sources)) => *sources += &format!(" or {}", from(input)),
+                None => inputs.push((&input.name, from(input))),
+            }
+        }
+        let inputs: Vec<String> = inputs.into_iter().map(|(_, sources)| sources).collect();
         let from = if inputs.is_empty() {
             String::new()
         } else {
             format!("  <- {}", inputs.join(", "))
+        };
+        let gives = match project.outputs[&node.name].values().next() {
+            Some(Type::Choice) => "  -> yes or no",
+            _ => "",
+        };
+        let says = node.after.iter().filter_map(|after| {
+            let answer = after.answer?;
+            Some(format!("{} says {answer}", after.node))
+        });
+        let says: Vec<String> = says.collect();
+        let only = match &says[..] {
+            [] => String::new(),
+            says => format!("  only if {}", says.join(" and ")),
         };
         let inside = match project.runs_inside(&node.name) {
             [] => String::new(),
@@ -172,7 +194,7 @@ fn check(folder: &Path) -> bool {
         };
         let location = plain(&location);
         println!(
-            "  {:<width$}  {kind:<6}  {location}{from}{inside}",
+            "  {:<width$}  {kind:<6}  {location}{from}{gives}{only}{inside}",
             node.name
         );
     }

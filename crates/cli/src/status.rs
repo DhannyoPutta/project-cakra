@@ -3,6 +3,7 @@
 use std::io::{self, ErrorKind};
 use std::path::Path;
 
+use cakrawala_engine::choice::Said;
 use cakrawala_engine::ledger::{Ledger, Outcome, Run};
 use cakrawala_engine::project::{Kind, Project};
 use cakrawala_engine::recipe::Data;
@@ -39,12 +40,23 @@ pub fn status(project: &Project) -> Result<String, String> {
             Standing::Inside(steps) => TO
                 .grey(format!("runs inside {}", steps.join(", ")))
                 .to_string(),
-            Standing::UpToDate(None) => "up to date".to_owned(),
-            Standing::UpToDate(Some(run)) => {
-                let details = format!("{}, took {}", when(run.started), seconds(run.took));
-                format!("up to date  {}", TO.grey(details))
+            Standing::UpToDate(run, answer) => {
+                let mut details = Vec::new();
+                details.extend(answer.map(|answer| format!("said {answer}")));
+                details.extend(
+                    run.as_ref()
+                        .map(|run| format!("{}, took {}", when(run.started), seconds(run.took))),
+                );
+                match &details[..] {
+                    [] => "up to date".to_owned(),
+                    details => format!("up to date  {}", TO.grey(details.join(", "))),
+                }
             }
             Standing::WouldRun(why) => format!("{}   {}", TO.blue("would run"), short(why)),
+            Standing::IfSaid(said, _) => format!("{}     {}", TO.blue("may run"), if_says(said)),
+            Standing::LeftOut(Said { choice, answer }, _) => TO
+                .grey(format!("skipped     {choice} said {answer}"))
+                .to_string(),
             Standing::MayRun(steps, _) => {
                 format!("{}     {}", TO.blue("may run"), if_changes(steps))
             }
@@ -59,6 +71,12 @@ fn if_changes(steps: &[String]) -> String {
         [one] => format!("if the result of {one} changes"),
         many => format!("if a result of {} changes", many.join(" or ")),
     }
+}
+
+fn if_says(said: &[Said]) -> String {
+    let says = |Said { choice, answer }: &Said| format!("{choice} says {answer}");
+    let all: Vec<String> = said.iter().map(says).collect();
+    format!("if {}", all.join(" and "))
 }
 
 /// One reason, and how many more there are.
@@ -96,51 +114,31 @@ pub fn why(project: &Project, name: &str) -> Result<String, String> {
     let nodes = look(project)?;
     let found = nodes.into_iter().find(|(found, _)| found == name);
     let standing = found.map_or(Standing::Data, |(_, standing)| standing);
-    let ran = |run: &Run| when(run.started).replacen(' ', " at ", 1);
     Ok(match standing {
         Standing::Data => format!("{name} is data, so it does not run"),
         Standing::Inside(steps) => {
             let steps = steps.join(" and ");
             format!("{name} has no result of its own. It runs inside {steps}")
         }
-        Standing::UpToDate(None) => format!("{name} is up to date"),
-        Standing::UpToDate(Some(run)) => {
-            format!(
-                "{name} is up to date. It ran {}, and took {}",
-                ran(&run),
-                seconds(run.took)
-            )
+        Standing::UpToDate(run, answer) => {
+            let mut text = format!("{name} is up to date");
+            if let Some(run) = run {
+                text += &format!(". It ran {}, and took {}", ran(&run), seconds(run.took));
+            }
+            if let Some(answer) = answer {
+                text += &format!(". It said {answer}");
+            }
+            text
         }
+        Standing::LeftOut(Said { choice, answer }, run) => {
+            let when = run.map_or(String::new(), |run| format!(", {}", ran(&run)));
+            format!("{name} is skipped, because {choice} said {answer}{when}")
+        }
+        Standing::IfSaid(said, why) => {
+            format!("Only {}: {}", if_says(&said), would_run(name, why))
+        }
+        Standing::WouldRun(why) => would_run(name, why),
         Standing::Cannot(reason) => format!("{name} cannot run: {}", plain(&reason)),
-        Standing::WouldRun(why) => match why {
-            Why::NeverFinished => {
-                format!("{name} would run, because it has not finished a run yet")
-            }
-            Why::EveryTime => format!("{name} runs every time, because it has `reuse = false`"),
-            Why::Failed(run) => format!(
-                "{name} would run again, because it failed {}:\n\n{}",
-                ran(&run),
-                plain(&run.message)
-            ),
-            Why::Stopped(run) => {
-                format!(
-                    "{name} would run again, because it was stopped {}",
-                    ran(&run)
-                )
-            }
-            Why::ResultGone => {
-                format!("{name} would run again, because its saved result is gone or damaged")
-            }
-            Why::Changed(comparison) => {
-                let since = comparison.last_run.as_ref();
-                let since = since.map_or(String::new(), |run| format!(", {}", ran(run)));
-                format!(
-                    "{name} would run again. Since the last run{since}:\n\n{}{}",
-                    changes(&comparison.changed),
-                    same(&comparison)
-                )
-            }
-        },
         Standing::MayRun(steps, comparison) => {
             format!(
                 "{name} may run again, {}\n{}",
@@ -149,6 +147,44 @@ pub fn why(project: &Project, name: &str) -> Result<String, String> {
             )
         }
     })
+}
+
+/// Such as "today at 14:02".
+fn ran(run: &Run) -> String {
+    when(run.started).replacen(' ', " at ", 1)
+}
+
+/// Why a step does not count as up to date.
+fn would_run(name: &str, why: Why) -> String {
+    match why {
+        Why::NeverFinished => {
+            format!("{name} would run, because it has not finished a run yet")
+        }
+        Why::EveryTime => format!("{name} runs every time, because it has `reuse = false`"),
+        Why::Failed(run) => format!(
+            "{name} would run again, because it failed {}:\n\n{}",
+            ran(&run),
+            plain(&run.message)
+        ),
+        Why::Stopped(run) => {
+            format!(
+                "{name} would run again, because it was stopped {}",
+                ran(&run)
+            )
+        }
+        Why::ResultGone => {
+            format!("{name} would run again, because its saved result is gone or damaged")
+        }
+        Why::Changed(comparison) => {
+            let since = comparison.last_run.as_ref();
+            let since = since.map_or(String::new(), |run| format!(", {}", ran(run)));
+            format!(
+                "{name} would run again. Since the last run{since}:\n\n{}{}",
+                changes(&comparison.changed),
+                same(&comparison)
+            )
+        }
+    }
 }
 
 fn changes(changed: &[Change]) -> String {

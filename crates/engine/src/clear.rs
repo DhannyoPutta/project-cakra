@@ -57,19 +57,27 @@ impl Leftovers {
         }
         // What a run would use now. The ledger only knows what was used, and
         // it can be lost.
-        let recipes = recipe::recipes(project, data, store)?;
-        for node in &project.nodes {
-            let Some(Ok(recipe)) = recipes.get(&node.name) else {
-                continue;
-            };
-            keys.insert(recipe.key().to_string());
-            if let Kind::Command(command) = &node.kind {
-                let items = for_each::keys(project, data, store, node, command, recipe);
-                keys.extend(items.iter().map(ToString::to_string));
-                if let Some(python) = &command.python
-                    && let Ok(found) = data.packages(&python.packages)
-                {
-                    packages.insert(found.id());
+        let sources = project.nodes.iter().flat_map(|node| {
+            let sources = node.sources().into_values();
+            sources.map(|sources| sources.len())
+        });
+        // An answer can change back, so what comes after the other branch is
+        // still in use too.
+        for pick in 0..sources.max().unwrap_or(0).max(1) {
+            let recipes = recipe::recipes_with(project, data, store, Some(pick))?;
+            for node in &project.nodes {
+                let Some(Ok(recipe)) = recipes.get(&node.name) else {
+                    continue;
+                };
+                keys.insert(recipe.key().to_string());
+                if let Kind::Command(command) = &node.kind {
+                    let items = for_each::keys(project, data, store, node, command, recipe);
+                    keys.extend(items.iter().map(ToString::to_string));
+                    if let Some(python) = &command.python
+                        && let Ok(found) = data.packages(&python.packages)
+                    {
+                        packages.insert(found.id());
+                    }
                 }
             }
         }

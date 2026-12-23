@@ -8,6 +8,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::choice::{self, Answer, Said, State, Turn};
 use crate::command::Command;
 use crate::ledger::{Ledger, NewRun, Outcome, Run};
 use crate::manifest::FILE;
@@ -30,15 +31,18 @@ pub enum End {
     Unchanged,
     Done(Duration),
     Failed(Duration, Problem),
-    /// This other step failed or was skipped.
+    /// This other step failed, and it is needed, maybe through others.
     Skipped(String),
+    /// This answer leads to other steps. Not a failure.
+    LeftOut(Said),
     Stopped,
 }
 
 #[derive(Debug)]
 pub enum Event<'a> {
     Started(&'a str),
-    Ended(&'a str, &'a End),
+    /// With the answer, if it is a choice.
+    Ended(&'a str, &'a End, Option<Answer>),
     /// Nothing happened for a moment.
     Tick,
 }
@@ -47,6 +51,8 @@ pub enum Event<'a> {
 #[derive(Debug, Default)]
 pub struct Report {
     pub ends: BTreeMap<String, End>,
+    /// What the choices said that ran or did not have to.
+    pub answers: BTreeMap<String, Answer>,
     /// What each step was made of. Its result is saved under the key of that.
     pub recipes: Recipes,
     /// Why the ledger is not complete, if it is not.
@@ -120,6 +126,14 @@ impl<'a> Plan<'a> {
         found
     }
 
+    /// Whether the result of only one of these is needed, whichever runs.
+    pub fn needs_one_of(&self, step: &str, needs: &[&str]) -> bool {
+        let node = self.nodes.iter().find(|node| node.name == step);
+        let sources = node.map(|node| node.sources()).unwrap_or_default();
+        let mut sources = sources.values().filter(|sources| sources.len() > 1);
+        sources.any(|sources| needs.iter().all(|need| sources.contains(need)))
+    }
+
     fn is_step(&self, name: &str) -> bool {
         self.steps().any(|step| step == name)
     }
@@ -144,6 +158,7 @@ impl<'a> Plan<'a> {
                 && !ended.contains_key(*other)
                 && !self.all_needs[*other].contains(step)
                 && !self.all_needs[step].contains(*other)
+                && !self.project.conditions.exclude(step, other)
         });
         (others.count() + 1).min(most)
     }
@@ -185,17 +200,17 @@ pub fn run(
                     continue;
                 };
                 let end = match next {
-                    Next::Start if running >= most => {
+                    Next::Start(_) if running >= most => {
                         index += 1;
                         continue;
                     }
-                    Next::Start => {
+                    Next::Start(now) => {
                         let sharing = plan.sharing(&node.name, &report.ends, most);
                         let recipes = report.recipes.clone();
                         let send = send.clone();
                         let context = *context;
                         scope.spawn(move || {
-                            let _ = send.send(work(&context, node, &recipes, sharing));
+                            let _ = send.send(work(&context, node, &now, &recipes, sharing));
                         });
                         running += 1;
                         tell(Event::Started(&node.name));
@@ -211,7 +226,8 @@ pub fn run(
                         note(&mut report, kept);
                     }
                     if plan.runs(node) {
-                        tell(Event::Ended(&node.name, &end));
+                        let answer = report.answers.get(&node.name).copied();
+                        tell(Event::Ended(&node.name, &end, answer));
                     }
                     report.ends.insert(node.name.clone(), end);
                 }
@@ -224,7 +240,8 @@ pub fn run(
                     running -= 1;
                     let node = finished.node;
                     let end = record(context, plan, finished, ledger, &mut report);
-                    tell(Event::Ended(&node.name, &end));
+                    let answer = report.answers.get(&node.name).copied();
+                    tell(Event::Ended(&node.name, &end, answer));
                     report.ends.insert(node.name.clone(), end);
                 }
                 Err(RecvTimeoutError::Timeout) => tell(Event::Tick),
@@ -237,7 +254,8 @@ pub fn run(
 
 /// What happens to a node whose turn it could be.
 enum Next {
-    Start,
+    /// The node, with only those sources of its inputs that ran.
+    Start(Box<Node>),
     /// There is nothing to run: it is data, or part of another step.
     Ready,
     End(End),
@@ -252,25 +270,34 @@ fn decide(
     stopping: bool,
 ) -> Option<Next> {
     let runs = plan.runs(node);
-    let mut waits = false;
-    for need in &plan.needs[&node.name[..]] {
-        match report.ends.get(*need) {
-            Some(End::Unchanged | End::Done(_)) => {}
-            Some(End::Stopped) => return Some(Next::End(End::Stopped)),
-            Some(End::Skipped(cause)) if plan.waits_for(&node.name).iter().all(|n| n != need) => {
-                return Some(Next::End(End::Skipped(cause.clone())));
-            }
-            Some(End::Failed(..) | End::Skipped(_)) => {
-                return Some(Next::End(End::Skipped((*need).to_owned())));
-            }
-            // Data and merged steps have no end of their own, only a recipe.
-            None if report.recipes.contains_key(*need) && !plan.is_step(need) => {}
-            None => waits = true,
+    let needs = &plan.needs[&node.name[..]];
+    let is_stopped = |need: &&str| report.ends.get(*need) == Some(&End::Stopped);
+    if needs.iter().any(is_stopped) {
+        return Some(Next::End(End::Stopped));
+    }
+    let state = |need: &str| match report.ends.get(need) {
+        Some(End::Unchanged | End::Done(_)) => State::There,
+        Some(End::LeftOut(said)) => State::LeftOut(said.clone()),
+        Some(_) => State::Broken,
+        // Data and merged steps have no end of their own, only a recipe.
+        None if report.recipes.contains_key(need) && !plan.is_step(need) => State::There,
+        None => State::Open,
+    };
+    let answer = |choice: &str| report.answers.get(choice).copied();
+    let turn = choice::turn(context.project, node, state, answer);
+    let (now, twice) = match turn {
+        Turn::Wait => return None,
+        Turn::LeftOut(said) => return Some(Next::End(End::LeftOut(said))),
+        Turn::Broken(need) => {
+            let cause = match report.ends.get(need) {
+                Some(End::Skipped(cause)) => cause,
+                _ => need,
+            };
+            return Some(Next::End(End::Skipped(cause.to_owned())));
         }
-    }
-    if waits {
-        return None;
-    }
+        Turn::Go(node) => (node, None),
+        Turn::Twice(message) => (Box::new(node.clone()), Some(message)),
+    };
     if stopping {
         return Some(Next::End(End::Stopped));
     }
@@ -279,13 +306,16 @@ fn decide(
         let problem = Problem::new(FILE, node.line, message);
         Some(Next::End(End::Failed(Duration::ZERO, problem)))
     };
+    if let Some(message) = twice {
+        return failed(message);
+    }
     let store_error = |error| failed(format!("could not use the saved results: {error}"));
     // One that has to wait for a free place was here before.
     if !report.recipes.contains_key(&node.name) {
         let known = &report.recipes;
         match recipe::of_node(
             context.project,
-            node,
+            &now,
             context.data,
             context.store,
             known,
@@ -303,26 +333,34 @@ fn decide(
         Err(message) => return failed(message),
     };
     if matches!(node.kind, Kind::Command(Command { reuse: false, .. })) {
-        return Some(Next::Start);
+        return Some(Next::Start(now));
     }
     match context.store.get(&recipe.key()) {
-        Ok(Some(_)) => Some(Next::End(End::Unchanged)),
-        Ok(None) => Some(Next::Start),
+        Ok(Some(saved)) => match choice::answer(&saved) {
+            Ok(answer) => {
+                let answer = answer.map(|answer| (node.name.clone(), answer));
+                report.answers.extend(answer);
+                Some(Next::End(End::Unchanged))
+            }
+            Err(message) => failed(message),
+        },
+        Ok(None) => Some(Next::Start(now)),
         Err(error) => store_error(error),
     }
 }
 
-/// On a thread of its own.
+/// On a thread of its own. `now` is the node as it runs this time.
 fn work<'a>(
     context: &Context<'_>,
     node: &'a Node,
+    now: &Node,
     recipes: &Recipes,
     sharing: usize,
 ) -> Finished<'a> {
     let started = SystemTime::now();
     let clock = Instant::now();
     let used = Used::default();
-    let run = || run::node(context, node, recipes, sharing, &used);
+    let run = || run::node(context, now, recipes, sharing, &used);
     // Without this, everyone would wait for a thread that is gone.
     let result = catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|_| {
         let message = format!("node `{}`: Cakrawala itself made a mistake here", node.name);
@@ -346,8 +384,18 @@ fn record(
 ) -> End {
     let name = &finished.node.name;
     let took = finished.took;
-    let (end, outcome, message) = match finished.result {
-        Ok(_) => (End::Done(took), Outcome::Done, String::new()),
+    let answered = finished.result.and_then(|saved| {
+        choice::answer(&saved).map_err(|message| {
+            let message = format!("node `{name}`: {message}");
+            Problem::new(FILE, finished.node.line, message)
+        })
+    });
+    let (end, outcome, message) = match answered {
+        Ok(answer) => {
+            let answer = answer.map(|answer| (name.clone(), answer));
+            report.answers.extend(answer);
+            (End::Done(took), Outcome::Done, String::new())
+        }
         Err(_) if context.stop.load(Ordering::Relaxed) => {
             (End::Stopped, Outcome::Stopped, String::new())
         }

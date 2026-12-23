@@ -258,13 +258,13 @@ fn mistakes_in_a_command_say_what_to_write() {
             "cakrawala.toml:9: node `a` never uses the setting `n`",
             "cakrawala.toml:14: `run` of node `b` must be a list of texts, like `[\"python3\", \"clean.py\"]`",
             "cakrawala.toml:17: node `c` needs `gives`, the type of its result, such as `csv`",
-            "cakrawala.toml:20: `../csv` is not a type: use `folder`, `value`, or a file ending in lowercase, such as `csv` or `fastq.gz`",
+            "cakrawala.toml:20: `../csv` is not a type: use `folder`, `value`, `choice`, or a file ending in lowercase, such as `csv` or `fastq.gz`",
             "cakrawala.toml:22: node `e`: the program cannot be `{t}`",
             "cakrawala.toml:26: `run` of node `f` does not mention `{p}` and `{q}`, and only one can be what the program prints",
             "cakrawala.toml:26: `run` of node `f` does not mention `{t}` and `{reads}`, and only one can arrive on standard input",
             "cakrawala.toml:26: node `f` gives a folder, so `run` must mention `{q}`",
             "cakrawala.toml:30: node `g` uses the name `t` twice: inputs, settings and results share their names",
-            "cakrawala.toml:36: node `h` has `gives`, which needs `run` or a Python file",
+            "cakrawala.toml:36: `gives` of node `h` can only be `\"choice\"`, because SQL gives a table otherwise",
             "cakrawala.toml:37: node `i`: `../x` must be a path inside the project, written with `/`",
             "cakrawala.toml:37: node `i`: `uses` cannot be the whole project",
             "cakrawala.toml:37: node `i`: there is no file or folder `gone`",
@@ -458,4 +458,117 @@ fn a_python_step_needs_its_packages_written_down() {
             "cakrawala.toml:10: node `b` has `packages`, which only Python files can use"
         ]
     );
+}
+
+const ASK: (&str, &str) = ("ask.sql", "SELECT true");
+const ONE: (&str, &str) = ("one.sql", "SELECT 1 AS n");
+const TWO: (&str, &str) = ("two.sql", "SELECT n FROM a UNION ALL SELECT n FROM b");
+const EITHER: (&str, &str) = ("either.sql", "SELECT n FROM found");
+
+/// The choice `ask` with the branches `a` and `b`, and more.
+fn branches(more: &str) -> String {
+    format!(
+        "[nodes.ask]\ncode = \"ask.sql\"\ngives = \"choice\"\n\
+         [nodes.a]\ncode = \"one.sql\"\nafter = [\"ask.yes\"]\n\
+         [nodes.b]\ncode = \"one.sql\"\nafter = [\"ask.no\"]\n{more}"
+    )
+}
+
+#[test]
+fn branches_can_meet_again() {
+    let nodes = branches(
+        "[nodes.x]\ncode = \"either.sql\"\ninputs = { found = [\"a\", \"b\"] }\n\
+         [nodes.always]\ncode = \"one.sql\"\nafter = [\"ask\"]\n\
+         [nodes.y]\ncode = \"either.sql\"\ninputs = { found = [\"always\", \"b\"] }\nafter = [\"ask.yes\"]\n",
+    );
+    let project = load(&format!("{HEADER}{nodes}"), &[ASK, ONE, EITHER]).expect("a valid project");
+    assert_eq!(project.depth, 3);
+}
+
+#[test]
+fn steps_that_cannot_work_with_any_answer_are_found() {
+    let files = [ASK, ONE, TWO, EITHER, ("x.csv", "n\n1\n")];
+    for (more, expected) in [
+        (
+            // Once, and not again for what comes after it.
+            "[nodes.x]\ncode = \"two.sql\"\ninputs = [\"a\", \"b\"]\n\
+             [nodes.y]\ncode = \"one.sql\"\nafter = [\"x\"]\n\
+             [nodes.z]\ncode = \"either.sql\"\ninputs = { found = \"x\" }\n",
+            "cakrawala.toml:13: node `x` can never run: it needs `ask` to say both yes and no; to take the result of the one that ran, write `{ a = [\"a\", \"b\"] }`",
+        ),
+        (
+            "[nodes.x]\ncode = \"one.sql\"\nafter = [\"ask.yes\", \"ask.no\"]\n",
+            "cakrawala.toml:13: node `x` can never run: it needs `ask` to say both yes and no",
+        ),
+        (
+            "[nodes.c]\ncode = \"one.sql\"\n\
+             [nodes.x]\ncode = \"either.sql\"\ninputs = { found = [\n  \"a\",\n  \"c\"] }\n",
+            "cakrawala.toml:19: `x` gets `found` twice: `a` and `c` can both run",
+        ),
+        (
+            "[nodes.data]\ndata = \"x.csv\"\n\
+             [nodes.x]\ncode = \"either.sql\"\ninputs = { found = [\"data\", \"b\"] }\n",
+            "cakrawala.toml:17: `x` gets `found` twice: `data` and `b` can both run",
+        ),
+    ] {
+        assert_eq!(problems(&branches(more), &files), [expected]);
+    }
+}
+
+#[test]
+fn choices_are_written_in_one_way() {
+    let nodes = branches(
+        "[nodes.c]\ncode = \"one.sql\"\nafter = [\"ask.maybe\"]\n\
+         [nodes.d]\ncode = \"one.sql\"\ngives = \"csv\"\n\
+         [nodes.e]\nrun = [\"echo\", \"{x}\"]\ngives = { x = \"choice\" }\n\
+         [nodes.f]\nrun = [\"echo\", \"{t}\"]\ninputs = [\"t\"]\nfor_each = \"t\"\ngives = \"choice\"\n\
+         [nodes.g]\ncode = \"either.sql\"\ninputs = { found = [] }\n\
+         [nodes.h]\ncode = \"either.sql\"\ninputs = { found = [\"a\", \"a\", 1] }\n\
+         [nodes.i]\nrun = [\"echo\", \"{log}\"]\ngives = { log = \"txt\", output = \"choice\" }\n",
+    );
+    assert_eq!(
+        problems(&nodes, &[ASK, ONE, EITHER]),
+        [
+            "cakrawala.toml:15: node `c` waits for `ask.maybe`: write `ask`, or `ask.yes` or `ask.no` for one answer",
+            "cakrawala.toml:18: `gives` of node `d` can only be `\"choice\"`, because SQL gives a table otherwise",
+            "cakrawala.toml:21: a choice is the only result of a step: write `gives = \"choice\"` in node `e`",
+            "cakrawala.toml:23: node `f` runs once for each file, so it cannot give one yes or no",
+            "cakrawala.toml:29: input `found` of node `g` is empty",
+            "cakrawala.toml:32: input `found` of node `h` lists `a` twice",
+            "cakrawala.toml:32: the sources of input `found` of node `h` must be node names in quotes",
+            "cakrawala.toml:35: a choice is the only result of a step: write `gives = \"choice\"` in node `i`",
+            "either.sql:1: reads `found`, which is not in the inputs of node `g` (cakrawala.toml:27)",
+        ]
+    );
+}
+
+#[test]
+fn a_choice_is_not_a_result_to_read() {
+    let nodes = branches(
+        "[nodes.x]\ncode = \"either.sql\"\ninputs = { found = \"ask\" }\n\
+         [nodes.y]\ncode = \"one.sql\"\nafter = [\"a.yes\"]\n\
+         [nodes.text]\nrun = [\"echo\"]\ngives = \"value\"\nafter = [\"ask.no\"]\n\
+         [nodes.z]\nrun = [\"echo\", \"{t}\"]\ninputs = { t = [\"a\", \"text\"] }\ngives = \"txt\"\n",
+    );
+    assert_eq!(
+        problems(&nodes, &[ASK, ONE, EITHER]),
+        [
+            "cakrawala.toml:15: node `x` cannot read `ask`, because that is a choice: write `after = [\"ask.yes\"]` or `after = [\"ask.no\"]`",
+            "cakrawala.toml:18: node `y` waits for `a.yes`, but that is not a choice; one has `gives = \"choice\"`",
+            "cakrawala.toml:25: input `t` of node `z` can be a table or a value: every source has to give the same",
+        ]
+    );
+}
+
+#[test]
+fn a_mistake_in_a_name_is_reported_once() {
+    let nodes = branches(
+        "[nodes.x]\ncode = \"either.sql\"\ninputs = { select = [\"a\", \"b\"] }\n\
+         [nodes.y]\ncode = \"y.py\"\ninputs = { from = [\"a\", \"b\"] }\n",
+    );
+    let found = problems(&nodes, &[ASK, ONE, EITHER]);
+    for word in ["SQL reserves the word", "Python reserves the word"] {
+        let times = found.iter().filter(|found| found.contains(word)).count();
+        assert_eq!(times, 1, "{found:?}");
+    }
 }

@@ -141,6 +141,9 @@ pub enum Type {
     Folder,
     /// One line of text. `{name}` becomes the text itself, not a path to it.
     Value,
+    /// The word `yes` or `no`. It travels along no wire, but decides which steps
+    /// run.
+    Choice,
     /// A file with this ending, without the first dot. Empty if it has none.
     File(String),
 }
@@ -150,7 +153,7 @@ impl Type {
         match self {
             Self::Table => true,
             Self::File(ending) => TABLE_FORMATS.contains(&&ending[..]),
-            Self::Folder | Self::Value => false,
+            Self::Folder | Self::Value | Self::Choice => false,
         }
     }
 
@@ -158,7 +161,7 @@ impl Type {
     pub fn file_name(&self, name: &str) -> String {
         match self {
             Self::Table | Self::Folder => name.to_owned(),
-            Self::Value => format!("{name}.txt"),
+            Self::Value | Self::Choice => format!("{name}.txt"),
             Self::File(ending) if ending.is_empty() => name.to_owned(),
             Self::File(ending) => format!("{name}.{ending}"),
         }
@@ -194,6 +197,7 @@ impl Type {
             Self::Table => "a table".to_owned(),
             Self::Folder => "a folder".to_owned(),
             Self::Value => "a value".to_owned(),
+            Self::Choice => "a choice".to_owned(),
             Self::File(ending) if ending.is_empty() => "a file".to_owned(),
             Self::File(ending) => format!("a `{ending}` file"),
         }
@@ -206,6 +210,7 @@ impl From<Type> for String {
             Type::Table => "table".to_owned(),
             Type::Folder => "folder".to_owned(),
             Type::Value => "value".to_owned(),
+            Type::Choice => "choice".to_owned(),
             Type::File(ending) => ending,
         }
     }
@@ -220,10 +225,11 @@ impl TryFrom<String> for Type {
             "table" => Ok(Self::Table),
             "folder" => Ok(Self::Folder),
             "value" => Ok(Self::Value),
+            "choice" => Ok(Self::Choice),
             "" => Ok(Self::File(text)),
             _ if text.split('.').all(is_ending) => Ok(Self::File(text)),
             _ => Err(format!(
-                "`{text}` is not a type: use `folder`, `value`, or a file ending in lowercase, such as `csv` or `fastq.gz`"
+                "`{text}` is not a type: use `folder`, `value`, `choice`, or a file ending in lowercase, such as `csv` or `fastq.gz`"
             )),
         }
     }

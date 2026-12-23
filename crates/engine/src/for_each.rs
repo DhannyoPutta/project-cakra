@@ -11,7 +11,7 @@ use std::thread;
 
 use crate::command::{Command, TABLE_FORMATS, Type};
 use crate::files::{self, Belongs, Look, Tree};
-use crate::project::{Node, Project};
+use crate::project::{Input, Node, Project};
 use crate::recipe::{self, Data, Key, Recipe};
 use crate::run::{Format, Given, Job, JobInput, Run, SavedInput, Source, read_value};
 use crate::store::{Draft, Saved, SavedResult, Store};
@@ -46,25 +46,24 @@ pub(crate) fn keys(
     command: &Command,
     recipe: &Recipe,
 ) -> Vec<Key> {
-    let tree = || {
-        let name = command.for_each.as_ref()?;
-        let input = node.inputs.iter().find(|input| input.name == *name)?;
-        let tree = match project.data_location(input) {
-            Some(_) => data.found(&input.node).ok()?.files.clone(),
-            None => {
-                let mut saved = store.get(&recipe.input_key(name)?).ok()??;
-                saved.results.remove(project.source(input).0)?.files
-            }
-        };
-        Some((name, tree?))
-    };
-    let Some((input, tree)) = tree() else {
+    let Some(name) = &command.for_each else {
         return Vec::new();
     };
-    let files = tree.visible_files();
-    files
-        .map(|(name, hash)| recipe.for_file(input, name, hash).key())
-        .collect()
+    let tree = |input: &Input| match project.data_location(input) {
+        Some(_) => data.found(&input.node).ok()?.files.clone(),
+        None => {
+            let mut saved = store.get(&recipe.input_key(name)?).ok()??;
+            saved.results.remove(project.source(input).0)?.files
+        }
+    };
+    // The files of a source that did not run only give keys that nobody has.
+    let sources = node.inputs.iter().filter(|input| input.name == *name);
+    let mut keys = Vec::new();
+    for tree in sources.filter_map(tree) {
+        let files = tree.visible_files();
+        keys.extend(files.map(|(file, hash)| recipe.for_file(name, file, hash).key()));
+    }
+    keys
 }
 
 impl Run<'_> {

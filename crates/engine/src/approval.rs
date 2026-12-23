@@ -159,11 +159,11 @@ fn question(project: &Project, gets_data: bool) -> Question {
                     None => "run a program".to_owned(),
                 };
                 if let Some(input) = &command.for_each {
-                    let input = node.inputs.iter().find(|found| found.name == *input);
-                    let folder = input.map_or("", |input| {
-                        project.data_location(input).unwrap_or(&input.node)
-                    });
-                    what += &format!(", once for each file in {folder}");
+                    let sources = node.inputs.iter().filter(|found| found.name == *input);
+                    let folders: Vec<&str> = sources
+                        .map(|input| project.data_location(input).unwrap_or(&input.node))
+                        .collect();
+                    what += &format!(", once for each file in {}", folders.join(" or "));
                 }
                 if command.python.is_some() {
                     what += ", with packages from the internet";

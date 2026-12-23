@@ -13,6 +13,7 @@ use duckdb::Connection;
 use serde::Deserialize;
 
 use super::{Reply, Request};
+use crate::choice::Answer;
 use crate::recipe::is_remote;
 use crate::run::{Failure, Format, Job, JobInput, Source};
 
@@ -114,11 +115,14 @@ fn run(job: &Job) -> Result<(), Failure> {
     fs::create_dir_all(&job.spill).map_err(|error| Failure::new(error.to_string()))?;
     let output = quote(&job.output.to_string_lossy());
     let spill = quote(&job.spill.to_string_lossy());
-    if job.format == Format::DuckDb {
+    match job.format {
         // Small blocks, because many results have only a few rows.
-        duckdb.execute_batch(&format!("ATTACH {output} AS {OUTPUT} (BLOCK_SIZE 16384)"))?;
-    } else {
-        allowed.push(output.clone());
+        Format::DuckDb => {
+            duckdb.execute_batch(&format!("ATTACH {output} AS {OUTPUT} (BLOCK_SIZE 16384)"))?;
+        }
+        Format::Csv | Format::Parquet => allowed.push(output.clone()),
+        // Written without DuckDB.
+        Format::Choice => {}
     }
     if job.sharing > 1 {
         // Alone, DuckDB takes 80%.
@@ -146,6 +150,12 @@ fn run(job: &Job) -> Result<(), Failure> {
             );
             return script.run(&duckdb);
         }
+        Format::Choice => {
+            script.run(&duckdb)?;
+            let answer = one_answer(&duckdb, &everything, &script)?;
+            return fs::write(&job.output, answer.to_string())
+                .map_err(|error| Failure::new(error.to_string()));
+        }
         Format::Csv => "FORMAT csv, HEADER",
         Format::Parquet => "FORMAT parquet",
     };
@@ -159,6 +169,53 @@ fn run(job: &Job) -> Result<(), Failure> {
         "COPY (SELECT * {exact} {everything}) TO {output} ({options}, USE_TMP_FILE false)"
     ))?;
     Ok(())
+}
+
+/// Reads a yes or no. Never guesses, because a wrong guess would go unnoticed.
+fn one_answer(duckdb: &Connection, sql: &str, script: &Script<'_>) -> Result<Answer, Failure> {
+    let columns: Vec<(String, String)> = duckdb
+        .prepare(&format!(
+            "SELECT column_name, column_type FROM (DESCRIBE {sql})"
+        ))?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    match &columns[..] {
+        [(_, kind)] if kind == "BOOLEAN" => {}
+        [(name, kind)] => {
+            return Err(Failure::new(format!(
+                "a choice needs a column that is true or false, and `{name}` is {kind}"
+            )));
+        }
+        many => {
+            return Err(Failure::new(format!(
+                "a choice needs one column that is true or false, and this has {}",
+                many.len()
+            )));
+        }
+    }
+    let read = || {
+        duckdb
+            .prepare(&format!("{sql} LIMIT 2"))?
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<Vec<Option<bool>>, _>>()
+    };
+    let rows = read().map_err(|error: duckdb::Error| {
+        let mut failure = explain(&error).0;
+        failure.message += &script.others();
+        failure
+    })?;
+    match rows[..] {
+        [Some(yes)] => Ok(yes.into()),
+        [None] => Err(Failure::new(
+            "the answer is empty (NULL). A choice needs true or false",
+        )),
+        [] => Err(Failure::new(
+            "there is no answer, because no row came out. A choice needs one row",
+        )),
+        _ => Err(Failure::new(
+            "there is more than one answer. A choice needs one row",
+        )),
+    }
 }
 
 /// Each input as a name and what it reads.
@@ -206,19 +263,27 @@ impl<'a> Script<'a> {
                 let (range, step) = places.find(|(range, _)| range.contains(&position))?;
                 Some((position - range.start, *step))
             });
-            let steps = self.places.iter().filter_map(|(_, step)| *step);
-            let steps: Vec<String> = steps.map(|step| format!("`{step}`")).collect();
             if let Some((offset, step)) = place {
                 failure.offset = Some(offset);
                 failure.step = step.map(str::to_owned);
-            } else if !steps.is_empty() {
-                failure.message += &format!(
-                    "\nThis can also come from {}: they run inside this step",
-                    steps.join(", ")
-                );
+            } else {
+                failure.message += &self.others();
             }
             failure
         })
+    }
+
+    /// For a mistake that DuckDB gives no place for.
+    fn others(&self) -> String {
+        let steps = self.places.iter().filter_map(|(_, step)| *step);
+        let steps: Vec<String> = steps.map(|step| format!("`{step}`")).collect();
+        match steps.is_empty() {
+            true => String::new(),
+            false => format!(
+                "\nThis can also come from {}: they run inside this step",
+                steps.join(", ")
+            ),
+        }
     }
 }
 

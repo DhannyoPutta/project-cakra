@@ -7,6 +7,7 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+use cakrawala_engine::choice::Said;
 use cakrawala_engine::command::Type;
 use cakrawala_engine::duck::Duck;
 use cakrawala_engine::export::{Exported, export};
@@ -144,7 +145,7 @@ fn run(options: &Options) -> Result<ExitCode, String> {
     if let Some(reason) = &report.not_recorded {
         eprintln!("The ledger could not be written, so `cakrawala why` knows less: {reason}");
     }
-    let is_good = |end: &End| matches!(end, End::Done(_) | End::Unchanged);
+    let is_good = |end: &End| matches!(end, End::Done(_) | End::Unchanged | End::LeftOut(_));
     if steps
         .iter()
         .any(|step| !report.ends.get(*step).is_some_and(is_good))
@@ -155,7 +156,15 @@ fn run(options: &Options) -> Result<ExitCode, String> {
             false => ExitCode::FAILURE,
         });
     }
+    let mut missing = Vec::new();
     for wish in &wishes {
+        if let Some(End::LeftOut(Said { choice, answer })) = report.ends.get(&wish.node) {
+            missing.push(format!(
+                "{} has no result to write, because {choice} said {answer}",
+                wish.node
+            ));
+            continue;
+        }
         let result = export(
             &context,
             &report.recipes,
@@ -165,7 +174,11 @@ fn run(options: &Options) -> Result<ExitCode, String> {
         )?;
         hand_out(wish, &result)?;
     }
-    Ok(ExitCode::SUCCESS)
+    // Whoever asked must not take nothing for a result.
+    match missing.is_empty() {
+        true => Ok(ExitCode::SUCCESS),
+        false => Err(missing.join("\n")),
+    }
 }
 
 fn store_problem(error: &io::Error) -> String {
@@ -418,7 +431,7 @@ fn copy_folder(from: &Path, to: &Path) -> io::Result<()> {
 fn print(name: &str, result: &Exported) -> Result<(), String> {
     let written = || -> io::Result<bool> {
         let mut output = io::stdout().lock();
-        if result.kind == Type::Value {
+        if matches!(result.kind, Type::Value | Type::Choice) {
             // A line, whether or not the program ended it.
             let text = std::fs::read_to_string(&result.path)?;
             writeln!(output, "{}", text.trim_end())?;

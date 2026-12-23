@@ -246,7 +246,7 @@ fn branches_run_at_the_same_time_and_fail_alone() {
         "  fine   done       TIME",
         "  bad    failed     TIME",
         "  next   skipped    needs bad",
-        "  last   skipped    needs next",
+        "  last   skipped    needs bad",
         "  oops",
         "Everything it printed: cakrawala log bad",
         "1 step failed, 2 skipped, 3 done",

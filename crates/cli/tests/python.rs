@@ -576,3 +576,31 @@ fn the_version_of_python_is_part_of_the_recipe() {
     let saved = demo.run(&duck()).expect("it runs");
     assert_eq!(saved.recipe.parts()["python"], read(only(&saved)));
 }
+
+#[test]
+fn a_function_can_answer_yes_or_no() {
+    for (returned, answer) in [
+        ("True", Ok("yes")),
+        ("t['n'].sum() > 5", Ok("no")),
+        // The type of NumPy, which is not a `bool`.
+        ("t['n'].to_numpy().all()", Ok("yes")),
+        ("None", Err("returned nothing")),
+        ("'yes'", Err("returned str")),
+        ("1", Err("returned int")),
+        ("{'output': True}", Err("returned dict")),
+    ] {
+        let demo = demo(
+            "gives = \"choice\"\npackages = \"pandas\"\n",
+            &format!("def run(t): return {returned}\n"),
+        );
+        let ended = demo.run(&duck());
+        match (ended, answer) {
+            (Ok(saved), Ok(answer)) => assert_eq!(read(only(&saved)), answer, "{returned}"),
+            (Err(problem), Err(message)) => {
+                let expected = format!("`run` must return `True` or `False`, but {message}");
+                assert!(problem.message.contains(&expected), "{problem}");
+            }
+            (ended, _) => panic!("{returned}: {ended:?}"),
+        }
+    }
+}

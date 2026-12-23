@@ -8,6 +8,7 @@ use std::ops::Range;
 
 use toml_edit::{Document, Item, TableLike, Value};
 
+use crate::choice::Answer;
 use crate::command::{Command, OUTPUT, Part, Python, Setting, Type, is_valid_name, parts};
 use crate::problem::{Problem, line_at};
 
@@ -29,6 +30,36 @@ pub struct Node {
     pub line: usize,
 }
 
+impl Node {
+    /// The nodes that each input can come from. An input with several gets the
+    /// result of the one that ran, and is in `inputs` once for each.
+    pub(crate) fn sources(&self) -> BTreeMap<&str, Vec<&str>> {
+        let mut sources: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for input in &self.inputs {
+            sources.entry(&input.name).or_default().push(&input.node);
+        }
+        sources
+    }
+
+    /// The same node with one source for each input: the one at this position,
+    /// or the last.
+    pub(crate) fn with_sources(&self, position: usize) -> Self {
+        let sources = self.sources();
+        let picked = |input: &&Input| {
+            let all = &sources[&input.name[..]];
+            all.get(position.min(all.len() - 1)) == Some(&&input.node[..])
+        };
+        Self {
+            inputs: self.inputs.iter().filter(picked).cloned().collect(),
+            ..self.clone()
+        }
+    }
+
+    pub(crate) fn has_several_sources(&self) -> bool {
+        self.sources().len() < self.inputs.len()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kind {
     /// A file or URL that is read as it is.
@@ -37,6 +68,8 @@ pub enum Kind {
         path: String,
         /// Whether to keep the result even if later SQL could take it along.
         save: bool,
+        /// Whether its result is a yes or no.
+        choice: bool,
     },
     Command(Command),
 }
@@ -56,6 +89,8 @@ pub struct Input {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct After {
     pub node: String,
+    /// The answer that this step needs, if the other one is a choice.
+    pub answer: Option<Answer>,
     pub line: usize,
 }
 
@@ -165,8 +200,10 @@ impl Reader<'_> {
             .unwrap_or_default();
         let code = table.get("code").and_then(Item::as_str);
         let is_python = code.is_some_and(|path| path.ends_with(".py"));
+        let is_sql = code.is_some_and(|path| path.ends_with(".sql"));
         if !table.contains_key("run") && !is_python {
-            for setting in COMMAND_ONLY {
+            let own = |setting: &&&str| !is_sql || **setting != "gives";
+            for setting in COMMAND_ONLY.iter().filter(own) {
                 if let Some((key, _)) = table.get_key_value(setting) {
                     self.report(
                         key.span(),
@@ -177,7 +214,6 @@ impl Reader<'_> {
                 }
             }
         }
-        let is_sql = code.is_some_and(|path| path.ends_with(".sql"));
         if let Some((key, _)) = table.get_key_value("save").filter(|_| !is_sql) {
             self.report(
                 key.span(),
@@ -203,6 +239,7 @@ impl Reader<'_> {
                     Some("sql") => Kind::Sql {
                         path,
                         save: self.yes_or_no(table, "save", false),
+                        choice: self.is_choice(name, table.get("gives")),
                     },
                     Some("py") => {
                         let packages = table.get("packages");
@@ -253,6 +290,21 @@ impl Reader<'_> {
         })
     }
 
+    /// The `gives` of a SQL step, which is a table otherwise.
+    fn is_choice(&mut self, node: &str, gives: Option<&Item>) -> bool {
+        let Some(item) = gives else { return false };
+        let is_choice = item.as_str() == Some("choice");
+        if !is_choice {
+            self.report(
+                item.span(),
+                format!(
+                    "`gives` of node `{node}` can only be `\"choice\"`, because SQL gives a table otherwise"
+                ),
+            );
+        }
+        is_choice
+    }
+
     fn command(
         &mut self,
         node: &str,
@@ -300,6 +352,12 @@ impl Reader<'_> {
             }
             return None;
         }
+        if command.for_each.is_some() && command.gives.values().any(|kind| *kind == Type::Choice) {
+            self.report(
+                run.span(),
+                format!("node `{node}` runs once for each file, so it cannot give one yes or no"),
+            );
+        }
         self.check_ports(node, &command, run, inputs);
         Some(command)
     }
@@ -328,7 +386,9 @@ impl Reader<'_> {
 
     /// Every input, setting and result needs its own name, and a place to go.
     fn check_ports(&mut self, node: &str, command: &Command, run: &Item, inputs: &[Input]) {
-        let inputs: Vec<&str> = inputs.iter().map(|input| &input.name[..]).collect();
+        let mut inputs: Vec<&str> = inputs.iter().map(|input| &input.name[..]).collect();
+        // One with several sources is there once for each.
+        inputs.dedup();
         let settings: Vec<&str> = command.settings.keys().map(|name| &name[..]).collect();
         let gives: Vec<&str> = command.gives.keys().map(|name| &name[..]).collect();
         let all = [&inputs[..], &settings, &gives].concat();
@@ -454,6 +514,7 @@ impl Reader<'_> {
             self.report(item.span(), format!("`gives` of node `{node}` is empty"));
         }
         let mut gives = BTreeMap::new();
+        let is_only = named.len() == 1;
         for (name, item) in named {
             let Some(text) = self.text(item, "a type in `gives`") else {
                 continue;
@@ -462,6 +523,12 @@ impl Reader<'_> {
                 Ok(Type::Table) => self.report(
                     item.span(),
                     "a program writes a table as `csv` or `parquet`: use one of those",
+                ),
+                Ok(Type::Choice) if name != OUTPUT || !is_only => self.report(
+                    item.span(),
+                    format!(
+                        "a choice is the only result of a step: write `gives = \"choice\"` in node `{node}`"
+                    ),
                 ),
                 Ok(kind) => {
                     gives.insert(name, kind);
@@ -512,11 +579,10 @@ impl Reader<'_> {
         let mut inputs: Vec<Input> = Vec::new();
         if item.as_table_like().is_some() {
             for (name, from) in self.named(node, "inputs", Some(item), r#"{ rows = "trips" }"#) {
-                let line = self.line(from.span());
-                if let Some(from) = self.text(from, &format!("input `{name}`")) {
+                for (from, line) in self.sources(node, &name, from) {
                     let (node, output) = split_source(&from);
                     inputs.push(Input {
-                        name,
+                        name: name.clone(),
                         node,
                         output,
                         line,
@@ -562,16 +628,58 @@ impl Reader<'_> {
         inputs
     }
 
+    /// What one input can come from, and the line of each: `"trips"`, or
+    /// `["march", "april"]` for the one that ran.
+    fn sources(&mut self, node: &str, input: &str, item: &Item) -> Vec<(String, usize)> {
+        let what = format!("input `{input}`");
+        let Some(array) = item.as_array() else {
+            let line = self.line(item.span());
+            let from = self.text(item, &what);
+            return from.into_iter().map(|from| (from, line)).collect();
+        };
+        let mut sources: Vec<(String, usize)> = Vec::new();
+        for value in array {
+            match value.as_str() {
+                Some(from) if sources.iter().any(|(other, _)| other == from) => self.report(
+                    value.span(),
+                    format!("{what} of node `{node}` lists `{from}` twice"),
+                ),
+                Some(from) => sources.push((from.to_owned(), self.line(value.span()))),
+                None => self.report(
+                    value.span(),
+                    format!("the sources of {what} of node `{node}` must be node names in quotes"),
+                ),
+            }
+        }
+        if array.is_empty() {
+            self.report(item.span(), format!("{what} of node `{node}` is empty"));
+        }
+        sources
+    }
+
     fn after(&mut self, node: &str, item: &Item) -> Vec<After> {
         let names = self.texts(item, "after", node, r#"["backup"]"#);
-        let lines = item.as_array().into_iter().flatten();
-        let lines = lines.map(|value| self.line(value.span()));
+        let mut all = Vec::new();
         // The lists only differ in length if a problem was reported.
-        names
-            .into_iter()
-            .zip(lines)
-            .map(|(node, line)| After { node, line })
-            .collect()
+        for (name, value) in names.iter().zip(item.as_array().into_iter().flatten()) {
+            let (from, word) = split_source(name);
+            let answer = word.as_deref().and_then(Answer::parse);
+            if word.is_some() && answer.is_none() {
+                self.report(
+                    value.span(),
+                    format!(
+                        "node `{node}` waits for `{name}`: write `{from}`, or `{from}.yes` or `{from}.no` for one answer"
+                    ),
+                );
+                continue;
+            }
+            all.push(After {
+                node: from,
+                answer,
+                line: self.line(value.span()),
+            });
+        }
+        all
     }
 
     fn yes_or_no(&mut self, table: &dyn TableLike, setting: &str, usual: bool) -> bool {

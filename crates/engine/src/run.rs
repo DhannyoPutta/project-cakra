@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
@@ -11,6 +11,8 @@ use std::sync::atomic::AtomicBool;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::approval::visible;
+use crate::choice::Answer;
 use crate::command::{Command, Mention, OUTPUT, Part, Python, Type, parts, table_format};
 use crate::files::{self, Belongs, Look};
 use crate::manifest::FILE;
@@ -65,6 +67,9 @@ pub enum Format {
     /// With the column names in the first line.
     Csv,
     Parquet,
+    /// The word `yes` or `no`, from one row with one column that is true or
+    /// false. Anything else is a failure.
+    Choice,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -170,7 +175,7 @@ pub fn node(
         .forget_log(&node.name)
         .map_err(|error| problem(format!("could not write to `.cakrawala`: {error}")))?;
     match &node.kind {
-        Kind::Sql { path, .. } => run.sql(path, &draft)?,
+        Kind::Sql { path, choice, .. } => run.sql(path, *choice, &draft)?,
         Kind::Command(command) => match &command.for_each {
             Some(input) => run.for_each(command, input, &mut draft).map_err(problem)?,
             None => {
@@ -218,19 +223,23 @@ pub(crate) struct Run<'a> {
 }
 
 impl<'a> Run<'a> {
-    fn sql(&self, path: &str, draft: &Draft) -> Result<(), Problem> {
+    fn sql(&self, path: &str, choice: bool, draft: &Draft) -> Result<(), Problem> {
         let code = &self.project.code[&self.node.name].text;
         let mut steps = Vec::new();
         let inputs = self.sql_inputs(&mut steps).map_err(|message| {
             let message = format!("node `{}`: {message}", self.node.name);
             Problem::new(FILE, self.node.line, message)
         })?;
+        let (kind, format) = match choice {
+            true => (Type::Choice, Format::Choice),
+            false => (Type::Table, Format::DuckDb),
+        };
         let job = Job {
             sql: code.clone(),
             inputs,
             steps,
-            output: draft.result(OUTPUT, &Type::Table),
-            format: Format::DuckDb,
+            output: draft.result(OUTPUT, &kind),
+            format,
             spill: draft.file("spill"),
             sharing: self.sharing,
         };
@@ -377,6 +386,7 @@ impl<'a> Run<'a> {
         let kind_of = |kind: &Type| match kind {
             kind if kind.is_table() => "table",
             Type::Value => "value",
+            Type::Choice => "choice",
             Type::Folder => "folder",
             _ => "file",
         };
@@ -492,6 +502,7 @@ impl<'a> Run<'a> {
                 }
                 Err(error) => Err(format!("the result `{output}` cannot be used: {error}")),
                 Ok(_) if *kind == Type::Value => read_value(&path).map(|_| ()),
+                Ok(_) if *kind == Type::Choice => settle_answer(&path),
                 Ok(_) => Ok(()),
             };
             checked?;
@@ -694,6 +705,34 @@ impl Given {
     fn text(&self, mention: Mention<'_>) -> &OsString {
         &self.texts[&(mention.name.to_owned(), mention.format.map(str::to_owned))]
     }
+}
+
+/// More bytes than anyone needs for `yes` or `no`.
+const LONGEST_ANSWER: u64 = 1000;
+
+/// Makes sure that a program answered, and leaves only the word in the file.
+fn settle_answer(path: &Path) -> Result<(), String> {
+    let problem = |error| format!("could not read the answer: {error}");
+    let mut start = Vec::new();
+    let read = std::fs::File::open(path)
+        .and_then(|file| file.take(LONGEST_ANSWER).read_to_end(&mut start))
+        .map_err(problem)?;
+    let text = String::from_utf8_lossy(&start);
+    let word = text.trim_start_matches('\u{feff}').trim();
+    // What comes after so much could be anything.
+    let is_whole = (read as u64) < LONGEST_ANSWER;
+    let answer = Answer::parse(word).filter(|_| is_whole).ok_or_else(|| {
+        let gave = match word.lines().next().map(str::trim) {
+            None if is_whole => "nothing".to_owned(),
+            None => "a lot of empty space".to_owned(),
+            Some(line) => match line.split_whitespace().next().and_then(Answer::parse) {
+                Some(answer) => format!("more than the word `{answer}`"),
+                None => format!("`{}`", visible(line)),
+            },
+        };
+        format!("a choice has to answer `yes` or `no`, and this gave {gave}")
+    })?;
+    std::fs::write(path, answer.to_string()).map_err(problem)
 }
 
 /// The text of a value, without the line end that most programs print.

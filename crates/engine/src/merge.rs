@@ -55,10 +55,13 @@ pub(crate) fn merged(
             && code[&node.name].varies.is_empty()
             // Whoever waits for a step needs it to have an end of its own.
             && node.after.is_empty()
+            // Only a run finds out which of them it reads.
+            && !node.has_several_sources()
             && !waited_for.contains(&node.name)
-            && readers
-                .iter()
-                .all(|reader| code.get(&reader.name).is_some_and(|code| !code.needs_saved));
+            && readers.iter().all(|reader| {
+                code.get(&reader.name).is_some_and(|code| !code.needs_saved)
+                    && !reader.has_several_sources()
+            });
         if !is_free {
             continue;
         }

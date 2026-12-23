@@ -1,0 +1,36 @@
+# Is anything in the café running low? If yes, a list of what to order comes out.
+# If no, a short text says so. Needs uv, which installs the packages in
+# `pyproject.toml`.
+
+[project]
+name = "restock"
+format = 1
+
+[nodes.stock]
+data = "data/stock.csv"
+
+# A choice says yes or no. The answer of a SQL step is one row with one column
+# that is true or false.
+[nodes.low_stock]
+code = "nodes/low_stock.sql"
+inputs = ["stock"]
+gives = "choice"
+
+# Runs only if the answer is yes.
+[nodes.order_list]
+code = "nodes/order_list.py"
+inputs = ["stock"]
+gives = "value"
+after = ["low_stock.yes"]
+
+# Runs only if the answer is no.
+[nodes.all_good]
+code = "nodes/all_good.py"
+gives = "value"
+after = ["low_stock.no"]
+
+# Takes the text of the one that ran.
+[nodes.message]
+code = "nodes/message.py"
+inputs = { text = ["order_list", "all_good"] }
+gives = "txt"

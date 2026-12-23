@@ -170,6 +170,10 @@ def save(returned, gives):
         if returned is not None:
             raise Mistake("`run` returned something, but writes all its results itself")
         return
+    if [given["kind"] for given in gives.values()] == ["choice"]:
+        [(name, given)] = gives.items()
+        write(name, returned, given)
+        return
     names = " and ".join(f"`{name}`" for name in gives)
     if isinstance(returned, dict) and set(returned) == set(gives):
         results = returned
@@ -188,7 +192,13 @@ def save(returned, gives):
 
 def write(name, value, given):
     kind, path = given["kind"], given["path"]
-    if kind == "table":
+    if kind == "choice":
+        answer = plain(value)
+        if not isinstance(answer, bool):
+            what = "nothing" if value is None else type(value).__name__
+            raise Mistake(f"`run` must return `True` or `False`, but returned {what}")
+        Path(path).write_text("yes" if answer else "no", encoding="utf-8")
+    elif kind == "table":
         write_table(name, value, path)
     elif kind == "value" and isinstance(one := plain(value), VALUES):
         text = str(one).lower() if isinstance(one, bool) else str(one)

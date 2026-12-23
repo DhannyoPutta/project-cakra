@@ -1,4 +1,5 @@
 pub mod approval;
+pub mod choice;
 pub mod clear;
 pub mod command;
 pub mod doctor;
