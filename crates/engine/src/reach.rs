@@ -40,41 +40,46 @@ impl Trail {
 
     /// The same, but adds only the way there.
     fn walk(&mut self, path: &Path) -> io::Result<PathBuf> {
-        let mut at = PathBuf::new();
-        let mut rest = parts(path);
-        let mut count = 0;
-        while let Some(part) = rest.pop() {
-            match Path::new(&part).components().next() {
-                Some(Component::ParentDir) => {
-                    // `a/../b` needs an `a`.
-                    self.add_way(&at);
-                    at.pop();
-                    continue;
-                }
-                Some(Component::CurDir) | None => continue,
-                // The start of a complete path begins again.
-                Some(_) => at.push(&part),
+        let (real, ways) = route(path)?;
+        for way in ways {
+            if !self.ways.contains(&way) && !is_system(&way) && way.parent().is_some() {
+                self.ways.push(way);
             }
-            if !fs::symlink_metadata(&at)?.is_symlink() {
+        }
+        Ok(real)
+    }
+}
+
+/// Where a complete path really leads, and every link and folder on the way there.
+pub(crate) fn route(path: &Path) -> io::Result<(PathBuf, Vec<PathBuf>)> {
+    let mut ways = Vec::new();
+    let mut at = PathBuf::new();
+    let mut rest = parts(path);
+    let mut count = 0;
+    while let Some(part) = rest.pop() {
+        match Path::new(&part).components().next() {
+            Some(Component::ParentDir) => {
+                // `a/../b` needs an `a`.
+                ways.push(at.clone());
+                at.pop();
                 continue;
             }
-            count += 1;
-            if count > MOST_LINKS {
-                return Err(io::Error::other("its links lead in a circle"));
-            }
-            self.add_way(&at);
-            rest.extend(parts(&fs::read_link(&at)?));
-            at.pop();
+            Some(Component::CurDir) | None => continue,
+            // The start of a complete path begins again.
+            Some(_) => at.push(&part),
         }
-        Ok(at)
-    }
-
-    fn add_way(&mut self, path: &Path) {
-        let is_known = self.ways.iter().any(|way| way == path);
-        if !is_known && !is_system(path) && path.parent().is_some() {
-            self.ways.push(path.to_owned());
+        if !fs::symlink_metadata(&at)?.is_symlink() {
+            continue;
         }
+        count += 1;
+        if count > MOST_LINKS {
+            return Err(io::Error::other("its links lead in a circle"));
+        }
+        ways.push(at.clone());
+        rest.extend(parts(&fs::read_link(&at)?));
+        at.pop();
     }
+    Ok((at, ways))
 }
 
 /// The last one first.
@@ -172,13 +177,18 @@ impl Reach {
 
     /// The program to start, found by its name or by a path in the project file.
     pub fn program(&mut self, path: &Path) -> Result<(), String> {
+        if self.command.python.is_some() {
+            // This one is what uv found, or it would have been installed again.
+            self.files.add_known(path);
+            return Ok(());
+        }
         let is_installed = !self
             .command
             .run
             .first()
             .is_some_and(|name| name.contains('/'));
         match is_installed {
-            true => self.files.add_program(path),
+            true => self.files.add_program(path)?,
             false => {
                 self.real(path, &path.to_string_lossy())?;
             }

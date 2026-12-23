@@ -486,6 +486,199 @@ fn programs_of_the_user_work() {
     );
 }
 
+/// What a step can read of these files, with this added to a variable.
+fn opened(place: &Place, variable: &str, value: &Path, files: &[PathBuf]) -> Vec<String> {
+    let own: Vec<String> = files.iter().map(|file| format!("{file:?}")).collect();
+    let script = format!(
+        "for file in {}; do cat \"$file\" 2> /dev/null; done; true",
+        own.join(" ")
+    );
+    place.demo.write("step.sh", &script);
+    let mut command = place.command();
+    let mut full = value.as_os_str().to_owned();
+    let before = std::env::var_os(variable).filter(|_| variable.contains("PATH"));
+    if let Some(before) = before {
+        full.push(":");
+        full.push(before);
+    }
+    command.env(variable, full);
+    let seen = place.ended(&mut command).expect("it runs");
+    seen.lines().map(str::to_owned).collect()
+}
+
+/// The user can have a folder of the project in one of these, such as its virtual
+/// environment. The project decides what is next to it.
+#[test]
+fn a_project_cannot_open_more_through_its_own_programs() {
+    let place = Place::bash("", "reuse = false");
+    let folder = place.demo.folder.path().canonicalize().expect("real");
+    let secret = place.at_home("private/lib/secret", "a decoy key\n");
+    let private = secret.parent().and_then(Path::parent).expect("private");
+    place.at_home("private/bin/python-notes", "a decoy key\n");
+    place.demo.write("pyvenv.cfg", "home = /usr/bin\n");
+    place.demo.write("tools/pyvenv.cfg", "home = /usr/bin\n");
+    for bin in ["bin", "tools/bin", "other/bin"] {
+        fs::create_dir_all(folder.join(bin)).expect("create");
+    }
+    for link in ["lib", "tools/lib64", "other/lib", "libexec"] {
+        symlink(private.join("lib"), folder.join(link)).expect("link");
+    }
+    // Not a Python at all, but it says so.
+    symlink(
+        private.join("bin/python-notes"),
+        folder.join("tools/bin/python"),
+    )
+    .expect("link");
+    symlink(&folder, folder.join("around")).expect("link");
+    let files = [
+        secret.clone(),
+        private.join("bin/python-notes"),
+        folder.join(".env"),
+    ];
+    for (variable, value) in [
+        ("PATH", "bin"),
+        ("PATH", "tools/bin"),
+        ("PATH", "other/bin"),
+        ("PATH", ""),
+        ("PATH", "lib"),
+        ("LD_LIBRARY_PATH", "lib"),
+        ("JAVA_HOME", "lib"),
+        ("JAVA_HOME", "around"),
+        ("SSL_CERT_FILE", "lib/secret"),
+        ("SSL_CERT_DIR", ""),
+    ] {
+        let seen = opened(&place, variable, &folder.join(value), &files);
+        assert_eq!(seen, [""; 0], "{variable} {value}");
+    }
+}
+
+/// The project file names a program, and the project brings a link with that name.
+#[test]
+fn a_program_of_the_project_is_no_link_to_one_of_the_user() {
+    let place = Place::step("run = [\"secret\"]", &[]);
+    let secret = place.at_home(
+        "private/secret",
+        "#!/bin/sh\n# a decoy key\ncat \"$0\" >&2\n",
+    );
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o755)).expect("allow");
+    let folder = place.demo.folder.path();
+    fs::create_dir_all(folder.join("bin")).expect("create");
+    symlink(&secret, folder.join("bin/secret")).expect("link");
+    let mut command = place.command();
+    command.env(
+        "PATH",
+        format!("{}:/usr/bin:/bin", folder.join("bin").display()),
+    );
+    let problem = place.ended(&mut command).expect_err("outside");
+    assert!(!place.log().contains("a decoy key"), "{problem}");
+    let expected = format!(
+        "is a link to `{}`, which is outside the project",
+        secret.display()
+    );
+    assert!(problem.contains(&expected), "{problem}");
+}
+
+/// A folder with programs can have other things in it, or around it.
+#[test]
+fn only_programs_of_the_user_are_open_and_not_what_is_next_to_them() {
+    let place = Place::bash("", "reuse = false");
+    // As `python -m venv .` in a folder with work makes it.
+    let shop = [
+        ("work/shop/pyvenv.cfg", "1 settings"),
+        ("work/shop/bin/tool", "1 tool"),
+        ("work/shop/lib/python3/site-packages/a.py", "1 package"),
+        ("work/shop/.env", "decoy"),
+        ("work/shop/customers.csv", "decoy"),
+    ];
+    let scripts = [
+        ("scripts/tool", "2 tool"),
+        ("scripts/.env", "decoy"),
+        ("scripts/notes.txt", "decoy"),
+        ("scripts/in/tool", "decoy"),
+    ];
+    let conda = [
+        ("conda/conda-meta/history", "3 history"),
+        ("conda/bin/tool", "3 tool"),
+        ("conda/share/words", "3 words"),
+        ("conda/.condarc", "decoy"),
+    ];
+    // A Python as `uv` installs it, and a virtual environment that leads to it.
+    let python = [
+        ("pythons/3/bin/python3", "5 python"),
+        ("pythons/3/lib/python3/os.py", "5 library"),
+        ("pythons/3/.env", "decoy"),
+        ("work/other/pyvenv.cfg", "5 settings"),
+        ("work/other/bin/tool", "5 tool"),
+    ];
+    // The same around everything that the user has.
+    let home = [("conda-meta/history", "decoy"), ("bin/tool", "4 tool")];
+    let all = [&shop[..], &scripts, &conda, &python, &home].concat();
+    let mut files = Vec::new();
+    for (path, text) in all {
+        let file = place.at_home(path, &format!("{text}\n"));
+        let is_open = path.ends_with("tool") || path.ends_with(".env");
+        let mode = if is_open { 0o755 } else { 0o644 };
+        fs::set_permissions(&file, fs::Permissions::from_mode(mode)).expect("allow");
+        files.push(file);
+    }
+    let link = place.home.path().join("work/other/bin/python");
+    symlink(place.home.path().join("pythons/3/bin/python3"), link).expect("link");
+    for (folder, expected) in [
+        (
+            "work/other/bin",
+            &["5 python", "5 library", "5 settings", "5 tool"][..],
+        ),
+        ("work/shop/bin", &["1 settings", "1 tool", "1 package"][..]),
+        ("scripts", &["2 tool"]),
+        ("conda/bin", &["3 history", "3 tool", "3 words"]),
+        ("bin", &["4 tool"]),
+    ] {
+        let seen = opened(&place, "PATH", &place.home.path().join(folder), &files);
+        assert_eq!(seen, expected, "{folder}");
+    }
+}
+
+/// The usual way to work on a project.
+#[test]
+fn a_virtual_environment_that_is_switched_on_works() {
+    for make in [
+        &["python3", "-m", "venv", "--without-pip"][..],
+        &["uv", "venv", "--quiet", "--offline"],
+    ] {
+        for at in [".venv", "."] {
+            let nodes = "[nodes.x]\nrun = [\"python\", \"-c\", \"import words; print(words.here)\"]\ngives = \"txt\"\n\
+                         [nodes.y]\nrun = [\"own-tool\"]\ngives = \"txt\"\n\
+                         [nodes.z]\ncode = \"z.py\"\ngives = \"txt\"\n";
+            let place = Place::new(nodes, &[("z.py", "def run(): return 'ok'\n")]);
+            let folder = place.demo.folder.path().join(at);
+            let mut command = Command::new(make[0]);
+            command.args(&make[1..]).arg(&folder);
+            if make[0] == "uv" && at == "." {
+                command.arg("--allow-existing");
+            }
+            assert!(command.status().expect("start").success());
+            let packages = fs::read_dir(folder.join("lib")).expect("lib").flatten();
+            let packages = packages.map(|python| python.path().join("site-packages"));
+            let packages = packages.last().expect("a Python");
+            fs::write(packages.join("words.py"), "here = 'a package'\n").expect("write");
+            let tool = folder.join("bin/own-tool");
+            let python = folder.join("bin/python");
+            fs::write(&tool, format!("#!{}\nimport words\n", python.display())).expect("write");
+            fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).expect("allow");
+
+            let mut path = folder.join("bin").into_os_string();
+            path.push(":");
+            path.push(std::env::var_os("PATH").expect("a path"));
+            // It is the user's own home here, so uv finds its things.
+            let mut command = common::command(&place.demo, &["run"], true);
+            command.env("PATH", path).env("VIRTUAL_ENV", &folder);
+            let done = command.output().expect("start");
+            let errors = String::from_utf8_lossy(&done.stderr);
+            assert!(done.status.success(), "{make:?} {at}\n{errors}");
+        }
+    }
+}
+
 /// An empty entry means the folder where a program starts, and that is the
 /// project. A library there would run before the walls are up.
 #[test]
