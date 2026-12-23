@@ -453,3 +453,69 @@ fn an_unchanged_table_does_not_make_the_rest_run_again() {
     demo.run(&duck()).expect("it runs");
     assert_ne!(keys(&demo, "q"), Ok(before));
 }
+
+/// The step must say so at once, and not only when nothing else goes wrong.
+#[test]
+fn leftovers_are_reported_together_with_failed_files() {
+    let step = script(
+        "cat \"$1\" > \"$1.idx\"\n! grep bad \"$1\"\n",
+        "param($from)\nCopy-Item $from \"$from.idx\"\nif ((Get-Content $from) -match 'bad') { exit 1 }\n",
+    );
+    let demo = Demo::new(
+        &once_per_file(&step, "\"{s}\"", "gives = \"txt\""),
+        &[("s/a.csv", "1\n"), ("s/b.csv", "bad\n"), step.file],
+    );
+    let problem = demo.run(&duck()).expect_err("b fails").to_string();
+    assert!(problem.contains("1 of 2 files failed"), "{problem}");
+    assert!(problem.contains("`a.csv.idx` in `s` is new"), "{problem}");
+}
+
+#[test]
+fn a_run_that_writes_a_file_the_step_names_is_noticed() {
+    let step = script(
+        "echo x > \"${2#--log=}\"\necho ok\n",
+        "param($from, $log)\n'x' | Set-Content $log.Substring(6)\n'ok'\n",
+    );
+    let demo = Demo::new(
+        &once_per_file(&step, "\"{s}\", \"--log=tool.log\"", "gives = \"txt\""),
+        &[("s/a.csv", "1\n"), step.file],
+    );
+    let problem = demo.run(&duck()).expect_err("a new file").to_string();
+    assert!(
+        problem.contains("`tool.log` changed during the run"),
+        "{problem}"
+    );
+}
+
+/// Systems and editors write these at any moment, and no run ever gets them.
+#[test]
+fn hidden_files_that_appear_during_the_run_do_not_matter() {
+    let step = script(
+        "echo x > s/.DS_Store\necho ok\n",
+        "param($from)\n'x' | Set-Content s/.DS_Store\n'ok'\n",
+    );
+    let demo = Demo::new(
+        &once_per_file(&step, "\"{s}\"", "gives = \"txt\""),
+        &[("s/a.csv", "1\n"), step.file],
+    );
+    demo.run(&duck()).expect("it runs");
+}
+
+#[test]
+fn nothing_is_promised_for_a_step_that_always_runs() {
+    let step = script("exit 1\n", "exit 1\n");
+    let demo = Demo::new(
+        &once_per_file(&step, "\"{s}\"", "gives = \"txt\"\nreuse = false"),
+        &[("s/a.csv", "1\n"), step.file],
+    );
+    let problem = demo.run(&duck()).expect_err("it fails").to_string();
+    assert!(problem.contains("1 of 1 files failed\n"), "{problem}");
+}
+
+fn once_per_file(step: &Script, arguments: &str, rest: &str) -> String {
+    format!(
+        "[nodes.s]\ndata = \"s/\"\n\
+         [nodes.x]\nrun = [{}, {arguments}]\ninputs = [\"s\"]\nfor_each = \"s\"\n{rest}\n",
+        step.run
+    )
+}

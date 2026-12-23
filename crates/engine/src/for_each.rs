@@ -87,6 +87,12 @@ impl Run<'_> {
             ));
         }
 
+        // Also after a failure. What a program leaves behind would otherwise be
+        // part of the input the next time, without a word.
+        let unchanged = self
+            .folder_is_as_before(input)
+            .and_then(|()| self.files_are_as_in_the_recipe());
+
         let mut done = Vec::new();
         let mut failed = Vec::new();
         let ended = ended.into_inner().unwrap_or_default();
@@ -98,18 +104,25 @@ impl Run<'_> {
             }
         }
         if done.len() == items.len() {
-            self.folder_is_as_before(input)?;
+            unchanged?;
             return self.together(command, &done, draft);
         }
         let more = failed.len().saturating_sub(SHOWN);
         let mut message = format!(
-            "{} of {} files failed; the results of the others are kept\n{}",
+            "{} of {} files failed{}\n{}",
             items.len() - done.len(),
             items.len(),
+            match command.reuse {
+                true => "; the results of the others are kept",
+                false => "",
+            },
             failed[..failed.len() - more].join("\n")
         );
         if more > 0 {
             message += &format!("\nand {more} more");
+        }
+        if let Err(changed) = unchanged {
+            message += &format!("\n{changed}");
         }
         Err(message)
     }

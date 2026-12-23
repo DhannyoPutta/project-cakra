@@ -53,8 +53,7 @@ impl Tree {
         self.0
             .iter()
             .map(|(name, hash)| (&name[..], &hash[..]))
-            .filter(|(name, _)| !name.ends_with('/'))
-            .filter(|(name, _)| !name.split('/').any(|part| part.starts_with('.')))
+            .filter(|(name, _)| is_visible_file(name))
     }
 
     pub fn hash(&self) -> String {
@@ -78,6 +77,10 @@ pub fn read(path: &Path, belongs: Belongs) -> io::Result<(String, Option<Tree>)>
     } else {
         Ok((hash_file(path)?, None))
     }
+}
+
+fn is_visible_file(name: &str) -> bool {
+    !name.ends_with('/') && !name.split('/').any(|part| part.starts_with('.'))
 }
 
 pub fn hash(path: &Path, belongs: Belongs) -> io::Result<String> {
@@ -127,10 +130,12 @@ impl Look {
         Some(Self(BTreeMap::from([(String::new(), found)])))
     }
 
-    /// The first name that is new, gone or different in `other`.
+    /// The first visible file that is new, gone or different in `other`.
     pub fn first_change<'a>(&'a self, other: &'a Self) -> Option<&'a str> {
         let names = self.0.keys().chain(other.0.keys());
-        let changed = names.filter(|name| self.0.get(*name) != other.0.get(*name));
+        let changed = names
+            .filter(|name| is_visible_file(name))
+            .filter(|name| self.0.get(*name) != other.0.get(*name));
         changed.min().map(|name| &name[..])
     }
 
