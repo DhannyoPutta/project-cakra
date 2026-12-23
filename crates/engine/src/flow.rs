@@ -623,6 +623,7 @@ fn note(report: &mut Report, written: rusqlite::Result<()>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::limits::Limits;
 
     /// The groups for these steps, each as its members and how many shares of
     /// the memory it gets. A step reads the files after its `:`.
@@ -634,6 +635,7 @@ mod tests {
                 line: 1,
                 inputs: Vec::new(),
                 after: Vec::new(),
+                limits: Limits::default(),
                 kind: Kind::Data(String::new()),
             })
             .collect();

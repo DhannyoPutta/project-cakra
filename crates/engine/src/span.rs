@@ -1,4 +1,5 @@
-//! Lengths of time as people write them, such as `10 minutes` or `1 day`.
+//! Lengths of time as people write them, such as `10 minutes`, `5 min` or
+//! `1 day`.
 
 use std::time::Duration;
 
@@ -9,6 +10,9 @@ const UNITS: &[(&str, u64)] = &[
     ("day", 24 * 60 * 60),
     ("week", 7 * 24 * 60 * 60),
 ];
+
+/// These are never written with an `s` for several.
+const SHORT: &[(&str, u64)] = &[("s", 1), ("min", 60), ("h", 60 * 60)];
 
 /// Reads a whole number and a unit. The error is the end of a sentence that
 /// starts with the name of the setting.
@@ -21,8 +25,10 @@ pub fn parse(text: &str) -> Result<Duration, String> {
         return Err(wrong().to_owned());
     }
     let unit = unit.trim_start();
-    let unit = unit.strip_suffix('s').unwrap_or(unit);
-    let found = UNITS.iter().find(|(name, _)| *name == unit);
+    let long = unit.strip_suffix('s').unwrap_or(unit);
+    let is_it = |(name, _): &&(&str, u64)| *name == long;
+    let mut short = SHORT.iter().filter(|(name, _)| *name == unit);
+    let found = short.next().or_else(|| UNITS.iter().find(is_it));
     let (_, seconds) = found.ok_or_else(wrong)?;
     // Only a number that is too large is left.
     let seconds = number
@@ -48,6 +54,9 @@ mod tests {
             ("1 days", 86400),
             (" 2  weeks ", 1_209_600),
             ("0 days", 0),
+            ("1 s", 1),
+            ("5 min", 300),
+            ("2 h", 7200),
         ] {
             assert_eq!(parse(text), Ok(Duration::from_secs(seconds)), "{text}");
         }
@@ -67,7 +76,11 @@ mod tests {
             "+1 day",
             "1 month",
             "1 dayss",
-            "1 s",
+            "1 ss",
+            "1s",
+            "5 m",
+            "5 mins",
+            "2 hs",
             " days",
         ] {
             let message = parse(text).expect_err(text);

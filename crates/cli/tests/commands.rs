@@ -464,3 +464,26 @@ fn a_result_of_another_type_makes_the_next_step_run_again() {
     demo.run(&duck()).expect("it runs");
     assert_ne!(keys(&demo, "next"), Ok(before));
 }
+
+/// Whoever gives a step more time does not want to wait for it once more.
+#[test]
+fn other_limits_do_not_change_the_key() {
+    let step = script("echo ok\n", "'ok'\n");
+    let nodes = |limits: &str| {
+        format!(
+            "[nodes.x]\nrun = [{}]\ngives = \"txt\"\n{limits}\n[nodes.y]\ncode = \"y.sql\"\n{limits}\n",
+            step.run
+        )
+    };
+    let demo = Demo::new(&nodes(""), &[step.file, ("y.sql", "SELECT 1 AS a")]);
+    let before = ["x", "y"].map(|node| keys(&demo, node).expect("a key"));
+    for limits in [
+        "limits = { time = \"1 h\" }",
+        "limits = { time = \"2 h\", memory = \"4 GB\", disk = \"20 GB\" }",
+    ] {
+        let header = "[project]\nname = \"demo\"\nformat = 1\n";
+        demo.write("cakrawala.toml", &format!("{header}{}", nodes(limits)));
+        let now = ["x", "y"].map(|node| keys(&demo, node).expect("a key"));
+        assert_eq!(now, before, "{limits}");
+    }
+}

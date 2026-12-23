@@ -6,6 +6,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use cakrawala_engine::database::{Brand, Text};
+use cakrawala_engine::limits::{Limits, SetBy};
 use cakrawala_engine::project::{self, Kind, Project, Replaced, Reuse};
 use cakrawala_engine::run::Failure;
 
@@ -143,7 +144,7 @@ fn every_problem_is_reported_at_once() {
             "cakrawala.toml:4: node `trips`: there is no file or folder `missing.csv`",
             "cakrawala.toml:6: `Bad` cannot be a node name: use lowercase letters, digits and `_`, starting with a letter",
             "cakrawala.toml:8: node `x` needs `data`, `code` or `run`",
-            "cakrawala.toml:9: unknown setting `colour` in node `x`; expected `data`, `code`, `run`, `inputs`, `for_each`, `at_once`, `settings`, `gives`, `uses`, `after`, `reuse`, `packages`, `save` or `connection`",
+            "cakrawala.toml:9: unknown setting `colour` in node `x`; expected `data`, `code`, `run`, `inputs`, `for_each`, `at_once`, `settings`, `gives`, `uses`, `after`, `reuse`, `packages`, `save`, `connection` or `limits`",
         ]
     );
 }
@@ -1323,4 +1324,56 @@ fn steps_here_never_run_inside_steps_of_a_database() {
     assert_eq!(project.runs_inside("c"), ["d"]);
     project.keep("b");
     check(&project);
+}
+
+#[test]
+fn a_step_can_have_limits() {
+    let project = load(
+        &format!(
+            "{HEADER}[nodes.a]\ncode = \"a.sql\"\nlimits = {{ time = \"1 s\" }}\n\
+             [nodes.b]\nrun = [\"b\"]\ngives = \"csv\"\nlimits = {{ time = \"5 min\", memory = \"2 GB\", disk = \"10 GB\" }}\n\
+             [nodes.c]\nrun = [\"c\"]\ngives = \"csv\"\n"
+        ),
+        &[("a.sql", "SELECT 1 AS a")],
+    )
+    .expect("a valid project");
+    let limits = |name: &str| {
+        let node = project.nodes.iter().find(|node| node.name == name);
+        node.expect("the node").limits
+    };
+    let of_project = |time, memory, disk| Limits::new(SetBy::Project, time, memory, disk);
+    let seconds = |seconds| Some(Duration::from_secs(seconds));
+    assert_eq!(limits("a"), of_project(seconds(1), None, None));
+    assert_eq!(
+        limits("b"),
+        of_project(seconds(300), Some(2_000_000_000), Some(10_000_000_000))
+    );
+    assert_eq!(limits("c"), Limits::default());
+}
+
+#[test]
+fn mistakes_in_limits_say_what_to_write() {
+    let problems = load(
+        &format!(
+            "{HEADER}[connections.shop]\ntype = \"postgres\"\n\
+             [nodes.a]\ncode = \"a.sql\"\nlimits = \"5 min\"\n\
+             [nodes.b]\ncode = \"a.sql\"\nlimits = {{ time = 5, memory = \"2\", disk = \"0 GB\", read = \"1 GB\" }}\n\
+             [nodes.c]\ncode = \"a.sql\"\nconnection = \"shop\"\nlimits = {{ time = \"1 s\" }}\n\
+             [nodes.d]\ndata = \"d.csv\"\nlimits = {{ time = \"1 s\" }}\n"
+        ),
+        &[("a.sql", "SELECT 1 AS a"), ("d.csv", "a\n1\n")],
+    )
+    .expect_err("mistakes");
+    assert_eq!(
+        problems,
+        [
+            "cakrawala.toml:8: `limits` of node `a` must be written like `{ time = \"5 min\", memory = \"2 GB\", disk = \"10 GB\" }`",
+            "cakrawala.toml:11: `disk` in `limits` of node `b` must be more than 0",
+            "cakrawala.toml:11: `memory` in `limits` of node `b` must be a number and a unit, such as `500 MB`, `100 GB` or `1.5 TB`",
+            "cakrawala.toml:11: `time` in `limits` of node `b` must be text in quotes",
+            "cakrawala.toml:11: unknown setting `read` in `limits` of node `b`; expected `time`, `memory` or `disk`",
+            "cakrawala.toml:15: node `c` runs in a database, so the limits of your login hold for it and it cannot have `limits`: `cakrawala connect shop` changes those",
+            "cakrawala.toml:18: node `d` is data, so it cannot have `limits`",
+        ]
+    );
 }

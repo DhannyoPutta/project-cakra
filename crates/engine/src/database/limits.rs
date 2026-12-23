@@ -1,4 +1,5 @@
-//! The limits of a login in words, such as `10 minutes` and `100 GB`.
+//! Limits in words, such as `10 minutes` and `100 GB`: those of a login, and
+//! those of a step in the project file.
 
 use std::time::Duration;
 

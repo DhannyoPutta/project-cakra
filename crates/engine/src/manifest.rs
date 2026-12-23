@@ -11,7 +11,8 @@ use toml_edit::{Document, Item, TableLike, Value};
 
 use crate::choice::Answer;
 use crate::command::{Command, OUTPUT, Part, Python, Setting, Type, is_valid_name, parts};
-use crate::database::Brand;
+use crate::database::{self, Brand};
+use crate::limits::{Limits, SetBy};
 use crate::problem::{Problem, line_at};
 use crate::span;
 
@@ -34,6 +35,8 @@ pub struct Node {
     pub inputs: Vec<Input>,
     /// Steps to wait for without using their results.
     pub after: Vec<After>,
+    /// Never a part of the key of a result.
+    pub limits: Limits,
     pub line: usize,
 }
 
@@ -156,6 +159,13 @@ const PRIVATE: &[&str] = &[
     "user",
     "username",
 ];
+
+/// The words for limits in the project file. The owner has not settled on them,
+/// so they are written only here.
+const LIMITS: &str = "limits";
+const TIME: &str = "time";
+const MEMORY: &str = "memory";
+const DISK: &str = "disk";
 
 /// Settings that only make sense together with `run` or a Python file.
 const COMMAND_ONLY: &[&str] = &[
@@ -386,6 +396,7 @@ impl Reader<'_> {
                 "packages",
                 "save",
                 "connection",
+                LIMITS,
             ],
             &format!("in node `{name}`"),
         );
@@ -451,6 +462,7 @@ impl Reader<'_> {
                 );
             }
         }
+        let limits = self.limits(name, table, is_remote);
         let kind = match (table.get("data"), table.get("code"), table.get("run")) {
             (Some(data), None, None) => {
                 let first = inputs.first().map(|input| (input.line, "inputs"));
@@ -524,8 +536,71 @@ impl Reader<'_> {
             kind,
             inputs,
             after,
+            limits,
             line,
         })
+    }
+
+    fn limits(&mut self, node: &str, table: &dyn TableLike, is_remote: bool) -> Limits {
+        let Some((key, item)) = table.get_key_value(LIMITS) else {
+            return Limits::default();
+        };
+        if table.contains_key("data") {
+            self.report(
+                key.span(),
+                format!("node `{node}` is data, so it cannot have `{LIMITS}`"),
+            );
+            return Limits::default();
+        }
+        if is_remote {
+            // The name can be anything here, also an address with a password.
+            let name = table.get("connection").and_then(Item::as_str);
+            let name = name.filter(|name| is_valid_name(name)).unwrap_or("NAME");
+            self.report(
+                key.span(),
+                format!(
+                    "node `{node}` runs in a database, so the limits of your login hold for it and it cannot have `{LIMITS}`: `cakrawala connect {name}` changes those"
+                ),
+            );
+            return Limits::default();
+        }
+        let Some(limits) = item.as_table_like() else {
+            self.report(
+                item.span(),
+                format!(
+                    "`{LIMITS}` of node `{node}` must be written like `{{ {TIME} = \"5 min\", {MEMORY} = \"2 GB\", {DISK} = \"10 GB\" }}`"
+                ),
+            );
+            return Limits::default();
+        };
+        let place = format!("in `{LIMITS}` of node `{node}`");
+        self.unknown_keys(limits, &[TIME, MEMORY, DISK], &place);
+        Limits::new(
+            SetBy::Project,
+            self.limit(limits, TIME, &place, database::limits::time),
+            self.limit(limits, MEMORY, &place, database::limits::size),
+            self.limit(limits, DISK, &place, database::limits::size),
+        )
+    }
+
+    /// One of them. `read` gives the end of a sentence if it cannot be read.
+    fn limit<T>(
+        &mut self,
+        limits: &dyn TableLike,
+        name: &str,
+        place: &str,
+        read: fn(&str) -> Result<T, String>,
+    ) -> Option<T> {
+        let item = limits.get(name)?;
+        let what = format!("`{name}` {place}");
+        let text = self.text(item, &what)?;
+        match read(&text) {
+            Ok(limit) => Some(limit),
+            Err(message) => {
+                self.report(item.span(), format!("{what} {message}"));
+                None
+            }
+        }
     }
 
     /// The connection of a step. An unknown name is reported and still returned.
