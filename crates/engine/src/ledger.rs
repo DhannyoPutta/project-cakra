@@ -3,6 +3,7 @@
 //!
 //! Losing it is not a disaster. Saved results do not depend on it.
 
+mod computer;
 mod open;
 
 use std::collections::BTreeSet;
@@ -11,6 +12,8 @@ use std::io;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
+
+pub use computer::Computer;
 
 use crate::recipe::{Recipe, Recipes};
 use crate::store::Store;
