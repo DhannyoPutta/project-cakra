@@ -56,3 +56,26 @@ Known limits: two causes do not show in the SQL, so those nodes count as repeata
 A column with a clock's name, such as `localtime`, makes a node count as not repeatable. Writing `trips.localtime` avoids that.
 
 Accepted cost: a wasteful step can still read extra data, and a repeated node reads up to 1.53 times more when DuckDB cannot keep the data in memory.
+
+### D9. DuckDB is the built-in engine, and other databases connect to it (23 December 2026)
+Two separate questions. Which databases people can use with Cakrawala: as many as we can support well. What runs the work when there is no database: DuckDB.
+
+- **Pluggable from step 1.3.** Everything that runs SQL sits behind one small interface, so DuckDB is the first engine and not a special case.
+- **Outside databases** run the steps that name them, in their own SQL, and only the result comes back. ClickHouse is first, then PostgreSQL. They enter in step 2, before the first public release, one at a time.
+- **DataFusion** is the fallback if DuckDB disappoints. The switch would still be real work, because projects contain SQL written for DuckDB.
+- **Polars** belongs in Python nodes. Its SQL covers less, and it reads fewer sources.
+- **ClickHouse as the built-in engine** (chDB) was turned down because its Rust package calls itself experimental and lists no Windows support.
+
+Answers that change between runs were a reason to doubt DuckDB. Checked with 20 million rows and 8 runs each. The table counts different answers, so 1 is steady:
+
+| | DuckDB 2.0.1 | ClickHouse 26.8 | DataFusion | Polars |
+|---|---|---|---|---|
+| Sum of floating-point numbers | 8 | 3 | 2 | 2 |
+| Any one row | 7 | 4 | 6 | 1 |
+| Ranking with ties | 8 | 8 | 8 | 8 |
+| Exact count | 1 | 1 | 1 | 1 |
+| Ranking with a tie-breaker | 1 | 1 | 1 | 1 |
+
+DuckDB varies most, but every engine varies when a question has several right answers, so D8 is needed with any of them.
+
+A Rust program also connected to a local ClickHouse server. It got a row estimate before running (1,007,616 for a query that needs 1,000,000) and had a query over its limit refused. Passwords and encryption were not tested.

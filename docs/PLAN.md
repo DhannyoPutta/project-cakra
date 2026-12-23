@@ -115,7 +115,7 @@ Targets are agreed before running anything.
 |---|---|---|
 | 1.1 (built) | Manifest and graph: parse, validate, detect cycles, compare input names | Bad projects fail with an error naming the file and line |
 | 1.2 (built) | Artifact store and cache key. A node using `random()`, `now()` and similar is marked not repeatable | The same inputs give the same key on all three systems |
-| 1.3 | DuckDB executor in a child process, with file and network access limited to the node's declared inputs. It runs the checked code from memory with fixed settings, such as the time zone, and looks up version tags of remote files | Killing it fails one node and leaves the engine up. A query calling `read_text('/etc/hostname')` or `getenv('HOME')` is refused. A data file that changes during a run leaves no saved result |
+| 1.3 | The interface every engine plugs into (D9), and DuckDB behind it in a child process, with file and network access limited to the node's declared inputs. It runs the checked code from memory with fixed settings, such as the time zone, and looks up version tags of remote files | Killing it fails one node and leaves the engine up. A query calling `read_text('/etc/hostname')` or `getenv('HOME')` is refused. A data file that changes during a run leaves no saved result |
 | 1.4 | Python executor through uv, Arrow files in and out. The packages a node uses join its key | A node also runs as plain `python nodes/embed.py` |
 | 1.5 | Run units: merge neighbouring SQL nodes (D8), and warn about `SELECT *` into Python | Same result merged and unmerged |
 | 1.6 | Ledger, and `cakrawala run`, `status`, `why`. Unchanged data files are not hashed again, and old results and abandoned drafts can be cleared | `cakrawala why <node>` says exactly what made it stale |
@@ -128,11 +128,12 @@ Targets are agreed before running anything.
 |---|---|---|
 | 2.1 | The four axes, the overall grade and the heaviest parts | Property tests: sums, peaks and longest paths match brute force. The grade always equals the worst axis |
 | 2.2 | Data sizes for SQL and Parquet, `cakrawala preflight` | On queries not used while building it: the right size class, and the right order when comparing two flows. Targets are set before the test |
-| 2.3 | Caps and policy: re-run, wait or refuse | A query over its cap is stopped, not only warned about |
-| 2.4 | Sample runs and learning from the ledger | A Python node goes from "unknown" to a grade after its first run |
-| 2.5 | MCP server, sessions, wallets | An agent told to overspend through Cakrawala cannot |
-| 2.6 | Branches and proposals | A proposal shows code, price and sample-result differences |
-| 2.7 | Python node sandbox, Linux first | A node without permission cannot open a socket or read `~/.ssh` |
+| 2.3 | Connections in the project file, with ClickHouse first and PostgreSQL next (D9). The format is agreed with the owner before it is built | A node runs in ClickHouse with a grade and a hard limit, and a DuckDB node joins its result with a local file |
+| 2.4 | Caps and policy: re-run, wait or refuse | A query over its cap is stopped, not only warned about |
+| 2.5 | Sample runs and learning from the ledger | A Python node goes from "unknown" to a grade after its first run |
+| 2.6 | MCP server, sessions, wallets | An agent told to overspend through Cakrawala cannot |
+| 2.7 | Branches and proposals | A proposal shows code, price and sample-result differences |
+| 2.8 | Python node sandbox, Linux first | A node without permission cannot open a socket or read `~/.ssh` |
 
 **Gate:** an agent improves a flow and cannot exceed its wallet on engine-run work.
 **First public release candidate:** a command-line tool and MCP server that grade work before running it. It is useful without the board and tests the main bet with real users.
@@ -147,7 +148,10 @@ Canvas, code drawer, previews, grades on nodes with the heaviest ones highlighte
 Run 0.3 first. Host mode, workers, leases, a quote per place. **Gate:** unplug a worker mid-run and the result is still complete and correct.
 
 ### Step 6: reach
-Subboards as tools, ComfyUI, cloud executors, 3D. Plan this once people are using step 3.
+Subboards as tools, ComfyUI, more cloud executors, 3D. Plan this once people are using step 3.
+
+### Later, without a step yet
+A switch for exact repeats: the project runs on one core, so even sums of floating-point numbers and ties come out the same each time. In a small test this took 1.6 to 4 times longer.
 
 ## 5. What you need
 
