@@ -4,10 +4,11 @@ use std::fmt::Display;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};
 use std::path::Path;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use cakrawala_engine::Problem;
 use cakrawala_engine::approval::visible;
+use cakrawala_engine::progress::{Count, Of};
 use console::{Style, StyledObject};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime};
@@ -55,11 +56,23 @@ impl To {
         style.apply_to(format!(" {text} ")).to_string()
     }
 
+    /// A bar that is full up to this part, from 0 to 1.
+    pub fn bar(self, part: f64) -> String {
+        let halves = (part.clamp(0.0, 1.0) * (BAR * 2) as f64).round() as usize;
+        let full = "━".repeat(halves / 2) + if halves % 2 == 1 { "╸" } else { "" };
+        let empty = "━".repeat(BAR - halves.div_ceil(2));
+        let empty = self.style().color256(239).apply_to(empty);
+        format!("{}{empty}", self.blue(full))
+    }
+
     /// Less important than the rest.
     pub fn grey<T>(self, text: T) -> StyledObject<T> {
         self.style().color256(245).apply_to(text)
     }
 }
+
+/// How wide a bar is.
+const BAR: usize = 24;
 
 pub fn count(number: usize, thing: &str) -> String {
     let plural = if number == 1 { "" } else { "s" };
@@ -88,6 +101,11 @@ pub fn number(number: f64) -> String {
             return format!("{} {word}", short(number / unit));
         }
     }
+    whole(number)
+}
+
+/// With a comma after every three digits.
+fn whole(number: f64) -> String {
     let digits = format!("{number:.0}");
     let mut text = String::new();
     for (index, digit) in digits.chars().enumerate() {
@@ -110,17 +128,99 @@ pub fn short(number: f64) -> String {
 }
 
 pub fn size(bytes: u64) -> String {
-    let mut number = bytes as f64;
-    let mut unit = "B";
+    let (unit, name) = unit_of(bytes as f64);
+    format!("{} {name}", short(bytes as f64 / unit))
+}
+
+/// The unit to write so many bytes in.
+fn unit_of(bytes: f64) -> (f64, &'static str) {
+    let (mut unit, mut name) = (1.0, "B");
     for larger in ["kB", "MB", "GB", "TB", "PB", "EB"] {
         // Rounded, so that this never says 1000 kB.
-        if number < 999.5 {
+        if bytes / unit < 999.5 {
             break;
         }
-        number /= 1000.0;
-        unit = larger;
+        unit *= 1000.0;
+        name = larger;
     }
-    format!("{} {unit}", short(number))
+    (unit, name)
+}
+
+/// Such as ` 19 of 48 GB`, with a bar, the speed and the time that is left.
+pub fn progress(count: &Count, to: To) -> String {
+    let done = match count.of {
+        Of::Things => {
+            let is_whole = count.done.fract() == 0.0 && count.total.fract() == 0.0;
+            match is_whole || count.total >= 99.5 {
+                true => amounts(whole(count.done.floor()), &whole(count.total)),
+                false => amounts(down(count.done, 1), &short(count.total)),
+            }
+        }
+        Of::Bytes => {
+            let (unit, name) = unit_of(count.total);
+            let total = short(count.total / unit);
+            // The same number of digits all the time, so that nothing moves.
+            let digits = usize::from(count.total / unit < 9.95);
+            amounts(down(count.done / unit, digits), &total) + " " + name
+        }
+        Of::Percent => format!("{:>3}%", down(count.done, 0)),
+    };
+    let speed = count.per_second.and_then(|speed| match count.of {
+        Of::Things => Some(times(speed)),
+        Of::Bytes => Some(format!("{} per second", size(speed as u64))),
+        Of::Percent => None,
+    });
+    let left = count
+        .left
+        .map(|left| match left.as_secs_f64().ceil() as u64 {
+            0 | 1 => "almost done".to_owned(),
+            left => format!("{} left", whole_seconds(left)),
+        });
+    let rest: Vec<String> = speed.into_iter().chain(left).collect();
+    let bar = to.bar(count.done / count.total);
+    let line = format!("{done:<13}  {bar}  {}", rest.join(", "));
+    line.trim_end().to_owned()
+}
+
+/// Rounded down, because `48 of 48` has to mean all of it.
+fn down(number: f64, digits: usize) -> String {
+    let scale = 10_f64.powi(digits as i32);
+    // Otherwise 0.3 becomes 0.2, because it is a tiny bit less than that.
+    format!("{:.digits$}", (number * scale + 1e-6).floor() / scale)
+}
+
+/// The first number gets as much room as the second one, so that nothing moves.
+fn amounts(done: String, total: &str) -> String {
+    let width = total.len().max(3);
+    format!("{done:>width$} of {total}")
+}
+
+/// How often something happens, as a number that is not below 1 if possible.
+fn times(per_second: f64) -> String {
+    let (speed, unit) = match per_second {
+        speed if speed >= 0.95 => (speed, "second"),
+        speed if speed * 60.0 >= 0.95 => (speed * 60.0, "minute"),
+        speed => (speed * 3600.0, "hour"),
+    };
+    let speed = match speed < 999.5 {
+        true => short(speed),
+        false => number(speed),
+    };
+    format!("{speed} per {unit}")
+}
+
+fn whole_seconds(seconds: u64) -> String {
+    match seconds {
+        0..60 => format!("{seconds} s"),
+        60..3600 => format!("{} min {} s", seconds / 60, seconds % 60),
+        _ => format!("{} h {} min", seconds / 3600, seconds % 3600 / 60),
+    }
+}
+
+/// One character that turns while something works.
+pub fn dots(since: Instant) -> char {
+    const DOTS: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+    DOTS[(since.elapsed().as_millis() / 80 % 10) as usize]
 }
 
 /// A moment that has passed, such as `today 14:02`.
@@ -304,6 +404,72 @@ mod tests {
         ] {
             assert_eq!(value_for(text, true), shown);
             assert_eq!(value_for(text, false), text);
+        }
+    }
+
+    #[test]
+    fn progress_is_a_bar_with_words() {
+        let line = |of, done, total, per_second, left: Option<f64>| {
+            let count = Count {
+                done,
+                total,
+                of,
+                per_second,
+                left: left.map(Duration::from_secs_f64),
+            };
+            let line = progress(&count, To::Errors);
+            console::strip_ansi_codes(&line).into_owned()
+        };
+        // The part that is still empty has another colour only.
+        let bar = "━".repeat(BAR);
+        for (shown, expected) in [
+            (
+                line(Of::Things, 37.0, 200.0, Some(4.0), Some(40.2)),
+                format!(" 37 of 200     {bar}  4 per second, 41 s left"),
+            ),
+            (
+                line(Of::Things, 2.0, 5.0, Some(0.05), Some(60.0)),
+                format!("  2 of 5       {bar}  3 per minute, 1 min 0 s left"),
+            ),
+            (
+                line(Of::Things, 1.0, 9000.0, Some(0.001), None),
+                format!("    1 of 9,000  {bar}  3.6 per hour"),
+            ),
+            (
+                line(Of::Bytes, 19e9, 48e9, Some(3.2e9), Some(9.0)),
+                format!(" 19 of 48 GB   {bar}  3.2 GB per second, 9 s left"),
+            ),
+            (
+                line(Of::Bytes, 1e9, 4e9, None, None),
+                format!("1.0 of 4 GB    {bar}"),
+            ),
+            (
+                line(Of::Bytes, 47.6e9, 48e9, None, None),
+                format!(" 47 of 48 GB   {bar}"),
+            ),
+            (
+                line(Of::Things, 1.3, 1.4, None, None),
+                format!("1.3 of 1.4     {bar}"),
+            ),
+            (
+                line(Of::Things, 1_999_999.0, 2e6, None, None),
+                format!("1,999,999 of 2,000,000  {bar}"),
+            ),
+            (
+                line(Of::Percent, 99.9, 100.0, Some(1.0), Some(0.1)),
+                format!(" 99%           {bar}  almost done"),
+            ),
+        ] {
+            let shown = shown.replace('╸', "━");
+            assert_eq!(shown, expected);
+        }
+    }
+
+    #[test]
+    fn a_bar_is_always_as_wide() {
+        for part in [-1.0, 0.0, 0.01, 0.49, 0.5, 0.99, 1.0, 2.0, f64::NAN] {
+            let bar = To::Errors.bar(part);
+            assert_eq!(console::measure_text_width(&bar), BAR, "{part}");
         }
     }
 

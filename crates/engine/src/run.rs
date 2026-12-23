@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -18,7 +18,8 @@ use crate::complexity::Work;
 use crate::files::{self, Belongs, Look};
 use crate::manifest::FILE;
 use crate::problem::{Problem, line_at};
-use crate::program::{self, Program};
+use crate::program::{self, Program, Watched};
+use crate::progress::Watch;
 use crate::project::{Input, Kind, Node, Project};
 use crate::python;
 use crate::recipe::{self, Data, Recipe, Recipes};
@@ -159,6 +160,8 @@ pub struct Used {
     pub(crate) items: Mutex<Vec<String>>,
     /// The id of its Python packages.
     pub(crate) packages: Mutex<Option<String>>,
+    /// How far it is. Others look at this while the step runs.
+    pub(crate) watch: Arc<Watch>,
 }
 
 /// Runs one node and saves its results under its recipe. The results of its
@@ -423,9 +426,12 @@ impl<'a> Run<'a> {
                 let path = self.file(input, format, draft)?;
                 if !command.is_mentioned(name) {
                     given.stdin = Some(path);
-                } else if *self.project.source(input).1 == Type::Value {
+                    continue;
+                }
+                if *self.project.source(input).1 == Type::Value {
                     given.set(name, format, read_value(&path)?.into());
                 } else {
+                    given.reads.push(path.clone());
                     given.set(name, format, path.into());
                 }
             }
@@ -562,6 +568,11 @@ impl<'a> Run<'a> {
             stdin: given.stdin.as_deref(),
             stdout: printed.as_deref(),
             log: &draft.file("log"),
+            // With several at the same time, only the files are counted.
+            watched: command.for_each.is_none().then(|| Watched {
+                watch: &self.used.watch,
+                inputs: &given.reads,
+            }),
         }
         .run(self.stop)
         .map_err(|message| match &message[..] {
@@ -739,7 +750,15 @@ impl<'a> Run<'a> {
             if before.is_unversioned() {
                 continue;
             }
-            if recipe::data_file(folder, location, self.store, self.engine, self.stop)?.recipe
+            if recipe::data_file(
+                folder,
+                location,
+                self.store,
+                self.engine,
+                self.stop,
+                &mut |_| {},
+            )?
+            .recipe
                 != *before
             {
                 return Err(format!(
@@ -777,6 +796,8 @@ pub(crate) struct Given {
     /// The path of what to start.
     program: PathBuf,
     pub stdin: Option<PathBuf>,
+    /// The paths among the texts that are inputs.
+    reads: Vec<PathBuf>,
 }
 
 impl Given {

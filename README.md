@@ -33,6 +33,8 @@ cargo run -p cakrawala -- why chart examples/cafe     # what changed since the l
 cargo run -p cakrawala -- log chart examples/cafe     # everything the step printed
 ```
 
+While a step runs, a line such as `60/200` or `30%` that it prints becomes a progress bar. This works in any language, and tqdm does it already.
+
 A project also works as one part of a pipe. `--in` hands it data and `--out` prints a result:
 
 ```sh

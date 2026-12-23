@@ -98,6 +98,7 @@ impl Run<'_> {
             .unwrap_or_else(|| thread::available_parallelism().map_or(1, usize::from) / 2);
         let next = AtomicUsize::new(0);
         let ended = Mutex::new(BTreeMap::new());
+        self.used.watch.has_files(items.len());
         let work = || {
             while let Some((index, item)) = {
                 let index = next.fetch_add(1, Ordering::Relaxed);
@@ -106,7 +107,13 @@ impl Run<'_> {
                 if self.stop.load(Ordering::Relaxed) {
                     return;
                 }
-                let result = self.one(command, input, item, &given, &shared, &saved);
+                let known = self.known(command, item);
+                let is_known = matches!(known, Ok(Some(_)));
+                let result = known.and_then(|known| match known {
+                    Some(saved) => Ok(saved),
+                    None => self.one(command, input, item, &given, &shared, &saved),
+                });
+                self.used.watch.file_ended(is_known);
                 if let Ok(mut ended) = ended.lock() {
                     ended.insert(index, result);
                 }
@@ -276,6 +283,19 @@ impl Run<'_> {
         }
     }
 
+    /// The result for a file, if it is there already.
+    fn known(&self, command: &Command, item: &Item) -> Result<Option<Saved>, String> {
+        if !command.reuse {
+            return Ok(None);
+        }
+        let saved = self.store.get_as(&item.recipe.key(), &command.gives);
+        let saved = saved.map_err(|error| format!("could not use the saved results: {error}"))?;
+        if saved.is_some() {
+            self.used_item(item);
+        }
+        Ok(saved)
+    }
+
     fn one(
         &self,
         command: &Command,
@@ -285,16 +305,6 @@ impl Run<'_> {
         shared: &[Shared],
         saved: &[SavedInput<'_>],
     ) -> Result<Saved, String> {
-        let store_error = |error| format!("could not use the saved results: {error}");
-        if command.reuse
-            && let Some(saved) = self
-                .store
-                .get_as(&item.recipe.key(), &command.gives)
-                .map_err(store_error)?
-        {
-            self.used_item(item);
-            return Ok(saved);
-        }
         let mut given = given.clone();
         if command.is_mentioned(input) {
             given.set(input, None, item.path.clone().into());

@@ -25,6 +25,9 @@ class Mistake(Exception):
 
 
 def main(job):
+    # Otherwise Python keeps what is printed until there is a lot of it, and nobody
+    # could see how far the step is.
+    sys.stdout.reconfigure(line_buffering=True)
     project = Path.cwd()
     code = project / job["code"]
     # The folder of this file comes first by default, and is of no use to the step.

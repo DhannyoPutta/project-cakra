@@ -18,6 +18,7 @@ pub mod minder;
 pub mod preflight;
 mod problem;
 mod program;
+pub mod progress;
 pub mod project;
 mod python;
 pub mod recipe;

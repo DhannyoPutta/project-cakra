@@ -327,7 +327,7 @@ Known limits:
 
 - On Windows, unchanged data files are read again on every run. Rust offers no change time there that a program cannot set back, so a changed file could otherwise go unnoticed.
 - Nobody can approve a project where no one can answer, such as in CI, and an approval cannot be taken back with a command yet.
-- The first read of a large data file shows nothing on the screen.
+- The first read of a large data file shows a bar only in `run`, not yet in `status`, `preflight` and `clear`.
 - `clear` asks for approval first when the project runs programs, because it has to work out which results are still in use.
 
 ### D19. How views on the board are made (23 December 2026)
@@ -367,3 +367,23 @@ Known limits:
 - Python steps, programs and data from the web are "not known yet". The first two change with step 2.5 and the last one with step 2.2.
 - For a recursive query, and for rows made out of lists or functions, the growth is unknown and the grade says "at least".
 - How much memory a step needs is not part of the score. The blueprint had it under data.
+
+### D21. Where the progress of a step comes from (23 December 2026)
+The owner asked for progress that works for any code, not only for one library, and agreed to the look and the order. Turning dots show that a step works. Cakrawala then uses the first of these that says something:
+
+1. **It counts by itself**, for a step that runs once for each file: `37 of 200`.
+2. **What the program prints.** A line with `60/200` or `30%` becomes the bar, so one printed line is enough in any language. tqdm and `curl --progress-bar` do that already.
+3. **How far the program has read its input file**, seen from outside: `19 of 48 GB`. This works for programs that know nothing about Cakrawala.
+4. **Nobody knows.** Then there are the dots, the time and the last line that the program printed. No bar is made up.
+
+- **Printed numbers can mean something else**, such as a date or a score. They count only if they start in the lower half and then go up towards the same total. Numbers that go up and down are not used again, and another count takes over only if it goes up while the first one stands still.
+- **When everything counted is done, the bar goes away**, because the program may still have work to do. `sort` reads everything first and sorts after that.
+- **The time left comes from the last 30 seconds.** After a second round of counting it is left out, because nobody knows how many rounds follow.
+- **Nothing in a pipe or a log file moves.** There each step gets one line when it ends, as before.
+- **The position in a file is only looked at and never set.** The usual way to ask for it on Windows sets it too, and the program could then read a part twice.
+
+Known limits:
+
+- The position in the input is seen on Linux, and on Windows only for a file that arrives on standard input. On macOS it is not seen. The other three ways work everywhere.
+- Programs that jump around in their input or load it in another way, such as DuckDB and Polars, show no position. SQL steps show the dots and the time.
+- Many programs hold back what they print until there is a lot of it. Python steps do not. A Python script that runs as a command needs `print(..., flush=True)`.

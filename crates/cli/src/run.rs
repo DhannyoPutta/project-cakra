@@ -7,6 +7,7 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+use cakrawala_engine::approval::visible;
 use cakrawala_engine::choice::Said;
 use cakrawala_engine::command::Type;
 use cakrawala_engine::duck::Duck;
@@ -19,7 +20,7 @@ use cakrawala_engine::run::Context;
 use cakrawala_engine::store::{Draft, Store};
 
 use crate::preflight;
-use crate::progress::{self, Progress};
+use crate::progress::{self, Progress, Reading};
 use crate::show::{self, To, plain};
 use crate::{ask, engine};
 
@@ -125,9 +126,20 @@ fn run(options: &Options) -> Result<ExitCode, String> {
 
     let engine: Duck = engine()?;
     let mut ledger = Ledger::open(&store).map_err(|error| store_problem(&error))?;
-    eprint!("{}", plain(&project.name));
+    // In one line, also if the name has several.
+    let title = visible(&project.name);
+    eprint!("{title}");
     let clock = Instant::now();
-    let data = Data::look(&project, &store, &engine, &approved, &STOP);
+    let mut reading = Reading::new(&title);
+    let data = Data::look_and_tell(
+        &project,
+        &store,
+        &engine,
+        &approved,
+        &STOP,
+        &mut |location, count| reading.tell(location, count),
+    );
+    reading.end();
     let grade = preflight::on_one_line(&project, &approved, &data, &store, &engine, &STOP);
     eprintln!("{grade}\n");
     let plan = Plan::new(&project, &data, &targets);

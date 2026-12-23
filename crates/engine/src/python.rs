@@ -190,6 +190,7 @@ fn uv(
         stdin: None,
         stdout: Some(&printed),
         log: &output.path().join("log"),
+        watched: None,
     }
     .run(stop)
     .map_err(|message| match &message[..] {

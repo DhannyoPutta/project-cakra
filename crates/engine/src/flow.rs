@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread;
@@ -13,6 +14,7 @@ use crate::command::Command;
 use crate::ledger::{self, Ledger, NewRun, Outcome};
 use crate::manifest::FILE;
 use crate::problem::Problem;
+use crate::progress::{Progress, Watch};
 use crate::project::{Kind, Node, Project};
 use crate::recipe::{self, Data, Recipes};
 use crate::run::{self, Context, Run, Used, recipe_of};
@@ -22,7 +24,7 @@ use crate::store::Saved;
 pub(crate) const MOST: usize = 16;
 
 /// How often to report that time has passed.
-const TICK: Duration = Duration::from_millis(100);
+const TICK: Duration = Duration::from_millis(80);
 
 /// How a step ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +43,9 @@ pub enum End {
 #[derive(Debug)]
 pub enum Event<'a> {
     Started(&'a str),
+    /// How far a running step is. Also comes just before the end of one that
+    /// runs once for each file.
+    Moved(&'a str, &'a Progress),
     /// With the answer, if it is a choice.
     Ended(&'a str, &'a End, Option<Answer>),
     /// Nothing happened for a moment.
@@ -187,6 +192,7 @@ struct Member<'a> {
     /// The node as it runs this time.
     now: Box<Node>,
     sharing: usize,
+    watch: Arc<Watch>,
 }
 
 /// What a thread sends back.
@@ -216,6 +222,7 @@ pub fn run(
     let mut waiting = plan.nodes.clone();
     // How many steps of each group are still running, and its places.
     let mut running: Vec<(usize, usize)> = Vec::new();
+    let mut watches: BTreeMap<&str, Arc<Watch>> = BTreeMap::new();
     let (send, receive) = mpsc::channel();
     thread::scope(|scope| {
         loop {
@@ -232,16 +239,19 @@ pub fn run(
                 };
                 let end = match next {
                     Next::Start(now) => {
+                        let watch = Arc::new(Watch::default());
                         let member = Member {
                             node,
                             sharing: plan.sharing(&node.name, &report.ends, most),
                             now,
+                            watch: Arc::clone(&watch),
                         };
                         let files = run::remote_files(context.project, context.data, &member.now);
                         if !join(&mut groups, member, files, &mut free) {
                             index += 1;
                             continue;
                         }
+                        watches.insert(&node.name, watch);
                         tell(Event::Started(&node.name));
                         None
                     }
@@ -276,12 +286,23 @@ pub fn run(
                 Ok(finished) => {
                     running[finished.group].0 -= 1;
                     let node = finished.node;
+                    if let Some(watch) = watches.remove(&node.name[..]) {
+                        let progress = watch.now();
+                        if progress.files.is_some() {
+                            tell(Event::Moved(&node.name, &progress));
+                        }
+                    }
                     let end = record(context, plan, finished, ledger, &mut report);
                     let answer = report.answers.get(&node.name).copied();
                     tell(Event::Ended(&node.name, &end, answer));
                     report.ends.insert(node.name.clone(), end);
                 }
-                Err(RecvTimeoutError::Timeout) => tell(Event::Tick),
+                Err(RecvTimeoutError::Timeout) => {
+                    for (step, watch) in &watches {
+                        tell(Event::Moved(step, &watch.now()));
+                    }
+                    tell(Event::Tick);
+                }
                 Err(RecvTimeoutError::Disconnected) => break,
             }
         }
@@ -447,7 +468,10 @@ fn work<'a>(
     };
     let members = &group.members;
     if let [member] = &members[..] {
-        let used = Used::default();
+        let used = Used {
+            watch: Arc::clone(&member.watch),
+            ..Used::default()
+        };
         let result = guarded(member.node, || {
             run::node(context, &member.now, recipes, member.sharing, &used)
         });
@@ -614,6 +638,7 @@ mod tests {
                 node,
                 now: Box::new(node.clone()),
                 sharing: most.min(steps.len()),
+                watch: Arc::default(),
             };
             let files = step.split(':').nth(1).unwrap_or_default();
             let files = files.split_whitespace().map(str::to_owned).collect();

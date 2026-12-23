@@ -12,6 +12,7 @@ use std::time::Duration;
 use process_wrap::std::{ChildWrapper, CommandWrap};
 
 use crate::minder::Group;
+use crate::progress::{Eyes, Watch};
 
 /// The environment variables a command gets. Passwords and tokens that happen
 /// to be set stay out, and a result cannot quietly depend on anything else.
@@ -87,6 +88,14 @@ pub struct Program<'a> {
     /// Where to keep what it prints. Otherwise that goes to the log too.
     pub stdout: Option<&'a Path>,
     pub log: &'a Path,
+    /// Where to say how far it is.
+    pub watched: Option<Watched<'a>>,
+}
+
+pub struct Watched<'a> {
+    pub watch: &'a Watch,
+    /// The files it reads, apart from `stdin`.
+    pub inputs: &'a [PathBuf],
 }
 
 /// Finds a program by name on this computer, or by path in the project.
@@ -107,9 +116,17 @@ impl Program<'_> {
     pub fn run(&self, stop: &AtomicBool) -> Result<(), String> {
         let could_not = |error: io::Error| format!("could not start it: {error}");
         let mut group = Group::new().map_err(could_not)?;
-        let mut child = self.start(&group).map_err(could_not)?;
-        group.started(child.id());
-        let ended = wait(&mut *child, stop);
+        let open = |path| File::open(path).map(|file| (path, file));
+        let stdin = self.stdin.map(open).transpose().map_err(could_not)?;
+        let mut eyes = self.eyes(stdin.as_ref());
+        let mut child = self.start(&group, stdin).map_err(could_not)?;
+        let program = child.id();
+        group.started(program);
+        let ended = wait(&mut *child, stop, &mut || {
+            if let Some(eyes) = &mut eyes {
+                eyes.look(program);
+            }
+        });
         // What is still running now was left behind by the program. On Windows
         // this ends all of it, elsewhere the group does.
         if cfg!(windows) {
@@ -127,12 +144,20 @@ impl Program<'_> {
         }
     }
 
-    fn start(&self, group: &Group) -> io::Result<Box<dyn ChildWrapper>> {
+    fn eyes(&self, stdin: Option<&(&Path, File)>) -> Option<Eyes<'_>> {
+        let watched = self.watched.as_ref()?;
+        // Without it, only the position in this file is not known.
+        let stdin = stdin.and_then(|(path, file)| Some((*path, file.try_clone().ok()?)));
+        Some(Eyes::new(watched.watch, self.log, watched.inputs, stdin))
+    }
+
+    fn start(
+        &self,
+        group: &Group,
+        stdin: Option<(&Path, File)>,
+    ) -> io::Result<Box<dyn ChildWrapper>> {
         let log = File::create(self.log)?;
-        let stdin = match self.stdin {
-            Some(path) => File::open(path)?.into(),
-            None => Stdio::null(),
-        };
+        let stdin = stdin.map_or_else(Stdio::null, |(_, file)| file.into());
         let stdout = match self.stdout {
             Some(path) => File::create(path)?,
             None => log.try_clone()?,
@@ -164,7 +189,11 @@ impl Program<'_> {
 }
 
 /// How the program itself ended, or `None` if it was told to stop.
-fn wait(child: &mut dyn ChildWrapper, stop: &AtomicBool) -> io::Result<Option<ExitStatus>> {
+fn wait(
+    child: &mut dyn ChildWrapper,
+    stop: &AtomicBool,
+    look: &mut dyn FnMut(),
+) -> io::Result<Option<ExitStatus>> {
     loop {
         // The inner one is the program without the others it started.
         if let Some(status) = child.inner_mut().try_wait()? {
@@ -173,6 +202,7 @@ fn wait(child: &mut dyn ChildWrapper, stop: &AtomicBool) -> io::Result<Option<Ex
         if stop.load(Ordering::Relaxed) {
             return Ok(None);
         }
+        look();
         thread::sleep(PAUSE);
     }
 }

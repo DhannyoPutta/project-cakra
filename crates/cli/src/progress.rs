@@ -1,13 +1,17 @@
 //! The lines that show how a run is going.
 
 use std::collections::BTreeMap;
-use std::time::Instant;
+use std::path::Path;
+use std::time::{Duration, Instant};
 
+use cakrawala_engine::approval::visible;
 use cakrawala_engine::choice::{Answer, Said};
 use cakrawala_engine::flow::{End, Event, Plan};
+use cakrawala_engine::progress as engine;
+use cakrawala_engine::progress::Count;
 use console::{Term, truncate_str};
 
-use crate::show::{To, seconds};
+use crate::show::{self, To, plain, seconds, size};
 
 const TO: To = To::Errors;
 
@@ -19,11 +23,18 @@ enum State {
     Ended(End, Option<Answer>),
 }
 
+struct Step {
+    name: String,
+    state: State,
+    /// What was last heard of it while it was running.
+    progress: engine::Progress,
+}
+
 pub struct Progress<'a> {
     plan: &'a Plan<'a>,
     term: Term,
     /// In run order.
-    steps: Vec<(String, State)>,
+    steps: Vec<Step>,
     width: usize,
     /// Whether to change the lines in place. Otherwise each step gets one line
     /// when it has ended.
@@ -39,14 +50,18 @@ impl<'a> Progress<'a> {
             .steps()
             .map(|step| {
                 let waits = plan.waits_for(step).into_iter().map(str::to_owned);
-                (step.to_owned(), State::Waiting(waits.collect()))
+                Step {
+                    name: step.to_owned(),
+                    state: State::Waiting(waits.collect()),
+                    progress: engine::Progress::default(),
+                }
             })
             .collect();
         // Lines that scrolled away cannot be changed any more.
         let fits = usize::from(term.size().0) > steps.len() + 8;
         Self {
             plan,
-            width: steps.iter().map(|(name, _)| name.len()).max().unwrap_or(0),
+            width: steps.iter().map(|step| step.name.len()).max().unwrap_or(0),
             live: term.features().is_attended() && fits,
             drawn: 0,
             term,
@@ -60,10 +75,17 @@ impl<'a> Progress<'a> {
             Event::Ended(name, end, answer) => {
                 self.set(name, State::Ended((*end).clone(), *answer));
                 if !self.live
-                    && let Some((name, state)) = self.steps.iter().find(|(step, _)| step == name)
+                    && let Some(step) = self.steps.iter().find(|step| step.name == *name)
                 {
-                    let _ = self.term.write_line(&self.line(name, state));
+                    let _ = self.term.write_line(&self.line(step));
                 }
+            }
+            Event::Moved(name, progress) => {
+                if let Some(step) = self.steps.iter_mut().find(|step| step.name == *name) {
+                    step.progress = (*progress).clone();
+                }
+                // Something else always follows.
+                return;
             }
             Event::Tick => {}
         }
@@ -73,41 +95,45 @@ impl<'a> Progress<'a> {
     }
 
     fn set(&mut self, name: &str, state: State) {
-        for (step, old) in &mut self.steps {
-            if step == name {
-                *old = state;
-                return;
-            }
+        if let Some(step) = self.steps.iter_mut().find(|step| step.name == name) {
+            step.state = state;
         }
     }
 
     fn draw(&mut self) {
         let columns = usize::from(self.term.size().1);
-        let mut text = String::new();
+        // What a program prints can be wider than it says. A line that wraps
+        // would count as two, so the terminal has to cut it off.
+        let mut text = "\x1b[?7l".to_owned();
         if self.drawn > 0 {
             text += &format!("\x1b[{}A", self.drawn);
         }
-        for (name, state) in &self.steps {
-            // A line that wraps would count as two.
-            let line = self.line(name, state);
+        for step in &self.steps {
+            let line = self.line(step);
             text += &format!("\r{}\x1b[K\n", truncate_str(&line, columns, "…"));
         }
+        text += "\x1b[?7h";
         self.drawn = self.steps.len();
         // In one piece, so that it does not flicker.
         let _ = self.term.write_str(&text);
     }
 
-    fn line(&self, name: &str, state: &State) -> String {
+    fn line(&self, step: &Step) -> String {
+        let Step {
+            name,
+            state,
+            progress,
+        } = step;
         let width = self.width;
         let start = |word: &str| format!("  {name:<width$}  {word}");
         match state {
             State::Waiting(needs) => {
                 let running = |need: &&String| {
                     let mut steps = self.steps.iter();
-                    steps.any(|(name, state)| {
-                        name == *need
+                    steps.any(|step| {
+                        step.name == **need
                             && !matches!(
-                                state,
+                                step.state,
                                 State::Ended(End::Done(_) | End::Unchanged | End::LeftOut(_), _)
                             )
                     })
@@ -126,8 +152,10 @@ impl<'a> Progress<'a> {
                 start("") + &TO.grey(rest).to_string()
             }
             State::Running(since) => {
+                let dots = TO.blue(show::dots(*since));
                 let word = TO.blue("running  ");
-                start("") + &format!("{word}  {} s", since.elapsed().as_secs())
+                let rest = running(since.elapsed().as_secs(), progress);
+                format!("{dots} {name:<width$}  {word}  {rest}")
             }
             State::Ended(end, answer) => match end {
                 End::Unchanged => {
@@ -136,7 +164,10 @@ impl<'a> Progress<'a> {
                 }
                 End::Done(took) => {
                     let said = answer.map_or(String::new(), |answer| format!("   said {answer}"));
-                    start("done       ") + &seconds(*took) + &said
+                    let files = progress.files.map_or(String::new(), |files| {
+                        format!("  {}", show::count(files as usize, "file"))
+                    });
+                    start("done       ") + &seconds(*took) + &files + &said
                 }
                 End::Failed(took, _) => {
                     let word = TO.orange("failed   ");
@@ -155,8 +186,72 @@ impl<'a> Progress<'a> {
     }
 }
 
+/// What there is to say about a step while it runs.
+fn running(seconds: u64, progress: &engine::Progress) -> String {
+    if let Some(count) = &progress.count {
+        return show::progress(count, TO);
+    }
+    let more = match (&progress.printed, progress.read) {
+        (Some(line), _) => plain(&line.replace('\t', " ")),
+        (None, Some(bytes)) => format!("read all {}", size(bytes)),
+        (None, None) => return format!("{seconds:>3} s"),
+    };
+    format!("{seconds:>3} s  {}", TO.grey(more))
+}
+
+/// Shows how far reading the data is, before the first step starts. Only what
+/// takes a while is shown, so usually nothing is.
+pub struct Reading<'a> {
+    term: Term,
+    /// What is in the line above already.
+    title: &'a str,
+    since: Instant,
+    is_shown: bool,
+}
+
+/// How long nothing is shown.
+const QUICK: Duration = Duration::from_millis(500);
+
+impl<'a> Reading<'a> {
+    pub fn new(title: &'a str) -> Self {
+        Self {
+            term: Term::stderr(),
+            title,
+            since: Instant::now(),
+            is_shown: false,
+        }
+    }
+
+    pub fn tell(&mut self, location: &str, count: &Count) {
+        if !self.term.features().is_attended() || self.since.elapsed() < QUICK {
+            return;
+        }
+        let name = Path::new(location).file_name().unwrap_or_default();
+        let line = format!(
+            "{} reading {}  {}",
+            TO.blue(show::dots(self.since)),
+            visible(&name.to_string_lossy()),
+            show::progress(count, TO)
+        );
+        let line = truncate_str(&line, usize::from(self.term.size().1), "…").into_owned();
+        let start = if self.is_shown { "" } else { "\n\n" };
+        let _ = self
+            .term
+            .write_str(&format!("{start}\x1b[?7l\r{line}\x1b[K\x1b[?7h"));
+        self.is_shown = true;
+    }
+
+    /// Takes the line away again. The next text comes right after the title.
+    pub fn end(self) {
+        if self.is_shown {
+            let title = self.title;
+            let _ = self.term.write_str(&format!("\r\x1b[K\x1b[2A{title}"));
+        }
+    }
+}
+
 /// The last line, such as `1 step done in 2.4 s, 3 unchanged`.
-pub fn summary(ends: &BTreeMap<String, End>, steps: &[&str], took: std::time::Duration) -> String {
+pub fn summary(ends: &BTreeMap<String, End>, steps: &[&str], took: Duration) -> String {
     let count = |is: fn(&End) -> bool| {
         let mut found = steps.iter().filter_map(|step| ends.get(*step));
         found.by_ref().filter(|end| is(end)).count()

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
@@ -14,9 +14,10 @@ use crate::alias;
 use crate::approval::Approved;
 use crate::choice::{self, Said, State, Turn};
 use crate::command::{Command, Type};
-use crate::files::{self, Belongs, Look, Tree};
+use crate::files::{self, Belongs, Heed, Look, Tree};
 use crate::merge::{self, Merged};
 use crate::program;
+use crate::progress::{Count, Reading};
 use crate::project::{Kind, Node, Project};
 use crate::python::{self, Packages};
 use crate::run::Engine;
@@ -145,14 +146,29 @@ impl Data {
         project: &Project,
         store: &Store,
         engine: &dyn Engine,
-        _: &Approved,
+        approved: &Approved,
         stop: &AtomicBool,
     ) -> Self {
+        Self::look_and_tell(project, store, engine, approved, stop, &mut |_, _| {})
+    }
+
+    /// The same, and says again and again how far it is with a local file or
+    /// folder that takes a while. The text is its location.
+    pub fn look_and_tell(
+        project: &Project,
+        store: &Store,
+        engine: &dyn Engine,
+        _: &Approved,
+        stop: &AtomicBool,
+        tell: &mut dyn FnMut(&str, &Count),
+    ) -> Self {
         let look = |node: &Node| match &node.kind {
-            Kind::Data(location) => Some((
-                node.name.clone(),
-                data_file(&project.folder, location, store, engine, stop),
-            )),
+            Kind::Data(location) => {
+                let folder = &project.folder;
+                let mut tell = |count: &Count| tell(location, count);
+                let found = data_file(folder, location, store, engine, stop, &mut tell);
+                Some((node.name.clone(), found))
+            }
             _ => None,
         };
         let mut packages = BTreeMap::new();
@@ -330,6 +346,7 @@ pub(crate) fn data_file(
     store: &Store,
     engine: &dyn Engine,
     stop: &AtomicBool,
+    tell: &mut dyn FnMut(&Count),
 ) -> Result<Found, String> {
     let path = folder.join(location);
     if !is_remote(location) {
@@ -338,9 +355,17 @@ pub(crate) fn data_file(
         } else {
             format_of(location)
         };
-        let read = || {
+        let mut read = || {
             let look = files::look(&path, Belongs::ToUser)?;
-            Ok((look, content(&path, store)?))
+            let mut reading = Reading::new(look.bytes(), tell);
+            let mut heed = |bytes| {
+                reading.add(bytes);
+                match stop.load(Ordering::Relaxed) {
+                    true => Err(io::Error::other("stopped")),
+                    false => Ok(()),
+                }
+            };
+            Ok((look, content(&path, store, &mut heed)?))
         };
         let (look, (content, files)) = read().map_err(|error: io::Error| error.to_string())?;
         return Ok(Found {
@@ -375,18 +400,18 @@ const SETTLED: Duration = Duration::from_secs(3);
 
 /// The content of a file or folder of the user. Reading everything takes long
 /// for large data, so that only happens after a change.
-fn content(path: &Path, store: &Store) -> io::Result<(String, Option<Tree>)> {
+fn content(path: &Path, store: &Store, heed: Heed<'_>) -> io::Result<(String, Option<Tree>)> {
     // Rust cannot ask Windows when a file really changed, only for the time that
     // every program can set. That is not certain enough to skip reading.
     if cfg!(windows) {
-        return files::read(path, Belongs::ToUser);
+        return files::read_with(path, Belongs::ToUser, heed);
     }
     let start = SystemTime::now();
     let (print, newest) = files::print(path)?;
     if let Some(known) = store.known_content(path, &print) {
         return Ok(known);
     }
-    let (content, files) = files::read(path, Belongs::ToUser)?;
+    let (content, files) = files::read_with(path, Belongs::ToUser, heed)?;
     if start.duration_since(newest).is_ok_and(|age| age > SETTLED) {
         // Only saves time later, so it does not matter if it cannot be written.
         let _ = store.remember_content(path, print, content.clone(), files.clone());

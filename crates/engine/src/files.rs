@@ -35,12 +35,12 @@ struct Entry {
 pub struct Tree(pub Vec<(String, String)>);
 
 impl Tree {
-    fn read(folder: &Path, belongs: Belongs) -> io::Result<Self> {
+    fn read(folder: &Path, belongs: Belongs, heed: Heed<'_>) -> io::Result<Self> {
         let entries = list(folder, belongs)?.into_iter().map(|entry| {
             let hash = if entry.name.ends_with('/') {
                 String::new()
             } else {
-                hash_file(&entry.path)?
+                hash_file(&entry.path, heed)?
             };
             Ok((entry.name, hash))
         });
@@ -70,12 +70,23 @@ impl Tree {
 /// A hash of the content, and the list behind it for a folder. It depends on
 /// the names inside a folder, but not on the name of the file or folder itself.
 pub fn read(path: &Path, belongs: Belongs) -> io::Result<(String, Option<Tree>)> {
+    read_with(path, belongs, &mut |_| Ok(()))
+}
+
+/// Hears how many bytes were read just now, and can end the reading.
+pub type Heed<'a> = &'a mut dyn FnMut(usize) -> io::Result<()>;
+
+pub fn read_with(
+    path: &Path,
+    belongs: Belongs,
+    heed: Heed<'_>,
+) -> io::Result<(String, Option<Tree>)> {
     let found = fs::metadata(path).map_err(|error| named(path, error))?;
     if found.is_dir() {
-        let tree = Tree::read(path, belongs)?;
+        let tree = Tree::read(path, belongs, heed)?;
         Ok((tree.hash(), Some(tree)))
     } else {
-        Ok((hash_file(path)?, None))
+        Ok((hash_file(path, heed)?, None))
     }
 }
 
@@ -88,10 +99,18 @@ pub fn hash(path: &Path, belongs: Belongs) -> io::Result<String> {
 }
 
 /// Reads the file piece by piece, so its size does not matter for memory.
-fn hash_file(path: &Path) -> io::Result<String> {
+fn hash_file(path: &Path, heed: Heed<'_>) -> io::Result<String> {
+    struct Heard<'a>(File, Heed<'a>);
+    impl io::Read for Heard<'_> {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            let read = self.0.read(buffer)?;
+            (self.1)(read)?;
+            Ok(read)
+        }
+    }
     let mut hasher = blake3::Hasher::new();
     File::open(path)
-        .and_then(|file| hasher.update_reader(file).map(|_| ()))
+        .and_then(|file| hasher.update_reader(Heard(file, heed)).map(|_| ()))
         .map_err(|error| named(path, error))?;
     Ok(hasher.finalize().to_string())
 }
@@ -124,6 +143,10 @@ pub fn size(path: &Path, kind: &Type) -> io::Result<u64> {
 pub struct Look(BTreeMap<String, (u64, SystemTime)>);
 
 impl Look {
+    pub fn bytes(&self) -> u64 {
+        self.0.values().map(|(bytes, _)| bytes).sum()
+    }
+
     /// The same for one file in the folder.
     pub fn file(&self, name: &str) -> Option<Self> {
         let found = *self.0.get(name)?;

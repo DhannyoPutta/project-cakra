@@ -375,6 +375,7 @@ dependencies = [
  "ctrlc",
  "duckdb",
  "jiff",
+ "nix",
  "rusqlite",
  "serde_json",
  "tempfile",
