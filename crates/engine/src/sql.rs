@@ -84,6 +84,10 @@ const ORDER_FUNCTIONS: &[&str] = &[
     "variant_group_array",
 ];
 
+/// The kinds of query that only read. Newer ones are refused until someone has
+/// looked at them.
+const READING_QUERIES: &[&str] = &["RECURSIVE_CTE_NODE", "SELECT_NODE", "SET_OPERATION_NODE"];
+
 /// Enough for the deepest expression DuckDB accepts by default.
 const STACK_BYTES: usize = 64 * 1024 * 1024;
 
@@ -201,9 +205,29 @@ fn read_syntax_tree(json: &str, volatile: &HashSet<String>) -> Result<Reads, Sql
         )));
     }
     let mut reads = Reads::default();
+    if writes(&tree["statements"][0]) {
+        return Err(SqlError::new(
+            "a SQL node can only read: use a `run` step to write",
+        ));
+    }
     collect(&tree["statements"][0], &[], &mut reads);
     find_varying(&tree["statements"][0], volatile, &mut reads.varies);
     Ok(reads)
+}
+
+/// Whether there is an `INSERT`, a `COPY` or something like it inside a `WITH`.
+fn writes(value: &Value) -> bool {
+    match value {
+        Value::Array(items) => items.iter().any(writes),
+        Value::Object(object) => {
+            let is_other_query = object
+                .get("type")
+                .and_then(Value::as_str)
+                .is_some_and(|kind| kind.ends_with("_NODE") && !READING_QUERIES.contains(&kind));
+            is_other_query || object.values().any(writes)
+        }
+        _ => false,
+    }
 }
 
 /// Walks the syntax tree. `local` holds the `WITH` names visible at this point.
@@ -560,6 +584,35 @@ mod tests {
                 "{sql:?}: {}",
                 error.message
             );
+        }
+    }
+
+    #[test]
+    fn sql_that_writes_is_refused() {
+        let parser = Parser::new().expect("parser");
+        for sql in [
+            "WITH w AS (COPY (SELECT 9 AS x) TO 'a.csv') SELECT 1 AS n FROM t",
+            "WITH w AS (INSERT INTO t VALUES (1) RETURNING *) FROM w",
+            "WITH w AS (DELETE FROM t RETURNING *) FROM w",
+            "WITH w AS (UPDATE t SET a = 1 RETURNING *) FROM w",
+            "FROM (WITH w AS (COPY t TO 'a.csv') SELECT 1)",
+        ] {
+            let error = parser.reads(sql).expect_err(sql);
+            assert_eq!(
+                error.message, "a SQL node can only read: use a `run` step to write",
+                "{sql}"
+            );
+        }
+        for sql in [
+            "WITH RECURSIVE r AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM r WHERE n < 3) FROM r",
+            "WITH a AS MATERIALIZED (VALUES (1)) FROM a UNION (FROM t EXCEPT FROM u)",
+            "SELECT (SELECT max(n) FROM t) + 1 WHERE 1 IN (FROM u)",
+            "FROM t PIVOT (sum(a) FOR b IN (1, 2))",
+            "FROM t UNPIVOT (a FOR b IN (c, d))",
+            "SUMMARIZE t",
+            "DESCRIBE t",
+        ] {
+            parser.reads(sql).expect(sql);
         }
     }
 
