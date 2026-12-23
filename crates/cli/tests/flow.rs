@@ -42,12 +42,12 @@ fn a_run_says_what_it_did() {
     assert_eq!(first.output, "");
     assert_eq!(
         without_times(&first.errors),
-        "taxi\n\n  by_zone  done       TIME\n\n1 step done in TIME"
+        "taxi  Light [O(n log n)]\n\n  by_zone  done       TIME\n\n1 step done in TIME"
     );
     let again = cakrawala(&demo, &["run"], "", false);
     assert_eq!(
         again.errors,
-        "taxi\n\n  by_zone  unchanged\n\n1 step unchanged\n"
+        "taxi  Light [O(n log n)]\n\n  by_zone  unchanged\n\n1 step unchanged\n"
     );
 }
 
@@ -125,7 +125,7 @@ fn only_what_the_result_needs_runs() {
     assert_eq!(ended.output.trim(), "b", "{}", ended.errors);
     assert_eq!(
         without_times(&ended.errors),
-        "demo\n\n  a  done       TIME\n  b  done       TIME\n\n2 steps done in TIME"
+        "demo  At least light [growth unknown]\n\n  a  done       TIME\n  b  done       TIME\n\n2 steps done in TIME"
     );
 }
 

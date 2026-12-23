@@ -1,5 +1,6 @@
 mod ask;
 mod clear;
+mod preflight;
 mod progress;
 mod run;
 mod show;
@@ -28,6 +29,15 @@ struct Cli {
 enum Command {
     /// Run every step that is not up to date
     Run(run::Options),
+    /// Say how heavy a project is, without running anything
+    Preflight {
+        /// The folder that contains cakrawala.toml
+        #[arg(default_value = ".")]
+        folder: PathBuf,
+        /// Show every step and the four parts of the grade
+        #[arg(long)]
+        all: bool,
+    },
     /// Show for each step whether it is up to date
     Status {
         /// The folder that contains cakrawala.toml
@@ -79,6 +89,9 @@ enum Command {
 fn main() -> ExitCode {
     let healthy = match Cli::parse().command {
         Command::Run(options) => return run::main(&options),
+        Command::Preflight { folder, all } => with(&folder, |project| {
+            preflight::preflight(&folder, project, all).map(|text| println!("{text}"))
+        }),
         Command::Status { folder } => with(&folder, |project| {
             status::status(project).map(|text| println!("{text}"))
         }),

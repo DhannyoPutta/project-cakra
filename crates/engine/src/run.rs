@@ -14,6 +14,7 @@ use serde_json::json;
 use crate::approval::visible;
 use crate::choice::Answer;
 use crate::command::{Command, Mention, OUTPUT, Part, Python, Type, parts, table_format};
+use crate::complexity::Work;
 use crate::files::{self, Belongs, Look};
 use crate::manifest::FILE;
 use crate::problem::{Problem, line_at};
@@ -47,6 +48,13 @@ pub trait Engine: Sync {
     /// A text that changes when the remote file does, or `None` if its server
     /// does not say.
     fn remote_version(&self, address: &str, stop: &AtomicBool) -> Result<Option<String>, Failure>;
+
+    /// How much each of these has to do, without running any. They come in run
+    /// order, and `Source::Step` means the result of an earlier one.
+    fn weigh(&self, steps: &[Step], _: &AtomicBool) -> Vec<Result<Work, Failure>> {
+        let unknown = || Err(Failure::new("this engine cannot tell"));
+        steps.iter().map(|_| unknown()).collect()
+    }
 }
 
 /// One piece of SQL and everything it may touch.

@@ -18,6 +18,7 @@ use cakrawala_engine::recipe::Data;
 use cakrawala_engine::run::Context;
 use cakrawala_engine::store::{Draft, Store};
 
+use crate::preflight;
 use crate::progress::{self, Progress};
 use crate::show::{self, To, plain};
 use crate::{ask, engine};
@@ -124,9 +125,11 @@ fn run(options: &Options) -> Result<ExitCode, String> {
 
     let engine: Duck = engine()?;
     let mut ledger = Ledger::open(&store).map_err(|error| store_problem(&error))?;
-    eprintln!("{}\n", plain(&project.name));
+    eprint!("{}", plain(&project.name));
     let clock = Instant::now();
     let data = Data::look(&project, &store, &engine, &approved, &STOP);
+    let grade = preflight::on_one_line(&project, &approved, &data, &store, &engine, &STOP);
+    eprintln!("{grade}\n");
     let plan = Plan::new(&project, &data, &targets);
     let context = Context {
         project: &project,

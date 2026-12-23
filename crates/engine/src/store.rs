@@ -164,6 +164,12 @@ impl Store {
         }
     }
 
+    /// Whether anything was saved here before.
+    pub fn has_results(&self) -> bool {
+        let keys = fs::read_dir(self.root.join("keys"));
+        keys.is_ok_and(|mut keys| keys.next().is_some())
+    }
+
     /// The saved results for this key. If one is missing or damaged, none of
     /// them count.
     pub fn get(&self, key: &Key) -> io::Result<Option<Saved>> {

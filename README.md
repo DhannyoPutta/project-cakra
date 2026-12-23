@@ -4,7 +4,7 @@
 
 **Think of Linux pipes, but with a UI.** Small steps that each do one job, connected so that the output of one feeds the next. It is meant to be more than a step-by-step notebook or a canvas for simple analytics.
 
-Early work. Today it runs projects from the command line, with steps in SQL, in Python or as any other program, whatever language it is written in. A step can also answer yes or no and decide which steps come next. It does not grade how heavy the work is yet, and there is no UI.
+Early work. Today it runs projects from the command line, with steps in SQL, in Python or as any other program, whatever language it is written in. A step can also answer yes or no and decide which steps come next. Before anything runs, it grades how heavy the SQL steps are and how their work grows with the data. It cannot judge Python and other programs yet, and there is no UI.
 
 - [Blueprint](docs/BLUEPRINT.md): the vision
 - [Plan](docs/PLAN.md): changes to the blueprint, stack, order of work
@@ -26,6 +26,7 @@ Start the program with `just` or `cargo run`. A development binary does not find
 ## Try it
 
 ```sh
+cargo run -p cakrawala -- preflight examples/taxi     # how heavy is it? Runs nothing
 cargo run -p cakrawala -- run examples/cafe           # the first time it asks about the programs it runs
 cargo run -p cakrawala -- run examples/cafe           # nothing changed, so nothing runs
 cargo run -p cakrawala -- why chart examples/cafe     # what changed since the last run

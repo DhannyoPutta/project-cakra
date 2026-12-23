@@ -5,6 +5,8 @@
 //! downloads it once. If one of them breaks it, the others run again alone.
 
 mod child;
+mod plan;
+mod weigh;
 pub mod worker;
 
 pub use child::Duck;
@@ -12,19 +14,22 @@ pub use child::Duck;
 use serde::{Deserialize, Serialize};
 
 use crate::recipe::is_remote;
-use crate::run::{Failure, Job, Source};
+use crate::run::{Failure, Job, Source, Step};
 
 /// What the engine asks of a worker: one line of JSON on its standard input.
 #[derive(Serialize, Deserialize)]
 enum Request {
     Run(Vec<Job>),
     RemoteVersion(String),
+    /// Only looks. Each step gets an answer of its own.
+    Weigh(Vec<Step>),
 }
 
 impl Request {
     fn uses_network(&self) -> bool {
         match self {
             Self::RemoteVersion(_) => true,
+            Self::Weigh(_) => false,
             Self::Run(jobs) => {
                 let steps = jobs.iter().flat_map(|job| &job.steps);
                 let inputs = jobs.iter().flat_map(|job| &job.inputs);
@@ -41,13 +46,14 @@ impl Request {
     }
 }
 
-/// The worker's answer to `RemoteVersion`. `Run` answers with `None`.
+/// The worker's answer: a version for `RemoteVersion`, and `Work` as JSON for
+/// `Weigh`. `Run` answers with `None`.
 type Reply = Result<Option<String>, Failure>;
 
 /// One line of JSON on the worker's standard output, as soon as a job ends.
 #[derive(Serialize, Deserialize)]
 struct Answer {
-    /// The position in `Request::Run`, otherwise 0.
+    /// The position in `Run` or `Weigh`, otherwise 0.
     job: usize,
     reply: Reply,
 }

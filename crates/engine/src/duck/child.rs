@@ -11,8 +11,9 @@ use std::thread;
 use std::time::Duration;
 
 use super::{Answer, Reply, Request};
+use crate::complexity::Work;
 use crate::minder;
-use crate::run::{Engine, Failure, Job};
+use crate::run::{Engine, Failure, Job, Step};
 
 /// The only environment variables a worker gets, so passwords and tokens that
 /// happen to be set stay out of it.
@@ -46,6 +47,9 @@ const NETWORK_ENVIRONMENT: &[&str] = &[
 
 /// How often to look whether a worker has finished or has to stop.
 const PAUSE: Duration = Duration::from_millis(5);
+
+/// How often to start again when something goes wrong while weighing.
+const MOST_ATTEMPTS: usize = 3;
 
 pub struct Duck {
     program: PathBuf,
@@ -140,6 +144,45 @@ impl Engine for Duck {
         let request = Request::RemoteVersion(address.to_owned());
         let ended = self.ask(&request, stop, &mut |_, reply| result = Some(reply));
         result.unwrap_or(Err(ended))
+    }
+
+    fn weigh(&self, steps: &[Step], stop: &AtomicBool) -> Vec<Result<Work, Failure>> {
+        let mut all: Vec<Option<Result<Work, Failure>>> = vec![None; steps.len()];
+        for _ in 0..MOST_ATTEMPTS {
+            // Those that failed have an answer already. The others are needed
+            // again, because later ones read them.
+            let failed = |place: &Option<_>| matches!(place, Some(Err(_)));
+            let asked: Vec<usize> = (0..steps.len())
+                .filter(|step| !failed(&all[*step]))
+                .collect();
+            let request = Request::Weigh(asked.iter().map(|step| steps[*step].clone()).collect());
+            let mut said_why = false;
+            let ended = self.ask(&request, stop, &mut |position, reply| {
+                said_why = reply.is_err();
+                let work = reply.and_then(|text| {
+                    let work = serde_json::from_str(&text.unwrap_or_default());
+                    work.map_err(|error| Failure::new(format!("DuckDB gave no answer: {error}")))
+                });
+                if let Some(step) = asked.get(position) {
+                    all[*step] = Some(work);
+                }
+            });
+            let Some(first) = all.iter().position(Option::is_none) else {
+                break;
+            };
+            if stop.load(Ordering::Relaxed) {
+                break;
+            }
+            // It ended while it worked on this one, unless it just said that
+            // another one takes too long.
+            if !said_why {
+                all[first] = Some(Err(ended));
+            }
+        }
+        let missing = || Err(Failure::new("DuckDB ended too often to find out"));
+        all.into_iter()
+            .map(|work| work.unwrap_or_else(missing))
+            .collect()
     }
 }
 

@@ -1,0 +1,581 @@
+//! The complexity score (D6, D14): how heavy work is with today's data, and what
+//! happens when the data grows. Only calculates, and looks at nothing.
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+/// How many bytes a typical value takes. It makes the limits for size and for
+/// values agree: 1 GB is about 100 million values.
+const PER_VALUE: f64 = 10.0;
+
+/// Where medium, heavy and extreme begin. The same on every computer, so that
+/// everyone sees the same grade for the same project.
+const BYTES: [f64; 3] = [1e9, 1e11, 1e13];
+const CHAIN: [f64; 3] = [20.0, 100.0, 1_000.0];
+const EXTERNAL: [f64; 3] = [10.0, 1_000.0, 100_000.0];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Grade {
+    Light,
+    Medium,
+    Heavy,
+    Extreme,
+}
+
+impl Grade {
+    fn new(number: f64, limits: [f64; 3]) -> Self {
+        match limits.iter().filter(|limit| number >= **limit).count() {
+            0 => Self::Light,
+            1 => Self::Medium,
+            2 => Self::Heavy,
+            _ => Self::Extreme,
+        }
+    }
+}
+
+impl fmt::Display for Grade {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Light => "light",
+            Self::Medium => "medium",
+            Self::Heavy => "heavy",
+            Self::Extreme => "extreme",
+        })
+    }
+}
+
+/// How work grows with `n`, the number of rows: `n` to a power, and sometimes
+/// times `log n`. The larger one grows faster.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
+pub struct Growth {
+    pub power: u32,
+    pub log: bool,
+}
+
+impl Growth {
+    /// How many times more work there is when `rows` becomes `times` as many.
+    fn factor(self, rows: f64, times: f64) -> f64 {
+        // With fewer rows, a logarithm says nothing.
+        let rows = rows.max(2.0);
+        let log = match self.log {
+            true => (rows * times).ln() / rows.ln(),
+            false => 1.0,
+        };
+        times.powi(self.power.min(1_000).cast_signed()) * log
+    }
+}
+
+impl fmt::Display for Growth {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let raised = |c: char| match c {
+            '1' => '¹',
+            '2' => '²',
+            '3' => '³',
+            '0' => '⁰',
+            c => char::from_u32(u32::from(c) - u32::from('4') + u32::from('⁴')).unwrap_or(c),
+        };
+        let n: String = match self.power {
+            0 => String::new(),
+            1 => "n".to_owned(),
+            power => format!(
+                "n{}",
+                power.to_string().chars().map(raised).collect::<String>()
+            ),
+        };
+        match (&n[..], self.log) {
+            ("", false) => write!(f, "O(1)"),
+            ("", true) => write!(f, "O(log n)"),
+            (n, false) => write!(f, "O({n})"),
+            (n, true) => write!(f, "O({n} log n)"),
+        }
+    }
+}
+
+/// How much data something goes through.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct Amount {
+    pub bytes: f64,
+    /// Rows times columns.
+    pub values: f64,
+}
+
+impl Amount {
+    /// One number to compare by: the worse of size and values, in bytes.
+    pub fn weight(self) -> f64 {
+        self.bytes.max(self.values * PER_VALUE)
+    }
+
+    /// Whether the values say more about the weight than the size. That is so
+    /// for many small numbers.
+    pub fn is_about_values(self) -> bool {
+        self.grade() > Grade::new(self.bytes, BYTES)
+    }
+
+    pub fn grade(self) -> Grade {
+        Grade::new(self.weight(), BYTES)
+    }
+
+    fn times(self, factor: f64) -> Self {
+        Self {
+            bytes: self.bytes * factor,
+            values: self.values * factor,
+        }
+    }
+}
+
+impl std::iter::Sum for Amount {
+    fn sum<I: Iterator<Item = Self>>(all: I) -> Self {
+        all.fold(Self::default(), |sum, one| Self {
+            bytes: sum.bytes + one.bytes,
+            values: sum.values + one.values,
+        })
+    }
+}
+
+/// One part of the work of a step, such as reading a table.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Part {
+    pub amount: Amount,
+    pub growth: Growth,
+    /// What `n` is today.
+    pub rows: f64,
+}
+
+/// How a number of rows is known. The later, the less certain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
+pub enum Basis {
+    #[default]
+    Counted,
+    /// From pieces of the file.
+    Sampled,
+    /// By DuckDB, for a result that is not there. It can be far off.
+    Guessed,
+}
+
+/// What is known about the work of one step.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Work {
+    /// The rows that go in, from all inputs.
+    pub rows: f64,
+    /// The columns of the input with the most rows.
+    pub columns: usize,
+    pub basis: Basis,
+    pub parts: Vec<Part>,
+    /// Why there can be much more than `parts`, if that is so.
+    pub open: Option<Open>,
+}
+
+/// Work of which nobody can say how much it is before it runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Open {
+    /// A recursive query goes on until nothing new comes out.
+    Rounds,
+    /// It makes rows itself, for example out of lists.
+    Lists,
+}
+
+impl Work {
+    pub fn amount(&self) -> Amount {
+        self.amount_at(1.0)
+    }
+
+    /// The same when the data has `times` as many rows.
+    fn amount_at(&self, times: f64) -> Amount {
+        let parts = self.parts.iter();
+        parts
+            .map(|part| part.amount.times(part.growth.factor(part.rows, times)))
+            .sum()
+    }
+
+    pub fn growth(&self) -> Option<Growth> {
+        let fastest = self.parts.iter().map(|part| part.growth).max();
+        self.open.is_none().then(|| fastest.unwrap_or_default())
+    }
+
+    /// How many times more work there is with twice the data.
+    pub fn when_doubled(&self) -> Option<f64> {
+        let now = self.amount().weight();
+        self.open.is_none().then(|| match now > 0.0 {
+            true => self.amount_at(2.0).weight() / now,
+            false => 1.0,
+        })
+    }
+
+    /// How much larger the data has to be for this step to be heavier than
+    /// `other`, if that ever happens within reason.
+    pub fn overtakes(&self, other: &Self) -> Option<f64> {
+        const REASON: f64 = 1e6;
+        let is_heavier =
+            |times: f64| self.amount_at(times).weight() > other.amount_at(times).weight();
+        if is_heavier(1.0) || !is_heavier(REASON) {
+            return None;
+        }
+        let (mut below, mut above) = (1.0, REASON);
+        for _ in 0..60 {
+            let middle = f64::sqrt(below * above);
+            match is_heavier(middle) {
+                true => above = middle,
+                false => below = middle,
+            }
+        }
+        Some(above)
+    }
+}
+
+/// One of the four parts of the grade.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Axis {
+    pub grade: Grade,
+    /// Whether that is all. Otherwise it is at least this.
+    pub complete: bool,
+}
+
+/// What the score is worked out from.
+#[derive(Debug, Clone, Default)]
+pub struct Load<'a> {
+    /// The steps whose work is known.
+    pub known: Vec<(&'a str, &'a Work)>,
+    pub unknown: usize,
+    /// The number of steps on the longest chain.
+    pub chain: usize,
+    /// Web files and outside services.
+    pub external: usize,
+}
+
+impl<'a> Load<'a> {
+    pub fn amount(&self) -> Amount {
+        self.known.iter().map(|(_, work)| work.amount()).sum()
+    }
+
+    pub fn data(&self) -> Axis {
+        Axis {
+            grade: self.amount().grade(),
+            complete: self.unknown == 0 && self.known.iter().all(|(_, work)| work.open.is_none()),
+        }
+    }
+
+    pub fn structure(&self) -> Axis {
+        Axis {
+            grade: Grade::new(self.chain as f64, CHAIN),
+            complete: true,
+        }
+    }
+
+    pub fn external(&self) -> Axis {
+        Axis {
+            grade: Grade::new(self.external as f64, EXTERNAL),
+            complete: true,
+        }
+    }
+
+    /// Nothing that Cakrawala starts itself costs money yet.
+    pub fn money(&self) -> Axis {
+        Axis {
+            grade: Grade::Light,
+            complete: true,
+        }
+    }
+
+    /// The worst of the four, never an average.
+    pub fn overall(&self) -> Axis {
+        let all = [self.data(), self.structure(), self.external(), self.money()];
+        let grade = all.iter().map(|axis| axis.grade).max();
+        let grade = grade.unwrap_or(Grade::Light);
+        Axis {
+            grade,
+            // Nothing is worse than extreme.
+            complete: grade == Grade::Extreme || all.iter().all(|axis| axis.complete),
+        }
+    }
+
+    /// The growth of the fastest-growing step, if it is known of every step.
+    pub fn growth(&self) -> Option<Growth> {
+        let growths = self.known.iter().map(|(_, work)| work.growth());
+        let growths: Vec<Growth> = growths.collect::<Option<_>>()?;
+        (self.unknown == 0).then(|| growths.into_iter().max().unwrap_or_default())
+    }
+
+    pub fn heaviest(&self) -> Option<(&'a str, &'a Work)> {
+        // The first of several, because `max_by` would take the last.
+        self.known
+            .iter()
+            .rev()
+            .max_by(|(_, one), (_, other)| {
+                let (one, other) = (one.amount().weight(), other.amount().weight());
+                one.total_cmp(&other)
+            })
+            .copied()
+    }
+
+    /// The step that grows fastest, and of several the heaviest.
+    pub fn fastest(&self) -> Option<(&'a str, &'a Work)> {
+        let fastest = self.known.iter().filter_map(|(_, work)| work.growth());
+        let fastest = fastest.max()?;
+        let known = self.known.iter().copied();
+        let same = known.filter(|(_, work)| work.growth() == Some(fastest));
+        Self {
+            known: same.collect(),
+            ..Self::default()
+        }
+        .heaviest()
+    }
+
+    /// Which part of all the work this is, from 0 to 1.
+    pub fn share(&self, work: &Work) -> f64 {
+        let all = self.known.iter().map(|(_, work)| work.amount().weight());
+        match all.sum::<f64>() {
+            0.0 => 0.0,
+            all => work.amount().weight() / all,
+        }
+    }
+}
+
+/// The number of steps on the longest chain. Each step comes with the positions
+/// of those it waits for, which come before it.
+pub(crate) fn longest_chain(waits_for: &[Vec<usize>]) -> usize {
+    let mut lengths: Vec<usize> = Vec::new();
+    for before in waits_for {
+        let longest = before.iter().map(|step| lengths[*step]).max();
+        lengths.push(longest.unwrap_or(0) + 1);
+    }
+    lengths.into_iter().max().unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ONCE: Growth = Growth {
+        power: 1,
+        log: false,
+    };
+
+    fn part(bytes: f64, values: f64, power: u32, log: bool) -> Part {
+        Part {
+            amount: Amount { bytes, values },
+            growth: Growth { power, log },
+            rows: 30_000.0,
+        }
+    }
+
+    fn work(parts: Vec<Part>) -> Work {
+        Work {
+            parts,
+            ..Work::default()
+        }
+    }
+
+    /// Random numbers that are the same in every run.
+    struct Random(u64);
+
+    impl Random {
+        fn below(&mut self, limit: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            usize::try_from(self.0 % limit as u64).expect("small")
+        }
+
+        /// From 1 to 10 to the power of `digits`, small ones as often as large.
+        fn number(&mut self, digits: usize) -> f64 {
+            10_f64.powf(self.below(1_000) as f64 / 1_000.0 * digits as f64)
+        }
+    }
+
+    #[test]
+    fn a_grade_begins_exactly_at_its_limit() {
+        for (gigabytes, grade) in [
+            (0.0, Grade::Light),
+            (0.999, Grade::Light),
+            (1.0, Grade::Medium),
+            (99.9, Grade::Medium),
+            (100.0, Grade::Heavy),
+            (9_999.0, Grade::Heavy),
+            (10_000.0, Grade::Extreme),
+        ] {
+            let size = Amount {
+                bytes: gigabytes * 1e9,
+                values: 0.0,
+            };
+            let values = Amount {
+                bytes: 0.0,
+                values: gigabytes * 1e8,
+            };
+            assert_eq!((size.grade(), values.grade()), (grade, grade));
+        }
+        for (chain, external, expected) in [
+            (19, 9, Grade::Light),
+            (20, 10, Grade::Medium),
+            (100, 1_000, Grade::Heavy),
+            (1_000, 100_000, Grade::Extreme),
+        ] {
+            let load = Load {
+                chain,
+                external,
+                ..Load::default()
+            };
+            assert_eq!(load.structure().grade, expected);
+            assert_eq!(load.external().grade, expected);
+        }
+    }
+
+    #[test]
+    fn growth_is_written_as_big_o() {
+        for (power, log, expected) in [
+            (0, false, "O(1)"),
+            (0, true, "O(log n)"),
+            (1, false, "O(n)"),
+            (1, true, "O(n log n)"),
+            (2, false, "O(n²)"),
+            (3, true, "O(n³ log n)"),
+            (4, false, "O(n⁴)"),
+            (10, false, "O(n¹⁰)"),
+            (59, false, "O(n⁵⁹)"),
+        ] {
+            assert_eq!(Growth { power, log }.to_string(), expected);
+        }
+    }
+
+    /// The numbers of the screens that the owner agreed to.
+    #[test]
+    fn the_agreed_example_comes_out_as_agreed() {
+        let busy = work(vec![part(480e9, 48e9, 1, false)]);
+        let similar = work(vec![part(180e9, 18e9, 2, false)]);
+        let quiet = work(vec![part(6e6, 6e5, 1, true)]);
+        let load = Load {
+            known: vec![("busy", &busy), ("similar", &similar), ("quiet", &quiet)],
+            chain: 1,
+            ..Load::default()
+        };
+        assert_eq!(load.overall().grade, Grade::Heavy);
+        assert_eq!(load.growth().expect("known").to_string(), "O(n²)");
+        assert_eq!(load.heaviest().expect("a step").0, "busy");
+        assert_eq!(load.fastest().expect("a step").0, "similar");
+        assert_eq!(format!("{:.0}%", load.share(&busy) * 100.0), "73%");
+        let times = similar.overtakes(&busy).expect("it does");
+        assert_eq!(format!("{times:.1}"), "2.7");
+        assert_eq!(busy.overtakes(&similar), None);
+        let doubled = |work: &Work| format!("{:.1}", work.when_doubled().expect("known"));
+        assert_eq!(doubled(&busy), "2.0");
+        assert_eq!(doubled(&similar), "4.0");
+        assert_eq!(doubled(&quiet), "2.1");
+    }
+
+    #[test]
+    fn a_small_step_that_never_catches_up_does_not_overtake() {
+        let large = work(vec![part(1e12, 0.0, 1, false)]);
+        let small = work(vec![part(1.0, 0.0, 1, true)]);
+        assert_eq!(small.overtakes(&large), None);
+    }
+
+    #[test]
+    fn what_is_not_known_is_never_called_light() {
+        let known = work(vec![part(1e3, 0.0, 1, false)]);
+        let mut load = Load {
+            known: vec![("a", &known)],
+            unknown: 1,
+            ..Load::default()
+        };
+        assert!(!load.overall().complete);
+        assert_eq!(load.growth(), None);
+        // Nothing can make this worse.
+        load.chain = 1_000;
+        assert!(load.overall().complete);
+
+        let endless = Work {
+            open: Some(Open::Rounds),
+            ..known.clone()
+        };
+        let load = Load {
+            known: vec![("a", &endless), ("b", &known)],
+            ..Load::default()
+        };
+        assert_eq!((load.growth(), endless.when_doubled()), (None, None));
+        assert!(!load.data().complete);
+        assert_eq!(load.fastest().expect("a step").0, "b");
+    }
+
+    #[test]
+    fn sums_peaks_and_the_grade_match_brute_force() {
+        let mut random = Random(42);
+        let mut seen = [0; 4];
+        for _ in 0..2_000 {
+            let steps: Vec<Work> = (0..random.below(4))
+                .map(|_| {
+                    let parts = (0..=random.below(2)).map(|_| Part {
+                        amount: Amount {
+                            bytes: random.number(14),
+                            values: random.number(13),
+                        },
+                        growth: ONCE,
+                        rows: 10.0,
+                    });
+                    work(parts.collect())
+                })
+                .collect();
+            let names: Vec<String> = (0..steps.len()).map(|step| step.to_string()).collect();
+            let load = Load {
+                known: names.iter().map(|name| &name[..]).zip(&steps).collect(),
+                unknown: random.below(2),
+                chain: random.number(4) as usize,
+                external: random.number(6) as usize,
+            };
+
+            let (mut bytes, mut values, mut peak) = (0.0, 0.0, 0.0);
+            for step in &steps {
+                let (mut own_bytes, mut own_values) = (0.0, 0.0);
+                for part in &step.parts {
+                    own_bytes += part.amount.bytes;
+                    own_values += part.amount.values;
+                }
+                bytes += own_bytes;
+                values += own_values;
+                peak = f64::max(peak, f64::max(own_bytes, own_values * 10.0));
+            }
+            let close = |one: f64, other: f64| (one - other).abs() <= other * 1e-9;
+            assert!(close(load.amount().bytes, bytes));
+            assert!(close(load.amount().values, values));
+            let heaviest = load
+                .heaviest()
+                .map_or(0.0, |(_, work)| work.amount().weight());
+            assert!(close(heaviest, peak));
+
+            // Every limit written out once more, on purpose.
+            let level = |is: [bool; 3]| is.iter().filter(|is| **is).count();
+            let (chain, external) = (load.chain, load.external);
+            let worst = [
+                level([bytes >= 1e9, bytes >= 100e9, bytes >= 10e12]),
+                level([values >= 100e6, values >= 10e9, values >= 1e12]),
+                level([chain >= 20, chain >= 100, chain >= 1_000]),
+                level([external >= 10, external >= 1_000, external >= 100_000]),
+            ];
+            let worst = worst.into_iter().max().expect("four");
+            let overall = load.overall();
+            assert_eq!(overall.grade as usize, worst);
+            assert_eq!(overall.complete, load.unknown == 0 || worst == 3);
+            seen[worst] += 1;
+        }
+        assert!(seen.iter().all(|times| *times > 20), "{seen:?}");
+    }
+
+    #[test]
+    fn the_longest_chain_matches_brute_force() {
+        /// Follows every way back to a start.
+        fn longest(step: usize, waits_for: &[Vec<usize>]) -> usize {
+            let before = waits_for[step].iter();
+            1 + before
+                .map(|step| longest(*step, waits_for))
+                .max()
+                .unwrap_or(0)
+        }
+        let mut random = Random(7);
+        for _ in 0..500 {
+            let waits_for: Vec<Vec<usize>> = (0..random.below(12))
+                .map(|step| (0..step).filter(|_| random.below(4) == 0).collect())
+                .collect();
+            let all = (0..waits_for.len()).map(|step| longest(step, &waits_for));
+            assert_eq!(longest_chain(&waits_for), all.max().unwrap_or(0));
+        }
+    }
+}

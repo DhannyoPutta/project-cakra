@@ -37,6 +37,24 @@ impl To {
         self.style().color256(173).apply_to(text)
     }
 
+    /// What matters most.
+    pub fn bold<T>(self, text: T) -> StyledObject<T> {
+        self.style().bold().apply_to(text)
+    }
+
+    /// A rectangular label. Without colours, it gets brackets.
+    pub fn tag(self, text: &str) -> String {
+        let coloured = match self {
+            Self::Output => console::colors_enabled(),
+            Self::Errors => console::colors_enabled_stderr(),
+        };
+        if !coloured {
+            return format!("[{text}]");
+        }
+        let style = self.style().color256(255).on_color256(237);
+        style.apply_to(format!(" {text} ")).to_string()
+    }
+
     /// Less important than the rest.
     pub fn grey<T>(self, text: T) -> StyledObject<T> {
         self.style().color256(245).apply_to(text)
@@ -58,10 +76,43 @@ pub fn seconds(took: Duration) -> String {
     }
 }
 
+/// A number for people, such as `30,000` or `6 billion`.
+pub fn number(number: f64) -> String {
+    let words = [(1e12, "trillion"), (1e9, "billion"), (1e6, "million")];
+    if number >= 999.5e12 {
+        return format!("{number:.0e}").replace('e', " × 10^");
+    }
+    for (unit, word) in words {
+        // Rounded, so that this never says 1000 million.
+        if number >= unit * 0.9995 {
+            return format!("{} {word}", short(number / unit));
+        }
+    }
+    let digits = format!("{number:.0}");
+    let mut text = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text
+}
+
+/// With one digit after the point, if that says anything.
+pub fn short(number: f64) -> String {
+    let short = format!("{number:.1}");
+    match short.strip_suffix(".0") {
+        Some(whole) => whole.to_owned(),
+        None if number < 9.95 => short,
+        None => format!("{number:.0}"),
+    }
+}
+
 pub fn size(bytes: u64) -> String {
     let mut number = bytes as f64;
     let mut unit = "B";
-    for larger in ["kB", "MB", "GB", "TB"] {
+    for larger in ["kB", "MB", "GB", "TB", "PB", "EB"] {
         // Rounded, so that this never says 1000 kB.
         if number < 999.5 {
             break;
@@ -69,12 +120,7 @@ pub fn size(bytes: u64) -> String {
         number /= 1000.0;
         unit = larger;
     }
-    let short = format!("{number:.1}");
-    match short.strip_suffix(".0") {
-        Some(whole) => format!("{whole} {unit}"),
-        None if number < 9.95 => format!("{short} {unit}"),
-        None => format!("{number:.0} {unit}"),
-    }
+    format!("{} {unit}", short(number))
 }
 
 /// A moment that has passed, such as `today 14:02`.
@@ -274,6 +320,23 @@ mod tests {
             (1_200_000_000, "1.2 GB"),
         ] {
             assert_eq!(size(bytes), expected);
+        }
+    }
+
+    #[test]
+    fn large_numbers_are_words() {
+        for (value, expected) in [
+            (0.0, "0"),
+            (999.0, "999"),
+            (30_000.0, "30,000"),
+            (999_400.0, "999,400"),
+            (999_999.0, "1 million"),
+            (1_234_567.0, "1.2 million"),
+            (48e9, "48 billion"),
+            (3e13, "30 trillion"),
+            (2e17, "2 × 10^17"),
+        ] {
+            assert_eq!(number(value), expected);
         }
     }
 

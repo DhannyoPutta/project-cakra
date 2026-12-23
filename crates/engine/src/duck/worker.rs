@@ -14,6 +14,7 @@ use std::thread;
 use duckdb::Connection;
 use serde::Deserialize;
 
+use super::weigh::weigh;
 use super::{Answer, Reply, Request};
 use crate::choice;
 use crate::flow::MOST;
@@ -38,13 +39,20 @@ pub fn main() -> ExitCode {
     match request {
         Request::Run(jobs) => run(&jobs),
         Request::RemoteVersion(address) => tell(0, remote_version(&address)),
+        Request::Weigh(steps) => weigh(&steps, &|step, work| {
+            let text = work.and_then(|work| {
+                let text = serde_json::to_string(&work);
+                text.map_err(|error| Failure::new(error.to_string()))
+            });
+            tell(step, text.map(Some));
+        }),
     }
     ExitCode::SUCCESS
 }
 
 /// The engine sees from the end of our output which answers are missing, so it
 /// does not matter if one cannot be sent.
-fn tell(job: usize, reply: Reply) {
+pub(super) fn tell(job: usize, reply: Reply) {
     if let Ok(mut line) = serde_json::to_vec(&Answer { job, reply }) {
         line.push(b'\n');
         let mut output = io::stdout().lock();
@@ -212,12 +220,12 @@ impl Prepared<'_> {
 }
 
 /// What the jobs read. Collects what DuckDB has to be allowed to open.
-struct Sources<'a> {
-    duckdb: &'a Connection,
-    allowed: Vec<String>,
-    folders: Vec<String>,
+pub(super) struct Sources<'a> {
+    pub duckdb: &'a Connection,
+    pub allowed: Vec<String>,
+    pub folders: Vec<String>,
     /// The names of the results that are open.
-    saved: BTreeMap<PathBuf, String>,
+    pub saved: BTreeMap<PathBuf, String>,
 }
 
 impl Sources<'_> {
@@ -227,7 +235,7 @@ impl Sources<'_> {
         inputs.iter().map(view).collect()
     }
 
-    fn from(&mut self, source: &Source) -> Result<String, Failure> {
+    pub fn from(&mut self, source: &Source) -> Result<String, Failure> {
         let allowed = &mut self.allowed;
         Ok(match source {
             Source::Csv(location) => {
@@ -462,7 +470,7 @@ fn reader_options(location: &str, allowed: &mut Vec<String>) -> String {
     format!("{}, hive_partitioning = false", quote(&path))
 }
 
-fn no_pattern(path: &str) -> String {
+pub(super) fn no_pattern(path: &str) -> String {
     path.replace('[', "[[]")
         .replace('*', "[*]")
         .replace('?', "[?]")
@@ -474,7 +482,7 @@ const SETTINGS: &str = "SET errors_as_json = true;
      SET allow_persistent_secrets = false;
      SET TimeZone = 'UTC';";
 
-fn open() -> Result<Connection, Failure> {
+pub(super) fn open() -> Result<Connection, Failure> {
     let duckdb = Connection::open_in_memory()?;
     duckdb.execute_batch(SETTINGS)?;
     Ok(duckdb)
@@ -526,8 +534,13 @@ fn remote_version(address: &str) -> Reply {
     Ok(version)
 }
 
-fn quote(text: &str) -> String {
+pub(super) fn quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
+}
+
+/// The name of a column, whatever is in it.
+pub(super) fn name(text: &str) -> String {
+    format!("\"{}\"", text.replace('"', "\"\""))
 }
 
 /// DuckDB's error as `errors_as_json` writes it.
