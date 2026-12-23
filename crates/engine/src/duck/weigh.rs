@@ -181,6 +181,7 @@ fn judge(
             .unwrap_or(Basis::Counted),
         parts,
         open: plan.open,
+        learned: None,
     };
 
     let is_whole = plan.fields.len() == columns.len();

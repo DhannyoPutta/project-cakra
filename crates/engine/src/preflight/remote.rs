@@ -110,6 +110,7 @@ fn work(amount: database::Amount, own: f64) -> Work {
         // The database guesses too.
         basis: Basis::Sampled,
         open: Some(Open::Database),
+        learned: None,
         ..Work::default()
     }
 }

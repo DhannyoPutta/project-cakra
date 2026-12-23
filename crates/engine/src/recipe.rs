@@ -342,6 +342,19 @@ pub(crate) fn of_node(
     }
 }
 
+/// The recipe of a step without its data, also if that is not there yet. Only good
+/// for `MadeOf`.
+pub(crate) fn without_data(
+    project: &Project,
+    node: &Node,
+    data: &Data,
+    store: &Store,
+) -> io::Result<Result<Recipe, Unknown>> {
+    let inputs = node.inputs.iter();
+    let known = inputs.map(|input| (input.node.clone(), Ok(Recipe::new([]))));
+    of_node(project, node, data, store, &known.collect(), &|_| true)
+}
+
 pub(crate) fn is_remote(location: &str) -> bool {
     location.contains("://")
 }

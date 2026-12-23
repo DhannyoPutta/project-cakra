@@ -68,6 +68,46 @@ pub(crate) fn keys(
     keys
 }
 
+/// The key of each file of the folder, and the bytes that a run for it reads.
+/// `None` if the folder is not there yet.
+pub(crate) fn files(
+    project: &Project,
+    data: &Data,
+    store: &Store,
+    node: &Node,
+    command: &Command,
+    recipe: &Recipe,
+) -> Option<Vec<(Key, u64)>> {
+    let name = command.for_each.as_ref()?;
+    let (mut files, mut shared) = (Vec::new(), 0);
+    for input in &node.inputs {
+        let saved;
+        let (tree, look) = match project.data_location(input) {
+            // One on the web has no size.
+            Some(_) => {
+                let found = data.found(&input.node).ok()?;
+                (found.files.as_ref(), found.look.clone())
+            }
+            None => {
+                let mut found = store.get(&recipe.input_key(&input.name)?).ok()??;
+                saved = found.results.remove(project.source(input).0)?;
+                let look = files::look(&saved.path, Belongs::ToStore).ok()?;
+                (saved.files.as_ref(), Some(look))
+            }
+        };
+        if input.name != *name {
+            shared += look.map_or(0, |look| look.bytes());
+            continue;
+        }
+        for (file, hash) in tree?.visible_files() {
+            let bytes = look.as_ref()?.file(file)?.bytes();
+            files.push((recipe.for_file(name, file, hash).key(), bytes));
+        }
+    }
+    let files = files.into_iter().map(|(key, bytes)| (key, bytes + shared));
+    Some(files.collect())
+}
+
 impl Run<'_> {
     /// The runs that succeed are saved even if others fail, so only the failed
     /// and changed ones run the next time.

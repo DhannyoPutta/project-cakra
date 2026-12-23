@@ -261,10 +261,10 @@ impl Ledger {
         change.commit()
     }
 
-    /// The last time that a step ran to its end or into a limit. For a step with
-    /// `for_each`, that is one measurement for each file it ever worked on, also
-    /// for files that are gone by now. Compare `file` with the files of today
-    /// before adding them up.
+    /// The last time that a step ran to its end, and before that a later one that
+    /// went over a limit, if there is one. For a step with `for_each`, that is so
+    /// for each file it ever worked on, also for files that are gone by now.
+    /// Compare `file` with the files of today before adding them up.
     pub fn last_measured(
         &self,
         node: &str,
@@ -272,15 +272,44 @@ impl Ledger {
         computer: &Computer,
     ) -> rusqlite::Result<Vec<Measurement>> {
         let mut found = Vec::new();
-        let mut files = BTreeSet::new();
+        let (mut done, mut over) = (BTreeSet::new(), BTreeSet::new());
         self.each_measured(node, made_of, computer, |one| {
-            let is_told = matches!(one.ended, Ended::Done | Ended::Over(_));
-            if is_told && files.insert(one.file.clone()) {
+            let is_news = !done.contains(&one.file)
+                && match one.ended {
+                    Ended::Done => done.insert(one.file.clone()),
+                    Ended::Over(_) => over.insert(one.file.clone()),
+                    Ended::Failed | Ended::Stopped => false,
+                };
+            if is_news {
                 found.push(one);
             }
             true
         })?;
         Ok(found)
+    }
+
+    /// The same for what the step was made of before `now`.
+    pub fn measured_before(
+        &self,
+        node: &str,
+        now: &MadeOf,
+        computer: &Computer,
+    ) -> rusqlite::Result<Vec<Measurement>> {
+        /// Those that tell nothing, or that somebody else put there.
+        const MOST: usize = 20;
+        let mut find = self.db()?.prepare(&format!(
+            "SELECT made_of FROM measured
+             WHERE node = ? AND computer = ? AND made_of <> ?
+             AND octet_length(made_of) = {KEY}
+             GROUP BY made_of ORDER BY max(run) DESC LIMIT {MOST}"
+        ))?;
+        for one in find.query_map([node, computer.name(), &now.0], |row| row.get(0))? {
+            let found = self.last_measured(node, &MadeOf(one?), computer)?;
+            if !found.is_empty() {
+                return Ok(found);
+            }
+        }
+        Ok(Vec::new())
     }
 
     /// Everything measured for a step, however it ended. The newest comes first,
@@ -533,12 +562,47 @@ mod tests {
         for end in [Ended::Failed, Ended::Stopped] {
             place.ran("x", &[ended(end)]);
         }
-        assert_eq!(place.last("a", &code("x")), [over]);
+        assert_eq!(place.last("a", &code("x")), std::slice::from_ref(&over));
         let all = place
             .ledger()
             .measurements("a", &code("x"), &place.computer, 2)
             .expect("read");
         assert_eq!(all, [ended(Ended::Stopped), ended(Ended::Failed)]);
+    }
+
+    #[test]
+    fn a_limit_does_not_hide_the_last_good_run() {
+        let place = place();
+        let limit = Limit {
+            most: 5,
+            set_by: SetBy::User,
+        };
+        let over = ended(Ended::Over(Over::Disk(limit)));
+        place.ran("x", std::slice::from_ref(&over));
+        place.ran("x", &[measurement(10)]);
+        // An older one says nothing new.
+        assert_eq!(place.last("a", &code("x")), [measurement(10)]);
+        place.ran("x", std::slice::from_ref(&over));
+        assert_eq!(place.last("a", &code("x")), [over, measurement(10)]);
+    }
+
+    #[test]
+    fn what_a_step_was_made_of_before_is_still_known() {
+        let place = place();
+        let before = |now| {
+            let ledger = place.ledger();
+            let found = ledger.measured_before("a", &code(now), &place.computer);
+            found.expect("read")
+        };
+        assert_eq!(before("x"), []);
+        place.ran("x", &[measurement(10)]);
+        place.ran("y", &[measurement(20)]);
+        place.ran("z", &[ended(Ended::Failed)]);
+        assert_eq!(before("x"), [measurement(20)]);
+        assert_eq!(before("y"), [measurement(10)]);
+        assert_eq!(before("new"), [measurement(20)]);
+        place.forge("UPDATE measured SET processor = 1 WHERE ended = 'done'");
+        assert_eq!(before("new"), []);
     }
 
     /// Only files that changed run again.

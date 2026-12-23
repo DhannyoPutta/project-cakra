@@ -154,7 +154,7 @@ fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
     eprint!("{title}");
     let clock = Instant::now();
     let data = progress::look(&project, store, &engine, &approved, &STOP, Some(&title));
-    let grade = preflight::on_one_line(&project, &approved, &data, store, &engine, &STOP);
+    let grade = preflight::on_one_line(&project, &approved, &data, store, &ledger, &engine, &STOP);
     eprintln!("{grade}\n");
     let plan = Plan::new(&project, &data, &targets);
     let context = Context {

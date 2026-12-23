@@ -7,7 +7,7 @@ use std::sync::atomic::AtomicBool;
 
 use crate::approval::Approved;
 use crate::command::Type;
-use crate::complexity::{self, Load, Work, longest_chain};
+use crate::complexity::{self, Grade, Load, Work, longest_chain};
 use crate::files;
 use crate::project::{Input, Kind, Node, Project};
 use crate::recipe::{Recipes, format_of, is_remote};
@@ -15,7 +15,11 @@ use crate::run::{Engine, Failure, JobInput, Source, Step};
 use crate::status::Standing;
 use crate::store::Store;
 
+mod learned;
 mod remote;
+
+pub use learned::Lessons;
+use learned::Past;
 
 /// Why nobody can say yet how heavy a step is.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -24,6 +28,8 @@ pub enum Unknown {
     Python,
     /// Neither does a program.
     Program,
+    /// It was known, and this heavy. Its code, settings or packages changed.
+    Changed(Grade),
     /// It reads data from the web, and nobody has allowed to look there.
     Web,
     /// It reads a file outside the project, which needs the approval of D10.
@@ -50,6 +56,8 @@ pub struct Preflight<'a> {
 pub struct Before<'a> {
     pub recipes: &'a Recipes,
     pub store: &'a Store,
+    /// To judge steps whose code does not tell by their last run.
+    pub lessons: Option<Lessons<'a>>,
 }
 
 /// Two inputs with two sources each give four ways to run.
@@ -74,6 +82,7 @@ pub fn look<'a>(
         is_web_allowed: approved.is_some() && web,
         before,
     };
+    let mut pasts: BTreeMap<&str, Past> = BTreeMap::new();
     // Those that the engine is asked about, and whose they are.
     let mut asked: Vec<(&str, Step)> = Vec::new();
     let mut unknown: BTreeMap<&str, Unknown> = BTreeMap::new();
@@ -91,6 +100,15 @@ pub fn look<'a>(
         match ways.collect::<Result<Vec<_>, _>>() {
             Ok(ways) => asked.extend(ways.into_iter().map(|step| (&node.name[..], step))),
             Err(reason) => {
+                let reason = match look.past(node, &unknown, reason) {
+                    Ok((past, questions)) => {
+                        asked.extend(questions.into_iter().map(|step| (&node.name[..], step)));
+                        pasts.insert(&node.name, past);
+                        // Its result is not there for others.
+                        Unknown::Program
+                    }
+                    Err(reason) => reason,
+                };
                 unknown.insert(&node.name, reason);
             }
         }
@@ -102,7 +120,12 @@ pub fn look<'a>(
         false => engine.weigh(&questions, stop),
     };
     let mut known: BTreeMap<&str, Work> = BTreeMap::new();
+    let mut tables: BTreeMap<&str, Vec<Result<Work, Failure>>> = BTreeMap::new();
     for ((name, step), answer) in asked.iter().zip(answers) {
+        if pasts.contains_key(name) {
+            tables.entry(name).or_default().push(answer);
+            continue;
+        }
         match answer {
             Ok(mut work) => {
                 // What runs inside of another step is not saved.
@@ -133,6 +156,10 @@ pub fn look<'a>(
         let name = &node.name[..];
         if let Some(work) = remote.remove(name) {
             return (name, work);
+        }
+        if let Some(past) = pasts.get(name) {
+            let tables = tables.remove(name).unwrap_or_default();
+            return (name, Ok(past.judge(&tables)));
         }
         let work = match (unknown.remove(name), known.remove(name)) {
             (None, Some(work)) => Ok(work),
@@ -195,6 +222,21 @@ impl Look<'_> {
         })
     }
 
+    /// What the last run of a step says about it, if its code does not tell.
+    fn past(
+        &self,
+        node: &Node,
+        unknown: &BTreeMap<&str, Unknown>,
+        reason: Unknown,
+    ) -> Result<(Past, Vec<Step>), Unknown> {
+        match self.before.and_then(|before| before.lessons) {
+            Some(lessons) if matches!(node.kind, Kind::Command(_)) => {
+                Past::find(self, lessons, node, unknown, reason)
+            }
+            _ => Err(reason),
+        }
+    }
+
     fn source(&self, input: &Input, unknown: &BTreeMap<&str, Unknown>) -> Result<Source, Unknown> {
         let broken = |error: std::io::Error| Unknown::Broken(error.to_string());
         if let Some(location) = self.project.data_location(input) {
@@ -232,7 +274,7 @@ impl Look<'_> {
 
     /// The result of the last run, if it still counts.
     fn saved(&self, input: &Input) -> std::io::Result<Option<(PathBuf, Type)>> {
-        let Some(Before { recipes, store }) = self.before else {
+        let Some(Before { recipes, store, .. }) = self.before else {
             return Ok(None);
         };
         let Some(Ok(recipe)) = recipes.get(&input.node) else {

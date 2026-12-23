@@ -162,6 +162,8 @@ pub enum Kind {
     Compute,
     /// Writing the result to disk.
     Save,
+    /// Whatever a program did in its last run. Only how long it worked is known.
+    Learned,
 }
 
 /// One part of the work of a step, such as reading a table.
@@ -196,6 +198,17 @@ pub struct Work {
     pub parts: Vec<Part>,
     /// Why there can be much more than `parts`, if that is so.
     pub open: Option<Open>,
+    /// Set if this comes from the last run and not from the code. One run says
+    /// nothing about how the work grows.
+    pub learned: Option<Learned>,
+}
+
+/// How the data of a step compares to that of the run it was learned from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Learned {
+    AsBefore,
+    /// There is more or less of it, so the work is a guess.
+    Scaled,
 }
 
 /// Work of which nobody can say how much it is before it runs.
@@ -207,6 +220,14 @@ pub enum Open {
     Lists,
     /// A database says how much it reads, but not what it does with it.
     Database,
+    /// It has much more data now than in the run it was learned from.
+    Larger,
+    /// It was learned, but nobody knows yet how much data it gets now.
+    Unseen,
+    /// It mostly waited, and nobody saw for what.
+    Waited,
+    /// It went over a limit, and nobody saw the rest.
+    Limit,
 }
 
 impl Work {
@@ -246,13 +267,18 @@ impl Work {
 
     pub fn growth(&self) -> Option<Growth> {
         let fastest = self.parts.iter().map(|part| part.growth).max();
-        self.open.is_none().then(|| fastest.unwrap_or_default())
+        self.can_grow().then(|| fastest.unwrap_or_default())
+    }
+
+    /// Whether anything says how the work grows.
+    fn can_grow(&self) -> bool {
+        self.open.is_none() && self.learned.is_none()
     }
 
     /// How many times more work there is with twice the data.
     pub fn when_doubled(&self) -> Option<f64> {
         let now = self.amount().weight();
-        self.open.is_none().then(|| match now > 0.0 {
+        self.can_grow().then(|| match now > 0.0 {
             true => self.amount_at(2.0).weight() / now,
             false => 1.0,
         })
@@ -262,6 +288,9 @@ impl Work {
     /// `other`, if that ever happens within reason.
     pub fn overtakes(&self, other: &Self) -> Option<f64> {
         const REASON: f64 = 1e6;
+        if self.learned.or(other.learned).is_some() {
+            return None;
+        }
         let is_heavier =
             |times: f64| self.amount_at(times).weight() > other.amount_at(times).weight();
         if is_heavier(1.0) || !is_heavier(REASON) {
@@ -496,6 +525,24 @@ mod tests {
         ] {
             assert_eq!(Growth { power, log }.to_string(), expected);
         }
+    }
+
+    #[test]
+    fn one_run_says_nothing_about_growth() {
+        let learned = Work {
+            learned: Some(Learned::AsBefore),
+            ..work(vec![part(1e9, 0.0, 0, false)])
+        };
+        let other = work(vec![part(1e8, 0.0, 2, false)]);
+        assert_eq!((learned.growth(), learned.when_doubled()), (None, None));
+        assert_eq!(other.overtakes(&learned), None);
+        let load = Load {
+            known: vec![("a", &learned), ("b", &other)],
+            ..Load::default()
+        };
+        assert_eq!(load.growth(), None);
+        // But the grade is all of it.
+        assert!(load.overall().complete);
     }
 
     /// The numbers of the screens that the owner agreed to.

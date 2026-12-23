@@ -1,0 +1,417 @@
+//! Judges a step whose code does not tell how much it does, by what it used in
+//! its last run on this computer. Says when that is no longer certain.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use super::{Look, Unknown};
+use crate::complexity::{Amount, Basis, Grade, Growth, Kind, Learned, Open, Part, Work};
+use crate::files::{self, Belongs};
+use crate::for_each;
+use crate::ledger::{Computer, Ended, Ledger, MadeOf, Measurement};
+use crate::project::{Input, Kind as NodeKind, Node};
+use crate::recipe::{self, Data, Key};
+use crate::run::{Failure, JobInput, Step};
+
+/// What learned grades come from.
+#[derive(Clone, Copy)]
+pub struct Lessons<'a> {
+    /// Has to know the computer. Otherwise there is nothing to learn.
+    pub ledger: &'a Ledger,
+    pub data: &'a Data,
+}
+
+/// Up to so many times more data, the work is scaled along. Beyond that, nobody
+/// knows how it grows, so the grade says "at least".
+const FAR: f64 = 3.0;
+
+/// What a program needs to start and end, and to be noticed. That is no waiting.
+const MOMENT: Duration = Duration::from_millis(20);
+
+/// Waiting for less than this makes no step heavier.
+const WAITED: f64 = 0.5;
+
+/// What is known about a step before the size of its tables today is.
+pub(super) struct Past {
+    /// The last run that ended well. For `for_each`, one for each file.
+    done: Option<Ran>,
+    /// A later one that went over a limit.
+    over: Option<Ran>,
+    today: Today,
+}
+
+/// What one run used, or all files of a step with `for_each` together.
+#[derive(Clone, Copy, Default)]
+struct Ran {
+    /// The work, as bytes that would take as long to go through.
+    work: f64,
+    /// In seconds.
+    worked: f64,
+    waited: f64,
+    rows: Option<f64>,
+    values: f64,
+    bytes: Option<f64>,
+}
+
+/// The data of today.
+struct Today {
+    /// Of all inputs, unless one is not there yet.
+    bytes: Option<f64>,
+    /// How many of the inputs are tables, and whether others are not.
+    tables: usize,
+    has_others: bool,
+    /// In a step with `for_each`, only what concerns the files.
+    files: Option<Files>,
+}
+
+/// The files of today, compared with those that were measured.
+#[derive(Clone, Copy)]
+struct Files {
+    is_scaled: bool,
+    is_far: bool,
+}
+
+impl Ran {
+    /// `None` if nobody could measure how long it worked.
+    fn new(one: &Measurement, is_python: bool) -> Option<Self> {
+        let all = one.processor?;
+        let starting = match one.starting {
+            Some(starting) => starting,
+            // It did not get as far as its own work.
+            None if is_python && one.ended != Ended::Done => all,
+            None => Duration::ZERO,
+        };
+        let worked = all.saturating_sub(starting);
+        let took = one.took.unwrap_or_default();
+        let per_gb = one.per_gb.as_secs_f64().max(1e-6);
+        Some(Self {
+            work: worked.as_secs_f64() / per_gb * 1e9,
+            worked: worked.as_secs_f64(),
+            waited: took.saturating_sub(worked + MOMENT).as_secs_f64(),
+            rows: one.rows_in.map(|rows| rows as f64),
+            values: one.values_in.unwrap_or(0) as f64,
+            bytes: one.bytes_in.map(|bytes| bytes as f64),
+        })
+    }
+
+    fn plus(self, other: Self) -> Self {
+        let both = |one: Option<f64>, other: Option<f64>| Some(one? + other?);
+        Self {
+            work: self.work + other.work,
+            worked: self.worked + other.worked,
+            waited: self.waited + other.waited,
+            rows: None,
+            values: self.values + other.values,
+            bytes: both(self.bytes, other.bytes),
+        }
+    }
+
+    fn sum(all: impl Iterator<Item = Self>) -> Option<Self> {
+        all.reduce(Self::plus)
+    }
+
+    /// The data that it went through then.
+    fn data(self) -> Amount {
+        Amount {
+            bytes: self.bytes.unwrap_or(0.0),
+            values: self.values,
+            extra: 0.0,
+        }
+    }
+}
+
+/// The newest run that ended well, and a newer one that went over a limit.
+fn newest<'m>(
+    all: impl Iterator<Item = &'m Measurement>,
+    is_python: bool,
+) -> (Option<Ran>, Option<Ran>) {
+    let (mut done, mut over) = (None, None);
+    for one in all {
+        let place = match one.ended {
+            Ended::Done => &mut done,
+            _ => &mut over,
+        };
+        if place.is_none() {
+            *place = Ran::new(one, is_python);
+        }
+    }
+    (done, over)
+}
+
+impl Past {
+    /// Looks up what the ledger knows about a step. `usual` is the reason why
+    /// nobody knows it otherwise. Also returns questions about the tables that it
+    /// gets, to ask the engine.
+    pub fn find(
+        look: &Look<'_>,
+        lessons: Lessons<'_>,
+        node: &Node,
+        unknown: &BTreeMap<&str, Unknown>,
+        usual: Unknown,
+    ) -> Result<(Self, Vec<Step>), Unknown> {
+        let Lessons { ledger, data } = lessons;
+        let (Some(before), Some(computer), NodeKind::Command(command)) =
+            (look.before, ledger.computer(), &node.kind)
+        else {
+            return Err(usual);
+        };
+        let is_python = command.python.is_some();
+        let Ok(Ok(recipe)) = recipe::without_data(look.project, node, data, before.store) else {
+            return Err(usual);
+        };
+        let made_of = MadeOf::new(&recipe);
+        // A ledger that cannot be read is as good as none.
+        let known = ledger.last_measured(&node.name, &made_of, computer);
+        let mut known = known.unwrap_or_default();
+        known.retain(|one| one.processor.is_some());
+        if known.is_empty() {
+            let grade = grade_before(ledger, &node.name, &made_of, computer, is_python);
+            return Err(grade.map_or(usual, Unknown::Changed));
+        }
+
+        if command.for_each.is_some() {
+            let Some(Ok(recipe)) = before.recipes.get(&node.name) else {
+                return Err(Unknown::Input);
+            };
+            let files = for_each::files(look.project, data, before.store, node, command, recipe);
+            let files = files.ok_or(Unknown::Input)?;
+            let past = Self::of_files(&files, &known, is_python).ok_or(usual)?;
+            return Ok((past, Vec::new()));
+        }
+
+        let (done, over) = newest(known.iter(), is_python);
+        let is_table = |input: &&Input| look.project.source(input).1.is_table();
+        let tables: Vec<&Input> = node.inputs.iter().filter(is_table).collect();
+        let sizes = node.inputs.iter().map(|input| look.size(input, data));
+        let today = Today {
+            bytes: sizes.sum(),
+            tables: tables.len(),
+            has_others: tables.len() < node.inputs.len(),
+            files: None,
+        };
+        // One question for each, because a step can read the same table twice. The
+        // space keeps their names apart from those of real steps.
+        let questions = tables.into_iter().filter_map(|input| {
+            Some(Step {
+                name: format!("{} {}", node.name, input.name),
+                sql: "FROM input".to_owned(),
+                inputs: vec![JobInput {
+                    name: "input".to_owned(),
+                    source: look.source(input, unknown).ok()?,
+                }],
+            })
+        });
+        let questions = questions.collect();
+        Ok((Self { done, over, today }, questions))
+    }
+
+    /// Adds up what is known about the files of today. New ones count like the
+    /// others, by their size.
+    fn of_files(files: &[(Key, u64)], known: &[Measurement], is_python: bool) -> Option<Self> {
+        let mut by_file: BTreeMap<&str, Vec<&Measurement>> = BTreeMap::new();
+        for one in known {
+            let file = one.file.as_deref()?;
+            by_file.entry(file).or_default().push(one);
+        }
+        let last = |all: &Vec<&Measurement>| match newest(all.iter().copied(), is_python) {
+            (Some(done), Some(over)) if over.work > done.work => Some((over, true)),
+            (Some(done), _) => Some((done, false)),
+            (None, over) => Some((over?, true)),
+        };
+        let ran: BTreeMap<&str, (Ran, bool)> = by_file
+            .iter()
+            .filter_map(|(file, all)| Some((*file, last(all)?)))
+            .collect();
+
+        let (mut same, mut new) = (Vec::new(), Vec::new());
+        for (key, bytes) in files {
+            match ran.get(&key.to_string()[..]) {
+                Some(found) => same.push(*found),
+                None => new.push(*bytes as f64),
+            }
+        }
+        // If none is the same, all that were ever measured say what files are like.
+        let like: Vec<Ran> = match same.is_empty() {
+            true => ran.values().map(|(ran, _)| *ran).collect(),
+            false => same.iter().map(|(ran, _)| *ran).collect(),
+        };
+        let all = Ran::sum(like.iter().copied())?;
+        let bytes = all.bytes.unwrap_or(0.0);
+        let largest = like.iter().filter_map(|ran| ran.bytes).fold(0.0, f64::max);
+        let new_bytes: f64 = new.iter().sum();
+        let guess = |size: &f64| {
+            let times = match bytes > 0.0 {
+                true => size / bytes,
+                false => 1.0 / like.len() as f64,
+            };
+            Ran {
+                work: all.work * times,
+                bytes: Some(*size),
+                ..Ran::default()
+            }
+        };
+        let total = files.iter().map(|(_, bytes)| *bytes as f64).sum::<f64>();
+        let is_far = new.iter().any(|size| *size > largest * FAR) || total > bytes * FAR;
+
+        let is_over = same.iter().any(|(_, is_over)| *is_over);
+        let measured = same.iter().map(|(ran, _)| *ran);
+        let mut sum = Ran::sum(measured.chain(new.iter().map(guess)))?;
+        if same.is_empty() {
+            (sum.worked, sum.waited) = (all.worked, all.waited);
+        }
+        sum.bytes = Some(total);
+        let today = Today {
+            bytes: sum.bytes,
+            tables: 0,
+            has_others: true,
+            files: Some(Files {
+                is_scaled: !new.is_empty(),
+                is_far: new_bytes > 0.0 && is_far,
+            }),
+        };
+        let (done, over) = match is_over {
+            true => (None, Some(sum)),
+            false => (Some(sum), None),
+        };
+        Some(Self { done, over, today })
+    }
+
+    /// The work of today. `tables` has the answers of the engine.
+    pub fn judge(&self, tables: &[Result<Work, Failure>]) -> Work {
+        let tables: Vec<&Work> = tables.iter().flatten().collect();
+        let is_complete = tables.len() == self.today.tables;
+        let rows = tables.iter().fold(0.0, |rows, table| rows + table.rows);
+        let times = |ran: &Ran| self.today.times(ran, is_complete.then_some(rows));
+        let scaled = |ran: &Ran| ran.work * scale(times(ran).unwrap_or(1.0));
+
+        // What was stopped says more only if it was heavier by then.
+        let (ran, is_over) = match (&self.done, &self.over) {
+            (Some(done), Some(over)) if scaled(over) <= scaled(done) => (done, false),
+            (_, Some(over)) => (over, true),
+            (Some(done), None) => (done, false),
+            (None, None) => (&Ran::default(), true),
+        };
+        let times = times(ran);
+        let open = if is_over {
+            Some(Open::Limit)
+        } else if times.is_none() {
+            Some(Open::Unseen)
+        } else if times > Some(FAR) || self.today.files.is_some_and(|files| files.is_far) {
+            Some(Open::Larger)
+        } else if ran.waited > ran.worked && ran.waited >= WAITED {
+            Some(Open::Waited)
+        } else {
+            None
+        };
+        let is_scaled = match self.today.files {
+            Some(files) => files.is_scaled,
+            None => times.is_some_and(|times| times != 1.0),
+        };
+
+        let part = |kind, amount| Part {
+            kind,
+            amount,
+            growth: Growth::default(),
+            rows,
+        };
+        let work = Amount {
+            extra: scaled(ran),
+            ..Amount::default()
+        };
+        // As much as a query would count for the same data.
+        let through = match is_complete && self.today.bytes.is_some() {
+            true => {
+                let parts = tables.iter().flat_map(|table| &table.parts);
+                let parts = parts.filter(|part| part.kind == Kind::Through);
+                let mut all: Amount = parts.map(|part| part.amount).sum();
+                if self.today.tables == 0 {
+                    all.bytes += self.today.bytes.unwrap_or(0.0);
+                }
+                all
+            }
+            false => ran.data(),
+        };
+        let largest = tables
+            .iter()
+            .max_by(|one, other| one.rows.total_cmp(&other.rows));
+        let basis = tables.iter().map(|table| table.basis).max();
+        Work {
+            rows,
+            columns: largest.map_or(0, |table| table.columns),
+            basis: basis.unwrap_or(Basis::Counted),
+            parts: vec![part(Kind::Learned, work), part(Kind::Through, through)],
+            open,
+            learned: Some(match is_scaled {
+                true => Learned::Scaled,
+                false => Learned::AsBefore,
+            }),
+        }
+    }
+}
+
+impl Today {
+    /// How many times more data there is than in that run, if that is known.
+    /// Tables are compared by their rows, because the same rows can take more or
+    /// less room.
+    fn times(&self, ran: &Ran, rows: Option<f64>) -> Option<f64> {
+        if self.files.is_some() || (self.bytes.is_some() && self.bytes == ran.bytes) {
+            return Some(1.0);
+        }
+        let times = |now: Option<f64>, then: Option<f64>| Some(now?.max(1.0) / then?.max(1.0));
+        let bytes = times(self.bytes, ran.bytes);
+        let rows = times(rows, ran.rows);
+        match (self.tables > 0, self.has_others) {
+            (true, false) => rows.or(bytes),
+            (true, true) => Some(f64::max(rows?, bytes?)),
+            _ => bytes,
+        }
+    }
+}
+
+/// With much less data, nobody knows how much of the work is left either. This
+/// rather says too much.
+fn scale(times: f64) -> f64 {
+    times.max(1.0 / FAR)
+}
+
+/// How heavy a step was with the code, settings or packages it had before.
+fn grade_before(
+    ledger: &Ledger,
+    node: &str,
+    now: &MadeOf,
+    computer: &Computer,
+    is_python: bool,
+) -> Option<Grade> {
+    let known = ledger.measured_before(node, now, computer).ok()?;
+    let mut by_file: BTreeMap<&Option<String>, Vec<&Measurement>> = BTreeMap::new();
+    for one in &known {
+        by_file.entry(&one.file).or_default().push(one);
+    }
+    let files = by_file.into_values().filter_map(|all| {
+        let (done, over) = newest(all.into_iter(), is_python);
+        done.or(over)
+    });
+    let ran = Ran::sum(files)?;
+    let extra = ran.work;
+    Some(
+        Amount {
+            extra,
+            ..ran.data()
+        }
+        .grade(),
+    )
+}
+
+impl Look<'_> {
+    /// The size of what an input is kept as, if it is there.
+    fn size(&self, input: &Input, data: &Data) -> Option<f64> {
+        let bytes = match self.project.data_location(input) {
+            Some(_) => data.found(&input.node).ok()?.look.as_ref()?.bytes(),
+            None => {
+                let (path, _) = self.saved(input).ok()??;
+                files::look(&path, Belongs::ToStore).ok()?.bytes()
+            }
+        };
+        Some(bytes as f64)
+    }
+}

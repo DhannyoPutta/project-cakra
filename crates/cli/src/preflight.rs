@@ -5,10 +5,12 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use cakrawala_engine::approval::Approved;
-use cakrawala_engine::complexity::{self, Amount, Axis, Basis, Grade, Growth, Load, Open, Work};
+use cakrawala_engine::complexity::{
+    self, Amount, Axis, Basis, Grade, Growth, Learned, Load, Open, Work,
+};
 use cakrawala_engine::duck::Duck;
 use cakrawala_engine::ledger::Ledger;
-use cakrawala_engine::preflight::{self, Before, Now, Preflight, Unknown};
+use cakrawala_engine::preflight::{self, Before, Lessons, Now, Preflight, Unknown};
 use cakrawala_engine::project::{Kind, Node, Project, command};
 use cakrawala_engine::recipe::{self, Data};
 use cakrawala_engine::status;
@@ -35,6 +37,18 @@ const WIDE: usize = 30;
 /// So many steps get a bar. The others share a line.
 const MOST_BARS: usize = 5;
 
+/// Whether steps get a grade from their last run.
+///
+/// TEMPORARY: off until the owner has agreed to the screens. Then this function
+/// goes away. It is the only place that knows the variable.
+fn shows_learned() -> bool {
+    std::env::var_os("CAKRAWALA_LEARNED").is_some_and(|value| value == "1")
+}
+
+fn lessons<'a>(ledger: &'a Ledger, data: &'a Data) -> Option<Lessons<'a>> {
+    shows_learned().then_some(Lessons { ledger, data })
+}
+
 pub fn preflight(folder: &Path, project: &Project, all: bool) -> Result<String, String> {
     let engine = engine()?;
     let never = AtomicBool::new(false);
@@ -59,12 +73,16 @@ pub fn preflight(folder: &Path, project: &Project, all: bool) -> Result<String, 
     };
     let data = progress::look(project, &store, &engine, known, &never, None);
     let recipes = recipe::recipes(project, &data, &store).map_err(problem)?;
+    let mut ledger = Ledger::open(&store).map_err(problem)?;
+    if let Some(computer) = ask::computer() {
+        ledger = ledger.on(computer);
+    }
     let before = Before {
         recipes: &recipes,
         store: &store,
+        lessons: lessons(&ledger, &data),
     };
     let found = preflight::look(project, Some(known), true, Some(before), &engine, &never);
-    let ledger = Ledger::open(&store).map_err(problem)?;
     let standings = status::all(project, &data, &store, &ledger).map_err(problem)?;
     let now = Now::new(&standings);
     Ok(text(folder, project, &found, Some(&now), all))
@@ -88,6 +106,7 @@ pub fn on_one_line(
     approved: &Approved,
     data: &Data,
     store: &Store,
+    ledger: &Ledger,
     engine: &Duck,
     stop: &AtomicBool,
 ) -> String {
@@ -98,6 +117,7 @@ pub fn on_one_line(
     let before = Before {
         recipes: &recipes,
         store,
+        lessons: lessons(ledger, data),
     };
     let found = preflight::look(project, Some(approved), true, Some(before), engine, stop);
     match found.steps.is_empty() {
@@ -167,6 +187,7 @@ fn what(kind: complexity::Kind) -> &'static str {
         Kind::Match => "matching rows",
         Kind::Compute => "functions",
         Kind::Save => "saving",
+        Kind::Learned => "learned",
     }
 }
 
@@ -210,6 +231,7 @@ fn text(
     let parts = [
         unknown(found),
         where_the_work_is(&load),
+        learned(&load),
         now.and_then(|now| if_run_now(found, now))
             .unwrap_or_default(),
     ];
@@ -346,7 +368,9 @@ fn where_the_work_is(load: &Load<'_>) -> String {
         let bar = TO.bar(share, To::grey);
         text += &format!("  {rest_name:<width$}  {bar}  {:>4}\n", percent(share));
     }
+    // Without the growth of all of them, nobody knows which is the fastest.
     if is_complete
+        && load.growth().is_some()
         && let Some((fastest, other)) = load.fastest()
         && other.growth() > work.growth()
     {
@@ -362,6 +386,23 @@ fn where_the_work_is(load: &Load<'_>) -> String {
         text.push('\n');
     }
     text
+}
+
+/// Which grades come from the last run and not from the code.
+fn learned(load: &Load<'_>) -> String {
+    let known = load.known.iter();
+    let known = known.filter(|(_, work)| work.learned.is_some());
+    let names: Vec<&str> = known.map(|(name, _)| *name).collect();
+    let runs = match names.len() {
+        0 => return String::new(),
+        1 => "its last run",
+        _ => "their last run",
+    };
+    format!(
+        "  {} {}.\n",
+        TO.grey(format!("Learned from {runs} here:")),
+        names.join(", ")
+    )
 }
 
 /// With a sign if it was not counted.
@@ -394,6 +435,14 @@ fn unknown(found: &Preflight<'_>) -> String {
                 "It runs a program, which does not tell.",
                 "They run programs, which do not tell.",
             ),
+            Unknown::Changed(grade) => pick(
+                &format!(
+                    "Its code, settings or packages changed since its last run, when it was {grade}."
+                ),
+                &format!(
+                    "Their code, settings or packages changed since their last run, when they were {grade}."
+                ),
+            ),
             Unknown::Web => pick(
                 "It reads data from the web, which is not looked up yet.",
                 "They read data from the web, which is not looked up yet.",
@@ -418,7 +467,15 @@ fn unknown(found: &Preflight<'_>) -> String {
         };
         lines.push((names.join(", "), why));
     }
-    for reason in [Open::Rounds, Open::Lists, Open::Database] {
+    for reason in [
+        Open::Rounds,
+        Open::Lists,
+        Open::Database,
+        Open::Larger,
+        Open::Unseen,
+        Open::Waited,
+        Open::Limit,
+    ] {
         let known = found.steps.iter().filter(|(_, work)| {
             let work = work.as_ref();
             work.is_ok_and(|work| work.open == Some(reason))
@@ -428,6 +485,10 @@ fn unknown(found: &Preflight<'_>) -> String {
             Open::Rounds => "Nobody knows how many rounds a recursive query takes.",
             Open::Database => "The database says what it reads, but not how much work that is.",
             Open::Lists => "Nobody knows how many rows come out of its lists or functions.",
+            Open::Larger => "It gets more than 3 times as much data as in its last run.",
+            Open::Unseen => "How much data it gets this time is not known yet.",
+            Open::Waited => "It mostly waited in its last run, which does not show in its work.",
+            Open::Limit => "It went over a limit in its last run, so it needs more than that.",
         };
         if !names.is_empty() {
             lines.push((names.join(", "), why.to_owned()));
@@ -518,18 +579,33 @@ fn table(found: &Preflight<'_>, load: &Load<'_>) -> String {
         let growth = work.growth().map(|growth| growth.to_string());
         [
             (*name).to_owned(),
-            work.amount().grade().to_string(),
-            rows(work),
+            match work.learned {
+                Some(_) => grade(Axis {
+                    grade: work.amount().grade(),
+                    complete: work.open.is_none(),
+                }),
+                None => work.amount().grade().to_string(),
+            },
+            match (work.learned, work.columns) {
+                // It gets no table, or the table is not there yet.
+                (Some(_), 0) => "-".to_owned(),
+                _ => rows(work),
+            },
             // A database does not say it.
             match work.columns {
                 0 => "-".to_owned(),
                 columns => columns.to_string(),
             },
             amount(work.amount()),
-            size(work.amount().weight()),
-            work.shares()
-                .first()
-                .map_or_else(none, |(kind, _)| what(*kind).to_owned()),
+            match work.learned {
+                Some(Learned::Scaled) => format!("~{}", size(work.amount().weight())),
+                _ => size(work.amount().weight()),
+            },
+            match (work.learned, work.shares().first()) {
+                (Some(_), _) => what(complexity::Kind::Learned).to_owned(),
+                (None, Some((kind, _))) => what(*kind).to_owned(),
+                (None, None) => none(),
+            },
             doubled,
             growth.unwrap_or_else(|| "unknown".to_owned()),
         ]
@@ -574,6 +650,9 @@ fn table(found: &Preflight<'_>, load: &Load<'_>) -> String {
                 text += &space;
             }
         }
+        if work.is_some_and(|work| work.learned.is_some()) {
+            text += &format!("  {}", TO.grey("learned"));
+        }
         text.push('\n');
     }
     let known = found
@@ -593,6 +672,18 @@ fn table(found: &Preflight<'_>, load: &Load<'_>) -> String {
     };
     if !estimate.is_empty() {
         text += &format!("  {} {}\n", TO.yellow("~"), TO.grey(estimate));
+    }
+    let learned = load.known.iter().filter_map(|(_, work)| work.learned);
+    let learned: Vec<Learned> = learned.collect();
+    if !learned.is_empty() {
+        let text_of =
+            "learned: measured when it last ran on this computer. Its code does not tell.";
+        text += &format!("  {}\n", TO.grey(text_of));
+    }
+    if learned.contains(&Learned::Scaled) {
+        let scaled =
+            "before its work: scaled along with its data, which is not as in its last run.";
+        text += &format!("  {} {}\n", TO.yellow("~"), TO.grey(scaled));
     }
     let unknown = unknown(found);
     if !unknown.is_empty() {
