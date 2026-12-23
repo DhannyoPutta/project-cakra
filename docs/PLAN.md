@@ -169,6 +169,8 @@ Run 0.3 first. Host mode, workers, leases, a quote per place. **Gate:** unplug a
 Subboards as tools, ComfyUI, more cloud executors, 3D. Plan this once people are using step 3.
 
 ### Later, without a step yet
+Skins and icon sets: people can change all colours, fonts, shapes and icons of the board (asked for by the owner on 23 December 2026). To make that possible, the board of step 3 takes all of these from one theme file, and nothing is written into the parts themselves. What a skin may not remove is the meaning: the grade, the type of a connection point and whether a step failed always also show as text or shape.
+
 A switch for exact repeats: the project runs on one core, so even sums of floating-point numbers and ties come out the same each time. In a small test this took 1.6 to 4 times longer.
 
 ## 5. What you need
