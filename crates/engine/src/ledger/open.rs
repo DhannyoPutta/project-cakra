@@ -5,7 +5,7 @@ use std::fs::{self, File, TryLockError};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use rusqlite::{Connection, OpenFlags};
 
@@ -131,9 +131,11 @@ pub(super) fn open(store: &Store) -> io::Result<Opened> {
 }
 
 fn open_or_repair(store: &Store, path: &Path) -> io::Result<Opened> {
+    let start = Instant::now();
     let mut notice = None;
     loop {
         let in_use = lock(store, File::try_lock_shared)?;
+        let found = stamp(path);
         match at(path) {
             Ok(Some(db)) => {
                 return Ok(Opened {
@@ -147,8 +149,13 @@ fn open_or_repair(store: &Store, path: &Path) -> io::Result<Opened> {
             Err(error) => return Err(io::Error::other(error)),
         }
         drop(in_use);
-        let _alone = lock(store, File::try_lock)?;
-        // Another Cakrawala may have found the same, and made a new one by now.
+        // Another Cakrawala may have found the same, and made a new one by now. It
+        // can use that one for hours, so this does not wait for it to end. Only
+        // for a while, because the damaged one can also change again and again.
+        let is_new = || stamp(path) != found && start.elapsed() < PATIENCE;
+        let Some(_alone) = lock_unless(store, File::try_lock, is_new)? else {
+            continue;
+        };
         if at(path).is_err_and(|error| is_broken(&error)) {
             let aside = move_aside(store)?;
             notice = Some(format!(
@@ -240,20 +247,34 @@ fn files(name: &str) -> impl Iterator<Item = String> {
 /// has it alone. SQLite finds a journal by the name of the database, so a program
 /// that still has the old one open would take the journal of the new one for its
 /// own. Held until the file is dropped.
-fn lock(store: &Store, take: fn(&File) -> Result<(), TryLockError>) -> io::Result<File> {
+fn lock(store: &Store, take: Take) -> io::Result<File> {
+    lock_unless(store, take, || false)?.ok_or_else(|| io::ErrorKind::WouldBlock.into())
+}
+
+type Take = fn(&File) -> Result<(), TryLockError>;
+
+/// Stops waiting without the lock as soon as it is no longer needed.
+fn lock_unless(store: &Store, take: Take, is_over: impl Fn() -> bool) -> io::Result<Option<File>> {
     let mut options = File::options();
     options.write(true).create(true).truncate(false);
     let file = options.open(store.own_file(LOCK)?)?;
     let start = Instant::now();
     loop {
         match take(&file) {
-            Ok(()) => return Ok(file),
+            Ok(()) => return Ok(Some(file)),
+            Err(TryLockError::WouldBlock) if is_over() => return Ok(None),
             Err(TryLockError::WouldBlock) if start.elapsed() < SHORTLY => {
                 thread::sleep(PAUSE);
             }
             Err(error) => return Err(error.into()),
         }
     }
+}
+
+/// Changes if somebody puts another file there. `None` if there is none.
+fn stamp(path: &Path) -> Option<(u64, SystemTime)> {
+    let found = fs::metadata(path).ok()?;
+    Some((found.len(), found.modified().ok()?))
 }
 
 /// Gives the ledger another name, and returns that. The files next to it go
@@ -424,6 +445,27 @@ mod tests {
         let ledger = Ledger::open(&store).expect("open again");
         assert_complete(&ledger);
         assert!(ledger.made("a", "new").expect("read").is_some());
+        assert_eq!(files(&store), ["ledger.db"]);
+    }
+
+    /// Whoever repaired it can keep it open for a whole run.
+    #[test]
+    fn one_that_someone_else_repaired_is_used_at_once() {
+        let (_folder, store) = version_1();
+        let path = store.own_file(FILE).expect("path");
+        let good = std::fs::read(&path).expect("read");
+        std::fs::write(&path, "not a ledger").expect("write");
+        let in_use = lock(&store, File::try_lock_shared).expect("lock");
+        std::thread::scope(|scope| {
+            let other = scope.spawn(|| Ledger::open(&store).expect("open"));
+            thread::sleep(Duration::from_millis(500));
+            assert!(!other.is_finished());
+            std::fs::write(&path, good).expect("write");
+            let ledger = other.join().expect("join");
+            assert_eq!(ledger.notice(), None);
+            assert_complete(&ledger);
+        });
+        drop(in_use);
         assert_eq!(files(&store), ["ledger.db"]);
     }
 
