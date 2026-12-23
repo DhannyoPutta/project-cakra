@@ -38,9 +38,14 @@ impl To {
         self.style().color256(173).apply_to(text)
     }
 
-    /// What matters most.
-    pub fn bold<T>(self, text: T) -> StyledObject<T> {
-        self.style().bold().apply_to(text)
+    /// Far too much.
+    pub fn red<T>(self, text: T) -> StyledObject<T> {
+        self.style().color256(203).apply_to(text)
+    }
+
+    /// Less work than it could be.
+    pub fn green<T>(self, text: T) -> StyledObject<T> {
+        self.style().color256(114).apply_to(text)
     }
 
     /// A rectangular label. Without colours, it gets brackets.

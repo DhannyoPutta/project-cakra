@@ -1,6 +1,7 @@
 //! The complexity score (D6, D14): how heavy work is with today's data, and what
 //! happens when the data grows. Only calculates, and looks at nothing.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -147,9 +148,11 @@ impl std::iter::Sum for Amount {
 /// What a part of the work is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
 pub enum Kind {
-    /// Going through data, or through every pair of rows.
+    /// Going through data.
     #[default]
     Through,
+    /// Going through every pair of rows.
+    Pairs,
     /// Taking a text file apart.
     TextFile,
     Sort,
@@ -215,6 +218,24 @@ impl Work {
         parts
             .map(|part| part.amount.times(part.growth.factor(part.rows, times)))
             .sum()
+    }
+
+    /// What most of the work is. Reading a text file counts as going through it.
+    pub fn mostly(&self) -> Option<Kind> {
+        let mut all: BTreeMap<Kind, Amount> = BTreeMap::new();
+        for part in &self.parts {
+            let kind = match part.kind {
+                Kind::TextFile => Kind::Through,
+                other => other,
+            };
+            let sum = all.entry(kind).or_default();
+            *sum = [*sum, part.amount].into_iter().sum();
+        }
+        let most = all
+            .into_iter()
+            .map(|(kind, amount)| (kind, amount.weight()));
+        let most = most.max_by(|one, other| one.1.total_cmp(&other.1))?;
+        (most.1 > 0.0).then_some(most.0)
     }
 
     pub fn growth(&self) -> Option<Growth> {

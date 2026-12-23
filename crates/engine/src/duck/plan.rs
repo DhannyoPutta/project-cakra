@@ -916,7 +916,7 @@ impl Reader<'_> {
     fn pairs(&mut self, pairs: f64, power: u32, rows: f64) {
         let (bytes, columns) = self.widest;
         self.plan.parts.push(Part {
-            kind: Kind::Through,
+            kind: Kind::Pairs,
             amount: Amount {
                 bytes: (pairs * bytes).min(MOST),
                 values: (pairs * columns).min(MOST),

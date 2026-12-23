@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use cakrawala_engine::approval::Approved;
-use cakrawala_engine::complexity::{Amount, Axis, Basis, Grade, Load, Open, Work};
+use cakrawala_engine::complexity::{self, Amount, Axis, Basis, Grade, Load, Open, Work};
 use cakrawala_engine::duck::Duck;
 use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::preflight::{self, Before, Now, Preflight, Unknown};
@@ -13,6 +13,7 @@ use cakrawala_engine::project::{Kind, Node, Project};
 use cakrawala_engine::recipe::{self, Data};
 use cakrawala_engine::status;
 use cakrawala_engine::store::Store;
+use console::StyledObject;
 
 use crate::show::{self, To, count, number, plain, short, size};
 use crate::{ask, engine, progress};
@@ -110,7 +111,17 @@ fn headline(load: &Load<'_>, to: To) -> String {
     if let Some(first) = grade.get_mut(..1) {
         first.make_ascii_uppercase();
     }
-    format!("{} {}", to.bold(grade), to.tag(&growth))
+    let grade = coloured(to, overall.grade, grade).bold();
+    format!("{grade} {}", to.tag(&growth))
+}
+
+/// Blue is usual, orange is a lot and red is far too much.
+fn coloured<T>(to: To, grade: Grade, text: T) -> StyledObject<T> {
+    match grade {
+        Grade::Light | Grade::Medium => to.blue(text),
+        Grade::Heavy => to.orange(text),
+        Grade::Extreme => to.red(text),
+    }
 }
 
 fn grade(axis: Axis) -> String {
@@ -120,7 +131,20 @@ fn grade(axis: Axis) -> String {
     }
 }
 
-/// How much there is, as the number that decides the grade.
+/// What most of the work of a step is.
+fn mostly(work: &Work) -> Option<&'static str> {
+    Some(match work.mostly()? {
+        complexity::Kind::Through | complexity::Kind::TextFile => "reading",
+        complexity::Kind::Pairs => "comparing rows",
+        complexity::Kind::Sort => "sorting",
+        complexity::Kind::Match => "matching rows",
+        complexity::Kind::Compute => "functions",
+        complexity::Kind::Save => "saving",
+    })
+}
+
+/// How much data there is, by its size or its values, whichever says more about
+/// the work.
 fn amount(amount: Amount) -> String {
     match amount.is_about_values() {
         true => format!("{} values", number(amount.values)),
@@ -195,6 +219,8 @@ fn weight_line(load: &Load<'_>) -> String {
         false if limits.iter().any(|(place, _)| *place == position) => '┼',
         false => '─',
     };
+    // The first place that is extreme.
+    let too_much = limits[2].0;
     let mut line = String::new();
     let mut between = String::new();
     for position in 0..width {
@@ -205,16 +231,25 @@ fn weight_line(load: &Load<'_>) -> String {
         }
         line += &TO.grey(std::mem::take(&mut between)).to_string();
         line += &match top == Some(position) {
+            _ if position >= too_much => TO.red(mark).to_string(),
             true => TO.orange(mark).to_string(),
-            false => mark.to_string(),
+            false => TO.blue(mark).to_string(),
         };
     }
     line += &TO.grey(between).to_string();
     let mut text = format!("  {}\n  {line}", TO.grey(words));
     if let Some(((name, _), top)) = heaviest.zip(top) {
-        text += &format!("\n  {:top$}{}", "", TO.orange(name));
+        text += &format!("\n  {:top$}{}", "", name_of_heaviest(name, load));
     }
     text
+}
+
+fn name_of_heaviest<'a>(name: &'a str, load: &Load<'_>) -> StyledObject<&'a str> {
+    let grade = load.heaviest().map(|(_, work)| work.amount().grade());
+    match grade {
+        Some(Grade::Extreme) => TO.red(name),
+        _ => TO.orange(name),
+    }
 }
 
 /// The heaviest step, and the one that grows fastest if that is another.
@@ -226,13 +261,16 @@ fn heaviest(load: &Load<'_>) -> String {
         let word = if work.rows == 1.0 { "row" } else { "rows" };
         let columns = count(work.columns, "column");
         let table = format!("{} {word} and {columns}", rows(work));
-        return format!("  Heaviest so far: {}, {table}.\n", TO.orange(name));
+        return format!(
+            "  Heaviest so far: {}, {table}.\n",
+            name_of_heaviest(name, load)
+        );
     }
     let share = format!("{:.0}%", load.share(work) * 100.0);
     let mut text = format!(
-        "  Heaviest: {}, {share} of the {} to go through.\n",
-        TO.orange(name),
-        amount(load.amount())
+        "  Heaviest: {}, {share} of the work{}.\n",
+        name_of_heaviest(name, load),
+        mostly(work).map_or(String::new(), |most| format!(", mostly {}", TO.blue(most)))
     );
     if let Some((fastest, other)) = load.fastest()
         && other.growth() > work.growth()
@@ -334,10 +372,15 @@ fn if_run_now(found: &Preflight<'_>, now: &Now<'_>) -> Option<String> {
     let (skipped, done): (Vec<&str>, Vec<&str>) = rest.partition(|name| now.skipped.contains(name));
     let mut text = match now.runs.is_empty() {
         _ if done.len() + skipped.len() == 0 => return None,
-        true => "nothing to do.".to_owned(),
+        true => TO.green("nothing to do.").to_string(),
         false => {
-            let load = found.load_of(&|step| now.runs.contains(step));
-            format!("{}.", TO.bold(grade(load.overall())))
+            let left = found.load_of(&|step| now.runs.contains(step)).overall();
+            let text = grade(left);
+            let text = match left.grade < found.load().overall().grade {
+                true => TO.green(text),
+                false => coloured(TO, left.grade, text),
+            };
+            format!("{}.", text.bold())
         }
     };
     if done.len() == all {
@@ -352,29 +395,25 @@ fn if_run_now(found: &Preflight<'_>, now: &Now<'_>) -> Option<String> {
 }
 
 fn table(found: &Preflight<'_>, load: &Load<'_>) -> String {
-    const HEAD: [&str; 7] = [
+    const HEAD: [&str; 9] = [
         "step",
         "weight",
         "rows",
         "columns",
-        "to go through",
+        "data",
+        "work",
+        "mostly",
         "twice the data",
         "growth",
     ];
     let row = |(name, work): &(&str, Result<Work, Unknown>)| {
         let none = || "-".to_owned();
         let Ok(work) = work else {
-            let unknown = ["not known".to_owned(), none(), none(), none(), none()];
-            let [weight, rows, columns, through, doubled] = unknown;
-            return [
-                (*name).to_owned(),
-                weight,
-                rows,
-                columns,
-                through,
-                doubled,
-                "unknown".to_owned(),
-            ];
+            let mut cells = std::array::from_fn(|_| none());
+            cells[0] = (*name).to_owned();
+            cells[1] = "not known".to_owned();
+            cells[8] = "unknown".to_owned();
+            return cells;
         };
         let doubled = work
             .when_doubled()
@@ -389,11 +428,13 @@ fn table(found: &Preflight<'_>, load: &Load<'_>) -> String {
             rows(work),
             work.columns.to_string(),
             amount(work.amount()),
+            size(work.amount().weight() as u64),
+            mostly(work).map_or_else(none, str::to_owned),
             doubled,
             growth.unwrap_or_else(|| "unknown".to_owned()),
         ]
     };
-    let rows: Vec<[String; 7]> = found.steps.iter().map(row).collect();
+    let rows: Vec<[String; 9]> = found.steps.iter().map(row).collect();
     let width = |column: usize| {
         let cells = rows.iter().map(|row| row[column].chars().count());
         cells.max().unwrap_or(0).max(HEAD[column].len())
@@ -407,13 +448,17 @@ fn table(found: &Preflight<'_>, load: &Load<'_>) -> String {
         .map(|(cell, width)| format!("{cell:<width$}"))
         .collect();
     let mut text = format!("  {}\n", TO.grey(head.join("  ").trim_end()));
-    for row in &rows {
+    for (row, (_, work)) in rows.iter().zip(&found.steps) {
+        let grade = work.as_ref().ok().map(|work| work.amount().grade());
         text.push_str("  ");
         for (column, cell) in row.iter().enumerate() {
             let space = " ".repeat(widths[column] - cell.chars().count() + 2);
             text += &match column {
-                0 if heaviest == Some(cell) => format!("{}{space}", TO.orange(cell)),
-                6 => TO.tag(cell),
+                0 if heaviest == Some(cell) => {
+                    format!("{}{space}", name_of_heaviest(cell, load))
+                }
+                1 if let Some(grade) = grade => format!("{}{space}", coloured(TO, grade, cell)),
+                8 => TO.tag(cell),
                 _ => format!("{cell}{space}"),
             };
         }
@@ -423,10 +468,13 @@ fn table(found: &Preflight<'_>, load: &Load<'_>) -> String {
         .steps
         .iter()
         .filter_map(|(_, work)| work.as_ref().ok());
+    if !load.known.is_empty() {
+        text += "\n  work: takes about as long as reading this much data.\n";
+    }
     text += match known.map(|work| work.basis).max() {
-        Some(Basis::Sampled) => "\n  ~ is an estimate.\n",
+        Some(Basis::Sampled) => "  ~ is an estimate.\n",
         Some(Basis::Guessed) => {
-            "\n  ~ is an estimate. It can be far off for a result that is not there yet.\n"
+            "  ~ is an estimate. It can be far off for a result that is not there yet.\n"
         }
         _ => "",
     };
@@ -442,9 +490,14 @@ fn axes(found: &Preflight<'_>, load: &Load<'_>) -> String {
     let all = found.steps.len();
     let total = load.amount();
     let mut data = format!(
-        "{} to go through, {} values",
-        size(total.bytes as u64),
-        number(total.values)
+        "{}, for {}{}",
+        size(total.weight() as u64),
+        amount(total),
+        if total.is_about_values() {
+            ""
+        } else {
+            " of data"
+        }
     );
     if load.unknown > 0 {
         data = format!("{data}, and {} not known", count(load.unknown, "step"));
@@ -465,7 +518,7 @@ fn axes(found: &Preflight<'_>, load: &Load<'_>) -> String {
     );
     let money = format!("nothing that costs money{known}");
     let axes = [
-        ("data", load.data(), data),
+        ("work", load.data(), data),
         ("structure", load.structure(), chain),
         ("external", load.external(), external),
         ("money", load.money(), money),
@@ -476,7 +529,7 @@ fn axes(found: &Preflight<'_>, load: &Load<'_>) -> String {
     let lines = axes.into_iter().map(|(name, axis, why)| {
         let text = format!("{:<width$}", grade(axis));
         let text = match axis.grade == worst && worst > Grade::Light {
-            true => TO.bold(text).to_string(),
+            true => coloured(TO, axis.grade, text).bold().to_string(),
             false => text,
         };
         format!("  {name:<9}  {text}  {why}")

@@ -851,19 +851,20 @@ fn it_shows_the_grade_the_growth_and_the_heaviest_step() {
         "demo\n\
          \n  Light [O(n²)]\n\
          \n  light                   medium  heavy   extreme\
-         \n  ●───────●───────────────┼───────┼───────┼───────\
-         \n          similar\n\
-         \n  Heaviest: similar, 99% of the 52 kB to go through.\n\
+         \n  ──●─────────●───────────┼───────┼───────┼───────\
+         \n              similar\n\
+         \n  Heaviest: similar, 100% of the work, mostly saving.\n\
          \nEvery step: cakrawala preflight --all\n"
     );
     assert_eq!(
         ask(&demo, &["preflight", "--all"]),
         "demo\n\
          \n  Light [O(n²)]\n\
-         \n  step     weight  rows  columns  to go through  twice the data    growth\
-         \n  similar  light   100   1        51 kB          4 times the work  [O(n²)]\
-         \n  towns    light   100   1        500 B          2 times the work  [O(n)]\n\
-         \n  data       light  52 kB to go through, 10,300 values\
+         \n  step     weight  rows  columns  data   work    mostly   twice the data    growth\
+         \n  similar  light   100   1        51 kB  1.4 MB  saving   4 times the work  [O(n²)]\
+         \n  towns    light   100   1        500 B  4.9 kB  reading  2 times the work  [O(n)]\n\
+         \n  work: takes about as long as reading this much data.\n\
+         \n  work       light  1.4 MB, for 52 kB of data\
          \n  structure  light  2 steps, the longest chain is 1\
          \n  external   light  no web files or outside services\
          \n  money      light  nothing that costs money\n"
