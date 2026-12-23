@@ -129,6 +129,15 @@ fn only_what_the_result_needs_runs() {
 }
 
 #[test]
+fn a_value_is_printed_as_a_line() {
+    let step = script("printf hi", "[Console]::Write('hi')");
+    let nodes = format!("[nodes.a]\nrun = [{}]\ngives = \"value\"\n", step.run);
+    let demo = Demo::new(&nodes, &[step.file]);
+    let ended = cakrawala(&demo, &["run", "--out", "a"], "", true);
+    assert_eq!(ended.output, "hi\n", "{}", ended.errors);
+}
+
+#[test]
 fn a_wrong_in_or_out_is_reported_before_anything_runs() {
     let demo = taxi();
     for (arguments, expected) in [

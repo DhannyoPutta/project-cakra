@@ -371,8 +371,14 @@ fn copy_folder(from: &Path, to: &Path) -> io::Result<()> {
 
 fn print(name: &str, result: &Exported) -> Result<(), String> {
     let written = || -> io::Result<bool> {
-        let mut file = File::open(&result.path)?;
         let mut output = io::stdout().lock();
+        if result.kind == Type::Value {
+            // A line, whether or not the program ended it.
+            let text = std::fs::read_to_string(&result.path)?;
+            writeln!(output, "{}", text.trim_end())?;
+            return output.flush().map(|()| true);
+        }
+        let mut file = File::open(&result.path)?;
         if output.is_terminal() {
             let mut start = Vec::new();
             (&mut file).take(8192).read_to_end(&mut start)?;
