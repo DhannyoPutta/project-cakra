@@ -34,6 +34,7 @@ pub mod span;
 mod sql;
 pub mod status;
 pub mod store;
+mod usage;
 pub mod wallet;
 
 pub use problem::Problem;

@@ -21,7 +21,7 @@ use super::kind;
 use super::{Answer, Line, Reply, Request};
 use crate::choice;
 use crate::flow::MOST;
-use crate::limits::Over;
+use crate::limits::{Limits, Over};
 use crate::recipe::is_remote;
 use crate::run::{Failure, Format, Job, JobInput, Source};
 
@@ -86,7 +86,7 @@ fn run(jobs: &[Job]) {
         // With several, nobody knows whose mistake it is. Without an answer,
         // the engine runs each of them alone.
         Err(_) if jobs.len() > 1 => return,
-        Err(failure) => return tell(0, Err(failure)),
+        Err(failure) => return tell(0, Err(as_limit(failure, &jobs[0].limits))),
     };
     let at_once = prepared.len().min(MOST);
     let waiting = Mutex::new(prepared.into_iter().enumerate());
@@ -106,6 +106,8 @@ fn run(jobs: &[Job]) {
 /// A job for which only its SQL still has to run.
 struct Prepared<'a> {
     job: &'a Job,
+    /// Those that hold here.
+    limits: Limits,
     /// A connection of its own to the same DuckDB. It works in a database of
     /// its own, because two jobs can use the same names.
     duckdb: Connection,
@@ -151,6 +153,7 @@ fn prepare(jobs: &[Job]) -> Result<Vec<Prepared<'_>>, Failure> {
         }
         prepared.push(Prepared {
             job,
+            limits: job.limits,
             duckdb: own,
             script,
             output,
@@ -173,6 +176,20 @@ fn prepare(jobs: &[Job]) -> Result<Vec<Prepared<'_>>, Failure> {
             // Alone, DuckDB takes 80%.
             let percent = (80 / job.sharing).max(1);
             duckdb.execute_batch(&format!("SET memory_limit = '{percent}%';"))?;
+        }
+        if let Some(limit) = job.limits.memory
+            && limit.most < memory(&duckdb)?
+        {
+            duckdb.execute_batch(&format!("SET memory_limit = '{} B';", limit.most))?;
+        } else if let Some(prepared) = prepared.first_mut() {
+            // What this computer has is less, and not a limit of anybody.
+            prepared.limits.memory = None;
+        }
+        if let Some(limit) = job.limits.disk {
+            duckdb.execute_batch(&format!(
+                "SET max_temp_directory_size = '{} B';",
+                limit.most
+            ))?;
         }
         fs::create_dir_all(&job.spill).map_err(|error| Failure::new(error.to_string()))?;
         let spill = quote(&job.spill.to_string_lossy());
@@ -215,7 +232,7 @@ pub(super) fn check_saved(duckdb: &Connection, database: &str) -> Result<(), Fai
 
 impl Prepared<'_> {
     fn run(self) -> Result<(), Failure> {
-        let time = self.job.limits.time;
+        let time = self.limits.time;
         let clock = time.map(|limit| (limit, Clock::start(limit.most, &self.duckdb)));
         let done = self.work();
         let over = clock.and_then(|(limit, clock)| clock.end().then_some(Over::Time(limit)));
@@ -229,7 +246,8 @@ impl Prepared<'_> {
         };
         match (done, over) {
             (Err(_), Some(over)) => Err(Failure::over(over)),
-            (done, _) => done.and(closed.map_err(Failure::from)),
+            (Err(failure), None) => Err(as_limit(failure, &self.limits)),
+            (Ok(()), _) => closed.map_err(|failure| as_limit(failure.into(), &self.limits)),
         }
     }
 
@@ -239,6 +257,7 @@ impl Prepared<'_> {
             duckdb,
             script,
             output,
+            ..
         } = self;
         let everything = format!("FROM {JOB}.{RESULT}");
         let options = match job.format {
@@ -270,6 +289,39 @@ impl Prepared<'_> {
         ))?;
         Ok(())
     }
+}
+
+/// DuckDB calls both the memory and the temporary files its memory. When it runs
+/// out while it saves, the reason comes after another error.
+fn as_limit(failure: Failure, limits: &Limits) -> Failure {
+    let message = &failure.message;
+    let is_out = message.to_lowercase().starts_with("out of memory error")
+        || (message.starts_with("IO error: Checkpoint failed")
+            && message.contains("could not allocate block of size"));
+    let over = match is_out {
+        false => None,
+        true if message.contains("max_temp_directory_size") => limits.disk.map(Over::Disk),
+        true => limits.memory.map(Over::Memory),
+    };
+    over.map_or(failure, Failure::over)
+}
+
+/// How much memory DuckDB would take, in bytes.
+fn memory(duckdb: &Connection) -> Result<u64, Failure> {
+    let sql = "SELECT current_setting('memory_limit')";
+    let text: String = duckdb.query_row(sql, [], |row| row.get(0))?;
+    let units = [
+        ("KiB", 10),
+        ("MiB", 20),
+        ("GiB", 30),
+        ("TiB", 40),
+        ("PiB", 50),
+    ];
+    let bytes = text.split_once(' ').and_then(|(number, unit)| {
+        let (_, power) = units.iter().find(|(name, _)| *name == unit)?;
+        Some((number.parse::<f64>().ok()? * f64::from(2_u32).powi(*power)) as u64)
+    });
+    bytes.ok_or_else(|| Failure::new(format!("DuckDB takes {text} of memory")))
 }
 
 /// Interrupts a connection when its time is over. DuckDB has a setting for this
@@ -744,6 +796,7 @@ impl From<duckdb::Error> for Failure {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::limits::SetBy;
 
     /// DuckDB adds its folder for temporary files to the ones it may use.
     #[test]
@@ -767,6 +820,33 @@ mod tests {
                 .query_row(&sql, [], |row| row.get(0))
                 .expect("the setting");
             assert!(!is_on, "{setting}");
+        }
+    }
+
+    /// Which of these texts comes depends on the moment DuckDB looks, so no
+    /// query gives each of them every time. The texts of DuckDB 2.0.1, some cut short.
+    #[test]
+    fn running_out_names_the_limit_that_was_passed() {
+        let limits = Limits::new(SetBy::Project, None, Some(1), Some(2));
+        let while_saving = "IO error: Checkpoint failed for database \"output 0\". The database \
+            has been invalidated. Original error: could not allocate block of size 16.0 KiB \
+            (21.9 KiB/1 byte used)";
+        let memory = limits.memory.map(Over::Memory);
+        let disk = limits.disk.map(Over::Disk);
+        for (text, over) in [
+            (while_saving, memory),
+            ("Out of Memory Error: could not allocate block", memory),
+            (
+                "Out of Memory Error: This limit was set by the 'max_temp_directory_size' setting.",
+                disk,
+            ),
+            ("IO error: Checkpoint failed for another reason", None),
+            ("Conversion Error: 'out of memory error' is no number", None),
+        ] {
+            let of = |limits| as_limit(Failure::new(text), limits).message;
+            let expected = over.map_or(text.to_owned(), |over| over.to_string());
+            assert_eq!(of(&limits), expected);
+            assert_eq!(of(&Limits::default()), text, "not a limit of ours");
         }
     }
 }

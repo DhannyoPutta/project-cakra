@@ -13,7 +13,10 @@ use cakrawala_engine::project;
 use cakrawala_engine::recipe::Data;
 use cakrawala_engine::run::{Context, Engine, Failure, Job};
 
-use common::{Demo, Ended, KEEP_GOING, Script, approved, cakrawala, duck, lines, results, script};
+use common::{
+    Demo, Ended, KEEP_GOING, Script, approved, cakrawala, duck, lines, results, script,
+    serve_and_count,
+};
 
 const ENDLESS: &str =
     "SELECT count(*) AS n FROM range(10000000) a, range(10000000) b WHERE hash(a, b) = 1";
@@ -202,4 +205,99 @@ fn a_file_that_failed_is_named_next_to_the_limit() {
     );
     assert!(ended.errors.contains(&message), "{}", ended.errors);
     assert!(ended.errors.contains("\n  broken\n"), "{}", ended.errors);
+}
+
+const BIG_SORT: &str = "SELECT hash(i) AS h, i::VARCHAR AS s FROM range(60000000) t(i) ORDER BY h";
+/// Has to be in memory as a whole.
+const BIG_LIST: &str = "SELECT length(list(i ORDER BY hash(i))) AS n FROM range(100000000) t(i)";
+const BIG_RESULT: &str = "SELECT i, hash(i) AS h FROM range(2000000000) t(i)";
+
+/// One step `x` with this query and these limits, and what it says at the end.
+fn query(sql: &str, limits: &str) -> (Demo, Ended) {
+    let demo = Demo::new(
+        &format!("[nodes.x]\ncode = \"x.sql\"\nlimits = {{ {limits} }}\n"),
+        &[("x.sql", sql)],
+    );
+    let ended = run(&demo);
+    (demo, ended)
+}
+
+#[test]
+fn a_query_stays_under_its_memory_and_disk() {
+    let memory = "it needed more than the limit of 200 MB of memory in cakrawala.toml.";
+    let disk = "it wrote more to disk than the limit of 300 MB in cakrawala.toml.";
+    for (sql, limits, expected) in [
+        (BIG_SORT, "memory = \"200 MB\", disk = \"300 MB\"", disk),
+        (BIG_LIST, "memory = \"200 MB\"", memory),
+        (BIG_RESULT, "disk = \"300 MB\"", disk),
+    ] {
+        let (demo, ended) = query(sql, limits);
+        let message = format!("\nx: {expected} Its unfinished result was deleted.\n");
+        assert!(
+            ended.errors.contains(&message),
+            "{limits}: {}",
+            ended.errors
+        );
+        assert_eq!((ended.code, results(&demo)), (Some(1), 0));
+    }
+    // DuckDB first moves data to disk, so little memory is enough.
+    let (_, ended) = query(
+        "SELECT count(*) AS n FROM (SELECT DISTINCT hash(i) FROM range(5000000) t(i))",
+        "memory = \"200 MB\", disk = \"2 GB\"",
+    );
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+}
+
+/// It can be written faster than anybody looks at it.
+#[test]
+fn a_result_that_is_too_large_at_the_end_is_not_kept() {
+    let (demo, ended) = query(
+        "SELECT hash(i) AS h FROM range(100000) t(i)",
+        "disk = \"100 kB\"",
+    );
+    assert!(
+        ended.errors.contains("the limit of 100 kB"),
+        "{}",
+        ended.errors
+    );
+    assert_eq!(results(&demo), 0);
+}
+
+/// Steps that read the same remote file are in one DuckDB, and that has one
+/// limit for its memory.
+#[test]
+fn a_step_with_a_limit_for_memory_has_a_duckdb_of_its_own() {
+    for (limits, times) in [
+        ("limits = { time = \"1 h\" }", 1),
+        ("limits = { memory = \"200 MB\" }", 2),
+        ("limits = { disk = \"200 MB\" }", 2),
+    ] {
+        let (address, _, sent) = serve_and_count(|_| "ETag: \"1\"\r\n".to_owned());
+        let demo = Demo::new(
+            &format!(
+                "[nodes.t]\ndata = \"{address}\"\n\
+                 [nodes.a]\ncode = \"a.sql\"\ninputs = [\"t\"]\n{limits}\n\
+                 [nodes.b]\ncode = \"a.sql\"\ninputs = [\"t\"]\n"
+            ),
+            &[("a.sql", "FROM t")],
+        );
+        let before = sent.load(Ordering::Relaxed);
+        let project = project::load(demo.folder.path()).expect("a valid project");
+        let engine = duck();
+        let data = Data::look(&project, &demo.store, &engine, &approved(), &KEEP_GOING);
+        let context = Context {
+            project: &project,
+            data: &data,
+            store: &demo.store,
+            engine: &engine,
+            stop: &KEEP_GOING,
+        };
+        let plan = Plan::new(&project, &data, &[]);
+        let mut ledger = Ledger::open(&demo.store).expect("ledger");
+        let report = flow::run(&context, &plan, &mut ledger, |_| {});
+        let is_done = |end: &End| matches!(end, End::Done(_));
+        assert!(report.ends.values().all(is_done), "{:?}", report.ends);
+        let sent = sent.load(Ordering::Relaxed) - before;
+        assert_eq!(sent, times, "{limits}");
+    }
 }

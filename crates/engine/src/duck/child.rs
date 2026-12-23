@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -15,6 +15,7 @@ use crate::complexity::Work;
 use crate::limits::Over;
 use crate::minder;
 use crate::run::{Engine, Failure, Job, Step};
+use crate::usage::{LOOK_AT_DISK, on_disk};
 
 /// The only environment variables a worker gets, so passwords and tokens that
 /// happen to be set stay out of it.
@@ -115,7 +116,12 @@ impl Engine for Duck {
             // One that was ended by us can still have sent another answer.
             result.get_or_insert(reply.map(|_| ()));
         });
-        result.unwrap_or(Err(ended))
+        result.unwrap_or(Err(ended))?;
+        // It can grow fast between the last look and the end.
+        match too_large(job) {
+            Some(over) => Err(Failure::over(over)),
+            None => Ok(()),
+        }
     }
 
     fn run_together(
@@ -208,11 +214,9 @@ fn can_come_from_others(failure: &Failure) -> bool {
 /// Deletes what an attempt left behind. DuckDB would go on with the result, and
 /// what did not fit in memory can fill the disk.
 fn forget(job: &Job) -> io::Result<()> {
-    let mut log = job.output.clone().into_os_string();
-    log.push(".wal");
     let deleted = [
         fs::remove_file(&job.output),
-        fs::remove_file(log),
+        fs::remove_file(log_of(&job.output)),
         fs::remove_dir_all(&job.spill),
     ];
     let is_real = |error: &io::Error| error.kind() != io::ErrorKind::NotFound;
@@ -222,20 +226,39 @@ fn forget(job: &Job) -> io::Result<()> {
     }
 }
 
-/// Since when each job of a request is running, as far as its time is limited.
-struct Clocks<'a> {
-    jobs: &'a [Job],
-    started: Vec<Option<Instant>>,
+/// Where DuckDB writes first.
+fn log_of(output: &Path) -> PathBuf {
+    let mut log = output.to_owned().into_os_string();
+    log.push(".wal");
+    log.into()
 }
 
-impl<'a> Clocks<'a> {
+/// The limit for the disk, if a job wrote more than that.
+fn too_large(job: &Job) -> Option<Over> {
+    let limit = job.limits.disk?;
+    let places = [&job.output, &log_of(&job.output), &job.spill];
+    let bytes: u64 = places.into_iter().map(|place| on_disk(place)).sum();
+    (bytes > limit.most).then_some(Over::Disk(limit))
+}
+
+/// The jobs of a request that are running, and since when.
+struct Running<'a> {
+    jobs: &'a [Job],
+    started: Vec<Option<Instant>>,
+    looked_at_disk: Instant,
+}
+
+impl<'a> Running<'a> {
     fn new(request: &'a Request) -> Self {
         let jobs = match request {
             Request::Run(jobs) => &jobs[..],
             _ => &[],
         };
-        let started = vec![None; jobs.len()];
-        Self { jobs, started }
+        Self {
+            jobs,
+            started: vec![None; jobs.len()],
+            looked_at_disk: Instant::now(),
+        }
     }
 
     fn set(&mut self, job: usize, started: Option<Instant>) {
@@ -244,13 +267,21 @@ impl<'a> Clocks<'a> {
         }
     }
 
-    /// The jobs that should have ended by themselves.
-    fn overdue(&self) -> Vec<(usize, Over)> {
+    /// The jobs that went over a limit and did not end by themselves.
+    fn over(&mut self) -> Vec<(usize, Over)> {
+        let look_at_disk = self.looked_at_disk.elapsed() > LOOK_AT_DISK;
+        if look_at_disk {
+            self.looked_at_disk = Instant::now();
+        }
         let jobs = self.jobs.iter().zip(&self.started).enumerate();
         let over = jobs.filter_map(|(index, (job, started))| {
-            let limit = job.limits.time?;
-            let is_over = started.as_ref()?.elapsed() > limit.most.saturating_add(GRACE);
-            is_over.then_some((index, Over::Time(limit)))
+            let started = started.as_ref()?;
+            let limit = job.limits.time;
+            let time = limit
+                .filter(|limit| started.elapsed() > limit.most.saturating_add(GRACE))
+                .map(Over::Time);
+            let disk = || look_at_disk.then(|| too_large(job)).flatten();
+            Some((index, time.or_else(disk)?))
         });
         over.collect()
     }
@@ -284,18 +315,18 @@ fn talk(
     // If the worker died at once, its exit status says more than this error.
     let _ = input.write_all(&line);
 
-    let mut clocks = Clocks::new(request);
+    let mut running = Running::new(request);
     loop {
         match answers.recv_timeout(PAUSE) {
-            Ok(Line::Started(job)) => clocks.set(job, Some(Instant::now())),
+            Ok(Line::Started(job)) => running.set(job, Some(Instant::now())),
             Ok(Line::Ended(Answer { job, reply })) => {
-                clocks.set(job, None);
+                running.set(job, None);
                 tell(job, reply);
             }
             Err(RecvTimeoutError::Timeout) => {
-                for (job, over) in clocks.overdue() {
+                for (job, over) in running.over() {
                     // Others in this process get another one.
-                    clocks.set(job, None);
+                    running.set(job, None);
                     tell(job, Err(Failure::over(over)));
                     child.kill()?;
                 }

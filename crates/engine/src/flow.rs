@@ -242,7 +242,12 @@ pub fn run(
                             now,
                             watch: Arc::clone(&watch),
                         };
-                        let files = run::remote_files(context.project, context.data, &member.now);
+                        let limits = &member.now.limits;
+                        // Only a whole process has a limit for memory or disk.
+                        let files = match limits.memory.is_some() || limits.disk.is_some() {
+                            true => BTreeSet::new(),
+                            false => run::remote_files(context.project, context.data, &member.now),
+                        };
                         if !join(&mut groups, member, files, &mut free) {
                             index += 1;
                             continue;
