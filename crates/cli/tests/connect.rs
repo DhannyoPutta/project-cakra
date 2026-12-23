@@ -17,7 +17,6 @@ fn a_project_without_a_database_has_nothing_to_connect() {
 
 const SHOP: &str = "[connections.shop]\ntype = \"postgres\"\n";
 
-#[ignore = "the project file has no connections yet"]
 #[test]
 fn without_a_terminal_nobody_is_asked() {
     let demo = Demo::new(SHOP, &[]);
@@ -30,7 +29,6 @@ fn without_a_terminal_nobody_is_asked() {
 
 /// Nothing listens at this address, so signing in fails.
 #[cfg(unix)]
-#[ignore = "the project file has no connections yet"]
 #[test]
 fn a_terminal_never_shows_the_password() {
     use std::io::{Read, Write};

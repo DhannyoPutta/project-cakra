@@ -1172,8 +1172,9 @@ fn a_choice_can_lead_to_a_database_and_come_from_one() {
     );
 }
 
+/// Every query has a limit of its own.
 #[test]
-fn branches_of_a_choice_do_not_add_up() {
+fn many_queries_can_read_the_same_step() {
     let reads = |times: usize| vec!["SELECT n FROM a"; times].join(" UNION ALL ");
     let try_it = |more: usize| {
         let nodes = [
@@ -1195,8 +1196,8 @@ fn branches_of_a_choice_do_not_add_up() {
         ];
         load(&nodes, &files).map(|_| ())
     };
-    assert_eq!(try_it(5), Ok(()));
-    let found = try_it(6).expect_err("11 times");
+    assert_eq!(try_it(10), Ok(()));
+    let found = try_it(11).expect_err("11 times");
     assert!(found[0].contains("more than 10 times"), "{found:?}");
 }
 
@@ -1224,7 +1225,7 @@ fn a_database_does_not_get_endless_queries() {
         ]
     );
     chain(4, 2).expect("8 times");
-    let doubled = "the database `shop` would do the work of node `s5` more than 10 times, because nothing can be saved there: read it fewer times, or do the later steps without `connection`";
+    let doubled = "the database `shop` would do the work of node `s5` more than 10 times in one query, because nothing can be saved there: read it fewer times, or do the later steps without `connection`";
     let found = chain(10, 2).expect_err("too often");
     assert_eq!(found, [format!("cakrawala.toml:25: {doubled}")]);
 }
