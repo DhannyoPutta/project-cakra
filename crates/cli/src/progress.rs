@@ -2,13 +2,18 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-use cakrawala_engine::approval::visible;
+use cakrawala_engine::approval::{Approved, visible};
 use cakrawala_engine::choice::{Answer, Said};
+use cakrawala_engine::duck::Duck;
 use cakrawala_engine::flow::{End, Event, Plan};
 use cakrawala_engine::progress as engine;
 use cakrawala_engine::progress::Count;
+use cakrawala_engine::project::Project;
+use cakrawala_engine::recipe::Data;
+use cakrawala_engine::store::Store;
 use console::{Term, truncate_str};
 
 use crate::show::{self, To, plain, seconds, size};
@@ -199,12 +204,27 @@ fn running(seconds: u64, progress: &engine::Progress) -> String {
     format!("{seconds:>3} s  {}", TO.grey(more))
 }
 
-/// Shows how far reading the data is, before the first step starts. Only what
-/// takes a while is shown, so usually nothing is.
-pub struct Reading<'a> {
+/// Looks at all data, and shows how far that is. Only what takes a while is
+/// shown, so usually nothing is. `title` is what the line has already, if
+/// anything. It is there again at the end.
+pub fn look(
+    project: &Project,
+    store: &Store,
+    engine: &Duck,
+    approved: &Approved,
+    stop: &AtomicBool,
+    title: Option<&str>,
+) -> Data {
+    let mut reading = Reading::new(title);
+    let tell = &mut |location: &str, count: &Count| reading.tell(location, count);
+    let data = Data::look_and_tell(project, store, engine, approved, stop, tell);
+    reading.end();
+    data
+}
+
+struct Reading<'a> {
     term: Term,
-    /// What is in the line above already.
-    title: &'a str,
+    title: Option<&'a str>,
     since: Instant,
     is_shown: bool,
 }
@@ -213,7 +233,7 @@ pub struct Reading<'a> {
 const QUICK: Duration = Duration::from_millis(500);
 
 impl<'a> Reading<'a> {
-    pub fn new(title: &'a str) -> Self {
+    fn new(title: Option<&'a str>) -> Self {
         Self {
             term: Term::stderr(),
             title,
@@ -222,7 +242,7 @@ impl<'a> Reading<'a> {
         }
     }
 
-    pub fn tell(&mut self, location: &str, count: &Count) {
+    fn tell(&mut self, location: &str, count: &Count) {
         if !self.term.features().is_attended() || self.since.elapsed() < QUICK {
             return;
         }
@@ -234,18 +254,22 @@ impl<'a> Reading<'a> {
             show::progress(count, TO)
         );
         let line = truncate_str(&line, usize::from(self.term.size().1), "…").into_owned();
-        let start = if self.is_shown { "" } else { "\n\n" };
+        let start = match self.title {
+            Some(_) if !self.is_shown => "\n\n",
+            _ => "",
+        };
         let _ = self
             .term
             .write_str(&format!("{start}\x1b[?7l\r{line}\x1b[K\x1b[?7h"));
         self.is_shown = true;
     }
 
-    /// Takes the line away again. The next text comes right after the title.
-    pub fn end(self) {
+    /// Takes the line away again.
+    fn end(self) {
         if self.is_shown {
-            let title = self.title;
-            let _ = self.term.write_str(&format!("\r\x1b[K\x1b[2A{title}"));
+            let back = self.title.map(|title| format!("\x1b[2A{title}"));
+            let back = back.unwrap_or_default();
+            let _ = self.term.write_str(&format!("\r\x1b[K{back}"));
         }
     }
 }

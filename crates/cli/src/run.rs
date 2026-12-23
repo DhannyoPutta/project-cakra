@@ -15,12 +15,11 @@ use cakrawala_engine::export::{Exported, export};
 use cakrawala_engine::flow::{self, End, Plan, Report};
 use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::project::{self, Kind, Project, Replaced};
-use cakrawala_engine::recipe::Data;
 use cakrawala_engine::run::Context;
 use cakrawala_engine::store::{Draft, Store};
 
 use crate::preflight;
-use crate::progress::{self, Progress, Reading};
+use crate::progress::{self, Progress};
 use crate::show::{self, To, plain};
 use crate::{ask, engine};
 
@@ -130,16 +129,7 @@ fn run(options: &Options) -> Result<ExitCode, String> {
     let title = visible(&project.name);
     eprint!("{title}");
     let clock = Instant::now();
-    let mut reading = Reading::new(&title);
-    let data = Data::look_and_tell(
-        &project,
-        &store,
-        &engine,
-        &approved,
-        &STOP,
-        &mut |location, count| reading.tell(location, count),
-    );
-    reading.end();
+    let data = progress::look(&project, &store, &engine, &approved, &STOP, Some(&title));
     let grade = preflight::on_one_line(&project, &approved, &data, &store, &engine, &STOP);
     eprintln!("{grade}\n");
     let plan = Plan::new(&project, &data, &targets);

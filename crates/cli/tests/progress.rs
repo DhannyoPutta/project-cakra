@@ -203,6 +203,11 @@ fn reading_the_data_says_how_far_it_is_and_can_be_stopped() {
 /// Runs the project in a terminal and returns everything that arrived there.
 #[cfg(unix)]
 fn terminal(demo: &Demo) -> String {
+    terminal_for(demo, "run")
+}
+
+#[cfg(unix)]
+fn terminal_for(demo: &Demo, word: &str) -> String {
     use std::io::Read;
     let size = nix::pty::Winsize {
         ws_row: 24,
@@ -211,7 +216,7 @@ fn terminal(demo: &Demo) -> String {
         ws_ypixel: 0,
     };
     let pair = nix::pty::openpty(Some(&size), None).expect("a terminal");
-    let mut child = common::command(demo, &["run"], true)
+    let mut child = common::command(demo, &[word], true)
         .env("TERM", "xterm-256color")
         .env_remove("NO_COLOR")
         .stdin(std::process::Stdio::null())
@@ -272,6 +277,31 @@ fn a_terminal_shows_how_far_reading_the_data_is() {
     assert!(plain.contains(" of 2 GB "), "{plain}");
     // The line is gone, and the title is there again.
     assert!(screen.contains("\r\u{1b}[K\u{1b}[2Ademo"), "{plain}");
+}
+
+#[cfg(unix)]
+#[test]
+fn other_commands_show_how_far_reading_is_too() {
+    let demo = Demo::new(
+        "[nodes.big]\ndata = \"big.csv\"\n[nodes.x]\nrun = [\"echo\", \"hi\"]\ngives = \"txt\"\n",
+        &[("big.csv", "a\n1\n")],
+    );
+    // Without an earlier run, `preflight` has no reason to read the data.
+    assert_eq!(cakrawala(&demo, &["run"], "", true).code, Some(0));
+    let file = std::fs::File::options()
+        .write(true)
+        .open(demo.folder.path().join("big.csv"))
+        .expect("open");
+    for (extra, word) in ["status", "preflight", "clear"].into_iter().enumerate() {
+        // Otherwise it is known already.
+        file.set_len(2_000_000_000 + extra as u64).expect("grow");
+        let screen = terminal_for(&demo, word);
+        let shown = console::strip_ansi_codes(&screen);
+        assert!(shown.contains(" reading big.csv  "), "{word}: {shown}");
+        assert!(screen.starts_with("\u{1b}[?7l\r"), "{word}: {screen:?}");
+        // Nothing of it is left.
+        assert!(screen.ends_with("\r\u{1b}[K"), "{word}: {screen:?}");
+    }
 }
 
 #[cfg(unix)]

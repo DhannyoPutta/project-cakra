@@ -15,7 +15,7 @@ use cakrawala_engine::status;
 use cakrawala_engine::store::Store;
 
 use crate::show::{self, To, count, number, plain, short, size};
-use crate::{ask, engine};
+use crate::{ask, engine, progress};
 
 const TO: To = To::Output;
 
@@ -41,7 +41,7 @@ pub fn preflight(folder: &Path, project: &Project, all: bool) -> Result<String, 
         let found = preflight::look(project, approved.as_ref(), None, &engine, &never);
         return Ok(text(folder, project, &found, None, all));
     };
-    let data = Data::look(project, &store, &engine, known, &never);
+    let data = progress::look(project, &store, &engine, known, &never, None);
     let recipes = recipe::recipes(project, &data, &store).map_err(problem)?;
     let before = Before {
         recipes: &recipes,

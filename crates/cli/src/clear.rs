@@ -6,10 +6,9 @@ use std::io;
 use cakrawala_engine::clear::Leftovers;
 use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::project::Project;
-use cakrawala_engine::recipe::Data;
 use cakrawala_engine::store::Store;
 
-use crate::{ask, engine};
+use crate::{ask, engine, progress};
 use cakrawala_engine::approval::visible;
 
 use crate::show::{count, size};
@@ -27,7 +26,7 @@ pub fn clear(project: &Project) -> Result<(), String> {
             format!("{name} is running now; clear it when that has ended")
         })?;
         let ledger = Ledger::open(&store).map_err(problem)?;
-        let data = Data::look(project, &store, &engine, &approved, &false.into());
+        let data = progress::look(project, &store, &engine, &approved, &false.into(), None);
         let found = Leftovers::find(project, &data, &store, &ledger).map_err(problem)?;
         Ok((alone, found))
     };

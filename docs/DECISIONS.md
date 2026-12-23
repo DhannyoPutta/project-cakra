@@ -327,7 +327,6 @@ Known limits:
 
 - On Windows, unchanged data files are read again on every run. Rust offers no change time there that a program cannot set back, so a changed file could otherwise go unnoticed.
 - Nobody can approve a project where no one can answer, such as in CI, and an approval cannot be taken back with a command yet.
-- The first read of a large data file shows a bar only in `run`, not yet in `status`, `preflight` and `clear`.
 - `clear` asks for approval first when the project runs programs, because it has to work out which results are still in use.
 
 ### D19. How views on the board are made (23 December 2026)

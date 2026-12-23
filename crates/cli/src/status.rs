@@ -6,12 +6,11 @@ use std::path::Path;
 use cakrawala_engine::choice::Said;
 use cakrawala_engine::ledger::{Ledger, Outcome, Run};
 use cakrawala_engine::project::{Kind, Project};
-use cakrawala_engine::recipe::Data;
 use cakrawala_engine::status::{self, Change, Comparison, Standing, Why};
 use cakrawala_engine::store::Store;
 
 use crate::show::{self, To, plain, seconds, when};
-use crate::{ask, engine};
+use crate::{ask, engine, progress};
 
 const TO: To = To::Output;
 
@@ -19,7 +18,7 @@ fn look(project: &Project) -> Result<Vec<(String, Standing)>, String> {
     let approved = ask::approval(project, true)?;
     let store = Store::new(&project.folder);
     let engine = engine()?;
-    let data = Data::look(project, &store, &engine, &approved, &false.into());
+    let data = progress::look(project, &store, &engine, &approved, &false.into(), None);
     let problem = |error| format!("could not use the saved results: {error}");
     let ledger = Ledger::open(&store).map_err(problem)?;
     status::all(project, &data, &store, &ledger).map_err(problem)
