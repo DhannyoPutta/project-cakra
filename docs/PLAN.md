@@ -136,7 +136,7 @@ Targets are agreed before running anything.
 | 1.5 | Python steps, as one case of 1.4: through uv, Arrow files in and out. The packages a node uses join its key | A node also runs as plain `python nodes/embed.py` |
 | 1.6 | Run units: merge neighbouring SQL nodes (D8), and warn about `SELECT *` into Python | Same result merged and unmerged |
 | 1.7 | Ledger, and `cakrawala run`, `status`, `why`. Branches run at the same time. A project works inside a Bash or PowerShell pipeline. The user approves a project once (D10). The question shows each argument apart and control characters as text, so a project cannot disguise its commands. Steps with `reuse = false` run every time, the output of each command is kept, and running commands end when Cakrawala is closed or crashes. Unchanged data files are not hashed again, and old results and abandoned drafts can be cleared. The number of files that `for_each` works on at once can be set | `cakrawala why <node>` says exactly what made it stale. Two branches overlap in time, and one failing does not stop the other. `cat trips.csv \| cakrawala run … \| sort` works |
-| 1.7b | Yes/no choices: only the chosen branch runs (D11). The format has to be agreed first (O4) | The branch that was not chosen is skipped and not failed. The same answer again runs nothing. A step after both branches gets the result of the one that ran |
+| 1.7b | Yes/no choices: only the chosen branch runs (D16) | The branch that was not chosen is skipped and not failed. The same answer again runs nothing. A step after both branches gets the result of the one that ran |
 
 **Gate:** editing one node re-runs only what depends on it, on Linux, Windows and macOS in CI.
 
