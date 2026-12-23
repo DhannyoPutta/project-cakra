@@ -15,8 +15,8 @@ use cakrawala_engine::approval::{Approvals, Approved};
 use cakrawala_engine::duck::Duck;
 use cakrawala_engine::guard::Guard;
 use cakrawala_engine::limits::Limits;
-use cakrawala_engine::project::{self, Kind, Node, Project};
-use cakrawala_engine::recipe::{self, Data, Recipes};
+use cakrawala_engine::project::{self, Kind};
+use cakrawala_engine::recipe::{self, Data};
 use cakrawala_engine::run::{self, Context, Engine, Failure, Job, Used};
 use cakrawala_engine::store::{Saved, Store};
 
@@ -232,27 +232,6 @@ impl Engine for Meddler {
     }
 }
 
-fn run_node(
-    project: &Project,
-    node: &Node,
-    data: &Data,
-    recipes: &Recipes,
-    store: &Store,
-    engine: &dyn Engine,
-    stop: &AtomicBool,
-) -> Result<Saved, Problem> {
-    let context = Context {
-        project,
-        data,
-        store,
-        engine,
-        stop,
-        limits: Limits::default(),
-        guard: &guard(),
-    };
-    run::node(&context, node, recipes, 1, &Used::default()).map_err(|broken| broken.problem)
-}
-
 /// Runs every node in order and returns what each one gave. Steps that run
 /// inside others give nothing.
 pub fn run_all(
@@ -267,7 +246,17 @@ pub fn run_all(
         let is_merged = !data.runs_inside(&node.name).is_empty();
         if !matches!(node.kind, Kind::Data(_)) && !is_merged {
             let recipes = recipe::recipes(&project, &data, store).expect("recipes");
-            let saved = run_node(&project, node, &data, &recipes, store, engine, &KEEP_GOING)?;
+            let context = Context {
+                project: &project,
+                data: &data,
+                store,
+                engine,
+                stop: &KEEP_GOING,
+                limits: Limits::default(),
+                guard: &guard(),
+            };
+            let saved = run::node(&context, node, &recipes, 1, &Used::default());
+            let saved = saved.map_err(|broken| broken.problem)?;
             all.insert(node.name.clone(), saved);
         }
     }
@@ -325,12 +314,30 @@ pub fn results(demo: &Demo) -> usize {
 
 /// Runs one node that needs no other to run first.
 pub fn try_node(demo: &Demo, name: &str, stop: &AtomicBool) -> Result<Saved, Problem> {
+    try_node_with(demo, name, stop, &guard())
+}
+
+pub fn try_node_with(
+    demo: &Demo,
+    name: &str,
+    stop: &AtomicBool,
+    guard: &Guard,
+) -> Result<Saved, Problem> {
     let project = project::load(demo.folder.path()).expect("a valid project");
     let data = Data::look(&project, &demo.store, &duck(), &approved(), &KEEP_GOING);
     let recipes = recipe::recipes(&project, &data, &demo.store).expect("recipes");
     let node = project.nodes.iter().find(|node| node.name == name);
     let node = node.expect("the node");
-    run_node(&project, node, &data, &recipes, &demo.store, &duck(), stop)
+    let context = Context {
+        project: &project,
+        data: &data,
+        store: &demo.store,
+        engine: &duck(),
+        stop,
+        limits: Limits::default(),
+        guard,
+    };
+    run::node(&context, node, &recipes, 1, &Used::default()).map_err(|broken| broken.problem)
 }
 
 /// A small web server for one CSV file. Its content changes with each version.

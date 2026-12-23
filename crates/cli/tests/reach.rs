@@ -5,13 +5,15 @@
 use std::fs;
 use std::net::TcpListener;
 use std::os::unix::fs::{PermissionsExt, symlink};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
 mod common;
 
-use common::{Demo, read, results};
+use cakrawala_engine::guard::Guard;
+use cakrawala_engine::sandbox::Missing;
+use common::{Demo, KEEP_GOING, read, results};
 
 /// No packages at all, so nothing is fetched.
 const PROJECT: &str = "[project]\nname = \"demo\"\nversion = \"0\"\nrequires-python = \">=3.10\"\ndependencies = []\n";
@@ -541,4 +543,78 @@ fn a_program_can_use_tmp_where_the_project_is_somewhere_else() {
         "x\ncakrawala-test\n",
         "{done:?}"
     );
+}
+
+/// Our own program, but one that can do less than the real one.
+fn helper(place: &Place, script: &str) -> Guard {
+    let path = place.at_home("helper", &format!("#!/bin/sh\n{script}\n"));
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("allow");
+    Guard::new(path)
+}
+
+#[test]
+fn a_computer_without_a_sandbox_runs_the_step_and_says_so() {
+    let place = Place::bash("cat .env", "");
+    let guard = helper(&place, "echo 'not started: too old' >&2; exit 126");
+    assert_eq!(guard.found(), None);
+    let saved = common::try_node_with(&place.demo, "x", &KEEP_GOING, &guard).expect("it runs");
+    assert_eq!(read(common::only(&saved)), "PASSWORD=decoy\n");
+    let missing = Err(Missing::NotHere("too old".to_owned()));
+    assert_eq!(guard.found(), Some(&missing));
+
+    // Nobody has to find out for a step that wants none.
+    let place = Place::bash("echo ok", "allow = [\"everything\"]");
+    let guard = helper(&place, "exit 1");
+    common::try_node_with(&place.demo, "x", &KEEP_GOING, &guard).expect("it runs");
+    assert_eq!(guard.found(), None);
+}
+
+#[test]
+fn nothing_starts_if_the_sandbox_breaks() {
+    let real = common::PROGRAM;
+    for (script, expected) in [
+        // It cannot say whether there is one.
+        ("exit 1", "so nothing was started"),
+        // It said yes, and then cannot keep it.
+        (
+            &format!(
+                "case \"$*\" in *--try) exec '{real}' \"$@\";; esac\nshift 2; exec '{real}' sandbox -- --unknown \"$@\""
+            ),
+            "not started: ",
+        ),
+    ] {
+        let place = Place::bash("touch /dev/shm/cakrawala-started; echo ok", "");
+        let guard = helper(&place, script);
+        let problem = common::try_node_with(&place.demo, "x", &KEEP_GOING, &guard);
+        let problem = problem.expect_err("no sandbox").to_string();
+        assert!(problem.contains(expected), "{problem}");
+        assert!(!Path::new("/dev/shm/cakrawala-started").exists());
+        assert_eq!(results(&place.demo), 0);
+    }
+}
+
+/// Only on a computer that has one.
+#[test]
+fn a_graphics_card_is_there_only_for_who_asks() {
+    let devices = ["/dev/dxg", "/dev/nvidiactl", "/dev/kfd"];
+    let Some(device) = devices.iter().find(|path| fs::File::open(path).is_ok()) else {
+        return;
+    };
+    let script = format!("exec 3< {device} && echo open");
+    assert!(Place::bash(&script, "").run().is_err());
+    let allowed = Place::bash(&script, "allow = [\"gpu\"]");
+    assert_eq!(allowed.run().as_deref(), Ok("open\n"));
+}
+
+/// Everything that the step started ends with it, also what tried to hide.
+#[test]
+fn a_time_limit_ends_a_step_in_its_sandbox() {
+    let script = "setsid sleep 71.25 & (sleep 71.25 & sleep 71.25) & sleep 71.25";
+    let place = Place::bash(script, "limits = { time = \"1 s\" }");
+    let problem = place.run().expect_err("too long");
+    assert!(problem.contains("the limit of 1 s"), "{problem}");
+    for process in fs::read_dir("/proc").expect("/proc").flatten() {
+        let words = fs::read(process.path().join("cmdline")).unwrap_or_default();
+        assert_ne!(words, b"sleep\x0071.25\0", "still running");
+    }
 }
