@@ -5,8 +5,10 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::for_each;
 use crate::ledger::Ledger;
 use crate::project::{Kind, Project};
+use crate::recipe::{self, Data};
 use crate::store::{Store, remove};
 
 /// Things of one kind, and how many bytes they take.
@@ -36,7 +38,12 @@ pub struct Leftovers {
 
 impl Leftovers {
     /// Looks for them. Nothing may run in the meantime.
-    pub fn find(project: &Project, store: &Store, ledger: &Ledger) -> io::Result<Self> {
+    pub fn find(
+        project: &Project,
+        data: &Data,
+        store: &Store,
+        ledger: &Ledger,
+    ) -> io::Result<Self> {
         let steps = project
             .nodes
             .iter()
@@ -48,6 +55,29 @@ impl Leftovers {
                 .still_used(&step.name, &mut keys, &mut packages)
                 .map_err(io::Error::other)?;
         }
+        // What a run would use now. The ledger only knows what was used, and
+        // it can be lost.
+        let recipes = recipe::recipes(project, data, store)?;
+        for node in &project.nodes {
+            let Some(Ok(recipe)) = recipes.get(&node.name) else {
+                continue;
+            };
+            keys.insert(recipe.key().to_string());
+            if let Kind::Command(command) = &node.kind {
+                let items = for_each::keys(project, data, store, node, command, recipe);
+                keys.extend(items.iter().map(ToString::to_string));
+                if let Some(python) = &command.python
+                    && let Ok(found) = data.packages(&python.packages)
+                {
+                    packages.insert(found.id());
+                }
+            }
+        }
+        let looks = project.nodes.iter().filter_map(|node| match &node.kind {
+            Kind::Data(location) => Some(store.look_path(&project.folder.join(location))),
+            _ => None,
+        });
+        let looks: BTreeSet<PathBuf> = looks.collect();
 
         let mut found = Self::default();
         let mut results = BTreeSet::new();
@@ -76,9 +106,10 @@ impl Leftovers {
         for path in store.everything("drafts")? {
             found.drafts.add(path)?;
         }
-        // Costs one more look at the data, and no more than that.
         for path in store.everything("looks")? {
-            found.records.add(path)?;
+            if !looks.contains(&path) {
+                found.records.add(path)?;
+            }
         }
         Ok(found)
     }

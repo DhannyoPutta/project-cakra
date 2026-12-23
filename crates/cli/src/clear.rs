@@ -6,9 +6,10 @@ use std::io;
 use cakrawala_engine::clear::Leftovers;
 use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::project::Project;
+use cakrawala_engine::recipe::Data;
 use cakrawala_engine::store::Store;
 
-use crate::ask;
+use crate::{ask, engine};
 use cakrawala_engine::approval::visible;
 
 use crate::show::{count, size};
@@ -16,6 +17,9 @@ use crate::show::{count, size};
 pub fn clear(project: &Project) -> Result<(), String> {
     let problem = |error: io::Error| format!("could not clear `.cakrawala`: {error}");
     let store = Store::new(&project.folder);
+    // Finding out what is still used can already run code of the project.
+    let approved = ask::approval(project, true)?;
+    let engine = engine()?;
     let find = || -> Result<(File, Leftovers), String> {
         let alone = store.alone().map_err(problem)?;
         let alone = alone.ok_or_else(|| {
@@ -23,7 +27,8 @@ pub fn clear(project: &Project) -> Result<(), String> {
             format!("{name} is running now; clear it when that has ended")
         })?;
         let ledger = Ledger::open(&store).map_err(problem)?;
-        let found = Leftovers::find(project, &store, &ledger).map_err(problem)?;
+        let data = Data::look(project, &store, &engine, &approved, &false.into());
+        let found = Leftovers::find(project, &data, &store, &ledger).map_err(problem)?;
         Ok((alone, found))
     };
 

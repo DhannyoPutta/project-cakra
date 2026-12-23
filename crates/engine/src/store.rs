@@ -340,7 +340,7 @@ impl Store {
         Ok(())
     }
 
-    fn look_path(&self, path: &Path) -> PathBuf {
+    pub(crate) fn look_path(&self, path: &Path) -> PathBuf {
         let name = blake3::hash(path.as_os_str().as_encoded_bytes());
         self.root.join("looks").join(format!("{name}.json"))
     }

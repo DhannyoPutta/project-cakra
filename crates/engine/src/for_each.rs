@@ -11,9 +11,10 @@ use std::thread;
 
 use crate::command::{Command, TABLE_FORMATS, Type};
 use crate::files::{self, Belongs, Look, Tree};
-use crate::recipe::{self, Recipe};
+use crate::project::{Node, Project};
+use crate::recipe::{self, Data, Key, Recipe};
 use crate::run::{Format, Given, Job, JobInput, Run, SavedInput, Source, read_value};
-use crate::store::{Draft, Saved, SavedResult};
+use crate::store::{Draft, Saved, SavedResult, Store};
 
 /// How many failed files to name in the message.
 const SHOWN: usize = 5;
@@ -34,6 +35,36 @@ struct Shared {
     name: String,
     path: PathBuf,
     look: Look,
+}
+
+/// The keys of the results for the single files, as far as the files are known.
+pub(crate) fn keys(
+    project: &Project,
+    data: &Data,
+    store: &Store,
+    node: &Node,
+    command: &Command,
+    recipe: &Recipe,
+) -> Vec<Key> {
+    let tree = || {
+        let name = command.for_each.as_ref()?;
+        let input = node.inputs.iter().find(|input| input.name == *name)?;
+        let tree = match project.data_location(input) {
+            Some(_) => data.found(&input.node).ok()?.files.clone(),
+            None => {
+                let mut saved = store.get(&recipe.input_key(name)?).ok()??;
+                saved.results.remove(project.source(input).0)?.files
+            }
+        };
+        Some((name, tree?))
+    };
+    let Some((input, tree)) = tree() else {
+        return Vec::new();
+    };
+    let files = tree.visible_files();
+    files
+        .map(|(name, hash)| recipe.for_file(input, name, hash).key())
+        .collect()
 }
 
 impl Run<'_> {

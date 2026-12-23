@@ -5,15 +5,17 @@ use std::fs;
 use cakrawala_engine::clear::Leftovers;
 use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::project;
+use cakrawala_engine::recipe::Data;
 
 mod common;
 
-use common::{Demo, cakrawala, results, script};
+use common::{Demo, KEEP_GOING, approved, cakrawala, duck, results, script};
 
 fn find(demo: &Demo) -> Leftovers {
     let project = project::load(demo.folder.path()).expect("valid");
     let ledger = Ledger::open(&demo.store).expect("ledger");
-    Leftovers::find(&project, &demo.store, &ledger).expect("readable")
+    let data = Data::look(&project, &demo.store, &duck(), &approved(), &KEEP_GOING);
+    Leftovers::find(&project, &data, &demo.store, &ledger).expect("readable")
 }
 
 /// Runs the project and returns the summary.
@@ -124,4 +126,38 @@ fn a_running_project_is_not_cleared() {
         ended.errors,
         "demo is running now; clear it when that has ended\n"
     );
+}
+
+#[test]
+fn what_the_project_uses_now_is_kept_even_without_a_run() {
+    let demo = Demo::new(
+        "[nodes.x]\ncode = \"x.sql\"\n",
+        &[("x.sql", "SELECT 1 AS a")],
+    );
+    run(&demo, None);
+    demo.write("x.sql", "SELECT 2 AS a");
+    run(&demo, None);
+    demo.write("x.sql", "SELECT 1 AS a");
+    assert!(find(&demo).is_empty());
+
+    // The ledger can be lost. Then only the second version counts as old.
+    fs::remove_file(demo.folder.path().join(".cakrawala/ledger.db")).expect("delete");
+    let found = find(&demo);
+    assert_eq!(found.results.paths.len(), 1);
+    found.delete(&found).expect("deleted");
+    assert_eq!(run(&demo, None), "1 step unchanged");
+}
+
+#[test]
+fn single_files_are_kept_without_a_ledger() {
+    let step = script("cat $1", "Get-Content $args[0]");
+    let nodes = format!(
+        "[nodes.files]\ndata = \"files/\"\n\
+         [nodes.x]\nrun = [{}, \"{{files}}\"]\ninputs = [\"files\"]\nfor_each = \"files\"\ngives = \"txt\"\n",
+        step.run
+    );
+    let demo = Demo::new(&nodes, &[step.file, ("files/a", "one"), ("files/b", "two")]);
+    run(&demo, None);
+    fs::remove_file(demo.folder.path().join(".cakrawala/ledger.db")).expect("delete");
+    assert!(find(&demo).is_empty());
 }
