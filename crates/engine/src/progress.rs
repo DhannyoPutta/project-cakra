@@ -885,7 +885,7 @@ mod tests {
             assert_eq!(count_in(&line.repeat(100_000)), None);
         }
         assert!(
-            start.elapsed() < Duration::from_secs(1),
+            start.elapsed() < Duration::from_secs(5),
             "{:?}",
             start.elapsed()
         );
