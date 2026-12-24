@@ -37,6 +37,8 @@ pub struct Leftovers {
     pub caches: Pile,
     /// The same of steps that the project still has. Only if the user asked for that.
     pub used_caches: Pile,
+    /// How large the packages are that stay, because steps use them.
+    pub kept_packages: u64,
     /// Small files that say where the results are, and the like.
     records: Pile,
 }
@@ -114,6 +116,7 @@ impl Leftovers {
         for path in store.everything("python")? {
             let id = path.file_stem().and_then(|id| id.to_str());
             if id.is_some_and(|id| packages.contains(id)) {
+                found.kept_packages += size_of_all(&path)?;
                 continue;
             }
             match path.extension() {
@@ -182,10 +185,19 @@ impl Leftovers {
 
 /// How much space deleting this gives back. Never follows a link.
 fn size(path: &Path) -> io::Result<u64> {
+    count(path, false)
+}
+
+/// The same, with the files that `uv` keeps in its own folder too.
+fn size_of_all(path: &Path) -> io::Result<u64> {
+    count(path, true)
+}
+
+fn count(path: &Path, shared: bool) -> io::Result<u64> {
     let found = fs::symlink_metadata(path)?;
     if found.is_dir() {
         let bytes = fs::read_dir(path).and_then(|mut entries| {
-            entries.try_fold(0, |bytes, entry| Ok(bytes + size(&entry?.path())?))
+            entries.try_fold(0, |bytes, entry| Ok(bytes + count(&entry?.path(), shared)?))
         });
         return match bytes {
             // A program closed it. It can be deleted anyway.
@@ -195,7 +207,7 @@ fn size(path: &Path) -> io::Result<u64> {
     }
     // `uv` keeps the same files in its own folder, under a second name.
     #[cfg(unix)]
-    if std::os::unix::fs::MetadataExt::nlink(&found) > 1 {
+    if !shared && std::os::unix::fs::MetadataExt::nlink(&found) > 1 {
         return Ok(0);
     }
     Ok(found.len())

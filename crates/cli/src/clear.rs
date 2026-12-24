@@ -41,7 +41,14 @@ pub fn clear(project: &Project, caches: bool) -> Result<(), String> {
 
     let (alone, shown) = find()?;
     if shown.is_empty() {
-        println!("There is nothing to clear");
+        let kept = match shown.kept_packages {
+            0 => String::new(),
+            bytes => format!(
+                ". {} of Python packages stay, because your steps use them.",
+                size(bytes as f64)
+            ),
+        };
+        println!("There is nothing to clear{kept}");
         return Ok(());
     }
     // The answer can take a while, and until then others can go on.

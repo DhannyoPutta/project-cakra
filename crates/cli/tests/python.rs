@@ -18,8 +18,8 @@ use cakrawala_engine::store::Store;
 mod common;
 
 use common::{
-    Demo, FREE, KEEP_GOING, approved, checked, duck, guard, in_parts, keys, only, read, results,
-    rows, run_all, serve, try_node,
+    Demo, FREE, KEEP_GOING, approved, cakrawala, checked, duck, guard, in_parts, keys, only, read,
+    results, rows, run_all, serve, try_node,
 };
 
 const PROJECT: &str = include_str!("python/pyproject.toml");
@@ -436,6 +436,19 @@ fn code_that_was_compiled_before_is_not_used() {
     file.and_then(|file| file.set_modified(time?))
         .expect("time");
     assert_eq!(read(only(&demo.run(&duck()).expect("it runs"))), "2");
+}
+
+/// Somebody who looks for space wants to know where it went.
+#[test]
+fn clear_says_how_large_the_packages_are_that_stay() {
+    let demo = demo("packages = \"pandas\"\n", "def run(t): return t\n");
+    demo.run(&duck()).expect("it runs");
+    let ended = cakrawala(&demo, &["clear"], "", true);
+    let size = ended.output.strip_prefix("There is nothing to clear. ");
+    let size = size.and_then(|rest| rest.split_once(" MB of Python packages stay, because"));
+    let size = size.and_then(|(size, _)| size.parse::<f64>().ok());
+    // It counts them although `uv` has them under a second name.
+    assert!(size.is_some_and(|size| size > 30.0), "{}", ended.output);
 }
 
 /// The computer may have stopped halfway.
