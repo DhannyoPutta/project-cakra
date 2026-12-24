@@ -139,6 +139,9 @@ impl Run<'_> {
             if later == Some(&input.name) {
                 return Some(0);
             }
+            if self.cut.is_some_and(|cut| cut.is_of(input, self.project)) {
+                return Some(given.cut.as_ref()?.metadata().ok()?.len());
+            }
             if self.project.data_location(input).is_some() {
                 // Files on the web have none.
                 return Some(self.data.found(&input.node).ok()?.look.as_ref()?.bytes());

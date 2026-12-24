@@ -21,7 +21,7 @@ use crate::complexity::Work;
 use crate::files::{self, Belongs, Look};
 use crate::guard::Guard;
 use crate::ledger::Measurement;
-use crate::limits::{Limits, Over};
+use crate::limits::{Limits, Over, SetBy};
 use crate::manifest::FILE;
 use crate::measure::{BEGAN, Spent};
 use crate::problem::{Problem, line_at};
@@ -33,6 +33,7 @@ use crate::python;
 use crate::reach::Reach;
 use crate::recipe::{self, Data, Recipe, Recipes};
 use crate::store::{Draft, RESULTS, Saved, SavedResult, Store};
+use crate::trial::Cut;
 use crate::undeclared;
 
 /// Something that can run SQL. Several steps may use it at the same time.
@@ -249,7 +250,14 @@ pub struct Context<'a> {
     pub guard: &'a Guard,
 }
 
-impl Context<'_> {
+impl<'a> Context<'a> {
+    /// What a step may use, and for how long at most if that is given.
+    pub(crate) fn budget_of(&self, node: &Node, most: Option<Duration>) -> Budget<'a> {
+        let short = Limits::new(SetBy::Computer, most, None, None);
+        let limits = self.limits_of(node).stricter(short);
+        Budget::new(self.stop, limits).writes_to(self.store.root())
+    }
+
     /// The limits that hold for a step. In a database, those of the login do.
     pub(crate) fn limits_of(&self, node: &Node) -> Limits {
         match node.kind {
@@ -295,8 +303,7 @@ pub fn node(
     sharing: usize,
     used: &Used,
 ) -> Result<Saved, Broken> {
-    let limits = context.limits_of(node);
-    let budget = Budget::new(context.stop, limits).writes_to(context.store.root());
+    let budget = context.budget_of(node, None);
     let run = Run::new(context, node, recipes, sharing, used, &budget)?;
     let problem = |failure: Failure| run.broken(failure);
     if matches!(node.kind, Kind::Sql { .. }) {
@@ -401,6 +408,8 @@ pub(crate) struct Run<'a> {
     pub budget: &'a Budget<'a>,
     pub guard: &'a Guard,
     checked: &'a Checked<'a>,
+    /// Only for a try: one table is cut.
+    pub cut: Option<Cut<'a>>,
 }
 
 impl<'a> Run<'a> {
@@ -430,6 +439,7 @@ impl<'a> Run<'a> {
             budget,
             guard: context.guard,
             checked: context.project,
+            cut: None,
         })
     }
 
@@ -506,6 +516,45 @@ impl<'a> Run<'a> {
         self.store
             .save(self.recipe, draft, gives)
             .map_err(|error| format!("could not save the result: {error}"))
+    }
+
+    /// Runs a program with `cut`, and keeps nothing but what it used.
+    pub fn on_a_piece(&self, command: &Command) -> Result<(), Failure> {
+        let draft = self.draft()?;
+        let given = self.given(command, None, &draft)?;
+        let saved = self.saved_inputs(None, &draft)?;
+        let load = self.load(&given, &saved, None);
+        let spent = OnceLock::new();
+        let ended = self.command(command, given, &saved, &draft, &spent);
+        let failure = ended.as_ref().err();
+        // Nobody asks what it gave.
+        let nothing = Failure::stopped();
+        let result = Err(failure.unwrap_or(&nothing));
+        self.note(None, load, spent, &BTreeMap::new(), result);
+        ended
+    }
+
+    /// How many rows a table has.
+    pub fn rows_of(&self, input: &Input) -> Result<u64, Failure> {
+        let draft = self.draft()?;
+        let output = draft.file("rows.csv");
+        self.engine_job(Job {
+            step: None,
+            sql: format!("SELECT count(*) AS n FROM \"{}\"", input.name),
+            inputs: vec![JobInput {
+                name: input.name.clone(),
+                source: self.table(input)?,
+            }],
+            steps: Vec::new(),
+            output: output.clone(),
+            format: Format::Csv,
+            spill: draft.file("spill"),
+            sharing: self.sharing,
+            limits: Limits::default(),
+        })?;
+        let text = std::fs::read_to_string(output).unwrap_or_default();
+        let rows = text.lines().nth(1).and_then(|line| line.parse().ok());
+        rows.ok_or_else(|| Failure::new(format!("could not count the rows of `{}`", input.name)))
     }
 
     /// The same run, seen from another node.
@@ -595,6 +644,10 @@ impl<'a> Run<'a> {
             for (place, format) in command.formats(name).into_iter().enumerate() {
                 let (path, belongs) = self.file(input, format, draft)?;
                 given.may_read(&path, belongs)?;
+                let is_cut = |cut: Cut<'_>| cut.is_of(input, self.project);
+                if self.cut.is_some_and(is_cut) {
+                    given.cut = Some(path.clone());
+                }
                 if is_table && place == 0 {
                     given.tables.push(path.clone());
                 }
@@ -985,11 +1038,16 @@ impl<'a> Run<'a> {
             .project
             .data_location(input)
             .is_some_and(recipe::is_remote);
-        if kind.is_table() && (is_remote || *kind != Type::File(ending.to_owned())) {
+        let cut = self.cut.filter(|cut| cut.is_of(input, self.project));
+        let is_other = is_remote || *kind != Type::File(ending.to_owned());
+        if kind.is_table() && (is_other || cut.is_some()) {
             let output = draft.converted(&input.name, ending);
             let job = Job {
                 step: None,
-                sql: format!("FROM \"{}\"", input.name),
+                sql: match cut {
+                    Some(Cut { rows, .. }) => format!("FROM \"{}\" LIMIT {rows}", input.name),
+                    None => format!("FROM \"{}\"", input.name),
+                },
                 inputs: vec![JobInput {
                     name: input.name.clone(),
                     source: self.table(input)?,
@@ -1147,6 +1205,8 @@ pub(crate) struct Given {
     reach: Option<Reach>,
     /// The inputs that are tables, each once.
     pub tables: Vec<PathBuf>,
+    /// The one with only a part of the rows.
+    pub cut: Option<PathBuf>,
 }
 
 impl Given {

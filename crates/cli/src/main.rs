@@ -8,6 +8,7 @@ mod progress;
 mod run;
 mod show;
 mod status;
+mod trial;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -89,6 +90,16 @@ enum Command {
         #[arg(default_value = ".")]
         folder: PathBuf,
     },
+    /// Try a program on a piece of its data, to see how heavy it would be on all of it
+    ///
+    /// The program really runs, several times, but no result is kept.
+    Try {
+        /// The step to try
+        step: String,
+        /// The folder that contains cakrawala.toml
+        #[arg(default_value = ".")]
+        folder: PathBuf,
+    },
     /// Let an AI agent work in a project, inside of what its wallet allows
     ///
     /// An agent program starts this itself and speaks the Model Context Protocol (MCP)
@@ -135,6 +146,9 @@ fn main() -> ExitCode {
         }),
         Command::Connect { name, folder } => {
             with(&folder, |project| connect::connect(&folder, project, &name))
+        }
+        Command::Try { step, folder } => {
+            with(&folder, |project| trial::attempt(&folder, project, &step))
         }
         Command::Check { folder } => check(&folder),
         Command::Mcp { folder } => return mcp::main(&folder),

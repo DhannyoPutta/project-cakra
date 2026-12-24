@@ -4,7 +4,7 @@
 
 **Think of Linux pipes, but with a UI.** Small steps that each do one job, connected so that the output of one feeds the next. It is meant to be more than a step-by-step notebook or a canvas for simple analytics.
 
-Early work. Today it runs projects from the command line, with steps in SQL, in Python or as any other program, whatever language it is written in. SQL steps can also run in your own database. A step can also answer yes or no and decide which steps come next. Before anything runs, it grades how heavy the SQL steps are and how their work grows with the data. It cannot judge Python and other programs yet, and there is no UI.
+Early work. Today it runs projects from the command line, with steps in SQL, in Python or as any other program, whatever language it is written in. SQL steps can also run in your own database. A step can also answer yes or no and decide which steps come next. Before anything runs, it grades how heavy the SQL steps are and how their work grows with the data. It learns how heavy Python and other programs are from their last run. There is no UI yet.
 
 - [Blueprint](docs/BLUEPRINT.md): the vision
 - [Plan](docs/PLAN.md): changes to the blueprint, stack, order of work
@@ -49,6 +49,12 @@ limits = { time = "2 h", memory = "8 GB", disk = "50 GB" }
 ```
 
 Without it there is no limit for the time. A program is stopped at 80% of your computer's memory, and any step is stopped when less than 5 GB of the disk is free.
+
+The code of a program does not tell how heavy it is. After its first run its grade is learned from that. To know before, let it try a piece of its data. It really runs, on 1,000 rows and then on more, but no result is kept:
+
+```sh
+cakrawala try match
+```
 
 A project also works as one part of a pipe. `--in` hands it data and `--out` prints a result:
 

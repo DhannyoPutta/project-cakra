@@ -54,6 +54,7 @@ pub mod status;
 pub mod store;
 mod tally;
 mod toll;
+pub mod trial;
 mod undeclared;
 mod usage;
 mod uv_files;

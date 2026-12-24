@@ -182,7 +182,7 @@ fn colour_of_growth(growth: Option<Growth>) -> Colour {
     }
 }
 
-fn tag(growth: Option<Growth>, to: To) -> String {
+pub fn tag(growth: Option<Growth>, to: To) -> String {
     let text = growth.map_or("growth unknown".to_owned(), |growth| growth.to_string());
     to.tag(&text, colour_of_growth(growth))
 }

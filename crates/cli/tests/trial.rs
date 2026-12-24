@@ -1,0 +1,201 @@
+//! `cakrawala try`: runs on a piece of the data, of which nothing is kept.
+
+mod common;
+
+use std::fmt::Write;
+use std::fs;
+
+use common::{Demo, Ended, cakrawala, read, results, script};
+
+/// So many rows under the name `id`.
+fn table(rows: usize) -> String {
+    let mut text = "id\n".to_owned();
+    for row in 0..rows {
+        writeln!(text, "{row}").expect("text");
+    }
+    text
+}
+
+/// `big` and `small` go into `copy`, which notes how many lines it gets of each.
+fn demo() -> Demo {
+    let copy = script(
+        "wc -l < \"$1\" >> \"$BIG\"; wc -l < \"$2\" >> \"$SMALL\"; head -3 \"$1\" > \"$3\"\n",
+        "(Get-Content $args[0]).Count >> $env:BIG; (Get-Content $args[1]).Count >> $env:SMALL\n\
+         Get-Content $args[0] -TotalCount 3 | Set-Content $args[2]\n",
+    );
+    let demo = Demo::new(
+        &format!(
+            "[nodes.big]\ndata = \"big.csv\"\n\
+             [nodes.small]\ndata = \"small.csv\"\n\
+             [nodes.even]\ncode = \"even.sql\"\ninputs = [\"big\"]\nsave = true\n\
+             [nodes.copy]\nrun = [{}, \"{{even}}\", \"{{small}}\", \"{{output}}\"]\n\
+             inputs = [\"even\", \"small\"]\ngives = \"csv\"\nallow = [\"everything\"]\n\
+             [nodes.next]\nrun = [\"sort\", \"{{copy}}\"]\ninputs = [\"copy\"]\ngives = \"csv\"\n",
+            copy.run
+        ),
+        &[
+            copy.file,
+            ("big.csv", &table(11_000)),
+            ("small.csv", &table(1_200)),
+            ("even.sql", "SELECT id FROM big WHERE id % 2 = 0"),
+        ],
+    );
+    let mark = |name: &str| demo.folder.path().join(name).display().to_string();
+    // The program has no variables of ours, so the paths go into it.
+    let file = demo.folder.path().join(copy.file.0);
+    let text = read(&file);
+    let text = text
+        .replace("$BIG", &mark("big"))
+        .replace("$SMALL", &mark("small"));
+    let text = text
+        .replace("$env:BIG", &format!("'{}'", mark("big")))
+        .replace("$env:SMALL", &format!("'{}'", mark("small")));
+    fs::write(file, text).expect("write");
+    demo
+}
+
+fn attempt(demo: &Demo, step: &str) -> Ended {
+    cakrawala(demo, &["try", step], "", true)
+}
+
+/// The number of lines that the step got each time.
+fn lines(demo: &Demo, name: &str) -> Vec<usize> {
+    let text = read(&demo.folder.path().join(name));
+    let number = |line: &str| line.trim().parse().expect("a number");
+    text.lines().map(number).collect()
+}
+
+#[test]
+fn it_runs_on_more_and_more_rows_of_the_largest_table_and_keeps_nothing() {
+    let demo = demo();
+    let ended = attempt(&demo, "copy");
+    let message = "copy needs even, which has no result yet. This runs only what that needs: \
+                   cakrawala run --out even\n";
+    assert_eq!((ended.code, &ended.errors[..]), (Some(1), message));
+
+    let ended = cakrawala(&demo, &["run", "--out", "even"], "", true);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    let before = (
+        results(&demo),
+        cakrawala(&demo, &["status"], "", true).output,
+    );
+    let ended = attempt(&demo, "copy");
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    // With the line of names.
+    assert_eq!(lines(&demo, "big"), [1_001, 4_001, 5_501]);
+    assert_eq!(lines(&demo, "small"), [1_201; 3]);
+    let screen = common::without_times(&ended.output);
+    assert!(
+        screen.starts_with(
+            "demo: copy on a piece of even. No result is kept.\n\n    \
+             1,000 rows   TIME\n    4,000 rows   TIME\n    5,500 rows   TIME\n\n  \
+             All 5,500 rows: light "
+        ),
+        "{screen}"
+    );
+    assert!(screen.contains("learned from this try"), "{screen}");
+    let after = (
+        results(&demo),
+        cakrawala(&demo, &["status"], "", true).output,
+    );
+    assert_eq!(after, before);
+    let drafts = fs::read_dir(demo.folder.path().join(".cakrawala/drafts"));
+    assert_eq!(drafts.expect("folder").count(), 0);
+}
+
+#[test]
+fn it_says_why_a_step_cannot_be_tried() {
+    let demo = Demo::new(
+        "[nodes.t]\ndata = \"t.csv\"\n[nodes.none]\ndata = \"none.csv\"\n\
+         [nodes.photo]\ndata = \"photo.png\"\n[nodes.photos]\ndata = \"photos/\"\n\
+         [nodes.query]\ncode = \"query.sql\"\ninputs = [\"t\"]\n\
+         [nodes.shrink]\nrun = [\"sort\", \"{photo}\"]\ninputs = [\"photo\"]\ngives = \"png\"\n\
+         [nodes.shrinks]\nrun = [\"sort\", \"{photos}\"]\ninputs = [\"photos\"]\n\
+         for_each = \"photos\"\ngives = \"png\"\n\
+         [nodes.alone]\nrun = [\"sort\", \"--version\"]\ngives = \"txt\"\n\
+         [nodes.empty]\nrun = [\"sort\", \"{none}\"]\ninputs = [\"none\"]\ngives = \"csv\"\n\
+         [nodes.wrong]\nrun = [\"sort\", \"--what\", \"{t}\"]\ninputs = [\"t\"]\ngives = \"csv\"\n",
+        &[
+            ("t.csv", "id\n1\n2\n"),
+            ("none.csv", "id\n"),
+            ("photo.png", "x"),
+            ("photos/a.png", "x"),
+            ("query.sql", "FROM t"),
+        ],
+    );
+    let later = "The first run will show how heavy it is.\n";
+    for (step, expected) in [
+        ("nobody", "there is no node `nobody`\n".to_owned()),
+        (
+            "query",
+            "query is not a program, so nothing has to run to know how heavy it is: \
+             cakrawala preflight --all\n"
+                .to_owned(),
+        ),
+        (
+            "shrink",
+            format!(
+                "shrink cannot be tried on a piece: photo is a png file, and only tables can be cut.\n{later}"
+            ),
+        ),
+        (
+            "shrinks",
+            "shrinks runs once for each file of photos, and what is done is kept. So try it with \
+             a short time: cakrawala run --limit time=1min\n"
+                .to_owned(),
+        ),
+        (
+            "alone",
+            format!("alone cannot be tried on a piece: it has no input.\n{later}"),
+        ),
+        (
+            "empty",
+            "empty cannot be tried on a piece: none has no rows\n".to_owned(),
+        ),
+    ] {
+        let ended = attempt(&demo, step);
+        assert_eq!((ended.code, ended.errors), (Some(1), expected), "{step}");
+        assert_eq!(ended.output, "", "{step}");
+    }
+    if cfg!(unix) {
+        let ended = attempt(&demo, "wrong");
+        assert_eq!(ended.code, Some(1));
+        assert!(
+            ended.errors.contains("`wrong`: on 2 rows: "),
+            "{}",
+            ended.errors
+        );
+        assert!(ended.errors.contains("--what"), "{}", ended.errors);
+    }
+}
+
+/// Nothing runs that the user did not allow, also not for a moment.
+#[test]
+fn it_asks_like_a_run() {
+    let demo = demo();
+    let ended = cakrawala(&demo, &["try", "copy"], "", false);
+    assert_eq!(ended.code, Some(1));
+    assert!(
+        ended.errors.contains("cakrawala approve"),
+        "{}",
+        ended.errors
+    );
+    assert!(!demo.folder.path().join("big").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn it_finds_that_a_step_compares_every_row_with_every_other() {
+    let pairs = "my @a = <STDIN>; my $n = 0;\n\
+                 for my $x (@a) { for my $y (@a) { $n++ if $x == $y } }\nprint \"n\\n$n\\n\";\n";
+    let demo = Demo::new(
+        "[nodes.t]\ndata = \"t.csv\"\n\
+         [nodes.pairs]\nrun = [\"perl\", \"pairs.pl\"]\nuses = [\"pairs.pl\"]\ninputs = [\"t\"]\n\
+         gives = \"csv\"\n",
+        &[("t.csv", &table(300_000)), ("pairs.pl", pairs)],
+    );
+    let ended = attempt(&demo, "pairs");
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    let last = "All 300,000 rows: heavy [O(n²)]  learned from this try\n";
+    assert!(ended.output.ends_with(last), "{}", ended.output);
+}
