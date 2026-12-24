@@ -3,11 +3,13 @@
 use std::fmt::Display;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};
+use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
 use cakrawala_engine::Problem;
 use cakrawala_engine::approval::visible;
 use cakrawala_engine::progress::{Count, Of};
+use cakrawala_engine::project::quoted;
 use console::{Style, StyledObject, Term};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime};
@@ -399,6 +401,40 @@ pub fn plain(text: &impl Display) -> String {
     let text = text.to_string();
     let lines: Vec<String> = text.lines().map(visible).collect();
     lines.join("\n")
+}
+
+/// Prints a text that can be long. Whoever reads it through a pipe can stop at any time.
+pub fn say(text: &str) {
+    let _ = writeln!(io::stdout(), "{text}");
+}
+
+/// Says it if a folder has no project, and what to do then.
+pub fn no_project(folder: &Path) -> bool {
+    let file = folder.join("cakrawala.toml");
+    let is_gone = |error: io::Error| {
+        use io::ErrorKind::{NotADirectory, NotFound};
+        matches!(error.kind(), NotFound | NotADirectory)
+    };
+    if !std::fs::symlink_metadata(file).is_err_and(is_gone) {
+        return false;
+    }
+    if folder == Path::new(".") {
+        let words = std::env::args_os().skip(1);
+        let words = words.map(|word| quoted(&word.to_string_lossy()));
+        let words: Vec<String> = words.filter(|word| word != ".").collect();
+        eprintln!(
+            "There is no project here, because there is no cakrawala.toml.\n\
+             Go to the folder of your project, or name it: cakrawala {} FOLDER",
+            visible(&words.join(" "))
+        );
+    } else {
+        eprintln!(
+            "There is no project in {}, because there is no cakrawala.toml.\n\
+             Look whether the path is right.",
+            visible(&folder.display().to_string())
+        );
+    }
+    true
 }
 
 pub fn problems(problems: &[Problem]) {

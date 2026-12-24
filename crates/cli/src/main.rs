@@ -196,7 +196,7 @@ fn main() -> ExitCode {
                     (None, Some(_)) => Err(proposal::which(&folder)),
                     (None, None) => proposal::all(&folder, project),
                 };
-                done.map(|text| println!("{text}"))
+                done.map(|text| show::say(&text))
             })
         }
         Command::Check { folder } => check(&folder),
@@ -215,6 +215,9 @@ fn main() -> ExitCode {
 
 /// Loads a project, or prints what is wrong with it.
 fn load(folder: &Path) -> Option<Project> {
+    if show::no_project(folder) {
+        return None;
+    }
     let mut project = project::load(folder)
         .map_err(|problems| show::problems(&problems))
         .ok()?;

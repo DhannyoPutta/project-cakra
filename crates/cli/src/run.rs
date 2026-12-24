@@ -117,6 +117,9 @@ pub fn main(options: &Options) -> ExitCode {
 
 fn run(options: &Options) -> Result<ExitCode, String> {
     let folder = &options.folder;
+    if show::no_project(folder) {
+        return Ok(ExitCode::FAILURE);
+    }
     if !folder.join("cakrawala.toml").is_file()
         && let Err(problems) = project::load(folder)
     {

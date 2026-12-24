@@ -534,11 +534,19 @@ fn a_wrong_folder_is_left_alone() {
         assert!(
             ended
                 .errors
-                .starts_with("cakrawala.toml: could not read it"),
+                .starts_with(&format!("There is no project in {folder}, because")),
             "{}",
             ended.errors
         );
     }
+    let mut here = command(&demo, &["run", "--in", "trips"], false);
+    here.current_dir(demo.folder.path().join("empty"));
+    let ended = here.output().expect("start");
+    assert_eq!(
+        String::from_utf8_lossy(&ended.stderr),
+        "There is no project here, because there is no cakrawala.toml.\n\
+         Go to the folder of your project, or name it: cakrawala run --in trips FOLDER\n"
+    );
     assert!(!demo.folder.path().join("typo").exists());
     assert!(!demo.folder.path().join("empty/.cakrawala").exists());
 }
