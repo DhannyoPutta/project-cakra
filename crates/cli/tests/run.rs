@@ -3,12 +3,13 @@
 
 use std::io::Write;
 use std::net::TcpListener;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use cakrawala_engine::duck::Duck;
 use cakrawala_engine::limits::{Limits, SetBy};
 use cakrawala_engine::project;
 use cakrawala_engine::recipe::{self, Data};
@@ -439,6 +440,55 @@ fn data_that_changes_during_a_run_leaves_no_result() {
     );
     let results = demo.folder.path().join(".cakrawala/results");
     assert_eq!(std::fs::read_dir(results).expect("folder").count(), 0);
+}
+
+/// Swaps the data while the real engine reads it, and then puts it back.
+struct Swapper {
+    duck: Duck,
+    file: PathBuf,
+    sets_time: bool,
+}
+
+impl Engine for Swapper {
+    fn run(&self, job: &Job, stop: &AtomicBool) -> Result<(), Failure> {
+        let before = std::fs::read(&self.file).expect("read");
+        let time = std::fs::metadata(&self.file).and_then(|found| found.modified());
+        std::fs::write(&self.file, "a\n2\n").expect("write");
+        let done = self.duck.run(job, stop);
+        std::fs::write(&self.file, before).expect("write");
+        if self.sets_time {
+            let file = std::fs::File::options().write(true).open(&self.file);
+            let file = file.expect("open");
+            file.set_modified(time.expect("time")).expect("set");
+        }
+        done
+    }
+
+    fn remote_version(&self, _: &str, _: &AtomicBool) -> Result<Option<String>, Failure> {
+        unreachable!("this project has only local files")
+    }
+}
+
+/// Otherwise the result of the other data would be saved as that of this data.
+#[test]
+fn data_that_was_swapped_during_a_run_and_put_back_leaves_no_result() {
+    // Windows does not tell when a file really changed.
+    for sets_time in [false, true].into_iter().filter(|it| cfg!(unix) || !it) {
+        let demo = Demo::new(
+            "[nodes.t]\ndata = \"t.csv\"\n[nodes.x]\ncode = \"x.sql\"\ninputs = [\"t\"]\n",
+            &[("t.csv", "a\n1\n"), ("x.sql", "FROM t")],
+        );
+        let problem = demo.run(&Swapper {
+            duck: duck(),
+            file: demo.folder.path().join("t.csv"),
+            sets_time,
+        });
+        let problem = problem.expect_err("the file changed").to_string();
+        let expected = "the data of `t` changed during the run, so the result was not saved";
+        assert!(problem.ends_with(expected), "{problem}");
+        let results = demo.folder.path().join(".cakrawala/results");
+        assert_eq!(std::fs::read_dir(results).expect("folder").count(), 0);
+    }
 }
 
 #[test]

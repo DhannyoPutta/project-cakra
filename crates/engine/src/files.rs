@@ -26,9 +26,50 @@ struct Entry {
     /// Relative, with `/` on every system. A folder ends in `/`.
     name: String,
     path: PathBuf,
+    seen: Seen,
+    is_link: bool,
+}
+
+/// What a file looks like without reading it.
+#[derive(Debug, Clone, Copy)]
+struct Seen {
     bytes: u64,
     modified: SystemTime,
-    is_link: bool,
+    /// How many names it has, and when anything about it changed, in seconds and the
+    /// rest of a second. Programs can set the other time, but not this one. Only for
+    /// files of the user, because we give saved results more names ourselves. Windows
+    /// does not tell.
+    changed: Option<(u64, i64, i64)>,
+}
+
+impl Seen {
+    /// Whether nobody wrote to it in between, as far as anyone can tell.
+    fn is_untouched(self, now: Self) -> bool {
+        // A step may link to its input. That changes the last time, and nothing else.
+        let is_later = match (self.changed, now.changed) {
+            (Some((names, ..)), Some((more, ..))) if names != more => false,
+            (before, now) => before != now,
+        };
+        !is_later && (self.bytes, self.modified) == (now.bytes, now.modified)
+    }
+
+    fn new(found: &fs::Metadata, belongs: Belongs) -> io::Result<Self> {
+        #[cfg(unix)]
+        let changed = {
+            use std::os::unix::fs::MetadataExt;
+            (belongs == Belongs::ToUser).then(|| (found.nlink(), found.ctime(), found.ctime_nsec()))
+        };
+        #[cfg(not(unix))]
+        let changed = {
+            let _ = belongs;
+            None
+        };
+        Ok(Self {
+            bytes: found.len(),
+            modified: found.modified()?,
+            changed,
+        })
+    }
 }
 
 /// What a folder contains: the name of each file with a hash of its content.
@@ -130,7 +171,7 @@ pub fn size(path: &Path, kind: &Type) -> io::Result<u64> {
     match (kind, found.is_dir()) {
         (Type::Folder, true) => {
             let entries = list(path, Belongs::ToStore)?;
-            Ok(entries.iter().map(|entry| entry.bytes).sum())
+            Ok(entries.iter().map(|entry| entry.seen.bytes).sum())
         }
         (Type::Folder, false) => wrong("a file"),
         (_, true) => wrong("a folder"),
@@ -141,12 +182,12 @@ pub fn size(path: &Path, kind: &Type) -> io::Result<u64> {
 
 /// Names, sizes and times: enough to notice that a program changed something,
 /// and much faster than hashing it. A single file has the name "".
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Look(BTreeMap<String, (u64, SystemTime)>);
+#[derive(Debug, Clone)]
+pub struct Look(BTreeMap<String, Seen>);
 
 impl Look {
     pub fn bytes(&self) -> u64 {
-        self.0.values().map(|(bytes, _)| bytes).sum()
+        self.0.values().map(|seen| seen.bytes).sum()
     }
 
     /// The same for one file in the folder.
@@ -160,18 +201,35 @@ impl Look {
         let names = self.0.keys().chain(other.0.keys());
         let changed = names
             .filter(|name| is_visible_file(name))
-            .filter(|name| self.0.get(*name) != other.0.get(*name));
+            .filter(|name| !self.has_as_in(name, other));
         changed.min().map(|name| &name[..])
     }
 
-    /// A short text that is different when anything here is.
+    /// The first file of this one that somebody wrote to since, also if it has the
+    /// same content again.
+    pub fn first_touched<'a>(&'a self, now: &Self) -> Option<&'a str> {
+        let mut names = self.0.keys().map(|name| &name[..]);
+        names.find(|name| !self.has_as_in(name, now))
+    }
+
+    /// Whether there are the same files, and nobody wrote to any of them.
+    pub fn is_untouched(&self, now: &Self) -> bool {
+        self.0.len() == now.0.len() && self.first_touched(now).is_none()
+    }
+
+    fn has_as_in(&self, name: &str, now: &Self) -> bool {
+        let both = self.0.get(name).zip(now.0.get(name));
+        both.is_some_and(|(before, now)| before.is_untouched(*now))
+    }
+
+    /// A short text that is different when the size or time of anything here is.
     pub fn stamp(&self) -> String {
         let mut hasher = blake3::Hasher::new();
-        for (name, (bytes, modified)) in &self.0 {
-            let since = modified.duration_since(SystemTime::UNIX_EPOCH);
+        for (name, seen) in &self.0 {
+            let since = seen.modified.duration_since(SystemTime::UNIX_EPOCH);
             hasher.update(&(name.len() as u64).to_le_bytes());
             hasher.update(name.as_bytes());
-            hasher.update(&bytes.to_le_bytes());
+            hasher.update(&seen.bytes.to_le_bytes());
             hasher.update(&since.map_or(0, |since| since.as_nanos()).to_le_bytes());
         }
         hasher.finalize().to_string()
@@ -184,11 +242,11 @@ pub fn look(path: &Path, belongs: Belongs) -> io::Result<Look> {
         Belongs::ToStore => fs::symlink_metadata(path)?,
     };
     if !found.is_dir() {
-        let look = (found.len(), found.modified()?);
+        let look = Seen::new(&found, belongs)?;
         return Ok(Look(BTreeMap::from([(String::new(), look)])));
     }
     let entries = list(path, belongs)?.into_iter();
-    let look = entries.map(|entry| (entry.name, (entry.bytes, entry.modified)));
+    let look = entries.map(|entry| (entry.name, entry.seen));
     Ok(Look(look.collect()))
 }
 
@@ -411,15 +469,17 @@ fn list(folder: &Path, belongs: Belongs) -> io::Result<Vec<Entry>> {
                 entries.push(Entry {
                     name,
                     path,
-                    bytes: 0,
-                    modified: SystemTime::UNIX_EPOCH,
+                    seen: Seen {
+                        bytes: 0,
+                        modified: SystemTime::UNIX_EPOCH,
+                        changed: None,
+                    },
                     is_link: false,
                 });
             } else if found.is_file() {
                 entries.push(Entry {
                     name: format!("{prefix}{name}"),
-                    bytes: found.len(),
-                    modified: found.modified()?,
+                    seen: Seen::new(&found, belongs)?,
                     path,
                     is_link,
                 });

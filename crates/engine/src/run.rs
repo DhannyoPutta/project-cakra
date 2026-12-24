@@ -845,7 +845,7 @@ impl<'a> Run<'a> {
     ) -> Result<Option<&'n str>, String> {
         let mut changed = None;
         for (name, saved, look) in before {
-            if files::look(&saved.path, Belongs::ToStore).is_ok_and(|now| now == *look) {
+            if files::look(&saved.path, Belongs::ToStore).is_ok_and(|now| look.is_untouched(&now)) {
                 continue;
             }
             self.store
@@ -984,21 +984,22 @@ impl<'a> Run<'a> {
                 continue;
             }
             checked.push(&input.node);
-            let before = self.data.recipe(&input.node)?;
-            if before.is_unversioned() {
+            let before = self.data.found(&input.node)?;
+            if before.recipe.is_unversioned() {
                 continue;
             }
-            if recipe::data_file(
+            let now = recipe::data_file(
                 folder,
                 location,
                 self.store,
                 self.engine,
                 self.stop,
                 &mut |_| {},
-            )?
-            .recipe
-                != *before
-            {
+            )?;
+            // The step may have read something else, even if all is as before again.
+            let looks = before.look.as_ref().zip(now.look.as_ref());
+            let is_touched = looks.is_some_and(|(before, now)| before.first_touched(now).is_some());
+            if now.recipe != before.recipe || is_touched {
                 return Err(Failure::new(format!(
                     "the data of `{}` changed during the run, so the result was not saved",
                     input.node

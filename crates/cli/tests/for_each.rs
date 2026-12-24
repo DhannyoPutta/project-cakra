@@ -407,6 +407,30 @@ fn a_run_that_changes_a_shared_table_is_not_saved() {
     );
 }
 
+/// Even if the program also puts back the time of the file.
+#[cfg(unix)]
+#[test]
+fn a_file_that_was_swapped_and_put_back_is_noticed() {
+    let demo = Demo::new(
+        &format!(
+            "[nodes.s]\ndata = \"s/\"\n\
+             [nodes.x]\n{FREE}run = [\"sh\", \"swap.sh\", \"{{s}}\", \"{{output}}\"]\ninputs = [\"s\"]\nfor_each = \"s\"\ngives = \"txt\"\n"
+        ),
+        &[
+            ("s/a", "1"),
+            (
+                "swap.sh",
+                "cp -p \"$1\" kept\necho 9 > \"$1\"\ncat \"$1\" > \"$2\"\ncat kept > \"$1\"\ntouch -r kept \"$1\"\nrm kept\n",
+            ),
+        ],
+    );
+    let problem = demo.run(&duck()).expect_err("it changed `a`").to_string();
+    assert!(
+        problem.contains("changed during the run, so the result was not saved"),
+        "{problem}"
+    );
+}
+
 /// Otherwise the next run would work on what this one left behind.
 #[test]
 fn a_run_that_writes_next_to_its_file_is_noticed() {

@@ -405,13 +405,13 @@ impl Run<'_> {
         let _ = std::fs::rename(draft.file("log"), &item.log);
         ended?;
 
-        let looks_same = |path: &PathBuf, look: &Look| {
-            files::look(path, Belongs::ToUser).is_ok_and(|now| now == *look)
+        let looks_same = |path: &PathBuf, belongs: Belongs, look: &Look| {
+            files::look(path, belongs).is_ok_and(|now| look.is_untouched(&now))
         };
-        let changed = if looks_same(&item.path, &item.look) {
+        let changed = if looks_same(&item.path, item.belongs, &item.look) {
             let changed = shared
                 .iter()
-                .find(|file| !looks_same(&file.path, &file.look));
+                .find(|file| !looks_same(&file.path, Belongs::ToUser, &file.look));
             changed.map(|file| &file.name)
         } else {
             Some(&item.name)
