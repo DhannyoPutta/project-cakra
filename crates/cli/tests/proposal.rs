@@ -4,7 +4,8 @@ mod common;
 
 use std::fs;
 #[cfg(unix)]
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::path::PathBuf;
 
 use common::agent::{Client, NEWEST, mentions, taxi};
 use common::{Demo, cakrawala, command, read};
