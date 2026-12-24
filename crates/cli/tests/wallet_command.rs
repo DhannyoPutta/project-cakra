@@ -371,8 +371,19 @@ Open it? [y/N] ";
         assert_eq!(state.data_used, 3300 * MB);
         assert!(shown(&demo).starts_with("demo  open until tomorrow at "));
 
+        assert!(!screen.contains("cannot run anything"), "{screen}");
+
         let (code, screen) = in_a_terminal(&demo, &more, &[("[y/N] ", "n\n")]);
         assert_eq!(code, Some(1));
         assert!(screen.ends_with("\nNothing was changed.\n"), "{screen}");
+
+        for (less, used) in [(["--data", "3GB"], "3.3 GB"), (["--time", "60s"], "1 min")] {
+            let less = [&["wallet"][..], &less].concat();
+            let (_, screen) = in_a_terminal(&demo, &less, &[("[y/N] ", "n\n")]);
+            let line = format!(
+                "\n  ! {used} are used already, so an agent cannot run anything with this.\n"
+            );
+            assert!(screen.contains(&line), "{screen}");
+        }
     }
 }

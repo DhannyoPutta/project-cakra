@@ -351,6 +351,15 @@ fn question(name: &str, limits: &Limits, before: Option<&State>) -> String {
         let (data, time) = (size(before.data_used as f64), about(before.time_used));
         format!("\n                 ({data} and {time} of that are used already)")
     });
+    let is_over =
+        |before: &&State| before.data_used >= limits.data || before.time_used >= limits.time;
+    let nothing = before.filter(is_over).map_or(String::new(), |before| {
+        let used = match before.data_used >= limits.data {
+            true => format!("{} are", size(before.data_used as f64)),
+            false => format!("{} are", about(before.time_used)),
+        };
+        format!("\n  {mark} {used} used already, so an agent cannot run anything with this.")
+    });
     let act = if before.is_some() { "Change" } else { "Open" };
     format!(
         "{name}: until {until}, an agent may
@@ -363,7 +372,7 @@ fn question(name: &str, limits: &Limits, before: Option<&State>) -> String {
   It has to ask you before it starts a new program, or reads another web
   address or a file outside this project.
 
-  {mark} An agent that can use a terminal can go around this.
+  {mark} An agent that can use a terminal can go around this.{nothing}
 
 {act} it? [y/N] "
     )
