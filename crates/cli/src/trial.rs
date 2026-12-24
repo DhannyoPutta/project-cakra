@@ -1,5 +1,6 @@
 //! `cakrawala try`: how heavy a program would be, from runs on a piece of its data.
 
+use std::io::{self, ErrorKind, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -71,20 +72,31 @@ fn attempt_with(folder: &Path, project: &Project, step: &str, store: &Store) -> 
     };
     let trial = Trial::new(context, step, &recipes, per_gb);
     let trial = trial.map_err(|why| refusal(why, step, folder))?;
-    println!(
+    let is_read = print(&format!(
         "{}: {} on a piece of {}. No result is kept.\n",
         plain(&project.name),
         TO.bold(step),
         TO.bold(&trial.input)
-    );
+    ))?;
+    if !is_read {
+        return Ok(());
+    }
     let mut over_a_limit = false;
+    let mut printed = Ok(true);
     let found = watched(|show| {
         trial.run(&mut |rows| show(Some(rows)), &mut |one| {
             show(None);
             over_a_limit |= one.stopped.is_some_and(is_a_real_one);
-            println!("{}", line(one));
+            printed = print(&line(one));
+            // Nobody would see what the next run shows.
+            if printed != Ok(true) {
+                STOP.store(true, Ordering::Relaxed);
+            }
         })
     });
+    if !printed? {
+        return Ok(());
+    }
     let found = found.map_err(|problem| match STOP.load(Ordering::Relaxed) {
         true => "stopped".to_owned(),
         false => format!("\n{problem}"),
@@ -94,7 +106,7 @@ fn attempt_with(folder: &Path, project: &Project, step: &str, store: &Store) -> 
         Some(_) => format!("{} ", TO.yellow("at least")),
         None => String::new(),
     };
-    println!(
+    let mut text = format!(
         "\n  All {} rows: {at_least}{} {}  {}",
         number(trial.rows as f64),
         coloured(found.amount.grade(), TO),
@@ -113,9 +125,19 @@ fn attempt_with(folder: &Path, project: &Project, step: &str, store: &Store) -> 
     let limit = "A run on all rows would probably go over that limit too.";
     let limit = if over_a_limit { limit } else { "" };
     for words in [why, limit].iter().filter(|words| !words.is_empty()) {
-        println!("  {}", TO.grey(words));
+        text += &format!("\n  {}", TO.grey(words));
     }
-    Ok(())
+    print(&text).map(|_| ())
+}
+
+/// Whether somebody still reads it. The next program in the pipe can have seen enough,
+/// such as `head`.
+fn print(text: &str) -> Result<bool, String> {
+    match writeln!(io::stdout(), "{text}") {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == ErrorKind::BrokenPipe => Ok(false),
+        Err(error) => Err(format!("could not print: {error}")),
+    }
 }
 
 /// Not the one that only ends a try, because a run does not have it.
@@ -169,12 +191,23 @@ fn watched<T>(act: impl FnOnce(&dyn Fn(Option<u64>)) -> T) -> T {
             *now = rows.map(|rows| (rows, Instant::now()));
             let _ = term.write_str("\r\x1b[K");
         };
-        let result = act(&show);
-        has_ended.store(true, Ordering::Relaxed);
+        let result = {
+            // Also after a mistake of ours, or the thread would look on for ever.
+            let _end = SetAtTheEnd(&has_ended);
+            act(&show)
+        };
         let _ = watcher.join();
         show(None);
         result
     })
+}
+
+struct SetAtTheEnd<'a>(&'a AtomicBool);
+
+impl Drop for SetAtTheEnd<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
 }
 
 fn what(kind: &Type) -> String {

@@ -224,3 +224,51 @@ fn a_limit_of_the_user_ends_a_run_and_not_the_try() {
     let last = "\n  A run on all rows would probably go over that limit too.\n";
     assert!(shown.ends_with(last), "{shown}");
 }
+
+/// As in `cakrawala try copy | head -1`, with the terminal still there for errors.
+#[cfg(target_os = "linux")]
+#[test]
+fn it_ends_when_nobody_reads_any_more() {
+    use std::io::{BufRead, BufReader, Read};
+    use std::time::{Duration, Instant};
+
+    let demo = Demo::new(
+        "[nodes.t]\ndata = \"t.csv\"\n\
+         [nodes.x]\nrun = [\"bash\", \"-c\", \"sleep 0.3; echo n\"]\ninputs = [\"t\"]\ngives = \"csv\"\n",
+        &[("t.csv", &table(5_000))],
+    );
+    let pair = nix::pty::openpty(None, None).expect("a terminal");
+    let mut child = common::command(&demo, &["try", "x"], true)
+        .env("TERM", "xterm-256color")
+        .stderr(pair.slave)
+        .spawn()
+        .expect("start");
+    let mut output = BufReader::new(child.stdout.take().expect("output"));
+    let mut first = String::new();
+    output.read_line(&mut first).expect("a line");
+    assert!(first.starts_with("demo: x on a piece of t."), "{first}");
+    drop(output);
+    let screen = std::thread::spawn(move || {
+        let (mut screen, mut piece) = (Vec::new(), [0; 4096]);
+        let mut terminal = fs::File::from(pair.master);
+        while let Ok(length @ 1..) = terminal.read(&mut piece) {
+            screen.extend(&piece[..length]);
+        }
+        String::from_utf8_lossy(&screen).into_owned()
+    });
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let ended = loop {
+        match child.try_wait().expect("wait") {
+            None if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+            ended => break ended,
+        }
+    };
+    if ended.is_none() {
+        child.kill().expect("kill");
+        child.wait().expect("wait");
+    }
+    let screen = screen.join().expect("the screen");
+    assert_eq!(ended.map(|ended| ended.code()), Some(Some(0)), "{screen}");
+    assert!(!screen.contains("panicked"), "{screen}");
+    common::assert_no_process(demo.folder.path());
+}
