@@ -26,6 +26,7 @@ mod manifest;
 mod measure;
 mod merge;
 pub mod minder;
+pub mod paid;
 pub mod permission;
 pub mod preflight;
 mod problem;

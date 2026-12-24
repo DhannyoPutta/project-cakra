@@ -267,6 +267,12 @@ impl Conditions {
         Self(all)
     }
 
+    /// The answers without which a node is left out.
+    pub fn needs<'a>(&'a self, node: &str) -> impl Iterator<Item = (&'a str, Answer)> + use<'a> {
+        let needs = self.0.get(node).into_iter().flat_map(|it| &it.needs);
+        needs.map(|(choice, answer)| (&choice[..], *answer))
+    }
+
     pub fn can_be_left_out(&self, node: &str) -> bool {
         let condition = self.0.get(node);
         condition.is_some_and(|condition| !condition.exact || !condition.needs.is_empty())

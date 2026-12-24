@@ -1,0 +1,725 @@
+//! Runs that are paid from a wallet.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant, SystemTime};
+
+use cakrawala_engine::branch::Branch;
+use cakrawala_engine::complexity::{Open, Work};
+use cakrawala_engine::duck::Duck;
+use cakrawala_engine::flow::{End, Event, Plan};
+use cakrawala_engine::ledger::{Computer, Ledger, Outcome};
+use cakrawala_engine::limits::{self, SetBy};
+use cakrawala_engine::minder;
+use cakrawala_engine::paid::{ByTime, Paid, Payer, Refusal};
+use cakrawala_engine::preflight::{self, Unknown};
+use cakrawala_engine::project::{self, Project};
+use cakrawala_engine::recipe::Data;
+use cakrawala_engine::run::{Context, Engine, Failure, Job, Step};
+use cakrawala_engine::store::Store;
+use cakrawala_engine::wallet::{Ended, Limits, Refused, State, Wallet};
+
+mod common;
+
+use common::{
+    Demo, ENDLESS, FREE, KEEP_GOING, PROGRAM, approved, assert_no_process, duck, endless, guard,
+    script,
+};
+
+/// More than any run needs. An endless query weighs a lot.
+const PLENTY: u64 = i64::MAX as u64;
+const HOUR: Duration = Duration::from_secs(3600);
+
+/// Generous, because the computer can be busy.
+const SOON: Duration = Duration::from_secs(20);
+
+fn filled(demo: &Demo, data: u64, time: Duration) -> Wallet {
+    let wallet = Wallet::new(demo.home.path(), demo.folder.path()).expect("a project");
+    fill(&wallet, data, time);
+    wallet
+}
+
+fn fill(wallet: &Wallet, data: u64, time: Duration) {
+    let ends = SystemTime::now() + 24 * HOUR;
+    let limits = Limits { data, time, ends };
+    wallet.fill(&limits).expect("filled");
+}
+
+fn state(wallet: &Wallet) -> State {
+    wallet.state().expect("a wallet")
+}
+
+/// What is run, and how.
+struct Asked<'a> {
+    payer: Payer<'a>,
+    project: Project,
+    store: Store,
+    targets: Vec<String>,
+    limits: limits::Limits,
+    engine: Box<dyn Engine + 'a>,
+}
+
+impl<'a> Asked<'a> {
+    fn new(demo: &Demo, wallet: &'a Wallet) -> Self {
+        let payer = Payer::new(wallet, "");
+        let project = project::load(demo.folder.path()).expect("a valid project");
+        Self {
+            payer,
+            project,
+            store: Store::new(demo.folder.path()),
+            targets: Vec::new(),
+            limits: limits::Limits::default(),
+            engine: Box::new(duck()),
+        }
+    }
+
+    fn in_branch(branch: &Branch, wallet: &'a Wallet) -> Self {
+        Self {
+            payer: Payer::new(wallet, "faster"),
+            project: branch.load().expect("a valid branch"),
+            store: branch.store(),
+            targets: Vec::new(),
+            limits: limits::Limits::default(),
+            engine: Box::new(duck()),
+        }
+    }
+
+    fn run(self) -> Result<Paid, Refusal> {
+        self.run_with(&KEEP_GOING, |_| {})
+    }
+
+    fn run_with(self, stop: &AtomicBool, tell: impl FnMut(Event<'_>)) -> Result<Paid, Refusal> {
+        // As in the real program. It ends what a killed one leaves behind.
+        minder::use_program(PROGRAM.into());
+        let (project, store) = (&self.project, &self.store);
+        let _in_use = store.in_use().expect("lock").expect("free");
+        let data = Data::look(project, store, &duck(), &approved(), &KEEP_GOING);
+        let mut ledger = Ledger::open(store).expect("ledger");
+        let context = Context {
+            project,
+            data: &data,
+            store,
+            engine: &*self.engine,
+            stop,
+            limits: self.limits,
+            guard: &guard(),
+        };
+        let plan = Plan::new(project, &data, &self.targets);
+        self.payer
+            .run(&context, &approved(), &plan, &mut ledger, tell)
+    }
+}
+
+fn pay(demo: &Demo, wallet: &Wallet) -> Result<Paid, Refusal> {
+    Asked::new(demo, wallet).run()
+}
+
+fn paid(demo: &Demo, wallet: &Wallet) -> Paid {
+    pay(demo, wallet).expect("enough")
+}
+
+/// What preflight says about these steps, in bytes.
+fn shown(demo: &Demo, steps: &[&str]) -> u64 {
+    let project = project::load(demo.folder.path()).expect("a valid project");
+    let yes = approved();
+    let found = preflight::look(&project, Some(&yes), true, None, &duck(), &KEEP_GOING);
+    let load = found.load_of(&|step| steps.contains(&step));
+    assert_eq!(load.known.len(), steps.len(), "{:?}", found.steps);
+    load.amount().weight().ceil() as u64
+}
+
+fn ends(paid: &Paid) -> BTreeMap<&str, &End> {
+    let ends = paid.report.ends.iter();
+    ends.map(|(step, end)| (&step[..], end)).collect()
+}
+
+/// The steps that ran. All of them have to end well.
+fn done(paid: &Paid) -> Vec<&str> {
+    let mut done = Vec::new();
+    for (step, end) in ends(paid) {
+        match end {
+            End::Done(_) => done.push(step),
+            End::Unchanged | End::LeftOut(_) => {}
+            end => panic!("{step}: {end:?}"),
+        }
+    }
+    done
+}
+
+fn is_stopped(paid: &Paid, step: &str) -> bool {
+    *ends(paid)[step] == End::Stopped
+}
+
+/// How many entries there are in a folder of ours, which may not be there.
+fn count(demo: &Demo, folder: &str) -> usize {
+    let folder = demo.folder.path().join(".cakrawala").join(folder);
+    fs::read_dir(folder).map_or(0, Iterator::count)
+}
+
+fn table(rows: usize) -> String {
+    let rows: String = (0..rows).map(|row| format!("{row}\n")).collect();
+    format!("a\n{rows}")
+}
+
+/// `sorted` is heavier than `counted`.
+fn two_steps() -> Demo {
+    Demo::new(
+        "[nodes.t]\ndata = \"t.csv\"\n\
+         [nodes.counted]\ncode = \"counted.sql\"\ninputs = [\"t\"]\n\
+         [nodes.sorted]\ncode = \"sorted.sql\"\ninputs = [\"t\"]\n",
+        &[
+            ("t.csv", &table(1000)),
+            ("counted.sql", "SELECT count(*) AS n FROM t"),
+            ("sorted.sql", "SELECT a FROM t ORDER BY a DESC"),
+        ],
+    )
+}
+
+#[test]
+fn a_run_that_costs_too_much_is_refused_before_anything_starts() {
+    let demo = two_steps();
+    let needs = shown(&demo, &["counted", "sorted"]);
+    let wallet = filled(&demo, needs - 1, HOUR);
+    let mut events = 0;
+    let refused = Asked::new(&demo, &wallet).run_with(&KEEP_GOING, |_| events += 1);
+    let Err(Refusal::TooMuch {
+        needs: asked,
+        left,
+        heaviest: Some(heaviest),
+    }) = refused
+    else {
+        panic!("{refused:?}");
+    };
+    assert_eq!((asked, left), (needs, needs - 1));
+    assert_eq!(heaviest.step, "sorted");
+    assert_eq!(heaviest.weight, shown(&demo, &["sorted"]));
+    assert_eq!(heaviest.growth.expect("known").to_string(), "O(n log n)");
+    assert_eq!((events, count(&demo, "results")), (0, 0));
+    let now = state(&wallet);
+    assert_eq!((now.data_used, now.time_used), (0, Duration::ZERO));
+    assert_eq!(now.runs[0].ended, Some(Ended::Refused));
+
+    // Exactly enough is enough.
+    fill(&wallet, needs, HOUR);
+    let paid = paid(&demo, &wallet);
+    assert_eq!(done(&paid), ["counted", "sorted"]);
+    assert_eq!(paid.price.data, needs);
+    let now = state(&wallet);
+    assert_eq!(now.data_used, needs);
+    assert_eq!(now.runs[0].steps, "counted, sorted");
+    assert_eq!(now.runs[0].ended, Some(Ended::Run(Outcome::Done)));
+}
+
+#[test]
+fn only_what_is_not_up_to_date_costs_data() {
+    let demo = two_steps();
+    let wallet = filled(&demo, PLENTY, HOUR);
+    paid(&demo, &wallet);
+    let before = state(&wallet).data_used;
+
+    let nothing = paid(&demo, &wallet);
+    assert_eq!((nothing.price.data, done(&nothing)), (0, vec![]));
+    assert_eq!(state(&wallet).data_used, before);
+
+    demo.write("counted.sql", "SELECT count(*) + 1 AS n FROM t");
+    let one = paid(&demo, &wallet);
+    assert_eq!(done(&one), ["counted"]);
+    let price = shown(&demo, &["counted"]);
+    assert_eq!(one.price.data, price);
+    assert_eq!(state(&wallet).data_used, before + price);
+
+    // A step that nobody asked for costs nothing either.
+    demo.write("counted.sql", "SELECT count(*) + 2 AS n FROM t");
+    demo.write("sorted.sql", "SELECT a FROM t ORDER BY a");
+    let mut asked = Asked::new(&demo, &wallet);
+    asked.targets = vec!["counted".to_owned()];
+    let one = asked.run().expect("enough");
+    assert_eq!(one.price.data, shown(&demo, &["counted"]));
+}
+
+#[test]
+fn of_a_choice_that_is_open_the_heavier_answer_counts() {
+    for (first, runs) in [("1", "heavy"), ("50", "light")] {
+        let demo = Demo::new(
+            "[nodes.t]\ndata = \"t.csv\"\n\
+             [nodes.ask]\ncode = \"ask.sql\"\ninputs = [\"t\"]\ngives = \"choice\"\n\
+             [nodes.heavy]\ncode = \"heavy.sql\"\ninputs = [\"t\"]\nafter = [\"ask.yes\"]\n\
+             [nodes.light]\ncode = \"light.sql\"\ninputs = [\"t\"]\nafter = [\"ask.no\"]\n",
+            &[
+                ("t.csv", &format!("a\n{first}\n{}", "90\n".repeat(1000))),
+                ("ask.sql", "SELECT min(a) < 10 AS yes FROM t"),
+                ("heavy.sql", "SELECT a FROM t ORDER BY a"),
+                ("light.sql", "SELECT count(*) AS n FROM t"),
+            ],
+        );
+        let price = shown(&demo, &["ask", "heavy"]);
+        let wallet = filled(&demo, price, HOUR);
+        let paid = paid(&demo, &wallet);
+        assert_eq!(done(&paid), ["ask", runs]);
+        // Also if it turns out to be the lighter one: nothing comes back.
+        assert_eq!((paid.price.data, state(&wallet).data_used), (price, price));
+    }
+}
+
+#[test]
+fn it_says_which_steps_only_the_time_holds() {
+    let step = script("echo ok\n", "'ok'\n");
+    let demo = Demo::new(
+        &format!(
+            "[nodes.program]\nrun = [{}]\ngives = \"txt\"\n\
+             [nodes.rounds]\ncode = \"rounds.sql\"\n[nodes.plain]\ncode = \"plain.sql\"\n",
+            step.run
+        ),
+        &[
+            step.file,
+            (
+                "rounds.sql",
+                "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 5) \
+                 SELECT count(*) AS n FROM c",
+            ),
+            ("plain.sql", "SELECT 1 AS a"),
+        ],
+    );
+    let wallet = filled(&demo, PLENTY, HOUR);
+    let paid = paid(&demo, &wallet);
+    let by_time: BTreeMap<_, _> = paid.price.by_time.iter().cloned().collect();
+    let expected = [
+        ("program".to_owned(), ByTime::Unknown(Unknown::Program)),
+        ("rounds".to_owned(), ByTime::AtLeast(Open::Rounds)),
+    ];
+    assert_eq!(by_time, expected.into_iter().collect());
+    assert_eq!(paid.price.data, shown(&demo, &["rounds", "plain"]));
+}
+
+/// `early` ends, and then an endless query and an endless program run at once.
+fn endless_steps() -> Demo {
+    let step = endless();
+    Demo::new(
+        &format!(
+            "[nodes.early]\ncode = \"early.sql\"\n\
+             [nodes.query]\ncode = \"query.sql\"\nafter = [\"early\"]\n\
+             [nodes.program]\n{FREE}run = [{}]\ngives = \"txt\"\nafter = [\"early\"]\n\
+             [nodes.next]\ncode = \"next.sql\"\ninputs = [\"query\"]\n",
+            step.run
+        ),
+        &[
+            step.file,
+            ("early.sql", "SELECT 1 AS a"),
+            ("query.sql", ENDLESS),
+            ("next.sql", "FROM query"),
+        ],
+    )
+}
+
+/// Nothing of a step that did not finish is there any more.
+fn assert_only_early(demo: &Demo) {
+    assert_no_process(demo.folder.path());
+    assert_eq!((count(demo, "results"), count(demo, "drafts")), (1, 0));
+}
+
+#[test]
+fn everything_ends_when_the_time_is_used_up() {
+    let demo = endless_steps();
+    let wallet = filled(&demo, PLENTY, HOUR);
+    let beats = demo.folder.path().join("beats");
+    let mut last = None;
+    let paid = Asked::new(&demo, &wallet).run_with(&KEEP_GOING, |_| {
+        // Starting everything can take long, so only then is there an end to it.
+        if last.is_none() && beats.exists() {
+            let time = state(&wallet).time_used + Duration::from_secs(4);
+            fill(&wallet, PLENTY, time);
+            last = Some((time, Instant::now()));
+        }
+    });
+    let paid = paid.expect("enough");
+    let (time, since) = last.expect("it ran");
+    // Two steps use it twice as fast.
+    let took = since.elapsed();
+    assert!((Duration::from_secs(2)..SOON).contains(&took), "{took:?}");
+    assert_eq!(paid.ended_by, Some(Refused::NoTime));
+    assert!(matches!(ends(&paid)["early"], End::Done(_)));
+    for step in ["query", "program", "next"] {
+        assert!(is_stopped(&paid, step), "{:?}", paid.report.ends);
+    }
+    assert_only_early(&demo);
+    let now = state(&wallet);
+    assert_eq!(now.time_used, time);
+    assert_eq!(now.runs[0].ended, Some(Ended::Run(Outcome::Stopped)));
+    assert_eq!(now.runs[0].message, "the time in the wallet was used up");
+
+    let again = pay(&demo, &wallet).expect_err("no time");
+    assert_eq!(again, Refusal::Wallet(Refused::NoTime));
+}
+
+#[test]
+fn two_steps_at_once_use_twice_the_time() {
+    let step = script("sleep 3\necho ok\n", "Start-Sleep 3\n'ok'\n");
+    let demo = Demo::new(
+        &format!(
+            "[nodes.a]\nrun = [{0}]\ngives = \"txt\"\n[nodes.b]\nrun = [{0}, \"b\"]\ngives = \"txt\"\n",
+            step.run
+        ),
+        &[step.file],
+    );
+    let wallet = filled(&demo, 0, HOUR);
+    let start = Instant::now();
+    let (mut running, mut at_once) = (0, 0);
+    let paid = Asked::new(&demo, &wallet).run_with(&KEEP_GOING, |event| {
+        match event {
+            Event::Started(_) => running += 1,
+            Event::Ended(..) => running -= 1,
+            Event::Moved(..) | Event::Tick => {}
+        }
+        at_once = at_once.max(running);
+    });
+    let paid = paid.expect("enough");
+    let elapsed = start.elapsed();
+    assert_eq!(at_once, 2);
+    let took = |step| match ends(&paid)[step] {
+        End::Done(took) => *took,
+        end => panic!("{step}: {end:?}"),
+    };
+    let steps = took("a") + took("b");
+    let used = state(&wallet).time_used;
+    // Looking at everything before counts once, and up to a second for each step
+    // is lost at the end.
+    let most = steps + (elapsed - took("a").max(took("b"))) + Duration::from_secs(3);
+    assert!(
+        (steps..most).contains(&used),
+        "{used:?} for {steps:?} in {elapsed:?}"
+    );
+}
+
+#[test]
+fn closing_the_wallet_ends_the_run() {
+    for is_replaced in [false, true] {
+        let demo = endless_steps();
+        let wallet = filled(&demo, PLENTY, HOUR);
+        let beats = demo.folder.path().join("beats");
+        let mut closed = None;
+        let paid = Asked::new(&demo, &wallet).run_with(&KEEP_GOING, |_| {
+            if closed.is_none() && beats.exists() {
+                wallet.close().expect("closed");
+                if is_replaced {
+                    fill(&wallet, PLENTY, HOUR);
+                }
+                closed = Some(Instant::now());
+            }
+        });
+        assert!(closed.expect("it ran").elapsed() < SOON);
+        let paid = paid.expect("enough");
+        assert_eq!(paid.ended_by, Some(Refused::Closed));
+        assert!(is_stopped(&paid, "query") && is_stopped(&paid, "program"));
+        assert_only_early(&demo);
+        let now = state(&wallet);
+        match is_replaced {
+            // It is not the business of the new one.
+            true => assert_eq!((now.data_used, now.time_used), (0, Duration::ZERO)),
+            false => assert_eq!(now.runs[0].message, "the wallet was closed"),
+        }
+    }
+}
+
+#[test]
+fn the_user_and_the_limits_still_end_a_step() {
+    let demo = endless_steps();
+    let wallet = filled(&demo, PLENTY, HOUR);
+    let stop = AtomicBool::new(false);
+    let paid = Asked::new(&demo, &wallet).run_with(&stop, |event| {
+        if matches!(event, Event::Started("query")) {
+            stop.store(true, Ordering::Relaxed);
+        }
+    });
+    let paid = paid.expect("enough");
+    assert!(is_stopped(&paid, "query"));
+    assert_eq!(paid.ended_by, None);
+    let run = &state(&wallet).runs[0];
+    assert_eq!(run.ended, Some(Ended::Run(Outcome::Stopped)));
+    assert_eq!(run.message, "");
+
+    let mut asked = Asked::new(&demo, &wallet);
+    let second = Some(Duration::from_secs(1));
+    asked.limits = limits::Limits::new(SetBy::User, second, None, None);
+    let paid = asked.run().expect("enough");
+    let End::Failed(_, problem) = ends(&paid)["query"] else {
+        panic!("{:?}", paid.report.ends);
+    };
+    assert!(problem.message.contains("your limit of 1 s"), "{problem}");
+    assert_eq!(paid.ended_by, None);
+    let run = &state(&wallet).runs[0];
+    assert_eq!(run.ended, Some(Ended::Run(Outcome::Failed)));
+    assert_eq!(run.message, "failed: program, query");
+    assert_only_early(&demo);
+}
+
+/// The user stops the run while it is weighed.
+struct Interrupted<'a> {
+    duck: Duck,
+    stop: &'a AtomicBool,
+}
+
+impl Engine for Interrupted<'_> {
+    fn run(&self, _: &Job, _: &AtomicBool) -> Result<(), Failure> {
+        unreachable!("nothing may start")
+    }
+
+    fn remote_version(&self, _: &str, _: &AtomicBool) -> Result<Option<String>, Failure> {
+        unreachable!("this project has only local files")
+    }
+
+    fn weigh(&self, steps: &[Step], stop: &AtomicBool) -> Vec<Result<Work, Failure>> {
+        self.stop.store(true, Ordering::Relaxed);
+        self.duck.weigh(steps, stop)
+    }
+}
+
+#[test]
+fn a_run_that_the_user_stops_while_it_is_weighed_costs_nothing() {
+    let demo = two_steps();
+    let wallet = filled(&demo, PLENTY, HOUR);
+    let stop = AtomicBool::new(false);
+    let mut asked = Asked::new(&demo, &wallet);
+    asked.engine = Box::new(Interrupted {
+        duck: duck(),
+        stop: &stop,
+    });
+    let mut events = 0;
+    let refused = asked.run_with(&stop, |_| events += 1);
+    assert_eq!(refused.expect_err("stopped"), Refusal::Stopped);
+    assert_eq!((events, count(&demo, "results")), (0, 0));
+    let now = state(&wallet);
+    assert_eq!((now.data_used, now.time_used), (0, Duration::ZERO));
+    assert!(now.runs.is_empty());
+}
+
+#[test]
+fn the_time_before_the_first_step_counts_once() {
+    let demo = two_steps();
+    let wallet = filled(&demo, PLENTY, HOUR);
+    paid(&demo, &wallet);
+    let before = state(&wallet).time_used;
+    let start = Instant::now();
+    let asked = Asked::new(&demo, &wallet);
+    let wait = Duration::from_millis(700);
+    std::thread::sleep(wait);
+    assert!(done(&asked.run().expect("enough")).is_empty());
+    let used = state(&wallet).time_used - before;
+    let elapsed = start.elapsed();
+    assert!((wait..elapsed).contains(&used), "{used:?} of {elapsed:?}");
+
+    // If that was all there is, nothing starts.
+    demo.write("counted.sql", "SELECT 5 AS n FROM t");
+    fill(&wallet, PLENTY, state(&wallet).time_used + wait);
+    let asked = Asked::new(&demo, &wallet);
+    std::thread::sleep(wait);
+    let mut started = 0;
+    let paid = asked.run_with(&KEEP_GOING, |event| {
+        started += usize::from(matches!(event, Event::Started(_)));
+    });
+    let paid = paid.expect("enough data");
+    assert_eq!((started, paid.ended_by), (0, Some(Refused::NoTime)));
+}
+
+/// It works for a second, and nobody knew that before.
+#[test]
+fn what_was_measured_counts_if_it_was_more() {
+    let step = script(
+        "python3 -c 'import time\nwhile time.process_time() < 1: pass'\necho ok\n",
+        "$me = Get-Process -Id $PID; $end = $me.TotalProcessorTime.TotalSeconds + 1; \
+         do { foreach ($i in 1..100000) { }; $me.Refresh() } while ($me.TotalProcessorTime.TotalSeconds -lt $end)\n'ok'\n",
+    );
+    let demo = Demo::new(
+        &format!(
+            "[nodes.x]\nrun = [{}]\ngives = \"txt\"\nreuse = false\n",
+            step.run
+        ),
+        &[step.file],
+    );
+    let wallet = filled(&demo, 0, HOUR);
+    // The ledger does not know the computer, and it is measured all the same.
+    let paid = pay(&demo, &wallet).expect("nothing is known");
+    assert_eq!((paid.price.data, done(&paid)), (0, vec!["x"]));
+    let computer = Computer::this(demo.home.path()).expect("computer");
+    let per_gb = computer.per_gb().expect("measured").as_secs_f64();
+    let used = state(&wallet).data_used as f64;
+    assert!(used >= 1e9 / per_gb, "{used} with {per_gb} s for 1 GB");
+
+    // From now on it can be known before.
+    let mut asked = Asked::new(&demo, &wallet);
+    asked.payer = asked.payer.with_lessons();
+    let refused = asked.run();
+    let Err(Refusal::TooMuch {
+        left: 0,
+        heaviest: Some(heaviest),
+        ..
+    }) = refused
+    else {
+        panic!("{refused:?}");
+    };
+    assert_eq!((&heaviest.step[..], heaviest.growth), ("x", None));
+}
+
+#[test]
+fn a_branch_and_the_project_use_one_wallet() {
+    let demo = two_steps();
+    let wallet = filled(&demo, PLENTY, HOUR);
+    paid(&demo, &wallet);
+    let project = project::load(demo.folder.path()).expect("a valid project");
+    let data = Data::look(&project, &demo.store, &duck(), &approved(), &KEEP_GOING);
+    let branch = Branch::create(&project, &data, &demo.store, "faster").expect("a branch");
+    let nothing = Asked::in_branch(&branch, &wallet).run().expect("open");
+    assert_eq!((nothing.price.data, done(&nothing)), (0, vec![]));
+
+    let before = state(&wallet).data_used;
+    fs::write(branch.folder().join("counted.sql"), "SELECT 7 AS n FROM t").expect("write");
+    demo.write("sorted.sql", "SELECT a FROM t ORDER BY a");
+    let (one, other) = std::thread::scope(|scope| {
+        let one = scope.spawn(|| Asked::in_branch(&branch, &wallet).run());
+        let other = pay(&demo, &wallet);
+        (one.join().expect("no panic"), other)
+    });
+    let (one, other) = (one.expect("enough"), other.expect("enough"));
+    assert_eq!(
+        (done(&one), done(&other)),
+        (vec!["counted"], vec!["sorted"])
+    );
+    let prices = one.price.data + other.price.data;
+    assert!(one.price.data > 0 && other.price.data > 0);
+    let now = state(&wallet);
+    assert_eq!(now.data_used, before + prices);
+    let branches: BTreeSet<&str> = now.runs[..2].iter().map(|run| &run.branch[..]).collect();
+    assert_eq!(branches, BTreeSet::from(["", "faster"]));
+}
+
+/// Not a test of its own. The others start it as another program, which pays for
+/// the step in `STEP` and what that needs.
+#[test]
+#[ignore = "the other tests start it"]
+fn runner() {
+    let Some(places) = std::env::var_os("RUNNER") else {
+        return;
+    };
+    let places: Vec<PathBuf> = std::env::split_paths(&places).collect();
+    let wallet = Wallet::new(&places[0], &places[1]).expect("a project");
+    let asked = Asked {
+        payer: Payer::new(&wallet, ""),
+        project: project::load(&places[1]).expect("a valid project"),
+        store: Store::new(&places[1]),
+        targets: std::env::var("STEP").into_iter().collect(),
+        limits: limits::Limits::default(),
+        engine: Box::new(duck()),
+    };
+    let mut started = None;
+    let ended = asked.run_with(&KEEP_GOING, |event| {
+        if matches!(event, Event::Started(_)) {
+            started.get_or_insert_with(Instant::now);
+        }
+    });
+    let ran = started.map_or(Duration::ZERO, |start| start.elapsed());
+    match ended {
+        Ok(paid) => println!("\nran {} {}", paid.price.data, ran.as_millis()),
+        Err(Refusal::TooMuch { .. } | Refusal::Wallet(Refused::NoTime)) => println!("\nrefused"),
+        Err(refusal) => panic!("{refusal:?}"),
+    }
+}
+
+fn start_runner(demo: &Demo, step: Option<&str>) -> Child {
+    let mut command = Command::new(std::env::current_exe().expect("this program"));
+    let places = [demo.home.path(), demo.folder.path()];
+    command
+        .args(["runner", "--exact", "--ignored", "--nocapture"])
+        .env("RUNNER", std::env::join_paths(places).expect("paths"))
+        // Whatever it starts is there too, and `assert_no_process` finds it.
+        .current_dir(demo.folder.path())
+        .stdout(Stdio::piped());
+    if let Some(step) = step {
+        command.env("STEP", step);
+    }
+    command.spawn().expect("start")
+}
+
+/// Starts one for each step at the same time. Returns the price and the time in
+/// milliseconds of those that ran.
+fn ran_at_once(demo: &Demo, steps: usize) -> Vec<(u64, u64)> {
+    let start = |step| start_runner(demo, Some(&format!("x{step}")));
+    let runners: Vec<Child> = (0..steps).map(start).collect();
+    let mut ran = Vec::new();
+    for runner in runners {
+        let ended = runner.wait_with_output().expect("wait");
+        assert!(ended.status.success());
+        let output = String::from_utf8_lossy(&ended.stdout).into_owned();
+        let line = output.lines().find_map(|line| line.strip_prefix("ran "));
+        if let Some((price, time)) = line.and_then(|line| line.split_once(' ')) {
+            ran.push((price.parse().expect("bytes"), time.parse().expect("time")));
+        }
+    }
+    ran
+}
+
+const AT_ONCE: usize = 10;
+
+#[test]
+fn ten_runs_at_once_never_get_more_data_than_there_is() {
+    let nodes: String = (0..AT_ONCE)
+        .map(|step| format!("[nodes.x{step}]\ncode = \"x{step}.sql\"\ninputs = [\"t\"]\n"))
+        .collect();
+    let demo = Demo::new(
+        &format!("[nodes.t]\ndata = \"t.csv\"\n{nodes}"),
+        &[("t.csv", &table(1000))],
+    );
+    for step in 0..AT_ONCE {
+        let sql = format!("SELECT a, {step} AS n FROM t ORDER BY a");
+        demo.write(&format!("x{step}.sql"), &sql);
+    }
+    let price = shown(&demo, &["x0"]);
+    let wallet = filled(&demo, 3 * price + price / 2, HOUR);
+    let ran = ran_at_once(&demo, AT_ONCE);
+    assert_eq!(ran.len(), 3, "{ran:?}");
+    assert!(ran.iter().all(|(asked, _)| *asked == price), "{ran:?}");
+    assert_eq!(state(&wallet).data_used, 3 * price);
+    assert_eq!(count(&demo, "results"), 3);
+}
+
+#[test]
+fn ten_runs_at_once_never_get_more_time_than_there_is() {
+    let nodes: String = (0..AT_ONCE)
+        .map(|step| format!("[nodes.x{step}]\ncode = \"x.sql\"\n"))
+        .collect();
+    let demo = Demo::new(&nodes, &[("x.sql", ENDLESS)]);
+    let time = Duration::from_secs(60);
+    let wallet = filled(&demo, PLENTY, time);
+    let ran = ran_at_once(&demo, AT_ONCE);
+    assert!(!ran.is_empty());
+    let used: u64 = ran.iter().map(|(_, time)| time).sum();
+    // Ending a run takes a moment. Without a shared wallet it would be 600 s.
+    let most = time + 3 * Duration::from_secs(AT_ONCE as u64);
+    assert!(Duration::from_millis(used) < most, "{ran:?}");
+    assert_eq!(state(&wallet).time_used, time);
+    assert_eq!((count(&demo, "results"), count(&demo, "drafts")), (0, 0));
+}
+
+#[test]
+fn a_run_that_is_killed_gives_nothing_back() {
+    let demo = endless_steps();
+    let wallet = filled(&demo, PLENTY, HOUR);
+    let mut runner = start_runner(&demo, None);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let beats = demo.folder.path().join("beats");
+    while !beats.exists() || state(&wallet).time_used < Duration::from_secs(2) {
+        assert!(Instant::now() < deadline, "it does not run");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let before = state(&wallet);
+    runner.kill().expect("kill");
+    runner.wait().expect("wait");
+    assert_no_process(demo.folder.path());
+    let now = state(&wallet);
+    assert!(before.data_used > 0);
+    assert_eq!(now.data_used, before.data_used);
+    assert!(now.time_used >= before.time_used);
+    assert_eq!(now.runs[0].ended, None);
+    assert_eq!(count(&demo, "results"), 1);
+}

@@ -120,6 +120,17 @@ impl Ran {
     }
 }
 
+/// How heavy a run of a program turned out, like `Amount::weight`. For a step with
+/// `for_each`, all its files together.
+pub(crate) fn weight(measured: &[Measurement], is_python: bool) -> f64 {
+    let ran = measured.iter().filter_map(|one| Ran::new(one, is_python));
+    let amounts = ran.map(|ran| Amount {
+        extra: ran.work,
+        ..ran.data()
+    });
+    amounts.map(Amount::weight).sum()
+}
+
 /// The newest run that ended well, and a newer one that went over a limit.
 fn newest<'m>(
     all: impl Iterator<Item = &'m Measurement>,

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::budget::Budget;
 use crate::choice::{self, Answer, Said, State, Turn};
 use crate::command::Command;
-use crate::ledger::{self, Ledger, MadeOf, NewRun, Outcome};
+use crate::ledger::{self, Ledger, MadeOf, Measurement, NewRun, Outcome};
 use crate::manifest::FILE;
 use crate::problem::Problem;
 use crate::progress::{Progress, Watch};
@@ -61,6 +61,8 @@ pub struct Report {
     pub answers: BTreeMap<String, Answer>,
     /// What each step was made of. Its result is saved under the key of that.
     pub recipes: Recipes,
+    /// What each program used, also if it failed. Only if the ledger measures.
+    pub measured: BTreeMap<String, Vec<Measurement>>,
     /// Why the ledger is not complete, if it is not.
     pub not_recorded: Option<String>,
 }
@@ -110,6 +112,11 @@ impl<'a> Plan<'a> {
             .iter()
             .filter(|node| self.runs(node))
             .map(|node| &node.name[..])
+    }
+
+    /// Whether a node matters for this run.
+    pub(crate) fn has(&self, name: &str) -> bool {
+        self.nodes.iter().any(|node| node.name == name)
     }
 
     /// What a step waits for, as names of other steps that run.
@@ -640,6 +647,9 @@ fn record(
         _ => ledger.add(&new),
     };
     note(report, added);
+    if !measured.is_empty() {
+        report.measured.insert(name.clone(), measured);
+    }
     if outcome == Outcome::Done && !plan.uses_given(name) {
         let kept = ledger.use_recipe(name, &report.recipes);
         note(report, kept);

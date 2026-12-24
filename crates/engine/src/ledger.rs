@@ -96,6 +96,11 @@ impl Ledger {
         Self { computer, ..self }
     }
 
+    /// The same for a ledger that someone else opened.
+    pub(crate) fn measure_on(&mut self, computer: Computer) {
+        self.computer = Some(computer);
+    }
+
     pub fn computer(&self) -> Option<&Computer> {
         self.computer.as_ref()
     }

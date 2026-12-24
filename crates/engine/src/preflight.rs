@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use crate::approval::Approved;
+use crate::choice::Answer;
 use crate::command::Type;
-use crate::complexity::{self, Grade, Load, Work, longest_chain};
+use crate::complexity::{self, Amount, Grade, Load, Work, longest_chain};
 use crate::files;
 use crate::project::{Input, Kind, Node, Project};
 use crate::recipe::{Recipes, format_of, is_remote};
@@ -20,6 +21,7 @@ mod remote;
 
 pub use learned::Lessons;
 use learned::Past;
+pub(crate) use learned::weight;
 
 /// Why nobody can say yet how heavy a step is.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -62,6 +64,9 @@ pub struct Before<'a> {
 
 /// Two inputs with two sources each give four ways to run.
 const MOST_WAYS: usize = 16;
+
+/// With more open choices than this, trying every answer takes too long.
+const MOST_OPEN: usize = 10;
 
 /// Looks at the sizes of all data, and at the plan of every query. Without
 /// approval, it stays inside the project folder. With `web`, it asks for the
@@ -343,6 +348,40 @@ impl Preflight<'_> {
         }
     }
 
+    /// The score of what a run does now. As long as nobody knows the answer of a
+    /// choice, the heavier one counts. With very many of those, all answers do.
+    pub fn load_now(&self, standings: &[(String, Standing)]) -> Load<'_> {
+        let all = Now::new(standings).runs;
+        let needs = |step: &str| self.project.conditions.needs(step);
+        let choices = all.iter().flat_map(|step| needs(step));
+        let open: BTreeSet<&str> = choices
+            .map(|(choice, _)| choice)
+            .filter(|choice| all.contains(choice))
+            .collect();
+        let mut open: Vec<&str> = open.into_iter().collect();
+        if open.len() > MOST_OPEN {
+            open.clear();
+        }
+        // Each bit of the number is the answer of one choice.
+        let ways = (0..1_usize << open.len()).map(|answers| {
+            let fits = |(choice, answer): (&str, Answer)| {
+                let place = open.iter().position(|open| *open == choice);
+                place.is_none_or(|place| Answer::from((answers >> place) & 1 == 1) == answer)
+            };
+            Now::of(standings.iter().filter(|(name, _)| needs(name).all(fits))).runs
+        });
+        let weight = |runs: &BTreeSet<&str>| {
+            let steps = self.steps.iter().filter(|(name, _)| runs.contains(name));
+            let known = steps.filter_map(|(_, work)| work.as_ref().ok());
+            known.map(Work::amount).sum::<Amount>().weight()
+        };
+        let heaviest = ways
+            .map(|runs| (weight(&runs), runs))
+            .max_by(|(one, _), (other, _)| one.total_cmp(other))
+            .map_or(all, |(_, runs)| runs);
+        self.load_of(&|step| heaviest.contains(step))
+    }
+
     /// Whether there are programs, which can do things nobody sees.
     pub fn has_programs(&self) -> bool {
         let mut nodes = self.project.nodes.iter();
@@ -360,8 +399,12 @@ pub struct Now<'a> {
 
 impl<'a> Now<'a> {
     pub fn new(standings: &'a [(String, Standing)]) -> Self {
+        Self::of(standings.iter())
+    }
+
+    fn of(standings: impl Iterator<Item = &'a (String, Standing)> + Clone) -> Self {
         let mut now = Self::default();
-        for (name, standing) in standings {
+        for (name, standing) in standings.clone() {
             match standing {
                 Standing::WouldRun(_)
                 | Standing::IfSaid(..)

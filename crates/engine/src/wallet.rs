@@ -17,7 +17,7 @@ use rusqlite::{
 };
 
 use crate::binding;
-use crate::ledger::Outcome;
+use crate::ledger::{Computer, Outcome};
 
 /// The folder for all wallets, in the user's own folder.
 const FOLDER: &str = "wallets";
@@ -222,6 +222,11 @@ impl Wallet {
             file: home.join(FOLDER).join(format!("{name}.db")),
             clock: SystemTime::now,
         })
+    }
+
+    /// This computer, for the same user.
+    pub(crate) fn computer(&self) -> io::Result<Computer> {
+        Computer::this(&self.home)
     }
 
     /// Opens a wallet, or changes the limits of the open one. What was used from
