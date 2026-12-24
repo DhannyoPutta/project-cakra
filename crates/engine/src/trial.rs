@@ -34,6 +34,10 @@ const MOST: Duration = Duration::from_secs(60);
 /// computer. As bytes that take as long to go through.
 const NOTICED: f64 = 30e6;
 
+/// So much more of the work has to be there with more rows. A long start never takes exactly
+/// as long as the last time.
+const SHARE: f64 = 0.03;
+
 /// How far a measured power may be from a whole number to have its name.
 const NEAR: f64 = 0.25;
 
@@ -356,13 +360,18 @@ fn estimate(tries: &[Try], all: u64) -> Estimate {
     is(on(all), growth.filter(|_| !is_wrong), doubt)
 }
 
-/// The power of the rows that the work grows with, from the last three runs.
+/// The power of the rows that the work grows with, from the largest run and two others.
 fn power(known: &[(f64, f64)]) -> Option<f64> {
-    let &[.., one, two, three] = known else {
+    let &[.., last_but_two, last_but_one, three] = known else {
         return None;
     };
+    // The last run can have only a few more rows than the one before, and what is between
+    // these two is mostly chance.
+    let well_below = |rows: f64| known.iter().rev().find(|one| one.0 * 2.0 <= rows).copied();
+    let far = well_below(three.0).and_then(|two| Some((well_below(two.0)?, two)));
+    let (one, two) = far.unwrap_or((last_but_two, last_but_one));
     let (first, second) = (two.1 - one.1, three.1 - two.1);
-    if first < NOTICED || second < NOTICED {
+    if first < NOTICED.max(two.1 * SHARE) || second < NOTICED.max(three.1 * SHARE) {
         return None;
     }
     // The larger the power, the more of the work is between the last two.
@@ -455,6 +464,30 @@ mod tests {
         assert_eq!((found.growth, found.at_least), (None, None));
         let ratio = found.amount.weight() / (1e8 + 1e4 * 1e9);
         assert!((0.9..1.1).contains(&ratio), "{ratio}");
+    }
+
+    /// A long start never takes exactly as long, and the last two runs can be close to each
+    /// other.
+    #[test]
+    fn small_differences_between_long_runs_show_no_growth() {
+        let runs = |weights: [f64; 5]| {
+            let rows = [1_000, 4_000, 16_000, 64_000, 80_000];
+            let runs = rows.into_iter().zip(weights);
+            runs.map(|(rows, weight)| one(rows, weight))
+                .collect::<Vec<_>>()
+        };
+        for weights in [
+            [3.8, 3.85, 3.9, 4.0, 4.5],
+            [3.8, 3.7, 3.9, 3.95, 4.5],
+            [3.8, 3.9, 4.0, 4.4, 4.5],
+        ] {
+            let found = estimate(&runs(weights.map(|weight| weight * 1e9)), 80_000);
+            assert_eq!(found.growth, None, "{weights:?}");
+            assert_eq!(found.amount.weight(), 4.5e9);
+        }
+        // Here the rows matter, also with some noise at the end.
+        let found = estimate(&runs([3.8e9, 4.1e9, 5.4e9, 10.2e9, 12.4e9]), 80_000);
+        assert_eq!(found.growth.map(|growth| growth.power), Some(1));
     }
 
     #[test]
