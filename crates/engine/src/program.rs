@@ -19,6 +19,7 @@ use crate::minder::Group;
 use crate::moved;
 use crate::progress::{Eyes, Watch};
 use crate::run::Failure;
+use crate::together;
 use crate::usage::{Family, Gauge, SEES_MEMORY, Usage};
 use crate::uv_proxy;
 
@@ -94,6 +95,9 @@ pub(crate) const SEARCHED: &str = "PATH";
 /// Folders that Linux searches for the libraries of a program.
 const LIBRARIES: &str = "LD_LIBRARY_PATH";
 
+/// How many folders to look at the same time.
+const LOOKS: usize = 8;
+
 /// How often to look whether the program has finished or has to stop.
 const PAUSE: Duration = Duration::from_millis(5);
 
@@ -165,9 +169,12 @@ pub(crate) fn folders_outside(project: &Path, variable: &'static str) -> Option<
 
 fn look_outside(project: &Path, variable: &str) -> Option<OsString> {
     let value = std::env::var_os(variable)?;
-    let folders = std::env::split_paths(&value);
-    let folders = folders.filter(|folder| folder.is_absolute() && !is_inside(project, folder));
-    std::env::join_paths(folders).ok()
+    let mut folders: Vec<PathBuf> = std::env::split_paths(&value).collect();
+    folders.retain(|folder| folder.is_absolute());
+    // Each look at a folder of Windows waits for Windows.
+    let inside = together::map(&folders, LOOKS, |folder| is_inside(project, folder));
+    let outside = folders.iter().zip(inside).filter(|(_, inside)| !inside);
+    std::env::join_paths(outside.map(|(folder, _)| folder)).ok()
 }
 
 /// Whether something is in the project, by its name or in truth.
