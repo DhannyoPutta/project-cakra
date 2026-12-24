@@ -57,11 +57,17 @@ impl Place {
     }
 
     fn command(&self) -> Command {
-        let mut command = common::command(&self.demo, &["run"], true);
-        command.env("HOME", self.home.path());
-        for name in ["XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"] {
-            command.env_remove(name);
-        }
+        let command = |word: &str| {
+            let mut command = common::command(&self.demo, &[word], false);
+            command.env("HOME", self.home.path());
+            for name in ["XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"] {
+                command.env_remove(name);
+            }
+            command
+        };
+        // By the program itself, because `~` is another folder for this test.
+        common::answering(&mut command("approve"), &[("[y/N] ", "y\n")]);
+        let mut command = command("run");
         command.stdin(std::process::Stdio::null());
         command
     }
@@ -835,7 +841,9 @@ fn a_program_can_use_tmp_where_the_project_is_somewhere_else() {
         .expect("move");
     let approvals = cakrawala_engine::approval::Approvals::new(place.demo.home.path());
     let loaded = cakrawala_engine::project::load(&project).expect("valid");
-    approvals.allow(&loaded).expect("approve");
+    approvals
+        .allow(&loaded, common::guard().has_sandbox().expect("known"))
+        .expect("approve");
     let mut command = Command::new(common::PROGRAM);
     command
         .args(["run", "--out", "x"])

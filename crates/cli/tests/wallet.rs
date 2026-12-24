@@ -500,11 +500,11 @@ fn a_wallet_and_an_approval_go_together() {
     let approve = |demo: &Demo| {
         let project = project::load(demo.folder.path()).expect("valid");
         let approvals = Approvals::new(demo.home.path());
-        approvals.allow(&project).expect("approve");
+        approvals.allow(&project, true).expect("approve");
     };
     let is_approved = |demo: &Demo| {
         let project = project::load(demo.folder.path()).expect("valid");
-        Approvals::new(demo.home.path()).is_approved(&project)
+        Approvals::new(demo.home.path()).is_approved(&project, true)
     };
     let demo = demo();
     let wallet = filled(&demo, 20, MINUTE);
@@ -533,7 +533,7 @@ fn an_approval_keeps_the_code_of_a_newer_wallet() {
     };
 
     set_version(2);
-    let Err(refused) = approvals.allow(&project) else {
+    let Err(refused) = approvals.allow(&project, true) else {
         panic!("it gave the project another code");
     };
     assert!(refused.to_string().contains("newer Cakrawala"), "{refused}");
@@ -541,9 +541,9 @@ fn an_approval_keeps_the_code_of_a_newer_wallet() {
 
     // An approval that knows the code is enough to go on.
     set_version(1);
-    approvals.allow(&project).expect("written");
+    approvals.allow(&project, true).expect("written");
     set_version(2);
-    approvals.allow(&project).expect("written");
+    approvals.allow(&project, true).expect("written");
     assert_eq!(fs::read(&id).expect("a code"), code);
 }
 

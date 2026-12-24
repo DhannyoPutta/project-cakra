@@ -12,7 +12,7 @@ use cakrawala_engine::flow::{self, End, Plan, Report};
 use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::limits::Limits;
 #[cfg(unix)]
-use cakrawala_engine::permission::Permission;
+use cakrawala_engine::permission::{Permission, permissions};
 use cakrawala_engine::project::{self, Project};
 use cakrawala_engine::recipe::Data;
 use cakrawala_engine::run::Context;
@@ -752,7 +752,7 @@ fn data_outside_the_project_still_needs_approval() {
     let branch = start(&demo, "faster");
     let approvals = Approvals::new(demo.home.path());
     let wants = |branch: &Branch| {
-        let question = approvals.question(&branch.load().expect("valid"));
+        let question = approvals.question(&branch.load().expect("valid"), true);
         let wants = question
             .expect("readable")
             .expect("a question")
@@ -781,7 +781,7 @@ fn data_outside_the_project_still_needs_approval() {
 
     // Whoever said yes to the project did not say yes to this.
     common::approve(&demo);
-    let checked = approvals.check(&branch.load().expect("valid"));
+    let checked = approvals.check(&branch.load().expect("valid"), true);
     assert!(checked.expect("readable").is_err());
 }
 
@@ -805,14 +805,11 @@ fn hidden_files_are_news_in_a_branch_too() {
     let branch = start(&demo, "faster");
     let approvals = Approvals::new(demo.home.path());
     let loaded = branch.load().expect("valid");
-    let news = approvals.news(&loaded, true).expect("readable");
-    let places = news
-        .permissions
-        .iter()
-        .map(|asked| match &asked.permission {
-            Permission::Hidden { real, .. } => real.clone(),
-            other => panic!("{other:?}"),
-        });
+    let asked = permissions(&loaded).expect("readable");
+    let places = asked.iter().map(|asked| match &asked.permission {
+        Permission::Hidden { real, .. } => real.clone(),
+        other => panic!("{other:?}"),
+    });
     let real = |folder: &Path, file: &str| folder.join(file).canonicalize().expect("real");
     assert_eq!(
         places.collect::<Vec<_>>(),
@@ -822,8 +819,11 @@ fn hidden_files_are_news_in_a_branch_too() {
             real(branch.folder(), ".env"),
         ]
     );
-    let question = approvals.question(&loaded).expect("readable");
-    assert_eq!(question.expect("a question").hidden, news.permissions);
+    let question = approvals.question(&loaded, true).expect("readable");
+    let wants = question.expect("a question").wants.into_iter();
+    let shown: Vec<Permission> = wants.flat_map(|want| want.asks).collect();
+    let asked = asked.into_iter().map(|asked| asked.permission);
+    assert_eq!(shown, asked.collect::<Vec<_>>());
 }
 
 /// What the copy names by itself does not hide what only the project knows.
@@ -838,8 +838,7 @@ fn a_hidden_file_in_a_branch_does_not_hide_a_link_next_to_it() {
     std::os::unix::fs::symlink("../.secret", folder.join("lib/notes.txt")).expect("link");
     let branch = start(&demo, "faster");
     let loaded = branch.load().expect("valid");
-    let news = Approvals::new(demo.home.path()).news(&loaded, true);
-    let news = news.expect("readable").permissions.into_iter();
+    let news = permissions(&loaded).expect("readable").into_iter();
     let hidden = |written: &str, folder: &Path, real: &str| Permission::Hidden {
         written: written.to_owned(),
         real: folder.join(real).canonicalize().expect("real"),

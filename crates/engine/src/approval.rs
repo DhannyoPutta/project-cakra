@@ -6,9 +6,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::binding;
-use crate::database::Login;
-use crate::permission::{Asked, News, Permission, data_outside, permissions};
+use crate::permission::{Asked, Permission, permissions};
 use crate::project::{Kind, Project};
+use crate::python::FOR_PYTHON;
 use crate::recipe::is_remote;
 use crate::store::if_exists;
 
@@ -16,7 +16,6 @@ use crate::store::if_exists;
 /// has no line breaks.
 const ALLOWED: &str = "allow ";
 const WITH_SANDBOX: &str = "with a sandbox";
-const WITHOUT_SANDBOX: &str = "without a sandbox";
 
 /// Proof that the user allowed a project to do what it wants. Looking at the
 /// data of a project needs it, because even that opens files outside the project
@@ -40,26 +39,53 @@ impl Approved {
 #[derive(Debug)]
 pub struct Question {
     pub wants: Vec<Want>,
-    /// Whether any of it is a program, which can do everything the user can.
-    pub runs_programs: bool,
     /// As whom it asks databases.
     pub users: BTreeSet<String>,
-    /// The hidden files that it reads, such as `.env`. The command line does not show
-    /// them yet, so they are no reason to ask by themselves, and a yes to this
-    /// question does not cover them.
-    pub hidden: Vec<Asked>,
+    /// Whether programs only get what they ask for. Otherwise each of them can do
+    /// everything the user can.
+    pub has_sandbox: bool,
 }
 
 /// One thing a project wants to do.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Want {
     pub node: String,
-    pub is_database: bool,
+    pub kind: Way,
     pub what: String,
     /// The program and its arguments, or nothing.
     pub arguments: Vec<String>,
     /// The settings that appear in the arguments.
     pub settings: Vec<(String, String)>,
+    /// What a yes to it is about, besides that a program runs.
+    pub asks: Vec<Permission>,
+}
+
+/// In which way something reaches outside of the project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Way {
+    Program,
+    Database,
+    /// A file outside of the project, or a hidden one.
+    File,
+    Web,
+    /// Only in a branch: the packages for its Python steps are not those of the project.
+    Packages,
+}
+
+impl Want {
+    fn asked(&self) -> impl Iterator<Item = Asked> {
+        let permissions = self.asks.iter().cloned();
+        permissions.map(|permission| Asked {
+            step: self.node.clone(),
+            permission,
+        })
+    }
+}
+
+impl Question {
+    pub fn runs_programs(&self) -> bool {
+        self.wants.iter().any(|want| want.kind == Way::Program)
+    }
 }
 
 /// What the user allowed so far. It is kept outside the projects, so that a
@@ -77,18 +103,15 @@ impl Approvals {
     }
 
     /// Whether the project may run. If the user was not asked yet, returns the
-    /// question. Fails if that would leave something out, because a data folder
-    /// cannot be listed.
-    pub fn check(&self, project: &Project) -> io::Result<Result<Approved, Question>> {
-        let known = self.known(project)?;
-        let is_new = |login: &Login| !known.iter().flatten().any(|it| *it == login.identity());
+    /// question, and later only what is new in it. Fails if that would leave something
+    /// out, because a data folder cannot be listed.
+    pub fn check(
+        &self,
+        project: &Project,
+        has_sandbox: bool,
+    ) -> io::Result<Result<Approved, Question>> {
         let gets_data = !project.given.is_empty();
-        let mut question = question(project, gets_data, known.is_some(), &is_new)?;
-        if known.is_some() {
-            // Only a database can still be asked about.
-            question.wants.retain(|want| want.is_database);
-            question.runs_programs = false;
-        }
+        let question = self.open(project, gets_data, has_sandbox)?;
         Ok(match question.wants.is_empty() {
             true => Ok(Approved::without_asking(&self.home)),
             false => Err(question),
@@ -97,20 +120,67 @@ impl Approvals {
 
     /// The question without any answer from before. `None` if there is nothing
     /// to ask. Data that the user may give later counts too.
-    pub fn question(&self, project: &Project) -> io::Result<Option<Question>> {
-        let question = question(project, true, false, &|_| true)?;
+    pub fn question(&self, project: &Project, has_sandbox: bool) -> io::Result<Option<Question>> {
+        let question = question(project, true, has_sandbox)?;
         Ok((!question.wants.is_empty()).then_some(question))
     }
 
-    pub fn is_approved(&self, project: &Project) -> io::Result<bool> {
-        let Some(known) = self.known(project)? else {
-            return Ok(false);
-        };
-        let mut logins = project.used_logins();
-        Ok(logins.all(|(_, login)| known.contains(&login.identity())))
+    /// Whether the user said yes to all that is in `question`.
+    pub fn is_approved(&self, project: &Project, has_sandbox: bool) -> io::Result<bool> {
+        // Whoever never said yes to the project did not say it to a web address either.
+        Ok(self.known(project)?.is_some()
+            && self.open(project, true, has_sandbox)?.wants.is_empty())
     }
 
-    /// The databases that the project may ask, if the user has said yes to it.
+    /// The question without what the user said yes to.
+    fn open(&self, project: &Project, gets_data: bool, has_sandbox: bool) -> io::Result<Question> {
+        let mut question = question(project, gets_data, has_sandbox)?;
+        let Some(known) = self.known(project)? else {
+            return Ok(question);
+        };
+        // A yes to programs in a sandbox is none to the same ones without it.
+        let sandbox_is_gone = !has_sandbox && known.contains(WITH_SANDBOX);
+        let allowed = allowed(&known);
+        question.wants.retain(|want| {
+            let mut asked = want.asked();
+            (sandbox_is_gone && want.kind == Way::Program)
+                || asked.any(|asked| !allowed.iter().any(|known| known.covers(&asked)))
+        });
+        Ok(question)
+    }
+
+    /// What a branch reaches and the user said yes to neither for its project, which has
+    /// to be approved, nor for the branch. Without its programs, because `Programs` asks
+    /// about each version of those.
+    pub fn news_of_branch(&self, own: &Project, branch: &Project) -> io::Result<Vec<Want>> {
+        let mut allowed = allowed(&self.known(branch)?.unwrap_or_default());
+        // Whether there is a sandbox says nothing about these.
+        for want in question(own, true, true)?.wants {
+            allowed.extend(want.asked());
+        }
+        let mut news = question(branch, true, true)?.wants;
+        news.extend(other_packages(own, branch)?);
+        news.retain(|want| {
+            let is_known = |asked: Asked| {
+                let mut allowed = allowed.iter();
+                allowed.any(|known| known.permission.covers_in_a_branch(&asked.permission))
+            };
+            want.kind != Way::Program && !want.asked().all(is_known)
+        });
+        Ok(news)
+    }
+
+    /// Remembers that the user said yes to these for a branch. It can have changed since
+    /// they were shown, so nothing else counts.
+    pub fn allow_in_branch(&self, branch: &Project, shown: &[Want]) -> io::Result<()> {
+        let mut lines = self.known(branch)?.unwrap_or_default();
+        for asked in shown.iter().flat_map(Want::asked) {
+            lines.insert(line(&asked)?);
+        }
+        self.remember(branch, lines.into_iter().collect())
+    }
+
+    /// What the user said yes to, if it was to this project.
     fn known(&self, project: &Project) -> io::Result<Option<BTreeSet<String>>> {
         let code = binding::code(&project.folder)?;
         let Some(known) = self.read(&project.folder)? else {
@@ -131,64 +201,25 @@ impl Approvals {
         if_exists(fs::read_to_string(self.place(project_folder)?))
     }
 
-    /// What the project asks for with `allow`, the hidden files it reads, and every
-    /// place outside of the project where its data is, if the user has not seen that
-    /// yet. `check` does not look at it. A yes from before Cakrawala had a sandbox
-    /// covers none of it.
-    pub fn news(&self, project: &Project, has_sandbox: bool) -> io::Result<News> {
-        let known = self.known(project)?.unwrap_or_default();
-        let allowed: Vec<Asked> = known
-            .iter()
-            .filter_map(|line| serde_json::from_str(line.strip_prefix(ALLOWED)?).ok())
-            .collect();
-        let mut permissions = permissions(project)?;
-        permissions.retain(|asked| !allowed.iter().any(|known| known.covers(asked)));
-        let mut kinds = project.nodes.iter().map(|node| &node.kind);
-        Ok(News {
-            permissions,
-            sandbox_is_gone: !has_sandbox
-                && known.contains(WITH_SANDBOX)
-                && kinds.any(|kind| matches!(kind, Kind::Command(_))),
-        })
+    /// Remembers that the user said yes to a `Question` about this project.
+    pub fn allow(&self, project: &Project, has_sandbox: bool) -> io::Result<Approved> {
+        // The same that the question showed, and as if the user gave data too.
+        let shown = question(project, true, has_sandbox)?;
+        let asked = shown.wants.iter().flat_map(Want::asked);
+        let mut lines: Vec<String> = asked.map(|asked| line(&asked)).collect::<Result<_, _>>()?;
+        if has_sandbox {
+            lines.push(WITH_SANDBOX.to_owned());
+        }
+        self.remember(project, lines)?;
+        Ok(Approved::without_asking(&self.home))
     }
 
-    /// Remembers that the user said yes to a `Question`. Of what is in `news`, that
-    /// shows only the data, and only the first time.
-    pub fn allow(&self, project: &Project) -> io::Result<Approved> {
-        let is_kept = |line: &String| {
-            line.starts_with(ALLOWED) || [WITH_SANDBOX, WITHOUT_SANDBOX].contains(&&line[..])
-        };
-        let kept = match self.known(project)? {
-            Some(known) => known.into_iter().filter(is_kept).collect(),
-            None => {
-                let mut shown = permissions(project)?;
-                shown.retain(|asked| matches!(asked.permission, Permission::Data { .. }));
-                lines(&shown)?
-            }
-        };
-        self.remember(project, kept)
-    }
-
-    /// Remembers that the user said yes, and saw everything the project asks for
-    /// with `allow`, and whether there is a sandbox.
-    pub fn allow_with(&self, project: &Project, has_sandbox: bool) -> io::Result<Approved> {
-        let mut lines = lines(&permissions(project)?)?;
-        lines.push(match has_sandbox {
-            true => WITH_SANDBOX.to_owned(),
-            false => WITHOUT_SANDBOX.to_owned(),
-        });
-        self.remember(project, lines)
-    }
-
-    fn remember(&self, project: &Project, more: Vec<String>) -> io::Result<Approved> {
+    fn remember(&self, project: &Project, lines: Vec<String>) -> io::Result<()> {
         let code = binding::settle(&self.home, &project.folder)?;
         let place = self.place(&project.folder)?;
         fs::create_dir_all(place.parent().unwrap_or(&self.home))?;
-        // The code comes first, then each database, and then the permissions.
-        let databases = project.used_logins().map(|(_, login)| login.identity());
-        let lines: Vec<String> = [code].into_iter().chain(databases).chain(more).collect();
-        fs::write(place, lines.join("\n"))?;
-        Ok(Approved::without_asking(&self.home))
+        let lines: Vec<String> = [code].into_iter().chain(lines).collect();
+        fs::write(place, lines.join("\n"))
     }
 
     fn place(&self, project_folder: &Path) -> io::Result<PathBuf> {
@@ -197,74 +228,70 @@ impl Approvals {
     }
 }
 
-fn lines(permissions: &[Asked]) -> io::Result<Vec<String>> {
-    let line = |asked| Ok(format!("{ALLOWED}{}", serde_json::to_string(asked)?));
-    permissions.iter().map(line).collect()
+fn line(asked: &Asked) -> io::Result<String> {
+    Ok(format!("{ALLOWED}{}", serde_json::to_string(asked)?))
 }
 
-/// `is_known` is for a project that the user has agreed to. Nobody asks again where
-/// its data is, or what is hidden.
-fn question(
-    project: &Project,
-    gets_data: bool,
-    is_known: bool,
-    is_asked: &dyn Fn(&Login) -> bool,
-) -> io::Result<Question> {
+/// What the user said yes to, from the lines about it.
+fn allowed(known: &BTreeSet<String>) -> Vec<Asked> {
+    known
+        .iter()
+        .filter_map(|line| serde_json::from_str(line.strip_prefix(ALLOWED)?).ok())
+        .collect()
+}
+
+fn question(project: &Project, gets_data: bool, has_sandbox: bool) -> io::Result<Question> {
     let mut question = Question {
         wants: Vec::new(),
-        runs_programs: false,
         users: BTreeSet::new(),
-        hidden: Vec::new(),
+        has_sandbox,
     };
-    if !is_known {
-        question.hidden = permissions(project)?;
-        let is_hidden = |asked: &Asked| matches!(asked.permission, Permission::Hidden { .. });
-        question.hidden.retain(is_hidden);
-    }
+    let permissions = permissions(project)?;
     let mut local = gets_data;
     let mut remote = Vec::new();
     for node in &project.nodes {
-        let mut want = |what: String, arguments: Vec<String>, settings| {
-            question.wants.push(Want {
-                node: node.name.clone(),
-                is_database: matches!(node.kind, Kind::Remote(_)),
-                what,
-                arguments,
-                settings,
-            });
+        let asks = permissions.iter().filter(|asked| asked.step == node.name);
+        let asks = asks.map(|asked| asked.permission.clone());
+        let new = |kind, what: String| Want {
+            node: node.name.clone(),
+            kind,
+            what,
+            arguments: Vec::new(),
+            settings: Vec::new(),
+            asks: Vec::new(),
         };
         match &node.kind {
             Kind::Sql { .. } => {}
             Kind::Remote(remote) => {
                 local = true;
                 // Without a login, it cannot ask anyone.
-                if let Ok(login) = project.login(&remote.connection)
-                    && is_asked(login)
-                {
+                if let Ok(login) = project.login(&remote.connection) {
                     let (brand, server, user) = (login.brand, login.server(), &login.user);
-                    want(
-                        format!("ask {brand} at {server}, as {user}"),
-                        Vec::new(),
-                        Vec::new(),
-                    );
+                    let what = format!("ask {brand} at {server}, as {user}");
+                    let login = login.identity();
+                    question.wants.push(Want {
+                        asks: vec![Permission::Database { login }],
+                        ..new(Way::Database, what)
+                    });
                     question.users.insert(user.clone());
                 }
             }
             Kind::Data(location) if is_remote(location) => remote.push((node, location)),
             // The user chose it.
             Kind::Data(_) if project.given.contains(&node.name) => {}
-            Kind::Data(location) => {
+            Kind::Data(_) => {
                 local = true;
-                let places = match is_known {
-                    true => Vec::new(),
-                    false => data_outside(project, location)?,
-                };
-                for real in places {
-                    want(
-                        format!("read {}, which is outside the project", real.display()),
-                        Vec::new(),
-                        Vec::new(),
-                    );
+                for permission in asks {
+                    let what = match &permission {
+                        Permission::Data { real, .. } => {
+                            format!("read {}, which is outside the project", real.display())
+                        }
+                        Permission::Hidden { written, .. } => format!("read {written}"),
+                        _ => continue,
+                    };
+                    let mut want = new(Way::File, what);
+                    want.asks.push(permission);
+                    question.wants.push(want);
                 }
             }
             Kind::Command(command) => {
@@ -279,19 +306,16 @@ fn question(
                         .collect();
                     what += &format!(", once for each file in {}", folders.join(" or "));
                 }
-                if command.python.is_some() {
-                    what += ", with packages from the internet";
-                }
                 let settings = command.settings.iter();
                 let settings = settings.filter(|_| command.python.is_none());
-                want(
-                    what,
-                    command.run.clone(),
-                    settings
+                question.wants.push(Want {
+                    arguments: command.run.clone(),
+                    settings: settings
                         .map(|(name, value)| (name.clone(), value.text.clone()))
                         .collect(),
-                );
-                question.runs_programs = true;
+                    asks: asks.collect(),
+                    ..new(Way::Program, what)
+                });
             }
         }
     }
@@ -305,15 +329,56 @@ fn question(
     for (node, location) in remote {
         question.wants.push(Want {
             node: node.name.clone(),
-            is_database: false,
+            kind: Way::Web,
             what: format!(
                 "read {location} together with {others}; that server could find out what is in there"
             ),
             arguments: Vec::new(),
             settings: Vec::new(),
+            asks: vec![Permission::Web {
+                address: location.clone(),
+            }],
         });
     }
     Ok(question)
+}
+
+/// uv looks for packages where these files say, which can be anywhere. So other ones than
+/// in the project need a yes, and also groups that no step of the project uses.
+fn other_packages(own: &Project, branch: &Project) -> io::Result<Option<Want>> {
+    let groups = |project: &Project| -> BTreeSet<Option<String>> {
+        let nodes = project.nodes.iter();
+        let groups = nodes.filter_map(|node| match &node.kind {
+            Kind::Command(command) => Some(command.python.as_ref()?.packages.clone()),
+            _ => None,
+        });
+        groups.collect()
+    };
+    let used = groups(branch);
+    let mut version = blake3::Hasher::new();
+    let mut is_other = !used.is_subset(&groups(own));
+    for name in FOR_PYTHON {
+        let read = |project: &Project| if_exists(fs::read(project.folder.join(name)));
+        let here = read(branch)?;
+        is_other |= here != read(own)?;
+        let length = here.as_ref().map(|text| text.len() as u64);
+        version.update(format!("{name} {length:?} ").as_bytes());
+        version.update(&here.unwrap_or_default());
+    }
+    if used.is_empty() || !is_other {
+        return Ok(None);
+    }
+    version.update(format!("{used:?}").as_bytes());
+    Ok(Some(Want {
+        node: "packages".to_owned(),
+        kind: Way::Packages,
+        what: "get other Python packages from the internet".to_owned(),
+        arguments: Vec::new(),
+        settings: Vec::new(),
+        asks: vec![Permission::Packages {
+            version: version.finalize().to_string(),
+        }],
+    }))
 }
 
 /// Text from a project as it really is. Characters that a terminal would obey

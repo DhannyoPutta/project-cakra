@@ -44,6 +44,18 @@ pub enum Permission {
         /// Where the file or folder really is.
         real: PathBuf,
     },
+    /// Data from the web, next to something that its server could find out about.
+    Web { address: String },
+    /// To ask a database with a login of the user.
+    Database {
+        /// The server and the user, see `Login::identity`.
+        login: String,
+    },
+    /// Packages for the Python steps of a branch that its project does not have.
+    Packages {
+        /// Different when anything about them is.
+        version: String,
+    },
     /// A file or folder of the project whose name begins with a dot, such as `.env`.
     /// Those often have passwords. It is data, or a step reads it: because of `uses`,
     /// because an argument names it, or as its code.
@@ -55,16 +67,8 @@ pub enum Permission {
     },
 }
 
-/// What the user has not agreed to yet.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct News {
-    pub permissions: Vec<Asked>,
-    /// Whether the user said yes to programs in a sandbox, and now there is none.
-    pub sandbox_is_gone: bool,
-}
-
-/// Everything that the project asks for, in the order of the project file. Fails if
-/// a folder cannot be listed.
+/// Everything that single nodes ask for, in the order of the project file. Without the
+/// web and databases. Fails if a folder cannot be listed.
 pub fn permissions(project: &Project) -> io::Result<Vec<Asked>> {
     let mut all = Vec::new();
     for node in &project.nodes {
@@ -166,7 +170,7 @@ fn allowed(allow: &Allow) -> Vec<Permission> {
 }
 
 /// Every place outside the project that a data node leads to.
-pub(crate) fn data_outside(project: &Project, location: &str) -> io::Result<Vec<PathBuf>> {
+fn data_outside(project: &Project, location: &str) -> io::Result<Vec<PathBuf>> {
     if is_remote(location) {
         return Ok(Vec::new());
     }
@@ -177,15 +181,44 @@ pub(crate) fn data_outside(project: &Project, location: &str) -> io::Result<Vec<
 impl Asked {
     /// Whether a yes to this one is also a yes to the other.
     pub(crate) fn covers(&self, other: &Self) -> bool {
-        let is_covered = match (&self.permission, &other.permission) {
-            (Permission::Everything, _) => true,
-            (Permission::Read { real: outer, .. }, Permission::Read { real: inner, .. })
-            | (Permission::Data { real: outer, .. }, Permission::Data { real: inner, .. })
-            | (Permission::Hidden { real: outer, .. }, Permission::Hidden { real: inner, .. }) => {
+        match (&self.permission, &other.permission) {
+            // Another file there tells nobody else anything.
+            (Permission::Web { address: one }, Permission::Web { address: other }) => {
+                server(one) == server(other)
+            }
+            (Permission::Database { login: one }, Permission::Database { login: other }) => {
+                one == other
+            }
+            (one, permission) => self.step == other.step && one.covers(permission),
+        }
+    }
+}
+
+impl Permission {
+    fn covers(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Everything, _) => true,
+            (Self::Read { real: outer, .. }, Self::Read { real: inner, .. })
+            | (Self::Data { real: outer, .. }, Self::Data { real: inner, .. })
+            | (Self::Hidden { real: outer, .. }, Self::Hidden { real: inner, .. }) => {
                 inner.starts_with(outer)
             }
             (one, other) => one == other,
-        };
-        self.step == other.step && is_covered
+        }
     }
+
+    /// The same for a branch. Another name for the same data is the same data. But an
+    /// address has to be the very same, because whoever writes one can put something in it
+    /// that the server should not know.
+    pub(crate) fn covers_in_a_branch(&self, other: &Self) -> bool {
+        // This belongs to one program.
+        *self != Self::Everything && self.covers(other)
+    }
+}
+
+/// The part of an address that says which computer answers.
+fn server(address: &str) -> &str {
+    let start = address.find("://").map_or(0, |at| at + 3);
+    let end = address[start..].find(['/', '?', '#']);
+    end.map_or(address, |end| &address[..start + end])
 }

@@ -198,7 +198,8 @@ pub fn cakrawala(demo: &Demo, arguments: &[&str], input: &str, approved: bool) -
 pub fn approve(demo: &Demo) {
     let project = project::load(demo.folder.path()).expect("a valid project");
     let approvals = Approvals::new(demo.home.path());
-    approvals.allow(&project).expect("approve");
+    let has_sandbox = guard().has_sandbox().expect("known");
+    approvals.allow(&project, has_sandbox).expect("approve");
 }
 
 pub fn command(demo: &Demo, arguments: &[&str], approved: bool) -> Command {
@@ -224,13 +225,21 @@ pub fn in_a_terminal(
     arguments: &[&str],
     answers: &[(&str, &str)],
 ) -> (Option<i32>, String) {
+    let ended = answering(&mut command(demo, arguments, true), answers);
+    assert_eq!(ended.2, answers.len(), "it never asked: {}", ended.1);
+    (ended.0, ended.1)
+}
+
+/// The same for any command. Also says how many of the questions came.
+#[cfg(unix)]
+pub fn answering(command: &mut Command, answers: &[(&str, &str)]) -> (Option<i32>, String, usize) {
     use std::io::Read;
 
     use nix::sys::signal::{Signal, kill};
     use nix::unistd::Pid;
 
     let pair = nix::pty::openpty(None, None).expect("a terminal");
-    let mut child = command(demo, arguments, true)
+    let mut child = command
         .env("TERM", "xterm-256color")
         .env_remove("NO_COLOR")
         .stdin(pair.slave.try_clone().expect("clone"))
@@ -238,23 +247,24 @@ pub fn in_a_terminal(
         .stderr(pair.slave)
         .spawn()
         .expect("start");
+    // It keeps the other end of the terminal open otherwise, and then that never ends.
+    command.stdin(Stdio::null()).stderr(Stdio::null());
     let mut terminal = std::fs::File::from(pair.master);
     let mut screen = Vec::new();
-    let mut answers = answers.iter();
-    let mut next = answers.next();
+    let mut asked = 0;
     let mut seen = 0;
     let mut piece = [0; 4096];
     // At the end there is nobody on the other side, which is an error on Linux.
     while let Ok(length @ 1..) = terminal.read(&mut piece) {
         screen.extend(&piece[..length]);
-        let Some((question, answer)) = next else {
+        let Some((question, answer)) = answers.get(asked) else {
             continue;
         };
         if !String::from_utf8_lossy(&screen[seen..]).contains(question) {
             continue;
         }
         seen = screen.len();
-        next = answers.next();
+        asked += 1;
         if *answer == "\u{3}" {
             let id = Pid::from_raw(child.id().try_into().expect("a process"));
             kill(id, Signal::SIGINT).expect("interrupt");
@@ -265,8 +275,7 @@ pub fn in_a_terminal(
     let code = child.wait().expect("wait").code();
     let screen = String::from_utf8_lossy(&screen).replace("\r\n", "\n");
     let screen = console::strip_ansi_codes(&screen).into_owned();
-    assert!(next.is_none(), "it never asked {next:?}: {screen}");
-    (code, screen)
+    (code, screen, asked)
 }
 
 /// Without the times, which are different each time.

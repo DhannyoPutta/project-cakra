@@ -11,9 +11,11 @@ use std::path::{Path, PathBuf};
 use crate::approval::visible;
 use crate::binding;
 use crate::budget::Budget;
+use crate::changes::{Change as Edit, changes};
 use crate::command::Command;
 use crate::feeds::{self, Steps};
 use crate::guard::Guard;
+use crate::permission::{Asked, Permission, permissions};
 use crate::project::{self, Kind, Node, Project};
 use crate::recipe::{Data, Recipes};
 use crate::run::Failure;
@@ -51,6 +53,8 @@ pub struct Program {
     /// Everything in the lock file, also what other steps get.
     pub packages: Vec<String>,
     pub allow: Vec<String>,
+    /// The same as `allow`, and the hidden files that it reads.
+    pub asks: Vec<Permission>,
     /// Every file that it names.
     pub files: Vec<Shown>,
     /// Whether the project has the very same program, so that only the data it gets, what
@@ -69,6 +73,8 @@ pub struct Program {
     /// What it waits for, and what it does not wait for any more. That counts in the same
     /// way, because it can stop the program before anything gets out.
     pub after: Vec<Wait>,
+    /// What about the program itself is not as in the project. Everything if that has none.
+    pub changes: Vec<Edit>,
     /// The nodes that decide what it gets or whether it runs, and that are not as in the
     /// project.
     pub feeds: Vec<Feed>,
@@ -105,6 +111,8 @@ pub enum Change {
 pub struct Feed {
     pub node: String,
     pub difference: Difference,
+    /// What about it is different.
+    pub changes: Vec<Edit>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -310,6 +318,15 @@ impl Programs {
         if let Ok(checked) = Checked::of_project(project) {
             return Ok(Ok(checked));
         }
+        // What such a file has could be in a result or in a log, where an agent sees it.
+        let mut asks: BTreeMap<String, Vec<Permission>> = BTreeMap::new();
+        for Asked { step, permission } in permissions(project)? {
+            asks.entry(step).or_default().push(permission);
+        }
+        let reads_hidden = |step: &str| {
+            let mut asks = asks.get(step).into_iter().flatten();
+            asks.any(|permission| matches!(permission, Permission::Hidden { .. }))
+        };
         let known = self.known(&project.data_folder)?;
         let mut held: BTreeMap<&str, Held> = BTreeMap::new();
         let mut needs_yes = BTreeSet::new();
@@ -337,7 +354,7 @@ impl Programs {
                 new.before = before.iter().map(|name| (*name).to_owned()).collect();
                 counts.extend(before);
             } else {
-                new.needs_sandbox = is_held;
+                new.needs_sandbox = is_held && !reads_hidden(name);
             }
             if !new.needs_sandbox {
                 needs_yes.insert(name);
@@ -349,8 +366,8 @@ impl Programs {
         let mut here = Steps {
             project,
             versions: BTreeMap::new(),
+            seen: BTreeMap::new(),
         };
-        let mut seen = BTreeMap::new();
         for node in &project.nodes {
             let name = &node.name[..];
             let Kind::Command(command) = &node.kind else {
@@ -361,9 +378,7 @@ impl Programs {
             }) {
                 Ok(found) => {
                     here.versions.insert(name, found.version);
-                    if needs_yes.contains(name) {
-                        seen.insert(name, (command, found.files, found.packages));
-                    }
+                    here.seen.insert(name, (found.files, found.packages));
                 }
                 Err(reason) if counts.contains(name) => {
                     return Err(io::Error::other(format!("node `{name}`: {reason}")));
@@ -388,9 +403,13 @@ impl Programs {
             let ids: BTreeSet<String> = own.ids().collect();
             asked.retain(|(_, id)| !ids.contains(id));
             let programs = asked.iter().filter_map(|(node, _)| {
-                let (command, files, packages) = seen.remove(&node.name[..])?;
+                let Kind::Command(command) = &node.kind else {
+                    return None;
+                };
+                let (files, packages) = here.seen.get(&node.name[..])?.clone();
                 let mut program = Program::new(node, command, files, packages);
                 program.in_sandbox = in_sandbox.contains(&node.name[..]);
+                program.asks = asks.remove(&node.name).unwrap_or_default();
                 program.compare(node, command, &here, &own);
                 Some(program)
             });
@@ -478,6 +497,7 @@ impl Program {
                 .collect(),
             is_python: python.is_some(),
             in_sandbox: false,
+            asks: Vec::new(),
             packages,
             allow: command.allow.words().into_iter().map(visible).collect(),
             files,
@@ -490,6 +510,7 @@ impl Program {
                 .collect(),
             is_other_gives: false,
             after: Vec::new(),
+            changes: Vec::new(),
             feeds: Vec::new(),
         }
     }
@@ -503,6 +524,7 @@ impl Program {
             version.map(|version| version.id.clone())
         };
         self.only_data = id(own).is_some() && id(here) == id(own);
+        self.changes = changes(here, own, &node.name);
         if !feeds::may_do_more(node) {
             return;
         }
@@ -559,6 +581,7 @@ impl Program {
             self.feeds.push(Feed {
                 node: (*name).to_owned(),
                 difference,
+                changes: changes(here, own, name),
             });
         }
     }
@@ -576,20 +599,20 @@ fn load_own(folder: &Path) -> io::Result<Project> {
 
 fn own_steps(project: &Project) -> Steps<'_> {
     let folder = &project.folder;
-    let read = |node: &'_ Node| match &node.kind {
-        // A step that a branch could not have is none of the same.
-        Kind::Command(command) => Some(
-            version::read(folder, folder, command, &mut |_| Ok(()))
-                .ok()?
-                .version,
-        ),
-        _ => None,
-    };
-    let nodes = project.nodes.iter();
-    Steps {
+    let mut steps = Steps {
         project,
-        versions: nodes
-            .filter_map(|node| Some((&node.name[..], read(node)?)))
-            .collect(),
+        versions: BTreeMap::new(),
+        seen: BTreeMap::new(),
+    };
+    for node in &project.nodes {
+        let Kind::Command(command) = &node.kind else {
+            continue;
+        };
+        // A step that a branch could not have is none of the same.
+        if let Ok(found) = version::read(folder, folder, command, &mut |_| Ok(())) {
+            steps.versions.insert(&node.name, found.version);
+            steps.seen.insert(&node.name, (found.files, found.packages));
+        }
     }
+    steps
 }

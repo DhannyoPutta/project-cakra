@@ -33,6 +33,8 @@ const USUAL: &[&str] = &["https://pypi.org/", "https://files.pythonhosted.org/"]
 pub struct Shown {
     /// The path in the project, or a complete one.
     pub name: String,
+    /// Tells two files apart whose text is not shown.
+    pub hash: String,
     pub text: Text,
 }
 
@@ -216,6 +218,7 @@ impl Reading {
             let (hash, text) = self.look(&path, heed).map_err(problem)?;
             self.files.push(Shown {
                 name: visible(&name),
+                hash: hash.clone(),
                 text,
             });
             self.hashes.insert(name, hash);

@@ -7,12 +7,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Value, json};
 
 use crate::project::{self, Kind, Node, Project};
-use crate::version::Version;
+use crate::version::{Shown, Version};
 
 /// A project with the versions of its programs, as far as someone read them.
 pub(crate) struct Steps<'a> {
     pub project: &'a Project,
     pub versions: BTreeMap<&'a str, Version>,
+    /// The files and packages of the same programs, as they are shown.
+    pub seen: BTreeMap<&'a str, (Vec<Shown>, Vec<String>)>,
 }
 
 /// The nodes that decide what a step gets, and whether it runs at all: the check that

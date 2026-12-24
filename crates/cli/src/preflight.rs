@@ -88,8 +88,7 @@ pub fn asks_nobody(project: &Project) -> Result<bool, String> {
     if !project.nodes.iter().any(is_web) {
         return Ok(true);
     }
-    let approved = ask::approvals()?.is_approved(project);
-    approved.map_err(|error| format!("could not look up whether this project is approved: {error}"))
+    ask::is_approved(project)
 }
 
 /// How heavy everything is, just before a run.

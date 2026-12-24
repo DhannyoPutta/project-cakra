@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use crate::approval::{Approvals, Approved, visible};
+use crate::approval::{Approvals, Approved, Way, visible};
 use crate::branch::Branch;
 use crate::complexity::{self, Load};
 use crate::database::logins::Logins;
@@ -29,7 +29,6 @@ use crate::preflight::{self, Before, Lessons, Now, Preflight};
 use crate::problem::{Problem, line_at};
 use crate::programs::Programs;
 use crate::project::{self, Kind, Node, Project};
-use crate::python::FOR_PYTHON;
 use crate::recipe::{self, Data, is_remote};
 use crate::run::{Engine, Failure, Job, Source, Step};
 use crate::status::{self, Standing};
@@ -217,21 +216,13 @@ impl Agent {
         }
     }
 
-    /// What its data reaches and the user has not agreed to. A yes to the project does
-    /// not cover hidden files, because the question does not show them.
-    fn unseen(&self, project: &Project) -> io::Result<Vec<Asked>> {
-        // Whether there is a sandbox says nothing about data.
-        let news = self.approvals.news(project, true)?;
-        Ok(only_data(project, news.permissions))
-    }
-
     /// For the project itself, the rules are those of the user's own `preflight`. The
     /// error is about data that an agent may not see.
     fn access(&self, project: &Project) -> Result<Access, String> {
         let problem = |error: io::Error| error.to_string();
-        for Asked { step, permission } in &self.unseen(project).map_err(problem)? {
-            refuse_hidden(step, permission)?;
-        }
+        refuse_hidden(project)?;
+        // A mistake while finding out is one that the user has to see too.
+        let has_sandbox = self.guard.has_sandbox()?;
         let approve = |why| self.need(why, "approve");
         let nothing = |why| Access {
             approved: None,
@@ -239,12 +230,21 @@ impl Agent {
             compare: false,
             needs: vec![approve(why)],
         };
-        let approved = match self.approvals.check(project).map_err(problem)? {
+        let approved = match self
+            .approvals
+            .check(project, has_sandbox)
+            .map_err(problem)?
+        {
             Ok(approved) => approved,
-            Err(_) => return Ok(nothing("the user has not approved this project yet")),
+            Err(_) => {
+                return Ok(nothing(
+                    "the user has not said yes to everything that this project does yet",
+                ));
+            }
         };
         // One web file alone is not asked about before a run of the user.
-        if uses_web(project) && !self.approvals.is_approved(project).map_err(problem)? {
+        let is_approved = self.approvals.is_approved(project, has_sandbox);
+        if uses_web(project) && !is_approved.map_err(problem)? {
             return Ok(nothing("the project reads data from the web"));
         }
         Ok(Access {
@@ -265,69 +265,27 @@ impl Agent {
     ) -> Result<Access, String> {
         let problem = |error: io::Error| error.to_string();
         let mut access = self.access(own)?;
-        let known = match access.approved {
-            Some(_) => permissions_of_data(own).map_err(problem)?,
-            None => Vec::new(),
-        };
-        // The node does not matter: another name for the same data is the same data.
-        let is_known = |new: &Permission| {
-            known.iter().any(|known| match (&known.permission, new) {
-                (Permission::Data { real: outer, .. }, Permission::Data { real, .. })
-                | (Permission::Hidden { real: outer, .. }, Permission::Hidden { real, .. }) => {
-                    real.starts_with(outer)
-                }
-                _ => false,
-            })
-        };
+        refuse_hidden(project)?;
         let words = format!("approve --branch {}", branch_name(branch));
         let mut news = Vec::new();
-        for Asked { step, permission } in permissions_of_data(project).map_err(problem)? {
-            if is_known(&permission) {
-                continue;
-            }
-            refuse_hidden(&step, &permission)?;
-            news.push(format!("{step} reads a file outside the project"));
-        }
-        let addresses = |project: &'_ Project| -> BTreeSet<String> {
-            let nodes = project.nodes.iter();
-            nodes.filter_map(address).map(str::to_owned).collect()
-        };
-        let own_addresses = addresses(own);
-        for node in &project.nodes {
-            if address(node).is_some_and(|address| !own_addresses.contains(address)) {
-                news.push(format!("{} reads a new address on the web", node.name));
-            }
-        }
-        let logins = |project: &Project| -> BTreeSet<String> {
-            let logins = project.used_logins();
-            logins.map(|(_, login)| login.identity()).collect()
-        };
-        if !logins(project).is_subset(&logins(own)) {
-            news.push("it asks a database that the project does not ask".to_owned());
-        }
-        if !news.is_empty() {
-            access.approved = None;
-            access.web = false;
-            access.compare = false;
-        }
-        // `uv` looks for packages where these files say, which can be anywhere. The user
-        // was only asked about the groups that a step of the project uses.
-        let groups = |project: &Project| -> BTreeSet<Option<String>> {
-            let nodes = project.nodes.iter();
-            let groups = nodes.filter_map(|node| match &node.kind {
-                Kind::Command(command) => Some(command.python.as_ref()?.packages.clone()),
-                _ => None,
-            });
-            groups.collect()
-        };
-        let groups_here = groups(project);
-        let read = |folder: &Path, name: &str| fs::read(folder.join(name)).ok();
-        let has_changed = |name: &&str| read(&own.folder, name) != read(&project.folder, name);
-        if !groups_here.is_empty()
-            && (!groups_here.is_subset(&groups(own)) || FOR_PYTHON.iter().any(has_changed))
+        for want in self
+            .approvals
+            .news_of_branch(own, project)
+            .map_err(problem)?
         {
+            let step = &want.node;
+            news.push(match want.kind {
+                Way::Program => continue,
+                Way::File => format!("{step} reads a file outside the project"),
+                Way::Web => format!("{step} reads a new address on the web"),
+                Way::Database => format!("{step} asks a database that the project does not ask"),
+                Way::Packages => "the packages for Python are not those of the project".to_owned(),
+            });
             access.compare = false;
-            news.push("the packages for Python are not those of the project".to_owned());
+            if want.kind != Way::Packages {
+                access.approved = None;
+                access.web = false;
+            }
         }
         // Without a yes to the project, everything outside looks new.
         if access.needs.is_empty() {
@@ -657,14 +615,20 @@ fn only_data(project: &Project, mut all: Vec<Asked>) -> Vec<Asked> {
     all
 }
 
-fn refuse_hidden(step: &str, permission: &Permission) -> Result<(), String> {
-    match permission {
-        Permission::Hidden { written, .. } => Err(format!(
+/// The user can say yes to that for their own runs. An agent sees rows and sends them to
+/// its company, and a hidden file often has passwords.
+fn refuse_hidden(project: &Project) -> Result<(), String> {
+    let asked = permissions_of_data(project).map_err(|error| error.to_string())?;
+    let hidden = asked.iter().find_map(|asked| match &asked.permission {
+        Permission::Hidden { written, .. } => Some((&asked.step, written)),
+        _ => None,
+    });
+    hidden.map_or(Ok(()), |(step, written)| {
+        Err(format!(
             "`{step}` reads `{}`, which is hidden, because a part of its name begins with a dot",
             visible(written)
-        )),
-        _ => Ok(()),
-    }
+        ))
+    })
 }
 
 fn address(node: &Node) -> Option<&str> {

@@ -174,7 +174,7 @@ fn approve(demo: &Demo) {
     let mut project = cakrawala_engine::project::load(demo.folder.path()).expect("valid");
     project.use_logins(&Logins::new(demo.home.path()));
     let approvals = cakrawala_engine::approval::Approvals::new(demo.home.path());
-    approvals.allow(&project).expect("approve");
+    approvals.allow(&project, true).expect("approve");
 }
 
 fn run(demo: &Demo) -> Ended {

@@ -35,6 +35,11 @@ impl Guard {
         self.found.get()
     }
 
+    /// The same for a question to the user, who should not get one that is not true.
+    pub fn has_sandbox(&self) -> Result<bool, String> {
+        Ok(self.sandbox()?.is_some())
+    }
+
     /// `None` if this computer has none.
     pub(crate) fn sandbox(&self) -> Result<Option<Sandbox>, String> {
         match self.walls() {
