@@ -198,7 +198,7 @@ fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
     ctrlc::set_handler(|| {
         // The second time, whoever pressed it does not want to wait. And while a question
         // is open, nothing runs.
-        if STOP.swap(true, Ordering::Relaxed) || ASKING.load(Ordering::Relaxed) {
+        if STOP.swap(true, Ordering::SeqCst) || ASKING.load(Ordering::SeqCst) {
             std::process::exit(INTERRUPTED.into());
         }
     })
@@ -237,11 +237,15 @@ fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
             if !(pipe.is_none() && ask::can_answer()) {
                 heavy::hold(&mut plan, &steps, NotRun::NobodyHere);
             } else {
+                // Before the question is there, because Ctrl-C can come as soon as it is.
+                ASKING.store(true, Ordering::SeqCst);
+                if STOP.load(Ordering::SeqCst) {
+                    std::process::exit(INTERRUPTED.into());
+                }
                 eprint!("{}", heavy::question(&steps, rest.as_deref()));
                 let since = Instant::now();
-                ASKING.store(true, Ordering::Relaxed);
                 let is_yes = ask::yes();
-                ASKING.store(false, Ordering::Relaxed);
+                ASKING.store(false, Ordering::SeqCst);
                 asked = since.elapsed();
                 is_agreed = is_yes;
                 if !is_yes {
