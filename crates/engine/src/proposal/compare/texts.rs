@@ -1,5 +1,6 @@
 //! What is different between two files that are text, such as a report.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -42,7 +43,33 @@ pub(super) fn compare(before: &Path, now: &Path) -> io::Result<Compared> {
         }
     }
     some.truncate(MOST);
-    Ok(Compared::Lines(Lines { counts, some }))
+    let only_spaces = only_spaces(&all);
+    Ok(Compared::Lines(Lines {
+        counts,
+        some,
+        only_spaces,
+    }))
+}
+
+/// How many that are gone came back with more or fewer spaces at their end.
+fn only_spaces(lines: &[Line<'_>]) -> u64 {
+    let mut gone: BTreeMap<&str, u64> = BTreeMap::new();
+    for line in lines {
+        if let Line::Gone(text) = line {
+            *gone.entry(text.trim_end_matches(' ')).or_default() += 1;
+        }
+    }
+    let mut found = 0;
+    for line in lines {
+        if let Line::New(text) = line
+            && let Some(left) = gone.get_mut(text.trim_end_matches(' '))
+            && *left > 0
+        {
+            *left -= 1;
+            found += 1;
+        }
+    }
+    found
 }
 
 /// Nothing if it is no text, or too large.
@@ -59,8 +86,8 @@ fn is_same(line: &Line<'_>) -> bool {
     matches!(line, Line::Same(_))
 }
 
-/// Lines that follow each other and are all different. If as many are gone as came, each
-/// new one stands below the one in its place.
+/// The first lines of some that follow each other and are all different. If as many are gone
+/// as came, each new one stands below the one in its place.
 fn in_turn(lines: &[Line<'_>]) -> Vec<(bool, String)> {
     let texts = |is_new: bool| -> Vec<&str> {
         let texts = lines.iter().filter_map(|line| match line {
@@ -71,24 +98,32 @@ fn in_turn(lines: &[Line<'_>]) -> Vec<(bool, String)> {
         texts.collect()
     };
     let (gone, new) = (texts(false), texts(true));
-    if gone.len() != new.len() {
-        let gone = gone.into_iter().map(|text| (false, short(text, 0)));
-        return gone
-            .chain(new.into_iter().map(|text| (true, short(text, 0))))
-            .collect();
-    }
-    let pairs = gone.into_iter().zip(new);
-    let pairs = pairs.flat_map(|(gone, new)| {
-        let both = gone.chars().zip(new.chars());
-        let same = both.take_while(|(one, other)| one == other).count();
-        // Otherwise two different ones could look the same.
+    // Each begins shortly before the place where it is no longer like the one on the other
+    // side that is most alike. Otherwise two different ones could look the same.
+    let shown = |is_new: bool, text: &str| {
+        let others = if is_new { &gone } else { &new };
+        let same = others.iter().map(|other| {
+            let both = text.chars().zip(other.chars());
+            both.take_while(|(one, other)| one == other).count()
+        });
+        let same = same.max().unwrap_or(0);
         let start = match same + LEAD > LONGEST {
             true => same - LEAD,
             false => 0,
         };
-        [(false, short(gone, start)), (true, short(new, start))]
-    });
-    pairs.collect()
+        (is_new, short(text, start))
+    };
+    let all: Vec<(bool, &str)> = if gone.len() == new.len() {
+        let pairs = gone.iter().zip(&new);
+        pairs
+            .flat_map(|(gone, new)| [(false, *gone), (true, *new)])
+            .collect()
+    } else {
+        let gone = gone.iter().map(|text| (false, *text));
+        gone.chain(new.iter().map(|text| (true, *text))).collect()
+    };
+    let first = all.into_iter().take(MOST);
+    first.map(|(is_new, text)| shown(is_new, text)).collect()
 }
 
 /// The characters from `start` on, as many as are shown.
@@ -142,6 +177,30 @@ mod tests {
         let (_, some) = shown(&format!("{long}1"), &format!("{long}2"));
         assert_eq!(some[0], format!("-…{}1", "x".repeat(LEAD)));
         assert_eq!(some[1], format!("+…{}2", "x".repeat(LEAD)));
+    }
+
+    #[test]
+    fn long_lines_look_different_wherever_they_stand() {
+        let long = "y".repeat(300);
+        let from = "y".repeat(LEAD);
+        // More new ones than before, and one of them comes first.
+        let before = format!("{long}1\nq\n");
+        let (_, some) = shown(&before, &format!("{long}2\nr\ns\n"));
+        let one = [format!("-…{from}1"), format!("+…{from}2")];
+        assert_eq!(some, [&one[0], "-q", &one[1], "+r", "+s"]);
+        let (_, some) = shown(&before, &format!("r\n{long}2\n"));
+        assert_eq!(some, [&one[0], "+r", "-q", &one[1]]);
+    }
+
+    #[test]
+    fn spaces_at_the_end_of_a_line_are_counted() {
+        let ends = |before: &str, now: &str| match found(before.as_bytes(), now.as_bytes()) {
+            Compared::Lines(lines) => lines.only_spaces,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(ends("a\nb\n", "a  \nb\n"), 1);
+        assert_eq!(ends("a \nb\nb\n", "x\na\nb \nb \n"), 3);
+        assert_eq!(ends("a\nb\n", "a\nc \n"), 0);
     }
 
     #[test]

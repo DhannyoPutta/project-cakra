@@ -90,6 +90,9 @@ pub struct Lines {
     /// The first ones that are only in one of them, ready to be shown, and whether that is
     /// the one now.
     pub some: Vec<(bool, String)>,
+    /// How many are in both except for the spaces at their end. Nobody can see those.
+    #[serde(default)]
+    pub only_spaces: u64,
 }
 
 /// What is different between two results that are the same otherwise.

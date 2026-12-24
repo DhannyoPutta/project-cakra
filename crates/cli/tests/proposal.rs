@@ -436,6 +436,38 @@ fn a_text_is_compared_by_its_lines() {
     assert!(screen.contains("\n           + zone 9,382\n"), "{screen}");
 }
 
+/// Nobody can see those on a screen.
+#[cfg(unix)]
+#[test]
+fn spaces_at_the_end_of_a_line_are_said() {
+    let demo = demo();
+    let more = "\n[nodes.mail]\nrun = [\"sh\", \"mail.sh\", \"{dearest}\"]\ngives = \"txt\"\n\
+                inputs = [\"dearest\"]\n";
+    demo.write("cakrawala.toml", &format!("{PROJECT}{more}"));
+    demo.write(
+        "mail.sh",
+        "echo Dear all\ngrep -q '^7$' \"$1\" && echo 'Bye  ' || echo Bye\n",
+    );
+    common::approve(&demo);
+    let ended = cakrawala(&demo, &["run"], "", false);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    let mut client = agent(
+        &demo,
+        &[(
+            "nodes/dearest.sql",
+            "SELECT max(7) AS fare FROM long_trips\n",
+        )],
+    );
+    let answer = propose(&mut client);
+    let mail = json!({"step": "mail", "lines": 2, "lines_before": 2, "same_lines": 1,
+        "note": "1 line differs only in the spaces at its end"});
+    let results = answer["results"].as_array().expect("a list");
+    assert!(results.contains(&mail), "{answer}");
+    let screen = shown(&demo);
+    let expected = "+ Bye  \n        1 line differs only in the spaces at its end\n";
+    assert!(screen.contains(expected), "{screen}");
+}
+
 /// The steps of a choice change places if its answer does, although their own code is the
 /// same.
 #[test]

@@ -1040,8 +1040,23 @@ fn of_lines(lines: &Lines, room: usize) -> (String, Vec<String>) {
     if more > 0 {
         below.push(TO.grey(format!("and {} more", whole(more))).to_string());
     }
+    if let Some(spaces) = only_spaces(lines) {
+        below.push(TO.yellow(spaces).to_string());
+    }
     let text = TO.yellow(format!("{} of {of} {verb}", whole(differ)));
     (text.to_string(), below)
+}
+
+/// What to say about lines that look the same and are not.
+pub fn only_spaces(lines: &Lines) -> Option<String> {
+    match lines.only_spaces {
+        0 => None,
+        1 => Some("1 line differs only in the spaces at its end".to_owned()),
+        some => Some(format!(
+            "{} lines differ only in the spaces at their end",
+            whole(some)
+        )),
+    }
 }
 
 /// Such as `199 rows, the same except for the last digits`.

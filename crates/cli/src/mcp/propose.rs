@@ -4,13 +4,14 @@ use std::sync::Arc;
 
 use cakrawala_engine::agent::{Agent, Asking, NoProposal};
 use cakrawala_engine::project::command;
-use cakrawala_engine::proposal::compare::{Compared, Lines, Unseen};
+use cakrawala_engine::proposal::compare::{Compared, Unseen};
 use cakrawala_engine::proposal::refusal::LONGEST;
 use cakrawala_engine::proposal::{End, NotCompared, OtherColumns};
 
 use super::answer::{Json, Map, cell, said, text};
 use super::tools::{Answered, Arguments, needs, open, own_project, problem, without_values};
 use crate::preflight::price;
+use crate::proposal::only_spaces;
 
 pub(super) fn propose(agent: &Arc<Agent>, asking: &Asking, mut arguments: Arguments) -> Answered {
     let name = arguments.needed("branch")?;
@@ -143,10 +144,11 @@ fn one(end: &End) -> Map {
             )
         }
         Compared::Values(..) => map.with("same", false),
-        Compared::Lines(Lines { counts, .. }) => map
-            .with("lines", counts.now)
-            .with("lines_before", counts.before)
-            .with("same_lines", counts.same),
+        Compared::Lines(lines) => map
+            .with("lines", lines.counts.now)
+            .with("lines_before", lines.counts.before)
+            .with("same_lines", lines.counts.same)
+            .with_some("note", only_spaces(lines).map(said)),
         Compared::Other => map.with("same", false),
         Compared::OtherKind => map.with("not_compared", said("it gives another kind of result")),
     }
