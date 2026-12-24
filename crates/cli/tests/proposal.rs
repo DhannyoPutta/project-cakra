@@ -576,12 +576,12 @@ fn a_new_step_without_a_result_is_called_untried() {
     for expected in [
         "\n  small   new, and it is skipped, because enough says yes\n",
         "\n  works   new, so there is nothing to compare\n",
-        "\n  extra   new, and the agent did not run it, so nobody knows whether it works\n",
+        "\n  extra   new, and it has no result, so nobody knows whether it works\n",
     ] {
         assert!(screen.contains(expected), "{expected}: {screen}");
     }
     let list = cakrawala(&demo, &["proposal"], "", false).output;
-    assert!(list.contains("1 new step not run"), "{list}");
+    assert!(list.contains("1 new step without a result"), "{list}");
 
     // With a result it is as any other, until it changes.
     write(&mut client, "nodes/extra.sql", one);
@@ -592,7 +592,7 @@ fn a_new_step_without_a_result_is_called_untried() {
     let works = "the project does not have this step";
     assert_eq!(ends(&propose(&mut client)), expected(works));
     let list = cakrawala(&demo, &["proposal"], "", false).output;
-    assert!(!list.contains("not run"), "{list}");
+    assert!(!list.contains("without a result"), "{list}");
     write(&mut client, "nodes/extra.sql", "SELECT 2 AS n FROM trips\n");
     assert_eq!(ends(&propose(&mut client)), expected(untried));
 }

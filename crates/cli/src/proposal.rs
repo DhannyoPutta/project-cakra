@@ -154,7 +154,7 @@ fn in_short(results: &Results, to: To) -> String {
     let mut parts = vec![of_compared(results, to)];
     if untried > 0 {
         let steps = count(untried, "new step");
-        parts.push(to.yellow(format!("{steps} not run")).to_string());
+        parts.push(to.yellow(format!("{steps} without a result")).to_string());
     }
     parts.retain(|part| !part.is_empty());
     parts.join(", ")
@@ -1098,7 +1098,7 @@ fn not_compared(end: &str, why: &NotCompared) -> String {
     match why {
         NotCompared::New => "new, so there is nothing to compare".to_owned(),
         NotCompared::NewAndNotRun => {
-            "new, and the agent did not run it, so nobody knows whether it works".to_owned()
+            "new, and it has no result, so nobody knows whether it works".to_owned()
         }
         NotCompared::NewAndSkipped(said) => format!(
             "new, and it is skipped, because {} says {}",
