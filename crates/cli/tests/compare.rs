@@ -1083,3 +1083,73 @@ fn large_results_get_all_of_the_memory_at_once() {
     let all = (1, 4_000_000_000);
     assert!(jobs.iter().all(|job| *job == all), "{jobs:?}");
 }
+
+/// Knows how many jobs run next to one of something large.
+struct Watched {
+    duck: cakrawala_engine::duck::Duck,
+    /// How many jobs share the memory, for each that runs.
+    running: Mutex<Vec<usize>>,
+    seen: Mutex<Vec<Vec<usize>>>,
+}
+
+impl Engine for Watched {
+    fn run(&self, job: &Job, stop: &AtomicBool) -> Result<(), Failure> {
+        let now = {
+            let mut running = self.running.lock().expect("running");
+            running.push(job.sharing);
+            running.clone()
+        };
+        self.seen.lock().expect("seen").push(now);
+        let done = self.duck.run(job, stop);
+        let mut running = self.running.lock().expect("running");
+        let place = running.iter().position(|sharing| *sharing == job.sharing);
+        running.swap_remove(place.expect("this one"));
+        done
+    }
+
+    fn remote_version(&self, _: &str, _: &AtomicBool) -> Result<Option<String>, Failure> {
+        unreachable!("this project has only local files")
+    }
+}
+
+#[test]
+fn nothing_else_is_compared_next_to_something_large() {
+    let rows = |rows: u32, more: u32| {
+        format!("SELECT i AS id, hash(i + {more}) AS x FROM range({rows}) t(i)")
+    };
+    let demo = Demo::new("[nodes.x]\ncode = \"x.sql\"\n", &[("x.sql", "SELECT 1")]);
+    let give = |text: &str| {
+        demo.write("x.sql", text);
+        let mut saved = demo.run(&duck()).expect("it runs");
+        saved.results.remove(OUTPUT).expect("a result")
+    };
+    let sizes = [600_000, 10, 20, 600_001, 30, 40];
+    let pairs = sizes.map(|size| (give(&rows(size, 0)), give(&rows(size, 1))));
+    let engine = Watched {
+        duck: duck(),
+        running: Mutex::default(),
+        seen: Mutex::default(),
+    };
+    let stop = AtomicBool::new(false);
+    let comparing = Comparing::new(&demo.store, &engine, Limits::default(), &stop);
+    std::thread::scope(|scope| {
+        for (before, now) in &pairs {
+            scope.spawn(|| comparing.compare(before, now, false, 6).expect("compared"));
+        }
+    });
+    let seen = engine.seen.into_inner().expect("seen");
+    let is_alone = |jobs: &Vec<usize>| !jobs.contains(&1) || jobs.len() == 1;
+    assert!(seen.iter().all(is_alone), "{seen:?}");
+    assert!(seen.contains(&vec![1]) && seen.iter().any(|jobs| jobs.len() > 1));
+}
+
+#[test]
+fn an_empty_table_with_a_fraction_can_be_compared() {
+    let empty = |columns: &str| format!("SELECT {columns} FROM range(0) t(i)");
+    let found = table(
+        &empty("i::DOUBLE AS a, 1 AS b"),
+        &empty("i::DOUBLE AS a, 1 AS c"),
+    );
+    assert_eq!(found.rows, counts(0, 0, 0, 0));
+    assert_eq!(found.columns_new, ["c"]);
+}

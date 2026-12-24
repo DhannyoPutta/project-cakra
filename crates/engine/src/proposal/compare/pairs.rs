@@ -228,8 +228,9 @@ impl Tables<'_> {
             )
         };
         let what = format!(
-            "{{'gone': sum(greatest(nb - nn, 0))::BIGINT, 'added': sum(greatest(nn - nb, 0))::BIGINT, \
-             'all': count(*), 'uneven': count(*) FILTER (nb <> nn), 'has_long': bool_or({long}), \
+            "{{'gone': coalesce(sum(greatest(nb - nn, 0)), 0)::BIGINT, \
+             'added': coalesce(sum(greatest(nn - nb, 0)), 0)::BIGINT, 'all': count(*), \
+             'uneven': count(*) FILTER (nb <> nn), 'has_long': coalesce(bool_or({long}), false), \
              'values': [{values}], 'some_gone': {}, 'some_added': {}}}",
             some("nb", "nn", "rb"),
             some("nn", "nb", "rn"),
