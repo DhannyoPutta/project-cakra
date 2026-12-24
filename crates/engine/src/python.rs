@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use crate::budget::Budget;
 use crate::program::{self, Program};
+use crate::project::Project;
 use crate::run::Failure;
 use crate::uv_files;
 
@@ -55,11 +56,11 @@ pub(crate) struct Packages {
 
 /// What `group` contains, together with the packages that every step gets.
 pub(crate) fn packages(
-    project: &Path,
+    project: &Project,
     group: Option<&str>,
     stop: &AtomicBool,
 ) -> Result<Packages, Failure> {
-    let copy = uv_files::copy(project)?;
+    let copy = uv_files::copy(&project.folder)?;
     let folder = copy.path();
     // `locked` refuses a lock file that no longer fits `pyproject.toml`.
     let mut export =
@@ -117,7 +118,7 @@ impl Packages {
     /// Python program inside.
     pub fn install(
         &self,
-        project: &Path,
+        project: &Project,
         group: Option<&str>,
         to: &Path,
         stop: &AtomicBool,
@@ -146,7 +147,7 @@ impl Packages {
         sync.extend(in_group(group));
         let place = std::path::absolute(to).map_err(|error| error.to_string())?;
         let place = [("UV_PROJECT_ENVIRONMENT", place.into())];
-        let copy = uv_files::copy(project)?;
+        let copy = uv_files::copy(&project.folder)?;
         uv(project, copy.path(), &sync, &place, stop).map_err(|failure| {
             failure.told(|message| needs_building(message).unwrap_or_else(|| message.to_owned()))
         })?;
@@ -235,12 +236,14 @@ fn needs_building(message: &str) -> Option<String> {
 /// Runs uv in this folder and returns what it prints. Nothing of the project may
 /// take part, because uv works outside the sandbox.
 fn uv(
-    project: &Path,
+    project: &Project,
     folder: &Path,
     arguments: &[OsString],
     environment: &[(&str, OsString)],
     stop: &AtomicBool,
 ) -> Result<String, Failure> {
+    // A branch is a folder in the project. What is around it is the project's too.
+    let project = &project.data_folder;
     let path = program::find_outside(project, "uv").ok_or_else(|| {
         let why = match program::find(project, "uv") {
             Ok(_) => "which is only in this project, and what comes with a project cannot run outside the sandbox: install it for yourself,",

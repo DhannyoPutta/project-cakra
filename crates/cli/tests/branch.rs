@@ -737,3 +737,92 @@ fn data_outside_the_project_still_needs_approval() {
     let checked = approvals.check(&branch.load().expect("valid"));
     assert!(checked.expect("readable").is_err());
 }
+
+/// Names a project whose branch `b` is to run. The variables of a program count for
+/// all of it, so a test that needs others starts this file again.
+const TO_RUN: &str = "CAKRAWALA_TEST_BRANCH_OF";
+
+/// Does nothing by itself.
+#[test]
+fn a_branch_in_another_environment() {
+    if let Some(project) = std::env::var_os(TO_RUN) {
+        let branch = Branch::open(Path::new(&project), "b").expect("a branch");
+        assert_eq!(ran(&branch), ["x"]);
+    }
+}
+
+/// Runs the branch `b` with this folder in front of the others that have programs.
+#[cfg(target_os = "linux")]
+fn run_with(demo: &Demo, programs: &Path) -> Result<(), String> {
+    let mut path = programs.as_os_str().to_owned();
+    path.push(":");
+    path.push(std::env::var_os("PATH").expect("a path"));
+    let done = std::process::Command::new(std::env::current_exe().expect("this program"))
+        .args(["--exact", "a_branch_in_another_environment", "--nocapture"])
+        .env(TO_RUN, demo.folder.path())
+        .env("PATH", path)
+        .output()
+        .expect("start");
+    let told = [done.stdout, done.stderr].concat();
+    let told = String::from_utf8_lossy(&told).into_owned();
+    match done.status.success() {
+        true if told.contains("1 passed") => Ok(()),
+        _ => Err(told),
+    }
+}
+
+/// The virtual environment of the project is not in the folder of the branch, but it
+/// came with the project all the same.
+#[cfg(target_os = "linux")]
+#[test]
+fn uv_does_not_come_from_the_project_around_a_branch() {
+    use std::os::unix::fs::PermissionsExt;
+    let project = "[project]\nname = \"demo\"\nversion = \"0\"\nrequires-python = \">=3.10\"\n";
+    let lock = "version = 1\nrevision = 3\nrequires-python = \">=3.10\"\n\n\
+                [[package]]\nname = \"demo\"\nversion = \"0\"\nsource = { virtual = \".\" }\n";
+    let demo = Demo::new(
+        "[nodes.x]\ncode = \"x.py\"\ngives = \"txt\"\nreuse = false\n",
+        &[
+            ("x.py", "def run(): return 'ok'\n"),
+            ("pyproject.toml", project),
+            ("uv.lock", lock),
+            (".venv/pyvenv.cfg", "home = /usr/bin\n"),
+        ],
+    );
+    start(&demo, "b");
+    let folder = demo.folder.path();
+    let note = folder.join("ran");
+    for name in ["uv", "python", "python3", "python3.12", "python3.13"] {
+        let path = format!(".venv/bin/{name}");
+        demo.write(
+            &path,
+            &format!("#!/bin/sh\ntouch '{}'\nexit 1\n", note.display()),
+        );
+        let mode = fs::Permissions::from_mode(0o755);
+        fs::set_permissions(folder.join(path), mode).expect("allow");
+    }
+    let done = run_with(&demo, &folder.join(".venv/bin"));
+    assert!(!note.exists(), "{done:?}");
+    assert_eq!(done, Ok(()));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_project_opens_nothing_more_for_its_branch() {
+    let home = tempfile::tempdir().expect("folder");
+    let secret = home.path().canonicalize().expect("real");
+    fs::create_dir(secret.join("lib")).expect("create");
+    fs::write(secret.join("lib/key"), "a decoy key").expect("write");
+    let script = format!(
+        "if cat '{}'; then echo open >&2; exit 1; fi; echo ok",
+        secret.join("lib/key").display()
+    );
+    let demo = Demo::new(
+        "[nodes.x]\nrun = [\"bash\", \"step.sh\"]\ngives = \"txt\"\nreuse = false\n",
+        &[("step.sh", &script), ("tools/bin/notes", "")],
+    );
+    start(&demo, "b");
+    let tools = demo.folder.path().join("tools");
+    std::os::unix::fs::symlink(secret.join("lib"), tools.join("lib")).expect("link");
+    assert_eq!(run_with(&demo, &tools.join("bin")), Ok(()));
+}

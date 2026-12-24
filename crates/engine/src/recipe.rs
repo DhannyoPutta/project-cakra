@@ -181,7 +181,7 @@ impl Data {
             {
                 let group = &python.packages;
                 packages.entry(group.clone()).or_insert_with(|| {
-                    let found = python::packages(&project.folder, group.as_deref(), stop);
+                    let found = python::packages(project, group.as_deref(), stop);
                     found.map_err(|failure| failure.message)
                 });
             }
