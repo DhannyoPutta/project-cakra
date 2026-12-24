@@ -157,6 +157,27 @@ pub fn short(number: f64) -> String {
     }
 }
 
+/// How much of something is left: never more than there is, and exact enough to see that
+/// something small was taken.
+pub fn left(bytes: u64) -> String {
+    let (unit, name) = unit_of(bytes as f64);
+    // Rounding up makes 999.9 MB one GB.
+    let (unit, name) = match (bytes as f64) < unit {
+        true => unit_of(bytes as f64 * 0.999),
+        false => (unit, name),
+    };
+    let count = bytes as f64 / unit;
+    let digits = match count {
+        _ if unit == 1.0 => 0,
+        ..10.0 => 2,
+        ..100.0 => 1,
+        _ => 0,
+    };
+    let places = 10_f64.powi(digits);
+    let count = (count * places).floor() / places;
+    format!("{count} {name}")
+}
+
 pub fn size(bytes: f64) -> String {
     let (unit, name) = unit_of(bytes);
     let count = bytes / unit;
@@ -501,6 +522,22 @@ mod tests {
         // An estimate can be larger than any disk.
         assert_eq!(size(4e19), "40 EB");
         assert_eq!(size(4e24), "4 million EB");
+    }
+
+    #[test]
+    fn what_is_left_is_rounded_down() {
+        for (bytes, expected) in [
+            (0, "0 B"),
+            (999, "999 B"),
+            (1000, "1 kB"),
+            (19_999_999_999, "19.9 GB"),
+            (20_000_000_000, "20 GB"),
+            (5_259_000_000, "5.25 GB"),
+            (999_999_999, "999 MB"),
+            (123_900_000, "123 MB"),
+        ] {
+            assert_eq!(left(bytes), expected);
+        }
     }
 
     #[test]

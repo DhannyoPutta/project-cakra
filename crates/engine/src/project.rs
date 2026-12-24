@@ -152,7 +152,7 @@ impl Project {
     }
 
     /// These nodes and all that come before them. Without targets, every node.
-    pub(crate) fn needed(&self, targets: &[String]) -> BTreeSet<&str> {
+    pub fn needed(&self, targets: &[String]) -> BTreeSet<&str> {
         let is_target = |node: &Node| targets.is_empty() || targets.contains(&node.name);
         let mut needed = BTreeSet::new();
         // Inputs come before the nodes that read them.

@@ -104,6 +104,16 @@ fn it_shows_what_was_done_with_it() {
 ";
     assert_eq!(shown(&demo), empty);
 
+    let asked = Work {
+        branch: "",
+        steps: "looking and weighing",
+        on_sample: false,
+    };
+    let asked = wallet(&demo).take(&asked, 0).expect("enough");
+    let little = Duration::from_millis(250);
+    wallet(&demo).take_time(&asked, little).expect("enough");
+    let text = shown(&demo);
+    assert!(text.contains("less than 0.1 of 30 minutes"), "{text}");
     past(&demo, "by_zone", 3100 * MB, 38, (Outcome::Done, ""));
     let work = Work {
         branch: "faster",
@@ -164,7 +174,7 @@ fn without_an_open_wallet_it_says_how_to_open_one() {
     wallet(&demo).close().expect("closed");
     let text = shown(&demo);
     assert!(text.starts_with("demo  closed\n\n  data  "), "{text}");
-    assert!(text.contains("  0 of 1 hour\n"), "{text}");
+    assert!(text.contains("  less than 0.1 of 1 hour\n"), "{text}");
     assert!(text.contains("by_zone  done   1 GB   1 s\n"), "{text}");
     assert!(
         text.ends_with(&format!("\n\nOpen it again: {how}")),

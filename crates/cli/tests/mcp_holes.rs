@@ -1,4 +1,4 @@
-//! What a review of the server for agents found: files of the user that got out, work that
+//! What a review of the server for agents and its first real agent found: files of the user that got out, work that
 //! the wallet did not stop, and answers that were not true.
 
 mod common;
@@ -468,6 +468,43 @@ fn a_program_that_reads_a_hidden_file_tells_an_agent_nothing_but_rows() {
         let refused = client.refused("run", json!({"branch": "a", "steps": [steps]}));
         mentions(&refused["why"], "is connected in another way");
         mentions(&refused["do"], "cakrawala approve --branch a");
+    }
+    client.leave();
+}
+
+#[test]
+fn what_is_left_shows_small_costs_and_is_never_too_much() {
+    let demo = taxi();
+    demo.write("nodes/by_zone.sql", FAST);
+    let mut client = Client::start(&demo, NEWEST);
+    let left = client.done("look", json!({}))["left"].clone();
+    assert!(text(&left).starts_with("20 GB, 29 min 5"), "{left}");
+    client.done("start_branch", json!({"name": "a"}));
+    let run = client.done("run", json!({"branch": "a"}));
+    assert!(text(&run["left"]).starts_with("19.9 GB, 29 min "), "{run}");
+    client.leave();
+}
+
+/// The project has a heavy step after the one that the agent asks about.
+#[test]
+fn preflight_of_some_steps_is_only_about_those() {
+    let demo = taxi();
+    let mut client = Client::start(&demo, NEWEST);
+    client.done("start_branch", json!({"name": "a"}));
+    let new = "\n[nodes.new]\ncode = \"nodes/new.sql\"\ninputs = [\"trips\"]\n";
+    write(&mut client, "nodes/new.sql", "SELECT zone FROM trips\n");
+    add_in_branch(&mut client, &demo, new);
+    let all = client.done("preflight", json!({"branch": "a"}));
+    assert_eq!(all["growth"]["now"], "O(n²)");
+    let one = client.done("preflight", json!({"branch": "a", "steps": ["long_trips"]}));
+    for place in ["now", "branch"] {
+        assert_ne!(one["growth"][place], "O(n²)", "{one}");
+        assert_eq!(one["go_through"][place], one["price"], "{one}");
+        assert_ne!(one["go_through"][place], all["go_through"][place]);
+    }
+    let new = client.done("preflight", json!({"branch": "a", "steps": ["new"]}));
+    for about in ["grade", "growth", "go_through"] {
+        assert_eq!(new[about]["now"], "not in the project", "{new}");
     }
     client.leave();
 }

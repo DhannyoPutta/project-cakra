@@ -161,7 +161,11 @@ fn of_time(used: Duration, all: Duration) -> String {
         .next()
         .and_then(|number| number.parse().ok());
     let one: f64 = all.as_secs_f64() / number.unwrap_or(1.0);
-    format!("{} of {words}", short(used.as_secs_f64() / one.max(1.0)))
+    let shown = match short(used.as_secs_f64() / one.max(1.0)) {
+        nothing if nothing == "0" && !used.is_zero() => "less than 0.1".to_owned(),
+        shown => shown,
+    };
+    format!("{shown} of {words}")
 }
 
 /// When, the branch, the steps, how it ended, the data, the time, and why.

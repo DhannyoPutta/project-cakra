@@ -602,6 +602,17 @@ impl Asking {
 }
 
 impl Found<'_> {
+    /// The weight of `targets` and everything they need, or of all steps without targets.
+    /// Nothing if none of them is in this project.
+    pub fn load_for(&self, project: &Project, targets: &[String]) -> Option<Load<'_>> {
+        let mut nodes = project.nodes.iter();
+        if !targets.is_empty() && !nodes.any(|node| targets.contains(&node.name)) {
+            return None;
+        }
+        let needed = project.needed(targets);
+        Some(self.preflight.load_of(&|step| needed.contains(step)))
+    }
+
     /// The steps that a run of `targets` needs and that would start now. Without
     /// targets, of all. Nothing if nobody may look that up yet.
     pub fn standings_for(
