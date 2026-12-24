@@ -36,6 +36,7 @@ mod manifest;
 mod measure;
 mod merge;
 pub mod minder;
+pub mod moved;
 mod netrc;
 pub mod paid;
 pub mod permission;

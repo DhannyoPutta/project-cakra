@@ -25,6 +25,7 @@ use crate::branch;
 use crate::command::Type;
 use crate::files::{self, Belongs, Look, Tree};
 use crate::linked::Linked;
+use crate::moved;
 use crate::recipe::{Key, Recipe};
 
 /// The folder of ours in a project.
@@ -567,8 +568,7 @@ impl Store {
         };
         let draft = NamedTempFile::new_in(self.root.join("drafts"))?;
         serde_json::to_writer(io::BufWriter::new(&draft), &known)?;
-        draft.persist(self.look_path(path))?;
-        Ok(())
+        moved::put(draft.into_temp_path(), &self.look_path(path))
     }
 
     pub(crate) fn look_path(&self, path: &Path) -> PathBuf {
@@ -702,7 +702,7 @@ impl Store {
             // and Windows refuses to replace an open file.
             if !files::hash(&path, Belongs::ToStore).is_ok_and(|found| found == hash) {
                 remove(&path)?;
-                fs::rename(&draft_path, &path)?;
+                moved::rename(&draft_path, &path)?;
             }
             let stamp = files::look(&path, Belongs::ToStore)?.stamp();
             drop(placing);
@@ -744,8 +744,7 @@ impl Store {
             .write(true)
             .open(&key_draft)?
             .sync_all()?;
-        key_draft.persist(key_path(place, &entry.recipe.key()))?;
-        Ok(())
+        moved::put(key_draft, &key_path(place, &entry.recipe.key()))
     }
 
     /// Deletes the older answers of databases that this run has replaced, because
@@ -1034,7 +1033,37 @@ mod tests {
         assert_eq!(files(&store, "drafts"), 0);
     }
 
-    /// Only answers of databases are replaced like this.
+    /// Steps with the same code and data have the same key.
+    #[test]
+    fn steps_that_are_the_same_can_save_at_once() {
+        let folder = tempfile::tempdir().expect("folder");
+        let store = Store::new(folder.path());
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    for _ in 0..25 {
+                        save(&store, "a", "one");
+                    }
+                });
+            }
+        });
+        assert_eq!(content(&store, "a").as_deref(), Some("one"));
+    }
+
+    #[test]
+    fn what_is_known_about_a_file_can_change_while_somebody_reads_it() {
+        let folder = tempfile::tempdir().expect("folder");
+        let store = Store::new(folder.path());
+        let path = folder.path().join("a.csv");
+        let remember = |print: &str| {
+            store.remember_content(&path, print.to_owned(), "content".to_owned(), None)
+        };
+        remember("one").expect("first");
+        let _open = File::open(store.look_path(&path)).expect("open");
+        remember("two").expect("second");
+        assert!(store.known_content(&path, "two").is_some());
+    }
+
     #[test]
     fn sweeping_keeps_what_a_branch_uses() {
         let folder = tempfile::tempdir().expect("folder");
