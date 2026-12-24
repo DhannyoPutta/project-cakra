@@ -1215,12 +1215,12 @@ fn not_compared(end: &str, why: &NotCompared) -> String {
         }
         NotCompared::Failed(why) => format!("could not be compared: {why}"),
         NotCompared::RunsNow(Some(said)) => {
-            format!("runs now, because {} says {}", said.choice, said.answer)
+            format!("would run, because {} says {}", said.choice, said.answer)
         }
-        NotCompared::RunsNow(None) => "runs now, and a choice skipped it before".to_owned(),
+        NotCompared::RunsNow(None) => "would run, and a choice skips it now".to_owned(),
         NotCompared::SkippedNow(said) => {
             format!(
-                "is skipped now, because {} says {}",
+                "would be skipped, because {} says {}",
                 said.choice, said.answer
             )
         }

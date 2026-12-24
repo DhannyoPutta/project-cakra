@@ -471,7 +471,7 @@ fn spaces_at_the_end_of_a_line_are_said() {
 /// The steps of a choice change places if its answer does, although their own code is the
 /// same.
 #[test]
-fn a_choice_that_turns_says_which_steps_run_now() {
+fn a_choice_that_turns_says_which_steps_would_run() {
     let demo = demo();
     let more = "\n[nodes.enough]\ncode = \"nodes/enough.sql\"\ninputs = [\"trips\"]\ngives = \"choice\"\n\
                 [nodes.big]\ncode = \"nodes/big.sql\"\ninputs = [\"trips\"]\nafter = [\"enough.yes\"]\n\
@@ -497,8 +497,8 @@ fn a_choice_that_turns_says_which_steps_run_now() {
     let screen = shown(&demo);
     for expected in [
         "\n  enough  yes → no\n",
-        "\n  big     is skipped now, because enough says no\n",
-        "\n  small   runs now, because enough says no\n",
+        "\n  big     would be skipped, because enough says no\n",
+        "\n  small   would run, because enough says no\n",
     ] {
         assert!(screen.contains(expected), "{expected}: {screen}");
     }
