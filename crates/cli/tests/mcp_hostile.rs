@@ -226,19 +226,18 @@ fn a_heavy_step_inside_a_light_one_is_paid() {
 /// The user said yes to a program that copies. What it copies is up to the data.
 #[test]
 fn more_data_from_a_program_pays_again() {
-    let program = script(
-        "cat $1 $1 > $2\n",
-        "Get-Content $args[0], $args[0] | Set-Content $args[1]\n",
-    );
+    // Starting PowerShell alone would cost more than the wallet has.
+    let run = match cfg!(windows) {
+        true => r#""cmd", "/d", "/c", "copy", "/b", "{long_trips}+{long_trips}", "{output}""#,
+        false => r#""bash", "-c", "cat $0 $0 > $1", "{long_trips}", "{output}""#,
+    };
     let demo = taxi();
     let manifest = read(&demo.folder.path().join("cakrawala.toml"));
     let steps = format!(
-        "\n[nodes.copied]\nrun = [{}, \"{{long_trips}}\", \"{{output}}\"]\ninputs = [\"long_trips\"]\ngives = \"csv\"\nreuse = false\n{FREE}\
-         [nodes.pairs]\ncode = \"nodes/pairs.sql\"\ninputs = [\"copied\"]\n",
-        program.run
+        "\n[nodes.copied]\nrun = [{run}]\ninputs = [\"long_trips\"]\ngives = \"csv\"\nreuse = false\n{FREE}\
+         [nodes.pairs]\ncode = \"nodes/pairs.sql\"\ninputs = [\"copied\"]\n"
     );
     demo.write("cakrawala.toml", &(manifest + &steps));
-    demo.write(program.file.0, program.file.1);
     demo.write("nodes/by_zone.sql", FAST);
     demo.write(
         "nodes/pairs.sql",
