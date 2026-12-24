@@ -1117,6 +1117,103 @@ fn a_result_that_needs_a_step_that_cannot_be_taken_says_so() {
     assert!(dearest.contains(expected), "{screen}");
 }
 
+/// A demo with more steps than usual that ran, and an agent that changed something. Then
+/// the user changes these files.
+fn changed_by_both(
+    more: &str,
+    [before, by_agent, by_user]: [&[(&str, &str)]; 3],
+) -> (Demo, Client) {
+    let demo = demo();
+    demo.write("cakrawala.toml", &format!("{PROJECT}\n{more}"));
+    for (path, text) in before {
+        demo.write(path, text);
+    }
+    let ended = cakrawala(&demo, &["run"], "", true);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    let mut client = agent(&demo, by_agent);
+    propose(&mut client);
+    for (path, text) in by_user {
+        demo.write(path, text);
+    }
+    (demo, client)
+}
+
+/// What the user gets follows the wires of the proposal, and not the old ones.
+#[test]
+fn a_result_that_no_longer_needs_a_step_does_not_name_it() {
+    let project = PROJECT.replace(
+        "nodes/dearest.sql\"\ninputs = [\"long_trips\"]",
+        "nodes/dearest.sql\"\ninputs = [\"trips\"]",
+    );
+    assert_ne!(project, PROJECT);
+    let by_agent = [
+        ("cakrawala.toml", &project[..]),
+        ("nodes/dearest.sql", "SELECT sum(fare) AS fare FROM trips\n"),
+        (
+            "nodes/long_trips.sql",
+            "SELECT * FROM trips WHERE fare > 20\n",
+        ),
+    ];
+    let mine = [(
+        "nodes/long_trips.sql",
+        "SELECT * FROM trips WHERE fare > 11\n",
+    )];
+    let (demo, _client) = changed_by_both("", [&[], &by_agent, &mine]);
+    let screen = shown(&demo);
+    let (_, dearest) = screen.split_once("\n  dearest  1 row").expect("compared");
+    let (dearest, _) = dearest.split_once("\n  by_zone  7 rows").expect("both");
+    assert!(!dearest.contains("comes from"), "{screen}");
+    assert!(
+        screen.contains("! That comes from long_trips, which"),
+        "{screen}"
+    );
+}
+
+/// Nobody knows then whether the part would change anything.
+#[test]
+fn a_result_that_stayed_the_same_is_not_called_another_one() {
+    let more = "[nodes.enough]\ncode = \"nodes/enough.sql\"\ninputs = [\"long_trips\"]\ngives = \"choice\"\n\
+                [nodes.big]\ncode = \"nodes/big.sql\"\ninputs = [\"trips\"]\nafter = [\"enough.yes\"]\n";
+    let before = [
+        (
+            "nodes/enough.sql",
+            "SELECT count(*) > 1 AS a FROM long_trips\n",
+        ),
+        ("nodes/big.sql", "SELECT sum(fare) AS fare FROM trips\n"),
+    ];
+    let by_agent = [
+        (
+            "nodes/long_trips.sql",
+            "SELECT * FROM trips WHERE fare >= 11\n",
+        ),
+        (
+            "nodes/dearest.sql",
+            "SELECT max(fare) + 0 AS fare FROM long_trips\n",
+        ),
+        (
+            "nodes/enough.sql",
+            "SELECT count(*) > 100000 AS a FROM long_trips\n",
+        ),
+    ];
+    let mine = [
+        ("nodes/long_trips.sql", "SELECT * FROM trips\n"),
+        (
+            "nodes/enough.sql",
+            "SELECT count(*) > 2 AS a FROM long_trips\n",
+        ),
+    ];
+    let (demo, _client) = changed_by_both(more, [&before, &by_agent, &mine]);
+    let screen = shown(&demo);
+    for expected in [
+        "1 row, all the same\n           ! That also comes from long_trips, which cannot be taken.\n             \
+         With dearest alone, the result can be another one.\n",
+        "would be skipped, because enough says no\n           \
+         ! That comes from long_trips and enough, which cannot be taken.\n",
+    ] {
+        assert!(screen.contains(expected), "{expected}: {screen}");
+    }
+}
+
 /// The list needs no data, and one missing file is easy to overlook.
 #[test]
 fn a_missing_data_file_does_not_hide_the_list() {
@@ -2107,6 +2204,48 @@ mod in_a_terminal {
         }
         assert_eq!(in_project(&demo, "nodes/by_zone.sql"), mine);
         assert!(in_project(&demo, "nodes/dearest.sql").contains("dearest"));
+    }
+
+    /// Each of them alone does not fit to the project.
+    #[test]
+    fn steps_that_only_work_together_can_be_picked() {
+        let more = |name: &str| {
+            format!(
+                "{PROJECT}\n[nodes.two]\n{FREE}\
+                 run = [\"bash\", \"two.sh\", \"{{trips}}\", \"{{{name}}}\", \"{{other}}\"]\n\
+                 inputs = [\"trips\"]\ngives = {{ {name} = \"csv\", other = \"txt\" }}\n\n\
+                 [nodes.after]\ncode = \"nodes/after.sql\"\ninputs = {{ two = \"two.{name}\" }}\n"
+            )
+        };
+        let demo = demo();
+        demo.write("cakrawala.toml", &more("a"));
+        demo.write("two.sh", "cat $1 > $2; echo > $3\n");
+        demo.write("nodes/after.sql", "SELECT count(*) AS n FROM two\n");
+        let ended = cakrawala(&demo, &["run"], "", true);
+        assert_eq!(ended.code, Some(0), "{}", ended.errors);
+        let new = more("b");
+        let changes = [("cakrawala.toml", &new[..]), ("nodes/by_zone.sql", OTHER)];
+        let mut client = Client::start(&demo, NEWEST);
+        client.done("start_branch", json!({"name": "faster"}));
+        for (path, text) in changes {
+            write(&mut client, path, text);
+        }
+        propose(&mut client);
+        demo.write("nodes/by_zone.sql", "SELECT 1 AS mine FROM long_trips\n");
+        let answers = [
+            ("Take it? [N/some]", "some\n"),
+            ("Take: ", "two after\n"),
+            ("Take two and after? [y/N]", "y\n"),
+        ];
+        let screen = take(&demo, &answers);
+        for expected in [
+            "    You can still take two and after.\n",
+            "\nYou can pick: two, after\nTake: ",
+        ] {
+            assert!(screen.contains(expected), "{expected}: {screen}");
+        }
+        assert!(!screen.contains("which cannot be taken"), "{screen}");
+        assert!(in_project(&demo, "cakrawala.toml").contains("two.b"));
     }
 
     /// After a wrong name, the question comes again.

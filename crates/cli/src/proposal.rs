@@ -447,7 +447,7 @@ pub fn show(
     let (before, now) = proposal.prices();
     text += &prices(before, now, "with this");
     text += &format!("\n{}", of_steps(&proposal, &against, own, &steps));
-    let needs = |end: &str| needs_others(end, &against.causes(end, &steps), &free);
+    let needs = |end: &End| needs_others(end, &against.causes(&end.step, &steps), &free);
     text += &of_results(&against.results(), &needs);
     text += &of_since(&since);
     if !reasons.is_empty() {
@@ -508,15 +508,31 @@ pub fn show(
 /// The steps that can be taken alone, with what they need, and why the others cannot. `why`
 /// is the reason why not all can be taken together.
 fn free(against: &Against<'_>, steps: &[String], why: &Refused) -> (Vec<String>, Vec<Refused>) {
-    let mut free = Vec::new();
-    let mut reasons = Vec::new();
-    for step in steps {
-        match against.with(std::slice::from_ref(step)) {
-            Ok(_) => free.push(step.clone()),
-            Err(why) if reasons.contains(&why) => {}
-            Err(why) => reasons.push(why),
+    let alone = steps.iter().map(|step| {
+        let done = against.with(std::slice::from_ref(step));
+        (step, done.err())
+    });
+    let alone: Vec<(&String, Option<Refused>)> = alone.collect();
+    let without = |is_against: fn(&Refused) -> bool| {
+        let (mut free, mut reasons) = (Vec::new(), Vec::new());
+        for (step, why) in &alone {
+            match why {
+                Some(why) if is_against(why) && reasons.contains(why) => {}
+                Some(why) if is_against(why) => reasons.push(why.clone()),
+                _ => free.push((*step).clone()),
+            }
         }
+        (free, reasons)
+    };
+    // Some steps only work together. So first all of those that the user has nothing else
+    // in the place of.
+    let is_of_user =
+        |why: &Refused| matches!(why, Refused::YouChanged(..) | Refused::FileExists(..));
+    let (free, reasons) = without(is_of_user);
+    if !reasons.is_empty() && !free.is_empty() && against.with(&free).is_ok() {
+        return (free, reasons);
     }
+    let (free, mut reasons) = without(|_| true);
     if reasons.is_empty() {
         reasons.push(why.clone());
     }
@@ -525,7 +541,14 @@ fn free(against: &Against<'_>, steps: &[String], why: &Refused) -> (Vec<String>,
 
 /// The lines below a result that somebody only gets with steps that cannot be taken.
 /// `causes` are the changed steps that it comes from, and `free` those that can be.
-fn needs_others(end: &str, causes: &[&str], free: &[String]) -> Vec<String> {
+fn needs_others(end: &End, causes: &[&str], free: &[String]) -> Vec<String> {
+    let another = match &end.found {
+        Ok(Compared::Same(_) | Compared::Nearly(_)) => Some("can be another one"),
+        Ok(_) => Some("will be another one"),
+        Err(NotCompared::RunsNow(_) | NotCompared::SkippedNow(_)) => None,
+        Err(_) => return Vec::new(),
+    };
+    let end = &end.step[..];
     let is_free = |step: &&str| free.iter().any(|free| free == step);
     let (can, cannot): (Vec<&str>, Vec<&str>) = causes.iter().copied().partition(is_free);
     // Why a step itself cannot be taken stands below all results.
@@ -543,11 +566,9 @@ fn needs_others(end: &str, causes: &[&str], free: &[String]) -> Vec<String> {
         TO.yellow("!"),
         listed(&cannot)
     )];
-    if !can.is_empty() {
+    if let Some(another) = another.filter(|_| !can.is_empty()) {
         let can = listed(&can);
-        lines.push(format!(
-            "  With {can} alone, the result will be another one."
-        ));
+        lines.push(format!("  With {can} alone, the result {another}."));
     }
     lines
 }
@@ -1101,7 +1122,7 @@ fn of_columns(gone: &[String], new: &[String]) -> String {
 }
 
 /// `needs` gives more lines for the result of a step.
-fn of_results(results: &Results, needs: &dyn Fn(&str) -> Vec<String>) -> String {
+fn of_results(results: &Results, needs: &dyn Fn(&End) -> Vec<String>) -> String {
     if results.ends.is_empty() {
         return of_between(&results.between);
     }
@@ -1122,9 +1143,7 @@ fn of_results(results: &Results, needs: &dyn Fn(&str) -> Vec<String>) -> String 
         .unwrap_or(0);
     for end in &results.ends {
         let (line, mut below) = one(end, TO.width().saturating_sub(width + 4));
-        if end.found.is_ok() {
-            below.extend(needs(&end.step));
-        }
+        below.extend(needs(end));
         text += &format!("\n  {:<width$}  {line}\n", name(end));
         for line in below {
             text += &format!("  {:<width$}  {line}\n", "");
