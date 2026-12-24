@@ -23,16 +23,14 @@ pub(super) fn propose(agent: &Arc<Agent>, asking: &Asking, mut arguments: Argume
     let results = proposal.results();
     let ends: Vec<Json> = results.ends.iter().map(|end| one(end).into()).collect();
     let columns: Vec<Json> = results.columns.iter().map(columns).collect();
-    // Nobody should read "the same" as an answer about these.
-    let is_end = |step: &String| results.ends.iter().any(|end| &end.step == step);
-    let between = proposal.steps(&own).unwrap_or_default().into_iter();
-    let between = between.filter(|step| !is_end(step)).map(said).collect();
+    let between = results.between.iter().map(said).collect();
     let next = command(&format!("proposal {name}"), agent.folder());
     Ok(Map::new()
         .with("proposal", said(&name))
         .with("project", said(price(before)))
         .with("with_this", said(price(now)))
         .with_list("results", ends)
+        // Nobody should read "the same" as an answer about these.
         .with_list("changed_but_not_compared", between)
         .with_list("other_columns", columns)
         .with("next", said(format!("ask the user to run: {next}"))))
@@ -52,6 +50,12 @@ fn refused(branch: &str, why: NoProposal) -> Map {
                 "the user changed `{file}` after `{branch}` began, and you changed it for {step} too"
             ),
             "start a new branch from their version, and do your change again there",
+        ),
+        NoProposal::FileExists { step, file } => problem(
+            format!(
+                "{step} makes `{file}`, and the user has a file with that name that no step uses"
+            ),
+            "choose another name for your file",
         ),
         NoProposal::Because(why) => problem(why, "repair that, then propose again"),
     }
@@ -80,11 +84,22 @@ fn one(end: &End) -> Map {
             .with_list(
                 "gives_too",
                 table.columns_new.iter().map(|it| text(it)).collect(),
+            )
+            .with_some(
+                "note",
+                table
+                    .is_moved
+                    .then(|| said("the columns are in another order")),
             ),
-        Compared::Files(files) => map
-            .with("files", files.now)
-            .with("files_before", files.before)
-            .with("same_files", files.same),
+        Compared::Files { counts, hidden } => map
+            .with("files", counts.now)
+            .with("files_before", counts.before)
+            .with("same_files", counts.same)
+            .with_some("hidden_file_differs", hidden.as_deref().map(text)),
+        Compared::Written(rows) => map
+            .with("same_rows", *rows)
+            .with("note", said("the file with them is written in another way")),
+        Compared::Values(..) => map.with("same", false),
         Compared::Other => map.with("same", false),
         Compared::OtherKind => map.with("not_compared", said("it gives another kind of result")),
     }
@@ -93,10 +108,11 @@ fn one(end: &End) -> Map {
 fn not_compared(why: &NotCompared) -> String {
     match why {
         NotCompared::New => "the project does not have this step".to_owned(),
+        NotCompared::Gone => "the branch does not have this step any more".to_owned(),
         NotCompared::NoResult => {
             "the project has no result of it for its files as they are now; only the user can run that".to_owned()
         }
-        NotCompared::NotRun => "it did not run in the branch; run it, then propose again".to_owned(),
+        NotCompared::NotRun => "the branch has no result of it; name it in `steps` of run, then propose again".to_owned(),
         NotCompared::Varies(step) => format!("{step} gives something else in every run"),
         NotCompared::YouChanged(step) => format!("the user changed {step} after the branch began"),
         // The reason can repeat a value, so only the user sees it.

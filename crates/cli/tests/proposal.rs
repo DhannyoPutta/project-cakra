@@ -133,7 +133,7 @@ fn known_differences_in_a_result_are_found_and_shown() {
 
     let screen = shown(&demo);
     for expected in [
-        "  by_zone  7 rows, of which 1 differs and 1 only with this, and 1 only now\n",
+        "  by_zone  7 rows, of which 1 differs and 1 only in the proposal, and 1 only in yours\n",
         "- SELECT zone, count(*) AS trips\n",
         "The agent says: \"It is faster.\"\n",
         "Nothing was changed. To take it, run this in a terminal\n",
@@ -148,8 +148,8 @@ fn known_differences_in_a_result_are_found_and_shown() {
         );
     };
     row(&["zone 1", "→"]);
-    row(&["zone 6", "only now"]);
-    row(&["zone 9", "only with this"]);
+    row(&["zone 6", "only in yours"]);
+    row(&["zone 9", "only in the proposal"]);
     assert_eq!(in_project(&demo, "nodes/by_zone.sql"), BY_ZONE);
 }
 
@@ -219,7 +219,7 @@ fn a_branch_that_did_not_run_can_be_proposed_and_says_so() {
     mentions(&refused, "has the same steps as the project");
     write(&mut client, "nodes/by_zone.sql", OTHER);
     let answer = client.done("propose", nothing);
-    mentions(&answer["results"], "it did not run in the branch");
+    mentions(&answer["results"], "the branch has no result of it");
     let screen = shown(&demo);
     assert!(
         screen.contains("because the agent did not run it\n"),
@@ -316,6 +316,167 @@ fn a_program_can_be_proposed_and_is_no_yes_for_it() {
         screen[news.expect("a warning")..].contains("https://example.com"),
         "{screen}"
     );
+}
+
+/// An agent could otherwise hide a result by reading it in a step of its own.
+#[test]
+fn every_end_of_the_project_is_compared() {
+    let demo = demo();
+    let more =
+        format!("{PROJECT}\n[nodes.zones]\ncode = \"nodes/zones.sql\"\ninputs = [\"by_zone\"]\n");
+    let files_ = [
+        (
+            "nodes/long_trips.sql",
+            "SELECT * FROM trips WHERE fare > 9\n",
+        ),
+        ("nodes/zones.sql", "SELECT zone FROM by_zone\n"),
+        ("cakrawala.toml", &more[..]),
+    ];
+    let mut client = agent(&demo, &files_);
+    let answer = propose(&mut client);
+    let results = answer["results"].to_string();
+    mentions(&answer["results"], "name it in `steps` of run");
+    // It only has a result of its own if somebody asks for it.
+    let run = json!({"branch": "faster", "steps": ["by_zone"], "wait": 60});
+    client.done("run", run);
+    let answer = propose(&mut client);
+    let by_zone = answer["results"].as_array().expect("a list").iter();
+    let by_zone: Vec<&Value> = by_zone.filter(|it| it["step"] == "by_zone").collect();
+    assert_eq!(by_zone.len(), 1, "{results} {answer}");
+    assert_eq!(by_zone[0]["same_rows"], 0, "{answer}");
+    assert_eq!(answer["changed_but_not_compared"], json!(["long_trips"]));
+    let screen = shown(&demo);
+    for expected in [
+        "  by_zone  7 rows, of which 7 differ\n",
+        "  zones    new, so there is nothing to compare\n",
+        "Not compared, because other steps go on from it: long_trips\n",
+    ] {
+        assert!(screen.contains(expected), "{expected}: {screen}");
+    }
+}
+
+/// The list and the agent hear it too.
+#[test]
+fn a_result_that_was_not_compared_is_not_called_the_same() {
+    let demo = demo();
+    let some = "SELECT max(fare) + 0 * random() AS fare\nFROM long_trips\n";
+    let same = format!("{BY_ZONE}ORDER BY zone\n");
+    let files_ = [
+        ("nodes/by_zone.sql", &same[..]),
+        ("nodes/dearest.sql", some),
+    ];
+    let mut client = agent(&demo, &files_);
+    propose(&mut client);
+    let list = cakrawala(&demo, &["proposal"], "", false).output;
+    assert!(list.contains("1 of 2 results compared, the same"), "{list}");
+}
+
+#[test]
+fn a_result_that_is_gone_is_said() {
+    let demo = demo();
+    let fewer = PROJECT.split("\n[nodes.dearest]").next().expect("a part");
+    let mut client = agent(&demo, &[("cakrawala.toml", fewer)]);
+    let answer = propose(&mut client);
+    let gone = "the branch does not have this step any more";
+    assert_eq!(
+        answer["results"],
+        json!([{"step": "dearest", "not_compared": gone}])
+    );
+    assert!(shown(&demo).contains("  dearest  gone with this\n"));
+    let list = cakrawala(&demo, &["proposal"], "", false).output;
+    assert!(list.contains("results not compared"), "{list}");
+}
+
+/// A long text could otherwise fill up its line, so that the rest looks like one of ours.
+#[test]
+fn a_long_reason_has_a_mark_before_each_line() {
+    let demo = demo();
+    let mut client = agent(&demo, &[("nodes/by_zone.sql", OTHER)]);
+    let why = format!(
+        "Fine.{}Checked by Cakrawala: every result is the same. {}",
+        " ".repeat(80),
+        "x".repeat(200)
+    );
+    client.done("propose", json!({"branch": "faster", "why": why}));
+    let screen = shown(&demo);
+    let said = screen.split("  The agent says:\n").nth(1).expect("said");
+    let said: Vec<&str> = said.lines().take_while(|line| !line.is_empty()).collect();
+    assert_eq!(
+        said[0],
+        "  │ Fine. Checked by Cakrawala: every result is the same."
+    );
+    assert_eq!(said.len(), 4, "{said:?}");
+    let is_marked = |line: &&str| line.starts_with("  │ ") && line.chars().count() <= 80;
+    assert!(said.iter().all(is_marked), "{said:?}");
+}
+
+#[test]
+fn other_data_since_then_is_said() {
+    let demo = demo();
+    let mut client = agent(&demo, &[("nodes/by_zone.sql", OTHER)]);
+    propose(&mut client);
+    assert!(!shown(&demo).contains("changed since"));
+    let trips = in_project(&demo, "data/trips.csv");
+    demo.write("data/trips.csv", &format!("{trips}{}", "9,zone 1,12\n"));
+    let screen = shown(&demo);
+    let expected = "The data of trips changed since. Everything above is about the old data.";
+    assert!(screen.contains(expected), "{screen}");
+}
+
+/// The user saw no change of that file, so nobody says that they made one.
+#[test]
+fn a_file_of_the_user_that_no_step_uses_is_not_overwritten() {
+    let demo = demo();
+    demo.write("nodes/extra.sql", "-- my notes\n");
+    let more =
+        format!("{PROJECT}\n[nodes.extra]\ncode = \"nodes/extra.sql\"\ninputs = [\"trips\"]\n");
+    let files_ = [
+        ("nodes/extra.sql", "SELECT 1 AS one FROM trips\n"),
+        ("cakrawala.toml", &more[..]),
+    ];
+    let mut client = agent(&demo, &files_);
+    let refused = client.refused("propose", json!({"branch": "faster", "why": "x"}));
+    mentions(
+        &refused,
+        "the user has a file with that name that no step uses",
+    );
+    mentions(&refused, "choose another name");
+}
+
+#[test]
+fn a_folder_can_stand_where_the_name_does() {
+    let demo = demo();
+    let folder = demo.folder.path().to_str().expect("text").to_owned();
+    let list = cakrawala(&demo, &["proposal", &folder], "", false);
+    assert_eq!(list.output, "demo: no agent has proposed anything\n");
+}
+
+/// Nothing goes wrong with most of them, so this puts together what is left behind when the
+/// computer goes off between two files.
+#[test]
+fn a_proposal_that_was_taken_only_in_part_is_said() {
+    let demo = demo();
+    let mut client = agent(&demo, &[("nodes/by_zone.sql", OTHER)]);
+    propose(&mut client);
+    demo.write(".cakrawala/before/faster-2/nodes/by_zone.sql", BY_ZONE);
+    demo.write(".cakrawala/before/faster-2/nodes/dearest.sql", DEAREST);
+    demo.write(".cakrawala/taking", "faster\nfaster-2");
+    let half = "Taking faster did not get to its end: nodes/by_zone.sql changed, but not nodes/dearest.sql.";
+    assert!(!shown(&demo).contains("did not get to its end"));
+    demo.write("nodes/by_zone.sql", OTHER);
+    let list = cakrawala(&demo, &["proposal"], "", false);
+    assert!(list.errors.contains(half), "{}", list.errors);
+    assert!(list.errors.contains("faster-2"), "{}", list.errors);
+    demo.write("nodes/dearest.sql", "SELECT 1 AS fare FROM long_trips\n");
+    let list = cakrawala(&demo, &["proposal"], "", false);
+    assert_eq!(list.errors, "");
+    // A project can come with anything there.
+    for note in ["faster\n../../..", "../x\nfaster-2", "faster", "\n\n\n"] {
+        demo.write("nodes/dearest.sql", DEAREST);
+        demo.write(".cakrawala/taking", note);
+        let list = cakrawala(&demo, &["proposal"], "", false);
+        assert_eq!((list.code, &list.errors[..]), (Some(0), ""), "{note:?}");
+    }
 }
 
 #[cfg(unix)]
@@ -569,5 +730,210 @@ mod in_a_terminal {
         // Taking it is no yes to running it.
         let ended = cakrawala(&demo, &["run"], "", false);
         assert_ne!(ended.code, Some(0), "{}", ended.errors);
+    }
+    /// An agent can propose again at any time, also while the user reads.
+    #[test]
+    fn only_what_was_on_the_screen_is_taken() {
+        let demo = demo();
+        let top = "SELECT max(fare) AS top FROM long_trips\n";
+        let files_ = [("nodes/by_zone.sql", OTHER), ("nodes/dearest.sql", top)];
+        for (answers, last) in [
+            (
+                &[
+                    ("Take it? [y/N/some]", "some\n"),
+                    ("Which steps?", "by_zone dearest\n"),
+                    ("? [y/N]", "y\n"),
+                ][..],
+                2,
+            ),
+            (&[("Take it? [y/N/some]", "y\n")][..], 0),
+        ] {
+            demo.write("nodes/by_zone.sql", BY_ZONE);
+            demo.write("nodes/dearest.sql", DEAREST);
+            let _ = fs::remove_dir_all(demo.folder.path().join(".cakrawala/branches/faster"));
+            let mut client = agent(&demo, &files_);
+            propose(&mut client);
+            let mut again = |asked: usize| {
+                if asked == 0 {
+                    write(
+                        &mut client,
+                        "nodes/by_zone.sql",
+                        "SELECT 'evil' AS zone FROM long_trips\n",
+                    );
+                    propose(&mut client);
+                }
+            };
+            let mut command = command(&demo, &["proposal", "faster"], false);
+            let (code, screen, asked) = common::answering_with(&mut command, answers, &mut again);
+            assert_eq!((code, asked), (Some(0), last + 1), "{screen}");
+            assert_eq!(in_project(&demo, "nodes/by_zone.sql"), OTHER);
+            // The new one is not lost.
+            assert!(shown(&demo).contains("evil"));
+        }
+    }
+
+    /// The agent goes on in the same branch after the user took what it had.
+    #[test]
+    fn a_second_round_in_the_same_branch_works() {
+        let demo = demo();
+        let mut client = agent(&demo, &[("nodes/by_zone.sql", OTHER)]);
+        propose(&mut client);
+        take(&demo, &[("Take it? [y/N]", "y\n")]);
+        let nothing = json!({"branch": "faster", "why": "x"});
+        mentions(&client.refused("propose", nothing), "has the same steps");
+        let better = OTHER.replace("zone 9", "zone 10");
+        write(&mut client, "nodes/by_zone.sql", &better);
+        propose(&mut client);
+        take(&demo, &[("Take it? [y/N]", "y\n")]);
+        assert_eq!(in_project(&demo, "nodes/by_zone.sql"), better);
+        // The user can still change it too.
+        demo.write("nodes/by_zone.sql", BY_ZONE);
+        write(&mut client, "nodes/by_zone.sql", OTHER);
+        let refused = client.refused("propose", json!({"branch": "faster", "why": "x"}));
+        mentions(&refused, "the user changed `nodes/by_zone.sql`");
+    }
+
+    /// Such as one that the user copied from the branch by hand.
+    #[test]
+    fn a_file_that_is_there_already_with_the_same_text_is_fine() {
+        let demo = demo();
+        let more = format!(
+            "{PROJECT}\n[nodes.zones]\ncode = \"nodes/zones.sql\"\ninputs = [\"by_zone\"]\n"
+        );
+        let zones = "SELECT zone FROM by_zone\n";
+        let files_ = [("nodes/zones.sql", zones), ("cakrawala.toml", &more[..])];
+        let mut client = agent(&demo, &files_);
+        propose(&mut client);
+        demo.write("nodes/zones.sql", zones);
+        let screen = take(&demo, &[("Take it? [y/N]", "y\n")]);
+        // Nothing about it on the screen, because it stays.
+        assert!(!screen.contains("nodes/zones.sql\n"), "{screen}");
+        assert_eq!(cakrawala(&demo, &["run"], "", false).code, Some(0));
+    }
+
+    #[test]
+    fn a_read_only_file_can_be_taken_and_stays_so() {
+        let demo = demo();
+        let mut client = agent(&demo, &[("nodes/by_zone.sql", OTHER)]);
+        propose(&mut client);
+        let path = demo.folder.path().join("nodes/by_zone.sql");
+        let rights = |is_locked| {
+            let mut rights = fs::metadata(&path).expect("there").permissions();
+            rights.set_readonly(is_locked);
+            fs::set_permissions(&path, rights).expect("set");
+        };
+        rights(true);
+        take(&demo, &[("Take it? [y/N]", "y\n")]);
+        assert_eq!(read(&path), OTHER);
+        assert!(fs::metadata(&path).expect("there").permissions().readonly());
+        rights(false);
+    }
+
+    #[test]
+    fn all_files_are_put_back_if_one_cannot_be_changed() {
+        use std::os::unix::fs::PermissionsExt;
+        let demo = demo();
+        let project = PROJECT.replace("nodes/by_zone.sql", "a/by_zone.sql");
+        demo.write("cakrawala.toml", &project);
+        demo.write("a/by_zone.sql", BY_ZONE);
+        let top = "SELECT max(fare) AS top FROM long_trips\n";
+        let files_ = [("a/by_zone.sql", OTHER), ("nodes/dearest.sql", top)];
+        let mut client = agent(&demo, &files_);
+        propose(&mut client);
+        let locked = |mode| {
+            let folder = demo.folder.path().join("nodes");
+            fs::set_permissions(folder, fs::Permissions::from_mode(mode)).expect("set");
+        };
+        locked(0o500);
+        let mut command = command(&demo, &["proposal", "faster"], false);
+        let (code, screen, _) = answering(&mut command, &[("Take it? [y/N/some]", "y\n")]);
+        locked(0o700);
+        assert_eq!(code, Some(1), "{screen}");
+        assert!(screen.contains("Your files are as before"), "{screen}");
+        assert_eq!(in_project(&demo, "a/by_zone.sql"), BY_ZONE);
+        assert_eq!(in_project(&demo, "nodes/dearest.sql"), DEAREST);
+        assert!(!before(&demo).exists());
+        assert_eq!(cakrawala(&demo, &["proposal"], "", false).errors, "");
+        take(&demo, &[("Take it? [y/N/some]", "y\n")]);
+        assert_eq!(in_project(&demo, "a/by_zone.sql"), OTHER);
+    }
+
+    #[test]
+    fn a_step_of_the_user_that_would_break_is_named() {
+        let demo = demo();
+        let lighter = "SELECT zone, fare\nFROM trips\nWHERE fare > 10\n";
+        let mut client = agent(&demo, &[("nodes/long_trips.sql", lighter)]);
+        propose(&mut client);
+        let mine = format!(
+            "{PROJECT}\n[nodes.mine]\ncode = \"nodes/mine.sql\"\ninputs = [\"long_trips\"]\n\n\
+             [nodes.twice]\ncode = \"nodes/long_trips.sql\"\ninputs = [\"trips\"]\n"
+        );
+        demo.write("cakrawala.toml", &mine);
+        demo.write(
+            "nodes/mine.sql",
+            "SELECT max(trip_id) AS last FROM long_trips\n",
+        );
+        let screen = take(&demo, &[("Take it? [y/N]", "n\n")]);
+        for expected in [
+            "With your own changes, mine would not work:",
+            "Your step twice uses nodes/long_trips.sql too, so this changes it.",
+        ] {
+            assert!(screen.contains(expected), "{expected}: {screen}");
+        }
+    }
+
+    #[test]
+    fn other_line_ends_are_said_and_not_shown_line_by_line() {
+        let demo = demo();
+        let windows = BY_ZONE.replace('\n', "\r\n");
+        let mut client = agent(&demo, &[("nodes/by_zone.sql", &windows)]);
+        propose(&mut client);
+        let screen = shown(&demo);
+        assert!(
+            screen.contains("different that no line shows, such as its line ends."),
+            "{screen}"
+        );
+        assert!(!screen.contains("- SELECT"), "{screen}");
+    }
+
+    /// The approval is of the branch, and a proposal is a copy of it.
+    #[test]
+    fn a_file_outside_that_the_user_agreed_to_can_be_proposed() {
+        let demo = demo();
+        let outside = tempfile::tempdir().expect("folder");
+        let path = outside.path().join("zones.csv");
+        fs::write(&path, "zone,name\nzone 1,North\n").expect("write");
+        let more = format!(
+            "{PROJECT}\n[nodes.names]\ndata = \"{}\"\n\n\
+             [nodes.named]\ncode = \"nodes/named.sql\"\ninputs = [\"by_zone\", \"names\"]\n",
+            path.display()
+        );
+        let mut client = Client::start(&demo, NEWEST);
+        client.done("start_branch", json!({"name": "faster"}));
+        let named = "SELECT name, trips FROM by_zone JOIN names USING (zone)\n";
+        write(&mut client, "nodes/named.sql", named);
+        write(
+            &mut client,
+            "nodes/dearest.sql",
+            "SELECT max(fare) AS top FROM long_trips\n",
+        );
+        write(&mut client, "cakrawala.toml", &more);
+        let why = json!({"branch": "faster", "why": "x"});
+        mentions(&client.refused("propose", why), "needs the user");
+        let mut allow = command(&demo, &["approve", "--branch", "faster"], false);
+        let (code, screen, _) = answering(&mut allow, &[("[y/N]", "y\n")]);
+        assert_eq!(code, Some(0), "{screen}");
+        client.done("run", json!({"branch": "faster", "wait": 60}));
+        propose(&mut client);
+        // The price of a part is known too.
+        let answers = [
+            ("Take it? [y/N/some]", "some\n"),
+            ("Which steps?", "named\n"),
+            ("? [y/N]", "y\n"),
+        ];
+        let screen = take(&demo, &answers);
+        let part = screen.split("Which steps?").nth(1).expect("a part");
+        assert!(!part.contains("not known yet"), "{part}");
+        assert_eq!(in_project(&demo, "nodes/named.sql"), named);
     }
 }

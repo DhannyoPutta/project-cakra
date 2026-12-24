@@ -161,10 +161,16 @@ impl Approvals {
     }
 
     /// What a branch reaches and the user said yes to neither for its project, which has
-    /// to be approved, nor for the branch. Without its programs, because `Programs` asks
-    /// about each version of those.
-    pub fn news_of_branch(&self, own: &Project, branch: &Project) -> io::Result<Vec<Want>> {
-        let mut allowed = allowed(&self.known(&branch.folder)?.unwrap_or_default());
+    /// to be approved, nor for the branch in `folder`. Without its programs, because
+    /// `Programs` asks about each version of those. `branch` can be a copy of it, which
+    /// is somewhere else.
+    pub fn news_of_branch(
+        &self,
+        own: &Project,
+        folder: &Path,
+        branch: &Project,
+    ) -> io::Result<Vec<Want>> {
+        let mut allowed = allowed(&self.known(folder)?.unwrap_or_default());
         // Whether there is a sandbox says nothing about these.
         let known = question(own, true, true)?.wants.into_iter();
         // What a program may read is no yes to data, which shows its rows to an agent.

@@ -215,6 +215,20 @@ impl Branch {
             .map_err(|error| format!("could not read from what the branch began: {error}"))
     }
 
+    /// Lets the branch go on from `now`, after the user took a part of it. Does nothing if
+    /// it did not begin with `before`, because then it is another one with the same name.
+    pub(crate) fn begin_again(&self, before: &Side, now: &Side) -> Result<(), String> {
+        if self.base()? != *before {
+            return Ok(());
+        }
+        let text = |error: io::Error| error.to_string();
+        let mut file = tempfile::NamedTempFile::new_in(self.own()).map_err(text)?;
+        let base = serde_json::to_vec(now).map_err(io::Error::from);
+        base.and_then(|base| file.write_all(&base)).map_err(text)?;
+        let done = file.persist(self.own().join(BASE));
+        done.map(|_| ()).map_err(|error| text(error.error))
+    }
+
     fn at(project_folder: &Path, name: &str) -> io::Result<Self> {
         let project = std::path::absolute(project_folder)?;
         Ok(Self {

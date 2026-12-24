@@ -12,10 +12,15 @@ mod common;
 use common::{Demo, duck};
 
 fn compare(before: &str, now: &str) -> Compared {
-    let demo = Demo::new("[nodes.x]\ncode = \"x.sql\"\n", &[("x.sql", before)]);
+    compare_steps("[nodes.x]\ncode = \"x.sql\"\n", "x.sql", before, now)
+}
+
+/// The results of a step with one file, with this in it before and now.
+fn compare_steps(step: &str, file: &str, before: &str, now: &str) -> Compared {
+    let demo = Demo::new(step, &[(file, before)]);
     let engine = duck();
-    let give = |sql: &str| {
-        demo.write("x.sql", sql);
+    let give = |text: &str| {
+        demo.write(file, text);
         let mut saved = demo.run(&engine).expect("it runs");
         saved.results.remove(OUTPUT).expect("a result")
     };
@@ -180,9 +185,214 @@ fn empty_tables_are_fine() {
     assert_eq!(shown(&table), [": - -> 1 a"]);
 }
 
+/// With a key and without one, a change is found also if the step says that case and
+/// accents do not count, which stays with a column.
+#[test]
+fn a_collation_hides_no_difference() {
+    let (before, now) = ("'José'", "'JOSE' COLLATE NOCASE.NOACCENT");
+    for id in ["i", "1"] {
+        let sql = |name: &str| format!("SELECT {id} AS id, {name} AS name FROM range(3) t(i)");
+        let table = table(&sql(before), &sql(now));
+        assert_eq!(table.rows.same, 0, "{table:?}");
+    }
+    // It could also make two rows look like one.
+    let names = "SELECT * FROM (VALUES ('a' COLLATE NOCASE, 1), ('A', 2)) t(name, n)";
+    let table = table(names, &names.replace("2)", "3)"));
+    assert_eq!(table.key, ["name"]);
+    assert_eq!(table.rows, counts(2, 2, 1, 1));
+}
+
+#[test]
+fn a_month_is_not_30_days() {
+    let sql = |time: &str| format!("SELECT i AS id, INTERVAL '{time}' AS t FROM range(3) t(i)");
+    let table = table(&sql("1 month"), &sql("30 days"));
+    assert_eq!(table.rows, counts(3, 3, 0, 3));
+}
+
+/// Two rows without a name are the same if their fractions agree in 9 digits, and not
+/// because both are rounded to the same number, or to different ones.
+#[test]
+fn close_numbers_are_the_same_without_a_key_too() {
+    let twice = |value: &str| format!("SELECT unnest([{value}, {value}]) AS v");
+    for (before, now, is_same) in [
+        ("1.000000004::DOUBLE", "0.9999999996::DOUBLE", false),
+        ("1234567.375::DOUBLE", "1234567.3749999999::DOUBLE", true),
+        ("0.0::DOUBLE", "-0.0::DOUBLE", true),
+        ("'nan'::DOUBLE", "'nan'::DOUBLE", true),
+        ("5::DOUBLE", "'inf'::DOUBLE", false),
+        ("-5::DOUBLE", "5::DOUBLE", false),
+        // A FLOAT has fewer digits.
+        ("(1 / 7)::FLOAT", "(1 / 7 * 1.0000001)::FLOAT", true),
+        ("(1 / 7)::FLOAT", "(1 / 7 * 1.00001)::FLOAT", false),
+    ] {
+        let compared = compare(&twice(before), &twice(now));
+        let expected = Compared::Same(Some(2));
+        assert_eq!(compared == expected, is_same, "{before} {now} {compared:?}");
+    }
+    // Money, 1,000 times, with other last digits and one real difference.
+    let money = |more: &str| {
+        format!(
+            "SELECT 'a' AS shop, round(i * 1.005, 3)::DOUBLE {more} AS paid
+             FROM range(1, 1000) t(i) UNION ALL SELECT 'a', 5.025"
+        )
+    };
+    let other = money("* (1 + 4e-16) + (i = 77)::INT");
+    let table = table(&money(""), &other);
+    assert_eq!(table.rows, counts(1000, 1000, 999, 0));
+    // As it is in the result, not rounded.
+    assert_eq!(
+        shown(&table),
+        [": a 77.385 -> -", ": - -> a 78.38500000000003"]
+    );
+}
+
+#[test]
+fn a_column_can_have_any_name() {
+    let texts = &[("'abc'", "'abd'")][..];
+    for (name, values) in [
+        (
+            "number",
+            &[("'abc'", "'abd'"), ("50", "51"), ("1", "2")][..],
+        ),
+        ("b", texts),
+        ("c0", texts),
+        ("copy", texts),
+        ("a\"b", texts),
+    ] {
+        for (before, now) in values {
+            let quoted = name.replace('"', "\"\"");
+            let sql = |value: &str| {
+                format!("SELECT 'x' AS same, {value} AS \"{quoted}\" FROM range(200)")
+            };
+            let table = table(&sql(before), &sql(now));
+            assert_eq!(table.rows, counts(200, 200, 0, 0), "{name}");
+            assert_eq!(table.examples.len(), 5, "{name} {table:?}");
+        }
+    }
+}
+
+#[test]
+fn another_order_of_the_columns_is_said() {
+    let before = "SELECT i AS id, i * 2 AS a, i * 3 AS b FROM range(9) t(i)";
+    let moved = table(
+        before,
+        "SELECT i AS id, i * 3 AS b, i * 2 AS a FROM range(9) t(i)",
+    );
+    assert!(moved.is_moved);
+    assert_eq!(moved.rows, counts(9, 9, 9, 0));
+    // One that is gone or new moves no other.
+    let other = table(
+        before,
+        "SELECT i AS more, i AS id, i * 3 AS b FROM range(9) t(i)",
+    );
+    assert!(!other.is_moved);
+}
+
+/// Otherwise nobody sees what is different.
+#[test]
+fn two_values_that_look_the_same_are_told_apart() {
+    let sql = |text: &str| format!("SELECT i AS id, {text} AS a FROM range(1) t(i)");
+    for (before, now, expected) in [
+        ("'a'", "'a '", "0: a -> \"a \""),
+        ("'nothing'", "NULL::VARCHAR", "0: \"nothing\" -> nothing"),
+        ("''", "NULL::VARCHAR", "0: \"\" -> nothing"),
+        (
+            "repeat('x', 100) || 'a, the end'",
+            "repeat('x', 100) || 'b, the end'",
+            "0: …xxxxxxxxxxxxxxxxxxxxa, the end -> …xxxxxxxxxxxxxxxxxxxxb, the end",
+        ),
+    ] {
+        assert_eq!(shown(&table(&sql(before), &sql(now))), [expected]);
+    }
+    let table = table(
+        "SELECT 'c1' AS id, '90210' AS zip, 90210 AS n",
+        "SELECT 'c1' AS id, '90211' AS zip, 90211 AS n",
+    );
+    assert_eq!(table.columns, ["zip", "n"]);
+    assert_eq!(table.are_numbers, [false, false, true]);
+}
+
+/// A step that writes this with Bash, once before and once now.
+#[cfg(unix)]
+fn compare_files(gives: &str, before: &str, now: &str) -> Compared {
+    let step =
+        format!("[nodes.x]\ngives = \"{gives}\"\nrun = [\"bash\", \"x.sh\", \"{{output}}\"]\n");
+    compare_steps(&step, "x.sh", before, now)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_csv_file_can_be_the_same_table_and_another_text() {
+    let write = |text: &str| format!("printf '{text}' > \"$1\"\n");
+    let csv = |before: &str, now: &str| compare_files("csv", &write(before), &write(now));
+    let before = "day,paid\\n2026-01-02,5\\n2026-01-03,6\\n";
+    for now in [
+        "BROKEN REPORT\\n\\nday,paid\\n2026-01-02,5\\n2026-01-03,6\\n",
+        "day,paid\\n2026/01/02,5\\n2026/01/03,6\\n",
+        "day,paid\\r\\n2026-01-02,5\\r\\n2026-01-03,6\\r\\n",
+        "day,paid\\n2026-01-03,6\\n2026-01-02,5\\n",
+    ] {
+        let compared = csv(before, now);
+        assert_eq!(compared, Compared::Written(2), "{now}");
+    }
+    let Compared::Table(table) = csv(before, &before.replace(",6", ",7")) else {
+        panic!("a table");
+    };
+    assert_eq!(table.rows, counts(2, 2, 1, 1));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_hidden_file_in_a_folder_is_no_secret() {
+    let folder = |more: &str| {
+        format!("mkdir -p \"$1/in\"; echo a > \"$1/a.txt\"; echo b > \"$1/in/b.txt\"\n{more}\n")
+    };
+    let compare = |now: &str| compare_files("folder", &folder(""), &folder(now));
+    let same = counts(2, 2, 2, 0);
+    let hidden = |name: &str| Some(name.to_owned());
+    for (now, counts, hidden) in [
+        ("echo all > \"$1/.htaccess\"", same, hidden(".htaccess")),
+        ("echo all > \"$1/in/.x\"", same, hidden("in/.x")),
+        ("echo c > \"$1/a.txt\"", counts(2, 2, 1, 1), None),
+        ("mv \"$1/a.txt\" \"$1/c.txt\"", counts(2, 2, 1, 0), None),
+    ] {
+        assert_eq!(compare(now), Compared::Files { counts, hidden }, "{now}");
+    }
+    assert_eq!(compare("true"), Compared::Same(None));
+}
+
+#[cfg(unix)]
+#[test]
+fn two_values_are_shown() {
+    let values = |before: &str, now: &str| {
+        let write = |value: &str| format!("printf '%s\\n' '{value}' > \"$1\"\n");
+        compare_files("value", &write(before), &write(now))
+    };
+    let both = |before: &str, now: &str| Compared::Values(before.to_owned(), now.to_owned());
+    assert_eq!(values("0.3", "0.30000000000000004"), Compared::Same(None));
+    assert_eq!(values("0.3", "0.31"), both("0.3", "0.31"));
+    assert_eq!(values("Paid", "PAID"), both("Paid", "PAID"));
+    assert_eq!(values("a", "a\u{1b}[2J "), both("a", "\"a\\u{1b}[2J \""));
+    // Leading zeros can be a code.
+    assert_eq!(values("007", "7"), both("007", "7"));
+}
+
 /// They go to a terminal, and an agent can choose them.
 #[test]
 fn nothing_shown_can_move_the_cursor() {
+    // Nothing in common, so no row is compared.
+    let evil = format!("na\u{1b}[31mme{}", "x".repeat(100));
+    let other = table(
+        &format!("SELECT 1 AS \"{evil}\""),
+        "SELECT 1 AS \"\u{1b}[2J\"",
+    );
+    let names = [&other.columns_gone[..], &other.columns_new].concat();
+    assert_eq!(names.len(), 2);
+    for name in names {
+        assert!(!name.contains('\u{1b}'), "{name:?}");
+        assert!(name.chars().count() <= 61, "{name}");
+    }
+
     let table = table(
         "SELECT 1 AS id, 'a' AS \"na\u{1b}[31mme\"",
         "SELECT 1 AS id, 'b\u{1b}[2J' || repeat('x', 500) AS \"na\u{1b}[31mme\"",

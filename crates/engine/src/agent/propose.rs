@@ -8,8 +8,8 @@ use crate::branch::Branch;
 use crate::project::Project;
 use crate::proposal::compare::Comparing;
 use crate::proposal::results::{self, Columns, Known};
-use crate::proposal::side::Side;
-use crate::proposal::{Frozen, New, Price, Proposal};
+use crate::proposal::side::{Conflict, Side};
+use crate::proposal::{self, Frozen, New, Price, Proposal};
 use crate::recipe::{self, Data};
 use crate::store::Store;
 
@@ -25,6 +25,11 @@ pub enum NoProposal {
     /// The user changed this file after the branch began, and so did the agent for this
     /// step.
     UserChanged {
+        step: String,
+        file: String,
+    },
+    /// The user has a file with this name that no step of the project uses.
+    FileExists {
         step: String,
         file: String,
     },
@@ -68,9 +73,17 @@ impl super::Asking {
             return Err(NoProposal::NoChange);
         }
         let conflict = side.conflict(&base, &own_side, &own.folder, &changed);
-        if let Some((step, file)) = conflict.map_err(because)? {
-            return Err(NoProposal::UserChanged { step, file });
+        match conflict.map_err(because)? {
+            None => {}
+            Some(Conflict::Changed { step, file }) => {
+                return Err(NoProposal::UserChanged { step, file });
+            }
+            Some(Conflict::Unused { step, file }) => {
+                return Err(NoProposal::FileExists { step, file });
+            }
         }
+        // Before anything is read, so that no change is missed.
+        let looks = proposal::looks(own);
 
         let access = agent.access(own)?;
         let there = agent.access_of_branch(own, branch, &frozen.project)?;
@@ -131,6 +144,8 @@ impl super::Asking {
             now: Price::of(&now.preflight),
             base,
             own: own_side,
+            data: looks,
+            there: side,
         };
         drop(now);
         Ok(frozen.propose(&agent.home, own, new)?)

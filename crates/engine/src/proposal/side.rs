@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
-use toml_edit::{DocumentMut, Item, Table, TableLike, Value};
+use toml_edit::{Decor, DocumentMut, Item, Table, TableLike, Value};
 
 use crate::files::{self, Belongs};
 use crate::manifest::FILE;
@@ -26,6 +26,10 @@ pub(crate) struct Side {
     /// What the project file says about each node, without comments and the order.
     nodes: BTreeMap<String, Json>,
     connections: BTreeMap<String, Json>,
+    /// The comments in and above each node and connection, by its part of the file and its
+    /// name.
+    #[serde(default)]
+    comments: BTreeMap<String, String>,
     /// A hash of each file that a node names, also of those in folders.
     files: BTreeMap<String, String>,
     /// The files of each node, and its connection.
@@ -65,6 +69,7 @@ impl Side {
         let mut side = Self {
             nodes: plain_table(&document, NODES),
             connections: plain_table(&document, CONNECTIONS),
+            comments: comments(&document),
             ..Self::default()
         };
         // Several steps can use the same folder.
@@ -192,19 +197,23 @@ impl Side {
         found
     }
 
-    /// A file of these nodes that the user changed too, or the entry of a node. `own` is
-    /// the project now, and its folder says what else is there.
+    /// What the user did that these nodes would overwrite. `own` is the project now, and
+    /// its folder says what else is there.
     pub fn conflict(
         &self,
         base: &Self,
         own: &Self,
         folder: &Path,
         taken: &BTreeSet<String>,
-    ) -> io::Result<Option<(String, String)>> {
+    ) -> io::Result<Option<Conflict>> {
+        let changed = |step: &str, file: &str| {
+            let (step, file) = (step.to_owned(), file.to_owned());
+            Ok(Some(Conflict::Changed { step, file }))
+        };
         for node in taken {
             let (then, now) = (base.nodes.get(node), own.nodes.get(node));
             if now != then && now != self.nodes.get(node) {
-                return Ok(Some((node.clone(), FILE.to_owned())));
+                return changed(node, FILE);
             }
             let connection = self
                 .parts
@@ -213,7 +222,7 @@ impl Side {
             if let Some(name) = connection {
                 let (then, now) = (base.connections.get(name), own.connections.get(name));
                 if now != then && now != self.connections.get(name) {
-                    return Ok(Some((node.clone(), FILE.to_owned())));
+                    return changed(node, FILE);
                 }
             }
             for file in self.files_to_take(base, &BTreeSet::from([node.clone()])) {
@@ -223,24 +232,86 @@ impl Side {
                     Err(error) if error.kind() == io::ErrorKind::NotFound => None,
                     Err(error) => return Err(error),
                 };
-                if now.as_ref() != base.files.get(file) && now.as_ref() != self.files.get(file) {
-                    return Ok(Some((node.clone(), file.clone())));
+                if now.as_ref() == base.files.get(file) || now.as_ref() == self.files.get(file) {
+                    continue;
                 }
+                let is_used = base.files.contains_key(file) || own.files.contains_key(file);
+                return match is_used {
+                    true => changed(node, file),
+                    false => Ok(Some(Conflict::Unused {
+                        step: node.clone(),
+                        file: file.clone(),
+                    })),
+                };
             }
         }
         Ok(None)
     }
+
+    /// The same project after it got these nodes from `there`.
+    pub fn with(&self, there: &Self, taken: &BTreeSet<String>) -> Self {
+        let mut side = self.clone();
+        fn put<T: Clone>(to: &mut BTreeMap<String, T>, from: &BTreeMap<String, T>, name: &str) {
+            match from.get(name) {
+                Some(value) => to.insert(name.to_owned(), value.clone()),
+                None => to.remove(name),
+            };
+        }
+        for node in taken {
+            put(&mut side.nodes, &there.nodes, node);
+            put(&mut side.parts, &there.parts, node);
+            let entry = entry(NODES, node);
+            put(&mut side.comments, &there.comments, &entry);
+            let Some(parts) = there.parts.get(node) else {
+                continue;
+            };
+            for file in &parts.files {
+                put(&mut side.files, &there.files, file);
+            }
+            if let Some(name) = &parts.connection {
+                put(&mut side.connections, &there.connections, name);
+            }
+        }
+        side
+    }
+
+    /// The nodes that use one of these files and are not among `taken`, each with the file.
+    pub fn others_with(
+        &self,
+        files: &BTreeSet<&str>,
+        taken: &BTreeSet<String>,
+    ) -> Vec<(String, String)> {
+        let others = self.parts.iter().filter(|(node, _)| !taken.contains(*node));
+        let others = others.filter_map(|(node, parts)| {
+            let file = parts.files.iter().find(|file| files.contains(&file[..]))?;
+            Some((node.clone(), file.clone()))
+        });
+        others.collect()
+    }
+}
+
+/// Something of the user that a step of an agent would overwrite.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Conflict {
+    /// The user changed this file after the branch began.
+    Changed { step: String, file: String },
+    /// The step is about to make this file, and there is one already. No step of the
+    /// project uses it.
+    Unused { step: String, file: String },
 }
 
 /// The project file `own` with what `from` says about these nodes. Everything else in it
-/// stays as it is, with its comments.
+/// stays as it is, with its comments and its kind of line ends. Of the nodes, the comments
+/// that the user changed after `base` stay.
 pub(crate) fn put_together(
-    own: &str,
+    own_text: &str,
     from: &str,
+    base: &Side,
     connections: &BTreeSet<String>,
     nodes: &BTreeSet<String>,
 ) -> Result<String, String> {
-    let (mut own, from) = (parse(own)?, parse(from)?);
+    let (mut own, from) = (parse(own_text)?, parse(from)?);
+    let comments = comments(&own);
     let mut expected: BTreeMap<&str, BTreeMap<String, Json>> = BTreeMap::new();
     for (part, names) in [(CONNECTIONS, connections), (NODES, nodes)] {
         if names.is_empty() {
@@ -259,7 +330,12 @@ pub(crate) fn put_together(
             match new.and_then(|table| table.get(name)) {
                 Some(new) => {
                     wanted.insert(name.clone(), plain(new));
-                    set(to, name, new.clone());
+                    let entry = entry(part, name);
+                    let is_own = comments.get(&entry) != base.comments.get(&entry);
+                    match to.get_mut(name).filter(|_| is_own) {
+                        Some(old) => blend(old, new),
+                        None => set(to, name, new.clone()),
+                    }
                 }
                 None => {
                     wanted.remove(name);
@@ -276,11 +352,52 @@ pub(crate) fn put_together(
         .iter()
         .all(|(part, wanted)| plain_table(&again, part) == *wanted)
     {
-        true => Ok(text),
+        true => Ok(with_ends_of(own_text, text)),
         false => Err(format!(
             "{FILE} is written in a way that the changes cannot be put into"
         )),
     }
+}
+
+/// `text` with the line ends of `own`, and with the mark that some editors put at the
+/// start. What was parsed has none of both.
+fn with_ends_of(own: &str, text: String) -> String {
+    const MARK: char = '\u{feff}';
+    let mut text = text.replace("\r\n", "\n");
+    let windows = own.matches("\r\n").count();
+    if windows * 2 > own.matches('\n').count() {
+        text = text.replace('\n', "\r\n");
+    }
+    if own.starts_with(MARK) && !text.starts_with(MARK) {
+        text.insert(0, MARK);
+    }
+    text
+}
+
+/// Gives an entry what `new` says, and keeps its own comments. What is the same in both
+/// stays as it is written.
+fn blend(old: &mut Item, new: &Item) {
+    if plain(old) == plain(new) {
+        return;
+    }
+    if let (Some(old), Some(new)) = (old.as_table_mut(), new.as_table()) {
+        let names: Vec<String> = old.iter().map(|(name, _)| name.to_owned()).collect();
+        for name in names.iter().filter(|name| !new.contains_key(name)) {
+            old.remove(name);
+        }
+        for (name, new) in new.iter() {
+            match old.get_mut(name) {
+                Some(old) => blend(old, new),
+                None => set(old, name, new.clone()),
+            }
+        }
+        return;
+    }
+    let mut new = new.clone();
+    if let (Some(old), Some(new)) = (old.as_value(), new.as_value_mut()) {
+        *new.decor_mut() = old.decor().clone();
+    }
+    *old = new;
 }
 
 /// In the place where the old one is.
@@ -351,6 +468,71 @@ fn names_node(about: &Json, node: &str) -> bool {
         .any(|value| any(value, &is_it))
 }
 
+/// How a node or connection is called in `Side::comments`.
+fn entry(part: &str, name: &str) -> String {
+    format!("{part}.{name}")
+}
+
+/// The comments of every node and connection. Those above its name are among them.
+fn comments(document: &DocumentMut) -> BTreeMap<String, String> {
+    let mut all = BTreeMap::new();
+    for part in [NODES, CONNECTIONS] {
+        let table = document.get(part).and_then(Item::as_table_like);
+        for (name, item) in table.into_iter().flat_map(|table| table.iter()) {
+            let mut found = Vec::new();
+            if let Some(key) = table.and_then(|table| table.key(name)) {
+                add_comments(&mut found, key.leaf_decor());
+            }
+            comments_of(item, &mut found);
+            if !found.is_empty() {
+                all.insert(entry(part, name), found.join("\n"));
+            }
+        }
+    }
+    all
+}
+
+fn add_comments(found: &mut Vec<String>, decor: &Decor) {
+    let texts = [decor.prefix(), decor.suffix()].into_iter().flatten();
+    for text in texts.filter_map(|text| text.as_str()) {
+        let lines = text.lines().map(str::trim);
+        let lines = lines.filter(|line| line.starts_with('#'));
+        found.extend(lines.map(str::to_owned));
+    }
+}
+
+fn comments_of(item: &Item, found: &mut Vec<String>) {
+    match item {
+        Item::None => {}
+        Item::Value(value) => comments_of_value(value, found),
+        Item::Table(table) => {
+            add_comments(found, table.decor());
+            for (name, item) in table.iter() {
+                if let Some(key) = table.key(name) {
+                    add_comments(found, key.leaf_decor());
+                }
+                comments_of(item, found);
+            }
+        }
+        Item::ArrayOfTables(tables) => {
+            for table in tables.iter() {
+                comments_of(&Item::Table(table.clone()), found);
+            }
+        }
+    }
+}
+
+fn comments_of_value(value: &Value, found: &mut Vec<String>) {
+    add_comments(found, value.decor());
+    if let Value::Array(values) = value {
+        values
+            .iter()
+            .for_each(|value| comments_of_value(value, found));
+        let end = values.trailing().as_str().unwrap_or_default();
+        add_comments(found, &Decor::new(end, ""));
+    }
+}
+
 fn plain_table(document: &DocumentMut, part: &str) -> BTreeMap<String, Json> {
     let table = document.get(part).and_then(Item::as_table_like);
     let entries = table.into_iter().flat_map(|table| table.iter());
@@ -404,8 +586,16 @@ mod tests {
         names.iter().map(|name| (*name).to_owned()).collect()
     }
 
+    /// The project when the branch began.
+    fn base() -> Side {
+        Side {
+            comments: comments(&parse(OWN).expect("valid")),
+            ..Side::default()
+        }
+    }
+
     fn take(own: &str, from: &str, nodes: &[&str]) -> String {
-        put_together(own, from, &BTreeSet::new(), &set_of(nodes)).expect("fits")
+        put_together(own, from, &base(), &BTreeSet::new(), &set_of(nodes)).expect("fits")
     }
 
     #[test]
@@ -456,7 +646,9 @@ mod tests {
             for from in [inline, dotted, table] {
                 let from = from.replace("a.sql", "other.sql");
                 // Either it fits or it says that it does not, and never something else.
-                if let Ok(text) = put_together(own, &from, &BTreeSet::new(), &set_of(&["a"])) {
+                if let Ok(text) =
+                    put_together(own, &from, &base(), &BTreeSet::new(), &set_of(&["a"]))
+                {
                     let nodes = |text: &str| plain_table(&parse(text).expect("valid"), NODES);
                     assert_eq!(nodes(&text)["a"], nodes(&from)["a"], "{text}");
                     assert_eq!(nodes(&text)["b"], nodes(own)["b"], "{text}");
@@ -466,10 +658,45 @@ mod tests {
         assert!(take(table, &table.replace("new", "newer"), &["a"]).contains("x = 1.50"));
     }
 
+    /// Only those from after the branch began. The others say what the old step did.
+    #[test]
+    fn a_comment_that_the_user_wrote_later_stays() {
+        let from = OWN
+            .replace("# Slow!", "# Quick now")
+            .replace("\"1h\"", "\"1min\"")
+            .replace("\"near.sql\"", "\"new.sql\"\nsave = true");
+        assert_eq!(take(OWN, &from, &["near"]), from);
+        for (mine, with) in [
+            ("# Slow!\n", "# Slow!\n# Ask Budi before changing it\n"),
+            ("\"near.sql\"\n", "\"near.sql\" # as in the report\n"),
+            ("time = \"1h\"\n", "# the nights are long\ntime = \"1h\"\n"),
+        ] {
+            let own = OWN.replace(mine, with);
+            let both = take(&own, &from, &["near"]);
+            let comment = with.rsplit_once('#').map(|(_, it)| it.lines().next());
+            let comment = comment.flatten().expect("a comment");
+            assert!(both.contains(comment), "{both}");
+            assert!(!both.contains("# Quick now"), "{both}");
+            let nodes = |text: &str| plain_table(&parse(text).expect("valid"), NODES);
+            assert_eq!(nodes(&both), nodes(&from), "{both}");
+        }
+    }
+
+    #[test]
+    fn line_ends_stay_as_they_are() {
+        let from = OWN.replace("near.sql", "new.sql");
+        let windows = |text: &str| text.replace('\n', "\r\n");
+        assert_eq!(take(&windows(OWN), &from, &["near"]), windows(&from));
+        assert_eq!(take(OWN, &windows(&from), &["near"]), from);
+        let marked = |text: &str| format!("\u{feff}{}", windows(text));
+        assert_eq!(take(&marked(OWN), &from, &["near"]), marked(&from));
+    }
+
     #[test]
     fn a_connection_comes_along() {
         let from = "[connections.shop]\ntype = \"postgres\"\n[nodes.a]\ncode = \"a.sql\"\nconnection = \"shop\"\n";
-        let text = put_together(OWN, from, &set_of(&["shop"]), &set_of(&["a"])).expect("fits");
+        let text =
+            put_together(OWN, from, &base(), &set_of(&["shop"]), &set_of(&["a"])).expect("fits");
         assert!(
             text.contains("[connections.shop]\ntype = \"postgres\"\n"),
             "{text}"

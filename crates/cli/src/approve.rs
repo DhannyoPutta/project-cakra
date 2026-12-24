@@ -46,7 +46,7 @@ pub fn branch(folder: &Path, own: &Project, name: &str) -> Result<String, String
     let approvals = ask::approvals()?;
     let unclear = |error: std::io::Error| format!("could not find out what is new: {error}");
     let news = approvals
-        .news_of_branch(own, &project_there)
+        .news_of_branch(own, branch.folder(), &project_there)
         .map_err(unclear)?;
     let programs = Programs::new(&ask::home()?);
     let guard = Guard::new(own_program()?);
@@ -73,14 +73,14 @@ pub fn branch(folder: &Path, own: &Project, name: &str) -> Result<String, String
         TO.bold(name)
     );
     for program in &new_programs {
-        text += &of_program(program);
+        text += &of_program(program, branch.folder());
     }
     if !news.is_empty() {
         text += &ask::wants(&news, true, false);
         text.push('\n');
         if news.iter().any(|want| want.kind == Way::Packages) {
             let changes = changes::of_packages(own, &project_there).map_err(unclear)?;
-            text += &of_changes(&changes, "");
+            text += &of_changes(&changes, "", branch.folder());
         }
     }
     text += "\nYou are asked again when it changes.";
@@ -109,7 +109,7 @@ fn visible_lines(lines: &[String]) -> String {
     lines.collect::<Vec<_>>().join("\n")
 }
 
-fn of_program(program: &Program) -> String {
+fn of_program(program: &Program, folder: &Path) -> String {
     let step = &program.step;
     let what = match program.is_python {
         true => format!("run {}", program.arguments.join(" ")),
@@ -148,7 +148,7 @@ fn of_program(program: &Program) -> String {
         ),
     };
     text += &format!("\n  {:width$}  {state}\n", "", width = step.len());
-    text += &of_changes(&program.changes, "");
+    text += &of_changes(&program.changes, "", folder);
     for feed in &program.feeds {
         let why = match feed.difference {
             Difference::NotBefore => {
@@ -159,13 +159,14 @@ fn of_program(program: &Program) -> String {
         if feed.changes.is_empty() {
             text += &format!("\n  {}  {}\n", feed.node, TO.grey(&why));
         }
-        text += &of_changes(&feed.changes, &why);
+        text += &of_changes(&feed.changes, &why, folder);
     }
     text
 }
 
 /// Each file with its changes. `why` goes next to the name.
-pub fn of_changes(changes: &[Change], why: &str) -> String {
+/// `folder` has the files as they would be, for those that cannot be shown.
+pub fn of_changes(changes: &[Change], why: &str, folder: &Path) -> String {
     let mut text = String::new();
     for Change { name, before, now } in changes {
         text += &format!("\n  {name}");
@@ -178,6 +179,14 @@ pub fn of_changes(changes: &[Change], why: &str) -> String {
             None => Some(Vec::new()),
             Some(Text::TooLong | Text::NotText) => None,
         };
+        let cannot_show = |why: &str| {
+            let place = folder.join(name.trim_matches('"'));
+            let text = format!(
+                "This file {why}, so look at it yourself before you say yes: {}",
+                visible(&place.to_string_lossy())
+            );
+            format!("  {}", TO.yellow(text))
+        };
         let shown = match (lines(before), lines(now), now) {
             (Some(old), Some(new), _) if old == new => vec![match (before, now) {
                 (None, _) => format!("  {}", TO.green("+ an empty file")),
@@ -187,7 +196,15 @@ pub fn of_changes(changes: &[Change], why: &str) -> String {
             (Some(before), Some(now), _) => diff::show(&before, &now, TO),
             (_, _, None) => vec![format!("  {}", TO.red("- the whole file"))],
             (_, _, Some(Text::NotText)) => vec![cannot_show("is no text")],
-            (_, _, Some(_)) => vec![cannot_show("or the one before is too long to show")],
+            (_, _, Some(Text::TooLong)) => vec![cannot_show("is too long to show")],
+            // Then it is the one before that cannot be shown.
+            (_, Some(now), _) => {
+                let text = "The one before cannot be shown. This is all of the new one:";
+                let mut lines = vec![format!("  {}", TO.yellow(text))];
+                lines.extend(diff::show(&[], &now, TO));
+                lines
+            }
+            (_, None, Some(_)) => vec![cannot_show("cannot be shown")],
         };
         for line in shown {
             text += &format!("{line}\n");
@@ -197,9 +214,4 @@ pub fn of_changes(changes: &[Change], why: &str) -> String {
 }
 
 const NO_LINE: &str =
-    "Something in this file is different that no line shows, such as the end of its last line.";
-
-fn cannot_show(why: &str) -> String {
-    let text = format!("This file {why}, so look at it yourself before you say yes.");
-    format!("  {}", TO.yellow(text))
-}
+    "Something in this file is different that no line shows, such as its line ends.";

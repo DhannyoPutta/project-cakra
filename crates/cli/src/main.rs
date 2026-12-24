@@ -175,13 +175,16 @@ fn main() -> ExitCode {
             with(&folder, |project| trial::attempt(&folder, project, &step))
         }
         Command::Wallet(options) => wallet::main(&options),
-        Command::Proposal { name, folder } => with(&folder, |project| {
-            let done = match name {
-                Some(name) => proposal::show(&folder, project, &name),
-                None => proposal::all(&folder, project),
-            };
-            done.map(|text| println!("{text}"))
-        }),
+        Command::Proposal { name, folder } => {
+            let (name, folder) = proposal::what(name, folder);
+            with(&folder, |project| {
+                let done = match name {
+                    Some(name) => proposal::show(&folder, project, &name),
+                    None => proposal::all(&folder, project),
+                };
+                done.map(|text| println!("{text}"))
+            })
+        }
         Command::Check { folder } => check(&folder),
         Command::Mcp { folder, no_rows } => return mcp::main(&folder, !no_rows),
         Command::Doctor => doctor(),

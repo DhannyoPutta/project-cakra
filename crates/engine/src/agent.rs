@@ -319,6 +319,7 @@ impl Agent {
     }
 
     /// A branch may reach what the approved project does, and nothing else outside.
+    /// `project` is what is in it, or in a copy of it.
     /// The error is about data that nobody can allow.
     fn access_of_branch(
         &self,
@@ -333,7 +334,7 @@ impl Agent {
         let mut news = Vec::new();
         for want in self
             .approvals
-            .news_of_branch(own, project)
+            .news_of_branch(own, branch.folder(), project)
             .map_err(problem)?
         {
             let step = &want.node;

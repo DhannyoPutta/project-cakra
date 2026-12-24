@@ -249,6 +249,17 @@ pub fn in_a_terminal(
 /// The same for any command. Also says how many of the questions came.
 #[cfg(unix)]
 pub fn answering(command: &mut Command, answers: &[(&str, &str)]) -> (Option<i32>, String, usize) {
+    answering_with(command, answers, &mut |_| {})
+}
+
+/// The same, and something happens while each question is open. It gets the number of the
+/// question.
+#[cfg(unix)]
+pub fn answering_with(
+    command: &mut Command,
+    answers: &[(&str, &str)],
+    meanwhile: &mut dyn FnMut(usize),
+) -> (Option<i32>, String, usize) {
     use std::io::Read;
 
     use nix::sys::signal::{Signal, kill};
@@ -280,6 +291,7 @@ pub fn answering(command: &mut Command, answers: &[(&str, &str)]) -> (Option<i32
             continue;
         }
         seen = screen.len();
+        meanwhile(asked);
         asked += 1;
         if *answer == "\u{3}" {
             let id = Pid::from_raw(child.id().try_into().expect("a process"));

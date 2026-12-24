@@ -1,9 +1,10 @@
 //! `cakrawala proposal`: what an agent wants to change, what that does, and whether the
-//! user takes it. Price, results and code come from us. Only the last line is from the
-//! agent.
+//! user takes it. Price, results and code come from us, and the reason from the agent. The
+//! agent also chose the code and the names of columns, so all of that is made safe to show
+//! before it gets here.
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use cakrawala_engine::branch::Branch;
@@ -11,7 +12,9 @@ use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::preflight::{self as weighing, Unknown};
 use cakrawala_engine::project::{Project, command};
 use cakrawala_engine::proposal::compare::{Compared, Counts, Table};
-use cakrawala_engine::proposal::{End, Merged, NotCompared, Price, Proposal, Refused, Results};
+use cakrawala_engine::proposal::{
+    self, End, Merged, NotCompared, Price, Proposal, Refused, Results, Since,
+};
 use cakrawala_engine::store::Store;
 use console::{Alignment, measure_text_width, pad_str};
 
@@ -25,12 +28,46 @@ fn find(own: &Project, name: &str) -> Result<Option<Proposal>, String> {
     Proposal::open(&ask::home()?, &own.folder, name).map_err(unreadable)
 }
 
+/// One word can also be the folder, as in the other commands.
+pub fn what(name: Option<String>, folder: PathBuf) -> (Option<String>, PathBuf) {
+    let has_project = |folder: &Path| folder.join("cakrawala.toml").is_file();
+    let is_folder = |name: &str| {
+        let is_path = name.contains(['/', '\\', '.']);
+        has_project(Path::new(name)) && (is_path || !has_project(&folder))
+    };
+    match name {
+        Some(name) if is_folder(&name) => (None, name.into()),
+        name => (name, folder),
+    }
+}
+
 fn unreadable(error: std::io::Error) -> String {
     format!("could not read the proposals: {error}")
 }
 
+/// If the last one was taken only in part, because the computer went off.
+fn interrupted(own: &Project) -> Result<String, String> {
+    let Some(half) = proposal::interrupted(own).map_err(unreadable)? else {
+        return Ok(String::new());
+    };
+    let named = |files: &[String]| {
+        let files: Vec<&str> = files.iter().map(|name| &name[..]).collect();
+        listed(&files)
+    };
+    Ok(format!(
+        "{} Taking {} did not get to its end: {} changed, but not {}.\n  \
+         Take it again, or copy your versions from before back: {}\n\n",
+        TO.yellow("!"),
+        half.name,
+        named(&half.changed),
+        named(&half.same),
+        plain(&half.before.display())
+    ))
+}
+
 /// Every proposal in one line.
 pub fn all(folder: &Path, own: &Project) -> Result<String, String> {
+    eprint!("{}", interrupted(own)?);
     let project = plain(&own.name);
     let all = Proposal::all(&ask::home()?, &own.folder).map_err(unreadable)?;
     let Some(first) = all.first() else {
@@ -39,7 +76,7 @@ pub fn all(folder: &Path, own: &Project) -> Result<String, String> {
     let to = To::Output;
     let rows = all.iter().map(|proposal| {
         let (before, now) = proposal.prices();
-        let steps = match proposal.steps(own) {
+        let steps = match proposal.against(own).map(|against| against.steps()) {
             Ok(steps) if steps.is_empty() => "taken".to_owned(),
             Ok(steps) => format!("{} changed", count(steps.len(), "step")),
             Err(_) => to.yellow("does not fit any more").to_string(),
@@ -67,24 +104,43 @@ pub fn all(folder: &Path, own: &Project) -> Result<String, String> {
     ))
 }
 
-/// What came out of comparing, for the end of a line.
+/// What came out of comparing, for the end of a line. It never sounds as if more was
+/// compared than was.
 fn in_short(results: &Results, to: To) -> String {
-    let compared = results
-        .ends
-        .iter()
-        .filter_map(|end| end.found.as_ref().ok());
+    let is_new = |end: &&End| matches!(end.found, Err(NotCompared::New));
+    let known = results.ends.iter().filter(|end| !is_new(end)).count();
+    let compared = results.ends.iter();
+    let compared = compared.filter_map(|end| end.found.as_ref().ok());
     let compared: Vec<&Compared> = compared.collect();
     let is_other = |found: &&&Compared| !matches!(found, Compared::Same(_));
-    match (&compared[..], compared.iter().filter(is_other).count()) {
-        ([], _) if results.ends.is_empty() => String::new(),
-        ([], _) => to.yellow("results not compared").to_string(),
-        (_, 0) => "same results".to_owned(),
-        ([Compared::Table(table)], _) if differing(table.rows) > 0 => format!(
+    let missing = known - compared.len();
+    let others = compared.iter().filter(is_other).count();
+    let text = match &compared[..] {
+        [] if results.ends.is_empty() => return String::new(),
+        [] if known == 0 => return count(results.ends.len(), "new result"),
+        [] => return to.yellow("results not compared").to_string(),
+        all if others == 0 && missing > 0 => {
+            let are = format!("{} of {} compared", all.len(), count(known, "result"));
+            return to.yellow(format!("{are}, the same")).to_string();
+        }
+        _ if others == 0 => "same results".to_owned(),
+        [Compared::Table(table)] if differing(table.rows) > 0 => format!(
             "{} of {} rows differ",
             whole(differing(table.rows)),
             whole(table.rows.now.max(table.rows.before))
         ),
-        (all, others) => format!("{others} of {} differ", count(all.len(), "result")),
+        all => format!(
+            "{others} of {} {}",
+            count(all.len(), "result"),
+            if others == 1 { "differs" } else { "differ" }
+        ),
+    };
+    match missing {
+        0 => text,
+        _ => {
+            let missing = to.yellow(format!("{missing} not compared"));
+            format!("{text}, {missing}")
+        }
     }
 }
 
@@ -101,22 +157,38 @@ pub fn show(folder: &Path, own: &Project, name: &str) -> Result<String, String> 
             plain(&name)
         ));
     };
-    let steps = proposal.steps(own).map_err(|why| cannot(&why, &proposal))?;
+    eprint!("{}", interrupted(own)?);
+    let against = proposal
+        .against(own)
+        .map_err(|why| cannot(&why, &proposal))?;
+    let steps = against.steps();
     if steps.is_empty() {
         return Ok(format!("{name} is taken already"));
     }
-    let whole = proposal.with(own, &steps);
-    let mut text = format!("{}: {}\n\n", plain(&own.name), TO.bold(name));
+    let whole = against.with(&steps);
+    let since = against.since();
+    let made = TO.grey(format!("proposed {}", when(proposal.made())));
+    let mut text = format!("{}: {}  {made}\n\n", plain(&own.name), TO.bold(name));
     let (before, now) = proposal.prices();
     text += &prices(before, now, "with this");
     text += &format!("\n{}", of_steps(&proposal, own, &steps));
     text += &of_results(proposal.results());
-    text += &since(&proposal, own)?;
+    text += &of_since(&since);
     if let Ok((merged, _)) = &whole {
-        text += &approve::of_changes(&merged.changes(), "");
+        text += &approve::of_changes(&merged.changes(), "", &proposal.files());
+        text += &of_others(merged);
+        // Nobody has seen yet how it fits to what the user did since.
+        if !since.by_user.is_empty() {
+            let (_, mistakes) = weigh(folder, own, merged, name)?;
+            for (step, mistake) in mistakes {
+                let fails = TO.yellow(format!("{step} would not work"));
+                text += &format!("\n  ! With your own changes, {fails}:\n    ");
+                text += &format!("{}\n", indented(&mistake));
+            }
+        }
         text += &allows(own, merged)?;
     }
-    text += &format!("\n  The agent says: \"{}\"\n", proposal.why());
+    text += &format!("\n{}", words_of_agent(&proposal.why(), width()));
     eprint!("{text}");
 
     let whole = match whole {
@@ -141,15 +213,61 @@ pub fn show(folder: &Path, own: &Project, name: &str) -> Result<String, String> 
     };
     eprint!("\nTake it? {answers} ");
     match (&ask::answer()[..], whole) {
-        ("y" | "yes", Some(merged)) => take(own, proposal, &merged, name, true),
-        ("some" | "s", _) if !is_one => some(folder, own, proposal, &steps),
+        ("y" | "yes", Some(merged)) => take(folder, own, proposal, &merged, name, true),
+        ("some" | "s", _) if !is_one => some(folder, own, proposal, &steps, &since),
         _ => Ok("Nothing was changed".to_owned()),
     }
 }
 
+/// The lines of a mistake below each other.
+fn indented(text: &str) -> String {
+    let lines: Vec<String> = text.lines().map(|line| plain(&line)).collect();
+    lines.join("\n    ")
+}
+
+/// How wide a line can be.
+fn width() -> usize {
+    let (_, columns) = console::Term::stderr().size();
+    usize::from(columns).clamp(40, 80)
+}
+
+/// In one line, or with a mark before each. A long text could otherwise fill up its line so
+/// that the rest looks like a line of ours.
+fn words_of_agent(why: &str, width: usize) -> String {
+    let line = format!("  The agent says: \"{why}\"");
+    if measure_text_width(&line) < width {
+        return format!("{line}\n");
+    }
+    let room = width - 6;
+    let mut lines = vec![String::new()];
+    for word in why.split(' ') {
+        let line = lines.last_mut().expect("one");
+        let space = if line.is_empty() { "" } else { " " };
+        if measure_text_width(line) + space.len() + measure_text_width(word) <= room {
+            line.push_str(space);
+            line.push_str(word);
+            continue;
+        }
+        // Nobody has to put a space anywhere.
+        let mut line = String::new();
+        if lines.last().is_some_and(String::is_empty) {
+            lines.pop();
+        }
+        for c in word.chars() {
+            line.push(c);
+            if measure_text_width(&line) > room {
+                line.pop();
+                lines.push(std::mem::replace(&mut line, c.to_string()));
+            }
+        }
+        lines.push(line);
+    }
+    let lines = lines.iter().map(|line| format!("  │ {line}\n"));
+    format!("  The agent says:\n{}", lines.collect::<String>())
+}
+
 /// What changed in the project after everything here was worked out.
-fn since(proposal: &Proposal, own: &Project) -> Result<String, String> {
-    let since = proposal.since(own).map_err(|why| cannot(&why, proposal))?;
+fn of_since(since: &Since) -> String {
     let named = |steps: &[String]| {
         let steps: Vec<&str> = steps.iter().map(|step| &step[..]).collect();
         listed(&steps)
@@ -159,14 +277,32 @@ fn since(proposal: &Proposal, own: &Project) -> Result<String, String> {
         let taken = named(&since.taken);
         text += &format!("\n  You took {taken} already. \"now\" is from before that.\n");
     }
+    let mark = TO.yellow("!");
     if !since.by_user.is_empty() {
         let changed = named(&since.by_user);
         text += &format!(
-            "\n  {} You changed {changed} since. Everything above is from before that.\n",
-            TO.yellow("!")
+            "\n  {mark} You changed {changed} since. Everything above is from before that.\n"
         );
     }
-    Ok(text)
+    if !since.data.is_empty() {
+        let changed = named(&since.data);
+        text += &format!(
+            "\n  {mark} The data of {changed} changed since. Everything above is about the old data.\n"
+        );
+    }
+    text
+}
+
+/// The steps of the user that get another file, although the agent did not touch them.
+fn of_others(merged: &Merged) -> String {
+    let others = merged.others.iter().map(|(step, file)| {
+        let step = TO.yellow(step);
+        format!(
+            "\n  ! Your step {step} uses {} too, so this changes it.\n",
+            plain(file)
+        )
+    });
+    others.collect()
 }
 
 /// Lets the user pick steps, and shows what those alone would do.
@@ -175,8 +311,9 @@ fn some(
     own: &Project,
     proposal: Proposal,
     steps: &[String],
+    since: &Since,
 ) -> Result<String, String> {
-    eprint!("Which steps? ");
+    eprint!("Which steps? Of {}: ", steps.join(" "));
     let answer = ask::answer();
     let picked: Vec<String> = answer
         .split([' ', ','])
@@ -194,7 +331,8 @@ fn some(
         ));
     }
     let (merged, along) = proposal
-        .with(own, &picked)
+        .against(own)
+        .and_then(|against| against.with(&picked))
         .map_err(|why| cannot(&why, &proposal))?;
     let taken = steps
         .iter()
@@ -211,29 +349,32 @@ fn some(
     let is_all = taken.len() == steps.len();
     let (before, _) = proposal.prices();
     let (now, mistakes) = match is_all {
-        true => (proposal.prices().1.clone(), Vec::new()),
-        false => weigh(folder, own, &merged, &proposal.name)?,
+        true if since.by_user.is_empty() => (proposal.prices().1.clone(), Vec::new()),
+        _ => weigh(folder, own, &merged, &proposal.name)?,
     };
     if let Some((step, mistake)) = mistakes.first() {
         return Err(format!(
-            "{names} cannot be taken alone, because {step} does not work then:\n  {}\nNothing was changed",
-            plain(mistake)
+            "{names} cannot be taken{}, because {step} does not work then:\n    {}\nNothing was changed",
+            if is_all { "" } else { " alone" },
+            indented(mistake)
         ));
     }
     text += &prices(before, &now, &format!("with {names}"));
     if !is_all {
         text += "\n  The results above are for all of it. This part was not compared.\n";
-        text += &approve::of_changes(&merged.changes(), "");
+        text += &approve::of_changes(&merged.changes(), "", &proposal.files());
+        text += &of_others(&merged);
         text += &allows(own, &merged)?;
     }
     eprint!("{text}\nTake {names}? [y/N] ");
     match ask::yes() {
-        true => take(own, proposal, &merged, &names, is_all),
+        true => take(folder, own, proposal, &merged, &names, is_all),
         false => Ok("Nothing was changed".to_owned()),
     }
 }
 
 fn take(
+    folder: &Path,
     own: &Project,
     proposal: Proposal,
     merged: &Merged,
@@ -241,16 +382,23 @@ fn take(
     is_all: bool,
 ) -> Result<String, String> {
     let (files, before) = merged.take(own, &proposal.name)?;
+    let mut more = String::new();
     if is_all {
-        // If it stays, it only says that it is taken.
-        let _ = proposal.delete();
+        let again = command(&format!("proposal {}", proposal.name), folder);
+        // If it cannot be deleted, it only says that it is taken.
+        if let Ok(false) = proposal.delete(&ask::home()?, own, merged) {
+            more = format!(
+                "\n{} The agent has proposed something else in the meantime: {again}",
+                TO.yellow("!")
+            );
+        }
     }
     let files: Vec<String> = files.iter().map(plain).collect();
     let files: Vec<&str> = files.iter().map(|name| &name[..]).collect();
     let is = if what.contains(" and ") { "are" } else { "is" };
     let place = before.strip_prefix(&own.folder).ok().map(Path::to_owned);
     Ok(format!(
-        "{} {is} {}: {} changed\nYour version from before is in {}/",
+        "{} {is} {}: {} changed\nYour version from before is in {}/{more}",
         what,
         TO.green("taken"),
         listed(&files),
@@ -270,11 +418,16 @@ fn weigh(
     let stop = AtomicBool::new(false);
     let unusable = |error: std::io::Error| format!("could not use the saved results: {error}");
     let engine = engine()?;
+    // It knows most of the steps, and what the user said yes to. If the agent has none any
+    // more, the project has to do.
+    let branch = Branch::open(folder, name).ok();
+    let place = branch.as_ref().map_or(folder, |branch| branch.folder());
     let news = ask::approvals()?
-        .news_of_branch(own, project)
+        .news_of_branch(own, place, project)
         .map_err(|error| format!("could not find out what is new: {error}"))?;
-    // It knows most of the steps. If the agent has none any more, the project has to do.
-    let store = Branch::open(folder, name).map_or_else(|_| Store::new(folder), |it| it.store());
+    let store = branch
+        .as_ref()
+        .map_or_else(|| Store::new(folder), Branch::store);
     let _in_use = store.in_use().map_err(unusable)?;
     let found = match (news.is_empty(), ask::approval_to_look(own)) {
         (true, Ok(approved)) => {
@@ -310,6 +463,10 @@ fn cannot(why: &Refused, proposal: &Proposal) -> String {
                 proposal.name
             )
         }
+        Refused::FileExists(step, file) => format!(
+            "{step} cannot be taken: it makes {file}, and you have a file with that name that no step uses\n\
+             Move yours away, or ask the agent for another name. Nothing was changed."
+        ),
         Refused::Mistakes(problems) => {
             let problems = problems
                 .iter()
@@ -408,7 +565,7 @@ fn of_columns(gone: &[String], new: &[String]) -> String {
 
 fn of_results(results: &Results) -> String {
     if results.ends.is_empty() {
-        return String::new();
+        return of_between(&results.between);
     }
     let was_compared = results.ends.iter().any(|end| end.found.is_ok());
     let mut text = match was_compared {
@@ -432,7 +589,19 @@ fn of_results(results: &Results) -> String {
             text += &format!("  {:<width$}  {line}\n", "");
         }
     }
-    text
+    text + &of_between(&results.between)
+}
+
+/// Nobody should take "all the same" for these too.
+fn of_between(steps: &[String]) -> String {
+    if steps.is_empty() {
+        return String::new();
+    }
+    let steps: Vec<&str> = steps.iter().map(|step| &step[..]).collect();
+    let them = if steps.len() == 1 { "it" } else { "them" };
+    let not = TO.yellow("Not compared");
+    let steps = listed(&steps);
+    format!("\n  {not}, because other steps go on from {them}: {steps}\n")
 }
 
 /// What to say about one result, and the lines below that.
@@ -449,7 +618,17 @@ fn one(end: &End) -> (String, Vec<String>) {
         }
         Compared::Same(None) => (TO.green("the same").to_string(), Vec::new()),
         Compared::Table(table) => of_table(table),
-        Compared::Files(files) => (counted(*files, "file"), Vec::new()),
+        Compared::Written(rows) => {
+            let rows = rows_of(*rows);
+            let but = yellow("the file is written in another way".to_owned());
+            (format!("{rows}, all the same, but {but}"), Vec::new())
+        }
+        Compared::Values(before, now) => (format!("{before} → {}", TO.yellow(now)), Vec::new()),
+        Compared::Files { counts, hidden } => {
+            let hidden = hidden.iter();
+            let hidden = hidden.map(|name| yellow(format!("the hidden file {name} differs")));
+            (counted(*counts, "file"), hidden.collect())
+        }
         Compared::Other => (yellow("not the same".to_owned()), Vec::new()),
         Compared::OtherKind => (yellow("another kind of result".to_owned()), Vec::new()),
     }
@@ -465,8 +644,9 @@ fn not_compared(end: &str, why: &NotCompared) -> String {
     };
     match why {
         NotCompared::New => "new, so there is nothing to compare".to_owned(),
+        NotCompared::Gone => "gone with this".to_owned(),
         NotCompared::NoResult => {
-            "cannot be compared, because it did not run in your project yet".to_owned()
+            "cannot be compared, because it did not run in your project as that is now".to_owned()
         }
         NotCompared::NotRun => "cannot be compared, because the agent did not run it".to_owned(),
         NotCompared::Varies(step) => {
@@ -502,7 +682,7 @@ fn counted(counts: Counts, thing: &str) -> String {
     let (gone, added) = (counts.gone(), counts.added());
     if added > 0 {
         parts.push(
-            TO.yellow(format!("{} only with this", whole(added)))
+            TO.yellow(format!("{} only in the proposal", whole(added)))
                 .to_string(),
         );
     }
@@ -517,7 +697,7 @@ fn counted(counts: Counts, thing: &str) -> String {
         parts => format!("{all}, of which {}", parts.join(" and ")),
     };
     if gone > 0 {
-        let text_ = format!("{} only now", whole(gone));
+        let text_ = format!("{} only in yours", whole(gone));
         text += &format!(", and {}", TO.yellow(text_));
     }
     text
@@ -532,9 +712,19 @@ fn of_table(table: &Table) -> (String, Vec<String>) {
     for (name, before, now) in &table.types {
         below.push(format!("{name}: {before} → {}", TO.yellow(now)));
     }
+    if table.is_moved {
+        let moved = TO.yellow("the columns are in another order");
+        below.push(moved.to_string());
+    }
+    let is_all = table.columns_gone.is_empty() && table.columns_new.is_empty();
+    if differing(table.rows) == 0 && !is_all {
+        let same = TO.green("the same in the columns that both have");
+        return (format!("{}, {same}", rows_of(table.rows.now)), below);
+    }
     if table.examples.is_empty() {
         return (counted(table.rows, "row"), below);
     }
+    let (of_key, of_columns) = table.are_numbers.split_at(table.key.len());
     let mut rows = vec![
         table
             .key
@@ -544,26 +734,29 @@ fn of_table(table: &Table) -> (String, Vec<String>) {
             .collect::<Vec<_>>(),
     ];
     for example in &table.examples {
-        let mut row: Vec<String> = example.key.iter().map(value).collect();
+        let values = |values: &[Option<String>], are_numbers: &[bool]| {
+            let values = values.iter().zip(are_numbers);
+            let values = values.map(|(text, is_number)| value(text, *is_number));
+            values.collect::<Vec<_>>()
+        };
+        let mut row = values(&example.key, of_key);
         let place = match (&example.before, &example.now) {
             (Some(before), Some(now)) => {
-                let cells = before
-                    .iter()
-                    .zip(now)
-                    .map(|(before, now)| match before == now {
-                        true => value(now),
-                        false => format!("{} → {}", value(before), TO.yellow(value(now))),
-                    });
-                row.extend(cells);
+                let (before, now) = (values(before, of_columns), values(now, of_columns));
+                let cells = before.into_iter().zip(now);
+                row.extend(cells.map(|(before, now)| match before == now {
+                    true => now,
+                    false => format!("{before} → {}", TO.yellow(now)),
+                }));
                 String::new()
             }
             (Some(before), None) => {
-                row.extend(before.iter().map(value));
-                TO.grey("only now").to_string()
+                row.extend(values(before, of_columns));
+                TO.grey("only in yours").to_string()
             }
             (_, now) => {
-                row.extend(now.iter().flatten().map(value));
-                TO.grey("only with this").to_string()
+                row.extend(values(now.as_deref().unwrap_or_default(), of_columns));
+                TO.grey("only in the proposal").to_string()
             }
         };
         row.push(place);
@@ -578,19 +771,22 @@ fn of_table(table: &Table) -> (String, Vec<String>) {
     (counted(table.rows, "row"), below)
 }
 
-/// Large whole numbers get commas. Years and codes do not.
-fn value(value: &Option<String>) -> String {
+/// Large numbers get commas. A text such as a postcode does not, and a year neither.
+fn value(value: &Option<String>, is_number: bool) -> String {
     let Some(text) = value else {
         return TO.grey("nothing").to_string();
     };
+    if !is_number {
+        return text.clone();
+    }
     let (sign, digits) = match text.strip_prefix('-') {
         Some(digits) => ("-", digits),
         None => ("", &text[..]),
     };
     let (start, rest) = digits.split_once('.').unwrap_or((digits, ""));
-    let is_number = |text: &str| text.chars().all(|c| c.is_ascii_digit());
+    let is_whole = |text: &str| text.chars().all(|c| c.is_ascii_digit());
     let is_long = (5..=15).contains(&start.len()) && !start.starts_with('0');
-    if !is_long || !is_number(start) || !is_number(rest) {
+    if !is_long || !is_whole(start) || !is_whole(rest) {
         return text.clone();
     }
     let point = if rest.is_empty() { "" } else { "." };

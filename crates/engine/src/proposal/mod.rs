@@ -7,6 +7,9 @@
 //! - `proposal.json` has the rest: what the project was when the branch began, what it
 //!   was when this was proposed, how the results differ, and the words of the agent.
 //!
+//! An agent can propose the same branch again at any time, also while the user reads. So
+//! `Proposal::open` reads everything once, and nobody looks into the folder after that.
+//!
 //! What it would do to the project is worked out again each time, because the project
 //! can have changed.
 
@@ -26,28 +29,31 @@ use tempfile::TempDir;
 use crate::approval::visible;
 use crate::binding;
 use crate::branch::{Branch, check_name};
-use crate::changes::Change;
+use crate::changes::{Change, name_of_file};
 use crate::complexity::{Grade, Growth};
-use crate::files;
+use crate::files::{self, Belongs};
 use crate::manifest::FILE;
 use crate::preflight::Preflight;
 use crate::problem::Problem;
-use crate::project::Project;
+use crate::project::{Kind, Project};
+use crate::recipe;
 use crate::store::{self, ROOT, Store, create_private, if_exists};
 use crate::version::Text;
 
 pub use results::{End, NotCompared, OtherColumns, Results};
-use side::Side;
+use side::{Conflict, Side};
 
 /// Raise this when `proposal.json` or the folder looks different. Older ones are gone
 /// then.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 const PROPOSALS: &str = "proposals";
 const FILES: &str = "files";
 const ABOUT: &str = "proposal.json";
 /// Where the user's own versions go, in `.cakrawala`.
 const BEFORE: &str = "before";
+/// Says in `.cakrawala` which of those folders the files that change right now go to.
+const TAKING: &str = "taking";
 
 /// The most of a file to show, in bytes.
 const MOST_SHOWN: usize = 256 * 1024;
@@ -97,6 +103,10 @@ struct About {
     base: Side,
     /// The project when this was proposed. The results are about this one.
     own: Side,
+    /// How its data looked then, see `looks`.
+    data: BTreeMap<String, String>,
+    /// What is in `files/`.
+    there: Side,
     results: Results,
     before: Price,
     now: Price,
@@ -107,6 +117,11 @@ pub struct Proposal {
     pub name: String,
     folder: PathBuf,
     about: About,
+    /// The text of `about`, to find out whether it is still this one.
+    text: Vec<u8>,
+    /// Goes away with it.
+    copy: TempDir,
+    there: Result<Project, Refused>,
 }
 
 /// What a proposal says when it is made.
@@ -115,6 +130,8 @@ pub(crate) struct New<'a> {
     pub why: &'a str,
     pub base: Side,
     pub own: Side,
+    pub data: BTreeMap<String, String>,
+    pub there: Side,
     pub results: Results,
     pub before: Price,
     pub now: Price,
@@ -125,6 +142,20 @@ pub(crate) struct Frozen {
     /// Of the folder around it, which goes away if nothing comes of it.
     draft: TempDir,
     pub project: Project,
+}
+
+/// The size and time of every data file that is not on the web, by the name of its node.
+pub(crate) fn looks(project: &Project) -> BTreeMap<String, String> {
+    let nodes = project.nodes.iter();
+    let looks = nodes.filter_map(|node| match &node.kind {
+        Kind::Data(location) if !recipe::is_remote(location) => {
+            let look = files::look(&project.folder.join(location), Belongs::ToUser);
+            let look = look.map(|look| look.stamp()).unwrap_or_default();
+            Some((node.name.clone(), look))
+        }
+        _ => None,
+    });
+    looks.collect()
 }
 
 /// Where the proposals of a project are.
@@ -161,6 +192,8 @@ impl Frozen {
             made: since.unwrap_or_default().as_secs(),
             base: new.base,
             own: new.own,
+            data: new.data,
+            there: new.there,
             results: new.results,
             before: new.before,
             now: new.now,
@@ -173,11 +206,8 @@ impl Frozen {
             .join(new.name);
         store::remove(&folder).map_err(problem)?;
         fs::rename(self.draft.path(), &folder).map_err(problem)?;
-        Ok(Proposal {
-            name: new.name.to_owned(),
-            folder,
-            about,
-        })
+        let new = Proposal::open(home, &own.folder, new.name).map_err(problem)?;
+        new.ok_or_else(|| "the proposal is gone again".to_owned())
     }
 }
 
@@ -192,6 +222,8 @@ pub struct Since {
     /// Now as the agent proposed them.
     pub taken: Vec<String>,
     pub by_user: Vec<String>,
+    /// Those with other data.
+    pub data: Vec<String>,
 }
 
 /// Why some steps cannot be taken.
@@ -199,6 +231,8 @@ pub struct Since {
 pub enum Refused {
     /// The user changed something that this step changes too: its name, and the file.
     YouChanged(String, String),
+    /// This step makes a file, and the user has one with that name that no step uses.
+    FileExists(String, String),
     /// These steps and the project do not fit together.
     Mistakes(Vec<Problem>),
     Because(String),
@@ -229,27 +263,58 @@ impl Proposal {
             return Ok(None);
         }
         let folder = folder_of(home, project_folder)?.join(name);
-        let Some(text) = if_exists(fs::read(folder.join(ABOUT)))? else {
-            return Ok(None);
-        };
-        let about = serde_json::from_slice::<About>(&text).ok();
-        let code = binding::code(project_folder)?;
-        let about =
-            about.filter(|about| about.version == VERSION && Some(&about.code) == code.as_ref());
-        Ok(about.map(|about| Self {
-            name: name.to_owned(),
-            folder,
-            about,
-        }))
+        // The agent can put another one in its place while this is read.
+        for _ in 0..5 {
+            let Some(text) = if_exists(fs::read(folder.join(ABOUT)))? else {
+                return Ok(None);
+            };
+            let about = serde_json::from_slice::<About>(&text).ok();
+            let code = binding::code(project_folder)?;
+            let about = about.filter(|about| about.version == VERSION);
+            let Some(about) = about.filter(|about| Some(&about.code) == code.as_ref()) else {
+                return Ok(None);
+            };
+            let copy = tempfile::tempdir()?;
+            let to = copy.path().join(FILES);
+            if if_exists(files::copy(&folder.join(FILES), &to, Belongs::ToUser))?.is_none() {
+                continue;
+            }
+            let there = Branch::copy_at(&to, project_folder)?.load();
+            let is_whole = there
+                .as_ref()
+                .is_ok_and(|there| Side::read(there).is_ok_and(|side| side == about.there));
+            // It can also be fine and not fit to the project any more.
+            if is_whole || there.is_err() && fs::read(folder.join(ABOUT)).ok() == Some(text.clone())
+            {
+                return Ok(Some(Self {
+                    name: name.to_owned(),
+                    folder,
+                    about,
+                    text,
+                    copy,
+                    there: there.map_err(Refused::Mistakes),
+                }));
+            }
+        }
+        Err(io::Error::other(format!(
+            "the files of `{name}` are not those that were proposed"
+        )))
     }
 
     pub fn made(&self) -> SystemTime {
         UNIX_EPOCH + Duration::from_secs(self.about.made)
     }
 
-    /// What the agent says about it, as in `approval::visible`.
+    /// What the agent says about it, as in `approval::visible` and with single spaces, so
+    /// that it cannot make lines of its own.
     pub fn why(&self) -> String {
-        visible(&self.about.why)
+        let words: Vec<&str> = self.about.why.split_whitespace().collect();
+        visible(&words.join(" "))
+    }
+
+    /// The folder with its files, as long as this exists.
+    pub fn files(&self) -> PathBuf {
+        self.copy.path().join(FILES)
     }
 
     pub fn results(&self) -> &Results {
@@ -261,55 +326,92 @@ impl Proposal {
         (&self.about.before, &self.about.now)
     }
 
-    /// The branch as it was then.
-    fn frozen(&self, own: &Project) -> Result<Project, Refused> {
-        let copy = Branch::copy_at(&self.folder.join(FILES), &own.folder);
-        let copy = copy.map_err(|error| error.to_string())?;
-        copy.load().map_err(Refused::Mistakes)
+    /// Next to the project as it is now.
+    pub fn against<'a>(&'a self, own: &'a Project) -> Result<Against<'a>, Refused> {
+        Ok(Against {
+            about: &self.about,
+            there: self.there.as_ref().map_err(Clone::clone)?,
+            own,
+            now: Side::read(own)?,
+        })
     }
 
+    /// Deletes it, because all of it was taken with `merged`. The branch stays. Says `false`
+    /// if the agent proposed something else in the meantime, which stays too.
+    pub fn delete(self, home: &Path, own: &Project, merged: &Merged) -> io::Result<bool> {
+        let about = self.folder.join(ABOUT);
+        if if_exists(fs::read(&about))?.is_none_or(|text| text == self.text) {
+            return store::remove(&self.folder).map(|()| true);
+        }
+        // Otherwise that one would say that the user changed what was just taken.
+        if let Some(mut other) = Self::open(home, &own.folder, &self.name)?
+            && other.about.base == merged.began
+        {
+            other.about.base = merged.begins.clone();
+            let mut file = tempfile::NamedTempFile::new_in(&self.folder)?;
+            serde_json::to_writer(&mut file, &other.about)?;
+            if fs::read(&about)? == other.text {
+                file.persist(about).map_err(|error| error.error)?;
+            }
+        }
+        Ok(false)
+    }
+}
+
+/// What a proposal would do to the project.
+pub struct Against<'a> {
+    about: &'a About,
+    there: &'a Project,
+    own: &'a Project,
+    /// The project.
+    now: Side,
+}
+
+impl Against<'_> {
     /// The steps that would change, in run order, and then those that would go.
-    pub fn steps(&self, own: &Project) -> Result<Vec<String>, Refused> {
-        let there = self.frozen(own)?;
-        let (side, now) = (Side::read(&there)?, Side::read(own)?);
+    pub fn steps(&self) -> Vec<String> {
+        let side = &self.about.there;
         // Those that are taken already are as in the project.
         let mut changed = side.changed(&self.about.base);
-        let open = side.changed(&now);
+        let open = side.changed(&self.now);
         changed.retain(|name| open.contains(name));
-        let order = there.nodes.iter().chain(&own.nodes).map(|node| &node.name);
+        let nodes = self.there.nodes.iter().chain(&self.own.nodes);
         let mut steps: Vec<String> = Vec::new();
-        for name in order {
+        for name in nodes.map(|node| &node.name) {
             if changed.contains(name) && !steps.contains(name) {
                 steps.push(name.clone());
             }
         }
-        Ok(steps)
+        steps
     }
 
     /// What happened to the project since this was proposed. What was compared did not have
     /// that yet.
-    pub fn since(&self, own: &Project) -> Result<Since, Refused> {
-        let (side, now) = (Side::read(&self.frozen(own)?)?, Side::read(own)?);
-        let open = side.changed(&now);
-        let changed = now.changed(&self.about.own).into_iter();
+    pub fn since(&self) -> Since {
+        let open = self.about.there.changed(&self.now);
+        let changed = self.now.changed(&self.about.own).into_iter();
         let (by_user, taken) = changed.partition(|step| open.contains(step));
-        Ok(Since { taken, by_user })
+        let looks = looks(self.own).into_iter();
+        let other = looks.filter(|(name, look)| {
+            let before = self.about.data.get(name);
+            before.is_some_and(|before| before != look)
+        });
+        Since {
+            taken,
+            by_user,
+            data: other.map(|(name, _)| name).collect(),
+        }
     }
 
     /// The project as it would be with these steps, and which steps come along because
     /// another one needs them: first that one, then what it needs.
-    pub fn with(
-        &self,
-        own: &Project,
-        steps: &[String],
-    ) -> Result<(Merged, Vec<(String, String)>), Refused> {
-        let there = self.frozen(own)?;
-        let (side, now) = (Side::read(&there)?, Side::read(own)?);
+    pub fn with(&self, steps: &[String]) -> Result<(Merged, Vec<(String, String)>), Refused> {
+        let (there, side, own) = (self.there, &self.about.there, self.own);
         let base = &self.about.base;
         let mut taken: BTreeSet<String> = steps.iter().cloned().collect();
         let mut along = Vec::new();
         loop {
-            let more = side.needs(base, &there, &taken);
+            let more = side.needs(base, there, &taken);
             if more.is_empty() {
                 break;
             }
@@ -317,10 +419,16 @@ impl Proposal {
             along.extend(more);
         }
         let conflict = side
-            .conflict(base, &now, &own.folder, &taken)
+            .conflict(base, &self.now, &own.folder, &taken)
             .map_err(|error| format!("could not compare your files: {error}"))?;
-        if let Some((step, file)) = conflict {
-            return Err(Refused::YouChanged(step, visible(&file)));
+        match conflict {
+            None => {}
+            Some(Conflict::Changed { step, file }) => {
+                return Err(Refused::YouChanged(step, visible(&file)));
+            }
+            Some(Conflict::Unused { step, file }) => {
+                return Err(Refused::FileExists(step, visible(&file)));
+            }
         }
 
         let read = |folder: &Path, name: &str| {
@@ -346,6 +454,7 @@ impl Proposal {
         let new_file = side::put_together(
             &text(&own_file),
             &text(&read(from, FILE)?),
+            base,
             &connections,
             &taken,
         )?;
@@ -355,7 +464,6 @@ impl Proposal {
             before: Some(own_file),
             now: new_file.into_bytes(),
         });
-        edits.retain(|edit| edit.before.as_ref() != Some(&edit.now));
 
         let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
         let copy = Branch::copy_at(&folder.path().join(FILES), &own.folder);
@@ -363,23 +471,24 @@ impl Proposal {
         copy.take_files_of(own)?;
         for edit in &edits {
             let to = copy.folder().join(&edit.path);
-            let parent = to.parent().unwrap_or(copy.folder());
-            fs::create_dir_all(parent)
-                .and_then(|()| fs::write(&to, &edit.now))
+            // The one that is there can be read-only, as in the project.
+            store::remove(&to)
+                .and_then(|()| write_new(&to, &edit.now))
                 .map_err(|error| format!("could not put it together: {error}"))?;
         }
+        // Only now, because a file that is there already can still be new to the steps.
+        edits.retain(|edit| edit.before.as_ref() != Some(&edit.now));
         let project = copy.load().map_err(Refused::Mistakes)?;
+        let changed: BTreeSet<&str> = edits.iter().map(|edit| &edit.path[..]).collect();
         let merged = Merged {
             _folder: folder,
             project,
+            others: self.now.others_with(&changed, &taken),
+            began: base.clone(),
+            begins: base.with(side, &taken),
             edits,
         };
         Ok((merged, along))
-    }
-
-    /// Deletes it. The branch stays.
-    pub fn delete(self) -> io::Result<()> {
-        store::remove(&self.folder)
     }
 }
 
@@ -387,6 +496,11 @@ impl Proposal {
 pub struct Merged {
     _folder: TempDir,
     pub project: Project,
+    /// Steps of the user that use a file that changes, each with that file.
+    pub others: Vec<(String, String)>,
+    /// From what the branch began, and from what it goes on after this is taken.
+    began: Side,
+    begins: Side,
     edits: Vec<Edit>,
 }
 
@@ -401,23 +515,33 @@ struct Edit {
 impl Merged {
     /// Every file that would change, for people.
     pub fn changes(&self) -> Vec<Change> {
-        let text = |bytes: &Vec<u8>| match std::str::from_utf8(bytes) {
+        let text = |bytes: &[u8], has_ends| match std::str::from_utf8(bytes) {
             _ if bytes.len() > MOST_SHOWN => Text::TooLong,
-            Ok(text) => Text::Lines(text.lines().map(visible).collect()),
+            Ok(text) if has_ends => Text::of(text),
+            Ok(text) => Text::of(&text.replace('\r', "")),
             Err(_) => Text::NotText,
         };
-        let edits = self.edits.iter();
-        edits
-            .map(|edit| Change {
-                name: visible(&edit.path),
-                before: edit.before.as_ref().map(text),
-                now: Some(text(&edit.now)),
-            })
-            .collect()
+        let without_ends = |bytes: &[u8]| -> Vec<u8> {
+            let bytes = bytes.iter().copied();
+            bytes.filter(|byte| *byte != b'\r').collect()
+        };
+        let changes = self.edits.iter().map(|edit| {
+            let before = edit.before.as_deref();
+            // Otherwise every line would be there twice, to say this one thing.
+            let only_ends =
+                before.is_some_and(|before| without_ends(before) == without_ends(&edit.now));
+            Change {
+                name: name_of_file(&visible(&edit.path)),
+                before: before.map(|before| text(before, !only_ends)),
+                now: Some(text(&edit.now, !only_ends)),
+            }
+        });
+        changes.collect()
     }
 
     /// Changes the files of the user. Returns their names, and where the versions from
-    /// before are. If anything goes wrong, all files are as before.
+    /// before are. If one cannot be changed, all are put back. `interrupted` finds out if
+    /// the computer went off in the middle.
     pub fn take(&self, own: &Project, name: &str) -> Result<(Vec<String>, PathBuf), String> {
         let problem = |error: io::Error| format!("nothing was changed: {error}");
         let store = Store::new(&own.folder);
@@ -428,46 +552,72 @@ impl Merged {
         for edit in &self.edits {
             places.push(self.place(own, edit)?);
         }
+        // Everything that needs room on the disk comes first, also what is needed to go
+        // back.
+        let draft = store.draft().map_err(problem)?;
+        let new = |number: usize| draft.file(&format!("new-{number}"));
+        let old = |number: usize| draft.file(&format!("old-{number}"));
+        for (number, (edit, place)) in self.edits.iter().zip(&places).enumerate() {
+            write_new(&new(number), &edit.now).map_err(problem)?;
+            if let Some(before) = &edit.before {
+                write_new(&old(number), before).map_err(problem)?;
+                let rights = fs::metadata(place).map_err(problem)?.permissions();
+                for path in [new(number), old(number)] {
+                    fs::set_permissions(path, rights.clone()).map_err(problem)?;
+                }
+            }
+        }
         let before = store
             .own_folder(&format!("{BEFORE}/{name}"))
             .map_err(problem)?;
-        for edit in &self.edits {
-            if let Some(old) = &edit.before {
-                write_new(&before.join(&edit.path), old).map_err(problem)?;
-            }
+        let kept = self.edits.iter().filter_map(|edit| {
+            let old = edit.before.as_ref()?;
+            Some(write_new(&before.join(&edit.path), old))
+        });
+        let note = before.file_name().unwrap_or_default().to_string_lossy();
+        let kept = kept.collect::<io::Result<Vec<()>>>();
+        if let Err(error) = kept.and_then(|_| store.write_small(TAKING, &format!("{name}\n{note}")))
+        {
+            // Nobody should take half of them for the versions from before.
+            let _ = store::remove(&before);
+            return Err(problem(error));
         }
 
-        let draft = store.draft().map_err(problem)?;
-        let write = |number: usize, content: &[u8]| -> io::Result<()> {
-            let new = draft.file(&format!("new-{number}"));
-            store::remove(&new)?;
-            write_new(&new, content)?;
-            let to = &places[number];
-            if let Some(old) = if_exists(fs::metadata(to))? {
-                fs::set_permissions(&new, old.permissions())?;
-            }
+        let change = |number: usize, to: &Path| {
             if let Some(folder) = to.parent() {
                 fs::create_dir_all(folder)?;
             }
-            fs::rename(&new, to)
+            fs::rename(new(number), to)
         };
-        for (number, edit) in self.edits.iter().enumerate() {
-            let Err(error) = write(number, &edit.now) else {
+        for (number, (edit, place)) in self.edits.iter().zip(&places).enumerate() {
+            let Err(error) = change(number, place) else {
                 continue;
             };
-            let undone = self.edits[..number].iter().enumerate().rev();
-            let undone = undone.map(|(number, edit)| match &edit.before {
-                Some(old) => write(number, old),
-                None => store::remove(&places[number]),
+            let undone = (0..number).rev().map(|number| {
+                let place = &places[number];
+                match &self.edits[number].before {
+                    Some(_) => fs::rename(old(number), place),
+                    None => store::remove(place),
+                }
             });
+            let undone = undone.collect::<io::Result<Vec<()>>>();
             let what = format!("could not write `{}`: {error}", visible(&edit.path));
-            return Err(match undone.collect::<io::Result<Vec<()>>>() {
-                Ok(_) => format!("{what}. Your files are as before"),
+            return Err(match undone {
+                Ok(_) => {
+                    let _ = store::remove(&store.root().join(TAKING));
+                    let _ = store::remove(&before);
+                    format!("{what}. Your files are as before")
+                }
                 Err(_) => format!(
                     "{what}. Some files are changed; your versions from before are in {}",
                     before.display()
                 ),
             });
+        }
+        let _ = store::remove(&store.root().join(TAKING));
+        // The agent can go on in the same branch. If this fails, it needs a new one.
+        if let Ok(branch) = Branch::open(&own.folder, name) {
+            let _ = branch.begin_again(&self.began, &self.begins);
         }
         let names = self.edits.iter().map(|edit| edit.path.clone());
         Ok((names.collect(), before))
@@ -504,6 +654,49 @@ impl Merged {
             )),
         }
     }
+}
+
+/// A proposal that was taken only in part, because the program could not go on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Interrupted {
+    pub name: String,
+    /// The files of the user that are changed, and those that are as before.
+    pub changed: Vec<String>,
+    pub same: Vec<String>,
+    /// Where the versions from before are.
+    pub before: PathBuf,
+}
+
+/// The one that was interrupted, unless the user has put it in order since.
+pub fn interrupted(own: &Project) -> io::Result<Option<Interrupted>> {
+    let store = Store::new(&own.folder);
+    let note = store.read_small(TAKING)?.unwrap_or_default();
+    let Some((name, folder)) = note.split_once('\n') else {
+        return Ok(None);
+    };
+    // The project may have come with it.
+    if check_name(name).is_err() || folder.starts_with('.') || folder.contains(['/', '\\']) {
+        return Ok(None);
+    }
+    let before = store.root().join(BEFORE).join(folder);
+    let Ok((_, Some(files))) = files::read(&before, Belongs::ToStore) else {
+        return Ok(None);
+    };
+    let (mut changed, mut same) = (Vec::new(), Vec::new());
+    for (file, hash) in files.0.iter().filter(|(file, _)| !file.ends_with('/')) {
+        let now = files::hash(&own.folder.join(file), Belongs::ToUser).ok();
+        match now.as_ref() == Some(hash) {
+            true => same.push(visible(file)),
+            false => changed.push(visible(file)),
+        }
+    }
+    let is_half = !changed.is_empty() && !same.is_empty();
+    Ok(is_half.then(|| Interrupted {
+        name: name.to_owned(),
+        changed,
+        same,
+        before,
+    }))
 }
 
 fn write_new(path: &Path, content: &[u8]) -> io::Result<()> {

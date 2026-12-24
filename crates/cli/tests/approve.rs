@@ -371,8 +371,7 @@ fn no_change_of_a_file_is_silent() {
     let shown = after("echo '\\u{a0}'\n", "echo '\u{a0}'\n");
     contains(&shown, "\n  - echo '\\\\u{a0}'\n  + echo '\\u{a0}'\n");
 
-    let silent =
-        "Something in this file is different that no line shows, such as the end of its last line.";
+    let silent = "Something in this file is different that no line shows, such as its line ends.";
     let shown = after("cat\n", "cat");
     contains(&shown, &format!("\n  {code}\n  {silent}\n"));
     demo.write(code, "cat\n");

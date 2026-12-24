@@ -1,13 +1,15 @@
 //! Which results of a proposal are compared with those of the project, and what came out.
 //!
-//! Only the results at the end of the project are, because the user wants those. For the
-//! steps before them, it says which columns came and went.
+//! Only the results at the end are, because the user wants those: the end of the project,
+//! and of the branch. An agent could otherwise hide one by reading it in a new step. The
+//! steps before them are listed if they give something else, with the columns that came and
+//! went.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::compare::{Compared, Comparing};
+use super::compare::{Compared, Comparing, short};
 use super::side::Side;
 use crate::approval::visible;
 use crate::feeds;
@@ -23,8 +25,10 @@ pub(crate) type Columns = Vec<(String, String)>;
 pub struct Results {
     /// The steps at the end that this can change.
     pub ends: Vec<End>,
-    /// The other steps that give other columns.
+    /// The other steps that have other columns.
     pub columns: Vec<OtherColumns>,
+    /// The other steps of both that can give something else. Nobody compared them.
+    pub between: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -38,7 +42,7 @@ pub struct End {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OtherColumns {
     pub step: String,
-    /// As in `approval::visible`.
+    /// Ready to be shown.
     pub gone: Vec<String>,
     pub new: Vec<String>,
 }
@@ -48,6 +52,8 @@ pub struct OtherColumns {
 pub enum NotCompared {
     /// Only the branch has this step.
     New,
+    /// Only the project has it.
+    Gone,
     /// The project has no result that fits its files now.
     NoResult,
     /// The step did not run in the branch.
@@ -75,6 +81,17 @@ impl Known<'_> {
         let recipe = self.recipes.get(step)?.as_ref().ok()?;
         Some(recipe.key().to_string())
     }
+
+    /// Whether no other step takes the result of this one.
+    fn ends_with(&self, step: &str) -> bool {
+        let inputs = self.project.nodes.iter().flat_map(|node| &node.inputs);
+        !inputs.into_iter().any(|input| input.node == step)
+    }
+
+    fn steps(&self) -> impl Iterator<Item = &Node> {
+        let nodes = self.project.nodes.iter();
+        nodes.filter(|node| !matches!(node.kind, Kind::Data(_)))
+    }
 }
 
 /// Compares what is there. Nothing runs for it.
@@ -85,50 +102,71 @@ pub(crate) fn find(
     comparing: &Comparing<'_>,
 ) -> Result<Results, Failure> {
     let mut results = Results::default();
-    let changed = there.side.changed(base);
-    let nodes = there.project.nodes.iter();
-    for node in nodes.filter(|node| !matches!(node.kind, Kind::Data(_))) {
-        if is_end(there.project, &node.name) {
-            results.ends.extend(end(own, there, base, node, comparing)?);
-        } else if changed.contains(&node.name) {
-            results.columns.extend(columns(own, there, &node.name));
+    for node in there.steps() {
+        let step = &node.name;
+        let before = feeds::find(own.project, step);
+        let is_end = there.ends_with(step) || before.is_some() && own.ends_with(step);
+        match before {
+            None if is_end => results.ends.push(without(step, NotCompared::New)),
+            Some(before) if can_differ(own, there, node, before) => match is_end {
+                true => results
+                    .ends
+                    .extend(end(own, there, base, [before, node], comparing)?),
+                false => {
+                    results.between.push(step.clone());
+                    results.columns.extend(columns(own, there, step));
+                }
+            },
+            _ => {}
         }
     }
+    let gone = own.steps().filter(|node| {
+        own.ends_with(&node.name) && feeds::find(there.project, &node.name).is_none()
+    });
+    let gone = gone.map(|node| without(&node.name, NotCompared::Gone));
+    results.ends.extend(gone);
     Ok(results)
 }
 
-/// Whether no other step takes its result.
-fn is_end(project: &Project, step: &str) -> bool {
-    let inputs = project.nodes.iter().flat_map(|node| &node.inputs);
-    !inputs.into_iter().any(|input| input.node == step)
+fn without(step: &str, why: NotCompared) -> End {
+    End {
+        step: step.to_owned(),
+        output: None,
+        found: Err(why),
+    }
+}
+
+/// This step and all that something of it comes from, in both.
+fn both<'a>(
+    own: &'a Known<'_>,
+    there: &'a Known<'_>,
+    now: &'a Node,
+    before: &'a Node,
+) -> BTreeSet<&'a str> {
+    let mut steps = feeds::before(there.project, now);
+    steps.extend(feeds::before(own.project, before));
+    steps.insert(&now.name);
+    steps
+}
+
+fn can_differ(own: &Known<'_>, there: &Known<'_>, now: &Node, before: &Node) -> bool {
+    let changed = there.side.changed(own.side);
+    let mut steps = both(own, there, now, before).into_iter();
+    // The key of a step whose inputs did not run yet is not known.
+    let keys = (own.key(&now.name), there.key(&now.name));
+    steps.any(|step| changed.contains(step)) && (keys.0.is_none() || keys.0 != keys.1)
 }
 
 fn end(
     own: &Known<'_>,
     there: &Known<'_>,
     base: &Side,
-    node: &Node,
+    [before, node]: [&Node; 2],
     comparing: &Comparing<'_>,
 ) -> Result<Vec<End>, Failure> {
     let step = &node.name;
-    let one = |found| {
-        Ok(vec![End {
-            step: step.clone(),
-            output: None,
-            found: Err(found),
-        }])
-    };
-    let Some(before) = feeds::find(own.project, step) else {
-        return one(NotCompared::New);
-    };
-    let keys = (own.key(step), there.key(step));
-    if keys.0.is_some() && keys.0 == keys.1 {
-        // Nothing before it changed either.
-        return Ok(Vec::new());
-    }
-    let mut steps: BTreeSet<&str> = feeds::before(there.project, node);
-    steps.extend(feeds::before(own.project, before));
-    steps.insert(step);
+    let one = |found| Ok(vec![without(step, found)]);
+    let steps = both(own, there, node, before);
     let by_user = own.side.changed(base);
     let by_agent = own.side.changed(there.side);
     let mine = steps
@@ -161,11 +199,13 @@ fn end(
         return one(NotCompared::NotRun);
     };
     let is_one = now.results.len() == 1 && before.results.len() == 1;
+    let outputs: BTreeSet<&String> = now.results.keys().chain(before.results.keys()).collect();
     let mut ends = Vec::new();
-    for (output, now) in &now.results {
-        let found = match before.results.get(output) {
-            None => Err(NotCompared::New),
-            Some(before) => match comparing.compare(before, now) {
+    for output in outputs {
+        let found = match (before.results.get(output), now.results.get(output)) {
+            (None, _) => Err(NotCompared::New),
+            (_, None) => Err(NotCompared::Gone),
+            (Some(before), Some(now)) => match comparing.compare(before, now) {
                 Ok(found) => Ok(found),
                 Err(failure) if failure.why == Why::Stopped => return Err(failure),
                 Err(failure) => Err(NotCompared::Failed(visible(&failure.message))),
@@ -199,7 +239,7 @@ fn columns(own: &Known<'_>, there: &Known<'_>, step: &str) -> Option<OtherColumn
     let only_in = |one: &Columns, other: &Columns| {
         let names = one.iter().map(|(name, _)| name);
         let names = names.filter(|name| other.iter().all(|(known, _)| known != *name));
-        names.map(|name| visible(name)).collect::<Vec<_>>()
+        names.map(|name| short(name)).collect::<Vec<_>>()
     };
     let (gone, new) = (only_in(before, now), only_in(now, before));
     let step = step.to_owned();
