@@ -426,19 +426,38 @@ fn other_packages(own: &Project, branch: &Project) -> io::Result<Option<Want>> {
     }))
 }
 
+/// As many are in the code of careful people, at the start of a line. With more, the rest
+/// of a text could begin on a line of its own and look like one of ours.
+const MOST_SPACES: usize = 32;
+
 /// Text from a project as it really is. Characters that a terminal would obey
 /// or not show are written out, so a command cannot look like another one. A text that
 /// has `\u{` itself gets a second backslash there.
 pub fn visible(text: &str) -> String {
+    with_spaces(text, MOST_SPACES)
+}
+
+/// The same for a line of a file, with all of its spaces. Whoever shows it has to break it
+/// before the terminal does.
+pub(crate) fn visible_line(text: &str) -> String {
+    with_spaces(text, usize::MAX)
+}
+
+fn with_spaces(text: &str, most: usize) -> String {
     let mut shown = String::new();
     // How many backslashes are right before this character.
     let mut slashes = 0;
     let mut rest = text.chars().peekable();
     while let Some(c) = rest.next() {
+        let mut spaces = usize::from(c == ' ');
+        while c == ' ' && rest.next_if_eq(&' ').is_some() {
+            spaces += 1;
+        }
         let is_written_out = match c {
+            ' ' => spaces > most,
             '\'' | '"' | '\\' => false,
             // Unlike a space, these can hide the rest of a line.
-            c if c.is_whitespace() && c != ' ' => true,
+            c if c.is_whitespace() => true,
             // Rust takes these for signs that people can see, but nothing is there.
             '\u{2800}' | '\u{1d159}' => true,
             c if is_accent(c) => false,
@@ -447,9 +466,12 @@ pub fn visible(text: &str) -> String {
         if is_written_out || (c == 'u' && rest.peek() == Some(&'{')) {
             shown.extend(std::iter::repeat_n('\\', slashes));
         }
-        match is_written_out {
-            true => shown.extend(c.escape_unicode()),
-            false => shown.push(c),
+        match (is_written_out, c) {
+            // Like the others, so that no text can pass for it.
+            (true, ' ') => shown += &format!("\\u{{{spaces} spaces}}"),
+            (true, _) => shown.extend(c.escape_unicode()),
+            (false, ' ') => shown.extend(std::iter::repeat_n(' ', spaces)),
+            (false, _) => shown.push(c),
         }
         slashes = if c == '\\' { slashes + 1 } else { 0 };
     }
@@ -501,16 +523,39 @@ mod tests {
             ("a\u{1d159}b", r"`a\u{1d159}b`"),
             ("a\u{3164}\u{ffa0}b", r"`a\u{3164}\u{ffa0}b`"),
             ("a\u{2801}b", "`a\u{2801}b`"),
+            // Enough of them push the rest to a line that looks like one of ours.
+            (&format!("a{}b", " ".repeat(300)), "`a\\u{300 spaces}b`"),
+            (
+                &format!("{}b", " ".repeat(32)),
+                &format!("`{}b`", " ".repeat(32)),
+            ),
             ("a` `b", r"`a\` \`b`"),
         ] {
             assert_eq!(quoted(argument), expected);
         }
+        let line = format!("{}b\0", " ".repeat(300));
+        assert_eq!(visible_line(&line), line.replace('\0', r"\u{0}"));
     }
 
     /// Otherwise one could be changed into the other, and nobody would see it.
     #[test]
     fn two_texts_never_look_the_same() {
-        let parts = ["\\", "u{a0}", "\u{a0}", "u", "{a0}", "\0", "0", "\r", "r"];
+        let many = " ".repeat(33);
+        let parts = [
+            &many[..],
+            " ",
+            "33 spaces",
+            "u{33 spaces}",
+            "\\",
+            "u{a0}",
+            "\u{a0}",
+            "u",
+            "{a0}",
+            "\0",
+            "0",
+            "\r",
+            "r",
+        ];
         let mut seen = std::collections::BTreeMap::new();
         for number in 0..parts.len().pow(4) {
             let mut text = String::new();

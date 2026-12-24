@@ -10,7 +10,7 @@ use std::path::Path;
 use serde_json::json;
 use toml_edit::{DocumentMut, Item, TableLike};
 
-use crate::approval::visible;
+use crate::approval::{visible, visible_line};
 use crate::command::Command;
 use crate::files::{self, Heard, Heed, Tree};
 use crate::python::{FOR_PYTHON, LOCK_FILE};
@@ -38,7 +38,7 @@ pub struct Shown {
     pub text: Text,
 }
 
-/// As in `approval::visible`, so it can go to a terminal.
+/// As in `approval::visible_line`, so it can go to a terminal in pieces that fit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Text {
     Lines(Vec<String>),
@@ -51,7 +51,7 @@ impl Text {
     /// A `\r` at the end of a line stays, because some programs trip over it. Whether the
     /// last line has an end is not in here.
     pub(crate) fn of(text: &str) -> Self {
-        Self::Lines(text.split_terminator('\n').map(visible).collect())
+        Self::Lines(text.split_terminator('\n').map(visible_line).collect())
     }
 }
 
