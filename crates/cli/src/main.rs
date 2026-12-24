@@ -1,6 +1,7 @@
 mod ask;
 mod clear;
 mod connect;
+mod mcp;
 mod preflight;
 mod progress;
 mod run;
@@ -87,6 +88,15 @@ enum Command {
         #[arg(default_value = ".")]
         folder: PathBuf,
     },
+    /// Let an AI agent work in a project, inside of what its wallet allows
+    ///
+    /// An agent program starts this itself and speaks the Model Context Protocol (MCP)
+    /// with it.
+    Mcp {
+        /// The folder that contains cakrawala.toml
+        #[arg(default_value = ".")]
+        folder: PathBuf,
+    },
     /// Check that the tools Cakrawala needs are installed
     Doctor,
     /// Runs one job for the engine, which starts this itself
@@ -126,6 +136,7 @@ fn main() -> ExitCode {
             with(&folder, |project| connect::connect(&folder, project, &name))
         }
         Command::Check { folder } => check(&folder),
+        Command::Mcp { folder } => return mcp::main(&folder),
         Command::Doctor => doctor(),
         Command::Worker => return duck::worker::main(),
         Command::Minder => return minder::main(),

@@ -136,7 +136,7 @@ fn headline(load: &Load<'_>, to: To) -> String {
 }
 
 /// Whether nobody knows anything about these steps that would make a grade.
-fn says_nothing(load: &Load<'_>) -> bool {
+pub fn says_nothing(load: &Load<'_>) -> bool {
     load.known.is_empty() && load.unknown > 0 && load.overall().grade == Grade::Light
 }
 
@@ -170,7 +170,7 @@ fn tag(growth: Option<Growth>, to: To) -> String {
     to.tag(&text, colour_of_growth(growth))
 }
 
-fn grade(axis: Axis) -> String {
+pub fn grade(axis: Axis) -> String {
     match axis.complete {
         true => axis.grade.to_string(),
         false => format!("at least {}", axis.grade),

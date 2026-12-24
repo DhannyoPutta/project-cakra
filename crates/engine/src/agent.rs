@@ -58,7 +58,6 @@ pub struct Agent {
     logins: Logins,
     engine: Duck,
     guard: Guard,
-    learns: bool,
     /// The line in the wallet that all questions are paid under.
     run: Mutex<Option<RunId>>,
 }
@@ -130,16 +129,8 @@ impl Agent {
             logins: Logins::new(home),
             engine: Duck::new(program.clone()),
             guard: Guard::new(program),
-            learns: false,
             run: Mutex::new(None),
         })
-    }
-
-    /// Also counts what earlier runs say about programs, as `Payer::with_lessons`.
-    #[must_use]
-    pub fn with_lessons(mut self) -> Self {
-        self.learns = true;
-        self
     }
 
     /// The folder of the project.
@@ -439,7 +430,7 @@ impl Asking {
                 let needs = question.programs.iter().map(|program| {
                     let what = match (program.is_new, program.only_data) {
                         (true, _) => "is a new program",
-                        (false, true) => "is a program that gets other data now",
+                        (false, true) => "is a program that is connected in another way",
                         (false, false) => "is a program that changed",
                     };
                     let why = format!("{} {what}", program.step);
@@ -485,7 +476,7 @@ impl Asking {
                 let before = Before {
                     recipes: &recipes,
                     store,
-                    lessons: agent.learns.then_some(lessons),
+                    lessons: Some(lessons),
                 };
                 let approved = Some(approved);
                 let found =

@@ -90,21 +90,21 @@ fn ended(run: &Run) -> SystemTime {
     run.started.checked_add(run.took).unwrap_or(run.started)
 }
 
-fn if_changes(steps: &[String]) -> String {
+pub fn if_changes(steps: &[String]) -> String {
     match steps {
         [one] => format!("if the result of {one} changes"),
         many => format!("if a result of {} changes", many.join(" or ")),
     }
 }
 
-fn if_says(said: &[Said]) -> String {
+pub fn if_says(said: &[Said]) -> String {
     let says = |Said { choice, answer }: &Said| format!("{choice} says {answer}");
     let all: Vec<String> = said.iter().map(says).collect();
     format!("if {}", all.join(" and "))
 }
 
 /// One reason, and how many more there are.
-fn short(why: &Why) -> String {
+pub fn short(why: &Why) -> String {
     match why {
         Why::NeverFinished => "has not run yet".to_owned(),
         Why::EveryTime => "runs every time".to_owned(),
