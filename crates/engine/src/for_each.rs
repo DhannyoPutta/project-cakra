@@ -335,7 +335,7 @@ impl Run<'_> {
             }
         }
         let folder = &self.project.folder;
-        for path in recipe::command_files(folder, command)?.into_keys() {
+        for path in recipe::command_files(folder, command, &mut |_| Ok(()))?.into_keys() {
             let full = folder.join(&path);
             let look = files::look(&full, Belongs::ToUser)
                 .map_err(|error| format!("could not read `{path}`: {error}"))?;

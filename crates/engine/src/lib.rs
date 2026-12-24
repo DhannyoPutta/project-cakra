@@ -52,6 +52,7 @@ pub mod recipe;
 mod remote;
 pub mod run;
 pub mod sandbox;
+mod scout;
 pub mod settings;
 mod sha256;
 pub mod span;

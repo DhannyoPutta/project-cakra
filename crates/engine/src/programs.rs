@@ -394,7 +394,7 @@ impl Programs {
                 continue;
             };
             match version::read(&project.folder, &project.data_folder, command, &mut |_| {
-                Ok(())
+                project.scout.go_on()
             }) {
                 Ok(found) => {
                     here.versions.insert(name, found.version);
@@ -406,6 +406,7 @@ impl Programs {
                 Err(reason) => held.entry(name).or_default().version = Some(Err(reason)),
             }
         }
+        project.scout.go_on()?;
         let mut asked = Vec::new();
         for name in needs_yes {
             let node = feeds::find(project, name);
@@ -418,8 +419,9 @@ impl Programs {
             }
         }
         if !asked.is_empty() {
-            let own = load_own(&project.data_folder)?;
+            let own = load_own(project)?;
             let own = own_steps(&own, has_sandbox);
+            project.scout.go_on()?;
             let ids: BTreeSet<String> = own.ids().collect();
             asked.retain(|(_, id)| !ids.contains(id));
             let programs = asked.iter().filter_map(|(node, _)| {
@@ -607,8 +609,8 @@ impl Program {
     }
 }
 
-fn load_own(folder: &Path) -> io::Result<Project> {
-    project::load(folder).map_err(|problems| {
+fn load_own(branch: &Project) -> io::Result<Project> {
+    project::load_for(&branch.data_folder, branch.scout.clone()).map_err(|problems| {
         let first = problems.first().map(ToString::to_string);
         let first = first.unwrap_or_default();
         io::Error::other(format!(
@@ -630,7 +632,7 @@ fn own_steps(project: &Project, has_sandbox: bool) -> Steps<'_> {
             continue;
         };
         // A step that a branch could not have is none of the same.
-        if let Ok(found) = version::read(folder, folder, command, &mut |_| Ok(())) {
+        if let Ok(found) = version::read(folder, folder, command, &mut |_| project.scout.go_on()) {
             steps.versions.insert(&node.name, found.version);
             steps.seen.insert(&node.name, (found.files, found.packages));
         }

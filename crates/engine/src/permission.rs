@@ -9,7 +9,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::allow::{self, Allow};
 use crate::approval::visible;
-use crate::files;
 use crate::project::{Kind, Project};
 use crate::recipe::{is_remote, named_files};
 
@@ -109,7 +108,7 @@ pub fn permissions(project: &Project) -> io::Result<Vec<Asked>> {
 
 /// What is hidden in a file or folder that a step names.
 fn hidden_file(project: &Project, path: &str) -> io::Result<Vec<Permission>> {
-    let mut found = hidden(&project.folder, path)?;
+    let mut found = hidden(project, &project.folder, path)?;
     // A branch has a copy of what a link leads to, and only the project has the link.
     if project.is_branch() && project.data_folder.join(path).exists() {
         let name = |found: &Permission| match found {
@@ -117,29 +116,35 @@ fn hidden_file(project: &Project, path: &str) -> io::Result<Vec<Permission>> {
             _ => None,
         };
         let known: Vec<_> = found.iter().map(name).collect();
-        let mut more = hidden(&project.data_folder, path)?;
+        let mut more = hidden(project, &project.data_folder, path)?;
         more.retain(|more| !known.contains(&name(more)));
         found.extend(more);
     }
     Ok(found)
 }
 
-/// The same for data in the project. What is outside is shown as that already.
+/// The same for data in the project. To the user, what is outside is shown as that
+/// already. An agent is not asked, so for it that counts too.
 fn hidden_data(project: &Project, location: &str) -> io::Result<Vec<Permission>> {
     if is_remote(location) {
         return Ok(Vec::new());
     }
     let inside = project.data_folder.canonicalize()?;
-    let mut found = hidden(&project.data_folder, location)?;
+    let mut found = hidden(project, &project.data_folder, location)?;
     found.retain(|found| match found {
-        Permission::Hidden { real, .. } => real.starts_with(&inside),
+        Permission::Hidden { real, .. } => {
+            project.scout.is_for_agent() || real.starts_with(&inside)
+        }
         _ => false,
     });
     Ok(found)
 }
 
-fn hidden(folder: &Path, path: &str) -> io::Result<Vec<Permission>> {
-    let found = files::hidden(folder, path).map_err(|error| cannot_tell(path, &error))?;
+fn hidden(project: &Project, folder: &Path, path: &str) -> io::Result<Vec<Permission>> {
+    let found = project
+        .scout
+        .hidden(folder, path)
+        .map_err(|error| cannot_tell(path, &error))?;
     let permission = |(written, real)| Permission::Hidden { written, real };
     Ok(found.into_iter().map(permission).collect())
 }
@@ -178,7 +183,10 @@ fn data_outside(project: &Project, location: &str) -> io::Result<Vec<PathBuf>> {
         return Ok(Vec::new());
     }
     let path = project.data_folder.join(location);
-    files::outside(&path, &project.data_folder).map_err(|error| cannot_tell(location, &error))
+    project
+        .scout
+        .outside(&path, &project.data_folder)
+        .map_err(|error| cannot_tell(location, &error))
 }
 
 impl Asked {

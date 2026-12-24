@@ -6,6 +6,7 @@
 //!
 //! Every look takes time from the wallet, so asking again and again comes to an end.
 
+mod hidden;
 mod propose;
 mod rows;
 mod runs;
@@ -25,7 +26,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use crate::again::Again;
-use crate::approval::{Approvals, Approved, Way, visible};
+use crate::approval::{Approvals, Approved, Way};
 use crate::branch::Branch;
 use crate::complexity::{self, Load};
 use crate::computer;
@@ -36,14 +37,16 @@ use crate::flow::NotRun;
 use crate::guard::Guard;
 use crate::ledger::{Computer, Ledger, Outcome};
 use crate::limits;
+use crate::manifest;
 use crate::minder;
-use crate::permission::{Asked, Permission, permissions};
+use crate::permission::{Asked, permissions};
 use crate::preflight::{self, Before, Lessons, Now, Preflight, Unknown};
 use crate::problem::{Problem, line_at};
 use crate::programs::{Programs, Question};
 use crate::project::{self, Kind, Node, Project};
 use crate::recipe::{self, Data, is_remote};
 use crate::run::{Engine, Failure, Job, Source, Step};
+use crate::scout::Scout;
 use crate::settings::Settings;
 use crate::status::{self, Standing};
 use crate::store::Store;
@@ -84,6 +87,7 @@ pub struct Asking {
     agent: Arc<Agent>,
     stop: Arc<AtomicBool>,
     ended: Arc<Mutex<Option<Refused>>>,
+    scout: Scout,
     /// Dropping the first ends the second.
     meter: Option<(Sender<()>, JoinHandle<()>)>,
 }
@@ -200,6 +204,7 @@ impl Agent {
         };
         Ok(Asking {
             agent: Arc::clone(self),
+            scout: Scout::for_agent(Arc::clone(&stop)),
             stop,
             ended,
             meter: Some((asking, meter)),
@@ -283,7 +288,7 @@ impl Agent {
     /// error is about data that an agent may not see.
     fn access(&self, project: &Project) -> Result<Access, String> {
         let problem = |error: io::Error| error.to_string();
-        refuse_hidden(project)?;
+        hidden::refuse(project)?;
         // A mistake while finding out is one that the user has to see too.
         let has_sandbox = self.guard.has_sandbox()?;
         let approve = |why| self.need(why, "approve");
@@ -329,7 +334,7 @@ impl Agent {
     ) -> Result<Access, String> {
         let problem = |error: io::Error| error.to_string();
         let mut access = self.access(own)?;
-        refuse_hidden(project)?;
+        hidden::refuse(project)?;
         let words = format!("approve --branch {}", branch_name(branch));
         let mut news = Vec::new();
         for want in self
@@ -387,9 +392,23 @@ impl Asking {
 
     /// The project of the user.
     pub fn project(&self) -> Result<Project, Vec<Problem>> {
-        let mut project = project::load(&self.agent.folder)?;
+        let scout = self.scout_for(&[&self.agent.folder])?;
+        let mut project = project::load_for(&self.agent.folder, scout)?;
         project.use_logins(&self.agent.logins);
         Ok(project)
+    }
+
+    /// It may look at the data that the user said yes to in one of these folders.
+    fn scout_for(&self, folders: &[&Path]) -> Result<Scout, Vec<Problem>> {
+        let mut places = Vec::new();
+        for folder in folders {
+            let found = self.agent.approvals.places(folder);
+            places.extend(found.map_err(|error| {
+                let message = format!("could not read what the user said yes to: {error}");
+                vec![Problem::new(manifest::FILE, None, message)]
+            })?);
+        }
+        Ok(self.scout.with(places))
     }
 
     pub fn branches(&self) -> io::Result<Vec<String>> {
@@ -401,7 +420,8 @@ impl Asking {
     }
 
     pub fn load(&self, branch: &Branch) -> Result<Project, Vec<Problem>> {
-        let mut project = branch.load()?;
+        let scout = self.scout_for(&[&self.agent.folder, branch.folder()])?;
+        let mut project = branch.load_for(scout)?;
         project.use_logins(&self.agent.logins);
         Ok(project)
     }
@@ -564,21 +584,19 @@ impl Asking {
 
     /// The code of a step, if it has any in the project.
     pub fn code(&self, project: &Project, node: &Node) -> Option<String> {
+        let path = hidden::code(&node.kind)?;
+        // Nobody asked the user whether an agent may see what is out there.
+        let scout = &project.scout;
+        let full = project.folder.join(path);
+        let hidden = scout.hidden(&project.folder, path).ok()?;
+        let outside = scout.outside(&full, &project.folder).ok()?;
+        if !hidden.is_empty() || !outside.is_empty() {
+            return None;
+        }
         match &node.kind {
             Kind::Sql { .. } => Some(project.code.get(&node.name)?.text.clone()),
             Kind::Remote(_) => Some(project.remote_code.get(&node.name)?.text.clone()),
-            Kind::Command(command) => {
-                let path = &command.python.as_ref()?.code;
-                let full = project.folder.join(path);
-                // Nobody asked the user whether an agent may see what is out there.
-                let hidden = files::hidden(&project.folder, path).ok()?;
-                let outside = files::outside(&full, &project.folder).ok()?;
-                match hidden.is_empty() && outside.is_empty() {
-                    true => fs::read_to_string(full).ok(),
-                    false => None,
-                }
-            }
-            Kind::Data(_) => None,
+            _ => fs::read_to_string(full).ok(),
         }
     }
 }
@@ -707,22 +725,6 @@ fn only_data(project: &Project, mut all: Vec<Asked>) -> Vec<Asked> {
     };
     all.retain(|asked| is_data(&asked.step));
     all
-}
-
-/// The user can say yes to that for their own runs. An agent sees rows and sends them to
-/// its company, and a hidden file often has passwords.
-fn refuse_hidden(project: &Project) -> Result<(), String> {
-    let asked = permissions_of_data(project).map_err(|error| error.to_string())?;
-    let hidden = asked.iter().find_map(|asked| match &asked.permission {
-        Permission::Hidden { written, .. } => Some((&asked.step, written)),
-        _ => None,
-    });
-    hidden.map_or(Ok(()), |(step, written)| {
-        Err(format!(
-            "`{step}` reads `{}`, which is hidden, because a part of its name begins with a dot",
-            visible(written)
-        ))
-    })
 }
 
 fn address(node: &Node) -> Option<&str> {

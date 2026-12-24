@@ -330,7 +330,7 @@ pub(crate) fn of_node(
             }
             with_inputs(recipe, project, node, known, store, is_open)
         }
-        Kind::Command(command) => match self::command(&project.folder, command, data) {
+        Kind::Command(command) => match self::command(project, command, data) {
             Ok(mut recipe) => {
                 let joins = |kind: &Type| *kind == Type::Table;
                 if command.for_each.is_some() && command.outputs().values().any(joins) {
@@ -457,11 +457,14 @@ fn content(path: &Path, store: &Store, heed: Heed<'_>) -> io::Result<(String, Op
     Ok((content, files))
 }
 
-fn command(folder: &Path, command: &Command, data: &Data) -> Result<Recipe, String> {
+fn command(project: &Project, command: &Command, data: &Data) -> Result<Recipe, String> {
+    let folder = &project.folder;
+    let heed = &mut |_| project.scout.go_on();
     let mut recipe = match &command.python {
         None => {
             let program = program::find(folder, &command.run[0])?;
-            let program = files::hash(&alias::real_file(&program), Belongs::ToUser)
+            let program = alias::real_file(&program);
+            let (program, _) = files::read_with(&program, Belongs::ToUser, heed)
                 .map_err(|error| error.to_string())?;
             Recipe::new([
                 ("kind", "command".to_owned()),
@@ -497,7 +500,7 @@ fn command(folder: &Path, command: &Command, data: &Data) -> Result<Recipe, Stri
     if let Some(input) = &command.for_each {
         recipe.add("for each", input.clone());
     }
-    for (path, hash) in command_files(folder, command)? {
+    for (path, hash) in command_files(folder, command, heed)? {
         recipe.add(&format!("file {path}"), hash);
     }
     // Many programs do without what they cannot have, for example without the
@@ -515,11 +518,13 @@ fn command(folder: &Path, command: &Command, data: &Data) -> Result<Recipe, Stri
 pub(crate) fn command_files(
     folder: &Path,
     command: &Command,
+    heed: Heed<'_>,
 ) -> Result<BTreeMap<String, String>, String> {
     named_files(folder, command)
         .map(|path| {
-            let hash = files::hash(&folder.join(&path), Belongs::ToUser);
-            Ok((path, hash.map_err(|error| error.to_string())?))
+            let read = files::read_with(&folder.join(&path), Belongs::ToUser, heed);
+            let (hash, _) = read.map_err(|error| error.to_string())?;
+            Ok((path, hash))
         })
         .collect()
 }

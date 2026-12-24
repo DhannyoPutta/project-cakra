@@ -9,7 +9,6 @@ use crate::approval::Approved;
 use crate::choice::Answer;
 use crate::command::Type;
 use crate::complexity::{Amount, Grade, Load, Work, longest_chain};
-use crate::files;
 use crate::problem::{Problem, line_at};
 use crate::project::{Input, Kind, Node, Project};
 use crate::recipe::{Recipes, format_of, is_remote};
@@ -297,7 +296,10 @@ impl Look<'_> {
             let is_given = self.project.given.contains(&input.node);
             if !self.is_approved
                 && !is_given
-                && !files::outside(&path, &self.project.data_folder)
+                && !self
+                    .project
+                    .scout
+                    .outside(&path, &self.project.data_folder)
                     .map_err(broken)?
                     .is_empty()
             {

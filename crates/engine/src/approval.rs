@@ -210,6 +210,16 @@ impl Approvals {
         Ok(is_same.then(|| lines.map(str::to_owned).collect()))
     }
 
+    /// The places outside a project or branch whose data the user said yes to.
+    pub(crate) fn places(&self, folder: &Path) -> io::Result<Vec<PathBuf>> {
+        let allowed = allowed(&self.known(folder)?.unwrap_or_default()).into_iter();
+        let places = allowed.filter_map(|asked| match asked.permission {
+            Permission::Data { real, .. } => Some(real),
+            _ => None,
+        });
+        Ok(places.collect())
+    }
+
     /// The code of the project that was approved in this place.
     pub(crate) fn code(&self, project_folder: &Path) -> io::Result<Option<String>> {
         let known = self.read(project_folder)?;

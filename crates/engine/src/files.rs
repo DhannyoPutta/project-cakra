@@ -1,6 +1,6 @@
 //! Hashes files and whole folders.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -22,12 +22,12 @@ pub enum Belongs {
     ToStore,
 }
 
-struct Entry {
+pub(crate) struct Entry {
     /// Relative, with `/` on every system. A folder ends in `/`.
-    name: String,
-    path: PathBuf,
+    pub name: String,
+    pub path: PathBuf,
     seen: Seen,
-    is_link: bool,
+    pub is_link: bool,
 }
 
 /// What a file looks like without reading it. As long as this stays the same, nobody
@@ -109,7 +109,8 @@ pub struct Tree(pub Vec<(String, String)>);
 
 impl Tree {
     fn read(folder: &Path, belongs: Belongs, heed: Heed<'_>) -> io::Result<Self> {
-        let entries = list(folder, belongs)?.into_iter().map(|entry| {
+        let entries = list_with(folder, belongs, heed)?;
+        let entries = entries.into_iter().map(|entry| {
             let hash = if entry.name.ends_with('/') {
                 String::new()
             } else {
@@ -338,70 +339,10 @@ pub fn print(path: &Path) -> io::Result<(String, SystemTime)> {
     Ok((hasher.finalize().to_string(), newest))
 }
 
-/// Every place outside of `inside` that this file or folder leads to, itself first and
-/// then its links by name. What is in one of these places already is left out.
-pub fn outside(path: &Path, inside: &Path) -> io::Result<Vec<PathBuf>> {
-    let mut known = HashSet::from([inside.canonicalize()?]);
-    let mut places = Vec::new();
-    for path in [path.to_owned()].into_iter().chain(links(path)?) {
-        let real = path.canonicalize().map_err(|error| named(&path, error))?;
-        if !real.ancestors().any(|place| known.contains(place)) {
-            known.insert(real.clone());
-            places.push(real);
-        }
-    }
-    Ok(places)
-}
-
 /// Whether any part of a path begins with a dot. Such files often have passwords.
 pub fn is_hidden(path: &Path) -> bool {
     let starts_with_dot = |part: Component| matches!(part, Component::Normal(name) if name.to_string_lossy().starts_with('.'));
     path.components().any(starts_with_dot)
-}
-
-/// Tools leave these behind in many projects, and nobody keeps a password in them.
-const HARMLESS: &[&str] = &[".gitkeep", ".gitignore", ".DS_Store"];
-
-/// What is hidden in a file or folder of the project, by its name or behind a link,
-/// and where that really is. A hidden folder counts as one.
-pub fn hidden(project: &Path, path: &str) -> io::Result<Vec<(String, PathBuf)>> {
-    let inside = project.canonicalize()?;
-    let full = project.join(path);
-    let mut known = HashSet::new();
-    let mut found = Vec::new();
-    let mut look = |name: String, place: &Path| -> io::Result<()> {
-        let real = place.canonicalize().map_err(|error| named(place, error))?;
-        let is_known = real.ancestors().any(|place| known.contains(place));
-        let around = |path: &Path| is_hidden(path.parent().unwrap_or(path));
-        let is_harmless = |path: &Path| {
-            let is_one = HARMLESS.iter().any(|name| path.ends_with(name));
-            real.is_file() && is_one && !around(path)
-        };
-        let is_secret = |path: &Path| is_hidden(path) && !is_harmless(path);
-        let behind = real.strip_prefix(&inside).is_ok_and(is_secret);
-        // A link with a harmless name can lead to anything.
-        let is_link = fs::symlink_metadata(place)?.is_symlink();
-        // In a complete path, only the part in the project counts.
-        let named = Path::new(&name);
-        let named = named.strip_prefix(project).unwrap_or(named);
-        let named = named.strip_prefix(&inside).unwrap_or(named);
-        let is_named = named.is_relative() && is_hidden(named) && (is_link || !is_harmless(named));
-        if !is_known && (is_named || behind) {
-            known.insert(real.clone());
-            found.push((name, real));
-        }
-        Ok(())
-    };
-    look(path.to_owned(), &full)?;
-    if full.is_dir() {
-        let folder = path.trim_end_matches('/');
-        for entry in list(&full, Belongs::ToUser)? {
-            if entry.is_link || is_hidden(Path::new(&entry.name)) {
-                look(format!("{folder}/{}", entry.name), &entry.path)?;
-            }
-        }
-    }
-    Ok(found)
 }
 
 /// Every file and folder in a folder of the user, by its name there and where it is.
@@ -488,31 +429,56 @@ fn settle_file(path: &Path) -> io::Result<()> {
 }
 
 /// Copies a file or folder. Links of the user become the file behind them.
-pub fn copy(from: &Path, to: &Path, belongs: Belongs) -> io::Result<()> {
+pub fn copy(from: &Path, to: &Path, belongs: Belongs, heed: Heed<'_>) -> io::Result<()> {
     if !fs::metadata(from)?.is_dir() {
         if let Some(folder) = to.parent() {
             fs::create_dir_all(folder)?;
         }
-        return fs::copy(from, to).map(|_| ());
+        return copy_file(from, to, heed);
     }
     fs::create_dir_all(to)?;
-    for entry in list(from, belongs)? {
+    for entry in list_with(from, belongs, heed)? {
         let to = to.join(&entry.name);
         if entry.name.ends_with('/') {
             fs::create_dir_all(to)?;
         } else {
-            copy(&entry.path, &to, belongs)?;
+            copy(&entry.path, &to, belongs, heed)?;
         }
     }
     Ok(())
 }
 
-/// Everything in a folder, sorted by name.
+/// How much of a file is copied before anyone is asked whether to go on.
+const PIECE: u64 = 64 * 1024 * 1024;
+
+fn copy_file(from: &Path, to: &Path, heed: Heed<'_>) -> io::Result<()> {
+    let found = fs::metadata(from)?;
+    heed(0)?;
+    if found.len() <= PIECE {
+        return fs::copy(from, to).map(|_| ());
+    }
+    let (mut source, mut copy) = (File::open(from)?, File::create(to)?);
+    loop {
+        let copied = io::copy(&mut io::Read::take(&mut source, PIECE), &mut copy)?;
+        if copied == 0 {
+            break;
+        }
+        heed(copied as usize)?;
+    }
+    fs::set_permissions(to, found.permissions())
+}
+
 fn list(folder: &Path, belongs: Belongs) -> io::Result<Vec<Entry>> {
+    list_with(folder, belongs, &mut |_| Ok(()))
+}
+
+/// Everything in a folder, sorted by name.
+pub(crate) fn list_with(folder: &Path, belongs: Belongs, heed: Heed<'_>) -> io::Result<Vec<Entry>> {
     let mut entries = Vec::new();
     let mut waiting = vec![(String::new(), folder.to_owned())];
     while let Some((prefix, folder)) = waiting.pop() {
         for file in fs::read_dir(&folder).map_err(|error| named(&folder, error))? {
+            heed(0)?;
             let path = file?.path();
             let refuse = |reason: &str| {
                 let shown = path.display();
@@ -617,7 +583,7 @@ pub fn inside(path: &str) -> Result<Vec<&str>, String> {
     Err(format!("`{}` {reason}", visible(path)))
 }
 
-fn named(path: &Path, error: io::Error) -> io::Error {
+pub(crate) fn named(path: &Path, error: io::Error) -> io::Error {
     io::Error::new(error.kind(), format!("{}: {error}", path.display()))
 }
 
@@ -673,5 +639,28 @@ mod tests {
         );
         assert!(size(linked.path(), &Type::Folder).is_err());
         assert!(size(&link, &Type::File(String::new())).is_err());
+    }
+
+    #[test]
+    fn copying_a_large_file_can_be_stopped() {
+        let folder = folder(&[]);
+        let from = folder.path().join("large");
+        let file = File::create(&from).expect("file");
+        file.set_len(3 * PIECE + 1)
+            .expect("a file with nothing in it");
+        let to = folder.path().join("copy");
+        copy(&from, &to, Belongs::ToUser, &mut |_| Ok(())).expect("copied");
+        assert_eq!(fs::metadata(&to).expect("there").len(), 3 * PIECE + 1);
+
+        let mut pieces = 0;
+        let stopped = copy(&from, &to, Belongs::ToUser, &mut |bytes| {
+            pieces += usize::from(bytes > 0);
+            match pieces {
+                2 => Err(io::Error::other("enough")),
+                _ => Ok(()),
+            }
+        });
+        stopped.expect_err("stopped");
+        assert_eq!(fs::metadata(&to).expect("there").len(), 2 * PIECE);
     }
 }

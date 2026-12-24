@@ -1248,7 +1248,9 @@ impl<'a> Run<'a> {
     /// The project files a command uses, such as its script.
     pub(crate) fn files_are_as_in_the_recipe(&self) -> Result<(), String> {
         if let Kind::Command(command) = &self.node.kind {
-            for (path, hash) in recipe::command_files(&self.project.folder, command)? {
+            for (path, hash) in
+                recipe::command_files(&self.project.folder, command, &mut |_| Ok(()))?
+            {
                 if self.recipe.parts().get(&format!("file {path}")) != Some(&hash) {
                     return Err(format!(
                         "`{path}` changed during the run, so the result was not saved; a step can write only to its own results"

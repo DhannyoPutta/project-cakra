@@ -16,6 +16,7 @@ use crate::problem::{Problem, line_at};
 use crate::python::{LOCK_FILE, PROJECT_FILE, same_group};
 use crate::recipe;
 use crate::remote;
+use crate::scout::Scout;
 use crate::sql;
 use crate::store::{self, ROOT};
 
@@ -66,6 +67,8 @@ pub struct Project {
     merged: Merged,
     /// Which answers each node needs to run.
     pub(crate) conditions: Conditions,
+    /// How to look around for the question that this was loaded for.
+    pub(crate) scout: Scout,
 }
 
 impl Project {
@@ -264,12 +267,21 @@ pub fn load_reading(
     replaced: &Replaced,
     reader: remote::Reader,
 ) -> Result<Project, Vec<Problem>> {
-    load_from(folder, None, replaced, reader)
+    load_from(folder, None, replaced, reader, Scout::default())
+}
+
+/// The same for an agent.
+pub(crate) fn load_for(folder: &Path, scout: Scout) -> Result<Project, Vec<Problem>> {
+    load_from(folder, None, &Replaced::new(), Brand::read, scout)
 }
 
 /// Loads a branch: the steps from `folder`, and the data from the project.
-pub(crate) fn load_branch(folder: &Path, project: &Path) -> Result<Project, Vec<Problem>> {
-    load_from(folder, Some(project), &Replaced::new(), Brand::read)
+pub(crate) fn load_branch(
+    folder: &Path,
+    project: &Path,
+    scout: Scout,
+) -> Result<Project, Vec<Problem>> {
+    load_from(folder, Some(project), &Replaced::new(), Brand::read, scout)
 }
 
 /// `project` is where the data is, if that is another folder.
@@ -278,9 +290,10 @@ fn load_from(
     project: Option<&Path>,
     replaced: &Replaced,
     reader: remote::Reader,
+    scout: Scout,
 ) -> Result<Project, Vec<Problem>> {
     let data_folder = project.unwrap_or(folder);
-    if is_link_outside(folder, FILE) {
+    if is_link_outside(folder, FILE, &scout) {
         let message = format!("this {LINK_OUTSIDE}");
         return Err(vec![Problem::new(FILE, None, message)]);
     }
@@ -310,7 +323,10 @@ fn load_from(
     let mut code = BTreeMap::new();
     let mut remote_code = BTreeMap::new();
     let mut outputs = Outputs::new();
+    let stopped = |error: std::io::Error| vec![Problem::new(FILE, None, error.to_string())];
     for node in &manifest.nodes {
+        // Each of them can need a look through a whole folder.
+        scout.go_on().map_err(stopped)?;
         if project.is_some()
             && let Some(message) = refused_name(folder, node)
         {
@@ -321,21 +337,21 @@ fn load_from(
         let (gives, path) = match &node.kind {
             Kind::Data(location) => {
                 let given = replaced.get(&node.name);
-                let kind = check_data(data_folder, node, location, given, &mut problems);
+                let kind = check_data(data_folder, node, location, given, &scout, &mut problems);
                 (single(kind), None)
             }
             Kind::Command(command) => {
                 check_command_files(folder, node, command, &mut problems);
                 if let Some(python) = &command.python {
-                    check_code_file(folder, node, &python.code, &mut problems);
-                    check_packages(folder, node, python, &mut problems);
+                    check_code_file(folder, node, &python.code, &scout, &mut problems);
+                    check_packages(folder, node, python, &scout, &mut problems);
                 }
                 (command.outputs(), None)
             }
             Kind::Remote(remote) => {
                 let path = &remote.path;
                 // Without a brand, the connection has a mistake of its own.
-                if let Some(text) = check_code_file(folder, node, path, &mut problems)
+                if let Some(text) = check_code_file(folder, node, path, &scout, &mut problems)
                     && let Some(brand) = manifest.connections.get(&remote.connection)
                     && let Some(checked) =
                         remote::check_sql(node, path, *brand, text, reader, &mut problems)
@@ -360,7 +376,7 @@ fn load_from(
         let Some(path) = path else {
             continue;
         };
-        let Some(text) = check_code_file(folder, node, path, &mut problems) else {
+        let Some(text) = check_code_file(folder, node, path, &scout, &mut problems) else {
             continue;
         };
         if let Some(checked) = check_sql(node, path, text, &parser, &mut problems) {
@@ -368,6 +384,7 @@ fn load_from(
         }
     }
 
+    scout.go_on().map_err(stopped)?;
     if project.is_some() {
         complete(&mut manifest.nodes, data_folder, &mut problems);
     }
@@ -415,13 +432,14 @@ fn load_from(
             .map(|(node, _)| node.clone())
             .collect(),
         conditions,
+        scout,
     })
 }
 
 /// What the project file says about one data node. Works even if the data is
 /// not there.
 pub fn location(folder: &Path, node: &str) -> Option<String> {
-    if is_link_outside(folder, FILE) {
+    if is_link_outside(folder, FILE, &Scout::default()) {
         return None;
     }
     let text = std::fs::read_to_string(folder.join(FILE)).ok()?;
@@ -606,6 +624,7 @@ fn check_data(
     node: &Node,
     location: &str,
     given: Option<&Given>,
+    scout: &Scout,
     problems: &mut Vec<Problem>,
 ) -> Type {
     let is_given = given.is_some();
@@ -638,6 +657,13 @@ fn check_data(
         report("file patterns are not supported yet; use the whole folder".to_owned());
     } else if !is_given && location.contains('\\') {
         report(format!("write `{location}` with `/` instead of `\\`"));
+    } else if !scout.may_look(&path, folder).unwrap_or(false) {
+        // The user is asked first, also if nothing is there. Everything but a table can
+        // be a folder.
+        return match kind.is_table() {
+            true => kind,
+            false => Type::Folder,
+        };
     } else if path.is_dir() {
         // Its own results would then count as changed data.
         let contains_project = match (path.canonicalize(), folder.canonicalize()) {
@@ -646,13 +672,13 @@ fn check_data(
         };
         if contains_project {
             report(format!("`{location}` contains the project itself"));
-        } else if leads_to_ours(folder, &path) {
+        } else if leads_to_ours(folder, &path, scout) {
             report(in_ours(location));
         }
         return Type::Folder;
     } else if !path.is_file() {
         report(format!("there is no file or folder `{location}`"));
-    } else if !is_piped && leads_to_ours(folder, &path) {
+    } else if !is_piped && leads_to_ours(folder, &path, scout) {
         report(in_ours(location));
     }
     kind
@@ -660,9 +686,10 @@ fn check_data(
 
 /// Also if only a link in a folder does. What cannot be read is a mistake of
 /// another kind, which the step reports.
-fn leads_to_ours(project: &Path, path: &Path) -> bool {
-    let links = files::links(path).unwrap_or_default();
-    let mut all = links.iter().map(PathBuf::as_path).chain([path]);
+fn leads_to_ours(project: &Path, path: &Path, scout: &Scout) -> bool {
+    let links = scout.links(path).unwrap_or_default();
+    let links = links.iter().take_while(|_| scout.go_on().is_ok());
+    let mut all = links.map(PathBuf::as_path).chain([path]);
     all.any(|path| store::is_ours(project, path).unwrap_or(false))
 }
 
@@ -702,8 +729,9 @@ const LINK_OUTSIDE: &str =
 
 /// The files that say what a project does are read before the user has agreed to
 /// anything, so they have to be in the project.
-fn is_link_outside(folder: &Path, path: &str) -> bool {
-    files::outside(&folder.join(path), folder).is_ok_and(|places| !places.is_empty())
+fn is_link_outside(folder: &Path, path: &str, scout: &Scout) -> bool {
+    let places = scout.outside(&folder.join(path), folder);
+    places.is_ok_and(|places| !places.is_empty())
 }
 
 /// Code has to live inside the project, so that a copy of the folder still works.
@@ -711,12 +739,13 @@ fn check_code_file(
     folder: &Path,
     node: &Node,
     path: &str,
+    scout: &Scout,
     problems: &mut Vec<Problem>,
 ) -> Option<String> {
     let name = &node.name;
     let message = if is_outside(path) {
         format!("node `{name}`: `{path}` must be a path inside the project, written with `/`")
-    } else if is_link_outside(folder, path) {
+    } else if is_link_outside(folder, path, scout) {
         format!("node `{name}`: `{path}` {LINK_OUTSIDE}")
     } else {
         match std::fs::read_to_string(folder.join(path)) {
@@ -732,12 +761,18 @@ fn check_code_file(
 }
 
 /// Whether the packages of a Python step are written down.
-fn check_packages(folder: &Path, node: &Node, python: &Python, problems: &mut Vec<Problem>) {
+fn check_packages(
+    folder: &Path,
+    node: &Node,
+    python: &Python,
+    scout: &Scout,
+    problems: &mut Vec<Problem>,
+) {
     let mut report = |file: &str, message: String| {
         problems.push(Problem::new(file, None, message));
     };
     let name = &node.name;
-    if is_link_outside(folder, PROJECT_FILE) {
+    if is_link_outside(folder, PROJECT_FILE, scout) {
         report(PROJECT_FILE, format!("this {LINK_OUTSIDE}"));
         return;
     }

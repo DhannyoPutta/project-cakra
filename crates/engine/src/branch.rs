@@ -30,6 +30,7 @@ use crate::project::{self, Kind, Project, Reuse};
 use crate::proposal::side::{self, Side};
 use crate::python::FOR_PYTHON;
 use crate::recipe::{self, Data};
+use crate::scout::Scout;
 use crate::store::{self, ROOT, Store, held, if_exists, refuse_link};
 
 /// Raise this when the folder of a branch looks different.
@@ -255,13 +256,18 @@ impl Branch {
     /// Loads the steps as they are in the branch now. It needs `use_logins`, as every
     /// project does.
     pub fn load(&self) -> Result<Project, Vec<Problem>> {
+        self.load_for(Scout::default())
+    }
+
+    /// The same for an agent.
+    pub(crate) fn load_for(&self, scout: Scout) -> Result<Project, Vec<Problem>> {
         let mut problems = Vec::new();
         self.find_links(&self.folder, "", &mut problems);
         if !problems.is_empty() {
             problems.sort();
             return Err(problems);
         }
-        let mut project = project::load_branch(&self.folder, &self.project)?;
+        let mut project = project::load_branch(&self.folder, &self.project, scout)?;
         for node in &mut project.nodes {
             // The saved result is the one that the user has. Asking or running
             // again would compare the steps on something else.
@@ -502,7 +508,7 @@ impl Branch {
                 return Err(could_not("that folder belongs to Cakrawala".to_owned()));
             }
             let from = project.folder.join(name);
-            let outside = files::outside(&from, &project.folder);
+            let outside = project.scout.outside(&from, &project.folder);
             if !outside
                 .map_err(|error| could_not(error.to_string()))?
                 .is_empty()
@@ -512,7 +518,7 @@ impl Branch {
                 ));
             }
             let to = self.folder.join(parts.join("/"));
-            files::copy(&from, &to, Belongs::ToUser)
+            files::copy(&from, &to, Belongs::ToUser, &mut |_| project.scout.go_on())
                 .map_err(|error| could_not(error.to_string()))?;
         }
         Ok(())
@@ -527,7 +533,7 @@ impl Branch {
             .and_then(|mark| fs::write(self.own().join(MARK), mark))
             .map_err(text)?;
 
-        let mut project = self.load().map_err(|problems| {
+        let mut project = self.load_for(from.scout.clone()).map_err(|problems| {
             let problems: Vec<String> = problems.iter().map(ToString::to_string).collect();
             problems.join("\n")
         })?;

@@ -3,7 +3,14 @@
 
 mod common;
 
-use common::agent::{Client, FAST, NEWEST, taxi, text, wallet};
+use std::fs::File;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use cakrawala_engine::approval::Approvals;
+use cakrawala_engine::branch::Branch;
+use cakrawala_engine::project;
+use common::agent::{Client, FAST, NEWEST, fill, mentions, taxi, text, wallet};
 use common::{Demo, FREE, approve, cakrawala, read, script};
 use serde_json::{Value, json};
 
@@ -172,4 +179,187 @@ fn without_rows_a_program_says_no_number_that_it_chose() {
         assert_eq!(seen.contains("57)"), is_seen, "{seen}");
         client.leave();
     }
+}
+
+/// Adds nodes to the project file of the branch `a`, next to those of the project.
+fn add_in_branch(client: &mut Client, demo: &Demo, nodes: &str) {
+    let manifest = read(&demo.folder.path().join("cakrawala.toml"));
+    write(client, "cakrawala.toml", &(manifest + nodes));
+}
+
+fn data(name: &str, place: &Path) -> String {
+    let place = json!(place.to_str().expect("text"));
+    format!("\n[nodes.{name}]\ndata = {place}\n")
+}
+
+/// A yes to a folder outside the project is about its data, and not about the passwords
+/// that lie next to it.
+#[test]
+fn a_hidden_file_in_an_approved_folder_outside_stays_hidden() {
+    // The folder itself has a hidden name, and that does not count.
+    let outside = tempfile::Builder::new()
+        .prefix(".x")
+        .tempdir()
+        .expect("folder");
+    let shared = outside.path().join("shared");
+    std::fs::create_dir_all(shared.join("deep")).expect("folders");
+    std::fs::write(shared.join("a.csv"), "id\n1\n").expect("write");
+    std::fs::write(shared.join(".gitkeep"), "").expect("write");
+    let demo = taxi();
+    add(&demo, &data("shared", &shared));
+    approve(&demo);
+    let mut client = Client::start(&demo, NEWEST);
+    client.done("start_branch", json!({"name": "a"}));
+    add_in_branch(&mut client, &demo, &data("one", &shared.join("a.csv")));
+    let rows = client.done("read_rows", json!({"branch": "a", "step": "one"}));
+    assert_eq!(rows["rows"], json!([[1]]));
+
+    let secret = shared.join("deep/.secrets/creds.csv");
+    std::fs::create_dir(shared.join("deep/.secrets")).expect("folder");
+    std::fs::write(&secret, "password\nhunter2\n").expect("write");
+    let program = "\n[nodes.told]\nrun = [\"sh\", \"-c\", \"cat $0/deep/.secrets/*\", \"{shared}\"]\n\
+                   inputs = [\"shared\"]\ngives = \"txt\"\n";
+    for (step, nodes) in [
+        ("creds", data("creds", &secret)),
+        ("told", program.to_owned()),
+    ] {
+        add_in_branch(&mut client, &demo, &nodes);
+        for (tool, arguments) in [
+            ("read_rows", json!({"branch": "a", "step": step})),
+            ("run", json!({"branch": "a"})),
+            ("preflight", json!({"branch": "a"})),
+            // The project itself has the folder too.
+            ("look", json!({})),
+        ] {
+            let refused = client.refused(tool, arguments);
+            mentions(&refused, "hidden");
+            assert!(!refused.to_string().contains("hunter2"), "{refused}");
+        }
+    }
+    client.leave();
+}
+
+/// A yes to one file does not name the hidden file next to it, but the user can say yes
+/// to exactly that.
+#[test]
+fn a_hidden_file_outside_needs_a_yes_that_names_it() {
+    let outside = tempfile::Builder::new()
+        .prefix("x")
+        .tempdir()
+        .expect("folder");
+    let (open, hidden) = (outside.path().join("a.csv"), outside.path().join(".b.csv"));
+    std::fs::write(&open, "id\n1\n").expect("write");
+    std::fs::write(&hidden, "id\n2\n").expect("write");
+    let demo = taxi();
+    add(&demo, &data("open", &open));
+    approve(&demo);
+    let mut client = Client::start(&demo, NEWEST);
+    client.done("start_branch", json!({"name": "a"}));
+    add_in_branch(&mut client, &demo, &data("other", &hidden));
+    let rows = json!({"branch": "a", "step": "other"});
+    let refused = client.refused("read_rows", rows.clone());
+    mentions(&refused, "cakrawala approve --branch a");
+    approve_branch(&demo, "a");
+    assert_eq!(client.done("read_rows", rows)["rows"], json!([[2]]));
+    client.leave();
+}
+
+/// The user says yes to all that a branch reads.
+fn approve_branch(demo: &Demo, name: &str) {
+    let own = project::load(demo.folder.path()).expect("valid");
+    let branch = Branch::open(demo.folder.path(), name).expect("a branch");
+    let branch = branch.load().expect("valid");
+    let approvals = Approvals::new(demo.home.path());
+    let news = approvals
+        .news_of_branch(&own, &branch.folder, &branch)
+        .expect("readable");
+    approvals.allow_in_branch(&branch, &news).expect("allowed");
+}
+
+/// Otherwise an agent could try any path of the user.
+#[test]
+fn a_branch_does_not_find_out_what_is_outside() {
+    let outside = tempfile::tempdir().expect("folder");
+    let place = |name: &str| outside.path().join(name);
+    std::fs::create_dir_all(place("folder/inner")).expect("folders");
+    std::fs::write(place("there.csv"), "id\n1\n").expect("write");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(place("folder/inner"), place("folder/to-my-lawyer")).expect("link");
+    let demo = taxi();
+    let mut client = Client::start(&demo, NEWEST);
+    client.done("start_branch", json!({"name": "a"}));
+    let mut answers = Vec::new();
+    for name in ["there.csv", "nothing.csv", "folder", "nothing", "folder/x"] {
+        let nodes = data("other", &place(name))
+            + "[nodes.told]\nrun = [\"cat\", \"{other}\"]\ninputs = [\"other\"]\ngives = \"txt\"\n";
+        add_in_branch(&mut client, &demo, &nodes);
+        for (tool, arguments) in [
+            ("preflight", json!({"branch": "a"})),
+            ("read_rows", json!({"branch": "a", "step": "other"})),
+            ("run", json!({"branch": "a"})),
+        ] {
+            let mut answer = client.call(tool, arguments).value;
+            mentions(&answer, "other reads a file outside the project");
+            for changes in ["run", "took", "left"] {
+                answer.as_object_mut().expect("an object").remove(changes);
+            }
+            answers.push((tool, answer.to_string()));
+        }
+    }
+    answers.sort();
+    answers.dedup();
+    assert_eq!(answers.len(), 3, "{answers:#?}");
+    client.leave();
+}
+
+/// Many data nodes can name one folder, and each check of the project looks at all of
+/// them.
+#[test]
+fn a_folder_that_many_nodes_name_is_looked_through_once() {
+    let demo = taxi();
+    std::fs::create_dir(demo.folder.path().join("many")).expect("folder");
+    for number in 0..5_000 {
+        demo.write(&format!("many/{number}"), "");
+    }
+    let mut client = Client::start(&demo, NEWEST);
+    client.done("start_branch", json!({"name": "a"}));
+    let nodes = (0..3_000).map(|n| format!("[nodes.many_{n}]\ndata = \"many\"\n"));
+    let since = Instant::now();
+    add_in_branch(&mut client, &demo, &nodes.collect::<String>());
+    // One look takes some milliseconds, and 3,000 of them most of a minute.
+    let took = since.elapsed();
+    assert!(took < Duration::from_secs(20), "{took:?}");
+    client.leave();
+}
+
+/// The file is empty, but nobody has read it soon.
+#[test]
+fn the_time_of_the_wallet_ends_every_look_at_the_files_of_a_program() {
+    let demo = taxi();
+    demo.write("large.bin", "");
+    let step =
+        "\n[nodes.told]\nrun = [\"echo\", \"hello\"]\nuses = [\"large.bin\"]\ngives = \"txt\"\n";
+    let mut client = Client::start(&demo, NEWEST);
+    client.done("start_branch", json!({"name": "a"}));
+    add_in_branch(&mut client, &demo, step);
+    write(&mut client, "large.bin", "small");
+    approve(&demo);
+    let large = demo.folder.path().join(".cakrawala/branches/a/large.bin");
+    let large = File::options().write(true).open(large).expect("a file");
+    large
+        .set_len(400_000_000_000)
+        .expect("a file with nothing in it");
+    for (tool, arguments) in [
+        ("preflight", json!({"branch": "a"})),
+        ("run", json!({"branch": "a", "wait": 60})),
+    ] {
+        let used = wallet(&demo).state().expect("a wallet").time_used;
+        fill(&demo, 20_000_000_000, used + Duration::from_secs(3));
+        let since = Instant::now();
+        let refused = client.refused(tool, arguments);
+        mentions(&refused, "used up");
+        let took = since.elapsed();
+        assert!(took < Duration::from_secs(20), "{took:?}");
+    }
+    client.leave();
 }

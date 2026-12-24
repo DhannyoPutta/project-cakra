@@ -143,7 +143,7 @@ impl Draft {
     pub(crate) fn hand_out(&self, input: &str, saved: &Path) -> io::Result<PathBuf> {
         let copy = self.copy_of(input, saved);
         if copy != saved && !copy.exists() {
-            files::copy(saved, &copy, Belongs::ToStore)?;
+            files::copy(saved, &copy, Belongs::ToStore, &mut |_| Ok(()))?;
         }
         Ok(copy)
     }

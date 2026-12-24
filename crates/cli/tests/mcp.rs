@@ -919,6 +919,7 @@ fn the_server_has_no_way_to_say_yes() {
     ];
     let behind = [
         "../engine/src/agent.rs",
+        "../engine/src/agent/hidden.rs",
         "../engine/src/agent/runs.rs",
         "../engine/src/agent/rows.rs",
         "../engine/src/agent/propose.rs",

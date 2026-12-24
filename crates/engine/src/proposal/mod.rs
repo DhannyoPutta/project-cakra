@@ -276,7 +276,8 @@ impl Proposal {
             };
             let copy = tempfile::tempdir()?;
             let to = copy.path().join(FILES);
-            if if_exists(files::copy(&folder.join(FILES), &to, Belongs::ToUser))?.is_none() {
+            let from = folder.join(FILES);
+            if if_exists(files::copy(&from, &to, Belongs::ToUser, &mut |_| Ok(())))?.is_none() {
                 continue;
             }
             let there = Branch::copy_at(&to, project_folder)?.load();

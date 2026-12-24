@@ -147,6 +147,21 @@ impl From<Refusal> for NoRun {
     }
 }
 
+impl NoRun {
+    /// Whoever looks at something that stopped halfway finds mistakes that are none. The
+    /// wallet can end the question in the same way as the one who asked.
+    fn unless_stopped(self, stop: &AtomicBool, ended: &Mutex<Option<Refused>>) -> Self {
+        let is_doubtful = matches!(
+            self,
+            Self::Stopped | Self::Because(_) | Self::Mistakes(_) | Self::NeedsUser(_)
+        );
+        match is_doubtful && stop.load(Ordering::Relaxed) {
+            true => lock(ended).clone().map_or(Self::Stopped, Self::Unpaid),
+            false => self,
+        }
+    }
+}
+
 impl Runs {
     pub fn find(&self, name: &str) -> Option<Arc<Run>> {
         let known = lock(&self.all);
@@ -333,7 +348,9 @@ impl Asking {
     pub fn run(self, branch: Branch, targets: Vec<String>) -> Result<Arc<Run>, NoRun> {
         let still = branch.start_run().map_err(NoRun::Because)?;
         // From here on, its files are those that will run.
-        let mut project = self.load(&branch).map_err(NoRun::Mistakes)?;
+        let mut project = self.load(&branch).map_err(|mistakes| {
+            NoRun::Mistakes(mistakes).unless_stopped(&self.stop, &self.ended)
+        })?;
         for target in &targets {
             let mut steps = project.nodes.iter();
             let is_step =
@@ -354,6 +371,7 @@ impl Asking {
             .add(&branch_name(&branch), Arc::clone(&self.stop))
             .map_err(NoRun::Because)?;
         let its_run = Arc::clone(&run);
+        let ended = Arc::clone(&self.ended);
         let agent = Arc::clone(&self.agent);
         thread::spawn(move || {
             let work = Work {
@@ -369,6 +387,7 @@ impl Asking {
                 let reason = "Cakrawala itself made a mistake here".to_owned();
                 Err(NoRun::Because(reason))
             });
+            let ending = ending.map_err(|why| why.unless_stopped(&run.stop, &ended));
             // Before anyone hears about the end, because then the files can change.
             let _ = work.store.sweep(in_use);
             drop(still);
@@ -388,11 +407,6 @@ impl Work<'_> {
         let agent = self.agent;
         let unclear = |error: io::Error| NoRun::Because(error.to_string());
         let ended = Arc::clone(&asking.ended);
-        // The wallet can end the question in the same way as the one who asked.
-        let stopped = || match lock(&ended).clone() {
-            Some(refused) => NoRun::Unpaid(refused),
-            None => NoRun::Stopped,
-        };
         let own = asking.project().map_err(|_| {
             NoRun::Because("the project itself has a mistake, and not the branch".to_owned())
         })?;
@@ -424,7 +438,7 @@ impl Work<'_> {
         let stop = &*run.stop;
         let data = Data::look(self.project, &self.store, &agent.engine, &approved, stop);
         if stop.load(Ordering::Relaxed) {
-            return Err(stopped());
+            return Err(NoRun::Stopped);
         }
         let plan = Plan::new(self.project, &data, self.targets);
         let mut ledger = Ledger::open(&self.store).map_err(unclear)?;
@@ -453,10 +467,7 @@ impl Work<'_> {
             ended_by,
             ended_at,
             ..
-        } = paid.map_err(|refusal| match refusal {
-            Refusal::Stopped => stopped(),
-            other => other.into(),
-        })?;
+        } = paid?;
         let was_stopped = ended_by.is_none() && stop.load(Ordering::Relaxed);
         let ended_by = ended_by.or_else(|| lock(&ended).clone().filter(|_| was_stopped));
         Ok(Ending::Ran {
