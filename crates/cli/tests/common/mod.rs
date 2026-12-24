@@ -262,10 +262,13 @@ pub fn answering_with(
 ) -> (Option<i32>, String, usize) {
     use std::io::Read;
 
+    use nix::fcntl::{FcntlArg, FdFlag, fcntl};
     use nix::sys::signal::{Signal, kill};
     use nix::unistd::Pid;
 
     let pair = nix::pty::openpty(None, None).expect("a terminal");
+    // The program would keep its own terminal open otherwise, also after a test was ended.
+    fcntl(&pair.master, FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC)).expect("a terminal");
     let mut child = command
         .env("TERM", "xterm-256color")
         .env_remove("NO_COLOR")
