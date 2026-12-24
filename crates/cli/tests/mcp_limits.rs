@@ -84,8 +84,10 @@ fn it_does_not_go_over_the_same_limit_twice() {
     assert_eq!(held["state"], "not run");
     assert_eq!(held["why"], why);
     mentions(&held["do"], "make by_zone lighter");
-    let now = wallet(&demo).state().expect("a wallet").data_used;
-    assert_eq!(now, used);
+    let now = wallet(&demo).state().expect("a wallet");
+    assert_eq!(now.data_used, used);
+    let message = "by_zone would go over the same limit again, so it did not start";
+    assert_eq!(now.runs[0].message, message);
 
     // Only the user can change that, and it counts at once.
     demo.set("limits = { time = \"4 s\" }\n");

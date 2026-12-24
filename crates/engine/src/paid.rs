@@ -14,7 +14,7 @@ use crate::again::Again;
 use crate::approval::Approved;
 use crate::complexity::{Growth, Open};
 use crate::database::limits::size_in_words;
-use crate::flow::{self, End, Event, Plan, Report};
+use crate::flow::{self, End, Event, NotRun, Plan, Report};
 use crate::ledger::{Ledger, Outcome};
 use crate::preflight::{self, Before, Lessons, Now, Preflight, Unknown};
 use crate::project::{Kind, Node, Project};
@@ -539,12 +539,21 @@ fn outcome(
         .filter(is_failed)
         .map(|(step, _)| &step[..])
         .collect();
-    if let [step] = failed[..]
-        && let Some(End::Over(_, went)) = report.ends.get(step)
-    {
-        let how = went.over.to_string();
-        let how = how.trim_start_matches("it ").trim_end_matches('.');
-        return (Outcome::Failed, format!("{step} {how}"));
+    if let [step] = failed[..] {
+        let why = match report.ends.get(step) {
+            Some(End::Over(_, went)) => {
+                let how = went.over.to_string();
+                let how = how.trim_start_matches("it ").trim_end_matches('.');
+                Some(format!("{step} {how}"))
+            }
+            Some(End::NotRun(NotRun::OverAgain { .. })) => Some(format!(
+                "{step} would go over the same limit again, so it did not start"
+            )),
+            _ => None,
+        };
+        if let Some(why) = why {
+            return (Outcome::Failed, why);
+        }
     }
     match failed.is_empty() {
         true => (Outcome::Done, String::new()),
