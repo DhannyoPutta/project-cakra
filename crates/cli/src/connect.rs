@@ -200,6 +200,14 @@ struct Connect<'a> {
     open: Open<'a>,
 }
 
+/// What to do about a login that is there already.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Change {
+    Nothing,
+    Login,
+    Limits,
+}
+
 /// What was answered so far. After a mistake, these are offered again.
 #[derive(Clone, Default)]
 struct Draft {
@@ -240,19 +248,26 @@ impl Connect<'_> {
             .map_err(|error| error.to_string())?;
 
         person.tell(&format!(
-            "\n{} needs a {} database that it calls {}.\n\n",
+            "\n{} needs a {} database that it calls {}.\n",
             TO.bold(visible(self.project)),
             self.brand,
             TO.bold(visible(self.name))
         ));
-        let as_it_is = match &saved {
-            Some(login) => self.keep(person, login)?,
-            None => false,
+        let change = match &saved {
+            Some(login) => self.what_to_change(person, login)?,
+            None => {
+                person.tell("\n");
+                Change::Login
+            }
         };
         // What reaches another kind of database is of no use here.
         let old = saved.as_ref().filter(|login| login.brand == self.brand);
-        let mut login = match old {
-            Some(login) if as_it_is => login.clone(),
+        let limits = match (old, change) {
+            (Some(login), Change::Limits) => Some(self.new_limits(person, login.limits)?),
+            (old, _) => old.map(|login| login.limits),
+        };
+        let mut login = match (old, change) {
+            (Some(login), Change::Nothing | Change::Limits) => login.clone(),
             _ => self.fill_in(person, old.map(Draft::new).unwrap_or_default(), old)?,
         };
         while let Err(reason) = self.try_out(person, &login) {
@@ -267,7 +282,10 @@ impl Connect<'_> {
             login = self.fill_in(person, Draft::new(&login), old)?;
         }
 
-        login.limits = self.limits(person, login.limits)?;
+        login.limits = match limits {
+            Some(limits) => limits,
+            None => self.limits(person, login.limits)?,
+        };
         if saved.as_ref() != Some(&login) {
             self.logins
                 .set(self.name, &login)
@@ -281,9 +299,9 @@ impl Connect<'_> {
         Ok(())
     }
 
-    /// Whether to use a login that is there already.
-    fn keep(&self, person: &mut dyn Person, login: &Login) -> Result<bool, String> {
-        person.tell("There is a login with that name on this computer already:\n\n");
+    /// Shows a login that is there already.
+    fn what_to_change(&self, person: &mut dyn Person, login: &Login) -> Result<Change, String> {
+        person.tell("You have a login with that name already:\n\n");
         for (question, value) in [
             ("Address", &login.address),
             ("Database", &login.database),
@@ -300,17 +318,58 @@ impl Connect<'_> {
                 self.brand
             ));
             return match yes_or_no(person, "Enter a new one?", false)? {
-                true => Ok(false),
+                true => {
+                    person.tell("\n");
+                    Ok(Change::Login)
+                }
                 false => Err("Nothing was changed.".to_owned()),
             };
         }
-        person.tell("\n");
-        let keep = yes_or_no(person, "Use it as it is?", true)?;
-        if !keep {
+        let Limits { time, read, result } = login.limits;
+        let read = match self.brand.can_limit_reading() {
+            true => format!("{} for each step", size_in_words(read)),
+            false => TO
+                .grey(format!("no limit, {} cannot stop at one", self.brand))
+                .to_string(),
+        };
+        person.tell(&format!(
+            "\n  time       {} for each step\n  result     {} for each step\n  data read  {read}\n\n",
+            time_in_words(time),
+            size_in_words(result)
+        ));
+        let change = loop {
+            person.tell(&format!(
+                "{} keeps it, {} changes the login, {} changes the limits: ",
+                TO.bold("Enter"),
+                TO.bold("l"),
+                TO.bold("m")
+            ));
+            match &heard(person.answer())?.trim().to_lowercase()[..] {
+                "" => break Change::Nothing,
+                "l" => break Change::Login,
+                "m" => break Change::Limits,
+                _ => {}
+            }
+        };
+        if change == Change::Login {
             person.tell(&format!("\n{}\n", TO.grey(new)));
         }
         person.tell("\n");
-        Ok(keep)
+        Ok(change)
+    }
+
+    /// Asks for each limit, with the one from before to choose.
+    fn new_limits(&self, person: &mut dyn Person, old: Limits) -> Result<Limits, String> {
+        let limits = Limits {
+            time: until_right(person, "Time", &time_in_words(old.time), time)?,
+            read: match self.brand.can_limit_reading() {
+                true => until_right(person, "Data read", &size_in_words(old.read), size)?,
+                false => old.read,
+            },
+            result: until_right(person, "Result", &size_in_words(old.result), size)?,
+        };
+        person.tell("\n");
+        Ok(limits)
     }
 
     /// Asks for everything but the limits, which stay as they were saved.
@@ -429,14 +488,7 @@ impl Connect<'_> {
             return Ok(old);
         }
         person.tell("\n");
-        Ok(Limits {
-            time: until_right(person, "Time", &longest, time)?,
-            read: match self.brand.can_limit_reading() {
-                true => until_right(person, "Data read", &read, size)?,
-                false => old.read,
-            },
-            result: until_right(person, "Result", &result, size)?,
-        })
+        self.new_limits(person, old)
     }
 }
 
@@ -786,25 +838,65 @@ mod tests {
         let home = tempfile::tempdir().expect("folder");
         let logins = Logins::new(home.path());
         logins.set("shop", &login("sari")).expect("saved");
-        let answers = ["", "n", "", "2 TB", ""];
+        let answers = ["y", "m", "", "2 TB", ""];
         let ended = ask(home.path(), Brand::ClickHouse, Some(false), &answers);
         assert_eq!(ended.result, Ok(()));
         let start = "\n\
              targets needs a ClickHouse database that it calls shop.\n\
-             \n\
-             There is a login with that name on this computer already:\n\
+             You have a login with that name already:\n\
              \n\
              \x20 Address    https://db.example.com:8443\n\
              \x20 Database   shop\n\
              \x20 User       sari\n\
              \n\
-             Use it as it is? [Y/n] <>\n\
+             \x20 time       10 minutes for each step\n\
+             \x20 result     10 GB for each step\n\
+             \x20 data read  100 GB for each step\n\
+             \n\
+             Enter keeps it, l changes the login, m changes the limits: <y>\n\
+             Enter keeps it, l changes the login, m changes the limits: <m>\n\
+             \n\
+             \x20 Time       [10 minutes] <>\n\
+             \x20 Data read  [100 GB] <2 TB>\n\
+             \x20 Result     [10 GB] <>\n\
              \n\
              \x20 ✓ reached";
         assert!(ended.screen.starts_with(start), "{}", ended.screen);
         let mut expected = login("sari");
         expected.limits.read = 2_000_000_000_000;
         assert_eq!(logins.get("shop").expect("a login"), expected);
+        assert!(!ended.screen.contains("Keep these limits?"));
+        // Enter changes nothing, and nothing else is asked.
+        let ended = ask(home.path(), Brand::ClickHouse, Some(false), &[""]);
+        assert_eq!(ended.result, Ok(()));
+        assert_eq!(logins.get("shop").expect("a login"), expected);
+        // Another login keeps the limits.
+        let answers = ["l", "", "", "ali", "hunter2"];
+        let ended = ask(home.path(), Brand::ClickHouse, Some(false), &answers);
+        assert_eq!(ended.result, Ok(()));
+        expected.user = "ali".to_owned();
+        assert_eq!(logins.get("shop").expect("a login"), expected);
+    }
+
+    /// Changing the limits of a login that does not work any more.
+    #[test]
+    fn new_limits_survive_a_wrong_password() {
+        let home = tempfile::tempdir().expect("folder");
+        let logins = Logins::new(home.path());
+        let mut saved = login("sari");
+        saved.brand = Brand::Postgres;
+        saved.address = "db.example.com:5432".to_owned();
+        saved.password = Password::new("old");
+        logins.set("shop", &saved).expect("saved");
+        let answers = ["m", "1 hour", "", "", "", "", "hunter2"];
+        let ended = ask(home.path(), Brand::Postgres, Some(false), &answers);
+        assert_eq!(ended.result, Ok(()), "{}", ended.screen);
+        let expected = "  data read  no limit, PostgreSQL cannot stop at one\n";
+        assert!(ended.screen.contains(expected), "{}", ended.screen);
+        assert!(!ended.screen.contains("Data read"), "{}", ended.screen);
+        let now = logins.get("shop").expect("a login");
+        assert_eq!(now.limits.time, Duration::from_secs(3600));
+        assert_eq!(now.password, Password::new("hunter2"));
     }
 
     #[test]
@@ -818,10 +910,10 @@ mod tests {
             let logins = Logins::new(home.path());
             logins.set("shop", &login("sari")).expect("saved");
             // Without the offer, this is an empty password and does not work.
-            let answers = ["n", address, "", user, "", ""];
+            let answers = ["l", address, "", user, ""];
             let ended = ask(home.path(), Brand::ClickHouse, Some(false), &answers);
             assert_eq!(ended.result.is_ok(), is_offered, "{}", ended.screen);
-            assert_eq!(ended.screen.contains("Enter keeps"), is_offered);
+            assert_eq!(ended.screen.contains("Enter keeps the last"), is_offered);
             let old = Password::new("hunter2");
             assert_eq!(ended.tried[0].password == old, is_offered);
             assert_eq!(logins.get("shop").expect("a login"), login("sari"));
