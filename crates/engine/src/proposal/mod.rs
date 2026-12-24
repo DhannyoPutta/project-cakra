@@ -52,7 +52,7 @@ use taking::{Note, Planned};
 
 /// Raise this when `proposal.json` or the folder looks different. Older ones are gone
 /// then.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 const PROPOSALS: &str = "proposals";
 const FILES: &str = "files";
@@ -106,6 +106,8 @@ struct About {
     /// Seconds since 1970.
     made: u64,
     base: Start,
+    /// The steps that the user took of this branch since.
+    taken: BTreeSet<String>,
     /// The project when this was proposed. The results are about this one.
     own: Side,
     /// How its data looked then, see `looks`.
@@ -242,6 +244,7 @@ impl Frozen {
             why: new.why.to_owned(),
             made: since.unwrap_or_default().as_secs(),
             base: new.base,
+            taken: BTreeSet::new(),
             own: new.own,
             data: new.data,
             there: new.there,
@@ -437,6 +440,7 @@ impl Proposal {
         // Otherwise it would say that the user changed what was just taken.
         if now.base.id == merged.id {
             now.base.side = now.base.side.with(&merged.there, &merged.taken);
+            now.taken.extend(merged.taken.iter().cloned());
             let about = self.folder.join(ABOUT);
             let mut file = tempfile::NamedTempFile::new_in(&self.folder)?;
             serde_json::to_writer(&mut file, &now)?;
@@ -491,7 +495,12 @@ impl Against<'_> {
     pub fn since(&self) -> Since {
         let open = self.about.there.changed(&self.now);
         let changed = self.now.changed(&self.about.own).into_iter();
-        let (open, taken): (Vec<_>, Vec<_>) = changed.partition(|step| open.contains(step));
+        let (open, same): (Vec<_>, Vec<_>) = changed.partition(|step| open.contains(step));
+        // Of the other steps, the user only undid an own change.
+        let proposed = self.about.there.changed(&self.about.base.side);
+        let can_be_taken =
+            |step: &String| proposed.contains(step) || self.about.taken.contains(step);
+        let (taken, undone): (Vec<_>, Vec<_>) = same.into_iter().partition(can_be_taken);
         let sides = [&self.about.own, &self.about.there];
         // The start only gets steps that were taken. Whoever put back an own change finds
         // the old start, but then the agent had made the same change.
@@ -500,9 +509,11 @@ impl Against<'_> {
             !self.now.changed(&self.about.base.side).contains(step) && is_other(&self.about.there)
         };
         let (taken_older, open): (Vec<_>, Vec<_>) = open.into_iter().partition(is_older);
-        let (partly, by_user) = open
+        let (partly, mut by_user): (Vec<_>, Vec<_>) = open
             .into_iter()
             .partition(|step| self.now.is_a_mix_of(sides, step));
+        by_user.extend(undone);
+        by_user.sort();
         let looks = looks(self.own).into_iter();
         let other = looks.filter(|(name, look)| {
             let before = self.about.data.get(name);

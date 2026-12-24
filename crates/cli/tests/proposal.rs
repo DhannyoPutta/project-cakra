@@ -1012,6 +1012,21 @@ fn a_proposal_that_was_taken_only_in_part_is_said() {
     }
 }
 
+/// The agent never touched that step, so nobody can have taken it.
+#[test]
+fn a_change_that_the_user_undoes_was_not_taken() {
+    let demo = demo();
+    let mut client = Client::start(&demo, NEWEST);
+    client.done("start_branch", json!({"name": "faster"}));
+    demo.write("nodes/dearest.sql", "SELECT 1 AS fare FROM long_trips\n");
+    write(&mut client, "nodes/by_zone.sql", OTHER);
+    propose(&mut client);
+    demo.write("nodes/dearest.sql", DEAREST);
+    let screen = shown(&demo);
+    assert!(screen.contains("You changed dearest since."), "{screen}");
+    assert!(!screen.contains("You took"), "{screen}");
+}
+
 /// Such as `Taking faster did not get to its end: a changed, but not b.`
 fn warning(demo: &Demo, name: &str, changed: &str, open: &str) -> String {
     let before = demo.folder.path().join(".cakrawala/before");
