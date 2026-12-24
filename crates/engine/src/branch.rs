@@ -7,7 +7,8 @@
 //!   project
 //! - `.cakrawala/` inside of that has the keys, logs and ledger of the branch, the
 //!   names of the Python packages it uses, `branch.json` with the version of all
-//!   this, `base.json` with what the project was when the branch began,
+//!   this, `base.json` with a number of its own and what the project was when the branch
+//!   began, or what it was then with everything that the user took since,
 //!   `writing.lock`, so that nobody writes files while the branch runs, and
 //!   `running.lock`, so that an agent runs it only once at a time
 
@@ -21,6 +22,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::approval::visible;
+use crate::binding;
 use crate::files::{self, Belongs};
 use crate::for_each;
 use crate::ledger::Ledger;
@@ -34,7 +36,7 @@ use crate::scout::Scout;
 use crate::store::{self, ROOT, Store, held, if_exists, refuse_link};
 
 /// Raise this when the folder of a branch looks different.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 const BRANCHES: &str = "branches";
 const MARK: &str = "branch.json";
@@ -69,6 +71,15 @@ const LONGEST_NAME: usize = 40;
 #[derive(Serialize, Deserialize)]
 struct Mark {
     version: u32,
+}
+
+/// What `BASE` contains.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Start {
+    /// Another one for each branch, also for a later one with the same name.
+    pub id: String,
+    /// The project when the branch began, with what the user took of it since.
+    pub side: Side,
 }
 
 #[derive(Debug)]
@@ -208,23 +219,30 @@ impl Branch {
         })
     }
 
-    /// What the project was when the branch began.
-    pub(crate) fn base(&self) -> Result<Side, String> {
+    /// From what the branch goes on.
+    pub(crate) fn base(&self) -> Result<Start, String> {
         let path = self.own().join(BASE);
         let text = refuse_link(&path).and_then(|()| fs::read(path));
         text.and_then(|text| Ok(serde_json::from_slice(&text)?))
             .map_err(|error| format!("could not read from what the branch began: {error}"))
     }
 
-    /// Lets the branch go on from `now`, after the user took a part of it. Does nothing if
-    /// it did not begin with `before`, because then it is another one with the same name.
-    pub(crate) fn begin_again(&self, before: &Side, now: &Side) -> Result<(), String> {
-        if self.base()? != *before {
+    /// Lets the branch go on from what the user took: these steps, as they are in `there`.
+    /// Does nothing if they are from a branch with another `id` and the same name.
+    pub(crate) fn begin_again(
+        &self,
+        id: &str,
+        there: &Side,
+        taken: &BTreeSet<String>,
+    ) -> Result<(), String> {
+        let mut base = self.base()?;
+        if base.id != id {
             return Ok(());
         }
+        base.side = base.side.with(there, taken);
         let text = |error: io::Error| error.to_string();
         let mut file = tempfile::NamedTempFile::new_in(self.own()).map_err(text)?;
-        let base = serde_json::to_vec(now).map_err(io::Error::from);
+        let base = serde_json::to_vec(&base).map_err(io::Error::from);
         base.and_then(|base| file.write_all(&base)).map_err(text)?;
         let done = file.persist(self.own().join(BASE));
         done.map(|_| ()).map_err(|error| text(error.error))
@@ -537,7 +555,11 @@ impl Branch {
             let problems: Vec<String> = problems.iter().map(ToString::to_string).collect();
             problems.join("\n")
         })?;
-        let base = serde_json::to_vec(&Side::read(&project)?).map_err(io::Error::from);
+        let base = Start {
+            id: binding::random(),
+            side: Side::read(&project)?,
+        };
+        let base = serde_json::to_vec(&base).map_err(io::Error::from);
         base.and_then(|base| fs::write(self.own().join(BASE), base))
             .map_err(text)?;
         // Without them, nobody knows the keys of what came from a database.

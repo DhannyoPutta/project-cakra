@@ -68,6 +68,10 @@ impl super::Asking {
             let problems: Vec<String> = problems.iter().map(ToString::to_string).collect();
             problems.join("\n")
         })?;
+        let (store, own_store) = (branch.store(), Store::new(&own.folder));
+        // Nothing may be deleted while it is compared, and the user cannot take an earlier
+        // one before this one is there.
+        let _in_use = in_use(&own_store)?;
         let mut frozen = {
             let still = branch.keep_still().map_err(because)?;
             let _still = still.ok_or_else(|| {
@@ -80,11 +84,11 @@ impl super::Asking {
         let there = agent.access_of_branch(own, branch, &frozen.project)?;
         let (base, own_side) = (branch.base()?, Side::read(own)?);
         let side = Side::read(&frozen.project)?;
-        let changed = side.changed(&base);
+        let changed = side.changed(&base.side);
         if changed.is_empty() {
             return Err(NoProposal::NoChange);
         }
-        let conflict = side.conflict(&base, &own_side, own, &changed);
+        let conflict = side.conflict(&base.side, &own_side, own, &changed);
         match conflict.map_err(because)? {
             None => {}
             Some(Conflict::Changed { step, file }) => {
@@ -100,9 +104,6 @@ impl super::Asking {
         let Some(approved) = there.approved.as_ref().filter(|_| there.compare) else {
             return Err(NoProposal::NeedsUser(there.needs));
         };
-        let (store, own_store) = (branch.store(), Store::new(&own.folder));
-        // Nothing may be deleted while it is compared.
-        let _in_use = in_use(&own_store)?;
         let limits = agent
             .limits(&own.folder)
             .map_err(|need| NoProposal::NeedsUser(vec![need]))?;
@@ -134,7 +135,7 @@ impl super::Asking {
                 side: &side,
                 columns: columns(&frozen.project, &now),
             },
-            &base,
+            &base.side,
             &Comparing {
                 store: &store,
                 engine,

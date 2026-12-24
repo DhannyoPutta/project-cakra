@@ -4,7 +4,7 @@
 //!
 //! - `files/` has the branch as it was then. Nothing that happens to the branch later
 //!   changes what the user sees and takes.
-//! - `proposal.json` has the rest: what the project was when the branch began, what it
+//! - `proposal.json` has the rest: from what the branch went on, what the project
 //!   was when this was proposed, how the results differ, and the words of the agent.
 //!
 //! An agent can propose the same branch again at any time, also while the user reads. So
@@ -28,7 +28,7 @@ use tempfile::TempDir;
 
 use crate::approval::visible;
 use crate::binding;
-use crate::branch::{Branch, check_name};
+use crate::branch::{Branch, Start, check_name};
 use crate::changes::{Change, name_of_file};
 use crate::complexity::{Grade, Growth};
 use crate::files::{self, Belongs};
@@ -103,7 +103,7 @@ struct About {
     why: String,
     /// Seconds since 1970.
     made: u64,
-    base: Side,
+    base: Start,
     /// The project when this was proposed. The results are about this one.
     own: Side,
     /// How its data looked then, see `looks`.
@@ -115,13 +115,26 @@ struct About {
     now: Price,
 }
 
+impl About {
+    /// What is in the folder of a proposal, also as text. Nothing if it is from another
+    /// version, or from a project that was in the same place before.
+    fn read(folder: &Path, project_folder: &Path) -> io::Result<Option<(Self, Vec<u8>)>> {
+        let Some(text) = if_exists(fs::read(folder.join(ABOUT)))? else {
+            return Ok(None);
+        };
+        let about = serde_json::from_slice::<Self>(&text).ok();
+        let code = binding::code(project_folder)?;
+        let about = about.filter(|about| about.version == VERSION);
+        let about = about.filter(|about| Some(&about.code) == code.as_ref());
+        Ok(about.map(|about| (about, text)))
+    }
+}
+
 #[derive(Debug)]
 pub struct Proposal {
     pub name: String,
     folder: PathBuf,
     about: About,
-    /// The text of `about`, to find out whether it is still this one.
-    text: Vec<u8>,
     /// Goes away with it.
     copy: TempDir,
     there: Result<Project, Refused>,
@@ -131,7 +144,7 @@ pub struct Proposal {
 pub(crate) struct New<'a> {
     pub name: &'a str,
     pub why: &'a str,
-    pub base: Side,
+    pub base: Start,
     pub own: Side,
     pub data: BTreeMap<String, String>,
     pub there: Side,
@@ -229,6 +242,8 @@ fn list(problems: &[Problem]) -> String {
 pub struct Since {
     /// Now as the agent proposed them.
     pub taken: Vec<String>,
+    /// Now as the agent proposed them earlier, and it has something newer here.
+    pub taken_older: Vec<String>,
     pub by_user: Vec<String>,
     /// Some of it as the agent proposed it, and the rest as before. That is what an
     /// interrupted one leaves behind.
@@ -276,13 +291,7 @@ impl Proposal {
         let folder = folder_of(home, project_folder)?.join(name);
         // The agent can put another one in its place while this is read.
         for _ in 0..5 {
-            let Some(text) = if_exists(fs::read(folder.join(ABOUT)))? else {
-                return Ok(None);
-            };
-            let about = serde_json::from_slice::<About>(&text).ok();
-            let code = binding::code(project_folder)?;
-            let about = about.filter(|about| about.version == VERSION);
-            let Some(about) = about.filter(|about| Some(&about.code) == code.as_ref()) else {
+            let Some((about, text)) = About::read(&folder, project_folder)? else {
                 return Ok(None);
             };
             let copy = tempfile::tempdir()?;
@@ -302,7 +311,6 @@ impl Proposal {
                     name: name.to_owned(),
                     folder,
                     about,
-                    text,
                     copy,
                     there: there.map_err(Refused::Mistakes),
                 }));
@@ -348,25 +356,30 @@ impl Proposal {
         })
     }
 
-    /// Deletes it, because all of it was taken with `merged`. The branch stays. Says `false`
-    /// if the agent proposed something else in the meantime, which stays too.
-    pub fn delete(self, home: &Path, own: &Project, merged: &Merged) -> io::Result<bool> {
-        let about = self.folder.join(ABOUT);
-        if if_exists(fs::read(&about))?.is_none_or(|text| text == self.text) {
-            return store::remove(&self.folder).map(|()| true);
+    /// Call this after `merged` was taken. A proposal of which nothing is left goes away, and
+    /// otherwise it goes on from what the project is now. Returns whether the agent has
+    /// proposed something else in the meantime, which stays and goes on in the same way.
+    pub fn settle(self, own: &Project, merged: &Merged, is_all: bool) -> io::Result<bool> {
+        let Some((mut now, text)) = About::read(&self.folder, &own.folder)? else {
+            return Ok(false);
+        };
+        // Everything but its start, which changes when a part is taken.
+        let known = |about: &About| (about.made, about.why.clone(), about.there.clone());
+        let is_other = known(&now) != known(&self.about);
+        if is_all && !is_other {
+            return store::remove(&self.folder).map(|()| false);
         }
-        // Otherwise that one would say that the user changed what was just taken.
-        if let Some(mut other) = Self::open(home, &own.folder, &self.name)?
-            && other.about.base == merged.began
-        {
-            other.about.base = merged.begins.clone();
+        // Otherwise it would say that the user changed what was just taken.
+        if now.base.id == merged.id {
+            now.base.side = now.base.side.with(&merged.there, &merged.taken);
+            let about = self.folder.join(ABOUT);
             let mut file = tempfile::NamedTempFile::new_in(&self.folder)?;
-            serde_json::to_writer(&mut file, &other.about)?;
-            if fs::read(&about)? == other.text {
+            serde_json::to_writer(&mut file, &now)?;
+            if fs::read(&about)? == text {
                 file.persist(about).map_err(|error| error.error)?;
             }
         }
-        Ok(false)
+        Ok(is_other)
     }
 }
 
@@ -384,7 +397,7 @@ impl Against<'_> {
     pub fn steps(&self) -> Vec<String> {
         let side = &self.about.there;
         // Those that are taken already are as in the project.
-        let mut changed = side.changed(&self.about.base);
+        let mut changed = side.changed(&self.about.base.side);
         let open = side.changed(&self.now);
         changed.retain(|name| open.contains(name));
         let nodes = self.there.nodes.iter().chain(&self.own.nodes);
@@ -409,6 +422,13 @@ impl Against<'_> {
         let changed = self.now.changed(&self.about.own).into_iter();
         let (open, taken): (Vec<_>, Vec<_>) = changed.partition(|step| open.contains(step));
         let sides = [&self.about.own, &self.about.there];
+        // The start only gets steps that were taken. Whoever put back an own change finds
+        // the old start, but then the agent had made the same change.
+        let is_older = |step: &String| {
+            let is_other = |side: &Side| side.changed(&self.about.own).contains(step);
+            !self.now.changed(&self.about.base.side).contains(step) && is_other(&self.about.there)
+        };
+        let (taken_older, open): (Vec<_>, Vec<_>) = open.into_iter().partition(is_older);
         let (partly, by_user) = open
             .into_iter()
             .partition(|step| self.now.is_a_mix_of(sides, step));
@@ -419,6 +439,7 @@ impl Against<'_> {
         });
         Since {
             taken,
+            taken_older,
             by_user,
             partly,
             data: other.map(|(name, _)| name).collect(),
@@ -429,7 +450,7 @@ impl Against<'_> {
     /// another one needs them: first that one, then what it needs.
     pub fn with(&self, steps: &[String]) -> Result<(Merged, Vec<(String, String)>), Refused> {
         let (there, side, own) = (self.there, &self.about.there, self.own);
-        let base = &self.about.base;
+        let base = &self.about.base.side;
         let mut taken: BTreeSet<String> = steps.iter().cloned().collect();
         let mut along = Vec::new();
         loop {
@@ -512,8 +533,9 @@ impl Against<'_> {
                     .map(|file| name_of_file(&visible(file)))
                     .collect()
             },
-            began: base.clone(),
-            begins: base.with(side, &taken),
+            id: self.about.base.id.clone(),
+            there: side.clone(),
+            taken,
             edits,
         };
         Ok((merged, along))
@@ -529,9 +551,11 @@ pub struct Merged {
     /// Files of the user in a folder that one of the steps uses, ready to be shown. The
     /// proposal does not have them, so nobody knows what the step does with them.
     pub stay: Vec<String>,
-    /// From what the branch began, and from what it goes on after this is taken.
-    began: Side,
-    begins: Side,
+    /// Of the branch that this comes from.
+    id: String,
+    /// The proposal, and the steps of it that are here.
+    there: Side,
+    taken: BTreeSet<String>,
     edits: Vec<Edit>,
 }
 
@@ -662,7 +686,7 @@ impl Merged {
         let _ = store::remove(&store.root().join(TAKING));
         // The agent can go on in the same branch. If this fails, it needs a new one.
         if let Ok(branch) = Branch::open(&own.folder, name) {
-            let _ = branch.begin_again(&self.began, &self.begins);
+            let _ = branch.begin_again(&self.id, &self.there, &self.taken);
         }
         let names = self.edits.iter().map(|edit| edit.path.clone());
         Ok((names.collect(), before))

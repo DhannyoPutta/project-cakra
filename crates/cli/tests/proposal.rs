@@ -1114,6 +1114,105 @@ mod in_a_terminal {
         mentions(&refused, "the user changed `nodes/by_zone.sql`");
     }
 
+    const TOP: &str = "SELECT max(fare) AS top FROM long_trips\n";
+
+    /// After each part, the agent goes on from what the user has then.
+    #[test]
+    fn a_branch_goes_on_after_two_parts_of_it_were_taken() {
+        let demo = demo();
+        let files_ = [("nodes/by_zone.sql", OTHER), ("nodes/dearest.sql", TOP)];
+        let mut client = agent(&demo, &files_);
+        propose(&mut client);
+        let part = [
+            ("Take it? [y/N/some]", "some\n"),
+            ("Which steps?", "by_zone\n"),
+            ("? [y/N]", "y\n"),
+        ];
+        take(&demo, &part);
+        // What was taken is the user's own now, also for the rest of this proposal.
+        demo.write("nodes/by_zone.sql", BY_ZONE);
+        let screen = take(&demo, &[("Take it?", "y\n")]);
+        assert!(!screen.contains("by_zone  changed"), "{screen}");
+        assert_eq!(in_project(&demo, "nodes/by_zone.sql"), BY_ZONE);
+        assert_eq!(in_project(&demo, "nodes/dearest.sql"), TOP);
+        demo.write("nodes/by_zone.sql", OTHER);
+        let better = TOP.replace("top", "highest");
+        write(&mut client, "nodes/dearest.sql", &better);
+        propose(&mut client);
+        let screen = take(&demo, &[("Take it?", "y\n")]);
+        assert!(!screen.contains("by_zone  changed"), "{screen}");
+        assert_eq!(in_project(&demo, "nodes/dearest.sql"), better);
+    }
+
+    /// The user took a part of the older one, and nothing else.
+    #[test]
+    fn a_newer_proposal_knows_which_part_of_the_older_one_was_taken() {
+        let demo = demo();
+        let files_ = [("nodes/by_zone.sql", OTHER), ("nodes/dearest.sql", TOP)];
+        let mut client = agent(&demo, &files_);
+        propose(&mut client);
+        let better = OTHER.replace("zone 9", "zone 10");
+        let mut again = |asked: usize| {
+            if asked == 0 {
+                write(&mut client, "nodes/by_zone.sql", &better);
+                propose(&mut client);
+            }
+        };
+        let part = [
+            ("Take it? [y/N/some]", "some\n"),
+            ("Which steps?", "by_zone\n"),
+            ("? [y/N]", "y\n"),
+        ];
+        let direct = command(&demo, &["proposal", "faster"], false);
+        // What it says at the end is not on the terminal of `answering_with`.
+        let end = tempfile::NamedTempFile::new().expect("a file");
+        let mut through = std::process::Command::new("sh");
+        through.args(["-c", "exec \"$@\" > \"$END\"", "sh"]);
+        through.arg(direct.get_program()).args(direct.get_args());
+        for (name, value) in direct.get_envs() {
+            match value {
+                Some(value) => through.env(name, value),
+                None => through.env_remove(name),
+            };
+        }
+        if let Some(folder) = direct.get_current_dir() {
+            through.current_dir(folder);
+        }
+        through.env("END", end.path());
+        let (code, screen, _) = common::answering_with(&mut through, &part, &mut again);
+        assert_eq!(code, Some(0), "{screen}");
+        let end = fs::read_to_string(end.path()).expect("read");
+        let newer =
+            "The agent has proposed something else in the meantime: cakrawala proposal faster";
+        assert!(end.contains(newer), "{end}");
+        assert_eq!(in_project(&demo, "nodes/by_zone.sql"), OTHER);
+        let screen = take(&demo, &[("Take it? [y/N/some]", "y\n")]);
+        let older = "You took an earlier version of by_zone. \"now\" is from before that.";
+        assert!(screen.contains(older), "{screen}");
+        assert!(!screen.contains("You changed"), "{screen}");
+        assert_eq!(in_project(&demo, "nodes/by_zone.sql"), better);
+        assert_eq!(in_project(&demo, "nodes/dearest.sql"), TOP);
+    }
+
+    /// It began before the user took the proposal of the first one, so it has nothing of
+    /// that, and nobody may think that the agent wants to undo it.
+    #[test]
+    fn another_branch_with_the_same_name_is_not_the_one_that_was_taken() {
+        let demo = demo();
+        let mut client = agent(&demo, &[("nodes/by_zone.sql", OTHER)]);
+        propose(&mut client);
+        let folder = demo.folder.path().join(".cakrawala/branches/faster");
+        fs::remove_dir_all(folder).expect("deleted");
+        client.done("start_branch", json!({"name": "faster"}));
+        take(&demo, &[("Take it? [y/N]", "y\n")]);
+        write(&mut client, "nodes/dearest.sql", TOP);
+        propose(&mut client);
+        let screen = take(&demo, &[("Take it?", "y\n")]);
+        assert!(!screen.contains("nodes/by_zone.sql"), "{screen}");
+        assert_eq!(in_project(&demo, "nodes/by_zone.sql"), OTHER);
+        assert_eq!(in_project(&demo, "nodes/dearest.sql"), TOP);
+    }
+
     /// Such as one that the user copied from the branch by hand.
     #[test]
     fn a_file_that_is_there_already_with_the_same_text_is_fine() {

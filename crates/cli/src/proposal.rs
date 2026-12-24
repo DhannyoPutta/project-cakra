@@ -315,6 +315,11 @@ fn of_since(since: &Since) -> String {
         let taken = named(&since.taken);
         text += &format!("\n  You took {taken} already. \"now\" is from before that.\n");
     }
+    if !since.taken_older.is_empty() {
+        let taken = named(&since.taken_older);
+        text +=
+            &format!("\n  You took an earlier version of {taken}. \"now\" is from before that.\n");
+    }
     let mark = TO.yellow("!");
     if !since.by_user.is_empty() {
         let changed = named(&since.by_user);
@@ -452,17 +457,15 @@ fn take(
     is_all: bool,
 ) -> Result<String, String> {
     let (files, before) = merged.take(own, &proposal.name)?;
-    let mut more = String::new();
-    if is_all {
-        let again = command(&format!("proposal {}", proposal.name), folder);
-        // If it cannot be deleted, it only says that it is taken.
-        if let Ok(false) = proposal.delete(&ask::home()?, own, merged) {
-            more = format!(
-                "\n{} The agent has proposed something else in the meantime: {again}",
-                TO.yellow("!")
-            );
-        }
-    }
+    let again = command(&format!("proposal {}", proposal.name), folder);
+    // If it cannot be deleted, it only says that it is taken.
+    let more = match proposal.settle(own, merged, is_all) {
+        Ok(true) => format!(
+            "\n{} The agent has proposed something else in the meantime: {again}",
+            TO.yellow("!")
+        ),
+        _ => String::new(),
+    };
     let files: Vec<String> = files.iter().map(plain).collect();
     let files: Vec<&str> = files.iter().map(|name| &name[..]).collect();
     let is = if what.contains(" and ") { "are" } else { "is" };
