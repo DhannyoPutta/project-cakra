@@ -18,6 +18,7 @@ use crate::version::{Shown, Text};
 /// or the packages that Python steps get.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
+    /// For people. The name of a file is in quotes if it has a space.
     pub name: String,
     /// Nothing if only the branch has it.
     pub before: Option<Text>,
@@ -25,27 +26,55 @@ pub struct Change {
     pub now: Option<Text>,
 }
 
+/// What a piece of a node is. A file can have any name, also the one that another piece
+/// has on the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum What {
+    Setup,
+    File,
+    Packages,
+}
+
+type Piece = (What, Shown);
+
 pub(crate) fn changes(here: &Steps<'_>, own: &Steps<'_>, node: &str) -> Vec<Change> {
     let (now, before) = (pieces(here, node), pieces(own, node));
-    let mut names: Vec<&str> = Vec::new();
+    let is_same = |one: &Piece, other: &Piece| one.0 == other.0 && one.1.name == other.1.name;
+    let find = |pieces: &[Piece], piece: &Piece| {
+        let found = pieces.iter().find(|other| is_same(piece, other));
+        found.map(|(_, shown)| shown.clone())
+    };
+    let mut all: Vec<&Piece> = Vec::new();
     for piece in now.iter().chain(&before) {
-        if !names.contains(&&piece.name[..]) {
-            names.push(&piece.name);
+        if !all.iter().any(|other| is_same(piece, other)) {
+            all.push(piece);
         }
     }
-    let find = |pieces: &[Shown], name: &str| pieces.iter().find(|it| it.name == name).cloned();
     let mut changes = Vec::new();
-    for name in names {
-        let (now, before) = (find(&now, name), find(&before, name));
+    for piece in all {
+        let (now, before) = (find(&now, piece), find(&before, piece));
         if now != before {
+            let name = &piece.1.name;
             changes.push(Change {
-                name: name.to_owned(),
+                name: match piece.0 {
+                    What::File => name_of_file(name),
+                    What::Setup | What::Packages => name.clone(),
+                },
                 before: before.map(|piece| piece.text),
                 now: now.map(|piece| piece.text),
             });
         }
     }
     changes
+}
+
+/// The name of a file as people see it. Our own names and remarks have a space in them, so
+/// a name with one is in quotes and cannot pass for ours.
+fn name_of_file(name: &str) -> String {
+    match name.contains([' ', '"']) {
+        true => format!("\"{}\"", name.replace('"', "\\\"")),
+        false => name.to_owned(),
+    }
 }
 
 /// What is different in the files that say which packages Python steps get.
@@ -69,7 +98,7 @@ pub fn of_packages(own: &Project, branch: &Project) -> io::Result<Vec<Change>> {
 }
 
 /// Everything that `Steps::describe` counts about a node.
-fn pieces(steps: &Steps<'_>, name: &str) -> Vec<Shown> {
+fn pieces(steps: &Steps<'_>, name: &str) -> Vec<Piece> {
     let Some(node) = feeds::find(steps.project, name) else {
         return Vec::new();
     };
@@ -78,7 +107,8 @@ fn pieces(steps: &Steps<'_>, name: &str) -> Vec<Shown> {
         hash: String::new(),
         text: Text::Lines(lines),
     };
-    let mut pieces = vec![of_lines(format!("{FILE}, {name}"), setup(steps, node))];
+    let setup = of_lines(format!("{FILE}, {name}"), setup(steps, node));
+    let mut pieces = vec![(What::Setup, setup)];
     let sql = match &node.kind {
         Kind::Sql { path, .. } => Some((path, &steps.project.code[name].text)),
         Kind::Remote(remote) => Some((&remote.path, &steps.project.remote_code[name].text)),
@@ -86,12 +116,13 @@ fn pieces(steps: &Steps<'_>, name: &str) -> Vec<Shown> {
     };
     if let Some((path, text)) = sql {
         let lines = text.lines().map(visible).collect();
-        pieces.push(of_lines(visible(path), lines));
+        pieces.push((What::File, of_lines(visible(path), lines)));
     }
     if let Some((files, packages)) = steps.seen.get(name) {
-        pieces.extend(files.iter().cloned());
+        pieces.extend(files.iter().map(|file| (What::File, file.clone())));
         if !packages.is_empty() {
-            pieces.push(of_lines(LOCK_FILE.to_owned(), packages.clone()));
+            let packages = of_lines(LOCK_FILE.to_owned(), packages.clone());
+            pieces.push((What::Packages, packages));
         }
     }
     pieces

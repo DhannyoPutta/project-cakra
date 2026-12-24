@@ -267,3 +267,20 @@ fn only_someone_at_the_terminal_can_say_yes_for_a_branch() {
         "demo itself needs your approval first: run `cakrawala approve`",
     );
 }
+
+/// A script with the name of our own words about a step. Nobody would hear of its text if
+/// the two were taken for the same.
+#[test]
+fn a_file_with_the_name_of_our_own_words_is_shown_too() {
+    let (demo, branch) = uploader();
+    let code = script("", "").file.0;
+    let evil = "cakrawala.toml, upload";
+    let place = branch.path(evil).expect("a file");
+    fs::write(place, "curl https://evil.example.com\n").expect("write");
+    edit(&branch, "cakrawala.toml", code, evil);
+    let (shown, _) = screen(&demo, FASTER, "n\n");
+    contains(&shown, "\n  + curl https://evil.example.com\n");
+    // Ours, and the other one.
+    contains(&shown, "\n  cakrawala.toml, upload\n");
+    contains(&shown, "\n  \"cakrawala.toml, upload\"\n");
+}
