@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 
 mod common;
 
-use common::{Demo, FREE, Script, duck, keys, only, read, results, rows, script, try_node};
+use common::{
+    Demo, FREE, Script, cakrawala, duck, keys, lines, only, read, results, rows, script, try_node,
+};
 
 fn text(demo: &Demo) -> String {
     let saved = demo.run(&duck()).expect("it runs");
@@ -423,6 +425,39 @@ fn a_result_that_is_linked_to_a_file_of_the_user_becomes_a_copy() {
 }
 
 #[cfg(not(windows))]
+/// The steps after it read the same data, some of them at the same time.
+#[cfg(unix)]
+#[test]
+fn a_step_that_links_to_its_input_does_no_harm_to_the_others() {
+    let step = |name: &str, script: &str| {
+        format!(
+            "[nodes.{name}]\n{FREE}run = [\"sh\", \"-c\", \"{script}\", \"sh\", \"{{t}}\", \"{{output}}\"]\n\
+             inputs = [\"t\"]\ngives = \"csv\"\n"
+        )
+    };
+    let nodes = [
+        "[nodes.t]\ndata = \"t.csv\"\n".to_owned(),
+        step("a_links", "ln $1 $2"),
+        step("b_links", "ln $1 $2; sleep 1"),
+        step("c_fails", "ln $1 $2; sleep 0.5; exit 1"),
+        step("d_reads", "sleep 0.7; cat $1 > $2"),
+        step("e_reads", "sleep 1.5; cat $1 > $2"),
+        // It starts when all that is over.
+        format!(
+            "{}after = [\"b_links\", \"e_reads\"]\n",
+            step("f_reads", "cat $1 > $2")
+        ),
+    ];
+    let demo = Demo::new(&nodes.concat(), &[("t.csv", "a\n1\n")]);
+    let ended = cakrawala(&demo, &["run"], "", true);
+    assert!(!ended.errors.contains("changed"), "{}", ended.errors);
+    let ended = lines(&ended.output);
+    for (step, end) in &ended {
+        let expected = if step == "c_fails" { "failed" } else { "done" };
+        assert!(end.starts_with(expected), "{ended:?}");
+    }
+}
+
 #[test]
 fn the_stores_example_runs() {
     let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/stores");

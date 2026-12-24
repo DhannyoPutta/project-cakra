@@ -431,6 +431,38 @@ fn a_file_that_was_swapped_and_put_back_is_noticed() {
     }
 }
 
+/// Linking to the input is no change of it, and neither is what we do about the link.
+/// All files run at the same time here, and one of them fails.
+#[cfg(unix)]
+#[test]
+fn a_step_for_each_file_can_link_to_its_input() {
+    let demo = Demo::new(
+        &format!(
+            "[nodes.s]\ndata = \"s/\"\n[nodes.other]\ndata = \"other\"\n\
+             [nodes.x]\n{FREE}run = [\"sh\", \"link.sh\", \"{{s}}\", \"{{other}}\", \"{{output}}\"]\n\
+             inputs = [\"s\", \"other\"]\nfor_each = \"s\"\ngives = \"folder\"\n"
+        ),
+        &[("other", "shared")],
+    );
+    let good = "ln \"$1\" \"$3/one\"\nln \"$2\" \"$3/two\"\nsleep 0.2\n";
+    for file in 0..20 {
+        demo.write(&format!("s/{file}"), &format!("{file}"));
+    }
+    demo.write("link.sh", &format!("{good}! grep -qx 7 \"$1\"\n"));
+    let problem = demo.run(&duck()).expect_err("one fails").to_string();
+    assert!(problem.contains("1 of 20 files failed"), "{problem}");
+    assert!(!problem.contains("changed"), "{problem}");
+
+    demo.write("link.sh", good);
+    let saved = demo.run(&duck()).expect("done");
+    let result = common::only(&saved);
+    assert_eq!(common::read(&result.join("7/one")), "7");
+    assert_eq!(common::read(&result.join("7/two")), "shared");
+    // The files of the user have nothing to do with ours.
+    demo.write("s/7", "new");
+    assert_eq!(common::read(&result.join("7/one")), "7");
+}
+
 /// Otherwise the next run would work on what this one left behind.
 #[test]
 fn a_run_that_writes_next_to_its_file_is_noticed() {

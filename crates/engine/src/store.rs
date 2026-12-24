@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -40,7 +41,7 @@ pub struct Store {
     own: PathBuf,
     /// Whether a new result came in the place of an older one.
     has_replaced: AtomicBool,
-    linked: Linked,
+    linked: Arc<Linked>,
 }
 
 /// A folder that goes away with everything in it, also with what a program closed.
@@ -64,6 +65,15 @@ pub struct Draft {
     /// Only in a branch: copies of saved results, for programs to read. They are
     /// not in `folder`, because they do not count as written by the step.
     copies: Option<Scratch>,
+    linked: Arc<Linked>,
+}
+
+impl Drop for Draft {
+    fn drop(&mut self) {
+        // Without this, a file of the user could only look changed. Its folder goes away
+        // right after.
+        let _ = self.linked.let_go(&self.file(RESULTS));
+    }
 }
 
 impl Draft {
@@ -232,7 +242,7 @@ impl Store {
     pub(crate) fn with_own(project_folder: &Path, own: PathBuf) -> Self {
         let root = project_folder.join(ROOT);
         Self {
-            linked: Linked::new(root.join("drafts")),
+            linked: Arc::new(Linked::new(root.join("drafts"))),
             root,
             own,
             has_replaced: AtomicBool::new(false),
@@ -563,11 +573,12 @@ impl Store {
             folder: Scratch(folder),
             collected: BTreeMap::new(),
             identities: BTreeMap::new(),
+            linked: Arc::clone(&self.linked),
         })
     }
 
-    /// How a file or folder looks now, without what steps changed by linking to it
-    /// since `before`.
+    /// How a file or folder looks now, without what steps and this store changed by
+    /// linking to it since `before`.
     pub(crate) fn look_again(
         &self,
         path: &Path,
