@@ -2,11 +2,20 @@
 //! the program itself keeps nothing of. No other way tells that for processes that are over
 //! before anybody could look.
 //!
+//! Nothing else may start on the same thread while there is a counter, also no thread, or it
+//! would count as work of the program.
+//!
 //! Known limits: only Linux has this, and only if `/proc/sys/kernel/perf_event_paranoid` is 2
-//! or less. It does not count a program whose file can be started but not read, or that runs
-//! as another user. For all of those, looking at the processes has to do, see `usage`.
+//! or less. Containers often refuse it. It does not count a program whose file can be started
+//! but not read, or that runs as another user. For all of those, looking at the processes has
+//! to do, see `usage`. In the sandbox, a program cannot make itself such a file.
 
 pub(crate) use system::Counter;
+
+/// Whether this computer lets us count.
+pub fn is_allowed() -> bool {
+    Counter::start().is_some()
+}
 
 #[cfg(target_os = "linux")]
 mod system {

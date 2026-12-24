@@ -274,6 +274,10 @@ impl Program<'_> {
             let _ = child.start_kill();
         }
         group.end();
+        // Nobody pays for it any more.
+        if budget.is_paid() {
+            family.end_rest();
+        }
         let _ = child.wait();
         group.wait_until_gone();
         // Nothing can write any more, so this is what would be saved.

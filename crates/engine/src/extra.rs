@@ -179,12 +179,13 @@ impl Extra<'_> {
         }
     }
 
-    /// Ends the run if nothing is set aside, and less than this is left. For what a query did
+    /// Ends the run if less than this is left, with what is set aside. For what a query did
     /// beyond its price that is not owed yet.
     pub fn must_fit(&self, step: &str, more: f64) {
         let mut taken = self.lock();
         let all = taken.owed.saturating_add(taken.paying);
-        if taken.held.is_none() && all.saturating_add(bytes(more)) > taken.left {
+        let most = taken.left.saturating_add(taken.held());
+        if all.saturating_add(bytes(more)) > most {
             self.end_for(&mut taken, step, Refused::DataUsedUp);
         }
     }

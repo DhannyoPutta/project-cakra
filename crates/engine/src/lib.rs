@@ -14,7 +14,7 @@ pub mod clear;
 pub mod command;
 pub mod complexity;
 pub mod computer;
-mod counter;
+pub mod counter;
 pub mod database;
 mod disk;
 pub mod doctor;

@@ -9,6 +9,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use cakrawala_engine::branch::Branch;
 use cakrawala_engine::complexity::{Open, Work};
+#[cfg(target_os = "linux")]
+use cakrawala_engine::counter;
 use cakrawala_engine::duck::Duck;
 use cakrawala_engine::flow::{End, Event, Plan};
 use cakrawala_engine::ledger::{Computer, Ledger, Outcome};
@@ -1532,8 +1534,7 @@ fn work_that_a_program_hides_is_paid_too() {
                  time.sleep(each * 1.1)\nprint('ok')\n";
     // Together 1 s, which is 2 GB.
     // Nobody sees the short ones in time, but most systems count them if we ask.
-    let paranoid = fs::read_to_string("/proc/sys/kernel/perf_event_paranoid");
-    let counts = paranoid.is_ok_and(|number| number.trim().parse::<i32>().is_ok_and(|n| n <= 2));
+    let counts = counter::is_allowed();
     for (many, each) in [(20, "0.05"), (200, "0.005")] {
         if many == 200 && !counts {
             continue;
@@ -1554,6 +1555,65 @@ fn work_that_a_program_hides_is_paid_too() {
             let least = if counts { 1_900_000_000 } else { 1_000_000_000 };
             assert!(paid.used > least, "{many} {allow}: {}", paid.used);
         }
+    }
+}
+
+/// Nobody would pay for what it does after that. In the sandbox it cannot leave.
+#[cfg(target_os = "linux")]
+#[test]
+fn nothing_goes_on_after_a_step_that_was_paid() {
+    let step = format!("[nodes.x]\n{FREE}run = [\"python3\", \"leaves.py\"]\ngives = \"txt\"\n");
+    let demo = Demo::new(&step, &[("leaves.py", "")]);
+    let beats = demo.folder.path().join("beats");
+    demo.write(
+        "leaves.py",
+        &format!(
+            "import os, time\n\
+             if os.fork() == 0:\n    os.setsid()\n    if os.fork() == 0:\n        \
+             while True:\n            time.sleep(0.02)\n            \
+             open({beats:?}, 'a').write('x')\n    os._exit(0)\n\
+             time.sleep(0.3)\nprint('ok')\n"
+        ),
+    );
+    let wallet = filled(&demo, PLENTY, HOUR);
+    let _ = paid(&demo, &wallet);
+    let count = || fs::read(&beats).expect("it began").len();
+    let before = count();
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(count(), before);
+}
+
+/// Each is too small to be stopped by itself.
+#[test]
+fn many_queries_do_not_pass_the_limit_together() {
+    let sums: String = (0..300)
+        .map(|n| format!(", sum(ln(a + {n}.5) * sin(a + {n})) AS s{n}"))
+        .collect();
+    let names: Vec<String> = (0..20).map(|query| format!("q{query}.sql")).collect();
+    let queries: Vec<String> = (0..20)
+        .map(|query| format!("SELECT {query} AS n{sums} FROM t"))
+        .collect();
+    let rows = table(1000);
+    let mut manifest = "[nodes.t]\ndata = \"t.csv\"\n".to_owned();
+    let mut files = vec![("t.csv", &rows[..])];
+    for (query, (name, sql)) in names.iter().zip(&queries).enumerate() {
+        manifest += &format!("[nodes.q{query}]\ncode = \"{name}\"\ninputs = [\"t\"]\n");
+        files.push((name, sql));
+    }
+    let demo = Demo::new(&manifest, &files);
+    // From a computer on which they fit to one on which they do not.
+    for short in [500, 200, 100, 50] {
+        needs_for_1_gb(&demo, Duration::from_millis(short));
+        let wallet = filled(&demo, 1_000_000_000, HOUR);
+        let paid = pay(&demo, &wallet).expect("enough");
+        let now = state(&wallet);
+        assert!(now.data_used <= now.limits.data, "{short}: {now:?}");
+        if short == 50 {
+            assert_eq!(paid.ended_by, Some(Refused::DataUsedUp));
+        }
+        wallet.close().expect("open");
+        let results = demo.folder.path().join(".cakrawala/results");
+        let _ = fs::remove_dir_all(results);
     }
 }
 

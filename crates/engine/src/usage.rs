@@ -29,6 +29,10 @@ impl Family {
     pub fn worked_at_least(&self) -> Option<Duration> {
         None
     }
+
+    /// What is in the group or the job is ended anyway, and nothing else is known here.
+    #[expect(clippy::unused_self, reason = "Linux needs it")]
+    pub fn end_rest(&self) {}
 }
 
 /// Whether this system tells how much memory a program has. See the last `Family`.
@@ -263,10 +267,15 @@ mod family {
         /// What all of it worked, also what the system keeps for nobody else. Something can
         /// be missing here too, so the larger number counts.
         pub fn worked_at_least(&self) -> Option<Duration> {
+            self.seen()
+                .max(self.counter.as_ref().and_then(Counter::worked))
+        }
+
+        /// The sum of what each process worked itself, as far as we saw it.
+        fn seen(&self) -> Option<Duration> {
             let seen = self.seen.borrow();
             let ticks: u64 = seen.values().sum();
-            let seen = (!seen.is_empty()).then(|| Duration::from_millis(ticks * 1000 / TICKS));
-            seen.max(self.counter.as_ref().and_then(Counter::worked))
+            (!seen.is_empty()).then(|| Duration::from_millis(ticks * 1000 / TICKS))
         }
 
         fn worked_of(&self, members: &[Process], except: Option<u32>) -> Option<Duration> {
@@ -392,6 +401,15 @@ mod family {
         pub fn end(&self) {
             for id in self.ids() {
                 let _ = kill(Pid::from_raw(id.cast_signed()), Signal::SIGKILL);
+            }
+        }
+
+        /// Ends what we saw and what still runs after the program, also if it left the group.
+        pub fn end_rest(&self) {
+            for (id, started) in self.seen.borrow().keys() {
+                if process(*id).is_some_and(|process| process.started == *started) {
+                    let _ = kill(Pid::from_raw(id.cast_signed()), Signal::SIGKILL);
+                }
             }
         }
 

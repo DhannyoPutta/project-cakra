@@ -26,11 +26,13 @@ const ROUGH: f64 = 6.0;
 /// is written. In bytes that would take as long, because it also takes longer on a slow
 /// computer. This much is free too, once for the run and then for each query. With other
 /// programs on all processors, small queries needed up to 700e6 beyond their weight.
-const FREE: (f64, f64) = (800e6, 80e6);
+const FREE: (f64, f64) = (800e6, 200e6);
 
 /// How much is never taken, for a run and for each query. Small queries need up to this much
 /// on a busy computer, mostly to start.
 const START: (f64, f64) = (200e6, 200e6);
+// Otherwise a run would pay on the way for what is never taken.
+const _: () = assert!(START.0 <= FREE.0 && START.1 <= FREE.1);
 
 /// Stands between a paid run and its engine. A run without a wallet has none.
 pub(crate) struct Toll<'a> {
