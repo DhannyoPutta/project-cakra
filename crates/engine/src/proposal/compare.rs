@@ -6,10 +6,11 @@
 //! Everything else counts, whatever DuckDB takes for equal: a column can say itself that
 //! case and accents do not count.
 
+mod written;
+
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fs::File;
-use std::io::{self, BufRead, BufReader};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
@@ -218,7 +219,9 @@ impl Comparing<'_> {
         let (found, close) = tables.compare(has_order)?;
         // `differ` is how many rows of each table are not exactly the same.
         let is_written = |differ: [u64; 2]| match are_csv {
-            [true, true] => is_written_otherwise(&before.path, &now.path, differ),
+            [true, true] => written::is_other(&before.path, &now.path, differ, self.stop)
+                .map_err(problem)?
+                .ok_or_else(Failure::stopped),
             _ => Ok(true),
         };
         Ok(match found {
@@ -228,7 +231,7 @@ impl Comparing<'_> {
                 ..Nearly::default()
             }),
             Compared::Nearly(found) if are_csv.contains(&true) => Compared::Nearly(Nearly {
-                written: is_written([close; 2]).map_err(problem)?,
+                written: is_written([close; 2])?,
                 ..found
             }),
             Compared::Table(mut table) => {
@@ -240,70 +243,13 @@ impl Comparing<'_> {
                     let rows = table.rows;
                     let differ = [rows.gone(), rows.added()];
                     let differ = differ.map(|only| only + rows.changed + close);
-                    table.is_written = is_written(differ).map_err(problem)?;
+                    table.is_written = is_written(differ)?;
                 }
                 Compared::Table(shown(table))
             }
             other => other,
         })
     }
-}
-
-/// Whether more lines of two CSV files are different than these rows of each explain. Where
-/// a line is does not count.
-fn is_written_otherwise(before: &Path, now: &Path, rows: [u64; 2]) -> io::Result<bool> {
-    let open = |path: &Path| Ok::<_, io::Error>(BufReader::new(File::open(path)?));
-    let (mut before, mut now) = (open(before)?, open(now)?);
-    // How many more of a line the first file has. Where both go on in the same way, nothing
-    // is in here.
-    let mut more: HashMap<[u8; 16], i64> = HashMap::new();
-    let mut count = |line: &[u8], by: i64| {
-        let mut short = [0; 16];
-        short.copy_from_slice(&blake3::hash(line).as_bytes()[..16]);
-        let number = more.entry(short).or_default();
-        *number += by;
-        if *number == 0 {
-            more.remove(&short);
-        }
-    };
-    loop {
-        let (one, other) = (csv_line(&mut before)?, csv_line(&mut now)?);
-        if one.is_none() && other.is_none() {
-            break;
-        }
-        if one != other {
-            one.inspect(|line| count(line, 1));
-            other.inspect(|line| count(line, -1));
-        }
-    }
-    let only = |sign: i64| {
-        more.values()
-            .map(|it| (it * sign).max(0) as u64)
-            .sum::<u64>()
-    };
-    Ok(only(1) > rows[0] || only(-1) > rows[1])
-}
-
-/// The next line with its end. A text in quotes can go on in the one after it. The end of
-/// the last line is added if it is missing.
-fn csv_line(file: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
-    let mut line = Vec::new();
-    let mut is_open = false;
-    loop {
-        let start = line.len();
-        if file.read_until(b'\n', &mut line)? == 0 {
-            break;
-        }
-        let quotes = line[start..].iter().filter(|byte| **byte == b'"').count();
-        is_open ^= quotes % 2 == 1;
-        if !is_open {
-            break;
-        }
-    }
-    if line.last().is_some_and(|last| *last != b'\n') {
-        line.push(b'\n');
-    }
-    Ok((!line.is_empty()).then_some(line))
 }
 
 fn files(before: &Tree, now: &Tree) -> Compared {

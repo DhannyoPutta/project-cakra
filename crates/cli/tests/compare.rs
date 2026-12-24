@@ -744,6 +744,12 @@ fn a_csv_file_can_be_the_same_table_and_another_text() {
             true,
         ),
         (quoted, quoted.replace("5\\n", "7\\n"), false),
+        // This quote is a part of the text and begins nothing.
+        (
+            "a,b\\n1,5\" pipe\\n2,x\\n3,x\\n4,x\\n",
+            "a,b\\n1,5 pipe\\n2,x\\n3,x\\n4,x\\n".to_owned(),
+            false,
+        ),
         // The last digits are no other way to write the file.
         (
             "a,b\\nx,0.3\\ny,1\\n",
@@ -759,6 +765,40 @@ fn a_csv_file_can_be_the_same_table_and_another_text() {
     }
     let close = csv("a,b\\nx,0.3\\n", "a,b\\nx,0.30000000000000004\\n");
     assert_eq!(close, last_digits(Some(1)));
+}
+
+/// They are looked at in our own process, where nothing else limits the memory. The server of
+/// an agent is one of these.
+#[cfg(target_os = "linux")]
+#[test]
+fn large_csv_files_need_little_memory() {
+    let most_used = || {
+        let status = std::fs::read_to_string("/proc/self/status").expect("the status");
+        let mut lines = status
+            .lines()
+            .filter_map(|line| line.strip_prefix("VmHWM:"));
+        let used = lines.next().expect("the memory").trim();
+        used.trim_end_matches(" kB")
+            .parse::<u64>()
+            .expect("a number")
+            / 1024
+    };
+    // What the rest of us needs.
+    compare_files("csv", "echo id > \"$1\"", "echo id,name > \"$1\"");
+    let start = most_used();
+    // No row is in both, and then every row is after a quote that is never closed.
+    for more in ["", "echo '0,5\" pipe'; "] {
+        let csv = |from: u32, to: u32| {
+            format!("(echo id,name; {more}seq -f '%.0f,abc' {from} {to}) > \"$1\"\n")
+        };
+        let (before, now) = (csv(1, 1_500_000), csv(1_500_001, 3_000_000));
+        let Compared::Table(table) = compare_files("csv", &before, &now) else {
+            panic!("a table");
+        };
+        assert!(!table.is_written);
+        let used = most_used() - start;
+        assert!(used < 40, "{more}{used} MB");
+    }
 }
 
 #[cfg(unix)]
