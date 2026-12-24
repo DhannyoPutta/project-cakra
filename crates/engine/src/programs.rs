@@ -3,7 +3,7 @@
 //! yes is kept, and the proof that a run needs. In the project itself, D10 holds.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
+use std::fs::{self, File};
 use std::io;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
@@ -414,11 +414,19 @@ impl Programs {
     /// user typed and answered, and never for anything that runs a branch. After that,
     /// `check` again: a program can have changed while the user was reading.
     pub fn allow(&self, question: &Question) -> io::Result<()> {
+        let place = self.place(&question.project)?;
+        fs::create_dir_all(place.parent().unwrap_or(&self.home))?;
+        // Otherwise one of two answers at the same moment would write over the other.
+        // Held until the end.
+        let alone = File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(place.with_extension("lock"))?;
+        alone.lock()?;
         let code = binding::settle(&self.home, &question.project)?;
         let mut versions = self.known(&question.project)?;
         versions.extend(question.versions.iter().cloned());
-        let place = self.place(&question.project)?;
-        fs::create_dir_all(place.parent().unwrap_or(&self.home))?;
         let lines: Vec<String> = [code].into_iter().chain(versions).collect();
         fs::write(place, lines.join("\n"))
     }

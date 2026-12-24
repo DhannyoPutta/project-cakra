@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::Path;
+use std::sync::Barrier;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -847,6 +848,40 @@ fn a_yes_does_not_undo_an_earlier_one() {
         }
         edit(&branch, "lib/helper.txt", "two", "one");
         assert_eq!(asks(&demo, &branch), [""; 0]);
+    }
+}
+
+/// Each comes from another branch, as with two windows.
+#[test]
+fn answers_at_the_same_moment_are_all_kept() {
+    let demo = demo();
+    let branch = start(&demo, "b");
+    // One for all, because finding out about the sandbox takes a while.
+    let guard = guard();
+    for round in 0..5 {
+        let questions: Vec<Question> = (0..8)
+            .map(|number| {
+                let helper = branch.path("lib/helper.txt").expect("a file");
+                fs::write(helper, format!("{round} {number}")).expect("write");
+                look(demo.home.path(), &branch, &guard).expect("a question")
+            })
+            .collect();
+        let at_once = Barrier::new(questions.len());
+        std::thread::scope(|scope| {
+            for question in &questions {
+                scope.spawn(|| {
+                    let programs = Programs::new(demo.home.path());
+                    at_once.wait();
+                    programs.allow(question).expect("saved");
+                });
+            }
+        });
+        for number in 0..questions.len() {
+            let helper = branch.path("lib/helper.txt").expect("a file");
+            fs::write(helper, format!("{round} {number}")).expect("write");
+            let question = look(demo.home.path(), &branch, &guard);
+            assert_eq!(names(question.as_ref()), [""; 0], "{round} {number}");
+        }
     }
 }
 
