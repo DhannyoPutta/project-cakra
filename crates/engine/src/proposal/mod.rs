@@ -827,7 +827,11 @@ impl Merged {
                     visible(&edit.path)
                 ));
             }
-            moved::rename(&new(number), place).map_err(problem)
+            match &edit.before {
+                Some(_) => moved::rename(&new(number), place),
+                None => put_new(&new(number), place),
+            }
+            .map_err(problem)
         };
         for number in 0..self.edits.len() {
             before_file(number);
@@ -903,6 +907,17 @@ impl Merged {
     }
 }
 
+/// Gives a new file its place. What the user made there in this moment stays.
+fn put_new(new: &Path, place: &Path) -> io::Result<()> {
+    match fs::hard_link(new, place) {
+        // The other name goes away with the draft.
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(error),
+        // Not every disk can do that.
+        Err(_) => moved::rename(new, place),
+    }
+}
+
 fn write_new(path: &Path, content: &[u8]) -> io::Result<()> {
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder)?;
@@ -927,6 +942,19 @@ mod tests {
             could_start: None,
             starts: None,
         }
+    }
+
+    #[test]
+    fn a_new_file_takes_no_place_of_another_one() {
+        let folder = tempfile::tempdir().expect("folder");
+        let [new, place] = ["new", "place"].map(|name| folder.path().join(name));
+        fs::write(&new, "new").expect("write");
+        fs::write(&place, "mine").expect("write");
+        put_new(&new, &place).expect_err("it is there");
+        assert_eq!(fs::read_to_string(&place).expect("read"), "mine");
+        fs::remove_file(&place).expect("delete");
+        put_new(&new, &place).expect("put");
+        assert_eq!(fs::read_to_string(&place).expect("read"), "new");
     }
 
     /// Copying takes a while if there are many files.
