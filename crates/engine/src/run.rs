@@ -29,7 +29,7 @@ use crate::problem::{Problem, line_at};
 use crate::program::{self, Program, Watched};
 use crate::programs::Checked;
 use crate::progress::Watch;
-use crate::project::{FAR, Input, Kind, Node, Project};
+use crate::project::{Input, Kind, Node, Project};
 use crate::python;
 use crate::reach::Reach;
 use crate::recipe::{self, Data, Recipe, Recipes};
@@ -891,8 +891,8 @@ impl<'a> Run<'a> {
                 let shown = visible(&whole.to_string_lossy());
                 // Those that Cakrawala chose are not only text.
                 let is_ours = matches!(argument[..], [Piece::Path(_), ..]);
-                if !is_ours && arguments::is_far(&whole) {
-                    return Err(format!("`{shown}` {FAR}"));
+                if !is_ours {
+                    arguments::refuse_far(&whole)?;
                 }
                 if !places.is_named_in(argument) && !places.leads_back(argument) {
                     continue;

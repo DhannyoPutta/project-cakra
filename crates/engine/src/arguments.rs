@@ -3,8 +3,10 @@
 //! the files that can still change.
 
 use std::ffi::{OsStr, OsString};
+use std::ops::Range;
 use std::path::{Path, PathBuf, is_separator};
 
+use crate::approval::visible;
 use crate::project::is_on_another_computer;
 use crate::store::ROOT;
 
@@ -83,8 +85,10 @@ impl Places {
                 Piece::Text(text) => {
                     let ends = text.match_indices('=').map(|(at, _)| at + 1);
                     let starts = ends.chain((index == 0).then_some(0));
+                    let addresses = addresses(text);
                     // At the end of the text, a path of ours begins.
-                    let mut starts = starts.filter(|start| *start < text.len());
+                    let mut starts = starts
+                        .filter(|start| *start < text.len() && !is_within(&addresses, *start));
                     starts.any(|start| self.leads_back_from(&text[start..], rest, false))
                         || self.has_word_back(text, index == 0, rest)
                 }
@@ -92,20 +96,21 @@ impl Places {
         })
     }
 
-    /// Whether the text itself has the place of the project in it, or its `.cakrawala`. A
-    /// program could take it apart in any way, and a path does not need it.
+    /// Whether the text itself has the place of the project in it, or its `.cakrawala`
+    /// behind a `/`. A program could take it apart in any way, and a path does not need it.
+    /// In an address of the web, it means something else.
     pub fn is_named_in(&self, argument: &[Piece]) -> bool {
         argument.iter().any(|piece| {
             let Piece::Text(text) = piece else {
                 return false;
             };
-            let text = plain(text);
+            let text = plain(&without_addresses(text));
             let goes_on = |c: char| c.is_alphanumeric() || "-_.".contains(c);
             let mut names = self.names.iter().map(|name| (&name[..], true));
             let is_there = |(name, is_whole): (&str, bool)| {
                 text.match_indices(name).any(|(at, _)| {
                     !text[at + name.len()..].starts_with(goes_on)
-                        && (is_whole || !text[..at].ends_with(goes_on))
+                        && (is_whole || text[..at].ends_with('/'))
                 })
             };
             names.any(is_there) || is_there((ROOT, false))
@@ -114,15 +119,17 @@ impl Places {
 
     /// Whether a word of a script leads back, such as in `cat a; . ../b`.
     fn has_word_back(&self, text: &str, is_start: bool, rest: &[Piece]) -> bool {
+        let addresses = addresses(text);
         let mut start = 0;
         for (at, c) in text.char_indices().chain([(text.len(), ' ')]) {
             if !ends_word(c) || (c == ':' && is_disk(&text[start..at])) {
                 continue;
             }
             let (word, is_first) = (&text[start..at], start == 0);
+            let is_web = is_within(&addresses, start);
             start = at + c.len_utf8();
             // Before the first, a path of ours can end.
-            if (is_first && !is_start) || !word.contains(is_separator) {
+            if (is_first && !is_start) || is_web || !word.contains(is_separator) {
                 continue;
             }
             let rest = if at == text.len() { rest } else { &[] };
@@ -150,10 +157,12 @@ impl Places {
         let own = text.split('=').next().unwrap_or(text);
         let slash = own.find(is_separator);
         let letters = own.char_indices().map(|(at, _)| at).skip(1);
+        let addresses = addresses(text);
         letters
             .take_while(|at| *at <= slash.unwrap_or(2))
             // Without a `/`, only one letter can be in front of a path, as in `-C..`.
             .filter(|at| slash.is_some() || (is_option && *at == 2))
+            .filter(|at| !is_within(&addresses, *at))
             .any(|at| {
                 let path = joined(text[at..].as_ref(), rest);
                 // The others are a guess, so only what is there counts.
@@ -225,9 +234,90 @@ fn on_a_disk(path: &str) -> Option<&str> {
     (is_device && is_disk).then_some(rest)
 }
 
+/// Where the addresses of the web are in a text. Each ends before anything that begins a
+/// new word for a shell, unless it is the last thing in the text.
+fn addresses(text: &str) -> Vec<Range<usize>> {
+    let small = text.to_ascii_lowercase();
+    let starts = small.match_indices("http").filter(|(at, _)| {
+        let rest = &small[at + 4..];
+        let host = rest.strip_prefix("s").unwrap_or(rest).strip_prefix("://");
+        host.is_some_and(|host| host.starts_with(char::is_alphanumeric))
+    });
+    let mut found: Vec<Range<usize>> = Vec::new();
+    for (start, _) in starts {
+        if is_within(&found, start) {
+            continue;
+        }
+        let whole = &text[start..];
+        let end = |is_last| until_end_of_address(whole, is_last);
+        let address = match end(true) {
+            all if all.len() == whole.len() => all,
+            _ => end(false),
+        };
+        // Not `http://../a`, which is a path from a folder `http:`.
+        if !address.split(['/', '=']).any(|part| part == "..") {
+            found.push(start..start + address.len());
+        }
+    }
+    found
+}
+
+/// If this `is_last`, `&` can stand between its parts, as in `?a=1&b=2`.
+fn until_end_of_address(text: &str, is_last: bool) -> &str {
+    let scheme = text.find("://").map_or(0, |at| at + 3);
+    let goes_on = |at: usize, c: char| match c {
+        // `P=https://a:/b` has two paths.
+        ':' => !text[at + 1..].starts_with(is_separator),
+        '&' => {
+            let is_name = |c: char| c.is_alphanumeric() || "-_.".contains(c);
+            let rest = text[at + 1..].trim_start_matches(is_name);
+            is_last && (rest.is_empty() || rest.starts_with(['=', '&']))
+        }
+        // `C:\a` is a path of its own.
+        c if cfg!(windows) && c.is_ascii_alphabetic() => {
+            let rest = text[at + 1..].strip_prefix(':');
+            !rest.is_some_and(|rest| rest.starts_with(is_separator))
+        }
+        c => c.is_alphanumeric() || "/-._~%?=#@+".contains(c),
+    };
+    let mut rest = text[scheme..].char_indices();
+    let end = rest.find(|(at, c)| !goes_on(scheme + at, *c));
+    end.map_or(text, |(at, _)| &text[..scheme + at])
+}
+
+/// Whether this place is behind the start of one of them, so that no path begins there.
+fn is_within(addresses: &[Range<usize>], at: usize) -> bool {
+    addresses.iter().any(|it| it.start < at && at < it.end)
+}
+
+fn without_addresses(text: &str) -> String {
+    let mut rest = text.to_owned();
+    for address in addresses(text).into_iter().rev() {
+        rest.replace_range(address, " ");
+    }
+    rest
+}
+
+/// Why no program may get this argument. Windows logs in on another computer as soon as
+/// anybody looks at such a path. Elsewhere it is one on this computer, or no path at all.
+pub(crate) fn refuse_far(argument: &OsStr) -> Result<(), String> {
+    match cfg!(windows) && is_far(argument) {
+        true => Err(format!(
+            "`{}` looks like a path on another computer, which is not supported",
+            visible(&argument.to_string_lossy())
+        )),
+        false => Ok(()),
+    }
+}
+
+/// Whether what is after a `=` at this place can be a path.
+pub(crate) fn can_be_path(argument: &str, at: usize) -> bool {
+    !is_within(&addresses(argument), at)
+}
+
 /// Whether an argument, or what is after a `=` in it, is a path on another computer. By its
 /// text alone. Without a name and a share, as in `//c`, it is something else.
-pub(crate) fn is_far(argument: &OsStr) -> bool {
+fn is_far(argument: &OsStr) -> bool {
     let text = argument.to_string_lossy();
     let ends = text.match_indices('=').map(|(at, _)| at + 1);
     [0].into_iter().chain(ends).any(|start| {
@@ -394,6 +484,13 @@ mod tests {
             ("s,../,,", false),
             ("cd .. ; ls", false),
             ("at 10:30, 1/2 (or 3/4); `a/b` | c", false),
+            // In an address of the web, but not in one of this computer. On Windows, a disk
+            // cannot be a part of one.
+            ("https://example.com/?a=PROJECT/branch/x", cfg!(windows)),
+            ("https://example.com/?a=1&b=PROJECT/branch/x", cfg!(windows)),
+            ("file://PROJECT/branch/x", true),
+            ("https://a=../branch/x", true),
+            ("curl https://example.com&PROJECT/branch/x", true),
         ] {
             let name = project.file_name().expect("a name").to_string_lossy();
             let argument = argument(&project, &text.replace("PROJECTNAME", &name));
@@ -411,9 +508,27 @@ mod tests {
             ("PROJECT", true),
             ("xPROJECT/copy/lib", true),
             ("cd PROJECT; ls", true),
-            ("cat lib/a .cakrawala", true),
+            // Alone, it is only a name, such as one that is to be left out.
+            ("cat lib/a .cakrawala", false),
+            ("--exclude=.cakrawala", false),
+            (".cakrawala/x", false),
             ("../../.Cakrawala/x", true),
+            (r"..\.cakrawala\x", true),
             ("a/.cakrawala;", true),
+            // In an address of the web, it is no path on this computer. A disk of Windows
+            // cannot be a part of one.
+            ("https://example.comPROJECT/x", cfg!(windows)),
+            ("--from=HTTP://example.com:80PROJECT", cfg!(windows)),
+            ("https://example.com/?a=1&b=PROJECT/x&c", cfg!(windows)),
+            ("https://example.com/.cakrawala", false),
+            ("file://PROJECT/x", true),
+            ("https://PROJECT/x", true),
+            ("https://example.com/;. PROJECT/x", true),
+            ("https://example.com/&PROJECT/x", true),
+            ("https://example.com$IFS$PROJECT/x", true),
+            ("P=https://example.com:PROJECT/x", true),
+            ("https://../..PROJECT/x", true),
+            ("https://example.com PROJECT/x", true),
             ("PROJECT2/x", false),
             ("PROJECT.old", false),
             ("a.cakrawala", false),

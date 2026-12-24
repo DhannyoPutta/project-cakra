@@ -694,7 +694,36 @@ fn a_path_out_of_the_copy_does_not_lead_back_into_the_branch() {
     }
 }
 
+/// These are no paths, and the project itself runs with them.
+#[cfg(unix)]
+#[test]
+fn an_argument_that_only_looks_like_a_path_works_in_a_branch_too() {
+    let demo = Demo::new("", &[("tool.sh", "for a; do echo \"$a\"; done\n")]);
+    let place = demo.folder.path().canonicalize().expect("a folder");
+    let place = place.display();
+    let arguments = [
+        "//item/title/text()".to_owned(),
+        "--xpath=//item/title".to_owned(),
+        "--exclude=.cakrawala".to_owned(),
+        format!("https://example.com{place}"),
+        format!("--from=https://example.com/?a={place}"),
+    ];
+    let list = arguments.each_ref().map(|text| format!("{text:?}"));
+    let step = format!(
+        "[nodes.x]\n{FREE}run = [\"bash\", \"tool.sh\", {}]\ngives = \"txt\"\n",
+        list.join(", ")
+    );
+    let project = fs::read_to_string(demo.folder.path().join("cakrawala.toml")).expect("read");
+    demo.write("cakrawala.toml", &format!("{project}{step}"));
+    let branch = start(&demo, "b");
+    edit(&branch, "tool.sh", "for a", "for a in \"$@\"");
+    allow(&demo, &branch);
+    let report = run_after(&branch, &demo, || {}, None);
+    assert!(matches!(report.ends["x"], End::Done(_)), "{report:?}");
+}
+
 /// Windows logs in there as the user only to look, so this comes before any question.
+#[cfg(windows)]
 #[test]
 fn an_argument_leads_to_no_other_computer() {
     let demo = Demo::new(
@@ -723,13 +752,15 @@ fn an_argument_leads_to_no_other_computer() {
         let project = load(argument);
         let checked = Programs::new(demo.home.path()).check(&project, &guard());
         let error = checked.expect_err("refused").to_string();
-        assert!(error.contains("is on another computer"), "{error}");
+        let expected = "looks like a path on another computer, which is not supported";
+        assert!(error.contains(expected), "{error}");
     }
     // This one is complete only in the run.
     load("{w}/x");
     allow(&demo, &branch);
     let message = failure(&run_after(&branch, &demo, || {}, None), "x");
-    assert!(message.contains("is on another computer"), "{message}");
+    let expected = "looks like a path on another computer";
+    assert!(message.contains(expected), "{message}");
 }
 
 /// Nobody can see where such a path leads until the program runs. The question shows

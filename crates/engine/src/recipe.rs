@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::alias;
 use crate::allow::ALLOW;
 use crate::approval::Approved;
+use crate::arguments;
 use crate::choice::{self, Answer, Said, State, Turn};
 use crate::command::{Command, Type};
 use crate::files::{self, Belongs, Heed, Look, Tree};
@@ -552,10 +553,13 @@ pub(crate) fn named_files(folder: &Path, command: &Command) -> impl Iterator<Ite
         .chain(command.uses.iter().cloned())
 }
 
-/// Everything in the arguments that can be a path: each of them, and what is after a `=`.
+/// Everything in the arguments that can be a path: each of them, and what is after a `=`,
+/// but not in an address of the web.
 pub(crate) fn words(command: &Command) -> impl Iterator<Item = String> {
     command.with_settings().flat_map(|argument| {
-        let value = argument.split_once('=').map(|(_, value)| value.to_owned());
+        let at = argument.find('=').map(|at| at + 1);
+        let at = at.filter(|at| arguments::can_be_path(&argument, *at));
+        let value = at.map(|at| argument[at..].to_owned());
         [Some(argument), value].into_iter().flatten()
     })
 }
