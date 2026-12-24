@@ -496,6 +496,75 @@ fn a_choice_that_turns_says_which_steps_run_now() {
     assert!(screen.contains(expected), "{screen}");
 }
 
+/// Nobody should take a step that never worked and find that out later.
+#[test]
+fn a_new_step_without_a_result_is_called_untried() {
+    let demo = demo();
+    let new = |step: &str, more: &str| {
+        format!("\n[nodes.{step}]\ncode = \"nodes/{step}.sql\"\ninputs = [\"trips\"]\n{more}")
+    };
+    let project = [
+        PROJECT.to_owned(),
+        new("enough", "gives = \"choice\"\n"),
+        new("small", "after = [\"enough.no\"]\n"),
+        new("works", ""),
+        new("extra", ""),
+    ];
+    let one = "SELECT 1 AS n FROM trips LIMIT 1\n";
+    let mut client = Client::start(&demo, NEWEST);
+    client.done("start_branch", json!({"name": "faster"}));
+    for (path, text) in [
+        ("nodes/enough.sql", "SELECT count(*) > 1 FROM trips\n"),
+        ("nodes/small.sql", one),
+        ("nodes/works.sql", one),
+        ("nodes/extra.sql", "SELECT error('boom') AS n FROM trips\n"),
+        ("cakrawala.toml", &project.concat()),
+    ] {
+        write(&mut client, path, text);
+    }
+    client.call("run", json!({"branch": "faster", "wait": 60}));
+
+    let untried = "the project does not have this step, and the branch has no result of it, so \
+                   nobody knows whether it works; name it in `steps` of run, then propose again";
+    let expected = |extra: &str| {
+        json!([
+            {"step": "extra", "not_compared": extra},
+            {"step": "small", "not_compared":
+                "the project does not have this step, and it is skipped, because enough says yes"},
+            {"step": "works", "not_compared": "the project does not have this step"},
+        ])
+    };
+    let ends = |answer: &Value| {
+        let all = answer["results"].as_array().expect("results").iter();
+        let all = all.filter(|end| end["step"] != "enough");
+        Value::Array(all.cloned().collect())
+    };
+    assert_eq!(ends(&propose(&mut client)), expected(untried));
+    let screen = shown(&demo);
+    for expected in [
+        "\n  small   new, and it is skipped, because enough says yes\n",
+        "\n  works   new, so there is nothing to compare\n",
+        "\n  extra   new, and the agent did not run it, so nobody knows whether it works\n",
+    ] {
+        assert!(screen.contains(expected), "{expected}: {screen}");
+    }
+    let list = cakrawala(&demo, &["proposal"], "", false).output;
+    assert!(list.contains("1 new step not run"), "{list}");
+
+    // With a result it is as any other, until it changes.
+    write(&mut client, "nodes/extra.sql", one);
+    client.done(
+        "run",
+        json!({"branch": "faster", "steps": ["extra"], "wait": 60}),
+    );
+    let works = "the project does not have this step";
+    assert_eq!(ends(&propose(&mut client)), expected(works));
+    let list = cakrawala(&demo, &["proposal"], "", false).output;
+    assert!(!list.contains("not run"), "{list}");
+    write(&mut client, "nodes/extra.sql", "SELECT 2 AS n FROM trips\n");
+    assert_eq!(ends(&propose(&mut client)), expected(untried));
+}
+
 #[test]
 fn a_program_can_be_proposed_and_is_no_yes_for_it() {
     let demo = demo();

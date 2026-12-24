@@ -18,7 +18,7 @@ use crate::feeds;
 use crate::project::{Kind, Node, Project, Reuse};
 use crate::recipe::{Answers, Recipes};
 use crate::run::{Failure, Why};
-use crate::store::Store;
+use crate::store::{Saved, Store};
 
 /// The columns of a table with their types.
 pub(crate) type Columns = Vec<(String, String)>;
@@ -54,6 +54,10 @@ pub struct OtherColumns {
 pub enum NotCompared {
     /// Only the branch has this step.
     New,
+    /// The same, and it did not run as it is now, so nobody knows whether it works.
+    NewAndNotRun,
+    /// The same, and this answer leaves it out.
+    NewAndSkipped(Said),
     /// Only the project has it.
     Gone,
     /// It is a data file in the branch, and those are not compared.
@@ -120,6 +124,16 @@ impl Known<'_> {
         !inputs.into_iter().any(|input| input.node == step)
     }
 
+    /// What it gave as it is now, if it ran.
+    fn saved(&self, step: &str) -> Result<Option<Saved>, Failure> {
+        let Some(Ok(recipe)) = self.recipes.get(step) else {
+            return Ok(None);
+        };
+        let gives = &self.project.outputs[step];
+        let saved = self.store.get_as(&recipe.key(), gives);
+        saved.map_err(|error| Failure::new(format!("could not use the saved results: {error}")))
+    }
+
     fn steps(&self) -> impl Iterator<Item = &Node> {
         self.project.nodes.iter().filter(is_step)
     }
@@ -142,7 +156,7 @@ pub(crate) fn find(
         let before = feeds::find(own.project, step).filter(is_step);
         let is_end = there.ends_with(step) || before.is_some() && own.ends_with(step);
         match before {
-            None if is_end => results.ends.push(without(step, NotCompared::New)),
+            None if is_end => results.ends.push(without(step, new(there, step)?)),
             Some(before)
                 if can_differ(own, there, node, before)
                     || is_end && turns(own, there, step).is_some() =>
@@ -183,6 +197,17 @@ fn without(step: &str, why: NotCompared) -> End {
         output: None,
         found: Err(why),
     }
+}
+
+/// What to say about a step that only the branch has.
+fn new(there: &Known<'_>, step: &str) -> Result<NotCompared, Failure> {
+    if let Some(said) = there.left_out.get(step) {
+        return Ok(NotCompared::NewAndSkipped(said.clone()));
+    }
+    Ok(match there.saved(step)? {
+        Some(_) => NotCompared::New,
+        None => NotCompared::NewAndNotRun,
+    })
 }
 
 /// This step and all that something of it comes from, in both.
@@ -255,19 +280,10 @@ fn end(
         return one(NotCompared::Skipped(said.clone()));
     }
 
-    let saved = |known: &Known<'_>| {
-        let Some(Ok(recipe)) = known.recipes.get(step) else {
-            return Ok(None);
-        };
-        let saved = known
-            .store
-            .get_as(&recipe.key(), &known.project.outputs[step]);
-        saved.map_err(|error| Failure::new(format!("could not use the saved results: {error}")))
-    };
-    let Some(before) = saved(own)? else {
+    let Some(before) = own.saved(step)? else {
         return one(NotCompared::NoResult);
     };
-    let Some(now) = saved(there)? else {
+    let Some(now) = there.saved(step)? else {
         return one(NotCompared::NotRun);
     };
     let has_order = has_order(own.project, step) || has_order(there.project, step);

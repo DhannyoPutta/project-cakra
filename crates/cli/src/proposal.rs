@@ -149,8 +149,23 @@ pub fn all(folder: &Path, own: &Project) -> Result<String, String> {
 /// What came out of comparing, for the end of a line. It never sounds as if more was
 /// compared than was.
 fn in_short(results: &Results, to: To) -> String {
-    // Nobody could compare one that is skipped in both.
-    let is_there = |end: &&End| !matches!(end.found, Err(NotCompared::Skipped(_)));
+    let untried = |end: &&End| matches!(end.found, Err(NotCompared::NewAndNotRun));
+    let untried = results.ends.iter().filter(untried).count();
+    let mut parts = vec![of_compared(results, to)];
+    if untried > 0 {
+        let steps = count(untried, "new step");
+        parts.push(to.yellow(format!("{steps} not run")).to_string());
+    }
+    parts.retain(|part| !part.is_empty());
+    parts.join(", ")
+}
+
+/// The same without the new steps that did not run.
+fn of_compared(results: &Results, to: To) -> String {
+    use NotCompared::{NewAndNotRun, NewAndSkipped, Skipped};
+    // Nobody could compare one that is skipped.
+    let is_there =
+        |end: &&End| !matches!(end.found, Err(Skipped(_) | NewAndSkipped(_) | NewAndNotRun));
     let ends: Vec<&End> = results.ends.iter().filter(is_there).collect();
     let is_new = |end: &&&End| matches!(end.found, Err(NotCompared::New));
     let turns = |end: &&&End| {
@@ -1066,6 +1081,13 @@ fn not_compared(end: &str, why: &NotCompared) -> String {
     };
     match why {
         NotCompared::New => "new, so there is nothing to compare".to_owned(),
+        NotCompared::NewAndNotRun => {
+            "new, and the agent did not run it, so nobody knows whether it works".to_owned()
+        }
+        NotCompared::NewAndSkipped(said) => format!(
+            "new, and it is skipped, because {} says {}",
+            said.choice, said.answer
+        ),
         NotCompared::Gone => "gone with this".to_owned(),
         NotCompared::Data => "is a data file now, so it was not compared".to_owned(),
         NotCompared::NoResult => {

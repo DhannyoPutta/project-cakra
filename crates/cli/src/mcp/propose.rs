@@ -173,9 +173,19 @@ fn note(parts: &[(bool, &'static str)]) -> Option<Json> {
     (!parts.is_empty()).then(|| said(parts.join("; ")))
 }
 
+const NEW: &str = "the project does not have this step";
+
 fn not_compared(why: &NotCompared) -> String {
     match why {
-        NotCompared::New => "the project does not have this step".to_owned(),
+        NotCompared::New => NEW.to_owned(),
+        NotCompared::NewAndNotRun => format!(
+            "{NEW}, and the branch has no result of it, so nobody knows whether it works; \
+             name it in `steps` of run, then propose again"
+        ),
+        NotCompared::NewAndSkipped(said) => format!(
+            "{NEW}, and it is skipped, because {} says {}",
+            said.choice, said.answer
+        ),
         NotCompared::Gone => "the branch does not have this step any more".to_owned(),
         NotCompared::Data => "it is a data file in the branch".to_owned(),
         NotCompared::NoResult => {
