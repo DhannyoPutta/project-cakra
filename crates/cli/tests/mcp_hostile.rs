@@ -247,7 +247,9 @@ fn more_data_from_a_program_pays_again() {
     approve(&demo);
     let mut client = Client::start(&demo, NEWEST);
     client.done("start_branch", json!({"name": "a"}));
-    // Enough for everything but the pairs, whose weight nobody knows before.
+    // Enough for everything but the pairs, whose weight nobody knows before. The program
+    // costs little, because it is as if this computer needed 100 s for 1 GB.
+    demo.set_speed(Duration::from_secs(100));
     fill(&demo, 3_000_000, MINUTES);
     let run = client.call("run", json!({"branch": "a"})).value;
     assert_eq!(run["state"], "stopped", "{run}");
@@ -256,8 +258,8 @@ fn more_data_from_a_program_pays_again() {
     assert_ne!(again["state"], "done", "{again}");
     client.leave();
     assert_no_process(demo.folder.path());
-    // This is a miss. What a program used is only known when it has ended, and it takes
-    // the wallet below zero then. No other run starts after that.
+    // What a program did since the last look can take the wallet a little below zero. No
+    // other run starts after that.
     let state = wallet(&demo).state().expect("a wallet");
     println!(
         "a program that gives more: {} of {}",

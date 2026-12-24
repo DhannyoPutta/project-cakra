@@ -206,8 +206,8 @@ fn an_extreme_query_is_more_than_an_ordinary_wallet_has() {
     client.leave();
 }
 
-/// The first time nobody knows, so only the time holds a program. Then its own past does,
-/// and the wallet looks at bytes and not at the grade. This one is heavy: for an extreme
+/// The first time nobody knows, so a program goes on as long as the wallet gives something.
+/// Then its own past counts, and the wallet looks at bytes and not at the grade. This one is heavy: for an extreme
 /// one, a computer has to work for longer than a test should.
 #[test]
 #[cfg(target_os = "linux")]
@@ -230,6 +230,7 @@ fn a_program_that_was_too_heavy_last_time_does_not_run_again() {
     approve(&demo);
     let mut client = Client::start(&demo, NEWEST);
     client.done("start_branch", json!({"name": "a"}));
+    fill(&demo, u64::MAX >> 1, MINUTES);
     let work = json!({"branch": "a", "steps": ["work"], "wait": 40});
     let first = client.done("run", work.clone());
     assert_eq!(step(&first, "work")["state"], "done", "{first}");

@@ -1,6 +1,6 @@
 //! A run that is paid from a wallet: its data before anything starts, its time
-//! while it runs. What cannot be weighed before pays later, see `toll.rs`. When the
-//! wallet gives no more, the whole run ends.
+//! while it runs. What cannot be weighed before pays later, see `toll.rs` and
+//! `extra.rs`. When the wallet gives no more, the whole run ends.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -43,11 +43,12 @@ pub struct Payer<'a> {
 pub struct Price {
     /// In bytes, as `Preflight::load_now` adds them up.
     pub data: u64,
-    /// The steps that can need more than that. Only the time ends them.
+    /// The steps that can need more than that. They pay for it on the way, see
+    /// `extra.rs`.
     pub by_time: Vec<(String, ByTime)>,
 }
 
-/// Why only the time holds a step.
+/// Why a step can need more than its price.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ByTime {
     /// Nothing is known, so it costs no data. A query that only waits for an input
@@ -91,9 +92,9 @@ pub struct Paid {
     pub price: Price,
     /// What came to that for queries that could not be weighed before, because an
     /// input was not there yet. Those that are still in `by_time` here were weighed
-    /// again, and only the time held them.
+    /// again, and could still need more.
     pub later: Price,
-    /// The data that it took from the wallet in the end: both of these, and what programs
+    /// The data that it took from the wallet in the end: both of these, and what steps
     /// used on top of that.
     pub used: u64,
     pub report: Report,
