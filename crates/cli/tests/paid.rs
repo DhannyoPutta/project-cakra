@@ -1352,17 +1352,20 @@ fn writing_out_a_table_is_in_the_price_of_a_program() {
     let second = learned();
     assert_eq!(done(&second), ["x"]);
     // What is in it besides the program itself, whose work is known from the first run.
-    let processor = first.report.measured["x"][0].processor;
-    let program = processor.expect("measured").as_secs_f64() / per_gb.as_secs_f64() * 1e9;
-    let ours = second.price.data as f64 - program;
+    let program = |paid: &Paid| {
+        let processor = paid.report.measured["x"][0].processor;
+        processor.expect("measured").as_secs_f64() / per_gb.as_secs_f64() * 1e9
+    };
+    let ours = second.price.data as f64 - program(&first);
     assert!(ours > 500e6, "{ours} of {:?}", second.price);
-    let more = second.used - second.price.data;
     // The program itself can take longer than the last time. Only starting PowerShell takes
-    // 400 ms, give or take a lot.
-    assert!(more < 500_000_000, "{more} more than {:?}", second.price);
+    // 0.4 s, and more than twice of that on a busy computer.
+    let longer = (program(&second) - program(&first)).max(0.0);
+    let more = (second.used - second.price.data) as f64 - longer;
+    assert!(more < 200e6, "{more} more than {:?}", second.price);
 
     // Enough for that, and for what has to be set aside.
-    drain(&wallet, second.price.data + 1_100_000_000);
+    drain(&wallet, second.price.data + 2_500_000_000);
     let third = learned();
     assert_eq!(done(&third), ["x"], "{:?}", state(&wallet).runs[0]);
 }
@@ -1466,13 +1469,14 @@ fn a_hundred_programs_at_once_end_before_the_data_does() {
 fn more_programs_than_processors_all_get_their_turn() {
     let step = script("echo ok\n", "'ok'\n");
     let files: Vec<String> = (0..20).map(|file| format!("in/{file}.txt")).collect();
+    let (name, _) = step.file;
     let mut all = vec![step.file];
     all.extend(files.iter().map(|file| (&file[..], "x")));
     let mut manifest = "[nodes.t]\ndata = \"in\"\n".to_owned();
-    for name in ["x", "y"] {
+    for node in ["x", "y"] {
         manifest += &format!(
-            "[nodes.{name}]\nrun = [{}, \"{name}\"]\ninputs = [\"t\"]\nfor_each = \"t\"\n\
-             at_once = 20\ngives = \"txt\"\nuses = [\"step.sh\"]\n",
+            "[nodes.{node}]\nrun = [{}, \"{node}\"]\ninputs = [\"t\"]\nfor_each = \"t\"\n\
+             at_once = 20\ngives = \"txt\"\nuses = [\"{name}\"]\n",
             step.run
         );
     }
