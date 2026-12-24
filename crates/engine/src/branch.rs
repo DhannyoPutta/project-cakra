@@ -11,7 +11,7 @@
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -41,7 +41,7 @@ const WRITING: &str = "writing.lock";
 /// How long to wait for others that write, before it counts as a run.
 const PATIENCE: Duration = Duration::from_secs(1);
 
-/// The largest text for `write`, in bytes. As much as a question about a program
+/// The largest text for `write` and `read`, in bytes. As much as a question about a program
 /// can show.
 const LONGEST_TEXT: usize = 256 * 1024;
 
@@ -234,13 +234,59 @@ impl Branch {
         Ok(full)
     }
 
-    /// The names of its files, as in a project file, sorted.
+    /// The names of its files, as in a project file, sorted. Without hidden files, links
+    /// and everything else that nobody should get through a branch.
     pub fn files(&self) -> io::Result<Vec<String>> {
-        let entries = files::entries(&self.folder)?.into_iter();
-        let mut names: Vec<String> = entries.map(|(name, _)| name).collect();
-        names.retain(|name| !name.ends_with('/'));
+        let mut names = Vec::new();
+        let mut waiting = vec![(String::new(), self.folder.clone())];
+        while let Some((prefix, folder)) = waiting.pop() {
+            for entry in fs::read_dir(folder)? {
+                let entry = entry?;
+                let name = entry.file_name();
+                let Some(name) = name.to_str().filter(|name| !name.starts_with('.')) else {
+                    continue;
+                };
+                let name = format!("{prefix}{name}");
+                // This does not follow a link.
+                let found = entry.file_type()?;
+                if found.is_dir() {
+                    waiting.push((format!("{name}/"), entry.path()));
+                } else if found.is_file() {
+                    names.push(name);
+                }
+            }
+        }
         names.sort();
         Ok(names)
+    }
+
+    /// The text of one of `files`.
+    pub fn read(&self, path: &str) -> Result<String, String> {
+        let shown = visible(path);
+        let problem = |error: io::Error| format!("could not read `{shown}`: {error}");
+        if !self
+            .files()
+            .map_err(problem)?
+            .iter()
+            .any(|name| name == path)
+        {
+            return Err(format!("`{shown}` is not a file of the branch"));
+        }
+        let mut text = Vec::new();
+        // One more, to see whether there is more.
+        let most = LONGEST_TEXT as u64 + 1;
+        File::open(self.path(path)?)
+            .and_then(|file| file.take(most).read_to_end(&mut text))
+            .map_err(problem)?;
+        // A link can have come in the meantime.
+        self.path(path)?;
+        if text.len() > LONGEST_TEXT {
+            return Err(format!(
+                "`{shown}` is too long: only files up to {} KB can be read",
+                LONGEST_TEXT / 1024
+            ));
+        }
+        String::from_utf8(text).map_err(|_| format!("`{shown}` is not a text"))
     }
 
     /// Makes sure that `write` changes nothing until the file is dropped. Every run
