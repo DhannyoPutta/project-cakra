@@ -17,16 +17,92 @@ const VERSION_FILES: [&str; 2] = [".python-version", ".python-versions"];
 
 /// Only the project's own code can say what these are.
 const NEEDS_CODE: [&str; 2] = ["dependencies", "optional-dependencies"];
-/// Settings that bring programs, or notes about programs, from somewhere else.
-const REFUSED: [&str; 6] = [
-    "cache-dir",
-    "extra-build-dependencies",
-    "extra-build-variables",
-    "python-downloads-json-url",
-    "python-install-mirror",
-    "pypy-install-mirror",
+/// The settings that uv gets from a project. None of them can bring a program, a proxy
+/// or a server for Python itself, or make a check weaker. uv gets new settings all the
+/// time, so any other one is refused by its name.
+const KEPT: [&str; 39] = [
+    // Where packages come from. The lock has a hash of each file from there.
+    "index",
+    "index-url",
+    "extra-index-url",
+    "find-links",
+    "no-index",
+    "index-strategy",
+    // Checked by itself: only an index can be named there.
+    "sources",
+    "no-sources",
+    "no-sources-package",
+    // Which packages and versions.
+    "dev-dependencies",
+    "dependency-groups",
+    "default-groups",
+    "constraint-dependencies",
+    "override-dependencies",
+    "exclude-dependencies",
+    "dependency-metadata",
+    // This is only about versions. Nothing is built, whatever it says.
+    "build-constraint-dependencies",
+    "conflicts",
+    "environments",
+    "required-environments",
+    "minimum-libc-version",
+    "resolution",
+    "prerelease",
+    "prerelease-package",
+    "fork-strategy",
+    "exclude-newer",
+    "exclude-newer-package",
+    // What we say on the command line wins: nothing is built.
+    "no-build",
+    "no-build-package",
+    "no-binary",
+    "no-binary-package",
+    "package",
+    "managed",
+    // Which version of uv, and whether it may download Python. It knows the address
+    // and the hash of each one by itself.
+    "required-version",
+    "python-preference",
+    "python-downloads",
+    "offline",
+    // Trusts what this computer trusts, which a company may need, and nobody else.
+    "system-certs",
+    "native-tls",
 ];
-/// This one makes uv ask a program called `keyring` for the user's passwords.
+/// These change nothing in what we use uv for, or only how fast it is. uv does not get
+/// to see them, so whatever they bring stays out.
+const LEFT_OUT: [&str; 24] = [
+    "add-bounds",
+    // It has the address of a service. Whether to ask one is up to the user.
+    "audit",
+    "build-backend",
+    // It reads variables and files, and asks `git`.
+    "cache-keys",
+    "check-url",
+    "compile-bytecode",
+    "concurrent-builds",
+    "concurrent-downloads",
+    "concurrent-installs",
+    "config-settings",
+    "config-settings-package",
+    // The sandbox would not let a step follow the links that it can make.
+    "link-mode",
+    "no-build-isolation",
+    "no-build-isolation-package",
+    "no-cache",
+    // Only for `uv pip`, as is `torch-backend`, which looks for a graphics card.
+    "pip",
+    "publish-url",
+    "reinstall",
+    "reinstall-package",
+    "require-build-hashes",
+    "torch-backend",
+    "trusted-publishing",
+    "upgrade",
+    "upgrade-package",
+];
+/// This one makes uv ask a program called `keyring` for the user's passwords, unless
+/// it says `disabled`.
 const KEYRING: &str = "keyring-provider";
 /// Lists in `[tool.uv]` that name packages.
 const MORE_PACKAGES: [&str; 4] = [
@@ -60,6 +136,9 @@ pub(crate) fn copy(project: &Path) -> Result<TempDir, String> {
     if let Some(text) = read(PROJECT_FILE)? {
         let mut file = parse(PROJECT_FILE, &text)?;
         check_project(&file)?;
+        if let Some(settings) = settings(&mut file)? {
+            choose_settings(settings, PROJECT_FILE)?;
+        }
         let name = file.get("project").and_then(|project| project.get("name"));
         own_name = name.and_then(Item::as_str).map(str::to_owned);
         build_nothing(&mut file)?;
@@ -70,8 +149,10 @@ pub(crate) fn copy(project: &Path) -> Result<TempDir, String> {
         write(LOCK_FILE, &text)?;
     }
     if let Some(text) = read(SETTINGS_FILE)? {
-        check_settings(&text)?;
-        write(SETTINGS_FILE, &text)?;
+        let mut file = parse(SETTINGS_FILE, &text)?;
+        choose_settings(file.as_table_mut(), SETTINGS_FILE)?;
+        // Also if nothing is left: with this file, uv ignores those in the other one.
+        write(SETTINGS_FILE, &file.to_string())?;
     }
     for name in VERSION_FILES {
         if let Some(text) = read(name)? {
@@ -85,14 +166,13 @@ pub(crate) fn copy(project: &Path) -> Result<TempDir, String> {
 /// Takes away how the project itself is built. uv would do that to find out what
 /// the project needs, also with `--no-build`, if the two files do not fit.
 fn build_nothing(file: &mut DocumentMut) -> Result<(), String> {
-    let wrong = || format!("`tool.uv` in `{PROJECT_FILE}` is not a table");
     // Without a word about it, the table decides whether this is a package.
     if !file.contains_key("build-system") {
         let empty = || Item::Value(InlineTable::new().into());
         let tool = file.entry("tool").or_insert_with(empty);
-        let tool = tool.as_table_like_mut().ok_or_else(wrong)?;
+        let tool = tool.as_table_like_mut().ok_or_else(no_table)?;
         let uv = tool.entry("uv").or_insert_with(empty);
-        let uv = uv.as_table_like_mut().ok_or_else(wrong)?;
+        let uv = uv.as_table_like_mut().ok_or_else(no_table)?;
         uv.entry("package").or_insert(value(false));
     }
     let mut build = InlineTable::new();
@@ -100,6 +180,17 @@ fn build_nothing(file: &mut DocumentMut) -> Result<(), String> {
     build.insert("build-backend", NO_BUILD_PROGRAM.into());
     file.insert("build-system", value(build));
     Ok(())
+}
+
+/// The settings of uv in the project file.
+fn settings(file: &mut DocumentMut) -> Result<Option<&mut dyn TableLike>, String> {
+    let uv = file.get_mut("tool").and_then(|tool| tool.get_mut("uv"));
+    uv.map(|uv| uv.as_table_like_mut().ok_or_else(no_table))
+        .transpose()
+}
+
+fn no_table() -> String {
+    format!("`tool.uv` in `{PROJECT_FILE}` is not a table")
 }
 
 /// uv may understand a file that we do not, so that is a mistake too.
@@ -127,9 +218,6 @@ fn check_project(file: &DocumentMut) -> Result<(), String> {
         return Err(format!(
             "`tool.uv.workspace` in `{PROJECT_FILE}` is not supported: it brings other folders along, whose code uv would run outside the sandbox"
         ));
-    }
-    if let Some(uv) = uv {
-        check_keys(uv, PROJECT_FILE)?;
     }
     let sources = table(&["tool", "uv", "sources"]).into_iter();
     for (name, source) in sources.flat_map(TableLike::iter) {
@@ -209,32 +297,44 @@ fn check_lock(text: &str, own_name: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
-fn check_settings(text: &str) -> Result<(), String> {
-    check_keys(parse(SETTINGS_FILE, text)?.as_table(), SETTINGS_FILE)
-}
-
-fn check_keys(settings: &dyn TableLike, file: &str) -> Result<(), String> {
-    let keyring = settings.get(KEYRING);
-    let keyring = keyring.filter(|provider| provider.as_str() != Some("disabled"));
-    let mut refused = REFUSED.iter().filter(|name| settings.contains_key(name));
-    match keyring.map(|_| &KEYRING).or_else(|| refused.next()) {
-        Some(name) => Err(format!(
-            "`{name}` in `{file}` is not allowed, because it could bring a program that runs outside the sandbox: put it in your own settings of uv instead"
-        )),
-        None => Ok(()),
+/// Refuses what is not known to be harmless, and takes out what uv does not need.
+fn choose_settings(settings: &mut dyn TableLike, file: &str) -> Result<(), String> {
+    for (name, setting) in settings.iter() {
+        let is_off = name == KEYRING && setting.as_str() == Some("disabled");
+        if !is_off && !KEPT.contains(&name) && !LEFT_OUT.contains(&name) {
+            return Err(format!(
+                "`{}` in `{file}` is not allowed, because it could bring a program, a server or a weaker check from somebody else: take it out, or put it in your own settings of uv instead",
+                visible(name)
+            ));
+        }
     }
+    for name in LEFT_OUT {
+        settings.remove(name);
+    }
+    Ok(())
 }
 
-/// uv starts a program that is named there.
+/// uv starts a program that is named there, and downloads some other kinds of Python
+/// without a hash. Those also hide behind the name of a system, as in
+/// `cpython-3.13.2-emscripten-wasm32-musl`.
 fn check_version(text: &str, file: &str) -> Result<(), String> {
-    let is_version = |line: &&str| {
-        let mut letters = line.chars();
-        letters.all(|c| c.is_ascii_alphanumeric() || " .,+-_@<>=!~*".contains(c))
+    let is_version = |line: &str| {
+        let line = line.to_ascii_lowercase();
+        let mut names = ["cpython", "python", "cp"].into_iter();
+        let version = names
+            .find_map(|name| line.strip_prefix(name))
+            .map_or(&line[..], |rest| {
+                rest.strip_prefix(['@', '-']).unwrap_or(rest)
+            });
+        let is_known = |c: char| c.is_ascii_alphanumeric() || " .,+<>=!~*".contains(c);
+        let starts_well = |c: char| c.is_ascii_digit() || "<>=!~".contains(c);
+        version.starts_with(starts_well) && version.chars().all(is_known)
     };
-    let mut lines = text.lines().map(str::trim);
-    match lines.find(|line| !line.starts_with('#') && !is_version(line)) {
+    let lines = text.lines().map(str::trim);
+    let mut lines = lines.filter(|line| !line.is_empty() && !line.starts_with('#'));
+    match lines.find(|line| !is_version(line)) {
         Some(line) => Err(format!(
-            "`{}` in `{file}` is not a version of Python, such as `3.12`",
+            "`{}` in `{file}` is not a version of Python, such as `3.12`; other kinds, such as PyPy, are not supported",
             visible(line)
         )),
         None => Ok(()),
@@ -287,4 +387,72 @@ fn local(package: &str, file: &str) -> String {
         "`{}` in `{file}` comes from a folder or file on this computer, which is not supported yet: uv would run its code outside the sandbox, and a change in it would go unnoticed",
         visible(package)
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_versions_of_the_usual_python_are_accepted() {
+        for version in [
+            "",
+            "# a note",
+            "3",
+            "3.12",
+            " 3.12.3 ",
+            "312",
+            "3.13t",
+            "3.13+freethreaded",
+            "3.14.0rc1",
+            ">=3.10, <3.14",
+            "==3.12.*",
+            "~=3.12",
+            "python3.12",
+            "cpython@3.12",
+            "cpython-3.12",
+            "CPython3.12",
+            "cp312",
+        ] {
+            assert_eq!(check_version(version, ".python-version"), Ok(()));
+        }
+        for version in [
+            "pyodide",
+            "pypy",
+            "pypy3.10",
+            "pp310",
+            "graalpy@24",
+            "any",
+            "python",
+            "my-environment",
+            "/usr/bin/python3",
+            "3.12/python",
+            // All of these are Pyodide.
+            "cpython-3.13.2-emscripten-wasm32-musl",
+            "3.13-emscripten",
+            "emscripten",
+            "3.12\npyodide",
+        ] {
+            let problem = check_version(version, ".python-version").expect_err(version);
+            assert!(problem.contains("is not a version of Python"), "{problem}");
+        }
+    }
+
+    #[test]
+    fn uv_does_not_get_to_see_what_it_does_not_need() {
+        let folder = tempfile::tempdir().expect("folder");
+        let settings: String = LEFT_OUT.map(|name| format!("{name} = [\"x\"]\n")).concat();
+        let settings = format!("{settings}offline = true\n");
+        let project = format!("[project]\nname = \"p\"\n[tool.uv]\n{settings}");
+        fs::write(folder.path().join(PROJECT_FILE), project).expect("write");
+        fs::write(folder.path().join(SETTINGS_FILE), settings).expect("write");
+        let copy = copy(folder.path()).expect("allowed");
+        for file in [PROJECT_FILE, SETTINGS_FILE] {
+            let text = fs::read_to_string(copy.path().join(file)).expect("read");
+            assert!(text.contains("offline"), "{text}");
+            let is_there = |name: &&&str| text.contains(&format!("{name} = [\"x"));
+            let left = LEFT_OUT.iter().find(is_there);
+            assert_eq!(left, None, "{text}");
+        }
+    }
 }

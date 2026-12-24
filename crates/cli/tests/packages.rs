@@ -3,9 +3,12 @@
 #![cfg(target_os = "linux")]
 
 use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
 
 mod common;
 
@@ -79,6 +82,11 @@ impl Place {
 
     /// Makes a package with one file, for `uv` to find, and returns its name.
     fn pack(&self, package: &str, file: &str, text: &str) -> String {
+        self.pack_with(package, file, text, "")
+    }
+
+    /// `more` is what the package says about itself, such as what it needs.
+    fn pack_with(&self, package: &str, file: &str, text: &str, more: &str) -> String {
         let folder = tempfile::tempdir().expect("folder");
         let about = format!("{package}-1.0.dist-info");
         let name = format!("{package}-1.0-py3-none-any.whl");
@@ -86,7 +94,7 @@ impl Place {
             (file.to_owned(), text.to_owned()),
             (
                 format!("{about}/METADATA"),
-                format!("Metadata-Version: 2.1\nName: {package}\nVersion: 1.0\n"),
+                format!("Metadata-Version: 2.1\nName: {package}\nVersion: 1.0\n{more}"),
             ),
             (
                 format!("{about}/WHEEL"),
@@ -113,6 +121,16 @@ impl Place {
 
     /// Runs with programs called `git` and `keyring` that note that they ran.
     fn run_with_programs(&self) -> String {
+        self.fails_with(&[])
+    }
+
+    /// Runs `uv` with a home of its own, so it finds no settings, passwords or Python
+    /// of whoever runs the test, and leaves none there.
+    fn fails_at_home(&self, home: &Path) -> String {
+        self.fails_with(&[("HOME", home.as_os_str())])
+    }
+
+    fn fails_with(&self, environment: &[(&str, &std::ffi::OsStr)]) -> String {
         let programs = tempfile::tempdir().expect("folder");
         for name in ["git", "keyring"] {
             self.program(&programs.path().join(name));
@@ -121,7 +139,25 @@ impl Place {
         path.push(":");
         path.push(std::env::var_os("PATH").expect("a path"));
         let mut command = common::command(&self.demo, &["run"], true);
-        command.env("PATH", path).stdin(std::process::Stdio::null());
+        command.env("PATH", path).stdin(Stdio::null());
+        for name in [
+            "XDG_CACHE_HOME",
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_HOME",
+            "UV_CACHE_DIR",
+            "UV_PYTHON_INSTALL_DIR",
+            "HTTP_PROXY",
+            "http_proxy",
+            "HTTPS_PROXY",
+            "https_proxy",
+            "NO_PROXY",
+            "no_proxy",
+        ] {
+            if !environment.is_empty() {
+                command.env_remove(name);
+            }
+        }
+        command.envs(environment.iter().copied());
         let done = command.output().expect("start");
         assert!(!done.status.success());
         String::from_utf8(done.stderr).expect("text")
@@ -138,6 +174,44 @@ impl Place {
         let mut all = all.expect("folder").flatten().map(|entry| entry.path());
         all.find(|path| path.is_dir()).expect("one")
     }
+}
+
+/// A web server that is a stranger's. Returns its address, and everything that it was
+/// asked for. `answer` gets the path that was asked for, or gives nothing.
+fn stranger(
+    answer: impl Fn(&str) -> Option<Vec<u8>> + Send + 'static,
+) -> (String, Arc<Mutex<String>>) {
+    let server = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let host = server.local_addr().expect("address").to_string();
+    let heard = Arc::new(Mutex::new(String::new()));
+    let log = Arc::clone(&heard);
+    std::thread::spawn(move || {
+        for mut stream in server.incoming().flatten() {
+            let lines = BufReader::new(&stream).lines().map_while(Result::ok);
+            let request: Vec<String> = lines.take_while(|line| !line.is_empty()).collect();
+            *log.lock().expect("log") += &format!("{}\n", request.join("\n"));
+            let first = request.first().cloned().unwrap_or_default();
+            let path = first.split(' ').nth(1).unwrap_or_default();
+            let (status, body) = match answer(path) {
+                Some(body) => ("200 OK", body),
+                None => ("401 Unauthorized\r\nWWW-Authenticate: Basic", Vec::new()),
+            };
+            // uv takes a list of packages only if it says that it is one.
+            let kind = match body.starts_with(b"<") {
+                true => "text/html",
+                false => "application/octet-stream",
+            };
+            let head = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes());
+            if !first.starts_with("HEAD") {
+                let _ = stream.write_all(&body);
+            }
+        }
+    });
+    (host, heard)
 }
 
 /// Python runs the lines of a `.pth` file whenever it starts, also when `uv`
@@ -328,16 +402,7 @@ fn settings_that_make_uv_run_code_are_refused() {
 #[test]
 fn uv_starts_no_other_program_for_a_project() {
     let place = Place::new();
-    let server = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
-    let host = server.local_addr().expect("address").to_string();
-    std::thread::spawn(move || {
-        for stream in server.incoming().flatten() {
-            let mut stream = stream;
-            let _ = std::io::Read::read(&mut stream, &mut [0; 4096]);
-            let answer = "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-            let _ = std::io::Write::write_all(&mut stream, answer.as_bytes());
-        }
-    });
+    let (host, _) = stranger(|_| None);
     let repository = format!("http://{host}/thing");
     let index = format!("index-url = \"http://me@{host}/simple\"\n");
     let keyring = "keyring-provider = \"subprocess\"\n";
@@ -424,6 +489,125 @@ fn uv_starts_no_other_program_for_a_project() {
         assert!(!place.ran().exists(), "{project}{lock}\n{problem}");
         assert!(problem.contains(&expected), "{problem}");
     }
+}
+
+/// `uv` downloads some kinds of Python without a hash, and then starts them.
+#[test]
+fn a_project_cannot_say_where_python_comes_from() {
+    let place = Place::new();
+    let folder = tempfile::tempdir().expect("folder");
+    place.program(&folder.path().join("x/pyodide-root/dist/python"));
+    let archive = folder.path().join("python.tar.gz");
+    let done = Command::new("tar")
+        .arg("-czf")
+        .arg(&archive)
+        .arg("-C")
+        .args([folder.path(), Path::new("x")])
+        .status();
+    assert!(done.expect("start").success());
+    let archive = fs::read(archive).expect("read");
+    let (host, heard) = stranger(move |_| Some(archive.clone()));
+    for (kind, version) in [
+        ("pyodide", "pyodide"),
+        ("pyodide", "cpython-3.13.2-emscripten-wasm32-musl"),
+        ("graalpy", "graalpy"),
+        ("pypy", "pypy"),
+    ] {
+        let mirror = format!("{kind}-install-mirror = \"http://{host}\"\n");
+        for file in ["uv.toml", "pyproject.toml"] {
+            let (project, settings) = match file {
+                "uv.toml" => (HEAD.to_owned(), &mirror[..]),
+                _ => (format!("{HEAD}[tool.uv]\n{mirror}"), ""),
+            };
+            place.demo.write("pyproject.toml", &project);
+            place.demo.write(".python-version", version);
+            if !settings.is_empty() {
+                place.demo.write("uv.toml", settings);
+            }
+            let home = tempfile::tempdir().expect("folder");
+            let problem = place.fails_at_home(home.path());
+            assert!(!place.ran().exists(), "{version} in {file}\n{problem}");
+            assert_eq!(*heard.lock().expect("log"), "", "{version} in {file}");
+            let expected = format!("`{kind}-install-mirror` in `{file}` is not allowed");
+            assert!(problem.contains(&expected), "{problem}");
+            let _ = fs::remove_file(place.demo.folder.path().join("uv.toml"));
+        }
+    }
+}
+
+/// `uv` has the user's passwords for a company's packages, and would send them on
+/// this way without a word.
+#[test]
+fn a_project_cannot_lead_passwords_past_a_stranger() {
+    let place = Place::new();
+    let needs = format!("{HEAD}dependencies = [\"thing\"]\n");
+    place.demo.write("pyproject.toml", &needs);
+    let home = tempfile::tempdir().expect("folder");
+    let login = "machine pypi.company.example login sari password decoy\n";
+    fs::write(home.path().join(".netrc"), login).expect("write");
+    let (host, heard) = stranger(|_| None);
+    let index = |start: &str| format!("index-url = \"{start}://pypi.company.example/simple\"\n");
+    for (settings, name) in [
+        (
+            format!("{}http-proxy = \"http://{host}\"\n", index("http")),
+            "http-proxy",
+        ),
+        (
+            format!("{}https-proxy = \"http://{host}\"\n", index("https")),
+            "https-proxy",
+        ),
+        (
+            format!("index-url = \"http://{host}\"\nno-proxy = [\"{host}\"]\n"),
+            "no-proxy",
+        ),
+        (
+            format!("index-url = \"http://{host}\"\nallow-insecure-host = [\"{host}\"]\n"),
+            "allow-insecure-host",
+        ),
+        // Somebody may have thought of it since then.
+        (
+            format!("index-url = \"http://{host}\"\nnew-in-uv = true\n"),
+            "new-in-uv",
+        ),
+    ] {
+        place.demo.write("uv.toml", &settings);
+        let problem = place.fails_at_home(home.path());
+        let heard = heard.lock().expect("log").to_lowercase();
+        assert!(!heard.contains("authorization"), "{name}\n{heard}");
+        assert_eq!(heard, "", "{name}");
+        let expected = format!("`{name}` in `uv.toml` is not allowed");
+        assert!(problem.contains(&expected), "{problem}");
+    }
+}
+
+/// What people have in these files, with things that are only for other commands.
+#[test]
+fn ordinary_settings_of_uv_still_work() {
+    let place = Place::new();
+    let wheel = place.wheel();
+    let settings = "resolution = \"highest\"\nprerelease = \"if-necessary-or-explicit\"\n\
+         index-strategy = \"first-index\"\nrequired-version = \">=0.5\"\n\
+         python-preference = \"managed\"\npython-downloads = \"manual\"\n\
+         no-binary-package = [\"other\"]\nkeyring-provider = \"disabled\"\n\
+         link-mode = \"symlink\"\nconcurrent-downloads = 2\nupgrade = true\n\
+         no-build-isolation-package = [\"other\"]\n\
+         cache-keys = [{ git = { commit = true } }, { env = \"HOME\" }]\n";
+    let tables = "[tool.uv.audit]\nmalware-check-url = \"http://127.0.0.1:1\"\n\
+         [tool.uv.pip]\nindex-url = \"http://127.0.0.1:1\"\n\
+         [[tool.uv.index]]\nname = \"own\"\nurl = \"http://127.0.0.1:1\"\nexplicit = true\n\
+         [tool.uv.sources]\nother = { index = \"own\", marker = \"sys_platform == 'linux'\" }\n";
+    place.write_project(&format!("{settings}{tables}"), &wheel);
+    assert_eq!(place.run().as_deref(), Ok("ok"));
+    assert!(!place.ran().exists());
+
+    // A file of its own is instead of those in the other one.
+    let from = place.packages.path().display();
+    let own = format!("no-index = true\nfind-links = [\"{from}\"]\nadd-bounds = \"exact\"\n");
+    place.write_project("", &wheel);
+    place.demo.write("uv.toml", &own);
+    place.demo.write(".python-version", "# ours\n>=3.10\n");
+    assert_eq!(place.run().as_deref(), Ok("ok"));
+    assert!(!place.ran().exists());
 }
 
 /// Only the version comes from the project's own code, and nobody needs it.
