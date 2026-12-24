@@ -81,7 +81,7 @@ pub(crate) fn changes(here: &Steps<'_>, own: &Steps<'_>, node: &str) -> Vec<Chan
 
 /// The name of a file as people see it. Our own names and remarks have a space in them, so
 /// a name with one is in quotes and cannot pass for ours.
-pub(crate) fn name_of_file(name: &str) -> String {
+pub fn name_of_file(name: &str) -> String {
     match name.contains([' ', '"']) {
         true => format!("\"{}\"", name.replace('"', "\\\"")),
         false => name.to_owned(),

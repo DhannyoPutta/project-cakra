@@ -1640,6 +1640,170 @@ mod in_a_terminal {
         assert_eq!(in_project(&demo, "nodes/dearest.sql"), TOP);
     }
 
+    /// Picks this one of several steps, and says yes.
+    fn take_step(demo: &Demo, step: &str) -> String {
+        let step = format!("{step}\n");
+        let answers = [
+            ("Take it? [y/N/some]", "some\n"),
+            ("Which steps?", &step[..]),
+            ("? [y/N]", "y\n"),
+        ];
+        take(demo, &answers)
+    }
+
+    /// The way back deletes what is new, so all of it has to come again.
+    #[test]
+    fn a_step_that_was_put_back_comes_again_with_its_new_files() {
+        let demo = demo();
+        let grid = "\n[nodes.grid]\ncode = \"nodes/grid.sql\"\ninputs = [\"by_zone\"]\n";
+        let more = format!("{PROJECT}{grid}");
+        let text = "SELECT 1 AS one FROM by_zone\n";
+        let files_ = [
+            ("nodes/grid.sql", text),
+            ("cakrawala.toml", &more[..]),
+            ("nodes/dearest.sql", TOP),
+        ];
+        propose(&mut agent(&demo, &files_));
+        let first = shown(&demo);
+        let screen = take_step(&demo, "grid");
+        assert!(
+            screen.contains("delete nodes/grid.sql and run: "),
+            "{screen}"
+        );
+        fs::remove_file(demo.folder.path().join("nodes/grid.sql")).expect("delete");
+        copy_back(&demo, &screen);
+        assert_eq!(shown(&demo), first);
+        take_step(&demo, "grid");
+        assert_eq!(in_project(&demo, "nodes/grid.sql"), text);
+    }
+
+    #[test]
+    fn a_new_file_in_a_folder_of_a_step_comes_again_too() {
+        let demo = with_tool("tool.sh", "ls lib > \"$CAKRAWALA_OUTPUT\"\n", "lib/a.txt");
+        let mut client = Client::start(&demo, NEWEST);
+        client.done("start_branch", json!({"name": "faster"}));
+        let tool = "cat lib/b.txt > \"$CAKRAWALA_OUTPUT\"\n";
+        write(&mut client, "lib/b.txt", "b\n");
+        write(&mut client, "tool.sh", tool);
+        write(&mut client, "nodes/dearest.sql", TOP);
+        propose(&mut client);
+        let first = shown(&demo);
+        let screen = take_step(&demo, "tool");
+        fs::remove_file(demo.folder.path().join("lib/b.txt")).expect("delete");
+        copy_back(&demo, &screen);
+        assert_eq!(shown(&demo), first);
+        take_step(&demo, "tool");
+        assert_eq!(in_project(&demo, "lib/b.txt"), "b\n");
+        assert_eq!(in_project(&demo, "tool.sh"), tool);
+    }
+
+    /// With a step `tool` that runs this script and uses the folder or file around `used`.
+    fn with_tool(script: &str, text: &str, used: &str) -> Demo {
+        let demo = demo();
+        let uses = used.split('/').next().expect("a name");
+        let step = format!(
+            "\n[nodes.tool]\nrun = [\"sh\", \"{script}\"]\nuses = [\"{uses}\"]\ngives = \"txt\"\n"
+        );
+        demo.write("cakrawala.toml", &format!("{PROJECT}{step}"));
+        demo.write(script, text);
+        demo.write(used, "a\n");
+        common::approve(&demo);
+        demo
+    }
+
+    /// Otherwise the user could delete a file of their own.
+    #[test]
+    fn a_name_that_looks_like_two_files_is_in_quotes() {
+        let demo = demo();
+        let odd = "nodes/grid.sql, nodes/long_trips.sql";
+        let more = format!("{PROJECT}\n[nodes.grid]\ncode = \"{odd}\"\ninputs = [\"by_zone\"]\n");
+        let text = "SELECT 1 AS one FROM by_zone\n";
+        propose(&mut agent(&demo, &[(odd, text), ("cakrawala.toml", &more)]));
+        let screen = take(&demo, &[("Take it? [y/N]", "y\n")]);
+        for expected in [
+            format!("taken: \"{odd}\" and cakrawala.toml changed"),
+            format!("delete \"{odd}\" and run: "),
+        ] {
+            assert!(screen.contains(&expected), "{expected}: {screen}");
+        }
+    }
+
+    #[test]
+    fn a_refusal_names_what_an_interrupted_one_left_behind() {
+        let demo = with_tool("tool.sh", "echo 1 > \"$CAKRAWALA_OUTPUT\"\n", "lib.sh");
+        let mut client = Client::start(&demo, NEWEST);
+        client.done("start_branch", json!({"name": "faster"}));
+        write(&mut client, "lib.sh", "b\n");
+        write(&mut client, "tool.sh", "echo 2 > \"$CAKRAWALA_OUTPUT\"\n");
+        propose(&mut client);
+        demo.write("lib.sh", "b\n");
+        let files_ = [
+            ("lib.sh", Some("a\n"), "b\n"),
+            (
+                "tool.sh",
+                Some("echo 1 > \"$CAKRAWALA_OUTPUT\"\n"),
+                "echo 2 > \"$CAKRAWALA_OUTPUT\"\n",
+            ),
+        ];
+        leave_a_note(&demo, "faster", &files_);
+        let mut refuse = command(&demo, &["proposal", "faster", "--refuse"], false);
+        let (code, screen, _) = answering(&mut refuse, &[]);
+        assert_eq!(code, Some(0), "{screen}");
+        let expected = "What is left of faster is refused. lib.sh is still the one from faster, \
+                        because taking it did not get to its end.\n\
+                        To get it back: cp .cakrawala/before/faster-2/lib.sh lib.sh\n";
+        assert!(screen.contains(expected), "{screen}");
+        copy_back(&demo, &screen);
+        assert_eq!(in_project(&demo, "lib.sh"), "a\n");
+    }
+
+    #[test]
+    fn all_of_one_that_was_interrupted_can_be_brought_back() {
+        let demo = demo();
+        let files_ = [("nodes/by_zone.sql", OTHER), ("nodes/dearest.sql", TOP)];
+        propose(&mut agent(&demo, &files_));
+        demo.write("nodes/by_zone.sql", OTHER);
+        let files_ = [
+            ("nodes/by_zone.sql", Some(BY_ZONE), OTHER),
+            ("nodes/dearest.sql", Some(DEAREST), TOP),
+        ];
+        leave_a_note(&demo, "faster", &files_);
+        let screen = take(&demo, &[("Take it? [y/N", "y\n")]);
+        let expected = "\nnodes/by_zone.sql changed already when taking it did not get to its end.\n\
+                        To get that back too: cp .cakrawala/before/faster-2/nodes/by_zone.sql \
+                        nodes/by_zone.sql\n";
+        assert!(screen.contains(expected), "{screen}");
+        for command in screen.lines().filter(|line| line.starts_with("To get ")) {
+            copy_back(&demo, command);
+        }
+        assert_eq!(in_project(&demo, "nodes/by_zone.sql"), BY_ZONE);
+        assert_eq!(in_project(&demo, "nodes/dearest.sql"), DEAREST);
+    }
+
+    #[test]
+    fn the_way_back_works_with_links_and_files_that_are_read_only() {
+        use std::os::unix::fs::PermissionsExt;
+        for is_linked in [true, false] {
+            let demo = demo();
+            let root = demo.folder.path();
+            if is_linked {
+                fs::rename(root.join("nodes"), root.join("sql")).expect("rename");
+                std::os::unix::fs::symlink("sql", root.join("nodes")).expect("link");
+            } else {
+                for name in ["nodes/by_zone.sql", "nodes/dearest.sql"] {
+                    let only_read = fs::Permissions::from_mode(0o444);
+                    fs::set_permissions(root.join(name), only_read).expect("set");
+                }
+            }
+            let files_ = [("nodes/by_zone.sql", OTHER), ("nodes/dearest.sql", TOP)];
+            propose(&mut agent(&demo, &files_));
+            let screen = take(&demo, &[("Take it? [y/N/some]", "y\n")]);
+            copy_back(&demo, &screen);
+            assert_eq!(in_project(&demo, "nodes/by_zone.sql"), BY_ZONE);
+            assert_eq!(in_project(&demo, "nodes/dearest.sql"), DEAREST);
+        }
+    }
+
     /// What the user took is no part of the answer to the agent.
     #[test]
     fn what_was_taken_stays_if_the_rest_is_refused() {

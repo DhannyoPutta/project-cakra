@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use cakrawala_engine::branch::Branch;
+use cakrawala_engine::changes::name_of_file;
 use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::preflight::{self as weighing, Unknown};
 use cakrawala_engine::project::{Project, command, quoted};
@@ -63,8 +64,8 @@ fn unreadable(error: std::io::Error) -> String {
 }
 
 /// Says which ones were taken only in part, because the computer went off, and returns
-/// their names. Everything else can go on.
-pub fn interrupted(folder: &Path) -> Vec<String> {
+/// them. Everything else can go on.
+pub fn interrupted(folder: &Path) -> Vec<Interrupted> {
     let all = ask::home()
         .and_then(|home| proposal::interrupted(&home, folder).map_err(unreadable))
         .unwrap_or_else(|why| {
@@ -74,7 +75,32 @@ pub fn interrupted(folder: &Path) -> Vec<String> {
     for half in &all {
         say_half(half);
     }
-    all.into_iter().map(|half| half.name).collect()
+    all
+}
+
+/// The files that `half` left changed, and a line that says how to undo that. In it, `them`
+/// are the versions from before.
+fn left(folder: &Path, own: &Project, half: &Interrupted, them: &str) -> (String, String) {
+    let named = |files: &[&String]| {
+        let files: Vec<&str> = files.iter().map(|name| &name[..]).collect();
+        listed(&files)
+    };
+    let (new, old): (Vec<&String>, Vec<&String>) = half
+        .changed
+        .iter()
+        .partition(|name| half.new.contains(name));
+    let delete = format!("delete {}", named(&new));
+    let around = std::path::absolute(&own.folder).unwrap_or_default();
+    let place = half.before.strip_prefix(around);
+    let place = place.unwrap_or(&half.before);
+    let copy = copy_back(folder, own, place, &old, false);
+    let copy = To::Output.yellow(copy);
+    let how = match (old.is_empty(), new.is_empty()) {
+        (true, _) => format!("To undo that, {delete}"),
+        (false, true) => format!("To get {them}: {copy}"),
+        (false, false) => format!("To get {them}, {delete} and run: {copy}"),
+    };
+    (named(&half.changed.iter().collect::<Vec<_>>()), how)
 }
 
 fn say_half(half: &Interrupted) {
@@ -262,6 +288,7 @@ pub fn refuse(
     own: &Project,
     name: &str,
     why: Option<String>,
+    half: &[Interrupted],
 ) -> Result<String, String> {
     if wallet::is_from_an_agent() {
         return Err("An agent started this, and only you can refuse a proposal".to_owned());
@@ -285,10 +312,27 @@ pub fn refuse(
     }
     let has_reason = why.is_some();
     let was_taken = proposal.was_taken_in_part();
-    let taken = proposal
-        .against(own)
-        .map(|against| against.since().taken)
-        .unwrap_or_default();
+    let (taken, partly) = match proposal.against(own) {
+        Ok(against) => {
+            let since = against.since();
+            (since.taken, since.partly)
+        }
+        Err(_) => Default::default(),
+    };
+    // Of a step that is there as a whole, the user hears by its name.
+    let half = half
+        .iter()
+        .filter(|half| half.name == name && (taken.is_empty() || !partly.is_empty()));
+    let half: Vec<String> = half
+        .map(|half| {
+            let (are, them) = match half.changed.len() {
+                1 => ("is still the one", "it back"),
+                _ => ("are still those", "them back"),
+            };
+            let (files, how) = left(folder, own, half, them);
+            format!(" {files} {are} from {name}, because taking it did not get to its end.\n{how}")
+        })
+        .collect();
     let is_done = proposal
         .refuse(own, why)
         .map_err(|error| format!("could not delete the proposal: {error}"))?;
@@ -305,6 +349,7 @@ pub fn refuse(
     };
     let done = match &taken[..] {
         // The user went on with it, or put it back.
+        [] if !half.is_empty() => format!("What is left of {name} is refused."),
         [] if was_taken => {
             format!("What is left of {name} is refused. Nothing in your project changed.")
         }
@@ -318,7 +363,7 @@ pub fn refuse(
             )
         }
     };
-    Ok(format!("{done}\n{hears}"))
+    Ok(format!("{done}{}\n{hears}", half.concat()))
 }
 
 fn no_such(folder: &Path, name: &str) -> String {
@@ -342,8 +387,14 @@ fn stays(folder: &Path, name: &str) -> String {
     )
 }
 
-/// `is_half` if it was taken only in part.
-pub fn show(folder: &Path, own: &Project, name: &str, is_half: bool) -> Result<String, String> {
+/// `half` are those that were taken only in part.
+pub fn show(
+    folder: &Path,
+    own: &Project,
+    name: &str,
+    half: &[Interrupted],
+) -> Result<String, String> {
+    let half: Vec<&Interrupted> = half.iter().filter(|half| half.name == name).collect();
     // Somebody else can read the screen, such as a file or another program.
     let is_seen = std::io::stdout().is_terminal();
     if !is_seen {
@@ -373,7 +424,7 @@ pub fn show(folder: &Path, own: &Project, name: &str, is_half: bool) -> Result<S
     };
     let part = part.or(rest.as_ref().map(|(merged, _)| merged));
     let mut since = against.since();
-    if !is_half {
+    if half.is_empty() {
         since.by_user.append(&mut since.partly);
     }
     let made = TO.grey(format!("proposed {}", when(proposal.made())));
@@ -425,8 +476,10 @@ pub fn show(folder: &Path, own: &Project, name: &str, is_half: bool) -> Result<S
     };
     eprint!("\nTake it? {answers} ");
     match (&ask::answer()[..], whole) {
-        ("y" | "yes", Ok((merged, _))) => take(folder, own, proposal, &merged, name, true),
-        ("some" | "s", _) if !is_one => some(folder, own, proposal, &steps, shown.as_deref()),
+        ("y" | "yes", Ok((merged, _))) => take(folder, own, proposal, &merged, name, true, &half),
+        ("some" | "s", _) if !is_one => {
+            some(folder, own, proposal, &steps, shown.as_deref(), &half)
+        }
         _ => Ok(stays(folder, name)),
     }
 }
@@ -576,7 +629,7 @@ fn of_others(merged: &Merged) -> String {
         let step = TO.yellow(step);
         format!(
             "\n  ! Your step {step} uses {} too, so this changes it.\n",
-            plain(file)
+            name_of_file(&plain(file))
         )
     });
     others.collect()
@@ -615,6 +668,7 @@ fn some(
     proposal: Proposal,
     steps: &[String],
     shown: Option<&str>,
+    half: &[&Interrupted],
 ) -> Result<String, String> {
     eprintln!("\nWhich steps? Write their names with a space between them.");
     let picked = loop {
@@ -673,7 +727,7 @@ fn some(
     }
     eprint!("{text}\nTake {names}? [y/N] ");
     match ask::yes() {
-        true => take(folder, own, proposal, &merged, &names, is_all),
+        true => take(folder, own, proposal, &merged, &names, is_all, half),
         false => Ok(stays(folder, &proposal.name)),
     }
 }
@@ -685,6 +739,7 @@ fn take(
     merged: &Merged,
     what: &str,
     is_all: bool,
+    half: &[&Interrupted],
 ) -> Result<String, String> {
     let (files, before) = merged.take(own, &proposal.name)?;
     let again = command(&format!("proposal {}", proposal.name), folder);
@@ -698,7 +753,8 @@ fn take(
     };
     let old = files.iter().filter(|name| before.join(name).exists());
     let old: Vec<&String> = old.collect();
-    let new = files.iter().filter(|name| !old.contains(name)).map(plain);
+    let named = |name: &String| name_of_file(&plain(name));
+    let new = files.iter().filter(|name| !old.contains(name)).map(named);
     let new: Vec<String> = new.collect();
     let new: Vec<&str> = new.iter().map(|name| &name[..]).collect();
     let changes = merged.changes();
@@ -717,17 +773,23 @@ fn take(
             format!(
                 "\nYour {is} in {}/\nTo get {them} back{delete}: {}",
                 place.display(),
-                To::Output.yellow(copy_back(folder, place, &old, with_rights))
+                To::Output.yellow(copy_back(folder, own, place, &old, with_rights))
             )
         }
         _ if !new.is_empty() => format!("\nTo undo this, delete {}", listed(&new)),
         _ => String::new(),
     };
-    let files: Vec<String> = files.iter().map(plain).collect();
+    // What came before that is in another folder.
+    let earlier = half.iter().map(|half| {
+        let (files, how) = left(folder, own, half, "that back too");
+        format!("\n{files} changed already when taking it did not get to its end.\n{how}")
+    });
+    let earlier: String = earlier.collect();
+    let files: Vec<String> = files.iter().map(named).collect();
     let files: Vec<&str> = files.iter().map(|name| &name[..]).collect();
     let is = if what.contains(" and ") { "are" } else { "is" };
     Ok(format!(
-        "{} {is} {}: {} changed{kept}{more}",
+        "{} {is} {}: {} changed{kept}{earlier}{more}",
         what,
         TO.green("taken"),
         listed(&files),
@@ -737,8 +799,23 @@ fn take(
 /// The command that brings the versions from before back. `place` has them and nothing else,
 /// and is a path in the project like `files`. Without `with_rights`, what can be started as a
 /// program stays as it is.
-fn copy_back(folder: &Path, place: &Path, files: &[&String], with_rights: bool) -> String {
-    let also = if with_rights { " -p" } else { "" };
+fn copy_back(
+    folder: &Path,
+    own: &Project,
+    place: &Path,
+    files: &[&String],
+    with_rights: bool,
+) -> String {
+    let there = |file: &&String| own.folder.join(file);
+    let is_read_only = |file: &&String| {
+        let found = std::fs::metadata(there(file));
+        found.is_ok_and(|found| found.permissions().readonly())
+    };
+    let is_forced = files.iter().any(is_read_only);
+    let mut also = if with_rights { " -p" } else { "" }.to_owned();
+    if is_forced {
+        also += " -f";
+    }
     let path = |path: &Path| {
         let path = match folder == Path::new(".") {
             true => path.to_owned(),
@@ -755,21 +832,35 @@ fn copy_back(folder: &Path, place: &Path, files: &[&String], with_rights: bool) 
         let mut letters = file.chars();
         !file.starts_with('-') && letters.all(|c| c.is_alphanumeric() || "_-./".contains(c))
     };
-    match (files, cfg!(windows)) {
-        ([file], windows) if is_plain(file) => {
+    // `cp -r` puts no folder in the place of a link to one.
+    let is_linked = |file: &&String| {
+        let around = Path::new(file).ancestors().skip(1);
+        around.into_iter().any(|part| {
+            let part = own.folder.join(part);
+            part != own.folder.join("") && part.is_symlink()
+        })
+    };
+    let is_each = files.len() == 1 || !cfg!(windows) && files.iter().any(is_linked);
+    match cfg!(windows) {
+        windows if is_each && files.iter().all(is_plain) => {
             let program = match windows {
+                true if is_forced => "xcopy /Y /R".to_owned(),
                 true => "copy".to_owned(),
                 false => format!("cp{also}"),
             };
-            let file = Path::new(file);
-            format!("{program} {} {}", path(&place.join(file)), path(file))
+            let each = files.iter().map(|file| {
+                let file = Path::new(file);
+                format!("{program} {} {}", path(&place.join(file)), path(file))
+            });
+            each.collect::<Vec<_>>().join(" && ")
         }
-        (_, true) => format!(
-            "xcopy /E /Y {} {}",
+        true => format!(
+            "xcopy /E /Y{} {} {}",
+            if is_forced { " /R" } else { "" },
             path(place),
             quoted(&folder.display().to_string())
         ),
-        (_, false) => format!(
+        false => format!(
             "cp -r{also} {} {}",
             path(&place.join(".")),
             quoted(&folder.display().to_string())

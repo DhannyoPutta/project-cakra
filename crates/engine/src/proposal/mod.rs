@@ -133,8 +133,10 @@ impl About {
         let changed = now.changed(&self.own);
         let open = self.there.changed(now);
         let is_back = |step: &&String| !changed.contains(*step) && open.contains(*step);
-        let back = self.taken.iter().filter(is_back).cloned().collect();
-        self.base.side.with(&self.own, &back)
+        let back: BTreeSet<String> = self.taken.iter().filter(is_back).cloned().collect();
+        let mut base = self.base.side.with(&self.own, &back);
+        base.forget_new(&self.there, &self.own, now, &back);
+        base
     }
 
     /// What is in the folder of a proposal, also as text. Nothing if it is from another
@@ -580,10 +582,10 @@ impl Against<'_> {
         match conflict {
             None => {}
             Some(Conflict::Changed { step, file }) => {
-                return Err(Refused::YouChanged(step, visible(&file)));
+                return Err(Refused::YouChanged(step, name_of_file(&visible(&file))));
             }
             Some(Conflict::Unused { step, file }) => {
-                return Err(Refused::FileExists(step, visible(&file)));
+                return Err(Refused::FileExists(step, name_of_file(&visible(&file))));
             }
         }
 

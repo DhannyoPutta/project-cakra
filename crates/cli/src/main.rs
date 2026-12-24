@@ -194,10 +194,10 @@ fn main() -> ExitCode {
             let half = proposal::interrupted(&folder);
             with(&folder, |project| {
                 let done = match (name, refuse) {
-                    (Some(name), Some(why)) => proposal::refuse(&folder, project, &name, why),
-                    (Some(name), None) => {
-                        proposal::show(&folder, project, &name, half.contains(&name))
+                    (Some(name), Some(why)) => {
+                        proposal::refuse(&folder, project, &name, why, &half)
                     }
+                    (Some(name), None) => proposal::show(&folder, project, &name, &half),
                     (None, Some(_)) => Err(proposal::which(&folder)),
                     (None, None) => proposal::all(&folder, project),
                 };

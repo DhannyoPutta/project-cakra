@@ -394,6 +394,17 @@ impl Side {
         side
     }
 
+    /// Forgets the files that only `there` has for these nodes, unless something in `now`
+    /// uses them. `own` is from before the nodes came.
+    pub fn forget_new(&mut self, there: &Self, own: &Self, now: &Self, nodes: &BTreeSet<String>) {
+        let parts = nodes.iter().filter_map(|node| there.parts.get(node));
+        for file in parts.flat_map(|parts| &parts.files) {
+            if !own.files.contains_key(file) && !now.files.contains_key(file) {
+                self.files.remove(file);
+            }
+        }
+    }
+
     /// The nodes that use one of these files and are not among `taken`, each with the file.
     pub fn others_with(
         &self,
