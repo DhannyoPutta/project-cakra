@@ -35,6 +35,7 @@ inputs = ["long_trips"]
 
 const LONG_TRIPS: &str = "SELECT *\nFROM trips\nWHERE fare > 10\n";
 const BY_ZONE: &str = "SELECT zone, count(*) AS trips\nFROM long_trips\nGROUP BY zone\n";
+#[cfg(unix)]
 const TOP: &str = "SELECT max(fare) AS top FROM long_trips\n";
 const DEAREST: &str = "SELECT max(fare) AS fare\nFROM long_trips\n";
 
@@ -1061,8 +1062,8 @@ fn a_change_that_the_user_undoes_was_not_taken() {
 
 /// Such as `Taking faster did not get to its end: a changed, but not b.`
 fn warning(demo: &Demo, name: &str, changed: &str, open: &str) -> String {
-    let before = demo.folder.path().join(".cakrawala/before");
-    let before = before.join(format!("{name}-2"));
+    let before = demo.folder.path().join(".cakrawala");
+    let before = before.join("before").join(format!("{name}-2"));
     format!(
         "! Taking {name} did not get to its end: {changed} changed, but not {open}.\n  \
          Take it again, or copy your versions from before back: {}\n\n",

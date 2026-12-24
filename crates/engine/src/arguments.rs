@@ -485,10 +485,10 @@ mod tests {
             ("cd .. ; ls", false),
             ("at 10:30, 1/2 (or 3/4); `a/b` | c", false),
             // In an address of the web, but not in one of this computer. On Windows, a disk
-            // cannot be a part of one.
+            // cannot be a part of one, and `is_named_in` finds the place in `file://C:/x`.
             ("https://example.com/?a=PROJECT/branch/x", cfg!(windows)),
             ("https://example.com/?a=1&b=PROJECT/branch/x", cfg!(windows)),
-            ("file://PROJECT/branch/x", true),
+            ("file://PROJECT/branch/x", cfg!(unix)),
             ("https://a=../branch/x", true),
             ("curl https://example.com&PROJECT/branch/x", true),
         ] {

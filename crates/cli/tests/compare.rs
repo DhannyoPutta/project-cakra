@@ -5,9 +5,9 @@ use std::sync::atomic::AtomicBool;
 
 use cakrawala_engine::command::OUTPUT;
 use cakrawala_engine::limits::Limits;
-use cakrawala_engine::proposal::compare::{
-    Compared, Comparing, Counts, Example, Nearly, Table, Unseen,
-};
+#[cfg(unix)]
+use cakrawala_engine::proposal::compare::Unseen;
+use cakrawala_engine::proposal::compare::{Compared, Comparing, Counts, Example, Nearly, Table};
 
 mod common;
 
