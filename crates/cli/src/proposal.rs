@@ -432,7 +432,8 @@ pub fn show(
     let (before, now) = proposal.prices();
     text += &prices(before, now, "with this");
     text += &format!("\n{}", of_steps(&proposal, &against, own, &steps));
-    text += &of_results(&against.results());
+    let needs = |end: &str| needs_others(end, &against.causes(end, &steps), &free);
+    text += &of_results(&against.results(), &needs);
     text += &of_since(&since);
     if !reasons.is_empty() {
         text += &blocked(&reasons, &free, part.is_some());
@@ -505,6 +506,35 @@ fn free(against: &Against<'_>, steps: &[String], why: &Refused) -> (Vec<String>,
         reasons.push(why.clone());
     }
     (free, reasons)
+}
+
+/// The lines below a result that somebody only gets with steps that cannot be taken.
+/// `causes` are the changed steps that it comes from, and `free` those that can be.
+fn needs_others(end: &str, causes: &[&str], free: &[String]) -> Vec<String> {
+    let is_free = |step: &&str| free.iter().any(|free| free == step);
+    let (can, cannot): (Vec<&str>, Vec<&str>) = causes.iter().copied().partition(is_free);
+    // Why a step itself cannot be taken stands below all results.
+    if cannot.is_empty() || cannot == [end] && can.is_empty() {
+        return Vec::new();
+    }
+    let itself = format!("{end} itself");
+    let cannot: Vec<&str> = cannot
+        .into_iter()
+        .map(|step| if step == end { &itself[..] } else { step })
+        .collect();
+    let also = if can.is_empty() { "" } else { " also" };
+    let mut lines = vec![format!(
+        "{} That{also} comes from {}, which cannot be taken.",
+        TO.yellow("!"),
+        listed(&cannot)
+    )];
+    if !can.is_empty() {
+        let can = listed(&can);
+        lines.push(format!(
+            "  With {can} alone, the result will be another one."
+        ));
+    }
+    lines
 }
 
 /// Why some steps cannot be taken, what helps, and which ones still can. `together` says
@@ -1055,7 +1085,8 @@ fn of_columns(gone: &[String], new: &[String]) -> String {
     parts.join(", ")
 }
 
-fn of_results(results: &Results) -> String {
+/// `needs` gives more lines for the result of a step.
+fn of_results(results: &Results, needs: &dyn Fn(&str) -> Vec<String>) -> String {
     if results.ends.is_empty() {
         return of_between(&results.between);
     }
@@ -1075,7 +1106,10 @@ fn of_results(results: &Results) -> String {
         .max()
         .unwrap_or(0);
     for end in &results.ends {
-        let (line, below) = one(end, TO.width().saturating_sub(width + 4));
+        let (line, mut below) = one(end, TO.width().saturating_sub(width + 4));
+        if end.found.is_ok() {
+            below.extend(needs(&end.step));
+        }
         text += &format!("\n  {:<width$}  {line}\n", name(end));
         for line in below {
             text += &format!("  {:<width$}  {line}\n", "");

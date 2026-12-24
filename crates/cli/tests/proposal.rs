@@ -1097,6 +1097,26 @@ fn in_second(demo: &Demo, name: &str) -> PathBuf {
     place.join(name)
 }
 
+/// Nobody should expect a result that needs a step which cannot be taken.
+#[test]
+fn a_result_that_needs_a_step_that_cannot_be_taken_says_so() {
+    let demo = demo();
+    let longer = "SELECT *\nFROM trips\nWHERE fare > 90\n";
+    let sum = "SELECT sum(fare) AS fare\nFROM long_trips\n";
+    let files = [("nodes/long_trips.sql", longer), ("nodes/dearest.sql", sum)];
+    propose(&mut agent(&demo, &files));
+    let only = "comes from long_trips";
+    assert!(!shown(&demo).contains(only), "{}", shown(&demo));
+    demo.write("nodes/long_trips.sql", "SELECT * FROM trips\n");
+    let screen = shown(&demo);
+    let (by_zone, dearest) = screen.split_once("\n  dearest  1 row").expect("both");
+    let expected = "\n           ! That comes from long_trips, which cannot be taken.\n";
+    assert!(by_zone.ends_with(expected), "{screen}");
+    let expected = "\n           ! That also comes from long_trips, which cannot be taken.\n             \
+                    With dearest alone, the result will be another one.\n";
+    assert!(dearest.contains(expected), "{screen}");
+}
+
 /// The others are shown, and this one says what to do.
 #[test]
 fn a_damaged_proposal_does_not_hide_the_others() {

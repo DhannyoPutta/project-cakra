@@ -33,6 +33,7 @@ use crate::binding;
 use crate::branch::{Branch, Start, check_name};
 use crate::changes::{Change, name_of_file};
 use crate::complexity::{Grade, Growth};
+use crate::feeds;
 use crate::files::{self, Belongs, Content};
 use crate::manifest::FILE;
 use crate::moved;
@@ -510,6 +511,20 @@ impl Against<'_> {
             }
         }
         steps
+    }
+
+    /// Those of `steps` that a result comes from, which can be the step itself.
+    pub fn causes<'a>(&self, step: &str, steps: &'a [String]) -> Vec<&'a str> {
+        let mut before = BTreeSet::from([step]);
+        for project in [self.own, self.there] {
+            let node = feeds::find(project, step);
+            before.extend(
+                node.map(|node| feeds::before(project, node))
+                    .unwrap_or_default(),
+            );
+        }
+        let steps = steps.iter().map(|step| &step[..]);
+        steps.filter(|step| before.contains(step)).collect()
     }
 
     /// What came out of comparing, without what only comes from steps that were taken.
