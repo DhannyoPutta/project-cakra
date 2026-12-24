@@ -161,6 +161,28 @@ impl Scout {
         Ok(found)
     }
 
+    /// Whether a path of the project leads to something hidden, by where it leads alone.
+    /// The answer is the same whether anything is there or not. Of a place outside that the
+    /// user said yes to, only what is below it counts.
+    pub fn is_hidden_place(&self, project: &Path, path: &str) -> io::Result<bool> {
+        let inside = project.canonicalize()?;
+        let mut own = inside.clone();
+        own.extend(path.split('/'));
+        let real = place(&own)?;
+        let is_harmless = |path: &Path| {
+            let around = path.parent().unwrap_or(path);
+            HARMLESS.iter().any(|name| path.ends_with(name)) && !is_hidden(around)
+        };
+        let is_secret = |path: &Path| is_hidden(path) && !is_harmless(path);
+        let places = [&inside].into_iter().chain(&self.allowed);
+        let mut below = places.filter_map(|place| real.strip_prefix(place).ok());
+        let first = below.next();
+        let behind = first.is_some_and(is_secret) && below.all(is_secret);
+        // A link with a harmless name can lead to anything.
+        let path = Path::new(path);
+        Ok(behind || is_hidden(path) && (real != own || !is_harmless(path)))
+    }
+
     /// None for a file.
     fn specials(&self, folder: &Path) -> io::Result<Arc<[Special]>> {
         if !folder.is_dir() {
@@ -200,8 +222,15 @@ impl Scout {
 }
 
 /// Where a path leads, also if nothing is there. Then it is the place where something
-/// would be.
+/// would be, also behind a link.
 fn place(path: &Path) -> io::Result<PathBuf> {
+    place_with(path, &mut { MOST_LINKS })
+}
+
+/// As many links in a row as Linux follows. After that, they go round in a circle.
+const MOST_LINKS: usize = 40;
+
+fn place_with(path: &Path, links: &mut usize) -> io::Result<PathBuf> {
     let mut real = PathBuf::new();
     for part in std::path::absolute(path)?.components() {
         match part {
@@ -211,10 +240,17 @@ fn place(path: &Path) -> io::Result<PathBuf> {
             part => real.push(part),
         }
         // On Windows, `C:` alone is the folder where we are.
-        if real.has_root()
-            && let Ok(found) = real.canonicalize()
-        {
+        if !real.has_root() {
+            continue;
+        }
+        if let Ok(found) = real.canonicalize() {
             real = found;
+        } else if *links > 0
+            && let Ok(to) = fs::read_link(&real)
+        {
+            *links -= 1;
+            real.pop();
+            real = place_with(&real.join(to), links)?;
         }
     }
     Ok(real)
@@ -257,6 +293,15 @@ mod tests {
         let shared = place("shared").canonicalize().expect("a folder");
         let agent = agent.with(vec![shared]);
         assert_eq!(count(&agent, "../shared").expect("readable"), 1);
+
+        // A link leads to the same place whether anything is there or not.
+        #[cfg(unix)]
+        for (name, to) in [("there", "shared"), ("gone", "nothing"), ("round", "round")] {
+            let link = place("project").join(name);
+            std::os::unix::fs::symlink(place("project/..").join(to), &link).expect("link");
+            let is_open = agent.may_look(&link, &project).expect("readable");
+            assert_eq!(is_open, name == "there", "{name}");
+        }
 
         stop.store(true, Ordering::Relaxed);
         count(&agent, "data").expect_err("nobody pays");

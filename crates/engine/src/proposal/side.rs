@@ -293,17 +293,20 @@ impl Side {
             }
             for file in self.files_to_take(base, &BTreeSet::from([node.clone()])) {
                 let path = project.folder.join(file);
-                let other = in_the_way(&project.folder, file);
-                refuse_secret(project, file, other.as_ref().unwrap_or(file))?;
-                if let Some(file) = other {
+                refuse_secret(project, file)?;
+                if let Some(file) = in_the_way(&project.folder, file) {
                     let step = node.clone();
                     return Ok(Some(Conflict::Unused { step, file }));
                 }
                 let mut heed = |_| project.scout.go_on();
-                let now = match fs::symlink_metadata(&path) {
-                    Ok(_) => Some(files::read_with(&path, Belongs::ToUser, &mut heed)?.0),
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-                    Err(error) => return Err(error),
+                let now = match if_exists(fs::symlink_metadata(&path))? {
+                    None => None,
+                    Some(_) if path.is_file() => {
+                        Some(files::read_with(&path, Belongs::ToUser, &mut heed)?.0)
+                    }
+                    // A folder, or a link to nothing. No file is like that, and what is in
+                    // a folder can be hidden.
+                    Some(_) => Some(String::new()),
                 };
                 if now.as_ref() == base.files.get(file) || now.as_ref() == self.files.get(file) {
                     continue;
@@ -515,10 +518,10 @@ fn forget_places(table: &mut Table) {
 }
 
 /// An agent chooses the names of its files and what is in them. If those were compared with
-/// a file of the user that it may not see, it could guess until they are the same. `there`
-/// is what is in the project: `file`, or something in the place of a folder around it. Only
-/// `file` is named, so that nobody learns what is outside.
-fn refuse_secret(project: &Project, file: &str, there: &str) -> io::Result<()> {
+/// a file of the user that it may not see, it could guess until they are the same. Only
+/// where `file` leads counts, and not whether anything is there, because nobody should
+/// learn that either.
+fn refuse_secret(project: &Project, file: &str) -> io::Result<()> {
     let scout = &project.scout;
     if !scout.is_for_agent() {
         return Ok(());
@@ -529,11 +532,10 @@ fn refuse_secret(project: &Project, file: &str, there: &str) -> io::Result<()> {
             "`{shown}` {why}, so choose another name"
         )))
     };
-    if !scout.may_look(&project.folder.join(there), &project.folder)? {
+    if !scout.may_look(&project.folder.join(file), &project.folder)? {
         return refused("would be outside the project, because a link in the project leads there");
     }
-    let hidden = if_exists(scout.hidden(&project.folder, there))?;
-    if hidden.is_some_and(|hidden| !hidden.is_empty()) {
+    if scout.is_hidden_place(&project.folder, file)? {
         return refused("leads to something hidden in the project");
     }
     Ok(())

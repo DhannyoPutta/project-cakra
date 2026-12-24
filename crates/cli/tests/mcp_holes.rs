@@ -413,6 +413,80 @@ fn a_proposal_does_not_compare_hidden_files() {
     client.leave();
 }
 
+/// What is hidden or outside gets the same answer whether it is there or not. Otherwise an
+/// agent could try names until one of them is.
+#[cfg(unix)]
+#[test]
+fn a_proposal_does_not_say_whether_something_hidden_or_outside_is_there() {
+    use std::os::unix::fs::symlink;
+    let outside = tempfile::tempdir().expect("folder");
+    std::fs::write(outside.path().join("there.sql"), "SELECT 1 AS a\n").expect("write");
+    let demo = taxi();
+    demo.write(".private/there.sql", "SELECT 1 AS a\n");
+    demo.write("with.sql/.env", "x");
+    demo.write("without.sql/env", "x");
+    let link = |to: &Path, name: &str| symlink(to, demo.folder.path().join(name)).expect("link");
+    link(Path::new(".private"), "own");
+    link(Path::new(".private/there.sql"), "one.sql");
+    link(Path::new(".private/nothing.sql"), "two.sql");
+    link(&outside.path().join("there.sql"), "far-one.sql");
+    link(&outside.path().join("nothing.sql"), "far-two.sql");
+    link(Path::new("far-two.sql"), "far-three.sql");
+    let mut client = Client::start(&demo, NEWEST);
+    client.done("start_branch", json!({"name": "a"}));
+    let mut answer = |path: &str| {
+        let nodes = format!("\n[nodes.new]\ncode = \"{path}\"\n");
+        add_in_branch(&mut client, &demo, &nodes);
+        // Another one can be a folder there.
+        let copy = demo.folder.path().join(".cakrawala/branches/a").join(path);
+        write(&mut client, path, "SELECT 1 AS a\n");
+        let refused = client.refused("propose", json!({"branch": "a", "why": "better"}));
+        let top = path.split('/').next().unwrap_or(path);
+        let top = demo.folder.path().join(".cakrawala/branches/a").join(top);
+        match top.is_dir() {
+            true => std::fs::remove_dir_all(top).expect("remove"),
+            false => std::fs::remove_file(copy).expect("remove"),
+        }
+        refused.to_string().replace(path, "PATH")
+    };
+    for (word, paths) in [
+        (
+            "leads to something hidden",
+            &[
+                "own/there.sql",
+                "own/nothing.sql",
+                "own/there.sql/x.sql",
+                "own/nothing.sql/x.sql",
+                "one.sql",
+                "two.sql",
+                "one.sql/x.sql",
+                "two.sql/x.sql",
+            ][..],
+        ),
+        (
+            "outside the project",
+            &[
+                "far-one.sql",
+                "far-two.sql",
+                "far-three.sql",
+                "far-one.sql/x.sql",
+                "far-two.sql/x.sql",
+            ],
+        ),
+        // Folders of the user, one of them with something hidden.
+        (
+            "the user has a file with that name",
+            &["with.sql", "without.sql"],
+        ),
+    ] {
+        let mut answers: Vec<String> = paths.iter().map(|path| answer(path)).collect();
+        assert!(answers[0].contains(word), "{answers:#?}");
+        answers.dedup();
+        assert_eq!(answers.len(), 1, "{answers:#?}");
+    }
+    client.leave();
+}
+
 /// The user has not said yes to the project, so nothing of it is read for an agent.
 // Windows would keep that much of the disk for it.
 #[cfg(unix)]
