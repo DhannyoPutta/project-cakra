@@ -179,8 +179,7 @@ impl<'a> Payer<'a> {
             )
         });
 
-        let is_good = |end: &End| matches!(end, End::Done(_) | End::Unchanged | End::LeftOut(_));
-        let is_complete = report.ends.values().all(is_good);
+        let is_complete = report.ends.values().all(End::is_good);
         // It can also have come too late to end anything.
         let ended_by = too_late.or(ended_by).filter(|_| !is_complete);
         let (outcome, message) = outcome(&report, ended_by.as_ref());

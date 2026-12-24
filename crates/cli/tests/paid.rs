@@ -145,7 +145,7 @@ fn done(paid: &Paid) -> Vec<&str> {
     for (step, end) in ends(paid) {
         match end {
             End::Done(_) => done.push(step),
-            End::Unchanged | End::LeftOut(_) => {}
+            End::Unchanged | End::Kept(_) | End::LeftOut(_) => {}
             end => panic!("{step}: {end:?}"),
         }
     }

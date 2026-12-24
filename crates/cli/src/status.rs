@@ -2,10 +2,11 @@
 
 use std::io::{self, ErrorKind};
 use std::path::Path;
+use std::time::SystemTime;
 
 use cakrawala_engine::choice::Said;
 use cakrawala_engine::ledger::{Ledger, Outcome, Run};
-use cakrawala_engine::project::{Kind, Project};
+use cakrawala_engine::project::{Kind, Project, Reuse};
 use cakrawala_engine::status::{self, Change, Comparison, Standing, Why};
 use cakrawala_engine::store::Store;
 
@@ -39,6 +40,12 @@ pub fn status(project: &Project) -> Result<String, String> {
             Standing::Inside(steps) => TO
                 .grey(format!("runs inside {}", steps.join(", ")))
                 .to_string(),
+            Standing::UpToDate(run, answer) if let Some(reuse) = reuse(project, name) => {
+                let said = answer.map_or(String::new(), |answer| format!("said {answer}, "));
+                let kept = progress::kept(run.as_ref().map(ended), reuse);
+                let why = TO.grey(format!("{said}{kept}"));
+                format!("{}        {why}", TO.yellow("kept"))
+            }
             Standing::UpToDate(run, answer) => {
                 let mut details = Vec::new();
                 details.extend(answer.map(|answer| format!("said {answer}")));
@@ -69,6 +76,20 @@ pub fn status(project: &Project) -> Result<String, String> {
     Ok(text)
 }
 
+/// What a step that asks a database has in `reuse`.
+fn reuse(project: &Project, name: &str) -> Option<Reuse> {
+    let node = project.nodes.iter().find(|node| node.name == name)?;
+    match &node.kind {
+        Kind::Remote(remote) => Some(remote.reuse),
+        _ => None,
+    }
+}
+
+/// When its result was there.
+fn ended(run: &Run) -> SystemTime {
+    run.started.checked_add(run.took).unwrap_or(run.started)
+}
+
 fn if_changes(steps: &[String]) -> String {
     match steps {
         [one] => format!("if the result of {one} changes"),
@@ -87,7 +108,7 @@ fn short(why: &Why) -> String {
     match why {
         Why::NeverFinished => "has not run yet".to_owned(),
         Why::EveryTime => "runs every time".to_owned(),
-        Why::Asks => "asks its database every time".to_owned(),
+        Why::Asks => progress::ASKS.to_owned(),
         Why::TooOld(made) => match made {
             Some(made) => format!("its answer is from {}", when(made.started)),
             None => "its answer is too old".to_owned(),
@@ -129,12 +150,21 @@ pub fn why(project: &Project, name: &str) -> Result<String, String> {
             format!("{name} has no result of its own. It runs inside {steps}")
         }
         Standing::UpToDate(run, answer) => {
-            let mut text = format!("{name} is up to date");
+            let made = run.as_ref().map(ended);
+            let until = made.and_then(|made| reuse(project, name)?.until(made));
+            let mut text = match reuse(project, name) {
+                Some(_) => format!("{name} keeps the answer of its database"),
+                None => format!("{name} is up to date"),
+            };
             if let Some(run) = run {
                 text += &format!(". It ran {}, and took {}", ran(&run), seconds(run.took));
             }
             if let Some(answer) = answer {
                 text += &format!(". It said {answer}");
+            }
+            if let Some(until) = until {
+                let until = when(until).replacen(' ', " at ", 1);
+                text += &format!(". It asks again {until}");
             }
             text
         }

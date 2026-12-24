@@ -68,7 +68,7 @@ fn ran_with(home: &Path, branch: &Branch) -> Vec<String> {
     let mut ran = Vec::new();
     for (step, end) in run(home, branch).ends {
         match end {
-            End::Unchanged => {}
+            End::Unchanged | End::Kept(_) => {}
             End::Done(_) => ran.push(step),
             end => panic!("{step}: {end:?}"),
         }

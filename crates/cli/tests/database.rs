@@ -297,11 +297,7 @@ fn running_a_branch_does_not_ask_the_database_again() {
     let ends = flow::run(&context, &plan, &mut ledger, |_| {}).ends;
     let ends: std::collections::BTreeMap<_, _> = ends.into_iter().collect();
     assert_eq!(server.ran(), [""; 0]);
-    assert!(
-        matches!(ends["sales"], End::Unchanged),
-        "{:?}",
-        ends["sales"]
-    );
+    assert!(matches!(ends["sales"], End::Kept(_)), "{:?}", ends["sales"]);
     assert!(matches!(ends["best"], End::Done(_)), "{:?}", ends["best"]);
     let recipes = recipe::recipes(&project, &data, &store).expect("recipes");
     let key = recipes["best"].as_ref().expect("a recipe").key();
@@ -393,7 +389,30 @@ fn an_answer_is_kept_for_as_long_as_the_step_says() {
     demo.write("cakrawala.toml", &format!("{head}{SHOP}{text}"));
     approve(&demo);
     assert_eq!(states(&demo), ["done", "done"]);
-    assert_eq!(states(&demo), ["unchanged", "unchanged"]);
+    let ended = run(&demo);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    let lines = lines(&ended.errors);
+    let is_kept =
+        |line: &str| line.contains("answer from today ") && line.contains(", asks again tomorrow ");
+    assert!(lines["sales"].starts_with("kept "), "{}", ended.errors);
+    assert!(is_kept(&lines["sales"]), "{}", ended.errors);
+    assert!(lines["best"].starts_with("unchanged"), "{}", ended.errors);
+    assert!(
+        ended.errors.contains("1 step kept, 1 unchanged"),
+        "{}",
+        ended.errors
+    );
+    let status = cakrawala(&demo, &["status"], "", false).output;
+    let line = status
+        .lines()
+        .find(|line| line.starts_with("  sales  kept "));
+    assert!(line.is_some_and(is_kept), "{status}");
+    let why = cakrawala(&demo, &["why", "sales"], "", false).output;
+    assert!(
+        why.contains("sales keeps the answer of its database. It ran today at "),
+        "{why}"
+    );
+    assert!(why.contains(". It asks again tomorrow at "), "{why}");
     assert_eq!(server.ran().len(), 1);
 }
 

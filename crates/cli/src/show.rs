@@ -246,7 +246,7 @@ pub fn dots(since: Instant) -> char {
     DOTS[(since.elapsed().as_millis() / 80 % 10) as usize]
 }
 
-/// A moment that has passed, such as `today 14:02`.
+/// Such as `today 14:02`.
 pub fn when(moment: SystemTime) -> String {
     let zone = TimeZone::system();
     let at = |time: SystemTime| {
@@ -267,6 +267,12 @@ fn relative(then: &ZonedDateTime, now: &ZonedDateTime) -> String {
         .is_ok_and(|yesterday| then.date() == yesterday)
     {
         "yesterday".to_owned()
+    } else if now
+        .date()
+        .tomorrow()
+        .is_ok_and(|tomorrow| then.date() == tomorrow)
+    {
+        "tomorrow".to_owned()
     } else if then.year() == now.year() {
         then.strftime("%-d %B").to_string()
     } else {

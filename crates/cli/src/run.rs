@@ -167,7 +167,7 @@ fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
         limits: Limits::default(),
         guard: &guard,
     };
-    let mut progress = Progress::new(&plan);
+    let mut progress = Progress::new(&project, &plan);
     let report = flow::run(&context, &plan, &mut ledger, |event| progress.tell(&event));
 
     let steps: Vec<&str> = plan.steps().collect();
@@ -177,10 +177,9 @@ fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
     if let Some(reason) = &report.not_recorded {
         eprintln!("The ledger could not be written, so `cakrawala why` knows less: {reason}");
     }
-    let is_good = |end: &End| matches!(end, End::Done(_) | End::Unchanged | End::LeftOut(_));
     if steps
         .iter()
-        .any(|step| !report.ends.get(*step).is_some_and(is_good))
+        .any(|step| !report.ends.get(*step).is_some_and(End::is_good))
     {
         let stopped = STOP.load(Ordering::Relaxed);
         return Ok(match stopped {

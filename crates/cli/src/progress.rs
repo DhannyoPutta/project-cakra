@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use cakrawala_engine::approval::{Approved, visible};
 use cakrawala_engine::choice::{Answer, Said};
@@ -11,7 +11,7 @@ use cakrawala_engine::duck::Duck;
 use cakrawala_engine::flow::{End, Event, Plan};
 use cakrawala_engine::progress as engine;
 use cakrawala_engine::progress::Count;
-use cakrawala_engine::project::Project;
+use cakrawala_engine::project::{Kind, Project, Reuse};
 use cakrawala_engine::recipe::Data;
 use cakrawala_engine::store::Store;
 use console::{Term, truncate_str};
@@ -37,6 +37,8 @@ struct Step {
 
 pub struct Progress<'a> {
     plan: &'a Plan<'a>,
+    /// What each step that asks a database has in `reuse`.
+    reuse: BTreeMap<&'a str, Reuse>,
     term: Term,
     /// In run order.
     steps: Vec<Step>,
@@ -49,7 +51,11 @@ pub struct Progress<'a> {
 }
 
 impl<'a> Progress<'a> {
-    pub fn new(plan: &'a Plan<'a>) -> Self {
+    pub fn new(project: &'a Project, plan: &'a Plan<'a>) -> Self {
+        let remote = project.nodes.iter().filter_map(|node| match &node.kind {
+            Kind::Remote(remote) => Some((&node.name[..], remote.reuse)),
+            _ => None,
+        });
         let term = Term::stderr();
         let steps: Vec<_> = plan
             .steps()
@@ -66,6 +72,7 @@ impl<'a> Progress<'a> {
         let fits = usize::from(term.size().0) > steps.len() + 8;
         Self {
             plan,
+            reuse: remote.collect(),
             width: steps.iter().map(|step| step.name.len()).max().unwrap_or(0),
             live: term.features().is_attended() && fits,
             drawn: 0,
@@ -138,8 +145,8 @@ impl<'a> Progress<'a> {
                     steps.any(|step| {
                         step.name == **need
                             && !matches!(
-                                step.state,
-                                State::Ended(End::Done(_) | End::Unchanged | End::LeftOut(_), _)
+                                &step.state,
+                                State::Ended(end, _) if end.is_good()
                             )
                     })
                 };
@@ -167,7 +174,18 @@ impl<'a> Progress<'a> {
                     let said = answer.map_or(String::new(), |answer| format!("  said {answer}"));
                     start("") + &format!("{}{}", TO.green("unchanged"), TO.grey(said))
                 }
+                End::Kept(made) => {
+                    let said = answer.map_or(String::new(), |answer| format!("said {answer}, "));
+                    let reuse = self.reuse.get(&name[..]).copied();
+                    let kept = kept(*made, reuse.unwrap_or(Reuse::Always));
+                    let why = TO.grey(format!("{said}{kept}"));
+                    start("") + &format!("{}       {why}", TO.yellow("kept"))
+                }
                 End::Done(took) => {
+                    let asks = match self.reuse.get(&name[..]) {
+                        Some(Reuse::Never) => format!("   {}", TO.grey(ASKS)),
+                        _ => String::new(),
+                    };
                     let said = answer.map_or(String::new(), |answer| format!("   said {answer}"));
                     let files = progress.files.map_or(String::new(), |files| {
                         format!("  {}", show::count(files as usize, "file"))
@@ -176,6 +194,7 @@ impl<'a> Progress<'a> {
                         + &format!("{}       {}", TO.green("done"), seconds(*took))
                         + &files
                         + &said
+                        + &asks
                 }
                 End::Failed(took, _) => {
                     let word = TO.red("failed   ");
@@ -194,6 +213,19 @@ impl<'a> Progress<'a> {
         }
     }
 }
+
+/// Such as "answer from today 03:34, asks again tomorrow 03:34".
+pub fn kept(made: Option<SystemTime>, reuse: Reuse) -> String {
+    let Some(made) = made else {
+        return "answer from an earlier run".to_owned();
+    };
+    let until = reuse.until(made).map(show::when);
+    let again = until.map_or(String::new(), |until| format!(", asks again {until}"));
+    format!("answer from {}{again}", show::when(made))
+}
+
+/// Why a step runs although nothing changed.
+pub const ASKS: &str = "asks its database every time";
 
 /// What there is to say about a step while it runs.
 fn running(seconds: u64, progress: &engine::Progress) -> String {
@@ -299,6 +331,7 @@ pub fn summary(ends: &BTreeMap<String, End>, steps: &[&str], took: Duration) -> 
         (stopped, "stopped"),
         (bad, "skipped"),
         (done, "done"),
+        (count(|end| matches!(end, End::Kept(_))), "kept"),
         (count(|end| *end == End::Unchanged), "unchanged"),
         (fine, "skipped"),
     ] {

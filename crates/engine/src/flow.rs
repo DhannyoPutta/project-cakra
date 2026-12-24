@@ -32,6 +32,9 @@ const TICK: Duration = Duration::from_millis(80);
 pub enum End {
     /// Its saved result still fits.
     Unchanged,
+    /// The same for a step that asks a database, which was not asked again. When the
+    /// answer came, if that is known.
+    Kept(Option<SystemTime>),
     Done(Duration),
     Failed(Duration, Problem),
     /// This other step failed, and it is needed, maybe through others.
@@ -39,6 +42,16 @@ pub enum End {
     /// This answer leads to other steps. Not a failure.
     LeftOut(Said),
     Stopped,
+}
+
+impl End {
+    /// Whether nothing went wrong and its result, if it should have one, is there.
+    pub fn is_good(&self) -> bool {
+        matches!(
+            self,
+            Self::Done(_) | Self::Unchanged | Self::Kept(_) | Self::LeftOut(_)
+        )
+    }
 }
 
 #[derive(Debug)]
@@ -271,7 +284,8 @@ pub fn run(
                 };
                 waiting.remove(index);
                 if let Some(end) = end {
-                    if end == End::Unchanged && !plan.uses_given(&node.name) {
+                    if matches!(end, End::Unchanged | End::Kept(_)) && !plan.uses_given(&node.name)
+                    {
                         let kept = ledger.use_recipe(&node.name, &report.recipes);
                         note(&mut report, kept);
                     }
@@ -357,7 +371,7 @@ fn decide(
         return Some(Next::End(End::Stopped));
     }
     let state = |need: &str| match report.ends.get(need) {
-        Some(End::Unchanged | End::Done(_)) => State::There,
+        Some(End::Unchanged | End::Kept(_) | End::Done(_)) => State::There,
         Some(End::LeftOut(said)) => State::LeftOut(said.clone()),
         Some(_) => State::Broken,
         // Data and merged steps have no end of their own, only a recipe.
@@ -423,7 +437,10 @@ fn decide(
             Ok(answer) => {
                 let answer = answer.map(|answer| (node.name.clone(), answer));
                 report.answers.extend(answer);
-                Some(Next::End(End::Unchanged))
+                Some(Next::End(match node.kind {
+                    Kind::Remote(_) => End::Kept(saved.made),
+                    _ => End::Unchanged,
+                }))
             }
             Err(message) => failed(message),
         },

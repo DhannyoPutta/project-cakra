@@ -102,6 +102,14 @@ pub struct Remote {
 }
 
 impl Reuse {
+    /// Until when a result that was saved then is good, if that ends.
+    pub fn until(self, made: SystemTime) -> Option<SystemTime> {
+        match self {
+            Self::For(time) => made.checked_add(time),
+            _ => None,
+        }
+    }
+
     /// Whether a result that was saved then is still good.
     pub(crate) fn allows(self, made: Option<SystemTime>) -> bool {
         match self {
