@@ -11,6 +11,7 @@ mod run;
 mod show;
 mod status;
 mod trial;
+mod wallet;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -105,6 +106,8 @@ enum Command {
         #[arg(default_value = ".")]
         folder: PathBuf,
     },
+    /// Say how much an AI agent may run in a project, and see what it did with that
+    Wallet(wallet::Options),
     /// Let an AI agent work in a project, inside of what its wallet allows
     ///
     /// An agent program starts this itself and speaks the Model Context Protocol (MCP)
@@ -162,6 +165,7 @@ fn main() -> ExitCode {
         Command::Try { step, folder } => {
             with(&folder, |project| trial::attempt(&folder, project, &step))
         }
+        Command::Wallet(options) => wallet::main(&options),
         Command::Check { folder } => check(&folder),
         Command::Mcp { folder, no_rows } => return mcp::main(&folder, !no_rows),
         Command::Doctor => doctor(),

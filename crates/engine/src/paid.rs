@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use crate::again::Again;
 use crate::approval::Approved;
 use crate::complexity::{Growth, Open};
+use crate::database::limits::size_in_words;
 use crate::flow::{self, End, Event, Plan, Report};
 use crate::ledger::{Ledger, Outcome};
 use crate::preflight::{self, Before, Lessons, Now, Preflight, Unknown};
@@ -496,6 +497,12 @@ impl<'a> Meter<'a> {
     }
 }
 
+/// Only the first three digits, because the user reads this.
+fn in_words(bytes: u64) -> String {
+    let unit = 10_u64.pow(bytes.checked_ilog10().unwrap_or(0).saturating_sub(2));
+    size_in_words(bytes / unit * unit)
+}
+
 /// How the run ended, in words for the list of runs in the wallet.
 fn outcome(
     report: &Report,
@@ -508,7 +515,9 @@ fn outcome(
             Refused::NoData { needs, left } => {
                 let step = ended_at.unwrap_or_default();
                 format!(
-                    "too little data was left in the wallet for `{step}`: it needs {needs} bytes, and {left} were there"
+                    "too little data was left in the wallet for `{step}`: it needs {}, and {} were there",
+                    in_words(*needs),
+                    in_words(*left)
                 )
             }
             Refused::Closed | Refused::UnknownRun => "the wallet was closed".to_owned(),

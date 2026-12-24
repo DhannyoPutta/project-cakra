@@ -218,6 +218,8 @@ pub fn command(demo: &Demo, arguments: &[&str], approved: bool) -> Command {
         .current_dir(demo.folder.path())
         .env("CAKRAWALA_HOME", demo.home.path())
         .env("UV_CACHE_DIR", DOWNLOADS)
+        // An agent can run these tests too.
+        .env_remove("CLAUDE_CODE_CHILD_SESSION")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     command
