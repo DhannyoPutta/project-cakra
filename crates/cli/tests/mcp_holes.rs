@@ -3,6 +3,7 @@
 
 mod common;
 
+#[cfg(unix)]
 use std::fs::File;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -412,6 +413,8 @@ fn a_proposal_does_not_compare_hidden_files() {
 }
 
 /// The user has not said yes to the project, so nothing of it is read for an agent.
+// Windows would keep that much of the disk for it.
+#[cfg(unix)]
 #[test]
 fn a_proposal_needs_a_yes_to_the_project_first() {
     let demo = taxi();
@@ -438,6 +441,8 @@ fn a_proposal_needs_a_yes_to_the_project_first() {
     client.leave();
 }
 
+// Windows would keep that much of the disk for it.
+#[cfg(unix)]
 #[test]
 fn the_time_of_the_wallet_ends_the_comparing_of_files() {
     let demo = taxi();
@@ -488,6 +493,8 @@ fn a_folder_that_many_nodes_name_is_looked_through_once() {
 }
 
 /// The file is empty, but nobody has read it soon.
+// Windows would keep that much of the disk for it.
+#[cfg(unix)]
 #[test]
 fn the_time_of_the_wallet_ends_every_look_at_the_files_of_a_program() {
     let demo = taxi();
