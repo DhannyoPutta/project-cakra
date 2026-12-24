@@ -412,6 +412,7 @@ impl Proposal {
     pub fn against<'a>(&'a self, own: &'a Project) -> Result<Against<'a>, Refused> {
         let now = Side::read(own)?;
         Ok(Against {
+            home: &self.home,
             about: &self.about,
             there: self.there.as_ref().map_err(Clone::clone)?,
             own,
@@ -435,7 +436,19 @@ impl Proposal {
             .base_for(&Side::read(own).map_err(io::Error::other)?);
         let what = self.about.there.brings(&base);
         refusals.add(&self.name, why, what)?;
+        // It is no loss if this stays: the user hears once more what to do.
+        let _ = taking::forget(&self.home, &own.folder, &self.name);
         store::remove(&self.folder).map(|()| true)
+    }
+
+    /// Whether the user took a part of it before.
+    pub fn was_taken_in_part(&self) -> bool {
+        !self.about.taken.is_empty()
+    }
+
+    /// Call this if it has no steps any more that are not in the project.
+    pub fn nothing_is_left(&self, own: &Project) -> io::Result<()> {
+        taking::forget(&self.home, &own.folder, &self.name)
     }
 
     /// Call this after `merged` was taken. A proposal of which nothing is left goes away, and
@@ -469,6 +482,7 @@ impl Proposal {
 
 /// What a proposal would do to the project.
 pub struct Against<'a> {
+    home: &'a Path,
     about: &'a About,
     there: &'a Project,
     own: &'a Project,
@@ -635,6 +649,7 @@ impl Against<'_> {
         let changed: BTreeSet<&str> = edits.iter().map(|edit| &edit.path[..]).collect();
         let merged = Merged {
             _folder: folder,
+            home: self.home.to_owned(),
             project,
             others: self.now.others_with(&changed, &taken),
             stay: {
@@ -655,6 +670,8 @@ impl Against<'_> {
 /// A project with some of the steps of a proposal.
 pub struct Merged {
     _folder: TempDir,
+    /// The user's own folder.
+    home: PathBuf,
     pub project: Project,
     /// Steps of the user that use a file that changes, each with that file.
     pub others: Vec<(String, String)>,
@@ -775,7 +792,7 @@ impl Merged {
         });
         let files: Vec<Planned> = self.edits.iter().map(Edit::planned).collect();
         let kept = kept.collect::<io::Result<Vec<()>>>();
-        let noted = kept.and_then(|_| Note::leave(&store, &draft, name, &before, &files));
+        let noted = kept.and_then(|_| Note::leave(&self.home, &own.folder, name, &before, &files));
         let note = match noted {
             Ok(note) => note,
             Err(error) => {

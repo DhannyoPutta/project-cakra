@@ -1,7 +1,7 @@
 //! Finds out whether the computer went off while the user took a proposal.
 //!
-//! Each time has a note of its own in `.cakrawala/taking/`, from before the first file
-//! changes until after the last. A note that is still there says which files are new
+//! Each time has a note of its own in `taking/PLACE/` in the user's own folder, from before
+//! the first file changes until after the last. A note that is still there says which files are new
 //! already. Taking something else changes nothing about that, so it stays until the user
 //! has put its files in order.
 
@@ -11,22 +11,18 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use tempfile::NamedTempFile;
 
 use super::BEFORE;
 use crate::approval::visible;
 use crate::binding;
-use crate::branch::check_name;
 use crate::changes::name_of_file;
-use crate::files::{self, Content};
+use crate::files::Content;
 use crate::moved;
 use crate::scout::Scout;
-use crate::store::{self, Draft, ROOT, Store, if_exists};
+use crate::store::{self, Store, create_private, if_exists};
 
 const TAKING: &str = "taking";
-/// The most of a note to read, in bytes.
-const LONGEST: u64 = 16 * 1024 * 1024;
-/// How many notes count. A project can come with any number of them.
-const MOST: usize = 100;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) struct Note {
@@ -65,9 +61,10 @@ pub struct Interrupted {
 
 /// Those that were interrupted, unless the user has put one in order since or went on with
 /// the files. After that, the note about it is gone.
-pub fn interrupted(project_folder: &Path) -> io::Result<Vec<Interrupted>> {
+pub fn interrupted(home: &Path, project_folder: &Path) -> io::Result<Vec<Interrupted>> {
     let store = Store::new(project_folder);
-    if notes(&store)?.is_empty() {
+    let folder = folder_of(home, project_folder)?;
+    if places(&folder)?.is_empty() {
         return Ok(Vec::new());
     }
     // Whoever takes something right now has not come to the end yet.
@@ -75,8 +72,12 @@ pub fn interrupted(project_folder: &Path) -> io::Result<Vec<Interrupted>> {
         return Ok(Vec::new());
     };
     let mut all = Vec::new();
-    for (place, note) in notes(&store)? {
-        match note.look(project_folder, &store)? {
+    for place in places(&folder)? {
+        let half = match Note::read(&place) {
+            Some(note) => note.look(project_folder, &store)?,
+            None => None,
+        };
+        match half {
             Some(found) => all.push(found),
             None => store::remove(&place)?,
         }
@@ -85,50 +86,66 @@ pub fn interrupted(project_folder: &Path) -> io::Result<Vec<Interrupted>> {
     Ok(all)
 }
 
-/// Every note that can be one of ours, with its place. The project may have come with
-/// others, and nobody has said yes to anything.
-fn notes(store: &Store) -> io::Result<Vec<(PathBuf, Note)>> {
-    let folder = store.root().join(TAKING);
-    let found = if_exists(fs::symlink_metadata(&folder))?;
-    if !found.is_some_and(|found| found.is_dir()) {
+/// Where the notes about a project are, in the user's own folder. A project that comes with
+/// notes of its own can say nothing with them.
+fn folder_of(home: &Path, project_folder: &Path) -> io::Result<PathBuf> {
+    Ok(home.join(TAKING).join(binding::place(project_folder)?))
+}
+
+/// The place of every note.
+fn places(folder: &Path) -> io::Result<Vec<PathBuf>> {
+    let Some(found) = if_exists(fs::read_dir(folder))? else {
         return Ok(Vec::new());
+    };
+    let places = found.map(|entry| entry.map(|entry| entry.path()));
+    let mut places = places.collect::<io::Result<Vec<_>>>()?;
+    places.sort();
+    Ok(places)
+}
+
+/// The notes of this branch are over, because there is nothing left to take.
+pub(super) fn forget(home: &Path, project_folder: &Path, name: &str) -> io::Result<()> {
+    let folder = folder_of(home, project_folder)?;
+    if places(&folder)?.is_empty() {
+        return Ok(());
     }
-    let mut names = Vec::new();
-    for entry in fs::read_dir(&folder)? {
-        names.extend(entry?.file_name().into_string().ok());
+    // One that is being taken right now still needs its note.
+    let Some(_alone) = Store::new(project_folder).alone()? else {
+        return Ok(());
+    };
+    for place in places(&folder)? {
+        if Note::read(&place).is_some_and(|note| note.name == name) {
+            store::remove(&place)?;
+        }
     }
-    names.sort();
-    names.truncate(MOST);
-    let mut notes = Vec::new();
-    for name in names {
-        let text = store.read_small(&format!("{TAKING}/{name}"), LONGEST)?;
-        let note = serde_json::from_str::<Note>(&text.unwrap_or_default()).ok();
-        let note = note.filter(Note::can_be_ours);
-        notes.extend(note.map(|note| (folder.join(&name), note)));
-    }
-    Ok(notes)
+    Ok(())
 }
 
 impl Note {
+    /// Nothing if it is damaged.
+    fn read(place: &Path) -> Option<Self> {
+        serde_json::from_slice(&fs::read(place).ok()?).ok()
+    }
+
     /// Says what is about to change, and returns where. Others that are still open know
     /// after this that their files can change too, so nobody takes that for the user.
     /// Needs the store alone.
     pub fn leave(
-        store: &Store,
-        draft: &Draft,
+        home: &Path,
+        project_folder: &Path,
         name: &str,
         before: &Path,
         files: &[Planned],
     ) -> io::Result<PathBuf> {
-        let folder = store.root().join(TAKING);
-        let found = if_exists(fs::symlink_metadata(&folder))?;
-        if !found.is_some_and(|found| found.is_dir()) {
-            store::remove(&folder)?;
-            fs::create_dir(&folder)?;
-        }
-        for (place, mut note) in notes(store)? {
+        let folder = folder_of(home, project_folder)?;
+        create_private(&home.join(TAKING))?;
+        create_private(&folder)?;
+        for place in places(&folder)? {
+            let Some(mut note) = Self::read(&place) else {
+                continue;
+            };
             if note.heed(name, files) {
-                note.save(draft, &place)?;
+                note.save(&place)?;
             }
         }
         let states = |file: &Planned| States(vec![file.before.clone()], vec![file.now.clone()]);
@@ -140,15 +157,16 @@ impl Note {
             files: files.collect(),
         };
         let place = folder.join(binding::random());
-        note.save(draft, &place)?;
+        note.save(&place)?;
         Ok(place)
     }
 
     /// The old one or the new one is there at any moment.
-    fn save(&self, draft: &Draft, place: &Path) -> io::Result<()> {
-        let new = draft.file("note");
-        super::write_new(&new, &serde_json::to_vec(self)?)?;
-        moved::rename(&new, place)
+    fn save(&self, place: &Path) -> io::Result<()> {
+        let mut new = NamedTempFile::new_in(place.parent().unwrap_or(place))?;
+        serde_json::to_writer(&mut new, self)?;
+        new.as_file().sync_all()?;
+        moved::put(new.into_temp_path(), place)
     }
 
     /// Takes these changes along. Returns whether anything is different now.
@@ -172,16 +190,6 @@ impl Note {
             is_other = true;
         }
         is_other
-    }
-
-    fn can_be_ours(&self) -> bool {
-        let is_inside = |file: &String| {
-            files::inside(file).is_ok_and(|parts| !parts[0].eq_ignore_ascii_case(ROOT))
-        };
-        check_name(&self.name).is_ok()
-            && !self.before.starts_with('.')
-            && !self.before.contains(['/', '\\'])
-            && self.files.keys().all(is_inside)
     }
 
     /// Nothing if it is in order, or the user went on.

@@ -969,6 +969,12 @@ fn a_folder_can_stand_where_the_name_does() {
     assert_eq!(list.output, "demo: no proposal is waiting for you\n");
 }
 
+fn note_of(demo: &Demo, name: &str) -> PathBuf {
+    let folder = demo.folder.path().canonicalize().expect("a folder");
+    let place = blake3::hash(folder.as_os_str().as_encoded_bytes()).to_string();
+    demo.home.path().join("taking").join(place).join(name)
+}
+
 /// What is left behind when the computer goes off while `name` is taken. Each file has its
 /// text before, unless it is new, and its text after. Returns where the note is.
 fn leave_a_note(demo: &Demo, name: &str, files: &[(&str, Option<&str>, &str)]) -> PathBuf {
@@ -981,9 +987,10 @@ fn leave_a_note(demo: &Demo, name: &str, files: &[(&str, Option<&str>, &str)]) -
         }
     }
     let note = json!({"name": name, "before": format!("{name}-2"), "files": known});
-    let place = format!(".cakrawala/taking/{name}");
-    demo.write(&place, &note.to_string());
-    demo.folder.path().join(place)
+    let place = note_of(demo, name);
+    fs::create_dir_all(place.parent().expect("a folder")).expect("create");
+    fs::write(&place, note.to_string()).expect("write");
+    place
 }
 
 /// What the program says about it, first in the list and then in a run.
@@ -1009,7 +1016,7 @@ fn a_proposal_that_was_taken_only_in_part_is_said() {
         ("nodes/dearest.sql", Some(DEAREST), top),
         ("nodes/new.sql", None, new),
     ];
-    let note = demo.folder.path().join(".cakrawala/taking/faster");
+    let note = note_of(&demo, "faster");
     let start = |by_zone: &str, dearest: &str, is_new: bool| {
         leave_a_note(&demo, "faster", &files_);
         demo.write("nodes/by_zone.sql", by_zone);
@@ -1120,44 +1127,38 @@ fn each_proposal_that_was_taken_only_in_part_is_said() {
     assert_eq!(half(&demo), [faster.clone(), faster]);
 }
 
-/// A project can come with anything there.
+/// Somebody else can have written it, to make the user delete files.
 #[test]
-fn a_strange_note_about_a_proposal_does_no_harm() {
+fn a_note_that_came_with_a_project_says_nothing() {
     let demo = demo();
-    let outside = demo.home.path().join("secret");
-    fs::write(&outside, "x").expect("write");
-    let hash = |text: &str| json!({"hash": blake3::hash(text.as_bytes()).to_string()});
-    let up = format!(
-        "../{}/secret",
-        demo.home
-            .path()
-            .file_name()
-            .expect("a name")
-            .to_string_lossy()
-    );
-    let note = |name: &str, before: &str, file: &str| {
-        json!({"name": name, "before": before, "files": {
-            "nodes/by_zone.sql": [[hash(BY_ZONE)], [hash(OTHER)]],
-            file: [[hash("y")], [hash("x")]],
-        }})
-        .to_string()
-    };
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(&outside, demo.folder.path().join("link")).expect("a link");
-    for text in [
-        note("faster", "faster", &up),
-        note("faster", "faster", &outside.to_string_lossy()),
-        note("faster", "faster", "link"),
-        note("faster", "../..", "nodes/dearest.sql"),
-        note("../x", "faster", "nodes/dearest.sql"),
-        note("faster\u{1b}[2J", "faster", "nodes/dearest.sql"),
-        "faster\nfaster-2".to_owned(),
-        "{}".to_owned(),
-        "\n\n\n".to_owned(),
-    ] {
-        demo.write(".cakrawala/taking/x", &text);
-        assert_eq!(half(&demo), ["", ""], "{text}");
-    }
+    let files_ = [
+        ("nodes/by_zone.sql", Some("x"), BY_ZONE),
+        ("nodes/dearest.sql", Some(DEAREST), "x"),
+    ];
+    let note = leave_a_note(&demo, "faster", &files_);
+    assert_ne!(half(&demo), ["", ""]);
+    demo.write(".cakrawala/taking/faster", &read(&note));
+    fs::write(&note, "{").expect("write");
+    assert_eq!(half(&demo), ["", ""]);
+}
+
+/// There is nothing to take again, so nobody can put that in order.
+#[test]
+fn no_warning_is_left_when_a_proposal_is_over() {
+    let demo = demo();
+    let mut client = agent(&demo, &[("nodes/by_zone.sql", OTHER)]);
+    propose(&mut client);
+    demo.write("nodes/by_zone.sql", OTHER);
+    let files_ = [
+        ("nodes/by_zone.sql", Some(BY_ZONE), OTHER),
+        ("nodes/dearest.sql", Some(DEAREST), "x"),
+    ];
+    leave_a_note(&demo, "faster", &files_);
+    assert_ne!(half(&demo), ["", ""]);
+    let screen = cakrawala(&demo, &["proposal", "faster"], "", false);
+    assert!(screen.errors.contains("did not get to its end"));
+    assert_eq!(screen.output, "faster is taken already\n");
+    assert_eq!(half(&demo), ["", ""]);
 }
 
 #[cfg(unix)]

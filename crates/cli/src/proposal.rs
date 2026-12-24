@@ -65,10 +65,12 @@ fn unreadable(error: std::io::Error) -> String {
 /// Says which ones were taken only in part, because the computer went off, and returns
 /// their names. Everything else can go on.
 pub fn interrupted(folder: &Path) -> Vec<String> {
-    let all = proposal::interrupted(folder).unwrap_or_else(|error| {
-        eprintln!("{}\n", unreadable(error));
-        Vec::new()
-    });
+    let all = ask::home()
+        .and_then(|home| proposal::interrupted(&home, folder).map_err(unreadable))
+        .unwrap_or_else(|why| {
+            eprintln!("{why}\n");
+            Vec::new()
+        });
     for half in &all {
         say_half(half);
     }
@@ -331,6 +333,7 @@ pub fn show(folder: &Path, own: &Project, name: &str, is_half: bool) -> Result<S
     let against = proposal.against(own).map_err(|why| not_now(&why))?;
     let steps = against.steps();
     if steps.is_empty() {
+        proposal.nothing_is_left(own).map_err(unreadable)?;
         return Ok(format!("{name} is taken already"));
     }
     let whole = against.with(&steps);
