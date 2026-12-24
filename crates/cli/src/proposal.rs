@@ -171,12 +171,15 @@ fn in_short(results: &Results, to: To) -> String {
             return to.yellow(format!("{are}, the same{but}")).to_string();
         }
         _ if others == 0 => format!("same results{but}"),
-        [Compared::Table(table)] if differing(table.rows) > 0 => format!(
-            "{} of {} rows differ",
-            // Without a key, a changed row is gone once and added once.
-            whole(table.rows.changed + table.rows.gone().max(table.rows.added())),
-            whole(table.rows.now.max(table.rows.before))
-        ),
+        [Compared::Table(table)] if differing(table.rows) > 0 => {
+            let (rows, most) = (table.rows, table.rows.now.max(table.rows.before));
+            let differ = match table.key.is_empty() {
+                // A changed row is gone once and added once.
+                true => rows.gone().max(rows.added()),
+                false => differing(rows).min(most),
+            };
+            format!("{} of {} rows differ", whole(differ), whole(most))
+        }
         all => format!(
             "{others} of {} {}",
             count(all.len(), "result"),
