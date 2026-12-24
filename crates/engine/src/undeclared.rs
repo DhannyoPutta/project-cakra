@@ -78,6 +78,28 @@ pub(crate) fn advice(
     })
 }
 
+/// What a program printed, with the paths in this folder as if they began there. A program
+/// of a branch starts in a copy, and the user knows its files only from the project.
+pub(crate) fn without(folder: &Path, printed: &str) -> String {
+    let mut printed = printed.to_owned();
+    for folder in [Some(folder.to_owned()), folder.canonicalize().ok()] {
+        let folder = folder.unwrap_or_default().display().to_string();
+        // Windows itself can write this in front, and programs do not.
+        let folder = folder.strip_prefix(r"\\?\").unwrap_or(&folder);
+        if folder.is_empty() {
+            continue;
+        }
+        printed = printed.replace(&format!("{folder}/"), "");
+        if cfg!(windows) {
+            // As Windows writes it, as many programs do, and as text in code.
+            for slash in ["\\", "/", r"\\"] {
+                printed = printed.replace(&(folder.replace('\\', slash) + slash), "");
+            }
+        }
+    }
+    printed
+}
+
 /// Every path in the project that a line could be about.
 fn named(project: &Path, command: &Command, line: &str) -> Vec<String> {
     if let Some((_, rest)) = line.split_once(NO_MODULE) {

@@ -627,13 +627,23 @@ fn a_python_step_with_a_yes_runs_only_as_it_was() {
 /// What the yes does not cover is not there when the program runs.
 #[test]
 fn a_program_with_a_yes_does_not_find_files_that_it_does_not_name() {
-    let step = script("cat hidden.txt", "Get-Content hidden.txt -ErrorAction Stop");
-    let nodes = format!("[nodes.x]\n{FREE}run = [{}]\ngives = \"txt\"\n", step.run);
-    let demo = Demo::new(&nodes, &[step.file]);
-    let branch = start(&demo, "b");
-    fs::write(branch.path("hidden.txt").expect("a file"), "x").expect("write");
-    let message = failure(&run_after(&branch, &demo, || {}, None), "x");
-    assert!(message.contains("uses = [\"hidden.txt\"]"), "{message}");
+    // Many programs say the complete path, which is the one of the copy. PowerShell itself
+    // would break its message into several lines.
+    let complete = "try { [IO.File]::ReadAllText(\"$PWD/hidden.txt\") }\n\
+                    catch { [Console]::Error.WriteLine($_.Exception.InnerException.Message); exit 1 }";
+    let relative = "if (Test-Path hidden.txt) { exit 0 }\n\
+                    [Console]::Error.WriteLine('cannot open hidden.txt'); exit 1";
+    for step in [
+        script("cat hidden.txt", relative),
+        script("cat \"$PWD/hidden.txt\"", complete),
+    ] {
+        let nodes = format!("[nodes.x]\n{FREE}run = [{}]\ngives = \"txt\"\n", step.run);
+        let demo = Demo::new(&nodes, &[step.file]);
+        let branch = start(&demo, "b");
+        fs::write(branch.path("hidden.txt").expect("a file"), "x").expect("write");
+        let message = failure(&run_after(&branch, &demo, || {}, None), "x");
+        assert!(message.contains("uses = [\"hidden.txt\"]"), "{message}");
+    }
 }
 
 /// A path like that would lead past the copy that runs.

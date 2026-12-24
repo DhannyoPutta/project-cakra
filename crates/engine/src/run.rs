@@ -717,14 +717,15 @@ impl<'a> Run<'a> {
     }
 
     /// What to add to the project file, if a program missed a file in its copy.
-    fn not_copied(&self, command: &Command, printed: &str) -> Option<Advice> {
+    fn not_copied(&self, command: &Command, copy: &Path, printed: &str) -> Option<Advice> {
         let version = self.checked.version(&self.node.name).ok()??;
         let project = self.project.folder.canonicalize().ok()?;
         let is_there = |path: &Path| {
             let path = path.strip_prefix(&project);
             path.is_ok_and(|path| version.names(path))
         };
-        undeclared::advice(&project, command, &is_there, printed)
+        let printed = undeclared::without(copy, printed);
+        undeclared::advice(&project, command, &is_there, &printed)
     }
 
     /// Makes sure the packages of a Python step are there, and returns the Python
@@ -945,7 +946,7 @@ impl<'a> Run<'a> {
             let reach = given.reach.as_ref();
             failure.told(|message| {
                 let printed = program::last_words(&draft.file("log")).unwrap_or_default();
-                let advice = self.not_copied(command, &printed);
+                let advice = self.not_copied(command, &given.folder, &printed);
                 let advice = advice.or_else(|| reach.and_then(|reach| reach.advice(&printed)));
                 let Some(advice) = advice else {
                     return format!("`{name}`: {message}");
