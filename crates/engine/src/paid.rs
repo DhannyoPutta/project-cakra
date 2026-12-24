@@ -101,15 +101,18 @@ pub struct Paid {
 }
 
 impl<'a> Payer<'a> {
-    /// The time counts from here, so this comes before looking at the data. For
+    /// The time counts from here, so this comes before looking at the data. That work
+    /// is free if the run is refused, so a wallet that gives nothing refuses here. For
     /// the project itself, `branch` is empty.
-    pub fn new(wallet: &'a Wallet, branch: &'a str) -> Self {
-        Self {
+    pub fn new(wallet: &'a Wallet, branch: &'a str) -> Result<Self, Refusal> {
+        let since = Instant::now();
+        wallet.may_start().map_err(Refusal::Wallet)?;
+        Ok(Self {
             wallet,
             branch,
-            since: Instant::now(),
+            since,
             learns: false,
-        }
+        })
     }
 
     /// Also counts what earlier runs say about programs. Only for callers whose

@@ -307,6 +307,18 @@ impl Wallet {
         })
     }
 
+    /// Whether a run could start at all, before anyone looks at what it needs. Without
+    /// data that is still so, because not every step costs some.
+    pub fn may_start(&self) -> Result<(), Refused> {
+        self.change(|_, now| {
+            now.must_be_open()?;
+            match now.time_left() {
+                0 => Err(Refused::NoTime),
+                _ => Ok(()),
+            }
+        })
+    }
+
     /// Takes the data for a run, before it starts. All of it or nothing.
     pub fn take(&self, work: &Work<'_>, data: u64) -> Result<RunId, Refused> {
         self.change(|change, now| {

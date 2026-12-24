@@ -126,7 +126,7 @@ fn run_with(
     match wallet {
         None => flow::run(&context, &plan, &mut ledger, tell),
         Some(wallet) => {
-            let payer = Payer::new(wallet, "b");
+            let payer = Payer::new(wallet, "b").expect("open");
             let paid = payer.run(&context, &approved(), &plan, &mut ledger, tell);
             paid.expect("enough").report
         }

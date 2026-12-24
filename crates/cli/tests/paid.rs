@@ -65,9 +65,13 @@ struct Asked<'a> {
 
 impl<'a> Asked<'a> {
     fn new(demo: &Demo, wallet: &'a Wallet) -> Self {
-        let payer = Payer::new(wallet, "");
+        Self::or_refused(demo, wallet).expect("open")
+    }
+
+    fn or_refused(demo: &Demo, wallet: &'a Wallet) -> Result<Self, Refusal> {
+        let payer = Payer::new(wallet, "")?;
         let project = project::load(demo.folder.path()).expect("a valid project");
-        Self {
+        Ok(Self {
             payer,
             home: demo.home.path().to_owned(),
             project,
@@ -75,12 +79,12 @@ impl<'a> Asked<'a> {
             targets: Vec::new(),
             limits: limits::Limits::default(),
             engine: Box::new(duck()),
-        }
+        })
     }
 
     fn in_branch(demo: &Demo, branch: &Branch, wallet: &'a Wallet) -> Self {
         Self {
-            payer: Payer::new(wallet, "faster"),
+            payer: Payer::new(wallet, "faster").expect("open"),
             home: demo.home.path().to_owned(),
             project: branch.load().expect("a valid branch"),
             store: branch.store(),
@@ -117,7 +121,7 @@ impl<'a> Asked<'a> {
 }
 
 fn pay(demo: &Demo, wallet: &Wallet) -> Result<Paid, Refusal> {
-    Asked::new(demo, wallet).run()
+    Asked::or_refused(demo, wallet)?.run()
 }
 
 fn paid(demo: &Demo, wallet: &Wallet) -> Paid {
@@ -496,6 +500,52 @@ fn a_run_that_the_user_stops_while_it_is_weighed_costs_nothing() {
     let now = state(&wallet);
     assert_eq!((now.data_used, now.time_used), (0, Duration::ZERO));
     assert!(now.runs.is_empty());
+}
+
+/// Counts how often it is asked what a run weighs.
+struct Counted<'a> {
+    duck: Duck,
+    looks: &'a AtomicUsize,
+}
+
+impl Engine for Counted<'_> {
+    fn run(&self, _: &Job, _: &AtomicBool) -> Result<(), Failure> {
+        unreachable!("nothing may start")
+    }
+
+    fn remote_version(&self, _: &str, _: &AtomicBool) -> Result<Option<String>, Failure> {
+        unreachable!("this project has only local files")
+    }
+
+    fn weigh(&self, steps: &[Step], stop: &AtomicBool) -> Vec<Result<Work, Failure>> {
+        self.looks.fetch_add(1, Ordering::Relaxed);
+        self.duck.weigh(steps, stop)
+    }
+}
+
+/// Otherwise an agent could let it look at large data again and again, for nothing.
+#[test]
+fn a_wallet_that_gives_nothing_refuses_before_anyone_looks_at_the_data() {
+    let demo = two_steps();
+    let missing = Wallet::new(demo.home.path(), demo.folder.path()).expect("a project");
+    let looks = AtomicUsize::new(0);
+    let refused = |wallet: &Wallet| {
+        let refused = Asked::or_refused(&demo, wallet).and_then(|mut asked| {
+            asked.engine = Box::new(Counted {
+                duck: duck(),
+                looks: &looks,
+            });
+            asked.run()
+        });
+        let refused = refused.expect_err("nothing to give");
+        assert_eq!(looks.load(Ordering::Relaxed), 0, "{refused:?}");
+        refused
+    };
+    assert_eq!(refused(&missing), Refusal::Wallet(Refused::Missing));
+    let wallet = filled(&demo, PLENTY, Duration::ZERO);
+    assert_eq!(refused(&wallet), Refusal::Wallet(Refused::NoTime));
+    wallet.close().expect("closed");
+    assert_eq!(refused(&wallet), Refusal::Wallet(Refused::Closed));
 }
 
 #[test]
@@ -929,8 +979,8 @@ fn runner() {
     };
     let places: Vec<PathBuf> = std::env::split_paths(&places).collect();
     let wallet = Wallet::new(&places[0], &places[1]).expect("a project");
-    let asked = Asked {
-        payer: Payer::new(&wallet, ""),
+    let asked = |payer| Asked {
+        payer,
         home: places[0].clone(),
         project: project::load(&places[1]).expect("a valid project"),
         store: Store::new(&places[1]),
@@ -939,10 +989,12 @@ fn runner() {
         engine: Box::new(duck()),
     };
     let mut started = None;
-    let ended = asked.run_with(&KEEP_GOING, |event| {
-        if matches!(event, Event::Started(_)) {
-            started.get_or_insert_with(Instant::now);
-        }
+    let ended = Payer::new(&wallet, "").and_then(|payer| {
+        asked(payer).run_with(&KEEP_GOING, |event| {
+            if matches!(event, Event::Started(_)) {
+                started.get_or_insert_with(Instant::now);
+            }
+        })
     });
     let ran = started.map_or(Duration::ZERO, |start| start.elapsed());
     match ended {
