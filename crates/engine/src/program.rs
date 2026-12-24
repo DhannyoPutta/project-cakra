@@ -13,6 +13,7 @@ use std::time::Duration;
 use process_wrap::std::{ChildWrapper, CommandWrap};
 
 use crate::budget::Budget;
+use crate::counter::Counter;
 use crate::few;
 use crate::hide::Secrets;
 use crate::measure::SoFar;
@@ -231,10 +232,11 @@ impl Program<'_> {
         let open = |path| File::open(path).map(|file| (path, file));
         let stdin = self.stdin.map(open).transpose().map_err(could_not)?;
         let mut eyes = self.eyes(stdin.as_ref());
+        let counter = Counter::start();
         let mut child = self.start(&group, stdin, budget).map_err(could_not)?;
         let program = child.id();
         group.started(program);
-        let family = Family::new(&group, &*child);
+        let family = Family::new(&group, &*child, counter);
         let groups = group.numbers();
         budget.runs(&groups, true);
         let mut meter = budget.meter(&family, places.collect(), self.so_far.as_ref());

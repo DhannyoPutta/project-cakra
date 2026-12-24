@@ -1513,6 +1513,44 @@ fn workers_that_lost_their_parent_are_paid_too() {
     }
 }
 
+/// Linux forgets how long a process worked if its parent does not want to know. One line in a
+/// program is enough for that.
+#[cfg(target_os = "linux")]
+#[test]
+fn work_that_a_program_hides_is_paid_too() {
+    let hides = "import os, signal, sys, time\n\
+                 signal.signal(signal.SIGCHLD, signal.SIG_IGN)\n\
+                 many, each = int(sys.argv[1]), float(sys.argv[2])\n\
+                 for _ in range(many):\n    if os.fork() == 0:\n        \
+                 while time.process_time() < each: pass\n        os._exit(0)\n    \
+                 time.sleep(each * 1.1)\nprint('ok')\n";
+    // Together 1 s, which is 2 GB.
+    // Nobody sees the short ones in time, but most systems count them if we ask.
+    let paranoid = fs::read_to_string("/proc/sys/kernel/perf_event_paranoid");
+    let counts = paranoid.is_ok_and(|number| number.trim().parse::<i32>().is_ok_and(|n| n <= 2));
+    for (many, each) in [(20, "0.05"), (200, "0.005")] {
+        if many == 200 && !counts {
+            continue;
+        }
+        for allow in ["", FREE] {
+            let demo = Demo::new(
+                &format!(
+                    "[nodes.x]\n{allow}run = [\"python3\", \"hides.py\", \"{many}\", \"{each}\"]\n\
+                     gives = \"txt\"\nuses = [\"hides.py\"]\n"
+                ),
+                &[("hides.py", hides)],
+            );
+            needs_for_1_gb(&demo, Duration::from_millis(500));
+            let wallet = filled(&demo, 100_000_000_000, HOUR);
+            let paid = paid(&demo, &wallet);
+            assert_eq!(done(&paid), ["x"]);
+            // Otherwise the last part of each is missing.
+            let least = if counts { 1_900_000_000 } else { 1_000_000_000 };
+            assert!(paid.used > least, "{many} {allow}: {}", paid.used);
+        }
+    }
+}
+
 /// Each run may do a little more than its price without being stopped. Many of them could do
 /// any amount of work for nothing in that way.
 #[test]
@@ -1521,10 +1559,10 @@ fn what_a_run_did_beyond_its_price_is_taken_at_the_end() {
         "[nodes.t]\ndata = \"t.csv\"\n[nodes.x]\ncode = \"x.sql\"\ninputs = [\"t\"]\n",
         &[("t.csv", &table(8_000)), ("x.sql", ONE_KEY)],
     );
-    let run = |left: Option<u64>| {
+    let run = |all: u64, left: Option<u64>| {
         let results = demo.folder.path().join(".cakrawala/results");
         let _ = fs::remove_dir_all(results);
-        let wallet = filled(&demo, 1_000_000_000_000, HOUR);
+        let wallet = filled(&demo, all, HOUR);
         if let Some(left) = left {
             drain(&wallet, left);
         }
@@ -1536,18 +1574,25 @@ fn what_a_run_did_beyond_its_price_is_taken_at_the_end() {
         wallet.close().expect("open");
         paid
     };
-    // How long this computer needs for it. The first 280 MB are never taken.
+    // How long this computer needs for it. The first 400 MB are never taken.
     let short = Duration::from_millis(50);
     needs_for_1_gb(&demo, short);
-    let took = short.mul_f64(run(None).used as f64 / 1e9 + 0.28);
-    // As if that was 600 MB, which is more than the price and too little to stop it.
-    needs_for_1_gb(&demo, took.div_f64(0.6));
+    let took = short.mul_f64(run(PLENTY, None).used as f64 / 1e9 + 0.4);
+    // As if that was 700 MB, which is more than the price and too little to stop it.
+    needs_for_1_gb(&demo, took.div_f64(0.7));
     let price = shown(&demo, &["x"]);
-    let paid = run(None);
+    let paid = run(PLENTY, None);
     assert!(paid.used > price + 100_000_000, "{} for {price}", paid.used);
     // With less left, it takes only that.
-    assert_eq!(run(Some(price)).used, price);
-    assert_eq!(run(Some(price + 1000)).used, price + 1000);
+    assert_eq!(run(PLENTY, Some(price)).used, price);
+    assert_eq!(run(PLENTY, Some(price + 1000)).used, price + 1000);
+    // One run cannot lose a small wallet in this way.
+    let all = 1_000_000_000;
+    let used = run(all, None).used;
+    assert!(
+        (price..=price + all / 10).contains(&used),
+        "{used} for {price}"
+    );
 }
 
 /// Only the wallet takes processors from a program for good. Cakrawala can also have fewer

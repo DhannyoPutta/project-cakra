@@ -28,9 +28,9 @@ const ROUGH: f64 = 6.0;
 /// programs on all processors, small queries needed up to 700e6 beyond their weight.
 const FREE: (f64, f64) = (800e6, 80e6);
 
-/// How much of `FREE` is never taken. Small queries need this much on a computer with
-/// nothing else to do.
-const START: (f64, f64) = (200e6, 80e6);
+/// How much is never taken, for a run and for each query. Small queries need up to this much
+/// on a busy computer, mostly to start.
+const START: (f64, f64) = (200e6, 200e6);
 
 /// Stands between a paid run and its engine. A run without a wallet has none.
 pub(crate) struct Toll<'a> {
@@ -323,5 +323,24 @@ impl Engine for Toll<'_> {
 
     fn weigh(&self, steps: &[Step], stop: &AtomicBool) -> Vec<Result<Work, Failure>> {
         self.engine.weigh(steps, stop)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// As much as 12 small ones did at most when 12 programs and the disk were busy.
+    #[test]
+    fn ordinary_queries_pay_their_price_on_a_busy_computer() {
+        let mut all = Sure {
+            count: 12.0,
+            paid: 26e6,
+            did: 12.0 * 200e6,
+            owed: 0.0,
+        };
+        assert_eq!(bytes(all.rest()), 0);
+        all.did *= 2.0;
+        assert!(all.rest() > 1e9);
     }
 }

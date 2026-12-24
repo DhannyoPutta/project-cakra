@@ -70,6 +70,9 @@ const LONGEST: usize = 200;
 /// How long to wait for others that use the wallet. Long, because each of them
 /// waits for the disk, and a step stops if this is over.
 const PATIENCE: Duration = Duration::from_secs(60);
+/// A run loses at most this part of the wallet for what it did beyond its price without being
+/// stopped. Nobody told it before, and it can also be so because the computer was busy.
+const MOST_REST: i64 = 10;
 /// Short, because one that asks again and again leaves only small gaps.
 const PAUSE: Duration = Duration::from_millis(1);
 
@@ -572,7 +575,8 @@ impl Wallet {
                 true => now.data_left().saturating_add(taken).saturating_sub(used),
                 false => 0,
             };
-            let rest = i64::try_from(rest).unwrap_or(i64::MAX).min(left.max(0));
+            let most = left.max(0).min(now.data / MOST_REST);
+            let rest = i64::try_from(rest).unwrap_or(i64::MAX).min(most);
             let used = used.saturating_add(rest);
             add(change, "data_used", wallet, wallet_used, used - taken)?;
             change
@@ -686,17 +690,17 @@ impl Wallet {
     fn lock(&self) -> Result<File, Refused> {
         // Whoever is next holds this one. Someone who asks again and again has to wait here,
         // behind the one who came in the meantime.
-        let _next = self.lock_of("next")?;
-        self.lock_of("lock")
+        let start = Instant::now();
+        let _next = self.lock_of("next", start)?;
+        self.lock_of("lock", start)
     }
 
-    fn lock_of(&self, end: &str) -> Result<File, Refused> {
+    fn lock_of(&self, end: &str, start: Instant) -> Result<File, Refused> {
         let mut options = File::options();
         options.write(true).create(true).truncate(false);
         let file = options
             .open(self.file.with_extension(end))
             .map_err(unusable)?;
-        let start = Instant::now();
         loop {
             match file.try_lock() {
                 Ok(()) => return Ok(file),

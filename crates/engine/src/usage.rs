@@ -23,6 +23,12 @@ impl Family {
     pub fn worked_lately(&self) -> Option<Duration> {
         self.worked(None)
     }
+
+    /// Here, `worked` misses nothing that anybody could know.
+    #[expect(clippy::unused_self, reason = "Linux needs it")]
+    pub fn worked_at_least(&self) -> Option<Duration> {
+        None
+    }
 }
 
 /// Whether this system tells how much memory a program has. See the last `Family`.
@@ -104,7 +110,7 @@ impl<'a> Gauge<'a> {
     /// ended too.
     pub fn at_the_end(&self) -> Usage {
         let took = self.started.elapsed();
-        let processor = match self.own {
+        let known = match self.own {
             // It had no time to leave much behind, and finding that takes a while.
             Some(own) if !self.has_looked => own,
             Some(own) => own.map(|own| {
@@ -115,7 +121,7 @@ impl<'a> Gauge<'a> {
         };
         Usage {
             took,
-            processor,
+            processor: known.max(self.family.worked_at_least()),
             memory: match Family::FORGETS {
                 true => self.memory,
                 false => self.family.most_memory(self.memory),
@@ -156,6 +162,7 @@ mod family {
     use process_wrap::std::ChildWrapper;
 
     use super::LOOK_AT_WORK;
+    use crate::counter::Counter;
     use crate::disk::taken;
     use crate::minder::{self, Group};
 
@@ -166,6 +173,11 @@ mod family {
         /// What those worked whose parent is gone, by number and start. Nobody
         /// else remembers it when they end.
         orphans: RefCell<BTreeMap<(u32, u64), u64>>,
+        /// How long each worked itself, as far as we saw it, by number and start. A program
+        /// can make the system forget that for what it started.
+        seen: RefCell<BTreeMap<(u32, u64), u64>>,
+        /// Misses nothing, where there is one.
+        counter: Option<Counter>,
         /// How long each thread waited for its turn so far, in nanoseconds, by the number
         /// and start of its process and its own number. Nobody remembers that either.
         turns: RefCell<BTreeMap<(u32, u64, u32), u64>>,
@@ -178,6 +190,8 @@ mod family {
         group: u32,
         /// With all of its children that have ended.
         worked: u64,
+        /// Without them.
+        own: u64,
         started: u64,
     }
 
@@ -191,10 +205,12 @@ mod family {
         /// Whether what a program used is gone once it was asked how it ended.
         pub const FORGETS: bool = true;
 
-        pub fn new(group: &Group, _: &dyn ChildWrapper) -> Self {
+        pub fn new(group: &Group, _: &dyn ChildWrapper, counter: Option<Counter>) -> Self {
             Self {
                 groups: group.numbers(),
                 orphans: RefCell::default(),
+                seen: RefCell::default(),
+                counter,
                 turns: RefCell::default(),
             }
         }
@@ -236,13 +252,30 @@ mod family {
         /// What all of it worked so far, except this one. In steps of 10 ms for
         /// each process.
         pub fn worked(&self, except: Option<u32>) -> Option<Duration> {
-            self.worked_of(&self.members(), except)
+            let members = self.members();
+            let known = self.worked_of(&members, except);
+            match except {
+                Some(_) => known,
+                None => known.max(self.worked_at_least()),
+            }
+        }
+
+        /// What all of it worked, also what the system keeps for nobody else. Something can
+        /// be missing here too, so the larger number counts.
+        pub fn worked_at_least(&self) -> Option<Duration> {
+            let seen = self.seen.borrow();
+            let ticks: u64 = seen.values().sum();
+            let seen = (!seen.is_empty()).then(|| Duration::from_millis(ticks * 1000 / TICKS));
+            seen.max(self.counter.as_ref().and_then(Counter::worked))
         }
 
         fn worked_of(&self, members: &[Process], except: Option<u32>) -> Option<Duration> {
             if members.is_empty() {
                 return None;
             }
+            let own = members.iter();
+            let own = own.map(|process| ((process.id, process.started), process.own));
+            self.seen.borrow_mut().extend(own);
             let is_there = |id: u32, started: u64| {
                 let mut members = members.iter();
                 members.any(|process| (process.id, process.started) == (id, started))
@@ -259,7 +292,8 @@ mod family {
 
         /// The same for all of it, as it was a moment ago.
         pub fn worked_lately(&self) -> Option<Duration> {
-            self.worked_of(&self.members_of(&Everything::lately()), None)
+            let known = self.worked_of(&self.members_of(&Everything::lately()), None);
+            known.max(self.worked_at_least())
         }
 
         /// How long all of it waited for a turn on a processor. What came and went
@@ -458,6 +492,7 @@ mod family {
             // Its own time and that of its children, each with the part that the
             // system worked for them.
             worked: number(11)? + number(12)? + number(13)? + number(14)?,
+            own: number(11)? + number(12)?,
             started: number(19)?,
         })
     }
@@ -499,6 +534,8 @@ mod family {
             let nobody = Family {
                 groups: Vec::new(),
                 orphans: RefCell::default(),
+                seen: RefCell::default(),
+                counter: None,
                 turns: RefCell::default(),
             };
             assert_eq!(nobody.worked(None), None);
@@ -519,6 +556,7 @@ mod family {
     use nix::libc;
     use process_wrap::std::ChildWrapper;
 
+    use crate::counter::Counter;
     use crate::minder::Group;
 
     /// More processes than this in one group are not counted.
@@ -533,7 +571,7 @@ mod family {
         pub const IS_EXACT: bool = true;
         pub const FORGETS: bool = true;
 
-        pub fn new(group: &Group, _: &dyn ChildWrapper) -> Self {
+        pub fn new(group: &Group, _: &dyn ChildWrapper, _: Option<Counter>) -> Self {
             Self {
                 groups: group.numbers(),
             }
@@ -686,6 +724,7 @@ mod family {
     };
     use windows_sys::Win32::System::Threading::GetProcessTimes;
 
+    use crate::counter::Counter;
     use crate::minder::Group;
 
     /// A program and everything it started. Windows has them in a job.
@@ -709,7 +748,7 @@ mod family {
         pub const IS_EXACT: bool = true;
         pub const FORGETS: bool = false;
 
-        pub fn new(_: &Group, child: &dyn ChildWrapper) -> Self {
+        pub fn new(_: &Group, child: &dyn ChildWrapper, _: Option<Counter>) -> Self {
             let child = (child as &dyn Any).downcast_ref::<JobObjectChild>();
             Self {
                 job: child.map(|child| child.job_handle().clone()),
@@ -821,6 +860,7 @@ mod family {
 
     use process_wrap::std::ChildWrapper;
 
+    use crate::counter::Counter;
     use crate::minder::Group;
 
     pub struct Family;
@@ -829,7 +869,7 @@ mod family {
         pub const IS_EXACT: bool = true;
         pub const FORGETS: bool = false;
 
-        pub fn new(_: &Group, _: &dyn ChildWrapper) -> Self {
+        pub fn new(_: &Group, _: &dyn ChildWrapper, _: Option<Counter>) -> Self {
             Self
         }
 
