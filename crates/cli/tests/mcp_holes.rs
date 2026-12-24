@@ -276,6 +276,49 @@ fn approve_branch(demo: &Demo, name: &str) {
     approvals.allow_in_branch(&branch, &news).expect("allowed");
 }
 
+#[test]
+fn hidden_code_is_refused_in_a_branch() {
+    let demo = taxi();
+    // This is how the branch gets a copy.
+    add(
+        &demo,
+        "\n[nodes.told]\nrun = [\"echo\", \"hello\"]\nuses = [\".private\"]\ngives = \"txt\"\n",
+    );
+    demo.write(
+        ".private/q.sql",
+        "SELECT 'hunter2' AS password FROM trips\n",
+    );
+    demo.write(".private/q.py", "def run(trips):\n    return 'hunter2'\n");
+    demo.write("pyproject.toml", include_str!("python/pyproject.toml"));
+    demo.write("uv.lock", include_str!("python/uv.lock"));
+    approve(&demo);
+    let mut client = Client::start(&demo, NEWEST);
+    client.done("start_branch", json!({"name": "a"}));
+    for path in ["pyproject.toml", "uv.lock"] {
+        write(&mut client, path, &read(&demo.folder.path().join(path)));
+    }
+    let database = "\n[connections.shop]\ntype = \"postgres\"\n";
+    let trips = "inputs = [\"trips\"]";
+    for (code, more) in [
+        ("code = \".private/q.sql\"", trips),
+        ("code = \"./.private/q.sql\"", trips),
+        ("code = \".private/q.py\"\ngives = \"txt\"", trips),
+        ("code = \".private/q.sql\"\nconnection = \"shop\"", database),
+    ] {
+        let nodes = format!("\n[nodes.q]\n{code}\n{more}\n");
+        add_in_branch(&mut client, &demo, &nodes);
+        for (tool, arguments) in [
+            ("look", json!({"branch": "a", "step": "q"})),
+            ("run", json!({"branch": "a", "steps": ["q"]})),
+        ] {
+            let refused = client.refused(tool, arguments);
+            mentions(&refused, "hidden");
+            assert!(!refused.to_string().contains("hunter2"), "{refused}");
+        }
+    }
+    client.leave();
+}
+
 /// Otherwise an agent could try any path of the user.
 #[test]
 fn a_branch_does_not_find_out_what_is_outside() {
