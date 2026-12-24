@@ -33,7 +33,7 @@ use crate::binding;
 use crate::branch::{Branch, Start, check_name};
 use crate::changes::{Change, name_of_file};
 use crate::complexity::{Grade, Growth};
-use crate::files::{self, Belongs};
+use crate::files::{self, Belongs, Content};
 use crate::manifest::FILE;
 use crate::moved;
 use crate::preflight::Preflight;
@@ -52,7 +52,7 @@ use taking::{Note, Planned};
 
 /// Raise this when `proposal.json` or the folder looks different. Older ones are gone
 /// then.
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 
 const PROPOSALS: &str = "proposals";
 const FILES: &str = "files";
@@ -563,14 +563,23 @@ impl Against<'_> {
         let from = &there.folder;
         let mut edits = Vec::new();
         for name in side.files_to_take(base, &taken) {
-            let before = match own.folder.join(name).exists() {
-                true => Some(read(&own.folder, name)?),
-                false => None,
+            let found = if_exists(fs::metadata(own.folder.join(name)));
+            let found =
+                found.map_err(|error| format!("could not read `{}`: {error}", visible(name)))?;
+            let before = match &found {
+                Some(_) => Some(read(&own.folder, name)?),
+                None => None,
             };
+            let could_start = found.as_ref().and_then(files::starts);
+            // A new file cannot be started if nobody says so.
+            let starts = side.starts(name);
+            let starts = starts.filter(|starts| *starts != could_start.unwrap_or(false));
             edits.push(Edit {
                 path: name.clone(),
                 before,
                 now: read(from, name)?,
+                could_start,
+                starts,
             });
         }
         let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
@@ -588,6 +597,8 @@ impl Against<'_> {
             path: FILE.to_owned(),
             before: Some(own_file),
             now: new_file.into_bytes(),
+            could_start: None,
+            starts: None,
         });
 
         let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
@@ -602,7 +613,7 @@ impl Against<'_> {
                 .map_err(|error| format!("could not put it together: {error}"))?;
         }
         // Only now, because a file that is there already can still be new to the steps.
-        edits.retain(|edit| edit.before.as_ref() != Some(&edit.now));
+        edits.retain(|edit| !edit.has_same_bytes() || edit.starts.is_some());
         let project = copy.load().map_err(Refused::Mistakes)?;
         let changed: BTreeSet<&str> = edits.iter().map(|edit| &edit.path[..]).collect();
         let merged = Merged {
@@ -647,6 +658,25 @@ struct Edit {
     /// Nothing if it is new.
     before: Option<Vec<u8>>,
     now: Vec<u8>,
+    /// Whether it can be started as a program before, if that counts and is known.
+    could_start: Option<bool>,
+    /// Whether it can after this. Nothing if that stays.
+    starts: Option<bool>,
+}
+
+impl Edit {
+    fn has_same_bytes(&self) -> bool {
+        self.before.as_ref() == Some(&self.now)
+    }
+
+    fn planned(&self) -> Planned {
+        let before = self.before.as_ref();
+        Planned {
+            path: self.path.clone(),
+            before: before.map(|bytes| Content::of(bytes, self.could_start)),
+            now: Content::of(&self.now, self.starts.or(self.could_start)),
+        }
+    }
 }
 
 impl Merged {
@@ -661,9 +691,10 @@ impl Merged {
         let changes = self.edits.iter().map(|edit| {
             let before = edit.before.as_deref();
             // Otherwise every line would be there twice, to say this one thing.
-            let only_ends = before
-                .and_then(same_ends)
-                .is_some_and(|before| Some(before) == same_ends(&edit.now));
+            let only_ends = !edit.has_same_bytes()
+                && before
+                    .and_then(same_ends)
+                    .is_some_and(|before| Some(before) == same_ends(&edit.now));
             let text = |bytes: &[u8]| match std::str::from_utf8(bytes) {
                 _ if bytes.len() > MOST_SHOWN => Text::TooLong,
                 Ok(text) if only_ends => Text::of(&text.replace("\r\n", "\n")),
@@ -675,6 +706,8 @@ impl Merged {
                 before: before.map(text),
                 now: Some(text(&edit.now)),
                 only_ends,
+                starts: edit.starts,
+                only_starts: edit.has_same_bytes(),
             }
         });
         changes.collect()
@@ -707,21 +740,23 @@ impl Merged {
                     fs::set_permissions(path, rights.clone()).map_err(problem)?;
                 }
             }
+            if let Some(starts) = edit.starts {
+                files::let_start(&new(number), starts).map_err(problem)?;
+            }
         }
         let before = store
             .own_folder(&format!("{BEFORE}/{name}"))
             .map_err(problem)?;
         let kept = self.edits.iter().filter_map(|edit| {
             let old = edit.before.as_ref()?;
-            Some(write_new(&before.join(&edit.path), old))
+            let place = before.join(&edit.path);
+            let done = write_new(&place, old).and_then(|()| match edit.could_start {
+                Some(true) => files::let_start(&place, true),
+                _ => Ok(()),
+            });
+            Some(done)
         });
-        let hash = |bytes: &Vec<u8>| blake3::hash(bytes).to_string();
-        let files = self.edits.iter().map(|edit| Planned {
-            path: edit.path.clone(),
-            before: edit.before.as_ref().map(hash),
-            now: hash(&edit.now),
-        });
-        let files: Vec<Planned> = files.collect();
+        let files: Vec<Planned> = self.edits.iter().map(Edit::planned).collect();
         let kept = kept.collect::<io::Result<Vec<()>>>();
         let noted = kept.and_then(|_| Note::leave(&store, &draft, name, &before, &files));
         let note = match noted {
@@ -797,7 +832,10 @@ impl Merged {
             false => real.join(rest),
         };
         let now = if_exists(fs::read(&real)).map_err(problem)?;
-        match now == edit.before {
+        let starts = if_exists(fs::metadata(&real)).map_err(problem)?;
+        let starts = starts.as_ref().and_then(files::starts);
+        let is_same_right = edit.could_start.is_none() || edit.could_start == starts;
+        match now == edit.before && is_same_right {
             true => Ok(real),
             false => Err(refuse(
                 "changed in the meantime. Look at the proposal again",

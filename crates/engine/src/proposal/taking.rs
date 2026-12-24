@@ -17,7 +17,7 @@ use crate::approval::visible;
 use crate::binding;
 use crate::branch::check_name;
 use crate::changes::name_of_file;
-use crate::files::{self, Belongs};
+use crate::files::{self, Content};
 use crate::scout::Scout;
 use crate::store::{self, Draft, ROOT, Store, if_exists};
 
@@ -36,18 +36,17 @@ pub(super) struct Note {
     files: BTreeMap<String, States>,
 }
 
-/// The hashes that a file has as long as it is as before, and those that it has after
-/// that. There are several if other proposals were taken since. Nothing stands for no
-/// file.
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
-struct States(Vec<Option<String>>, Vec<String>);
+/// What a file can be as long as it is as before, and after that. There are several if
+/// other proposals were taken since. Nothing stands for no file.
+#[derive(Debug, Serialize, Deserialize)]
+struct States(Vec<Option<Content>>, Vec<Content>);
 
 /// How a file is going to change.
 pub(super) struct Planned {
     pub path: String,
-    /// A hash, or nothing if it is new.
-    pub before: Option<String>,
-    pub now: String,
+    /// Nothing if it is new.
+    pub before: Option<Content>,
+    pub now: Content,
 }
 
 /// A proposal that was taken only in part, because the program could not go on.
@@ -186,7 +185,7 @@ impl Note {
 
     /// Nothing if it is in order, or the user went on.
     fn look(&self, project_folder: &Path, store: &Store) -> io::Result<Option<Interrupted>> {
-        let mut found = Interrupted {
+        let mut half = Interrupted {
             before: std::path::absolute(store.root().join(BEFORE).join(&self.before))?,
             name: self.name.clone(),
             changed: Vec::new(),
@@ -195,24 +194,24 @@ impl Note {
         };
         for (file, States(before, now)) in &self.files {
             let shown = name_of_file(&visible(file));
-            match hash_inside(project_folder, file) {
-                Ok(Some(hash)) if now.contains(&hash) => {
+            match read_inside(project_folder, file) {
+                Ok(Some(found)) if now.contains(&found) => {
                     if before.contains(&None) {
-                        found.new.push(shown.clone());
+                        half.new.push(shown.clone());
                     }
-                    found.changed.push(shown);
+                    half.changed.push(shown);
                 }
-                Ok(hash) if before.contains(&hash) => found.same.push(shown),
+                Ok(found) if before.contains(&found) => half.same.push(shown),
                 _ => return Ok(None),
             }
         }
-        let is_half = !found.changed.is_empty() && !found.same.is_empty();
-        Ok(is_half.then_some(found))
+        let is_half = !half.changed.is_empty() && !half.same.is_empty();
+        Ok(is_half.then_some(half))
     }
 }
 
-/// Of a file in the project, or nothing if there is none. Nothing outside is read.
-fn hash_inside(folder: &Path, file: &str) -> io::Result<Option<String>> {
+/// A file in the project, or nothing if there is none. Nothing outside is read.
+fn read_inside(folder: &Path, file: &str) -> io::Result<Option<Content>> {
     let path = folder.join(file);
     let Some(found) = if_exists(fs::metadata(&path))? else {
         return Ok(None);
@@ -220,5 +219,5 @@ fn hash_inside(folder: &Path, file: &str) -> io::Result<Option<String>> {
     if !found.is_file() || !Scout::default().outside(&path, folder)?.is_empty() {
         return Err(io::Error::other("this is no file of the project"));
     }
-    files::hash(&path, Belongs::ToUser).map(Some)
+    Content::read(&path, &mut |_| Ok(())).map(Some)
 }

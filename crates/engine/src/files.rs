@@ -102,6 +102,87 @@ impl Seen {
     }
 }
 
+/// What counts of a single file when two versions of a project are compared.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Content {
+    hash: String,
+    /// Whether it can be started as a program. Nothing where the system does not know that,
+    /// such as on Windows. Then it is the same as both others.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    starts: Option<bool>,
+}
+
+impl PartialEq for Content {
+    fn eq(&self, other: &Self) -> bool {
+        let starts = self.starts.zip(other.starts);
+        self.hash == other.hash && starts.is_none_or(|(one, other)| one == other)
+    }
+}
+
+impl Content {
+    /// Of a file that these bytes are in.
+    pub fn of(bytes: &[u8], starts: Option<bool>) -> Self {
+        Self {
+            hash: blake3::hash(bytes).to_string(),
+            starts,
+        }
+    }
+
+    /// Of something that is no file. It is not the same as any file.
+    pub fn no_file() -> Self {
+        Self {
+            hash: String::new(),
+            starts: None,
+        }
+    }
+
+    /// `hash` is the one of the file that is there now.
+    pub fn with(hash: String, path: &Path) -> io::Result<Self> {
+        let starts = starts(&fs::metadata(path)?);
+        Ok(Self { hash, starts })
+    }
+
+    pub fn read(path: &Path, heed: Heed<'_>) -> io::Result<Self> {
+        Self::with(hash_file(path, heed)?, path)
+    }
+
+    pub fn starts(&self) -> Option<bool> {
+        self.starts
+    }
+}
+
+/// Whether the owner of a file can start it as a program. Windows has no such right.
+pub(crate) fn starts(found: &fs::Metadata) -> Option<bool> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        Some(found.permissions().mode() & 0o100 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = found;
+        None
+    }
+}
+
+/// Gives a file the right to be started, for everybody who can read it, or takes it away.
+/// All its other rights stay.
+pub(crate) fn let_start(path: &Path, starts: bool) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(path)?.permissions().mode();
+        let mode = match starts {
+            true => mode | (mode & 0o444) >> 2,
+            false => mode & !0o111,
+        };
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+    }
+    #[cfg(not(unix))]
+    let _ = (path, starts);
+    Ok(())
+}
+
 /// What a folder contains: the name of each file with a hash of its content.
 /// Folders are listed too, with a `/` at the end and no hash.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

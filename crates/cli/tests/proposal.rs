@@ -913,7 +913,7 @@ fn a_folder_can_stand_where_the_name_does() {
 /// What is left behind when the computer goes off while `name` is taken. Each file has its
 /// text before, unless it is new, and its text after. Returns where the note is.
 fn leave_a_note(demo: &Demo, name: &str, files: &[(&str, Option<&str>, &str)]) -> PathBuf {
-    let hash = |text: &str| blake3::hash(text.as_bytes()).to_string();
+    let hash = |text: &str| json!({"hash": blake3::hash(text.as_bytes()).to_string()});
     let mut known = serde_json::Map::new();
     for (file, before, now) in files {
         known.insert((*file).to_owned(), json!([[before.map(hash)], [hash(now)]]));
@@ -1067,7 +1067,7 @@ fn a_strange_note_about_a_proposal_does_no_harm() {
     let demo = demo();
     let outside = demo.home.path().join("secret");
     fs::write(&outside, "x").expect("write");
-    let hash = |text: &str| blake3::hash(text.as_bytes()).to_string();
+    let hash = |text: &str| json!({"hash": blake3::hash(text.as_bytes()).to_string()});
     let up = format!(
         "../{}/secret",
         demo.home
@@ -1940,6 +1940,117 @@ mod in_a_terminal {
         // The user copies the version from before back.
         demo.write("nodes/by_zone.sql", BY_ZONE);
         assert_eq!(half(&demo), ["", ""]);
+    }
+
+    const NOW_IT_STARTS: &str = "  It can be started as a program now.\n";
+    const NO_LONGER: &str = "  It can no longer be started as a program.\n";
+    const TOOL: &str = "#!/bin/sh\necho one\n";
+
+    /// A project with a program of the user, and an agent with a branch of it. The program
+    /// has these rights.
+    fn with_a_tool(rights: u32) -> (Demo, Client) {
+        let demo = demo();
+        let step = "\n[nodes.tool]\nrun = [\"sh\", \"tool.sh\"]\ngives = \"txt\"\n";
+        demo.write("cakrawala.toml", &format!("{PROJECT}{step}"));
+        demo.write("tool.sh", TOOL);
+        set_rights(&demo.folder.path().join("tool.sh"), rights);
+        common::approve(&demo);
+        let mut client = Client::start(&demo, NEWEST);
+        client.done("start_branch", json!({"name": "faster"}));
+        (demo, client)
+    }
+
+    fn set_rights(path: &Path, rights: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(rights)).expect("set");
+    }
+
+    fn rights(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(path).expect("there").permissions().mode() & 0o7777
+    }
+
+    fn in_branch(demo: &Demo, name: &str) -> PathBuf {
+        let branch = demo.folder.path().join(".cakrawala/branches/faster");
+        branch.join(name)
+    }
+
+    #[test]
+    fn a_program_that_starts_in_the_branch_starts_in_the_project() {
+        let (demo, mut client) = with_a_tool(0o750);
+        let step = "\n[nodes.new]\nrun = [\"./new.sh\"]\ngives = \"txt\"\n";
+        let manifest = in_project(&demo, "cakrawala.toml") + step;
+        write(&mut client, "cakrawala.toml", &manifest);
+        write(&mut client, "new.sh", TOOL);
+        write(&mut client, "tool.sh", "#!/bin/sh\necho two\n");
+        set_rights(&in_branch(&demo, "new.sh"), 0o777);
+        propose(&mut client);
+        let screen = take(&demo, &[("Take it?", "y\n")]);
+        assert!(
+            screen.contains(&format!("\n  new.sh\n{NOW_IT_STARTS}  + #!/bin/sh\n")),
+            "{screen}"
+        );
+        // The other one could be started before.
+        assert_eq!(
+            screen.matches("started as a program").count(),
+            1,
+            "{screen}"
+        );
+        assert!(in_project(&demo, "tool.sh").contains("two"));
+        assert_eq!(rights(&demo.folder.path().join("tool.sh")), 0o750);
+        // Only this one right comes along.
+        let new = rights(&demo.folder.path().join("new.sh"));
+        assert_eq!((new & 0o111 != 0, new & 0o022), (true, 0), "{new:o}");
+        let ended = cakrawala(&demo, &["run"], "", true);
+        assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    }
+
+    #[test]
+    fn a_program_that_only_starts_now_or_no_longer_is_a_change() {
+        for (before, now, in_the_end, expected) in [
+            (0o640, 0o777, 0o750, NOW_IT_STARTS),
+            (0o755, 0o600, 0o644, NO_LONGER),
+        ] {
+            let (demo, mut client) = with_a_tool(before);
+            let nothing = json!({"branch": "faster", "why": "x"});
+            mentions(&client.refused("propose", nothing), "has the same steps");
+            set_rights(&in_branch(&demo, "tool.sh"), now);
+            propose(&mut client);
+            let screen = take(&demo, &[("Take it?", "y\n")]);
+            let shown = format!("\n  tool.sh\n{expected}\n  The agent says");
+            assert!(screen.contains(&shown), "{screen}");
+            assert_eq!(in_project(&demo, "tool.sh"), TOOL);
+            assert_eq!(rights(&demo.folder.path().join("tool.sh")), in_the_end);
+            let kept = demo.folder.path().join(".cakrawala/before/faster/tool.sh");
+            assert_eq!(read(&kept), TOOL);
+            assert_eq!(rights(&kept) & 0o100, before & 0o100);
+        }
+    }
+
+    /// As with any other change of the user.
+    #[test]
+    fn a_right_that_the_user_changed_too_is_not_overwritten() {
+        let (demo, mut client) = with_a_tool(0o644);
+        write(&mut client, "tool.sh", "#!/bin/sh\necho two\n");
+        propose(&mut client);
+        let tool = demo.folder.path().join("tool.sh");
+        let mut asked = command(&demo, &["proposal", "faster"], false);
+        let mut change = |_: usize| set_rights(&tool, 0o755);
+        let yes = [("Take it?", "y\n")];
+        let (code, screen, _) = common::answering_with(&mut asked, &yes, &mut change);
+        assert_eq!(code, Some(1), "{screen}");
+        let changed = "`tool.sh` changed in the meantime. Look at the proposal again";
+        assert!(screen.contains(changed), "{screen}");
+        assert_eq!(in_project(&demo, "tool.sh"), TOOL);
+
+        let screen = shown(&demo);
+        let changed = "tool cannot be taken: you changed tool.sh after faster began";
+        assert!(screen.contains(changed), "{screen}");
+        let again = json!({"branch": "faster", "why": "x"});
+        mentions(
+            &client.refused("propose", again),
+            "the user changed `tool.sh`",
+        );
     }
 
     #[test]

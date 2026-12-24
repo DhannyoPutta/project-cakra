@@ -177,6 +177,13 @@ pub fn of_changes(changes: &[Change], why: &str, folder: &Path) -> String {
             text += &format!("  {}", TO.grey(why));
         }
         text.push('\n');
+        if let Some(starts) = change.starts {
+            let starts = if starts { NOW_STARTS } else { NO_LONGER_STARTS };
+            text += &format!("  {}\n", TO.yellow(starts));
+        }
+        if change.only_starts {
+            continue;
+        }
         let lines = |text: &Option<Text>| match text {
             Some(Text::Lines(lines)) => Some(lines.clone()),
             None => Some(Vec::new()),
@@ -217,6 +224,8 @@ pub fn of_changes(changes: &[Change], why: &str, folder: &Path) -> String {
     text
 }
 
+const NOW_STARTS: &str = "It can be started as a program now.";
+const NO_LONGER_STARTS: &str = "It can no longer be started as a program.";
 const ONLY_ENDS: &str = "Only the line ends of this file are different.";
 const NO_LINE: &str =
     "Something in this file is different that no line shows, such as the end of its last line.";

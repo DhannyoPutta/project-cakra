@@ -37,7 +37,7 @@ use crate::scout::Scout;
 use crate::store::{self, ROOT, Store, held, if_exists, refuse_link};
 
 /// Raise this when the folder of a branch looks different.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 const BRANCHES: &str = "branches";
 const MARK: &str = "branch.json";

@@ -11,7 +11,7 @@ use serde_json::{Value as Json, json};
 use toml_edit::{Decor, DocumentMut, Item, Table, TableLike, Value};
 
 use crate::approval::visible;
-use crate::files::{self, Belongs};
+use crate::files::{self, Belongs, Content};
 use crate::manifest::FILE;
 use crate::project::{Kind, Node, Project};
 use crate::python::FOR_PYTHON;
@@ -32,8 +32,8 @@ pub(crate) struct Side {
     /// name.
     #[serde(default)]
     comments: BTreeMap<String, String>,
-    /// A hash of each file that a node names, also of those in folders.
-    files: BTreeMap<String, String>,
+    /// Each file that a node names, also those in folders.
+    files: BTreeMap<String, Content>,
     /// The files of each node, and its connection.
     parts: BTreeMap<String, Parts>,
 }
@@ -53,7 +53,7 @@ pub(crate) struct Brought {
     nodes: BTreeMap<String, Option<Json>>,
     connections: BTreeMap<String, Json>,
     comments: BTreeMap<String, String>,
-    files: BTreeMap<String, String>,
+    files: BTreeMap<String, Content>,
 }
 
 /// The files that a node names, as paths in the project. A folder is one of them.
@@ -88,7 +88,7 @@ impl Side {
             ..Self::default()
         };
         // Several steps can use the same folder.
-        let mut known: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+        let mut known: BTreeMap<String, Vec<(String, Content)>> = BTreeMap::new();
         for node in &project.nodes {
             let mut parts = Parts::default();
             if let Kind::Remote(remote) = &node.kind {
@@ -97,13 +97,13 @@ impl Side {
             for name in names(folder, node) {
                 let name = files::inside(&name)?.join("/");
                 if !known.contains_key(&name) {
-                    let found = hashes(project, &name)
+                    let found = contents(project, &name)
                         .map_err(|error| format!("could not read `{name}`: {error}"))?;
                     known.insert(name.clone(), found);
                 }
-                for (file, hash) in &known[&name] {
+                for (file, content) in &known[&name] {
                     parts.files.insert(file.clone());
-                    side.files.insert(file.clone(), hash.clone());
+                    side.files.insert(file.clone(), content.clone());
                 }
             }
             side.parts.insert(node.name.clone(), parts);
@@ -121,8 +121,9 @@ impl Side {
         });
         let mut files = self.files.iter();
         is_same
-            && files.all(|(file, hash)| {
-                files::hash(&folder.join(file), Belongs::ToUser).is_ok_and(|found| found == *hash)
+            && files.all(|(file, content)| {
+                let found = Content::read(&folder.join(file), &mut |_| Ok(()));
+                found.is_ok_and(|found| found == *content)
             })
     }
 
@@ -181,6 +182,10 @@ impl Side {
     pub fn is_a_mix_of(&self, sides: [&Self; 2], node: &str) -> bool {
         let is_known =
             |of: &dyn Fn(&Self) -> Option<String>| sides.iter().any(|side| of(side) == of(self));
+        let is_known_file = |file: &String| {
+            let mut sides = sides.iter();
+            sides.any(|side| side.files.get(file) == self.files.get(file))
+        };
         let sides = sides.iter().copied().chain([self]);
         let parts = sides.filter_map(|side| side.parts.get(node));
         let (mut files, mut connections) = (BTreeSet::new(), BTreeSet::new());
@@ -190,9 +195,7 @@ impl Side {
         }
         let text = |json: Option<&Json>| json.map(Json::to_string);
         is_known(&|side| text(side.nodes.get(node)))
-            && files
-                .iter()
-                .all(|file| is_known(&|side| side.files.get(*file).cloned()))
+            && files.iter().all(|file| is_known_file(file))
             && connections
                 .iter()
                 .all(|name| is_known(&|side| text(side.connections.get(*name))))
@@ -218,6 +221,11 @@ impl Side {
         files
             .filter(|file| self.files.get(*file) != base.files.get(*file))
             .collect()
+    }
+
+    /// Whether a file can be started as a program, if anybody knows that.
+    pub fn starts(&self, file: &str) -> Option<bool> {
+        self.files.get(file)?.starts()
     }
 
     /// The files of the user in the folders that these nodes use, if this one does not have
@@ -338,12 +346,10 @@ impl Side {
                 let mut heed = |_| project.scout.go_on();
                 let now = match if_exists(fs::symlink_metadata(&path))? {
                     None => None,
-                    Some(_) if path.is_file() => {
-                        Some(files::read_with(&path, Belongs::ToUser, &mut heed)?.0)
-                    }
+                    Some(_) if path.is_file() => Some(Content::read(&path, &mut heed)?),
                     // A folder, or a link to nothing. No file is like that, and what is in
                     // a folder can be hidden.
-                    Some(_) => Some(String::new()),
+                    Some(_) => Some(Content::no_file()),
                 };
                 if now.as_ref() == base.files.get(file) || now.as_ref() == self.files.get(file) {
                     continue;
@@ -578,16 +584,18 @@ fn refuse_secret(project: &Project, file: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn hashes(project: &Project, name: &str) -> io::Result<Vec<(String, String)>> {
+fn contents(project: &Project, name: &str) -> io::Result<Vec<(String, Content)>> {
     let path = project.folder.join(name);
     let (hash, tree) = files::read_with(&path, Belongs::ToUser, &mut |_| project.scout.go_on())?;
     let Some(tree) = tree else {
-        return Ok(vec![(name.to_owned(), hash)]);
+        return Ok(vec![(name.to_owned(), Content::with(hash, &path)?)]);
     };
     let files = tree.0.into_iter().filter(|(file, _)| !file.ends_with('/'));
-    Ok(files
-        .map(|(file, hash)| (format!("{name}/{file}"), hash))
-        .collect())
+    let files = files.map(|(file, hash)| {
+        let content = Content::with(hash, &path.join(&file))?;
+        Ok((format!("{name}/{file}"), content))
+    });
+    files.collect()
 }
 
 fn read(path: &Path, name: &str) -> Result<String, String> {
