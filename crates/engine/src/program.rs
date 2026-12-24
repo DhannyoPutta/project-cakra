@@ -16,6 +16,7 @@ use crate::budget::Budget;
 use crate::hide::Secrets;
 use crate::measure::SoFar;
 use crate::minder::Group;
+use crate::moved;
 use crate::progress::{Eyes, Watch};
 use crate::run::Failure;
 use crate::usage::{Family, Gauge, SEES_MEMORY, Usage};
@@ -319,8 +320,7 @@ pub(crate) fn clean(log: &Path) -> io::Result<()> {
     secrets.copy(&mut File::open(log)?, &mut to)?;
     to.flush()?;
     drop(to);
-    clean.persist(log)?;
-    Ok(())
+    moved::put(clean.into_temp_path(), log)
 }
 
 /// The user's own value of a variable, if it has one.

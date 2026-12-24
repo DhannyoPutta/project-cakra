@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::side::Side;
 use crate::binding;
 use crate::branch::check_name;
+use crate::moved;
 use crate::store::{create_private, if_exists};
 
 /// Raise this when the file looks different. Older ones are gone then.
@@ -55,8 +56,7 @@ impl Refusal {
         create_private(folder)?;
         let mut draft = tempfile::NamedTempFile::new_in(folder)?;
         serde_json::to_writer(&mut draft, self)?;
-        draft.persist(file).map_err(|error| error.error)?;
-        Ok(())
+        moved::put(draft.into_temp_path(), &file)
     }
 
     /// The last one of a branch with this name.
@@ -75,5 +75,27 @@ impl Refusal {
 
     pub(crate) fn forget(home: &Path, project_folder: &Path, name: &str) -> io::Result<()> {
         if_exists(fs::remove_file(file(home, project_folder, name)?)).map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_newer_one_is_saved_while_somebody_reads_the_last() {
+        let (home, project) = (tempfile::tempdir(), tempfile::tempdir());
+        let (home, project) = (home.expect("folder"), project.expect("folder"));
+        let save = |why: &str| {
+            let refusal = Refusal::new(project.path(), Some(why.to_owned()), Side::default());
+            let refusal = refusal.expect("a refusal");
+            refusal.save(home.path(), project.path(), "a")
+        };
+        save("one").expect("first");
+        let place = file(home.path(), project.path(), "a").expect("a place");
+        let _open = fs::File::open(place).expect("open");
+        save("two").expect("second");
+        let found = Refusal::of(home.path(), project.path(), "a").expect("readable");
+        assert_eq!(found.expect("one").why.as_deref(), Some("two"));
     }
 }

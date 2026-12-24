@@ -34,6 +34,7 @@ use crate::changes::{Change, name_of_file};
 use crate::complexity::{Grade, Growth};
 use crate::files::{self, Belongs};
 use crate::manifest::FILE;
+use crate::moved;
 use crate::preflight::Preflight;
 use crate::problem::Problem;
 use crate::project::{Kind, Project};
@@ -241,7 +242,7 @@ impl Frozen {
             .map_err(problem)?
             .join(new.name);
         store::remove(&folder).map_err(problem)?;
-        fs::rename(self.draft.path(), &folder).map_err(problem)?;
+        moved::rename(self.draft.path(), &folder).map_err(problem)?;
         let new = Proposal::open(home, &own.folder, new.name).map_err(problem)?;
         new.ok_or_else(|| "the proposal is gone again".to_owned())
     }
@@ -421,7 +422,7 @@ impl Proposal {
             let mut file = tempfile::NamedTempFile::new_in(&self.folder)?;
             serde_json::to_writer(&mut file, &now)?;
             if fs::read(&about)? == text {
-                file.persist(about).map_err(|error| error.error)?;
+                moved::put(file.into_temp_path(), &about)?;
             }
         }
         Ok(is_other)

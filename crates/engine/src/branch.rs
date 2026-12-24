@@ -27,6 +27,7 @@ use crate::files::{self, Belongs};
 use crate::for_each;
 use crate::ledger::Ledger;
 use crate::manifest::FILE;
+use crate::moved;
 use crate::problem::Problem;
 use crate::project::{self, Kind, Project, Reuse};
 use crate::proposal::side::{self, Side};
@@ -145,7 +146,7 @@ impl Branch {
         let branches = branch.project.join(ROOT).join(BRANCHES);
         fs::create_dir_all(&branches)
             .and_then(|()| refuse_link(&branches))
-            .and_then(|()| fs::rename(&new.folder, &branch.folder))
+            .and_then(|()| moved::rename(&new.folder, &branch.folder))
             .map_err(problem)?;
         Ok(branch)
     }
@@ -203,7 +204,7 @@ impl Branch {
         // It goes away completely or not at all: the folder is moved first.
         let draft = store.draft().map_err(problem)?;
         let old = draft.file("branch");
-        fs::rename(&branch.folder, &old).map_err(problem)?;
+        moved::rename(&branch.folder, &old).map_err(problem)?;
         // It is gone from here on. What cannot be deleted now, for example because it is
         // open on Windows, stays in `drafts` until someone clears the project.
         let _ = store::remove(&old);
@@ -244,8 +245,7 @@ impl Branch {
         let mut file = tempfile::NamedTempFile::new_in(self.own()).map_err(text)?;
         let base = serde_json::to_vec(&base).map_err(io::Error::from);
         base.and_then(|base| file.write_all(&base)).map_err(text)?;
-        let done = file.persist(self.own().join(BASE));
-        done.map(|_| ()).map_err(|error| text(error.error))
+        moved::put(file.into_temp_path(), &self.own().join(BASE)).map_err(text)
     }
 
     fn at(project_folder: &Path, name: &str) -> io::Result<Self> {
@@ -659,4 +659,26 @@ pub(crate) fn check_name(name: &str) -> Result<(), String> {
         return Err(format!("`{name}` is a name that Windows keeps for itself"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The agent can look at the branch at that moment.
+    #[test]
+    fn a_branch_goes_on_while_somebody_reads_from_what_it_began() {
+        let folder = tempfile::tempdir().expect("folder");
+        let branch = Branch::at(folder.path(), "a").expect("a place");
+        fs::create_dir_all(branch.own()).expect("create");
+        let base = Start {
+            id: "x".to_owned(),
+            side: Side::default(),
+        };
+        let path = branch.own().join(BASE);
+        fs::write(&path, serde_json::to_vec(&base).expect("text")).expect("write");
+        let _open = File::open(path).expect("open");
+        let begun = branch.begin_again("x", &Side::default(), &BTreeSet::new());
+        assert_eq!(begun, Ok(()));
+    }
 }
