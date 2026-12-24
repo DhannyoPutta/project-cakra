@@ -231,6 +231,10 @@ impl Side {
             for file in self.files_to_take(base, &BTreeSet::from([node.clone()])) {
                 let path = project.folder.join(file);
                 refuse_secret(project, file)?;
+                if let Some(file) = in_the_way(&project.folder, file) {
+                    let step = node.clone();
+                    return Ok(Some(Conflict::Unused { step, file }));
+                }
                 let mut heed = |_| project.scout.go_on();
                 let now = match fs::symlink_metadata(&path) {
                     Ok(_) => Some(files::read_with(&path, Belongs::ToUser, &mut heed)?.0),
@@ -293,6 +297,16 @@ impl Side {
         });
         others.collect()
     }
+}
+
+/// The part of the path of a file that should be a folder, and is something else.
+fn in_the_way(folder: &Path, file: &str) -> Option<String> {
+    let ends = file.match_indices('/').map(|(end, _)| &file[..end]);
+    let is_other = |part: &&str| {
+        let found = fs::metadata(folder.join(part));
+        found.is_ok_and(|found| !found.is_dir())
+    };
+    ends.into_iter().find(is_other).map(str::to_owned)
 }
 
 /// Something of the user that a step of an agent would overwrite.

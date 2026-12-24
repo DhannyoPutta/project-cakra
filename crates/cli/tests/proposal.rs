@@ -559,6 +559,26 @@ fn a_file_of_the_user_that_no_step_uses_is_not_overwritten() {
     mentions(&refused, "choose another name");
 }
 
+/// The proposal needs a folder there.
+#[test]
+fn a_file_of_the_user_in_the_place_of_a_folder_is_named() {
+    let demo = demo();
+    let more =
+        format!("{PROJECT}\n[nodes.extra]\ncode = \"nodes/sub/extra.sql\"\ninputs = [\"trips\"]\n");
+    let files_ = [
+        ("nodes/sub/extra.sql", "SELECT 1 AS one FROM trips\n"),
+        ("cakrawala.toml", &more[..]),
+    ];
+    let mut client = agent(&demo, &files_);
+    propose(&mut client);
+    demo.write("nodes/sub", "my notes\n");
+    let screen = shown(&demo);
+    let expected = "extra cannot be taken: it makes nodes/sub, and you have a file with that name that no step uses";
+    assert!(screen.contains(expected), "{screen}");
+    let refused = client.refused("propose", json!({"branch": "faster", "why": "x"}));
+    mentions(&refused, "extra makes `nodes/sub`");
+}
+
 #[test]
 fn a_folder_can_stand_where_the_name_does() {
     let demo = demo();
