@@ -34,7 +34,7 @@ pub fn attempt(folder: &Path, project: &Project, step: &str) -> Result<(), Strin
     // Until the end. Nothing may be deleted while it is needed.
     let in_use = store.in_use().map_err(unusable)?;
     let Some(in_use) = in_use else {
-        return Err("this project is being cleared right now; try again in a moment".to_owned());
+        return Err("this project is being changed right now; try again in a moment".to_owned());
     };
     let tried = attempt_with(folder, project, step, &store);
     let _ = store.sweep(in_use);

@@ -125,7 +125,7 @@ impl Branch {
         let _in_use = store
             .in_use()
             .map_err(problem)?
-            .ok_or("this project is being cleared right now; try again in a moment")?;
+            .ok_or("this project is being changed right now; try again in a moment")?;
         let branch = Self::at(&project.folder, name).map_err(problem)?;
         if if_exists(fs::symlink_metadata(&branch.folder))
             .map_err(problem)?
@@ -199,7 +199,7 @@ impl Branch {
         }
         let store = Store::new(&branch.project);
         let _alone = store.alone().map_err(problem)?.ok_or_else(|| {
-            format!("could not delete the branch `{name}`, because this project is running or being cleared right now; try again after that")
+            format!("could not delete the branch `{name}`, because this project is running or being changed right now; try again after that")
         })?;
         // It goes away completely or not at all: the folder is moved first.
         let draft = store.draft().map_err(problem)?;
@@ -435,7 +435,7 @@ impl Branch {
         let _in_use = store
             .in_use()
             .map_err(problem)?
-            .ok_or("this project is being cleared right now; try again in a moment")?;
+            .ok_or("this project is being changed right now; try again in a moment")?;
         let alone = self.lock_file(WRITING).map_err(problem)?;
         if !Self::soon(|| held(alone.try_lock())).map_err(problem)? {
             return Err("this branch is running, so its files cannot change now".to_owned());

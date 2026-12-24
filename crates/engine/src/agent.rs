@@ -766,7 +766,7 @@ fn branch_name(branch: &Branch) -> String {
 
 fn in_use(store: &Store) -> Result<fs::File, String> {
     let held = store.in_use().map_err(|error| error.to_string())?;
-    held.ok_or_else(|| "this project is being cleared right now; try again in a moment".to_owned())
+    held.ok_or_else(|| "this project is being changed right now; try again in a moment".to_owned())
 }
 
 /// Someone who panicked left nothing half done here.

@@ -132,7 +132,7 @@ fn run(options: &Options) -> Result<ExitCode, String> {
     // Until the end. Nothing may be deleted while it is needed.
     let in_use = store.in_use().map_err(|error| store_problem(&error))?;
     let Some(in_use) = in_use else {
-        return Err("this project is being cleared right now; try again in a moment".to_owned());
+        return Err("this project is being changed right now; try again in a moment".to_owned());
     };
     // Before anything else, because half of a proposal can also be a project with mistakes.
     proposal::interrupted(folder);
