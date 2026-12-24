@@ -352,11 +352,15 @@ impl Wallet {
                     ],
                 )
                 .map_err(refused)?;
-            // One that still runs has to be found later.
+            // Those that were refused go first. Otherwise someone who asks again and
+            // again could hide what a run took. One that still runs has to be found later.
             change
                 .execute(
-                    "DELETE FROM runs WHERE number <= ? AND ended IS NOT NULL",
-                    [change.last_insert_rowid().saturating_sub(MOST_RUNS)],
+                    "DELETE FROM runs WHERE number IN (
+                         SELECT number FROM runs WHERE ended IS NOT NULL
+                         ORDER BY ended = 'refused' DESC, number
+                         LIMIT max(0, (SELECT count(*) FROM runs) - ?))",
+                    [MOST_RUNS],
                 )
                 .map_err(refused)?;
             let price = answer?;
@@ -719,6 +723,27 @@ fn cut(text: &str) -> String {
     text.chars().take(LONGEST).collect()
 }
 
+/// The names of steps for `Work::steps` or a message. If not all of them fit, whole ones
+/// are left out and counted.
+pub(crate) fn names(all: &[&str]) -> String {
+    let most = LONGEST - 40;
+    let mut shown = String::new();
+    for (place, name) in all.iter().enumerate() {
+        // Without the first one, nobody knows what this is about.
+        if place > 0 && shown.chars().count() + name.chars().count() > most {
+            return format!("{shown} and {} more", all.len() - place);
+        }
+        if place > 0 {
+            shown += ", ";
+        }
+        shown.extend(name.chars().take(most));
+        if name.chars().count() > most {
+            shown.push('\u{2026}');
+        }
+    }
+    shown
+}
+
 fn millis(moment: SystemTime) -> i64 {
     let since = moment.duration_since(UNIX_EPOCH).unwrap_or_default();
     i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
@@ -825,34 +850,45 @@ mod tests {
         }
     }
 
+    /// Someone asks again and again for more than there is, so that what a run took is
+    /// not in the list any more.
     #[test]
-    fn only_the_last_runs_are_remembered() {
+    fn a_refused_run_pushes_no_other_one_out() {
         let folder = tempfile::tempdir().expect("folder");
         let wallet = Wallet::new(&folder.path().join("home"), folder.path()).expect("a project");
-        let ends = SystemTime::now() + DAY;
         let limits = Limits {
-            data: 1,
+            data: 3,
             time: DAY,
-            ends,
+            ends: SystemTime::now() + DAY,
         };
         wallet.fill(&limits).expect("filled");
-        let first = wallet.take(&WORK, 1).expect("enough");
-        wallet.take(&WORK, 1).expect_err("too much");
-        let db = Connection::open(&wallet.file).expect("open");
-        db.execute(
-            "UPDATE runs SET number = number + 5000 WHERE number = 2",
-            [],
-        )
-        .expect("as if there were many");
-        wallet.take(&WORK, 1).expect_err("too much");
-        assert_eq!(wallet.state().expect("a wallet").runs.len(), 3);
-        db.execute("UPDATE runs SET number = 1000 WHERE number = 5002", [])
-            .expect("as if there were many");
-        wallet.take(&WORK, 1).expect_err("too much");
-        assert_eq!(wallet.state().expect("a wallet").runs.len(), 3);
-        // The first one still runs.
+        let running = wallet.take(&WORK, 1).expect("enough");
+        let dear = wallet.take(&WORK, 1).expect("enough");
         wallet
-            .finish(&first, Outcome::Done, "", None)
+            .finish(&dear, Outcome::Done, "dear", None)
+            .expect("known");
+        wallet.take(&WORK, 5).expect_err("too much");
+        let many = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1500)
+             INSERT INTO runs (id, wallet, started, branch, steps, on_sample, data, time, ended, message)
+             SELECT 'x' || i, wallet, started, branch, steps, on_sample, data, time, ended, message
+             FROM runs, n WHERE number = 3";
+        let db = Connection::open(&wallet.file).expect("open");
+        db.execute(many, []).expect("as if there were many");
+        wallet.take(&WORK, 5).expect_err("too much");
+        let runs = wallet.state().expect("a wallet").runs;
+        assert_eq!(runs.len(), 1000);
+        assert_eq!(runs[998].message, "dear");
+
+        // Without those that were refused, the oldest goes.
+        db.execute("UPDATE runs SET ended = 'done' WHERE ended = 'refused'", [])
+            .expect("as if there were many");
+        wallet.take(&WORK, 1).expect("enough");
+        let runs = wallet.state().expect("a wallet").runs;
+        assert_eq!(runs.len(), 1000);
+        assert!(runs.iter().all(|run| run.message != "dear"));
+        // One that still runs is found later.
+        wallet
+            .finish(&running, Outcome::Done, "", None)
             .expect("known");
     }
 }

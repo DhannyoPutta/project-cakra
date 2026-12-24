@@ -4,7 +4,7 @@
 mod common;
 
 use common::agent::{Client, FAST, NEWEST, taxi, text, wallet};
-use common::{Demo, FREE, approve, read, script};
+use common::{Demo, FREE, approve, cakrawala, read, script};
 use serde_json::{Value, json};
 
 fn write(client: &mut Client, path: &str, text: &str) {
@@ -55,5 +55,45 @@ fn the_price_of_a_run_is_what_the_wallet_took() {
     let taken = paid.expect("a run").data as f64;
     let shown = bytes(&run["price"]);
     assert!((shown / taken - 1.0).abs() < 0.05, "{taken}: {run}");
+    client.leave();
+}
+
+/// The lines about runs of what `cakrawala wallet` shows.
+fn shown_runs(demo: &Demo) -> Vec<String> {
+    let ended = cakrawala(demo, &["wallet"], "", true);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    let lines = ended.output.lines().map(str::to_owned);
+    lines.filter(|line| line.contains("  a  ")).collect()
+}
+
+#[test]
+fn the_wallet_counts_the_steps_of_a_run_and_keeps_whole_names() {
+    let demo = taxi();
+    let mut client = Client::start(&demo, NEWEST);
+    client.done("start_branch", json!({"name": "a"}));
+    let names: Vec<String> = (0..41).map(|n| format!("a_long_name_{n}")).collect();
+    let nodes = names
+        .iter()
+        .map(|name| format!("[nodes.{name}]\ncode = \"nodes/one.sql\"\n"));
+    write(&mut client, "nodes/one.sql", "SELECT 1 AS one\n");
+    let nodes = format!(
+        "[project]\nformat = 1\nname = \"demo\"\n{}",
+        nodes.collect::<String>()
+    );
+    write(&mut client, "cakrawala.toml", &nodes);
+    client.done("run", json!({"branch": "a"}));
+    assert!(shown_runs(&demo)[0].contains("  a_long_name_0 and 40 more  done"));
+    let state = wallet(&demo).state().expect("a wallet");
+    let listed = &state.runs[0].steps;
+    let (listed, more) = listed.rsplit_once(" and ").expect("more");
+    let listed: Vec<&str> = listed.split(", ").collect();
+    let is_whole = |shown: &&str| names.iter().any(|name| name == shown);
+    assert!(listed.iter().all(is_whole), "{listed:?}");
+    assert_eq!(more, format!("{} more", 41 - listed.len()));
+
+    // The second time, there is nothing left to do.
+    client.done("run", json!({"branch": "a"}));
+    let last = shown_runs(&demo).pop().expect("a line");
+    assert!(last.contains("  a  nothing to run "), "{last}");
     client.leave();
 }

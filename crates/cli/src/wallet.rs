@@ -251,11 +251,20 @@ fn table(runs: &[[String; 7]]) -> String {
 
 /// The names of one or two steps, or of the first one of more.
 fn steps(names: &str) -> String {
+    if names.is_empty() {
+        return "nothing to run".to_owned();
+    }
     let names = visible(names);
-    match names.split(", ").count() {
+    // The wallet itself has only the first ones of many.
+    let more = names.rsplit_once(" and ").and_then(|(listed, more)| {
+        let more: usize = more.strip_suffix(" more")?.parse().ok()?;
+        Some((listed, more))
+    });
+    let (listed, more) = more.unwrap_or((&names, 0));
+    match listed.split(", ").count().saturating_add(more) {
         0..=2 => names,
         all => {
-            let first = names.split(", ").next().unwrap_or_default();
+            let first = listed.split(", ").next().unwrap_or_default();
             format!("{first} and {} more", all - 1)
         }
     }

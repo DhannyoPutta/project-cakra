@@ -22,7 +22,7 @@ use crate::recipe::{self, Data};
 use crate::run::Context;
 use crate::status;
 use crate::toll::{Taken, Toll};
-use crate::wallet::{Refused, RunId, Wallet, Work};
+use crate::wallet::{self, Refused, RunId, Wallet, Work};
 
 /// How much time to take for each running step at once, and how often. It is
 /// taken before it is used, so a run that is killed has paid already. What the
@@ -274,7 +274,7 @@ impl<'a> Payer<'a> {
             .steps
             .iter()
             .filter(|(name, _)| steps.runs.contains(name));
-        let steps = steps.map(|(name, _)| *name).collect::<Vec<_>>().join(", ");
+        let steps = wallet::names(&steps.map(|(name, _)| *name).collect::<Vec<_>>());
         // The user reads about those too, but what does not start costs nothing.
         let again = Again::find(project, &standings, &recipes, context.limits, ledger);
         again.without(&mut standings);
@@ -566,6 +566,9 @@ fn outcome(
     }
     match failed.is_empty() {
         true => (Outcome::Done, String::new()),
-        false => (Outcome::Failed, format!("failed: {}", failed.join(", "))),
+        false => (
+            Outcome::Failed,
+            format!("failed: {}", wallet::names(&failed)),
+        ),
     }
 }
