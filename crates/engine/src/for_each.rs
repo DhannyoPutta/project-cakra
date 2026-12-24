@@ -359,10 +359,14 @@ impl Run<'_> {
         let Some(location) = self.project.data_location(found) else {
             return Ok(());
         };
-        let now = files::look(&self.local(location)?, Belongs::ToUser)
+        let Some(before) = &self.data.found(&found.node)?.look else {
+            return Ok(());
+        };
+        let now = self
+            .store
+            .look_again(&self.local(location)?, Belongs::ToUser, before)
             .map_err(|error| format!("could not read `{input}`: {error}"))?;
-        let before = self.data.found(&found.node)?.look.as_ref();
-        match before.and_then(|before| before.first_change(&now)) {
+        match before.first_change(&now) {
             None => Ok(()),
             Some(name) => Err(format!(
                 "`{name}` in `{input}` is new or changed since the run started, so the results were not put together; a step can write only to its own results"
@@ -407,7 +411,8 @@ impl Run<'_> {
         ended?;
 
         let looks_same = |path: &PathBuf, belongs: Belongs, look: &Look| {
-            files::look(path, belongs).is_ok_and(|now| look.is_untouched(&now))
+            let now = self.store.look_again(path, belongs, look);
+            now.is_ok_and(|now| look.is_untouched(&now))
         };
         let changed = if looks_same(&item.path, item.belongs, &item.look) {
             let changed = shared

@@ -999,8 +999,15 @@ impl<'a> Run<'a> {
                 &mut |_| {},
             )?;
             // The step may have read something else, even if all is as before again.
-            let looks = before.look.as_ref().zip(now.look.as_ref());
-            let is_touched = looks.is_some_and(|(before, now)| before.first_touched(now).is_some());
+            let is_touched = match &before.look {
+                None => false,
+                Some(look) => {
+                    let path = self.local(location)?;
+                    let now = self.store.look_again(&path, Belongs::ToUser, look);
+                    // One that is gone is touched too.
+                    now.map_or(true, |now| look.first_touched(&now).is_some())
+                }
+            };
             if now.recipe != before.recipe || is_touched {
                 return Err(Failure::new(format!(
                     "the data of `{}` changed during the run, so the result was not saved",

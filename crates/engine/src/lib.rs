@@ -22,6 +22,7 @@ mod hide;
 mod installed;
 pub mod ledger;
 pub mod limits;
+mod linked;
 mod manifest;
 mod measure;
 mod merge;

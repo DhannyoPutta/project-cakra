@@ -30,45 +30,75 @@ struct Entry {
     is_link: bool,
 }
 
-/// What a file looks like without reading it.
-#[derive(Debug, Clone, Copy)]
-struct Seen {
+/// What a file looks like without reading it. As long as this stays the same, nobody
+/// wrote to it, as far as anyone can tell. `linked.rs` knows what changes it without
+/// harm.
+///
+/// Known limits: if a folder of data, or a link to a file, is replaced during a run and
+/// put back, the files in it look as before. Windows does not notice a file either that
+/// was changed and got its old time back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct Seen {
     bytes: u64,
     modified: SystemTime,
-    /// How many names it has, and when anything about it changed, in seconds and the
-    /// rest of a second. Programs can set the other time, but not this one. Only for
-    /// files of the user, because we give saved results more names ourselves. Windows
-    /// does not tell.
-    changed: Option<(u64, i64, i64)>,
+    /// Only for files of the user, because we give saved results more names ourselves.
+    /// Windows does not tell.
+    system: Option<BySystem>,
 }
 
-impl Seen {
-    /// Whether nobody wrote to it in between, as far as anyone can tell.
-    fn is_untouched(self, now: Self) -> bool {
-        // A step may link to its input. That changes the last time, and nothing else.
-        let is_later = match (self.changed, now.changed) {
-            (Some((names, ..)), Some((more, ..))) if names != more => false,
-            (before, now) => before != now,
-        };
-        !is_later && (self.bytes, self.modified) == (now.bytes, now.modified)
-    }
+/// What only the system decides. Programs can set the other time, but none of this.
+#[cfg_attr(windows, allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct BySystem {
+    id: FileId,
+    /// How many names the file has.
+    names: u64,
+    /// When anything about it changed, in seconds and the rest of a second.
+    changed: (i64, i64),
+}
 
-    fn new(found: &fs::Metadata, belongs: Belongs) -> io::Result<Self> {
+/// The device and the number of a file, which are the same for all its names.
+#[cfg_attr(windows, allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct FileId(u64, u64);
+
+impl Seen {
+    pub fn new(found: &fs::Metadata, belongs: Belongs) -> io::Result<Self> {
         #[cfg(unix)]
-        let changed = {
+        let system = {
             use std::os::unix::fs::MetadataExt;
-            (belongs == Belongs::ToUser).then(|| (found.nlink(), found.ctime(), found.ctime_nsec()))
+            (belongs == Belongs::ToUser).then(|| BySystem {
+                id: FileId(found.dev(), found.ino()),
+                names: found.nlink(),
+                changed: (found.ctime(), found.ctime_nsec()),
+            })
         };
         #[cfg(not(unix))]
-        let changed = {
+        let system = {
             let _ = belongs;
             None
         };
         Ok(Self {
             bytes: found.len(),
             modified: found.modified()?,
-            changed,
+            system,
         })
+    }
+
+    pub fn id(&self) -> Option<FileId> {
+        Some(self.system?.id)
+    }
+
+    pub fn names(&self) -> u64 {
+        self.system.map_or(1, |system| system.names)
+    }
+
+    /// Whether nothing is different `now` but some new names, and what comes with them.
+    pub fn has_only_more_names(&self, now: &Self, most: u64) -> bool {
+        let new = now.names().checked_sub(self.names());
+        new.is_some_and(|new| (1..=most).contains(&new))
+            && self.id() == now.id()
+            && (self.bytes, self.modified) == (now.bytes, now.modified)
     }
 }
 
@@ -183,7 +213,7 @@ pub fn size(path: &Path, kind: &Type) -> io::Result<u64> {
 /// Names, sizes and times: enough to notice that a program changed something,
 /// and much faster than hashing it. A single file has the name "".
 #[derive(Debug, Clone)]
-pub struct Look(BTreeMap<String, Seen>);
+pub struct Look(pub(crate) BTreeMap<String, Seen>);
 
 impl Look {
     pub fn bytes(&self) -> u64 {
@@ -219,7 +249,7 @@ impl Look {
 
     fn has_as_in(&self, name: &str, now: &Self) -> bool {
         let both = self.0.get(name).zip(now.0.get(name));
-        both.is_some_and(|(before, now)| before.is_untouched(*now))
+        both.is_some_and(|(before, now)| before == now)
     }
 
     /// A short text that is different when the size or time of anything here is.
@@ -411,15 +441,13 @@ pub fn settle(path: &Path) -> io::Result<()> {
 
 fn settle_file(path: &Path) -> io::Result<()> {
     let found = fs::metadata(path)?;
-    // The other name may be a file of the user, and must not change with ours.
-    // Rust cannot see this on Windows.
-    #[cfg(unix)]
-    if std::os::unix::fs::MetadataExt::nlink(&found) > 1 {
-        let folder = path.parent().ok_or(io::ErrorKind::NotFound)?;
-        let copy = tempfile::NamedTempFile::new_in(folder)?;
-        io::copy(&mut File::open(path)?, &mut copy.as_file())?;
-        copy.persist(path)?;
-        return settle_file(path);
+    // The other name may be a file of the user, and must not change with ours. Rust
+    // cannot see this on Windows. `Linked::separate` comes before this.
+    if Seen::new(&found, Belongs::ToUser)?.names() > 1 {
+        return Err(io::Error::other(format!(
+            "`{}` still has another name",
+            path.display()
+        )));
     }
     let mut permissions = found.permissions();
     // A program may have done this already, and then Windows cannot sync it.
@@ -488,7 +516,7 @@ fn list(folder: &Path, belongs: Belongs) -> io::Result<Vec<Entry>> {
                     seen: Seen {
                         bytes: 0,
                         modified: SystemTime::UNIX_EPOCH,
-                        changed: None,
+                        system: None,
                     },
                     is_link: false,
                 });

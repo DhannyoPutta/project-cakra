@@ -22,7 +22,8 @@ use tempfile::{NamedTempFile, TempDir};
 
 use crate::branch;
 use crate::command::Type;
-use crate::files::{self, Belongs, Tree};
+use crate::files::{self, Belongs, Look, Tree};
+use crate::linked::Linked;
 use crate::recipe::{Key, Recipe};
 
 /// The folder of ours in a project.
@@ -39,6 +40,7 @@ pub struct Store {
     own: PathBuf,
     /// Whether a new result came in the place of an older one.
     has_replaced: AtomicBool,
+    linked: Linked,
 }
 
 /// A folder that goes away with everything in it, also with what a program closed.
@@ -228,8 +230,10 @@ impl Store {
     /// The store of a branch, which keeps its own part in `own`. That has to be on
     /// the same disk.
     pub(crate) fn with_own(project_folder: &Path, own: PathBuf) -> Self {
+        let root = project_folder.join(ROOT);
         Self {
-            root: project_folder.join(ROOT),
+            linked: Linked::new(root.join("drafts")),
+            root,
             own,
             has_replaced: AtomicBool::new(false),
         }
@@ -562,6 +566,17 @@ impl Store {
         })
     }
 
+    /// How a file or folder looks now, without what steps changed by linking to it
+    /// since `before`.
+    pub(crate) fn look_again(
+        &self,
+        path: &Path,
+        belongs: Belongs,
+        before: &Look,
+    ) -> io::Result<Look> {
+        self.linked.look(path, belongs, before)
+    }
+
     /// Makes our folders.
     fn prepare(&self) -> io::Result<()> {
         create_private(&self.root)?;
@@ -623,6 +638,7 @@ impl Store {
             let (hash, files) = match draft.collected.get(name) {
                 Some(tree) => (tree.hash(), Some(tree.clone())),
                 None => {
+                    self.linked.separate(&draft_path)?;
                     files::settle(&draft_path)?;
                     files::read(&draft_path, Belongs::ToStore)?
                 }

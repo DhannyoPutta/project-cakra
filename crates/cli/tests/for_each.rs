@@ -407,28 +407,28 @@ fn a_run_that_changes_a_shared_table_is_not_saved() {
     );
 }
 
-/// Even if the program also puts back the time of the file.
+/// Even if the program also puts back the time of the file, and gives it one more name
+/// somewhere else, also next to one that is its result.
 #[cfg(unix)]
 #[test]
 fn a_file_that_was_swapped_and_put_back_is_noticed() {
-    let demo = Demo::new(
-        &format!(
-            "[nodes.s]\ndata = \"s/\"\n\
-             [nodes.x]\n{FREE}run = [\"sh\", \"swap.sh\", \"{{s}}\", \"{{output}}\"]\ninputs = [\"s\"]\nfor_each = \"s\"\ngives = \"txt\"\n"
-        ),
-        &[
-            ("s/a", "1"),
-            (
-                "swap.sh",
-                "cp -p \"$1\" kept\necho 9 > \"$1\"\ncat \"$1\" > \"$2\"\ncat kept > \"$1\"\ntouch -r kept \"$1\"\nrm kept\n",
+    let both = "ln \"$1\" more\nrm \"$2\"\nln \"$1\" \"$2\"\n";
+    for more in ["", "ln \"$1\" more\n", both] {
+        let demo = Demo::new(
+            &format!(
+                "[nodes.s]\ndata = \"s/\"\n\
+                 [nodes.x]\n{FREE}run = [\"sh\", \"swap.sh\", \"{{s}}\", \"{{output}}\"]\ninputs = [\"s\"]\nfor_each = \"s\"\ngives = \"txt\"\n"
             ),
-        ],
-    );
-    let problem = demo.run(&duck()).expect_err("it changed `a`").to_string();
-    assert!(
-        problem.contains("changed during the run, so the result was not saved"),
-        "{problem}"
-    );
+            &[("s/a", "1")],
+        );
+        let swap = "cp -p \"$1\" kept\necho 9 > \"$1\"\ncat \"$1\" > \"$2\"\ncat kept > \"$1\"\ntouch -r kept \"$1\"\nrm kept\n";
+        demo.write("swap.sh", &format!("{swap}{more}"));
+        let problem = demo.run(&duck()).expect_err("it changed `a`").to_string();
+        assert!(
+            problem.contains("changed during the run, so the result was not saved"),
+            "{more}: {problem}"
+        );
+    }
 }
 
 /// Otherwise the next run would work on what this one left behind.
