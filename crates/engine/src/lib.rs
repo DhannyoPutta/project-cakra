@@ -18,6 +18,7 @@ pub mod flow;
 mod for_each;
 mod graph;
 pub mod guard;
+mod hide;
 mod installed;
 pub mod ledger;
 pub mod limits;

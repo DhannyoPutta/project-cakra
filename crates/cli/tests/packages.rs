@@ -700,6 +700,9 @@ fn a_package_of_an_index_leads_nowhere_else() {
         assert!(heard.contains("/thing-1.0-py3"), "{heard}\n{problem}");
         assert!(!heard.contains("decoy"), "{address}\n{heard}");
         assert!(!heard.contains("/y"), "{address}\n{heard}");
+        // uv names the address in its message, with the variable filled in.
+        assert!(!problem.contains("decoy"), "{address}\n{problem}");
+        assert_eq!(problem.contains("?p=***`"), address.contains("${"));
     }
 }
 

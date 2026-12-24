@@ -286,7 +286,10 @@ fn uv(
     }
     .run(&Budget::without_limits(stop))
     .map_err(|failure| {
-        failure.told(|message| format!("`uv` could not prepare the Python packages: {message}"))
+        failure.told(|message| {
+            let message = program::without_passwords(message);
+            format!("`uv` could not prepare the Python packages: {message}")
+        })
     })?;
     let printed = fs::read_to_string(&printed);
     Ok(printed.map_err(|error| format!("could not read what uv printed: {error}"))?)

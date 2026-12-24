@@ -13,6 +13,7 @@ use std::time::Duration;
 use process_wrap::std::{ChildWrapper, CommandWrap};
 
 use crate::budget::Budget;
+use crate::hide;
 use crate::minder::Group;
 use crate::progress::{Eyes, Watch};
 use crate::run::Failure;
@@ -73,6 +74,9 @@ const ENVIRONMENT: &[&str] = &[
     "NUMBER_OF_PROCESSORS",
     "PROCESSOR_ARCHITECTURE",
 ];
+
+/// Those of them that can hold a password.
+const WITH_PASSWORD: &[&str] = &["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"];
 
 /// Folders with programs.
 pub(crate) const SEARCHED: &str = "PATH";
@@ -268,6 +272,15 @@ impl Program<'_> {
     }
 }
 
+/// What a program said, without the passwords that it got from us.
+pub(crate) fn without_passwords(text: &str) -> String {
+    let values = WITH_PASSWORD
+        .iter()
+        .filter_map(|name| passed_on(name))
+        .map(|value| value.to_string_lossy().into_owned());
+    hide::without(text, &values.collect::<Vec<_>>())
+}
+
 /// The user's own value of a variable, if it has one.
 fn passed_on(name: &str) -> Option<OsString> {
     let value = std::env::var_os(name)?;
@@ -316,11 +329,37 @@ pub fn last_words(log: &Path) -> io::Result<String> {
 /// The same for an error message.
 fn last_lines(log: &Path) -> io::Result<String> {
     let text = last_words(log)?;
-    let lines: Vec<String> = text
+    // The first word can be the rest of a password, which nobody would recognise.
+    let is_cut = File::open(log)?.metadata()?.len() > LOG_BYTES;
+    let start = text.find(char::is_whitespace).filter(|_| is_cut);
+    let lines: Vec<String> = text[start.unwrap_or(0)..]
         .lines()
         .map(|line| line.chars().filter(|c| !c.is_control()).collect::<String>())
         .filter(|line| !line.trim().is_empty())
         .collect();
     let shown = &lines[lines.len().saturating_sub(LOG_LINES)..];
     Ok(shown.iter().map(|line| format!("\n  {line}")).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Its password could not be found any more.
+    #[test]
+    fn half_an_address_is_not_shown() {
+        let folder = tempfile::tempdir().expect("folder");
+        let log = folder.path().join("log");
+        let end = "\nit failed\n";
+        let rest = "x".repeat(LOG_BYTES as usize - "decoy@proxy ".len() - end.len());
+        let text = format!("http://sari:decoy@proxy {rest}{end}");
+        std::fs::write(&log, &text).expect("write");
+        assert_eq!(
+            last_lines(&log).expect("read"),
+            format!("\n   {rest}\n  it failed")
+        );
+        // All of it is there.
+        std::fs::write(&log, "one word\n").expect("write");
+        assert_eq!(last_lines(&log).expect("read"), "\n  one word");
+    }
 }
