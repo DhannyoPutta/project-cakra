@@ -1,21 +1,25 @@
 //! Asks the user once before a project may reach outside its folder (D10).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use serde_json::json;
+
 use crate::binding;
+use crate::command::Command;
 use crate::permission::{Asked, Permission, permissions};
 use crate::project::{Kind, Project};
 use crate::python::FOR_PYTHON;
 use crate::recipe::is_remote;
 use crate::store::if_exists;
 
-/// How the lines about permissions begin. After the first comes one as JSON, which
-/// has no line breaks.
+/// How the lines about permissions begin. After it comes one as JSON, which has no line
+/// breaks.
 const ALLOWED: &str = "allow ";
-const WITH_SANDBOX: &str = "with a sandbox";
+/// The same for a program that may run without a sandbox.
+const RUNS: &str = "run ";
 
 /// Proof that the user allowed a project to do what it wants. Looking at the
 /// data of a project needs it, because even that opens files outside the project
@@ -44,6 +48,8 @@ pub struct Question {
     /// Whether programs only get what they ask for. Otherwise each of them can do
     /// everything the user can.
     pub has_sandbox: bool,
+    /// The line about each program, by its step.
+    programs: BTreeMap<String, String>,
 }
 
 /// One thing a project wants to do.
@@ -138,13 +144,16 @@ impl Approvals {
         let Some(known) = self.known(project)? else {
             return Ok(question);
         };
-        // A yes to programs in a sandbox is none to the same ones without it.
-        let sandbox_is_gone = !has_sandbox && known.contains(WITH_SANDBOX);
+        // Without a sandbox, each program can do everything the user can. So the user has to
+        // know each, and a yes to the same ones in a sandbox is none.
+        let is_unknown = |want: &Want| {
+            let program = question.programs.get(&want.node);
+            !has_sandbox && program.is_some_and(|line| !known.contains(line))
+        };
         let allowed = allowed(&known);
         question.wants.retain(|want| {
             let mut asked = want.asked();
-            (sandbox_is_gone && want.kind == Way::Program)
-                || asked.any(|asked| !allowed.iter().any(|known| known.covers(&asked)))
+            is_unknown(want) || asked.any(|asked| !allowed.iter().any(|known| known.covers(&asked)))
         });
         Ok(question)
     }
@@ -207,8 +216,8 @@ impl Approvals {
         let shown = question(project, true, has_sandbox)?;
         let asked = shown.wants.iter().flat_map(Want::asked);
         let mut lines: Vec<String> = asked.map(|asked| line(&asked)).collect::<Result<_, _>>()?;
-        if has_sandbox {
-            lines.push(WITH_SANDBOX.to_owned());
+        if !has_sandbox {
+            lines.extend(shown.programs.into_values());
         }
         self.remember(project, lines)?;
         Ok(Approved::without_asking(&self.home))
@@ -232,6 +241,16 @@ fn line(asked: &Asked) -> io::Result<String> {
     Ok(format!("{ALLOWED}{}", serde_json::to_string(asked)?))
 }
 
+/// What counts as the same program: the arguments as written, or the file of a Python step.
+/// Not what is in the files, because one yes covers later changes of those (D10).
+fn line_of_program(step: &str, command: &Command) -> String {
+    let program = match &command.python {
+        Some(python) => json!({ "step": step, "code": python.code }),
+        None => json!({ "step": step, "run": command.run }),
+    };
+    format!("{RUNS}{program}")
+}
+
 /// What the user said yes to, from the lines about it.
 fn allowed(known: &BTreeSet<String>) -> Vec<Asked> {
     known
@@ -245,6 +264,7 @@ fn question(project: &Project, gets_data: bool, has_sandbox: bool) -> io::Result
         wants: Vec::new(),
         users: BTreeSet::new(),
         has_sandbox,
+        programs: BTreeMap::new(),
     };
     let permissions = permissions(project)?;
     let mut local = gets_data;
@@ -308,6 +328,8 @@ fn question(project: &Project, gets_data: bool, has_sandbox: bool) -> io::Result
                 }
                 let settings = command.settings.iter();
                 let settings = settings.filter(|_| command.python.is_none());
+                let line = line_of_program(&node.name, command);
+                question.programs.insert(node.name.clone(), line);
                 question.wants.push(Want {
                     arguments: command.run.clone(),
                     settings: settings

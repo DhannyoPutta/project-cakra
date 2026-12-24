@@ -704,3 +704,45 @@ fn permissions_belong_to_one_project() {
     demo.write("project/.cakrawala/id", "another");
     assert_eq!(news(&demo, &project), [asked(Permission::Network)]);
 }
+
+/// Without a sandbox, a program can do everything the user can. So the user hears of each,
+/// but not of another content of the same script (D10).
+#[test]
+fn without_a_sandbox_each_new_program_is_news() {
+    let demo = Demo::new(PLAIN);
+    let packages = "[project]\nname = \"demo\"\nversion = \"0\"\n";
+    demo.write("project/pyproject.toml", packages);
+    demo.write("project/uv.lock", "version = 1\n");
+    demo.write("project/x.py", "def run(): return 1");
+    demo.write("project/y.py", "def run(): return 2");
+    let approvals = demo.approvals();
+    let asks = |nodes: &str, has_sandbox| {
+        demo.fill(nodes);
+        let project = demo.load(&Replaced::new());
+        let checked = approvals.check(&project, has_sandbox).expect("readable");
+        let wants = checked.err().map(|question| question.wants);
+        let wants = wants.into_iter().flatten().map(|want| want.node);
+        wants.collect::<Vec<_>>()
+    };
+    let python = "[nodes.p]\ncode = \"x.py\"\ngives = \"txt\"\n";
+    let known = format!("{PLAIN}{python}");
+    assert_eq!(asks(&known, false), ["p", "x"]);
+    approvals
+        .allow(&demo.load(&Replaced::new()), false)
+        .expect("saved");
+    for (from, to, expected) in [
+        ("", "", vec![]),
+        ("[\"echo\"]", "[\"echo\", \"hi\"]", vec!["x"]),
+        ("[\"echo\"]", "[\"printf\"]", vec!["x"]),
+        ("x.py", "y.py", vec!["p"]),
+        ("[nodes.x]", "[nodes.other]", vec!["other"]),
+        ("\"txt\"", "\"csv\"", vec![]),
+    ] {
+        let nodes = known.replace(from, to);
+        assert_eq!(asks(&nodes, false), expected, "{to}");
+        // Its walls hold it there.
+        assert_eq!(asks(&nodes, true), [""; 0], "{to}");
+    }
+    demo.write("project/x.py", "def run(): return 3");
+    assert_eq!(asks(&known, false), [""; 0]);
+}
