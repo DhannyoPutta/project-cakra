@@ -400,6 +400,8 @@ impl Run<'_> {
     ) -> Result<Saved, Failure> {
         let mut given = given.clone();
         given.may_read(&item.path, item.belongs)?;
+        let parts = item.name.split('/').count();
+        given.each = item.path.ancestors().nth(parts).map(Path::to_owned);
         if command.is_mentioned(input) {
             given.set(input, None, item.path.clone().into());
         } else {

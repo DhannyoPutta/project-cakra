@@ -1,6 +1,7 @@
 mod alias;
 mod allow;
 pub mod approval;
+mod arguments;
 mod binding;
 pub mod branch;
 mod budget;

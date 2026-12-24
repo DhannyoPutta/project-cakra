@@ -1,0 +1,234 @@
+//! Where the arguments of a program lead once everything is filled in. In a branch, a
+//! program starts from a checked copy of its files. An argument must not lead it back to
+//! the files that can still change.
+
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf, is_separator};
+
+/// A part of a filled argument.
+#[derive(Debug, Clone)]
+pub(crate) enum Piece {
+    /// From the project file, or the text of a value.
+    Text(String),
+    /// The path of an input or a result, which Cakrawala chose.
+    Path(OsString),
+}
+
+impl Piece {
+    pub fn as_text(&self) -> &OsStr {
+        match self {
+            Self::Text(text) => text.as_ref(),
+            Self::Path(path) => path,
+        }
+    }
+}
+
+/// Adds a piece. Text next to text becomes one, because a path can go on there.
+pub(crate) fn add(argument: &mut Vec<Piece>, piece: Piece) {
+    match (argument.last_mut(), piece) {
+        (Some(Piece::Text(before)), Piece::Text(text)) => before.push_str(&text),
+        (_, piece) => argument.push(piece),
+    }
+}
+
+/// What an argument may lead to. All of it is without links.
+pub(crate) struct Places {
+    /// Where the program starts.
+    folder: PathBuf,
+    project: PathBuf,
+    /// The inputs, the results and the copy.
+    may: Vec<PathBuf>,
+}
+
+impl Places {
+    /// `project` is the whole project around a branch. Of `may`, what is not there yet
+    /// is left out.
+    pub fn new(folder: &Path, project: &Path, may: &[&Path]) -> std::io::Result<Self> {
+        let folder = folder.canonicalize()?;
+        let may = may.iter().filter_map(|place| place.canonicalize().ok());
+        Ok(Self {
+            project: project.canonicalize()?,
+            may: may.chain([folder.clone()]).collect(),
+            folder,
+        })
+    }
+
+    /// Whether any path in the argument leads to something else in the project. Looks at
+    /// the whole argument and at what is after each `=`, also behind a letter, as in
+    /// `-f/a` or `@/a`.
+    pub fn leads_back(&self, argument: &[Piece]) -> bool {
+        argument.iter().enumerate().any(|(index, piece)| {
+            let rest = &argument[index + 1..];
+            match piece {
+                // By itself, it is where it should be. `{a}:{b}` is no path, but
+                // `{a}/../b` is one, also if there is no `b` yet.
+                Piece::Path(path) => match rest.first() {
+                    None => false,
+                    Some(next) => {
+                        let next = next.as_text().to_string_lossy();
+                        let goes_on = next.starts_with(is_separator);
+                        self.is_back(&joined(path, rest), goes_on)
+                    }
+                },
+                Piece::Text(text) => {
+                    let ends = text.match_indices('=').map(|(at, _)| at + 1);
+                    let starts = ends.chain((index == 0).then_some(0));
+                    // At the end of the text, a path of ours begins.
+                    let mut starts = starts.filter(|start| *start < text.len());
+                    starts.any(|start| self.leads_back_from(&text[start..], rest))
+                }
+            }
+        })
+    }
+
+    fn leads_back_from(&self, text: &str, rest: &[Piece]) -> bool {
+        let whole = joined(text.as_ref(), rest);
+        if self.is_back(&whole, true) {
+            return true;
+        }
+        let is_option = text.starts_with('-');
+        // `lib/data/a` is that file, and not also `/data/a`.
+        if !is_option && self.folder.join(&whole).exists() {
+            return false;
+        }
+        let own = text.split('=').next().unwrap_or(text);
+        let slash = own.find(is_separator);
+        let letters = own.char_indices().map(|(at, _)| at).skip(1);
+        letters
+            .take_while(|at| *at <= slash.unwrap_or(2))
+            // Without a `/`, only one letter can be in front of a path, as in `-C..`.
+            .filter(|at| slash.is_some() || (is_option && *at == 2))
+            .any(|at| {
+                let path = joined(text[at..].as_ref(), rest);
+                // On Windows, this would ask another computer, for example the one in the
+                // address of a web page.
+                let is_server = cfg!(windows) && own[at..].chars().take(2).all(is_separator);
+                // The others are a guess, so only what is there counts.
+                let is_certain = is_option && (at == 2 || Some(at) == slash);
+                !is_server && self.is_back(&path, is_certain)
+            })
+    }
+
+    /// If there is nothing, `is_certain` says whether it counts where that would be. It
+    /// could come while the program runs.
+    fn is_back(&self, path: &OsStr, is_certain: bool) -> bool {
+        let full = self.folder.join(path);
+        let mut found = full.ancestors().map(Path::canonicalize);
+        let real = match is_certain {
+            true => found.find_map(Result::ok),
+            false => found.next().and_then(Result::ok),
+        };
+        real.is_some_and(|real| {
+            real.starts_with(&self.project) && !self.may.iter().any(|may| real.starts_with(may))
+        })
+    }
+}
+
+fn joined(start: &OsStr, rest: &[Piece]) -> OsString {
+    let mut all = start.to_owned();
+    all.extend(rest.iter().map(Piece::as_text));
+    all
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    /// A project with a branch, and in there an input and the copy of a program.
+    fn places(project: &Path) -> Places {
+        for folder in ["data/in", "copy/lib/data", "results", "branch"] {
+            fs::create_dir_all(project.join(folder)).expect("create");
+        }
+        for file in [
+            "data/a.csv",
+            "data/a.csv.key",
+            "copy/lib/data/x",
+            "branch/x",
+        ] {
+            fs::write(project.join(file), "").expect("write");
+        }
+        let may = ["data/in", "data/a.csv", "results", "gone"].map(|path| project.join(path));
+        let may = may.each_ref().map(PathBuf::as_path);
+        Places::new(&project.join("copy"), project, &may).expect("a project")
+    }
+
+    /// `PROJECT` is the place of the project, and what is between `<` and `>` a path in it
+    /// that Cakrawala chose.
+    fn argument(project: &Path, text: &str) -> Vec<Piece> {
+        let shown = project.display().to_string();
+        let mut pieces = Vec::new();
+        for part in text.split('>') {
+            let (text, path) = match part.split_once('<') {
+                Some((text, path)) => (text, Some(path)),
+                None => (part, None),
+            };
+            if !text.is_empty() {
+                add(&mut pieces, Piece::Text(text.replace("PROJECT", &shown)));
+            }
+            if let Some(path) = path {
+                add(&mut pieces, Piece::Path(project.join(path).into()));
+            }
+        }
+        pieces
+    }
+
+    #[test]
+    fn only_a_path_to_something_else_in_the_project_leads_back() {
+        let folder = tempfile::tempdir().expect("folder");
+        let project = folder.path().canonicalize().expect("a folder");
+        let places = places(&project);
+        for (text, expected) in [
+            ("PROJECT", true),
+            ("PROJECT/branch/x", true),
+            ("PROJECT/branch/later", true),
+            ("PROJECT/copy/../branch/x", true),
+            ("PROJECT/copy/lib/data/x", false),
+            ("PROJECT/data/in/later", false),
+            ("..", true),
+            ("-C..", true),
+            ("../branch/x", true),
+            ("-xflib/../../branch/x", true),
+            ("a=b=../branch/x", true),
+            ("-I=PROJECT/branch", true),
+            ("lib/data/x", false),
+            ("lib/later", false),
+            ("and so on..", false),
+            ("1 .. 2", false),
+            ("=", false),
+            ("", false),
+            ("-", false),
+            ("-é/ü", false),
+            ("é=ü/é", false),
+            ("<data/in>", false),
+            ("<data/in>/..", true),
+            ("<data/in>/../later", true),
+            ("<data/in>/later", false),
+            // The index of a file is another file.
+            ("<data/a.csv>.key", true),
+            ("<data/a.csv>.later", false),
+            ("--in=<data/a.csv>:<results>/a,ro", false),
+            ("-v<data/a.csv>:<results>", false),
+            ("<data/a.csv>=<results>", false),
+            ("<data/a.csv>=PROJECT/branch/x", true),
+        ] {
+            let argument = argument(&project, text);
+            assert_eq!(places.leads_back(&argument), expected, "{text}");
+        }
+    }
+
+    /// `/data/x` is in there too, but nobody means that.
+    #[test]
+    fn a_path_in_the_copy_is_not_another_one_behind_some_letters() {
+        let folder = tempfile::tempdir().expect("folder");
+        let project = folder.path().canonicalize().expect("a folder");
+        let places = places(&project);
+        let inner = format!("lib{}", project.join("branch/x").display());
+        assert!(places.leads_back(&[Piece::Text(inner.clone())]));
+        let copy = project.join("copy").join(&inner);
+        fs::create_dir_all(copy.parent().expect("a folder")).expect("create");
+        fs::write(copy, "").expect("write");
+        assert!(!places.leads_back(&[Piece::Text(inner)]));
+    }
+}

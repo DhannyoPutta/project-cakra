@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::approval::visible;
+use crate::arguments::{self, Piece, Places};
 use crate::budget::Budget;
 use crate::choice::Answer;
 use crate::command::{Command, Mention, OUTPUT, Part, Python, Type, parts, table_format};
@@ -718,6 +719,63 @@ impl<'a> Run<'a> {
         Ok(vec!["-s".into(), "-B".into(), runner.into(), place.into()])
     }
 
+    /// The arguments with everything in them. In a branch, none of them may lead out of
+    /// the copy, and nobody could tell that before the values were there.
+    fn fill(
+        &self,
+        command: &Command,
+        given: &Given,
+        draft: &Draft,
+    ) -> Result<Vec<OsString>, String> {
+        let is_path = |name: &str| {
+            let mut inputs = self.node.inputs.iter().filter(|input| input.name == name);
+            command.gives.contains_key(name)
+                || command.for_each.as_deref() == Some(name)
+                || inputs.any(|input| *self.project.source(input).1 != Type::Value)
+        };
+        let fill = |argument: &String| {
+            let mut filled = Vec::new();
+            for part in parts(argument) {
+                let piece = match part {
+                    Part::Text(text) => Piece::Text(text.to_owned()),
+                    Part::Mention(mention) => {
+                        let text = given.text(mention);
+                        // A value was read as text, and so was a setting.
+                        match is_path(mention.name) {
+                            true => Piece::Path(text.clone()),
+                            false => Piece::Text(text.to_string_lossy().into_owned()),
+                        }
+                    }
+                };
+                arguments::add(&mut filled, piece);
+            }
+            filled
+        };
+        let filled: Vec<Vec<Piece>> = command.run[1..].iter().map(fill).collect();
+        if self.checked.version(&self.node.name)?.is_some() {
+            let texts = given.texts.iter();
+            let paths = texts.filter(|((name, _), _)| is_path(name));
+            let results = draft.file(RESULTS);
+            let may: Vec<&Path> = paths
+                .map(|(_, path)| Path::new(path))
+                .chain(given.stdin.as_deref())
+                .chain(given.each.as_deref())
+                .chain([results.as_path()])
+                .collect();
+            let places = Places::new(&given.folder, &self.project.data_folder, &may)
+                .map_err(|error| format!("the project cannot be found: {error}"))?;
+            if let Some(argument) = filled.iter().find(|argument| places.leads_back(argument)) {
+                let argument: OsString = argument.iter().map(Piece::as_text).collect();
+                return Err(format!(
+                    "`{}` leads into the project, to something that nobody checked, so it was not started: write it as a path from the folder of the project file, or make it an input",
+                    visible(&argument.to_string_lossy())
+                ));
+            }
+        }
+        let text = |argument: &Vec<Piece>| argument.iter().map(Piece::as_text).collect();
+        Ok(filled.iter().map(text).collect())
+    }
+
     /// Runs the program once and leaves its results in the draft.
     pub(crate) fn command(
         &self,
@@ -736,20 +794,8 @@ impl<'a> Run<'a> {
             }
             given.set(output, None, path.into());
         }
-        let fill = |argument: &String| {
-            let mut filled = OsString::new();
-            for part in parts(argument) {
-                match part {
-                    Part::Text(text) => filled.push(text),
-                    Part::Mention(mention) => {
-                        filled.push(given.text(mention));
-                    }
-                }
-            }
-            filled
-        };
         let (mut arguments, mut environment) = match &command.python {
-            None => (command.run[1..].iter().map(fill).collect(), Vec::new()),
+            None => (self.fill(command, &given, draft)?, Vec::new()),
             Some(python) => {
                 let environment = python::STEP_ENVIRONMENT.iter();
                 (
@@ -1074,6 +1120,8 @@ pub(crate) struct Given {
     /// The path of what to start.
     program: PathBuf,
     pub stdin: Option<PathBuf>,
+    /// The whole folder, if this is for one file of it.
+    pub each: Option<PathBuf>,
     /// The paths among the texts that are inputs.
     reads: Vec<PathBuf>,
     /// `None` without a sandbox.

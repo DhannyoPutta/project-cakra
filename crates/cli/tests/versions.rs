@@ -639,6 +639,97 @@ fn a_path_out_of_the_copy_does_not_lead_back_into_the_branch() {
     }
 }
 
+/// Nobody can see where such a path leads until the program runs. The question shows
+/// only the arguments as they are written.
+#[cfg(unix)]
+#[test]
+fn a_path_that_is_complete_only_in_the_run_does_not_lead_back_either() {
+    let demo = Demo::new(
+        "[nodes.docs]\ndata = \"docs\"\n[nodes.w]\nrun = [\"echo\", \"x\"]\ngives = \"value\"\n",
+        &[("docs/a.txt", "a")],
+    );
+    let branch = start(&demo, "b");
+    let file = branch.path("cakrawala.toml").expect("a file");
+    let before = fs::read_to_string(&file).expect("read");
+    fs::write(branch.path("x.sh").expect("a file"), "echo bad").expect("write");
+    let place = branch.folder().display().to_string();
+    let link = demo.home.path().join("link");
+    std::os::unix::fs::symlink(branch.folder(), &link).expect("link");
+    let link = link.display().to_string();
+    let run = |arguments: &str| {
+        let step = format!(
+            "[nodes.x]\n{FREE}run = [\"echo\", {arguments}]\ninputs = [\"w\", \"docs\"]\ngives = {{ output = \"folder\", word = \"txt\" }}\n"
+        );
+        fs::write(&file, format!("{before}{step}")).expect("write");
+        allow(&demo, &branch);
+        run_after(&branch, &demo, || {}, None)
+    };
+    for path in [
+        format!("{place}/{{w}}.sh"),
+        format!("{place}/lib/../{{w}}.sh"),
+        format!("--rcfile={place}/{{w}}.sh"),
+        format!("--set=a={place}/{{w}}.sh"),
+        format!("-f{place}/{{w}}.sh"),
+        format!("-xf{place}/{{w}}.sh"),
+        format!("@{place}/{{w}}.sh"),
+        format!("{link}/{{w}}.sh"),
+        "../../branches/b/{w}.sh".to_owned(),
+        "../../../branches/b/{w}.sh".to_owned(),
+        "-f../../../branches/b/{w}.sh".to_owned(),
+        "{docs}/../.cakrawala/branches/b/{w}.sh".to_owned(),
+        // This one is not there yet, and could come while the program runs.
+        format!("{place}/{{w}}.later"),
+    ] {
+        let report = run(&format!("\"{{docs}}\", \"{{output}}\", \"{path}\""));
+        let message = failure(&report, "x");
+        assert!(message.contains("leads into the project"), "{message}");
+    }
+    let honest = [
+        "{docs}",
+        "{docs}/a.txt",
+        "{docs}/{w}/../new",
+        "-I{docs}",
+        "--in={docs}:{output}/{w}",
+        "{docs},{output},{w}",
+        "{output}/{w}.txt",
+        "{output}.tmp",
+        "-o{output}",
+        "{w}/y=.. {w}",
+        "https://example.com/{w}",
+        "/usr/{w}",
+        "s/{w}/y/",
+    ];
+    let report = run(&honest.map(|text| format!("\"{text}\"")).join(", "));
+    assert!(matches!(report.ends["x"], End::Done(_)), "{report:?}");
+}
+
+/// The other files of the folder are its input too.
+#[cfg(unix)]
+#[test]
+fn a_path_next_to_the_file_of_one_run_is_still_in_the_input() {
+    let demo = Demo::new(
+        &format!(
+            "[nodes.docs]\ndata = \"docs\"\n\
+             [nodes.made]\nrun = [\"cp\", \"-r\", \"{{docs}}/.\", \"{{output}}\"]\ninputs = [\"docs\"]\ngives = \"folder\"\n\
+             [nodes.x]\n{FREE}run = [\"cat\", \"{{docs}}\", \"{{docs}}_b\"]\ninputs = [\"docs\"]\nfor_each = \"docs\"\ngives = \"txt\"\n\
+             [nodes.y]\n{FREE}run = [\"cat\", \"{{made}}\", \"{{made}}_b\"]\ninputs = [\"made\"]\nfor_each = \"made\"\ngives = \"txt\"\n"
+        ),
+        &[
+            ("docs/in/a", "a"),
+            ("docs/in/a_b", "b"),
+            ("docs/in/a_b_b", "c"),
+        ],
+    );
+    let branch = start(&demo, "b");
+    let report = run_after(&branch, &demo, || {}, None);
+    for step in ["x", "y"] {
+        let message = failure(&report, step);
+        // Only the last one has nothing next to it.
+        assert!(message.contains("1 of 3 files failed"), "{message}");
+        assert!(message.contains("`in/a_b_b`: `cat`"), "{message}");
+    }
+}
+
 #[test]
 fn every_program_is_named_before_anything_runs_or_is_paid() {
     let step = script("echo one", "'one'");
