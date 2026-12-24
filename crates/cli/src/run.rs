@@ -16,6 +16,7 @@ use cakrawala_engine::flow::{self, End, Plan, Report};
 use cakrawala_engine::guard::Guard;
 use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::limits::Limits;
+use cakrawala_engine::programs::Checked;
 use cakrawala_engine::project::{self, Given, Kind, Project, Replaced, command};
 use cakrawala_engine::run::Context;
 use cakrawala_engine::store::{Draft, Store};
@@ -158,7 +159,7 @@ fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
     eprintln!("{grade}\n");
     let plan = Plan::new(&project, &data, &targets);
     let context = Context {
-        project: &project,
+        project: &Checked::of_project(&project)?,
         data: &data,
         store,
         engine: &engine,

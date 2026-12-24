@@ -1,0 +1,615 @@
+//! In a branch, a yes covers one version of a program.
+
+use std::fs;
+use std::path::Path;
+
+use cakrawala_engine::branch::Branch;
+use cakrawala_engine::flow::{self, End, Plan, Report};
+use cakrawala_engine::guard::Guard;
+use cakrawala_engine::ledger::Ledger;
+use cakrawala_engine::limits::Limits;
+use cakrawala_engine::paid::Payer;
+use cakrawala_engine::programs::{Checked, Program, Programs, Question, Text};
+use cakrawala_engine::project::{self, Project};
+use cakrawala_engine::recipe::Data;
+use cakrawala_engine::run::Context;
+use cakrawala_engine::wallet::{self, Wallet};
+
+mod common;
+
+use common::{Demo, FREE, KEEP_GOING, approved, duck, guard, script};
+
+/// A program with one of everything that counts for its version. `{a}` is its data.
+fn demo() -> Demo {
+    let step = script(
+        "cat lib/helper.txt; echo \"$1 $2\"",
+        "Get-Content lib/helper.txt; \"$($args[0]) $($args[1])\"",
+    );
+    let nodes = format!(
+        "[nodes.x]\n{FREE}run = [{}, \"one\", \"{{word}}\"]\nsettings = {{ word = \"hi\" }}\n\
+         uses = [\"lib\"]\ngives = \"txt\"\n",
+        step.run
+    );
+    Demo::new(&nodes, &[step.file, ("lib/helper.txt", "help\n")])
+}
+
+fn start(demo: &Demo, name: &str) -> Branch {
+    let project = project::load(demo.folder.path()).expect("a valid project");
+    let data = Data::look(&project, &demo.store, &duck(), &approved(), &KEEP_GOING);
+    Branch::create(&project, &data, &demo.store, name).expect("a branch")
+}
+
+fn edit(branch: &Branch, file: &str, from: &str, to: &str) {
+    let path = branch.path(file).expect("a file");
+    let text = fs::read_to_string(&path).expect("read");
+    assert!(text.contains(from), "{file} has no {from}");
+    fs::write(path, text.replace(from, to)).expect("write");
+}
+
+fn look(home: &Path, branch: &Branch, guard: &Guard) -> Option<Question> {
+    let project = branch.load().expect("a valid branch");
+    let programs = Programs::new(home);
+    programs.check(&project, guard).expect("readable").err()
+}
+
+/// The steps that wait for a yes.
+fn asks(demo: &Demo, branch: &Branch) -> Vec<String> {
+    let question = look(demo.home.path(), branch, &guard());
+    names(question.as_ref())
+}
+
+fn names(question: Option<&Question>) -> Vec<String> {
+    let programs = question.into_iter().flat_map(|question| &question.programs);
+    programs.map(|program| program.step.clone()).collect()
+}
+
+/// Says yes to what is asked now.
+fn allow(demo: &Demo, branch: &Branch) {
+    let question = look(demo.home.path(), branch, &guard()).expect("a question");
+    let programs = Programs::new(demo.home.path());
+    programs.allow(&question).expect("saved");
+    assert_eq!(asks(demo, branch), [""; 0]);
+}
+
+fn shown(demo: &Demo, branch: &Branch) -> Program {
+    let question = look(demo.home.path(), branch, &guard()).expect("a question");
+    question.programs.into_iter().next().expect("a program")
+}
+
+/// Loads and checks the branch, does `then`, and only then runs it.
+fn run_after(branch: &Branch, demo: &Demo, then: impl FnOnce(), wallet: Option<&Wallet>) -> Report {
+    let project = branch.load().expect("a valid branch");
+    let guard = guard();
+    let programs = Programs::new(demo.home.path());
+    let checked = programs.check(&project, &guard).expect("readable");
+    let checked = checked.expect("nothing to ask");
+    then();
+    run(branch, &project, &checked, &guard, wallet)
+}
+
+fn run(
+    branch: &Branch,
+    project: &Project,
+    checked: &Checked<'_>,
+    guard: &Guard,
+    wallet: Option<&Wallet>,
+) -> Report {
+    let store = branch.store();
+    let _in_use = store.in_use().expect("lock").expect("free");
+    let data = Data::look(project, &store, &duck(), &approved(), &KEEP_GOING);
+    let mut ledger = Ledger::open(&store).expect("ledger");
+    let context = Context {
+        project: checked,
+        data: &data,
+        store: &store,
+        engine: &duck(),
+        stop: &KEEP_GOING,
+        limits: Limits::default(),
+        guard,
+    };
+    let plan = Plan::new(project, &data, &[]);
+    match wallet {
+        None => flow::run(&context, &plan, &mut ledger, |_| {}),
+        Some(wallet) => {
+            let payer = Payer::new(wallet, "b");
+            let paid = payer.run(&context, &approved(), &plan, &mut ledger, |_| {});
+            paid.expect("enough").report
+        }
+    }
+}
+
+fn failure(report: &Report, step: &str) -> String {
+    match &report.ends[step] {
+        End::Failed(_, problem) => problem.message.clone(),
+        end => panic!("{step}: {end:?}"),
+    }
+}
+
+fn filled(demo: &Demo) -> Wallet {
+    let wallet = Wallet::new(demo.home.path(), demo.folder.path()).expect("a project");
+    let hour = std::time::Duration::from_secs(3600);
+    let limits = wallet::Limits {
+        data: u64::from(u32::MAX),
+        time: hour,
+        ends: std::time::SystemTime::now() + 24 * hour,
+    };
+    wallet.fill(&limits).expect("filled");
+    wallet
+}
+
+/// Each of them is changed alone: the file, the text in it, and the new text.
+fn changes() -> Vec<(&'static str, &'static str, &'static str)> {
+    let code = script("", "").file.0;
+    vec![
+        (code, "lib/helper.txt", "lib/helper.txt "),
+        ("lib/helper.txt", "help", "other"),
+        ("cakrawala.toml", "\"one\"", "\"two\""),
+        ("cakrawala.toml", "word = \"hi\"", "word = \"ho\""),
+        (
+            "cakrawala.toml",
+            "[\"everything\"]",
+            "[\"everything\", \"network\"]",
+        ),
+    ]
+}
+
+#[test]
+fn every_part_of_a_version_asks_again_and_going_back_does_not() {
+    let demo = demo();
+    let branch = start(&demo, "b");
+    // It is the program of the project.
+    assert_eq!(asks(&demo, &branch), [""; 0]);
+    // One that nobody has in the project.
+    edit(&branch, "cakrawala.toml", "word = \"hi\"", "word = \"hey\"");
+    assert_eq!(asks(&demo, &branch), ["x"]);
+    allow(&demo, &branch);
+    edit(&branch, "cakrawala.toml", "word = \"hey\"", "word = \"hi\"");
+    for (file, from, to) in changes() {
+        edit(&branch, file, from, to);
+        assert_eq!(asks(&demo, &branch), ["x"], "{file}: {to}");
+        allow(&demo, &branch);
+        edit(&branch, file, to, from);
+        assert_eq!(asks(&demo, &branch), [""; 0], "{file}: {from}");
+        // The yes for the other version is still there.
+        edit(&branch, file, from, to);
+        assert_eq!(asks(&demo, &branch), [""; 0], "{file}: {to}");
+        edit(&branch, file, to, from);
+    }
+    // A new file next to the others is a change too.
+    let new = branch.path("lib/new.txt").expect("a file");
+    fs::write(&new, "new").expect("write");
+    assert_eq!(asks(&demo, &branch), ["x"]);
+}
+
+#[test]
+fn a_yes_counts_in_every_branch_of_the_project() {
+    let demo = demo();
+    let (one, other) = (start(&demo, "one"), start(&demo, "other"));
+    for branch in [&one, &other] {
+        edit(branch, "lib/helper.txt", "help", "other");
+    }
+    allow(&demo, &one);
+    assert_eq!(asks(&demo, &other), [""; 0]);
+    // Under another name, it is still the same program.
+    edit(&other, "cakrawala.toml", "[nodes.x]", "[nodes.y]");
+    assert_eq!(asks(&demo, &other), [""; 0]);
+}
+
+/// A lock with one package. Nothing here is ever installed.
+fn lock(version: &str, address: &str, hash: &str) -> String {
+    format!(
+        "version = 1\nrequires-python = \">=3.10\"\n\n[[package]]\nname = \"demo\"\nversion = \"0\"\n\
+         source = {{ virtual = \".\" }}\n\n[[package]]\nname = \"thing\"\nversion = \"{version}\"\n\
+         source = {{ registry = \"https://pypi.org/simple\" }}\n\
+         wheels = [{{ url = \"{address}/thing.whl\"{hash} }}]\n"
+    )
+}
+
+const PYPI: &str = "https://files.pythonhosted.org/packages";
+const HASH: &str = ", hash = \"sha256:00\"";
+
+fn python() -> Demo {
+    Demo::new(
+        "[nodes.x]\ncode = \"x.py\"\nallow = [\"network\"]\ngives = \"txt\"\n",
+        &[
+            ("x.py", "def run():\n\treturn 'a'\n"),
+            (
+                "pyproject.toml",
+                "[project]\nname = \"demo\"\nversion = \"0\"\n",
+            ),
+            ("uv.lock", &lock("1.0", PYPI, HASH)),
+        ],
+    )
+}
+
+#[test]
+fn a_change_in_the_packages_asks_again() {
+    let demo = python();
+    let branch = start(&demo, "b");
+    assert_eq!(asks(&demo, &branch), [""; 0]);
+    let place = branch.path("uv.lock").expect("a file");
+    let write = |text: String| fs::write(&place, text).expect("write");
+    write(lock("1.1", PYPI, HASH));
+    assert_eq!(shown(&demo, &branch).packages, ["thing 1.1"]);
+    allow(&demo, &branch);
+    // It still says that it is the one everybody knows.
+    write(lock("1.1", "https://example.com/x", HASH));
+    assert_eq!(
+        shown(&demo, &branch).packages,
+        ["thing 1.1 from example.com"]
+    );
+    write(lock("1.1", PYPI, HASH));
+    assert_eq!(asks(&demo, &branch), [""; 0]);
+
+    for (file, text) in [
+        ("uv.toml", "no-index = true\n"),
+        (".python-version", "3.12\n"),
+    ] {
+        let place = branch.path(file).expect("a file");
+        fs::write(&place, text).expect("write");
+        assert_eq!(asks(&demo, &branch), ["x"], "{file}");
+        fs::remove_file(place).expect("delete");
+    }
+
+    // Nobody could tell whether such a package changed.
+    write(lock("1.1", PYPI, ""));
+    let project = branch.load().expect("valid");
+    let checked = Programs::new(demo.home.path()).check(&project, &guard());
+    let error = checked.expect_err("refused").to_string();
+    assert!(error.contains("`thing`"), "{error}");
+}
+
+#[test]
+fn the_question_has_everything_that_the_yes_is_about() {
+    let demo = demo();
+    let branch = start(&demo, "b");
+    let code = script("", "").file.0;
+    let place = branch.path(code).expect("a file");
+    fs::write(&place, "one\r\ntwo\u{1b}[2K\u{202e}\n").expect("write");
+    let program = shown(&demo, &branch);
+    assert!(!program.is_new && !program.is_python && !program.in_sandbox);
+    assert_eq!(program.arguments.last().expect("one"), "{word}");
+    assert_eq!(program.settings, [("word".to_owned(), "hi".to_owned())]);
+    assert_eq!(program.allow, ["everything"]);
+    let files: Vec<_> = program
+        .files
+        .iter()
+        .map(|file| (&file.name[..], &file.text))
+        .collect();
+    let lines = |lines: &[&str]| Text::Lines(lines.iter().map(|line| (*line).to_owned()).collect());
+    let expected = [
+        ("lib/helper.txt", &lines(&["help"])),
+        (code, &lines(&["one", r"two\u{1b}[2K\u{202e}"])),
+    ];
+    assert_eq!(files, expected);
+
+    // What cannot be shown is named.
+    fs::write(&place, [0xff, 0xfe]).expect("write");
+    let helper = branch.path("lib/helper.txt").expect("a file");
+    fs::write(&helper, "x".repeat(1_000_000)).expect("write");
+    let texts = shown(&demo, &branch).files.into_iter();
+    let texts: Vec<Text> = texts.map(|file| file.text).collect();
+    assert_eq!(texts, [Text::TooLong, Text::NotText]);
+
+    edit(&branch, "cakrawala.toml", "[nodes.x]", "[nodes.y]");
+    assert!(shown(&demo, &branch).is_new);
+}
+
+/// Our own program, but on a computer that has no sandbox.
+#[cfg(unix)]
+fn no_sandbox(demo: &Demo) -> Guard {
+    use std::os::unix::fs::PermissionsExt;
+    let path = demo.home.path().join("helper");
+    let script = "#!/bin/sh\necho 'cannot build'; echo 'not started: too old' >&2; exit 126\n";
+    fs::write(&path, script).expect("write");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("allow");
+    Guard::new(path)
+}
+
+/// Such a computer is one without a sandbox anyway.
+#[cfg(not(unix))]
+fn no_sandbox(_: &Demo) -> Guard {
+    guard()
+}
+
+fn plain_step() -> Demo {
+    let step = script("echo one", "'one'");
+    let nodes = format!("[nodes.x]\nrun = [{}]\ngives = \"txt\"\n", step.run);
+    Demo::new(&nodes, &[step.file])
+}
+
+#[test]
+fn a_program_without_a_sandbox_asks() {
+    let demo = plain_step();
+    let branch = start(&demo, "b");
+    let guard = no_sandbox(&demo);
+    let home = demo.home.path();
+    assert_eq!(names(look(home, &branch, &guard).as_ref()), [""; 0]);
+    edit(&branch, script("", "").file.0, "one", "two");
+    let question = look(home, &branch, &guard).expect("a question");
+    assert!(!question.programs[0].in_sandbox);
+    Programs::new(home).allow(&question).expect("saved");
+    assert_eq!(names(look(home, &branch, &guard).as_ref()), [""; 0]);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_in_a_sandbox_does_not_ask_until_it_wants_more() {
+    let demo = plain_step();
+    let branch = start(&demo, "b");
+    edit(&branch, "step.sh", "one", "two");
+    assert_eq!(asks(&demo, &branch), [""; 0]);
+    let report = run_after(&branch, &demo, || {}, None);
+    assert!(matches!(report.ends["x"], End::Done(_)), "{report:?}");
+    edit(
+        &branch,
+        "cakrawala.toml",
+        "gives",
+        "allow = [\"network\"]\ngives",
+    );
+    assert!(shown(&demo, &branch).in_sandbox);
+    // From its copy, and in the sandbox too.
+    allow(&demo, &branch);
+    let report = run_after(&branch, &demo, || {}, None);
+    assert!(matches!(report.ends["x"], End::Done(_)), "{report:?}");
+}
+
+/// It did not have to ask, because the sandbox would hold it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_that_nobody_asked_about_does_not_start_without_the_sandbox() {
+    let demo = plain_step();
+    let branch = start(&demo, "b");
+    edit(&branch, "step.sh", "one", "two");
+    let project = branch.load().expect("valid");
+    let checked = Programs::new(demo.home.path()).check(&project, &guard());
+    let checked = checked.expect("readable").expect("nothing to ask");
+    let report = run(&branch, &project, &checked, &no_sandbox(&demo), None);
+    let message = failure(&report, "x");
+    assert!(message.contains("sandbox"), "{message}");
+}
+
+/// Leaves a file at a complete path when it runs, and has a yes.
+fn marked(more: &str) -> (Demo, Branch, std::path::PathBuf) {
+    let step = script(
+        "echo x >> \"$1\"; echo one",
+        "Add-Content $args[0] x; 'one'",
+    );
+    let place = tempfile::tempdir().expect("folder").keep();
+    let mark = place.join("ran");
+    let shown = mark.display().to_string().replace('\\', "/");
+    let nodes = format!(
+        "[nodes.files]\ndata = \"files\"\n\
+         [nodes.x]\n{FREE}run = [{}, \"{{to}}\"]\nsettings = {{ to = \"{shown}\" }}\n{more}gives = \"txt\"\n",
+        step.run
+    );
+    let files = [step.file, ("files/a", "a"), ("files/b", "b")];
+    let demo = Demo::new(&nodes, &files);
+    let branch = start(&demo, "b");
+    edit(&branch, step.file.0, "one", "two");
+    allow(&demo, &branch);
+    (demo, branch, place)
+}
+
+const EACH: &str = "inputs = [\"files\"]\nfor_each = \"files\"\n";
+
+#[test]
+fn a_program_that_changes_after_the_check_does_not_start() {
+    let code = script("", "").file.0;
+    for more in ["", EACH] {
+        for is_paid in [false, true] {
+            let (demo, branch, place) = marked(more);
+            let wallet = is_paid.then(|| filled(&demo));
+            let change = || edit(&branch, code, "two", "bad");
+            let report = run_after(&branch, &demo, change, wallet.as_ref());
+            let message = failure(&report, "x");
+            assert!(message.contains(&format!("`{code}` changed")), "{message}");
+            assert!(!place.join("ran").exists(), "{more} {is_paid}");
+
+            // Unchanged, it does start.
+            edit(&branch, code, "bad", "two");
+            let report = run_after(&branch, &demo, || {}, wallet.as_ref());
+            assert!(matches!(report.ends["x"], End::Done(_)), "{report:?}");
+            assert!(place.join("ran").exists());
+            fs::remove_dir_all(place).expect("delete");
+        }
+    }
+}
+
+/// The same for one that nobody had to ask about, because the project has it.
+#[test]
+fn a_program_of_the_project_that_changes_after_the_check_does_not_start() {
+    let demo = demo();
+    let branch = start(&demo, "b");
+    let change = || edit(&branch, "lib/helper.txt", "help", "bad");
+    let message = failure(&run_after(&branch, &demo, change, None), "x");
+    assert!(message.contains("`lib/helper.txt` changed"), "{message}");
+}
+
+/// Python gets its packages and its code from the copy too.
+#[test]
+fn a_python_step_with_a_yes_runs_only_as_it_was() {
+    let project = "[project]\nname = \"demo\"\nversion = \"0\"\nrequires-python = \">=3.10\"\n";
+    let lock = "version = 1\nrevision = 3\nrequires-python = \">=3.10\"\n\n\
+                [[package]]\nname = \"demo\"\nversion = \"0\"\nsource = { virtual = \".\" }\n";
+    let nodes = format!(
+        "[nodes.x]\n{FREE}code = \"nodes/x.py\"\nuses = [\"nodes/helper.py\"]\ngives = \"txt\"\n"
+    );
+    let demo = Demo::new(
+        &nodes,
+        &[
+            (
+                "nodes/x.py",
+                "import helper\n\ndef run():\n    return helper.word\n",
+            ),
+            ("nodes/helper.py", "word = 'one'\n"),
+            ("pyproject.toml", project),
+            ("uv.lock", lock),
+        ],
+    );
+    let branch = start(&demo, "b");
+    edit(&branch, "nodes/helper.py", "one", "two");
+    allow(&demo, &branch);
+    for (file, from, to) in [
+        ("nodes/helper.py", "two", "bad"),
+        ("nodes/x.py", "import helper", "import  helper"),
+        ("uv.lock", "revision = 3", "revision = 2"),
+        ("pyproject.toml", "version = \"0\"", "version = \"0\" "),
+    ] {
+        let change = || edit(&branch, file, from, to);
+        let message = failure(&run_after(&branch, &demo, change, None), "x");
+        assert!(message.contains(&format!("`{file}` changed")), "{message}");
+        edit(&branch, file, to, from);
+    }
+    let report = run_after(&branch, &demo, || {}, None);
+    assert!(matches!(report.ends["x"], End::Done(_)), "{report:?}");
+}
+
+/// What the yes does not cover is not there when the program runs.
+#[test]
+fn a_program_with_a_yes_does_not_find_files_that_it_does_not_name() {
+    let step = script("cat hidden.txt", "Get-Content hidden.txt -ErrorAction Stop");
+    let nodes = format!("[nodes.x]\n{FREE}run = [{}]\ngives = \"txt\"\n", step.run);
+    let demo = Demo::new(&nodes, &[step.file]);
+    let branch = start(&demo, "b");
+    fs::write(branch.path("hidden.txt").expect("a file"), "x").expect("write");
+    let message = failure(&run_after(&branch, &demo, || {}, None), "x");
+    assert!(message.contains("uses = [\"hidden.txt\"]"), "{message}");
+}
+
+/// A path like that would lead past the copy that runs.
+#[test]
+fn a_complete_path_counts_too_and_cannot_lead_into_the_project() {
+    let demo = demo();
+    let branch = start(&demo, "b");
+    let outside = demo.home.path().join("tool.txt");
+    fs::write(&outside, "one").expect("write");
+    let text = |path: &Path| path.display().to_string().replace('\\', "/");
+    edit(
+        &branch,
+        "cakrawala.toml",
+        "\"one\"",
+        &format!("\"--file={}\"", text(&outside)),
+    );
+    allow(&demo, &branch);
+    fs::write(&outside, "two").expect("write");
+    assert_eq!(asks(&demo, &branch), ["x"]);
+
+    let inside = branch.path("lib/helper.txt").expect("a file");
+    edit(&branch, "cakrawala.toml", &text(&outside), &text(&inside));
+    let project = branch.load().expect("valid");
+    let checked = Programs::new(demo.home.path()).check(&project, &guard());
+    let error = checked.expect_err("refused").to_string();
+    assert!(error.contains("helper.txt"), "{error}");
+}
+
+/// From the copy that runs, this leads back to the files that can still change.
+#[test]
+fn a_path_out_of_the_copy_does_not_lead_back_into_the_branch() {
+    let demo = demo();
+    let branch = start(&demo, "b");
+    for path in ["../../../branches/b/lib", "--from=../../../branches/b/lib"] {
+        let before = fs::read_to_string(branch.path("cakrawala.toml").expect("a file"));
+        edit(&branch, "cakrawala.toml", "\"one\"", &format!("\"{path}\""));
+        allow(&demo, &branch);
+        let message = failure(&run_after(&branch, &demo, || {}, None), "x");
+        assert!(message.contains("leads into the project"), "{message}");
+        let file = branch.path("cakrawala.toml").expect("a file");
+        fs::write(file, before.expect("read")).expect("write");
+    }
+}
+
+#[test]
+fn every_program_is_named_before_anything_runs_or_is_paid() {
+    let step = script("echo one", "'one'");
+    let nodes = |names: &[&str]| {
+        let node = |name: &&str| {
+            let word = format!("{}, \"{name}\"", step.run);
+            format!("[nodes.{name}]\n{FREE}run = [{word}]\n{EACH}gives = \"txt\"\n")
+        };
+        let nodes: String = names.iter().map(node).collect();
+        format!("[nodes.files]\ndata = \"files\"\n{nodes}")
+    };
+    let demo = Demo::new(&nodes(&["x"]), &[step.file, ("files/a", "a")]);
+    let branch = start(&demo, "b");
+    let start = "[project]\nname = \"demo\"\nformat = 1\n";
+    let file = branch.path("cakrawala.toml").expect("a file");
+    fs::write(file, format!("{start}{}", nodes(&["x", "y", "z"]))).expect("write");
+    let wallet = filled(&demo);
+    let before = wallet.state().expect("a wallet");
+    assert_eq!(asks(&demo, &branch), ["y", "z"]);
+    let now = wallet.state().expect("a wallet");
+    assert_eq!(
+        (now.data_used, now.time_used),
+        (before.data_used, before.time_used)
+    );
+    assert!(now.runs.is_empty());
+    // There is no other way to a run.
+    let project = branch.load().expect("valid");
+    assert!(Checked::of_project(&project).is_err());
+}
+
+fn copy(from: &Path, to: &Path) {
+    fs::create_dir_all(to).expect("create");
+    for entry in fs::read_dir(from).expect("folder").flatten() {
+        let to = to.join(entry.file_name());
+        match entry.path().is_dir() {
+            true => copy(&entry.path(), &to),
+            false => fs::copy(entry.path(), to).map(|_| ()).expect("copy"),
+        }
+    }
+}
+
+#[test]
+fn a_yes_is_worth_nothing_in_a_copy_of_the_project() {
+    let demo = demo();
+    let branch = start(&demo, "b");
+    edit(&branch, "lib/helper.txt", "help", "other");
+    allow(&demo, &branch);
+    let elsewhere = tempfile::tempdir().expect("folder");
+    copy(demo.folder.path(), elsewhere.path());
+    let copied = Branch::open(elsewhere.path(), "b").expect("a branch");
+    assert_eq!(asks(&demo, &copied), ["x"]);
+
+    // Nor for another project that comes in the place of this one.
+    let id = demo.folder.path().join(".cakrawala/id");
+    fs::write(id, "another").expect("write");
+    assert_eq!(asks(&demo, &branch), ["x"]);
+}
+
+#[test]
+fn a_yes_does_not_undo_an_earlier_one() {
+    let demo = demo();
+    let branch = start(&demo, "b");
+    edit(&branch, "lib/helper.txt", "help", "one");
+    allow(&demo, &branch);
+    let approve = || common::approve(&demo);
+    for between in [&(|| {}) as &dyn Fn(), &approve] {
+        between();
+        edit(&branch, "lib/helper.txt", "one", "two");
+        if !asks(&demo, &branch).is_empty() {
+            allow(&demo, &branch);
+        }
+        edit(&branch, "lib/helper.txt", "two", "one");
+        assert_eq!(asks(&demo, &branch), [""; 0]);
+    }
+}
+
+/// Whoever makes a project can put a yes in it, but not in the folder of the user.
+#[test]
+fn a_yes_that_comes_with_a_branch_gains_nothing() {
+    let demo = demo();
+    let branch = start(&demo, "b");
+    edit(&branch, "lib/helper.txt", "help", "other");
+    // As they would be if this were the folder of the user.
+    let forged = tempfile::tempdir().expect("folder");
+    let question = look(forged.path(), &branch, &guard()).expect("a question");
+    let programs = Programs::new(forged.path());
+    programs.allow(&question).expect("saved");
+    assert!(look(forged.path(), &branch, &guard()).is_none());
+    for folder in [demo.folder.path(), branch.folder()] {
+        copy(forged.path(), folder);
+        copy(forged.path(), &folder.join(".cakrawala"));
+    }
+    assert_eq!(asks(&demo, &branch), ["x"]);
+}

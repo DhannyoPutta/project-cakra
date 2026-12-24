@@ -62,7 +62,8 @@ pub struct Draft {
     /// What says whether a result is the same as before, where that is not the
     /// hash of its content.
     identities: BTreeMap<String, String>,
-    /// Only in a branch: copies of saved results, for programs to read. They are
+    /// Only in a branch: copies of saved results, for programs to read, and of the
+    /// files of a program that has to be a certain version. They are
     /// not in `folder`, because they do not count as written by the step.
     copies: Option<Scratch>,
     linked: Arc<Linked>,
@@ -160,6 +161,12 @@ impl Draft {
             (Some(copies), Some(name)) => copies.0.path().join(input).join(name),
             _ => saved.to_owned(),
         }
+    }
+
+    /// Where a program of a branch gets a copy of its files. `None` in the project.
+    pub(crate) fn for_program(&self) -> Option<PathBuf> {
+        // No input has a name like this.
+        Some(self.copies.as_ref()?.0.path().join("-program"))
     }
 
     /// A folder for temporary data. It does not exist yet.

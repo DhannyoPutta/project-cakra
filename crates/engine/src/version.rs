@@ -1,0 +1,309 @@
+//! What exactly a program step runs: its arguments, settings, packages and
+//! permissions, and every file that it names. Two steps with the same version are the
+//! same program.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File};
+use std::io::{self, Read};
+use std::path::Path;
+
+use serde_json::json;
+use toml_edit::{DocumentMut, Item, TableLike};
+
+use crate::approval::visible;
+use crate::command::Command;
+use crate::files;
+use crate::python::{FOR_PYTHON, LOCK_FILE};
+use crate::recipe;
+
+/// The most text to show of all files of a step together, in bytes. Nobody reads
+/// more, and `uses` can name a folder with anything in it.
+const MOST_SHOWN: u64 = 256 * 1024;
+
+/// Where packages come from if nobody says otherwise.
+const USUAL: &[&str] = &["https://pypi.org/", "https://files.pythonhosted.org/"];
+
+/// A file that a program is made of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shown {
+    /// The path in the project, or a complete one.
+    pub name: String,
+    pub text: Text,
+}
+
+/// As in `approval::visible`, so it can go to a terminal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Text {
+    Lines(Vec<String>),
+    /// It counts all the same, and so does the next one.
+    TooLong,
+    NotText,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Version {
+    /// Different when anything is.
+    pub id: String,
+    /// The files and folders in the project that it names.
+    names: BTreeSet<String>,
+    /// A hash of each file, also of those in the folders.
+    hashes: BTreeMap<String, String>,
+}
+
+/// A version together with what the user has to see of it. Both come from the same
+/// bytes, so nobody can be shown something else than what counts.
+pub(crate) struct Found {
+    pub version: Version,
+    pub files: Vec<Shown>,
+    pub packages: Vec<String>,
+}
+
+/// Reads all of it from `folder`. `project` is the project around that, or the same.
+pub(crate) fn read(folder: &Path, project: &Path, command: &Command) -> Result<Found, String> {
+    let mut names = BTreeSet::new();
+    for name in recipe::named_files(folder, command) {
+        names.insert(files::inside(&files::with_slashes(&name))?.join("/"));
+    }
+    if command.python.is_some() {
+        let there = FOR_PYTHON.iter().filter(|name| folder.join(name).is_file());
+        names.extend(there.map(|name| (*name).to_owned()));
+    }
+    let mut found = Reading {
+        hashes: BTreeMap::new(),
+        files: Vec::new(),
+        packages: Vec::new(),
+        room: MOST_SHOWN,
+    };
+    for name in &names {
+        let is_lock = command.python.is_some() && name == LOCK_FILE;
+        found.add(name, &folder.join(name), is_lock)?;
+    }
+    for path in complete_paths(folder, project, command)? {
+        found.add(&path, Path::new(&path), false)?;
+    }
+
+    let settings = command.settings.iter();
+    let settings: BTreeMap<_, _> = settings
+        .map(|(name, value)| (name, (value.kind, &value.text)))
+        .collect();
+    let python = command.python.as_ref();
+    let all = json!({
+        "run": command.run,
+        "python": python.map(|python| (&python.code, &python.packages)),
+        "settings": settings,
+        "allow": command.allow.words(),
+        "files": found.hashes,
+    });
+    Ok(Found {
+        version: Version {
+            id: blake3::hash(all.to_string().as_bytes()).to_string(),
+            names,
+            hashes: found.hashes,
+        },
+        files: found.files,
+        packages: found.packages,
+    })
+}
+
+/// The files outside the project that the arguments name. A program runs from a copy of
+/// its files, so no argument may lead back to where they can still change.
+fn complete_paths(
+    folder: &Path,
+    project: &Path,
+    command: &Command,
+) -> Result<BTreeSet<String>, String> {
+    let problem = |error| format!("the project cannot be found: {error}");
+    let project = project.canonicalize().map_err(problem)?;
+    let here = folder.canonicalize().map_err(problem)?;
+    let mut paths = BTreeSet::new();
+    for path in recipe::words(command) {
+        let is_complete = Path::new(&path).is_absolute();
+        let Ok(real) = folder.join(&path).canonicalize() else {
+            continue;
+        };
+        if real.starts_with(&project) && (is_complete || !real.starts_with(&here)) {
+            return Err(format!(
+                "`{}` leads into the project: write it as a path from the folder of the project file",
+                visible(&path)
+            ));
+        }
+        if is_complete && real.is_file() {
+            paths.insert(path);
+        }
+    }
+    Ok(paths)
+}
+
+struct Reading {
+    hashes: BTreeMap<String, String>,
+    files: Vec<Shown>,
+    packages: Vec<String>,
+    /// How many bytes can still be shown.
+    room: u64,
+}
+
+impl Reading {
+    fn add(&mut self, name: &str, place: &Path, is_lock: bool) -> Result<(), String> {
+        let problem = |error: io::Error| format!("could not read `{}`: {error}", visible(name));
+        for (inner, path) in files::entries(place).map_err(problem)? {
+            let name = match &inner[..] {
+                "" => name.to_owned(),
+                inner => format!("{name}/{inner}"),
+            };
+            // `uses` can name the same file as an argument.
+            if self.hashes.contains_key(&name) {
+                continue;
+            }
+            if name.ends_with('/') {
+                self.hashes.insert(name, String::new());
+                continue;
+            }
+            if is_lock {
+                let bytes = fs::read(&path).map_err(problem)?;
+                self.packages = packages(&bytes)?;
+                let hash = blake3::hash(&bytes).to_string();
+                self.hashes.insert(name, hash);
+                continue;
+            }
+            let (hash, text) = self.look(&path).map_err(problem)?;
+            self.files.push(Shown {
+                name: visible(&name),
+                text,
+            });
+            self.hashes.insert(name, hash);
+        }
+        Ok(())
+    }
+
+    fn look(&mut self, path: &Path) -> io::Result<(String, Text)> {
+        let mut file = File::open(path)?;
+        let mut start = Vec::new();
+        (&mut file).take(self.room + 1).read_to_end(&mut start)?;
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(&start);
+        let length = start.len() as u64;
+        let text = if length > self.room {
+            hasher.update_reader(file)?;
+            Text::TooLong
+        } else {
+            match String::from_utf8(start) {
+                Ok(text) => {
+                    self.room -= length;
+                    Text::Lines(text.lines().map(visible).collect())
+                }
+                Err(_) => Text::NotText,
+            }
+        };
+        Ok((hasher.finalize().to_string(), text))
+    }
+}
+
+impl Version {
+    /// Copies what it names in the project to a new folder.
+    pub fn copy(&self, from: &Path, to: &Path) -> io::Result<()> {
+        fs::create_dir_all(to)?;
+        for name in &self.names {
+            for (inner, path) in files::entries(&from.join(name))? {
+                let to = to.join(name);
+                let to = if inner.is_empty() {
+                    to
+                } else {
+                    to.join(&inner)
+                };
+                if inner.ends_with('/') {
+                    fs::create_dir_all(to)?;
+                    continue;
+                }
+                if let Some(folder) = to.parent() {
+                    fs::create_dir_all(folder)?;
+                }
+                // `uses` can name a file and also the folder around it.
+                if !to.exists() {
+                    fs::copy(path, to)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The first file that is new, gone or different in the other one.
+    pub fn first_change<'a>(&'a self, other: &'a Self) -> Option<&'a str> {
+        let mut names = self.hashes.keys().chain(other.hashes.keys());
+        let is_other = |name: &&String| self.hashes.get(*name) != other.hashes.get(*name);
+        names.find(is_other).map(String::as_str)
+    }
+
+    /// Whether this is one of the files, or in one of the folders.
+    pub fn names(&self, path: &Path) -> bool {
+        self.names.iter().any(|name| path.starts_with(name))
+    }
+}
+
+/// The packages in a lock file, and where they come from if that is not the usual
+/// place. Fails if one of them could change without a change in the file.
+fn packages(lock: &[u8]) -> Result<Vec<String>, String> {
+    let problem = |reason: &str| format!("`{LOCK_FILE}` cannot be read: {reason}");
+    let text = std::str::from_utf8(lock).map_err(|error| problem(&error.to_string()))?;
+    let lock: DocumentMut = text
+        .parse()
+        .map_err(|error: toml_edit::TomlError| problem(error.message()))?;
+    let mut all = Vec::new();
+    let packages = lock.get("package").and_then(Item::as_array_of_tables);
+    for package in packages.into_iter().flatten() {
+        let text = |name: &str| package.get(name).and_then(Item::as_str);
+        let name = text("name").unwrap_or("a package without a name");
+        let source = package.get("source").and_then(Item::as_table_like);
+        let source = source.into_iter().flat_map(TableLike::iter);
+        let mut places: Vec<String> = Vec::new();
+        for (kind, place) in source {
+            // That is the project itself, which is not installed.
+            if kind != "virtual" && kind != "editable" {
+                places.extend(place.as_str().map(str::to_owned));
+            }
+        }
+        for file in ["sdist", "wheels"].iter().filter_map(|it| package.get(it)) {
+            for file in tables(file) {
+                let text = |name: &str| file.get(name).and_then(Item::as_str);
+                if text("hash").is_none() {
+                    return Err(format!(
+                        "the package `{}` has no hash in `{LOCK_FILE}`, so nobody could tell whether it changed",
+                        visible(name)
+                    ));
+                }
+                places.extend(text("url").or(text("path")).map(str::to_owned));
+            }
+        }
+        if places.is_empty() {
+            continue;
+        }
+        let is_other = |place: &&String| !USUAL.iter().any(|usual| place.starts_with(usual));
+        let others: BTreeSet<&str> = places
+            .iter()
+            .filter(is_other)
+            .map(|it| server(it))
+            .collect();
+        let mut line = format!("{name} {}", text("version").unwrap_or_default());
+        if !others.is_empty() {
+            let others: Vec<&str> = others.into_iter().collect();
+            line += &format!(" from {}", others.join(" and "));
+        }
+        all.push(visible(&line));
+    }
+    Ok(all)
+}
+
+/// One table, or each in a list.
+fn tables(item: &Item) -> Vec<Item> {
+    let list = item.as_array().into_iter().flatten();
+    let list = list.map(|value| Item::Value(value.clone()));
+    let more = item.as_array_of_tables().into_iter().flatten();
+    let more = more.map(|table| Item::Table(table.clone()));
+    let one = item.is_table_like().then(|| item.clone());
+    one.into_iter().chain(list).chain(more).collect()
+}
+
+/// The server in an address, or the whole text if it is none.
+fn server(address: &str) -> &str {
+    let rest = address.split_once("://").map(|(_, rest)| rest);
+    rest.map_or(address, |rest| rest.split('/').next().unwrap_or(rest))
+}

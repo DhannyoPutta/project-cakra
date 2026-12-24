@@ -16,7 +16,8 @@ use cakrawala_engine::approval::{Approvals, Approved};
 use cakrawala_engine::duck::Duck;
 use cakrawala_engine::guard::Guard;
 use cakrawala_engine::limits::Limits;
-use cakrawala_engine::project::{self, Kind};
+use cakrawala_engine::programs::{Checked, Programs};
+use cakrawala_engine::project::{self, Kind, Project};
 use cakrawala_engine::recipe::{self, Data};
 use cakrawala_engine::run::{self, Context, Engine, Failure, Job, Used};
 use cakrawala_engine::store::{Saved, Store};
@@ -40,6 +41,19 @@ pub const FREE: &str = "allow = [\"everything\"]\n";
 /// What holds the programs of a run back, as in the real program.
 pub fn guard() -> Guard {
     Guard::new(PROGRAM.into())
+}
+
+/// Checks the programs of a project or branch, and says yes to all of them.
+pub fn checked<'a>(home: &Path, project: &'a Project, guard: &Guard) -> Checked<'a> {
+    let programs = Programs::new(home);
+    match programs.check(project, guard).expect("readable") {
+        Ok(checked) => checked,
+        Err(question) => {
+            programs.allow(&question).expect("saved");
+            let again = programs.check(project, guard).expect("readable");
+            again.expect("a yes for all of it")
+        }
+    }
 }
 
 /// Splits a long test into several, which can then run at the same time. Each name
@@ -248,7 +262,7 @@ pub fn run_all(
         if !matches!(node.kind, Kind::Data(_)) && !is_merged {
             let recipes = recipe::recipes(&project, &data, store).expect("recipes");
             let context = Context {
-                project: &project,
+                project: &Checked::of_project(&project).expect("no branch"),
                 data: &data,
                 store,
                 engine,
@@ -330,7 +344,7 @@ pub fn try_node_with(
     let node = project.nodes.iter().find(|node| node.name == name);
     let node = node.expect("the node");
     let context = Context {
-        project: &project,
+        project: &Checked::of_project(&project).expect("no branch"),
         data: &data,
         store: &demo.store,
         engine: &duck(),

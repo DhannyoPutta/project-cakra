@@ -25,8 +25,8 @@ use cakrawala_engine::wallet::{Ended, Limits, Refused, State, Wallet};
 mod common;
 
 use common::{
-    Demo, ENDLESS, FREE, KEEP_GOING, PROGRAM, approved, assert_no_process, duck, endless, guard,
-    script,
+    Demo, ENDLESS, FREE, KEEP_GOING, PROGRAM, approved, assert_no_process, checked, duck, endless,
+    guard, script,
 };
 
 /// More than any run needs. An endless query weighs a lot.
@@ -55,6 +55,7 @@ fn state(wallet: &Wallet) -> State {
 /// What is run, and how.
 struct Asked<'a> {
     payer: Payer<'a>,
+    home: PathBuf,
     project: Project,
     store: Store,
     targets: Vec<String>,
@@ -68,6 +69,7 @@ impl<'a> Asked<'a> {
         let project = project::load(demo.folder.path()).expect("a valid project");
         Self {
             payer,
+            home: demo.home.path().to_owned(),
             project,
             store: Store::new(demo.folder.path()),
             targets: Vec::new(),
@@ -76,9 +78,10 @@ impl<'a> Asked<'a> {
         }
     }
 
-    fn in_branch(branch: &Branch, wallet: &'a Wallet) -> Self {
+    fn in_branch(demo: &Demo, branch: &Branch, wallet: &'a Wallet) -> Self {
         Self {
             payer: Payer::new(wallet, "faster"),
+            home: demo.home.path().to_owned(),
             project: branch.load().expect("a valid branch"),
             store: branch.store(),
             targets: Vec::new(),
@@ -99,7 +102,7 @@ impl<'a> Asked<'a> {
         let data = Data::look(project, store, &duck(), &approved(), &KEEP_GOING);
         let mut ledger = Ledger::open(store).expect("ledger");
         let context = Context {
-            project,
+            project: &checked(&self.home, project, &guard()),
             data: &data,
             store,
             engine: &*self.engine,
@@ -603,14 +606,16 @@ fn a_branch_and_the_project_use_one_wallet() {
     let project = project::load(demo.folder.path()).expect("a valid project");
     let data = Data::look(&project, &demo.store, &duck(), &approved(), &KEEP_GOING);
     let branch = Branch::create(&project, &data, &demo.store, "faster").expect("a branch");
-    let nothing = Asked::in_branch(&branch, &wallet).run().expect("open");
+    let nothing = Asked::in_branch(&demo, &branch, &wallet)
+        .run()
+        .expect("open");
     assert_eq!((nothing.price.data, done(&nothing)), (0, vec![]));
 
     let before = state(&wallet).data_used;
     fs::write(branch.folder().join("counted.sql"), "SELECT 7 AS n FROM t").expect("write");
     demo.write("sorted.sql", "SELECT a FROM t ORDER BY a");
     let (one, other) = std::thread::scope(|scope| {
-        let one = scope.spawn(|| Asked::in_branch(&branch, &wallet).run());
+        let one = scope.spawn(|| Asked::in_branch(&demo, &branch, &wallet).run());
         let other = pay(&demo, &wallet);
         (one.join().expect("no panic"), other)
     });
@@ -639,6 +644,7 @@ fn runner() {
     let wallet = Wallet::new(&places[0], &places[1]).expect("a project");
     let asked = Asked {
         payer: Payer::new(&wallet, ""),
+        home: places[0].clone(),
         project: project::load(&places[1]).expect("a valid project"),
         store: Store::new(&places[1]),
         targets: std::env::var("STEP").into_iter().collect(),

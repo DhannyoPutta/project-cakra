@@ -22,7 +22,8 @@ use cakrawala_engine::store::Store;
 mod common;
 
 use common::{
-    Demo, FREE, KEEP_GOING, Script, approved, cakrawala, duck, guard, read, results, script,
+    Demo, FREE, KEEP_GOING, Script, approved, cakrawala, checked, duck, guard, read, results,
+    script,
 };
 
 fn look(project: &Project, store: &Store) -> Data {
@@ -38,15 +39,15 @@ fn start(demo: &Demo, name: &str) -> Branch {
     try_start(demo, name).expect("a branch")
 }
 
-/// Runs a branch as `cakrawala run` would.
-fn run(branch: &Branch) -> Report {
+/// Runs a branch after the user said yes to its programs.
+fn run(home: &Path, branch: &Branch) -> Report {
     let project = branch.load().expect("a valid branch");
     let store = branch.store();
     let _in_use = store.in_use().expect("lock").expect("free");
     let data = look(&project, &store);
     let mut ledger = Ledger::open(&store).expect("ledger");
     let context = Context {
-        project: &project,
+        project: &checked(home, &project, &guard()),
         data: &data,
         store: &store,
         engine: &duck(),
@@ -59,9 +60,13 @@ fn run(branch: &Branch) -> Report {
 }
 
 /// The steps that ran, and no others may have failed.
-fn ran(branch: &Branch) -> Vec<String> {
+fn ran(demo: &Demo, branch: &Branch) -> Vec<String> {
+    ran_with(demo.home.path(), branch)
+}
+
+fn ran_with(home: &Path, branch: &Branch) -> Vec<String> {
     let mut ran = Vec::new();
-    for (step, end) in run(branch).ends {
+    for (step, end) in run(home, branch).ends {
         match end {
             End::Unchanged => {}
             End::Done(_) => ran.push(step),
@@ -167,15 +172,15 @@ fn a_fresh_branch_runs_nothing_and_an_edit_runs_one_step() {
     let demo = demo();
     run_project(&demo);
     let branch = start(&demo, "faster");
-    assert_eq!(ran(&branch), [""; 0]);
+    assert_eq!(ran(&demo, &branch), [""; 0]);
     // The data is not copied.
     assert!(!branch.folder().join("data").exists());
 
     edit(branch.folder(), "nodes/other.sql", "count(*)", "sum(km)");
-    assert_eq!(ran(&branch), ["other"]);
-    assert_eq!(ran(&branch), [""; 0]);
+    assert_eq!(ran(&demo, &branch), ["other"]);
+    assert_eq!(ran(&demo, &branch), [""; 0]);
     edit(branch.folder(), "nodes/long.sql", "10", "25");
-    assert_eq!(ran(&branch), ["last", "long"]);
+    assert_eq!(ran(&demo, &branch), ["last", "long"]);
 }
 
 #[test]
@@ -207,10 +212,10 @@ fn the_project_stays_as_it_is() {
         }
         let (files_before, before) = (files(demo.folder.path()), seen(&demo));
         let branch = start(&demo, "faster");
-        ran(&branch);
+        ran(&demo, &branch);
         edit(branch.folder(), "nodes/long.sql", "10", "25");
         edit(branch.folder(), "nodes/last.sql", "km, n", "nothing");
-        let report = run(&branch);
+        let report = run(demo.home.path(), &branch);
         assert!(matches!(report.ends["last"], End::Failed(..)), "{report:?}");
         assert_eq!(files(demo.folder.path()), files_before);
         assert_eq!(seen(&demo), before, "has run: {has_run}");
@@ -222,7 +227,7 @@ fn a_step_that_runs_every_time_uses_the_saved_result() {
     let demo = demo();
     run_project(&demo);
     let branch = start(&demo, "faster");
-    assert_eq!(ran(&branch), [""; 0]);
+    assert_eq!(ran(&demo, &branch), [""; 0]);
     assert!(!branch.folder().join("ran").exists());
     assert_eq!(read(&demo.folder.path().join("ran")), "x\n");
 
@@ -233,9 +238,10 @@ fn a_step_that_runs_every_time_uses_the_saved_result() {
         "reuse = false\n",
         "reuse = false\nuses = [\"cakrawala.toml\"]\n",
     );
-    assert_eq!(ran(&branch), ["fresh", "last"]);
-    assert_eq!(ran(&branch), [""; 0]);
-    assert_eq!(read(&branch.folder().join("ran")), "x\n");
+    assert_eq!(ran(&demo, &branch), ["fresh", "last"]);
+    assert_eq!(ran(&demo, &branch), [""; 0]);
+    // It ran in a copy of its files, because it needed a yes.
+    assert!(!branch.folder().join("ran").exists());
     assert_eq!(read(&demo.folder.path().join("ran")), "x\n");
 }
 
@@ -247,7 +253,7 @@ fn a_new_result_in_the_project_does_not_reach_a_branch() {
     let branch = start(&demo, "faster");
     run_project(&demo);
     assert_eq!(read(&demo.folder.path().join("ran")), "x\nx\n");
-    assert_eq!(ran(&branch), [""; 0]);
+    assert_eq!(ran(&demo, &branch), [""; 0]);
 }
 
 /// Without the sandbox, a program can change a file that it only got to read. In a
@@ -284,7 +290,7 @@ fn a_step_that_changes_its_input_does_no_harm_to_the_project() {
     let before = status();
     let branch = start(&demo, "faster");
     fs::write(branch.folder().join(name), changes).expect("write");
-    let report = run(&branch);
+    let report = run(demo.home.path(), &branch);
     for step in ["x", "y"] {
         // The branch still says that this is a mistake.
         let End::Failed(_, problem) = &report.ends[step] else {
@@ -296,7 +302,7 @@ fn a_step_that_changes_its_input_does_no_harm_to_the_project() {
 
     // And without the mistake, the step still finds what it had.
     fs::write(branch.folder().join(name), format!("{reads}\n")).expect("write");
-    assert_eq!(ran(&branch), ["x", "y"]);
+    assert_eq!(ran(&demo, &branch), ["x", "y"]);
 }
 
 /// Both are inside `.cakrawala`, where data may not be.
@@ -322,7 +328,7 @@ fn a_step_in_its_sandbox_reads_the_copy_and_the_data_of_the_project() {
     let branch = start(&demo, "faster");
     let script = branch.folder().join(show.file.0);
     fs::write(&script, format!("{}\n", show.file.1)).expect("write");
-    assert_eq!(ran(&branch), ["x"]);
+    assert_eq!(ran(&demo, &branch), ["x"]);
 }
 
 fn clear(demo: &Demo) -> usize {
@@ -346,12 +352,12 @@ fn clear_keeps_what_a_branch_uses() {
     run_project(&demo);
     clear(&demo);
     assert!(results(&demo) >= old, "{} of {old}", results(&demo));
-    assert_eq!(ran(&branch), [""; 0]);
+    assert_eq!(ran(&demo, &branch), [""; 0]);
 
     edit(branch.folder(), "nodes/other.sql", "count(*)", "sum(km)");
-    assert_eq!(ran(&branch), ["other"]);
+    assert_eq!(ran(&demo, &branch), ["other"]);
     assert_eq!(clear(&demo), 0);
-    assert_eq!(ran(&branch), [""; 0]);
+    assert_eq!(ran(&demo, &branch), [""; 0]);
 
     // Without the branch, nobody needs them.
     fs::remove_dir_all(branch.folder()).expect("delete");
@@ -378,7 +384,7 @@ fn single_files_and_folders_are_shared_too() {
     fs::create_dir(demo.folder.path().join("lib/empty")).expect("create");
     run_project(&demo);
     let branch = start(&demo, "faster");
-    assert_eq!(ran(&branch), [""; 0]);
+    assert_eq!(ran(&demo, &branch), [""; 0]);
     // With another file, only that one runs. The others are still known.
     demo.write("files/c", "three");
     demo.write("files/a", "changed");
@@ -386,7 +392,7 @@ fn single_files_and_folders_are_shared_too() {
     clear(&demo);
     demo.write("files/a", "one");
     let log = branch.folder().join(".cakrawala/logs/x.log");
-    assert_eq!(ran(&branch), ["x"]);
+    assert_eq!(ran(&demo, &branch), ["x"]);
     assert!(log.is_file());
 }
 
@@ -405,9 +411,9 @@ fn a_branch_with_python_has_nothing_to_run() {
     );
     run_project(&demo);
     let branch = start(&demo, "faster");
-    assert_eq!(ran(&branch), [""; 0]);
+    assert_eq!(ran(&demo, &branch), [""; 0]);
     edit(branch.folder(), "nodes/x.py", "[1]", "[2]");
-    assert_eq!(ran(&branch), ["x"]);
+    assert_eq!(ran(&demo, &branch), ["x"]);
 }
 
 #[test]
@@ -430,7 +436,7 @@ fn a_helper_that_nobody_declared_is_missed() {
     let file = branch.folder().join(step.file.0);
     let text = fs::read_to_string(&file).expect("read");
     fs::write(&file, format!("{text}\n")).expect("write");
-    let report = run(&branch);
+    let report = run(demo.home.path(), &branch);
     let End::Failed(_, problem) = &report.ends["x"] else {
         panic!("{report:?}");
     };
@@ -670,9 +676,9 @@ fn arguments_can_have_paths_as_windows_writes_them() {
     let demo = Demo::new(step, &[("nodes/x.ps1", "'hello'")]);
     run_project(&demo);
     let branch = start(&demo, "faster");
-    assert_eq!(ran(&branch), [""; 0]);
+    assert_eq!(ran(&demo, &branch), [""; 0]);
     edit(branch.folder(), "nodes/x.ps1", "hello", "other");
-    assert_eq!(ran(&branch), ["x"]);
+    assert_eq!(ran(&demo, &branch), ["x"]);
 }
 
 #[cfg(unix)]
@@ -856,7 +862,8 @@ const TO_RUN: &str = "CAKRAWALA_TEST_BRANCH_OF";
 fn a_branch_in_another_environment() {
     if let Some(project) = std::env::var_os(TO_RUN) {
         let branch = Branch::open(Path::new(&project), "b").expect("a branch");
-        assert_eq!(ran(&branch), ["x"]);
+        let home = tempfile::tempdir().expect("folder");
+        assert_eq!(ran_with(home.path(), &branch), ["x"]);
     }
 }
 

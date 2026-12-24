@@ -284,7 +284,7 @@ fn running_a_branch_does_not_ask_the_database_again() {
     let store = branch.store();
     let data = Data::look(&project, &store, &duck(), &approved(), &KEEP_GOING);
     let context = Context {
-        project: &project,
+        project: &common::checked(demo.home.path(), &project, &guard()),
         data: &data,
         store: &store,
         engine: &duck(),

@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use cakrawala_engine::flow::{self, Event, Plan};
 use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::limits::Limits;
+use cakrawala_engine::programs::Checked;
 use cakrawala_engine::progress::{Of, Progress};
 use cakrawala_engine::project;
 use cakrawala_engine::recipe::Data;
@@ -20,7 +21,7 @@ fn heard(demo: &Demo) -> Vec<Progress> {
     let engine = duck();
     let data = Data::look(&project, &demo.store, &engine, &approved(), &KEEP_GOING);
     let context = Context {
-        project: &project,
+        project: &Checked::of_project(&project).expect("no branch"),
         data: &data,
         store: &demo.store,
         engine: &engine,

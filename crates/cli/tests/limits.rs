@@ -9,6 +9,7 @@ mod common;
 use cakrawala_engine::flow::{self, End, Plan, Report};
 use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::limits::{Limits, SetBy};
+use cakrawala_engine::programs::Checked;
 use cakrawala_engine::project;
 use cakrawala_engine::recipe::Data;
 use cakrawala_engine::run::{Context, Engine, Failure, Job};
@@ -39,7 +40,7 @@ fn run_with(demo: &Demo, engine: &dyn Engine, stop: &AtomicBool, limits: Limits)
     let project = project::load(demo.folder.path()).expect("a valid project");
     let data = Data::look(&project, &demo.store, &duck(), &approved(), &KEEP_GOING);
     let context = Context {
-        project: &project,
+        project: &Checked::of_project(&project).expect("no branch"),
         data: &data,
         store: &demo.store,
         engine,

@@ -25,12 +25,14 @@ use crate::manifest::FILE;
 use crate::measure::{BEGAN, Spent};
 use crate::problem::{Problem, line_at};
 use crate::program::{self, Program, Watched};
+use crate::programs::Checked;
 use crate::progress::Watch;
 use crate::project::{Input, Kind, Node, Project};
 use crate::python;
 use crate::reach::Reach;
 use crate::recipe::{self, Data, Recipe, Recipes};
 use crate::store::{Draft, RESULTS, Saved, SavedResult, Store};
+use crate::undeclared;
 
 /// Something that can run SQL. Several steps may use it at the same time.
 pub trait Engine: Sync {
@@ -229,7 +231,8 @@ impl From<Problem> for Broken {
 /// What every step of a run has in common.
 #[derive(Clone, Copy)]
 pub struct Context<'a> {
-    pub project: &'a Project,
+    /// Without the check for a yes, there is nothing to run.
+    pub project: &'a Checked<'a>,
     /// From before the run.
     pub data: &'a Data,
     pub store: &'a Store,
@@ -382,6 +385,7 @@ pub(crate) struct Run<'a> {
     pub used: &'a Used,
     pub budget: &'a Budget<'a>,
     pub guard: &'a Guard,
+    checked: &'a Checked<'a>,
 }
 
 impl<'a> Run<'a> {
@@ -410,6 +414,7 @@ impl<'a> Run<'a> {
             used,
             budget,
             guard: context.guard,
+            checked: context.project,
         })
     }
 
@@ -553,11 +558,12 @@ impl<'a> Run<'a> {
         for (setting, value) in &command.settings {
             given.set(setting, None, (&value.text).into());
         }
+        given.folder = self.checked.folder(&self.node.name, draft)?;
         given.program = match &command.python {
-            None => program::find(&self.project.folder, &command.run[0])?,
-            Some(python) => self.install(python)?,
+            None => program::find(&given.folder, &command.run[0])?,
+            Some(python) => self.install(python, &given.folder)?,
         };
-        given.reach = self.reach(command, &given.program)?;
+        given.reach = self.reach(command, &given)?;
         // Packages are there from now on, so they do not count.
         self.budget.start();
         for input in &self.node.inputs {
@@ -588,19 +594,24 @@ impl<'a> Run<'a> {
     }
 
     /// What the step may open, or `None` if nothing holds it back.
-    fn reach(&self, command: &Command, program: &Path) -> Result<Option<Reach>, String> {
+    fn reach(&self, command: &Command, given: &Given) -> Result<Option<Reach>, String> {
         if command.allow.everything {
             return Ok(None);
         }
         let Some(sandbox) = self.guard.sandbox()? else {
+            if self.checked.needs_sandbox(&self.node.name)? {
+                return Err(
+                    "nobody was asked about this program, because there was a sandbox. Now there is none, so it was not started".to_owned(),
+                );
+            }
             return Ok(None);
         };
-        let project = &self.project.folder;
+        let program = &given.program;
         // For a branch, that is the whole project around it.
         let installed = self.guard.installed(&self.project.data_folder);
         let mut reach = Reach::new(
             sandbox,
-            project,
+            &given.folder,
             &self.project.data_folder,
             command,
             installed,
@@ -614,11 +625,21 @@ impl<'a> Run<'a> {
         Ok(Some(reach))
     }
 
+    /// What to add to the project file, if a program missed a file in its copy.
+    fn not_copied(&self, command: &Command, printed: &str) -> Option<String> {
+        let version = self.checked.version(&self.node.name).ok()??;
+        let project = self.project.folder.canonicalize().ok()?;
+        let is_there = |path: &Path| {
+            let path = path.strip_prefix(&project);
+            path.is_ok_and(|path| version.names(path))
+        };
+        undeclared::advice(&project, command, &is_there, printed)
+    }
+
     /// Makes sure the packages of a Python step are there, and returns the Python
     /// that has them.
-    fn install(&self, python: &Python) -> Result<PathBuf, Failure> {
+    fn install(&self, python: &Python, from: &Path) -> Result<PathBuf, Failure> {
         let group = python.packages.as_deref();
-        let from = &self.project.folder;
         let packages = self.data.packages(&python.packages)?;
         if python::packages(self.project, from, group, self.stop)? != *packages {
             return Err(Failure::new(
@@ -757,7 +778,7 @@ impl<'a> Run<'a> {
         let ended = Program {
             path: &given.program,
             arguments: &arguments,
-            folder: &self.project.folder,
+            folder: &given.folder,
             environment: &environment,
             has_network: given.reach.is_none() || command.allow.network,
             stdin: given.stdin.as_deref(),
@@ -775,7 +796,8 @@ impl<'a> Run<'a> {
             let reach = given.reach.as_ref();
             failure.told(|message| {
                 let printed = program::last_words(&draft.file("log")).unwrap_or_default();
-                let advice = reach.and_then(|reach| reach.advice(&printed));
+                let advice = self.not_copied(command, &printed);
+                let advice = advice.or_else(|| reach.and_then(|reach| reach.advice(&printed)));
                 let advice = advice.map_or_else(String::new, |advice| format!("\n{advice}"));
                 format!("`{name}`: {message}{advice}")
             })
@@ -1042,6 +1064,8 @@ pub(crate) type SavedInput<'a> = (&'a str, SavedResult, Look);
 pub(crate) struct Given {
     /// By name and format.
     texts: BTreeMap<(String, Option<String>), OsString>,
+    /// Where to start it.
+    folder: PathBuf,
     /// The path of what to start.
     program: PathBuf,
     pub stdin: Option<PathBuf>,

@@ -390,6 +390,20 @@ pub fn hidden(project: &Path, path: &str) -> io::Result<Vec<(String, PathBuf)>> 
     Ok(found)
 }
 
+/// Every file and folder in a folder of the user, by its name there and where it is.
+/// The name of a folder ends in `/`. A single file has the name "".
+pub fn entries(path: &Path) -> io::Result<Vec<(String, PathBuf)>> {
+    let found = fs::metadata(path)?;
+    if found.is_file() {
+        return Ok(vec![(String::new(), path.to_owned())]);
+    }
+    if !found.is_dir() {
+        return Err(io::Error::other("it is not a normal file"));
+    }
+    let entries = list(path, Belongs::ToUser)?.into_iter();
+    Ok(entries.map(|entry| (entry.name, entry.path)).collect())
+}
+
 /// The links in a folder of the user, however deep. None for a file.
 pub fn links(path: &Path) -> io::Result<Vec<PathBuf>> {
     if !path.is_dir() {

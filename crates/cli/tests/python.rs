@@ -18,8 +18,8 @@ use cakrawala_engine::store::Store;
 mod common;
 
 use common::{
-    Demo, FREE, KEEP_GOING, approved, duck, guard, in_parts, keys, only, read, results, rows,
-    run_all, serve, try_node,
+    Demo, FREE, KEEP_GOING, approved, checked, duck, guard, in_parts, keys, only, read, results,
+    rows, run_all, serve, try_node,
 };
 
 const PROJECT: &str = include_str!("python/pyproject.toml");
@@ -730,7 +730,7 @@ fn clearing_keeps_the_packages_of_branches() {
     let store = other.store();
     let data = look(&changed, &store);
     let context = Context {
-        project: &changed,
+        project: &checked(demo.home.path(), &changed, &guard()),
         data: &data,
         store: &store,
         engine: &duck(),

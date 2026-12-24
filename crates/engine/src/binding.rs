@@ -11,6 +11,7 @@ use std::path::Path;
 use std::time::SystemTime;
 
 use crate::approval::Approvals;
+use crate::programs::Programs;
 use crate::store::Store;
 use crate::wallet;
 
@@ -46,7 +47,10 @@ pub(crate) fn settle_with(
         let is_same = |known: Option<String>| known.as_ref() == Some(&code);
         // The approval first. If it knows the code, a wallet that nobody can read
         // is no reason to stop.
-        if is_same(Approvals::new(home).code(project_folder)?) || is_same(in_wallet()?) {
+        if is_same(Approvals::new(home).code(project_folder)?)
+            || is_same(Programs::new(home).code(project_folder)?)
+            || is_same(in_wallet()?)
+        {
             return Ok(code);
         }
     }

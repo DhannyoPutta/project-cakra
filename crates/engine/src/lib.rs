@@ -32,6 +32,7 @@ pub mod permission;
 pub mod preflight;
 mod problem;
 mod program;
+pub mod programs;
 pub mod progress;
 pub mod project;
 mod python;
@@ -48,6 +49,7 @@ mod tally;
 mod undeclared;
 mod usage;
 mod uv_files;
+mod version;
 pub mod wallet;
 
 pub use problem::Problem;
