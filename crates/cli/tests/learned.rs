@@ -415,7 +415,15 @@ fn a_new_small_file_next_to_one_from_the_web_is_not_much_more() {
              gives = \"value\"\n"
         ),
         &[
-            ("x.py", "def run(many, w): return 1\n"),
+            // Enough work that the clock of Windows sees it.
+            (
+                "x.py",
+                "import time\n\
+                 def run(many, w):\n\
+                 \x20   end = time.process_time() + 0.2\n\
+                 \x20   while time.process_time() < end: pass\n\
+                 \x20   return 1\n",
+            ),
             ("many/a", "a"),
             ("many/b", "b"),
             ("pyproject.toml", include_str!("python/pyproject.toml")),
