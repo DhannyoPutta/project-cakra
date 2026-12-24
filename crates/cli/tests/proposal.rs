@@ -910,19 +910,21 @@ fn a_folder_can_stand_where_the_name_does() {
     assert_eq!(list.output, "demo: no proposal is waiting for you\n");
 }
 
-/// What is left behind when the computer goes off while `faster` is taken. Each file has its
-/// text before, unless it is new, and its text after.
-fn leave_a_note(demo: &Demo, files: &[(&str, Option<&str>, &str)]) {
+/// What is left behind when the computer goes off while `name` is taken. Each file has its
+/// text before, unless it is new, and its text after. Returns where the note is.
+fn leave_a_note(demo: &Demo, name: &str, files: &[(&str, Option<&str>, &str)]) -> PathBuf {
     let hash = |text: &str| blake3::hash(text.as_bytes()).to_string();
     let mut known = serde_json::Map::new();
-    for (name, before, now) in files {
-        known.insert((*name).to_owned(), json!([before.map(hash), hash(now)]));
+    for (file, before, now) in files {
+        known.insert((*file).to_owned(), json!([[before.map(hash)], [hash(now)]]));
         if let Some(before) = before {
-            demo.write(&format!(".cakrawala/before/faster-2/{name}"), before);
+            demo.write(&format!(".cakrawala/before/{name}-2/{file}"), before);
         }
     }
-    let note = json!({"name": "faster", "before": "faster-2", "files": known});
-    demo.write(".cakrawala/taking", &note.to_string());
+    let note = json!({"name": name, "before": format!("{name}-2"), "files": known});
+    let place = format!(".cakrawala/taking/{name}");
+    demo.write(&place, &note.to_string());
+    demo.folder.path().join(place)
 }
 
 /// What the program says about it, first in the list and then in a run.
@@ -930,15 +932,9 @@ fn half(demo: &Demo) -> [String; 2] {
     let list = cakrawala(demo, &["proposal"], "", false);
     assert_eq!(list.code, Some(0), "{}", list.errors);
     let run = cakrawala(demo, &["run"], "", false).errors;
-    let run = match run.contains("did not get to its end") {
-        true => run
-            .split_inclusive("\n\n")
-            .next()
-            .unwrap_or_default()
-            .to_owned(),
-        false => String::new(),
-    };
-    [list.errors, run]
+    let parts = run.split_inclusive("\n\n");
+    let parts = parts.filter(|part| part.contains("did not get to its end"));
+    [list.errors, parts.collect()]
 }
 
 /// The user hears of it in every run, until the files are in order again.
@@ -954,9 +950,9 @@ fn a_proposal_that_was_taken_only_in_part_is_said() {
         ("nodes/dearest.sql", Some(DEAREST), top),
         ("nodes/new.sql", None, new),
     ];
-    let note = demo.folder.path().join(".cakrawala/taking");
+    let note = demo.folder.path().join(".cakrawala/taking/faster");
     let start = |by_zone: &str, dearest: &str, is_new: bool| {
-        leave_a_note(&demo, &files_);
+        leave_a_note(&demo, "faster", &files_);
         demo.write("nodes/by_zone.sql", by_zone);
         demo.write("nodes/dearest.sql", dearest);
         let place = demo.folder.path().join("nodes/new.sql");
@@ -1016,6 +1012,40 @@ fn a_proposal_that_was_taken_only_in_part_is_said() {
     }
 }
 
+/// Such as `Taking faster did not get to its end: a changed, but not b.`
+fn warning(demo: &Demo, name: &str, changed: &str, open: &str) -> String {
+    let before = demo.folder.path().join(".cakrawala/before");
+    let before = before.join(format!("{name}-2"));
+    format!(
+        "! Taking {name} did not get to its end: {changed} changed, but not {open}.\n  \
+         Take it again, or copy your versions from before back: {}\n\n",
+        before.display()
+    )
+}
+
+#[test]
+fn each_proposal_that_was_taken_only_in_part_is_said() {
+    let demo = demo();
+    demo.write("nodes/by_zone.sql", OTHER);
+    demo.write("nodes/one.sql", "1");
+    let files_ = [
+        ("nodes/by_zone.sql", Some(BY_ZONE), OTHER),
+        ("nodes/dearest.sql", Some(DEAREST), "x"),
+    ];
+    leave_a_note(&demo, "faster", &files_);
+    let files_ = [
+        ("nodes/one.sql", Some("0"), "1"),
+        ("nodes/long_trips.sql", Some(LONG_TRIPS), "x"),
+    ];
+    leave_a_note(&demo, "second", &files_);
+    let faster = warning(&demo, "faster", "nodes/by_zone.sql", "nodes/dearest.sql");
+    let second = warning(&demo, "second", "nodes/one.sql", "nodes/long_trips.sql");
+    let both = format!("{faster}{second}");
+    assert_eq!(half(&demo), [both.clone(), both]);
+    demo.write("nodes/one.sql", "0");
+    assert_eq!(half(&demo), [faster.clone(), faster]);
+}
+
 /// A project can come with anything there.
 #[test]
 fn a_strange_note_about_a_proposal_does_no_harm() {
@@ -1033,8 +1063,8 @@ fn a_strange_note_about_a_proposal_does_no_harm() {
     );
     let note = |name: &str, before: &str, file: &str| {
         json!({"name": name, "before": before, "files": {
-            "nodes/by_zone.sql": [hash(BY_ZONE), hash(OTHER)],
-            file: [hash("y"), hash("x")],
+            "nodes/by_zone.sql": [[hash(BY_ZONE)], [hash(OTHER)]],
+            file: [[hash("y")], [hash("x")]],
         }})
         .to_string()
     };
@@ -1051,7 +1081,7 @@ fn a_strange_note_about_a_proposal_does_no_harm() {
         "{}".to_owned(),
         "\n\n\n".to_owned(),
     ] {
-        demo.write(".cakrawala/taking", &text);
+        demo.write(".cakrawala/taking/x", &text);
         assert_eq!(half(&demo), ["", ""], "{text}");
     }
 }
@@ -1850,6 +1880,51 @@ mod in_a_terminal {
         assert_eq!(cakrawala(&demo, &["proposal"], "", false).errors, "");
         take(&demo, &[("Take it? [y/N/some]", "y\n")]);
         assert_eq!(in_project(&demo, "a/by_zone.sql"), OTHER);
+    }
+
+    /// Nothing else puts the first one in order, also if it goes wrong.
+    #[test]
+    fn taking_another_proposal_keeps_the_warning_about_the_first() {
+        use std::os::unix::fs::PermissionsExt;
+        let demo = demo();
+        let more = format!("{PROJECT}\n[nodes.new]\ncode = \"other/new.sql\"\n");
+        let new = [
+            ("cakrawala.toml", &more[..]),
+            ("other/new.sql", "SELECT 1 AS one\n"),
+        ];
+        let mut client = agent(&demo, &new);
+        propose(&mut client);
+        // The project file is the last one that would have changed.
+        demo.write("nodes/by_zone.sql", OTHER);
+        let files_ = [
+            ("nodes/by_zone.sql", Some(BY_ZONE), OTHER),
+            ("cakrawala.toml", Some(PROJECT), "x"),
+        ];
+        leave_a_note(&demo, "first", &files_);
+        let first = warning(&demo, "first", "nodes/by_zone.sql", "cakrawala.toml");
+        assert_eq!(half(&demo), [first.clone(), first.clone()]);
+
+        // The new file cannot be made there.
+        let other = demo.folder.path().join("other");
+        fs::create_dir(&other).expect("create");
+        let rights = |mode| {
+            fs::set_permissions(&other, fs::Permissions::from_mode(mode)).expect("set");
+        };
+        rights(0o500);
+        let mut faster = command(&demo, &["proposal", "faster"], false);
+        let yes = [("Take it? [y/N]", "y\n")];
+        let (code, screen, _) = answering(&mut faster, &yes);
+        assert_eq!(code, Some(1), "{screen}");
+        rights(0o700);
+        assert_eq!(half(&demo), [first.clone(), first.clone()]);
+
+        let screen = take(&demo, &yes);
+        assert!(screen.contains(&first), "{screen}");
+        assert_eq!(in_project(&demo, "cakrawala.toml"), more);
+        assert_eq!(half(&demo), [first.clone(), first]);
+        // The user copies the version from before back.
+        demo.write("nodes/by_zone.sql", BY_ZONE);
+        assert_eq!(half(&demo), ["", ""]);
     }
 
     #[test]

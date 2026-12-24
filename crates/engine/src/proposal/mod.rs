@@ -17,6 +17,7 @@ pub mod compare;
 pub mod refusal;
 pub(crate) mod results;
 pub(crate) mod side;
+mod taking;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -46,6 +47,8 @@ use crate::version::Text;
 use refusal::Alone;
 pub use results::{End, NotCompared, OtherColumns, Results};
 use side::{Conflict, Side};
+pub use taking::{Interrupted, interrupted};
+use taking::{Note, Planned};
 
 /// Raise this when `proposal.json` or the folder looks different. Older ones are gone
 /// then.
@@ -56,10 +59,6 @@ const FILES: &str = "files";
 const ABOUT: &str = "proposal.json";
 /// Where the user's own versions go, in `.cakrawala`.
 const BEFORE: &str = "before";
-/// Says in `.cakrawala` which files change right now, as a `Note`.
-const TAKING: &str = "taking";
-/// The most of that to read, in bytes.
-const LONGEST_NOTE: u64 = 16 * 1024 * 1024;
 
 /// The most of a file to show, in bytes.
 const MOST_SHOWN: usize = 256 * 1024;
@@ -706,23 +705,22 @@ impl Merged {
             Some(write_new(&before.join(&edit.path), old))
         });
         let hash = |bytes: &Vec<u8>| blake3::hash(bytes).to_string();
-        let files = self.edits.iter().map(|edit| {
-            let hashes = (edit.before.as_ref().map(hash), hash(&edit.now));
-            (edit.path.clone(), hashes)
+        let files = self.edits.iter().map(|edit| Planned {
+            path: edit.path.clone(),
+            before: edit.before.as_ref().map(hash),
+            now: hash(&edit.now),
         });
-        let folder = before.file_name().unwrap_or_default().to_string_lossy();
-        let note = serde_json::to_string(&Note {
-            name: name.to_owned(),
-            before: folder.into_owned(),
-            files: files.collect(),
-        });
+        let files: Vec<Planned> = files.collect();
         let kept = kept.collect::<io::Result<Vec<()>>>();
-        let noted = kept.and_then(|_| store.write_small(TAKING, &note?));
-        if let Err(error) = noted {
-            // Nobody should take half of them for the versions from before.
-            let _ = store::remove(&before);
-            return Err(problem(error));
-        }
+        let noted = kept.and_then(|_| Note::leave(&store, &draft, name, &before, &files));
+        let note = match noted {
+            Ok(note) => note,
+            Err(error) => {
+                // Nobody should take half of them for the versions from before.
+                let _ = store::remove(&before);
+                return Err(problem(error));
+            }
+        };
 
         let change = |number: usize, to: &Path| {
             if let Some(folder) = to.parent() {
@@ -745,7 +743,7 @@ impl Merged {
             let what = format!("could not write `{}`: {error}", visible(&edit.path));
             return Err(match undone {
                 Ok(_) => {
-                    let _ = store::remove(&store.root().join(TAKING));
+                    let _ = store::remove(&note);
                     let _ = store::remove(&before);
                     format!("{what}. Your files are as before")
                 }
@@ -755,7 +753,7 @@ impl Merged {
                 ),
             });
         }
-        let _ = store::remove(&store.root().join(TAKING));
+        let _ = store::remove(&note);
         // The agent can go on in the same branch. If this fails, it needs a new one.
         if let Ok(branch) = Branch::open(&own.folder, name) {
             let _ = branch.begin_again(&self.id, &self.there, &self.taken);
@@ -795,95 +793,6 @@ impl Merged {
             )),
         }
     }
-}
-
-/// What is in `.cakrawala/taking`, from before the first file changes until after the last.
-#[derive(Debug, Serialize, Deserialize)]
-struct Note {
-    /// Of the branch.
-    name: String,
-    /// The folder in `before`.
-    before: String,
-    /// A hash of each file as it was, unless it is new, and as it will be.
-    files: BTreeMap<String, (Option<String>, String)>,
-}
-
-/// A proposal that was taken only in part, because the program could not go on.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Interrupted {
-    pub name: String,
-    /// The files that are as in the proposal, and those that are as before.
-    pub changed: Vec<String>,
-    pub same: Vec<String>,
-    /// Those of `changed` that did not exist before.
-    pub new: Vec<String>,
-    /// Where the versions from before are.
-    pub before: PathBuf,
-}
-
-/// The one that was interrupted, unless the user has put it in order since or went on with
-/// the files. After that, the note about it is gone.
-pub fn interrupted(project_folder: &Path) -> io::Result<Option<Interrupted>> {
-    let store = Store::new(project_folder);
-    if store.read_small(TAKING, LONGEST_NOTE)?.is_none() {
-        return Ok(None);
-    }
-    // Whoever takes something right now has not come to the end yet.
-    let Some(_in_use) = store.in_use()? else {
-        return Ok(None);
-    };
-    let note = store.read_small(TAKING, LONGEST_NOTE)?.unwrap_or_default();
-    // The project may have come with it, and nobody has said yes to anything.
-    let Ok(note) = serde_json::from_str::<Note>(&note) else {
-        return Ok(None);
-    };
-    let is_inside =
-        |file: &String| files::inside(file).is_ok_and(|parts| !parts[0].eq_ignore_ascii_case(ROOT));
-    if check_name(&note.name).is_err()
-        || note.before.starts_with('.')
-        || note.before.contains(['/', '\\'])
-        || !note.files.keys().all(is_inside)
-    {
-        return Ok(None);
-    }
-    let mut found = Interrupted {
-        before: std::path::absolute(store.root().join(BEFORE).join(&note.before))?,
-        name: note.name,
-        changed: Vec::new(),
-        same: Vec::new(),
-        new: Vec::new(),
-    };
-    let mut is_other = false;
-    for (file, (before, now)) in &note.files {
-        let shown = name_of_file(&visible(file));
-        match hash_inside(project_folder, file) {
-            Ok(hash) if hash.as_ref() == Some(now) => {
-                if before.is_none() {
-                    found.new.push(shown.clone());
-                }
-                found.changed.push(shown);
-            }
-            Ok(hash) if hash == *before => found.same.push(shown),
-            _ => is_other = true,
-        }
-    }
-    if is_other || found.changed.is_empty() || found.same.is_empty() {
-        store::remove(&store.root().join(TAKING))?;
-        return Ok(None);
-    }
-    Ok(Some(found))
-}
-
-/// Of a file in the project, or nothing if there is none. Nothing outside is read.
-fn hash_inside(folder: &Path, file: &str) -> io::Result<Option<String>> {
-    let path = folder.join(file);
-    let Some(found) = if_exists(fs::metadata(&path))? else {
-        return Ok(None);
-    };
-    if !found.is_file() || !Scout::default().outside(&path, folder)?.is_empty() {
-        return Err(io::Error::other("this is no file of the project"));
-    }
-    files::hash(&path, Belongs::ToUser).map(Some)
 }
 
 fn write_new(path: &Path, content: &[u8]) -> io::Result<()> {

@@ -188,11 +188,13 @@ fn main() -> ExitCode {
         } => {
             let (refuse, folder) = proposal::reason(refuse, folder);
             let (name, folder) = proposal::what(name, folder);
-            let is_half = proposal::interrupted(&folder);
+            let half = proposal::interrupted(&folder);
             with(&folder, |project| {
                 let done = match (name, refuse) {
                     (Some(name), Some(why)) => proposal::refuse(&folder, project, &name, why),
-                    (Some(name), None) => proposal::show(&folder, project, &name, is_half),
+                    (Some(name), None) => {
+                        proposal::show(&folder, project, &name, half.contains(&name))
+                    }
                     (None, Some(_)) => Err(proposal::which(&folder)),
                     (None, None) => proposal::all(&folder, project),
                 };

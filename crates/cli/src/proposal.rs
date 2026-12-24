@@ -15,7 +15,7 @@ use cakrawala_engine::project::{Project, command, quoted};
 use cakrawala_engine::proposal::compare::{Compared, Counts, Lines, Nearly, Table};
 use cakrawala_engine::proposal::refusal::LONGEST;
 use cakrawala_engine::proposal::{
-    self, Against, End, Merged, NotCompared, Price, Proposal, Refused, Results, Since,
+    self, Against, End, Interrupted, Merged, NotCompared, Price, Proposal, Refused, Results, Since,
 };
 use cakrawala_engine::store::Store;
 use console::{Alignment, measure_text_width, pad_str};
@@ -62,17 +62,20 @@ fn unreadable(error: std::io::Error) -> String {
     format!("could not read the proposals: {error}")
 }
 
-/// Says it if the last one was taken only in part, because the computer went off. Returns
-/// whether that is so. Everything else can go on.
-pub fn interrupted(folder: &Path) -> bool {
-    let half = match proposal::interrupted(folder) {
-        Ok(Some(half)) => half,
-        Ok(None) => return false,
-        Err(error) => {
-            eprintln!("{}\n", unreadable(error));
-            return false;
-        }
-    };
+/// Says which ones were taken only in part, because the computer went off, and returns
+/// their names. Everything else can go on.
+pub fn interrupted(folder: &Path) -> Vec<String> {
+    let all = proposal::interrupted(folder).unwrap_or_else(|error| {
+        eprintln!("{}\n", unreadable(error));
+        Vec::new()
+    });
+    for half in &all {
+        say_half(half);
+    }
+    all.into_iter().map(|half| half.name).collect()
+}
+
+fn say_half(half: &Interrupted) {
     let named = |files: &[String]| {
         let files: Vec<&str> = files.iter().map(|name| &name[..]).collect();
         listed(&files)
@@ -90,7 +93,6 @@ pub fn interrupted(folder: &Path) -> bool {
         named(&half.same),
         plain(&half.before.display())
     );
-    true
 }
 
 /// Every proposal in one line.
@@ -310,7 +312,7 @@ fn stays(folder: &Path, name: &str) -> String {
     )
 }
 
-/// `is_half` is what `interrupted` said.
+/// `is_half` if it was taken only in part.
 pub fn show(folder: &Path, own: &Project, name: &str, is_half: bool) -> Result<String, String> {
     // Somebody else can read the screen, such as a file or another program.
     let is_seen = std::io::stdout().is_terminal();
