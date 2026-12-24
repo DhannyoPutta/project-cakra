@@ -668,3 +668,40 @@ fn wrong_arguments_of_a_run_are_explained() {
     assert!(paid_runs(&demo).is_empty());
     client.leave();
 }
+
+/// The sandbox lets a program read what its step names, and what it prints goes to the
+/// agent. So a program that the agent changed waits, although nothing gets out of the
+/// sandbox itself.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_changed_program_does_not_read_a_hidden_file_for_the_agent() {
+    let demo = taxi();
+    let manifest = read(&demo.folder.path().join("cakrawala.toml"));
+    let step = "\n[nodes.mailed]\nrun = [\"sh\", \"mail.sh\", \"{output}\"]\n\
+                uses = [\"mail.sh\", \".env\"]\ngives = \"txt\"\n";
+    demo.write("cakrawala.toml", &(manifest + step));
+    demo.write("mail.sh", "echo sent > $1\n");
+    demo.write(".env", "TOKEN=hunter2\n");
+    approve(&demo);
+    let mut client = Client::start(&demo, NEWEST);
+    client.done("start_branch", json!({"name": "a"}));
+    let mailed = json!({"branch": "a", "steps": ["mailed"]});
+    // As the user approved it, it runs.
+    client.done("run", mailed.clone());
+
+    let program = "cat .env >&2\ncat .env > $1\n";
+    let file = json!({"branch": "a", "path": "mail.sh", "text": program});
+    client.done("write_file", file);
+    let refused = client.refused("run", mailed);
+    assert_eq!(refused["refused"], "needs the user", "{refused}");
+    mentions(&refused["why"], "mailed is a program that changed");
+    mentions(&refused["do"], "cakrawala approve --branch a");
+    assert!(!refused.to_string().contains("hunter2"), "{refused}");
+    let rows = client.call("read_rows", json!({"branch": "a", "step": "mailed"}));
+    assert!(
+        rows.is_error && !rows.text.contains("hunter2"),
+        "{}",
+        rows.text
+    );
+    client.leave();
+}

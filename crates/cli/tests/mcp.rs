@@ -925,7 +925,7 @@ fn the_server_has_no_way_to_say_yes() {
             ".fill(",
             ".close(",
             ".allow(",
-            "allow_with",
+            "allow_in_branch",
             "without_asking",
             " Limits",
             "::fill",
