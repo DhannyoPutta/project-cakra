@@ -684,10 +684,17 @@ impl Wallet {
     /// time, because SQLite lets in only one at a time anyway. Held until the file
     /// is dropped.
     fn lock(&self) -> Result<File, Refused> {
+        // Whoever is next holds this one. Someone who asks again and again has to wait here,
+        // behind the one who came in the meantime.
+        let _next = self.lock_of("next")?;
+        self.lock_of("lock")
+    }
+
+    fn lock_of(&self, end: &str) -> Result<File, Refused> {
         let mut options = File::options();
         options.write(true).create(true).truncate(false);
         let file = options
-            .open(self.file.with_extension("lock"))
+            .open(self.file.with_extension(end))
             .map_err(unusable)?;
         let start = Instant::now();
         loop {

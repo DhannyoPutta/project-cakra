@@ -4,6 +4,8 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use cakrawala_engine::approval::Approvals;
@@ -200,6 +202,34 @@ fn a_killed_program_gives_nothing_back() {
     assert_eq!(now.data_used, 3);
     assert_eq!(now.time_used, Duration::from_millis(10));
     assert_eq!(now.runs[0].ended, None);
+}
+
+/// A step goes on while it waits, and only so much is set aside for that.
+#[test]
+fn asking_all_the_time_keeps_nobody_else_waiting() {
+    let demo = demo();
+    let wallet = filled(&demo, 1_000_000, MINUTE);
+    let (turns, has_ended) = (AtomicUsize::new(0), AtomicBool::new(false));
+    let most = thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| {
+                while !has_ended.load(Ordering::Relaxed) {
+                    wallet.take(&WORK, 1).expect("enough");
+                    turns.fetch_add(1, Ordering::Relaxed);
+                }
+            });
+        }
+        let waited = (0..20).map(|_| {
+            thread::sleep(Duration::from_millis(20));
+            let before = turns.load(Ordering::Relaxed);
+            wallet.take(&WORK, 1).expect("enough");
+            turns.load(Ordering::Relaxed) - before
+        });
+        let most = waited.max();
+        has_ended.store(true, Ordering::Relaxed);
+        most
+    });
+    assert!(most <= Some(8), "{most:?} turns of the others");
 }
 
 #[test]
