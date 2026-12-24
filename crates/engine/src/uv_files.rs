@@ -116,6 +116,34 @@ const NOT_PACKAGES: [&str; 5] = [
     "find-links",
     SOURCES,
 ];
+/// What uv writes at the top of a lock, and for each package in there. It understands
+/// `package` by a second name too, and what stands there would not be looked at.
+const IN_LOCK: [&str; 10] = [
+    "version",
+    "revision",
+    "requires-python",
+    "resolution-markers",
+    "supported-markers",
+    "required-markers",
+    "conflicts",
+    "options",
+    "manifest",
+    "package",
+];
+const IN_PACKAGE: [&str; 12] = [
+    "name",
+    "version",
+    "source",
+    "metadata",
+    "sdist",
+    "wheels",
+    "resolution-markers",
+    "dependencies",
+    "optional-dependencies",
+    "default-groups",
+    "dev-dependencies",
+    "group-requires-python",
+];
 /// Where single packages come from.
 const SOURCES: &str = "sources";
 
@@ -315,11 +343,13 @@ fn check_package(package: &str, file: &str) -> Result<(), String> {
 /// `own_name` is the name of the project.
 fn check_lock(text: &str, own_name: Option<&str>) -> Result<(), String> {
     let file = parse(LOCK_FILE, text)?;
+    check_keys(file.as_table(), &IN_LOCK)?;
     let packages = file.get("package").and_then(Item::as_array_of_tables);
     if packages.is_none() && file.contains_key("package") {
         return Err(format!("`{LOCK_FILE}` was not written by uv"));
     }
     for package in packages.into_iter().flatten() {
+        check_keys(package, &IN_PACKAGE)?;
         let source = package.get("source").and_then(Item::as_table_like);
         let places = || source.into_iter().flat_map(TableLike::iter);
         let name = package.get("name").and_then(Item::as_str);
@@ -340,6 +370,16 @@ fn check_lock(text: &str, own_name: Option<&str>) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn check_keys(table: &Table, known: &[&str]) -> Result<(), String> {
+    match table.iter().find(|(key, _)| !known.contains(key)) {
+        Some((key, _)) => Err(format!(
+            "`{}` in `{LOCK_FILE}` is not known, so nobody could check what uv would do with it: write the file again with `uv lock`, and if that does not help, with another version of uv",
+            visible(key)
+        )),
+        None => Ok(()),
+    }
 }
 
 /// Refuses what is not known to be harmless, and takes out what uv does not need.

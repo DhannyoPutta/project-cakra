@@ -668,6 +668,62 @@ fn a_package_with_an_address_is_refused_before_anything_is_asked() {
     assert_eq!(*heard.lock().expect("log"), "");
 }
 
+/// `uv` has a second name for some of what it writes there, and a new one may come.
+#[test]
+fn a_lock_with_something_unknown_is_refused() {
+    let place = Place::new();
+    let (host, heard) = stranger(|_| None);
+    let own = "name = \"p\"\nversion = \"0\"\nsource = { virtual = \".\" }\n";
+    let thing = |source: &str| {
+        format!(
+            "dependencies = [{{ name = \"thing\" }}]\n\
+             [NAME.metadata]\nrequires-dist = [{{ name = \"thing\" }}]\n\n\
+             [[NAME]]\nname = \"thing\"\nversion = \"1.0\"\nsource = {{ {source} }}\n\
+             wheels = [{{ url = \"http://{host}/thing-1.0-py3-none-any.whl\", hash = \"sha256:{}\" }}]\n",
+            "0".repeat(64)
+        )
+    };
+    let address = thing(&format!(
+        "url = \"http://{host}/thing-1.0-py3-none-any.whl\""
+    ));
+    let git = thing(&format!(
+        "git = \"http://{host}/thing?path=thing-1.0-py3-none-any.whl#{}\"",
+        "0".repeat(40)
+    ));
+    let folder = thing("editable = \"lib\"");
+    for (name, needs, lock) in [
+        ("distribution", "dependencies = [\"thing\"]\n", &address[..]),
+        ("distribution", "dependencies = [\"thing\"]\n", &git),
+        ("distribution", "dependencies = [\"thing\"]\n", &folder),
+        ("new-in-uv", "", "\n[new-in-uv]\nx = 1\n"),
+        // In a package.
+        (
+            "dependency-groups",
+            "",
+            "[package.dependency-groups]\nx = []\n",
+        ),
+        ("new-in-package", "", "new-in-package = 1\n"),
+    ] {
+        let kind = match name {
+            "distribution" => name,
+            _ => "package",
+        };
+        let lock = lock.replace("NAME", kind);
+        place
+            .demo
+            .write("pyproject.toml", &format!("{HEAD}{needs}"));
+        place
+            .demo
+            .write("uv.lock", &format!("{LOCK}[[{kind}]]\n{own}{lock}"));
+        let home = tempfile::tempdir().expect("folder");
+        let problem = place.fails_at_home(home.path());
+        assert!(!place.ran().exists(), "{lock}\n{problem}");
+        assert_eq!(*heard.lock().expect("log"), "", "{lock}\n{problem}");
+        let expected = format!("`{name}` in `uv.lock` is not known");
+        assert!(problem.contains(&expected), "{lock}\n{problem}");
+    }
+}
+
 /// The lock says where a file comes from. `uv` believes that, and gives the file to
 /// everybody who asks for this package later, also outside of every project.
 #[test]
