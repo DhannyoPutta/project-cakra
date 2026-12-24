@@ -9,6 +9,7 @@ use toml_edit::{Document, DocumentMut, InlineTable, Item, Table, TableLike, Valu
 
 use super::limits::{size, size_in_words, time, time_in_words};
 use super::{Brand, Limits, Login, Password, address};
+use crate::moved;
 use crate::problem::line_at;
 
 /// The file `connections.toml` in the user's own folder.
@@ -211,8 +212,7 @@ impl Logins {
         }
         draft.write_all(text.as_bytes())?;
         draft.as_file().sync_all()?;
-        draft.persist(&self.file)?;
-        Ok(())
+        moved::put_at_once(draft.into_temp_path(), &self.file)
     }
 }
 
@@ -578,6 +578,18 @@ password_env = "STOCK_PASSWORD"
         let (_home, logins) = logins(&text);
         let message = broken(&logins, "stock");
         assert!(message.contains("PostgreSQL cannot limit"), "{message}");
+    }
+
+    #[test]
+    fn a_login_is_saved_while_somebody_reads_the_others() {
+        let (_home, logins) = logins("");
+        let _open = File::open(&logins.file).expect("open");
+        logins.set("shop", &shop()).expect("saved");
+        assert!(
+            fs::read_to_string(&logins.file)
+                .expect("read")
+                .contains("sari")
+        );
     }
 
     #[test]

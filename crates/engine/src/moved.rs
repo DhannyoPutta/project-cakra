@@ -31,6 +31,20 @@ pub(crate) fn rename(from: &Path, to: &Path) -> io::Result<()> {
 /// with it. `TempPath::persist` does not do this on Windows: it fails if anybody only reads
 /// the older one, or replaces it at the same moment.
 pub fn put(file: TempPath, to: &Path) -> io::Result<()> {
+    put_with(file, to, rename)
+}
+
+/// The same without patience, for a file that the user can edit. Whoever has that for
+/// itself can be saving it, and what it saves must not be lost.
+pub(crate) fn put_at_once(file: TempPath, to: &Path) -> io::Result<()> {
+    put_with(file, to, |from, to| fs::rename(from, to))
+}
+
+fn put_with(
+    file: TempPath,
+    to: &Path,
+    rename: impl Fn(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
     let from = file.keep().map_err(|error| error.error)?;
     rename(&from, to).inspect_err(|_| {
         let _ = fs::remove_file(&from);

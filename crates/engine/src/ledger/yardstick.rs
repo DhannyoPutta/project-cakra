@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 
 use tempfile::NamedTempFile;
 
+use crate::moved;
+
 /// The name of the file with the result.
 const FILE: &str = "speed";
 
@@ -60,7 +62,7 @@ pub(super) fn per_gb(home: &Path) -> io::Result<Duration> {
     }
     let mut file = NamedTempFile::new_in(home)?;
     writeln!(file, "{VERSION} {}", found.as_nanos())?;
-    file.persist(&path)?;
+    moved::put(file.into_temp_path(), &path)?;
     Ok(found)
 }
 
@@ -222,6 +224,16 @@ mod tests {
         fs::write(home.path().join(FILE), "2 570000000\n").expect("write");
         let found = per_gb(home.path()).expect("read");
         assert_eq!(found, Duration::from_millis(570));
+    }
+
+    #[test]
+    fn a_new_measurement_is_kept_while_somebody_reads_the_old_one() {
+        let home = tempfile::tempdir().expect("folder");
+        let path = home.path().join(FILE);
+        fs::write(&path, "1 570000000").expect("write");
+        let _open = File::open(&path).expect("open");
+        let found = per_gb(home.path()).expect("measure");
+        assert_eq!(per_gb(home.path()).expect("read"), found);
     }
 
     /// DuckDB reads some names of files as a pattern, and some as a column.

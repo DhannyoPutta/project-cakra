@@ -19,6 +19,7 @@ use cakrawala_engine::flow::{self, End, NotRun, Plan, Report};
 use cakrawala_engine::guard::Guard;
 use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::limits::{Over, SetBy, time_in_words};
+use cakrawala_engine::moved;
 use cakrawala_engine::preflight::Now;
 use cakrawala_engine::programs::Checked;
 use cakrawala_engine::project::{self, Given, Kind, Project, Replaced, command, quoted};
@@ -609,9 +610,7 @@ fn hand_out(wish: &Wish, result: &Exported) -> Result<(), String> {
         let access = old.permissions();
         to.as_file().set_permissions(access).map_err(problem)?;
     }
-    to.persist(&file)
-        .map(|_| ())
-        .map_err(|error| problem(error.error))
+    moved::put(to.into_temp_path(), &file).map_err(problem)
 }
 
 fn copy_folder(from: &Path, to: &Path) -> io::Result<()> {

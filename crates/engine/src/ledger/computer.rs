@@ -9,6 +9,7 @@ use std::time::Duration;
 use tempfile::NamedTempFile;
 
 use super::yardstick;
+use crate::moved;
 
 /// The name of the file with the code.
 const CODE: &str = "computer";
@@ -51,7 +52,7 @@ impl Computer {
             // What was measured before no longer counts.
             Err(error) if error.kind() == io::ErrorKind::InvalidData => {
                 let draft = Draft::new(home)?;
-                draft.file.persist(&path)?;
+                moved::put(draft.file.into_temp_path(), &path)?;
                 draft.code
             }
             code => code?,
@@ -183,5 +184,15 @@ mod tests {
             let first = marks(home.path());
             assert_eq!(marks(home.path()), first);
         }
+    }
+
+    #[test]
+    fn a_damaged_code_is_replaced_while_somebody_reads_it() {
+        let home = home();
+        let path = home.path().join(CODE);
+        fs::write(&path, "abc").expect("write");
+        let _open = fs::File::open(&path).expect("open");
+        let first = marks(home.path());
+        assert_eq!(marks(home.path()), first);
     }
 }

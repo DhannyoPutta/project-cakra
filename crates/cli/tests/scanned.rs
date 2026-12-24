@@ -145,6 +145,20 @@ fn a_proposal_can_be_made_again_and_refused() {
     client.leave();
 }
 
+/// It is open the whole time here, and who reads it then goes on with the old one.
+#[test]
+fn a_file_of_the_user_is_replaced_while_somebody_reads_it() {
+    let step = script("echo new\n", "'new'\n");
+    let demo = Demo::new(
+        &format!("[nodes.x]\nrun = [{}]\ngives = \"txt\"\n", step.run),
+        &[step.file, ("out.txt", "old")],
+    );
+    let _open = File::open(demo.folder.path().join("out.txt")).expect("open");
+    let ended = cakrawala(&demo, &["run", "--out", "x=out.txt"], "", true);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    assert_eq!(read(&demo.folder.path().join("out.txt")).trim(), "new");
+}
+
 /// Every file with this name, however deep.
 fn named(folder: &Path, name: &str) -> Vec<PathBuf> {
     let mut found = Vec::new();
