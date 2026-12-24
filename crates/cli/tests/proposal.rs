@@ -118,6 +118,7 @@ fn known_differences_in_a_result_are_found_and_shown() {
         answer["results"],
         json!([{"step": "by_zone", "rows": 7, "rows_before": 7, "same_rows": 5}])
     );
+    assert_eq!(answer["changed_but_not_compared"], Value::Null);
     mentions(&answer["next"], "cakrawala proposal faster");
     // The agent gets no value from the data here.
     assert!(!answer.to_string().contains("zone 9"), "{answer}");
@@ -165,6 +166,8 @@ fn a_result_that_is_the_same_says_so() {
             {"step": "dearest", "same": true, "rows": 1},
         ])
     );
+    // It changed too, and nobody should think that it was compared.
+    assert_eq!(answer["changed_but_not_compared"], json!(["long_trips"]));
     let screen = shown(&demo);
     assert!(
         screen.contains("  dearest  1 row, all the same\n"),

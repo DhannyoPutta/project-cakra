@@ -23,12 +23,17 @@ pub(super) fn propose(agent: &Arc<Agent>, asking: &Asking, mut arguments: Argume
     let results = proposal.results();
     let ends: Vec<Json> = results.ends.iter().map(|end| one(end).into()).collect();
     let columns: Vec<Json> = results.columns.iter().map(columns).collect();
+    // Nobody should read "the same" as an answer about these.
+    let is_end = |step: &String| results.ends.iter().any(|end| &end.step == step);
+    let between = proposal.steps(&own).unwrap_or_default().into_iter();
+    let between = between.filter(|step| !is_end(step)).map(said).collect();
     let next = command(&format!("proposal {name}"), agent.folder());
     Ok(Map::new()
         .with("proposal", said(&name))
         .with("project", said(price(before)))
         .with("with_this", said(price(now)))
         .with_list("results", ends)
+        .with_list("changed_but_not_compared", between)
         .with_list("other_columns", columns)
         .with("next", said(format!("ask the user to run: {next}"))))
 }

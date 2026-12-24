@@ -166,8 +166,9 @@ pub fn all(rows: bool) -> Vec<Tool> {
         Tool {
             name: "propose",
             description: "Hands your branch to the user, who takes it or not. Copies it as it \
-                is now and compares its results with those of the project, so run the branch \
-                first. Runs nothing. An earlier proposal of the same branch is replaced.",
+                is now and compares the results that no other step reads with those of the \
+                project: all rows, in any order, fractions within a billionth. So run the \
+                branch first. Runs nothing. An earlier proposal of the same branch is replaced.",
             takes: json!({
                 "branch": text("The name of the branch"),
                 "why": text("One or two sentences for the user: what you did, and what can be different"),
