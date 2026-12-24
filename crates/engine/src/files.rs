@@ -149,6 +149,14 @@ impl Content {
     pub fn starts(&self) -> Option<bool> {
         self.starts
     }
+
+    /// If nobody knows whether it can be started.
+    pub fn without_starts(self) -> Self {
+        Self {
+            starts: None,
+            ..self
+        }
+    }
 }
 
 /// Whether the owner of a file can start it as a program. Windows has no such right.

@@ -586,13 +586,23 @@ fn refuse_secret(project: &Project, file: &str) -> io::Result<()> {
 
 fn contents(project: &Project, name: &str) -> io::Result<Vec<(String, Content)>> {
     let path = project.folder.join(name);
+    // Below `/mnt/c`, Linux says that every file can be started, also this one.
+    let file = fs::metadata(project.folder.join(FILE)).ok();
+    let is_known = file.and_then(|file| files::starts(&file)) != Some(true);
+    let content = |hash: String, path: &Path| {
+        let content = Content::with(hash, path)?;
+        Ok::<_, io::Error>(match is_known {
+            true => content,
+            false => content.without_starts(),
+        })
+    };
     let (hash, tree) = files::read_with(&path, Belongs::ToUser, &mut |_| project.scout.go_on())?;
     let Some(tree) = tree else {
-        return Ok(vec![(name.to_owned(), Content::with(hash, &path)?)]);
+        return Ok(vec![(name.to_owned(), content(hash, &path)?)]);
     };
     let files = tree.0.into_iter().filter(|(file, _)| !file.ends_with('/'));
     let files = files.map(|(file, hash)| {
-        let content = Content::with(hash, &path.join(&file))?;
+        let content = content(hash, &path.join(&file))?;
         Ok((format!("{name}/{file}"), content))
     });
     files.collect()
