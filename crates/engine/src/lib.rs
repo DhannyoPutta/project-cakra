@@ -28,6 +28,7 @@ mod manifest;
 mod measure;
 mod merge;
 pub mod minder;
+mod netrc;
 pub mod paid;
 pub mod permission;
 pub mod preflight;

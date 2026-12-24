@@ -116,6 +116,8 @@ const NOT_PACKAGES: [&str; 5] = [
     "find-links",
     SOURCES,
 ];
+/// Those of them that are an address, or a list of some.
+const ADDRESSES: [&str; 3] = ["index-url", "extra-index-url", "find-links"];
 /// What uv writes at the top of a lock, and for each package in there. It understands
 /// `package` by a second name too, and what stands there would not be looked at.
 const IN_LOCK: [&str; 10] = [
@@ -297,8 +299,68 @@ fn check_sources(sources: &Item, file: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A server gets the password that the user has for it, whether anybody can listen or
+/// not. It says itself where its packages are, so that is all in one place.
+fn check_addresses<'a>(items: impl Iterator<Item = &'a Item>, file: &str) -> Result<(), String> {
+    let mut addresses = items.flat_map(|item| texts(Some(item)));
+    match addresses.find(|address| is_open(address)) {
+        Some(address) => Err(format!(
+            "`{}` in `{file}` is not encrypted, so others could read your password for it, or change what arrives: use `https://`",
+            visible(&without_user(address))
+        )),
+        None => Ok(()),
+    }
+}
+
+/// Whether this is a way over the network that others can listen to.
+fn is_open(address: &str) -> bool {
+    // As lenient as the programs that read it later.
+    let is_seen = |c: &char| !c.is_whitespace() && !c.is_control();
+    let plain: String = address.chars().filter(is_seen).collect();
+    let is_http = |plain: &str| plain.to_ascii_lowercase().starts_with("http:");
+    is_http(&plain) && !address.strip_prefix("http://").is_some_and(is_here)
+}
+
+/// Whether an address without its beginning leads to this computer.
+fn is_here(rest: &str) -> bool {
+    let end = rest.find(['/', '\\', '?', '#']).unwrap_or(rest.len());
+    let server = &rest[..end];
+    let server = server.rsplit_once('@').map_or(server, |(_, server)| server);
+    let is_port = |port: &str| port.bytes().all(|byte| byte.is_ascii_digit());
+    ["localhost", "127.0.0.1", "[::1]"].iter().any(|here| {
+        let port = server.strip_prefix(here);
+        port.is_some_and(|port| port.is_empty() || port.strip_prefix(':').is_some_and(is_port))
+    })
+}
+
+/// The address without the user and password in it.
+fn without_user(address: &str) -> String {
+    let start = address.find("://").map_or(0, |at| at + 3);
+    let rest = &address[start..];
+    let end = rest.find(['/', '\\', '?', '#']).unwrap_or(rest.len());
+    let server = rest[..end].rfind('@').map_or(0, |at| at + 1);
+    format!("{}{}", &address[..start], &rest[server..])
+}
+
 /// A table, or all tables in a list.
-fn tables(item: &mut Item) -> Vec<&mut dyn TableLike> {
+fn tables(item: &Item) -> Vec<&dyn TableLike> {
+    fn like(table: &impl TableLike) -> &dyn TableLike {
+        table
+    }
+    match item {
+        Item::Table(table) => vec![like(table)],
+        Item::Value(Value::InlineTable(table)) => vec![like(table)],
+        Item::ArrayOfTables(list) => list.iter().map(like).collect(),
+        Item::Value(Value::Array(list)) => {
+            let list = list.iter().filter_map(Value::as_inline_table);
+            list.map(like).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The same, to change them.
+fn tables_mut(item: &mut Item) -> Vec<&mut dyn TableLike> {
     fn like(table: &mut impl TableLike) -> &mut dyn TableLike {
         table
     }
@@ -368,6 +430,13 @@ fn check_lock(text: &str, own_name: Option<&str>) -> Result<(), String> {
         if places().any(is_other) {
             return Err(local(shown, LOCK_FILE));
         }
+        let index = places().map(|(_, index)| index);
+        let mut files = Vec::new();
+        for name in ["sdist", "wheels"] {
+            let item = package.get(name).into_iter();
+            files.extend(item.flat_map(tables).filter_map(|file| file.get("url")));
+        }
+        check_addresses(index.chain(files), LOCK_FILE)?;
     }
     Ok(())
 }
@@ -404,7 +473,11 @@ fn choose_settings(settings: &mut dyn TableLike, file: &str) -> Result<(), Strin
     for name in LEFT_OUT {
         settings.remove(name);
     }
-    for index in settings.get_mut("index").into_iter().flat_map(tables) {
+    let lists = ADDRESSES.iter().filter_map(|name| settings.get(name));
+    let indexes = settings.get("index").into_iter().flat_map(tables);
+    let indexes = indexes.filter_map(|index| index.get("url"));
+    check_addresses(lists.chain(indexes), file)?;
+    for index in settings.get_mut("index").into_iter().flat_map(tables_mut) {
         index.remove(KEEP_FOR);
     }
     Ok(())
@@ -583,6 +656,40 @@ mod tests {
             let left = LEFT_OUT.iter().find(is_there);
             assert_eq!(left, None, "{text}");
         }
+    }
+
+    #[test]
+    fn only_this_computer_may_be_asked_without_encryption() {
+        for address in [
+            "https://pypi.org/simple",
+            "http://localhost/simple",
+            "http://127.0.0.1:8080",
+            "http://[::1]:80/simple",
+            "http://sari:decoy@127.0.0.1:8080/simple",
+            "wheels",
+            "httpd/wheels",
+        ] {
+            assert!(!is_open(address), "{address}");
+        }
+        for address in [
+            "http://pypi.example/simple",
+            "HTTP://pypi.example",
+            " http://pypi.example",
+            "ht\ntp://pypi.example",
+            "http:pypi.example",
+            "http:/pypi.example",
+            "http:\\\\pypi.example",
+            "http://127.0.0.1@pypi.example",
+            "http://127.0.0.1:80@pypi.example",
+            "http://pypi.example\\@127.0.0.1",
+            "http://pypi.example#@127.0.0.1",
+            "http://127.0.0.1.pypi.example",
+            "http://localhost.pypi.example",
+            "http://192.168.0.1",
+        ] {
+            assert!(is_open(address), "{address}");
+        }
+        assert_eq!(without_user("http://a:b@c.d/e@f"), "http://c.d/e@f");
     }
 
     #[test]

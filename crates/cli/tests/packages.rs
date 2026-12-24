@@ -591,6 +591,131 @@ fn a_project_cannot_lead_passwords_past_a_stranger() {
     }
 }
 
+/// The entry `default` in `.netrc` is for every other server, so also for a stranger's.
+#[test]
+fn the_password_for_every_server_goes_to_none() {
+    let place = Place::new();
+    let needs = format!("{HEAD}dependencies = [\"thing\"]\n");
+    place.demo.write("pyproject.toml", &needs);
+    let (host, heard) = stranger(|_| None);
+    let settings = format!("index-url = \"http://{host}/simple\"\n");
+    place.demo.write("uv.toml", &settings);
+    let run = |login: &str| {
+        heard.lock().expect("log").clear();
+        let home = tempfile::tempdir().expect("folder");
+        let temporary = tempfile::tempdir().expect("folder");
+        fs::write(home.path().join(".netrc"), login).expect("write");
+        let problem = place.fails_with(&[
+            ("HOME", home.path().as_os_str()),
+            ("TMPDIR", temporary.path().as_os_str()),
+        ]);
+        let left = fs::read_dir(temporary.path()).expect("folder").count();
+        assert_eq!(left, 0, "nothing stays behind");
+        let heard = heard.lock().expect("log").to_lowercase();
+        assert!(heard.contains("get /simple/thing"), "{heard}\n{problem}");
+        (heard, problem)
+    };
+    let company = "machine pypi.company.example login sari password decoy\n";
+    for login in [
+        format!("{company}default login sari password decoy\n"),
+        format!("{company}# all others\nmachine default\n  login sari\n  password decoy\n"),
+    ] {
+        let (heard, problem) = run(&login);
+        assert!(!heard.contains("authorization"), "{login}\n{heard}");
+        assert!(!problem.contains(".netrc"), "{problem}");
+    }
+    // What the user wrote down for this server still gets there.
+    let (heard, _) =
+        run("default login x password y\nmachine 127.0.0.1 login sari password decoy\n");
+    let basic = "authorization: basic c2fyatpkzwnveq=="; // Without capital letters.
+    assert!(heard.contains(basic), "{heard}");
+
+    let (heard, problem) = run("machine a login b\nnonsense\ndefault login c password decoy\n");
+    assert!(!heard.contains("authorization"), "{heard}");
+    let expected =
+        "`uv` got no passwords from your `.netrc`, because line 2 in it could not be understood";
+    assert!(problem.contains(expected), "{problem}");
+}
+
+/// `uv` sends a password also where everybody on the way can read it.
+#[test]
+fn a_server_that_others_can_listen_to_is_refused() {
+    let place = Place::new();
+    let own = "[[package]]\nname = \"p\"\nversion = \"0\"\nsource = { virtual = \".\" }\n";
+    let needs = "dependencies = [\"thing\"]\n";
+    let open = "http://pypi.company.example/simple";
+    let (host, heard) = stranger(|_| None);
+    let package = |index: &str, file: &str| {
+        format!(
+            "{own}{needs}\n[[package]]\nname = \"thing\"\nversion = \"1.0\"\n\
+             source = {{ registry = \"{index}\" }}\n{file}\n"
+        )
+        .replace(needs, "dependencies = [{ name = \"thing\" }]\n")
+    };
+    let safe = "https://pypi.company.example/simple";
+    let hash = format!("hash = \"sha256:{}\"", "0".repeat(64));
+    let project = |settings: &str| format!("{HEAD}{needs}{settings}");
+    for (file, project, lock) in [
+        (
+            "pyproject.toml",
+            project(&format!("[tool.uv]\nindex-url = \"{open}\"\n")),
+            own.to_owned(),
+        ),
+        (
+            "pyproject.toml",
+            project(&format!("[tool.uv]\nextra-index-url = [\"{open}\"]\n")),
+            own.to_owned(),
+        ),
+        (
+            "pyproject.toml",
+            project(&format!("[tool.uv]\nfind-links = [\"{open}\"]\n")),
+            own.to_owned(),
+        ),
+        (
+            "pyproject.toml",
+            project(&format!("[[tool.uv.index]]\nurl = \"{open}\"\n")),
+            own.to_owned(),
+        ),
+        ("uv.lock", project(""), package(open, "")),
+        (
+            "uv.lock",
+            project(""),
+            package(
+                safe,
+                &format!("wheels = [{{ url = \"{open}/thing-1.0-py3-none-any.whl\", {hash} }}]"),
+            ),
+        ),
+        (
+            "uv.lock",
+            project(""),
+            package(
+                safe,
+                &format!("sdist = {{ url = \"{open}/thing-1.0.tar.gz\", {hash} }}"),
+            ),
+        ),
+    ] {
+        place.demo.write("pyproject.toml", &project);
+        place.demo.write("uv.lock", &format!("{LOCK}{lock}"));
+        let home = tempfile::tempdir().expect("folder");
+        let login = "machine pypi.company.example login sari password decoy\n";
+        fs::write(home.path().join(".netrc"), login).expect("write");
+        // A proxy shows what would be sent, without a word to anybody else.
+        let proxy = format!("http://{host}");
+        let problem = place.fails_with(&[
+            ("HOME", home.path().as_os_str()),
+            ("HTTP_PROXY", proxy.as_ref()),
+            ("HTTPS_PROXY", proxy.as_ref()),
+        ]);
+        assert_eq!(
+            *heard.lock().expect("log"),
+            "",
+            "{project}{lock}\n{problem}"
+        );
+        let expected = format!("in `{file}` is not encrypted");
+        assert!(problem.contains(&expected), "{project}{lock}\n{problem}");
+    }
+}
+
 /// `uv` fills in the user's variables there, and goes on to where the package leads.
 #[test]
 fn a_package_with_an_address_is_refused_before_anything_is_asked() {

@@ -13,6 +13,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::budget::Budget;
+use crate::netrc::Netrc;
 use crate::program::{self, Program};
 use crate::project::Project;
 use crate::run::Failure;
@@ -286,6 +287,8 @@ fn uv(
     let mut environment = environment.to_vec();
     environment.push((NO_GIT.0, NO_GIT.1.into()));
     environment.push((CACHE, cache(project, home).into()));
+    let netrc = Netrc::look()?;
+    environment.extend(netrc.variable()?);
     environment.extend(
         UV_FOLDERS
             .iter()
@@ -314,7 +317,7 @@ fn uv(
     .run(&Budget::without_limits(stop))
     .map_err(|failure| {
         failure.told(|message| {
-            let message = program::without_passwords(message);
+            let message = netrc.explain(program::without_passwords(message));
             format!("`uv` could not prepare the Python packages: {message}")
         })
     })?;
