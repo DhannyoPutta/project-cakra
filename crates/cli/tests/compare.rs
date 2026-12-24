@@ -328,6 +328,38 @@ fn another_order_is_said_if_the_step_has_one() {
     }
 }
 
+/// Next to a real difference or another column, only the rows that both have can say it.
+#[test]
+fn another_order_is_said_next_to_other_differences() {
+    let sql = |id: &str, v: &str, order: &str| {
+        format!("SELECT {id} AS id, {v} AS v FROM range(1, 200) t(i) ORDER BY i {order}")
+    };
+    let is_reordered = |before: &str, now: &str| table(before, now).is_reordered;
+    for id in ["i", "1"] {
+        // Each value is there twice, so that nothing names a row.
+        let before = sql(id, "i // 2", "");
+        let one = "CASE WHEN i = 77 THEN 5000 ELSE i // 2 END";
+        for (more, order, expected) in [
+            (one, "DESC", true),
+            (one, "ASC", false),
+            ("i // 2 AS w, i // 2", "DESC", true),
+            ("i // 2 AS w, i // 2", "ASC", false),
+        ] {
+            let found = is_reordered(&before, &sql(id, more, order));
+            assert_eq!(found, expected, "{id} {more} {order}");
+        }
+        // The first and the last ones are gone, and the others are as before.
+        let less = sql(id, "i // 2", "").replace("range(1, 200)", "range(3, 190)");
+        assert!(!is_reordered(&before, &less), "{id}");
+    }
+    // Nobody can say which of the two is gone.
+    let list = |names: &str| {
+        format!("SELECT unnest({names}) AS name, unnest(range(9)) // 9 AS n ORDER BY n")
+    };
+    let table = table(&list("['a', 'b', 'a']"), &list("['b', 'a']"));
+    assert!(!table.is_reordered, "{table:?}");
+}
+
 /// How far two numbers may be apart, with a key and without one. Whole numbers can be the
 /// number of a customer, also in a DOUBLE: Python makes one of them as soon as one is
 /// missing.

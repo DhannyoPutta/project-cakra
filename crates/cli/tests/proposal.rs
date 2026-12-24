@@ -398,6 +398,38 @@ fn an_unknown_proposal_says_where_all_of_them_are() {
     }
 }
 
+/// Nobody knows whether the order of what a program made counts.
+#[cfg(unix)]
+#[test]
+fn another_order_from_a_program_is_said() {
+    let demo = demo();
+    let more = "\n[nodes.x]\nrun = [\"sh\", \"x.sh\"]\ngives = \"csv\"\n";
+    let more = format!("{PROJECT}{more}\n[nodes.y]\ncode = \"nodes/y.sql\"\ninputs = [\"x\"]\n");
+    demo.write("cakrawala.toml", &more);
+    demo.write("nodes/y.sql", "SELECT name FROM x\n");
+    demo.write("x.sh", "printf 'name,n\\na,1\\nb,2\\nc,3\\n'\n");
+    common::approve(&demo);
+    let ended = cakrawala(&demo, &["run"], "", false);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    let other = "printf 'name,n\\nc,3\\nb,5\\na,1\\n'\n";
+    let mut client = Client::start(&demo, NEWEST);
+    client.done("start_branch", json!({"name": "faster"}));
+    write(&mut client, "x.sh", other);
+    let (code, screen, _) = common::answering(
+        &mut command(&demo, &["approve", "--branch", "faster"], false),
+        &[("[y/N]", "y\n")],
+    );
+    assert_eq!(code, Some(0), "{screen}");
+    let run = client.done("run", json!({"branch": "faster", "wait": 60}));
+    assert_eq!(run["state"], "done", "{run}");
+    let answer = propose(&mut client);
+    assert_eq!(
+        answer["results"][0],
+        json!({"step": "y", "same": true, "rows": 3, "note": "the rows are in another order"}),
+        "{answer}"
+    );
+}
+
 #[test]
 fn a_program_can_be_proposed_and_is_no_yes_for_it() {
     let demo = demo();
@@ -501,6 +533,61 @@ fn another_order_is_said_if_the_step_asks_for_one() {
     }
     let list = cakrawala(&demo, &["proposal"], "", false).output;
     assert!(list.contains("same results, in another order"), "{list}");
+}
+
+/// Whoever takes the rows of a step gets its order too, unless it makes groups of them.
+#[test]
+fn another_order_is_said_if_it_comes_from_a_step_before() {
+    let demo = demo();
+    let more = |node: &str| {
+        format!("\n[nodes.{node}]\ncode = \"nodes/{node}.sql\"\ninputs = [\"by_zone\"]\n")
+    };
+    let project = format!(
+        "{PROJECT}{}{}{}",
+        more("report"),
+        more("groups"),
+        more("less")
+    );
+    demo.write("cakrawala.toml", &project);
+    demo.write("nodes/by_zone.sql", &format!("{BY_ZONE}ORDER BY zone\n"));
+    demo.write(
+        "nodes/report.sql",
+        "SELECT zone, trips AS n\nFROM by_zone\n",
+    );
+    demo.write(
+        "nodes/less.sql",
+        "SELECT zone\nFROM by_zone\nWHERE trips > 0\n",
+    );
+    let groups = "SELECT zone, sum(trips) AS n\nFROM by_zone\nGROUP BY zone\n";
+    demo.write("nodes/groups.sql", groups);
+    let ended = cakrawala(&demo, &["run"], "", true);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    let one = "SELECT zone, 1 AS n\nFROM by_zone\nWHERE trips > 0\n";
+    let files_ = [
+        (
+            "nodes/by_zone.sql",
+            &format!("{BY_ZONE}ORDER BY zone DESC\n")[..],
+        ),
+        ("nodes/less.sql", one),
+    ];
+    let mut client = agent(&demo, &files_);
+    let answer = propose(&mut client);
+    let note = |step: &str| {
+        let mut results = answer["results"].as_array().expect("results").iter();
+        let found = results.find(|found| found["step"] == step).expect(step);
+        found["note"].as_str().unwrap_or_default().to_owned()
+    };
+    assert_eq!(note("report"), "the rows are in another order", "{answer}");
+    assert_eq!(note("groups"), "", "{answer}");
+    assert_eq!(note("less"), "the rows are in another order", "{answer}");
+    let screen = shown(&demo);
+    for expected in [
+        "  report  7 rows, all the same, in another order\n",
+        "  groups  7 rows, all the same\n",
+        "  less    7 rows, the same in the columns that both have, in another order\n",
+    ] {
+        assert!(screen.contains(expected), "{expected}: {screen}");
+    }
 }
 
 /// Three columns are shown, and a fourth could be the one that matters.

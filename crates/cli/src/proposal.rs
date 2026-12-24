@@ -915,7 +915,14 @@ fn of_table(table: &Table) -> (String, Vec<String>) {
         if !is_all && table.last_digits {
             text += &format!(" {}", TO.yellow(LAST_DIGITS));
         }
+        if table.is_reordered {
+            text += &format!(", {}", TO.yellow("in another order"));
+        }
         return (text, below);
+    }
+    if table.is_reordered {
+        let moved = TO.yellow("the rows that both have are in another order");
+        below.push(moved.to_string());
     }
     if table.examples.is_empty() {
         return (counted(table.rows, "row"), below);

@@ -101,6 +101,13 @@ fn one(end: &End) -> Map {
                 "note",
                 note(&[
                     (table.is_moved, "the columns are in another order"),
+                    (
+                        table.is_reordered,
+                        match table.rows.same < table.rows.before.max(table.rows.now) {
+                            true => "the rows that both have are in another order",
+                            false => ROWS_MOVED,
+                        },
+                    ),
                     (table.last_digits, LAST_DIGITS),
                     (table.is_written, WRITTEN),
                 ]),
@@ -127,7 +134,7 @@ fn one(end: &End) -> Map {
                 "note",
                 note(&[
                     (found.last_digits, LAST_DIGITS),
-                    (found.order, "the rows are in another order"),
+                    (found.order, ROWS_MOVED),
                     (found.written, WRITTEN),
                 ]),
             )
@@ -147,6 +154,7 @@ fn other_type((name, before, now): &(String, String, String)) -> Json {
         .into()
 }
 
+const ROWS_MOVED: &str = "the rows are in another order";
 const WRITTEN: &str = "the file with them is written in another way";
 const LAST_DIGITS: &str =
     "some numbers only count as the same because no more than their last digits differ";

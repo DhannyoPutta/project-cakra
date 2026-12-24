@@ -250,15 +250,23 @@ fn varies(project: &Project, step: &str) -> bool {
     }
 }
 
-/// Whether the order of the rows counts for a step.
+/// Whether the order of the rows counts for a step: it asks for one, or gets it from a step
+/// before it. Of a program nobody knows that.
 fn has_order(project: &Project, step: &str) -> bool {
     let Some(node) = feeds::find(project, step) else {
         return false;
     };
     match &node.kind {
-        Kind::Sql { .. } => project.code.get(step).is_some_and(|code| code.has_order),
+        Kind::Sql { .. } => project.code.get(step).is_some_and(|code| {
+            let mut inputs = node.inputs.iter();
+            code.has_order
+                || inputs.any(|input| {
+                    code.passes_order.contains(&input.name) && has_order(project, &input.node)
+                })
+        }),
         Kind::Remote(_) => query::has_order(project, node),
-        Kind::Data(_) | Kind::Command(_) => false,
+        Kind::Command(_) => true,
+        Kind::Data(_) => false,
     }
 }
 

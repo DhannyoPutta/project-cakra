@@ -127,6 +127,9 @@ pub struct Table {
     pub types: Vec<(String, String, String)>,
     /// Whether the columns of both are in another order.
     pub is_moved: bool,
+    /// Whether the rows that both have are in another order, if that counts.
+    #[serde(default)]
+    pub is_reordered: bool,
     /// The columns that name a row, so that it can be found again in the other table.
     pub key: Vec<String>,
     /// The other columns in `examples`: those with the most differences. Without a key,
@@ -462,6 +465,7 @@ impl Tables<'_> {
                 let there = there.filter(|name| find(&now, name).is_some());
                 !there.eq(both.iter().map(|column| &column.name))
             },
+            is_reordered: false,
             key: Vec::new(),
             columns: Vec::new(),
             others: Vec::new(),
@@ -474,8 +478,9 @@ impl Tables<'_> {
         if both.is_empty() {
             return Ok((Compared::Table(table), 0));
         }
-        let close = match self.key(&both, table.rows)? {
-            Some(key) => self.by_key(&mut table, &key, &both)?,
+        let key = self.key(&both, table.rows)?;
+        let close = match &key {
+            Some(key) => self.by_key(&mut table, key, &both)?,
             None => self.as_a_whole(&mut table, &both)?,
         };
         table.last_digits = close > 0;
@@ -484,10 +489,16 @@ impl Tables<'_> {
             && table.types.is_empty()
             && !table.is_moved;
         let rows = table.rows;
-        if !is_alike || rows.same != rows.before.max(rows.now) {
+        let has_same_rows = rows.same == rows.before.max(rows.now);
+        let order = has_order
+            && match has_same_rows {
+                true => self.is_in_another_order(&both)?,
+                false => self.is_reordered(key.as_deref(), &both)?,
+            };
+        if !is_alike || !has_same_rows {
+            table.is_reordered = order;
             return Ok((Compared::Table(table), close));
         }
-        let order = has_order && self.is_in_another_order(&both)?;
         let rows = Some(rows.now);
         let found = match table.last_digits || order {
             true => Compared::Nearly(Nearly {
@@ -507,6 +518,48 @@ impl Tables<'_> {
         let differs = differs.collect::<Vec<_>>().join(" OR ");
         let from = "before b POSITIONAL JOIN now n";
         let (is_other,) = self.ask(&format!("[count(*) FILTER ({differs}) > 0]"), from, 13)?;
+        Ok(is_other)
+    }
+
+    /// For two tables with other rows: whether those that both have are in another order. If
+    /// one of them has more copies of a row, nobody can say which ones the other has, so
+    /// none of these count.
+    fn is_reordered(&self, key: Option<&[Column]>, all: &[Column]) -> Result<bool, Failure> {
+        let columns = key.unwrap_or(all);
+        let names = (0..columns.len()).map(|at| format!("c{at}"));
+        let names = names.collect::<Vec<_>>().join(", ");
+        let rows = |table: &str, side: &str| {
+            let cells = columns.iter().enumerate();
+            let cells = cells.map(|(at, column)| format!("{} AS c{at}", column.exact("t.")));
+            let cells = cells.collect::<Vec<_>>().join(", ");
+            let lost = columns
+                .iter()
+                .filter_map(|column| column.is_lost("t.", side));
+            let lost: String = lost.map(|lost| format!(" OR {lost}")).collect();
+            let rows = format!(
+                "(SELECT * FROM (SELECT row_number() OVER () AS r, {cells}, (false{lost}) AS lost FROM {table} t) WHERE NOT lost)"
+            );
+            match key {
+                Some(_) => rows,
+                None => format!(
+                    "(SELECT *, row_number() OVER (PARTITION BY {names} ORDER BY r) AS copy, \
+                     count(*) OVER (PARTITION BY {names}) AS copies FROM {rows})"
+                ),
+            }
+        };
+        let same = (0..columns.len()).map(|at| format!("b.c{at} IS NOT DISTINCT FROM n.c{at}"));
+        let mut same: Vec<String> = same.collect();
+        if key.is_none() {
+            same.push("b.copy = n.copy AND b.copies = n.copies".to_owned());
+        }
+        let from = format!(
+            "(SELECT n, lag(n) OVER (ORDER BY b) AS last \
+             FROM (SELECT b.r AS b, n.r AS n FROM {} b JOIN {} n ON {}))",
+            rows("before", "b"),
+            rows("now", "n"),
+            same.join(" AND "),
+        );
+        let (is_other,) = self.ask("[count(*) FILTER (n < last) > 0]", &from, 14)?;
         Ok(is_other)
     }
 

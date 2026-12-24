@@ -121,11 +121,20 @@ fn has_word(sql: &str, word: &str) -> bool {
     words(&sql.to_ascii_lowercase(), word).next().is_some()
 }
 
-/// As `Query::has_order`, without a query.
+/// Whether the order of the rows counts for this step: it uses `ORDER BY`, or can pass on
+/// the order of a step that does. What makes groups or takes rows together cannot.
 pub(crate) fn has_order(project: &Project, node: &Node) -> bool {
-    let code = |node: &Node| project.remote_code.get(&node.name);
-    let mut parts = parts(project, node).into_iter().filter_map(code);
-    parts.any(|code| has_word(&code.text, "order"))
+    const TOGETHER: &[&str] = &["group", "distinct", "union", "intersect", "except"];
+    let Some(code) = project.remote_code.get(&node.name) else {
+        return false;
+    };
+    let has = |word: &&str| has_word(&code.text, word);
+    let inputs = node.inputs.iter().filter_map(|input| {
+        let mut nodes = project.nodes.iter();
+        nodes.find(|node| node.name == input.node)
+    });
+    has(&"order")
+        || !TOGETHER.iter().any(has) && inputs.into_iter().any(|node| has_order(project, node))
 }
 
 /// Every step whose SQL is a part of this one, with itself.
@@ -169,6 +178,38 @@ mod tests {
             *text.names.entry(word.to_owned()).or_default() += 1;
         }
         Ok(text)
+    }
+
+    #[test]
+    fn a_step_can_pass_on_the_order_of_another_one() {
+        let folder = tempfile::tempdir().expect("folder");
+        let write = |name: &str, text: &str| {
+            fs::write(folder.path().join(name), text).expect("write");
+        };
+        let mut manifest = "[project]\nname = \"demo\"\nformat = 1\n\
+             [connections.shop]\ntype = \"clickhouse\"\n"
+            .to_owned();
+        for (name, inputs, sql) in [
+            ("sorted", "[]", "SELECT n FROM t ORDER BY n"),
+            ("few", "[\"sorted\"]", "SELECT n FROM sorted"),
+            ("more", "[\"few\"]", "SELECT n FROM few"),
+            ("groups", "[\"few\"]", "SELECT n FROM few GROUP BY n"),
+            ("plain", "[]", "SELECT n FROM t"),
+        ] {
+            manifest += &format!(
+                "[nodes.{name}]\ncode = \"{name}.sql\"\nconnection = \"shop\"\ninputs = {inputs}\n"
+            );
+            write(&format!("{name}.sql"), sql);
+        }
+        write("cakrawala.toml", &manifest);
+        let project = project::load_reading(folder.path(), &Replaced::new(), read).expect("valid");
+        let with = project
+            .nodes
+            .iter()
+            .filter(|node| has_order(&project, node));
+        let mut with: Vec<&str> = with.map(|node| &node.name[..]).collect();
+        with.sort_unstable();
+        assert_eq!(with, ["few", "more", "sorted"]);
     }
 
     #[test]

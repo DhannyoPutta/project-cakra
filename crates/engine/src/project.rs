@@ -201,6 +201,8 @@ pub struct Code {
     pub(crate) needs_saved: bool,
     /// Whether it puts rows in order.
     pub(crate) has_order: bool,
+    /// The inputs whose order can be the one of its result.
+    pub(crate) passes_order: BTreeSet<String>,
     pub(crate) star: Option<sql::Star>,
 }
 
@@ -889,6 +891,7 @@ fn check_sql(
         reads: used,
         needs_saved: reads.needs_saved,
         has_order: reads.has_order,
+        passes_order: reads.passes_order,
         star: reads.star,
         text: code,
     })

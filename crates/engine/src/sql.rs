@@ -1,6 +1,6 @@
 //! Finds out what a SQL node reads, using DuckDB's own parser. Nothing is run.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use duckdb::Connection;
 use serde::Deserialize;
@@ -108,6 +108,9 @@ pub struct Reads {
     /// Whether it puts rows in order, also only for a part of its work. An `ORDER BY` in a
     /// function does not count.
     pub has_order: bool,
+    /// The tables whose rows can come out in the order in which they are. Those that are
+    /// put into groups first cannot.
+    pub passes_order: BTreeSet<String>,
     /// The `*` that hands on every column of some tables, if there is one.
     pub star: Option<Star>,
 }
@@ -229,7 +232,9 @@ fn read_syntax_tree(json: &str, volatile: &HashSet<String>) -> Result<Reads, Sql
     }
     collect(&tree["statements"][0], &[], &mut reads);
     find_varying(&tree["statements"][0], volatile, &mut reads.varies);
-    reads.star = star(&tree["statements"][0]["node"], &HashMap::new());
+    let query = &tree["statements"][0]["node"];
+    reads.star = star(query, &HashMap::new());
+    reads.passes_order = passes_order(query, &HashMap::new());
     Ok(reads)
 }
 
@@ -397,6 +402,70 @@ fn star(query: &Value, with: &HashMap<String, Vec<String>>) -> Option<Star> {
         }
     }
     (!tables.is_empty()).then_some(Star { tables, offset })
+}
+
+/// See `Reads::passes_order`. `with` has the same for the `WITH` names visible here.
+fn passes_order(query: &Value, with: &HashMap<String, BTreeSet<String>>) -> BTreeSet<String> {
+    let mut with = with.clone();
+    for entry in query["cte_map"]["map"].as_array().into_iter().flatten() {
+        let name = entry["key"].as_str().unwrap_or_default();
+        let found = passes_order(&entry["value"]["query_node"], &with);
+        with.insert(name.to_ascii_lowercase(), found);
+    }
+    let list = |key: &str| query[key].as_array().into_iter().flatten();
+    if list("modifiers").any(|modifier| modifier["type"] == "DISTINCT_MODIFIER") {
+        return BTreeSet::new();
+    }
+    match query["type"].as_str() {
+        Some("SELECT_NODE") => {
+            let has_groups = list("group_sets").next().is_some()
+                || query["aggregate_handling"] == "FORCE_AGGREGATES";
+            match has_groups {
+                true => BTreeSet::new(),
+                false => passed_on(&query["from_table"], &with),
+            }
+        }
+        // Without `ALL`, equal rows become one, and that is as with groups.
+        Some("SET_OPERATION_NODE")
+            if query["setop_type"] == "UNION" && query["setop_all"] == true =>
+        {
+            let children = list("children").chain([&query["left"], &query["right"]]);
+            children
+                .flat_map(|child| passes_order(child, &with))
+                .collect()
+        }
+        _ => BTreeSet::new(),
+    }
+}
+
+/// The same for what a `FROM` reads.
+fn passed_on(from: &Value, with: &HashMap<String, BTreeSet<String>>) -> BTreeSet<String> {
+    match from["type"].as_str() {
+        Some("BASE_TABLE") => {
+            let table = from["table_name"].as_str().unwrap_or_default();
+            let table = table.to_ascii_lowercase();
+            let known = with.get(&table).cloned();
+            known.unwrap_or_else(|| BTreeSet::from([table]))
+        }
+        Some("SUBQUERY") => passes_order(&from["subquery"]["node"], with),
+        Some("JOIN") => {
+            let mut found = passed_on(&from["left"], with);
+            // These only look whether the other one has the row.
+            if from["join_type"] != "SEMI" && from["join_type"] != "ANTI" {
+                found.extend(passed_on(&from["right"], with));
+            }
+            found
+        }
+        // The other way around it makes groups.
+        Some("PIVOT")
+            if from["unpivot_names"]
+                .as_array()
+                .is_some_and(|it| !it.is_empty()) =>
+        {
+            passed_on(&from["source"], with)
+        }
+        _ => BTreeSet::new(),
+    }
 }
 
 /// What a `FROM` reads: the name of each part, and the tables of which it has
@@ -876,6 +945,37 @@ mod tests {
             "DESCRIBE t",
         ] {
             parser.reads(sql).expect(sql);
+        }
+    }
+
+    #[test]
+    fn groups_pass_on_no_order() {
+        let parser = Parser::new().expect("parser");
+        for (sql, expected) in [
+            ("SELECT a FROM T WHERE a > 1 LIMIT 5", &["t"][..]),
+            ("SELECT a, sum(a) OVER () FROM t", &["t"]),
+            (
+                "SELECT * FROM t JOIN (SELECT a FROM u) USING (a)",
+                &["t", "u"],
+            ),
+            ("SELECT * FROM t SEMI JOIN u USING (a)", &["t"]),
+            ("SELECT * FROM t WHERE a IN (SELECT a FROM u)", &["t"]),
+            ("FROM t UNION ALL FROM u", &["t", "u"]),
+            ("FROM t UNPIVOT (a FOR b IN (c, d))", &["t"]),
+            ("WITH x AS (FROM t), t AS (FROM x) FROM t", &["t"]),
+            (
+                "WITH x AS (SELECT a FROM t GROUP BY a) FROM x JOIN u USING (a)",
+                &["u"],
+            ),
+            ("SELECT a FROM t GROUP BY a", &[]),
+            ("SELECT a, count(*) FROM t GROUP BY ALL", &[]),
+            ("SELECT DISTINCT a FROM t", &[]),
+            ("FROM t UNION FROM u", &[]),
+            ("FROM t EXCEPT ALL FROM u", &[]),
+            ("FROM t PIVOT (sum(a) FOR b IN (1, 2))", &[]),
+        ] {
+            let found = parser.reads(sql).expect(sql).passes_order;
+            assert_eq!(found.iter().collect::<Vec<_>>(), expected, "{sql}");
         }
     }
 
