@@ -13,7 +13,7 @@ Private for now. Before switching: a trademark search for "Cakrawala" (DJKI in I
 ### D1. DuckDB is linked in development and compiled in for releases
 Compiling DuckDB is slow, so development downloads the library. Consequence: a development binary only starts through `cargo` or `just`.
 
-Checked 22 December 2026 on Linux x64: `--features bundled` gives a binary that runs on its own with no DuckDB library. The build took 15 minutes on 6 cores, so it belongs in a release job and not in every CI run. The debug binary is 910 MB. The size of an optimised build, and reading Parquet from the bundled build, are not checked yet.
+Checked 22 December 2026 on Linux x64: `--features bundled` gives a binary that runs on its own with no DuckDB library. The build took 15 minutes on 6 cores, so it belongs in a release job and not in every CI run. The debug binary is 910 MB. An optimised build is 96 MB, took 8 minutes with 6 processors, and reads Parquet and sorts by language without the library (checked 25 December 2026). Between these two checks it did not build at all: the feature `icu` of the `duckdb` package needs DuckDB's own source folder, `bundled-icu` does not. Nothing in `just check` builds it, so build it before each release.
 
 ### D2. Our own estimator, with the `dryrun` extension as the baseline
 Preflight needs ranges, reasons and joins with ledger data. `dryrun` returns single numbers and has one maintainer.
