@@ -688,8 +688,8 @@ impl Wallet {
     /// time, because SQLite lets in only one at a time anyway. Held until the file
     /// is dropped.
     fn lock(&self) -> Result<File, Refused> {
-        // Whoever is next holds this one. Someone who asks again and again has to wait here,
-        // behind the one who came in the meantime.
+        // Whoever is next holds this one. Someone who asks again and again has to wait here too,
+        // with the same chance as the others.
         let start = Instant::now();
         let _next = self.lock_of("next", start)?;
         self.lock_of("lock", start)

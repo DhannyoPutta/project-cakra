@@ -225,13 +225,15 @@ fn asking_all_the_time_keeps_nobody_else_waiting() {
             wallet.take(&WORK, 1).expect("enough");
             turns.load(Ordering::Relaxed) - before
         };
-        // On a busy computer we can also wait for a processor. The best round says how it is
-        // without that. In turns that nobody gave us, there were more than 100 in each.
+        // Everyone looks again and again if it is their turn, so chance decides who is next: half
+        // the waits end within 2 turns, a rare one takes 15. On a busy computer we can also wait
+        // for a processor, so the best round counts. If the one who just had it could take it
+        // again at once, each round had a wait of more than 200.
         let rounds = [(); 3].map(|()| (0..20).map(|_| wait()).max());
         has_ended.store(true, Ordering::Relaxed);
         rounds.into_iter().min().flatten()
     });
-    assert!(most <= Some(8), "{most:?} turns of the others");
+    assert!(most <= Some(40), "{most:?} turns of the others");
 }
 
 #[test]
