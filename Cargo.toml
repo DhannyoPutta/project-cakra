@@ -51,7 +51,7 @@ toml_edit = "0.25"
 ureq = { version = "3.6", default-features = false, features = ["platform-verifier", "rustls-no-provider"] }
 which = "8"
 # The version that `tempfile` has anyway.
-windows-sys = { version = "0.61", features = ["Wdk_Storage_FileSystem", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Wdk_Storage_FileSystem", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_JobObjects", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

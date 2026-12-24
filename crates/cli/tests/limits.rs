@@ -8,14 +8,14 @@ mod common;
 
 use cakrawala_engine::flow::{self, End, Plan, Report};
 use cakrawala_engine::ledger::Ledger;
-use cakrawala_engine::limits::{Limits, SetBy};
+use cakrawala_engine::limits::{Limit, Limits, SetBy};
 use cakrawala_engine::programs::Checked;
 use cakrawala_engine::project;
 use cakrawala_engine::recipe::Data;
 use cakrawala_engine::run::{Context, Engine, Failure, Job};
 
 use common::{
-    Demo, ENDLESS, Ended, FREE, KEEP_GOING, NEVER_ASK, Script, approved,
+    Demo, ENDLESS, Ended, FREE, KEEP_GOING, NEVER_ASK, Script, approve, approved,
     assert_no_process, cakrawala, duck, endless, guard, lines, results, script, serve_and_count,
 };
 
@@ -439,6 +439,7 @@ fn a_result_that_is_too_large_at_the_end_is_not_kept() {
 /// limit for its memory.
 #[test]
 fn a_step_with_a_limit_for_memory_has_a_duckdb_of_its_own() {
+    let computer = of_the_computer(Some(200_000_000), Some(1));
     for (limits, times) in [
         ("limits = { time = \"1 h\" }", 1),
         ("limits = { memory = \"200 MB\" }", 2),
@@ -454,12 +455,93 @@ fn a_step_with_a_limit_for_memory_has_a_duckdb_of_its_own() {
             &[("a.sql", "FROM t")],
         );
         let before = sent.load(Ordering::Relaxed);
-        let report = run_with(&demo, &duck(), &KEEP_GOING, Limits::default());
+        let report = run_with(&demo, &duck(), &KEEP_GOING, computer);
         let is_done = |end: &End| matches!(end, End::Done(_));
         assert!(report.ends.values().all(is_done), "{:?}", report.ends);
         let sent = sent.load(Ordering::Relaxed) - before;
         assert_eq!(sent, times, "{limits}");
     }
+}
+
+/// The limits of the computer, which nobody chose.
+fn of_the_computer(memory: Option<u64>, room: Option<u64>) -> Limits {
+    let limit = |most| Limit {
+        most,
+        set_by: SetBy::Computer,
+    };
+    Limits {
+        memory: memory.map(limit),
+        room: room.map(limit),
+        ..Limits::default()
+    }
+}
+
+/// The problem of each step that went over a limit.
+fn over(report: &Report) -> Vec<(&str, &str)> {
+    let over = report.ends.iter().filter_map(|(step, end)| match end {
+        End::Over(_, went) => Some((&step[..], &went.problem.message[..])),
+        _ => None,
+    });
+    over.collect()
+}
+
+#[test]
+fn every_step_ends_when_the_disk_is_almost_full() {
+    let step = endless();
+    let demo = Demo::new(
+        &format!(
+            "[nodes.program]\n{FREE}run = [{}]\ngives = \"txt\"\n\
+             [nodes.query]\ncode = \"query.sql\"\n",
+            step.run
+        ),
+        &[step.file, ("query.sql", ENDLESS)],
+    );
+    approve(&demo);
+    // No disk has this much.
+    let limits = of_the_computer(None, Some(1_000_000_000_000_000_000));
+    let report = run_with(&demo, &duck(), &KEEP_GOING, limits);
+    let problems = over(&report);
+    assert_eq!(problems.len(), 2, "{:?}", report.ends);
+    for (_, problem) in problems {
+        let end = "less than 1 EB of the disk was free. Its unfinished result was deleted.";
+        assert!(problem.ends_with(end), "{problem}");
+    }
+    assert_eq!(results(&demo), 0);
+    assert_no_process(demo.folder.path());
+}
+
+/// A query needs no such limit: DuckDB moves to the disk what does not fit.
+#[test]
+fn only_a_program_can_take_too_much_memory_of_the_computer() {
+    let step = script(
+        "perl -e '$x = \"x\" x 400_000_000; sleep 60'\n",
+        "$x = [byte[]]::new(400000000); [Array]::Fill($x, [byte]1); Start-Sleep 60\n",
+    );
+    let demo = Demo::new(
+        &format!(
+            "[nodes.program]\nrun = [{}]\ngives = \"txt\"\n\
+             [nodes.query]\ncode = \"query.sql\"\n",
+            step.run
+        ),
+        &[
+            step.file,
+            (
+                "query.sql",
+                "SELECT count(DISTINCT hash(i)) AS n FROM range(20000000) t(i)",
+            ),
+        ],
+    );
+    approve(&demo);
+    let limits = of_the_computer(Some(300_000_000), None);
+    let report = run_with(&demo, &duck(), &KEEP_GOING, limits);
+    let problems = over(&report);
+    let [("program", problem)] = problems[..] else {
+        panic!("{:?}", report.ends);
+    };
+    let end = "it needed more than 300 MB of memory, and the computer needs the rest. \
+               Its unfinished result was deleted.";
+    assert!(problem.ends_with(end), "{problem}");
+    assert!(matches!(report.ends["query"], End::Done(_)));
 }
 
 /// Six at the same time, each far below the limit.

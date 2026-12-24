@@ -228,6 +228,7 @@ impl<'a> Progress<'a> {
                         }
                         NotRun::OverAgain(over, _) => match over.set_by() {
                             SetBy::User => "it would go over your limit again".to_owned(),
+                            SetBy::Computer => "it would need too much memory again".to_owned(),
                             SetBy::Project => "it would go over its limit again".to_owned(),
                         },
                     };

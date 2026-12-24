@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use super::{Answer, Line, Reply, Request, TOO_LONG, Weighed};
 use crate::complexity::Work;
+use crate::computer;
 use crate::disk::Scale;
 use crate::limits::{Limit, Over};
 use crate::minder;
@@ -297,6 +298,13 @@ fn too_large(job: &Job) -> Option<Over> {
     (bytes > limit.most).then_some(Over::Disk(limit))
 }
 
+/// The limit for what has to stay free on the disk, if it is no longer free.
+fn too_full(job: &Job) -> Option<Over> {
+    let limit = job.limits.room?;
+    let room = computer::room(job.output.parent()?)?;
+    (room < limit.most).then_some(Over::Room(limit))
+}
+
 /// The jobs of a request that are running, and since when.
 struct Running<'a> {
     jobs: &'a [Job],
@@ -336,7 +344,11 @@ impl<'a> Running<'a> {
             let time = limit
                 .filter(|limit| started.elapsed() > limit.most.saturating_add(GRACE))
                 .map(Over::Time);
-            let disk = || look_at_disk.then(|| too_large(job)).flatten();
+            let disk = || {
+                look_at_disk
+                    .then(|| too_large(job).or_else(|| too_full(job)))
+                    .flatten()
+            };
             Some((index, time.or_else(disk)?))
         });
         over.collect()

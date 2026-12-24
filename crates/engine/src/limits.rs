@@ -14,6 +14,8 @@ pub enum SetBy {
     /// limits of the user stricter.
     Project,
     User,
+    /// Nobody. It protects the computer, as long as the user says nothing else.
+    Computer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,6 +34,8 @@ pub struct Limits {
     /// also have files without a name, such as Python's `TemporaryFile`. Linux
     /// shows those while they are open. On macOS they do not count.
     pub disk: Option<Limit<u64>>,
+    /// Bytes of the disk that have to stay free, whoever fills it.
+    pub room: Option<Limit<u64>>,
 }
 
 impl Limits {
@@ -45,6 +49,7 @@ impl Limits {
             time: time.map(|most| Limit { most, set_by }),
             memory: memory.map(|most| Limit { most, set_by }),
             disk: disk.map(|most| Limit { most, set_by }),
+            room: None,
         }
     }
 
@@ -59,6 +64,19 @@ impl Limits {
             time: smaller(self.time, other.time),
             memory: smaller(self.memory, other.memory),
             disk: smaller(self.disk, other.disk),
+            // Only the computer has one.
+            room: self.room.or(other.room),
+        }
+    }
+
+    /// The limits for a query. DuckDB takes no more than 80% of the memory by itself, and
+    /// moves the rest to the disk. With a limit of its own, it could not share its
+    /// process with others.
+    #[must_use]
+    pub fn of_query(self) -> Self {
+        Self {
+            memory: self.memory.filter(|limit| limit.set_by != SetBy::Computer),
+            ..self
         }
     }
 }
@@ -76,6 +94,8 @@ pub enum Over {
     Time(Limit<Duration>),
     Memory(Limit<u64>),
     Disk(Limit<u64>),
+    /// Too little of the disk was free.
+    Room(Limit<u64>),
 }
 
 impl Over {
@@ -88,13 +108,15 @@ impl Over {
             Self::Time(before) => is_enough(before, limits.time),
             Self::Memory(before) => is_enough(before, limits.memory),
             Self::Disk(before) => is_enough(before, limits.disk),
+            // Another program could have filled the disk, or the user made room since.
+            Self::Room(_) => false,
         }
     }
 
     pub fn set_by(self) -> SetBy {
         match self {
             Self::Time(limit) => limit.set_by,
-            Self::Memory(limit) | Self::Disk(limit) => limit.set_by,
+            Self::Memory(limit) | Self::Disk(limit) | Self::Room(limit) => limit.set_by,
         }
     }
 }
@@ -108,6 +130,7 @@ impl fmt::Display for Over {
                 let most = time_in_words(limit.most);
                 match limit.set_by {
                     SetBy::User => write!(f, "it went over your limit of {most}."),
+                    SetBy::Computer => write!(f, "it went over the limit of {most}."),
                     SetBy::Project => write!(f, "it went over the limit of {most} in {file}."),
                 }
             }
@@ -115,6 +138,10 @@ impl fmt::Display for Over {
                 let most = size_in_words(limit.most);
                 match limit.set_by {
                     SetBy::User => write!(f, "it needed more than your limit of {most} of memory."),
+                    SetBy::Computer => write!(
+                        f,
+                        "it needed more than {most} of memory, and the computer needs the rest."
+                    ),
                     SetBy::Project => write!(
                         f,
                         "it needed more than the limit of {most} of memory in {file}."
@@ -125,11 +152,16 @@ impl fmt::Display for Over {
                 let most = size_in_words(limit.most);
                 match limit.set_by {
                     SetBy::User => write!(f, "it wrote more than your limit of {most} to disk."),
+                    SetBy::Computer => write!(f, "it wrote more than {most} to disk."),
                     SetBy::Project => write!(
                         f,
                         "it wrote more to disk than the limit of {most} in {file}."
                     ),
                 }
+            }
+            Self::Room(limit) => {
+                let most = size_in_words(limit.most);
+                write!(f, "less than {most} of the disk was free.")
             }
         }
     }
@@ -195,6 +227,14 @@ mod tests {
             (
                 time(SetBy::User, 172_800),
                 "it went over your limit of 48 h.",
+            ),
+            (
+                Over::Memory(size(SetBy::Computer)),
+                "it needed more than 4 GB of memory, and the computer needs the rest.",
+            ),
+            (
+                Over::Room(size(SetBy::Computer)),
+                "less than 4 GB of the disk was free.",
             ),
             (
                 Over::Memory(size(SetBy::User)),

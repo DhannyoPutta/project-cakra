@@ -11,6 +11,7 @@ use cakrawala_engine::approval::visible;
 use cakrawala_engine::choice::Said;
 use cakrawala_engine::command::Type;
 use cakrawala_engine::complexity::Grade;
+use cakrawala_engine::computer;
 use cakrawala_engine::database::limits::size_in_words;
 use cakrawala_engine::duck::Duck;
 use cakrawala_engine::export::{Exported, export};
@@ -219,7 +220,7 @@ fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
         store,
         engine: &engine,
         stop: &STOP,
-        limits: settings.limits(),
+        limits: settings.limits(computer::limits(folder)),
         guard: &guard,
     };
     let mut progress = Progress::new(&project, &plan);
@@ -329,6 +330,7 @@ fn before(over: Over, then: SystemTime) -> String {
         Over::Time(limit) => format!("after {}", time_in_words(limit.most)),
         Over::Memory(limit) => format!("at {} of memory", size_in_words(limit.most)),
         Over::Disk(limit) => format!("at {} on disk", size_in_words(limit.most)),
+        Over::Room(limit) => format!("with {} free on the disk", size_in_words(limit.most)),
     };
     format!("it was stopped {how} {then}, and nothing changed since.")
 }
@@ -340,6 +342,8 @@ fn more(step: &str, over: Over, folder: &Path) -> String {
         return format!("{start} change `limits` of `{step}` in cakrawala.toml");
     }
     let limit = match over {
+        Over::Room(_) => return "Make some room on the disk, and run it again.".to_owned(),
+        Over::Memory(limit) if limit.set_by == SetBy::Computer => "memory=none".to_owned(),
         Over::Time(limit) => {
             let twice = limit.most.saturating_mul(2);
             let next = [60, 600, 3600, 6 * 3600, 24 * 3600]

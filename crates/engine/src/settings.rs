@@ -30,6 +30,8 @@ pub struct Settings {
     pub ask_from: Option<Grade>,
     time: Option<Duration>,
     memory: Option<u64>,
+    /// Whether the user decided about the memory, also if it was for no limit.
+    says_memory: bool,
     disk: Option<u64>,
 }
 
@@ -39,6 +41,7 @@ impl Default for Settings {
             ask_from: Some(Grade::Extreme),
             time: None,
             memory: None,
+            says_memory: false,
             disk: None,
         }
     }
@@ -60,9 +63,13 @@ impl Settings {
         })
     }
 
-    /// The limits for each step.
-    pub fn limits(&self) -> Limits {
-        Limits::new(SetBy::User, self.time, self.memory, self.disk)
+    /// The limits for each step. Those of the computer hold where the user said nothing.
+    pub fn limits(&self, computer: Limits) -> Limits {
+        let own = Limits::new(SetBy::User, self.time, self.memory, self.disk);
+        own.stricter(Limits {
+            memory: computer.memory.filter(|_| !self.says_memory),
+            ..computer
+        })
     }
 
     /// Changes one limit for this run, such as `time=10min` or `memory=none`.
@@ -75,6 +82,7 @@ impl Settings {
             );
         }
         if limit == "none" {
+            self.says_memory |= name == "memory";
             match name {
                 "time" => self.time = None,
                 "memory" => self.memory = None,
@@ -99,7 +107,10 @@ impl Settings {
     fn set(&mut self, name: &str, text: &str) -> Result<(), String> {
         match name {
             "time" => self.time = Some(database::limits::time(text)?),
-            "memory" => self.memory = Some(database::limits::size(text)?),
+            "memory" => {
+                self.memory = Some(database::limits::size(text)?);
+                self.says_memory = true;
+            }
             _ => self.disk = Some(database::limits::size(text)?),
         }
         Ok(())
@@ -164,6 +175,7 @@ fn parse(text: &str) -> Result<Settings, Mistake> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::limits::Limit;
 
     fn read(text: &str) -> Result<Settings, String> {
         let folder = tempfile::tempdir().expect("folder");
@@ -186,11 +198,39 @@ mod tests {
             None,
             Some(5_000_000_000),
         );
-        assert_eq!(settings.limits(), limits);
+        assert_eq!(settings.limits(Limits::default()), limits);
         assert_eq!(
             read("ask_from = \"never\"").expect("settings").ask_from,
             None
         );
+    }
+
+    /// But a project does not make them larger.
+    #[test]
+    fn what_the_user_says_about_memory_wins_over_the_computer() {
+        let limit = |most, set_by| Some(Limit { most, set_by });
+        let computer = Limits {
+            memory: limit(8_000_000_000, SetBy::Computer),
+            room: limit(5_000_000_000, SetBy::Computer),
+            ..Limits::default()
+        };
+        for (text, expected) in [
+            ("", computer.memory),
+            ("limits = { time = \"1 h\" }", computer.memory),
+            (
+                "limits = { memory = \"9 GB\" }",
+                limit(9_000_000_000, SetBy::User),
+            ),
+        ] {
+            let limits = read(text).expect("settings").limits(computer);
+            assert_eq!((limits.memory, limits.room), (expected, computer.room));
+        }
+        let mut settings = Settings::default();
+        settings.set_limit("memory=none").expect("a limit");
+        assert_eq!(settings.limits(computer).memory, None);
+        let project = Limits::new(SetBy::Project, None, Some(9_000_000_000), None);
+        let limits = project.stricter(Settings::default().limits(computer));
+        assert_eq!(limits.memory, computer.memory);
     }
 
     /// Nothing runs with a mistake in there, because a limit could be missing.
@@ -230,7 +270,7 @@ mod tests {
         }
         let time = Some(Duration::from_secs(600));
         let limits = Limits::new(SetBy::User, time, None, Some(1_500_000_000));
-        assert_eq!(settings.limits(), limits);
+        assert_eq!(settings.limits(Limits::default()), limits);
         for (text, expected) in [
             ("time", "must be `time`"),
             ("time=", "must be `time`"),

@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
+use crate::computer;
 use crate::disk::Scale;
 use crate::limits::{Limit, Limits, Over};
 use crate::run::{Failure, Why};
@@ -26,6 +27,8 @@ pub(crate) struct Budget<'a> {
     /// meantime or deleted still counts.
     disk: Mutex<BTreeMap<PathBuf, u64>>,
     programs: AtomicUsize,
+    /// Where the step writes, and when to look at how full that disk is.
+    place: Option<(&'a Path, Mutex<Instant>)>,
 }
 
 impl<'a> Budget<'a> {
@@ -38,7 +41,14 @@ impl<'a> Budget<'a> {
             memory: Mutex::default(),
             disk: Mutex::default(),
             programs: AtomicUsize::new(0),
+            place: None,
         }
+    }
+
+    /// Without this, nobody looks at how full the disk is.
+    pub fn writes_to(mut self, place: &'a Path) -> Self {
+        self.place = Some((place, Mutex::new(Instant::now())));
+        self
     }
 
     pub fn without_limits(stop: &'a AtomicBool) -> Self {
@@ -54,6 +64,9 @@ impl<'a> Budget<'a> {
     pub fn check(&self) -> Result<(), Failure> {
         if let Some(limit) = self.time_is_over() {
             self.is_over(Over::Time(limit));
+        }
+        if let Some(limit) = self.disk_is_full() {
+            self.is_over(Over::Room(limit));
         }
         self.goes_on()
     }
@@ -80,6 +93,19 @@ impl<'a> Budget<'a> {
         self.time_left(limit).is_zero().then_some(limit)
     }
 
+    /// The limit, if so. Looks only from time to time.
+    fn disk_is_full(&self) -> Option<Limit<u64>> {
+        let limit = self.limits.room?;
+        let (place, next) = self.place.as_ref()?;
+        let mut next = lock(next);
+        let now = Instant::now();
+        if now < *next {
+            return None;
+        }
+        *next = now + LOOK_AT_DISK;
+        (computer::room(place)? < limit.most).then_some(limit)
+    }
+
     /// The limits for the next job of the engine.
     pub fn left(&self) -> Result<Limits, Failure> {
         self.check()?;
@@ -94,14 +120,14 @@ impl<'a> Budget<'a> {
         };
         Ok(Limits {
             time: self.limits.time.map(time),
-            memory: self.limits.memory,
             disk: self.limits.disk.map(disk),
+            ..self.limits.of_query()
         })
     }
 
-    /// The most bytes of memory for everything in the step together.
+    /// The most bytes of memory for everything in the step together, if somebody chose it.
     pub fn memory(&self) -> Option<u64> {
-        self.limits.memory.map(|limit| limit.most)
+        self.limits.of_query().memory.map(|limit| limit.most)
     }
 
     /// The engine knows only what was left for its job. People want to hear the
@@ -114,6 +140,7 @@ impl<'a> Budget<'a> {
             Over::Time(_) => self.limits.time.map(Over::Time),
             Over::Memory(_) => self.limits.memory.map(Over::Memory),
             Over::Disk(_) => self.limits.disk.map(Over::Disk),
+            Over::Room(_) => self.limits.room.map(Over::Room),
         };
         self.is_over(known.unwrap_or(over))
     }

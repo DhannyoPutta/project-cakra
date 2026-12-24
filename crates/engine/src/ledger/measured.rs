@@ -75,7 +75,11 @@ const ENDS: &[(Ended, &str)] = &[
     (Ended::Stopped, "stopped"),
 ];
 
-const SET_BY: &[(SetBy, &str)] = &[(SetBy::Project, "project"), (SetBy::User, "user")];
+const SET_BY: &[(SetBy, &str)] = &[
+    (SetBy::Project, "project"),
+    (SetBy::User, "user"),
+    (SetBy::Computer, "computer"),
+];
 
 impl Ended {
     /// One word, or such as `over memory 4000000000 user`. Times are in
@@ -85,6 +89,7 @@ impl Ended {
             Self::Over(Over::Time(limit)) => ("time", micros(limit.most), limit.set_by),
             Self::Over(Over::Memory(limit)) => ("memory", whole(limit.most), limit.set_by),
             Self::Over(Over::Disk(limit)) => ("disk", whole(limit.most), limit.set_by),
+            Self::Over(Over::Room(limit)) => ("room", whole(limit.most), limit.set_by),
             _ => {
                 let found = ENDS.iter().find(|(ended, _)| *ended == self);
                 return found.map_or("", |(_, name)| name).to_owned();
@@ -112,6 +117,7 @@ impl Ended {
             }),
             "memory" => Over::Memory(bytes),
             "disk" => Over::Disk(bytes),
+            "room" => Over::Room(bytes),
             _ => return None,
         }))
     }
@@ -528,13 +534,18 @@ mod tests {
 
     #[test]
     fn a_limit_comes_back_as_it_was() {
-        for set_by in [SetBy::Project, SetBy::User] {
+        for set_by in [SetBy::Project, SetBy::User, SetBy::Computer] {
             let bytes = Limit { most: 5, set_by };
             let time = Limit {
                 most: Duration::from_millis(1500),
                 set_by,
             };
-            for over in [Over::Time(time), Over::Memory(bytes), Over::Disk(bytes)] {
+            for over in [
+                Over::Time(time),
+                Over::Memory(bytes),
+                Over::Disk(bytes),
+                Over::Room(bytes),
+            ] {
                 let over = Ended::Over(over);
                 assert_eq!(Ended::parse(&over.to_text()), Some(over));
             }

@@ -10,6 +10,7 @@ pub mod choice;
 pub mod clear;
 pub mod command;
 pub mod complexity;
+pub mod computer;
 pub mod database;
 mod disk;
 pub mod doctor;

@@ -302,7 +302,7 @@ pub fn run(
                             now,
                             watch: Arc::clone(&watch),
                         };
-                        let limits = context.limits_of(&member.now);
+                        let limits = context.limits_of(&member.now).of_query();
                         // Only a whole process has a limit for memory or disk.
                         let files = match limits.memory.is_some() || limits.disk.is_some() {
                             true => BTreeSet::new(),
@@ -616,7 +616,10 @@ fn work_together(
 ) {
     let used = Used::default();
     let members = &group.members;
-    let budget = |member: &Member<'_>| Budget::new(context.stop, context.limits_of(&member.now));
+    let folder = context.store.root();
+    let budget = |member: &Member<'_>| {
+        Budget::new(context.stop, context.limits_of(&member.now)).writes_to(folder)
+    };
     let budgets: Vec<Budget<'_>> = members.iter().map(budget).collect();
     // The folder of a step is gone when it ends, so none of them can hold what
     // does not fit in memory.

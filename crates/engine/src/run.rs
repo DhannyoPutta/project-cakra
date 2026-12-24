@@ -295,7 +295,8 @@ pub fn node(
     sharing: usize,
     used: &Used,
 ) -> Result<Saved, Broken> {
-    let budget = Budget::new(context.stop, context.limits_of(node));
+    let limits = context.limits_of(node);
+    let budget = Budget::new(context.stop, limits).writes_to(context.store.root());
     let run = Run::new(context, node, recipes, sharing, used, &budget)?;
     let problem = |failure: Failure| run.broken(failure);
     if matches!(node.kind, Kind::Sql { .. }) {

@@ -367,6 +367,11 @@ impl Store {
         }
     }
 
+    /// On the disk that everything is written to.
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
     /// Where the Python packages with this id are, or go. Several steps can use
     /// the same ones, so there is also a file to lock, with the ending `lock`.
     pub fn packages(&self, id: &str) -> io::Result<PathBuf> {
