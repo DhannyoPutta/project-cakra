@@ -44,11 +44,21 @@ cakrawala run --limit time=10min --limit memory=4GB
 What should hold for every project goes into `settings.toml` in your own folder. That is `~/.local/share/cakrawala` on Linux, `~/Library/Application Support/cakrawala` on macOS and `%LOCALAPPDATA%\cakrawala` on Windows:
 
 ```toml
-ask_from = "heavy"      # or medium, extreme, never
-limits = { time = "2 h", memory = "8 GB", disk = "50 GB" }
+ask_from = "heavy"      # or light, medium, extreme, never
+limits = { time = "2 h", memory = "8 GB", disk = "none" }
 ```
 
-Without it there is no limit for the time. A program is stopped at 80% of your computer's memory, and any step is stopped when less than 5 GB of the disk is free.
+Without it there is no limit for the time. A program is stopped at 80% of your computer's memory, and any step is stopped when less than 5 GB of the disk is free, or half of what was free at the start if that is less.
+
+A project can set limits for one step in `cakrawala.toml`. Of these and yours, the lower one holds:
+
+```toml
+[nodes.match]
+code = "match.py"
+limits = { time = "10 min", memory = "4 GB" }
+```
+
+The time counts from when the step starts. Getting Python packages before that is not part of it. For a step in a database, the limits of its login hold too.
 
 The code of a program does not tell how heavy it is. After its first run its grade is learned from that. To know before, let it try a piece of its data. It really runs, on 1,000 rows and then on more, but no result is kept:
 

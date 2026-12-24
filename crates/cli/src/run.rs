@@ -50,12 +50,13 @@ pub struct Options {
     /// Hand out a result: to a file, or through a pipe. Runs only what it needs
     #[arg(long = "out", value_name = "NODE[=FILE]")]
     outputs: Vec<String>,
-    /// How far each step may go in this run, such as time=10min, memory=4GB or disk=none.
-    /// Without this, your settings.toml says it
+    /// Stop each step that goes over this, such as time=10min, memory=4GB or disk=none.
+    /// Counts instead of the limit in your settings.toml. A lower limit that the project
+    /// sets for a step still holds
     #[arg(long = "limit", value_name = "WHAT=MOST")]
     limits: Vec<String>,
-    /// Do not ask about steps up to this grade: medium, heavy or extreme. Allows no
-    /// project that you have not approved
+    /// Do not ask about steps up to this grade: light, medium, heavy or extreme. Allows
+    /// no project that you have not approved
     #[arg(long, value_name = "GRADE", value_parser = grade)]
     allow: Option<Grade>,
 }
