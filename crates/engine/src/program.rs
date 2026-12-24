@@ -13,7 +13,7 @@ use std::time::Duration;
 use process_wrap::std::{ChildWrapper, CommandWrap};
 
 use crate::budget::Budget;
-use crate::few::{self, Few};
+use crate::few;
 use crate::hide::Secrets;
 use crate::measure::SoFar;
 use crate::minder::Group;
@@ -226,14 +226,17 @@ impl Program<'_> {
         if let Some(cache) = self.cache {
             budget.has_already(cache)?;
         }
+        let _place = budget.place()?;
         let mut group = Group::new().map_err(could_not)?;
         let open = |path| File::open(path).map(|file| (path, file));
         let stdin = self.stdin.map(open).transpose().map_err(could_not)?;
         let mut eyes = self.eyes(stdin.as_ref());
-        let mut child = self.start(&group, stdin, budget.few()).map_err(could_not)?;
+        let mut child = self.start(&group, stdin, budget).map_err(could_not)?;
         let program = child.id();
         group.started(program);
         let family = Family::new(&group, &*child);
+        let groups = group.numbers();
+        budget.runs(&groups, true);
         let mut meter = budget.meter(&family, places.collect(), self.so_far.as_ref());
         let mut gauge = Gauge::new(&family, program, self.usage.is_some());
         let ended = wait(&mut *child, budget, &mut gauge, &mut || {
@@ -246,19 +249,22 @@ impl Program<'_> {
         if !matches!(ended, Ok(Ok(_))) {
             family.freeze();
         }
+        // Before the system can use the numbers again.
+        budget.runs(&groups, false);
         if let Some(place) = self.usage {
             let _ = place.set(match &ended {
                 Ok(Err(_)) => gauge.so_far(),
                 _ => gauge.at_the_end(),
             });
         }
-        let ended = ended.map(|ended| match ended {
-            // It can have been quicker than the looks before.
-            Ok(status) => meter.last_look_at_memory().map(|()| status),
-            Err(failure) => {
-                family.end();
-                Err(failure)
-            }
+        // Also if we lost track of it, because it is frozen.
+        if !matches!(ended, Ok(Ok(_))) {
+            family.end();
+        }
+        // It can have been quicker than the looks before.
+        let ended = ended.map(|ended| {
+            let status = ended?;
+            meter.last_look_at_memory().map(|()| status)
         });
         // What is still running now was left behind by the program. On Windows
         // this ends all of it, elsewhere the group does.
@@ -295,8 +301,9 @@ impl Program<'_> {
         &self,
         group: &Group,
         stdin: Option<(&Path, File)>,
-        few: Option<Few>,
+        budget: &Budget<'_>,
     ) -> io::Result<Box<dyn ChildWrapper>> {
+        let few = budget.few();
         let log = File::create(self.log)?;
         let stdin = stdin.map_or_else(Stdio::null, |(_, file)| file.into());
         let stdout = match self.stdout {
@@ -320,6 +327,9 @@ impl Program<'_> {
             if few.is_some() {
                 command.env(few::LIMITED, "1");
             }
+            if budget.is_paid() {
+                keep_orphans(command);
+            }
             group.add(command);
         });
         #[cfg(windows)]
@@ -331,6 +341,30 @@ impl Program<'_> {
             .wrap(process_wrap::std::CreationFlags(crate::minder::NEW_GROUP));
         few::start(few, || command.spawn(), |child| child.try_inner_child())
     }
+}
+
+/// What this program started and left alone belongs to it again. Otherwise nobody hears how
+/// long such a process worked, unless we saw it, and each can be over quickly.
+fn keep_orphans(command: &mut std::process::Command) {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+        // Without this, it runs all the same.
+        let keep = || {
+            let _ = nix::sys::prctl::set_child_subreaper(true);
+            Ok(())
+        };
+        #[expect(
+            unsafe_code,
+            reason = "Rust has no other way to do this before it starts"
+        )]
+        // SAFETY: this only asks Linux for something. It takes no lock and no memory.
+        unsafe {
+            command.pre_exec(keep);
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = command;
 }
 
 /// The passwords that programs get from us. Usually there are none.

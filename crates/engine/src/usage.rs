@@ -141,12 +141,12 @@ impl<'a> Gauge<'a> {
 #[cfg(target_os = "linux")]
 mod family {
     use std::cell::RefCell;
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::{BTreeMap, BTreeSet, HashMap};
     use std::fs;
     use std::os::unix::fs::MetadataExt;
     use std::path::Path;
     use std::process::Child;
-    use std::sync::{Mutex, PoisonError};
+    use std::sync::{Arc, Mutex, PoisonError};
     use std::time::{Duration, Instant};
 
     use nix::libc;
@@ -157,7 +157,7 @@ mod family {
 
     use super::LOOK_AT_WORK;
     use crate::disk::taken;
-    use crate::minder::Group;
+    use crate::minder::{self, Group};
 
     /// A program and everything it started. That is what is in its groups, and
     /// what those processes started, even if it left the group.
@@ -257,19 +257,9 @@ mod family {
             Some(Duration::from_millis(ticks * 1000 / TICKS))
         }
 
-        /// The same for all of it, as it was a moment ago. Many programs that run at the same
-        /// time ask for this again and again, and all look through the same list.
+        /// The same for all of it, as it was a moment ago.
         pub fn worked_lately(&self) -> Option<Duration> {
-            static LAST: Mutex<Option<(Instant, Vec<Process>)>> = Mutex::new(None);
-            let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
-            let all = match last.take() {
-                Some((at, all)) if at.elapsed() < LOOK_AT_WORK / 2 => (at, all),
-                _ => (Instant::now(), everything()),
-            };
-            let members = self.members_of(all.1.clone());
-            *last = Some(all);
-            drop(last);
-            self.worked_of(&members, None)
+            self.worked_of(&self.members_of(&Everything::lately()), None)
         }
 
         /// How long all of it waited for a turn on a processor. What came and went
@@ -299,7 +289,8 @@ mod family {
         /// The larger one of `before` and now. Also remembers who has no parent, and how
         /// long each waited for its turn.
         pub fn most_memory(&self, before: Option<u64>) -> Option<u64> {
-            let members = self.members();
+            // Many programs that run at the same time ask for this again and again.
+            let members = self.members_of(&Everything::lately());
             self.note_turns(&members);
             let ids: BTreeSet<u32> = members.iter().map(|process| process.id).collect();
             for process in &members {
@@ -356,13 +347,10 @@ mod family {
 
         /// Nothing of it goes on after this, until it is ended.
         pub fn freeze(&self) {
-            use nix::sys::signal::killpg;
             // Without looking for them first, so most stop at once.
-            for group in &self.groups {
-                let _ = killpg(Pid::from_raw(group.cast_signed()), Signal::SIGSTOP);
-            }
-            for id in self.ids() {
-                let _ = kill(Pid::from_raw(id.cast_signed()), Signal::SIGSTOP);
+            self.groups.iter().copied().for_each(minder::freeze);
+            for process in self.members_of(&Everything::lately()) {
+                let _ = kill(Pid::from_raw(process.id.cast_signed()), Signal::SIGSTOP);
             }
         }
 
@@ -379,32 +367,67 @@ mod family {
         }
 
         fn members(&self) -> Vec<Process> {
-            self.members_of(everything())
+            self.members_of(&Everything::now())
         }
 
-        fn members_of(&self, mut others: Vec<Process>) -> Vec<Process> {
-            let mut ids = BTreeSet::new();
-            let mut found = Vec::new();
-            loop {
-                let is_member = |process: &mut Process| {
-                    self.groups.contains(&process.group) || ids.contains(&process.parent)
-                };
-                let more: Vec<Process> = others.extract_if(.., is_member).collect();
-                if more.is_empty() {
-                    break;
-                }
-                ids.extend(more.iter().map(|process| process.id));
-                found.extend(more);
+        fn members_of(&self, all: &Everything) -> Vec<Process> {
+            let groups = self.groups.iter();
+            let mut found: Vec<Process> = groups.flat_map(|group| all.in_group(*group)).collect();
+            let mut ids: BTreeSet<u32> = found.iter().map(|process| process.id).collect();
+            let mut next = 0;
+            while let Some(parent) = found.get(next).map(|process| process.id) {
+                found.extend(all.started_by(parent).filter(|child| ids.insert(child.id)));
+                next += 1;
             }
             found
         }
     }
 
     /// All processes of this computer.
-    fn everything() -> Vec<Process> {
-        let entries = fs::read_dir("/proc").into_iter().flatten().flatten();
-        let number = entries.filter_map(|entry| entry.file_name().to_str()?.parse().ok());
-        number.filter_map(process).collect()
+    struct Everything {
+        /// When this was true.
+        at: Instant,
+        by_group: HashMap<u32, Vec<Process>>,
+        by_parent: HashMap<u32, Vec<Process>>,
+    }
+
+    impl Everything {
+        fn now() -> Self {
+            let entries = fs::read_dir("/proc").into_iter().flatten().flatten();
+            let number = entries.filter_map(|entry| entry.file_name().to_str()?.parse().ok());
+            let (mut by_group, mut by_parent) = (HashMap::new(), HashMap::new());
+            for one in number.filter_map(process) {
+                let group: &mut Vec<Process> = by_group.entry(one.group).or_default();
+                group.push(one);
+                let parent: &mut Vec<Process> = by_parent.entry(one.parent).or_default();
+                parent.push(one);
+            }
+            Self {
+                at: Instant::now(),
+                by_group,
+                by_parent,
+            }
+        }
+
+        /// As it was a moment ago. Many programs can run at the same time, and each has
+        /// somebody who looks at it. All of them share one list, because reading it takes
+        /// long, and longer still on a busy computer.
+        fn lately() -> Arc<Self> {
+            static LAST: Mutex<Option<Arc<Everything>>> = Mutex::new(None);
+            let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+            match &*last {
+                Some(all) if all.at.elapsed() < LOOK_AT_WORK => all.clone(),
+                _ => last.insert(Arc::new(Self::now())).clone(),
+            }
+        }
+
+        fn in_group(&self, group: u32) -> impl Iterator<Item = Process> {
+            self.by_group.get(&group).into_iter().flatten().copied()
+        }
+
+        fn started_by(&self, parent: u32) -> impl Iterator<Item = Process> {
+            self.by_parent.get(&parent).into_iter().flatten().copied()
+        }
     }
 
     /// The second number: the first is the time that it worked. Not every Linux has this.

@@ -10,6 +10,7 @@ use std::sync::{Mutex, OnceLock};
 use std::thread;
 
 use crate::command::{Command, TABLE_FORMATS, Type};
+use crate::few;
 use crate::files::{self, Belongs, Look, Tree};
 use crate::limits::Limits;
 use crate::measure::{Load, Spent};
@@ -140,9 +141,13 @@ impl Run<'_> {
         let folder = self.saved_inputs(None, draft)?;
 
         // Many programs use several cores by themselves, so leave them some.
-        let at_once = command
-            .at_once
-            .unwrap_or_else(|| thread::available_parallelism().map_or(1, usize::from) / 2);
+        let at_once = command.at_once.unwrap_or_else(|| few::all() / 2);
+        // No more programs than processors run then anyway, see `Counts::takes_place`. More
+        // threads would only keep the ones from their work that look at the programs.
+        let at_once = match self.budget.is_paid() {
+            true => at_once.min(few::all()),
+            false => at_once,
+        };
         let next = AtomicUsize::new(0);
         let ended = Mutex::new(BTreeMap::new());
         self.used.watch.has_files(items.len());

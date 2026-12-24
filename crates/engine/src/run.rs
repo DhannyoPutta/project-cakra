@@ -109,6 +109,15 @@ pub trait Counts: Sync {
     /// How many processors they may have together. `None` are all.
     fn few(&self, step: &str) -> Option<Few>;
 
+    /// Whether one more program may start now. If so, `gives_place_back` comes when it is gone.
+    fn takes_place(&self) -> bool;
+
+    fn gives_place_back(&self);
+
+    /// A program has started, or has ended. These are the numbers of its groups. If nothing
+    /// may go on, all of them are frozen, and whoever started them ends them.
+    fn runs(&self, groups: &[u32], is_running: bool);
+
     /// All that the programs of this step did so far, in bytes like `Amount::weight`.
     fn did(&self, step: &str, weight: f64);
 }

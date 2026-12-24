@@ -196,7 +196,7 @@ impl<'a> Payer<'a> {
             open: bill.open(),
             per_gb: bill.per_gb,
             sure: Mutex::default(),
-            beside: bill.beside(),
+            beside: Mutex::new(bill.beside()),
         };
         let own = Context {
             engine: &toll,
@@ -240,6 +240,8 @@ impl<'a> Payer<'a> {
         });
 
         let is_complete = report.ends.values().all(End::is_good);
+        let sure = toll.sure.into_inner();
+        let rest = bytes(sure.unwrap_or_else(PoisonError::into_inner).rest());
         let taken = toll.paid.into_inner();
         let Taken { price, refused, .. } = taken.unwrap_or_else(PoisonError::into_inner);
         let beyond = extra.taken.into_inner();
@@ -271,13 +273,14 @@ impl<'a> Payer<'a> {
         );
         let used = used.saturating_add(price.data);
         let wallet = self.wallet;
-        let noted = wallet.finish_and_release(&id, outcome, &message, Some(used), held);
-        let used = match noted {
-            Ok(()) => used,
+        let noted = wallet.finish_and_release(&id, outcome, &message, Some(used), (held, rest));
+        let (used, not_noted) = match noted {
+            Ok(used) => (used, None),
             // The end did not take anything any more.
-            Err(_) => {
+            Err(refused) => {
                 let taken = bill.price.data.saturating_add(price.data);
-                taken.saturating_add(on_the_way).saturating_add(held)
+                let taken = taken.saturating_add(on_the_way).saturating_add(held);
+                (taken, Some(refused))
             }
         };
         Ok(Paid {
@@ -288,7 +291,7 @@ impl<'a> Payer<'a> {
             report,
             ended_by,
             ended_at,
-            not_noted: noted.err(),
+            not_noted,
         })
     }
 

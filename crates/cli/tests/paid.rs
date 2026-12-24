@@ -1431,6 +1431,121 @@ fn a_program_that_does_more_than_the_last_time_does_not_pass_the_limit() {
     }
 }
 
+/// Each program has its own thread that looks at it, and there can be many.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_hundred_programs_at_once_end_before_the_data_does() {
+    // In one step, or in many that run at the same time.
+    for steps in [1, 12] {
+        let step = script("while :; do :; done\n", "");
+        let files: Vec<String> = (0..100).map(|file| format!("in/{file}.txt")).collect();
+        let mut all = vec![step.file];
+        all.extend(files.iter().map(|file| (&file[..], "x")));
+        let mut manifest = "[nodes.t]\ndata = \"in\"\n".to_owned();
+        for number in 0..steps {
+            manifest += &format!(
+                "[nodes.x{number}]\nrun = [{}, \"{number}\"]\ninputs = [\"t\"]\n\
+                 for_each = \"t\"\nat_once = 100\ngives = \"txt\"\nuses = [\"step.sh\"]\n",
+                step.run
+            );
+        }
+        let demo = Demo::new(&manifest, &all);
+        needs_for_1_gb(&demo, Duration::from_millis(500));
+        for data in [1_000_000_000, 8_000_000_000] {
+            let wallet = filled(&demo, data, HOUR);
+            let paid = pay(&demo, &wallet).expect("enough");
+            assert_eq!(paid.ended_by, Some(Refused::DataUsedUp));
+            assert_held(&wallet);
+            wallet.close().expect("open");
+        }
+    }
+}
+
+/// Only so many programs run at once as there are processors, in all steps together.
+#[test]
+fn more_programs_than_processors_all_get_their_turn() {
+    let step = script("echo ok\n", "'ok'\n");
+    let files: Vec<String> = (0..20).map(|file| format!("in/{file}.txt")).collect();
+    let mut all = vec![step.file];
+    all.extend(files.iter().map(|file| (&file[..], "x")));
+    let mut manifest = "[nodes.t]\ndata = \"in\"\n".to_owned();
+    for name in ["x", "y"] {
+        manifest += &format!(
+            "[nodes.{name}]\nrun = [{}, \"{name}\"]\ninputs = [\"t\"]\nfor_each = \"t\"\n\
+             at_once = 20\ngives = \"txt\"\nuses = [\"step.sh\"]\n",
+            step.run
+        );
+    }
+    let demo = Demo::new(&manifest, &all);
+    let wallet = filled(&demo, 1_000_000_000_000, HOUR);
+    assert_eq!(done(&paid(&demo, &wallet)), ["x", "y"]);
+}
+
+/// Linux tells the time of a process only to who waits for it. In the second script, that
+/// one is gone.
+#[cfg(target_os = "linux")]
+#[test]
+fn workers_that_lost_their_parent_are_paid_too() {
+    let work = "work() { i=0; while [ $i -lt 8000 ]; do i=$((i+1)); done; }\n\
+                for n in $(seq 80); do\n  START\ndone\nsleep 0.5\necho ok\n";
+    for allow in ["", FREE] {
+        let used = ["work & wait", "( work & )"].map(|start| {
+            let work = work.replace("START", start);
+            let demo = Demo::new(
+                &format!(
+                    "[nodes.x]\n{allow}run = [\"bash\", \"step.sh\"]\ngives = \"txt\"\n\
+                     uses = [\"step.sh\"]\n"
+                ),
+                &[("step.sh", &work)],
+            );
+            needs_for_1_gb(&demo, Duration::from_millis(500));
+            let wallet = filled(&demo, 100_000_000_000, HOUR);
+            let paid = paid(&demo, &wallet);
+            assert_eq!(done(&paid), ["x"]);
+            paid.used
+        });
+        let [known, orphans] = used;
+        assert!(orphans > known / 10 * 6, "{allow}: {orphans} of {known}");
+    }
+}
+
+/// Each run may do a little more than its price without being stopped. Many of them could do
+/// any amount of work for nothing in that way.
+#[test]
+fn what_a_run_did_beyond_its_price_is_taken_at_the_end() {
+    let demo = Demo::new(
+        "[nodes.t]\ndata = \"t.csv\"\n[nodes.x]\ncode = \"x.sql\"\ninputs = [\"t\"]\n",
+        &[("t.csv", &table(8_000)), ("x.sql", ONE_KEY)],
+    );
+    let run = |left: Option<u64>| {
+        let results = demo.folder.path().join(".cakrawala/results");
+        let _ = fs::remove_dir_all(results);
+        let wallet = filled(&demo, 1_000_000_000_000, HOUR);
+        if let Some(left) = left {
+            drain(&wallet, left);
+        }
+        let paid = paid(&demo, &wallet);
+        assert_eq!(done(&paid), ["x"]);
+        let now = state(&wallet);
+        assert_eq!(now.runs[0].data, paid.used);
+        assert!(now.data_used <= now.limits.data, "{now:?}");
+        wallet.close().expect("open");
+        paid
+    };
+    // How long this computer needs for it. The first 280 MB are never taken.
+    let short = Duration::from_millis(50);
+    needs_for_1_gb(&demo, short);
+    let took = short.mul_f64(run(None).used as f64 / 1e9 + 0.28);
+    // As if that was 600 MB, which is more than the price and too little to stop it.
+    needs_for_1_gb(&demo, took.div_f64(0.6));
+    let price = shown(&demo, &["x"]);
+    let paid = run(None);
+    assert!(paid.used > price + 100_000_000, "{} for {price}", paid.used);
+    // With less left, it takes only that.
+    assert_eq!(run(Some(price)).used, price);
+    assert_eq!(run(Some(price + 1000)).used, price + 1000);
+}
+
 /// Only the wallet takes processors from a program for good. Cakrawala can also have fewer
 /// than there are, for example in a container.
 #[cfg(target_os = "linux")]

@@ -9,12 +9,13 @@
 //! example a program that starts thousands of others or a computer with a very busy disk. A
 //! small wallet sets less aside. And macOS cannot give a program fewer processors.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use crate::few::{self, Few};
+use crate::minder;
 use crate::paid::bytes;
 use crate::preflight;
 use crate::run::Counts;
@@ -74,6 +75,10 @@ pub(crate) struct Beyond {
     /// A step that will soon do more than anyone knew, so that something has to be set
     /// aside. The thread in `pay_all` asks for it, and only once.
     wants: Option<String>,
+    /// The groups of the programs that run now.
+    groups: BTreeSet<u32>,
+    /// How many programs run now, or are about to start.
+    programs: usize,
     has_asked: bool,
     /// What is set aside, and the processors that this pays for.
     held: Option<(Held, Few)>,
@@ -161,7 +166,11 @@ impl Extra<'_> {
         let mut taken = self.lock();
         match answer {
             Ok((held, left)) => {
-                taken.held = Some(with_few(held));
+                match &mut taken.held {
+                    // Someone else was faster. All of it comes back at the end.
+                    Some((before, _)) => before.data = before.data.saturating_add(held.data),
+                    none => *none = Some(with_few(held)),
+                }
                 taken.left = left;
             }
             // Then it has to stay within that.
@@ -249,6 +258,8 @@ impl Extra<'_> {
 
     fn end_for(&self, taken: &mut Beyond, step: &str, refused: Refused) {
         if taken.refused.is_none() {
+            // Each has a thread that sees this too, but with many of them that takes a while.
+            taken.groups.iter().copied().for_each(minder::freeze);
             let refused = (self.end)(refused);
             taken.refused = refused.map(|refused| (step.to_owned(), refused));
         }
@@ -307,6 +318,34 @@ impl Counts for Extra<'_> {
             let before = taken.steps.get(step).copied().unwrap_or(0);
             add(&mut taken.steps, step, all.saturating_sub(before))
         });
+    }
+
+    fn runs(&self, groups: &[u32], is_running: bool) {
+        let mut taken = self.lock();
+        for group in groups {
+            match is_running {
+                true => taken.groups.insert(*group),
+                false => taken.groups.remove(group),
+            };
+        }
+        // It started a moment too late.
+        if is_running && taken.refused.is_some() {
+            groups.iter().copied().for_each(minder::freeze);
+        }
+    }
+
+    /// More programs than processors do not get more done when they compute, but each has to
+    /// be looked at all the time, and with too many of them that comes too late.
+    fn takes_place(&self) -> bool {
+        let mut taken = self.lock();
+        let is_free = taken.programs < few::all();
+        taken.programs += usize::from(is_free);
+        is_free
+    }
+
+    fn gives_place_back(&self) {
+        let mut taken = self.lock();
+        taken.programs = taken.programs.saturating_sub(1);
     }
 
     /// Without room for that, the run ends here.

@@ -543,19 +543,22 @@ impl Wallet {
         message: &str,
         data: Option<u64>,
     ) -> Result<(), Refused> {
-        self.finish_and_release(run, outcome, message, data, 0)
+        let nothing = (0, 0);
+        self.finish_and_release(run, outcome, message, data, nothing)
+            .map(|_| ())
     }
 
-    /// The same, for a run that has set this much aside.
+    /// The same, for a run that has set `held` aside. Also takes `rest`, as far as there is
+    /// something left. Returns what the run took in the end.
     pub(crate) fn finish_and_release(
         &self,
         run: &RunId,
         outcome: Outcome,
         message: &str,
         data: Option<u64>,
-        held: u64,
-    ) -> Result<(), Refused> {
-        self.change(|change, _| {
+        (held, rest): (u64, u64),
+    ) -> Result<u64, Refused> {
+        self.change(|change, now| {
             let Running {
                 number,
                 wallet,
@@ -564,13 +567,20 @@ impl Wallet {
             } = running(change, run)?;
             let used = data.map_or(0, |data| i64::try_from(data).unwrap_or(i64::MAX));
             let used = used.max(taken.saturating_sub_unsigned(held).max(0));
+            // Only from the wallet that it was paid from.
+            let left = match wallet == now.number {
+                true => now.data_left().saturating_add(taken).saturating_sub(used),
+                false => 0,
+            };
+            let rest = i64::try_from(rest).unwrap_or(i64::MAX).min(left.max(0));
+            let used = used.saturating_add(rest);
             add(change, "data_used", wallet, wallet_used, used - taken)?;
             change
                 .execute(
                     "UPDATE runs SET data = ?, ended = ?, message = ? WHERE number = ?",
                     params![used, word(Ended::Run(outcome)), cut(message), number],
                 )
-                .map(|_| ())
+                .map(|_| used.unsigned_abs())
                 .map_err(refused)
         })
     }

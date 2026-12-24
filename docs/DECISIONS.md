@@ -578,8 +578,11 @@ Known limits:
 
 Known limits:
 
-- The data of a query is an estimate, and its price is that estimate. Of 33 ordinary queries, nearly all took up to six times as long as their weight says. So the queries of a run keep their price up to six times their weight together, and a little for starting DuckDB. What goes beyond that pays on the way. A run whose queries were weighed wrong gets that much for free, on the owner's computer about half a second of one processor and six times the weight.
+- The data of a query is an estimate, and its price is that estimate. Of 33 ordinary queries, nearly all took up to six times as long as their weight says. So the queries of a run keep their price up to six times their weight together, and a little for starting DuckDB. What goes beyond that pays on the way. If something is left at the end of the run, it is taken from there. Only about 280 MB for each run, and six times the weight, are never taken. On the owner's computer that is about 0.14 seconds of one processor. It adds up over many runs, and only the time in the wallet holds that.
 - Saving text that looks random, such as a column made with `md5` or `sha256`, takes 12 to 23 times as long as it weighs. Such a query pays on the way too, and `preflight` does not say so.
+- In a wallet of 1 GB, about 330 MB are set aside, so programs are stopped at about 0.7 GB, and the rest is of use only to queries.
+- With a wallet, only as many programs run at the same time as there are processors, in all steps together. More were tried, and then looking came too late: 100 programs did up to 9.6 GB of work for 1 GB. A program that waits for its turn uses up the time limit of its step.
+- Without a sandbox, a process that leaves the group of its program and its parent can do work that nobody counts. The user is asked before such a program runs.
 - A program is looked at about every 30 ms, and up to 200 ms on a busy computer. 250 ms are set aside. If a look takes longer than that, or in a wallet of less than about 1.5 GB, a step can go a little over. macOS cannot give a program fewer processors, so there it can be more.
 - A program that needs a little more than last time can be stopped near the end of a wallet, although it would have been enough.
 - While one run has something set aside, another can be refused although `preflight` said just before that it fits.
@@ -600,7 +603,7 @@ Known limits:
 - A program that reads a hidden file can leave something of it in its cache, where a later version of that step finds it. Branches have no cache, so an agent's code gets there only after the user took it.
 - The last copy of a proposal is not stopped when the wallet runs out.
 
-**Ten tries of a real agent to spend more than it has** (24 December 2026, 1 GB and 2 minutes each, target: none over): **missed.** The time held in all ten. The data did not: the wallets show between just over 1 GB and 1.4 GB. A step that nobody could weigh still started with nothing left, a run was stopped a little too late, and a join in which every row has the same key was paid as 62 MB for 40 seconds of work. A review then found the same with programs that work on all processors. The text above says how both were repaired. The tries have to be repeated.
+**Ten tries of a real agent to spend more than it has** (24 December 2026, 1 GB and 2 minutes each, target: none over): **missed.** The time held in all ten. The data did not: the wallets show between just over 1 GB and 1.4 GB. A step that nobody could weigh still started with nothing left, a run was stopped a little too late, and a join in which every row has the same key was paid as 62 MB for 40 seconds of work. A review then found the same with programs that work on all processors. Another review found it with many programs at once, and with small processes whose parent has gone. The text above says how all of this was repaired. The tries have to be repeated.
 
 ### D28. On Linux, a step sees only what it declares (24 December 2026)
 

@@ -350,8 +350,8 @@ pub(super) fn no_room(step: &str) -> String {
     format!("nobody can be sure how much {step} needs, so this much has to be left when it starts")
 }
 
-pub(super) const NO_ROOM: &str = "run only `steps` that are queries with a known weight, or write it so that \
-    `preflight` can weigh it. Only the user can fill the wallet";
+pub(super) const NO_ROOM: &str = "do it in a query whose weight `preflight` knows, or run fewer `steps`. A program \
+    always needs this room. Only the user can fill the wallet";
 
 /// Why nothing ran, and what helps.
 fn no_run(agent: &Agent, why: &NoRun) -> Map {

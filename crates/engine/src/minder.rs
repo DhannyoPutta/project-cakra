@@ -92,8 +92,7 @@ impl Group {
         let _ = command;
     }
 
-    /// The numbers of the groups that the program can be in.
-    #[cfg(unix)]
+    /// The numbers of the groups that the program can be in. None on Windows.
     pub fn numbers(&self) -> Vec<u32> {
         let holder = self.holder.as_ref().map(Child::id);
         holder.into_iter().chain(self.program).collect()
@@ -157,13 +156,26 @@ fn is_there(group: i32) -> bool {
 }
 
 fn end(group: i32) {
+    tell_all(group, true);
+}
+
+/// Nothing in this group goes on after that, until it is ended.
+pub(crate) fn freeze(group: u32) {
+    tell_all(group.cast_signed(), false);
+}
+
+fn tell_all(group: i32, ends: bool) {
     #[cfg(unix)]
     {
         use nix::sys::signal::{Signal, killpg};
-        let _ = killpg(nix::unistd::Pid::from_raw(group), Signal::SIGKILL);
+        let signal = match ends {
+            true => Signal::SIGKILL,
+            false => Signal::SIGSTOP,
+        };
+        let _ = killpg(nix::unistd::Pid::from_raw(group), signal);
     }
     #[cfg(not(unix))]
-    let _ = group;
+    let _ = (group, ends);
 }
 
 /// Without a minder everything still works, so nothing here is an error.

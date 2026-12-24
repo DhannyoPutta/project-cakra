@@ -75,6 +75,17 @@ impl<'a> Account<'a> {
     }
 }
 
+/// Of one program among those that run at the same time.
+pub(crate) struct Place<'a>(Option<&'a dyn Counts>);
+
+impl Drop for Place<'_> {
+    fn drop(&mut self) {
+        if let Some(counts) = self.0 {
+            counts.gives_place_back();
+        }
+    }
+}
+
 impl<'a> Budget<'a> {
     pub fn new(stop: &'a AtomicBool, limits: Limits) -> Self {
         Self {
@@ -100,6 +111,34 @@ impl<'a> Budget<'a> {
     pub fn few(&self) -> Option<Few> {
         let account = self.account.as_ref()?;
         account.counts.few(&account.step)
+    }
+
+    /// Waits until one more program may start. If someone pays for them, only so many of them
+    /// run at the same time in all steps together.
+    pub fn place(&self) -> Result<Place<'_>, Failure> {
+        let counts = self.account.as_ref().map(|account| account.counts);
+        while let Some(counts) = counts
+            && !counts.takes_place()
+        {
+            self.check()?;
+            thread::sleep(LOOK_AT_WORK);
+        }
+        let place = Place(counts);
+        // Often it is free because the run has just ended.
+        self.goes_on()?;
+        Ok(place)
+    }
+
+    /// Whether someone pays for what the programs of the step do.
+    pub fn is_paid(&self) -> bool {
+        self.account.is_some()
+    }
+
+    /// See `Counts::runs`.
+    pub fn runs(&self, groups: &[u32], is_running: bool) {
+        if let Some(account) = &self.account {
+            account.counts.runs(groups, is_running);
+        }
     }
 
     /// Counts a program that has ended, as it was measured then.

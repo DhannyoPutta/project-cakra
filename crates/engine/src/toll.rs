@@ -28,6 +28,10 @@ const ROUGH: f64 = 6.0;
 /// programs on all processors, small queries needed up to 700e6 beyond their weight.
 const FREE: (f64, f64) = (800e6, 80e6);
 
+/// How much of `FREE` is never taken. Small queries need this much on a computer with
+/// nothing else to do.
+const START: (f64, f64) = (200e6, 80e6);
+
 /// Stands between a paid run and its engine. A run without a wallet has none.
 pub(crate) struct Toll<'a> {
     pub project: &'a Project,
@@ -46,7 +50,8 @@ pub(crate) struct Toll<'a> {
     pub per_gb: Option<Duration>,
     pub sure: Mutex<Sure>,
     /// What we do ourselves for a program that is in its price, see `Work::beside`.
-    pub beside: BTreeMap<String, f64>,
+    /// Each is taken out by the first job for it, because it is all of them together.
+    pub beside: Mutex<BTreeMap<String, f64>>,
 }
 
 /// The queries of a run of which the whole weight was known, all together.
@@ -61,6 +66,14 @@ pub(crate) struct Sure {
 }
 
 impl Sure {
+    /// What they did beyond their price that is not owed. That is no reason to end a run,
+    /// but it is taken at the end, as far as there is something left. Otherwise many small
+    /// runs could do any amount of work for nothing.
+    pub fn rest(&self) -> f64 {
+        let most = START.0 + START.1 * self.count + ROUGH * self.paid;
+        (self.did - self.owed - most).max(0.0)
+    }
+
     /// How much they may do for their price.
     fn most(&self) -> f64 {
         FREE.0 + FREE.1 * self.count + ROUGH * self.paid
@@ -91,8 +104,9 @@ impl Toll<'_> {
         let inside = job.steps.iter().map(|step| &step.name);
         let mut all = Weighed::default();
         if let (None, Some(step)) = (&job.step, &job.helps) {
+            let mut beside = self.beside.lock().unwrap_or_else(PoisonError::into_inner);
             return Weighed {
-                weight: self.beside.get(step).copied().unwrap_or(0.0),
+                weight: beside.remove(step).unwrap_or(0.0),
                 is_open: self.open.contains(step),
             };
         }
