@@ -949,10 +949,11 @@ fn a_file_is_replaced_whole_and_never_while_the_branch_runs() {
         &[("tools/n.sh", "exit 1\n")],
     );
     let file = demo.folder.path().join("tools/n.sh");
-    let mut rights = fs::metadata(&file).expect("there").permissions();
     #[cfg(unix)]
-    std::os::unix::fs::PermissionsExt::set_mode(&mut rights, 0o755);
-    fs::set_permissions(&file, rights).expect("rights");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).expect("rights");
+    }
     let rights = fs::metadata(&file).expect("there").permissions();
     let branch = start(&demo, "a");
     let copy = branch.folder().join("tools/n.sh");

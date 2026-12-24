@@ -6,7 +6,9 @@ mod common;
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 
 use cakrawala_engine::branch::Branch;
 use cakrawala_engine::flow::Plan;
@@ -19,9 +21,10 @@ use cakrawala_engine::recipe::Data;
 use cakrawala_engine::run::Context;
 use cakrawala_engine::wallet::Ended;
 use common::agent::{
-    BEFORE, Client, FAST, NEWEST, PROJECT, SLOW, endless, fill, is_free_soon, mentions, step, taxi,
-    text, wallet,
+    BEFORE, Client, FAST, NEWEST, PROJECT, SLOW, fill, mentions, step, taxi, text, wallet,
 };
+#[cfg(unix)]
+use common::agent::{endless, is_free_soon};
 use common::{
     Demo, FREE, KEEP_GOING, approve, assert_no_process, checked, command, duck, guard, read,
     script, serve_and_count,
@@ -723,7 +726,7 @@ fn look_shows_a_file_of_a_branch_and_no_other() {
     std::fs::write(folder.join(".env"), "password=hunter2\n").expect("write");
     std::fs::write(folder.join("binary"), [0xff, 0xfe]).expect("write");
     let complete = secret.to_str().expect("text").to_owned();
-    let mut refused = vec![
+    let refused = [
         "../../../cakrawala.toml",
         &complete,
         ".env",
@@ -736,13 +739,15 @@ fn look_shows_a_file_of_a_branch_and_no_other() {
         "",
     ];
     #[cfg(unix)]
-    {
+    let links = {
         use std::os::unix::fs::symlink;
         symlink(&secret, folder.join("nodes/link.sql")).expect("link");
         symlink(outside.path(), folder.join("linked")).expect("link");
-        refused.extend(["nodes/link.sql", "linked/secret.txt"]);
-    }
-    for path in refused {
+        ["nodes/link.sql", "linked/secret.txt"]
+    };
+    #[cfg(not(unix))]
+    let links = [""; 0];
+    for path in refused.into_iter().chain(links) {
         let answer = client.refused("look", file(path));
         assert!(answer["problem"].is_string() && answer["do"].is_string());
         assert!(!answer.to_string().contains("hunter2"), "{answer}");

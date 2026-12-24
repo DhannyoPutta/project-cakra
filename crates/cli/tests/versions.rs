@@ -4,7 +4,9 @@ use std::fs;
 use std::path::Path;
 use std::sync::Barrier;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 
 use cakrawala_engine::branch::Branch;
 use cakrawala_engine::flow::{self, End, Event, Plan, Report};
@@ -20,7 +22,9 @@ use cakrawala_engine::wallet::{self, Wallet};
 
 mod common;
 
-use common::{Demo, FREE, KEEP_GOING, Script, approved, duck, guard, only, script};
+#[cfg(target_os = "linux")]
+use common::only;
+use common::{Demo, FREE, KEEP_GOING, Script, approved, duck, guard, script};
 
 /// A program with one of everything that counts for its version. `{a}` is its data.
 fn demo() -> Demo {
@@ -134,6 +138,7 @@ fn run_with(
 }
 
 /// What a step gave in this run, as text.
+#[cfg(target_os = "linux")]
 fn text_of(branch: &Branch, report: &Report, step: &str) -> String {
     let recipe = report.recipes.get(step).and_then(|it| it.as_ref().ok());
     let key = recipe.unwrap_or_else(|| panic!("{:?}", report.ends)).key();

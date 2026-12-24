@@ -7,9 +7,9 @@ use std::time::{Duration, Instant};
 
 mod common;
 
-use common::{
-    Demo, FREE, Script, cakrawala, duck, keys, lines, only, read, results, rows, script, try_node,
-};
+use common::{Demo, FREE, Script, duck, keys, only, read, results, rows, script, try_node};
+#[cfg(unix)]
+use common::{cakrawala, lines};
 
 fn text(demo: &Demo) -> String {
     let saved = demo.run(&duck()).expect("it runs");

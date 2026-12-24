@@ -5,12 +5,13 @@ mod common;
 
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
 use cakrawala_engine::branch::Branch;
 use cakrawala_engine::wallet::PastRun;
-use common::agent::{
-    BEFORE, Client, FAST, NEWEST, fill, is_free_soon, mentions, step, taxi, text, wallet,
-};
-use common::{Demo, FREE, approve, assert_no_process, endless as endless_program, read, script};
+use common::agent::{BEFORE, Client, FAST, NEWEST, fill, mentions, step, taxi, text, wallet};
+use common::{Demo, FREE, approve, assert_no_process, read, script};
+#[cfg(unix)]
+use common::{agent::is_free_soon, endless as endless_program};
 use serde_json::{Value, json};
 
 /// Never ends, and reads what it says it reads.

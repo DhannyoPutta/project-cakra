@@ -3,6 +3,7 @@
 mod common;
 
 use std::fs;
+#[cfg(unix)]
 use std::path::{Path, PathBuf};
 
 use common::agent::{Client, NEWEST, mentions, taxi};
@@ -78,11 +79,13 @@ fn in_project(demo: &Demo, name: &str) -> String {
     read(&demo.folder.path().join(name))
 }
 
+#[cfg(unix)]
 fn before(demo: &Demo) -> PathBuf {
     demo.folder.path().join(".cakrawala/before/faster")
 }
 
 /// Everything in a folder, as names and texts.
+#[cfg(unix)]
 fn files(folder: &Path) -> Vec<(String, String)> {
     let mut found = Vec::new();
     let mut open = vec![folder.to_owned()];
