@@ -80,15 +80,18 @@ impl Steps<'_> {
     /// the same too, and what can stop it. `None` if part of it could not be read.
     pub fn id(&self, node: &Node) -> Option<String> {
         let version = self.versions.get(&node.name[..])?;
-        if !may_do_more(node) {
-            return Some(version.id.clone());
-        }
+        let command = match &node.kind {
+            Kind::Command(command) if may_do_more(node) => command,
+            _ => return Some(version.id.clone()),
+        };
         let mut feeds = BTreeMap::new();
         for name in before(self.project, node) {
             feeds.insert(name, self.describe(name)?);
         }
         let all = json!({
             "program": version.id,
+            "gives": command.gives,
+            "for each": command.for_each,
             "inputs": wires(node),
             "after": waits(node),
             "feeds": feeds,

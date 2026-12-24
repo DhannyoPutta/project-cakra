@@ -51,12 +51,19 @@ pub struct Program {
     pub allow: Vec<String>,
     /// Every file that it names.
     pub files: Vec<Shown>,
-    /// Whether the project has the very same program, so that only the data it gets or
-    /// what it waits for is different.
+    /// Whether the project has the very same program, so that only the data it gets, what
+    /// it gives or what it waits for is different.
     pub only_data: bool,
     /// What it gets, if it has anything in `allow`. That counts for the yes too, because
     /// such a program can take it out of the project.
     pub inputs: Vec<Wire>,
+    /// The input that is a folder, if it runs once for each visible file in there.
+    /// Otherwise it gets the whole folder. This and what it gives count in the same way.
+    pub for_each: Option<String>,
+    pub is_other_for_each: bool,
+    /// The name and type of each result.
+    pub gives: Vec<(String, String)>,
+    pub is_other_gives: bool,
     /// What it waits for, and what it does not wait for any more. That counts in the same
     /// way, because it can stop the program before anything gets out.
     pub after: Vec<Wait>,
@@ -368,7 +375,7 @@ impl Programs {
                 let (command, files, packages) = seen.remove(&node.name[..])?;
                 let mut program = Program::new(node, command, files, packages);
                 program.in_sandbox = in_sandbox.contains(&node.name[..]);
-                program.compare(node, &here, &own);
+                program.compare(node, command, &here, &own);
                 Some(program)
             });
             let programs: Vec<Program> = programs.collect();
@@ -437,6 +444,7 @@ impl Program {
             std::slice::from_ref(&python.code)
         });
         let settings = command.settings.iter();
+        let gives = command.gives.iter();
         Self {
             step: node.name.clone(),
             is_new: true,
@@ -451,13 +459,19 @@ impl Program {
             files,
             only_data: false,
             inputs: Vec::new(),
+            for_each: command.for_each.clone(),
+            is_other_for_each: false,
+            gives: gives
+                .map(|(name, kind)| (name.clone(), kind.clone().into()))
+                .collect(),
+            is_other_gives: false,
             after: Vec::new(),
             feeds: Vec::new(),
         }
     }
 
     /// Says what is not as in the project.
-    fn compare(&mut self, node: &Node, here: &Steps<'_>, own: &Steps<'_>) {
+    fn compare(&mut self, node: &Node, command: &Command, here: &Steps<'_>, own: &Steps<'_>) {
         let own_node = feeds::find(own.project, &node.name);
         self.is_new = own_node.is_none();
         let id = |steps: &Steps<'_>| {
@@ -468,6 +482,12 @@ impl Program {
         if !feeds::may_do_more(node) {
             return;
         }
+        let own_command = own_node.and_then(|node| match &node.kind {
+            Kind::Command(command) => Some(command),
+            _ => None,
+        });
+        self.is_other_for_each = own_command.is_none_or(|own| own.for_each != command.for_each);
+        self.is_other_gives = own_command.is_none_or(|own| own.gives != command.gives);
         let own_wires = own_node.map(feeds::wires).unwrap_or_default();
         let wires = feeds::wires(node).into_iter();
         self.inputs = wires

@@ -923,6 +923,43 @@ fn what_a_step_with_allow_waits_for_counts_too() {
     }
 }
 
+/// Without `for_each`, a program gets the whole folder, also the hidden files in it.
+#[test]
+fn how_a_step_with_allow_gets_a_folder_and_what_it_gives_counts_too() {
+    let step = script("echo x", "'x'");
+    let nodes = format!(
+        "[nodes.docs]\ndata = \"docs\"\n\
+         [nodes.up]\n{FREE}run = [{}, \"{{docs}}\"]\ninputs = [\"docs\"]\nfor_each = \"docs\"\ngives = \"txt\"\n",
+        step.run
+    );
+    let files = [step.file, ("docs/a.txt", "a"), ("docs/.env", "decoy=1")];
+    let demo = Demo::new(&nodes, &files);
+    let branch = start(&demo, "b");
+    let project = "cakrawala.toml";
+    let gives = |kind: &str| vec![("output".to_owned(), kind.to_owned())];
+
+    edit(&branch, project, "for_each = \"docs\"\n", "");
+    let program = shown(&demo, &branch);
+    assert_eq!((program.for_each, program.is_other_for_each), (None, true));
+    assert_eq!(
+        (program.gives, program.is_other_gives),
+        (gives("txt"), false)
+    );
+    assert!(program.only_data);
+    allow(&demo, &branch);
+
+    edit(&branch, project, "gives", "for_each = \"docs\"\ngives");
+    assert_eq!(asks(&demo, &branch), [""; 0]);
+    edit(&branch, project, "\"txt\"", "\"csv\"");
+    let program = shown(&demo, &branch);
+    let each = Some("docs".to_owned());
+    assert_eq!((program.for_each, program.is_other_for_each), (each, false));
+    assert_eq!(
+        (program.gives, program.is_other_gives),
+        (gives("csv"), true)
+    );
+}
+
 /// A computer without a sandbox asks about each program, and not about its data.
 #[test]
 fn without_allow_only_the_program_counts() {
@@ -934,6 +971,7 @@ fn without_allow_only_the_program_counts() {
     edit(&branch, "report.sql", "km", "km + 1 AS km");
     edit(&branch, "other.sql", "km", "km + 1 AS km");
     edit(&branch, "cakrawala.toml", "after = [\"other\"]\n", "");
+    edit(&branch, "cakrawala.toml", "\"txt\"", "\"csv\"");
     let guard = no_sandbox(&demo);
     let question = look(demo.home.path(), &branch, &guard);
     assert_eq!(names(question.as_ref()), [""; 0]);
