@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 use cakrawala_engine::Problem;
 use cakrawala_engine::approval::visible;
 use cakrawala_engine::progress::{Count, Of};
-use console::{Style, StyledObject};
+use console::{Style, StyledObject, Term};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime};
 
@@ -54,6 +54,17 @@ impl To {
 
     pub fn bold<T>(self, text: T) -> StyledObject<T> {
         self.style().bold().apply_to(text)
+    }
+
+    /// How many characters fit in a line.
+    pub fn width(self) -> usize {
+        let term = match self {
+            Self::Output => Term::stdout(),
+            Self::Errors => Term::stderr(),
+        };
+        // Some terminals say that they have no width at all.
+        let width = term.size_checked().map(|(_, columns)| usize::from(columns));
+        width.filter(|width| *width > 0).unwrap_or(100)
     }
 
     fn has_colours(self) -> bool {

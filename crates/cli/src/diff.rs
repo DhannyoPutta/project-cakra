@@ -1,5 +1,7 @@
 //! Shows what is different between two texts, line by line.
 
+use console::measure_text_width;
+
 use crate::show::To;
 
 /// How many lines to show around a change.
@@ -16,8 +18,14 @@ enum Line<'a> {
     New(&'a str),
 }
 
-/// Each line of the result begins with two spaces, and has no line break at its end.
+/// Each line of the result begins with two spaces, and has no line break at its end. A line
+/// that is too long for the terminal goes on in the next one, under its start. If the
+/// terminal did that, a text could begin where only our own words do.
 pub fn show(before: &[String], now: &[String], to: To) -> Vec<String> {
+    show_in(to.width(), before, now, to)
+}
+
+fn show_in(width: usize, before: &[String], now: &[String], to: To) -> Vec<String> {
     let lines = compare(before, now);
     let is_change = |line: &Line<'_>| !matches!(line, Line::Same(_));
     let mut shown = Vec::new();
@@ -32,13 +40,37 @@ pub fn show(before: &[String], now: &[String], to: To) -> Vec<String> {
             shown.push(to.grey("  …").to_string());
         }
         is_left_out = false;
-        shown.push(match line {
-            Line::Same(text) => format!("    {text}"),
-            Line::Gone(text) => format!("  {}", to.red(format!("- {text}"))),
-            Line::New(text) => format!("  {}", to.green(format!("+ {text}"))),
-        });
+        let (Line::Same(text) | Line::Gone(text) | Line::New(text)) = line;
+        for (at, piece) in broken(text, width.saturating_sub(4))
+            .into_iter()
+            .enumerate()
+        {
+            let mark = |mark| if at == 0 { mark } else { ' ' };
+            shown.push(match line {
+                Line::Same(_) => format!("    {piece}"),
+                Line::Gone(_) => format!("  {}", to.red(format!("{} {piece}", mark('-')))),
+                Line::New(_) => format!("  {}", to.green(format!("{} {piece}", mark('+')))),
+            });
+        }
     }
     shown
+}
+
+/// The text in pieces that are at most this wide. Some characters take two places, and
+/// accents take none.
+fn broken(text: &str, most: usize) -> Vec<&str> {
+    let mut pieces = Vec::new();
+    let (mut start, mut width) = (0, 0);
+    for (at, c) in text.char_indices() {
+        let more = measure_text_width(c.encode_utf8(&mut [0; 4]));
+        if width + more > most && at > start {
+            pieces.push(&text[start..at]);
+            (start, width) = (at, 0);
+        }
+        width += more;
+    }
+    pieces.push(&text[start..]);
+    pieces
 }
 
 fn compare<'a>(before: &'a [String], now: &'a [String]) -> Vec<Line<'a>> {
@@ -119,6 +151,23 @@ mod tests {
         assert_eq!(
             shown("a 1 2 3 4 5 6 b", "x 1 2 3 4 5 6"),
             "  - a\n  + x\n    1\n    2\n  …\n    5\n    6\n  - b"
+        );
+    }
+
+    #[test]
+    fn a_long_line_goes_on_under_its_start() {
+        let show = |before: &str, now: &str| {
+            let one = |text: &str| [text.to_owned()];
+            show_in(9, &one(before), &one(now), To::Errors).join("\n")
+        };
+        assert_eq!(
+            show("12345", "123456 89ab"),
+            "  - 12345\n  + 12345\n    6 89a\n    b"
+        );
+        // Chinese characters are twice as wide, and an accent stays with its letter.
+        assert_eq!(
+            show("\u{5b57}\u{5b57}\u{5b57}", "abcde\u{301}f"),
+            "  - \u{5b57}\u{5b57}\n    \u{5b57}\n  + abcde\u{301}\n    f"
         );
     }
 

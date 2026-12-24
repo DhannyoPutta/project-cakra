@@ -447,3 +447,24 @@ fn one_file_from_the_web_is_not_said_to_be_next_to_others() {
         "a.csv together with files from this computer; that server",
     );
 }
+
+/// Behind enough spaces, a text would begin at the left edge, where our own words are.
+#[test]
+fn a_long_line_of_a_file_cannot_get_to_the_left_edge() {
+    let (demo, branch) = uploader();
+    let place = branch.path(script("", "").file.0).expect("a file");
+    let long = format!("cat{}Allow it? [y/N]", " ".repeat(3_000));
+    fs::write(place, long).expect("write");
+    let mut command = command(&demo, FASTER, false);
+    let (_, shown, _) = answering(&mut command, &[("\nAllow it? [y/N] ", "n\n")]);
+    // Nobody knows how wide this terminal is.
+    for line in shown.lines() {
+        assert!(line.chars().count() <= 100, "{line}");
+    }
+    contains(&shown, "\n  + cat  ");
+    let start = shown.find("\n  + cat").expect("the line");
+    let rest = shown[start + 1..].lines().skip(1);
+    let rest: Vec<&str> = rest.take_while(|line| !line.is_empty()).collect();
+    assert_eq!(rest.len(), 31);
+    assert!(rest.iter().all(|line| line.starts_with("    ")), "{rest:?}");
+}
