@@ -752,3 +752,18 @@ fn without_a_sandbox_each_new_program_is_news() {
     demo.write("project/x.py", "def run(): return 3");
     assert_eq!(asks(&known, false), [""; 0]);
 }
+
+/// A yes to files from the web says nothing about what is on this computer.
+#[test]
+fn a_file_of_the_user_next_to_the_web_is_news() {
+    let node = |name: &str| format!("[nodes.{name}]\ndata = \"https://example.com/{name}\"\n");
+    let web = node("b.csv").replace("nodes.b.csv", "nodes.b")
+        + &node("c.csv").replace("nodes.c.csv", "nodes.c");
+    let demo = Demo::new(&web);
+    let question = demo.asks().expect("asks");
+    assert!(question.wants[0].what.contains("together with other data"));
+    demo.approvals().allow(&question).expect("saved");
+    assert!(demo.asks().is_none());
+    demo.fill(&(web + &data("a.csv")));
+    assert_eq!(wants(demo.asks()).len(), 2);
+}

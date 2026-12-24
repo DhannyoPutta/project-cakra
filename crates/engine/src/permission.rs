@@ -44,8 +44,11 @@ pub enum Permission {
         /// Where the file or folder really is.
         real: PathBuf,
     },
-    /// Data from the web, next to something that its server could find out about.
+    /// Data from the web, next to something of the user that its server could find out
+    /// about.
     Web { address: String },
+    /// The same, next to nothing or to other data from the web.
+    OnlyWeb { address: String },
     /// To ask a database with a login of the user.
     Database {
         /// The server and the user, see `Login::identity`.
@@ -183,9 +186,11 @@ impl Asked {
     pub(crate) fn covers(&self, other: &Self) -> bool {
         match (&self.permission, &other.permission) {
             // Another file there tells nobody else anything.
-            (Permission::Web { address: one }, Permission::Web { address: other }) => {
-                server(one) == server(other)
-            }
+            (Permission::Web { address: one }, Permission::Web { address: other })
+            | (
+                Permission::Web { address: one } | Permission::OnlyWeb { address: one },
+                Permission::OnlyWeb { address: other },
+            ) => server(one) == server(other),
             (Permission::Database { login: one }, Permission::Database { login: other }) => {
                 one == other
             }
@@ -222,6 +227,7 @@ impl Permission {
             | (Self::Hidden { real: outer, .. }, Self::Hidden { real: inner, .. }) => {
                 inner.starts_with(outer)
             }
+            (Self::Web { address: one }, Self::OnlyWeb { address: other }) => one == other,
             (one, other) => one == other,
         }
     }

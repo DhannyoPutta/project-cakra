@@ -276,7 +276,9 @@ fn question(project: &Project, gets_data: bool, has_sandbox: bool) -> io::Result
         project: project.folder.clone(),
     };
     let permissions = permissions(project)?;
-    let mut local = gets_data;
+    // A file that the user gives counts too, but not one that could come later if there is
+    // nothing else that it could be next to.
+    let mut local = !project.given.is_empty();
     let mut remote = Vec::new();
     for node in &project.nodes {
         let asks = permissions.iter().filter(|asked| asked.step == node.name);
@@ -352,22 +354,28 @@ fn question(project: &Project, gets_data: bool, has_sandbox: bool) -> io::Result
     }
     // Two addresses on the web count too. One of them can lead to a server that
     // only this computer can reach, and DuckDB follows redirects.
-    let others = match (local, remote.len()) {
-        (true, _) => "files from this computer",
-        (false, 2..) => "other data from the web",
+    let is_local = local || (gets_data && remote.len() > 1);
+    let how = match (is_local, remote.len()) {
+        (true, _) => "together with files from this computer",
+        (false, 2..) => "together with other data from the web",
+        (false, _) if gets_data => "from the web",
         _ => return Ok(question),
     };
+    let risk = match is_local || remote.len() > 1 {
+        true => "; that server could find out what is in there",
+        false => "",
+    };
     for (node, location) in remote {
+        let address = location.clone();
         question.wants.push(Want {
             node: node.name.clone(),
             kind: Way::Web,
-            what: format!(
-                "read {location} together with {others}; that server could find out what is in there"
-            ),
+            what: format!("read {location} {how}{risk}"),
             arguments: Vec::new(),
             settings: Vec::new(),
-            asks: vec![Permission::Web {
-                address: location.clone(),
+            asks: vec![match is_local {
+                true => Permission::Web { address },
+                false => Permission::OnlyWeb { address },
             }],
         });
     }

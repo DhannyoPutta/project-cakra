@@ -423,3 +423,27 @@ fn a_hidden_file_of_a_program_is_another_question_as_data() {
     );
     asks_nothing(&demo, FASTER);
 }
+
+/// Alone, no server can find out anything about other data.
+#[test]
+fn one_file_from_the_web_is_not_said_to_be_next_to_others() {
+    let address = "https://example.com/a.csv";
+    let node = |name: &str, at: &str| format!("[nodes.{name}]\ndata = \"{at}\"\n");
+    let demo = Demo::new(&node("w", address), &[("own.csv", "a\n1\n")]);
+    let (shown, is_done) = screen(&demo, &["approve"], "y\n");
+    assert!(is_done);
+    contains(
+        &shown,
+        "\n  w  read https://example.com/a.csv from the web\n",
+    );
+    asks_nothing(&demo, &["approve"]);
+
+    // Next to a file of the user, it is more than that yes was about.
+    let text = common::read(&demo.folder.path().join("cakrawala.toml"));
+    demo.write("cakrawala.toml", &(text + &node("own", "own.csv")));
+    let (shown, _) = screen(&demo, &["approve"], "n\n");
+    contains(
+        &shown,
+        "a.csv together with files from this computer; that server",
+    );
+}

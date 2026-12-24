@@ -287,6 +287,7 @@ pub fn may(asks: &[Permission], has_sandbox: bool) -> String {
             // No program asks for these.
             Permission::Data { .. }
             | Permission::Web { .. }
+            | Permission::OnlyWeb { .. }
             | Permission::Database { .. }
             | Permission::Packages { .. } => continue,
         });
