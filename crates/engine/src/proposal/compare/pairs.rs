@@ -111,9 +111,10 @@ impl Cells {
         format!(
             "(SELECT coalesce(sum(copies), 0)::BIGINT FROM (SELECT any_value(copies) AS copies \
               FROM (SELECT *{} FROM (FROM {rows} WHERE lost IS NULL){}) b \
-              SEMI JOIN (SELECT *{} FROM {others} WHERE lost IS NULL) n ON {} GROUP BY r))",
+              SEMI JOIN (SELECT DISTINCT {} FROM (SELECT *{} FROM {others} WHERE lost IS NULL)) n ON {} GROUP BY r))",
             self.around,
             self.steps,
+            self.equal.join(", "),
             self.own,
             self.on(),
         )
