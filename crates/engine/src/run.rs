@@ -558,6 +558,8 @@ impl<'a> Run<'a> {
         for (setting, value) in &command.settings {
             given.set(setting, None, (&value.text).into());
         }
+        self.checked
+            .got_what_was_checked(&self.node.name, self.recipes, self.data)?;
         given.folder = self.checked.folder(&self.node.name, draft)?;
         given.program = match &command.python {
             None => program::find(&given.folder, &command.run[0])?,
@@ -641,7 +643,7 @@ impl<'a> Run<'a> {
     fn install(&self, python: &Python, from: &Path) -> Result<PathBuf, Failure> {
         let group = python.packages.as_deref();
         let packages = self.data.packages(&python.packages)?;
-        if python::packages(self.project, from, group, self.stop)? != *packages {
+        if python::packages(self.project, from, group, self.stop)?.id() != packages.id() {
             return Err(Failure::new(
                 "the Python packages changed since the run started",
             ));

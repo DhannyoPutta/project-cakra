@@ -13,6 +13,7 @@ mod disk;
 pub mod doctor;
 pub mod duck;
 pub mod export;
+mod feeds;
 mod files;
 pub mod flow;
 mod for_each;

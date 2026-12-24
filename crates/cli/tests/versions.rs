@@ -9,7 +9,7 @@ use cakrawala_engine::guard::Guard;
 use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::limits::Limits;
 use cakrawala_engine::paid::Payer;
-use cakrawala_engine::programs::{Checked, Program, Programs, Question, Text};
+use cakrawala_engine::programs::{Checked, Difference, Program, Programs, Question, Text};
 use cakrawala_engine::project::{self, Project};
 use cakrawala_engine::recipe::Data;
 use cakrawala_engine::run::Context;
@@ -612,4 +612,279 @@ fn a_yes_that_comes_with_a_branch_gains_nothing() {
         copy(forged.path(), &folder.join(".cakrawala"));
     }
     assert_eq!(asks(&demo, &branch), ["x"]);
+}
+
+/// `up` sends what `report` says, which comes from `trips` through `base`. Nothing of
+/// `other` gets there.
+fn uploader() -> Demo {
+    let step = script("cat \"$1\"", "Get-Content $args[0]");
+    let nodes = format!(
+        "[nodes.trips]\ndata = \"trips.csv\"\n\
+         [nodes.secrets]\ndata = \"secrets.csv\"\n\
+         [nodes.base]\ncode = \"base.sql\"\ninputs = [\"trips\"]\n\
+         [nodes.report]\ncode = \"report.sql\"\ninputs = [\"base\"]\n\
+         [nodes.other]\ncode = \"other.sql\"\ninputs = [\"secrets\"]\n\
+         [nodes.up]\n{FREE}run = [{}, \"{{report}}\"]\ninputs = {{ report = \"report\" }}\n\
+         after = [\"other\"]\ngives = \"txt\"\n",
+        step.run
+    );
+    Demo::new(
+        &nodes,
+        &[
+            step.file,
+            ("trips.csv", "km\n1\n"),
+            ("secrets.csv", "km\n7\n"),
+            ("more.csv", "km\n8\n"),
+            ("base.sql", "SELECT km FROM trips"),
+            ("report.sql", "SELECT km FROM base"),
+            ("other.sql", "SELECT km FROM secrets"),
+        ],
+    )
+}
+
+fn feeds(program: &Program) -> Vec<(&str, Difference)> {
+    let feeds = program.feeds.iter();
+    feeds
+        .map(|feed| (&feed.node[..], feed.difference))
+        .collect()
+}
+
+/// The program is the same in all of them.
+#[test]
+fn what_feeds_a_step_with_allow_counts_too() {
+    use Difference::{Changed, NotBefore};
+    let demo = uploader();
+    let branch = start(&demo, "b");
+    assert_eq!(asks(&demo, &branch), [""; 0]);
+    let project = "cakrawala.toml";
+    let wire = ("{ report = \"report\" }", "{ report = \"other\" }");
+    for (file, from, to, expected) in [
+        (
+            "report.sql",
+            "km",
+            "km + 1 AS km",
+            vec![("report", Changed)],
+        ),
+        ("base.sql", "km", "km + 1 AS km", vec![("base", Changed)]),
+        (
+            project,
+            wire.0,
+            wire.1,
+            vec![("other", NotBefore), ("secrets", NotBefore)],
+        ),
+        (
+            project,
+            "data = \"trips.csv\"",
+            "data = \"more.csv\"",
+            vec![("trips", Changed)],
+        ),
+        (
+            project,
+            "inputs = [\"base\"]",
+            "inputs = { base = \"secrets\" }",
+            vec![("report", Changed), ("secrets", NotBefore)],
+        ),
+    ] {
+        edit(&branch, file, from, to);
+        let program = shown(&demo, &branch);
+        assert_eq!(program.step, "up");
+        assert!(program.only_data && !program.is_new, "{to}");
+        assert_eq!(feeds(&program), expected, "{to}");
+        let is_wire = to == wire.1;
+        assert_eq!(program.inputs[0].is_other, is_wire, "{to}");
+        let source = if is_wire { "other" } else { "report" };
+        assert_eq!(program.inputs[0].from, source);
+        allow(&demo, &branch);
+        edit(&branch, file, to, from);
+        assert_eq!(asks(&demo, &branch), [""; 0], "{to}");
+        edit(&branch, file, from, to);
+        assert_eq!(asks(&demo, &branch), [""; 0], "{to}");
+        edit(&branch, file, to, from);
+    }
+
+    // A new step on the way.
+    let file = branch.path(project).expect("a file");
+    let text = fs::read_to_string(&file).expect("read");
+    let new = "\n[nodes.extra]\ncode = \"extra.sql\"\ninputs = [\"trips\"]\n";
+    fs::write(&file, text.replace(wire.0, "{ report = \"extra\" }") + new).expect("write");
+    let extra = branch.path("extra.sql").expect("a file");
+    fs::write(extra, "SELECT km FROM trips").expect("write");
+    assert_eq!(feeds(&shown(&demo, &branch)), [("extra", Difference::New)]);
+}
+
+#[test]
+fn what_does_not_feed_it_does_not_ask() {
+    let demo = uploader();
+    let branch = start(&demo, "b");
+    // It only waits for this one.
+    edit(&branch, "other.sql", "km", "km + 1 AS km");
+    // The data is the user's own, and new rows are no change of the program.
+    demo.write("trips.csv", "km\n1\n2\n");
+    assert_eq!(asks(&demo, &branch), [""; 0]);
+}
+
+/// A computer without a sandbox asks about each program, and not about its data.
+#[test]
+fn without_allow_only_the_program_counts() {
+    let demo = uploader();
+    let file = demo.folder.path().join("cakrawala.toml");
+    let text = fs::read_to_string(&file).expect("read");
+    fs::write(file, text.replace(FREE, "")).expect("write");
+    let branch = start(&demo, "b");
+    edit(&branch, "report.sql", "km", "km + 1 AS km");
+    let guard = no_sandbox(&demo);
+    let question = look(demo.home.path(), &branch, &guard);
+    assert_eq!(names(question.as_ref()), [""; 0]);
+}
+
+/// The answer of `ask` decides which of the two gets to `up`.
+#[test]
+fn a_choice_counts_if_it_decides_what_goes_in() {
+    let step = script("cat \"$1\"", "Get-Content $args[0]");
+    let start_of = |sources: &str| {
+        let nodes = format!(
+            "[nodes.ask]\ncode = \"ask.sql\"\ngives = \"choice\"\n\
+             [nodes.one]\ncode = \"one.sql\"\nafter = [\"ask.yes\"]\n\
+             [nodes.two]\ncode = \"two.sql\"\nafter = [\"ask.no\"]\n\
+             [nodes.up]\n{FREE}run = [{}, \"{{in}}\"]\ninputs = {{ in = {sources} }}\ngives = \"txt\"\n",
+            step.run
+        );
+        Demo::new(
+            &nodes,
+            &[
+                step.file,
+                ("ask.sql", "SELECT 1 = 1 AS yes"),
+                ("one.sql", "SELECT 1 AS n"),
+                ("two.sql", "SELECT 2 AS n"),
+            ],
+        )
+    };
+    let demo = start_of("[\"one\", \"two\"]");
+    let branch = start(&demo, "b");
+    for (file, from, to, changed) in [
+        ("ask.sql", "1 = 1", "1 = 2", vec!["ask"]),
+        ("two.sql", "2", "3", vec!["two"]),
+    ] {
+        edit(&branch, file, from, to);
+        let program = shown(&demo, &branch);
+        let feeds: Vec<_> = feeds(&program).into_iter().map(|feed| feed.0).collect();
+        assert_eq!(feeds, changed);
+        edit(&branch, file, to, from);
+    }
+    // The other way around.
+    for (from, to) in [
+        ("ask.yes", "ask.x"),
+        ("ask.no", "ask.yes"),
+        ("ask.x", "ask.no"),
+    ] {
+        edit(&branch, "cakrawala.toml", from, to);
+    }
+    let program = shown(&demo, &branch);
+    let changed = [("one", Difference::Changed), ("two", Difference::Changed)];
+    assert_eq!(feeds(&program), changed);
+
+    // With one source, it only decides whether anything goes in.
+    let demo = start_of("\"one\"");
+    let branch = start(&demo, "b");
+    edit(&branch, "ask.sql", "1 = 1", "1 = 2");
+    assert_eq!(asks(&demo, &branch), [""; 0]);
+}
+
+/// `label` runs in the sandbox, so nobody is asked about it by itself.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_before_it_counts_as_what_this_run_used() {
+    let demo = Demo::new(
+        &format!(
+            "[nodes.label]\nrun = [\"bash\", \"./label.sh\"]\nuses = [\"lib\"]\ngives = \"txt\"\n\
+             [nodes.up]\n{FREE}run = [\"cat\", \"{{label}}\"]\ninputs = [\"label\"]\ngives = \"txt\"\n"
+        ),
+        &[
+            ("label.sh", "echo good; cat lib/a"),
+            ("lib/a", "a"),
+            ("lib/more/b", "b"),
+        ],
+    );
+    let branch = start(&demo, "b");
+    edit(&branch, "label.sh", "good", "bad");
+    let program = shown(&demo, &branch);
+    assert_eq!((&program.step[..], program.only_data), ("up", true));
+    assert_eq!(feeds(&program), [("label", Difference::Changed)]);
+
+    // Alone it may do what it wants, and its result is saved.
+    let file = branch.path("cakrawala.toml").expect("a file");
+    let text = fs::read_to_string(&file).expect("read");
+    let alone = text.split("[nodes.up]").next().expect("a start");
+    fs::write(&file, alone).expect("write");
+    let report = run_after(&branch, &demo, || {}, None);
+    assert!(matches!(report.ends["label"], End::Done(_)), "{report:?}");
+    fs::write(&file, text).expect("write");
+    edit(&branch, "label.sh", "bad", "good");
+
+    // That one is up to date after this, but nobody checked it.
+    let change = || edit(&branch, "label.sh", "good", "bad");
+    let report = run_after(&branch, &demo, change, None);
+    assert_eq!(report.ends["label"], End::Unchanged);
+    let message = failure(&report, "up");
+    assert!(message.contains("`label`"), "{message}");
+
+    // As it was checked, both run.
+    edit(&branch, "label.sh", "bad", "good");
+    let report = run_after(&branch, &demo, || {}, None);
+    assert!(matches!(report.ends["up"], End::Done(_)), "{report:?}");
+}
+
+/// The packages of a program before it are in no file that its recipe names.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_packages_of_a_program_before_it_count_as_what_this_run_used() {
+    let project = "[project]\nname = \"demo\"\nversion = \"0\"\nrequires-python = \">=3.10\"\n";
+    let lock = "version = 1\nrevision = 3\nrequires-python = \">=3.10\"\n\n\
+                [[package]]\nname = \"demo\"\nversion = \"0\"\nsource = { virtual = \".\" }\n";
+    let demo = Demo::new(
+        &format!(
+            "[nodes.label]\ncode = \"label.py\"\ngives = \"txt\"\n\
+             [nodes.up]\n{FREE}run = [\"cat\", \"{{label}}\"]\ninputs = [\"label\"]\ngives = \"txt\"\n"
+        ),
+        &[
+            ("label.py", "def run():\n    return 'a'\n"),
+            ("pyproject.toml", project),
+            ("uv.lock", lock),
+        ],
+    );
+    let branch = start(&demo, "b");
+    let change = || edit(&branch, "uv.lock", "revision = 3", "revision = 2");
+    // Its result is saved, and stays up to date with the other lock.
+    let file = branch.path("cakrawala.toml").expect("a file");
+    let text = fs::read_to_string(&file).expect("read");
+    let alone = text.split("[nodes.up]").next().expect("a start");
+    fs::write(&file, alone).expect("write");
+    let report = run_after(&branch, &demo, || {}, None);
+    assert!(matches!(report.ends["label"], End::Done(_)), "{report:?}");
+    fs::write(&file, text).expect("write");
+
+    let report = run_after(&branch, &demo, change, None);
+    assert_eq!(report.ends["label"], End::Unchanged);
+    let message = failure(&report, "up");
+    assert!(message.contains("`label`"), "{message}");
+    edit(&branch, "uv.lock", "revision = 2", "revision = 3");
+    let report = run_after(&branch, &demo, || {}, None);
+    assert!(matches!(report.ends["up"], End::Done(_)), "{report:?}");
+}
+
+#[test]
+fn the_sql_of_a_database_before_it_counts_too() {
+    let step = script("cat \"$1\"", "Get-Content $args[0]");
+    let nodes = format!(
+        "[connections.sales]\ntype = \"postgres\"\n\
+         [nodes.rows]\ncode = \"rows.sql\"\nconnection = \"sales\"\n\
+         [nodes.up]\n{FREE}run = [{}, \"{{rows}}\"]\ninputs = [\"rows\"]\ngives = \"txt\"\n",
+        step.run
+    );
+    let demo = Demo::new(&nodes, &[step.file, ("rows.sql", "SELECT 1 AS a")]);
+    let branch = start(&demo, "b");
+    assert_eq!(asks(&demo, &branch), [""; 0]);
+    edit(&branch, "rows.sql", "1", "2");
+    let program = shown(&demo, &branch);
+    assert_eq!(feeds(&program), [("rows", Difference::Changed)]);
 }

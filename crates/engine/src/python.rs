@@ -4,6 +4,7 @@
 //! versions. Neither is ever changed here. uv works outside the sandbox, so it
 //! must not run anything of the project or of a package.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
@@ -56,13 +57,15 @@ pub(crate) const STEP_ENVIRONMENT: &[(&str, &str)] = &[
 ];
 
 /// The packages a step gets, before they are installed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub(crate) struct Packages {
     /// Changes with every version, but not with packages of other groups.
     pub hash: String,
     /// The version of Python itself, such as `3.12.3`.
     pub version: String,
     python: PathBuf,
+    /// The files that say all this, as `ForUv::hashes`.
+    pub files: BTreeMap<String, String>,
 }
 
 /// What `group` contains, together with the packages that every step gets. The files
@@ -74,7 +77,7 @@ pub(crate) fn packages(
     stop: &AtomicBool,
 ) -> Result<Packages, Failure> {
     let copy = uv_files::copy(from)?;
-    let folder = copy.path();
+    let folder = copy.folder.path();
     // `locked` refuses a lock file that no longer fits `pyproject.toml`.
     let mut export =
         words("export --quiet --locked --no-default-groups --no-emit-project --no-header");
@@ -117,6 +120,7 @@ pub(crate) fn packages(
         hash: blake3::hash(list.as_bytes()).to_string(),
         python: find("")?.into(),
         version,
+        files: copy.hashes,
     })
 }
 
@@ -162,7 +166,7 @@ impl Packages {
         let place = std::path::absolute(to).map_err(|error| error.to_string())?;
         let place = [("UV_PROJECT_ENVIRONMENT", place.into())];
         let copy = uv_files::copy(from)?;
-        uv(project, copy.path(), &sync, &place, stop).map_err(|failure| {
+        uv(project, copy.folder.path(), &sync, &place, stop).map_err(|failure| {
             failure.told(|message| needs_building(message).unwrap_or_else(|| message.to_owned()))
         })?;
         fs::write(to.join(COMPLETE), "")

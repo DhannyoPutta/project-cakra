@@ -10,10 +10,13 @@ use std::path::{Path, PathBuf};
 
 use crate::approval::visible;
 use crate::binding;
+use crate::command::Command;
+use crate::feeds::{self, Steps};
 use crate::guard::Guard;
-use crate::project::{self, Kind, Project};
+use crate::project::{self, Kind, Node, Project};
+use crate::recipe::{Data, Recipes};
 use crate::store::{Draft, if_exists};
-use crate::version::{self, Found, Version};
+use crate::version::{self, Version};
 
 pub use crate::version::{Shown, Text};
 
@@ -48,6 +51,41 @@ pub struct Program {
     pub allow: Vec<String>,
     /// Every file that it names.
     pub files: Vec<Shown>,
+    /// Whether the project has the very same program, so that only the data it gets is
+    /// different.
+    pub only_data: bool,
+    /// What it gets, if it has anything in `allow`. That counts for the yes too, because
+    /// such a program can take it out of the project.
+    pub inputs: Vec<Wire>,
+    /// The nodes that decide what it gets and that are not as in the project.
+    pub feeds: Vec<Feed>,
+}
+
+/// An input of such a program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wire {
+    pub name: String,
+    /// The node it comes from, as `node` or `node.result`.
+    pub from: String,
+    /// Whether the step in the project does not have this one.
+    pub is_other: bool,
+}
+
+/// A node somewhere before such a program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Feed {
+    pub node: String,
+    pub difference: Difference,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Difference {
+    /// The project has no node with this name.
+    New,
+    /// Its code, its location or what it is connected to.
+    Changed,
+    /// The project has the same one, but the step does not get its data there.
+    NotBefore,
 }
 
 /// A project or branch whose programs may run. A run takes nothing else, so nobody can
@@ -59,12 +97,15 @@ pub struct Checked<'a> {
     held: Option<BTreeMap<&'a str, Held>>,
 }
 
-/// What keeps a program from doing something that nobody agreed to.
-#[derive(Debug)]
-enum Held {
-    BySandbox,
-    /// It is still this one.
-    ByVersion(Version),
+/// What a program was when it was checked.
+#[derive(Debug, Default)]
+struct Held {
+    /// Nothing if the sandbox is enough, and no yes is about it.
+    version: Option<Version>,
+    /// Whether nobody was asked about it, because there is a sandbox.
+    needs_sandbox: bool,
+    /// The programs before it that the yes is about too.
+    before: Vec<String>,
 }
 
 impl<'a> Checked<'a> {
@@ -90,15 +131,49 @@ impl<'a> Checked<'a> {
 
     /// The version that a step has to be, if one was checked.
     pub(crate) fn version(&self, step: &str) -> Result<Option<&Version>, String> {
-        Ok(match self.held(step)? {
-            Some(Held::ByVersion(version)) => Some(version),
-            _ => None,
-        })
+        Ok(self.held(step)?.and_then(|held| held.version.as_ref()))
     }
 
     /// Whether nobody was asked about a step, because there is a sandbox.
     pub(crate) fn needs_sandbox(&self, step: &str) -> Result<bool, String> {
-        Ok(matches!(self.held(step)?, Some(Held::BySandbox)))
+        Ok(self.held(step)?.is_some_and(|held| held.needs_sandbox))
+    }
+
+    /// Whether the programs before a step were what the yes for it is about. Each of
+    /// them starts from a checked copy, but one that is up to date did not start: its
+    /// result can come from another version of its files. The recipe says what this run
+    /// took. SQL and the locations of data are in the project, which nothing changes
+    /// while this exists.
+    pub(crate) fn got_what_was_checked(
+        &self,
+        step: &str,
+        recipes: &Recipes,
+        data: &Data,
+    ) -> Result<(), String> {
+        let before = self.held(step)?.map(|held| &held.before[..]);
+        for name in before.unwrap_or_default() {
+            // One that an answer left out gave nothing.
+            let Some(recipe) = recipes.get(name) else {
+                continue;
+            };
+            let node = feeds::find(self.project, name);
+            let python = node.and_then(|node| match &node.kind {
+                Kind::Command(command) => command.python.as_ref(),
+                _ => None,
+            });
+            let packages = python.map(|python| data.packages(&python.packages));
+            let packages = packages.transpose()?.map(|packages| &packages.files);
+            let version = self.version(name)?;
+            let is_same = version
+                .zip(recipe.as_ref().ok())
+                .is_some_and(|(version, recipe)| version.is_in(recipe, packages));
+            if !is_same {
+                return Err(format!(
+                    "`{name}`, which decides what this program gets, changed after it was checked, so this was not started; start the run again"
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// The folder in which a step starts. A program that has to be a certain version
@@ -109,7 +184,7 @@ impl<'a> Checked<'a> {
         let Some(version) = self.version(step)? else {
             return Ok(from.clone());
         };
-        let node = self.project.nodes.iter().find(|node| node.name == step);
+        let node = feeds::find(self.project, step);
         let Some(Kind::Command(command)) = node.map(|node| &node.kind) else {
             return Err("it is not a program".to_owned());
         };
@@ -156,65 +231,95 @@ impl Programs {
             return Ok(Ok(checked));
         }
         let known = self.known(&project.data_folder)?;
-        let mut held = BTreeMap::new();
-        let mut asked = Vec::new();
+        let mut held: BTreeMap<&str, Held> = BTreeMap::new();
+        let mut needs_yes = BTreeSet::new();
+        let mut in_sandbox = BTreeSet::new();
+        // Those that are part of what a yes is about.
+        let mut counts = BTreeSet::new();
         for node in &project.nodes {
             let Kind::Command(command) = &node.kind else {
                 continue;
             };
-            let in_sandbox =
+            let name = &node.name[..];
+            let is_held =
                 !command.allow.everything && guard.sandbox().map_err(io::Error::other)?.is_some();
-            if in_sandbox && command.allow.words().is_empty() {
-                held.insert(&node.name[..], Held::BySandbox);
-                continue;
+            let mut new = Held::default();
+            if is_held {
+                in_sandbox.insert(name);
             }
-            let found = version::read(&project.folder, &project.data_folder, command);
-            let Found {
-                version,
-                files,
-                packages,
-            } = found
-                .map_err(|reason| io::Error::other(format!("node `{}`: {reason}", node.name)))?;
-            if !known.contains(&version.id) {
-                let settings = command.settings.iter();
-                let python = command.python.as_ref();
-                let run = python.map_or(&command.run[..], |python| {
-                    std::slice::from_ref(&python.code)
-                });
-                let program = Program {
-                    step: node.name.clone(),
-                    is_new: true,
-                    arguments: run.iter().map(|text| visible(text)).collect(),
-                    settings: settings
-                        .map(|(name, value)| (name.clone(), visible(&value.text)))
-                        .collect(),
-                    is_python: python.is_some(),
-                    in_sandbox,
-                    packages,
-                    allow: command.allow.words().into_iter().map(visible).collect(),
-                    files,
+            if feeds::may_do_more(node) {
+                let before = feeds::before(project, node).nodes;
+                let is_program = |name: &&str| {
+                    let node = feeds::find(project, name);
+                    node.is_some_and(|node| matches!(node.kind, Kind::Command(_)))
                 };
-                asked.push((program, version.id.clone()));
+                let before: Vec<&str> = before.into_iter().filter(is_program).collect();
+                new.before = before.iter().map(|name| (*name).to_owned()).collect();
+                counts.extend(before);
+            } else {
+                new.needs_sandbox = is_held;
             }
-            held.insert(&node.name, Held::ByVersion(version));
+            if !new.needs_sandbox {
+                needs_yes.insert(name);
+                counts.insert(name);
+            }
+            held.insert(name, new);
+        }
+
+        let mut here = Steps {
+            project,
+            versions: BTreeMap::new(),
+        };
+        let mut seen = BTreeMap::new();
+        for node in &project.nodes {
+            let name = &node.name[..];
+            if let Kind::Command(command) = &node.kind
+                && counts.contains(name)
+            {
+                let found = version::read(&project.folder, &project.data_folder, command);
+                let found =
+                    found.map_err(|reason| io::Error::other(format!("node `{name}`: {reason}")))?;
+                here.versions.insert(name, found.version);
+                seen.insert(name, (command, found.files, found.packages));
+            }
+        }
+        let mut asked = Vec::new();
+        for name in needs_yes {
+            let node = feeds::find(project, name);
+            let id = node.and_then(|node| Some((node, here.id(node)?)));
+            let (node, id) = id.ok_or_else(|| {
+                io::Error::other(format!("node `{name}`: could not tell what it is made of"))
+            })?;
+            if !known.contains(&id) {
+                asked.push((node, id));
+            }
         }
         if !asked.is_empty() {
-            let own = own_programs(&project.data_folder)?;
-            asked.retain(|(_, version)| !own.versions.contains(version));
-            for (program, _) in &mut asked {
-                program.is_new = !own.steps.contains(&program.step);
+            let own = load_own(&project.data_folder)?;
+            let own = own_steps(&own);
+            let ids: BTreeSet<String> = own.ids().collect();
+            asked.retain(|(_, id)| !ids.contains(id));
+            let programs = asked.iter().filter_map(|(node, _)| {
+                let (command, files, packages) = seen.remove(&node.name[..])?;
+                let mut program = Program::new(node, command, files, packages);
+                program.in_sandbox = in_sandbox.contains(&node.name[..]);
+                program.compare(node, &here, &own);
+                Some(program)
+            });
+            let programs: Vec<Program> = programs.collect();
+            if !programs.is_empty() {
+                return Ok(Err(Question {
+                    programs,
+                    project: project.data_folder.clone(),
+                    versions: asked.into_iter().map(|(_, id)| id).collect(),
+                }));
             }
         }
-        if asked.is_empty() {
-            let held = Some(held);
-            return Ok(Ok(Checked { project, held }));
+        for (name, version) in here.versions {
+            held.entry(name).or_default().version = Some(version);
         }
-        let (programs, versions) = asked.into_iter().unzip();
-        Ok(Err(Question {
-            programs,
-            project: project.data_folder.clone(),
-            versions,
-        }))
+        let held = Some(held);
+        Ok(Ok(Checked { project, held }))
     }
 
     /// Remembers that the user said yes to all of this. Only for a command that the
@@ -260,32 +365,94 @@ impl Programs {
     }
 }
 
-/// What the project itself has.
-struct Own {
-    steps: BTreeSet<String>,
-    versions: BTreeSet<String>,
+impl Program {
+    fn new(node: &Node, command: &Command, files: Vec<Shown>, packages: Vec<String>) -> Self {
+        let python = command.python.as_ref();
+        let run = python.map_or(&command.run[..], |python| {
+            std::slice::from_ref(&python.code)
+        });
+        let settings = command.settings.iter();
+        Self {
+            step: node.name.clone(),
+            is_new: true,
+            arguments: run.iter().map(|text| visible(text)).collect(),
+            settings: settings
+                .map(|(name, value)| (name.clone(), visible(&value.text)))
+                .collect(),
+            is_python: python.is_some(),
+            in_sandbox: false,
+            packages,
+            allow: command.allow.words().into_iter().map(visible).collect(),
+            files,
+            only_data: false,
+            inputs: Vec::new(),
+            feeds: Vec::new(),
+        }
+    }
+
+    /// Says what is not as in the project.
+    fn compare(&mut self, node: &Node, here: &Steps<'_>, own: &Steps<'_>) {
+        let own_node = feeds::find(own.project, &node.name);
+        self.is_new = own_node.is_none();
+        let id = |steps: &Steps<'_>| {
+            let version = steps.versions.get(&node.name[..]);
+            version.map(|version| version.id.clone())
+        };
+        self.only_data = id(own).is_some() && id(here) == id(own);
+        if !feeds::may_do_more(node) {
+            return;
+        }
+        let own_wires = own_node.map(feeds::wires).unwrap_or_default();
+        let wires = feeds::wires(node).into_iter();
+        self.inputs = wires
+            .map(|wire| Wire {
+                is_other: !own_wires.contains(&wire),
+                name: wire.0.to_owned(),
+                from: wire.1,
+            })
+            .collect();
+        let before = feeds::before(here.project, node);
+        let own_before = own_node.map(|node| feeds::before(own.project, node).nodes);
+        for name in &before.nodes {
+            let is_there = feeds::find(own.project, name).is_some();
+            let is_same = here.describe(name, &before) == own.describe(name, &before);
+            let is_before = |nodes: &BTreeSet<&str>| nodes.contains(name);
+            let difference = match (is_there, is_same) {
+                (false, _) => Difference::New,
+                (true, false) => Difference::Changed,
+                (true, true) if own_before.as_ref().is_none_or(is_before) => continue,
+                (true, true) => Difference::NotBefore,
+            };
+            self.feeds.push(Feed {
+                node: (*name).to_owned(),
+                difference,
+            });
+        }
+    }
 }
 
-fn own_programs(folder: &Path) -> io::Result<Own> {
-    let project = project::load(folder).map_err(|problems| {
+fn load_own(folder: &Path) -> io::Result<Project> {
+    project::load(folder).map_err(|problems| {
         let first = problems.first().map(ToString::to_string);
         let first = first.unwrap_or_default();
         io::Error::other(format!(
-            "the project has a mistake, so nobody can tell which programs are new in the branch: {first}"
+            "the project has a mistake, so nobody can tell what is new in the branch: {first}"
         ))
-    })?;
-    let mut own = Own {
-        steps: BTreeSet::new(),
-        versions: BTreeSet::new(),
+    })
+}
+
+fn own_steps(project: &Project) -> Steps<'_> {
+    let folder = &project.folder;
+    let read = |node: &'_ Node| match &node.kind {
+        // A step that a branch could not have is none of the same.
+        Kind::Command(command) => Some(version::read(folder, folder, command).ok()?.version),
+        _ => None,
     };
-    for node in &project.nodes {
-        own.steps.insert(node.name.clone());
-        if let Kind::Command(command) = &node.kind
-            // A step that a branch could not have is none of the same.
-            && let Ok(found) = version::read(folder, folder, command)
-        {
-            own.versions.insert(found.version.id);
-        }
+    let nodes = project.nodes.iter();
+    Steps {
+        project,
+        versions: nodes
+            .filter_map(|node| Some((&node.name[..], read(node)?)))
+            .collect(),
     }
-    Ok(own)
 }

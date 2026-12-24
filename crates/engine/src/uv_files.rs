@@ -2,6 +2,7 @@
 //! programs and build code that it finds in a project's folder. So it gets a copy
 //! of only the files it needs, after a look at what they ask for.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -119,17 +120,30 @@ const SOURCES: &str = "sources";
 /// uv stops where it would run code of the project.
 pub(crate) const NO_BUILD_PROGRAM: &str = "cakrawala_builds_nothing";
 
+/// The files for uv in a folder of their own.
+pub(crate) struct ForUv {
+    pub folder: TempDir,
+    /// A hash of each file as it was in the project, by name.
+    pub hashes: BTreeMap<String, String>,
+}
+
 /// Copies the files for uv into a new folder, or says what is wrong with them.
-pub(crate) fn copy(project: &Path) -> Result<TempDir, String> {
+pub(crate) fn copy(project: &Path) -> Result<ForUv, String> {
     let to = tempfile::tempdir().map_err(|error| error.to_string())?;
     let problem = |name: &str, error| format!("could not read `{name}`: {error}");
-    let read = |name: &str| {
+    let mut hashes = BTreeMap::new();
+    let mut read = |name: &str| {
         let from = project.join(name);
         // Anything without a file makes uv say so in its own words.
-        match from.is_file() {
-            true => if_exists(fs::read_to_string(from)).map_err(|error| problem(name, error)),
-            false => Ok(None),
+        let text = match from.is_file() {
+            true => if_exists(fs::read_to_string(from)).map_err(|error| problem(name, error))?,
+            false => None,
+        };
+        if let Some(text) = &text {
+            let hash = blake3::hash(text.as_bytes()).to_string();
+            hashes.insert(name.to_owned(), hash);
         }
+        Ok::<_, String>(text)
     };
     let write = |name: &str, text: &str| {
         fs::write(to.path().join(name), text).map_err(|error| problem(name, error))
@@ -163,7 +177,7 @@ pub(crate) fn copy(project: &Path) -> Result<TempDir, String> {
             write(name, &text)?;
         }
     }
-    Ok(to)
+    Ok(ForUv { folder: to, hashes })
 }
 
 /// Takes away how the project itself is built. uv would do that to find out what
@@ -500,7 +514,7 @@ mod tests {
         fs::write(folder.path().join(SETTINGS_FILE), settings).expect("write");
         let copy = copy(folder.path()).expect("allowed");
         for file in [PROJECT_FILE, SETTINGS_FILE] {
-            let text = fs::read_to_string(copy.path().join(file)).expect("read");
+            let text = fs::read_to_string(copy.folder.path().join(file)).expect("read");
             assert!(text.contains("offline"), "{text}");
             let is_there = |name: &&&str| text.contains(&format!("{name} = [\"x"));
             let left = LEFT_OUT.iter().find(is_there);

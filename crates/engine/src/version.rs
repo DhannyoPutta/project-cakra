@@ -12,9 +12,9 @@ use toml_edit::{DocumentMut, Item, TableLike};
 
 use crate::approval::visible;
 use crate::command::Command;
-use crate::files;
+use crate::files::{self, Tree};
 use crate::python::{FOR_PYTHON, LOCK_FILE};
-use crate::recipe;
+use crate::recipe::{self, Recipe};
 
 /// The most text to show of all files of a step together, in bytes. Nobody reads
 /// more, and `uses` can name a folder with anything in it.
@@ -48,6 +48,9 @@ pub(crate) struct Version {
     names: BTreeSet<String>,
     /// A hash of each file, also of those in the folders.
     hashes: BTreeMap<String, String>,
+    /// A hash of each file and folder by its name in the arguments or in `uses`, as in
+    /// the recipe of a result.
+    sums: BTreeMap<String, String>,
 }
 
 /// A version together with what the user has to see of it. Both come from the same
@@ -60,10 +63,12 @@ pub(crate) struct Found {
 
 /// Reads all of it from `folder`. `project` is the project around that, or the same.
 pub(crate) fn read(folder: &Path, project: &Path, command: &Command) -> Result<Found, String> {
-    let mut names = BTreeSet::new();
+    let mut written = BTreeMap::new();
     for name in recipe::named_files(folder, command) {
-        names.insert(files::inside(&files::with_slashes(&name))?.join("/"));
+        let path = files::inside(&files::with_slashes(&name))?.join("/");
+        written.insert(name, path);
     }
+    let mut names: BTreeSet<String> = written.values().cloned().collect();
     if command.python.is_some() {
         let there = FOR_PYTHON.iter().filter(|name| folder.join(name).is_file());
         names.extend(there.map(|name| (*name).to_owned()));
@@ -82,6 +87,8 @@ pub(crate) fn read(folder: &Path, project: &Path, command: &Command) -> Result<F
         found.add(&path, Path::new(&path), false)?;
     }
 
+    let sums = written.into_iter();
+    let sums = sums.map(|(name, path)| (name, found.sum(&path))).collect();
     let settings = command.settings.iter();
     let settings: BTreeMap<_, _> = settings
         .map(|(name, value)| (name, (value.kind, &value.text)))
@@ -99,6 +106,7 @@ pub(crate) fn read(folder: &Path, project: &Path, command: &Command) -> Result<F
             id: blake3::hash(all.to_string().as_bytes()).to_string(),
             names,
             hashes: found.hashes,
+            sums,
         },
         files: found.files,
         packages: found.packages,
@@ -143,6 +151,19 @@ struct Reading {
 }
 
 impl Reading {
+    /// The same as `files::hash` of this file or folder.
+    fn sum(&self, path: &str) -> String {
+        if let Some(hash) = self.hashes.get(path) {
+            return hash.clone();
+        }
+        let start = format!("{path}/");
+        let inside = self.hashes.iter().filter_map(|(name, hash)| {
+            let name = name.strip_prefix(&start)?;
+            Some((name.to_owned(), hash.clone()))
+        });
+        Tree(inside.collect()).hash()
+    }
+
     fn add(&mut self, name: &str, place: &Path, is_lock: bool) -> Result<(), String> {
         let problem = |error: io::Error| format!("could not read `{}`: {error}", visible(name));
         for (inner, path) in files::entries(place).map_err(problem)? {
@@ -231,6 +252,18 @@ impl Version {
         let mut names = self.hashes.keys().chain(other.hashes.keys());
         let is_other = |name: &&String| self.hashes.get(*name) != other.hashes.get(*name);
         names.find(is_other).map(String::as_str)
+    }
+
+    /// Whether a step with this recipe was made of the same files. `packages` has the
+    /// hashes of those that say which packages a Python step gets.
+    pub fn is_in(&self, recipe: &Recipe, packages: Option<&BTreeMap<String, String>>) -> bool {
+        let parts = recipe.parts().iter();
+        let files = parts.filter_map(|(name, hash)| Some((name.strip_prefix("file ")?, hash)));
+        let sums = self.sums.iter().map(|(name, hash)| (&name[..], hash));
+        let is_same = |name: &&str| {
+            packages.is_none_or(|packages| packages.get(*name) == self.hashes.get(*name))
+        };
+        files.eq(sums) && FOR_PYTHON.iter().all(is_same)
     }
 
     /// Whether this is one of the files, or in one of the folders.

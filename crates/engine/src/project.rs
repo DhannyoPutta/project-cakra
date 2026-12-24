@@ -487,18 +487,20 @@ fn complete(nodes: &mut [Node], data_folder: &Path, problems: &mut Vec<Problem>)
         let Kind::Data(location) = &mut node.kind else {
             continue;
         };
-        if recipe::is_remote(location) {
-            continue;
-        }
-        let full = std::path::absolute(data_folder.join(&*location));
-        match full
-            .map_err(|error| error.to_string())
-            .and_then(|full| as_text(&full))
-        {
+        match complete_location(data_folder, location) {
             Ok(full) => *location = full,
             Err(message) => problems.push(Problem::new(FILE, node.line, message)),
         }
     }
+}
+
+/// Where the data of a data node is, whichever folder the steps are in.
+pub(crate) fn complete_location(data_folder: &Path, location: &str) -> Result<String, String> {
+    if recipe::is_remote(location) {
+        return Ok(location.to_owned());
+    }
+    let full = std::path::absolute(data_folder.join(location));
+    as_text(&full.map_err(|error| error.to_string())?)
 }
 
 /// What is wrong with the names of the files that a step of a branch reads.
