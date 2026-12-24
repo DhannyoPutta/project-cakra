@@ -285,44 +285,61 @@ fn a_file_with_the_name_of_our_own_words_is_shown_too() {
     contains(&shown, "\n  \"cakrawala.toml, upload\"\n");
 }
 
-/// One file from the web tells nobody anything, so a run does not ask about it. Next to
-/// data of the user it does, also if there was a yes to something else before.
+/// A program can read what is on this computer, and a query can tell the server something
+/// about that: which part of its file it asks for. `run` and `approve` say the same.
 #[test]
-fn a_yes_counts_only_for_what_the_question_showed() {
-    let step = script("echo ok", "'ok'");
+fn a_web_address_next_to_a_program_is_always_in_the_question() {
     let (address, _) = common::serve(|_| String::new());
-    let nodes = format!(
-        "[nodes.w]\ndata = \"{address}\"\n[nodes.x]\nrun = [{}]\ngives = \"txt\"\n",
-        step.run
+    let web = format!("[nodes.prices]\ndata = \"{address}\"\n");
+    let join = "[nodes.out]\ncode = \"out.sql\"\ninputs = [\"pin\", \"prices\"]\n";
+    let pin = |run: &str, more: &str| {
+        format!("[nodes.pin]\nrun = [\"cat\", \"{run}\"]\n{more}\ngives = \"csv\"\n")
+    };
+    let private = tempfile::tempdir().expect("folder");
+    let file = private.path().join("pin.csv");
+    fs::write(&file, "pin\n7\n").expect("write");
+    let allow = format!("allow = [\"{}\"]", private.path().display());
+    let outside = pin(&file.display().to_string(), &allow);
+    let hidden = pin(".env", "uses = [\".env\"]");
+    let sql = "FROM prices JOIN pin USING (pin)";
+    let together = format!(
+        "  prices  read {address} together with files from this computer; that server could find out what is in there\n"
     );
-    let demo = Demo::new(
-        &nodes,
-        &[
-            step.file,
-            ("own.csv", "a\n1\n"),
-            ("q.sql", "FROM w JOIN own USING (a)"),
-        ],
-    );
-    let (shown, is_done) = screen(&demo, &["run"], "y\n");
-    assert!(is_done, "{shown}");
-    contains(&shown, "  x  run a program");
-    assert!(!shown.contains(&address), "{shown}");
-    asks_nothing(&demo, &["run"]);
+    for step in [outside, hidden, pin("own.csv", "uses = [\"own.csv\"]")] {
+        let files = [
+            (".env", "pin\n5\n"),
+            ("own.csv", "pin\n5\n"),
+            ("out.sql", sql),
+        ];
+        let both = format!("{step}{web}{join}");
+        // All of it at once.
+        let demo = Demo::new(&both, &files);
+        let questions = [&["run"][..], &["approve"]].map(|command| {
+            let (shown, _) = screen(&demo, command, "n\n");
+            contains(&shown, &together);
+            let question = shown.split("Allow it?").next().expect("a question");
+            question.to_owned()
+        });
+        assert_eq!(questions[0], questions[1]);
 
-    let more = "[nodes.own]\ndata = \"own.csv\"\n\
-                [nodes.q]\ncode = \"q.sql\"\ninputs = [\"w\", \"own\"]\n";
-    demo.write(
-        "cakrawala.toml",
-        &format!("[project]\nname = \"demo\"\nformat = 1\n{nodes}{more}"),
-    );
-    let (shown, _) = screen(&demo, &["run"], "y\n");
-    contains(
-        &shown,
-        &format!("read {address} together with files from this computer"),
-    );
-    assert!(!shown.contains("run a program"), "{shown}");
-    // What was known before still is.
-    asks_nothing(&demo, &["run"]);
+        // The address comes after the yes.
+        let demo = Demo::new(&step, &files);
+        let (_, is_done) = screen(&demo, &["approve"], "y\n");
+        assert!(is_done);
+        asks_nothing(&demo, &["run"]);
+        asks_nothing(&demo, &["approve"]);
+        demo.write(
+            "cakrawala.toml",
+            &format!("[project]\nname = \"demo\"\nformat = 1\n{both}"),
+        );
+        for command in [&["run"][..], &["approve"]] {
+            let (shown, _) = screen(&demo, command, "n\n");
+            contains(&shown, &together);
+        }
+        let (_, is_done) = screen(&demo, &["approve"], "y\n");
+        assert!(is_done);
+        asks_nothing(&demo, &["approve"]);
+    }
 }
 
 /// The project says a harmless path, and the yes is for where that leads now.

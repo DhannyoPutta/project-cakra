@@ -342,6 +342,8 @@ fn question(project: &Project, gets_data: bool, has_sandbox: bool) -> io::Result
                 }
             }
             Kind::Command(command) => {
+                // It gets files of the project, and can read more of them than it says.
+                local = true;
                 let mut what = match &command.python {
                     Some(python) => format!("run {}", python.code),
                     None => "run a program".to_owned(),
