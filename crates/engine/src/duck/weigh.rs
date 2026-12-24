@@ -14,11 +14,12 @@ use std::time::{Duration, Instant};
 use duckdb::Connection;
 
 use super::cost;
-use super::guess::{Words, find};
+use super::guess::{self, Words, find};
+use super::inside;
 use super::look::{self, Column, Known, Learned, Table};
 use super::plan::{self, Input, STAND_IN, Scan};
 use super::{Shape, Weighed, worker};
-use crate::complexity::{Amount, Basis, Growth, Kind, Part, Work};
+use crate::complexity::{Amount, Basis, Growth, Kind, Open, Part, Work};
 use crate::run::{Failure, Step};
 
 /// What the values are like is found out for this many columns of a table.
@@ -85,6 +86,8 @@ pub(super) fn one(
     let (_, empty) = plan_of(duckdb, &empty, &step.sql)?;
     let (columns, stand) = plan_of(duckdb, &stand, &step.sql)?;
     let words = Words::new(duckdb, &step.sql);
+    // What nobody can read can have anything in it.
+    let is_open_inside = guess::tree(duckdb, &step.sql).is_none_or(|tree| inside::is_open(&tree));
 
     let names = step.inputs.iter().map(|input| &input.name[..]);
     let named: Vec<_> = names.zip(tables.iter().map(Arc::as_ref)).collect();
@@ -111,7 +114,10 @@ pub(super) fn one(
     });
     let inputs: Vec<Input<'_>> = inputs.collect();
     let words = words.with(looker);
-    let (work, gives) = judge(&scans, &needed, &inputs, &stand, columns, &words);
+    let (mut work, gives) = judge(&scans, &needed, &inputs, &stand, columns, &words);
+    if is_open_inside {
+        work.open = work.open.or(Some(Open::Inside));
+    }
     let named = step.inputs.iter().zip(&tables);
     let weighed = Weighed {
         work,

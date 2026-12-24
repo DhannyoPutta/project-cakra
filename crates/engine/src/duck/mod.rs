@@ -8,6 +8,7 @@ mod child;
 mod cost;
 mod crew;
 mod guess;
+mod inside;
 mod kind;
 mod look;
 mod peek;

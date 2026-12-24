@@ -581,6 +581,7 @@ fn unknown(found: &Preflight<'_>) -> String {
     for reason in [
         Open::Rounds,
         Open::Lists,
+        Open::Inside,
         Open::Database,
         Open::Larger,
         Open::Unseen,
@@ -596,6 +597,7 @@ fn unknown(found: &Preflight<'_>) -> String {
             Open::Rounds => "Nobody knows how many rounds a recursive query takes.",
             Open::Database => "The database says what it reads, but not how much work that is.",
             Open::Lists => "Nobody knows how many rows come out of its lists or functions.",
+            Open::Inside => "Nobody knows how much its functions do for a single row.",
             Open::Larger => "It gets more than 3 times as much data as in its last run.",
             Open::Unseen => "How much data it gets this time is not known yet.",
             Open::Waited => {

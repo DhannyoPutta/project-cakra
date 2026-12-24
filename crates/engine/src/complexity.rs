@@ -218,6 +218,8 @@ pub enum Open {
     Rounds,
     /// It makes rows itself, for example out of lists.
     Lists,
+    /// A function can do any amount of work for a single row.
+    Inside,
     /// A database says how much it reads, but not what it does with it.
     Database,
     /// It has much more data now than in the run it was learned from.

@@ -58,6 +58,9 @@ pub(super) struct Stat {
     pub bytes: Option<f64>,
     /// Which part of the rows has none, from 0 to 1.
     pub empty: Option<f64>,
+    /// Set for long lists and texts: how many rows have one of their own. In more rows
+    /// than that, the same ones are there again and again.
+    pub long_in: Option<f64>,
     /// Where some of the values are.
     pub looked: Option<Arc<Looked>>,
     /// Each value is there about as often as the others, such as after a
@@ -937,6 +940,7 @@ fn learn(
         let bytes = seen.bytes.filter(|_| column.is_text());
         let points = from_ranges(&table.groups, place).or(seen.points.map(Arc::from));
         column.stat = Stat {
+            long_in: column.stat.long_in,
             distinct: Some(distinct.max(1.0)),
             points,
             bytes: bytes.or(column.stat.bytes),

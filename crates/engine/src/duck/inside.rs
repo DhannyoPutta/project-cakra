@@ -1,0 +1,165 @@
+//! Finds what a query can do inside a single row. The plan of DuckDB shows how many
+//! rows there are, and not how much a function does for one of them: a list that is made
+//! there can be as long as it likes. Such a query is not counted here. It only says that
+//! there can be more.
+
+use serde_json::Value;
+
+use super::guess::arguments;
+
+/// A list or text of up to so many values made for a row is nothing special.
+const LONG: f64 = 1_000.0;
+
+/// Repeating something that was repeated already makes it longer each time. Up to so
+/// much of that in the whole query is nothing special.
+const REPEATED: f64 = 10_000.0;
+
+/// They run a small piece of code for each value of a list. `[f(x) FOR x IN list]` is one
+/// of them too.
+const FOR_EACH_VALUE: &[&str] = &[
+    "apply",
+    "filter",
+    "reduce",
+    "list_apply",
+    "list_filter",
+    "list_reduce",
+    "list_transform",
+    "array_apply",
+    "array_filter",
+    "array_reduce",
+    "array_transform",
+];
+
+/// Aggregates that keep every value.
+const COLLECT: &[&str] = &[
+    "list",
+    "array_agg",
+    "string_agg",
+    "group_concat",
+    "listagg",
+    "histogram",
+];
+
+/// Whether a function in a query can do any amount of work for one row. `query` is what
+/// DuckDB's parser makes of it.
+pub(super) fn is_open(query: &Value) -> bool {
+    let mut repeated = 1.0;
+    looks_open(query, &mut repeated) || repeated > REPEATED
+}
+
+fn looks_open(tree: &Value, repeated: &mut f64) -> bool {
+    match tree {
+        Value::Array(items) => items.iter().any(|item| looks_open(item, repeated)),
+        Value::Object(object) => {
+            // The rows that it makes in a `FROM` are in the plan.
+            let is_table = tree["type"] == "TABLE_FUNCTION";
+            if is_table {
+                let given = arguments(&tree["function"]).into_iter();
+                return { given }.any(|given| looks_open(given, repeated));
+            }
+            is_open_here(tree, repeated) || object.values().any(|value| looks_open(value, repeated))
+        }
+        _ => false,
+    }
+}
+
+fn is_open_here(tree: &Value, repeated: &mut f64) -> bool {
+    if tree["class"] != "FUNCTION" {
+        return false;
+    }
+    let Some(name) = tree["function_name"].as_str().map(str::to_lowercase) else {
+        return false;
+    };
+    let given = arguments(tree);
+    let number = |place: usize| given.get(place).and_then(|tree| number(tree));
+    let length = match &name[..] {
+        name if FOR_EACH_VALUE.contains(&name) => {
+            return given.iter().any(|one| one["class"] == "LAMBDA");
+        }
+        "repeat" => {
+            let times = number(1);
+            *repeated *= times.unwrap_or(1.0).max(1.0);
+            times
+        }
+        "lpad" | "rpad" | "list_resize" | "array_resize" => number(1),
+        "range" | "generate_series" => {
+            let (from, to) = match given.len() {
+                1 => (Some(0.0), number(0)),
+                _ => (number(0), number(1)),
+            };
+            let step = if given.len() > 2 {
+                number(2)
+            } else {
+                Some(1.0)
+            };
+            let length = from.zip(to).zip(step);
+            length.map(|((from, to), step)| ((to - from) / step).max(0.0))
+        }
+        _ => return false,
+    };
+    // Without a number, it depends on the data.
+    length.is_none_or(|length| length.is_nan() || length > LONG)
+}
+
+/// What an expression without any data comes to.
+fn number(tree: &Value) -> Option<f64> {
+    match tree["class"].as_str()? {
+        "CONSTANT" => tree["literal"]["text"].as_str()?.parse().ok(),
+        "CAST" => number(&tree["child"]),
+        "FUNCTION" => {
+            let given = arguments(tree).into_iter().map(number);
+            let given: Vec<f64> = given.collect::<Option<_>>()?;
+            match (tree["function_name"].as_str()?, &given[..]) {
+                ("-", [one]) => Some(-one),
+                ("+", [one, other]) => Some(one + other),
+                ("-", [one, other]) => Some(one - other),
+                ("*", [one, other]) => Some(one * other),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Whether an item of a plan is an aggregate that keeps every value.
+pub(super) fn collects(item: &str) -> bool {
+    let name = item.split('(').next().unwrap_or_default().to_lowercase();
+    COLLECT.contains(&&name[..])
+}
+
+/// Whether what an expression gives can be as long as a list that an aggregate collected.
+/// The plan writes such an aggregate out again wherever its result is used.
+pub(super) fn passes_on(tree: &Value, is_long: &dyn Fn(&Value) -> bool) -> bool {
+    let any = |mut parts: Vec<&Value>| {
+        parts.retain(|part| passes_on(part, is_long));
+        !parts.is_empty()
+    };
+    match tree["class"].as_str() {
+        Some("CASE") => {
+            let checks = tree["case_checks"].as_array().into_iter().flatten();
+            let mut parts: Vec<_> = checks.map(|check| &check["then_expr"]).collect();
+            parts.push(&tree["else_expr"]);
+            any(parts)
+        }
+        Some("CAST") => passes_on(&tree["child"], is_long),
+        Some("FUNCTION") => {
+            let name = tree["function_name"].as_str().unwrap_or_default();
+            let is_as_long = name.contains("sort")
+                || name.contains("reverse")
+                || name.contains("concat")
+                || ["||", "map_from_entries", "coalesce"].contains(&name);
+            collects(name) || is_as_long && any(arguments(tree))
+        }
+        _ => is_long(tree),
+    }
+}
+
+/// Whether each row gets a list of its own from many others around it. With a number of
+/// rows before or after it, as in a mean of 7 days, it stays short.
+pub(super) fn collects_around(item: &str) -> bool {
+    let frame = item.rsplit(" OVER ").next().unwrap_or_default();
+    let is_short = (frame.contains(" PRECEDING") || frame.contains(" FOLLOWING"))
+        && !frame.contains("UNBOUNDED")
+        && !frame.contains("RANGE ");
+    collects(item) && !is_short
+}

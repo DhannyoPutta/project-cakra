@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use super::cost;
 use super::guess::{Field, Guess, Words, combined, find, is_less, thin, uses};
+use super::inside;
 use super::look::{Stat, Table};
 use crate::complexity::{Amount, Growth, Kind, Open, Part};
 
@@ -17,6 +18,10 @@ pub(crate) const STAND_IN: &str = "repeat_row";
 
 /// More than any computer can go through. Keeps the numbers finite.
 const MOST: f64 = 1e30;
+
+/// A list or text that has at least so many values or bytes is a long one.
+const LONG: f64 = 1_000.0;
+const LONG_BYTES: f64 = 8.0 * LONG;
 
 /// DuckDB works on this many rows at a time.
 const AT_ONCE: f64 = 2_048.0;
@@ -253,6 +258,9 @@ fn fields(table: &Table) -> Vec<Field> {
         name: column.name.clone(),
         stat: Stat {
             bytes: Some(column.width()),
+            long_in: (column.width() >= LONG_BYTES)
+                .then_some(table.rows)
+                .or(column.stat.long_in),
             ..column.stat.clone()
         },
         is_new: false,
@@ -349,6 +357,11 @@ impl Reader<'_> {
         let mut rows = self.after(operation);
         rows.count = rows.count.clamp(0.0, MOST);
         rows.theirs = operation.estimate();
+        // DuckDB leaves out what nobody needs, so something reads it in each row.
+        let mut long = rows.fields.iter().filter_map(|field| field.stat.long_in);
+        if long.any(|own| rows.count > 2.0 * own.max(1.0)) {
+            self.plan.open = self.plan.open.or(Some(Open::Inside));
+        }
         rows
     }
 
@@ -445,7 +458,13 @@ impl Reader<'_> {
                 };
                 self.extra_in_passing(each, rows, power);
                 let guess = self.guess(&children[0]);
-                let fields = items.into_iter().map(|item| guess.item(item));
+                let fields = items.into_iter().map(|item| {
+                    let mut field = guess.item(item);
+                    if field.stat.long_in.is_none() {
+                        field.stat.long_in = long_in(&guess, item);
+                    }
+                    field
+                });
                 Rows {
                     fields: fields.collect(),
                     ..children[0].clone()
@@ -534,6 +553,9 @@ impl Reader<'_> {
                     let each = cost::WINDOW * items.len() as f64;
                     self.extra(Kind::Compute, each, most, power);
                 }
+                if items.iter().any(|item| inside::collects_around(item)) && most > LONG {
+                    self.plan.open = self.plan.open.or(Some(Open::Inside));
+                }
                 let guess = self.guess(&children[0]);
                 let mut fields = children[0].fields.clone();
                 fields.extend(items.into_iter().map(|item| window(&guess, item)));
@@ -559,7 +581,7 @@ impl Reader<'_> {
                 }
                 Rows {
                     count: 1.0,
-                    fields: items.into_iter().map(single).collect(),
+                    fields: items.into_iter().map(|item| single(item, most)).collect(),
                     ..Rows::default()
                 }
             }
@@ -729,6 +751,7 @@ impl Reader<'_> {
                 stat: Stat {
                     distinct: Some(stat.distinct.unwrap_or(count).min(count.max(1.0))),
                     is_even: true,
+                    long_in: collected(item, child.count, count).or(stat.long_in),
                     ..stat
                 },
                 is_new: true,
@@ -963,11 +986,28 @@ fn first_few(children: &[Rows]) -> Option<f64> {
     list.stat.points.as_ref()?.first().copied()
 }
 
-fn single(item: &str) -> Field {
+/// `Stat::long_in` for an aggregate that makes `count` rows out of so many.
+fn collected(item: &str, rows: f64, count: f64) -> Option<f64> {
+    let is_long = inside::collects(item) && rows / count.max(1.0) > LONG;
+    is_long.then_some(count)
+}
+
+/// The same for an item that is made out of such a list. The name of a list can be gone
+/// by then.
+fn long_in(guess: &Guess<'_>, item: &str) -> Option<f64> {
+    let long = guess.fields.iter().filter_map(|field| field.stat.long_in);
+    let least = long.reduce(f64::min)?;
+    let is_long = |tree: &Value| guess.side(tree).0.long_in.is_some();
+    let tree = guess.tree(item)?;
+    inside::passes_on(&tree, &is_long).then_some(least)
+}
+
+fn single(item: &str, rows: f64) -> Field {
     Field {
         name: item.to_owned(),
         stat: Stat {
             distinct: Some(1.0),
+            long_in: collected(item, rows, 1.0),
             ..Stat::default()
         },
         is_new: true,

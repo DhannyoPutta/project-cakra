@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use cakrawala_engine::complexity::{Basis, Kind, Work};
+use cakrawala_engine::complexity::{Basis, Kind, Open, Work};
 use cakrawala_engine::run::{Engine, Failure, JobInput, Source, Step};
 use cakrawala_engine::{preflight, project};
 
@@ -756,6 +756,73 @@ fn a_column_called_rowid_is_a_column() {
     let inputs = [("few", Source::Csv(few)), ("many", Source::Csv(many))];
     let sql = "SELECT sum(x.v + y.v) AS s FROM few x JOIN many y ON x.rowid = y.rowid";
     assert_eq!(weigh_one(sql, &inputs).amount().values, 2.0 * 5_100.0);
+}
+
+/// The plan of DuckDB does not show that, so nobody counted it.
+#[test]
+fn work_inside_a_single_row_is_said_to_be_open() {
+    let folder = tempfile::tempdir().expect("folder");
+    let (orders, days) = (
+        path(folder.path(), "orders.parquet"),
+        path(folder.path(), "days.parquet"),
+    );
+    duckdb(&format!(
+        "COPY (SELECT i AS id, i % 1000 AS minute, 'c' || i % 5 AS city, 'a,b' AS words,
+                      [i, i + 1] AS tags, '{{\"a\": 1}}' AS j
+               FROM range(100000) _(i)) TO '{orders}';
+         COPY (SELECT i AS day FROM range(10) _(i)) TO '{days}'"
+    ));
+    let inputs = [("o", Source::Parquet(orders)), ("d", Source::Parquet(days))];
+    let open = |sql: &str| weigh_one(sql, &inputs).open;
+    let mut bad = Vec::new();
+    for sql in [
+        // A list of the whole table for each row, in many ways.
+        "SELECT a.id, len(list_filter(l.m, lambda x: x > a.minute)) AS n
+         FROM o a, (SELECT list(minute) AS m FROM o) l",
+        "SELECT a.id, list_contains(l.m, a.minute) AS n FROM o a, (SELECT list(minute) AS m FROM o) l",
+        "SELECT id, list_contains((SELECT list(minute) FROM o), minute) AS n FROM o",
+        "SELECT id, list_contains(ARRAY(SELECT minute FROM o), minute) AS n FROM o",
+        "WITH l AS (SELECT list(minute) AS m FROM o) SELECT id, l.m[id % 9] AS n FROM o, l",
+        "SELECT a.id, list_position(l.m, a.minute) AS n
+         FROM o a JOIN (SELECT city, list(minute) AS m FROM o GROUP BY city) l USING (city)",
+        "SELECT a.id FROM o a, (SELECT string_agg(city) AS m FROM o) l WHERE contains(l.m, a.city)",
+        "SELECT id, list_contains(list(minute) OVER (), minute) AS n FROM o",
+        // Code for each value of a list.
+        "SELECT id, list_transform(tags, lambda x: x + 1) AS n FROM o",
+        "SELECT id, list_reduce(range(10), lambda x, y: x + y) AS n FROM o",
+        "SELECT id, [x + 1 FOR x IN tags] AS n FROM o",
+        // As long as the data says, or longer than usual.
+        "SELECT id, len(range(id)) AS n FROM o",
+        "SELECT id, list_sum(generate_series(1, 50000)) AS n FROM o",
+        "SELECT id, length(repeat(city, id)) AS n FROM o",
+        "SELECT id, length(repeat('x', 1000 * 1000)) AS n FROM o",
+        "SELECT id, length(repeat(repeat(city, 900), 900)) AS n FROM o",
+        "SELECT id, length(lpad(city, 100000, ' ')) AS n FROM o",
+    ] {
+        if open(sql) != Some(Open::Inside) {
+            bad.push(sql);
+        }
+    }
+    for sql in [
+        "SELECT id, split(words, ',') AS n FROM o WHERE list_contains(tags, 5)",
+        "SELECT id, list_sum(tags) + len(tags) AS n, tags[1] AS first FROM o",
+        "SELECT id, j->'$.a' AS a, j->>'$.a' AS b FROM o",
+        "SELECT lpad(city, 10, '0') || repeat('-', 20) AS n, repeat(' ', 2 * 4) AS m FROM o",
+        "SELECT id, list_contains(range(1, 13), minute) AS n FROM o",
+        "SELECT count(*) AS n FROM range(100000) r(i) JOIN o ON o.id = r.i",
+        // One list for each row that is there.
+        "SELECT city, list(minute) AS all, len(list(id)) AS n FROM o GROUP BY city",
+        "SELECT list(minute) AS all FROM o",
+        "SELECT day, n FROM d, (SELECT len(list(minute)) AS n FROM o)",
+        "SELECT a.id, l.m FROM o a JOIN (SELECT id, list(minute) AS m FROM o GROUP BY id) l USING (id)",
+        "SELECT id, list(minute) OVER (ORDER BY id ROWS BETWEEN 6 PRECEDING AND CURRENT ROW) AS m FROM o",
+        "SELECT a.id, m.most - a.minute AS n FROM o a, (SELECT max(minute) AS most FROM o) m",
+    ] {
+        if open(sql).is_some() {
+            bad.push(sql);
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
 }
 
 /// Nobody looks into them, but the file says how large they are.

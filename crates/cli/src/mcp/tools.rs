@@ -941,6 +941,7 @@ fn why_open(open: Open) -> &'static str {
     match open {
         Open::Rounds => "a recursive query goes on until nothing new comes out",
         Open::Lists => "it makes rows itself, and nobody knows how many",
+        Open::Inside => "a function in it can do any amount of work for one row",
         Open::Database => "its database only says how much it reads",
         Open::Larger => "it has much more data now than in its last run",
         Open::Unseen => "nobody knows yet how much data it gets",
