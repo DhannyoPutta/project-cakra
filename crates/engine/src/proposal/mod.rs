@@ -14,6 +14,7 @@
 //! can have changed.
 
 pub mod compare;
+pub mod refusal;
 pub(crate) mod results;
 pub(crate) mod side;
 
@@ -41,6 +42,7 @@ use crate::scout::Scout;
 use crate::store::{self, ROOT, Store, create_private, if_exists};
 use crate::version::Text;
 
+use refusal::Refusal;
 pub use results::{End, NotCompared, OtherColumns, Results};
 use side::{Conflict, Side};
 
@@ -134,6 +136,12 @@ impl About {
             return Ok(None);
         }
         Ok(Some((serde_json::from_slice(&text)?, text)))
+    }
+
+    /// Whether the agent has not proposed something else. Where it starts from does not
+    /// count, because that changes when a part is taken.
+    fn is_the_same(&self, other: &Self) -> bool {
+        self.made == other.made && self.why == other.why && self.there == other.there
     }
 }
 
@@ -381,6 +389,20 @@ impl Proposal {
         })
     }
 
+    /// Deletes it, because the user does not want it. The branch stays, and the agent can
+    /// read `why`. Says `false` and does nothing if the agent proposed something else in the
+    /// meantime, because the user has not seen that.
+    pub fn refuse(self, home: &Path, own: &Project, why: Option<String>) -> io::Result<bool> {
+        let now = About::read(&self.folder, &own.folder)?;
+        if now.is_some_and(|(now, _)| !now.is_the_same(&self.about)) {
+            return Ok(false);
+        }
+        // First, so that the agent never finds neither of them.
+        let refusal = Refusal::new(&own.folder, why, self.about.there)?;
+        refusal.save(home, &own.folder, &self.name)?;
+        store::remove(&self.folder).map(|()| true)
+    }
+
     /// Call this after `merged` was taken. A proposal of which nothing is left goes away, and
     /// otherwise it goes on from what the project is now. Returns whether the agent has
     /// proposed something else in the meantime, which stays and goes on in the same way.
@@ -388,9 +410,7 @@ impl Proposal {
         let Some((mut now, text)) = About::read(&self.folder, &own.folder)? else {
             return Ok(false);
         };
-        // Everything but its start, which changes when a part is taken.
-        let known = |about: &About| (about.made, about.why.clone(), about.there.clone());
-        let is_other = known(&now) != known(&self.about);
+        let is_other = !now.is_the_same(&self.about);
         if is_all && !is_other {
             return store::remove(&self.folder).map(|()| false);
         }
@@ -833,7 +853,7 @@ fn hash_inside(folder: &Path, file: &str) -> io::Result<Option<String>> {
     let Some(found) = if_exists(fs::metadata(&path))? else {
         return Ok(None);
     };
-    if !found.is_file() || !files::outside(&path, folder)?.is_empty() {
+    if !found.is_file() || !Scout::default().outside(&path, folder)?.is_empty() {
         return Err(io::Error::other("this is no file of the project"));
     }
     files::hash(&path, Belongs::ToUser).map(Some)

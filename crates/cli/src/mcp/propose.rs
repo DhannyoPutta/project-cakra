@@ -5,9 +5,10 @@ use std::sync::Arc;
 use cakrawala_engine::agent::{Agent, Asking, NoProposal};
 use cakrawala_engine::project::command;
 use cakrawala_engine::proposal::compare::{Compared, Unseen};
+use cakrawala_engine::proposal::refusal::LONGEST;
 use cakrawala_engine::proposal::{End, NotCompared, OtherColumns};
 
-use super::answer::{Json, Map, said, text};
+use super::answer::{Json, Map, cell, said, text};
 use super::tools::{Answered, Arguments, needs, open, own_project, problem};
 use crate::preflight::price;
 
@@ -36,6 +37,11 @@ pub(super) fn propose(agent: &Arc<Agent>, asking: &Asking, mut arguments: Argume
         .with("next", said(format!("ask the user to run: {next}"))))
 }
 
+/// Why they refused a proposal.
+pub(super) fn words_of_user(why: &str) -> Json {
+    cell(why, LONGEST)
+}
+
 fn refused(branch: &str, why: NoProposal) -> Map {
     match why {
         NoProposal::NeedsUser(all) => Map::new()
@@ -45,6 +51,11 @@ fn refused(branch: &str, why: NoProposal) -> Map {
             format!("`{branch}` has the same steps as the project"),
             "change something in the branch first",
         ),
+        NoProposal::Refused(why) => problem(
+            format!("the user refused exactly this version of `{branch}`"),
+            "change the branch first, or ask the user what they want",
+        )
+        .with_some("reason", why.map(|why| words_of_user(&why))),
         NoProposal::UserChanged { step, file } => problem(
             format!(
                 "the user changed `{file}` after `{branch}` began, and you changed it for {step} too"

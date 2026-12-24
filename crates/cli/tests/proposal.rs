@@ -288,6 +288,100 @@ fn an_agent_cannot_take_a_proposal() {
     assert_eq!(in_project(&demo, "nodes/by_zone.sql"), BY_ZONE);
 }
 
+/// The agent hears it, with the reason, and cannot come back with the same.
+#[test]
+fn a_proposal_can_be_refused_for_good() {
+    let demo = demo();
+    let mut client = agent(&demo, &[("nodes/by_zone.sql", OTHER)]);
+    let look = |client: &mut Client| client.done("look", json!({"branch": "faster"}));
+    propose(&mut client);
+    assert_eq!(look(&mut client)["proposal"], Value::Null);
+    let project = in_project(&demo, "cakrawala.toml");
+
+    let why = "the zones are missing\n\u{1b}[2J";
+    let arguments = ["proposal", "faster", "--refuse", why];
+    let ended = cakrawala(&demo, &arguments, "", false);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    assert_eq!(
+        ended.output,
+        "faster is refused, and your project is as it was.\n\
+         The agent reads your reason when it looks again.\n"
+    );
+    assert_eq!(in_project(&demo, "cakrawala.toml"), project);
+    assert_eq!(in_project(&demo, "nodes/by_zone.sql"), BY_ZONE);
+    let list = cakrawala(&demo, &["proposal"], "", false).output;
+    assert!(list.contains("no agent has proposed anything"), "{list}");
+
+    let seen = look(&mut client);
+    assert_eq!(seen["proposal"], "refused by the user");
+    mentions(&seen["reason"], "the zones are missing");
+    assert!(!seen.to_string().contains("\\u001b"), "{seen}");
+    let one = json!({"branch": "faster", "step": "by_zone"});
+    assert_eq!(client.done("look", one)["proposal"], Value::Null);
+    let same = json!({"branch": "faster", "why": "Please."});
+    let refused = client.refused("propose", same);
+    mentions(&refused["problem"], "the user refused exactly this version");
+    mentions(&refused["reason"], "the zones are missing");
+
+    // Something else can be proposed, and then the old answer is over.
+    write(&mut client, "nodes/by_zone.sql", &format!("{OTHER}-- 2\n"));
+    propose(&mut client);
+    assert_eq!(look(&mut client)["proposal"], Value::Null);
+}
+
+#[test]
+fn a_reason_can_be_left_out_and_a_new_branch_was_not_refused() {
+    let demo = demo();
+    let mut client = agent(&demo, &[("nodes/by_zone.sql", OTHER)]);
+    propose(&mut client);
+    // As in the other commands, the folder can follow.
+    let mut refuse = command(&demo, &["proposal", "faster", "--refuse"], false);
+    let ended = refuse.arg(demo.folder.path()).output().expect("start");
+    let text = String::from_utf8(ended.stdout).expect("text");
+    assert!(text.ends_with("The agent hears that when it looks again.\n"));
+    let seen = client.done("look", json!({"branch": "faster"}));
+    assert_eq!(seen["proposal"], "refused by the user");
+    assert_eq!(seen["reason"], Value::Null);
+
+    let folder = demo.folder.path().join(".cakrawala/branches/faster");
+    fs::remove_dir_all(folder).expect("the user deletes the branch");
+    client.done("start_branch", json!({"name": "faster"}));
+    let seen = client.done("look", json!({"branch": "faster"}));
+    assert_eq!(seen["proposal"], Value::Null);
+}
+
+#[test]
+fn nothing_is_refused_by_an_agent_or_by_mistake() {
+    let demo = demo();
+    let mut client = agent(&demo, &[("nodes/by_zone.sql", OTHER)]);
+    propose(&mut client);
+    let mut refuse = command(&demo, &["proposal", "faster", "--refuse"], false);
+    let ended = refuse
+        .env("CLAUDE_CODE_CHILD_SESSION", "1")
+        .output()
+        .expect("start");
+    let text = String::from_utf8(ended.stderr).expect("text");
+    assert_eq!(
+        text,
+        "An agent started this, and only you can refuse a proposal\n"
+    );
+    let long = "x".repeat(501);
+    for (arguments, expected) in [
+        (
+            &["proposal", "faster", "--refuse", &long][..],
+            "at most 500",
+        ),
+        (&["proposal", "other", "--refuse"], "no proposal `other`"),
+        (&["proposal", "--refuse", "no"], "NAME"),
+    ] {
+        let ended = cakrawala(&demo, arguments, "", false);
+        assert_ne!(ended.code, Some(0));
+        assert!(ended.errors.contains(expected), "{}", ended.errors);
+    }
+    let list = cakrawala(&demo, &["proposal"], "", false).output;
+    assert!(list.contains("faster"), "{list}");
+}
+
 #[test]
 fn an_unknown_proposal_says_where_all_of_them_are() {
     let demo = demo();

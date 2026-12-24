@@ -119,6 +119,9 @@ enum Command {
         /// The folder that contains cakrawala.toml
         #[arg(default_value = ".")]
         folder: PathBuf,
+        /// Refuse it for good. The agent can read the reason, if you give one
+        #[arg(long, value_name = "REASON", requires = "name")]
+        refuse: Option<Option<String>>,
     },
     /// Let an AI agent work in a project, inside of what its wallet allows
     ///
@@ -178,13 +181,20 @@ fn main() -> ExitCode {
             with(&folder, |project| trial::attempt(&folder, project, &step))
         }
         Command::Wallet(options) => wallet::main(&options),
-        Command::Proposal { name, folder } => {
+        Command::Proposal {
+            name,
+            folder,
+            refuse,
+        } => {
+            let (refuse, folder) = proposal::reason(refuse, folder);
             let (name, folder) = proposal::what(name, folder);
             let is_half = proposal::interrupted(&folder);
             with(&folder, |project| {
-                let done = match name {
-                    Some(name) => proposal::show(&folder, project, &name, is_half),
-                    None => proposal::all(&folder, project),
+                let done = match (name, refuse) {
+                    (Some(name), Some(why)) => proposal::refuse(&folder, project, &name, why),
+                    (Some(name), None) => proposal::show(&folder, project, &name, is_half),
+                    (None, Some(_)) => Err(proposal::which(&folder)),
+                    (None, None) => proposal::all(&folder, project),
                 };
                 done.map(|text| println!("{text}"))
             })

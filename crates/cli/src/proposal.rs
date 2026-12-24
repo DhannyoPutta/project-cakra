@@ -12,6 +12,7 @@ use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::preflight::{self as weighing, Unknown};
 use cakrawala_engine::project::{Project, command};
 use cakrawala_engine::proposal::compare::{Compared, Counts, Nearly, Table};
+use cakrawala_engine::proposal::refusal::LONGEST;
 use cakrawala_engine::proposal::{
     self, Against, End, Merged, NotCompared, Price, Proposal, Refused, Results, Since,
 };
@@ -38,6 +39,21 @@ pub fn what(name: Option<String>, folder: PathBuf) -> (Option<String>, PathBuf) 
     match name {
         Some(name) if is_folder(&name) => (None, name.into()),
         name => (name, folder),
+    }
+}
+
+/// What follows `--refuse` can also be the folder, because the reason can be left out.
+pub fn reason(
+    refuse: Option<Option<String>>,
+    folder: PathBuf,
+) -> (Option<Option<String>>, PathBuf) {
+    match refuse {
+        Some(Some(word))
+            if folder == Path::new(".") && Path::new(&word).join("cakrawala.toml").is_file() =>
+        {
+            (Some(None), word.into())
+        }
+        refuse => (refuse, folder),
     }
 }
 
@@ -180,15 +196,73 @@ fn differing(rows: Counts) -> u64 {
     rows.changed + rows.gone() + rows.added()
 }
 
+/// When a proposal is to be refused, and nobody says which one.
+pub fn which(folder: &Path) -> String {
+    let all = command("proposal", folder);
+    format!("say which one to refuse: cakrawala proposal NAME --refuse. All of them: {all}")
+}
+
+/// Deletes a proposal. The agent can read `why`.
+pub fn refuse(
+    folder: &Path,
+    own: &Project,
+    name: &str,
+    why: Option<String>,
+) -> Result<String, String> {
+    if wallet::is_from_an_agent() {
+        return Err("An agent started this, and only you can refuse a proposal".to_owned());
+    }
+    let why = why.map(|why| why.trim().to_owned());
+    let why = why.filter(|why| !why.is_empty());
+    if why
+        .as_ref()
+        .is_some_and(|why| why.chars().count() > LONGEST)
+    {
+        return Err(format!(
+            "the reason can have at most {LONGEST} characters. Nothing was changed"
+        ));
+    }
+    let proposal = find(own, name)?.ok_or_else(|| no_such(folder, name))?;
+    let has_reason = why.is_some();
+    let is_done = proposal
+        .refuse(&ask::home()?, own, why)
+        .map_err(|error| format!("could not delete the proposal: {error}"))?;
+    if !is_done {
+        let next = command(&format!("proposal {name}"), folder);
+        return Err(format!(
+            "the agent has just proposed something else as {name}, so nothing was refused. \
+             Look at that first: {next}"
+        ));
+    }
+    let hears = match has_reason {
+        true => "The agent reads your reason when it looks again.",
+        false => "The agent hears that when it looks again.",
+    };
+    Ok(format!(
+        "{name} is refused, and your project is as it was.\n{hears}"
+    ))
+}
+
+fn no_such(folder: &Path, name: &str) -> String {
+    let all = command("proposal", folder);
+    format!(
+        "there is no proposal `{}`. All of them: {all}",
+        plain(&name)
+    )
+}
+
+/// The user said no, perhaps only for now.
+fn stays(folder: &Path, name: &str) -> String {
+    let refuse = format!("{} --refuse", command(&format!("proposal {name}"), folder));
+    format!(
+        "\nNothing changed. The proposal stays here until you decide.\nTo refuse it for good: {}",
+        To::Output.yellow(refuse)
+    )
+}
+
 /// `is_half` is what `interrupted` said.
 pub fn show(folder: &Path, own: &Project, name: &str, is_half: bool) -> Result<String, String> {
-    let Some(proposal) = find(own, name)? else {
-        let all = command("proposal", folder);
-        return Err(format!(
-            "there is no proposal `{}`. All of them: {all}",
-            plain(&name)
-        ));
-    };
+    let proposal = find(own, name)?.ok_or_else(|| no_such(folder, name))?;
     let against = proposal
         .against(own)
         .map_err(|why| cannot(&why, &proposal))?;
@@ -250,7 +324,7 @@ pub fn show(folder: &Path, own: &Project, name: &str, is_half: bool) -> Result<S
     match (&ask::answer()[..], whole) {
         ("y" | "yes", Some(merged)) => take(folder, own, proposal, &merged, name, true),
         ("some" | "s", _) if !is_one => some(folder, own, proposal, &steps, shown.as_deref()),
-        _ => Ok("Nothing was changed".to_owned()),
+        _ => Ok(stays(folder, name)),
     }
 }
 
@@ -450,7 +524,7 @@ fn some(
     eprint!("{text}\nTake {names}? [y/N] ");
     match ask::yes() {
         true => take(folder, own, proposal, &merged, &names, is_all),
-        false => Ok("Nothing was changed".to_owned()),
+        false => Ok(stays(folder, &proposal.name)),
     }
 }
 

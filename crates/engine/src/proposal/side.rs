@@ -293,8 +293,9 @@ impl Side {
             }
             for file in self.files_to_take(base, &BTreeSet::from([node.clone()])) {
                 let path = project.folder.join(file);
-                refuse_secret(project, file)?;
-                if let Some(file) = in_the_way(&project.folder, file) {
+                let other = in_the_way(&project.folder, file);
+                refuse_secret(project, file, other.as_ref().unwrap_or(file))?;
+                if let Some(file) = other {
                     let step = node.clone();
                     return Ok(Some(Conflict::Unused { step, file }));
                 }
@@ -514,8 +515,10 @@ fn forget_places(table: &mut Table) {
 }
 
 /// An agent chooses the names of its files and what is in them. If those were compared with
-/// a file of the user that it may not see, it could guess until they are the same.
-fn refuse_secret(project: &Project, file: &str) -> io::Result<()> {
+/// a file of the user that it may not see, it could guess until they are the same. `there`
+/// is what is in the project: `file`, or something in the place of a folder around it. Only
+/// `file` is named, so that nobody learns what is outside.
+fn refuse_secret(project: &Project, file: &str, there: &str) -> io::Result<()> {
     let scout = &project.scout;
     if !scout.is_for_agent() {
         return Ok(());
@@ -526,10 +529,10 @@ fn refuse_secret(project: &Project, file: &str) -> io::Result<()> {
             "`{shown}` {why}, so choose another name"
         )))
     };
-    if !scout.may_look(&project.folder.join(file), &project.folder)? {
+    if !scout.may_look(&project.folder.join(there), &project.folder)? {
         return refused("would be outside the project, because a link in the project leads there");
     }
-    let hidden = if_exists(scout.hidden(&project.folder, file))?;
+    let hidden = if_exists(scout.hidden(&project.folder, there))?;
     if hidden.is_some_and(|hidden| !hidden.is_empty()) {
         return refused("leads to something hidden in the project");
     }

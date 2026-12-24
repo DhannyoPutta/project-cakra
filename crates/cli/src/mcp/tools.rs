@@ -170,7 +170,9 @@ pub fn all(rows: bool) -> Vec<Tool> {
             description: "Hands your branch to the user, who takes it or not. Copies it as it \
                 is now and compares the results that no other step reads, in the branch or in \
                 the project, with those of the project: all rows, in any order, and fractions \
-                may differ in their last digits. So run the branch first. Runs nothing. An earlier proposal of the same branch is replaced.",
+                may differ in their last digits. So run the branch first. Runs nothing. An earlier \
+                proposal of the same branch is replaced. If the user refuses it, `look` at the \
+                branch says so, with their reason.",
             takes: json!({
                 "branch": text("The name of the branch"),
                 "why": text("One or two sentences for the user: what you did, and what can be different"),
@@ -362,7 +364,14 @@ fn look(agent: &Arc<Agent>, asking: &Asking, mut arguments: Arguments) -> Answer
     let project = asking.load(&branch).map_err(|all| problems(&all))?;
     let found = asking.weigh_branch(&own, &branch, &project, &[]);
     let found = found.map_err(cannot_weigh)?;
-    show(asking, &project, &found, Some(&name), step)
+    let is_all = step.is_none();
+    let map = show(asking, &project, &found, Some(&name), step)?;
+    let refusal = asking.refusal(&own, &branch).filter(|_| is_all);
+    let state = refusal.as_ref().map(|_| said("refused by the user"));
+    let why = refusal.and_then(|refusal| refusal.why);
+    Ok(map
+        .with_some("proposal", state)
+        .with_some("reason", why.map(|why| propose::words_of_user(&why))))
 }
 
 /// Also works in a branch with a mistake, because the agent has to repair it.
