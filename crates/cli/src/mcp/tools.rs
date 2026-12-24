@@ -10,14 +10,14 @@ use cakrawala_engine::agent::{self, Agent, Asking, Found, Left, Need, NoBranch};
 use cakrawala_engine::branch::Branch;
 use cakrawala_engine::complexity::{Basis, Growth, Load, Open, Work};
 use cakrawala_engine::duck::Shape;
-use cakrawala_engine::preflight::{Unknown, What};
+use cakrawala_engine::preflight::{TooMuch, Unknown, What};
 use cakrawala_engine::project::{Kind, Node, Project, command};
 use cakrawala_engine::status::Standing;
 use cakrawala_engine::wallet::Refused;
 use serde_json::{Map as Object, Value, json};
 
 use super::answer::{Answer, Json, Map, said, text};
-use crate::preflight::grade;
+use crate::preflight::{grade, says_nothing};
 use crate::show::{number, size};
 use crate::status::{if_changes, if_says, short};
 
@@ -317,7 +317,7 @@ fn show(
     Ok(Map::new()
         .with("project", text(&project.name))
         .with_some("branch", branch.map(said))
-        .with("grade", said(grade(load.overall())))
+        .with("grade", overall(&load))
         .with("growth", growth(load.growth()))
         .with("go_through", said(weight(&load)))
         .with_some("left", left(asking).map(|(_, text)| text))
@@ -350,7 +350,9 @@ fn about(map: Map, project: &Project, found: &Found<'_>, node: &Node) -> Map {
         }
         None => map,
     };
-    map.with("state", state(project, found, node))
+    let too_much = found.preflight.too_much.get(&node.name[..]);
+    map.with_some("would_not_start", too_much.map(over_limit))
+        .with("state", state(project, found, node))
 }
 
 fn show_one(asking: &Asking, project: &Project, found: &Found<'_>, node: &Node) -> Map {
@@ -518,11 +520,18 @@ fn compare(
         .as_ref()
         .zip(left.as_ref())
         .map(|(price, (left, _))| agent::price(price) <= left.data);
+    // Those that would run, or all if nobody knows which.
+    let counts = |name: &str| runs.as_ref().is_none_or(|runs| runs.contains(name));
+    let too_much = found.preflight.too_much.iter();
+    let too_much: Vec<_> = too_much.filter(|(name, _)| counts(name)).collect();
+    // That is a limit of the login, so a full wallet does not help.
+    let fits = match too_much.is_empty() {
+        true => fits,
+        false => Some(false),
+    };
     let heaviest = price.as_ref().unwrap_or(&after).heaviest();
     let heaviest = heaviest.map(|(step, work)| (step, size(work.amount().weight())));
 
-    // Those that would run, or all if nobody knows which.
-    let counts = |name: &str| runs.as_ref().is_none_or(|runs| runs.contains(name));
     let steps = found.preflight.steps.iter();
     let steps = steps.filter(|(name, _)| counts(name));
     let not_known = steps.filter_map(|(name, work)| {
@@ -533,6 +542,10 @@ fn compare(
         let map = Map::new().with("step", said(name)).with("why", why);
         Some(map.into())
     });
+    let would_not_start = too_much.iter().map(|(name, too_much)| {
+        let map = Map::new().with("step", said(name));
+        map.with("why", over_limit(too_much)).into()
+    });
     let by_itself = |(name, standing): &(String, Standing)| {
         let is_inside = matches!(standing, Standing::Inside(_));
         (!is_inside && counts(name)).then(|| said(name))
@@ -542,13 +555,16 @@ fn compare(
 
     let todo = match (&heaviest, fits) {
         _ if !found.needs.is_empty() => "ask the user to run what is in needs_user".to_owned(),
+        _ if let Some((step, _)) = too_much.first() => {
+            format!("make {step} read less, because only the user can change that limit")
+        }
         (Some((step, _)), Some(false)) => {
             format!("make {step} lighter, because only the user can fill the wallet")
         }
         _ => String::new(),
     };
     Map::new()
-        .with("grade", both(&|load| said(grade(load.overall()))))
+        .with("grade", both(&overall))
         .with("growth", both(&|load| growth(load.growth())))
         .with("go_through", both(&|load| said(weight(load))))
         .with_some(
@@ -562,6 +578,7 @@ fn compare(
         )
         .with_some("left", left.map(|(_, text)| text))
         .with("fits", fits.map_or_else(|| said("not known"), Json::from))
+        .with_list("would_not_start", would_not_start.collect())
         .with_list("not_known", not_known.collect())
         .with_list("needs_user", needs(&found.needs))
         .with_some("do", (!todo.is_empty()).then(|| said(todo)))
@@ -688,6 +705,23 @@ fn growth(growth: Option<Growth>) -> Json {
     said(growth.map_or("not known".to_owned(), |growth| growth.to_string()))
 }
 
+/// As in the user's own `preflight`, which gives no grade if nobody knows anything.
+fn overall(load: &Load<'_>) -> Json {
+    match says_nothing(load) {
+        true => said("not known"),
+        false => said(grade(load.overall())),
+    }
+}
+
+fn over_limit(too_much: &TooMuch<'_>) -> Json {
+    said(format!(
+        "it reads about {}, and the limit of the user for {} is {}",
+        size(too_much.bytes),
+        too_much.connection,
+        size(too_much.limit as f64)
+    ))
+}
+
 /// The number that the wallet counts in.
 fn weight(load: &Load<'_>) -> String {
     let amount = size(load.amount().weight());
@@ -714,6 +748,9 @@ fn state(project: &Project, found: &Found<'_>, node: &Node) -> Json {
     text(&match standing {
         Standing::Data => "data".to_owned(),
         Standing::Inside(steps) => inside(steps),
+        Standing::UpToDate(..) if matches!(node.kind, Kind::Remote(_)) => {
+            "keeps the answer of its database".to_owned()
+        }
         Standing::UpToDate(_, None) => "up to date".to_owned(),
         Standing::UpToDate(_, Some(answer)) => format!("up to date, said {answer}"),
         Standing::WouldRun(why) => short(why),

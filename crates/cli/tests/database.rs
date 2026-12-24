@@ -7,6 +7,7 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{Duration, SystemTime};
 
 use cakrawala_engine::branch::Branch;
 use cakrawala_engine::database::logins::Logins;
@@ -16,7 +17,10 @@ use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::project::{self, Project};
 use cakrawala_engine::recipe::{self, Data};
 use cakrawala_engine::run::Context;
+use cakrawala_engine::wallet::{self, Wallet};
+use common::agent::{Client, NEWEST, mentions, step};
 use common::{Demo, Ended, KEEP_GOING, approved, cakrawala, duck, guard, lines, only, rows};
+use serde_json::json;
 
 const PASSWORD: &str = "hunter2";
 
@@ -586,4 +590,41 @@ fn a_database_can_answer_yes_or_no() {
         "{}",
         ended.errors
     );
+}
+
+/// Then a run does not fit, although the wallet has enough for it.
+#[test]
+fn an_agent_hears_that_a_step_would_not_start() {
+    let server = Server::start("SELECT 5::INTEGER AS n");
+    let demo = demo(&server);
+    let limits = |read| Limits {
+        read,
+        ..Limits::default()
+    };
+    server.sign_in(&demo, limits(4_000));
+    approve(&demo);
+    let wallet = Wallet::new(demo.home.path(), demo.folder.path()).expect("a wallet");
+    let filled = wallet.fill(&wallet::Limits {
+        data: 1_000_000_000,
+        time: Duration::from_secs(600),
+        ends: SystemTime::now() + Duration::from_secs(3600),
+    });
+    filled.expect("filled");
+    let mut client = Client::start(&demo, NEWEST);
+    let why = "it reads about 8 kB, and the limit of the user for shop is 4 kB";
+    let all = client.done("look", json!({}));
+    assert_eq!(step(&all, "sales")["would_not_start"], why);
+    client.done("start_branch", json!({"name": "a"}));
+    let found = client.done("preflight", json!({"branch": "a"}));
+    assert_eq!(found["fits"], false, "{found}");
+    let expected = json!([{"step": "sales", "why": why}]);
+    assert_eq!(found["would_not_start"], expected);
+    mentions(&found["do"], "make sales read less");
+
+    server.sign_in(&demo, limits(1_000_000));
+    approve(&demo);
+    let found = client.done("preflight", json!({"branch": "a"}));
+    assert_eq!(found["fits"], true, "{found}");
+    assert!(found["would_not_start"].is_null(), "{found}");
+    client.leave();
 }
