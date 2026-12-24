@@ -260,6 +260,31 @@ pub fn answering_with(
     answers: &[(&str, &str)],
     meanwhile: &mut dyn FnMut(usize),
 ) -> (Option<i32>, String, usize) {
+    // A proposal asks nothing if somebody else reads its screen.
+    let is_proposal = command.get_args().any(|word| word == "proposal");
+    let output = |screen: &std::os::fd::OwnedFd| match is_proposal {
+        true => screen.try_clone().expect("clone").into(),
+        false => Stdio::null(),
+    };
+    answering_to(command, answers, meanwhile, output)
+}
+
+/// Runs something that asks nothing, also with what it says at the end.
+#[cfg(unix)]
+pub fn on_a_screen(command: &mut Command) -> (Option<i32>, String) {
+    let output = |screen: &std::os::fd::OwnedFd| screen.try_clone().expect("clone").into();
+    let (code, screen, _) = answering_to(command, &[], &mut |_| {}, output);
+    (code, screen)
+}
+
+/// `output` says where the standard output goes.
+#[cfg(unix)]
+fn answering_to(
+    command: &mut Command,
+    answers: &[(&str, &str)],
+    meanwhile: &mut dyn FnMut(usize),
+    output: impl FnOnce(&std::os::fd::OwnedFd) -> Stdio,
+) -> (Option<i32>, String, usize) {
     use std::io::Read;
 
     use nix::fcntl::{FcntlArg, FdFlag, fcntl};
@@ -269,23 +294,17 @@ pub fn answering_with(
     let pair = nix::pty::openpty(None, None).expect("a terminal");
     // The program would keep its own terminal open otherwise, also after a test was ended.
     fcntl(&pair.master, FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC)).expect("a terminal");
-    // A proposal asks nothing if somebody else reads its screen.
-    let is_proposal = command.get_args().any(|word| word == "proposal");
-    let output = match is_proposal {
-        true => pair.slave.try_clone().expect("clone").into(),
-        false => Stdio::null(),
-    };
     let mut child = command
         .env("TERM", "xterm-256color")
         .env_remove("NO_COLOR")
         .stdin(pair.slave.try_clone().expect("clone"))
-        .stdout(output)
+        .stdout(output(&pair.slave))
         .stderr(pair.slave)
         .spawn()
         .expect("start");
     // It keeps the other end of the terminal open otherwise, and then that never ends.
-    let command = command.stdin(Stdio::null()).stdout(Stdio::null());
-    command.stderr(Stdio::null());
+    command.stdin(Stdio::null());
+    command.stdout(Stdio::null()).stderr(Stdio::null());
     let mut terminal = std::fs::File::from(pair.master);
     let mut screen = Vec::new();
     let mut asked = 0;

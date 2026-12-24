@@ -257,6 +257,9 @@ pub fn refuse(
         ));
     }
     let proposal = find(own, name)?.ok_or_else(|| no_such(folder, name))?;
+    if !ask::can_answer() {
+        return Err("Nothing was changed. To refuse it, run this in a terminal".to_owned());
+    }
     let has_reason = why.is_some();
     let taken = proposal
         .against(own)
