@@ -486,9 +486,65 @@ fn data_that_was_swapped_during_a_run_and_put_back_leaves_no_result() {
         });
         let problem = problem.expect_err("the file changed").to_string();
         let expected = "the data of `t` changed during the run, so the result was not saved";
-        assert!(problem.ends_with(expected), "{problem}");
+        assert!(problem.contains(expected), "{problem}");
+        assert_eq!(
+            problem.contains("Its size and time are as before"),
+            sets_time
+        );
         let results = demo.folder.path().join(".cakrawala/results");
         assert_eq!(std::fs::read_dir(results).expect("folder").count(), 0);
+    }
+}
+
+/// Changes something about the data that is not its content.
+#[cfg(unix)]
+struct Backup {
+    duck: Duck,
+    file: PathBuf,
+    does: fn(&Path),
+}
+
+#[cfg(unix)]
+impl Engine for Backup {
+    fn run(&self, job: &Job, stop: &AtomicBool) -> Result<(), Failure> {
+        (self.does)(&self.file);
+        self.duck.run(job, stop)
+    }
+
+    fn remote_version(&self, _: &str, _: &AtomicBool) -> Result<Option<String>, Failure> {
+        unreachable!("this project has only local files")
+    }
+}
+
+/// It looks the same as data that was swapped and put back, so there is no result.
+/// Without a word about that, nobody would know what happened.
+#[cfg(unix)]
+#[test]
+fn data_that_only_got_other_rights_or_another_name_is_explained() {
+    use std::os::unix::fs::PermissionsExt;
+    let rights = |file: &Path| {
+        let rights = std::fs::Permissions::from_mode(0o600);
+        std::fs::set_permissions(file, rights).expect("rights");
+    };
+    let name = |file: &Path| std::fs::hard_link(file, file.with_extension("old")).expect("link");
+    let new_content = |file: &Path| std::fs::write(file, "a\n2\n").expect("write");
+    let hint = ". Its size and time are as before, so maybe it only got other rights or \
+                another name. Nobody can tell that from changed content. Running it again helps, unless the step did this itself";
+    for (does, more) in [(rights as fn(&Path), hint), (name, hint), (new_content, "")] {
+        let demo = Demo::new(
+            "[nodes.t]\ndata = \"t.csv\"\n[nodes.x]\ncode = \"x.sql\"\ninputs = [\"t\"]\n",
+            &[("t.csv", "a\n1\n"), ("x.sql", "FROM t")],
+        );
+        let file = demo.folder.path().join("t.csv");
+        let duck = duck();
+        let problem = demo.run(&Backup { duck, file, does });
+        assert_eq!(
+            problem.expect_err("it looks changed").message,
+            format!(
+                "node `x`: the data of `t` changed during the run, so the result was not saved{more}"
+            )
+        );
+        demo.run(&common::duck()).expect("running again helps");
     }
 }
 

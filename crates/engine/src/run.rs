@@ -1078,18 +1078,21 @@ impl<'a> Run<'a> {
                 &mut |_| {},
             )?;
             // The step may have read something else, even if all is as before again.
-            let is_touched = match &before.look {
-                None => false,
+            let doubt = match &before.look {
+                _ if now.recipe != before.recipe => Some(""),
+                None => None,
                 Some(look) => {
                     let path = self.local(location)?;
-                    let now = self.store.look_again(&path, Belongs::ToUser, look);
-                    // One that is gone is touched too.
-                    now.map_or(true, |now| look.first_touched(&now).is_some())
+                    match self.store.look_again(&path, Belongs::ToUser, look) {
+                        Ok(now) => look.first_touched(&now).map(|_| look.doubt(&now)),
+                        // One that is gone is touched too.
+                        Err(_) => Some(""),
+                    }
                 }
             };
-            if now.recipe != before.recipe || is_touched {
+            if let Some(doubt) = doubt {
                 return Err(Failure::new(format!(
-                    "the data of `{}` changed during the run, so the result was not saved",
+                    "the data of `{}` changed during the run, so the result was not saved{doubt}",
                     input.node
                 )));
             }

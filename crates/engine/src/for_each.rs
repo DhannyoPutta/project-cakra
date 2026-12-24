@@ -369,7 +369,8 @@ impl Run<'_> {
         match before.first_change(&now) {
             None => Ok(()),
             Some(name) => Err(format!(
-                "`{name}` in `{input}` is new or changed since the run started, so the results were not put together; a step can write only to its own results"
+                "`{name}` in `{input}` is new or changed since the run started, so the results were not put together; a step can write only to its own results{}",
+                before.doubt(&now)
             )),
         }
     }
@@ -412,21 +413,25 @@ impl Run<'_> {
         let _ = std::fs::rename(draft.file("log"), &item.log);
         ended?;
 
-        let looks_same = |path: &PathBuf, belongs: Belongs, look: &Look| {
-            let now = self.store.look_again(path, belongs, look);
-            now.is_ok_and(|now| look.is_untouched(&now))
+        let doubt = |path: &PathBuf, belongs: Belongs, look: &Look| match self
+            .store
+            .look_again(path, belongs, look)
+        {
+            Ok(now) if look.is_untouched(&now) => None,
+            Ok(now) => Some(look.doubt(&now)),
+            Err(_) => Some(""),
         };
-        let changed = if looks_same(&item.path, item.belongs, &item.look) {
-            let changed = shared
-                .iter()
-                .find(|file| !looks_same(&file.path, Belongs::ToUser, &file.look));
-            changed.map(|file| &file.name)
-        } else {
-            Some(&item.name)
-        };
-        if let Some(name) = changed {
+        // `folder_is_as_before` says more about this one, once for all files.
+        let own = doubt(&item.path, item.belongs, &item.look).map(|_| (&item.name, ""));
+        let changed = own.or_else(|| {
+            shared.iter().find_map(|file| {
+                let doubt = doubt(&file.path, Belongs::ToUser, &file.look)?;
+                Some((&file.name, doubt))
+            })
+        });
+        if let Some((name, doubt)) = changed {
             return Err(Failure::new(format!(
-                "`{name}` changed during the run, so the result was not saved"
+                "`{name}` changed during the run, so the result was not saved{doubt}"
             )));
         }
         let saved = self

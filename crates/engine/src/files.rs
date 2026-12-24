@@ -255,6 +255,17 @@ impl Look {
         both.is_some_and(|(before, now)| before == now)
     }
 
+    /// What to add to a message that says that this changed. Only the system's own time
+    /// tells then, and that is also different after `chmod` or `ln`.
+    pub fn doubt(&self, now: &Self) -> &'static str {
+        match self.stamp() == now.stamp() {
+            true => {
+                ". Its size and time are as before, so maybe it only got other rights or another name. Nobody can tell that from changed content. Running it again helps, unless the step did this itself"
+            }
+            false => "",
+        }
+    }
+
     /// A short text that is different when the size or time of anything here is.
     pub fn stamp(&self) -> String {
         let mut hasher = blake3::Hasher::new();

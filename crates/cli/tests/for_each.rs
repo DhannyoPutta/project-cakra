@@ -431,6 +431,23 @@ fn a_file_that_was_swapped_and_put_back_is_noticed() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_file_that_only_got_other_rights_is_explained() {
+    let demo = Demo::new(
+        &format!(
+            "[nodes.s]\ndata = \"s/\"\n\
+             [nodes.x]\n{FREE}run = [\"sh\", \"x.sh\", \"{{s}}\"]\ninputs = [\"s\"]\nfor_each = \"s\"\ngives = \"txt\"\n"
+        ),
+        &[("s/a", "1"), ("x.sh", "chmod 600 \"$1\"\ncat \"$1\"\n")],
+    );
+    let problem = demo.run(&duck()).expect_err("it looks changed").to_string();
+    assert!(
+        problem.contains("a step can write only to its own results. Its size and time are as"),
+        "{problem}"
+    );
+}
+
 /// Linking to the input is no change of it, and neither is what we do about the link.
 /// All files run at the same time here, and one of them fails.
 #[cfg(unix)]
