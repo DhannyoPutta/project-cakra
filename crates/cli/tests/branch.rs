@@ -11,6 +11,8 @@ use cakrawala_engine::clear::Leftovers;
 use cakrawala_engine::flow::{self, End, Plan, Report};
 use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::limits::Limits;
+#[cfg(unix)]
+use cakrawala_engine::permission::Permission;
 use cakrawala_engine::project::{self, Project};
 use cakrawala_engine::recipe::Data;
 use cakrawala_engine::run::Context;
@@ -736,6 +738,74 @@ fn data_outside_the_project_still_needs_approval() {
     common::approve(&demo);
     let checked = approvals.check(&branch.load().expect("valid"));
     assert!(checked.expect("readable").is_err());
+}
+
+/// A link in the project is a copy of the file in a branch, and the data is only in
+/// the project. Both are still named.
+#[cfg(unix)]
+#[test]
+fn hidden_files_are_news_in_a_branch_too() {
+    let demo = Demo::new(
+        "[nodes.a]\ndata = \"data/.keys.csv\"\n\
+         [nodes.x]\nrun = [\"cat\", \"notes.txt\", \"plain.txt\"]\nuses = [\".env\"]\ngives = \"txt\"\nafter = [\"a\"]\n",
+        &[
+            ("data/.keys.csv", "a\n1\n"),
+            (".token", "a decoy"),
+            (".env", "a decoy"),
+            ("plain.txt", "x"),
+        ],
+    );
+    let folder = demo.folder.path();
+    std::os::unix::fs::symlink(".token", folder.join("notes.txt")).expect("link");
+    let branch = start(&demo, "faster");
+    let approvals = Approvals::new(demo.home.path());
+    let loaded = branch.load().expect("valid");
+    let news = approvals.news(&loaded, true).expect("readable");
+    let places = news
+        .permissions
+        .iter()
+        .map(|asked| match &asked.permission {
+            Permission::Hidden { real, .. } => real.clone(),
+            other => panic!("{other:?}"),
+        });
+    let real = |folder: &Path, file: &str| folder.join(file).canonicalize().expect("real");
+    assert_eq!(
+        places.collect::<Vec<_>>(),
+        [
+            real(folder, "data/.keys.csv"),
+            real(folder, ".token"),
+            real(branch.folder(), ".env"),
+        ]
+    );
+    let question = approvals.question(&loaded).expect("readable");
+    assert_eq!(question.expect("a question").hidden, news.permissions);
+}
+
+/// What the copy names by itself does not hide what only the project knows.
+#[cfg(unix)]
+#[test]
+fn a_hidden_file_in_a_branch_does_not_hide_a_link_next_to_it() {
+    let demo = Demo::new(
+        "[nodes.x]\nrun = [\"echo\"]\nuses = [\"lib\"]\ngives = \"txt\"\n",
+        &[("lib/.env", "a decoy"), (".secret", "a decoy")],
+    );
+    let folder = demo.folder.path();
+    std::os::unix::fs::symlink("../.secret", folder.join("lib/notes.txt")).expect("link");
+    let branch = start(&demo, "faster");
+    let loaded = branch.load().expect("valid");
+    let news = Approvals::new(demo.home.path()).news(&loaded, true);
+    let news = news.expect("readable").permissions.into_iter();
+    let hidden = |written: &str, folder: &Path, real: &str| Permission::Hidden {
+        written: written.to_owned(),
+        real: folder.join(real).canonicalize().expect("real"),
+    };
+    assert_eq!(
+        news.map(|asked| asked.permission).collect::<Vec<_>>(),
+        [
+            hidden("lib/.env", branch.folder(), "lib/.env"),
+            hidden("lib/notes.txt", folder, ".secret"),
+        ]
+    );
 }
 
 /// Names a project whose branch `b` is to run. The variables of a program count for

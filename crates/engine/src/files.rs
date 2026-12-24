@@ -326,7 +326,12 @@ pub fn hidden(project: &Path, path: &str) -> io::Result<Vec<(String, PathBuf)>> 
         let real = place.canonicalize().map_err(|error| named(place, error))?;
         let is_known = real.ancestors().any(|place| known.contains(place));
         let behind = real.strip_prefix(&inside).is_ok_and(is_hidden);
-        if !is_known && (is_hidden(Path::new(&name)) || behind) {
+        // In a complete path, only the part in the project counts.
+        let named = Path::new(&name);
+        let named = named.strip_prefix(project).unwrap_or(named);
+        let named = named.strip_prefix(&inside).unwrap_or(named);
+        let is_named = named.is_relative() && is_hidden(named);
+        if !is_known && (is_named || behind) {
             known.insert(real.clone());
             found.push((name, real));
         }

@@ -540,6 +540,29 @@ fn hidden_files_that_a_step_uses_are_news() {
         assert_eq!(found, [hidden("data/settings", ".env")]);
     }
 
+    // An argument that is a file is open to the step without `uses`.
+    let runs = |run: &str, more: &str| {
+        demo.fill(&format!(
+            "[nodes.x]\nrun = [\"cat\", {run}]\ngives = \"txt\"\n{more}\n"
+        ));
+        demo.load(&Replaced::new())
+    };
+    for (run, more) in [
+        ("\".env\"", ""),
+        ("\"--from=.env\"", ""),
+        ("\"{file}\"", "settings = { file = \".env\" }"),
+        ("\".env\"", "uses = [\".env\"]"),
+    ] {
+        let found = news(&demo, &runs(run, more));
+        assert_eq!(found, [hidden(".env", ".env")], "{run} {more}");
+    }
+    assert_eq!(news(&demo, &runs("\"x.sql\", \".nowhere\"", "")), []);
+    #[cfg(unix)]
+    {
+        let found = news(&demo, &runs("\"settings\"", ""));
+        assert_eq!(found, [hidden("settings", ".env")]);
+    }
+
     // Seen once, it is known, but only for this step and this file.
     let loaded = uses("\".env\"");
     demo.approvals().allow(&loaded).expect("saved");
@@ -547,6 +570,78 @@ fn hidden_files_that_a_step_uses_are_news() {
     demo.approvals().allow_with(&loaded, true).expect("saved");
     assert_eq!(news(&demo, &loaded), []);
     assert_eq!(news(&demo, &uses("\".env\", \"lib/deep/\"")).len(), 1);
+}
+
+/// Data in the project needs no question, so nobody would hear that it is hidden.
+#[test]
+fn hidden_files_that_are_data_are_news() {
+    let demo = Demo::new(&(data("a.csv") + PROGRAM));
+    demo.write("project/.env", "x");
+    demo.write("project/.keys/k.csv", "a\n1\n");
+    demo.write("project/more/deep/.token", "x");
+    let project = demo.folder.path().join("project");
+    let project = project.canonicalize().expect("real");
+    let found = |location: &str| {
+        demo.fill(&(data(location) + PROGRAM));
+        let loaded = demo.load(&Replaced::new());
+        let news = news(&demo, &loaded);
+        // The first question knows the same, but does not show it by itself.
+        let asked = demo.asks().expect("a question");
+        assert_eq!(asked.hidden, news, "{location}");
+        assert_eq!(asked.wants.len(), 1, "{location}");
+        news
+    };
+    let hidden = |written: &str, real: &str| Asked {
+        step: "a".to_owned(),
+        permission: Permission::Hidden {
+            written: written.to_owned(),
+            real: project.join(real),
+        },
+    };
+    let complete = demo.folder.path().join("project/.env");
+    let complete = complete.display().to_string().replace('\\', "/");
+    for (location, expected) in [
+        ("a.csv", vec![]),
+        ("data/", vec![]),
+        (".env", vec![hidden(".env", ".env")]),
+        (&complete, vec![hidden(&complete, ".env")]),
+        (".keys/k.csv", vec![hidden(".keys/k.csv", ".keys/k.csv")]),
+        (
+            "more/",
+            vec![hidden("more/deep/.token", "more/deep/.token")],
+        ),
+    ] {
+        assert_eq!(found(location), expected, "{location}");
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(".env", project.join("notes.csv")).expect("link");
+        assert_eq!(found("notes.csv"), [hidden("notes.csv", ".env")]);
+    }
+
+    // The question of today does not show it, so a yes to it does not cover it.
+    let loaded = demo.load(&Replaced::new());
+    demo.approvals().allow(&loaded).expect("saved");
+    let still = news(&demo, &loaded);
+    assert_eq!(still.len(), 1);
+    demo.approvals().allow_with(&loaded, true).expect("saved");
+    assert_eq!(news(&demo, &loaded), []);
+
+    // A dot in front of the project itself says nothing.
+    let inside = demo.folder.path().join(".work/project");
+    let plain = inside
+        .join("a.csv")
+        .display()
+        .to_string()
+        .replace('\\', "/");
+    let start = "[project]\nname = \"demo\"\nformat = 1\n";
+    demo.write(".work/project/a.csv", "a\n1\n");
+    demo.write(
+        ".work/project/cakrawala.toml",
+        &format!("{start}{}{PROGRAM}", data(&plain)),
+    );
+    let loaded = project::load(&inside).expect("valid");
+    assert_eq!(news(&demo, &loaded), []);
 }
 
 /// Another project in the same place has another code.

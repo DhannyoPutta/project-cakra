@@ -1,9 +1,9 @@
-//! What the steps of a project ask for with `allow`, the hidden files they use, and
+//! What the steps of a project ask for with `allow`, the hidden files they get, and
 //! where the data is, in the form that the user says yes to, and which of it an
 //! earlier yes covers.
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -11,7 +11,7 @@ use crate::allow::{self, Allow};
 use crate::approval::visible;
 use crate::files;
 use crate::project::{Kind, Project};
-use crate::recipe::is_remote;
+use crate::recipe::{is_remote, named_files};
 
 /// Something that one step may do and others may not, or that a data node reads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,10 +44,11 @@ pub enum Permission {
         /// Where the file or folder really is.
         real: PathBuf,
     },
-    /// A file or folder of the project in `uses` whose name begins with a dot, such
-    /// as `.env`. Those often have passwords.
+    /// A file or folder of the project whose name begins with a dot, such as `.env`.
+    /// Those often have passwords. It is data, or a step reads it: because of `uses`,
+    /// because an argument names it, or as its code.
     Hidden {
-        /// The path in the project, also if only a folder around it is in `uses`.
+        /// The path as in the project file, also if that names only a folder around it.
         written: String,
         /// Where it really is, because a link can have a harmless name.
         real: PathBuf,
@@ -70,8 +71,13 @@ pub fn permissions(project: &Project) -> io::Result<Vec<Asked>> {
         let found = match &node.kind {
             Kind::Command(command) => {
                 let mut found = allowed(&command.allow);
-                for path in &command.uses {
-                    found.extend(hidden(project, path)?);
+                for path in named_files(&project.folder, command) {
+                    for hidden in hidden_file(project, &path)? {
+                        // An argument can be in `uses` too.
+                        if !found.contains(&hidden) {
+                            found.push(hidden);
+                        }
+                    }
                 }
                 found
             }
@@ -81,10 +87,8 @@ pub fn permissions(project: &Project) -> io::Result<Vec<Asked>> {
                     written: written.clone(),
                     real,
                 };
-                data_outside(project, written)?
-                    .into_iter()
-                    .map(data)
-                    .collect()
+                let outside = data_outside(project, written)?.into_iter().map(data);
+                outside.chain(hidden_data(project, written)?).collect()
             }
             _ => Vec::new(),
         };
@@ -96,10 +100,42 @@ pub fn permissions(project: &Project) -> io::Result<Vec<Asked>> {
     Ok(all)
 }
 
-fn hidden(project: &Project, path: &str) -> io::Result<impl Iterator<Item = Permission>> {
-    let found = files::hidden(&project.folder, path).map_err(|error| cannot_tell(path, &error))?;
+/// What is hidden in a file or folder that a step names.
+fn hidden_file(project: &Project, path: &str) -> io::Result<Vec<Permission>> {
+    let mut found = hidden(&project.folder, path)?;
+    // A branch has a copy of what a link leads to, and only the project has the link.
+    let is_copy = project.folder != project.data_folder;
+    if is_copy && project.data_folder.join(path).exists() {
+        let name = |found: &Permission| match found {
+            Permission::Hidden { written, .. } => Some(written.clone()),
+            _ => None,
+        };
+        let known: Vec<_> = found.iter().map(name).collect();
+        let mut more = hidden(&project.data_folder, path)?;
+        more.retain(|more| !known.contains(&name(more)));
+        found.extend(more);
+    }
+    Ok(found)
+}
+
+/// The same for data in the project. What is outside is shown as that already.
+fn hidden_data(project: &Project, location: &str) -> io::Result<Vec<Permission>> {
+    if is_remote(location) {
+        return Ok(Vec::new());
+    }
+    let inside = project.data_folder.canonicalize()?;
+    let mut found = hidden(&project.data_folder, location)?;
+    found.retain(|found| match found {
+        Permission::Hidden { real, .. } => real.starts_with(&inside),
+        _ => false,
+    });
+    Ok(found)
+}
+
+fn hidden(folder: &Path, path: &str) -> io::Result<Vec<Permission>> {
+    let found = files::hidden(folder, path).map_err(|error| cannot_tell(path, &error))?;
     let permission = |(written, real)| Permission::Hidden { written, real };
-    Ok(found.into_iter().map(permission))
+    Ok(found.into_iter().map(permission).collect())
 }
 
 /// It could be listed later, and then the user would not have seen it all.

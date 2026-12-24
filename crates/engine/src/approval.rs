@@ -39,6 +39,10 @@ pub struct Question {
     pub runs_programs: bool,
     /// As whom it asks databases.
     pub users: BTreeSet<String>,
+    /// The hidden files that it reads, such as `.env`. The command line does not show
+    /// them yet, so they are no reason to ask by themselves, and a yes to this
+    /// question does not cover them.
+    pub hidden: Vec<Asked>,
 }
 
 /// One thing a project wants to do.
@@ -122,7 +126,7 @@ impl Approvals {
         if_exists(fs::read_to_string(self.place(project_folder)?))
     }
 
-    /// What the project asks for with `allow`, the hidden files in `uses`, and every
+    /// What the project asks for with `allow`, the hidden files it reads, and every
     /// place outside of the project where its data is, if the user has not seen that
     /// yet. `check` does not look at it. A yes from before Cakrawala had a sandbox
     /// covers none of it.
@@ -194,7 +198,7 @@ fn lines(permissions: &[Asked]) -> io::Result<Vec<String>> {
 }
 
 /// `is_known` is for a project that the user has agreed to. Nobody asks again where
-/// its data is.
+/// its data is, or what is hidden.
 fn question(
     project: &Project,
     gets_data: bool,
@@ -205,7 +209,13 @@ fn question(
         wants: Vec::new(),
         runs_programs: false,
         users: BTreeSet::new(),
+        hidden: Vec::new(),
     };
+    if !is_known {
+        question.hidden = permissions(project)?;
+        let is_hidden = |asked: &Asked| matches!(asked.permission, Permission::Hidden { .. });
+        question.hidden.retain(is_hidden);
+    }
     let mut local = gets_data;
     let mut remote = Vec::new();
     for node in &project.nodes {
