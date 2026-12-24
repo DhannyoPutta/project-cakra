@@ -15,5 +15,5 @@ slow-timeout = { period = "60s", terminate-after = 12 }
 # They look at how long a program worked and how long it waited. On a busy computer it waits
 # for the others.
 [[profile.default.overrides]]
-filter = "binary(trial) + test(a_program_that_did_not_change_keeps_the_grade_that_is_known)"
+filter = "binary(trial) + test(a_program_that_did_not_change_keeps_the_grade_that_is_known) + test(writing_out_a_table_is_in_the_price_of_a_program)"
 threads-required = "num-test-threads"
