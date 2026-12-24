@@ -18,7 +18,7 @@ use cakrawala_engine::proposal::{
     self, Against, End, Interrupted, Merged, NotCompared, Price, Proposal, Refused, Results, Since,
 };
 use cakrawala_engine::store::Store;
-use console::{Alignment, measure_text_width, pad_str};
+use console::{Alignment, measure_text_width, pad_str, truncate_str};
 
 use crate::preflight::{before_a_run, grade_of};
 use crate::show::{To, count, number, plain, size, when};
@@ -977,7 +977,7 @@ fn one(end: &End, room: usize) -> (String, Vec<String>) {
     };
     match compared {
         Compared::Same(rows) => (same(*rows, false), Vec::new()),
-        Compared::Table(table) => of_table(table),
+        Compared::Table(table) => of_table(table, room),
         Compared::Nearly(found) => (nearly(found), Vec::new()),
         Compared::Values(before, now) => (format!("{before} → {}", TO.yellow(now)), Vec::new()),
         Compared::Lines(lines) => of_lines(lines, room),
@@ -1118,7 +1118,7 @@ fn counted(counts: Counts, thing: &str) -> String {
     text
 }
 
-fn of_table(table: &Table) -> (String, Vec<String>) {
+fn of_table(table: &Table, room: usize) -> (String, Vec<String>) {
     let mut below = Vec::new();
     let columns = of_columns(&table.columns_gone, &table.columns_new);
     if !columns.is_empty() {
@@ -1160,47 +1160,20 @@ fn of_table(table: &Table) -> (String, Vec<String>) {
     if table.examples.is_empty() {
         return (counted(table.rows, "row"), below);
     }
-    let (of_key, of_columns) = table.are_numbers.split_at(table.key.len());
-    let mut rows = vec![
-        table
-            .key
-            .iter()
-            .chain(&table.columns)
-            .cloned()
-            .collect::<Vec<_>>(),
-    ];
-    for example in &table.examples {
-        let values = |values: &[Option<String>], are_numbers: &[bool]| {
-            let values = values.iter().zip(are_numbers);
-            let values = values.map(|(text, is_number)| value(text, *is_number));
-            values.collect::<Vec<_>>()
-        };
-        let mut row = values(&example.key, of_key);
-        let place = match (&example.before, &example.now) {
-            (Some(before), Some(now)) => {
-                let (before, now) = (values(before, of_columns), values(now, of_columns));
-                let cells = before.into_iter().zip(now);
-                row.extend(cells.map(|(before, now)| match before == now {
-                    true => now,
-                    false => format!("{before} → {}", TO.yellow(now)),
-                }));
-                String::new()
-            }
-            (Some(before), None) => {
-                row.extend(values(before, of_columns));
-                TO.grey("only in yours").to_string()
-            }
-            (_, now) => {
-                row.extend(values(now.as_deref().unwrap_or_default(), of_columns));
-                TO.grey("only in the proposal").to_string()
-            }
-        };
-        row.push(place);
-        rows.push(row);
+    // Whatever is wider than the terminal would go on at the start of a line, where only our
+    // own words are.
+    let mut rows = Vec::new();
+    for most in [usize::MAX, 40, 30, 20, 15, 10] {
+        rows = in_rows(table, most);
+        if width_of(&rows).iter().map(|width| width + 2).sum::<usize>() <= room.saturating_add(2) {
+            break;
+        }
     }
     let shown = table.examples.len() as u64;
     let more = differing(table.rows).saturating_sub(shown);
-    below.extend(lines(&rows, 0).lines().map(str::to_owned));
+    let cut = lines(&rows, 0);
+    let cut = cut.lines().map(|line| truncate_str(line, room, "…"));
+    below.extend(cut.map(|line| line.into_owned()));
     if more > 0 {
         below.push(TO.grey(format!("and {} more", whole(more))).to_string());
     }
@@ -1222,13 +1195,80 @@ fn of_table(table: &Table) -> (String, Vec<String>) {
     (counted(table.rows, "row"), below)
 }
 
+/// The examples of a table below the names of their columns. Texts have at most this many
+/// characters.
+fn in_rows(table: &Table, most: usize) -> Vec<Vec<String>> {
+    let (of_key, of_columns) = table.are_numbers.split_at(table.key.len());
+    let names = table.key.iter().chain(&table.columns);
+    let mut rows = vec![names.map(|name| short(name, most, 0)).collect::<Vec<_>>()];
+    for example in &table.examples {
+        let key = example.key.iter().zip(of_key);
+        let mut row: Vec<String> = key
+            .map(|(text, is_number)| value(text, *is_number, most, 0))
+            .collect();
+        let alone = |values: &[Option<String>]| {
+            let values = values.iter().zip(of_columns);
+            let values = values.map(|(text, is_number)| value(text, *is_number, most, 0));
+            values.collect::<Vec<_>>()
+        };
+        let place = match (&example.before, &example.now) {
+            (Some(before), Some(now)) => {
+                let cells = before.iter().zip(now).zip(of_columns);
+                row.extend(cells.map(|((before, now), is_number)| {
+                    if before == now {
+                        return value(now, *is_number, most, 0);
+                    }
+                    let start = start_of_other(before, now, most);
+                    let before = value(before, *is_number, most, start);
+                    let now = value(now, *is_number, most, start);
+                    format!("{before} → {}", TO.yellow(now))
+                }));
+                String::new()
+            }
+            (Some(before), None) => {
+                row.extend(alone(before));
+                TO.grey("only in yours").to_string()
+            }
+            (_, now) => {
+                row.extend(alone(now.as_deref().unwrap_or_default()));
+                TO.grey("only in the proposal").to_string()
+            }
+        };
+        row.push(place);
+        rows.push(row);
+    }
+    rows
+}
+
+/// From which character on two texts have to be shown, so that one can see how they differ.
+fn start_of_other(before: &Option<String>, now: &Option<String>, most: usize) -> usize {
+    let (Some(before), Some(now)) = (before, now) else {
+        return 0;
+    };
+    let same = before.chars().zip(now.chars());
+    let same = same.take_while(|(one, other)| one == other).count();
+    match same.saturating_add(3) < most {
+        true => 0,
+        false => same.saturating_sub(3),
+    }
+}
+
+/// At most so many characters of a text, from this one on.
+fn short(text: &str, most: usize, start: usize) -> String {
+    if start == 0 {
+        return truncate_str(text, most, "…").into_owned();
+    }
+    let rest: String = text.chars().skip(start).collect();
+    truncate_str(&format!("…{rest}"), most, "…").into_owned()
+}
+
 /// Large numbers get commas. A text such as a postcode does not, and a year neither.
-fn value(value: &Option<String>, is_number: bool) -> String {
+fn value(value: &Option<String>, is_number: bool, most: usize, start: usize) -> String {
     let Some(text) = value else {
         return TO.grey("nothing").to_string();
     };
     if !is_number {
-        return text.clone();
+        return short(text, most, start);
     }
     let (sign, digits) = match text.strip_prefix('-') {
         Some(digits) => ("-", digits),
@@ -1302,16 +1342,7 @@ fn listed(names: &[&str]) -> String {
 
 /// Each row in a line, with its cells under those of the others.
 fn lines(rows: &[Vec<String>], indent: usize) -> String {
-    let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
-    let widths: Vec<usize> = (0..columns)
-        .map(|column| {
-            let cells = rows.iter().filter_map(|row| row.get(column));
-            cells
-                .map(|cell| measure_text_width(cell))
-                .max()
-                .unwrap_or(0)
-        })
-        .collect();
+    let widths = width_of(rows);
     let mut text = String::new();
     for row in rows {
         let cells = row.iter().zip(&widths);
@@ -1320,4 +1351,14 @@ fn lines(rows: &[Vec<String>], indent: usize) -> String {
         text += &format!("{:indent$}{}\n", "", line.trim_end());
     }
     text
+}
+
+/// How many characters each column needs.
+fn width_of(rows: &[Vec<String>]) -> Vec<usize> {
+    let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let of_column = |column: usize| {
+        let cells = rows.iter().filter_map(|row| row.get(column));
+        cells.map(|cell| measure_text_width(cell)).max()
+    };
+    (0..columns).map(|at| of_column(at).unwrap_or(0)).collect()
 }
