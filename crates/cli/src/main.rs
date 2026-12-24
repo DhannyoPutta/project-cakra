@@ -188,6 +188,9 @@ fn main() -> ExitCode {
         } => {
             let (refuse, folder) = proposal::reason(refuse, folder);
             let (name, folder) = proposal::what(name, folder);
+            if show::no_project(&folder) {
+                return ExitCode::FAILURE;
+            }
             let half = proposal::interrupted(&folder);
             with(&folder, |project| {
                 let done = match (name, refuse) {

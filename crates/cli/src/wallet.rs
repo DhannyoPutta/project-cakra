@@ -13,7 +13,7 @@ use cakrawala_engine::wallet::{Ended, Limits, PastRun, Refused, Standing, State,
 use console::{Alignment, measure_text_width, pad_str};
 
 use crate::show::{To, count, plain, short, size, when};
-use crate::{ask, with};
+use crate::{ask, show, with};
 
 const TO: To = To::Output;
 
@@ -72,6 +72,8 @@ pub fn main(options: &Options) -> bool {
     });
     match &closed {
         Ok(()) => println!("The wallet is closed."),
+        // Whoever has only lost the project file can still close it.
+        Err(_) if show::no_project(&options.folder) => {}
         Err(message) => eprintln!("{}", plain(message)),
     }
     closed.is_ok()

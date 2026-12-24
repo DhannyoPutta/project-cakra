@@ -786,6 +786,20 @@ fn a_file_gets_long_lines_of_code_whole() {
 }
 
 #[test]
+fn a_project_file_in_place_of_its_folder_gets_one_message() {
+    let demo = demo();
+    let file = demo.folder.path().join("cakrawala.toml");
+    let file = file.to_str().expect("text");
+    let ended = cakrawala(&demo, &["proposal", file], "", false);
+    assert_eq!(ended.code, Some(1));
+    assert!(
+        !ended.errors.contains("could not read the proposals"),
+        "{}",
+        ended.errors
+    );
+}
+
+#[test]
 fn other_data_since_then_is_said() {
     let demo = demo();
     let mut client = agent(&demo, &[("nodes/by_zone.sql", OTHER)]);

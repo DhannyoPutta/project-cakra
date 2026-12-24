@@ -233,6 +233,15 @@ fn it_can_be_closed() {
     assert_eq!(both.code, Some(2));
 }
 
+#[test]
+fn closing_says_that_a_folder_has_no_project() {
+    let demo = without_wallet();
+    let ended = cakrawala(&demo, &["wallet", "typo", "--close"], "", false);
+    assert_eq!(ended.code, Some(1));
+    let expected = "There is no project in typo, because there is no cakrawala.toml.";
+    assert!(ended.errors.starts_with(expected), "{}", ended.errors);
+}
+
 /// The names come from the branch of an agent, and the list can be long.
 #[test]
 fn names_cannot_paint_on_the_screen_and_a_long_list_is_cut() {
