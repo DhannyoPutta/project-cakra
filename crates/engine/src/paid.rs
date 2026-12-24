@@ -173,7 +173,6 @@ impl<'a> Payer<'a> {
             known: bill.known(),
             taken: Mutex::default(),
         };
-        let open = bill.price.by_time.iter().map(|(step, _)| step.clone());
         let toll = Toll {
             project: context.project,
             engine: context.engine,
@@ -183,7 +182,7 @@ impl<'a> Payer<'a> {
             end: &end,
             paid: Mutex::default(),
             extra: &extra,
-            open: open.collect(),
+            open: bill.open(),
             per_gb: bill.per_gb,
         };
         let own = Context {
@@ -323,7 +322,7 @@ impl<'a> Payer<'a> {
             by_time: by_time.collect(),
         };
         let late = late(project, &found, &now);
-        let is_open = has_programs || !price.by_time.is_empty() || !late.is_empty();
+        let is_open = has_programs || !late.is_empty() || !open(&found).is_empty();
         // Without it, a run would measure nothing and not say so.
         let per_gb = match ledger.computer().filter(|_| is_open) {
             Some(computer) => Some(computer.per_gb()?),
@@ -339,6 +338,12 @@ impl<'a> Payer<'a> {
             found,
         })
     }
+}
+
+fn open(found: &Preflight<'_>) -> BTreeSet<String> {
+    let steps = found.steps.iter();
+    let open = steps.filter(|(_, work)| !work.as_ref().is_ok_and(|work| work.open.is_none()));
+    open.map(|(name, _)| (*name).to_owned()).collect()
 }
 
 /// What a run costs, and what that comes from.
@@ -398,6 +403,12 @@ impl Bill<'_> {
             },
             other => Refusal::Wallet(other),
         }
+    }
+
+    /// The steps that can need more than is known. Also those that were up to date, because
+    /// one can run all the same, see `used`.
+    fn open(&self) -> BTreeSet<String> {
+        open(&self.found)
     }
 
     /// The weight of each step, if anything is known of it.
