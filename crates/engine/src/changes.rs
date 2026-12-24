@@ -15,7 +15,8 @@ use crate::store::if_exists;
 use crate::version::{Shown, Text};
 
 /// Something about a node that is not the same in the project: how it is set up, a file,
-/// or the packages that Python steps get.
+/// or the packages that Python steps get. Both can have the same lines, if only the end of
+/// the last one is different.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
     /// For people. The name of a file is in quotes if it has a space.
@@ -81,17 +82,18 @@ fn name_of_file(name: &str) -> String {
 pub fn of_packages(own: &Project, branch: &Project) -> io::Result<Vec<Change>> {
     let mut changes = Vec::new();
     for name in FOR_PYTHON {
-        let read = |project: &Project| -> io::Result<Option<Text>> {
-            let text = if_exists(fs::read(project.folder.join(name)))?;
-            Ok(text.map(|text| match String::from_utf8(text) {
-                Ok(text) => Text::Lines(text.lines().map(visible).collect()),
-                Err(_) => Text::NotText,
-            }))
+        let read = |project: &Project| if_exists(fs::read(project.folder.join(name)));
+        let text = |bytes: Vec<u8>| match String::from_utf8(bytes) {
+            Ok(text) => Text::of(&text),
+            Err(_) => Text::NotText,
         };
         let (before, now) = (read(own)?, read(branch)?);
         if before != now {
-            let name = (*name).to_owned();
-            changes.push(Change { name, before, now });
+            changes.push(Change {
+                name: (*name).to_owned(),
+                before: before.map(text),
+                now: now.map(text),
+            });
         }
     }
     Ok(changes)
@@ -115,8 +117,13 @@ fn pieces(steps: &Steps<'_>, name: &str) -> Vec<Piece> {
         Kind::Data(_) | Kind::Command(_) => None,
     };
     if let Some((path, text)) = sql {
-        let lines = text.lines().map(visible).collect();
-        pieces.push((What::File, of_lines(visible(path), lines)));
+        let shown = Shown {
+            name: visible(path),
+            // Two texts can differ where no line does.
+            hash: blake3::hash(text.as_bytes()).to_string(),
+            text: Text::of(text),
+        };
+        pieces.push((What::File, shown));
     }
     if let Some((files, packages)) = steps.seen.get(name) {
         pieces.extend(files.iter().map(|file| (What::File, file.clone())));

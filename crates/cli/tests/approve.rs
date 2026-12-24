@@ -352,3 +352,48 @@ fn a_path_that_leads_somewhere_else_is_shown_with_that_place() {
     );
     contains(&shown, &expected);
 }
+
+/// Each of these changes what a script or query does, or can.
+#[test]
+fn no_change_of_a_file_is_silent() {
+    let (demo, branch) = uploader();
+    let code = script("", "").file.0;
+    let place = branch.path(code).expect("a file");
+    let after = |before: &str, now: &str| {
+        demo.write(code, before);
+        fs::write(&place, now).expect("write");
+        screen(&demo, FASTER, "n\n").0
+    };
+    // With these line ends, bash goes on after a mistake.
+    let shown = after("set -e\ncat\n", "set -e\r\ncat\n");
+    contains(&shown, "\n  - set -e\n  + set -e\\u{d}\n    cat\n");
+    // Written out, it is something else than the character itself.
+    let shown = after("echo '\\u{a0}'\n", "echo '\u{a0}'\n");
+    contains(&shown, "\n  - echo '\\\\u{a0}'\n  + echo '\\u{a0}'\n");
+
+    let silent =
+        "Something in this file is different that no line shows, such as the end of its last line.";
+    let shown = after("cat\n", "cat");
+    contains(&shown, &format!("\n  {code}\n  {silent}\n"));
+    demo.write(code, "cat\n");
+    edit(&branch, code, "cat", "cat\n");
+    let place = branch.path("daily.sql").expect("a file");
+    let sql = fs::read_to_string(&place).expect("read");
+    fs::write(&place, sql + "\n").expect("write");
+    let (shown, _) = screen(&demo, FASTER, "n\n");
+    contains(
+        &shown,
+        &format!("\n  daily.sql  which upload needs\n  {silent}\n"),
+    );
+
+    // A file without a line, which the project does not have.
+    edit(
+        &branch,
+        "cakrawala.toml",
+        "allow",
+        "uses = [\"mark\"]\nallow",
+    );
+    fs::write(branch.path("mark").expect("a file"), "").expect("write");
+    let (shown, _) = screen(&demo, FASTER, "n\n");
+    contains(&shown, "\n  mark\n  + an empty file\n");
+}

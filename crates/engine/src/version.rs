@@ -47,6 +47,14 @@ pub enum Text {
     NotText,
 }
 
+impl Text {
+    /// A `\r` at the end of a line stays, because some programs trip over it. Whether the
+    /// last line has an end is not in here.
+    pub(crate) fn of(text: &str) -> Self {
+        Self::Lines(text.split_terminator('\n').map(visible).collect())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Version {
     /// Different when anything is.
@@ -242,7 +250,7 @@ impl Reading {
             match String::from_utf8(start) {
                 Ok(text) => {
                     self.room -= length;
-                    Text::Lines(text.lines().map(visible).collect())
+                    Text::of(&text)
                 }
                 Err(_) => Text::NotText,
             }

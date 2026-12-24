@@ -411,17 +411,29 @@ fn other_packages(own: &Project, branch: &Project) -> io::Result<Option<Want>> {
 }
 
 /// Text from a project as it really is. Characters that a terminal would obey
-/// or not show are written out, so a command cannot look like another one.
+/// or not show are written out, so a command cannot look like another one. A text that
+/// has `\u{` itself gets a second backslash there.
 pub fn visible(text: &str) -> String {
     let mut shown = String::new();
-    for c in text.chars() {
-        match c {
-            '\'' | '"' | '\\' => shown.push(c),
+    // How many backslashes are right before this character.
+    let mut slashes = 0;
+    let mut rest = text.chars().peekable();
+    while let Some(c) = rest.next() {
+        let is_written_out = match c {
+            '\'' | '"' | '\\' => false,
             // Unlike a space, these can hide the rest of a line.
-            c if c.is_whitespace() && c != ' ' => shown.extend(c.escape_unicode()),
-            c if is_accent(c) => shown.push(c),
-            c => shown.extend(c.escape_debug()),
+            c if c.is_whitespace() && c != ' ' => true,
+            c if is_accent(c) => false,
+            c => c.escape_debug().len() > 1,
+        };
+        if is_written_out || (c == 'u' && rest.peek() == Some(&'{')) {
+            shown.extend(std::iter::repeat_n('\\', slashes));
         }
+        match is_written_out {
+            true => shown.extend(c.escape_unicode()),
+            false => shown.push(c),
+        }
+        slashes = if c == '\\' { slashes + 1 } else { 0 };
     }
     shown
 }
@@ -470,5 +482,24 @@ mod tests {
         ] {
             assert_eq!(quoted(argument), expected);
         }
+    }
+
+    /// Otherwise one could be changed into the other, and nobody would see it.
+    #[test]
+    fn two_texts_never_look_the_same() {
+        let parts = ["\\", "u{a0}", "\u{a0}", "u", "{a0}", "\0", "0", "\r", "r"];
+        let mut seen = std::collections::BTreeMap::new();
+        for number in 0..parts.len().pow(4) {
+            let mut text = String::new();
+            let mut rest = number;
+            for _ in 0..4 {
+                text += parts[rest % parts.len()];
+                rest /= parts.len();
+            }
+            if let Some(other) = seen.insert(visible(&text), text.clone()) {
+                assert_eq!(other, text, "{}", visible(&text));
+            }
+        }
+        assert_eq!(visible(r"C:\users \d+ \\"), r"C:\users \d+ \\");
     }
 }

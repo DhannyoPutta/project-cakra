@@ -179,6 +179,11 @@ pub fn of_changes(changes: &[Change], why: &str) -> String {
             Some(Text::TooLong | Text::NotText) => None,
         };
         let shown = match (lines(before), lines(now), now) {
+            (Some(old), Some(new), _) if old == new => vec![match (before, now) {
+                (None, _) => format!("  {}", TO.green("+ an empty file")),
+                (_, None) => format!("  {}", TO.red("- an empty file")),
+                _ => format!("  {}", TO.yellow(NO_LINE)),
+            }],
             (Some(before), Some(now), _) => diff::show(&before, &now, TO),
             (_, _, None) => vec![format!("  {}", TO.red("- the whole file"))],
             (_, _, Some(Text::NotText)) => vec![cannot_show("is no text")],
@@ -190,6 +195,9 @@ pub fn of_changes(changes: &[Change], why: &str) -> String {
     }
     text
 }
+
+const NO_LINE: &str =
+    "Something in this file is different that no line shows, such as the end of its last line.";
 
 fn cannot_show(why: &str) -> String {
     let text = format!("This file {why}, so look at it yourself before you say yes.");

@@ -404,7 +404,7 @@ fn the_question_has_everything_that_the_yes_is_about() {
     let lines = |lines: &[&str]| Text::Lines(lines.iter().map(|line| (*line).to_owned()).collect());
     let expected = [
         ("lib/helper.txt", &lines(&["help"])),
-        (code, &lines(&["one", r"two\u{1b}[2K\u{202e}"])),
+        (code, &lines(&[r"one\u{d}", r"two\u{1b}[2K\u{202e}"])),
     ];
     assert_eq!(files, expected);
 
