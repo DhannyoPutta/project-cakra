@@ -148,6 +148,20 @@ impl Client {
         answer.value
     }
 
+    /// Until this step of a run is running. A busy computer needs a while to get there.
+    pub fn wait_for(&mut self, run: &str, name: &str) -> Value {
+        let until = Instant::now() + Duration::from_secs(60);
+        loop {
+            let now = self.done("get_run", json!({"run": run, "wait": 1}));
+            let steps = now["steps"].as_array();
+            let mut steps = steps.into_iter().flatten();
+            if steps.any(|step| step["name"] == name && step["state"] == "running") {
+                return now;
+            }
+            assert!(Instant::now() < until, "{now}");
+        }
+    }
+
     /// What a client does at the end. Returns what was on standard error.
     pub fn leave(mut self) -> String {
         drop(self.input.take());

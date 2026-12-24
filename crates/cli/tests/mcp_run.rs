@@ -113,9 +113,9 @@ fn an_agent_runs_its_branch_with_the_protocol_before_it() {
 fn a_long_run_has_a_name_to_wait_for_and_to_stop() {
     let demo = taxi();
     let mut client = branch_with(&demo, LONG);
-    let run = client.done("run", json!({"branch": "a", "wait": 2}));
+    client.done("run", json!({"branch": "a", "wait": 0}));
+    let run = client.wait_for("r1", "by_zone");
     assert_eq!(run["state"], "running", "{run}");
-    assert_eq!(step(&run, "by_zone")["state"], "running");
     mentions(&run["next"], "get_run");
     let since = Instant::now();
     let later = client.done("get_run", json!({"run": "r1", "wait": 1}));
@@ -192,7 +192,8 @@ fn a_run_ends_when_the_wallet_is_used_up_or_closed() {
     assert!(used <= Duration::from_secs(5), "{used:?}");
 
     fill(&demo, PLENTY, MINUTES);
-    client.done("run", json!({"branch": "a", "wait": 1}));
+    client.done("run", json!({"branch": "a", "wait": 0}));
+    client.wait_for("r2", "by_zone");
     wallet(&demo).close().expect("closed");
     let until = Instant::now() + Duration::from_secs(20);
     loop {
@@ -316,8 +317,8 @@ fn ends_with(end: impl FnOnce(Client), is_noted: bool) {
     }
     write(&mut client, "b", "nodes/by_zone.sql", LONG);
     fill(&demo, PLENTY, MINUTES);
-    let run = client.done("run", json!({"branch": "a", "wait": 3}));
-    assert_eq!(step(&run, "copied")["state"], "running", "{run}");
+    client.done("run", json!({"branch": "a", "wait": 1}));
+    client.wait_for("r1", "copied");
     let one = json!({"branch": "b", "steps": ["by_zone"], "wait": 1});
     client.done("run", one);
     let waits = client.start_call("get_run", json!({"run": "r1", "wait": 45}));
