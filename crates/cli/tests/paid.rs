@@ -1333,16 +1333,17 @@ fn writing_out_a_table_is_in_the_price_of_a_program() {
         ),
         &[
             step.file,
-            ("t.csv", &table(1_500_000)),
+            ("t.csv", &table(3_000_000)),
             (
                 "p.sql",
                 "SELECT *, a * 7 AS b, 'some text ' || a AS c FROM t",
             ),
         ],
     );
-    needs_for_1_gb(&demo, Duration::from_millis(500));
+    let per_gb = Duration::from_millis(500);
+    needs_for_1_gb(&demo, per_gb);
     let wallet = filled(&demo, 200_000_000_000, HOUR);
-    paid(&demo, &wallet);
+    let first = paid(&demo, &wallet);
     let learned = || {
         let mut asked = Asked::new(&demo, &wallet);
         asked.payer = asked.payer.with_lessons();
@@ -1350,12 +1351,18 @@ fn writing_out_a_table_is_in_the_price_of_a_program() {
     };
     let second = learned();
     assert_eq!(done(&second), ["x"]);
+    // What is in it besides the program itself, whose work is known from the first run.
+    let processor = first.report.measured["x"][0].processor;
+    let program = processor.expect("measured").as_secs_f64() / per_gb.as_secs_f64() * 1e9;
+    let ours = second.price.data as f64 - program;
+    assert!(ours > 500e6, "{ours} of {:?}", second.price);
     let more = second.used - second.price.data;
-    // The program itself can take a little longer than the last time.
-    assert!(more < 150_000_000, "{more} more than {:?}", second.price);
+    // The program itself can take longer than the last time. Only starting PowerShell takes
+    // 400 ms, give or take a lot.
+    assert!(more < 500_000_000, "{more} more than {:?}", second.price);
 
     // Enough for that, and for what has to be set aside.
-    drain(&wallet, second.price.data + 700_000_000);
+    drain(&wallet, second.price.data + 1_100_000_000);
     let third = learned();
     assert_eq!(done(&third), ["x"], "{:?}", state(&wallet).runs[0]);
 }
