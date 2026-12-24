@@ -4,13 +4,14 @@
 //! before it gets here.
 
 use std::collections::BTreeSet;
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use cakrawala_engine::branch::Branch;
 use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::preflight::{self as weighing, Unknown};
-use cakrawala_engine::project::{Project, command};
+use cakrawala_engine::project::{Project, command, quoted};
 use cakrawala_engine::proposal::compare::{Compared, Counts, Nearly, Table};
 use cakrawala_engine::proposal::refusal::LONGEST;
 use cakrawala_engine::proposal::{
@@ -97,7 +98,7 @@ pub fn all(folder: &Path, own: &Project) -> Result<String, String> {
     let project = plain(&own.name);
     let (all, damaged) = Proposal::all(&ask::home()?, &own.folder).map_err(unreadable)?;
     if all.is_empty() && damaged.is_empty() {
-        return Ok(format!("{project}: no agent has proposed anything"));
+        return Ok(format!("{project}: no proposal is waiting for you"));
     }
     let to = To::Output;
     let rows = all.iter().map(|proposal| {
@@ -228,6 +229,10 @@ pub fn refuse(
     }
     let proposal = find(own, name)?.ok_or_else(|| no_such(folder, name))?;
     let has_reason = why.is_some();
+    let taken = proposal
+        .against(own)
+        .map(|against| against.since().taken)
+        .unwrap_or_default();
     let is_done = proposal
         .refuse(&ask::home()?, own, why)
         .map_err(|error| format!("could not delete the proposal: {error}"))?;
@@ -242,9 +247,18 @@ pub fn refuse(
         true => "The agent reads your reason when it looks again.",
         false => "The agent hears that when it looks again.",
     };
-    Ok(format!(
-        "{name} is refused, and your project is as it was.\n{hears}"
-    ))
+    let done = match &taken[..] {
+        [] => format!("{name} is refused, and your project is as it was."),
+        taken => {
+            let stay = if taken.len() == 1 { "stays" } else { "stay" };
+            let steps: Vec<&str> = taken.iter().map(|step| &step[..]).collect();
+            let steps = listed(&steps);
+            format!(
+                "What is left of {name} is refused. {steps}, which you took, {stay} in your project."
+            )
+        }
+    };
+    Ok(format!("{done}\n{hears}"))
 }
 
 fn no_such(folder: &Path, name: &str) -> String {
@@ -266,15 +280,32 @@ fn stays(folder: &Path, name: &str) -> String {
 
 /// `is_half` is what `interrupted` said.
 pub fn show(folder: &Path, own: &Project, name: &str, is_half: bool) -> Result<String, String> {
+    // Somebody else can read the screen, such as a file or another program.
+    let is_seen = std::io::stdout().is_terminal();
+    if !is_seen {
+        console::set_colors_enabled_stderr(false);
+    }
     let proposal = find(own, name)?.ok_or_else(|| no_such(folder, name))?;
-    let against = proposal
-        .against(own)
-        .map_err(|why| cannot(&why, &proposal))?;
+    let against = proposal.against(own).map_err(|why| not_now(&why))?;
     let steps = against.steps();
     if steps.is_empty() {
         return Ok(format!("{name} is taken already"));
     }
     let whole = against.with(&steps);
+    // Without all of them, some can often still be taken.
+    let (free, reasons) = match &whole {
+        Ok(_) => (steps.clone(), Vec::new()),
+        Err(why) => free(&against, &steps, why),
+    };
+    let part = match &whole {
+        Ok((merged, _)) => Some(merged),
+        Err(_) => None,
+    };
+    let rest = match part {
+        None if !free.is_empty() => against.with(&free).ok(),
+        _ => None,
+    };
+    let part = part.or(rest.as_ref().map(|(merged, _)| merged));
     let mut since = against.since();
     if !is_half {
         since.by_user.append(&mut since.partly);
@@ -286,8 +317,11 @@ pub fn show(folder: &Path, own: &Project, name: &str, is_half: bool) -> Result<S
     text += &format!("\n{}", of_steps(&proposal, &against, own, &steps));
     text += &of_results(proposal.results());
     text += &of_since(&since);
+    if !reasons.is_empty() {
+        text += &blocked(&reasons, &free, part.is_some());
+    }
     let mut shown = None;
-    if let Ok((merged, _)) = &whole {
+    if let Some(merged) = part {
         let changes = of_changes(own, &proposal, merged)?;
         text += &changes;
         shown = Some(changes);
@@ -302,34 +336,84 @@ pub fn show(folder: &Path, own: &Project, name: &str, is_half: bool) -> Result<S
         }
     }
     text += &format!("\n{}", words_of_agent(&proposal.why(), width()));
-    eprint!("{text}");
 
-    let whole = match whole {
-        Ok((merged, _)) => Some(merged),
-        Err(why) => {
-            eprintln!("\n{}", cannot(&why, &proposal));
-            None
-        }
-    };
-    if wallet::is_from_an_agent() {
-        return Err("\nAn agent started this, and only you can take a proposal".to_owned());
+    let is_agent = wallet::is_from_an_agent();
+    if is_agent || !ask::can_answer() || !is_seen {
+        let command = command(&format!("proposal {name}"), folder);
+        let end = match is_agent {
+            true => "An agent started this, and only you can take a proposal".to_owned(),
+            _ if !free.is_empty() => {
+                format!("Nothing was changed. To take it, run this in a terminal: {command}")
+            }
+            _ => "Nothing was changed".to_owned(),
+        };
+        return Ok(format!("{text}\n{end}"));
     }
-    if !ask::can_answer() {
-        return Err("\nNothing was changed. To take it, run this in a terminal".to_owned());
-    }
+    eprint!("{text}");
     let is_one = steps.len() == 1;
-    let answers = match (&whole, is_one) {
-        (Some(_), true) => "[y/N]",
-        (Some(_), false) => "[y/N/some]",
-        (None, true) => return Err("Nothing was changed".to_owned()),
-        (None, false) => "[N/some]",
+    let answers = match &whole {
+        Ok(_) if is_one => "[y/N]",
+        Ok(_) => "[y/N/some]",
+        _ if !free.is_empty() => "[N/some]",
+        _ => return Err("\nNothing was changed".to_owned()),
     };
     eprint!("\nTake it? {answers} ");
     match (&ask::answer()[..], whole) {
-        ("y" | "yes", Some(merged)) => take(folder, own, proposal, &merged, name, true),
+        ("y" | "yes", Ok((merged, _))) => take(folder, own, proposal, &merged, name, true),
         ("some" | "s", _) if !is_one => some(folder, own, proposal, &steps, shown.as_deref()),
         _ => Ok(stays(folder, name)),
     }
+}
+
+/// The steps that can be taken alone, with what they need, and why the others cannot. `why`
+/// is the reason why not all can be taken together.
+fn free(against: &Against<'_>, steps: &[String], why: &Refused) -> (Vec<String>, Vec<Refused>) {
+    let mut free = Vec::new();
+    let mut reasons = Vec::new();
+    for step in steps {
+        match against.with(std::slice::from_ref(step)) {
+            Ok(_) => free.push(step.clone()),
+            Err(why) if reasons.contains(&why) => {}
+            Err(why) => reasons.push(why),
+        }
+    }
+    if reasons.is_empty() {
+        reasons.push(why.clone());
+    }
+    (free, reasons)
+}
+
+/// Why some steps cannot be taken, what helps, and which ones still can. `together` says
+/// whether that is so for all of `free` at once.
+fn blocked(reasons: &[Refused], free: &[String], together: bool) -> String {
+    let mut text = String::new();
+    let is_own = |why: &&Refused| matches!(why, Refused::YouChanged(..));
+    // The advice for these is the same, so it comes once.
+    let (own, others): (Vec<_>, Vec<_>) = reasons.iter().partition(is_own);
+    let mut add = |lines: &str| {
+        for (number, line) in lines.lines().enumerate() {
+            let start = match number {
+                0 => format!("\n  {} ", TO.yellow("!")),
+                _ => "    ".to_owned(),
+            };
+            text += &format!("{start}{line}\n");
+        }
+    };
+    let what: Vec<String> = own.iter().map(|why| because(why)).collect();
+    if !what.is_empty() {
+        add(&format!("{}\n{AGAIN}", what.join("\n")));
+    }
+    others.iter().for_each(|why| add(&cannot(why)));
+    let free: Vec<&str> = free.iter().map(|step| &step[..]).collect();
+    if !free.is_empty() {
+        let only = if together {
+            ""
+        } else {
+            ", but not all at once"
+        };
+        text += &format!("    You can still take {}{only}.\n", listed(&free));
+    }
+    text
 }
 
 /// All that would be different in the project: its files, and what it may do.
@@ -466,29 +550,25 @@ fn some(
     steps: &[String],
     shown: Option<&str>,
 ) -> Result<String, String> {
-    eprint!("Which steps? Of {}: ", steps.join(" "));
-    let answer = ask::answer();
-    let picked: Vec<String> = answer
-        .split([' ', ','])
-        .filter(|name| !name.is_empty())
-        .map(str::to_owned)
-        .collect();
-    if picked.is_empty() {
-        return Ok("Nothing was changed".to_owned());
-    }
-    if let Some(other) = picked.iter().find(|name| !steps.contains(name)) {
-        return Err(format!(
-            "`{}` is not a step of this proposal: {}. Nothing was changed",
-            plain(other),
-            steps.join(", ")
-        ));
-    }
-    let against = proposal
-        .against(own)
-        .map_err(|why| cannot(&why, &proposal))?;
-    let (merged, along) = against
-        .with(&picked)
-        .map_err(|why| cannot(&why, &proposal))?;
+    eprintln!("\nWhich steps? Write their names with a space between them.");
+    let picked = loop {
+        eprint!("{}: ", steps.join(", "));
+        let answer = ask::answer();
+        let names = answer.split([' ', ',']).filter(|name| !name.is_empty());
+        let picked: Vec<String> = names.map(str::to_owned).collect();
+        if picked.is_empty() {
+            return Ok("Nothing was changed".to_owned());
+        }
+        match picked.iter().find(|name| !steps.contains(name)) {
+            Some(other) => {
+                let other = plain(other);
+                eprintln!("\nThere is no step {other} in this proposal.");
+            }
+            None => break picked,
+        }
+    };
+    let against = proposal.against(own).map_err(|why| not_now(&why))?;
+    let (merged, along) = against.with(&picked).map_err(|why| not_now(&why))?;
     let taken = steps
         .iter()
         .filter(|step| picked.contains(step) || along.iter().any(|(_, needed)| needed == *step));
@@ -550,17 +630,69 @@ fn take(
         ),
         _ => String::new(),
     };
+    let old = files.iter().filter(|name| before.join(name).exists());
+    let old: Vec<&String> = old.collect();
+    let kept = match before.strip_prefix(&own.folder) {
+        Ok(place) if !old.is_empty() => {
+            let (is, them) = match old.len() {
+                1 => ("version from before is", "it"),
+                _ => ("versions from before are", "them"),
+            };
+            format!(
+                "\nYour {is} in {}/\nTo get {them} back: {}",
+                place.display(),
+                To::Output.yellow(copy_back(folder, place, &old))
+            )
+        }
+        _ => String::new(),
+    };
     let files: Vec<String> = files.iter().map(plain).collect();
     let files: Vec<&str> = files.iter().map(|name| &name[..]).collect();
     let is = if what.contains(" and ") { "are" } else { "is" };
-    let place = before.strip_prefix(&own.folder).ok().map(Path::to_owned);
     Ok(format!(
-        "{} {is} {}: {} changed\nYour version from before is in {}/{more}",
+        "{} {is} {}: {} changed{kept}{more}",
         what,
         TO.green("taken"),
         listed(&files),
-        place.unwrap_or(before).display()
     ))
+}
+
+/// The command that brings the versions from before back. `place` has them and nothing else,
+/// and is a path in the project like `files`.
+fn copy_back(folder: &Path, place: &Path, files: &[&String]) -> String {
+    let path = |path: &Path| {
+        let path = match folder == Path::new(".") {
+            true => path.to_owned(),
+            false => folder.join(path),
+        };
+        let path = path.display().to_string();
+        quoted(&match cfg!(windows) {
+            true => path.replace('/', "\\"),
+            false => path,
+        })
+    };
+    // An agent can have picked the name, and a shell could run a part of an odd one.
+    let is_plain = |file: &&String| {
+        let mut letters = file.chars();
+        !file.starts_with('-') && letters.all(|c| c.is_alphanumeric() || "_-./".contains(c))
+    };
+    match (files, cfg!(windows)) {
+        ([file], windows) if is_plain(file) => {
+            let program = if windows { "copy" } else { "cp" };
+            let file = Path::new(file);
+            format!("{program} {} {}", path(&place.join(file)), path(file))
+        }
+        (_, true) => format!(
+            "xcopy /E /Y {} {}",
+            path(place),
+            quoted(&folder.display().to_string())
+        ),
+        (_, false) => format!(
+            "cp -r {} {}",
+            path(&place.join(".")),
+            quoted(&folder.display().to_string())
+        ),
+    }
 }
 
 /// How heavy the project would be with some of the steps, and the steps that would not
@@ -606,23 +738,40 @@ fn weigh(
     Ok((Price::of(&found), broken))
 }
 
-/// Why nothing can be taken, and what helps.
-fn cannot(why: &Refused, proposal: &Proposal) -> String {
-    let again = "Ask the agent to start again from your version. Nothing was changed.";
+const AGAIN: &str =
+    "Your version stays. To get both changes, ask the agent to start again from it.";
+
+/// If that is the end of it.
+fn not_now(why: &Refused) -> String {
+    format!("{} Nothing was changed.", cannot(why))
+}
+
+/// Why something cannot be taken, and what helps.
+fn cannot(why: &Refused) -> String {
+    let because = because(why);
+    match why {
+        Refused::YouChanged(..) => format!("{because}\n{AGAIN}"),
+        Refused::FileExists(..) => {
+            format!("{because}\nMove yours away, or ask the agent for another name.")
+        }
+        Refused::Mistakes(_) => {
+            format!("{because}\nAsk the agent to start again from your version.")
+        }
+        Refused::Because(_) => because,
+    }
+}
+
+fn because(why: &Refused) -> String {
     match why {
         Refused::YouChanged(step, file) => {
             let what = match file == "cakrawala.toml" {
                 true => format!("{step} in cakrawala.toml"),
                 false => file.clone(),
             };
-            format!(
-                "{step} cannot be taken: you changed {what} after {} began\n{again}",
-                proposal.name
-            )
+            format!("You and the agent both changed {what}, so {step} cannot be taken.")
         }
         Refused::FileExists(step, file) => format!(
-            "{step} cannot be taken: it makes {file}, and you have a file with that name that no step uses\n\
-             Move yours away, or ask the agent for another name. Nothing was changed."
+            "{step} cannot be taken: it makes {file}, and you have a file with that name that no step uses."
         ),
         Refused::Mistakes(problems) => {
             let problems = problems
@@ -630,11 +779,11 @@ fn cannot(why: &Refused, proposal: &Proposal) -> String {
                 .map(|problem| format!("  {}", plain(problem)));
             let problems: Vec<String> = problems.collect();
             format!(
-                "This does not fit your project as it is now:\n{}\n{again}",
+                "This does not fit your project as it is now:\n{}",
                 problems.join("\n")
             )
         }
-        Refused::Because(why) => format!("{}. Nothing was changed.", plain(why)),
+        Refused::Because(why) => format!("{}.", plain(why)),
     }
 }
 

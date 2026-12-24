@@ -269,16 +269,23 @@ pub fn answering_with(
     let pair = nix::pty::openpty(None, None).expect("a terminal");
     // The program would keep its own terminal open otherwise, also after a test was ended.
     fcntl(&pair.master, FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC)).expect("a terminal");
+    // A proposal asks nothing if somebody else reads its screen.
+    let is_proposal = command.get_args().any(|word| word == "proposal");
+    let output = match is_proposal {
+        true => pair.slave.try_clone().expect("clone").into(),
+        false => Stdio::null(),
+    };
     let mut child = command
         .env("TERM", "xterm-256color")
         .env_remove("NO_COLOR")
         .stdin(pair.slave.try_clone().expect("clone"))
-        .stdout(Stdio::null())
+        .stdout(output)
         .stderr(pair.slave)
         .spawn()
         .expect("start");
     // It keeps the other end of the terminal open otherwise, and then that never ends.
-    command.stdin(Stdio::null()).stderr(Stdio::null());
+    let command = command.stdin(Stdio::null()).stdout(Stdio::null());
+    command.stderr(Stdio::null());
     let mut terminal = std::fs::File::from(pair.master);
     let mut screen = Vec::new();
     let mut asked = 0;

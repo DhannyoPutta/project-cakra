@@ -108,8 +108,8 @@ fn files(folder: &Path) -> Vec<(String, String)> {
 /// Without a terminal, everything is shown and nothing can be taken.
 fn shown(demo: &Demo) -> String {
     let ended = cakrawala(demo, &["proposal", "faster"], "y\n", false);
-    assert_eq!(ended.code, Some(1));
-    ended.errors
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    ended.output
 }
 
 #[test]
@@ -139,7 +139,7 @@ fn known_differences_in_a_result_are_found_and_shown() {
         "  by_zone  7 rows, of which 1 differs and 1 only in the proposal, and 1 only in yours\n",
         "- SELECT zone, count(*) AS trips\n",
         "The agent says: \"It is faster.\"\n",
-        "Nothing was changed. To take it, run this in a terminal\n",
+        "Nothing was changed. To take it, run this in a terminal: cakrawala proposal faster",
     ] {
         assert!(screen.contains(expected), "{expected}: {screen}");
     }
@@ -283,8 +283,8 @@ fn an_agent_cannot_take_a_proposal() {
     let mut command = command(&demo, &["proposal", "faster"], false);
     command.env("CLAUDE_CODE_CHILD_SESSION", "1");
     let ended = command.output().expect("run");
-    let errors = String::from_utf8_lossy(&ended.stderr);
-    assert!(errors.contains("only you can take a proposal"), "{errors}");
+    let output = String::from_utf8_lossy(&ended.stdout);
+    assert!(output.contains("only you can take a proposal"), "{output}");
     assert_eq!(in_project(&demo, "nodes/by_zone.sql"), BY_ZONE);
 }
 
@@ -310,7 +310,7 @@ fn a_proposal_can_be_refused_for_good() {
     assert_eq!(in_project(&demo, "cakrawala.toml"), project);
     assert_eq!(in_project(&demo, "nodes/by_zone.sql"), BY_ZONE);
     let list = cakrawala(&demo, &["proposal"], "", false).output;
-    assert!(list.contains("no agent has proposed anything"), "{list}");
+    assert!(list.contains("no proposal is waiting for you"), "{list}");
 
     let seen = look(&mut client);
     assert_eq!(seen["proposal"], "refused by the user");
@@ -386,7 +386,7 @@ fn nothing_is_refused_by_an_agent_or_by_mistake() {
 fn an_unknown_proposal_says_where_all_of_them_are() {
     let demo = demo();
     let list = cakrawala(&demo, &["proposal"], "", false);
-    assert_eq!(list.output, "demo: no agent has proposed anything\n");
+    assert_eq!(list.output, "demo: no proposal is waiting for you\n");
     for name in ["other", "../other", "/"] {
         let ended = cakrawala(&demo, &["proposal", name], "", false);
         assert_eq!(ended.code, Some(1));
@@ -874,7 +874,7 @@ fn a_folder_can_stand_where_the_name_does() {
     let demo = demo();
     let folder = demo.folder.path().to_str().expect("text").to_owned();
     let list = cakrawala(&demo, &["proposal", &folder], "", false);
-    assert_eq!(list.output, "demo: no agent has proposed anything\n");
+    assert_eq!(list.output, "demo: no proposal is waiting for you\n");
 }
 
 /// What is left behind when the computer goes off while `faster` is taken. Each file has its
@@ -1079,8 +1079,91 @@ mod in_a_terminal {
         assert_eq!(files(&before(&demo)), kept);
         // It is done, and the project runs.
         let list = cakrawala(&demo, &["proposal"], "", false);
-        assert_eq!(list.output, "demo: no agent has proposed anything\n");
+        assert_eq!(list.output, "demo: no proposal is waiting for you\n");
         assert_eq!(cakrawala(&demo, &["run"], "", false).code, Some(0));
+        copy_back(&demo, &screen);
+        assert_eq!(in_project(&demo, "nodes/by_zone.sql"), BY_ZONE);
+        assert_eq!(in_project(&demo, "cakrawala.toml"), PROJECT);
+    }
+
+    /// Does what the screen says.
+    fn copy_back(demo: &Demo, screen: &str) {
+        let command = screen.lines().find_map(|line| {
+            let (_, command) = line.split_once("back: ")?;
+            line.starts_with("To get ").then_some(command)
+        });
+        let mut shell = std::process::Command::new("sh");
+        shell.args(["-c", command.expect("a command")]);
+        let done = shell.current_dir(demo.folder.path()).status();
+        assert!(done.expect("start").success(), "{screen}");
+    }
+
+    /// A shell could run a part of a name, and an agent can have picked it.
+    #[test]
+    fn an_odd_name_is_not_in_the_command_that_copies_back() {
+        let demo = demo();
+        let odd = "nodes/$(touch gone) 'a.sql";
+        let project = PROJECT.replace("nodes/by_zone.sql", odd);
+        demo.write("cakrawala.toml", &project);
+        demo.write(odd, BY_ZONE);
+        let mut client = agent(&demo, &[(odd, OTHER)]);
+        propose(&mut client);
+        let screen = take(&demo, &[("Take it? [y/N]", "y\n")]);
+        assert!(
+            screen.contains("To get it back: cp -r .cakrawala/before/faster/. .\n"),
+            "{screen}"
+        );
+        assert_eq!(in_project(&demo, odd), OTHER);
+        copy_back(&demo, &screen);
+        assert_eq!(in_project(&demo, odd), BY_ZONE);
+        assert!(!demo.folder.path().join("gone").exists());
+    }
+
+    /// What the user took is no part of the answer to the agent.
+    #[test]
+    fn what_was_taken_stays_if_the_rest_is_refused() {
+        let demo = demo();
+        let files_ = [("nodes/by_zone.sql", OTHER), ("nodes/dearest.sql", TOP)];
+        let mut client = agent(&demo, &files_);
+        propose(&mut client);
+        let answers = [
+            ("Take it? [y/N/some]", "some\n"),
+            ("Which steps?", "by_zone\n"),
+            ("? [y/N]", "y\n"),
+        ];
+        take(&demo, &answers);
+        let mut refuse = command(&demo, &["proposal", "faster", "--refuse"], false);
+        let (code, screen, _) = answering(&mut refuse, &[]);
+        assert_eq!(code, Some(0), "{screen}");
+        let expected = "What is left of faster is refused. by_zone, which you took, stays in \
+                        your project.\n";
+        assert!(screen.contains(expected), "{screen}");
+        assert_eq!(in_project(&demo, "nodes/by_zone.sql"), OTHER);
+        assert_eq!(in_project(&demo, "nodes/dearest.sql"), DEAREST);
+    }
+
+    /// The screen goes into the file then, so nobody would see a question.
+    #[test]
+    fn nothing_is_asked_if_the_screen_goes_somewhere_else() {
+        let demo = demo();
+        let mut client = agent(&demo, &[("nodes/by_zone.sql", OTHER)]);
+        propose(&mut client);
+        let to = tempfile::NamedTempFile::new().expect("a file");
+        let direct = command(&demo, &["proposal", "faster"], false);
+        let mut through = std::process::Command::new("sh");
+        through.args(["-c", "exec \"$0\" proposal faster > \"$END\""]);
+        through.arg(direct.get_program()).env("END", to.path());
+        for (name, value) in direct.get_envs() {
+            match value {
+                Some(value) => through.env(name, value),
+                None => through.env_remove(name),
+            };
+        }
+        through.current_dir(demo.folder.path());
+        let (code, screen, _) = answering(&mut through, &[]);
+        assert_eq!((code, &screen[..]), (Some(0), ""));
+        assert_eq!(read(to.path()), shown(&demo));
+        assert!(!shown(&demo).contains('\u{1b}'));
     }
 
     #[test]
@@ -1147,7 +1230,8 @@ mod in_a_terminal {
         propose(&mut client);
         let answers = [
             ("Take it? [y/N/some]", "some\n"),
-            ("Which steps?", "label\n"),
+            ("Which steps?", "labels\n"),
+            ("There is no step labels in this proposal.", "label\n"),
             ("? [y/N]", "y\n"),
         ];
         let screen = take(&demo, &answers);
@@ -1205,8 +1289,12 @@ mod in_a_terminal {
         ];
         let screen = take(&demo, &answers);
         for expected in [
-            "by_zone cannot be taken: you changed nodes/by_zone.sql after faster began",
-            "Ask the agent to start again from your version. Nothing was changed.",
+            "  ! You and the agent both changed nodes/by_zone.sql, so by_zone cannot be taken.\n    \
+             Your version stays. To get both changes, ask the agent to start again from it.\n    \
+             You can still take dearest.\n",
+            // What can still be taken is there to read.
+            "+ SELECT max(fare) AS dearest FROM long_trips\n",
+            "To get it back: cp .cakrawala/before/faster/nodes/dearest.sql nodes/dearest.sql\n",
         ] {
             assert!(screen.contains(expected), "{expected}: {screen}");
         }
@@ -1453,28 +1541,12 @@ mod in_a_terminal {
             ("Which steps?", "by_zone\n"),
             ("? [y/N]", "y\n"),
         ];
-        let direct = command(&demo, &["proposal", "faster"], false);
-        // What it says at the end is not on the terminal of `answering_with`.
-        let end = tempfile::NamedTempFile::new().expect("a file");
-        let mut through = std::process::Command::new("sh");
-        through.args(["-c", "exec \"$@\" > \"$END\"", "sh"]);
-        through.arg(direct.get_program()).args(direct.get_args());
-        for (name, value) in direct.get_envs() {
-            match value {
-                Some(value) => through.env(name, value),
-                None => through.env_remove(name),
-            };
-        }
-        if let Some(folder) = direct.get_current_dir() {
-            through.current_dir(folder);
-        }
-        through.env("END", end.path());
-        let (code, screen, _) = common::answering_with(&mut through, &part, &mut again);
+        let mut person = command(&demo, &["proposal", "faster"], false);
+        let (code, screen, _) = common::answering_with(&mut person, &part, &mut again);
         assert_eq!(code, Some(0), "{screen}");
-        let end = fs::read_to_string(end.path()).expect("read");
         let newer =
             "The agent has proposed something else in the meantime: cakrawala proposal faster";
-        assert!(end.contains(newer), "{end}");
+        assert!(screen.contains(newer), "{screen}");
         assert_eq!(in_project(&demo, "nodes/by_zone.sql"), OTHER);
         let screen = take(&demo, &[("Take it? [y/N/some]", "y\n")]);
         let older = "You took an earlier version of by_zone. \"now\" is from before that.";
