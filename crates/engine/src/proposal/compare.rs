@@ -1,8 +1,8 @@
 //! Finds what is different between two results of the same step.
 //!
 //! Two tables with the same rows are the same, and the last digits of a number with a
-//! fraction do not count: sums get other ones in every run. If only those are different, or
-//! the order of a step that asks for one, that is said.
+//! fraction do not count: sums get other ones in every run. If only those are different, that
+//! is said. The order of the rows is said too, if the caller knows that it counts.
 //! Everything else counts, whatever DuckDB takes for equal: a column can say itself that
 //! case and accents do not count.
 
