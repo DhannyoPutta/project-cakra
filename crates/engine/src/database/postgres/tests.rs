@@ -636,7 +636,7 @@ fn stopping_also_stops_the_server() {
     let mut login = cluster.login("boss");
     login.limits.result = 1_000_000;
     let message = refusal(&opened(&login), rows).message;
-    assert!(message.contains("limit for results"), "{message}");
+    assert!(message.contains("larger than your limit"), "{message}");
     assert_eq!(busy(), "0");
 }
 
