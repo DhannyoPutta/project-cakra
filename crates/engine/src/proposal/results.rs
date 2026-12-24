@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::compare::{Compared, Comparing, short};
 use super::side::Side;
 use crate::approval::visible;
+use crate::database::query;
 use crate::feeds;
 use crate::project::{Kind, Node, Project, Reuse};
 use crate::recipe::Recipes;
@@ -198,6 +199,7 @@ fn end(
     let Some(now) = saved(there)? else {
         return one(NotCompared::NotRun);
     };
+    let has_order = has_order(own.project, step) || has_order(there.project, step);
     let is_one = now.results.len() == 1 && before.results.len() == 1;
     let outputs: BTreeSet<&String> = now.results.keys().chain(before.results.keys()).collect();
     let mut ends = Vec::new();
@@ -205,7 +207,7 @@ fn end(
         let found = match (before.results.get(output), now.results.get(output)) {
             (None, _) => Err(NotCompared::New),
             (_, None) => Err(NotCompared::Gone),
-            (Some(before), Some(now)) => match comparing.compare(before, now) {
+            (Some(before), Some(now)) => match comparing.compare(before, now, has_order) {
                 Ok(found) => Ok(found),
                 Err(failure) if failure.why == Why::Stopped => return Err(failure),
                 Err(failure) => Err(NotCompared::Failed(visible(&failure.message))),
@@ -231,6 +233,18 @@ fn varies(project: &Project, step: &str) -> bool {
         Kind::Remote(remote) => remote.reuse == Reuse::Never,
         Kind::Sql { .. } => project.code.get(step).is_some_and(by_code),
         Kind::Data(_) => false,
+    }
+}
+
+/// Whether the order of the rows counts for a step.
+fn has_order(project: &Project, step: &str) -> bool {
+    let Some(node) = feeds::find(project, step) else {
+        return false;
+    };
+    match &node.kind {
+        Kind::Sql { .. } => project.code.get(step).is_some_and(|code| code.has_order),
+        Kind::Remote(_) => query::has_order(project, node),
+        Kind::Data(_) | Kind::Command(_) => false,
     }
 }
 

@@ -125,6 +125,9 @@ fn in_short(results: &Results, to: To) -> String {
     if has(|found| found.last_digits) {
         but += &format!(" {LAST_DIGITS}");
     }
+    if has(|found| found.order) {
+        but += ", in another order";
+    }
     let missing = known - compared.len();
     let others = compared.iter().filter(is_other).count();
     let text = match &compared[..] {
@@ -641,6 +644,9 @@ fn one(end: &End) -> (String, Vec<String>) {
 /// Such as `199 rows, the same except for the last digits`.
 fn nearly(found: &Nearly) -> String {
     let mut text = same(found.rows, found.last_digits);
+    if found.order {
+        text += &format!(", {}", TO.yellow("in another order"));
+    }
     if found.written {
         let but = TO.yellow("the file is written in another way");
         text += &format!(", but {but}");

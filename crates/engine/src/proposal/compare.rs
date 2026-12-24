@@ -1,7 +1,8 @@
 //! Finds what is different between two results of the same step.
 //!
-//! The order of rows does not count, and neither do the last digits of a number with a
-//! fraction: sums get other ones in every run. If only those are different, that is said.
+//! Two tables with the same rows are the same, and the last digits of a number with a
+//! fraction do not count: sums get other ones in every run. If only those are different, or
+//! the order of a step that asks for one, that is said.
 //! Everything else counts, whatever DuckDB takes for equal: a column can say itself that
 //! case and accents do not count.
 
@@ -72,6 +73,8 @@ pub struct Nearly {
     pub rows: Option<u64>,
     /// The last digits of some numbers.
     pub last_digits: bool,
+    /// The order of the rows, if that counts.
+    pub order: bool,
     /// The file with the rows is written in another way, such as in another order.
     pub written: bool,
 }
@@ -150,8 +153,14 @@ struct Column {
 }
 
 impl Comparing<'_> {
-    /// What comes out can go to a terminal.
-    pub fn compare(&self, before: &SavedResult, now: &SavedResult) -> Result<Compared, Failure> {
+    /// What comes out can go to a terminal. `has_order` says whether the order of the rows
+    /// counts.
+    pub fn compare(
+        &self,
+        before: &SavedResult,
+        now: &SavedResult,
+        has_order: bool,
+    ) -> Result<Compared, Failure> {
         let is_table = before.kind.is_table() && now.kind.is_table();
         if !is_table && before.kind != now.kind {
             return Ok(Compared::OtherKind);
@@ -188,7 +197,7 @@ impl Comparing<'_> {
         }
         let is_csv = |result: &SavedResult| result.kind == Type::File("csv".to_owned());
         let has_csv = is_csv(before) || is_csv(now);
-        Ok(match tables.compare()? {
+        Ok(match tables.compare(has_order)? {
             Compared::Same(rows) if has_csv => Compared::Nearly(Nearly {
                 rows,
                 written: true,
@@ -308,7 +317,7 @@ impl Tables<'_> {
             .map_err(|error| Failure::new(format!("could not read the comparison: {error}")))
     }
 
-    fn compare(&self) -> Result<Compared, Failure> {
+    fn compare(&self, has_order: bool) -> Result<Compared, Failure> {
         let of = |table: &str| {
             format!("(SELECT list([column_name, column_type]) FROM (DESCRIBE {table}))")
         };
@@ -366,15 +375,29 @@ impl Tables<'_> {
             && table.types.is_empty()
             && !table.is_moved;
         let rows = table.rows;
-        Ok(match is_alike && rows.same == rows.before.max(rows.now) {
-            true if table.last_digits => Compared::Nearly(Nearly {
-                rows: Some(rows.now),
-                last_digits: true,
+        if !is_alike || rows.same != rows.before.max(rows.now) {
+            return Ok(Compared::Table(table));
+        }
+        let order = has_order && self.is_in_another_order(&both)?;
+        let rows = Some(rows.now);
+        Ok(match table.last_digits || order {
+            true => Compared::Nearly(Nearly {
+                rows,
+                last_digits: table.last_digits,
+                order,
                 ..Nearly::default()
             }),
-            true => Compared::Same(Some(rows.now)),
-            false => Compared::Table(table),
+            false => Compared::Same(rows),
         })
+    }
+
+    /// For two tables with the same rows: whether another one is in some place.
+    fn is_in_another_order(&self, columns: &[Column]) -> Result<bool, Failure> {
+        let differs = columns.iter().map(Column::differs);
+        let differs = differs.collect::<Vec<_>>().join(" OR ");
+        let from = "before b POSITIONAL JOIN now n";
+        let (is_other,) = self.ask(&format!("[count(*) FILTER ({differs}) > 0]"), from, 13)?;
+        Ok(is_other)
     }
 
     /// The columns that name each row once, in both tables. Of several, those by which

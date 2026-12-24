@@ -121,6 +121,13 @@ fn has_word(sql: &str, word: &str) -> bool {
     words(&sql.to_ascii_lowercase(), word).next().is_some()
 }
 
+/// As `Query::has_order`, without a query.
+pub(crate) fn has_order(project: &Project, node: &Node) -> bool {
+    let code = |node: &Node| project.remote_code.get(&node.name);
+    let mut parts = parts(project, node).into_iter().filter_map(code);
+    parts.any(|code| has_word(&code.text, "order"))
+}
+
 /// Every step whose SQL is a part of this one, with itself.
 pub(crate) fn parts<'a>(project: &'a Project, node: &'a Node) -> Vec<&'a Node> {
     let mut found = vec![node];

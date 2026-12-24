@@ -199,6 +199,8 @@ pub struct Code {
     pub(crate) reads: BTreeMap<String, usize>,
     /// Whether its inputs cannot run inside it.
     pub(crate) needs_saved: bool,
+    /// Whether it puts rows in order.
+    pub(crate) has_order: bool,
     pub(crate) star: Option<sql::Star>,
 }
 
@@ -885,6 +887,7 @@ fn check_sql(
         varies: reads.varies.into_iter().map(|place| place.name).collect(),
         reads: used,
         needs_saved: reads.needs_saved,
+        has_order: reads.has_order,
         star: reads.star,
         text: code,
     })

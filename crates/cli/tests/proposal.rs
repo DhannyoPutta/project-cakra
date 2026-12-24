@@ -374,6 +374,41 @@ fn a_result_that_was_not_compared_is_not_called_the_same() {
     assert!(list.contains("1 of 2 results compared, the same"), "{list}");
 }
 
+#[test]
+fn another_order_is_said_if_the_step_asks_for_one() {
+    let demo = demo();
+    let sorted = |order: &str| format!("{BY_ZONE}ORDER BY zone{order}\n");
+    demo.write("nodes/by_zone.sql", &sorted(""));
+    // A sum in a window is no order of the result.
+    let windows = |order: &str| {
+        format!(
+            "SELECT trip_id, sum(fare) OVER (ORDER BY trip_id) AS fare\nFROM long_trips\n{order}"
+        )
+    };
+    demo.write("nodes/dearest.sql", &windows(""));
+    let ended = cakrawala(&demo, &["run"], "", true);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    let files_ = [
+        ("nodes/by_zone.sql", &sorted(" DESC")[..]),
+        ("nodes/dearest.sql", &windows("WHERE fare > 0\n")),
+    ];
+    let mut client = agent(&demo, &files_);
+    let answer = propose(&mut client);
+    assert_eq!(
+        answer["results"][0],
+        json!({"step": "by_zone", "same": true, "rows": 7, "note": "the rows are in another order"})
+    );
+    let screen = shown(&demo);
+    for expected in [
+        "  by_zone  7 rows, all the same, in another order\n",
+        "  dearest  2,670 rows, all the same\n",
+    ] {
+        assert!(screen.contains(expected), "{expected}: {screen}");
+    }
+    let list = cakrawala(&demo, &["proposal"], "", false).output;
+    assert!(list.contains("same results, in another order"), "{list}");
+}
+
 /// Three columns are shown, and a fourth could be the one that matters.
 #[test]
 fn a_column_that_differs_and_is_not_shown_is_named() {

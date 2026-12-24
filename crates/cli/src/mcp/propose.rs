@@ -105,7 +105,11 @@ fn one(end: &End) -> Map {
             let written = "the file with them is written in another way";
             map.with_some(
                 "note",
-                note(&[(found.last_digits, LAST_DIGITS), (found.written, written)]),
+                note(&[
+                    (found.last_digits, LAST_DIGITS),
+                    (found.order, "the rows are in another order"),
+                    (found.written, written),
+                ]),
             )
         }
         Compared::Values(..) => map.with("same", false),

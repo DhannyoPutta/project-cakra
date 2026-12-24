@@ -24,6 +24,7 @@ fn compare_steps(step: &str, file: &str, before: &str, now: &str) -> Compared {
         let mut saved = demo.run(&engine).expect("it runs");
         saved.results.remove(OUTPUT).expect("a result")
     };
+    let has_order = [before, now].iter().any(|text| text.contains("ORDER BY"));
     let (before, now) = (give(before), give(now));
     let comparing = Comparing {
         store: &demo.store,
@@ -31,7 +32,9 @@ fn compare_steps(step: &str, file: &str, before: &str, now: &str) -> Compared {
         limits: Limits::default(),
         stop: &AtomicBool::new(false),
     };
-    comparing.compare(&before, &now).expect("compared")
+    comparing
+        .compare(&before, &now, has_order)
+        .expect("compared")
 }
 
 fn table(before: &str, now: &str) -> Table {
@@ -245,6 +248,37 @@ fn a_month_is_not_30_days() {
     let sql = |time: &str| format!("SELECT i AS id, INTERVAL '{time}' AS t FROM range(3) t(i)");
     let table = table(&sql("1 month"), &sql("30 days"));
     assert_eq!(table.rows, counts(3, 3, 0, 3));
+}
+
+/// Such as in a `top 10`, where the order is what counts.
+#[test]
+fn another_order_is_said_if_the_step_has_one() {
+    let sql = |id: &str, order: &str| {
+        format!("SELECT {id} AS id, i / 7 AS v FROM range(1, 200) t(i) ORDER BY i {order}")
+    };
+    for id in ["i", "1"] {
+        assert_eq!(
+            compare(&sql(id, ""), &sql(id, "ASC")),
+            Compared::Same(Some(199))
+        );
+        let nearly = Nearly {
+            rows: Some(199),
+            order: true,
+            ..Nearly::default()
+        };
+        assert_eq!(
+            compare(&sql(id, ""), &sql(id, "DESC")),
+            Compared::Nearly(nearly)
+        );
+        let close = sql(id, "DESC").replace("/ 7", "/ 7 * (1 + 4e-16)");
+        let nearly = Nearly {
+            last_digits: true,
+            ..nearly
+        };
+        assert_eq!(compare(&sql(id, ""), &close), Compared::Nearly(nearly));
+        let close = close.replace("DESC", "");
+        assert_eq!(compare(&sql(id, ""), &close), last_digits(Some(199)));
+    }
 }
 
 /// How far two numbers may be apart, with a key and without one. Whole numbers can be the

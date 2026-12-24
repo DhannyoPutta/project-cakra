@@ -105,6 +105,9 @@ pub struct Reads {
     /// them again in every round, and a sample with a fixed seed picks other
     /// rows when they arrive in another way.
     pub needs_saved: bool,
+    /// Whether it puts rows in order, also only for a part of its work. An `ORDER BY` in a
+    /// function does not count.
+    pub has_order: bool,
     /// The `*` that hands on every column of some tables, if there is one.
     pub star: Option<Star>,
 }
@@ -309,6 +312,8 @@ fn collect(value: &Value, local: &[String], reads: &mut Reads) {
     }
 
     reads.needs_saved |= object.get("sample").is_some_and(Value::is_object);
+    let mut modifiers = value["modifiers"].as_array().into_iter().flatten();
+    reads.has_order |= modifiers.any(|modifier| modifier["type"] == "ORDER_MODIFIER");
 
     // Each `WITH` query sees the ones before it.
     let mut visible = local.to_vec();
