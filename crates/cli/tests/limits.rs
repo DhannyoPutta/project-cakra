@@ -1,7 +1,6 @@
 //! Steps that go over a limit: they end, count as failed and leave nothing.
 
 use std::fs;
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -15,24 +14,12 @@ use cakrawala_engine::recipe::Data;
 use cakrawala_engine::run::{Context, Engine, Failure, Job};
 
 use common::{
-    Demo, Ended, FREE, KEEP_GOING, Script, approved, cakrawala, duck, guard, lines, results,
-    script, serve_and_count,
+    Demo, ENDLESS, Ended, FREE, KEEP_GOING, Script, approved, assert_no_process, cakrawala, duck,
+    endless, guard, lines, results, script, serve_and_count,
 };
-
-const ENDLESS: &str =
-    "SELECT count(*) AS n FROM range(10000000) a, range(10000000) b WHERE hash(a, b) = 1";
 
 /// Generous, because the computer can be busy. By hand it is about a second.
 const SOON: Duration = Duration::from_secs(15);
-
-/// Starts another process that writes to a file again and again, and waits.
-fn endless() -> Script {
-    script(
-        "(while true; do echo x >> beats; sleep 0.05; done) &\nwait\n",
-        "Start-Process pwsh -NoNewWindow -ArgumentList '-NoProfile', '-Command', \
-         \"while (`$true) { 'x' | Add-Content beats; Start-Sleep -Milliseconds 50 }\"\nStart-Sleep 600\n",
-    )
-}
 
 /// Runs the project until it ends by itself, and makes sure that nothing is
 /// left of the steps that did not finish.
@@ -63,35 +50,6 @@ fn run_with(demo: &Demo, engine: &dyn Engine, stop: &AtomicBool, limits: Limits)
     let plan = Plan::new(&project, &data, &[]);
     let mut ledger = Ledger::open(&demo.store).expect("ledger");
     flow::run(&context, &plan, &mut ledger, |_| {})
-}
-
-/// All our processes work in the folder of the project.
-#[cfg(target_os = "linux")]
-fn assert_no_process(folder: &Path) {
-    let find = || {
-        let processes = fs::read_dir("/proc").expect("/proc").flatten();
-        let mut inside = processes.filter(|process| {
-            fs::read_link(process.path().join("cwd")).is_ok_and(|place| place == folder)
-        });
-        inside
-            .next()
-            .map(|process| fs::read_to_string(process.path().join("cmdline")))
-    };
-    // The one that waits for the end of Cakrawala needs a moment to see it.
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while let Some(process) = find() {
-        assert!(Instant::now() < deadline, "still running: {process:?}");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-fn assert_no_process(folder: &Path) {
-    let size = || fs::metadata(folder.join("beats")).map_or(0, |beats| beats.len());
-    std::thread::sleep(Duration::from_millis(500));
-    let before = size();
-    std::thread::sleep(Duration::from_millis(1000));
-    assert_eq!(size(), before, "something is still running");
 }
 
 const TOO_LONG: &str =

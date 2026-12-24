@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use cakrawala_engine::Problem;
 use cakrawala_engine::approval::{Approvals, Approved};
@@ -383,4 +384,46 @@ pub fn serve_and_count(
         }
     });
     (address, version, sent)
+}
+
+/// A query that never ends.
+pub const ENDLESS: &str =
+    "SELECT count(*) AS n FROM range(10000000) a, range(10000000) b WHERE hash(a, b) = 1";
+
+/// Starts another process that writes to a file again and again, and waits.
+pub fn endless() -> Script {
+    script(
+        "(while true; do echo x >> beats; sleep 0.05; done) &\nwait\n",
+        "Start-Process pwsh -NoNewWindow -ArgumentList '-NoProfile', '-Command', \
+         \"while (`$true) { 'x' | Add-Content beats; Start-Sleep -Milliseconds 50 }\"\nStart-Sleep 600\n",
+    )
+}
+
+/// All our processes work in the folder of the project.
+#[cfg(target_os = "linux")]
+pub fn assert_no_process(folder: &Path) {
+    let find = || {
+        let processes = std::fs::read_dir("/proc").expect("/proc").flatten();
+        let mut inside = processes.filter(|process| {
+            std::fs::read_link(process.path().join("cwd")).is_ok_and(|place| place == folder)
+        });
+        inside
+            .next()
+            .map(|process| std::fs::read_to_string(process.path().join("cmdline")))
+    };
+    // The one that waits for the end of Cakrawala needs a moment to see it.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while let Some(process) = find() {
+        assert!(Instant::now() < deadline, "still running: {process:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn assert_no_process(folder: &Path) {
+    let size = || std::fs::metadata(folder.join("beats")).map_or(0, |beats| beats.len());
+    std::thread::sleep(Duration::from_millis(500));
+    let before = size();
+    std::thread::sleep(Duration::from_millis(1000));
+    assert_eq!(size(), before, "something is still running");
 }
