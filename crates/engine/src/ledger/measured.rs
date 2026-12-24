@@ -272,7 +272,7 @@ impl Ledger {
     /// went over a limit, if there is one. For a step with `for_each`, that is so
     /// for each file it ever worked on, also for files that are gone by now.
     /// Compare `file` with the files of today before adding them up. A branch asks the
-    /// project if it knows nothing itself.
+    /// project about what it does not know itself.
     pub fn last_measured(
         &self,
         node: &str,
@@ -281,7 +281,7 @@ impl Ledger {
     ) -> rusqlite::Result<Vec<Measurement>> {
         let mut found = Vec::new();
         let (mut done, mut over) = (BTreeSet::new(), BTreeSet::new());
-        self.each_measured(node, made_of, computer, |one| {
+        let mut add = |one: Measurement| {
             let is_news = !done.contains(&one.file)
                 && match one.ended {
                     Ended::Done => done.insert(one.file.clone()),
@@ -291,12 +291,16 @@ impl Ledger {
             if is_news {
                 found.push(one);
             }
+        };
+        self.each_measured(node, made_of, computer, |one| {
+            add(one);
             true
         })?;
-        match &self.of_project {
-            Some(project) if found.is_empty() => project.last_measured(node, made_of, computer),
-            _ => Ok(found),
+        if let Some(project) = &self.of_project {
+            let known = project.last_measured(node, made_of, computer)?;
+            known.into_iter().for_each(add);
         }
+        Ok(found)
     }
 
     /// The same for what the step was made of before `now`.
@@ -503,6 +507,28 @@ mod tests {
         };
         place.ran("x", std::slice::from_ref(&nothing));
         assert_eq!(place.last("a", &code("x")), [nothing]);
+    }
+
+    /// One new file does not say how heavy all of them are.
+    #[test]
+    fn a_branch_asks_the_project_about_each_file_that_it_does_not_know() {
+        let place = place();
+        place.ran("x", &[of_file("one", 10), of_file("two", 20)]);
+        let branch = Place {
+            store: Store::new(&place.folder.path().join("branch")),
+            computer: computer(&place.folder, "home"),
+            folder: tempfile::tempdir().expect("folder"),
+        };
+        branch.ran("x", &[of_file("two", 21), of_file("three", 30)]);
+        let ledger = Ledger {
+            of_project: Some(Box::new(place.ledger())),
+            ..branch.ledger()
+        };
+        let known = ledger.last_measured("a", &code("x"), &place.computer);
+        let mut known = known.expect("read");
+        known.sort_by_key(|one| one.rows_in);
+        let expected = [of_file("one", 10), of_file("two", 21), of_file("three", 30)];
+        assert_eq!(known, expected);
     }
 
     #[test]
