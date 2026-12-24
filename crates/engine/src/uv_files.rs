@@ -12,6 +12,7 @@ use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, TableLike, Value, 
 use crate::approval::visible;
 use crate::python::{LOCK_FILE, PROJECT_FILE, same_group};
 use crate::store::if_exists;
+use crate::uv_places::Places;
 
 const SETTINGS_FILE: &str = "uv.toml";
 const VERSION_FILES: [&str; 2] = [".python-version", ".python-versions"];
@@ -162,8 +163,10 @@ pub(crate) struct ForUv {
     pub hashes: BTreeMap<String, String>,
 }
 
-/// Copies the files for uv into a new folder, or says what is wrong with them.
-pub(crate) fn copy(project: &Path) -> Result<ForUv, String> {
+/// Copies the files for uv into a new folder, or says what is wrong with them. `around`
+/// is where folders with packages are: a branch has only the files in `project`.
+pub(crate) fn copy(project: &Path, around: &Path) -> Result<ForUv, String> {
+    let mut places = Places::new(around)?;
     let to = tempfile::tempdir().map_err(|error| error.to_string())?;
     let problem = |name: &str, error| format!("could not read `{name}`: {error}");
     let mut hashes = BTreeMap::new();
@@ -189,7 +192,7 @@ pub(crate) fn copy(project: &Path) -> Result<ForUv, String> {
         let mut file = parse(PROJECT_FILE, &text)?;
         check_project(&file)?;
         if let Some(settings) = settings(&mut file)? {
-            choose_settings(settings, PROJECT_FILE)?;
+            choose_settings(settings, PROJECT_FILE, &mut places)?;
         }
         let name = file.get("project").and_then(|project| project.get("name"));
         own_name = name.and_then(Item::as_str).map(str::to_owned);
@@ -197,12 +200,17 @@ pub(crate) fn copy(project: &Path) -> Result<ForUv, String> {
         write(PROJECT_FILE, &file.to_string())?;
     }
     if let Some(text) = read(LOCK_FILE)? {
-        check_lock(&text, own_name.as_deref())?;
-        write(LOCK_FILE, &text)?;
+        let mut file = parse(LOCK_FILE, &text)?;
+        check_lock(&file, own_name.as_deref(), &places)?;
+        each_text(file.as_item_mut(), "", &mut |name, text| match name {
+            "registry" => places.settle(text, LOCK_FILE),
+            _ => Ok(()),
+        })?;
+        write(LOCK_FILE, &file.to_string())?;
     }
     if let Some(text) = read(SETTINGS_FILE)? {
         let mut file = parse(SETTINGS_FILE, &text)?;
-        choose_settings(file.as_table_mut(), SETTINGS_FILE)?;
+        choose_settings(file.as_table_mut(), SETTINGS_FILE, &mut places)?;
         // Also if nothing is left: with this file, uv ignores those in the other one.
         write(SETTINGS_FILE, &file.to_string())?;
     }
@@ -301,49 +309,6 @@ fn check_sources(sources: &Item, file: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// A server gets the password that the user has for it, whether anybody can listen or
-/// not. It says itself where its packages are, so that is all in one place.
-fn check_addresses<'a>(items: impl Iterator<Item = &'a Item>, file: &str) -> Result<(), String> {
-    let mut addresses = items.flat_map(|item| texts(Some(item)));
-    match addresses.find(|address| is_open(address)) {
-        Some(address) => Err(format!(
-            "`{}` in `{file}` is not encrypted, so others could read your password for it, or change what arrives: use `https://`",
-            visible(&without_user(address))
-        )),
-        None => Ok(()),
-    }
-}
-
-/// Whether this is a way over the network that others can listen to.
-fn is_open(address: &str) -> bool {
-    // As lenient as the programs that read it later.
-    let is_seen = |c: &char| !c.is_whitespace() && !c.is_control();
-    let plain: String = address.chars().filter(is_seen).collect();
-    let is_http = |plain: &str| plain.to_ascii_lowercase().starts_with("http:");
-    is_http(&plain) && !address.strip_prefix("http://").is_some_and(is_here)
-}
-
-/// Whether an address without its beginning leads to this computer.
-fn is_here(rest: &str) -> bool {
-    let end = rest.find(['/', '\\', '?', '#']).unwrap_or(rest.len());
-    let server = &rest[..end];
-    let server = server.rsplit_once('@').map_or(server, |(_, server)| server);
-    let is_port = |port: &str| port.bytes().all(|byte| byte.is_ascii_digit());
-    ["localhost", "127.0.0.1", "[::1]"].iter().any(|here| {
-        let port = server.strip_prefix(here);
-        port.is_some_and(|port| port.is_empty() || port.strip_prefix(':').is_some_and(is_port))
-    })
-}
-
-/// The address without the user and password in it.
-fn without_user(address: &str) -> String {
-    let start = address.find("://").map_or(0, |at| at + 3);
-    let rest = &address[start..];
-    let end = rest.find(['/', '\\', '?', '#']).unwrap_or(rest.len());
-    let server = rest[..end].rfind('@').map_or(0, |at| at + 1);
-    format!("{}{}", &address[..start], &rest[server..])
-}
-
 /// A table, or all tables in a list.
 fn tables(item: &Item) -> Vec<&dyn TableLike> {
     fn like(table: &impl TableLike) -> &dyn TableLike {
@@ -405,8 +370,7 @@ fn check_package(package: &str, file: &str) -> Result<(), String> {
 
 /// uv asks each folder in here what it needs, before it compares the two files.
 /// `own_name` is the name of the project.
-fn check_lock(text: &str, own_name: Option<&str>) -> Result<(), String> {
-    let file = parse(LOCK_FILE, text)?;
+fn check_lock(file: &DocumentMut, own_name: Option<&str>, places: &Places) -> Result<(), String> {
     check_keys(file.as_table(), &IN_LOCK)?;
     let packages = file.get("package").and_then(Item::as_array_of_tables);
     if packages.is_none() && file.contains_key("package") {
@@ -415,13 +379,13 @@ fn check_lock(text: &str, own_name: Option<&str>) -> Result<(), String> {
     for package in packages.into_iter().flatten() {
         check_keys(package, &IN_PACKAGE)?;
         let source = package.get("source").and_then(Item::as_table_like);
-        let places = || source.into_iter().flat_map(TableLike::iter);
+        let sources = || source.into_iter().flat_map(TableLike::iter);
         let name = package.get("name").and_then(Item::as_str);
         let is_project = own_name
             .zip(name)
             .is_some_and(|(own, name)| same_group(own, name));
         let shown = name.unwrap_or("a package");
-        if places().any(|(kind, _)| matches!(kind, "git" | "url")) {
+        if sources().any(|(kind, _)| matches!(kind, "git" | "url")) {
             return Err(with_address(shown, LOCK_FILE));
         }
         // The project itself is `.`.
@@ -429,19 +393,21 @@ fn check_lock(text: &str, own_name: Option<&str>) -> Result<(), String> {
             let is_own = is_project && place.as_str() == Some(".");
             kind != "registry" && !is_own
         };
-        if places().any(is_other) {
+        if sources().any(is_other) {
             return Err(local(shown, LOCK_FILE));
         }
         for wheel in package.get("wheels").into_iter().flat_map(tables) {
             check_hash(wheel, shown)?;
         }
-        let index = places().map(|(_, index)| index);
-        let mut files = Vec::new();
+        let index = sources().find_map(|(_, index)| index.as_str());
         for name in ["sdist", "wheels"] {
-            let item = package.get(name).into_iter();
-            files.extend(item.flat_map(tables).filter_map(|file| file.get("url")));
+            let files = package.get(name).into_iter().flat_map(tables);
+            for place in files.flat_map(|file| [file.get("url"), file.get("path")]) {
+                if let Some(place) = place.and_then(Item::as_str) {
+                    places.package(index.unwrap_or_default(), place, LOCK_FILE)?;
+                }
+            }
         }
-        check_addresses(index.chain(files), LOCK_FILE)?;
     }
     Ok(())
 }
@@ -482,7 +448,11 @@ fn check_keys(table: &Table, known: &[&str]) -> Result<(), String> {
 }
 
 /// Refuses what is not known to be harmless, and takes out what uv does not need.
-fn choose_settings(settings: &mut dyn TableLike, file: &str) -> Result<(), String> {
+fn choose_settings(
+    settings: &mut dyn TableLike,
+    file: &str,
+    places: &mut Places,
+) -> Result<(), String> {
     for (name, setting) in settings.iter() {
         let is_off = name == KEYRING && setting.as_str() == Some("disabled");
         if !is_off && !KEPT.contains(&name) && !LEFT_OUT.contains(&name) {
@@ -503,12 +473,16 @@ fn choose_settings(settings: &mut dyn TableLike, file: &str) -> Result<(), Strin
     for name in LEFT_OUT {
         settings.remove(name);
     }
-    let lists = ADDRESSES.iter().filter_map(|name| settings.get(name));
-    let indexes = settings.get("index").into_iter().flat_map(tables);
-    let indexes = indexes.filter_map(|index| index.get("url"));
-    check_addresses(lists.chain(indexes), file)?;
+    for name in ADDRESSES {
+        if let Some(list) = settings.get_mut(name) {
+            each_text(list, name, &mut |_, text| places.settle(text, file))?;
+        }
+    }
     for index in settings.get_mut("index").into_iter().flat_map(tables_mut) {
         index.remove(KEEP_FOR);
+        if let Some(address) = index.get_mut("url") {
+            each_text(address, "url", &mut |_, text| places.settle(text, file))?;
+        }
     }
     Ok(())
 }
@@ -562,6 +536,44 @@ fn texts(item: Option<&Item>) -> Vec<&str> {
         Some(Item::Table(table)) => in_table(table),
         Some(Item::ArrayOfTables(tables)) => tables.iter().flat_map(in_table).collect(),
         Some(Item::None) | None => Vec::new(),
+    }
+}
+
+/// Calls `change` with every text in here, however deep, and the name it stands behind.
+fn each_text(
+    item: &mut Item,
+    name: &str,
+    change: &mut dyn FnMut(&str, &mut Value) -> Result<(), String>,
+) -> Result<(), String> {
+    fn inside(
+        value: &mut Value,
+        name: &str,
+        change: &mut dyn FnMut(&str, &mut Value) -> Result<(), String>,
+    ) -> Result<(), String> {
+        match value {
+            Value::String(_) => change(name, value),
+            Value::Array(list) => {
+                let mut list = list.iter_mut();
+                list.try_for_each(|value| inside(value, name, change))
+            }
+            Value::InlineTable(table) => {
+                let mut table = table.iter_mut();
+                table.try_for_each(|(name, value)| inside(value, &name, change))
+            }
+            _ => Ok(()),
+        }
+    }
+    match item {
+        Item::Value(value) => inside(value, name, change),
+        Item::Table(table) => {
+            let mut table = table.iter_mut();
+            table.try_for_each(|(name, item)| each_text(item, &name, change))
+        }
+        Item::ArrayOfTables(tables) => {
+            let mut items = tables.iter_mut().flat_map(Table::iter_mut);
+            items.try_for_each(|(name, item)| each_text(item, &name, change))
+        }
+        Item::None => Ok(()),
     }
 }
 
@@ -655,7 +667,7 @@ mod tests {
                 fs::write(place(PROJECT_FILE), "[project]\nname = \"p\"\n").expect("write");
                 let _ = fs::remove_file(place(SETTINGS_FILE));
                 fs::write(place(file), format!("[{table}]\nthing = {source}\n")).expect("write");
-                let problem = copy(folder.path()).err();
+                let problem = copy(folder.path(), folder.path()).err();
                 let Some(expected) = expected else {
                     assert_eq!(problem, None, "{file} {source}");
                     continue;
@@ -678,7 +690,7 @@ mod tests {
         let project = format!("[project]\nname = \"p\"\n[tool.uv]\n{settings}");
         fs::write(folder.path().join(PROJECT_FILE), project).expect("write");
         fs::write(folder.path().join(SETTINGS_FILE), settings).expect("write");
-        let copy = copy(folder.path()).expect("allowed");
+        let copy = copy(folder.path(), folder.path()).expect("allowed");
         for file in [PROJECT_FILE, SETTINGS_FILE] {
             let text = fs::read_to_string(copy.folder.path().join(file)).expect("read");
             assert!(text.contains("offline"), "{text}");
@@ -686,40 +698,6 @@ mod tests {
             let left = LEFT_OUT.iter().find(is_there);
             assert_eq!(left, None, "{text}");
         }
-    }
-
-    #[test]
-    fn only_this_computer_may_be_asked_without_encryption() {
-        for address in [
-            "https://pypi.org/simple",
-            "http://localhost/simple",
-            "http://127.0.0.1:8080",
-            "http://[::1]:80/simple",
-            "http://sari:decoy@127.0.0.1:8080/simple",
-            "wheels",
-            "httpd/wheels",
-        ] {
-            assert!(!is_open(address), "{address}");
-        }
-        for address in [
-            "http://pypi.example/simple",
-            "HTTP://pypi.example",
-            " http://pypi.example",
-            "ht\ntp://pypi.example",
-            "http:pypi.example",
-            "http:/pypi.example",
-            "http:\\\\pypi.example",
-            "http://127.0.0.1@pypi.example",
-            "http://127.0.0.1:80@pypi.example",
-            "http://pypi.example\\@127.0.0.1",
-            "http://pypi.example#@127.0.0.1",
-            "http://127.0.0.1.pypi.example",
-            "http://localhost.pypi.example",
-            "http://192.168.0.1",
-        ] {
-            assert!(is_open(address), "{address}");
-        }
-        assert_eq!(without_user("http://a:b@c.d/e@f"), "http://c.d/e@f");
     }
 
     #[test]
@@ -739,7 +717,7 @@ mod tests {
             let project = format!("[project]\nname = \"p\"\n{project}");
             fs::write(place(PROJECT_FILE), project).expect("write");
             fs::write(place(SETTINGS_FILE), settings).expect("write");
-            let copy = copy(folder.path()).expect("allowed");
+            let copy = copy(folder.path(), folder.path()).expect("allowed");
             let text = [PROJECT_FILE, SETTINGS_FILE]
                 .map(|file| fs::read_to_string(copy.folder.path().join(file)).expect("read"))
                 .concat();

@@ -51,6 +51,7 @@ mod tally;
 mod undeclared;
 mod usage;
 mod uv_files;
+mod uv_places;
 mod version;
 pub mod wallet;
 

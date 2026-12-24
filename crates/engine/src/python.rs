@@ -85,7 +85,7 @@ pub(crate) fn packages(
     home: &Path,
     stop: &AtomicBool,
 ) -> Result<Packages, Failure> {
-    let copy = uv_files::copy(from)?;
+    let copy = uv_files::copy(from, &project.data_folder)?;
     let folder = copy.folder.path();
     // `locked` refuses a lock file that no longer fits `pyproject.toml`.
     let mut export =
@@ -175,7 +175,7 @@ impl Packages {
         sync.extend(in_group(group));
         let place = std::path::absolute(to).map_err(|error| error.to_string())?;
         let place = [("UV_PROJECT_ENVIRONMENT", place.into())];
-        let copy = uv_files::copy(from)?;
+        let copy = uv_files::copy(from, &project.data_folder)?;
         uv(project, copy.folder.path(), &self.home, &sync, &place, stop).map_err(|failure| {
             failure.told(|message| needs_building(message).unwrap_or_else(|| message.to_owned()))
         })?;

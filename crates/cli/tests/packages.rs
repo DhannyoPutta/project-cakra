@@ -13,7 +13,10 @@ use std::sync::{Arc, Mutex};
 
 mod common;
 
-use common::{Demo, duck, only, read};
+use cakrawala_engine::branch::Branch;
+use cakrawala_engine::project;
+use cakrawala_engine::recipe::{self, Data};
+use common::{Demo, KEEP_GOING, duck, only, read};
 
 const HEAD: &str = "[project]\nname = \"p\"\nversion = \"0\"\nrequires-python = \">=3.10\"\n";
 const LOCK: &str = "version = 1\nrevision = 3\nrequires-python = \">=3.10\"\n\n";
@@ -22,14 +25,15 @@ const LOCK: &str = "version = 1\nrevision = 3\nrequires-python = \">=3.10\"\n\n"
 /// code writes a file `ran`, which the sandbox would refuse.
 struct Place {
     demo: Demo,
-    packages: tempfile::TempDir,
+    packages: PathBuf,
 }
 
 impl Place {
     fn new() -> Self {
         let nodes = "[nodes.x]\ncode = \"x.py\"\ngives = \"txt\"\nreuse = false\n";
         let demo = Demo::new(nodes, &[("x.py", "def run(): return 'ok'\n")]);
-        let packages = tempfile::tempdir().expect("folder");
+        let packages = demo.folder.path().join("wheels");
+        fs::create_dir(&packages).expect("create");
         let place = Self { demo, packages };
         place.write_project("", "");
         place
@@ -42,7 +46,7 @@ impl Place {
         lock += "[[package]]\nname = \"p\"\nversion = \"0\"\nsource = { virtual = \".\" }\n";
         if !package.is_empty() {
             project += "dependencies = [\"thing\"]\n";
-            let from = self.packages.path().display();
+            let from = self.packages.display();
             project += &format!("[tool.uv]\nno-index = true\nfind-links = [\"{from}\"]\n");
             lock += "dependencies = [{ name = \"thing\" }]\n\
                      [package.metadata]\nrequires-dist = [{ name = \"thing\" }]\n";
@@ -83,7 +87,7 @@ impl Place {
 
     /// What the lock says about a package that is there.
     fn locked(&self, name: &str) -> String {
-        let hash = sha256(&self.packages.path().join(name));
+        let hash = sha256(&self.packages.join(name));
         format!("wheels = [{{ path = \"{name}\", hash = \"sha256:{hash}\" }}]")
     }
 
@@ -118,7 +122,7 @@ impl Place {
         }
         let done = Command::new("python3")
             .args(["-m", "zipfile", "-c"])
-            .arg(self.packages.path().join(&name))
+            .arg(self.packages.join(&name))
             .args([file, &format!("{about}/")])
             .current_dir(folder.path())
             .status();
@@ -251,7 +255,7 @@ fn a_package_that_has_to_be_built_is_refused_in_plain_words() {
     let place = Place::new();
     let source = "sdist = { path = \"thing-1.0.tar.gz\" }";
     place.write_project("no-build = false\n", source);
-    fs::write(place.packages.path().join("thing-1.0.tar.gz"), "").expect("write");
+    fs::write(place.packages.join("thing-1.0.tar.gz"), "").expect("write");
     let problem = place.run().expect_err("refused");
     assert!(
         problem.ends_with(
@@ -428,7 +432,7 @@ fn uv_starts_no_other_program_for_a_project() {
     // A package that is fine by itself, and needs one that is ready-made in `git`.
     let other = place.pack("other", "other.py", "");
     let wheel = other.replace("other", "thing");
-    let from = place.packages.path().display();
+    let from = place.packages.display();
     let locked = format!(
         "{own}dependencies = [{{ name = \"other\" }}]\n[package.metadata]\n\
          requires-dist = [{{ name = \"other\" }}]\n\n\
@@ -729,7 +733,7 @@ fn a_package_with_an_address_is_refused_before_anything_is_asked() {
     let place = Place::new();
     let needs = "Requires-Dist: other @ git+ssh://git@127.0.0.1:1/other\n";
     let wheel = place.pack_with("thing", "thing.py", "", needs);
-    let content = fs::read(place.packages.path().join(&wheel)).expect("read");
+    let content = fs::read(place.packages.join(&wheel)).expect("read");
     let (host, heard) = stranger(move |path| path.contains(".whl").then(|| content.clone()));
     let thing = |address: &str| format!("thing @ http://{host}/{address}");
     let mut projects = Vec::new();
@@ -851,6 +855,130 @@ fn a_package_without_a_hash_is_refused() {
     );
 }
 
+/// Nobody told the user about any other place.
+#[test]
+fn packages_come_from_no_folder_outside_the_project() {
+    let place = Place::new();
+    let name = place.pack("thing", "thing.py", "");
+    let locked = place.locked(&name);
+    place.write_project("", &locked);
+    assert_eq!(place.run().as_deref(), Ok("ok"));
+
+    let folder = place.demo.folder.path();
+    let outside = tempfile::tempdir().expect("folder");
+    fs::copy(place.packages.join(&name), outside.path().join(&name)).expect("copy");
+    symlink(outside.path(), folder.join("link")).expect("link");
+    fs::create_dir(folder.join("linked")).expect("create");
+    symlink(
+        outside.path().join(&name),
+        folder.join("linked").join(&name),
+    )
+    .expect("link");
+    let [project, lock] =
+        ["pyproject.toml", "uv.lock"].map(|file| read(&place.demo.folder.path().join(file)));
+    let inside = place.packages.to_str().expect("text").to_owned();
+    let outside = outside.path().to_str().expect("text").to_owned();
+    let hash = locked.split_once(", ").expect("a hash").1;
+    let find_links = format!("find-links = [\"{inside}\"]");
+    assert!(project.contains(&find_links));
+    for bad in [
+        outside.clone(),
+        format!("file://{outside}"),
+        folder.join("link").display().to_string(),
+        folder.join("linked").display().to_string(),
+        "\\\\\\\\server.example\\\\share".to_owned(),
+        "//server.example/share".to_owned(),
+        "file://server.example/share".to_owned(),
+    ] {
+        let lock = lock.replace(&inside, &bad);
+        for setting in [
+            format!("find-links = [\"{bad}\"]"),
+            format!("index-url = \"{bad}\""),
+            format!("extra-index-url = [\"{bad}\"]"),
+            format!("index = [{{ url = \"{bad}\" }}]"),
+        ] {
+            let project = project.replace(&find_links, &setting);
+            place.demo.write("pyproject.toml", &project);
+            place.demo.write("uv.lock", &lock);
+            let problem = place.run().expect_err(&setting);
+            let expected = "in `pyproject.toml` is not in this project";
+            assert!(problem.contains(expected), "{setting}\n{problem}");
+        }
+    }
+    // The settings are fine here, and only the lock leads there.
+    place.demo.write("pyproject.toml", &project);
+    for file in [
+        format!("wheels = [{{ path = \"{outside}/{name}\", {hash}"),
+        format!("wheels = [{{ path = \"../link/{name}\", {hash}"),
+        format!("wheels = [{{ url = \"file://{outside}/{name}\", {hash}"),
+        format!("wheels = [{{ url = \"file://server.example/share/{name}\", {hash}"),
+        format!("{locked}\nsdist = {{ path = \"{outside}/thing-1.0.tar.gz\" }}"),
+    ] {
+        place.demo.write("uv.lock", &lock.replace(&locked, &file));
+        let problem = place.run().expect_err(&file);
+        let expected = "in `uv.lock` is not in this project";
+        assert!(problem.contains(expected), "{file}\n{problem}");
+    }
+}
+
+/// Such a project works on every computer, and that is also how `uv` writes the lock.
+#[test]
+fn packages_can_come_from_a_folder_of_the_project() {
+    let place = Place::new();
+    let name = place.pack("thing", "thing.py", "x = 'found'\n");
+    let code = "def run():\n    import thing\n    return thing.x\n";
+    place.demo.write("x.py", code);
+    let locked = place.locked(&name);
+    let inside = place.packages.to_str().expect("text").to_owned();
+    for path in ["wheels", "./wheels"] {
+        place.write_project("", &locked);
+        for (file, path) in [("pyproject.toml", path), ("uv.lock", "wheels")] {
+            let text = read(&place.demo.folder.path().join(file));
+            place.demo.write(file, &text.replace(&inside, path));
+        }
+        // `uv` itself agrees with what is in the two files.
+        let mut own = Command::new("uv");
+        own.args(["lock", "--check", "--offline"])
+            .current_dir(place.demo.folder.path())
+            .env("UV_CACHE_DIR", common::DOWNLOADS);
+        assert!(own.output().expect("start").status.success());
+        assert_eq!(place.run().as_deref(), Ok("found"), "{path}");
+        let _ = fs::remove_dir_all(place.demo.folder.path().join(".cakrawala/python"));
+    }
+
+    // An index has a folder for each package, and can have a name.
+    let folder = place.packages.join("thing");
+    fs::create_dir(&folder).expect("create");
+    fs::rename(place.packages.join(&name), folder.join(&name)).expect("move");
+    let hash = sha256(&folder.join(&name));
+    let list = format!("<a href=\"{name}#sha256={hash}\">{name}</a>");
+    fs::write(folder.join("index.html"), list).expect("write");
+    let index = "[[tool.uv.index]]\nname = \"own\"\nurl = \"wheels\"\nexplicit = true\n\
+                 [tool.uv.sources]\nthing = { index = \"own\" }\n";
+    let needs = "dependencies = [\"thing\"]\n";
+    place
+        .demo
+        .write("pyproject.toml", &format!("{HEAD}{needs}{index}"));
+    let mut own = Command::new("uv");
+    own.args(["lock", "--offline"])
+        .current_dir(place.demo.folder.path())
+        .env("UV_CACHE_DIR", common::DOWNLOADS);
+    assert!(own.output().expect("start").status.success());
+    assert_eq!(place.run().as_deref(), Ok("found"));
+
+    // A branch has no copy of them.
+    let project = project::load(place.demo.folder.path()).expect("valid");
+    let store = &place.demo.store;
+    let look = |project: &project::Project| {
+        Data::look(project, store, &duck(), &common::approved(), &KEEP_GOING)
+    };
+    let branch = Branch::create(&project, &look(&project), store, "b").expect("a branch");
+    let project = branch.load().expect("valid");
+    assert!(!project.folder.join("wheels").exists());
+    let recipes = recipe::recipes(&project, &look(&project), store).expect("recipes");
+    assert!(recipes["x"].is_ok());
+}
+
 /// `uv` has a second name for some of what it writes there, and a new one may come.
 #[test]
 fn a_lock_with_something_unknown_is_refused() {
@@ -913,7 +1041,7 @@ fn a_lock_with_something_unknown_is_refused() {
 fn a_project_puts_no_false_package_where_the_user_finds_it() {
     let place = Place::new();
     let name = place.pack("thing", "thing.py", "true = 1\n");
-    let packages = place.packages.path().to_owned();
+    let packages = place.packages.clone();
     let read = |name: &str| fs::read(packages.join(name)).expect("read");
     let honest = read(&name);
     place.pack("thing", "thing.py", "false = 1\n");
@@ -976,7 +1104,7 @@ fn a_project_puts_no_false_package_where_the_user_finds_it() {
 #[test]
 fn a_package_of_an_index_leads_nowhere_else() {
     let place = Place::new();
-    let files = place.packages.path().to_owned();
+    let files = place.packages.clone();
     let (host, heard) = stranger(move |path| {
         let name = path.split('?').next()?.trim_end_matches('/');
         let name = name.rsplit('/').next()?;
@@ -1089,7 +1217,7 @@ fn ordinary_settings_of_uv_still_work() {
     assert!(!place.ran().exists());
 
     // A file of its own is instead of those in the other one.
-    let from = place.packages.path().display();
+    let from = place.packages.display();
     let own = format!("no-index = true\nfind-links = [\"{from}\"]\nadd-bounds = \"exact\"\n");
     place.write_project("", &wheel);
     place.demo.write("uv.toml", &own);
@@ -1124,7 +1252,7 @@ fn a_project_cannot_bring_its_own_build_program() {
     // What uv takes if the project names none.
     place.pack("setuptools", "setuptools.py", &code);
     place.demo.write("own/local.py", &code);
-    let from = place.packages.path().display();
+    let from = place.packages.display();
     let find = format!("[tool.uv]\nno-index = true\nfind-links = [\"{from}\"]\n");
     let head = "[project]\nname = \"p\"\ndynamic = [\"version\"]\nrequires-python = \">=3.10\"\n";
     let needs = "dependencies = [\"thing\"]\n";
