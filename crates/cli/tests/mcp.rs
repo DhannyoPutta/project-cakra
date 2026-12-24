@@ -441,7 +441,9 @@ fn what_reaches_outside_waits_for_the_user() {
         assert!(!found.contains("password_of_the_user"), "{found}");
         found
     };
-    let outside = with_data(secret.to_str().expect("text"));
+    // The project file wants `/`, also on Windows.
+    let secret = secret.to_str().expect("text").replace('\\', "/");
+    let outside = with_data(&secret);
     assert!(
         outside.contains("cakrawala approve --branch a"),
         "{outside}"

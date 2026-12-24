@@ -20,7 +20,7 @@ use cakrawala_engine::wallet::{self, Wallet};
 
 mod common;
 
-use common::{Demo, FREE, KEEP_GOING, approved, duck, guard, only, script};
+use common::{Demo, FREE, KEEP_GOING, Script, approved, duck, guard, only, script};
 
 /// A program with one of everything that counts for its version. `{a}` is its data.
 fn demo() -> Demo {
@@ -286,18 +286,19 @@ fn a_change_in_the_packages_asks_again() {
 /// The question is only about what a run needs, and the rest cannot start then.
 #[test]
 fn a_program_that_is_not_needed_is_not_asked_about_and_does_not_run() {
+    let Script { file, run: echo } = script("echo \"$1\"\n", "$args[0]\n");
     let nodes = format!(
-        "[nodes.x]\n{FREE}run = [\"echo\", \"x\"]\ngives = \"txt\"\n\
-         [nodes.y]\n{FREE}run = [\"echo\", \"y\"]\ngives = \"txt\"\n\
-         [nodes.after_x]\n{FREE}run = [\"echo\", \"{{x}}\"]\ninputs = [\"x\"]\ngives = \"txt\"\n"
+        "[nodes.x]\n{FREE}run = [{echo}, \"x\"]\ngives = \"txt\"\n\
+         [nodes.y]\n{FREE}run = [{echo}, \"y\"]\ngives = \"txt\"\n\
+         [nodes.after_x]\n{FREE}run = [{echo}, \"{{x}}\"]\ninputs = [\"x\"]\ngives = \"txt\"\n"
     );
-    let demo = Demo::new(&nodes, &[]);
+    let demo = Demo::new(&nodes, &[file]);
     let branch = start(&demo, "b");
     edit(
         &branch,
         "cakrawala.toml",
-        "\"echo\", \"x\"",
-        "\"echo\", \"new\"",
+        &format!("{echo}, \"x\""),
+        &format!("{echo}, \"new\""),
     );
     assert!(asks(&demo, &branch).contains(&"x".to_owned()));
     let project = branch.load().expect("valid");

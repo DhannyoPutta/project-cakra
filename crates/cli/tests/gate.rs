@@ -12,7 +12,8 @@ use cakrawala_engine::project;
 use cakrawala_engine::recipe::{self, Data};
 
 use common::{
-    Demo, FREE, KEEP_GOING, approve, approved, cakrawala, duck, in_parts, lines, read, rows, script,
+    Demo, FREE, KEEP_GOING, approve, approved, cakrawala, duck, guard, in_parts, lines, read, rows,
+    script,
 };
 
 /// The files of a project, by path.
@@ -112,6 +113,10 @@ fn check(demo: &Demo, before: &Files, edit: &Edit<'_>, able: &[&str]) {
     written.sort_unstable();
 
     change(demo, before, after);
+    if !guard().has_sandbox().expect("known") {
+        // There, a new program is a new question. With a sandbox, the first yes is enough.
+        approve(demo);
+    }
     let (states, wrote) = run(demo);
     assert_eq!(done(&states), steps, "{what}: {states:?}");
     assert_eq!(wrote, written, "{what}");
