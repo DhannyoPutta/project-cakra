@@ -140,12 +140,15 @@ fn modules(project: &Path, command: &Command, module: &str) -> Vec<String> {
 /// The path from the project on, written with `/`, if there is something. Nothing
 /// of our own counts, because `uses` would not help there.
 fn inside(project: &Path, text: &str) -> Option<String> {
+    if may_not_look(text.as_ref()) {
+        return None;
+    }
     // The shell could not fill these in, because it did not see the folder.
     let text = match text.find(['*', '?', '[']) {
         Some(at) if !project.join(text).exists() => &text[..=text[..at].rfind('/')?],
         _ => text,
     };
-    if text.is_empty() || text.contains('\0') || may_not_look(text.as_ref()) {
+    if text.is_empty() || text.contains('\0') {
         return None;
     }
     let full = project.join(text);

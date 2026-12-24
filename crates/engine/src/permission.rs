@@ -59,6 +59,11 @@ pub enum Permission {
         /// Different when anything about them is.
         version: String,
     },
+    /// To let `uv` ask a server for the packages of the Python steps. PyPI needs no yes.
+    PackagesFrom {
+        /// Such as `https://pypi.example`, without a login.
+        server: String,
+    },
     /// A file or folder of the project whose name begins with a dot, such as `.env`.
     /// Those often have passwords. It is data, or a step reads it: because of `uses`,
     /// because an argument names it, or as its code.

@@ -177,7 +177,7 @@ fn visible_user(want: &Want) -> Option<(&str, &str)> {
 }
 
 /// Where a question to a database goes is not in the project, so it stands out. So does
-/// the name of a hidden file.
+/// the name of a hidden file, and a server for packages.
 fn what(want: &Want) -> String {
     let to = To::Errors;
     if let Some((server, user)) = visible_user(want) {
@@ -193,6 +193,9 @@ fn what(want: &Want) -> String {
     match &want.asks[..] {
         [Permission::Hidden { written, .. }] if want.kind == Way::File => {
             format!("read {}", to.yellow(visible(written)))
+        }
+        [Permission::PackagesFrom { server }] => {
+            format!("get Python packages from {}", to.yellow(visible(server)))
         }
         _ => visible(&want.what),
     }
@@ -289,7 +292,8 @@ pub fn may(asks: &[Permission], has_sandbox: bool) -> String {
             | Permission::Web { .. }
             | Permission::OnlyWeb { .. }
             | Permission::Database { .. }
-            | Permission::Packages { .. } => continue,
+            | Permission::Packages { .. }
+            | Permission::PackagesFrom { .. } => continue,
         });
     }
     match &words[..] {

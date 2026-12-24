@@ -2,7 +2,7 @@
 //! programs and build code that it finds in a project's folder. So it gets a copy
 //! of only the files it needs, after a look at what they ask for.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
@@ -13,7 +13,7 @@ use crate::approval::visible;
 use crate::python::{LOCK_FILE, PROJECT_FILE, same_group};
 use crate::sha256;
 use crate::store::if_exists;
-use crate::uv_places::Places;
+use crate::uv_places::{Places, unusual_server};
 
 const SETTINGS_FILE: &str = "uv.toml";
 const VERSION_FILES: [&str; 2] = [".python-version", ".python-versions"];
@@ -226,6 +226,24 @@ pub(crate) fn copy(project: &Path, around: &Path) -> Result<ForUv, String> {
     }
     hashes.extend(added);
     Ok(ForUv { folder: to, hashes })
+}
+
+/// The servers that the files of this project name, besides the usual ones. A file that
+/// cannot be read names none, because `copy` refuses it before anybody is asked.
+pub(crate) fn servers(project: &Path) -> BTreeSet<String> {
+    let read = |name: &str| -> Option<DocumentMut> {
+        let text = fs::read_to_string(project.join(name)).ok()?;
+        text.parse().ok()
+    };
+    let (file, own, lock) = (read(PROJECT_FILE), read(SETTINGS_FILE), read(LOCK_FILE));
+    let uv = file.as_ref().and_then(|file| file.get("tool")?.get("uv"));
+    let settings = uv.into_iter().chain(own.as_ref().map(|own| own.as_item()));
+    let settings = settings.flat_map(|settings| {
+        let names = ADDRESSES.iter().chain(&["index"]);
+        names.flat_map(|name| texts(settings.get(name)))
+    });
+    let locked = texts(lock.as_ref().map(|lock| lock.as_item()));
+    settings.chain(locked).filter_map(unusual_server).collect()
 }
 
 /// Takes away how the project itself is built. uv would do that to find out what

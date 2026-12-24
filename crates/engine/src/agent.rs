@@ -39,7 +39,7 @@ use crate::ledger::{Computer, Ledger, Outcome};
 use crate::limits;
 use crate::manifest;
 use crate::minder;
-use crate::permission::{Asked, permissions};
+use crate::permission::{Asked, Permission, permissions};
 use crate::preflight::{self, Before, Lessons, Now, Preflight, Unknown};
 use crate::problem::{Problem, line_at};
 use crate::programs::{Programs, Question};
@@ -349,6 +349,9 @@ impl Agent {
                 Way::File => format!("{step} reads a file outside the project"),
                 Way::Web => format!("{step} reads a new address on the web"),
                 Way::Database => format!("{step} asks a database that the project does not ask"),
+                Way::Packages if matches!(want.asks[..], [Permission::PackagesFrom { .. }]) => {
+                    "the packages for Python come from a new server".to_owned()
+                }
                 Way::Packages => "the packages for Python are not those of the project".to_owned(),
             });
             access.compare = false;

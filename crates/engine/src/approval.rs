@@ -14,6 +14,7 @@ use crate::project::{Kind, Project};
 use crate::python::FOR_PYTHON;
 use crate::recipe::is_remote;
 use crate::store::if_exists;
+use crate::uv_files;
 
 /// How the lines about permissions begin. After it comes one as JSON, which has no line
 /// breaks.
@@ -76,7 +77,8 @@ pub enum Way {
     /// A file outside of the project, or a hidden one.
     File,
     Web,
-    /// Only in a branch: the packages for its Python steps are not those of the project.
+    /// A server for the packages of Python steps. In a branch, also that they are not those
+    /// of the project.
     Packages,
 }
 
@@ -370,6 +372,7 @@ fn question(project: &Project, gets_data: bool, has_sandbox: bool) -> io::Result
             }
         }
     }
+    question.wants.extend(package_servers(project));
     // Two addresses on the web count too. One of them can lead to a server that
     // only this computer can reach, and DuckDB follows redirects.
     let is_local = local || (gets_data && remote.len() > 1);
@@ -400,6 +403,35 @@ fn question(project: &Project, gets_data: bool, has_sandbox: bool) -> io::Result
     Ok(question)
 }
 
+/// uv asks these outside the sandbox, and the project says which, so they can be anybody's
+/// or a program on this computer. What it installs from there is no step either.
+fn package_servers(project: &Project) -> Vec<Want> {
+    let is_python =
+        |kind: &Kind| matches!(kind, Kind::Command(command) if command.python.is_some());
+    if !project.nodes.iter().any(|node| is_python(&node.kind)) {
+        return Vec::new();
+    }
+    let servers = uv_files::servers(&project.folder).into_iter();
+    let want = |server| Want {
+        what: format!("get Python packages from {server}"),
+        asks: vec![Permission::PackagesFrom { server }],
+        ..packages()
+    };
+    servers.map(want).collect()
+}
+
+/// For what is about the packages of all Python steps.
+fn packages() -> Want {
+    Want {
+        node: "packages".to_owned(),
+        kind: Way::Packages,
+        what: String::new(),
+        arguments: Vec::new(),
+        settings: Vec::new(),
+        asks: Vec::new(),
+    }
+}
+
 /// uv looks for packages where these files say, which can be anywhere. So other ones than
 /// in the project need a yes, and also groups that no step of the project uses.
 fn other_packages(own: &Project, branch: &Project) -> io::Result<Option<Want>> {
@@ -427,14 +459,11 @@ fn other_packages(own: &Project, branch: &Project) -> io::Result<Option<Want>> {
     }
     version.update(format!("{used:?}").as_bytes());
     Ok(Some(Want {
-        node: "packages".to_owned(),
-        kind: Way::Packages,
         what: "get other Python packages from the internet".to_owned(),
-        arguments: Vec::new(),
-        settings: Vec::new(),
         asks: vec![Permission::Packages {
             version: version.finalize().to_string(),
         }],
+        ..packages()
     }))
 }
 

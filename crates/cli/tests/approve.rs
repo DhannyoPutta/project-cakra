@@ -488,3 +488,87 @@ fn a_long_line_of_a_file_cannot_get_to_the_left_edge() {
     assert_eq!(rest.len(), 31);
     assert!(rest.iter().all(|line| line.starts_with("    ")), "{rest:?}");
 }
+
+/// `uv` asks them outside the sandbox, whatever the step itself may do. A server can be
+/// anybody's, and also a program on this computer.
+#[test]
+fn servers_for_packages_are_in_the_question() {
+    let nodes = "[nodes.x]\ncode = \"x.py\"\ngives = \"txt\"\n";
+    let project = |settings: &str| {
+        format!("[project]\nname = \"p\"\nversion = \"0\"\ndependencies = [\"thing\"]\n{settings}")
+    };
+    let index = "[tool.uv]\nindex-url = \"https://sari:decoy-1234@one.example/simple\"\n\
+                 extra-index-url = [\"https://pypi.org/simple\", \"wheels\"]\n";
+    let more = "[[tool.uv.index]]\nurl = \"https://two.example:8443/a?token=decoy-1234\"\n";
+    let settings = "find-links = [\"http://127.0.0.1:18999/admin/stop?really=yes\"]\n";
+    let lock = format!(
+        "version = 1\n[[package]]\nname = \"thing\"\nversion = \"1\"\n\
+         source = {{ registry = \"https://pypi.org/simple\" }}\n\
+         wheels = [{{ url = \"https://files.pythonhosted.org/thing-1-py3-none-any.whl\", hash = \"sha256:{}\" }}]\n",
+        "0".repeat(64)
+    );
+    let demo = Demo::new(nodes, &[("x.py", "def run(): return 'ok'\n")]);
+    let line = |server: &str| format!("  packages  get Python packages from {server}\n");
+    let ask = |answer: &str, branch: bool, expected: &[&str]| {
+        let command = match branch {
+            true => &["approve", "--branch", "b"][..],
+            false => &["approve"],
+        };
+        let (shown, is_done) = screen(&demo, command, answer);
+        assert_eq!(is_done, answer == "y\n", "{shown}");
+        for server in expected {
+            contains(&shown, &line(server));
+        }
+        let count = shown.matches("get Python packages from").count();
+        assert_eq!(count, expected.len(), "{shown}");
+        shown
+    };
+    demo.write("pyproject.toml", &project(""));
+    demo.write("uv.lock", &lock);
+    ask("y\n", false, &[]);
+
+    // Each comes after the yes.
+    demo.write("pyproject.toml", &project(index));
+    let shown = ask("n\n", false, &["https://one.example"]);
+    assert!(!shown.contains("decoy-1234"), "{shown}");
+    let (shown, _) = screen(&demo, &["run"], "n\n");
+    contains(&shown, &line("https://one.example"));
+    ask("y\n", false, &["https://one.example"]);
+    asks_nothing(&demo, &["approve"]);
+
+    demo.write("pyproject.toml", &project(&format!("{index}{more}")));
+    demo.write("uv.toml", settings);
+    let lock = lock.replace("files.pythonhosted.org", "three.example");
+    demo.write("uv.lock", &lock);
+    let all = [
+        "http://127.0.0.1:18999",
+        "https://one.example",
+        "https://three.example",
+        "https://two.example:8443",
+    ];
+    let shown = ask("y\n", false, &all);
+    assert!(!shown.contains("decoy-1234"), "{shown}");
+    // Something else on the same server.
+    demo.write("uv.toml", &settings.replace("admin", "other"));
+    asks_nothing(&demo, &["approve"]);
+
+    let own = project::load(demo.folder.path()).expect("valid");
+    let data = Data::look(&own, &demo.store, &duck(), &approved(), &KEEP_GOING);
+    let branch = Branch::create(&own, &data, &demo.store, "b").expect("a branch");
+    let file = branch.path("uv.toml").expect("a file");
+    fs::write(&file, "index-url = \"https://four.example/simple\"\n").expect("write");
+    ask("y\n", true, &["https://four.example"]);
+    fs::write(&file, "index-url = \"https://five.example/simple\"\n").expect("write");
+    ask("n\n", true, &["https://five.example"]);
+}
+
+/// Without a Python step, nobody reads these files.
+#[test]
+fn a_server_for_packages_that_nobody_needs_is_not_asked_about() {
+    let step = script("echo ok", "'ok'");
+    let nodes = format!("[nodes.x]\nrun = [{}]\ngives = \"txt\"\n", step.run);
+    let demo = Demo::new(&nodes, &[step.file]);
+    demo.write("uv.toml", "index-url = \"https://one.example/simple\"\n");
+    let (shown, _) = screen(&demo, &["approve"], "n\n");
+    assert!(!shown.contains("one.example"), "{shown}");
+}

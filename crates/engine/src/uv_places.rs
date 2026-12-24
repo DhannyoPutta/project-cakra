@@ -11,6 +11,9 @@ use crate::approval::visible;
 
 const FILE: &str = "file://";
 
+/// Where packages come from if nobody says otherwise.
+const USUAL: [&str; 2] = ["https://pypi.org", "https://files.pythonhosted.org"];
+
 /// Decides about the places that one project names.
 pub(crate) struct Places {
     project: PathBuf,
@@ -200,6 +203,24 @@ fn is_here(rest: &str) -> bool {
     })
 }
 
+/// The server that an address names, with how it is asked, or nothing if it names none, or
+/// one of those that packages come from if nobody says otherwise.
+pub(crate) fn unusual_server(address: &str) -> Option<String> {
+    let is_address = ["https://", "http://"].iter();
+    if !is_address
+        .into_iter()
+        .any(|start| address.starts_with(start))
+    {
+        return None;
+    }
+    let (kind, rest) = address.split_once("://")?;
+    // Programs that read it later skip more of these.
+    let rest = rest.trim_start_matches(['/', '\\']);
+    let server = &rest[..rest.find(['/', '\\', '?', '#']).unwrap_or(rest.len())];
+    let server = without_user(&format!("{kind}://{server}")).to_lowercase();
+    (!USUAL.contains(&&server[..])).then_some(server)
+}
+
 /// The address without the user and password in it.
 pub(crate) fn without_user(address: &str) -> String {
     let start = address.find("://").map_or(0, |at| at + 3);
@@ -245,6 +266,29 @@ mod tests {
             assert!(is_open(address), "{address}");
         }
         assert_eq!(without_user("http://a:b@c.d/e@f"), "http://c.d/e@f");
+    }
+
+    #[test]
+    fn a_server_is_named_without_what_nobody_should_see() {
+        for (address, expected) in [
+            (
+                "https://a:b@C.example:8443/x?y",
+                Some("https://c.example:8443"),
+            ),
+            ("http://127.0.0.1:1/x@y", Some("http://127.0.0.1:1")),
+            ("https:///c.example/x", Some("https://c.example")),
+            ("https://pypi.org\\@c.example", None),
+            ("https://pypi.org@c.example", Some("https://c.example")),
+            (
+                "https://pypi.org.c.example",
+                Some("https://pypi.org.c.example"),
+            ),
+            ("https://pypi.org/simple", None),
+            ("https://files.pythonhosted.org/a", None),
+            ("wheels", None),
+        ] {
+            assert_eq!(unusual_server(address).as_deref(), expected, "{address}");
+        }
     }
 
     #[test]
