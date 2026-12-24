@@ -470,6 +470,68 @@ fn close_money_without_a_key_is_compared_too() {
     );
 }
 
+/// Many scores of a model are so close to each other that each has several that could be its
+/// partner. All have one, because each was only moved a little.
+#[test]
+fn close_numbers_leave_nobody_alone_who_could_have_a_partner() {
+    let scores = |kind: &str, noise: &str| {
+        let score = "0.99 + 0.01 * (hash(i) % 1000003) / 1000003.0";
+        format!("SELECT 'model' AS name, (({score}){noise})::{kind} AS score FROM range(6000) t(i)")
+    };
+    // Many groups of values that are less than one step apart.
+    let groups = |kind: &str, width: f64, noise: &str| {
+        let noise = noise.replace("STEP", &format!("{:e}", width * 1.2));
+        format!(
+            "SELECT 'x' AS name, ((1.37 + g) * (1 + k * {:e}{noise}))::{kind} AS score
+             FROM range(300) a(g), range(5) b(k)",
+            width * 0.4
+        )
+    };
+    let noise = " + ((hash(g, k) % 1001) / 1000.0 - 0.5) * STEP";
+    let step = " * (1 + ((hash(i, 'n') % 3)::INT - 1) * 1.2e-7)";
+    for (before, now, rows) in [
+        (scores("FLOAT", ""), scores("FLOAT", step), 6000),
+        (
+            groups("FLOAT", 1e-6, ""),
+            groups("FLOAT", 1e-6, noise),
+            1500,
+        ),
+        (
+            groups("DOUBLE", 1e-12, ""),
+            groups("DOUBLE", 1e-12, noise),
+            1500,
+        ),
+    ] {
+        assert_eq!(compare(&before, &now), last_digits(Some(rows)), "{now}");
+        // One that is really different does not take the partner of another one.
+        let score = "score + (row_number() OVER () = 700)::INT AS score";
+        let other = table(&before, &format!("SELECT name, {score} FROM ({now})"));
+        assert_eq!(other.rows, counts(rows, rows, rows - 1, 0), "{now}");
+        assert!(other.last_digits);
+    }
+}
+
+/// Then each row can only have a partner that is close in every column.
+#[test]
+fn close_numbers_in_several_columns_change_partners() {
+    let sql = |noise: &str| {
+        let value = |at: u32| {
+            let noise = noise.replace("AT", &at.to_string());
+            format!("({at}.37 + hash(g, {at}) % 100) * (1 + k * 4e-13{noise}) AS v{at}")
+        };
+        let values = [value(1), value(2), value(3)].join(", ");
+        format!("SELECT 'x' AS name, {values} FROM range(300) a(g), range(5) b(k)")
+    };
+    let noise = " + ((hash(g, k, AT) % 1001) / 1000.0 - 0.5) * 1.2e-12";
+    assert_eq!(compare(&sql(""), &sql(noise)), last_digits(Some(1500)));
+    // The large ones are whole, and those have to be the same. So 3.5 million has to give its
+    // partner to one that can have no other.
+    let list = |values: &str| format!("SELECT 1 AS id, unnest([{values}])::FLOAT AS v");
+    let before = list("3500000, 3500003.5, 7, 7");
+    let now = list("3500000, 3499997.5, 7, 7");
+    assert_eq!(compare(&before, &now), last_digits(Some(4)));
+}
+
 #[test]
 fn a_column_can_have_any_name() {
     let texts = &[("'abc'", "'abd'")][..];

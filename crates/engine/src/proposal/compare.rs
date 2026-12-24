@@ -6,12 +6,13 @@
 //! Everything else counts, whatever DuckDB takes for equal: a column can say itself that
 //! case and accents do not count.
 
+mod pairs;
 mod written;
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use serde::de::DeserializeOwned;
@@ -349,9 +350,24 @@ impl Tables<'_> {
         from: &str,
         number: usize,
     ) -> Result<T, Failure> {
+        let sql = format!("SELECT to_json({what})::VARCHAR AS found FROM {from}");
+        let output = self.write(sql, number)?;
+        let text = std::fs::read_to_string(&output).map_err(problem)?;
+        let (_, text) = text.split_once('\n').unwrap_or_default();
+        let text = text.trim_end_matches(['\r', '\n']);
+        let inside = text
+            .strip_prefix('"')
+            .and_then(|text| text.strip_suffix('"'));
+        let text = inside.map_or_else(|| text.to_owned(), |text| text.replace("\"\"", "\""));
+        serde_json::from_str(&text)
+            .map_err(|error| Failure::new(format!("could not read the comparison: {error}")))
+    }
+
+    /// Runs this, and says where its rows are as CSV. Each number is a file of its own.
+    fn write(&self, sql: String, number: usize) -> Result<PathBuf, Failure> {
         let job = Job {
             step: None,
-            sql: format!("SELECT to_json({what})::VARCHAR AS found FROM {from}"),
+            sql,
             inputs: self.inputs.clone(),
             steps: Vec::new(),
             output: self.draft.file(&format!("compared-{number}.csv")),
@@ -361,15 +377,7 @@ impl Tables<'_> {
             sharing: 1,
         };
         self.of.engine.run(&job, self.of.stop)?;
-        let text = std::fs::read_to_string(&job.output).map_err(problem)?;
-        let (_, text) = text.split_once('\n').unwrap_or_default();
-        let text = text.trim_end_matches(['\r', '\n']);
-        let inside = text
-            .strip_prefix('"')
-            .and_then(|text| text.strip_suffix('"'));
-        let text = inside.map_or_else(|| text.to_owned(), |text| text.replace("\"\"", "\""));
-        serde_json::from_str(&text)
-            .map_err(|error| Failure::new(format!("could not read the comparison: {error}")))
+        Ok(job.output)
     }
 
     /// Also says how many rows are only the same because they are so close.
@@ -672,7 +680,10 @@ impl Tables<'_> {
 
     /// Without a key, a row is only in both or not.
     fn as_a_whole(&self, table: &mut Table, all: &[Column]) -> Result<u64, Failure> {
-        let (parts, last) = only_in_one(all);
+        let alone = match all.iter().any(Column::can_be_close) {
+            true => self.alone(all)?,
+            false => None,
+        };
         let order = (0..all.len()).map(|at| format!("c{at}"));
         let order = order.collect::<Vec<_>>().join(", ");
         // They come from the table itself: what was compared can look different.
@@ -686,17 +697,45 @@ impl Tables<'_> {
             format!(
                 "coalesce((SELECT list([{cells}]::{CELL}[] ORDER BY place) \
                  FROM (SELECT row_number() OVER () AS r, {columns} FROM {table} t) \
-                 JOIN (SELECT r, row_number() OVER (ORDER BY {order}, r) AS place FROM {of} \
-                       ORDER BY place LIMIT {EXAMPLES}) USING (r)), [])"
+                 JOIN {of} USING (r)), [])"
             )
         };
-        let [gone, added] = ["b", "n"].map(|side| format!("{side}{last}"));
-        let what = format!(
-            "{{'gone': (SELECT count(*) FROM {gone}), 'close': (SELECT count(*) FROM b0) - (SELECT count(*) FROM {gone}), 'some_gone': {}, 'some_added': {}}}",
-            some(&gone, "before"),
-            some(&added, "now"),
-        );
-        let from = format!("(WITH {parts} SELECT {what} AS answer)");
+        let from = match alone {
+            Some(pairs::Alone {
+                sides: [gone, added],
+                close,
+            }) => {
+                let places = |side: &pairs::Side| {
+                    let rows = side.some.iter().enumerate();
+                    let rows = rows.map(|(place, row)| format!("({row}, {place})"));
+                    // One that no table has, because a list cannot be empty here.
+                    let rows = rows.chain(["(0, 0)".to_owned()]);
+                    let rows = rows.collect::<Vec<_>>().join(", ");
+                    format!("(VALUES {rows}) places(r, place)")
+                };
+                format!(
+                    "(SELECT {{'gone': {}, 'close': {close}, 'some_gone': {}, 'some_added': {}}} AS answer)",
+                    gone.count,
+                    some(&places(&gone), "before"),
+                    some(&places(&added), "now"),
+                )
+            }
+            None => {
+                let (parts, last) = only_in_one(all);
+                let places = |of: &str| {
+                    format!(
+                        "(SELECT r, row_number() OVER (ORDER BY {order}, r) AS place FROM {of} \
+                         ORDER BY place LIMIT {EXAMPLES})"
+                    )
+                };
+                let [gone, added] = ["b", "n"].map(|side| format!("{side}{last}"));
+                format!(
+                    "(WITH {parts} SELECT {{'gone': (SELECT count(*) FROM {gone}), 'close': (SELECT count(*) FROM b0) - (SELECT count(*) FROM {gone}), 'some_gone': {}, 'some_added': {}}} AS answer)",
+                    some(&places(&gone), "before"),
+                    some(&places(&added), "now"),
+                )
+            }
+        };
         let mut rows: Rows = self.ask("answer", &from, 12)?;
         table.rows.same = table.rows.before.saturating_sub(rows.gone);
         let columns = tell_apart(all, &rows.some_gone, &mut rows.some_added);
@@ -725,7 +764,7 @@ impl Tables<'_> {
 /// columns are `c0`, `c1` and so on.
 ///
 /// The first tables are without the rows that are exactly the same. Then those that are
-/// close find each other. For that, all numbers are cut into cells, and the first one of a
+/// close find each other, if they are too many for `pairs`. For that, all numbers are cut into cells, and the first one of a
 /// cell is compared with the first one there from the other table, and so on. Two that are
 /// close can still be on both sides of a border, so it happens again with other cells: narrow
 /// ones for many rows that are nearly alike, and wide ones for many columns. If only a few
