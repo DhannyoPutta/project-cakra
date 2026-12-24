@@ -52,35 +52,36 @@ impl super::Agent {
         match is_remote {
             // Every kind of database has its own way to say what was wrong.
             true => format!("its database did not do it. {OFF}"),
-            false => only_the_kind(message),
+            false => match only_the_kind(message) {
+                (kind, true) => kind,
+                (kind, false) => format!("{kind}. {OFF}"),
+            },
         }
     }
 }
 
-fn only_the_kind(message: &str) -> String {
+/// What we say about a mistake ourselves, and whether that is everything.
+pub(super) fn only_the_kind(message: &str) -> (String, bool) {
     let lower = message.to_ascii_lowercase();
     if ABOUT_SQL.iter().any(|start| lower.starts_with(start)) {
-        return message.to_owned();
+        return (message.to_owned(), true);
     }
     // DuckDB says what kind of error it is before anything else, also behind words of
     // ours.
     let what = " error:";
     if let Some(at) = lower.find(what) {
-        return format!("{}. {OFF}", &message[..at + what.len() - 1]);
+        return (message[..at + what.len() - 1].to_owned(), false);
     }
     let first = message.lines().next().unwrap_or_default();
     // Words of ours in front of what a program printed or gave.
     if let Some((before, _)) = first.split_once(", and this gave ") {
-        return format!("{before}. {OFF}");
+        return (before.to_owned(), false);
     }
     // A program can end with any number that it read.
     if let Some(at) = first.find("it failed (") {
-        return format!("{}. {OFF}", &first[..at + "it failed".len()]);
+        return (first[..at + "it failed".len()].to_owned(), false);
     }
-    match first.len() < message.len() {
-        true => format!("{first}. {OFF}"),
-        false => first.to_owned(),
-    }
+    (first.to_owned(), first.len() == message.len())
 }
 
 impl Asking {
@@ -216,28 +217,28 @@ mod tests {
         for (message, expected) in [
             (
                 "Conversion error: Could not convert string 'hunter2' to INT32",
-                "Conversion error. ",
+                "Conversion error",
             ),
             (
                 "could not write `a` as `csv`: Invalid Input Error: hunter2",
-                "could not write `a` as `csv`: Invalid Input Error. ",
+                "could not write `a` as `csv`: Invalid Input Error",
             ),
             (
                 "`bash`: it failed (exit status: 3)\n  hunter2",
-                "`bash`: it failed. ",
+                "`bash`: it failed",
             ),
             (
                 "a choice has to answer `yes` or `no`, and this gave `hunter2`",
-                "a choice has to answer `yes` or `no`. ",
+                "a choice has to answer `yes` or `no`",
             ),
         ] {
-            assert_eq!(only_the_kind(message), format!("{expected}{OFF}"));
+            assert_eq!(only_the_kind(message), (expected.to_owned(), false));
         }
         for message in [
             "Binder error: there is no column `fair`",
             "`bash` ended without writing `{output}`",
         ] {
-            assert_eq!(only_the_kind(message), message);
+            assert_eq!(only_the_kind(message), (message.to_owned(), true));
         }
     }
 }

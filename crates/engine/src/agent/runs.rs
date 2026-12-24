@@ -2,7 +2,7 @@
 //! still, pays from the wallet and remembers how it went, so that others can look at it,
 //! wait for it and stop it.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -11,7 +11,8 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::{Agent, Asking, Need, branch_name, in_use, lock};
+use super::rows::only_the_kind;
+use super::{Agent, Asking, Need, branch_name, hidden, in_use, lock};
 use crate::branch::Branch;
 use crate::choice::Answer;
 use crate::flow::{End, Event, Plan};
@@ -86,6 +87,8 @@ pub struct StepNow {
     pub printed: Vec<String>,
     /// What to change in the project file, if that is why it failed.
     pub advice: Option<String>,
+    /// It reads something hidden, so nothing that it says itself is here.
+    pub is_silent: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -266,12 +269,13 @@ impl Run {
         self.changed.notify_all();
     }
 
-    fn plan(&self, steps: Vec<&str>) {
+    fn plan(&self, steps: Vec<&str>, hidden: &BTreeSet<String>) {
         let steps = steps.into_iter().map(|name| StepNow {
             name: name.to_owned(),
             state: StepState::Waiting,
             printed: Vec::new(),
             advice: None,
+            is_silent: hidden.contains(name),
         });
         lock(&self.now).steps = steps.collect();
     }
@@ -290,7 +294,7 @@ impl Run {
                 name,
                 End::Done(_) | End::Failed(..) | End::Stopped | End::Over(..),
                 _,
-            ) if work.agent.rows && self.is_running(name) && work.is_program(name) => {
+            ) if work.is_heard(name) && self.is_running(name) && work.is_program(name) => {
                 last_lines(&work.store, name).unwrap_or_default()
             }
             _ => Vec::new(),
@@ -308,7 +312,7 @@ impl Run {
             Event::Moved(name, progress) => set(name, &mut |step| {
                 if let StepState::Running(_, before) = &mut step.state {
                     before.clone_from(progress);
-                    if !work.agent.rows {
+                    if !work.is_heard(name) {
                         before.forget_words();
                     }
                 }
@@ -317,9 +321,12 @@ impl Run {
                 let mut end = end.clone();
                 if let End::Failed(_, problem) = &mut end {
                     step.advice = work.branch.undeclared(&problem.message);
-                    problem.message =
-                        work.agent
-                            .without_values(work.project, name, &problem.message);
+                    problem.message = match step.is_silent {
+                        true => only_the_kind(&problem.message).0,
+                        false => work
+                            .agent
+                            .without_values(work.project, name, &problem.message),
+                    };
                 }
                 step.state = StepState::Ended(end, answer);
                 step.printed.clone_from(&printed);
@@ -336,6 +343,8 @@ struct Work<'a> {
     store: Store,
     project: &'a Project,
     targets: &'a [String],
+    /// The steps that read something hidden.
+    hidden: BTreeSet<String>,
 }
 
 impl Asking {
@@ -374,12 +383,13 @@ impl Asking {
         let ended = Arc::clone(&self.ended);
         let agent = Arc::clone(&self.agent);
         thread::spawn(move || {
-            let work = Work {
+            let mut work = Work {
                 agent: &agent,
                 branch: &branch,
                 store,
                 project: &project,
                 targets: &targets,
+                hidden: BTreeSet::new(),
             };
             let run = its_run;
             let ending = catch_unwind(AssertUnwindSafe(|| work.go(self, &run)));
@@ -403,7 +413,12 @@ impl Work<'_> {
         nodes.any(|node| node.name == step && matches!(node.kind, Kind::Command(_)))
     }
 
-    fn go(&self, asking: Asking, run: &Run) -> Result<Ending, NoRun> {
+    /// Whether an agent may know what a step says itself.
+    fn is_heard(&self, step: &str) -> bool {
+        self.agent.rows && !self.hidden.contains(step)
+    }
+
+    fn go(&mut self, asking: Asking, run: &Run) -> Result<Ending, NoRun> {
         let agent = self.agent;
         let unclear = |error: io::Error| NoRun::Because(error.to_string());
         let ended = Arc::clone(&asking.ended);
@@ -426,6 +441,7 @@ impl Work<'_> {
                 None
             }
         };
+        self.hidden = hidden::readers(self.project).map_err(unclear)?;
         // Read for each run, so that a change of the user counts at once.
         let limits = agent.limits(&own.folder);
         let limits = limits.map_err(|need| needs.push(need)).ok();
@@ -457,7 +473,7 @@ impl Work<'_> {
         let paid = payer.run(&context, &approved, &plan, &mut ledger, |event| {
             if asking.take().is_some() {
                 // The run is paid now, so the question does not have to be.
-                run.plan(plan.steps().collect());
+                run.plan(plan.steps().collect(), &self.hidden);
             }
             run.hear(event, self);
         });

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use cakrawala_engine::approval::Approvals;
 use cakrawala_engine::branch::Branch;
 use cakrawala_engine::project;
-use common::agent::{Client, FAST, NEWEST, fill, mentions, taxi, text, wallet};
+use common::agent::{Client, FAST, NEWEST, fill, mentions, step as step_of, taxi, text, wallet};
 use common::{Demo, FREE, approve, cakrawala, read, script};
 use serde_json::{Value, json};
 
@@ -403,6 +403,71 @@ fn the_time_of_the_wallet_ends_every_look_at_the_files_of_a_program() {
         mentions(&refused, "used up");
         let took = since.elapsed();
         assert!(took < Duration::from_secs(20), "{took:?}");
+    }
+    client.leave();
+}
+
+/// The user said yes to a program that needs a password for its own work. It runs for an
+/// agent too, but only as it is, and what it says stays with the user.
+#[test]
+fn a_program_that_reads_a_hidden_file_tells_an_agent_nothing_but_rows() {
+    let demo = taxi();
+    let keys = script(
+        "cat .env >&2\nsleep 1\n(echo token; cat .env) > $2\n",
+        "[Console]::Error.WriteLine((Get-Content .env))\nStart-Sleep 1\n@('token') + (Get-Content .env) | Set-Content $args[1]\n",
+    );
+    demo.write(keys.file.0, keys.file.1);
+    let broken = keys.file.1.lines().next().expect("a line").to_owned() + "\nexit 3\n";
+    let other = format!("broken_{}", keys.file.0);
+    demo.write(&other, &broken);
+    demo.write(".env", "token_hunter2\n");
+    demo.write("nodes/by_zone.sql", FAST);
+    let step = |name: &str, run: &str, file: &str| {
+        format!(
+            "\n[nodes.{name}]\nrun = [{run}, \"{{by_zone}}\", \"{{output}}\"]\ninputs = [\"by_zone\"]\n\
+             uses = [\"{file}\", \".env\"]\ngives = \"csv\"\n"
+        )
+    };
+    add(&demo, &step("keys", keys.run, keys.file.0));
+    let run = keys.run.replace(keys.file.0, &other);
+    add(&demo, &step("broken", &run, &other));
+    approve(&demo);
+    let mut client = Client::start(&demo, NEWEST);
+    client.done("start_branch", json!({"name": "a"}));
+
+    let mut run = client.done("run", json!({"branch": "a", "wait": 0}));
+    let name = run["run"].clone();
+    let mut seen = Vec::new();
+    while ["running", "looking at the data"].contains(&text(&run["state"])) {
+        run = client.call("get_run", json!({"run": name})).value;
+        seen.push(run.to_string());
+    }
+    for answer in &seen {
+        assert!(!answer.contains("hunter2"), "{answer}");
+    }
+    assert_eq!(step_of(&run, "keys")["state"], "done", "{run}");
+    assert_eq!(step_of(&run, "broken")["state"], "failed", "{run}");
+    let why = "reads a hidden file";
+    assert!(
+        seen.iter()
+            .any(|answer| answer.contains("running") && answer.contains(why))
+    );
+    mentions(step_of(&run, "keys"), why);
+    mentions(&step_of(&run, "broken")["problem"], "it failed\"");
+    mentions(step_of(&run, "broken"), why);
+    let rows = client.done("read_rows", json!({"branch": "a", "step": "keys"}));
+    assert_eq!(rows["rows"], json!([["token_hunter2"]]));
+
+    // Otherwise the agent would choose what the program gets and does with it.
+    write(
+        &mut client,
+        "nodes/by_zone.sql",
+        "SELECT 1 AS mine FROM long_trips\n",
+    );
+    for steps in ["keys", "broken"] {
+        let refused = client.refused("run", json!({"branch": "a", "steps": [steps]}));
+        mentions(&refused["why"], "is connected in another way");
+        mentions(&refused["do"], "cakrawala approve --branch a");
     }
     client.leave();
 }

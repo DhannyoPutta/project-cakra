@@ -15,7 +15,7 @@ use crate::changes::{Change as Edit, changes};
 use crate::command::Command;
 use crate::feeds::{self, Steps};
 use crate::guard::Guard;
-use crate::permission::{Asked, Permission, permissions};
+use crate::permission::{Asked, Permission, hidden_readers, permissions};
 use crate::project::{self, Kind, Node, Project};
 use crate::recipe::{Data, Recipes};
 use crate::run::Failure;
@@ -331,13 +331,11 @@ impl Programs {
         }
         // What such a file has could be in a result or in a log, where an agent sees it.
         let mut asks: BTreeMap<String, Vec<Permission>> = BTreeMap::new();
-        for Asked { step, permission } in permissions(project)? {
+        let all = permissions(project)?;
+        let hidden = hidden_readers(&all);
+        for Asked { step, permission } in all {
             asks.entry(step).or_default().push(permission);
         }
-        let reads_hidden = |step: &str| {
-            let mut asks = asks.get(step).into_iter().flatten();
-            asks.any(|permission| matches!(permission, Permission::Hidden { .. }))
-        };
         // Has everything before a target too, so whatever feeds a program is in there.
         let needed = project.needed(targets);
         let nodes = || {
@@ -352,6 +350,13 @@ impl Programs {
         // Nobody has to find out for a branch without programs.
         let has_sandbox =
             !needed.iter().any(is_program) || guard.sandbox().map_err(io::Error::other)?.is_some();
+        let mut here = Steps {
+            project,
+            versions: BTreeMap::new(),
+            seen: BTreeMap::new(),
+            has_sandbox,
+            hidden,
+        };
         let mut held: BTreeMap<&str, Held> = BTreeMap::new();
         let mut needs_yes = BTreeSet::new();
         let mut in_sandbox = BTreeSet::new();
@@ -367,13 +372,13 @@ impl Programs {
             if is_held {
                 in_sandbox.insert(name);
             }
-            if feeds::may_do_more(node, has_sandbox) {
+            if here.counts_inputs(node) {
                 let before = feeds::before(project, node);
                 let before: Vec<&str> = before.into_iter().filter(is_program).collect();
                 new.before = before.iter().map(|name| (*name).to_owned()).collect();
                 counts.extend(before);
             } else {
-                new.needs_sandbox = is_held && !reads_hidden(name);
+                new.needs_sandbox = is_held;
             }
             if !new.needs_sandbox {
                 needs_yes.insert(name);
@@ -382,12 +387,6 @@ impl Programs {
             held.insert(name, new);
         }
 
-        let mut here = Steps {
-            project,
-            versions: BTreeMap::new(),
-            seen: BTreeMap::new(),
-            has_sandbox,
-        };
         for node in nodes() {
             let name = &node.name[..];
             let Kind::Command(command) = &node.kind else {
@@ -420,7 +419,7 @@ impl Programs {
         }
         if !asked.is_empty() {
             let own = load_own(project)?;
-            let own = own_steps(&own, has_sandbox);
+            let own = own_steps(&own, has_sandbox)?;
             project.scout.go_on()?;
             let ids: BTreeSet<String> = own.ids().collect();
             asked.retain(|(_, id)| !ids.contains(id));
@@ -547,7 +546,7 @@ impl Program {
         };
         self.only_data = id(own).is_some() && id(here) == id(own);
         self.changes = changes(here, own, &node.name);
-        if !feeds::may_do_more(node, here.has_sandbox) {
+        if !here.counts_inputs(node) {
             return;
         }
         let own_command = own_node.and_then(|node| match &node.kind {
@@ -619,13 +618,14 @@ fn load_own(branch: &Project) -> io::Result<Project> {
     })
 }
 
-fn own_steps(project: &Project, has_sandbox: bool) -> Steps<'_> {
+fn own_steps(project: &Project, has_sandbox: bool) -> io::Result<Steps<'_>> {
     let folder = &project.folder;
     let mut steps = Steps {
         project,
         versions: BTreeMap::new(),
         seen: BTreeMap::new(),
         has_sandbox,
+        hidden: hidden_readers(&permissions(project)?),
     };
     for node in &project.nodes {
         let Kind::Command(command) = &node.kind else {
@@ -637,5 +637,5 @@ fn own_steps(project: &Project, has_sandbox: bool) -> Steps<'_> {
             steps.seen.insert(&node.name, (found.files, found.packages));
         }
     }
-    steps
+    Ok(steps)
 }

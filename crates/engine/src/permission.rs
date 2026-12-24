@@ -2,6 +2,7 @@
 //! where the data is, in the form that the user says yes to, and which of it an
 //! earlier yes covers.
 
+use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -104,6 +105,13 @@ pub fn permissions(project: &Project) -> io::Result<Vec<Asked>> {
         }));
     }
     Ok(all)
+}
+
+/// The names of those that get something hidden.
+pub(crate) fn hidden_readers(all: &[Asked]) -> BTreeSet<String> {
+    let is_hidden = |asked: &&Asked| matches!(asked.permission, Permission::Hidden { .. });
+    let hidden = all.iter().filter(is_hidden);
+    hidden.map(|asked| asked.step.clone()).collect()
 }
 
 /// What is hidden in a file or folder that a step names.

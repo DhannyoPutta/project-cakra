@@ -16,6 +16,8 @@ pub(crate) struct Steps<'a> {
     /// The files and packages of the same programs, as they are shown.
     pub seen: BTreeMap<&'a str, (Vec<Shown>, Vec<String>)>,
     pub has_sandbox: bool,
+    /// The programs that read something hidden.
+    pub hidden: BTreeSet<String>,
 }
 
 /// The nodes that decide what a step gets, and whether it runs at all: the check that
@@ -76,13 +78,20 @@ impl Steps<'_> {
         self.project.nodes.iter().filter_map(|node| self.id(node))
     }
 
-    /// What a yes for this program is about. If it has anything in `allow`, or there is no
-    /// sandbox, it can take its data out of the project. Then everything that decides what it gets has to be
-    /// the same too, and what can stop it. `None` if part of it could not be read.
+    /// Whether a yes for this program is also about what it gets. If it has anything in
+    /// `allow`, or there is no sandbox, it can take that out of the project. If it reads
+    /// something hidden, whoever chooses what it gets could make it tell more than it should.
+    pub fn counts_inputs(&self, node: &Node) -> bool {
+        may_do_more(node, self.has_sandbox) || self.hidden.contains(&node.name)
+    }
+
+    /// What a yes for this program is about. If its inputs count, everything that decides
+    /// what it gets has to be the same too, and what can stop it. `None` if part of it
+    /// could not be read.
     pub fn id(&self, node: &Node) -> Option<String> {
         let version = self.versions.get(&node.name[..])?;
         let command = match &node.kind {
-            Kind::Command(command) if may_do_more(node, self.has_sandbox) => command,
+            Kind::Command(command) if self.counts_inputs(node) => command,
             _ => return Some(version.id.clone()),
         };
         let mut feeds = BTreeMap::new();

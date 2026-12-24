@@ -182,8 +182,12 @@ fn why_ended(refused: &Refused, at: Option<&str>) -> String {
     }
 }
 
+/// See `agent/hidden.rs` in the engine.
+const SILENT: &str = "what it says itself, because it reads a hidden file of the user";
+
 fn about(step: &StepNow, room: &mut usize) -> Map {
     let map = Map::new().with("name", said(&step.name));
+    let silent = step.is_silent.then(|| said(SILENT));
     let map = match &step.state {
         StepState::Waiting => return map.with("state", said("waiting")),
         StepState::Running(since, progress) => {
@@ -191,7 +195,8 @@ fn about(step: &StepNow, room: &mut usize) -> Map {
                 .with("state", said("running"))
                 .with("took", said(seconds(since.elapsed())))
                 .with_some("progress", how_far(progress))
-                .with_some("last_line", progress.printed.as_deref().map(printed));
+                .with_some("last_line", progress.printed.as_deref().map(printed))
+                .with_some("not_shown", silent);
         }
         StepState::Ended(end, answer) => {
             let map = map.with("state", said(word(end)));
@@ -223,7 +228,9 @@ fn about(step: &StepNow, room: &mut usize) -> Map {
                 }
                 End::NotRun(why) => map.and(why_not(&step.name, why)),
             };
+            let has_run = !matches!(end, End::Unchanged | End::Skipped(_) | End::LeftOut(_));
             map.with_some("said", answer.map(|answer| said(answer.to_string())))
+                .with_some("not_shown", silent.filter(|_| has_run))
         }
     };
     let mut lines = Vec::new();
