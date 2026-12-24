@@ -3,7 +3,7 @@
 Turns [BLUEPRINT.md](BLUEPRINT.md) into an order of work. Written 22 December 2026.
 The blueprint is the original and stays unedited, including the old name Cakra. Read `cakra` there as `cakrawala`, `cakra.toml` as `cakrawala.toml`, and `.cakra/` as `.cakrawala/`. Where the two differ, this file wins.
 
-Status: **Step 1, engine, is done. Step 2, preflight and agents, is built. Its last proof, ten tries of a real agent to spend more than its wallet has, was missed the first time. The holes are repaired, and the tries are to be repeated.** Open choices are in [DECISIONS.md](DECISIONS.md).
+Status: **Step 1, engine, is done. Step 2, preflight and agents, is built. Its last proof, ten tries of a real agent to spend more than its wallet has, was missed the first time. The holes that they and a review found are repaired, and the tries are to be repeated.** Open choices are in [DECISIONS.md](DECISIONS.md).
 
 ## 1. Changes to the blueprint
 

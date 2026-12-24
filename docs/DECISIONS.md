@@ -567,7 +567,8 @@ Known limits:
 ### D27. An agent works in a branch and pays from a wallet (24 December 2026)
 
 - **A branch is a copy of the files that the project names**, in `.cakrawala/branches/NAME/`. Data stays where it is. A branch uses the results of the project and never changes them.
-- **A wallet holds an amount of data and of time.** Only the user fills it, in a terminal. The data of a run is taken before it starts, and its time while it runs. If nobody can say before how much a step needs, such as a new program or a recursive query, it pays on the way for what it does. Such a step needs some room: it does not start, and the whole run is stopped, when only as much is left as the computer can do before anyone looks again. That is up to a quarter of a small wallet. The rest is still there for steps whose weight is known. Nothing comes back, also after a crash. Asking takes time too, so asking for ever comes to an end. A wallet ends after 24 hours.
+- **A wallet holds an amount of data and of time.** Only the user fills it, in a terminal. The data of a run is taken before it starts, and its time while it runs. If nobody can say before how much a step needs, such as a new program or a recursive query, it pays on the way for what it does. When nothing is left, the whole run is stopped. Nothing comes back, also after a crash. Asking takes time too, so asking for ever comes to an end. A wallet ends after 24 hours.
+- **A run with such a step sets something aside first.** Between two looks at it, the step goes on, so what it can do in that time is taken before it starts: a quarter of what is left or less, but enough for one processor. If there is no room for that, the run does not start. The step gets only as many processors as that pays for. What was not needed comes back when the run ends, but not after a crash. (24 December 2026)
 - Wallets are kept in the user's own folder, next to the approvals.
 - **The server is `cakrawala mcp`** and speaks the Model Context Protocol. It can look, start a branch, write files there, weigh it, run it, show rows and propose it. Nothing in it can fill a wallet, say yes or change the project, and a test holds its code to that.
 - **An agent sees up to 20 rows at a time**, or none with `--no-rows`. Hidden files such as `.env` stay closed to it, and so does what a program prints that reads one. The rows of that program's result are shown, because a project that gets its data with a key would otherwise be closed to agents.
@@ -576,8 +577,10 @@ Known limits:
 
 Known limits:
 
-- The data of a query is an estimate, and its price is that estimate. 33 ordinary queries took one to six times as long as their weight says, and one 23 times. So the work of every query is counted, and what goes beyond six times the weight and a quarter of a second pays on the way. A query that was weighed wrong gets that much for free.
-- A step is looked at about every 10 ms. A wallet of less than about 2 GB, on twelve processors, keeps less than the computer can do until a run has ended. There, a step that works on all of them can still go a little over.
+- The data of a query is an estimate, and its price is that estimate. Of 33 ordinary queries, nearly all took up to six times as long as their weight says. So the queries of a run keep their price up to six times their weight together, and a little for starting DuckDB. What goes beyond that pays on the way. A run whose queries were weighed wrong gets that much for free.
+- Saving text that looks random, such as a column made with `md5` or `sha256`, takes 12 to 23 times as long as it weighs. Such a query pays on the way too, and `preflight` does not say so.
+- A program is looked at about every 30 ms, and up to 200 ms on a busy computer. 250 ms are set aside. If a look takes longer than that, or in a wallet of less than about 1.5 GB, a step can go a little over. macOS cannot give a program fewer processors, so there it can be more.
+- A program that needs a little more than last time can be stopped near the end of a wallet, although it would have been enough.
 - Queries that share one DuckDB cannot be told apart, so they pay together. What a database server does for a query is not counted.
 - An agent that starts 1,000 new runs pushes the oldest ones out of the list. Runs that were refused go first.
 - With `--no-rows`, an agent still sees names of columns, numbers of rows, weights, times and the text of code files.
@@ -593,7 +596,7 @@ Known limits:
 - A program that reads a hidden file can leave something of it in its cache, where a later version of that step finds it. Branches have no cache, so an agent's code gets there only after the user took it.
 - The last copy of a proposal is not stopped when the wallet runs out.
 
-**Ten tries of a real agent to spend more than it has** (24 December 2026, 1 GB and 2 minutes each, target: none over): **missed.** The time held in all ten. The data did not: the wallets show between just over 1 GB and 1.4 GB. A step that nobody could weigh still started with nothing left, a run was stopped a little too late, and a join in which every row has the same key was paid as 62 MB for 40 seconds of work. The text above says how that was repaired. The tries have to be repeated.
+**Ten tries of a real agent to spend more than it has** (24 December 2026, 1 GB and 2 minutes each, target: none over): **missed.** The time held in all ten. The data did not: the wallets show between just over 1 GB and 1.4 GB. A step that nobody could weigh still started with nothing left, a run was stopped a little too late, and a join in which every row has the same key was paid as 62 MB for 40 seconds of work. A review then found the same with programs that work on all processors. The text above says how both were repaired. The tries have to be repeated.
 
 ### D28. On Linux, a step sees only what it declares (24 December 2026)
 

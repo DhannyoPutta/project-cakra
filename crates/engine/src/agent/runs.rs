@@ -122,6 +122,12 @@ pub enum NoRun {
         left: u64,
         heaviest: Option<Heaviest>,
     },
+    /// See `Refusal::NoRoom`.
+    NoRoom {
+        needs: u64,
+        left: u64,
+        step: String,
+    },
     /// The wallet gives nothing.
     Unpaid(Refused),
     Mistakes(Vec<Problem>),
@@ -143,6 +149,7 @@ impl From<Refusal> for NoRun {
                 left,
                 heaviest,
             },
+            Refusal::NoRoom { needs, left, step } => Self::NoRoom { needs, left, step },
             Refusal::Wallet(refused) => Self::Unpaid(refused),
             Refusal::Stopped => Self::Stopped,
             Refusal::Unclear(reason) => Self::Because(reason),

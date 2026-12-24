@@ -21,6 +21,7 @@ pub mod duck;
 pub mod export;
 mod extra;
 mod feeds;
+pub mod few;
 mod files;
 pub mod flow;
 mod for_each;

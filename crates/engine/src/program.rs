@@ -13,6 +13,7 @@ use std::time::Duration;
 use process_wrap::std::{ChildWrapper, CommandWrap};
 
 use crate::budget::Budget;
+use crate::few::{self, Few};
 use crate::hide::Secrets;
 use crate::measure::SoFar;
 use crate::minder::Group;
@@ -229,7 +230,7 @@ impl Program<'_> {
         let open = |path| File::open(path).map(|file| (path, file));
         let stdin = self.stdin.map(open).transpose().map_err(could_not)?;
         let mut eyes = self.eyes(stdin.as_ref());
-        let mut child = self.start(&group, stdin).map_err(could_not)?;
+        let mut child = self.start(&group, stdin, budget.few()).map_err(could_not)?;
         let program = child.id();
         group.started(program);
         let family = Family::new(&group, &*child);
@@ -290,6 +291,7 @@ impl Program<'_> {
         &self,
         group: &Group,
         stdin: Option<(&Path, File)>,
+        few: Option<Few>,
     ) -> io::Result<Box<dyn ChildWrapper>> {
         let log = File::create(self.log)?;
         let stdin = stdin.map_or_else(Stdio::null, |(_, file)| file.into());
@@ -320,7 +322,7 @@ impl Program<'_> {
             .wrap(process_wrap::std::KillOnDrop)
             .wrap(process_wrap::std::JobObject)
             .wrap(process_wrap::std::CreationFlags(crate::minder::NEW_GROUP));
-        command.spawn()
+        few::start(few, || command.spawn(), |child| child.try_inner_child())
     }
 }
 

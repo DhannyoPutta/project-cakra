@@ -55,8 +55,11 @@ const TABLES: &str = "
     ) STRICT;
 ";
 
-/// See `Wallet::reserve`. One part of so many.
-const PART_TO_KEEP: i64 = 4;
+/// A run sets aside this part of what is left or less, so that others can still start. But
+/// always enough for one processor.
+const PART_OF_LEFT: u64 = 4;
+/// And at most this part of the whole wallet, or nothing unknown could run in a small one.
+const PART_OF_ALL: u64 = 3;
 
 /// How many runs to remember. An agent could ask again and again.
 const MOST_RUNS: i64 = 1000;
@@ -85,6 +88,23 @@ pub struct Limits {
     /// How long steps may run. Two at the same time use twice as much.
     pub time: Duration,
     pub ends: SystemTime,
+}
+
+/// What something can do before we can end it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Room {
+    /// The work of one processor, in bytes.
+    pub one: u64,
+    /// How many processors there are.
+    pub processors: usize,
+}
+
+/// See `Wallet::hold`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Held {
+    pub data: u64,
+    /// How many processors it pays for.
+    pub processors: usize,
 }
 
 /// What a run is for. Only for the user to read.
@@ -117,8 +137,14 @@ pub enum Refused {
         needs: u64,
         left: u64,
     },
+    /// Nobody can weigh a step, and there is no room for what it could do before it is
+    /// ended. `needs` is that room, with the data that is known.
+    NoRoom {
+        needs: u64,
+        left: u64,
+    },
     /// A step that runs did more than anyone knew before, and what is left is not enough
-    /// to let it go on, see `Wallet::reserve`.
+    /// to let it go on, see `Wallet::hold`.
     DataUsedUp,
     NoTime,
     /// There is no such run, or it has ended.
@@ -212,15 +238,33 @@ impl Current {
         self.data.saturating_sub(self.data_used).max(0)
     }
 
-    /// This much data, if as much as `keep` is there after that.
-    fn price(&self, data: u64, keep: u64) -> Result<i64, Refused> {
+    /// This much data, if it is there.
+    fn price(&self, data: u64) -> Result<i64, Refused> {
         let left = self.data_left();
-        let needs = data.saturating_add(keep);
-        let fits = needs <= left.unsigned_abs();
-        let price = i64::try_from(data).ok().filter(|_| fits);
+        let price = i64::try_from(data).ok().filter(|price| *price <= left);
         price.ok_or(Refused::NoData {
-            needs,
+            needs: data,
             left: left.unsigned_abs(),
+        })
+    }
+
+    /// What to set aside when this much was taken, see `Wallet::hold`.
+    fn room(&self, room: Room, taken: i64) -> Result<Held, Refused> {
+        let left = self.data_left().saturating_sub(taken).unsigned_abs();
+        let one = room.one.max(1);
+        let processors = u64::try_from(room.processors).unwrap_or(u64::MAX).max(1);
+        let count = (left / PART_OF_LEFT / one).clamp(1, processors);
+        let most = self.data.unsigned_abs() / PART_OF_ALL;
+        let data = one.saturating_mul(count).min(most.max(1));
+        if data > left {
+            return Err(Refused::NoRoom {
+                needs: data.saturating_add(taken.unsigned_abs()),
+                left: self.data_left().unsigned_abs(),
+            });
+        }
+        Ok(Held {
+            data,
+            processors: usize::try_from(count).unwrap_or(room.processors),
         })
     }
 
@@ -337,31 +381,37 @@ impl Wallet {
         })
     }
 
-    /// How much has to stay in it while something runs that nobody could weigh. That is
-    /// what this can do before anyone looks again, `most`. A small wallet keeps only a
-    /// part, or nothing like that could ever run.
-    pub(crate) fn reserve(&self, most: u64) -> Result<u64, Refused> {
-        self.change(|_, now| Ok(most.min((now.data / PART_TO_KEEP).unsigned_abs())))
+    /// Whether `take_and_hold` would give this much now, and why not.
+    pub(crate) fn would_give(&self, data: u64, room: Option<Room>) -> Result<(), Refused> {
+        self.change(|_, now| {
+            let price = now.price(data)?;
+            room.map_or(Ok(()), |room| now.room(room, price).map(|_| ()))
+        })
     }
 
     /// Takes the data for a run, before it starts. All of it or nothing.
     pub fn take(&self, work: &Work<'_>, data: u64) -> Result<RunId, Refused> {
-        self.take_and_keep(work, data, 0)
+        self.take_and_hold(work, data, None).map(|(run, _)| run)
     }
 
-    /// The same, if as much as `keep` stays in it.
-    pub(crate) fn take_and_keep(
+    /// The same, and also sets something aside, see `hold`.
+    pub(crate) fn take_and_hold(
         &self,
         work: &Work<'_>,
         data: u64,
-        keep: u64,
-    ) -> Result<RunId, Refused> {
+        room: Option<Room>,
+    ) -> Result<(RunId, Option<Held>), Refused> {
         self.change(|change, now| {
             now.must_be_open()?;
             let answer = match now.time_left() {
                 0 => Err(Refused::NoTime),
-                _ => now.price(data, keep),
+                _ => now.price(data),
             };
+            let answer = answer.and_then(|price| {
+                let held = room.map(|room| now.room(room, price)).transpose()?;
+                let all = price.saturating_add_unsigned(held.map_or(0, |held| held.data));
+                Ok((all, held))
+            });
             let run = RunId(binding::random());
             let ended = answer.is_err().then_some(word(Ended::Refused));
             change
@@ -376,7 +426,10 @@ impl Wallet {
                         cut(work.branch),
                         cut(work.steps),
                         work.on_sample,
-                        i64::try_from(data).unwrap_or(i64::MAX),
+                        match &answer {
+                            Ok((all, _)) => *all,
+                            Err(_) => i64::try_from(data).unwrap_or(i64::MAX),
+                        },
                         ended,
                     ],
                 )
@@ -392,40 +445,59 @@ impl Wallet {
                     [MOST_RUNS],
                 )
                 .map_err(refused)?;
-            let price = answer?;
-            add(change, "data_used", now.number, now.data_used, price)?;
-            Ok(run)
+            let (all, held) = answer?;
+            add(change, "data_used", now.number, now.data_used, all)?;
+            Ok((run, held))
         })
     }
 
     /// Takes more data for a run that goes on, if something in it could not be
     /// weighed before. All of it or nothing.
     pub fn take_more(&self, run: &RunId, data: u64) -> Result<(), Refused> {
-        self.take_more_and_keep(run, data, 0)
+        self.take_on_the_way(run, data).map(|_| ())
     }
 
-    /// The same, if as much as `keep` stays in it.
-    pub(crate) fn take_more_and_keep(
+    /// The same. Returns what is left after that.
+    pub(crate) fn take_on_the_way(&self, run: &RunId, data: u64) -> Result<u64, Refused> {
+        self.take_somehow(run, |now| {
+            let price = now.price(data)?;
+            Ok((price, now.data_left().saturating_sub(price).unsigned_abs()))
+        })
+    }
+
+    /// Sets data aside for a run in which something runs that nobody could weigh. Between
+    /// two looks at that, it goes on. What it can do in that time has to be in the wallet,
+    /// also if another run takes all the rest. `finish` gives back what was not needed.
+    ///
+    /// With little left, it gets only few processors, so that this is little too.
+    pub(crate) fn hold(&self, run: &RunId, room: Room) -> Result<Held, Refused> {
+        self.take_somehow(run, |now| {
+            let held = now.room(room, 0)?;
+            let data = i64::try_from(held.data).unwrap_or(i64::MAX);
+            Ok((data, held))
+        })
+    }
+
+    fn take_somehow<T>(
         &self,
         run: &RunId,
-        data: u64,
-        keep: u64,
-    ) -> Result<(), Refused> {
+        price: impl FnOnce(&Current) -> Result<(i64, T), Refused>,
+    ) -> Result<T, Refused> {
         self.change(|change, now| {
             now.must_be_open()?;
             let Running { number, wallet, .. } = running(change, run)?;
             if wallet != now.number {
                 return Err(Refused::Closed);
             }
-            let price = now.price(data, keep)?;
+            let (price, given) = price(now)?;
             add(change, "data_used", now.number, now.data_used, price)?;
             change
                 .execute(
                     "UPDATE runs SET data = min(data, ?1 - ?2) + ?2 WHERE number = ?3",
                     params![i64::MAX, price, number],
                 )
-                .map(|_| ())
-                .map_err(refused)
+                .map_err(refused)?;
+            Ok(given)
         })
     }
 
@@ -468,6 +540,18 @@ impl Wallet {
         message: &str,
         data: Option<u64>,
     ) -> Result<(), Refused> {
+        self.finish_and_release(run, outcome, message, data, 0)
+    }
+
+    /// The same, for a run that has set this much aside.
+    pub(crate) fn finish_and_release(
+        &self,
+        run: &RunId,
+        outcome: Outcome,
+        message: &str,
+        data: Option<u64>,
+        held: u64,
+    ) -> Result<(), Refused> {
         self.change(|change, _| {
             let Running {
                 number,
@@ -475,8 +559,8 @@ impl Wallet {
                 wallet_used,
                 taken,
             } = running(change, run)?;
-            let used = data.map_or(taken, |data| i64::try_from(data).unwrap_or(i64::MAX));
-            let used = used.max(taken);
+            let used = data.map_or(0, |data| i64::try_from(data).unwrap_or(i64::MAX));
+            let used = used.max(taken.saturating_sub_unsigned(held).max(0));
             add(change, "data_used", wallet, wallet_used, used - taken)?;
             change
                 .execute(

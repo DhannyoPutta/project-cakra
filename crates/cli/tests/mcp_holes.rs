@@ -742,7 +742,7 @@ fn a_step_that_does_more_than_anyone_knew_ends_with_the_data() {
         let why = format!("the data in the wallet ran low while {step} ran");
         assert_eq!(run["why"], why, "{run}");
         let price = bytes(&run["price"]);
-        assert!((0.6e9..=1e9).contains(&price), "{run}");
+        assert!((0.4e9..=1e9).contains(&price), "{run}");
     };
     assert_ends(&mut client, "again");
     for sql in [

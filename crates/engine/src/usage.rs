@@ -14,7 +14,7 @@ pub(crate) use family::{Family, worked_by};
 /// How often to look. Between two looks, a step can go further than its limit.
 pub(crate) const LOOK_AT_DISK: Duration = Duration::from_millis(250);
 pub(crate) const LOOK_AT_MEMORY: Duration = Duration::from_millis(50);
-/// For someone who pays for it from a wallet.
+/// For someone who pays for it from a wallet. A look at a program can take longer than that.
 pub(crate) const LOOK_AT_WORK: Duration = Duration::from_millis(10);
 
 /// Whether this system tells how much memory a program has. See the last `Family`.

@@ -20,7 +20,7 @@ use serde_json::{Map as Object, Value, json};
 
 use super::answer::{Answer, Json, Map, said, text};
 use super::propose;
-use super::results::{self, why_not};
+use super::results::{self, NO_ROOM, no_room, why_not};
 use crate::preflight::{grade, says_nothing};
 use crate::show::{self, number, size};
 use crate::status::{if_changes, if_says, short};
@@ -246,14 +246,16 @@ pub(super) fn no_wallet(agent: &Agent, refused: &Refused) -> Answer {
         Refused::Ended => user("the last day of the wallet is over"),
         Refused::Damaged => user("the wallet is damaged"),
         Refused::Newer => user("the wallet was made by a newer Cakrawala"),
-        Refused::NoTime | Refused::DataUsedUp | Refused::NoData { .. } => Map::new()
-            .with("refused", said("the time in the wallet is used up"))
-            .with(
-                "do",
-                said(format!(
-                    "stop and tell the user, because only the user can fill it: {wallet}"
-                )),
-            ),
+        Refused::NoTime | Refused::DataUsedUp | Refused::NoData { .. } | Refused::NoRoom { .. } => {
+            Map::new()
+                .with("refused", said("the time in the wallet is used up"))
+                .with(
+                    "do",
+                    said(format!(
+                        "stop and tell the user, because only the user can fill it: {wallet}"
+                    )),
+                )
+        }
         Refused::BadLimits(why) => user(why),
         Refused::Unusable(reason) => Map::new()
             .with("refused", said("the wallet cannot be used now"))
@@ -653,10 +655,17 @@ fn compare(
     };
     let mut all = found.preflight.steps.iter();
     let is_known = |work| matches!(work, &Ok(Work { open: None, .. }));
-    let is_open = all.any(|(name, work)| counts(name) && !is_known(work));
+    let open = all.find(|(name, work)| counts(name) && !is_known(work));
     let fits = price
         .as_ref()
-        .and_then(|price| asking.fits(agent::price(price), is_open));
+        .and_then(|price| asking.fits(agent::price(price), open.is_some()));
+    let no_room = match (&fits, open) {
+        (Some(Err(Refused::NoRoom { needs, .. })), Some((step, _))) => {
+            Some(format!("{}: {}", size(*needs as f64), no_room(step)))
+        }
+        _ => None,
+    };
+    let fits = fits.map(|fits| fits.is_ok());
     let too_much = found.preflight.too_much.iter();
     let too_much: Vec<_> = too_much.filter(|(name, _)| counts(name)).collect();
     let over_again = found.over_again(project, targets);
@@ -701,6 +710,7 @@ fn compare(
             format!("make {step} read less, because only the user can change that limit")
         }
         _ if !over_again.is_empty() => "see what helps in would_not_start".to_owned(),
+        _ if no_room.is_some() => NO_ROOM.to_owned(),
         (Some((step, _)), Some(false)) => {
             format!("make {step} lighter, because only the user can fill the wallet")
         }
@@ -721,6 +731,7 @@ fn compare(
         )
         .with_some("left", left.map(|(_, text)| text))
         .with("fits", fits.map_or_else(|| said("not known"), Json::from))
+        .with_some("needs_room", no_room.map(said))
         .with_list("would_not_start", would_not_start.collect())
         .with_list("not_known", not_known.collect())
         .with_list("needs_user", needs(&found.needs))

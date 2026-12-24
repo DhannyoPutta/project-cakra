@@ -31,7 +31,7 @@ nix.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock.workspace = true
-nix = { workspace = true, features = ["fs", "mount", "sched", "user"] }
+nix = { workspace = true, features = ["feature", "fs", "mount", "sched", "user"] }
 seccompiler.workspace = true
 
 [target.'cfg(windows)'.dependencies]

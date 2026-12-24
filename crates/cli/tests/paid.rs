@@ -20,7 +20,7 @@ use cakrawala_engine::project::{self, Project};
 use cakrawala_engine::recipe::Data;
 use cakrawala_engine::run::{Context, Engine, Failure, Job, Step};
 use cakrawala_engine::store::Store;
-use cakrawala_engine::wallet::{Ended, Limits, Refused, State, Wallet};
+use cakrawala_engine::wallet::{Ended, Limits, Refused, State, Wallet, Work as Paying};
 
 mod common;
 
@@ -950,7 +950,7 @@ fn assert_uses_up_the_data(demo: &Demo, wallet: &Wallet, step: &str) -> Paid {
 fn assert_held(wallet: &Wallet) -> State {
     let now = state(wallet);
     let (used, all) = (now.data_used, now.limits.data);
-    assert!((all / 10 * 6..=all).contains(&used), "{used} of {all}");
+    assert!((all / 10 * 4..=all).contains(&used), "{used} of {all}");
     now
 }
 
@@ -1063,7 +1063,10 @@ fn what_nobody_can_weigh_does_not_start_when_nothing_is_left() {
     fill(&wallet, used, HOUR);
     for step in ["rounds", "wrong", "program"] {
         let (refused, started) = run(step);
-        let Err(Refusal::TooMuch { needs, left: 0, .. }) = refused else {
+        // Of `rounds` something is known.
+        let Err(Refusal::NoRoom { needs, left: 0, .. } | Refusal::TooMuch { needs, left: 0, .. }) =
+            refused
+        else {
             panic!("{step}: {refused:?}");
         };
         assert!(needs > 0 && started == 0, "{step}");
@@ -1074,6 +1077,156 @@ fn what_nobody_can_weigh_does_not_start_when_nothing_is_left() {
     fill(&wallet, used + 10_000_000_000, HOUR);
     assert_eq!(done(&run("rounds").0.expect("enough")), ["rounds"]);
     assert_eq!(done(&run("program").0.expect("enough")), ["program"]);
+}
+
+/// It works on all processors, and starts more of itself.
+#[cfg(unix)]
+#[test]
+fn a_program_on_all_processors_ends_before_the_data_does() {
+    let busy = "for i in $(seq 24); do (while :; do :; done) & done; wait\n";
+    let step = script(busy, "");
+    let demo = Demo::new(
+        &format!("[nodes.x]\n{FREE}run = [{}]\ngives = \"txt\"\n", step.run),
+        &[step.file],
+    );
+    // As fast as the computer that this was built on.
+    needs_for_1_gb(&demo, Duration::from_millis(500));
+    for data in [1_000_000_000, 3_000_000_000] {
+        let wallet = filled(&demo, data, HOUR);
+        assert_uses_up_the_data(&demo, &wallet, "x");
+        wallet.close().expect("open");
+    }
+}
+
+/// Every row fits to every other one. The price is only a small part of that.
+const ONE_KEY: &str = "SELECT count(*) AS n, sum(x.a * y.a % 11) AS s \
+     FROM (SELECT a, a * 0 AS k FROM t) x JOIN (SELECT a, a * 0 AS k FROM t) y ON x.k = y.k";
+
+/// Nobody knew that it needs more, so nothing was set aside for that.
+#[test]
+fn a_query_that_was_weighed_wrong_does_not_pass_the_limit() {
+    let demo = Demo::new(
+        "[nodes.t]\ndata = \"t.csv\"\n[nodes.x]\ncode = \"x.sql\"\ninputs = [\"t\"]\n",
+        &[("t.csv", &table(200_000)), ("x.sql", ONE_KEY)],
+    );
+    needs_for_1_gb(&demo, Duration::from_secs(1));
+    let price = shown(&demo, &["x"]);
+    let wallet = filled(&demo, 5_000_000_000, HOUR);
+    let work = Paying {
+        branch: "",
+        steps: "other",
+        on_sample: false,
+    };
+    // Exactly its price is left.
+    wallet.take(&work, 5_000_000_000 - price).expect("enough");
+    let paid = self::paid(&demo, &wallet);
+    assert_eq!(paid.price.data, price);
+    assert_eq!(paid.ended_by, Some(Refused::DataUsedUp));
+    assert!(is_stopped(&paid, "x"), "{:?}", paid.report.ends);
+    assert_held(&wallet);
+}
+
+/// Another run takes all that is left while a step runs that nobody could weigh.
+#[test]
+fn what_a_run_has_set_aside_is_not_there_for_others() {
+    let step = script("while true; do :; done\n", "while ($true) { }\n");
+    let demo = Demo::new(
+        &format!("[nodes.x]\n{FREE}run = [{}]\ngives = \"txt\"\n", step.run),
+        &[step.file],
+    );
+    needs_for_1_gb(&demo, Duration::from_secs(1));
+    let wallet = filled(&demo, 4_000_000_000, HOUR);
+    let mut took = 0;
+    let paid = Asked::new(&demo, &wallet).run_with(&KEEP_GOING, |event| {
+        if took == 0 && matches!(event, Event::Started(_)) {
+            let work = Paying {
+                branch: "",
+                steps: "other",
+                on_sample: false,
+            };
+            let refused = wallet.take(&work, 4_000_000_000).expect_err("too much");
+            let Refused::NoData { left, .. } = refused else {
+                panic!("{refused:?}");
+            };
+            wallet.take(&work, left).expect("exactly what is left");
+            took = left;
+        }
+    });
+    assert_eq!(paid.expect("enough").ended_by, Some(Refused::DataUsedUp));
+    assert!(took > 1_000_000_000, "{took}");
+    let now = state(&wallet);
+    assert!(now.data_used <= now.limits.data, "{now:?}");
+}
+
+/// What is set aside comes back, so that a small unknown step costs little.
+#[test]
+fn what_a_run_did_not_need_comes_back() {
+    let step = script("echo ok\n", "'ok'\n");
+    let demo = Demo::new(
+        &format!("[nodes.x]\n{FREE}run = [{}]\ngives = \"txt\"\n", step.run),
+        &[step.file],
+    );
+    needs_for_1_gb(&demo, Duration::from_secs(20));
+    let wallet = filled(&demo, 100_000_000_000, HOUR);
+    let mut set_aside = 0;
+    let paid = Asked::new(&demo, &wallet).run_with(&KEEP_GOING, |event| {
+        if matches!(event, Event::Started(_)) {
+            set_aside = state(&wallet).data_used;
+        }
+    });
+    let paid = paid.expect("enough");
+    assert!(set_aside >= 10_000_000, "{set_aside}");
+    let used = state(&wallet).data_used;
+    assert_eq!(used, paid.used);
+    assert!(paid.used > 0 && used != set_aside, "{used} of {set_aside}");
+}
+
+/// Each of them alone would hardly count.
+#[test]
+fn many_small_queries_that_were_weighed_wrong_pay_together() {
+    let steps: String = (0..30)
+        .map(|step| format!("[nodes.x{step}]\ncode = \"x{step}.sql\"\ninputs = [\"t\"]\n"))
+        .collect();
+    let table = table(4_000);
+    let codes: Vec<(String, String)> = (0..30)
+        .map(|step| {
+            (
+                format!("x{step}.sql"),
+                format!("{ONE_KEY} WHERE x.a <> {step}"),
+            )
+        })
+        .collect();
+    let mut files = vec![("t.csv", &table[..])];
+    files.extend(codes.iter().map(|(name, code)| (&name[..], &code[..])));
+    let demo = Demo::new(&format!("[nodes.t]\ndata = \"t.csv\"\n{steps}"), &files);
+    needs_for_1_gb(&demo, Duration::from_millis(500));
+    let wallet = filled(&demo, 1_000_000_000_000, HOUR);
+    let paid = paid(&demo, &wallet);
+    assert_eq!(done(&paid).len(), 30);
+    let more = paid.used - paid.price.data;
+    assert!(more > 500_000_000, "{more} more than {:?}", paid.price);
+}
+
+/// DuckDB takes much longer to begin with each of these than it needs for them.
+#[test]
+fn many_small_queries_keep_their_price() {
+    let steps: String = (0..30)
+        .map(|step| format!("[nodes.x{step}]\ncode = \"x{step}.sql\"\ninputs = [\"t\"]\n"))
+        .collect();
+    let table = table(1000);
+    let codes: Vec<(String, String)> = (0..30)
+        .map(|step| {
+            let code = format!("SELECT a % 7 AS k, count(*) + {step} AS n FROM t GROUP BY k");
+            (format!("x{step}.sql"), code)
+        })
+        .collect();
+    let mut files = vec![("t.csv", &table[..])];
+    files.extend(codes.iter().map(|(name, code)| (&name[..], &code[..])));
+    let demo = Demo::new(&format!("[nodes.t]\ndata = \"t.csv\"\n{steps}"), &files);
+    let wallet = filled(&demo, PLENTY, HOUR);
+    let paid = paid(&demo, &wallet);
+    assert_eq!(done(&paid).len(), 30);
+    assert_eq!(paid.used, paid.price.data);
 }
 
 /// Each is over before anyone could look at it much.

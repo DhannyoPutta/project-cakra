@@ -182,6 +182,11 @@ fn why_ended(refused: &Refused, at: Option<&str>) -> String {
             size(*needs as f64),
             size(*left as f64)
         ),
+        Refused::NoRoom { left, .. } => format!(
+            "too little data was left for {}: nobody could weigh it, and {} were there",
+            at.unwrap_or("a step"),
+            size(*left as f64)
+        ),
         _ => "the wallet could not be used any more".to_owned(),
     }
 }
@@ -340,6 +345,14 @@ fn how_far(progress: &Progress) -> Option<Json> {
     Some(said(format!("read all {}", size(bytes as f64))))
 }
 
+/// Why something has to be left in the wallet that is no price.
+pub(super) fn no_room(step: &str) -> String {
+    format!("nobody can say how much {step} needs, so this much has to be left when it starts")
+}
+
+pub(super) const NO_ROOM: &str = "run only `steps` whose weight is known, or write it so that \
+    `preflight` can weigh it. Only the user can fill the wallet";
+
 /// Why nothing ran, and what helps.
 fn no_run(agent: &Agent, why: &NoRun) -> Map {
     let refused = |what: &str| Map::new().with("refused", said(what));
@@ -376,6 +389,11 @@ fn no_run(agent: &Agent, why: &NoRun) -> Map {
                     )),
                 )
         }
+        NoRun::NoRoom { needs, left, step } => refused("over the wallet")
+            .with("needs", said(size(*needs as f64)))
+            .with("left", said(size(*left as f64)))
+            .with("why", said(no_room(step)))
+            .with("do", said(NO_ROOM)),
         NoRun::Unpaid(refused) => no_wallet(agent, refused).parts,
         NoRun::Mistakes(all) => problems(all),
         NoRun::NoStep(name, steps) => no_name(name, steps.iter().map(|step| &step[..])),

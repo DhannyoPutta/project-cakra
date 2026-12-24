@@ -11,6 +11,8 @@ use seccompiler::{
     SeccompFilter, SeccompRule, TargetArch, sock_filter,
 };
 
+use crate::few;
+
 /// Always refused.
 const REFUSED: &[libc::c_long] = &[
     // Other programs and their memory.
@@ -130,6 +132,10 @@ pub(super) fn limit(
     apply(always(ABSENT), libc::ENOSYS)?;
     apply(always(MARKS), libc::EOPNOTSUPP)?;
     let mut refused = refused(network, unix_sockets)?;
+    if few::is_limited() {
+        // It would take back the processors that the wallet cannot pay for.
+        refused.extend(always(&[libc::SYS_sched_setaffinity]));
+    }
     if !watching {
         refused.extend(always(WATCHING));
     }

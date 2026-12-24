@@ -18,6 +18,7 @@ use crate::budget::{Account, Budget};
 use crate::choice::Answer;
 use crate::command::{Command, Mention, OUTPUT, Part, Python, Type, parts, table_format};
 use crate::complexity::{Amount, Grade, Work};
+use crate::few::Few;
 use crate::files::{self, Belongs, Look};
 use crate::guard::Guard;
 use crate::ledger::Measurement;
@@ -67,7 +68,7 @@ pub trait Engine: Sync {
         &self,
         jobs: &[Job],
         stop: &AtomicBool,
-        _: &Worked<'_>,
+        _: &Counting<'_>,
         done: &mut dyn FnMut(usize, Result<(), Failure>),
     ) {
         match jobs {
@@ -94,11 +95,20 @@ pub trait Engine: Sync {
     }
 }
 
-/// Hears which jobs ran, by their place, and how long the processors worked for them.
-pub type Worked<'a> = dyn Fn(&[usize], Duration) + Sync + 'a;
+/// Someone who pays for what jobs do.
+#[derive(Clone, Copy)]
+pub struct Counting<'a> {
+    /// How many processors the jobs may have together. `None` are all.
+    pub few: Option<Few>,
+    /// Hears which jobs ran, by their place, and how long the processors worked for them.
+    pub worked: &'a (dyn Fn(&[usize], Duration) + Sync),
+}
 
 /// Hears what a program does while it does it.
 pub trait Counts: Sync {
+    /// How many processors they may have together. `None` are all.
+    fn few(&self) -> Option<Few>;
+
     /// All that the programs of this step did so far, in bytes like `Amount::weight`.
     fn did(&self, step: &str, weight: f64);
 }

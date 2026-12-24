@@ -394,19 +394,23 @@ impl Asking {
         self.agent.left()
     }
 
-    /// Whether a run would start now that takes this much data. If nobody can weigh all of
-    /// it, some has to stay in the wallet, see `paid::keep`.
-    pub fn fits(&self, price: u64, is_open: bool) -> Option<bool> {
-        let left = self.left().ok()?.data;
+    /// Whether a run would start now that takes this much data, and otherwise why not. If
+    /// nobody can weigh all of it, some has to be set aside, see `Wallet::hold`. `None` if
+    /// nobody can tell.
+    pub fn fits(&self, price: u64, is_open: bool) -> Option<Result<(), Refused>> {
         let wallet = &self.agent.wallet;
-        let keep = match is_open {
+        let room = match is_open {
             true => {
                 let per_gb = wallet.computer().and_then(|computer| computer.per_gb());
-                crate::paid::keep(wallet, Some(per_gb.ok()?)).ok()?
+                Some(crate::extra::room(per_gb.ok()?))
             }
-            false => 0,
+            false => None,
         };
-        Some(price.saturating_add(keep) <= left)
+        match wallet.would_give(price, room) {
+            Err(refused @ (Refused::NoData { .. } | Refused::NoRoom { .. })) => Some(Err(refused)),
+            Err(_) => None,
+            Ok(()) => Some(Ok(())),
+        }
     }
 
     /// The project of the user.

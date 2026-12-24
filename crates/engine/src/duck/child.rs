@@ -17,9 +17,10 @@ use crate::budget::after;
 use crate::complexity::Work;
 use crate::computer;
 use crate::disk::Scale;
+use crate::few::{self, Few};
 use crate::limits::{Limit, Over};
 use crate::minder;
-use crate::run::{Engine, Failure, Job, Step, Why, Worked};
+use crate::run::{Counting, Engine, Failure, Job, Step, Why};
 use crate::usage::{LOOK_AT_DISK, LOOK_AT_WORK, worked_by};
 
 /// The only environment variables a worker gets, so passwords and tokens that
@@ -86,10 +87,10 @@ impl Duck {
         &self,
         request: &Request,
         stop: &AtomicBool,
-        worked: Option<&Worked<'_>>,
+        counting: Option<&Counting<'_>>,
         tell: &mut dyn FnMut(usize, Reply),
     ) -> Failure {
-        self.hear(request, stop, worked, &mut |line| {
+        self.hear(request, stop, counting, &mut |line| {
             if let Line::Ended(Answer { job, reply }) = line {
                 tell(job, reply);
             }
@@ -101,14 +102,17 @@ impl Duck {
         &self,
         request: &Request,
         stop: &AtomicBool,
-        worked: Option<&Worked<'_>>,
+        counting: Option<&Counting<'_>>,
         tell: &mut dyn FnMut(Line),
     ) -> Failure {
-        let mut child = match self.start(request.uses_network()) {
+        let mut child = match self.start(
+            request.uses_network(),
+            counting.and_then(|counting| counting.few),
+        ) {
             Ok(child) => child,
             Err(error) => return Failure::new(format!("could not start DuckDB: {error}")),
         };
-        let finished = talk(&mut child, request, stop, worked, tell);
+        let finished = talk(&mut child, request, stop, counting, tell);
         // Does nothing if the worker has already ended.
         let _ = child.kill();
         let _ = child.wait();
@@ -119,7 +123,7 @@ impl Duck {
         }
     }
 
-    fn start(&self, network: bool) -> io::Result<Child> {
+    fn start(&self, network: bool, few: Option<Few>) -> io::Result<Child> {
         let extra = if network { NETWORK_ENVIRONMENT } else { &[] };
         let allowed = ENVIRONMENT
             .iter()
@@ -133,8 +137,8 @@ impl Duck {
             .envs(allowed)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
+            .stderr(Stdio::piped());
+        few::start(few, || command.spawn(), |child| Some(child))
     }
 
     /// With the time that is left after an attempt that took this long.
@@ -143,10 +147,10 @@ impl Duck {
         job: &Job,
         used: Duration,
         stop: &AtomicBool,
-        worked: Option<&Worked<'_>>,
+        counting: Option<&Counting<'_>>,
     ) -> Result<(), Failure> {
         let Some(limit) = job.limits.time else {
-            return self.alone(job, stop, worked);
+            return self.alone(job, stop, counting);
         };
         // People know the whole limit, and not what was left of it.
         let over = Failure::over(Over::Time(limit));
@@ -156,7 +160,7 @@ impl Duck {
         }
         let mut job = job.clone();
         job.limits.time = Some(Limit { most, ..limit });
-        self.alone(&job, stop, worked)
+        self.alone(&job, stop, counting)
             .map_err(|failure| match failure.why {
                 Why::Over(Over::Time(_)) => over,
                 _ => failure,
@@ -167,11 +171,11 @@ impl Duck {
         &self,
         job: &Job,
         stop: &AtomicBool,
-        worked: Option<&Worked<'_>>,
+        counting: Option<&Counting<'_>>,
     ) -> Result<(), Failure> {
         let mut result = None;
         let request = Request::Run(vec![job.clone()]);
-        let ended = self.ask_and_count(&request, stop, worked, &mut |_, reply| {
+        let ended = self.ask_and_count(&request, stop, counting, &mut |_, reply| {
             // One that was ended by us can still have sent another answer.
             result.get_or_insert(reply.map(|_| ()));
         });
@@ -187,7 +191,7 @@ impl Duck {
         &self,
         jobs: &[Job],
         stop: &AtomicBool,
-        worked: Option<&Worked<'_>>,
+        counting: Option<&Counting<'_>>,
         done: &mut dyn FnMut(usize, Result<(), Failure>),
     ) {
         let mut left: BTreeSet<usize> = (0..jobs.len()).collect();
@@ -196,7 +200,7 @@ impl Duck {
         self.hear(
             &Request::Run(jobs.to_vec()),
             stop,
-            worked,
+            counting,
             &mut |line| match line {
                 Line::Started(job) => {
                     started.insert(job, Instant::now());
@@ -223,11 +227,15 @@ impl Duck {
                     Ok(()) => {
                         // There, it is the first one.
                         let own = |_: &[usize], more: Duration| {
-                            if let Some(worked) = worked {
-                                worked(&[index], more);
+                            if let Some(counting) = counting {
+                                (counting.worked)(&[index], more);
                             }
                         };
-                        self.run_again(job, used, stop, worked.is_some().then_some(&own as _))
+                        let own = counting.map(|Counting { few, .. }| Counting {
+                            few: *few,
+                            worked: &own,
+                        });
+                        self.run_again(job, used, stop, own.as_ref())
                     }
                     Err(error) => Err(Failure::new(format!("could not start again: {error}"))),
                 },
@@ -316,12 +324,12 @@ impl Engine for Duck {
         &self,
         jobs: &[Job],
         stop: &AtomicBool,
-        worked: &Worked<'_>,
+        counting: &Counting<'_>,
         done: &mut dyn FnMut(usize, Result<(), Failure>),
     ) {
         match jobs {
-            [job] => done(0, self.alone(job, stop, Some(worked))),
-            jobs => self.together(jobs, stop, Some(worked), done),
+            [job] => done(0, self.alone(job, stop, Some(counting))),
+            jobs => self.together(jobs, stop, Some(counting), done),
         }
     }
 
@@ -447,7 +455,7 @@ impl<'a> Running<'a> {
 /// Tells how much a worker did since it began with its first job. Starting DuckDB is no
 /// work of a step.
 struct Clock<'a> {
-    worked: &'a Worked<'a>,
+    worked: &'a (dyn Fn(&[usize], Duration) + Sync),
     /// How long it had worked when that was told.
     told: Option<Duration>,
     next: Instant,
@@ -482,7 +490,7 @@ fn talk(
     child: &mut Child,
     request: &Request,
     stop: &AtomicBool,
-    worked: Option<&Worked<'_>>,
+    counting: Option<&Counting<'_>>,
     tell: &mut dyn FnMut(Line),
 ) -> io::Result<(ExitStatus, Vec<u8>)> {
     // Kept open until the end: a worker whose standard input closes knows that
@@ -507,8 +515,8 @@ fn talk(
     let _ = input.write_all(&line);
 
     let mut running = Running::new(request);
-    let mut clock = worked.map(|worked| Clock {
-        worked,
+    let mut clock = counting.map(|counting| Clock {
+        worked: counting.worked,
         told: None,
         next: Instant::now(),
     });

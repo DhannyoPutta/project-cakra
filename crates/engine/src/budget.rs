@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use crate::computer;
 use crate::disk::Scale;
+use crate::few::Few;
 use crate::ledger::Measurement;
 use crate::limits::{Limit, Limits, Over};
 use crate::measure::SoFar;
@@ -93,6 +94,11 @@ impl<'a> Budget<'a> {
     /// Without this, nobody hears what the programs do.
     pub fn counted_by(self, account: Option<Account<'a>>) -> Self {
         Self { account, ..self }
+    }
+
+    /// How many processors a program of the step may have. `None` are all.
+    pub fn few(&self) -> Option<Few> {
+        self.account.as_ref()?.counts.few()
     }
 
     /// Counts a program that has ended, as it was measured then.
@@ -366,7 +372,9 @@ impl Meter<'_> {
             return;
         }
         let weight = so_far.weight(self.family.worked(None));
-        let pause = after(started, LOOK_AT_WORK).saturating_duration_since(started);
+        // Longer looks may take half of the time, because what the program does until the
+        // next one has to be in the wallet.
+        let pause = LOOK_AT_WORK.max(started.elapsed());
         account.change(|done| {
             done.running.insert(self.number, weight);
         });

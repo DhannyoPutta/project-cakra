@@ -14,11 +14,11 @@ use crate::again::Again;
 use crate::approval::Approved;
 use crate::complexity::{Growth, Open};
 use crate::database::limits::size_in_words;
-use crate::extra::{Beyond, Extra};
+use crate::extra::{Beyond, Closes, Extra, room};
 use crate::flow::{self, End, Event, NotRun, Plan, Report};
-use crate::ledger::{Ledger, Outcome};
+use crate::ledger::{Computer, Ledger, Outcome};
 use crate::preflight::{self, Before, Lessons, Now, Preflight, Unknown};
-use crate::project::{Kind, Project};
+use crate::project::{Kind, Node, Project};
 use crate::recipe::{self, Data};
 use crate::run::Context;
 use crate::status;
@@ -29,10 +29,6 @@ use crate::wallet::{self, Refused, RunId, Wallet, Work};
 /// taken before it is used, so a run that is killed has paid already. What the
 /// last steps leave of it is lost.
 const SLICE: Duration = Duration::from_secs(1);
-
-/// How long a step can work before a look at it ends it: until the look, until the wallet
-/// has answered, and until the step is gone.
-const BLIND: Duration = Duration::from_millis(40);
 
 /// Someone who is about to run something and pays for it.
 pub struct Payer<'a> {
@@ -70,6 +66,9 @@ pub enum Refusal {
         left: u64,
         heaviest: Option<Heaviest>,
     },
+    /// Nobody can weigh a step that would run, see `Wallet::hold`. `needs` has the data
+    /// that is known in it.
+    NoRoom { needs: u64, left: u64, step: String },
     /// For another reason than too little data.
     Wallet(Refused),
     /// The user stopped it before it began.
@@ -160,13 +159,18 @@ impl<'a> Payer<'a> {
             steps: &bill.steps,
             on_sample: false,
         };
-        let keep = keep(self.wallet, bill.per_gb).map_err(Refusal::Wallet)?;
-        let keep_now = match bill.price.by_time.is_empty() {
-            true => 0,
-            false => keep,
-        };
-        let id = self.wallet.take_and_keep(&work, bill.price.data, keep_now);
-        let id = id.map_err(|refused| bill.refusal(refused))?;
+        let room = bill.per_gb.map(room);
+        let needs_room = room.filter(|_| !bill.price.by_time.is_empty());
+        let taken = self
+            .wallet
+            .take_and_hold(&work, bill.price.data, needs_room);
+        let (id, held) = taken.map_err(|refused| bill.refusal(refused))?;
+        // Without room, a program whose weight is known can still start. Then it has to
+        // keep to that.
+        let held = held.or_else(|| {
+            let room = room.filter(|_| bill.has_programs)?;
+            self.wallet.hold(&id, room).ok()
+        });
 
         // The run gets a switch of its own, because the wallet can end it as well
         // as the user. Whoever is first is the reason.
@@ -175,13 +179,16 @@ impl<'a> Payer<'a> {
         let mut meter = Meter::new(self.wallet, &id, self.since);
         let too_late = meter.pay().err().and_then(end);
 
+        let (wake, woken) = mpsc::channel();
         let extra = Extra {
             wallet: self.wallet,
             run: &id,
             end: &end,
             known: bill.known(),
-            keep,
-            taken: Mutex::default(),
+            room,
+            taken: Mutex::new(Beyond::holding(held)),
+            paying: Mutex::default(),
+            wake: Mutex::new(Some(wake)),
         };
         let toll = Toll {
             project: context.project,
@@ -194,6 +201,7 @@ impl<'a> Payer<'a> {
             extra: &extra,
             open: bill.open(),
             per_gb: bill.per_gb,
+            sure: Mutex::default(),
         };
         let own = Context {
             engine: &toll,
@@ -203,6 +211,10 @@ impl<'a> Payer<'a> {
         let mut started = BTreeSet::new();
         let (send, changes) = mpsc::channel();
         let (report, ended_by) = thread::scope(|scope| {
+            let extra = &extra;
+            scope.spawn(move || extra.pay_all(woken));
+            // Also after a mistake of ours, or that thread would wait for ever.
+            let closes = Closes(extra);
             let payer = scope.spawn(move || meter.follow(&changes).err().and_then(end));
             let mut running = BTreeSet::new();
             let report = flow::run(&own, plan, ledger, |event| {
@@ -224,6 +236,7 @@ impl<'a> Payer<'a> {
             });
             // Nothing runs any more. This lets the other thread end.
             drop(send);
+            drop(closes);
             let ended_by = payer.join();
             (
                 report,
@@ -235,28 +248,34 @@ impl<'a> Payer<'a> {
         let taken = toll.paid.into_inner();
         let Taken { price, refused, .. } = taken.unwrap_or_else(PoisonError::into_inner);
         let beyond = extra.taken.into_inner();
+        let beyond = beyond.unwrap_or_else(PoisonError::into_inner);
+        let held = beyond.held();
         let Beyond {
             steps,
             paid: on_the_way,
             refused: at,
             ..
-        } = beyond.unwrap_or_else(PoisonError::into_inner);
+        } = beyond;
         let (ended_at, refused) = refused.or(at).unzip();
         // It can also have come too late to end anything.
         let ended_by = too_late.or(ended_by).or(refused);
         let ended_by = ended_by.filter(|_| !is_complete);
-        let is_data = matches!(ended_by, Some(Refused::NoData { .. } | Refused::DataUsedUp));
+        let is_data = matches!(
+            ended_by,
+            Some(Refused::NoData { .. } | Refused::NoRoom { .. } | Refused::DataUsedUp)
+        );
         let ended_at = ended_at.filter(|_| is_data);
         let (outcome, message) = outcome(&report, ended_by.as_ref(), ended_at.as_deref());
         let used = bill.used(context.project, context.data, &started, &report, &steps);
         let used = used.saturating_add(price.data);
-        let noted = self.wallet.finish(&id, outcome, &message, Some(used));
+        let wallet = self.wallet;
+        let noted = wallet.finish_and_release(&id, outcome, &message, Some(used), held);
         let used = match noted {
             Ok(()) => used,
             // The end did not take anything any more.
             Err(_) => {
                 let taken = bill.price.data.saturating_add(price.data);
-                taken.saturating_add(on_the_way)
+                taken.saturating_add(on_the_way).saturating_add(held)
             }
         };
         Ok(Paid {
@@ -330,10 +349,15 @@ impl<'a> Payer<'a> {
             by_time: by_time.collect(),
         };
         let late = late(project, &found, &now);
-        // Without it, a run would measure nothing and not say so.
-        let per_gb = match ledger.computer().filter(|_| !now.runs.is_empty()) {
-            Some(computer) => Some(computer.per_gb()?),
-            None => None,
+        let is_program = |node: &Node| matches!(node.kind, Kind::Command(_));
+        let mut nodes = project.nodes.iter().filter(|node| plan.has(&node.name));
+        let has_programs = nodes.any(is_program);
+        let is_open = has_programs || !late.is_empty() || !open(&found).is_empty();
+        let computer = ledger.computer().filter(|_| !now.runs.is_empty());
+        let per_gb = match computer.map(Computer::per_gb) {
+            // Without it, a run would measure nothing and not say so.
+            Some(Err(error)) if is_open => return Err(error),
+            per_gb => per_gb.and_then(Result::ok),
         };
         Ok(Bill {
             price,
@@ -342,6 +366,7 @@ impl<'a> Payer<'a> {
             steps,
             late,
             per_gb,
+            has_programs,
             found,
         })
     }
@@ -366,6 +391,7 @@ struct Bill<'p> {
     late: BTreeMap<String, f64>,
     /// How long this computer needs for 1 GB, if anything runs.
     per_gb: Option<Duration>,
+    has_programs: bool,
     found: Preflight<'p>,
 }
 
@@ -408,6 +434,11 @@ impl Bill<'_> {
                 left,
                 heaviest: self.heaviest.clone(),
             },
+            Refused::NoRoom { needs, left } => {
+                let step = self.price.by_time.first().map(|(step, _)| step.clone());
+                let step = step.unwrap_or_default();
+                Refusal::NoRoom { needs, left, step }
+            }
             other => Refusal::Wallet(other),
         }
     }
@@ -465,16 +496,6 @@ impl Bill<'_> {
         }
         bytes(expected.max(self.weight) + more.values().sum::<f64>())
     }
-}
-
-/// How much of the wallet has to stay there while something runs that nobody could weigh:
-/// the work that this computer can do while nobody looks. `per_gb` is how long it needs for
-/// 1 GB, if that is known.
-pub(crate) fn keep(wallet: &Wallet, per_gb: Option<Duration>) -> Result<u64, Refused> {
-    let processors = thread::available_parallelism().map_or(1, usize::from);
-    let processors = u32::try_from(processors).unwrap_or(u32::MAX);
-    let blind = BLIND.saturating_mul(processors);
-    wallet.reserve(per_gb.map_or(0, |per_gb| bytes(preflight::work(blind, per_gb))))
 }
 
 /// Upwards, and what makes no sense is more than any wallet has.
@@ -600,6 +621,13 @@ fn outcome(
                 format!(
                     "too little data was left in the wallet for `{step}`: it needs {}, and {} were there",
                     in_words(*needs),
+                    in_words(*left)
+                )
+            }
+            Refused::NoRoom { left, .. } => {
+                let step = ended_at.unwrap_or_default();
+                format!(
+                    "too little data was left in the wallet for `{step}`: nobody could weigh it, and {} were there",
                     in_words(*left)
                 )
             }
