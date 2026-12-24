@@ -1970,7 +1970,10 @@ mod in_a_terminal {
         let (code, screen, _) = answering(&mut command, &[("Take it? [y/N/some]", "y\n")]);
         locked(0o700);
         assert_eq!(code, Some(1), "{screen}");
-        assert!(screen.contains("Your files are as before"), "{screen}");
+        assert!(
+            screen.contains("nothing was changed: could not write"),
+            "{screen}"
+        );
         assert_eq!(in_project(&demo, "a/by_zone.sql"), BY_ZONE);
         assert_eq!(in_project(&demo, "nodes/dearest.sql"), DEAREST);
         assert!(!before(&demo).exists());

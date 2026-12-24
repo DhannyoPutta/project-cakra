@@ -751,6 +751,16 @@ impl Merged {
     /// before are. If one cannot be changed, all are put back. `interrupted` finds out if
     /// the computer went off in the middle.
     pub fn take(&self, own: &Project, name: &str) -> Result<(Vec<String>, PathBuf), String> {
+        self.take_after(own, name, |_| ())
+    }
+
+    /// The same. `before_file` is called right before each file changes.
+    fn take_after(
+        &self,
+        own: &Project,
+        name: &str,
+        mut before_file: impl FnMut(usize),
+    ) -> Result<(Vec<String>, PathBuf), String> {
         let problem = |error: io::Error| format!("nothing was changed: {error}");
         let store = Store::new(&own.folder);
         let _alone = store.alone().map_err(problem)?.ok_or(
@@ -758,7 +768,8 @@ impl Merged {
         )?;
         let mut places = Vec::new();
         for edit in &self.edits {
-            places.push(self.place(own, edit)?);
+            let place = self.place(own, edit);
+            places.push(place.map_err(|why| format!("nothing was changed: {why}"))?);
         }
         // Everything that needs room on the disk comes first, also what is needed to go
         // back.
@@ -802,30 +813,43 @@ impl Merged {
             }
         };
 
-        let change = |number: usize, to: &Path| {
-            if let Some(folder) = to.parent() {
-                fs::create_dir_all(folder)?;
+        let change = |number: usize| {
+            let edit = &self.edits[number];
+            let place = &places[number];
+            let folder = place.parent().map_or(Ok(()), fs::create_dir_all);
+            let problem =
+                |error: io::Error| format!("could not write `{}`: {error}", visible(&edit.path));
+            folder.map_err(problem)?;
+            // All that came before took a while, and the user can have saved something.
+            if self.place(own, edit)? != *place {
+                return Err(format!(
+                    "`{}` leads somewhere else now",
+                    visible(&edit.path)
+                ));
             }
-            fs::rename(new(number), to)
+            moved::rename(&new(number), place).map_err(problem)
         };
-        for (number, (edit, place)) in self.edits.iter().zip(&places).enumerate() {
-            let Err(error) = change(number, place) else {
+        for number in 0..self.edits.len() {
+            before_file(number);
+            let Err(what) = change(number) else {
                 continue;
             };
             let undone = (0..number).rev().map(|number| {
-                let place = &places[number];
-                match &self.edits[number].before {
-                    Some(_) => fs::rename(old(number), place),
+                let (edit, place) = (&self.edits[number], &places[number]);
+                // What the user saved there since then is theirs.
+                let is_ours = if_exists(fs::read(place))?.is_some_and(|now| now == edit.now);
+                match &edit.before {
+                    _ if !is_ours => Ok(()),
+                    Some(_) => moved::rename(&old(number), place),
                     None => store::remove(place),
                 }
             });
             let undone = undone.collect::<io::Result<Vec<()>>>();
-            let what = format!("could not write `{}`: {error}", visible(&edit.path));
             return Err(match undone {
                 Ok(_) => {
                     let _ = store::remove(&note);
                     let _ = store::remove(&before);
-                    format!("{what}. Your files are as before")
+                    format!("nothing was changed: {what}")
                 }
                 Err(_) => format!(
                     "{what}. Some files are changed; your versions from before are in {}",
@@ -842,10 +866,11 @@ impl Merged {
         Ok((names.collect(), before))
     }
 
-    /// Where a file of the user really is. It has to be as it was shown.
+    /// Where a file of the user really is, or why it cannot change. It has to be as it was
+    /// shown.
     fn place(&self, own: &Project, edit: &Edit) -> Result<PathBuf, String> {
         let shown = visible(&edit.path);
-        let refuse = |why: &str| format!("nothing was changed: `{shown}` {why}");
+        let refuse = |why: &str| format!("`{shown}` {why}");
         let parts = files::inside(&edit.path).map_err(|why| refuse(&why))?;
         if parts[0].eq_ignore_ascii_case(ROOT) {
             return Err(refuse("belongs to Cakrawala"));
@@ -885,4 +910,84 @@ fn write_new(path: &Path, content: &[u8]) -> io::Result<()> {
     let mut file = fs::File::create_new(path)?;
     file.write_all(content)?;
     file.sync_all()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::project;
+
+    const OWN: &str = "[project]\nname = \"x\"\nformat = 1\n\n[nodes.a]\ncode = \"a.sql\"\n";
+
+    fn edit(path: &str, before: Option<&str>, now: &str) -> Edit {
+        Edit {
+            path: path.to_owned(),
+            before: before.map(|text| text.as_bytes().to_vec()),
+            now: now.as_bytes().to_vec(),
+            could_start: None,
+            starts: None,
+        }
+    }
+
+    /// Copying takes a while if there are many files.
+    #[test]
+    fn what_the_user_saves_while_a_proposal_is_taken_stays() {
+        let folder = tempfile::tempdir().expect("folder");
+        let home = tempfile::tempdir().expect("folder");
+        let write = |name: &str, text: &str| {
+            fs::write(folder.path().join(name), text).expect("write");
+        };
+        let read = |name: &str| fs::read_to_string(folder.path().join(name)).ok();
+        let merged = || {
+            let own = project::load(folder.path()).expect("valid");
+            let merged = Merged {
+                _folder: tempfile::tempdir().expect("folder"),
+                home: home.path().to_owned(),
+                others: Vec::new(),
+                stay: Vec::new(),
+                id: String::new(),
+                there: Side::read(&own).expect("read"),
+                taken: BTreeSet::new(),
+                edits: vec![
+                    edit("a.sql", Some("SELECT 1"), "SELECT 2"),
+                    edit("b.txt", None, "new"),
+                    edit("c.txt", Some("c"), "other"),
+                ],
+                project: project::load(folder.path()).expect("valid"),
+            };
+            (own, merged)
+        };
+        // Which file is about to change, what the user saves then, and what is there after.
+        for (at, name, expected) in [
+            (0, "a.sql", ["mine", "", "c"]),
+            (1, "b.txt", ["SELECT 1", "mine", "c"]),
+            (2, "c.txt", ["SELECT 1", "", "mine"]),
+            // One that is changed already.
+            (2, "a.sql", ["mine", "", "c"]),
+        ] {
+            write(FILE, OWN);
+            write("a.sql", "SELECT 1");
+            write("c.txt", "c");
+            let _ = fs::remove_file(folder.path().join("b.txt"));
+            let (own, merged) = merged();
+            let done = merged.take_after(&own, "faster", |number| {
+                if number == at {
+                    write(name, "mine");
+                    if name == "a.sql" {
+                        write("c.txt", "c, saved too");
+                    }
+                }
+            });
+            let why = done.expect_err("something changed");
+            assert!(why.starts_with("nothing was changed: `"), "{why}");
+            assert!(why.contains("changed in the meantime"), "{why}");
+            let mut expected = expected.map(str::to_owned);
+            if name == "a.sql" {
+                expected[2] = "c, saved too".to_owned();
+            }
+            let found = ["a.sql", "b.txt", "c.txt"].map(|name| read(name).unwrap_or_default());
+            assert_eq!(found, expected, "{at} {name}");
+            assert_eq!(interrupted(home.path(), folder.path()).expect("read"), []);
+        }
+    }
 }
