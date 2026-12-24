@@ -10,10 +10,9 @@ use std::time::{Duration, Instant};
 
 use duckdb::Connection;
 
-use super::TOO_LONG;
 use super::look::{self, File, Files, Known, Learned, Table};
 use super::weigh;
-use crate::complexity::Work;
+use super::{TOO_LONG, Weighed};
 use crate::run::{Failure, Source, Step};
 
 /// Enough for a plan as deep as DuckDB makes it.
@@ -28,7 +27,7 @@ const THREADS: (usize, usize) = (2, 8);
 const PATIENCE: Duration = Duration::from_secs(10);
 
 /// Gets the answer for each step, with its position.
-pub(super) type Tell<'a> = &'a (dyn Fn(usize, Result<Work, Failure>) + Sync);
+pub(super) type Tell<'a> = &'a (dyn Fn(usize, Result<Weighed, Failure>) + Sync);
 
 /// Answers for each step, in any order. They come in run order, and an input
 /// can be the result of an earlier one, which is then an estimate too.
@@ -214,16 +213,16 @@ impl<'a> Crew<'a> {
         self.changed.notify_all();
     }
 
-    fn answer(&self, state: &mut State, step: usize, found: Result<(Work, Table), Failure>) {
+    fn answer(&self, state: &mut State, step: usize, found: Result<(Weighed, Table), Failure>) {
         state.running.remove(&step);
         // It can have been given up already.
         if state.results[step].is_none() {
-            let (work, table) = match found {
-                Ok((work, table)) => (Ok(work), Ok(Arc::new(table))),
+            let (weighed, table) = match found {
+                Ok((weighed, table)) => (Ok(weighed), Ok(Arc::new(table))),
                 Err(failure) => (Err(failure.clone()), Err(failure)),
             };
             state.results[step] = Some(table);
-            (self.tell)(step, work);
+            (self.tell)(step, weighed);
         }
     }
 

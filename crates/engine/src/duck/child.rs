@@ -10,7 +10,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::{Answer, Line, Reply, Request, TOO_LONG};
+use super::{Answer, Line, Reply, Request, TOO_LONG, Weighed};
 use crate::complexity::Work;
 use crate::disk::Scale;
 use crate::limits::{Limit, Over};
@@ -135,6 +135,56 @@ impl Duck {
             _ => failure,
         })
     }
+
+    /// Like `weigh`, and also says which columns each step reads and gives. A mistake
+    /// in the SQL comes with its place.
+    pub fn weigh_and_describe(
+        &self,
+        steps: &[Step],
+        stop: &AtomicBool,
+    ) -> Vec<Result<Weighed, Failure>> {
+        let mut all: Vec<Option<Result<Weighed, Failure>>> = vec![None; steps.len()];
+        let mut one_by_one = false;
+        for _ in 0..MOST_ATTEMPTS {
+            // Those that failed have an answer already. The others are needed
+            // again, because later ones read them.
+            let failed = |place: &Option<_>| matches!(place, Some(Err(_)));
+            let asked: Vec<usize> = (0..steps.len())
+                .filter(|step| !failed(&all[*step]))
+                .collect();
+            let request = Request::Weigh {
+                steps: asked.iter().map(|step| steps[*step].clone()).collect(),
+                one_by_one,
+            };
+            let mut said_why = false;
+            let ended = self.ask(&request, stop, &mut |position, reply| {
+                said_why = reply.as_ref().is_err_and(|why| why.message == TOO_LONG);
+                let weighed = reply.and_then(|text| {
+                    let weighed = serde_json::from_str(&text.unwrap_or_default());
+                    weighed.map_err(|error| Failure::new(format!("DuckDB gave no answer: {error}")))
+                });
+                if let Some(step) = asked.get(position) {
+                    all[*step] = Some(weighed);
+                }
+            });
+            let Some(first) = all.iter().position(Option::is_none) else {
+                break;
+            };
+            if stop.load(Ordering::Relaxed) {
+                break;
+            }
+            // It ended because of a step that takes too long, or because of one
+            // of those it worked on. Which one shows when they take turns.
+            if !said_why && one_by_one {
+                all[first] = Some(Err(ended));
+            }
+            one_by_one |= !said_why;
+        }
+        let missing = || Err(Failure::new("DuckDB ended too often to find out"));
+        all.into_iter()
+            .map(|weighed| weighed.unwrap_or_else(missing))
+            .collect()
+    }
 }
 
 impl Engine for Duck {
@@ -200,46 +250,9 @@ impl Engine for Duck {
     }
 
     fn weigh(&self, steps: &[Step], stop: &AtomicBool) -> Vec<Result<Work, Failure>> {
-        let mut all: Vec<Option<Result<Work, Failure>>> = vec![None; steps.len()];
-        let mut one_by_one = false;
-        for _ in 0..MOST_ATTEMPTS {
-            // Those that failed have an answer already. The others are needed
-            // again, because later ones read them.
-            let failed = |place: &Option<_>| matches!(place, Some(Err(_)));
-            let asked: Vec<usize> = (0..steps.len())
-                .filter(|step| !failed(&all[*step]))
-                .collect();
-            let request = Request::Weigh {
-                steps: asked.iter().map(|step| steps[*step].clone()).collect(),
-                one_by_one,
-            };
-            let mut said_why = false;
-            let ended = self.ask(&request, stop, &mut |position, reply| {
-                said_why = reply.as_ref().is_err_and(|why| why.message == TOO_LONG);
-                let work = reply.and_then(|text| {
-                    let work = serde_json::from_str(&text.unwrap_or_default());
-                    work.map_err(|error| Failure::new(format!("DuckDB gave no answer: {error}")))
-                });
-                if let Some(step) = asked.get(position) {
-                    all[*step] = Some(work);
-                }
-            });
-            let Some(first) = all.iter().position(Option::is_none) else {
-                break;
-            };
-            if stop.load(Ordering::Relaxed) {
-                break;
-            }
-            // It ended because of a step that takes too long, or because of one
-            // of those it worked on. Which one shows when they take turns.
-            if !said_why && one_by_one {
-                all[first] = Some(Err(ended));
-            }
-            one_by_one |= !said_why;
-        }
-        let missing = || Err(Failure::new("DuckDB ended too often to find out"));
-        all.into_iter()
-            .map(|work| work.unwrap_or_else(missing))
+        let weighed = self.weigh_and_describe(steps, stop).into_iter();
+        weighed
+            .map(|weighed| weighed.map(|weighed| weighed.work))
             .collect()
     }
 }
@@ -455,7 +468,18 @@ mod tests {
     #[test]
     fn a_crash_costs_only_the_step_that_caused_it() {
         let folder = tempfile::tempdir().expect("folder");
-        let work = serde_json::to_string(&Work::default()).expect("text");
+        use super::super::Shape;
+        use crate::complexity::Basis;
+        let nothing = Weighed {
+            work: Work::default(),
+            inputs: Vec::new(),
+            gives: Shape {
+                columns: Vec::new(),
+                rows: 0.0,
+                basis: Basis::Counted,
+            },
+        };
+        let work = serde_json::to_string(&nothing).expect("text");
         let answer = |job| {
             let reply = Ok(Some(work.clone()));
             text(&Line::Ended(Answer { job, reply }))

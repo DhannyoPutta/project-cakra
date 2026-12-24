@@ -1379,3 +1379,30 @@ fn not_finding_the_approvals_does_not_stop_it() {
     let shown = String::from_utf8_lossy(&ended.stdout);
     assert!(shown.contains("Light"), "{shown}{ended:?}");
 }
+
+#[test]
+fn weighing_also_says_which_columns_there_are_and_where_a_mistake_is() {
+    let (_folder, tables) = tables();
+    let steps = [
+        step("one", "SELECT a, x * 2 AS y FROM u", &tables[1..]),
+        step(
+            "two",
+            "SELECT y,\n  é.z\nFROM one AS é",
+            &[("one", Source::Step("one".to_owned()))],
+        ),
+    ];
+    let mut found = duck().weigh_and_describe(&steps, &KEEP_GOING).into_iter();
+    let one = found.next().expect("an answer").expect("no mistake");
+    let columns = |all: &[(String, String)]| {
+        let all = all.iter().map(|(name, kind)| format!("{name} {kind}"));
+        all.collect::<Vec<_>>().join(", ")
+    };
+    assert_eq!(columns(&one.gives.columns), "a BIGINT, y DOUBLE");
+    let (name, input) = &one.inputs[0];
+    assert_eq!((&name[..], input.rows), ("u", 5000.0));
+    assert_eq!(columns(&input.columns), "a BIGINT, x DOUBLE");
+    let two = found.next().expect("an answer").expect_err("a mistake");
+    // The second line begins at byte 10.
+    let offset = two.offset.expect("a place");
+    assert!((10..18).contains(&offset), "{offset}: {}", two.message);
+}

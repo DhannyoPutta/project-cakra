@@ -17,7 +17,7 @@ use super::cost;
 use super::guess::{Words, find};
 use super::look::{self, Column, Known, Learned, Table};
 use super::plan::{self, Input, STAND_IN, Scan};
-use super::worker;
+use super::{Shape, Weighed, worker};
 use crate::complexity::{Amount, Basis, Growth, Kind, Part, Work};
 use crate::run::{Failure, Step};
 
@@ -51,7 +51,7 @@ pub(super) fn one(
     index: usize,
     inputs: Vec<Known>,
     learned: &Learned,
-) -> Result<(Work, Table), Failure> {
+) -> Result<(Weighed, Table), Failure> {
     let mut tables = inputs.into_iter().collect::<Result<Vec<_>, _>>()?;
     let empty = format!("\"empty {index}\"");
     let stand = format!("\"weigh {index}\"");
@@ -111,7 +111,27 @@ pub(super) fn one(
     });
     let inputs: Vec<Input<'_>> = inputs.collect();
     let words = words.with(looker);
-    Ok(judge(&scans, &needed, &inputs, &stand, columns, &words))
+    let (work, gives) = judge(&scans, &needed, &inputs, &stand, columns, &words);
+    let named = step.inputs.iter().zip(&tables);
+    let weighed = Weighed {
+        work,
+        inputs: named
+            .map(|(input, table)| (input.name.clone(), shape(table)))
+            .collect(),
+        gives: shape(&gives),
+    };
+    Ok((weighed, gives))
+}
+
+fn shape(table: &Table) -> Shape {
+    let columns = table.columns.iter();
+    Shape {
+        columns: columns
+            .map(|column| (column.name.clone(), column.kind.clone()))
+            .collect(),
+        rows: table.rows,
+        basis: table.basis,
+    }
 }
 
 /// The columns that a query gives, and DuckDB's plan for it.

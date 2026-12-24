@@ -18,11 +18,31 @@ pub use child::Duck;
 
 use serde::{Deserialize, Serialize};
 
+use crate::complexity::{Basis, Work};
 use crate::recipe::is_remote;
 use crate::run::{Failure, Job, JobInput, Source, Step};
 
 /// Why a step has no estimate when it took too long to find one.
 const TOO_LONG: &str = "it takes too long to find out what this does";
+
+/// A table that nobody has read as a whole.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Shape {
+    /// The name and the type of each column.
+    pub columns: Vec<(String, String)>,
+    pub rows: f64,
+    /// Where the number of rows comes from.
+    pub basis: Basis,
+}
+
+/// What weighing finds out about a step.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Weighed {
+    pub work: Work,
+    /// Each input, by the name that the step has for it.
+    pub inputs: Vec<(String, Shape)>,
+    pub gives: Shape,
+}
 
 /// What the engine asks of a worker: one line of JSON on its standard input.
 #[derive(Serialize, Deserialize)]
@@ -62,7 +82,7 @@ fn is_on_web(input: &JobInput) -> bool {
     }
 }
 
-/// The worker's answer: a version for `RemoteVersion`, and `Work` as JSON for
+/// The worker's answer: a version for `RemoteVersion`, and `Weighed` as JSON for
 /// `Weigh`. `Run` answers with `None`.
 type Reply = Result<Option<String>, Failure>;
 

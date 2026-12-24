@@ -45,13 +45,15 @@ pub fn main() -> ExitCode {
     match request {
         Request::Run(jobs) => run(&jobs),
         Request::RemoteVersion(address) => tell(0, remote_version(&address)),
-        Request::Weigh { steps, one_by_one } => crew::weigh(&steps, one_by_one, &|step, work| {
-            let text = work.and_then(|work| {
-                let text = serde_json::to_string(&work);
-                text.map_err(|error| Failure::new(error.to_string()))
-            });
-            tell(step, text.map(Some));
-        }),
+        Request::Weigh { steps, one_by_one } => {
+            crew::weigh(&steps, one_by_one, &|step, weighed| {
+                let text = weighed.and_then(|weighed| {
+                    let text = serde_json::to_string(&weighed);
+                    text.map_err(|error| Failure::new(error.to_string()))
+                });
+                tell(step, text.map(Some));
+            })
+        }
     }
     ExitCode::SUCCESS
 }
