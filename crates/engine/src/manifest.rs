@@ -101,6 +101,9 @@ pub struct Remote {
     pub save: bool,
 }
 
+/// How far a clock may be set back without a reason to doubt it.
+const CORRECTED: Duration = Duration::from_secs(60);
+
 impl Reuse {
     /// Until when a result that was saved then is good, if that ends.
     pub fn until(self, made: SystemTime) -> Option<SystemTime> {
@@ -115,10 +118,12 @@ impl Reuse {
         match self {
             Self::Never => false,
             Self::Always => true,
-            // One from the future came with a wrong clock.
-            Self::For(time) => made
-                .and_then(|made| made.elapsed().ok())
-                .is_some_and(|age| age < time),
+            // One from the future came with a wrong clock. But clocks are corrected, and
+            // then the last answer can be a little ahead.
+            Self::For(time) => made.is_some_and(|made| match made.elapsed() {
+                Ok(age) => age < time,
+                Err(ahead) => ahead.duration() < CORRECTED,
+            }),
         }
     }
 }
@@ -1180,6 +1185,9 @@ mod tests {
         assert!(!day.allows(None));
         let later = SystemTime::now().checked_add(Duration::from_secs(1_000));
         assert!(!day.allows(later));
+        // Clocks are set back a little all the time.
+        let soon = SystemTime::now().checked_add(Duration::from_secs(5));
+        assert!(day.allows(soon));
         assert!(!Reuse::Never.allows(ago(0)));
         assert!(Reuse::Always.allows(None));
     }
