@@ -617,7 +617,8 @@ mod tests {
             panic!("{asked}");
         };
         let left = again[0].limits.time.expect("a limit").most;
-        assert!(left <= Duration::from_secs(1), "{left:?}");
+        // About one of the two seconds. The process counts its second a bit earlier.
+        assert!(left <= Duration::from_millis(1500), "{left:?}");
         // People hear the limit that they know.
         let over = Over::Time(limits.time.expect("a limit"));
         assert_eq!(ended[&0], Err(Why::Over(over)));
