@@ -696,6 +696,20 @@ fn a_file_of_the_user_in_the_place_of_a_folder_is_named() {
     mentions(&refused, "extra makes `nodes/sub`");
 }
 
+/// The names of the types can have values from the data, and the agent gets none.
+#[test]
+fn the_agent_hears_that_a_column_has_another_type() {
+    let demo = demo();
+    let text = "SELECT zone::ENUM('zone 4', 'zone 5') AS zone, trips::DOUBLE AS trips\nFROM (SELECT zone, count(*) AS trips FROM long_trips GROUP BY zone)\nWHERE zone IN ('zone 4', 'zone 5')\n";
+    let mut client = agent(&demo, &[("nodes/by_zone.sql", text)]);
+    let answer = propose(&mut client);
+    let expected = json!([
+        {"column": "zone", "before": "VARCHAR", "now": "ENUM"},
+        {"column": "trips", "before": "BIGINT", "now": "DOUBLE"},
+    ]);
+    assert_eq!(answer["results"][0]["other_types"], expected, "{answer}");
+}
+
 /// Without a key, a changed row is gone once and added once.
 #[test]
 fn never_more_rows_differ_than_there_are() {

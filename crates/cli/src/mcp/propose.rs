@@ -9,7 +9,7 @@ use cakrawala_engine::proposal::refusal::LONGEST;
 use cakrawala_engine::proposal::{End, NotCompared, OtherColumns};
 
 use super::answer::{Json, Map, cell, said, text};
-use super::tools::{Answered, Arguments, needs, open, own_project, problem};
+use super::tools::{Answered, Arguments, needs, open, own_project, problem, without_values};
 use crate::preflight::price;
 
 pub(super) fn propose(agent: &Arc<Agent>, asking: &Asking, mut arguments: Arguments) -> Answered {
@@ -96,6 +96,7 @@ fn one(end: &End) -> Map {
                 "gives_too",
                 table.columns_new.iter().map(|it| text(it)).collect(),
             )
+            .with_list("other_types", table.types.iter().map(other_type).collect())
             .with_some(
                 "note",
                 note(&[
@@ -135,6 +136,15 @@ fn one(end: &End) -> Map {
         Compared::Other => map.with("same", false),
         Compared::OtherKind => map.with("not_compared", said("it gives another kind of result")),
     }
+}
+
+/// A column that has another type.
+fn other_type((name, before, now): &(String, String, String)) -> Json {
+    Map::new()
+        .with("column", text(name))
+        .with("before", text(without_values(before)))
+        .with("now", text(without_values(now)))
+        .into()
 }
 
 const WRITTEN: &str = "the file with them is written in another way";
