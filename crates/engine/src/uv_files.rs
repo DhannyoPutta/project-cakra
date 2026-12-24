@@ -7,13 +7,14 @@ use std::fs;
 use std::path::Path;
 
 use tempfile::TempDir;
-use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, TableLike, Value, value};
+use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, TableLike, TomlError, Value, value};
 
 use crate::approval::visible;
+use crate::problem::line_at;
 use crate::python::{LOCK_FILE, PROJECT_FILE, same_group};
 use crate::sha256;
 use crate::store::if_exists;
-use crate::uv_places::{Places, unusual_server};
+use crate::uv_places::{Places, unusual_server, without_secrets};
 
 const SETTINGS_FILE: &str = "uv.toml";
 const VERSION_FILES: [&str; 2] = [".python-version", ".python-versions"];
@@ -278,8 +279,12 @@ fn no_table() -> String {
 
 /// uv may understand a file that we do not, so that is a mistake too.
 fn parse(name: &str, text: &str) -> Result<DocumentMut, String> {
-    text.parse()
-        .map_err(|error| format!("`{name}` has a mistake: {error}"))
+    text.parse().map_err(|error: TomlError| {
+        // The error itself shows the line, which can have a password.
+        let line = error.span().map_or(1, |span| line_at(text, span.start));
+        let message = error.message().trim();
+        format!("`{name}` has a mistake in line {line}: {message}")
+    })
 }
 
 fn check_project(file: &DocumentMut) -> Result<(), String> {
@@ -493,11 +498,12 @@ fn check_hash(wheel: &dyn TableLike, package: &str) -> Result<(), String> {
         return Ok(());
     }
     let place = text("url").or(text("path")).unwrap_or("a file");
-    let name = place.rsplit('/').next().unwrap_or(place);
+    let place = without_secrets(place);
+    let name = place.rsplit('/').next().unwrap_or(&place);
     Err(format!(
         "`{}` in `{LOCK_FILE}` has no `sha256` hash for `{}`, so nobody would notice if its content changed: run `uv lock` with an index that gives hashes, or put the file in a folder of the project, where it needs none",
         visible(package),
-        visible(name)
+        name
     ))
 }
 
@@ -572,7 +578,7 @@ fn check_version(text: &str, file: &str) -> Result<(), String> {
     match lines.find(|line| !is_version(line)) {
         Some(line) => Err(format!(
             "`{}` in `{file}` is not a version of Python, such as `3.12`; other kinds, such as PyPy, are not supported",
-            visible(line)
+            without_secrets(line)
         )),
         None => Ok(()),
     }
@@ -651,14 +657,14 @@ fn address(package: &str) -> Option<&str> {
 fn with_address(package: &str, file: &str) -> String {
     format!(
         "`{}` in `{file}` has an address of its own, and only packages from an index such as PyPI are supported: for an address, uv could start `git` outside the sandbox, with your own settings and keys. Name a released version instead, such as `thing==1.0`",
-        visible(package)
+        without_secrets(package)
     )
 }
 
 fn local(package: &str, file: &str) -> String {
     format!(
         "`{}` in `{file}` comes from a folder or file on this computer, which is not supported yet: uv would run its code outside the sandbox, and a change in it would go unnoticed",
-        visible(package)
+        without_secrets(package)
     )
 }
 

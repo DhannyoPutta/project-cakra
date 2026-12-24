@@ -436,6 +436,77 @@ fn settings_that_make_uv_run_code_are_refused() {
     }
 }
 
+/// Private packages often have a password in their address, and an error goes to a screen, a
+/// log and an agent.
+#[test]
+fn an_error_about_a_package_has_no_password_in_it() {
+    let needs = |package: &str| format!("{HEAD}dependencies = [\"{package}\"]\n");
+    let lock = |more: &str| format!("{LOCK}[[package]]\nname = \"thing\"\n{more}\n");
+    for (file, text, expected) in [
+        (
+            "pyproject.toml",
+            needs("thing @ https://sari:decoy-1234@git.example/x-1.0-py3-none-any.whl"),
+            "`thing @ https://git.example/x-1.0-py3-none-any.whl` in `pyproject.toml` has an address of its own",
+        ),
+        (
+            "pyproject.toml",
+            needs("thing@git+https://decoy-1234@git.example/x"),
+            "`thing@git+https://git.example/x` in",
+        ),
+        (
+            "pyproject.toml",
+            needs("thing @ https://git.example/x.whl?private_token=decoy-1234"),
+            "`thing @ https://git.example/x.whl` in",
+        ),
+        (
+            "pyproject.toml",
+            needs("https://sari:decoy-1234@git.example/x.whl"),
+            "`https://git.example/x.whl` in",
+        ),
+        (
+            "pyproject.toml",
+            needs("thing @ sari:decoy-1234@git.example/x"),
+            "`thing @git.example/x` in",
+        ),
+        (
+            "pyproject.toml",
+            format!(
+                "{}[[tool.uv.index]]\nurl = \"https://sari:decoy-1234@git.example\n",
+                needs("thing")
+            ),
+            "`pyproject.toml` has a mistake in line 7: ",
+        ),
+        (
+            "uv.toml",
+            "index-url = https://sari:decoy-1234@git.example\n".to_owned(),
+            "`uv.toml` has a mistake in line 1: ",
+        ),
+        (
+            "uv.lock",
+            lock("source = { registry = \"https://sari:decoy-1234@git.example"),
+            "`uv.lock` has a mistake in line ",
+        ),
+        (
+            "uv.lock",
+            lock(
+                "wheels = [{ url = \"https://sari:decoy-1234@git.example/x.whl?key=decoy-1234\" }]",
+            ),
+            "for `x.whl`",
+        ),
+        (
+            ".python-version",
+            "https://sari:decoy-1234@git.example/python\n".to_owned(),
+            "`https://git.example/python` in `.python-version`",
+        ),
+    ] {
+        let place = Place::new();
+        place.demo.write(file, &text);
+        let problem = place.run().expect_err(expected);
+        assert!(!problem.contains("decoy-1234"), "{problem}");
+        assert!(problem.contains(expected), "no {expected}: {problem}");
+    }
+}
+
 /// `uv` would start these outside the sandbox, with the user's keys.
 #[test]
 fn uv_starts_no_other_program_for_a_project() {

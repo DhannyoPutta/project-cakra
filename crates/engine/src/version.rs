@@ -19,6 +19,7 @@ use crate::python::{FOR_PYTHON, LOCK_FILE};
 use crate::recipe::{self, Recipe};
 use crate::store::ROOT;
 use crate::uv_files;
+use crate::uv_places::without_user;
 
 /// The most text to show of all files of a step together, in bytes. Nobody reads
 /// more, and `uses` can name a folder with anything in it.
@@ -407,14 +408,14 @@ fn packages(lock: &[u8], known: &BTreeMap<String, String>) -> Result<Vec<String>
             continue;
         }
         let is_other = |place: &&String| !USUAL.iter().any(|usual| place.starts_with(usual));
-        let others: BTreeSet<&str> = places
+        let others: BTreeSet<String> = places
             .iter()
             .filter(is_other)
-            .map(|it| server(it))
+            .map(|it| server(&without_user(it)).to_owned())
             .collect();
         let mut line = format!("{name} {}", text("version").unwrap_or_default());
         if !others.is_empty() {
-            let others: Vec<&str> = others.into_iter().collect();
+            let others: Vec<String> = others.into_iter().collect();
             line += &format!(" from {}", others.join(" and "));
         }
         all.push(visible(&line));
@@ -475,5 +476,13 @@ mod tests {
         assert_eq!(fs::read(&to).expect("read"), b"#!/bin/sh\n");
         let mode = |path| fs::metadata(path).expect("a file").permissions();
         assert_eq!(mode(&to), mode(&from));
+    }
+
+    #[test]
+    fn a_server_is_shown_without_a_password() {
+        let lock = "[[package]]\nname = \"thing\"\nversion = \"1\"\n\
+                    source = { registry = \"https://sari:decoy@one.example/simple\" }\n";
+        let shown = packages(lock.as_bytes(), &BTreeMap::new()).expect("valid");
+        assert_eq!(shown, ["thing 1 from one.example"]);
     }
 }

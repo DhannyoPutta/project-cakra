@@ -230,6 +230,17 @@ pub(crate) fn without_user(address: &str) -> String {
     format!("{}{}", &address[..start], &rest[server..])
 }
 
+/// What a package needs, such as `thing @ https://a:b@host/x?key=c`, for an error: without
+/// the login, and without what is behind `?`, which can be one too.
+pub(crate) fn without_secrets(package: &str) -> String {
+    let package = match package.split_once('@') {
+        Some((name, from)) if !name.contains("://") => format!("{name}@{}", without_user(from)),
+        _ => without_user(package),
+    };
+    let end = package.find('?').unwrap_or(package.len());
+    visible(&package[..end])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
