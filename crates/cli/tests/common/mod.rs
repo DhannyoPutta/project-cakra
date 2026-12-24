@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use cakrawala_engine::Problem;
 use cakrawala_engine::approval::{Approvals, Approved};
@@ -412,9 +412,12 @@ pub fn assert_no_process(folder: &Path) {
             .map(|process| std::fs::read_to_string(process.path().join("cmdline")))
     };
     // The one that waits for the end of Cakrawala needs a moment to see it.
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
     while let Some(process) = find() {
-        assert!(Instant::now() < deadline, "still running: {process:?}");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "still running: {process:?}"
+        );
         std::thread::sleep(Duration::from_millis(20));
     }
 }
