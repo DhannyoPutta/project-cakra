@@ -47,26 +47,29 @@ def main(job):
     check_files(project, job)
 
     arguments, paths = fill(run, job)
-    # A step works the same if nobody measures it.
-    if "began" in job:
-        note_start(job["began"])
+    began = note(job)
     returned = run(**arguments)
     save(returned, {name: to for name, to in job["gives"].items() if name not in paths})
+    note(job, began)
     # Again, because a function can import files too.
     check_files(project, job)
 
 
-def note_start(path):
-    """Starting Python and importing packages is not the work of the step."""
+def note(job, before=None):
+    """Starting and ending Python and importing packages is not the work of the step,
+    so this notes the time before and after it. Returns the note."""
     # Some packages start other programs, as matplotlib does to list the fonts. On
     # Windows, the time of those is not known here.
     others = os.times()
     worked = time.process_time() + others.children_user + others.children_system
-    try:
-        Path(path).write_text(f"{worked} {time.time()}", encoding="utf-8")
-    except OSError:
-        # Then nobody knows, and the step works all the same.
-        pass
+    text = f"{before} {worked}" if before else f"{worked} {time.time()}"
+    # A step works the same if nobody measures it.
+    if "began" in job:
+        try:
+            Path(job["began"]).write_text(text, encoding="utf-8")
+        except OSError:
+            pass
+    return text
 
 
 def ignore_compiled(project):

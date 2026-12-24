@@ -47,8 +47,8 @@ pub struct Measurement {
     pub took: Option<Duration>,
     /// What all its processes worked, added up.
     pub processor: Option<Duration>,
-    /// The part of `processor` before its own work began, such as starting
-    /// Python and loading packages.
+    /// The part of `processor` that is not its own work: starting Python, loading
+    /// packages, and ending both.
     pub starting: Option<Duration>,
     /// The most memory that all its processes had together, in bytes.
     pub memory: Option<u64>,

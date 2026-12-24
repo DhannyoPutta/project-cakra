@@ -61,15 +61,16 @@ fn count(tables: impl Iterator<Item = Option<Tally>>) -> Option<Counted> {
 /// What one run of a program used.
 pub(crate) struct Spent {
     usage: Usage,
-    /// The processor time before the user's own function began.
+    /// The processor time around the user's own function, before and after it.
     starting: Option<Duration>,
 }
 
 impl Spent {
     /// `began` is the note of a Python step. Starting Python and loading packages
-    /// takes a second or more, and says nothing about the step.
+    /// takes a second or more, and says nothing about the step. With many packages,
+    /// ending Python takes a while too.
     pub fn new(mut usage: Usage, began: Option<&Path>) -> Self {
-        let Some((worked, at)) = began.and_then(read) else {
+        let Some(Note { before, at, after }) = began.and_then(read) else {
             let starting = None;
             return Self { usage, starting };
         };
@@ -79,13 +80,27 @@ impl Spent {
         usage.took = usage.took.min(own.unwrap_or(usage.took));
         Self {
             usage,
-            starting: usage.processor.map(|all| all.min(worked)),
+            starting: usage.processor.map(|all| {
+                let ending = after.map_or(Duration::ZERO, |after| all.saturating_sub(after));
+                // What takes longer than loading everything is something that the step
+                // left running, and that is its work.
+                all.min(before.saturating_add(ending.min(before)))
+            }),
         }
     }
 }
 
-/// The processor time and the time of day, each in seconds.
-fn read(note: &Path) -> Option<(Duration, Duration)> {
+/// What a Python step writes down, as seconds with a space between them.
+struct Note {
+    /// The processor time before the user's own function began.
+    before: Duration,
+    /// The time of day then.
+    at: Duration,
+    /// The processor time after it, if it got that far.
+    after: Option<Duration>,
+}
+
+fn read(note: &Path) -> Option<Note> {
     // The step could have put a pipe there, and opening one waits forever.
     if !note.symlink_metadata().ok()?.is_file() {
         return None;
@@ -93,9 +108,13 @@ fn read(note: &Path) -> Option<(Duration, Duration)> {
     let mut text = String::new();
     let file = File::open(note).ok()?;
     file.take(100).read_to_string(&mut text).ok()?;
-    let (worked, at) = text.trim_end().split_once(' ')?;
     let seconds = |text: &str| Duration::try_from_secs_f64(text.parse().ok()?).ok();
-    Some((seconds(worked)?, seconds(at)?))
+    let mut parts = text.trim_end().split(' ').map(seconds);
+    Some(Note {
+        before: parts.next()??,
+        at: parts.next()??,
+        after: parts.next().flatten(),
+    })
 }
 
 impl Run<'_> {

@@ -131,6 +131,38 @@ fn starting_python_is_known_apart() {
     );
 }
 
+/// With many packages, Python takes a while to end. Whatever the step left running is
+/// its work all the same.
+#[test]
+fn ending_python_is_known_apart() {
+    let code = |loading: &str, ending: &str| {
+        format!(
+            "import atexit, time\n\
+             def work(seconds):\n\
+             \x20   end = time.process_time() + seconds\n\
+             \x20   while time.process_time() < end: pass\n\
+             work({loading})\n\
+             atexit.register(work, {ending})\n\
+             def run():\n\
+             \x20   return 1\n"
+        )
+    };
+    let own = |loading: &str, ending: &str| {
+        let demo = Demo::new(
+            "[nodes.x]\ncode = \"x.py\"\ngives = \"value\"\n",
+            &[
+                ("x.py", &code(loading, ending)),
+                ("pyproject.toml", include_str!("python/pyproject.toml")),
+                ("uv.lock", include_str!("python/uv.lock")),
+            ],
+        );
+        let found = only_one(&demo, "x");
+        seconds(found.processor) - seconds(found.starting)
+    };
+    let own = [own("1.5", "1"), own("0", "3")];
+    assert!(own[0] < 0.5 && own[1] > 1.0, "{own:?}");
+}
+
 /// Some packages start other programs while they load, as matplotlib does to list the
 /// fonts. Windows does not tell Python about the time of those.
 #[cfg(unix)]
