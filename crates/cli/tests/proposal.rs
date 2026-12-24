@@ -773,6 +773,18 @@ fn a_long_reason_has_a_mark_before_each_line() {
     assert!(said.iter().all(is_marked), "{said:?}");
 }
 
+/// Whoever keeps the screen in a file can copy code out of it.
+#[test]
+fn a_file_gets_long_lines_of_code_whole() {
+    let demo = demo();
+    let long = format!("-- {}\n{OTHER}", "long ".repeat(60));
+    let mut client = agent(&demo, &[("nodes/by_zone.sql", &long)]);
+    propose(&mut client);
+    let screen = shown(&demo);
+    let line = format!("+ -- {}", "long ".repeat(60));
+    assert!(screen.contains(line.trim_end()), "{screen}");
+}
+
 #[test]
 fn other_data_since_then_is_said() {
     let demo = demo();

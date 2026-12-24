@@ -22,7 +22,7 @@ use console::{Alignment, measure_text_width, pad_str};
 
 use crate::preflight::{before_a_run, grade_of};
 use crate::show::{To, count, number, plain, size, when};
-use crate::{approve, ask, diff, engine, own_program, progress, wallet};
+use crate::{approve, ask, diff, engine, own_program, progress, show, wallet};
 
 const TO: To = To::Errors;
 
@@ -325,6 +325,7 @@ pub fn show(folder: &Path, own: &Project, name: &str, is_half: bool) -> Result<S
     let is_seen = std::io::stdout().is_terminal();
     if !is_seen {
         console::set_colors_enabled_stderr(false);
+        show::never_break_lines();
     }
     let proposal = find(own, name)?.ok_or_else(|| no_such(folder, name))?;
     let against = proposal.against(own).map_err(|why| not_now(&why))?;

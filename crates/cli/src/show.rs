@@ -4,6 +4,7 @@ use std::fmt::Display;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use cakrawala_engine::Problem;
@@ -60,6 +61,9 @@ impl To {
 
     /// How many characters fit in a line.
     pub fn width(self) -> usize {
+        if IS_ENDLESS.load(Ordering::Relaxed) {
+            return usize::MAX;
+        }
         let term = match self {
             Self::Output => Term::stdout(),
             Self::Errors => Term::stderr(),
@@ -401,6 +405,14 @@ pub fn plain(text: &impl Display) -> String {
     let text = text.to_string();
     let lines: Vec<String> = text.lines().map(visible).collect();
     lines.join("\n")
+}
+
+/// Whoever copies code out of a file wants its lines whole.
+static IS_ENDLESS: AtomicBool = AtomicBool::new(false);
+
+/// From here on, lines are as long as they are.
+pub fn never_break_lines() {
+    IS_ENDLESS.store(true, Ordering::Relaxed);
 }
 
 /// Prints a text that can be long. Whoever reads it through a pipe can stop at any time.
