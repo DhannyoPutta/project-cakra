@@ -131,6 +131,32 @@ fn starting_python_is_known_apart() {
     );
 }
 
+/// Some packages start other programs while they load, as matplotlib does to list the
+/// fonts. Windows does not tell Python about the time of those.
+#[cfg(unix)]
+#[test]
+fn programs_that_a_package_starts_while_it_loads_are_known_apart() {
+    let demo = Demo::new(
+        "[nodes.x]\ncode = \"x.py\"\ngives = \"value\"\n",
+        &[
+            (
+                "x.py",
+                "import subprocess, sys\n\
+                 work = 'import time\\nwhile time.process_time() < 1: pass'\n\
+                 subprocess.run([sys.executable, '-c', work], check=True)\n\
+                 def run():\n\
+                 \x20   return 1\n",
+            ),
+            ("pyproject.toml", include_str!("python/pyproject.toml")),
+            ("uv.lock", include_str!("python/uv.lock")),
+        ],
+    );
+    let found = only_one(&demo, "x");
+    assert!(seconds(found.starting) >= 1.0, "{found:?}");
+    let own = seconds(found.processor) - seconds(found.starting);
+    assert!(own < 0.5, "{found:?}");
+}
+
 /// Of the other files nothing is known, because they did not run.
 #[test]
 fn each_file_is_measured_by_itself() {

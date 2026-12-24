@@ -8,6 +8,7 @@ import importlib.machinery
 import importlib.util
 import inspect
 import json
+import os
 import shutil
 import sys
 import time
@@ -57,8 +58,12 @@ def main(job):
 
 def note_start(path):
     """Starting Python and importing packages is not the work of the step."""
+    # Some packages start other programs, as matplotlib does to list the fonts. On
+    # Windows, the time of those is not known here.
+    others = os.times()
+    worked = time.process_time() + others.children_user + others.children_system
     try:
-        Path(path).write_text(f"{time.process_time()} {time.time()}", encoding="utf-8")
+        Path(path).write_text(f"{worked} {time.time()}", encoding="utf-8")
     except OSError:
         # Then nobody knows, and the step works all the same.
         pass
