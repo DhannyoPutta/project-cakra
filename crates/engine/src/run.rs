@@ -1159,6 +1159,8 @@ impl Given {
 
 /// More bytes than anyone needs for `yes` or `no`.
 const LONGEST_ANSWER: u64 = 1000;
+/// How many letters of a wrong answer to show.
+const LONGEST_SHOWN: usize = 100;
 
 /// Makes sure that a program answered, and leaves only the word in the file.
 fn settle_answer(path: &Path) -> Result<(), String> {
@@ -1177,7 +1179,10 @@ fn settle_answer(path: &Path) -> Result<(), String> {
             None => "a lot of empty space".to_owned(),
             Some(line) => match line.split_whitespace().next().and_then(Answer::parse) {
                 Some(answer) => format!("more than the word `{answer}`"),
-                None => format!("`{}`", visible(&program::without_passwords(line))),
+                None => match start_of_answer(&start, is_whole) {
+                    shown if shown.is_empty() => "a long text".to_owned(),
+                    shown => format!("`{}`", visible(&shown)),
+                },
             },
         };
         format!("a choice has to answer `yes` or `no`, and this gave {gave}")
@@ -1186,6 +1191,28 @@ fn settle_answer(path: &Path) -> Result<(), String> {
     std::fs::remove_file(path)
         .and_then(|()| std::fs::write(path, answer.to_string()))
         .map_err(problem)
+}
+
+/// The first line of what a program gave as its answer, for an error message. Without
+/// the passwords that it got from us.
+fn start_of_answer(answer: &[u8], is_whole: bool) -> String {
+    let end = match is_whole {
+        true => answer.len(),
+        // The last word can be the first half of a password, which nobody would
+        // recognise.
+        false => {
+            let last = answer.iter().rposition(u8::is_ascii_whitespace);
+            last.unwrap_or(0)
+        }
+    };
+    let text = program::secrets().hide_bytes(&answer[..end]);
+    let text = String::from_utf8_lossy(&text);
+    let text = text.trim_start_matches('\u{feff}').trim();
+    let line = text.lines().next().unwrap_or_default().trim();
+    match line.char_indices().nth(LONGEST_SHOWN) {
+        Some((end, _)) => format!("{}…", &line[..end]),
+        None => line.to_owned(),
+    }
 }
 
 /// The text of a value, without the line end that most programs print.

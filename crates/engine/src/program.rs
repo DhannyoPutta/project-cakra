@@ -376,6 +376,8 @@ fn last_lines(log: &Path, secrets: &Secrets) -> io::Result<String> {
     let lines: Vec<String> = String::from_utf8_lossy(&text)
         .lines()
         .map(|line| line.chars().filter(|c| !c.is_control()).collect::<String>())
+        // Such a character could be inside a password, which is whole only now.
+        .map(|line| secrets.hide(&line))
         .filter(|line| !line.trim().is_empty())
         .collect();
     let shown = &lines[lines.len().saturating_sub(LOG_LINES)..];

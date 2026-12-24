@@ -137,6 +137,56 @@ fn a_wrong_answer_does_not_show_it() {
     assert!(shown.contains("and this gave `***`"), "{shown}");
 }
 
+/// Only the start of a long answer is read, which can end inside the address. The
+/// first half of a password is a secret too.
+#[test]
+fn a_long_wrong_answer_does_not_show_half_of_it() {
+    // Each time, another part of the address is the last that is read.
+    for before in [950, 970, 976, 980, 990] {
+        let script =
+            format!("printf 'x%.0s' $(seq {before})\nprintf ' %s and more\\n' \"$http_proxy\"\n");
+        let demo = Demo::new(
+            &format!("[nodes.x]\nrun = [\"bash\", \"step.sh\"]\ngives = \"choice\"\n{FREE}"),
+            &[("step.sh", &script)],
+        );
+        let (is_good, shown) = seen(&mut run(&demo));
+        assert!(!is_good && !shown.contains("sari"), "{before}: {shown}");
+        assert!(shown.contains("and this gave `xxx"), "{before}: {shown}");
+        assert!(!shown.contains(&"x".repeat(200)), "{before}: {shown}");
+    }
+}
+
+/// Some Windows programs print two bytes for each letter.
+#[test]
+fn a_text_with_two_bytes_for_each_letter_does_not_show_it() {
+    for (name, bytes) in [
+        ("utf-16le", u16::to_le_bytes as fn(u16) -> [u8; 2]),
+        ("utf-16be", u16::to_be_bytes),
+    ] {
+        let demo = demo(
+            &format!(
+                "printf 'cannot reach %s now\\n' \"$http_proxy\" | iconv -f utf-8 -t {name} >&2\nexit 1\n"
+            ),
+            FREE,
+        );
+        let (is_good, shown) = seen(&mut run(&demo));
+        assert!(!is_good && !shown.contains("decoy"), "{name}: {shown}");
+        assert!(shown.contains("cannot reach *** now"), "{name}: {shown}");
+        let expected = "cannot reach *** now\n".encode_utf16();
+        let expected: Vec<u8> = expected.flat_map(bytes).collect();
+        let log = log(&demo);
+        assert!(log == expected, "{name}: {}", String::from_utf8_lossy(&log));
+    }
+}
+
+/// A control character inside it is taken away before a message is shown.
+#[test]
+fn a_password_with_control_characters_in_it_is_not_put_together_again() {
+    let demo = demo("printf 'got decoy\\a-1234 here\\n' >&2\nexit 1\n", FREE);
+    let (is_good, shown) = seen(&mut run(&demo));
+    assert!(!is_good && !shown.contains("decoy"), "{shown}");
+}
+
 /// A log can be anything, not only text.
 #[test]
 fn a_log_without_the_password_stays_as_it_was() {
