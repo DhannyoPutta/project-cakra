@@ -16,7 +16,7 @@ use crate::project::in_ours;
 use crate::recipe;
 use crate::sandbox::{Access, Allowed, Sandbox, is_system};
 use crate::store::{self, ROOT};
-use crate::undeclared;
+use crate::undeclared::{self, Advice};
 
 /// More links than this in one path are a circle.
 const MOST_LINKS: usize = 40;
@@ -273,7 +273,7 @@ impl Reach {
 
     /// What to add to the project file, if the step failed because it opened one of
     /// the project's files without saying so.
-    pub fn advice(&self, printed: &str) -> Option<String> {
+    pub fn advice(&self, printed: &str) -> Option<Advice> {
         let may_read = |path: &Path| {
             self.files
                 .trail

@@ -34,7 +34,7 @@ use crate::reach::Reach;
 use crate::recipe::{self, Data, Recipe, Recipes};
 use crate::store::{Draft, RESULTS, Saved, SavedResult, Store};
 use crate::trial::Cut;
-use crate::undeclared;
+use crate::undeclared::{self, Advice};
 
 /// Something that can run SQL. Several steps may use it at the same time.
 pub trait Engine: Sync {
@@ -713,7 +713,7 @@ impl<'a> Run<'a> {
     }
 
     /// What to add to the project file, if a program missed a file in its copy.
-    fn not_copied(&self, command: &Command, printed: &str) -> Option<String> {
+    fn not_copied(&self, command: &Command, printed: &str) -> Option<Advice> {
         let version = self.checked.version(&self.node.name).ok()??;
         let project = self.project.folder.canonicalize().ok()?;
         let is_there = |path: &Path| {
@@ -931,8 +931,12 @@ impl<'a> Run<'a> {
                 let printed = program::last_words(&draft.file("log")).unwrap_or_default();
                 let advice = self.not_copied(command, &printed);
                 let advice = advice.or_else(|| reach.and_then(|reach| reach.advice(&printed)));
-                let advice = advice.map_or_else(String::new, |advice| format!("\n{advice}"));
-                format!("`{name}`: {message}{advice}")
+                match advice {
+                    // The rest is in its log.
+                    Some(advice) if advice.is_reason => advice.text,
+                    Some(advice) => format!("`{name}`: {message}\n{}", advice.text),
+                    None => format!("`{name}`: {message}"),
+                }
             })
         });
         if let Some(usage) = usage.into_inner() {

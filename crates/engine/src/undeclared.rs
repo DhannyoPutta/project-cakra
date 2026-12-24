@@ -31,21 +31,28 @@ const COMPLAINTS: &[&str] = &[
 /// What Python says about a file that it cannot import.
 const NO_MODULE: &str = "No module named ";
 
+pub(crate) struct Advice {
+    pub text: String,
+    /// Whether nothing came after the complaint, so that it is why the program ended.
+    pub is_reason: bool,
+}
+
 /// `project` is without links. `may_read` says whether the step may read a file.
 pub(crate) fn advice(
     project: &Path,
     command: &Command,
     may_read: &dyn Fn(&Path) -> bool,
     printed: &str,
-) -> Option<String> {
+) -> Option<Advice> {
     let is_missing = |path: &String| {
         let real = project.join(path).canonicalize();
         real.is_ok_and(|real| real.starts_with(project) && !may_read(&real))
     };
     // The last complaint is about what ended the step.
-    let path = printed.lines().rev().find_map(|line| {
+    let lines = printed.lines().rev().filter(|line| !line.trim().is_empty());
+    let (place, path) = lines.enumerate().find_map(|(place, line)| {
         let mut found = named(project, command, line).into_iter();
-        found.find(is_missing)
+        Some((place, found.find(is_missing)?))
     })?;
     // They often have passwords. Whoever wants a step to have those adds it unasked.
     let real = project.join(&path).canonicalize().ok()?;
@@ -54,18 +61,21 @@ pub(crate) fn advice(
         return None;
     }
     let shown = visible(&path);
-    let does = match path.ends_with(".py") {
-        true => "imports",
-        false => "opens",
-    };
     let uses = command.uses.iter().chain([&path]);
     let uses: Vec<String> = uses
         .map(|path| toml_edit::Value::from(path).to_string())
         .collect();
     let uses = uses.join(", ");
-    Some(format!(
-        "it {does} `{shown}`, so the step needs `uses = [{uses}]`"
-    ))
+    let text = match path.ends_with(".py") {
+        true => format!("it imports `{shown}`, so the step needs `uses = [{uses}]`"),
+        false => format!(
+            "it could not open {shown}, because it is not in `inputs` or `uses`.\nTo allow it: uses = [{uses}]"
+        ),
+    };
+    Some(Advice {
+        text,
+        is_reason: place == 0,
+    })
 }
 
 /// Every path in the project that a line could be about.

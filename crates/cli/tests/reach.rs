@@ -341,8 +341,8 @@ fn a_file_that_was_not_declared_is_named_with_the_line_to_add() {
         place.demo.write("nodes/y.py", y);
         place.run().expect_err(step)
     };
-    let extra =
-        "it opens `data/extra list.csv`, so the step needs `uses = [\"data/extra list.csv\"]`";
+    let extra = "it could not open data/extra list.csv, because it is not in `inputs` or `uses`.\n\
+                 To allow it: uses = [\"data/extra list.csv\"]";
     let open = "open('data/extra list.csv')";
     let full = "import os\nopen(os.path.abspath('data/extra list.csv'))\n";
     for (step, x, y, expected) in [
@@ -365,13 +365,13 @@ fn a_file_that_was_not_declared_is_named_with_the_line_to_add() {
             "run = [\"bash\", \"-c\", \". lib/tools.sh\"]\nuses = [\"nodes/x.py\"]",
             "",
             "",
-            "it opens `lib/tools.sh`, so the step needs `uses = [\"nodes/x.py\", \"lib/tools.sh\"]`",
+            "To allow it: uses = [\"nodes/x.py\", \"lib/tools.sh\"]",
         ),
         (
             "run = [\"bash\", \"-c\", \"cat data/*.csv\"]",
             "",
             "",
-            "it opens `data/`, so the step needs `uses = [\"data/\"]`",
+            "To allow it: uses = [\"data/\"]",
         ),
         (
             "run = [\"python3\", \"nodes/y.py\"]",
@@ -406,8 +406,14 @@ fn a_file_that_was_not_declared_is_named_with_the_line_to_add() {
         ("code = \"nodes/x.py\"", "def run(): return 1 / 0"),
     ] {
         let message = failed(step, x, "");
-        assert!(!message.contains("so the step needs"), "{message}");
+        assert!(!message.contains("uses = ["), "{message}");
     }
+    // What it said last stays, if that was something else.
+    let later = "cat 'data/extra list.csv'; echo 'the oven is cold' >&2; exit 1";
+    let step = format!("run = [\"bash\", \"-c\", \"{later}\"]");
+    let message = failed(&step, "", "");
+    assert!(message.contains("the oven is cold\n"), "{message}");
+    assert!(message.contains(extra), "{message}");
 }
 
 #[test]
