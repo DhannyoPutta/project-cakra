@@ -189,7 +189,10 @@ fn without_an_open_wallet_it_says_how_to_open_one() {
         ends,
     };
     wallet(&demo).fill(&limits).expect("filled");
-    std::thread::sleep(Duration::from_millis(400));
+    // The clock of a computer can go back by a second at any time.
+    while SystemTime::now() < ends + Duration::from_secs(2) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
     let text = shown(&demo);
     let start = format!(
         "demo  ended {} at 14:05\n",
