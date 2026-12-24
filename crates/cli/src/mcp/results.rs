@@ -1,0 +1,453 @@
+//! What `run`, `get_run` and `read_rows` answer: how a run goes, how it ended, and the
+//! first rows of what came out.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use cakrawala_engine::agent::{
+    Agent, Asking, Ending, NoRows, NoRun, Rows, Run, RunNow, StepNow, StepState,
+};
+use cakrawala_engine::choice::Said;
+use cakrawala_engine::flow::End;
+use cakrawala_engine::progress::Progress;
+use cakrawala_engine::wallet::Refused;
+use console::strip_ansi_codes;
+use serde_json::{Number, Value};
+
+use super::answer::{Json, LONGEST, Map, said, short_text, text};
+use super::tools::{
+    Answered, Arguments, MOST_WAIT, NOTE, ask_user, is_data, left_text, needs, no_name, no_wallet,
+    one_problem, open, own_project, problem, problems, rows_are_off, without_values,
+};
+use crate::show::{self, seconds, size};
+
+/// How long to wait for the end after asking for it.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// How many characters all printed lines of an answer have together.
+const PRINTED: usize = 4000;
+
+/// Room for everything around the rows of an answer.
+const AROUND: usize = 300;
+
+/// No column gets shorter than this. If they still do not fit, there are fewer.
+const SHORTEST: usize = 40;
+
+/// Starts a run. It pays for itself, so its question does not end with this call.
+pub(super) fn run(agent: &Arc<Agent>, gave_up: &AtomicBool, mut arguments: Arguments) -> Answered {
+    let asking = agent.ask(Arc::default());
+    let asking = asking.map_err(|refused| no_wallet(agent, &refused).parts)?;
+    let branch = arguments.needed("branch")?;
+    let steps = arguments.names("steps")?;
+    let wait = arguments.wait(MOST_WAIT)?;
+    arguments.end("run")?;
+    let until = Instant::now() + wait;
+    let branch = open(&asking, &branch)?;
+    let run = asking.run(branch, steps);
+    let run = run.map_err(|why| no_run(agent, &why))?;
+    run.wait(until, gave_up);
+    if gave_up.load(Ordering::Relaxed) {
+        // Nobody heard its name, so nobody could stop it later.
+        run.stop();
+    }
+    show(agent, &run)
+}
+
+/// Costs nothing, because it only says what this server knows already.
+pub(super) fn get_run(
+    agent: &Arc<Agent>,
+    gave_up: &AtomicBool,
+    mut arguments: Arguments,
+) -> Answered {
+    let name = arguments.needed("run")?;
+    let wait = arguments.wait(0)?;
+    let stop = arguments.is_set("stop")?;
+    arguments.end("get_run")?;
+    let Some(run) = agent.run_named(&name) else {
+        // As every other tool, before it says anything.
+        agent
+            .left()
+            .map_err(|refused| no_wallet(agent, &refused).parts)?;
+        let runs: Vec<Json> = agent.runs().iter().map(said).collect();
+        let todo = match runs.is_empty() {
+            true => "run a branch first. Runs of an earlier server are not known here",
+            false => "use a name from `runs`",
+        };
+        return Err(problem(format!("there is no run `{name}`"), todo).with_list("runs", runs));
+    };
+    let wait = match stop {
+        true => {
+            run.stop();
+            wait.max(PATIENCE)
+        }
+        false => wait,
+    };
+    run.wait(Instant::now() + wait, gave_up);
+    show(agent, &run)
+}
+
+/// An error if the agent has something to repair.
+fn show(agent: &Agent, run: &Run) -> Answered {
+    let now = run.now();
+    let state = state(&now);
+    let map = Map::new()
+        .with("run", said(&run.name))
+        .with("branch", said(&run.branch))
+        .with("state", said(state));
+    let left = match agent.left() {
+        Ok(left) => left_text(left),
+        // The user took the wallet away, so nothing about the project is said any more.
+        Err(refused) => return Err(map.and(no_wallet(agent, &refused).parts)),
+    };
+    if let Some(Ending::Refused(why)) = &now.ended {
+        let map = map.and(no_run(agent, why));
+        return match why {
+            NoRun::Stopped => Ok(map),
+            _ => Err(map),
+        };
+    }
+    let mut map = map.with("took", said(seconds(now.took)));
+    let mut todo = None;
+    match &now.ended {
+        Some(Ending::Ran {
+            price,
+            ended_by,
+            ended_at,
+            ..
+        }) => {
+            map = map.with("price", said(size(*price as f64)));
+            if let Some(refused) = ended_by {
+                map = map.with("why", said(why_ended(refused, ended_at.as_deref())));
+                todo = Some("stop and tell the user, because only the user can fill the wallet");
+            }
+        }
+        _ => map = map.with("next", said("get_run with `wait`")),
+    }
+    let mut steps: Vec<&StepNow> = now.steps.iter().collect();
+    // If the answer has to be cut, these have to stay.
+    steps.sort_by_key(|step| match &step.state {
+        StepState::Ended(End::Failed(..), _) => 0,
+        StepState::Running(..) => 1,
+        StepState::Ended(End::Stopped, _) => 2,
+        _ => 3,
+    });
+    let mut room = PRINTED;
+    let steps: Vec<Json> = steps
+        .iter()
+        .map(|step| about(step, &mut room).into())
+        .collect();
+    let map = map
+        .with("steps", steps)
+        .with("left", left)
+        .with_some("do", todo.map(said));
+    match state == "failed" || todo.is_some() {
+        true => Err(map),
+        false => Ok(map),
+    }
+}
+
+fn state(now: &RunNow) -> &'static str {
+    let has = |is: fn(&End) -> bool| {
+        let mut steps = now.steps.iter();
+        steps.any(|step| matches!(&step.state, StepState::Ended(end, _) if is(end)))
+    };
+    match &now.ended {
+        None if now.steps.is_empty() => "looking at the data",
+        None => "running",
+        Some(Ending::Refused(NoRun::Stopped)) => "stopped",
+        Some(Ending::Refused(_)) => "refused",
+        Some(Ending::Ran { .. }) if has(|end| matches!(end, End::Failed(..))) => "failed",
+        Some(Ending::Ran { .. }) if has(|end| *end == End::Stopped) => "stopped",
+        Some(Ending::Ran { .. }) => "done",
+    }
+}
+
+fn why_ended(refused: &Refused, at: Option<&str>) -> String {
+    match refused {
+        Refused::NoTime => "the time in the wallet is used up".to_owned(),
+        Refused::NoData { needs, left } => format!(
+            "too little data was left for {}: it needs {}, and {} were there",
+            at.unwrap_or("a step"),
+            size(*needs as f64),
+            size(*left as f64)
+        ),
+        _ => "the wallet could not be used any more".to_owned(),
+    }
+}
+
+fn about(step: &StepNow, room: &mut usize) -> Map {
+    let map = Map::new().with("name", said(&step.name));
+    let map = match &step.state {
+        StepState::Waiting => return map.with("state", said("waiting")),
+        StepState::Running(since, progress) => {
+            return map
+                .with("state", said("running"))
+                .with("took", said(seconds(since.elapsed())))
+                .with_some("progress", how_far(progress))
+                .with_some("last_line", progress.printed.as_deref().map(printed));
+        }
+        StepState::Ended(end, answer) => {
+            let map = map.with("state", said(word(end)));
+            let map = match end {
+                End::Done(took) => map.with("took", said(seconds(*took))),
+                End::Failed(took, problem) => {
+                    let map = map.with("took", said(seconds(*took)));
+                    let todo = match (&step.advice, problem.line) {
+                        (Some(advice), _) => said(advice),
+                        (None, Some(_)) => said("repair this place, then run again"),
+                        (None, None) => said("repair this step, then run again"),
+                    };
+                    map.and(one_problem(problem)).with("do", todo)
+                }
+                End::Skipped(cause) => map.with("why", said(format!("it needs {cause}"))),
+                End::LeftOut(Said { choice, answer }) => {
+                    map.with("why", said(format!("{choice} said {answer}")))
+                }
+                End::Unchanged | End::Kept(_) | End::Stopped | End::Over(..) | End::NotRun(_) => {
+                    map
+                }
+            };
+            map.with_some("said", answer.map(|answer| said(answer.to_string())))
+        }
+    };
+    let mut lines = Vec::new();
+    // The last lines say the most.
+    for line in step.printed.iter().rev() {
+        let line = printed(line);
+        let Some(rest) = room.checked_sub(line.length() + 1) else {
+            break;
+        };
+        *room = rest;
+        lines.push(line);
+    }
+    lines.reverse();
+    map.with_list("printed", lines)
+}
+
+/// Only its colours are left out. Everything else that is not text can be seen.
+fn printed(line: &str) -> Json {
+    text(&strip_ansi_codes(line))
+}
+
+fn word(end: &End) -> &'static str {
+    match end {
+        End::Unchanged => "up to date",
+        End::Kept(_) => "keeps the answer of its database",
+        End::Done(_) => "done",
+        End::Failed(..) => "failed",
+        End::Skipped(_) => "skipped",
+        End::LeftOut(_) => "left out",
+        End::Stopped => "stopped",
+        End::Over(..) => "over a limit",
+        End::NotRun(_) => "not run",
+    }
+}
+
+fn how_far(progress: &Progress) -> Option<Json> {
+    if let Some(count) = &progress.count {
+        let shown = show::progress(count, show::To::Errors);
+        return Some(text(strip_ansi_codes(&shown).trim()));
+    }
+    let bytes = progress.read?;
+    Some(said(format!("read all {}", size(bytes as f64))))
+}
+
+/// Why nothing ran, and what helps.
+fn no_run(agent: &Agent, why: &NoRun) -> Map {
+    let refused = |what: &str| Map::new().with("refused", said(what));
+    match why {
+        NoRun::NeedsUser(all) => match &all[..] {
+            [only] => refused("needs the user")
+                .with("why", said(&only.why))
+                .with("do", ask_user(only)),
+            all => refused("needs the user").with_list("needs_user", needs(all)),
+        },
+        NoRun::TooMuch {
+            needs,
+            left,
+            heaviest,
+        } => {
+            let step = heaviest.as_ref().map_or("it", |heaviest| &heaviest.step);
+            let about = heaviest.as_ref().map(|heaviest| {
+                let growth = heaviest.growth.map(|growth| format!(", {growth}"));
+                let weight = size(heaviest.weight as f64);
+                said(format!(
+                    "{}, {weight}{}",
+                    heaviest.step,
+                    growth.unwrap_or_default()
+                ))
+            });
+            refused("over the wallet")
+                .with("needs", said(size(*needs as f64)))
+                .with("left", said(size(*left as f64)))
+                .with_some("heaviest", about)
+                .with(
+                    "do",
+                    said(format!(
+                        "make {step} lighter, or run fewer `steps`. Only the user can fill the wallet"
+                    )),
+                )
+        }
+        NoRun::Unpaid(refused) => no_wallet(agent, refused).parts,
+        NoRun::Mistakes(all) => problems(all),
+        NoRun::NoStep(name, steps) => no_name(name, steps.iter().map(|step| &step[..])),
+        NoRun::Stopped => Map::new().with("why", said("it was stopped before anything ran")),
+        NoRun::Because(reason) => problem(
+            reason,
+            "wait with get_run if something runs, or tell the user if you cannot change it",
+        ),
+    }
+}
+
+pub(super) fn read_rows(_: &Arc<Agent>, asking: &Asking, mut arguments: Arguments) -> Answered {
+    let wanted = arguments.needed("step")?;
+    let branch = arguments.text("branch")?;
+    let columns = arguments.names("columns")?;
+    arguments.end("read_rows")?;
+    let (name, output) = match wanted.split_once('.') {
+        Some((name, output)) => (name, Some(output)),
+        None => (&wanted[..], None),
+    };
+    let mut own = own_project(asking)?;
+    let mut copy = None;
+    if let Some(name) = &branch {
+        let branch = open(asking, name)?;
+        let project = asking.load(&branch).map_err(|all| problems(&all))?;
+        copy = Some((branch, project));
+    }
+    let project = copy.as_mut().map_or(&mut own, |(_, project)| project);
+    if project
+        .nodes
+        .iter()
+        .any(|node| node.name == name && !is_data(node))
+    {
+        // As in a run of this step, which then has a result of its own.
+        project.keep(name);
+    }
+    let of = copy.as_ref().map(|(branch, project)| (branch, project));
+    let found = asking.rows(&own, of, name, output, &columns);
+    found.map(|rows| table(&rows)).map_err(|why| {
+        let project = of.map_or(&own, |(_, project)| project);
+        no_rows(
+            why,
+            &wanted,
+            branch.is_some(),
+            project.nodes.iter().map(|node| &node.name[..]),
+        )
+    })
+}
+
+fn no_rows<'a>(
+    why: NoRows,
+    name: &str,
+    in_branch: bool,
+    nodes: impl Iterator<Item = &'a str>,
+) -> Map {
+    match why {
+        NoRows::Off => rows_are_off(),
+        NoRows::NeedsUser(all) => Map::new()
+            .with("refused", said("needs the user"))
+            .with_list("needs_user", needs(&all)),
+        NoRows::NoNode => no_name(name, nodes),
+        NoRows::WhichOne(outputs) => {
+            let step = name.split('.').next().unwrap_or(name);
+            let names = outputs.iter().map(|output| format!("{step}.{output}"));
+            let names: Vec<String> = names.collect();
+            problem(
+                format!("`{name}` is not one table"),
+                format!("use one of these as `step`: {}", names.join(", ")),
+            )
+        }
+        NoRows::NoResult => problem(
+            format!("`{name}` has no result yet for the files as they are now"),
+            match in_branch {
+                true => "run it first, with its name in `steps`",
+                false => "start_branch and run it there, or read the data that it uses",
+            },
+        ),
+        NoRows::Because(reason) => problem(
+            reason,
+            "use a data node or a step that gives a table, and look at it for its columns",
+        ),
+    }
+}
+
+/// As many columns and rows as fit. An answer that is cut somewhere else could leave a
+/// value without its column.
+fn table(found: &Rows) -> Map {
+    let mut shown = found.columns.len();
+    let mut longest = 200;
+    let (names, rows) = loop {
+        let names = found.columns[..shown].iter();
+        let names = names.map(|(name, _)| short_text(name, longest));
+        let names = Json::List(names.collect());
+        let rows = found.rows.iter().map(|row| {
+            let cells = found.columns.iter().zip(row).take(shown);
+            let cells = cells.map(|((_, kind), cell)| value(kind, cell.as_deref(), longest));
+            Json::List(cells.collect())
+        });
+        let rows: Vec<Json> = rows.collect();
+        let largest = rows.iter().map(Json::length).max().unwrap_or(0);
+        if names.length() + largest + AROUND <= LONGEST || shown == 1 {
+            break (names, rows);
+        }
+        match longest / 2 >= SHORTEST {
+            true => longest /= 2,
+            false => shown = (shown * 3 / 4).max(1),
+        }
+    };
+    let mut room = LONGEST - AROUND - names.length();
+    let mut fitting = Vec::new();
+    for row in rows {
+        let Some(rest) = room.checked_sub(row.length() + 1) else {
+            break;
+        };
+        room = rest;
+        fitting.push(row);
+    }
+    let count = fitting.len();
+    let left_out = found.all_rows.map(|all| {
+        let all = usize::try_from(all).unwrap_or(usize::MAX);
+        all.saturating_sub(count)
+    });
+    let has_more = found.has_more || count < found.rows.len();
+    let more = match left_out {
+        Some(0) => None,
+        Some(more) => Some(Json::from(more)),
+        // Counting them would mean reading everything.
+        None => has_more.then_some(Json::from(true)),
+    };
+    let more_columns = found.more_columns + found.columns.len() - shown;
+    Map::new()
+        .with("note", said(NOTE))
+        .with("columns", names)
+        .with_some("more_columns", (more_columns > 0).then_some(more_columns))
+        .with("rows", fitting)
+        .with_some("more", more)
+}
+
+/// Numbers and yes or no as such, if nothing gets lost on the way. Everything else as a
+/// text.
+fn value(kind: &str, cell: Option<&str>, longest: usize) -> Json {
+    /// The largest whole number that every reader of JSON keeps exactly.
+    const EXACT: i64 = 1 << 53;
+    let Some(cell) = cell else {
+        return Json::Value(Value::Null);
+    };
+    let whole = || {
+        let number: i64 = cell.parse().ok()?;
+        (-EXACT..=EXACT).contains(&number).then(|| number.into())
+    };
+    let number = match without_values(kind) {
+        "BOOLEAN" => return Json::Bool(cell == "true"),
+        "TINYINT" | "SMALLINT" | "INTEGER" | "BIGINT" | "HUGEINT" | "UTINYINT" | "USMALLINT"
+        | "UINTEGER" | "UBIGINT" | "UHUGEINT" => whole(),
+        "DOUBLE" => cell.parse().ok().and_then(Number::from_f64),
+        _ => None,
+    };
+    number.map_or_else(
+        || short_text(cell, longest),
+        |number| Json::Value(Value::Number(number)),
+    )
+}

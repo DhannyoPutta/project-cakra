@@ -6,7 +6,7 @@ use serde::ser::{Serialize, SerializeMap, Serializer};
 
 /// The longest answer, in characters. Agents pay for each one, and some of their
 /// programs cut long answers themselves, without saying where.
-const LONGEST: usize = 8000;
+pub const LONGEST: usize = 8000;
 
 /// The longest text that comes from data, files or errors.
 const LONGEST_TEXT: usize = 200;
@@ -22,6 +22,8 @@ pub enum Json {
     Code(String),
     Number(usize),
     Bool(bool),
+    /// A value from the data that is a number, or nothing.
+    Value(serde_json::Value),
     List(Vec<Json>),
     Map(Map),
 }
@@ -39,9 +41,14 @@ pub struct Answer {
 /// Text that somebody else wrote. It stays on one line, and nobody can hide anything
 /// in it.
 pub fn text(text: &str) -> Json {
+    short_text(text, LONGEST_TEXT)
+}
+
+/// The same with another length.
+pub fn short_text(text: &str, longest: usize) -> Json {
     let one_line = without_secrets(text).replace(['\n', '\r', '\t'], " ");
     let shown = visible(one_line.trim());
-    Json::Text(match shown.char_indices().nth(LONGEST_TEXT - 1) {
+    Json::Text(match shown.char_indices().nth(longest - 1) {
         Some((end, last)) if end + last.len_utf8() < shown.len() => format!("{}…", &shown[..end]),
         _ => shown,
     })
@@ -104,6 +111,13 @@ impl Map {
             true => self,
             false => self.with(name, Json::List(items)),
         }
+    }
+
+    /// Everything of the other one comes after what is here already.
+    #[must_use]
+    pub fn and(mut self, other: Self) -> Self {
+        self.0.extend(other.0);
+        self
     }
 
     /// As JSON, and cut until it fits.
@@ -219,6 +233,11 @@ fn json(value: &impl Serialize) -> String {
 }
 
 impl Json {
+    /// How many characters it takes in an answer.
+    pub fn length(&self) -> usize {
+        length(self)
+    }
+
     fn as_map(&mut self) -> Option<&mut Map> {
         match self {
             Self::Map(map) => Some(map),
@@ -257,6 +276,7 @@ impl Serialize for Json {
             Self::Text(text) | Self::Code(text) => to.serialize_str(text),
             Self::Number(number) => number.serialize(to),
             Self::Bool(value) => to.serialize_bool(*value),
+            Self::Value(value) => value.serialize(to),
             Self::List(items) => items.serialize(to),
             Self::Map(map) => map.serialize(to),
         }

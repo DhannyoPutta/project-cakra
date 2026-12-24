@@ -7,7 +7,8 @@
 //!   project
 //! - `.cakrawala/` inside of that has the keys, logs and ledger of the branch, the
 //!   names of the Python packages it uses, `branch.json` with the version of all
-//!   this, and `writing.lock`, so that nobody writes files while the branch runs
+//!   this, `writing.lock`, so that nobody writes files while the branch runs, and
+//!   `running.lock`, so that an agent runs it only once at a time
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
@@ -38,12 +39,24 @@ const MARK: &str = "branch.json";
 /// Held together by all runs, or alone by one that writes.
 const WRITING: &str = "writing.lock";
 
+/// Held alone by the one run of an agent.
+const RUNNING: &str = "running.lock";
+
 /// How long to wait for others that write, before it counts as a run.
 const PATIENCE: Duration = Duration::from_secs(1);
 
 /// The largest text for `write` and `read`, in bytes. As much as a question about a program
 /// can show.
 const LONGEST_TEXT: usize = 256 * 1024;
+
+/// The user was told that an agent sees this many rows at a time. A file that is no code
+/// can be data, because a step can name one in `uses`.
+const LINES_OF_DATA: usize = 20;
+
+/// The endings of code. Everything else counts as data.
+const CODE: &[&str] = &[
+    "sql", "py", "toml", "sh", "ps1", "r", "jl", "js", "ts", "rb", "pl",
+];
 
 /// Windows does not like long paths, and the steps come after the name.
 const LONGEST_NAME: usize = 40;
@@ -59,6 +72,23 @@ pub struct Branch {
     /// Both are complete paths.
     folder: PathBuf,
     project: PathBuf,
+}
+
+/// What is in a file of a branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Text {
+    /// All of it.
+    Code(String),
+    /// The first lines of what can be data, and whether there are more.
+    Start(Vec<String>, bool),
+}
+
+/// As long as this exists, no agent starts another run of the branch, and nobody writes
+/// its files.
+#[derive(Debug)]
+pub struct Held {
+    _alone: File,
+    _still: File,
 }
 
 impl Branch {
@@ -260,8 +290,8 @@ impl Branch {
         Ok(names)
     }
 
-    /// The text of one of `files`.
-    pub fn read(&self, path: &str) -> Result<String, String> {
+    /// What is in one of `files`. Only code comes as a whole.
+    pub fn read(&self, path: &str) -> Result<Text, String> {
         let shown = visible(path);
         let problem = |error: io::Error| format!("could not read `{shown}`: {error}");
         if !self
@@ -280,20 +310,51 @@ impl Branch {
             .map_err(problem)?;
         // A link can have come in the meantime.
         self.path(path)?;
-        if text.len() > LONGEST_TEXT {
+        let is_cut = text.len() > LONGEST_TEXT;
+        let not_text = |_| format!("`{shown}` is not a text");
+        if !is_code(path) {
+            // It can be cut in the middle of a letter.
+            let whole = match std::str::from_utf8(&text) {
+                Err(error) if is_cut && error.error_len().is_none() => error.valid_up_to(),
+                _ => text.len(),
+            };
+            text.truncate(whole);
+            let text = String::from_utf8(text).map_err(not_text)?;
+            let text = text.replace("\r\n", "\n").replace('\r', "\n");
+            let mut lines = text.lines().map(str::to_owned);
+            let start = lines.by_ref().take(LINES_OF_DATA).collect();
+            return Ok(Text::Start(start, is_cut || lines.next().is_some()));
+        }
+        if is_cut {
             return Err(format!(
                 "`{shown}` is too long: only files up to {} KB can be read",
                 LONGEST_TEXT / 1024
             ));
         }
-        String::from_utf8(text).map_err(|_| format!("`{shown}` is not a text"))
+        String::from_utf8(text).map(Text::Code).map_err(not_text)
     }
 
     /// Makes sure that `write` changes nothing until the file is dropped. Every run
     /// of the branch needs it. `None` if something is being written right now.
     pub fn keep_still(&self) -> io::Result<Option<File>> {
-        let file = self.writing()?;
+        let file = self.lock_file(WRITING)?;
         Self::soon(|| held(file.try_lock_shared())).map(|held| held.then_some(file))
+    }
+
+    /// Lets one run of an agent begin. Others would only do the same work once more, and
+    /// pay for it once more.
+    pub fn start_run(&self) -> Result<Held, String> {
+        let problem = |error: io::Error| format!("could not lock the branch: {error}");
+        let alone = self.lock_file(RUNNING).map_err(problem)?;
+        if !held(alone.try_lock()).map_err(problem)? {
+            return Err("this branch is running already".to_owned());
+        }
+        let still = self.keep_still().map_err(problem)?;
+        let still = still.ok_or("a file of this branch is being written right now")?;
+        Ok(Held {
+            _alone: alone,
+            _still: still,
+        })
     }
 
     /// Writes a file of the branch, for someone who should not get anywhere else. A
@@ -317,7 +378,7 @@ impl Branch {
             .in_use()
             .map_err(problem)?
             .ok_or("this project is being cleared right now; try again in a moment")?;
-        let alone = self.writing().map_err(problem)?;
+        let alone = self.lock_file(WRITING).map_err(problem)?;
         if !Self::soon(|| held(alone.try_lock())).map_err(problem)? {
             return Err("this branch is running, so its files cannot change now".to_owned());
         }
@@ -346,10 +407,10 @@ impl Branch {
         fs::rename(&new, to).map_err(problem)
     }
 
-    fn writing(&self) -> io::Result<File> {
+    fn lock_file(&self, name: &str) -> io::Result<File> {
         let own = self.own();
         refuse_link(&own)?;
-        let path = own.join(WRITING);
+        let path = own.join(name);
         if_exists(refuse_link(&path))?;
         File::options()
             .write(true)
@@ -526,6 +587,15 @@ pub(crate) fn all_own(root: &Path) -> io::Result<Vec<PathBuf>> {
         }
     }
     Ok(all)
+}
+
+/// Whether a file is code or a file of the project, and no data. By its name only, because
+/// what is inside can look like anything.
+pub fn is_code(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let ending = name.rsplit_once('.').map(|(_, ending)| ending);
+    FOR_PYTHON.contains(&name)
+        || ending.is_some_and(|ending| CODE.iter().any(|code| ending.eq_ignore_ascii_case(code)))
 }
 
 /// Small letters only, because `Faster` and `faster` are one folder on some

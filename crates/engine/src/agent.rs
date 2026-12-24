@@ -1,9 +1,15 @@
-//! What an agent may do in one project: look, start a branch, write files there and
-//! have it weighed. A server for agents uses this, and not the wallet or the
+//! What an agent may do in one project: look, start a branch, write files there, have
+//! it weighed, run it (`agent/runs.rs`) and see a few rows (`agent/rows.rs`). A server for agents uses this, and not the wallet or the
 //! approvals, because nothing here can fill a wallet, close one, or say yes for the
 //! user. What needs the user is said instead.
 //!
-//! Every use takes time from the wallet, so asking again and again comes to an end.
+//! Every look takes time from the wallet, so asking again and again comes to an end.
+
+mod rows;
+mod runs;
+
+pub use rows::{NoRows, Rows};
+pub use runs::{Ending, NoRun, Now as RunNow, Run, StepNow, StepState};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -25,9 +31,9 @@ use crate::guard::Guard;
 use crate::ledger::{Computer, Ledger, Outcome};
 use crate::minder;
 use crate::permission::{Asked, Permission, permissions};
-use crate::preflight::{self, Before, Lessons, Now, Preflight};
+use crate::preflight::{self, Before, Lessons, Now, Preflight, Unknown};
 use crate::problem::{Problem, line_at};
-use crate::programs::Programs;
+use crate::programs::{Programs, Question};
 use crate::project::{self, Kind, Node, Project};
 use crate::recipe::{self, Data, is_remote};
 use crate::run::{Engine, Failure, Job, Source, Step};
@@ -57,8 +63,11 @@ pub struct Agent {
     logins: Logins,
     engine: Duck,
     guard: Guard,
+    /// Whether the user lets the agent see rows of data.
+    rows: bool,
     /// The line in the wallet that all questions are paid under.
     run: Mutex<Option<RunId>>,
+    runs: runs::Runs,
 }
 
 /// One question that is paid for as long as this exists. Everything that looks at a
@@ -103,6 +112,9 @@ pub struct Found<'a> {
     /// SQL that does not work, by the name of the step.
     pub mistakes: BTreeMap<String, Problem>,
     pub needs: Vec<Need>,
+    /// The queries that a run weighs again when their inputs are there, because those
+    /// are not there yet or are made again. They can cost more then.
+    pub later: BTreeSet<String>,
 }
 
 /// How far a project may be looked at.
@@ -116,8 +128,9 @@ struct Access {
 
 impl Agent {
     /// `home` is the folder of the user where the approvals are, and `program` is our
-    /// own, which DuckDB and the sandbox run in.
-    pub fn new(home: &Path, folder: &Path, program: PathBuf) -> io::Result<Self> {
+    /// own, which DuckDB and the sandbox run in. Without `rows`, no answer has values
+    /// from the data in it, as far as we can tell.
+    pub fn new(home: &Path, folder: &Path, program: PathBuf, rows: bool) -> io::Result<Self> {
         minder::use_program(program.clone());
         Ok(Self {
             home: home.to_owned(),
@@ -128,13 +141,30 @@ impl Agent {
             logins: Logins::new(home),
             engine: Duck::new(program.clone()),
             guard: Guard::new(program),
+            rows,
             run: Mutex::new(None),
+            runs: runs::Runs::default(),
         })
     }
 
     /// The folder of the project.
     pub fn folder(&self) -> &Path {
         &self.folder
+    }
+
+    /// Whether the user lets the agent see rows of data.
+    pub fn shows_rows(&self) -> bool {
+        self.rows
+    }
+
+    /// A run that this server started. Looking at one is free, because it starts no work.
+    pub fn run_named(&self, name: &str) -> Option<Arc<Run>> {
+        self.runs.find(name)
+    }
+
+    /// The newest first.
+    pub fn runs(&self) -> Vec<String> {
+        self.runs.names()
     }
 
     /// Starts a question, if the wallet pays for it. When it does not any more, `stop`
@@ -190,14 +220,17 @@ impl Agent {
         Ok((new, given))
     }
 
-    /// Notes in the wallet that nobody asks any more. Another question starts again.
+    /// Ends all runs, and notes in the wallet that nobody asks any more. Another question
+    /// starts again, but no other run does.
     pub fn leave(&self) {
+        self.runs.end();
         if let Some(run) = lock(&self.run).take() {
             let _ = self.wallet.finish(&run, Outcome::Done, "", None);
         }
     }
 
-    fn left(&self) -> Result<Left, Refused> {
+    /// What is left in the wallet, if it is open.
+    pub fn left(&self) -> Result<Left, Refused> {
         let state = self.wallet.state()?;
         match state.standing {
             WalletStanding::Open => Ok(Left {
@@ -214,6 +247,20 @@ impl Agent {
             why: why.into(),
             command: project::command(words, &self.folder),
         }
+    }
+
+    /// The programs of a branch that wait for a yes.
+    fn needs_of(&self, question: &Question, branch: &Branch) -> Vec<Need> {
+        let words = format!("approve --branch {}", branch_name(branch));
+        let needs = question.programs.iter().map(|program| {
+            let what = match (program.is_new, program.only_data) {
+                (true, _) => "is a new program",
+                (false, true) => "is a program that is connected in another way",
+                (false, false) => "is a program that changed",
+            };
+            self.need(format!("{} {what}", program.step), &words)
+        });
+        needs.collect()
     }
 
     /// For the project itself, the rules are those of the user's own `preflight`. The
@@ -371,29 +418,25 @@ impl Asking {
         self.weigh_with(own, &store, access)
     }
 
-    /// Weighs a branch of it, with what a run would do now.
+    /// Weighs a branch of it, with what a run would do now. The programs that wait for a
+    /// yes are those that a run of `targets` needs.
     pub fn weigh_branch<'a>(
         &self,
         own: &Project,
         branch: &Branch,
         project: &'a Project,
+        targets: &[String],
     ) -> Result<Found<'a>, String> {
         let access = self.agent.access_of_branch(own, branch, project)?;
         let has_access = access.approved.is_some();
         let mut found = self.weigh_with(project, &branch.store(), access)?;
         if has_access {
-            let checked = self.agent.programs.check(project, &self.agent.guard);
+            let checked = self
+                .agent
+                .programs
+                .check_for(project, &self.agent.guard, targets);
             if let Err(question) = checked.map_err(|error| error.to_string())? {
-                let words = format!("approve --branch {}", branch_name(branch));
-                let needs = question.programs.iter().map(|program| {
-                    let what = match (program.is_new, program.only_data) {
-                        (true, _) => "is a new program",
-                        (false, true) => "is a program that is connected in another way",
-                        (false, false) => "is a program that changed",
-                    };
-                    let why = format!("{} {what}", program.step);
-                    self.agent.need(why, &words)
-                });
+                let needs = self.agent.needs_of(&question, branch);
                 found.needs.extend(needs);
             }
         }
@@ -418,7 +461,7 @@ impl Asking {
             seen: Mutex::new(Vec::new()),
         };
         let problem = |error: io::Error| format!("could not use the saved results: {error}");
-        let (preflight, standings) = match &approved {
+        let (mut preflight, standings) = match &approved {
             Some(approved) if compare => {
                 let _in_use = in_use(store)?;
                 let data = Data::look(project, store, &agent.engine, approved, &self.stop);
@@ -449,13 +492,26 @@ impl Asking {
             }
         };
         let seen = engine.seen.into_inner();
-        let (tables, mistakes) = sort(project, seen.unwrap_or_else(PoisonError::into_inner));
+        let (tables, mut mistakes) = sort(project, seen.unwrap_or_else(PoisonError::into_inner));
+        for (step, mistake) in &mut mistakes {
+            mistake.message = agent.without_values(project, step, &mistake.message);
+        }
+        for (step, work) in &mut preflight.steps {
+            if let Err(Unknown::Broken(message)) = work {
+                *message = agent.without_values(project, step, message);
+            }
+        }
+        let later = standings.as_ref().map(|standings| {
+            let late = crate::paid::late(project, &preflight, &Now::new(standings));
+            late.into_keys().collect()
+        });
         Ok(Found {
             preflight,
             standings,
             tables,
             mistakes,
             needs,
+            later: later.unwrap_or_default(),
         })
     }
 

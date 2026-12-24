@@ -6,7 +6,7 @@ mod common;
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use cakrawala_engine::branch::Branch;
 use cakrawala_engine::flow::Plan;
@@ -17,64 +17,26 @@ use cakrawala_engine::programs::Programs;
 use cakrawala_engine::project;
 use cakrawala_engine::recipe::Data;
 use cakrawala_engine::run::Context;
-use cakrawala_engine::wallet::{Ended, Limits, Wallet};
-use common::agent::{BEFORE, Client, NEWEST, mentions, step, text};
+use cakrawala_engine::wallet::Ended;
+use common::agent::{
+    BEFORE, Client, FAST, NEWEST, PROJECT, SLOW, endless, fill, is_free_soon, mentions, step, taxi,
+    text, wallet,
+};
 use common::{
     Demo, FREE, KEEP_GOING, approve, assert_no_process, checked, command, duck, guard, read,
     script, serve_and_count,
 };
 use serde_json::{Value, json};
 
-const TOOLS: [&str; 4] = ["look", "start_branch", "write_file", "preflight"];
-
-const PROJECT: &str = r#"
-[nodes.trips]
-data = "data/trips.csv"
-
-[nodes.long_trips]
-code = "nodes/long_trips.sql"
-inputs = ["trips"]
-
-[nodes.by_zone]
-code = "nodes/by_zone.sql"
-inputs = ["long_trips"]
-"#;
-
-/// Compares every trip with every other one.
-const SLOW: &str = "SELECT a.zone, count(*) AS pairs\nFROM long_trips a, long_trips b\n\
-                    WHERE a.fare < b.fare\nGROUP BY a.zone\n";
-const FAST: &str = "SELECT zone, sum(fare) AS pairs\nFROM long_trips\nGROUP BY zone\n";
-
-fn taxi() -> Demo {
-    let mut trips = "trip_id,zone,fare\n".to_owned();
-    for trip in 0..3000 {
-        trips += &format!("{trip},zone {},{}\n", trip % 7, trip % 100);
-    }
-    let demo = Demo::new(
-        PROJECT,
-        &[
-            ("data/trips.csv", &trips[..]),
-            (
-                "nodes/long_trips.sql",
-                "SELECT *\nFROM trips\nWHERE fare > 10\n",
-            ),
-            ("nodes/by_zone.sql", SLOW),
-        ],
-    );
-    fill(&demo, 20_000_000_000, Duration::from_secs(1800));
-    demo
-}
-
-fn wallet(demo: &Demo) -> Wallet {
-    Wallet::new(demo.home.path(), demo.folder.path()).expect("a wallet")
-}
-
-/// What `cakrawala wallet` will do after the user said yes.
-fn fill(demo: &Demo, data: u64, time: Duration) {
-    let ends = SystemTime::now() + Duration::from_secs(3600);
-    let limits = Limits { data, time, ends };
-    wallet(demo).fill(&limits).expect("filled");
-}
+const TOOLS: [&str; 7] = [
+    "look",
+    "start_branch",
+    "write_file",
+    "preflight",
+    "run",
+    "get_run",
+    "read_rows",
+];
 
 /// A whole session, once with each version of the protocol.
 fn session(version: &'static str) {
@@ -89,7 +51,8 @@ fn session(version: &'static str) {
     assert_eq!(names, TOOLS);
     for tool in tools {
         assert_eq!(tool["inputSchema"]["additionalProperties"], false);
-        let changes = ["start_branch", "write_file"].contains(&text(&tool["name"]));
+        let changes =
+            ["start_branch", "write_file", "run", "get_run"].contains(&text(&tool["name"]));
         assert_eq!(tool["annotations"]["readOnlyHint"], !changes);
     }
 
@@ -163,6 +126,9 @@ fn without_a_wallet_every_tool_only_says_what_the_user_has_to_do() {
         json!({"name": "faster"}),
         json!({"branch": "faster", "path": "a.sql", "text": ""}),
         json!({"branch": "faster"}),
+        json!({"branch": "faster"}),
+        json!({"run": "r1"}),
+        json!({"step": "trips"}),
     ];
     let mut client = Client::start(&demo, NEWEST);
     let expected = |answer: &Value| {
@@ -848,24 +814,6 @@ fn several_calls_at_the_same_time_all_get_their_answer() {
     client.leave();
 }
 
-/// Its data is empty but so large that nobody has read it soon.
-fn endless() -> Demo {
-    let demo = taxi();
-    let file = std::fs::File::create(demo.folder.path().join("data/trips.csv")).expect("file");
-    file.set_len(400_000_000_000)
-        .expect("a file with nothing in it");
-    demo
-}
-
-/// Until nobody uses the store, not even to look at it.
-fn is_free_soon(demo: &Demo) {
-    let until = Instant::now() + Duration::from_secs(20);
-    while demo.store.alone().expect("a lock").is_none() {
-        assert!(Instant::now() < until, "something still holds the lock");
-        std::thread::sleep(Duration::from_millis(50));
-    }
-}
-
 #[cfg(unix)]
 #[test]
 fn a_closed_input_ends_everything() {
@@ -954,15 +902,24 @@ fn a_folder_without_a_project_is_said_at_once() {
 #[test]
 fn the_server_has_no_way_to_say_yes() {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let server = ["src/mcp.rs", "src/mcp/tools.rs", "src/mcp/answer.rs"];
-    let behind = "../engine/src/agent.rs";
+    let server = [
+        "src/mcp.rs",
+        "src/mcp/tools.rs",
+        "src/mcp/results.rs",
+        "src/mcp/answer.rs",
+    ];
+    let behind = [
+        "../engine/src/agent.rs",
+        "../engine/src/agent/runs.rs",
+        "../engine/src/agent/rows.rs",
+    ];
     let is_code = |line: &&str| !line.trim_start().starts_with("//");
     let code = |file: &str| {
         let text = read(&folder.join(file));
         let lines: Vec<&str> = text.lines().filter(is_code).collect();
         lines.join("\n").replace("eprintln!", "")
     };
-    for file in server.into_iter().chain([behind]) {
+    for file in server.into_iter().chain(behind) {
         let code = code(file);
         for word in [
             ".fill(",
@@ -992,10 +949,11 @@ fn the_server_has_no_way_to_say_yes() {
             assert!(!code.contains(word), "{file} has {word}");
         }
     }
-    let listed = std::fs::read_dir(folder.join("src/mcp")).expect("readable");
-    assert_eq!(
-        listed.count(),
-        server.len() - 1,
-        "a file that this test does not know"
-    );
+    let count = |place: &str| {
+        let listed = std::fs::read_dir(folder.join(place)).expect("readable");
+        listed.count()
+    };
+    let known = (server.len() - 1, behind.len() - 1);
+    let there = (count("src/mcp"), count("../engine/src/agent"));
+    assert_eq!(there, known, "a file that this test does not know");
 }

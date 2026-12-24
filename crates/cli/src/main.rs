@@ -113,6 +113,9 @@ enum Command {
         /// The folder that contains cakrawala.toml
         #[arg(default_value = ".")]
         folder: PathBuf,
+        /// Show the agent no rows and no values from the data
+        #[arg(long)]
+        no_rows: bool,
     },
     /// Check that the tools Cakrawala needs are installed
     Doctor,
@@ -160,7 +163,7 @@ fn main() -> ExitCode {
             with(&folder, |project| trial::attempt(&folder, project, &step))
         }
         Command::Check { folder } => check(&folder),
-        Command::Mcp { folder } => return mcp::main(&folder),
+        Command::Mcp { folder, no_rows } => return mcp::main(&folder, !no_rows),
         Command::Doctor => doctor(),
         Command::Worker => return duck::worker::main(),
         Command::Minder => return minder::main(),

@@ -4,7 +4,9 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::mpsc::{self, Receiver};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
+
+use cakrawala_engine::wallet::{Limits, Wallet};
 
 use serde_json::{Value, json};
 
@@ -31,7 +33,11 @@ pub struct Answer {
 
 impl Client {
     pub fn start(demo: &Demo, version: &'static str) -> Self {
-        let mut command = command(demo, &["mcp"], false);
+        Self::start_with(demo, version, &["mcp"])
+    }
+
+    pub fn start_with(demo: &Demo, version: &'static str, arguments: &[&str]) -> Self {
+        let mut command = command(demo, arguments, false);
         let mut child = command.stdin(Stdio::piped()).spawn().expect("start");
         let (send, lines) = mpsc::channel();
         let output = BufReader::new(child.stdout.take().expect("output"));
@@ -173,4 +179,71 @@ pub fn text(value: &Value) -> &str {
 
 pub fn mentions(value: &Value, words: &str) {
     assert!(value.to_string().contains(words), "{words}: {value}");
+}
+
+pub const PROJECT: &str = r#"
+[nodes.trips]
+data = "data/trips.csv"
+
+[nodes.long_trips]
+code = "nodes/long_trips.sql"
+inputs = ["trips"]
+
+[nodes.by_zone]
+code = "nodes/by_zone.sql"
+inputs = ["long_trips"]
+"#;
+
+/// Compares every trip with every other one.
+pub const SLOW: &str = "SELECT a.zone, count(*) AS pairs\nFROM long_trips a, long_trips b\n\
+                    WHERE a.fare < b.fare\nGROUP BY a.zone\n";
+pub const FAST: &str = "SELECT zone, sum(fare) AS pairs\nFROM long_trips\nGROUP BY zone\n";
+
+pub fn taxi() -> Demo {
+    let mut trips = "trip_id,zone,fare\n".to_owned();
+    for trip in 0..3000 {
+        trips += &format!("{trip},zone {},{}\n", trip % 7, trip % 100);
+    }
+    let demo = Demo::new(
+        PROJECT,
+        &[
+            ("data/trips.csv", &trips[..]),
+            (
+                "nodes/long_trips.sql",
+                "SELECT *\nFROM trips\nWHERE fare > 10\n",
+            ),
+            ("nodes/by_zone.sql", SLOW),
+        ],
+    );
+    fill(&demo, 20_000_000_000, Duration::from_secs(1800));
+    demo
+}
+
+pub fn wallet(demo: &Demo) -> Wallet {
+    Wallet::new(demo.home.path(), demo.folder.path()).expect("a wallet")
+}
+
+/// What `cakrawala wallet` will do after the user said yes.
+pub fn fill(demo: &Demo, data: u64, time: Duration) {
+    let ends = SystemTime::now() + Duration::from_secs(3600);
+    let limits = Limits { data, time, ends };
+    wallet(demo).fill(&limits).expect("filled");
+}
+
+/// Its data is empty but so large that nobody has read it soon.
+pub fn endless() -> Demo {
+    let demo = taxi();
+    let file = std::fs::File::create(demo.folder.path().join("data/trips.csv")).expect("file");
+    file.set_len(400_000_000_000)
+        .expect("a file with nothing in it");
+    demo
+}
+
+/// Until nobody uses the store, not even to look at it.
+pub fn is_free_soon(demo: &Demo) {
+    let until = Instant::now() + Duration::from_secs(20);
+    while demo.store.alone().expect("a lock").is_none() {
+        assert!(Instant::now() < until, "something still holds the lock");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }

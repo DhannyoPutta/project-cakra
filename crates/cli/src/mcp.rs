@@ -4,6 +4,7 @@
 //! Standard output belongs to the protocol, so nothing here may print there.
 
 mod answer;
+mod results;
 mod tools;
 
 use std::path::Path;
@@ -27,9 +28,14 @@ use crate::{ask, own_program};
 /// How many calls are answered at the same time. Each can start DuckDB.
 const AT_ONCE: u32 = 4;
 
+/// The same for calls that mostly wait for a run. They need places of their own, because
+/// otherwise nobody could stop a run while others wait for it.
+const WAITING: u32 = 16;
+
 struct Server {
     agent: Arc<Agent>,
     places: Arc<Semaphore>,
+    waiting: Arc<Semaphore>,
 }
 
 /// Ends the work of a call when nobody waits for its answer any more.
@@ -41,8 +47,9 @@ impl Drop for Stop {
     }
 }
 
-pub fn main(folder: &Path) -> ExitCode {
-    match serve(folder) {
+/// Without `rows`, the agent sees no values from the data.
+pub fn main(folder: &Path, rows: bool) -> ExitCode {
+    match serve(folder, rows) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("{}", plain(&message));
@@ -51,17 +58,17 @@ pub fn main(folder: &Path) -> ExitCode {
     }
 }
 
-fn serve(folder: &Path) -> Result<(), String> {
+fn serve(folder: &Path, rows: bool) -> Result<(), String> {
     // A complete path, because the commands that the user should type have it in them.
     let folder = std::path::absolute(folder)
         .ok()
         .filter(|folder| folder.is_dir())
         .ok_or_else(|| format!("there is no folder `{}`", folder.display()))?;
     let problem = |error: std::io::Error| format!("could not start the server: {error}");
-    let agent = Agent::new(&ask::home()?, &folder, own_program()?).map_err(problem)?;
+    let agent = Agent::new(&ask::home()?, &folder, own_program()?, rows).map_err(problem)?;
     let agent = Arc::new(agent);
     let last = Arc::clone(&agent);
-    // Some agent programs end a server this way. DuckDB ends together with us.
+    // Some agent programs end a server this way. This also ends all runs.
     ctrlc::set_handler(move || {
         last.leave();
         std::process::exit(0);
@@ -69,9 +76,11 @@ fn serve(folder: &Path) -> Result<(), String> {
     .map_err(|error| format!("could not start the server: {error}"))?;
 
     let places = Arc::new(Semaphore::new(AT_ONCE as usize));
+    let waiting = Arc::new(Semaphore::new(WAITING as usize));
     let server = Server {
         agent: Arc::clone(&agent),
         places: Arc::clone(&places),
+        waiting: Arc::clone(&waiting),
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -86,6 +95,7 @@ fn serve(folder: &Path) -> Result<(), String> {
         };
         // Every call that still works was told to stop. This waits for all of them.
         let _ = places.acquire_many(AT_ONCE).await;
+        let _ = waiting.acquire_many(WAITING).await;
         ended.map_err(|error| error.to_string())
     });
     // Not dropped, because that waits for more input if only the output was closed.
@@ -107,7 +117,9 @@ impl ServerHandler for Server {
         _: Option<PaginatedRequestParams>,
         _: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        let all = tools::all().into_iter().map(describe);
+        let all = tools::all(self.agent.shows_rows())
+            .into_iter()
+            .map(describe);
         Ok(ListToolsResult::with_all_items(all.collect()))
     }
 
@@ -117,7 +129,11 @@ impl ServerHandler for Server {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let gone = || ErrorData::internal_error("the call was given up", None);
-        let places = Arc::clone(&self.places).acquire_owned();
+        let places = match tools::waits(&request.name) {
+            true => &self.waiting,
+            false => &self.places,
+        };
+        let places = Arc::clone(places).acquire_owned();
         let place = context.ct.run_until_cancelled(places).await;
         let place = place.and_then(Result::ok).ok_or_else(gone)?;
 
