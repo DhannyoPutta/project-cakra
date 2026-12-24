@@ -250,6 +250,46 @@ fn the_kind_of_a_value_in_a_union_counts() {
     }
 }
 
+/// It can have a value of any kind, and as a text many of them look alike.
+#[test]
+fn the_kind_of_a_value_in_a_variant_counts() {
+    let before = ["1", "DATE '2026-01-01'", "NULL"];
+    let now = ["'1'", "'2026-01-01'", "'NULL'"];
+    let sql = |values: [&str; 3], id: &str, around: (&str, &str)| {
+        let rows = values.iter().enumerate().map(|(at, value)| {
+            let id = if id == "at" { at } else { 1 };
+            format!("({id}, {}({value})::VARIANT{})", around.0, around.1)
+        });
+        let rows = rows.collect::<Vec<_>>().join(", ");
+        format!("SELECT * FROM (VALUES {rows}) t(id, v)")
+    };
+    for id in ["at", "1"] {
+        for around in [("", ""), ("[", "]"), ("{'a': ", "}")] {
+            let table = table(&sql(before, id, around), &sql(now, id, around));
+            assert_eq!(table.rows.same, 0, "{id} {around:?}");
+            for example in &table.examples {
+                assert_ne!(example.before, example.now, "{:?}", shown(&table));
+            }
+        }
+    }
+    let alone = ("", "");
+    let same = sql(before, "at", alone) + " ORDER BY id";
+    let rows = Some(3);
+    assert_eq!(
+        compare(&sql(before, "at", alone), &same),
+        Compared::Same(rows)
+    );
+    let table = table(&sql(before, "at", alone), &sql(now, "at", alone));
+    assert_eq!(
+        shown(&table),
+        [
+            "0: 1 (INT32) -> 1 (VARCHAR)",
+            "1: 2026-01-01 (DATE) -> 2026-01-01 (VARCHAR)",
+            "2: nothing -> NULL (VARCHAR)",
+        ]
+    );
+}
+
 #[test]
 fn a_month_is_not_30_days() {
     let sql = |time: &str| format!("SELECT i AS id, INTERVAL '{time}' AS t FROM range(3) t(i)");

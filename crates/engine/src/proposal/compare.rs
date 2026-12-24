@@ -861,7 +861,7 @@ fn far(before: &str, now: &str, width: f64) -> String {
     )
 }
 
-/// The start of a value, and a hash of all of it if there is more.
+/// The start of a value, and a hash of all of it if there is more than the text says.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 struct Cell {
     text: Option<String>,
@@ -1081,6 +1081,10 @@ impl Column {
         match self.compared() {
             By::Itself => value,
             By::Closeness(_) => format!("{value}::DOUBLE"),
+            By::Text if self.has_variant() => format!(
+                "encode(concat({value}::VARCHAR, ' ', to_json({value})::VARCHAR, ' ', {}))",
+                variant_of(&value)
+            ),
             By::Text if self.has_union() => {
                 format!("encode(concat({value}::VARCHAR, ' ', to_json({value})::VARCHAR))")
             }
@@ -1090,14 +1094,20 @@ impl Column {
 
     /// The start of a value as people see it, as a `Cell`.
     fn cell(&self, value: &str) -> String {
-        let text = match self.has_union() {
-            true => format!("to_json({value})::VARCHAR"),
-            false => format!("{value}::VARCHAR"),
+        let text = if self.before == "VARIANT" && self.now == "VARIANT" {
+            format!("({value}::VARCHAR || ' (' || variant_typeof({value}) || ')')")
+        } else if self.has_union() || self.has_variant() {
+            format!("to_json({value})::VARCHAR")
+        } else {
+            format!("{value}::VARCHAR")
         };
-        format!(
-            "{{'text': left({text}, {LONGEST_READ}), \
-             'hash': CASE WHEN length({text}) > {LONGEST_READ} THEN md5({text}) END}}"
-        )
+        let long = format!("CASE WHEN length({text}) > {LONGEST_READ} THEN md5({text}) END");
+        let hash = match self.has_variant() {
+            // Further inside, a day and its text still look the same.
+            true => format!("md5(concat({text}, ' ', {}))", variant_of(value)),
+            false => long,
+        };
+        format!("{{'text': left({text}, {LONGEST_READ}), 'hash': {hash}}}")
     }
 
     /// Whether two values count as the same, as far as their texts say.
@@ -1115,6 +1125,13 @@ impl Column {
         [&self.before, &self.now]
             .iter()
             .any(|kind| kind.contains("UNION("))
+    }
+
+    /// The same for a `VARIANT`, which can have a value of any kind.
+    fn has_variant(&self) -> bool {
+        [&self.before, &self.now]
+            .iter()
+            .any(|kind| kind.contains("VARIANT"))
     }
 
     /// Whether it could say which row is which.
@@ -1169,6 +1186,12 @@ impl Column {
              IS DISTINCT FROM TRY_CAST({value} AS HUGEINT), false)"
         ))
     }
+}
+
+/// What DuckDB sorts such a value by. It is another one for each kind of value, but not for
+/// two whole numbers that only take more or less room.
+fn variant_of(value: &str) -> String {
+    format!("hex(variant_comparator({value}::VARIANT))")
 }
 
 /// Every name in it as in `approval::visible`, and short.
@@ -1242,7 +1265,8 @@ fn show(cells: &[&Cell], are_numbers: bool) -> Vec<Option<String>> {
             || text.ends_with(' ')
             || text == "nothing";
         let mut shown = cut(text, start(cell, text));
-        if cell.hash.is_some() && !shown.ends_with('…') {
+        let is_long = cell.hash.is_some() && text.chars().count() == LONGEST_READ;
+        if is_long && !shown.ends_with('…') {
             shown.push('…');
         }
         if is_odd && !are_numbers {
