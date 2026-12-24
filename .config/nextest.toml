@@ -7,6 +7,11 @@ slow-timeout = { period = "60s", terminate-after = 3 }
 filter = "binary(gate)"
 slow-timeout = { period = "60s", terminate-after = 12 }
 
+# The first run on a computer gets all packages from the internet, and the others wait for that.
+[[profile.default.overrides]]
+filter = "binary(python)"
+slow-timeout = { period = "60s", terminate-after = 12 }
+
 # They look at how long a program worked and how long it waited. On a busy computer it waits
 # for the others.
 [[profile.default.overrides]]
