@@ -190,19 +190,20 @@ pub(crate) fn copy(project: &Path, around: &Path) -> Result<ForUv, String> {
         fs::write(to.path().join(name), text).map_err(|error| problem(name, error))
     };
 
-    let mut own_name = None;
-    let mut added = BTreeMap::new();
-    if let Some(text) = read(PROJECT_FILE)? {
-        let mut file = parse(PROJECT_FILE, &text)?;
-        check_project(&file)?;
-        if let Some(settings) = settings(&mut file)? {
-            choose_settings(settings, PROJECT_FILE, &mut places)?;
-        }
-        let name = file.get("project").and_then(|project| project.get("name"));
-        own_name = name.and_then(Item::as_str).map(str::to_owned);
-        build_nothing(&mut file)?;
-        write(PROJECT_FILE, &file.to_string())?;
+    // It was there before. Without it, nothing keeps uv in the copy.
+    let text = read(PROJECT_FILE)?.ok_or_else(|| format!("`{PROJECT_FILE}` is gone"))?;
+    let mut file = parse(PROJECT_FILE, &text)?;
+    check_project(&file)?;
+    if let Some(settings) = settings(&mut file)? {
+        choose_settings(settings, PROJECT_FILE, &mut places)?;
     }
+    let name = file.get("project").and_then(|project| project.get("name"));
+    let own_name = name.and_then(Item::as_str).map(str::to_owned);
+    build_nothing(&mut file)?;
+    end_here(&mut file)?;
+    write(PROJECT_FILE, &file.to_string())?;
+
+    let mut added = BTreeMap::new();
     if let Some(text) = read(LOCK_FILE)? {
         let mut file = parse(LOCK_FILE, &text)?;
         added = add_hashes(&mut file, &places)?;
@@ -252,11 +253,7 @@ pub(crate) fn servers(project: &Path) -> BTreeSet<String> {
 fn build_nothing(file: &mut DocumentMut) -> Result<(), String> {
     // Without a word about it, the table decides whether this is a package.
     if !file.contains_key("build-system") {
-        let empty = || Item::Value(InlineTable::new().into());
-        let tool = file.entry("tool").or_insert_with(empty);
-        let tool = tool.as_table_like_mut().ok_or_else(no_table)?;
-        let uv = tool.entry("uv").or_insert_with(empty);
-        let uv = uv.as_table_like_mut().ok_or_else(no_table)?;
+        let uv = uv_table(file)?;
         uv.entry("package").or_insert(value(false));
     }
     let mut build = InlineTable::new();
@@ -264,6 +261,22 @@ fn build_nothing(file: &mut DocumentMut) -> Result<(), String> {
     build.insert("build-backend", NO_BUILD_PROGRAM.into());
     file.insert("build-system", value(build));
     Ok(())
+}
+
+/// Makes this the whole project. Otherwise uv would go on in the folders above, where the
+/// copy is next to files of others, and take settings, members and a lock from there.
+fn end_here(file: &mut DocumentMut) -> Result<(), String> {
+    uv_table(file)?.insert("workspace", value(InlineTable::new()));
+    Ok(())
+}
+
+/// The same as `settings`, and makes them if there are none.
+fn uv_table(file: &mut DocumentMut) -> Result<&mut dyn TableLike, String> {
+    let empty = || Item::Value(InlineTable::new().into());
+    let tool = file.entry("tool").or_insert_with(empty);
+    let tool = tool.as_table_like_mut().ok_or_else(no_table)?;
+    let uv = tool.entry("uv").or_insert_with(empty);
+    uv.as_table_like_mut().ok_or_else(no_table)
 }
 
 /// The settings of uv in the project file.

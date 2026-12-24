@@ -436,6 +436,71 @@ fn settings_that_make_uv_run_code_are_refused() {
     }
 }
 
+/// `uv` looks for more of a project in every folder above, and the files for it are in the
+/// one for temporary files. Everybody can write there.
+#[test]
+fn files_around_the_copy_for_uv_count_for_nothing() {
+    let (host, heard) = stranger(|_| None);
+    let own = "[[package]]\nname = \"p\"\nversion = \"0\"\n";
+    let build = "[build-system]\nrequires = [\"x\"]\nbuild-backend = \"x\"\n";
+    let try_it = |project: &str, source: &str, needs: &str| {
+        let place = Place::new();
+        place
+            .demo
+            .write("pyproject.toml", &format!("{HEAD}{needs}{project}"));
+        place.demo.write("uv.lock", &format!("{LOCK}{own}{source}"));
+        let (home, around) = (tempfile::tempdir(), tempfile::tempdir());
+        let (home, around) = (home.expect("folder"), around.expect("folder"));
+        let index = format!("index-url = \"http://{host}/simple\"\n");
+        for (name, text) in [
+            ("uv.toml", &index[..]),
+            (
+                "pyproject.toml",
+                &format!(
+                    "{HEAD}[tool.uv]\n{index}[tool.uv.workspace]\nmembers = [\"*\", \"*/*\"]\n"
+                ),
+            ),
+            (".python-version", "2.7\n"),
+        ] {
+            let file = around.path().join(name);
+            fs::write(&file, text).expect("write");
+            let done = place.run_with(&[
+                ("HOME", home.path().as_os_str()),
+                ("TMPDIR", around.path().as_os_str()),
+                // Without this, `uv` would ask PyPI.
+                ("HTTPS_PROXY", "http://127.0.0.1:0".as_ref()),
+            ]);
+            let errors = String::from_utf8(done.stderr).expect("text");
+            assert_eq!(*heard.lock().expect("log"), "", "{name}: {errors}");
+            assert_eq!(done.status.success(), needs.is_empty(), "{name}: {errors}");
+            if !needs.is_empty() {
+                assert!(errors.contains("https://pypi.org"), "{name}: {errors}");
+            }
+            fs::remove_file(file).expect("delete");
+        }
+    };
+    // `uv` tries again for some seconds.
+    std::thread::scope(|scope| {
+        for (project, source, needs) in [
+            ("", "source = { virtual = \".\" }\n", ""),
+            (build, "source = { editable = \".\" }\n", ""),
+            (
+                "",
+                "source = { virtual = \".\" }\n",
+                "dependencies = [\"thing\"]\n",
+            ),
+            (
+                build,
+                "source = { editable = \".\" }\n",
+                "dependencies = [\"thing\"]\n",
+            ),
+        ] {
+            let try_it = &try_it;
+            scope.spawn(move || try_it(project, source, needs));
+        }
+    });
+}
+
 /// Private packages often have a password in their address, and an error goes to a screen, a
 /// log and an agent.
 #[test]
