@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use crate::allow::Allow;
-use crate::cache::Caches;
+use crate::cache::{Cache, Caches};
 use crate::installed::Installed;
 use crate::project::Project;
 use crate::sandbox::{Missing, Sandbox, Walls};
@@ -70,8 +70,8 @@ impl Guard {
         self.installed.get_or_init(|| Installed::find(project))
     }
 
-    /// The folder for the cache of a step. Without one, it works too, only slower.
-    pub(crate) fn cache(&self, project: &Project, step: &str, allow: &Allow) -> Option<PathBuf> {
+    /// The cache for a program of a step. Without one, it works too, only slower.
+    pub(crate) fn cache(&self, project: &Project, step: &str, allow: &Allow) -> Option<Cache> {
         let home = self.home.as_ref().filter(|_| !project.is_branch())?;
         let caches = self
             .caches

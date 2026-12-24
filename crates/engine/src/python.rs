@@ -311,6 +311,7 @@ fn uv(
         stdin: None,
         stdout: Some(&printed),
         log: &output.path().join("log"),
+        cache: None,
         watched: None,
         usage: None,
     }

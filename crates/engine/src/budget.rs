@@ -27,6 +27,8 @@ pub(crate) struct Budget<'a> {
     /// The bytes of each file or folder that was written. What is saved in the
     /// meantime or deleted still counts.
     disk: Mutex<BTreeMap<PathBuf, u64>>,
+    /// How much was in a folder before, which does not count.
+    before: Mutex<BTreeMap<PathBuf, u64>>,
     programs: AtomicUsize,
     /// Where the step writes, and when to look at how full that disk is.
     place: Option<(&'a Path, Mutex<Instant>)>,
@@ -41,6 +43,7 @@ impl<'a> Budget<'a> {
             over: OnceLock::new(),
             memory: Mutex::default(),
             disk: Mutex::default(),
+            before: Mutex::default(),
             programs: AtomicUsize::new(0),
             place: None,
         }
@@ -151,6 +154,16 @@ impl<'a> Budget<'a> {
         self.wrote_with(place, 0, &mut Scale::default(), &mut || Ok(true))
     }
 
+    /// From now on, only what is added to this folder counts.
+    pub fn has_already(&self, folder: &Path) -> Result<(), Failure> {
+        if self.limits.disk.is_none() {
+            return Ok(());
+        }
+        let bytes = Scale::default().weigh(folder, &mut |_| self.check())?;
+        lock(&self.before).insert(folder.to_owned(), bytes);
+        Ok(())
+    }
+
     /// The same, with more bytes that cannot be found there. A large folder takes
     /// a while, so `go_on` is asked all the time. If it says no, nothing is
     /// counted.
@@ -169,9 +182,10 @@ impl<'a> Budget<'a> {
             .iter()
             .filter_map(|(other, bytes)| is_other(other).then_some(bytes))
             .sum::<u64>();
+        let before = lock(&self.before).get(place).copied().unwrap_or(0);
         let mut has_ended = false;
-        let found = scale.weigh(place, &mut |so_far| {
-            if others + more + so_far > limit.most {
+        let found = scale.weigh(place, &mut |so_far: u64| {
+            if others + more + so_far.saturating_sub(before) > limit.most {
                 return Err(self.is_over(Over::Disk(limit)));
             }
             has_ended = !go_on()?;
@@ -185,7 +199,7 @@ impl<'a> Budget<'a> {
         if has_ended {
             return Ok(());
         }
-        let bytes = found? + more;
+        let bytes = found?.saturating_sub(before) + more;
         let mut disk = lock(&self.disk);
         disk.retain(|other, _| is_other(other));
         disk.insert(place.to_owned(), bytes);
@@ -224,15 +238,17 @@ impl<'a> Budget<'a> {
         }
     }
 
-    /// For one program of the step.
-    pub fn meter<'b>(&'b self, family: &'b Family, folder: Option<&'b Path>) -> Meter<'b> {
+    /// For one program of the step, which writes into these folders.
+    pub fn meter<'b>(&'b self, family: &'b Family, folders: Vec<&'b Path>) -> Meter<'b> {
         let now = Instant::now();
         Meter {
             budget: self,
             number: self.programs.fetch_add(1, Ordering::Relaxed),
             family,
-            folder,
-            scale: Scale::default(),
+            folders: folders
+                .into_iter()
+                .map(|folder| (folder, Scale::default()))
+                .collect(),
             next_memory: now,
             next_disk: now + LOOK_AT_DISK,
         }
@@ -254,8 +270,7 @@ pub(crate) struct Meter<'a> {
     budget: &'a Budget<'a>,
     number: usize,
     family: &'a Family,
-    folder: Option<&'a Path>,
-    scale: Scale,
+    folders: Vec<(&'a Path, Scale)>,
     next_memory: Instant,
     next_disk: Instant,
 }
@@ -293,30 +308,36 @@ impl Meter<'_> {
 
     /// When nothing of it runs any more, so no file without a name is left.
     pub fn last_look_at_disk(&mut self) -> Result<(), Failure> {
-        let (budget, Some(place)) = (self.budget, self.folder) else {
-            return Ok(());
-        };
+        let budget = self.budget;
         // The program was in time, however long this takes. Only the user can end it.
         let go_on = &mut || match budget.stop.load(Ordering::Relaxed) {
             true => Err(Failure::stopped()),
             false => Ok(true),
         };
-        budget.wrote_with(place, 0, &mut self.scale, go_on)
+        for (place, scale) in &mut self.folders {
+            budget.wrote_with(place, 0, scale, go_on)?;
+        }
+        Ok(())
     }
 
     fn look_at_disk(&mut self) -> Result<(), Failure> {
-        let (budget, Some(place)) = (self.budget, self.folder) else {
-            return Ok(());
-        };
-        let nameless = self.family.nameless(place);
-        let mut scale = std::mem::take(&mut self.scale);
-        let looked = budget.wrote_with(place, nameless, &mut scale, &mut || {
-            self.look_at_memory_in_time()?;
-            // Whether the program has ended by itself in the meantime is not known
-            // here, so this is no reason yet.
-            Ok(!budget.has_to_end())
+        let budget = self.budget;
+        let mut folders = std::mem::take(&mut self.folders);
+        let looked = (folders.iter_mut().enumerate()).try_for_each(|(at, (place, scale))| {
+            // Mostly both are on the same disk, and then they are the same files.
+            let nameless = if at == 0 {
+                self.family.nameless(place)
+            } else {
+                0
+            };
+            budget.wrote_with(place, nameless, scale, &mut || {
+                self.look_at_memory_in_time()?;
+                // Whether the program has ended by itself in the meantime is not known
+                // here, so this is no reason yet.
+                Ok(!budget.has_to_end())
+            })
         });
-        self.scale = scale;
+        self.folders = folders;
         looked
     }
 

@@ -899,6 +899,7 @@ impl<'a> Run<'a> {
             .map(|(output, kind)| draft.result(output, kind));
         let home = draft.file("home");
         std::fs::create_dir(&home).map_err(|error| format!("could not make a folder: {error}"))?;
+        let mut cache = None;
         if let Some(reach) = &mut given.reach {
             if command.python.is_some() {
                 reach.input(&draft.file("step.py"), Belongs::ToStore)?;
@@ -906,7 +907,7 @@ impl<'a> Run<'a> {
             }
             let results = draft.file(RESULTS);
             let memory = self.budget.memory();
-            let cache = self
+            cache = self
                 .guard
                 .cache(self.project, &self.node.name, &command.allow);
             let start = reach.start(
@@ -914,7 +915,7 @@ impl<'a> Run<'a> {
                 &arguments,
                 &results,
                 &home,
-                cache.as_deref(),
+                cache.as_ref().map(|cache| cache.folder.as_path()),
                 memory,
             )?;
             given.program = start.program;
@@ -931,6 +932,7 @@ impl<'a> Run<'a> {
             stdin: given.stdin.as_deref(),
             stdout: printed.as_deref(),
             log: &draft.file("log"),
+            cache: cache.as_ref().map(|cache| cache.folder.as_path()),
             // With several at the same time, only the files are counted.
             watched: command.for_each.is_none().then(|| Watched {
                 watch: &self.used.watch,
@@ -963,6 +965,11 @@ impl<'a> Run<'a> {
         if let Some(usage) = usage.into_inner() {
             let began = command.python.is_some().then(|| draft.file(BEGAN));
             let _ = spent.set(Spent::new(usage, began.as_deref()));
+        }
+        // Otherwise what was too much would stay there for good.
+        let is_full = |failure: &Failure| matches!(failure.why, Why::Over(Over::Disk(_)));
+        if let (Some(cache), true) = (&cache, ended.as_ref().is_err_and(is_full)) {
+            let _ = crate::store::remove(&cache.folder);
         }
         // Also after a failure, because the damage is done either way.
         let damaged = self.discard_changed(saved)?;

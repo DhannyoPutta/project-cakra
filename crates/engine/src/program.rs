@@ -114,6 +114,8 @@ pub struct Program<'a> {
     /// if we are killed then until the user clears the project, this has everything that
     /// it printed, also a password. `clean` changes that.
     pub log: &'a Path,
+    /// What the program adds to this folder counts too.
+    pub cache: Option<&'a Path>,
     /// Where to say how far it is.
     pub watched: Option<Watched<'a>>,
     /// Where to note what it used, also if it fails or is stopped.
@@ -186,6 +188,10 @@ impl Program<'_> {
             ));
         }
         let could_not = |error: io::Error| format!("could not start it: {error}");
+        let places = self.log.parent().into_iter().chain(self.cache);
+        if let Some(cache) = self.cache {
+            budget.has_already(cache)?;
+        }
         let mut group = Group::new().map_err(could_not)?;
         let open = |path| File::open(path).map(|file| (path, file));
         let stdin = self.stdin.map(open).transpose().map_err(could_not)?;
@@ -194,7 +200,7 @@ impl Program<'_> {
         let program = child.id();
         group.started(program);
         let family = Family::new(&group, &*child);
-        let mut meter = budget.meter(&family, self.log.parent());
+        let mut meter = budget.meter(&family, places.collect());
         let mut gauge = Gauge::new(&family, program, self.usage.is_some());
         let ended = wait(&mut *child, budget, &mut gauge, &mut || {
             if let Some(eyes) = &mut eyes {

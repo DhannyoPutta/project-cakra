@@ -78,12 +78,21 @@ impl Place {
     }
 
     fn ended(&self, command: &mut Command) -> Result<String, String> {
+        let folder = self.demo.folder.path().join(".cakrawala/keys");
+        let keys = || -> Vec<fs::DirEntry> {
+            let keys = fs::read_dir(&folder).into_iter().flatten();
+            keys.flatten().collect()
+        };
+        let before: Vec<_> = keys().iter().map(fs::DirEntry::path).collect();
         let done = command.output().expect("start");
         if !done.status.success() {
             return Err(String::from_utf8(done.stderr).expect("text"));
         }
-        let folder = self.demo.folder.path().join(".cakrawala/keys");
-        let keys = fs::read_dir(folder).expect("folder").flatten();
+        // The clock can jump back, so the time only counts if nothing is new.
+        let (new, old): (Vec<_>, Vec<_>) = keys()
+            .into_iter()
+            .partition(|key| !before.contains(&key.path()));
+        let keys = if new.is_empty() { old } else { new }.into_iter();
         let times = keys.map(|key| (key.metadata().expect("time").modified().expect("time"), key));
         let (_, newest) = times.max_by_key(|(time, _)| *time).expect("a result");
         let entry: serde_json::Value =
@@ -1022,4 +1031,64 @@ fn clear_finds_the_cache_of_a_step_that_is_gone() {
     // The other one is still there.
     place.demo.write("step.sh", &format!("{COUNTS}# new\n"));
     assert_eq!(place.run().expect("ran").trim(), "2");
+}
+
+/// Programs that do not expect others in their cache would break.
+#[test]
+fn programs_at_the_same_time_have_a_cache_each() {
+    let script = "if test -e \"$XDG_CACHE_HOME/busy\"; then echo shared; else echo alone; fi\n\
+                  touch \"$XDG_CACHE_HOME/busy\"; sleep 1; rm \"$XDG_CACHE_HOME/busy\"\n";
+    let names = ["a.txt", "b.txt", "c.txt", "d.txt"];
+    let place = Place::new("", &[("each.sh", script)]);
+    for name in names {
+        place.demo.write(&format!("many/{name}"), "x\n");
+    }
+    place.write_nodes(
+        "[nodes.many]\ndata = \"many\"\n\n[nodes.x]\ngives = \"txt\"\nfor_each = \"many\"\n\
+         run = [\"bash\", \"each.sh\", \"{many}\"]\ninputs = [\"many\"]\n",
+    );
+    let done = place.command().output().expect("start");
+    let errors = String::from_utf8_lossy(&done.stderr);
+    assert!(done.status.success(), "{errors}");
+    let results = place.demo.folder.path().join(".cakrawala/results");
+    let result = fs::read_dir(results).expect("results").flatten();
+    let result = result.map(|entry| entry.path()).find(|path| path.is_dir());
+    let result = result.expect("a folder");
+    for name in names {
+        assert_eq!(read(&result.join(name)), "alone\n", "{name}");
+    }
+}
+
+#[test]
+fn what_a_step_adds_to_its_cache_counts_for_its_limit() {
+    let fill = |megabytes: u32| {
+        format!("head -c {megabytes}M /dev/zero > \"$XDG_CACHE_HOME/{megabytes}\"; echo ok\n")
+    };
+    let place = Place::bash(&fill(60), "limits = { disk = \"20 MB\" }");
+    let problem = place.run().expect_err("too much");
+    assert!(problem.contains("the limit of 20 MB"), "{problem}");
+    // Nobody could get rid of it otherwise.
+    place
+        .demo
+        .write("step.sh", "ls \"$XDG_CACHE_HOME\"; echo none\n");
+    assert_eq!(place.run().as_deref(), Ok("none\n"));
+    // What was there before does not count.
+    place.demo.write("step.sh", &fill(5));
+    assert_eq!(place.run().as_deref(), Ok("ok\n"));
+}
+
+#[test]
+fn clear_finds_the_caches_of_a_project_that_is_gone() {
+    let place = Place::bash(COUNTS, "");
+    place.run().expect("ran");
+    let mut other = Demo::new("", &[]);
+    std::mem::swap(&mut other.home, &mut { place.demo }.home);
+    other.write("a.sql", "SELECT 1 AS one\n");
+    other.write(
+        "cakrawala.toml",
+        "[project]\nname = \"other\"\nformat = 1\n[nodes.a]\ncode = \"a.sql\"\n",
+    );
+    let mut clear = common::command(&other, &["clear"], false);
+    let list = String::from_utf8(clear.output().expect("start").stdout).expect("text");
+    assert!(list.contains("1 old cache"), "{list}");
 }

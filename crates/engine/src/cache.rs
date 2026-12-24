@@ -9,16 +9,29 @@
 //!   Otherwise a step that may do nothing could leave something for one that may.
 //! - A branch has none. An agent could leave something there before the user agrees
 //!   to a program.
+//!
+//! Programs of one step can run at the same time, and not all of them expect others in
+//! their cache. So a step has several, by number, and each program takes the first that
+//! nobody has.
 
 use std::collections::BTreeSet;
-use std::fs;
+use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::allow::Allow;
 use crate::binding;
 use crate::project::{Kind, Project};
-use crate::store::{create_private, if_exists};
+use crate::store::{create_private, held, if_exists};
+
+/// In the folder of a project: where that is.
+const PROJECT: &str = "project";
+
+/// One that a program has for itself, as long as this exists.
+pub(crate) struct Cache {
+    pub folder: PathBuf,
+    _alone: File,
+}
 
 pub struct Caches {
     folder: PathBuf,
@@ -34,7 +47,15 @@ impl Caches {
             Some(code) => code,
             None => binding::settle(home, project_folder)?,
         };
-        Self::with(home, project_folder, code)
+        let caches = Self::with(home, project_folder, code)?;
+        create_private(&caches.folder)?;
+        // So that they can be found when the project is gone.
+        let place = std::path::absolute(project_folder)?;
+        fs::write(
+            caches.folder.join(PROJECT),
+            place.as_os_str().as_encoded_bytes(),
+        )?;
+        Ok(caches)
     }
 
     fn with(home: &Path, project_folder: &Path, code: String) -> io::Result<Self> {
@@ -42,11 +63,22 @@ impl Caches {
         Ok(Self { folder, code })
     }
 
-    /// The folder of one step, which exists afterwards.
-    pub(crate) fn step(&self, name: &str, allow: &Allow) -> io::Result<PathBuf> {
-        let folder = self.path(name, allow);
-        create_private(&folder)?;
-        Ok(folder)
+    /// One for a program of this step.
+    pub(crate) fn step(&self, name: &str, allow: &Allow) -> io::Result<Cache> {
+        let all = self.path(name, allow);
+        create_private(&all)?;
+        for number in 0.. {
+            let alone = File::create(all.join(format!("{number}.lock")))?;
+            if held(alone.try_lock())? {
+                let folder = all.join(number.to_string());
+                create_private(&folder)?;
+                return Ok(Cache {
+                    folder,
+                    _alone: alone,
+                });
+            }
+        }
+        unreachable!("there is always another number")
     }
 
     fn path(&self, name: &str, allow: &Allow) -> PathBuf {
@@ -62,7 +94,8 @@ impl Caches {
         self.folder.join(name.to_string())
     }
 
-    /// Those that no step of the project uses any more.
+    /// Those that no step of the project uses any more, and those of projects that are
+    /// gone.
     pub(crate) fn unused(home: &Path, project: &Project) -> io::Result<BTreeSet<PathBuf>> {
         let code = binding::code(&project.folder)?.unwrap_or_default();
         let own = Self::with(home, &project.folder, code)?;
@@ -74,7 +107,19 @@ impl Caches {
         let mut found = BTreeSet::new();
         for entry in if_exists(fs::read_dir(&own.folder))?.into_iter().flatten() {
             let path = entry?.path();
-            if !used.contains(&path) {
+            if !used.contains(&path) && !path.ends_with(PROJECT) {
+                found.insert(path);
+            }
+        }
+        let all = own.folder.parent().unwrap_or(&own.folder);
+        for entry in if_exists(fs::read_dir(all))?.into_iter().flatten() {
+            let path = entry?.path();
+            let place = if_exists(fs::read_to_string(path.join(PROJECT)));
+            // One with an odd name is left alone.
+            let Ok(Some(place)) = place else {
+                continue;
+            };
+            if path != own.folder && !Path::new(&place).exists() {
                 found.insert(path);
             }
         }
