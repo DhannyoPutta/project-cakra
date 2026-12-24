@@ -753,6 +753,34 @@ fn without_a_sandbox_each_new_program_is_news() {
     assert_eq!(asks(&known, false), [""; 0]);
 }
 
+/// The question showed them, and what is in one can be the whole program.
+#[test]
+fn without_a_sandbox_another_setting_in_an_argument_is_news() {
+    let step = |word: &str, more: &str| {
+        format!(
+            "[nodes.x]\nrun = [\"bash\", \"-c\", \"{{word}}\"]\nsettings = {{ word = \"{word}\" }}\ngives = \"txt\"\n{more}"
+        )
+    };
+    let demo = Demo::new(&step("echo hello", ""));
+    let approvals = demo.approvals();
+    demo.allow(&demo.load(&Replaced::new()), false)
+        .expect("saved");
+    for (word, more, expected) in [
+        ("echo hello", "", false),
+        ("cat private.csv", "", true),
+        ("echo hello", "limits = { time = \"1 min\" }\n", false),
+    ] {
+        demo.fill(&step(word, more));
+        let project = demo.load(&Replaced::new());
+        let asks = |has_sandbox| {
+            let checked = approvals.check(&project, has_sandbox).expect("readable");
+            checked.is_err()
+        };
+        assert_eq!(asks(false), expected, "{word}");
+        assert!(!asks(true), "{word}");
+    }
+}
+
 /// A yes to files from the web says nothing about what is on this computer.
 #[test]
 fn a_file_of_the_user_next_to_the_web_is_news() {

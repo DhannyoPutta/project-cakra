@@ -267,13 +267,21 @@ fn line(asked: &Asked) -> io::Result<String> {
     Ok(format!("{ALLOWED}{}", serde_json::to_string(asked)?))
 }
 
-/// What counts as the same program: the arguments as written, or the file of a Python step.
-/// Not what is in the files, because one yes covers later changes of those (D10).
+/// What counts as the same program: the arguments as written, with the settings in them, or
+/// the file of a Python step. Not what is in the files, because one yes covers later changes of those (D10).
 fn line_of_program(step: &str, command: &Command) -> String {
-    let program = match &command.python {
+    let mut program = match &command.python {
         Some(python) => json!({ "step": step, "code": python.code }),
         None => json!({ "step": step, "run": command.run }),
     };
+    let mentions: BTreeSet<&str> = command.mentions().map(|mention| mention.name).collect();
+    let settings = command.settings.iter();
+    let settings = settings.filter(|(name, _)| mentions.contains(&name[..]));
+    let settings: BTreeMap<_, _> = settings.map(|(name, it)| (name, &it.text)).collect();
+    // A yes from before to a program without any still counts.
+    if !settings.is_empty() {
+        program["settings"] = json!(settings);
+    }
     format!("{RUNS}{program}")
 }
 
