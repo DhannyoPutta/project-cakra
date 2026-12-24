@@ -15,6 +15,7 @@ use crate::command::Command;
 use crate::files::{self, Tree};
 use crate::python::{FOR_PYTHON, LOCK_FILE};
 use crate::recipe::{self, Recipe};
+use crate::store::ROOT;
 use crate::uv_files;
 
 /// The most text to show of all files of a step together, in bytes. Nobody reads
@@ -231,9 +232,11 @@ impl Reading {
 }
 
 impl Version {
-    /// Copies what it names in the project to a new folder.
+    /// Copies what it names in a branch to a new folder.
     pub fn copy(&self, from: &Path, to: &Path) -> io::Result<()> {
         fs::create_dir_all(to)?;
+        let inside = from.canonicalize()?;
+        let own = inside.join(ROOT);
         for name in &self.names {
             for (inner, path) in files::entries(&from.join(name))? {
                 let to = to.join(name);
@@ -249,9 +252,19 @@ impl Version {
                 if let Some(folder) = to.parent() {
                     fs::create_dir_all(folder)?;
                 }
+                // A branch with a link does not load, but one can come later. The sandbox
+                // cannot see in the copy that a file was somewhere else.
+                let real = path.canonicalize()?;
+                let is_link = fs::symlink_metadata(&path)?.is_symlink();
+                if is_link || !real.starts_with(&inside) || real.starts_with(&own) {
+                    let shown = visible(&path.to_string_lossy());
+                    return Err(io::Error::other(format!(
+                        "there is a link on the way to `{shown}`, and a branch cannot have any"
+                    )));
+                }
                 // `uses` can name a file and also the folder around it.
                 if !to.exists() {
-                    fs::copy(path, to)?;
+                    fs::copy(real, to)?;
                 }
             }
         }

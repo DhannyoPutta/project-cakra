@@ -17,7 +17,7 @@ use cakrawala_engine::wallet::{self, Wallet};
 
 mod common;
 
-use common::{Demo, FREE, KEEP_GOING, approved, duck, guard, script};
+use common::{Demo, FREE, KEEP_GOING, approved, duck, guard, only, script};
 
 /// A program with one of everything that counts for its version. `{a}` is its data.
 fn demo() -> Demo {
@@ -116,6 +116,13 @@ fn run(
             paid.expect("enough").report
         }
     }
+}
+
+/// What a step gave in this run, as text.
+fn text_of(branch: &Branch, report: &Report, step: &str) -> String {
+    let key = report.recipes[step].as_ref().expect("a recipe").key();
+    let saved = branch.store().get(&key).expect("readable").expect("saved");
+    fs::read_to_string(only(&saved)).expect("read")
 }
 
 fn failure(report: &Report, step: &str) -> String {
@@ -896,6 +903,127 @@ fn a_program_before_it_counts_as_what_this_run_used() {
     edit(&branch, "label.sh", "bad", "good");
     let report = run_after(&branch, &demo, || {}, None);
     assert!(matches!(report.ends["up"], End::Done(_)), "{report:?}");
+}
+
+/// Nobody is asked about `label`, and what it gives can still reach a step with `allow`.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_that_nobody_is_asked_about_finds_only_files_that_count() {
+    let read = "cat lib/a lib/__pycache__/more lib/.cakrawala/more hidden 2>/dev/null; true";
+    let demo = Demo::new(
+        &format!(
+            "[nodes.label]\nrun = [\"bash\", \"label.sh\"]\nuses = [\"lib\"]\ngives = \"txt\"\n\
+             [nodes.up]\n{FREE}run = [\"cat\", \"{{label}}\"]\ninputs = [\"label\"]\ngives = \"txt\"\n"
+        ),
+        &[("label.sh", read), ("lib/a", "good\n")],
+    );
+    let branch = start(&demo, "b");
+    // Alone, so that no yes is about it.
+    let file = branch.path("cakrawala.toml").expect("a file");
+    let text = fs::read_to_string(&file).expect("read");
+    let alone = text.split("[nodes.up]").next().expect("a start");
+    fs::write(&file, alone).expect("write");
+    for folder in ["lib/__pycache__", "lib/.cakrawala"] {
+        let folder = branch.folder().join(folder);
+        fs::create_dir(&folder).expect("create");
+        fs::write(folder.join("more"), "bad\n").expect("write");
+    }
+    let report = run_after(&branch, &demo, || {}, None);
+    assert_eq!(text_of(&branch, &report, "label"), "good\n");
+
+    fs::write(&file, text).expect("write");
+    let report = run_after(&branch, &demo, || {}, None);
+    assert_eq!(text_of(&branch, &report, "up"), "good\n");
+}
+
+/// Nobody has to agree to `x`, so it is no reason to stop the others.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_without_a_version_fails_alone_if_nobody_is_asked_about_it() {
+    let unlocked = lock("1.0", PYPI, "");
+    let project = "[project]\nname = \"demo\"\nversion = \"0\"\n";
+    let python = "code = \"x.py\"".to_owned();
+    let demo = Demo::new(
+        "[nodes.x]\nrun = [\"cat\", \"lib/a\"]\ngives = \"txt\"\n\
+         [nodes.other]\nrun = [\"echo\", \"other\"]\ngives = \"txt\"\n",
+        &[
+            ("lib/a", "a"),
+            ("x.py", "def run():\n    return 'a'\n"),
+            ("pyproject.toml", project),
+            ("uv.lock", &unlocked),
+        ],
+    );
+    let branch = start(&demo, "b");
+    for (file, text) in [
+        ("x.py", "def run():\n    return 'a'\n"),
+        ("pyproject.toml", project),
+        ("uv.lock", &unlocked),
+    ] {
+        fs::write(branch.path(file).expect("a file"), text).expect("write");
+    }
+    let back = format!(
+        "run = [\"cat\", \"{}\"]",
+        branch.folder().join("lib/a").display()
+    );
+    let mut now = "run = [\"cat\", \"lib/a\"]".to_owned();
+    for (next, expected) in [
+        (back, "leads into the project"),
+        (python, "nobody would notice"),
+    ] {
+        edit(&branch, "cakrawala.toml", &now, &next);
+        let report = run_after(&branch, &demo, || {}, None);
+        let message = failure(&report, "x");
+        assert!(message.contains(expected), "{message}");
+        assert!(
+            !matches!(report.ends["other"], End::Failed(..)),
+            "{report:?}"
+        );
+        assert_eq!(text_of(&branch, &report, "other"), "other\n");
+        now = next;
+    }
+}
+
+/// A branch with a link does not load. One that comes later would bring a file from
+/// outside into the copy, where the sandbox lets the program read it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_link_that_comes_later_brings_no_other_file_into_the_copy() {
+    let demo = Demo::new(
+        "[nodes.x]\nrun = [\"cat\", \"lib/a\"]\nuses = [\"lib\"]\ngives = \"txt\"\n",
+        &[("lib/a", "a")],
+    );
+    let branch = start(&demo, "b");
+    let outside = demo.home.path().join("private");
+    fs::create_dir(&outside).expect("create");
+    fs::write(outside.join("a"), "decoy").expect("write");
+    let lib = branch.folder().join("lib");
+    for is_folder in [false, true] {
+        let project = branch.load().expect("valid");
+        let link = match is_folder {
+            false => lib.join("a"),
+            true => {
+                fs::remove_dir_all(&lib).expect("delete");
+                lib.clone()
+            }
+        };
+        let _ = fs::remove_file(&link);
+        let to = if is_folder {
+            outside.clone()
+        } else {
+            outside.join("a")
+        };
+        std::os::unix::fs::symlink(to, &link).expect("link");
+        let guard = guard();
+        let checked = Programs::new(demo.home.path()).check(&project, &guard);
+        let checked = checked.expect("readable").expect("nothing to ask");
+        let report = run(&branch, &project, &checked, &guard, None);
+        let message = failure(&report, "x");
+        assert!(message.contains("link"), "{message}");
+        if !is_folder {
+            fs::remove_file(&link).expect("delete");
+            fs::write(&link, "a").expect("write");
+        }
+    }
 }
 
 /// The packages of a program before it are in no file that its recipe names.

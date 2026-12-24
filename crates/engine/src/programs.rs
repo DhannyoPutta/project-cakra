@@ -100,8 +100,9 @@ pub struct Checked<'a> {
 /// What a program was when it was checked.
 #[derive(Debug, Default)]
 struct Held {
-    /// Nothing if the sandbox is enough, and no yes is about it.
-    version: Option<Version>,
+    /// Or why nobody can tell. Then only this one does not start, because a yes is about
+    /// none that is like that.
+    version: Option<Result<Version, String>>,
     /// Whether nobody was asked about it, because there is a sandbox.
     needs_sandbox: bool,
     /// The programs before it that the yes is about too.
@@ -129,9 +130,13 @@ impl<'a> Checked<'a> {
             .ok_or_else(|| "nobody checked this program, so it was not started".to_owned())
     }
 
-    /// The version that a step has to be, if one was checked.
+    /// The version that a step has to be. Nothing for the project itself.
     pub(crate) fn version(&self, step: &str) -> Result<Option<&Version>, String> {
-        Ok(self.held(step)?.and_then(|held| held.version.as_ref()))
+        let version = self.held(step)?.and_then(|held| held.version.as_ref());
+        version
+            .map(Result::as_ref)
+            .transpose()
+            .map_err(Clone::clone)
     }
 
     /// Whether nobody was asked about a step, because there is a sandbox.
@@ -176,9 +181,10 @@ impl<'a> Checked<'a> {
         Ok(())
     }
 
-    /// The folder in which a step starts. A program that has to be a certain version
-    /// gets a copy of its files, which is checked. So it does not matter what happens
-    /// to the others afterwards.
+    /// The folder in which a step starts. In a branch, that is a checked copy of its files,
+    /// so it does not matter what happens to the others afterwards. That includes programs
+    /// that nobody is asked about: what they give is saved, and a step with `allow` can get
+    /// it later. The copy has nothing that the recipe does not count.
     pub(crate) fn folder(&self, step: &str, draft: &Draft) -> Result<PathBuf, String> {
         let from = &self.project.folder;
         let Some(version) = self.version(step)? else {
@@ -234,7 +240,7 @@ impl Programs {
         let mut held: BTreeMap<&str, Held> = BTreeMap::new();
         let mut needs_yes = BTreeSet::new();
         let mut in_sandbox = BTreeSet::new();
-        // Those that are part of what a yes is about.
+        // Those that a yes is about. Without their version, there is no question.
         let mut counts = BTreeSet::new();
         for node in &project.nodes {
             let Kind::Command(command) = &node.kind else {
@@ -273,14 +279,20 @@ impl Programs {
         let mut seen = BTreeMap::new();
         for node in &project.nodes {
             let name = &node.name[..];
-            if let Kind::Command(command) = &node.kind
-                && counts.contains(name)
-            {
-                let found = version::read(&project.folder, &project.data_folder, command);
-                let found =
-                    found.map_err(|reason| io::Error::other(format!("node `{name}`: {reason}")))?;
-                here.versions.insert(name, found.version);
-                seen.insert(name, (command, found.files, found.packages));
+            let Kind::Command(command) = &node.kind else {
+                continue;
+            };
+            match version::read(&project.folder, &project.data_folder, command) {
+                Ok(found) => {
+                    here.versions.insert(name, found.version);
+                    if needs_yes.contains(name) {
+                        seen.insert(name, (command, found.files, found.packages));
+                    }
+                }
+                Err(reason) if counts.contains(name) => {
+                    return Err(io::Error::other(format!("node `{name}`: {reason}")));
+                }
+                Err(reason) => held.entry(name).or_default().version = Some(Err(reason)),
             }
         }
         let mut asked = Vec::new();
@@ -316,7 +328,7 @@ impl Programs {
             }
         }
         for (name, version) in here.versions {
-            held.entry(name).or_default().version = Some(version);
+            held.entry(name).or_default().version = Some(Ok(version));
         }
         let held = Some(held);
         Ok(Ok(Checked { project, held }))
