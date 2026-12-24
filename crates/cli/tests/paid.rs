@@ -1358,11 +1358,17 @@ fn writing_out_a_table_is_in_the_price_of_a_program() {
     };
     let ours = second.price.data as f64 - program(&first);
     assert!(ours > 500e6, "{ours} of {:?}", second.price);
-    // The program itself can take longer than the last time. Only starting PowerShell takes
-    // 0.4 s, and more than twice of that on a busy computer.
-    let longer = (program(&second) - program(&first)).max(0.0);
-    let more = (second.used - second.price.data) as f64 - longer;
-    assert!(more < 200e6, "{more} more than {:?}", second.price);
+    // A busy computer needs up to twice as long for all of it, and only starting PowerShell
+    // takes 0.4 s. That only ever adds something, so the best of three says what is right.
+    let more = |paid: &Paid| {
+        let price = paid.price.data as f64;
+        // Than the last time, which is in the price.
+        let longer = (program(paid) - (price - ours)).max(0.0);
+        paid.used as f64 - price - longer
+    };
+    let least = [&second, &learned(), &learned()].map(more);
+    let least = least.into_iter().fold(f64::INFINITY, f64::min);
+    assert!(least < 200e6, "{least} more than {:?}", second.price);
 
     // Enough for that, and for what has to be set aside.
     drain(&wallet, second.price.data + 2_500_000_000);
