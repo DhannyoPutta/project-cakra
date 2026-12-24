@@ -92,6 +92,9 @@ pub struct Paid {
     /// input was not there yet. Those that are still in `by_time` here were weighed
     /// again, and only the time held them.
     pub later: Price,
+    /// The data that it took from the wallet in the end: both of these, and what programs
+    /// used on top of that.
+    pub used: u64,
     pub report: Report,
     /// Why the wallet ended the run, if it did. Its steps are `End::Stopped`, as
     /// if the user had done it.
@@ -218,10 +221,16 @@ impl<'a> Payer<'a> {
         let used = bill.used(context.project, context.data, &started, &report);
         let used = used.saturating_add(price.data);
         let noted = self.wallet.finish(&id, outcome, &message, Some(used));
+        let used = match noted {
+            Ok(()) => used,
+            // The end did not take anything any more.
+            Err(_) => bill.price.data.saturating_add(price.data),
+        };
         Ok(Paid {
             id,
             price: bill.price,
             later: price,
+            used,
             report,
             ended_by,
             ended_at,

@@ -100,7 +100,7 @@ pub enum Ending {
     /// Nothing ran, and no data was taken from the wallet.
     Refused(NoRun),
     Ran {
-        /// The data that it took from the wallet before and between the steps.
+        /// All the data that it took from the wallet.
         price: u64,
         /// Why the wallet ended it, if it did, and at which query.
         ended_by: Option<Refused>,
@@ -449,8 +449,7 @@ impl Work<'_> {
         });
         drop(asking);
         let Paid {
-            price,
-            later,
+            used,
             ended_by,
             ended_at,
             ..
@@ -461,7 +460,7 @@ impl Work<'_> {
         let was_stopped = ended_by.is_none() && stop.load(Ordering::Relaxed);
         let ended_by = ended_by.or_else(|| lock(&ended).clone().filter(|_| was_stopped));
         Ok(Ending::Ran {
-            price: price.data.saturating_add(later.data),
+            price: used,
             was_stopped: was_stopped && ended_by.is_none(),
             ended_by,
             ended_at,
