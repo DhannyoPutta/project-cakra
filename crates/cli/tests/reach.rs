@@ -1033,6 +1033,45 @@ fn clear_finds_the_cache_of_a_step_that_is_gone() {
     assert_eq!(place.run().expect("ran").trim(), "2");
 }
 
+#[test]
+fn a_cache_that_a_step_still_uses_is_emptied_only_if_the_user_says_so() {
+    let place = Place::bash(COUNTS, "");
+    place.run().expect("ran");
+    let again = |number: u32| {
+        place
+            .demo
+            .write("step.sh", &format!("{COUNTS}# {number}\n"))
+    };
+    let answer = |arguments: &[&str]| {
+        let mut clear = common::command(&place.demo, arguments, false);
+        let list = clear.output().expect("start");
+        common::answering(&mut clear, &[("[y/N] ", "y\n")]);
+        String::from_utf8(list.stdout).expect("text")
+    };
+    // The result of the first run is old by then.
+    again(2);
+    assert_eq!(place.run().expect("ran").trim(), "2");
+    let list = answer(&["clear"]);
+    assert!(!list.contains("cache"), "{list}");
+    again(3);
+    assert_eq!(place.run().expect("ran").trim(), "3");
+
+    let list = answer(&["clear", "--caches"]);
+    let found = "\n\nStill used, but the next run can make it again:\n\n  1 cache  ";
+    assert!(list.contains(found), "{list}");
+    again(4);
+    assert_eq!(place.run().expect("ran").trim(), "1");
+}
+
+#[test]
+fn a_step_without_anything_in_its_cache_has_none_to_empty() {
+    let place = Place::bash("echo ok\n", "");
+    place.run().expect("ran");
+    let clear = common::command(&place.demo, &["clear", "--caches"], false).output();
+    let list = String::from_utf8(clear.expect("start").stdout).expect("text");
+    assert_eq!(list, "There is nothing to clear\n");
+}
+
 /// Programs that do not expect others in their cache would break.
 #[test]
 fn programs_at_the_same_time_have_a_cache_each() {

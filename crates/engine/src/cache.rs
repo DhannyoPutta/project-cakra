@@ -94,16 +94,30 @@ impl Caches {
         self.folder.join(name.to_string())
     }
 
+    /// Those of the steps of the project as they are now, whether they have one or not.
+    fn of_steps(&self, project: &Project) -> BTreeSet<PathBuf> {
+        let nodes = project.nodes.iter();
+        let used = nodes.filter_map(|node| match &node.kind {
+            Kind::Command(command) => Some(self.path(&node.name, &command.allow)),
+            _ => None,
+        });
+        used.collect()
+    }
+
+    /// Those that the steps of the project go on with in their next run.
+    pub(crate) fn used(home: &Path, project: &Project) -> io::Result<BTreeSet<PathBuf>> {
+        let code = binding::code(&project.folder)?.unwrap_or_default();
+        let mut used = Self::with(home, &project.folder, code)?.of_steps(project);
+        used.retain(|path| path.is_dir());
+        Ok(used)
+    }
+
     /// Those that no step of the project uses any more, and those of projects that are
     /// gone.
     pub(crate) fn unused(home: &Path, project: &Project) -> io::Result<BTreeSet<PathBuf>> {
         let code = binding::code(&project.folder)?.unwrap_or_default();
         let own = Self::with(home, &project.folder, code)?;
-        let used = project.nodes.iter().filter_map(|node| match &node.kind {
-            Kind::Command(command) => Some(own.path(&node.name, &command.allow)),
-            _ => None,
-        });
-        let used: BTreeSet<PathBuf> = used.collect();
+        let used = own.of_steps(project);
         let mut found = BTreeSet::new();
         for entry in if_exists(fs::read_dir(&own.folder))?.into_iter().flatten() {
             let path = entry?.path();

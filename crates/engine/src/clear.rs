@@ -35,6 +35,8 @@ pub struct Leftovers {
     pub drafts: Pile,
     /// What steps kept for the next time, in the user's own folder.
     pub caches: Pile,
+    /// The same of steps that the project still has. Only if the user asked for that.
+    pub used_caches: Pile,
     /// Small files that say where the results are, and the like.
     records: Pile,
 }
@@ -138,7 +140,23 @@ impl Leftovers {
         Ok(self)
     }
 
+    /// Adds the caches that steps still use. They fill them again when they run.
+    pub fn with_used_caches(mut self, home: &Path, project: &Project) -> io::Result<Self> {
+        for path in Caches::used(home, project)? {
+            // Each step in the sandbox gets one, and most keep nothing in it.
+            if size(&path)? > 0 {
+                self.used_caches.add(path)?;
+            }
+        }
+        Ok(self)
+    }
+
     pub fn is_empty(&self) -> bool {
+        self.is_all_used() && self.used_caches.paths.is_empty()
+    }
+
+    /// Whether everything here is still used.
+    pub fn is_all_used(&self) -> bool {
         let piles = [&self.results, &self.packages, &self.drafts, &self.caches];
         piles.iter().all(|pile| pile.paths.is_empty())
     }
@@ -152,6 +170,7 @@ impl Leftovers {
             (&self.packages, &agreed.packages),
             (&self.drafts, &agreed.drafts),
             (&self.caches, &agreed.caches),
+            (&self.used_caches, &agreed.used_caches),
         ] {
             for path in pile.paths.intersection(&agreed.paths) {
                 remove(path)?;

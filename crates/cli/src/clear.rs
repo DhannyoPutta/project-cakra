@@ -3,7 +3,7 @@
 use std::fs::File;
 use std::io;
 
-use cakrawala_engine::clear::Leftovers;
+use cakrawala_engine::clear::{Leftovers, Pile};
 use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::project::Project;
 use cakrawala_engine::store::Store;
@@ -13,7 +13,8 @@ use cakrawala_engine::approval::visible;
 
 use crate::show::{count, size};
 
-pub fn clear(project: &Project) -> Result<(), String> {
+/// With `caches`, also what steps still keep for their next run.
+pub fn clear(project: &Project, caches: bool) -> Result<(), String> {
     let problem = |error: io::Error| format!("could not clear `.cakrawala`: {error}");
     let store = Store::new(&project.folder);
     // Finding out what is still used can already run code of the project.
@@ -30,6 +31,10 @@ pub fn clear(project: &Project) -> Result<(), String> {
         let data = progress::look(project, &store, &engine, &approved, &false.into(), None);
         let found = Leftovers::find(project, &data, &store, &ledger)
             .and_then(|found| found.with_caches(&home, project))
+            .and_then(|found| match caches {
+                true => found.with_used_caches(&home, project),
+                false => Ok(found),
+            })
             .map_err(problem)?;
         Ok((alone, found))
     };
@@ -41,7 +46,13 @@ pub fn clear(project: &Project) -> Result<(), String> {
     }
     // The answer can take a while, and until then others can go on.
     drop(alone);
-    println!("Not used by this project any more:\n\n{}\n", list(&shown));
+    if !shown.is_all_used() {
+        println!("Not used by this project any more:\n\n{}\n", list(&shown));
+    }
+    if !shown.used_caches.paths.is_empty() {
+        let list = rows(&[(&shown.used_caches, "cache")]);
+        println!("Still used, but the next run can make it again:\n\n{list}\n");
+    }
     if !ask::can_answer() {
         return Err(
             "Nothing was deleted, because only you can allow it: run this in a terminal".to_owned(),
@@ -63,23 +74,25 @@ fn list(found: &Leftovers) -> String {
         1 => "set of Python packages",
         _ => "sets of Python packages",
     };
-    let lines: Vec<(usize, String, String)> = [
+    rows(&[
         (&found.results, "old result"),
         (&found.packages, sets),
         (&found.drafts, "unfinished run"),
         (&found.caches, "old cache"),
-    ]
-    .into_iter()
-    .filter(|(pile, _)| !pile.paths.is_empty())
-    .map(|(pile, name)| {
+    ])
+}
+
+fn rows(piles: &[(&Pile, &str)]) -> String {
+    let lines = piles.iter().filter(|(pile, _)| !pile.paths.is_empty());
+    let lines = lines.map(|(pile, name)| {
         let number = pile.paths.len();
-        let name = match name == sets {
+        let name = match name.contains(" of ") {
             true => format!("{number} {name}"),
             false => count(number, name),
         };
         (number.to_string().len(), name, size(pile.bytes as f64))
-    })
-    .collect();
+    });
+    let lines: Vec<(usize, String, String)> = lines.collect();
     let digits = lines.iter().map(|line| line.0).max().unwrap_or(0);
     let names = lines.iter().map(|line| line.1.len() + digits - line.0);
     let width = names.max().unwrap_or(0);
@@ -94,8 +107,6 @@ fn list(found: &Leftovers) -> String {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
-
-    use cakrawala_engine::clear::Pile;
 
     use super::*;
 

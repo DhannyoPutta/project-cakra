@@ -311,7 +311,7 @@ The owner agreed to the screens, the names `--in` and `--out`, and the setting `
 | `cakrawala log <node>` | Prints everything the last run of a step printed |
 | `cakrawala approve` | Asks the question of D10 without running |
 | `cakrawala connect <name>` | Sets up a database that a project needs, once per computer (D24) |
-| `cakrawala clear` | Deletes results and packages the project does not use any more, after asking |
+| `cakrawala clear` | Deletes results and packages the project does not use any more, after asking. With `--caches`, also what its steps keep for their next run (D28) |
 
 **`--in` and `--out` make a project work in a pipe:** `cat may.csv | cakrawala run --in trips --out by_zone | sort`.
 

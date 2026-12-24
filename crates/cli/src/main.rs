@@ -70,6 +70,9 @@ enum Command {
     },
     /// Delete saved results that the project does not use any more
     Clear {
+        /// Also empty the caches that its steps still use
+        #[arg(long)]
+        caches: bool,
         /// The folder that contains cakrawala.toml
         #[arg(default_value = ".")]
         folder: PathBuf,
@@ -160,7 +163,7 @@ fn main() -> ExitCode {
         Command::Log { node, folder } => {
             with(&folder, |project| status::log(&folder, project, &node))
         }
-        Command::Clear { folder } => with(&folder, clear::clear),
+        Command::Clear { caches, folder } => with(&folder, |project| clear::clear(project, caches)),
         Command::Approve { branch, folder } => with(&folder, |project| {
             let done = match branch {
                 Some(name) => approve::branch(&folder, project, &name),
