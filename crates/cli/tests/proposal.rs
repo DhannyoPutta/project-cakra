@@ -587,31 +587,147 @@ fn a_folder_can_stand_where_the_name_does() {
     assert_eq!(list.output, "demo: no agent has proposed anything\n");
 }
 
-/// Nothing goes wrong with most of them, so this puts together what is left behind when the
-/// computer goes off between two files.
+/// What is left behind when the computer goes off while `faster` is taken. Each file has its
+/// text before, unless it is new, and its text after.
+fn leave_a_note(demo: &Demo, files: &[(&str, Option<&str>, &str)]) {
+    let hash = |text: &str| blake3::hash(text.as_bytes()).to_string();
+    let mut known = serde_json::Map::new();
+    for (name, before, now) in files {
+        known.insert((*name).to_owned(), json!([before.map(hash), hash(now)]));
+        if let Some(before) = before {
+            demo.write(&format!(".cakrawala/before/faster-2/{name}"), before);
+        }
+    }
+    let note = json!({"name": "faster", "before": "faster-2", "files": known});
+    demo.write(".cakrawala/taking", &note.to_string());
+}
+
+/// What the program says about it, first in the list and then in a run.
+fn half(demo: &Demo) -> [String; 2] {
+    let list = cakrawala(demo, &["proposal"], "", false);
+    assert_eq!(list.code, Some(0), "{}", list.errors);
+    let run = cakrawala(demo, &["run"], "", false).errors;
+    let run = match run.contains("did not get to its end") {
+        true => run
+            .split_inclusive("\n\n")
+            .next()
+            .unwrap_or_default()
+            .to_owned(),
+        false => String::new(),
+    };
+    [list.errors, run]
+}
+
+/// The user hears of it in every run, until the files are in order again.
 #[test]
 fn a_proposal_that_was_taken_only_in_part_is_said() {
     let demo = demo();
     let mut client = agent(&demo, &[("nodes/by_zone.sql", OTHER)]);
     propose(&mut client);
-    demo.write(".cakrawala/before/faster-2/nodes/by_zone.sql", BY_ZONE);
-    demo.write(".cakrawala/before/faster-2/nodes/dearest.sql", DEAREST);
-    demo.write(".cakrawala/taking", "faster\nfaster-2");
-    let half = "Taking faster did not get to its end: nodes/by_zone.sql changed, but not nodes/dearest.sql.";
-    assert!(!shown(&demo).contains("did not get to its end"));
-    demo.write("nodes/by_zone.sql", OTHER);
-    let list = cakrawala(&demo, &["proposal"], "", false);
-    assert!(list.errors.contains(half), "{}", list.errors);
-    assert!(list.errors.contains("faster-2"), "{}", list.errors);
-    demo.write("nodes/dearest.sql", "SELECT 1 AS fare FROM long_trips\n");
-    let list = cakrawala(&demo, &["proposal"], "", false);
-    assert_eq!(list.errors, "");
-    // A project can come with anything there.
-    for note in ["faster\n../../..", "../x\nfaster-2", "faster", "\n\n\n"] {
+    let new = "SELECT 1 AS one FROM long_trips\n";
+    let top = "SELECT max(fare) AS top FROM long_trips\n";
+    let files_ = [
+        ("nodes/by_zone.sql", Some(BY_ZONE), OTHER),
+        ("nodes/dearest.sql", Some(DEAREST), top),
+        ("nodes/new.sql", None, new),
+    ];
+    let note = demo.folder.path().join(".cakrawala/taking");
+    let start = |by_zone: &str, dearest: &str, is_new: bool| {
+        leave_a_note(&demo, &files_);
+        demo.write("nodes/by_zone.sql", by_zone);
+        demo.write("nodes/dearest.sql", dearest);
+        let place = demo.folder.path().join("nodes/new.sql");
+        let _ = fs::remove_file(place);
+        if is_new {
+            demo.write("nodes/new.sql", new);
+        }
+    };
+    let before = demo.folder.path().join(".cakrawala/before/faster-2");
+    for (state, changed, open, more) in [
+        (
+            (OTHER, DEAREST, false),
+            "nodes/by_zone.sql",
+            "nodes/dearest.sql and nodes/new.sql",
+            "",
+        ),
+        // Only the new file is missing.
+        (
+            (OTHER, top, false),
+            "nodes/by_zone.sql and nodes/dearest.sql",
+            "nodes/new.sql",
+            "",
+        ),
+        (
+            (OTHER, DEAREST, true),
+            "nodes/by_zone.sql and nodes/new.sql",
+            "nodes/dearest.sql",
+            ", and delete nodes/new.sql",
+        ),
+    ] {
+        start(state.0, state.1, state.2);
+        let expected = format!(
+            "! Taking faster did not get to its end: {changed} changed, but not {open}.\n  \
+             Take it again, or copy your versions from before back: {}{more}\n\n",
+            before.display()
+        );
+        // It stays until something is done about it.
+        assert_eq!(half(&demo), [expected.clone(), expected]);
+        assert!(note.exists());
+    }
+    // It is in order, or the user went on.
+    let mine = "SELECT 1 AS fare FROM long_trips\n";
+    for state in [
+        (BY_ZONE, DEAREST, false),
+        (OTHER, top, true),
+        (OTHER, mine, false),
+    ] {
+        start(state.0, state.1, state.2);
+        assert_eq!(half(&demo), ["", ""], "{state:?}");
+        assert!(!note.exists(), "{state:?}");
+        // So nothing comes back later.
+        demo.write("nodes/by_zone.sql", OTHER);
         demo.write("nodes/dearest.sql", DEAREST);
-        demo.write(".cakrawala/taking", note);
-        let list = cakrawala(&demo, &["proposal"], "", false);
-        assert_eq!((list.code, &list.errors[..]), (Some(0), ""), "{note:?}");
+        assert_eq!(half(&demo), ["", ""], "{state:?}");
+    }
+}
+
+/// A project can come with anything there.
+#[test]
+fn a_strange_note_about_a_proposal_does_no_harm() {
+    let demo = demo();
+    let outside = demo.home.path().join("secret");
+    fs::write(&outside, "x").expect("write");
+    let hash = |text: &str| blake3::hash(text.as_bytes()).to_string();
+    let up = format!(
+        "../{}/secret",
+        demo.home
+            .path()
+            .file_name()
+            .expect("a name")
+            .to_string_lossy()
+    );
+    let note = |name: &str, before: &str, file: &str| {
+        json!({"name": name, "before": before, "files": {
+            "nodes/by_zone.sql": [hash(BY_ZONE), hash(OTHER)],
+            file: [hash("y"), hash("x")],
+        }})
+        .to_string()
+    };
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, demo.folder.path().join("link")).expect("a link");
+    for text in [
+        note("faster", "faster", &up),
+        note("faster", "faster", &outside.to_string_lossy()),
+        note("faster", "faster", "link"),
+        note("faster", "../..", "nodes/dearest.sql"),
+        note("../x", "faster", "nodes/dearest.sql"),
+        note("faster\u{1b}[2J", "faster", "nodes/dearest.sql"),
+        "faster\nfaster-2".to_owned(),
+        "{}".to_owned(),
+        "\n\n\n".to_owned(),
+    ] {
+        demo.write(".cakrawala/taking", &text);
+        assert_eq!(half(&demo), ["", ""], "{text}");
     }
 }
 

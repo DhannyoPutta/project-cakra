@@ -20,6 +20,7 @@ tempfile.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 
 [dev-dependencies]
+blake3.workspace = true
 duckdb.workspace = true
 rusqlite.workspace = true
 

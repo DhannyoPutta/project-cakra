@@ -27,7 +27,7 @@ pub(crate) fn place(project_folder: &Path) -> io::Result<String> {
 /// The code that the project has now. It can have come with the project, so it
 /// says nothing by itself.
 pub(crate) fn code(project_folder: &Path) -> io::Result<Option<String>> {
-    let code = Store::new(project_folder).read_small(CODE)?;
+    let code = Store::new(project_folder).read_small(CODE, 1024)?;
     Ok(code.filter(|code| !code.is_empty()))
 }
 

@@ -180,9 +180,10 @@ fn main() -> ExitCode {
         Command::Wallet(options) => wallet::main(&options),
         Command::Proposal { name, folder } => {
             let (name, folder) = proposal::what(name, folder);
+            let is_half = proposal::interrupted(&folder);
             with(&folder, |project| {
                 let done = match name {
-                    Some(name) => proposal::show(&folder, project, &name),
+                    Some(name) => proposal::show(&folder, project, &name, is_half),
                     None => proposal::all(&folder, project),
                 };
                 done.map(|text| println!("{text}"))

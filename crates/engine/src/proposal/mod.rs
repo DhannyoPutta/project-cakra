@@ -53,8 +53,10 @@ const FILES: &str = "files";
 const ABOUT: &str = "proposal.json";
 /// Where the user's own versions go, in `.cakrawala`.
 const BEFORE: &str = "before";
-/// Says in `.cakrawala` which of those folders the files that change right now go to.
+/// Says in `.cakrawala` which files change right now, as a `Note`.
 const TAKING: &str = "taking";
+/// The most of that to read, in bytes.
+const LONGEST_NOTE: u64 = 16 * 1024 * 1024;
 
 /// The most of a file to show, in bytes.
 const MOST_SHOWN: usize = 256 * 1024;
@@ -228,6 +230,9 @@ pub struct Since {
     /// Now as the agent proposed them.
     pub taken: Vec<String>,
     pub by_user: Vec<String>,
+    /// Some of it as the agent proposed it, and the rest as before. That is what an
+    /// interrupted one leaves behind.
+    pub partly: Vec<String>,
     /// Those with other data.
     pub data: Vec<String>,
 }
@@ -402,7 +407,11 @@ impl Against<'_> {
     pub fn since(&self) -> Since {
         let open = self.about.there.changed(&self.now);
         let changed = self.now.changed(&self.about.own).into_iter();
-        let (by_user, taken) = changed.partition(|step| open.contains(step));
+        let (open, taken): (Vec<_>, Vec<_>) = changed.partition(|step| open.contains(step));
+        let sides = [&self.about.own, &self.about.there];
+        let (partly, by_user) = open
+            .into_iter()
+            .partition(|step| self.now.is_a_mix_of(sides, step));
         let looks = looks(self.own).into_iter();
         let other = looks.filter(|(name, look)| {
             let before = self.about.data.get(name);
@@ -411,6 +420,7 @@ impl Against<'_> {
         Since {
             taken,
             by_user,
+            partly,
             data: other.map(|(name, _)| name).collect(),
         }
     }
@@ -599,10 +609,20 @@ impl Merged {
             let old = edit.before.as_ref()?;
             Some(write_new(&before.join(&edit.path), old))
         });
-        let note = before.file_name().unwrap_or_default().to_string_lossy();
+        let hash = |bytes: &Vec<u8>| blake3::hash(bytes).to_string();
+        let files = self.edits.iter().map(|edit| {
+            let hashes = (edit.before.as_ref().map(hash), hash(&edit.now));
+            (edit.path.clone(), hashes)
+        });
+        let folder = before.file_name().unwrap_or_default().to_string_lossy();
+        let note = serde_json::to_string(&Note {
+            name: name.to_owned(),
+            before: folder.into_owned(),
+            files: files.collect(),
+        });
         let kept = kept.collect::<io::Result<Vec<()>>>();
-        if let Err(error) = kept.and_then(|_| store.write_small(TAKING, &format!("{name}\n{note}")))
-        {
+        let noted = kept.and_then(|_| store.write_small(TAKING, &note?));
+        if let Err(error) = noted {
             // Nobody should take half of them for the versions from before.
             let _ = store::remove(&before);
             return Err(problem(error));
@@ -681,47 +701,93 @@ impl Merged {
     }
 }
 
+/// What is in `.cakrawala/taking`, from before the first file changes until after the last.
+#[derive(Debug, Serialize, Deserialize)]
+struct Note {
+    /// Of the branch.
+    name: String,
+    /// The folder in `before`.
+    before: String,
+    /// A hash of each file as it was, unless it is new, and as it will be.
+    files: BTreeMap<String, (Option<String>, String)>,
+}
+
 /// A proposal that was taken only in part, because the program could not go on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Interrupted {
     pub name: String,
-    /// The files of the user that are changed, and those that are as before.
+    /// The files that are as in the proposal, and those that are as before.
     pub changed: Vec<String>,
     pub same: Vec<String>,
+    /// Those of `changed` that did not exist before.
+    pub new: Vec<String>,
     /// Where the versions from before are.
     pub before: PathBuf,
 }
 
-/// The one that was interrupted, unless the user has put it in order since.
-pub fn interrupted(own: &Project) -> io::Result<Option<Interrupted>> {
-    let store = Store::new(&own.folder);
-    let note = store.read_small(TAKING)?.unwrap_or_default();
-    let Some((name, folder)) = note.split_once('\n') else {
-        return Ok(None);
-    };
-    // The project may have come with it.
-    if check_name(name).is_err() || folder.starts_with('.') || folder.contains(['/', '\\']) {
+/// The one that was interrupted, unless the user has put it in order since or went on with
+/// the files. After that, the note about it is gone.
+pub fn interrupted(project_folder: &Path) -> io::Result<Option<Interrupted>> {
+    let store = Store::new(project_folder);
+    if store.read_small(TAKING, LONGEST_NOTE)?.is_none() {
         return Ok(None);
     }
-    let before = store.root().join(BEFORE).join(folder);
-    let Ok((_, Some(files))) = files::read(&before, Belongs::ToStore) else {
+    // Whoever takes something right now has not come to the end yet.
+    let Some(_in_use) = store.in_use()? else {
         return Ok(None);
     };
-    let (mut changed, mut same) = (Vec::new(), Vec::new());
-    for (file, hash) in files.0.iter().filter(|(file, _)| !file.ends_with('/')) {
-        let now = files::hash(&own.folder.join(file), Belongs::ToUser).ok();
-        match now.as_ref() == Some(hash) {
-            true => same.push(visible(file)),
-            false => changed.push(visible(file)),
+    let note = store.read_small(TAKING, LONGEST_NOTE)?.unwrap_or_default();
+    // The project may have come with it, and nobody has said yes to anything.
+    let Ok(note) = serde_json::from_str::<Note>(&note) else {
+        return Ok(None);
+    };
+    let is_inside =
+        |file: &String| files::inside(file).is_ok_and(|parts| !parts[0].eq_ignore_ascii_case(ROOT));
+    if check_name(&note.name).is_err()
+        || note.before.starts_with('.')
+        || note.before.contains(['/', '\\'])
+        || !note.files.keys().all(is_inside)
+    {
+        return Ok(None);
+    }
+    let mut found = Interrupted {
+        before: std::path::absolute(store.root().join(BEFORE).join(&note.before))?,
+        name: note.name,
+        changed: Vec::new(),
+        same: Vec::new(),
+        new: Vec::new(),
+    };
+    let mut is_other = false;
+    for (file, (before, now)) in &note.files {
+        let shown = name_of_file(&visible(file));
+        match hash_inside(project_folder, file) {
+            Ok(hash) if hash.as_ref() == Some(now) => {
+                if before.is_none() {
+                    found.new.push(shown.clone());
+                }
+                found.changed.push(shown);
+            }
+            Ok(hash) if hash == *before => found.same.push(shown),
+            _ => is_other = true,
         }
     }
-    let is_half = !changed.is_empty() && !same.is_empty();
-    Ok(is_half.then(|| Interrupted {
-        name: name.to_owned(),
-        changed,
-        same,
-        before,
-    }))
+    if is_other || found.changed.is_empty() || found.same.is_empty() {
+        store::remove(&store.root().join(TAKING))?;
+        return Ok(None);
+    }
+    Ok(Some(found))
+}
+
+/// Of a file in the project, or nothing if there is none. Nothing outside is read.
+fn hash_inside(folder: &Path, file: &str) -> io::Result<Option<String>> {
+    let path = folder.join(file);
+    let Some(found) = if_exists(fs::metadata(&path))? else {
+        return Ok(None);
+    };
+    if !found.is_file() || !files::outside(&path, folder)?.is_empty() {
+        return Err(io::Error::other("this is no file of the project"));
+    }
+    files::hash(&path, Belongs::ToUser).map(Some)
 }
 
 fn write_new(path: &Path, content: &[u8]) -> io::Result<()> {

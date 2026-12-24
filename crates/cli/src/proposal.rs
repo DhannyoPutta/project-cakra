@@ -45,29 +45,39 @@ fn unreadable(error: std::io::Error) -> String {
     format!("could not read the proposals: {error}")
 }
 
-/// If the last one was taken only in part, because the computer went off.
-fn interrupted(own: &Project) -> Result<String, String> {
-    let Some(half) = proposal::interrupted(own).map_err(unreadable)? else {
-        return Ok(String::new());
+/// Says it if the last one was taken only in part, because the computer went off. Returns
+/// whether that is so. Everything else can go on.
+pub fn interrupted(folder: &Path) -> bool {
+    let half = match proposal::interrupted(folder) {
+        Ok(Some(half)) => half,
+        Ok(None) => return false,
+        Err(error) => {
+            eprintln!("{}\n", unreadable(error));
+            return false;
+        }
     };
     let named = |files: &[String]| {
         let files: Vec<&str> = files.iter().map(|name| &name[..]).collect();
         listed(&files)
     };
-    Ok(format!(
+    let delete = match half.new.is_empty() {
+        true => String::new(),
+        false => format!(", and delete {}", named(&half.new)),
+    };
+    eprintln!(
         "{} Taking {} did not get to its end: {} changed, but not {}.\n  \
-         Take it again, or copy your versions from before back: {}\n\n",
+         Take it again, or copy your versions from before back: {}{delete}\n",
         TO.yellow("!"),
         half.name,
         named(&half.changed),
         named(&half.same),
         plain(&half.before.display())
-    ))
+    );
+    true
 }
 
 /// Every proposal in one line.
 pub fn all(folder: &Path, own: &Project) -> Result<String, String> {
-    eprint!("{}", interrupted(own)?);
     let project = plain(&own.name);
     let all = Proposal::all(&ask::home()?, &own.folder).map_err(unreadable)?;
     let Some(first) = all.first() else {
@@ -164,7 +174,8 @@ fn differing(rows: Counts) -> u64 {
     rows.changed + rows.gone() + rows.added()
 }
 
-pub fn show(folder: &Path, own: &Project, name: &str) -> Result<String, String> {
+/// `is_half` is what `interrupted` said.
+pub fn show(folder: &Path, own: &Project, name: &str, is_half: bool) -> Result<String, String> {
     let Some(proposal) = find(own, name)? else {
         let all = command("proposal", folder);
         return Err(format!(
@@ -172,7 +183,6 @@ pub fn show(folder: &Path, own: &Project, name: &str) -> Result<String, String> 
             plain(&name)
         ));
     };
-    eprint!("{}", interrupted(own)?);
     let against = proposal
         .against(own)
         .map_err(|why| cannot(&why, &proposal))?;
@@ -181,7 +191,10 @@ pub fn show(folder: &Path, own: &Project, name: &str) -> Result<String, String> 
         return Ok(format!("{name} is taken already"));
     }
     let whole = against.with(&steps);
-    let since = against.since();
+    let mut since = against.since();
+    if !is_half {
+        since.by_user.append(&mut since.partly);
+    }
     let made = TO.grey(format!("proposed {}", when(proposal.made())));
     let mut text = format!("{}: {}  {made}\n\n", plain(&own.name), TO.bold(name));
     let (before, now) = proposal.prices();
@@ -401,8 +414,11 @@ fn some(
     let names = listed(&taken);
     let is_all = taken.len() == steps.len();
     let (before, _) = proposal.prices();
+    let since = against.since();
     let (now, mistakes) = match is_all {
-        true if against.since().by_user.is_empty() => (proposal.prices().1.clone(), Vec::new()),
+        true if since.by_user.is_empty() && since.partly.is_empty() => {
+            (proposal.prices().1.clone(), Vec::new())
+        }
         _ => weigh(folder, own, &merged, &proposal.name)?,
     };
     if let Some((step, mistake)) = mistakes.first() {

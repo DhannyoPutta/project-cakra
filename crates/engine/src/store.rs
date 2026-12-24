@@ -407,10 +407,10 @@ impl Store {
 
     /// Reads a short text of our own. A project can come with anything in its
     /// place, so everything but a small file counts as nothing.
-    pub(crate) fn read_small(&self, name: &str) -> io::Result<Option<String>> {
+    pub(crate) fn read_small(&self, name: &str, most: u64) -> io::Result<Option<String>> {
         let path = self.root.join(name);
         let found = if_exists(fs::symlink_metadata(&path))?;
-        match found.is_some_and(|found| found.is_file() && found.len() < 1024) {
+        match found.is_some_and(|found| found.is_file() && found.len() < most) {
             true => Ok(fs::read_to_string(path).ok()),
             false => Ok(None),
         }
@@ -420,7 +420,9 @@ impl Store {
         self.prepare()?;
         let path = self.root.join(name);
         remove(&path)?;
-        fs::File::create_new(path)?.write_all(text.as_bytes())
+        let mut file = fs::File::create_new(path)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()
     }
 
     /// The path of a file of our own that is changed in place.

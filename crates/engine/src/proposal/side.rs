@@ -125,6 +125,27 @@ impl Side {
             .collect()
     }
 
+    /// Whether each part of a node is as in one of the two.
+    pub fn is_a_mix_of(&self, sides: [&Self; 2], node: &str) -> bool {
+        let is_known =
+            |of: &dyn Fn(&Self) -> Option<String>| sides.iter().any(|side| of(side) == of(self));
+        let sides = sides.iter().copied().chain([self]);
+        let parts = sides.filter_map(|side| side.parts.get(node));
+        let (mut files, mut connections) = (BTreeSet::new(), BTreeSet::new());
+        for parts in parts {
+            files.extend(&parts.files);
+            connections.extend(&parts.connection);
+        }
+        let text = |json: Option<&Json>| json.map(Json::to_string);
+        is_known(&|side| text(side.nodes.get(node)))
+            && files
+                .iter()
+                .all(|file| is_known(&|side| side.files.get(*file).cloned()))
+            && connections
+                .iter()
+                .all(|name| is_known(&|side| text(side.connections.get(*name))))
+    }
+
     pub fn connections_of(&self, nodes: &BTreeSet<String>) -> BTreeSet<String> {
         let parts = nodes.iter().filter_map(|node| self.parts.get(node));
         parts.filter_map(|parts| parts.connection.clone()).collect()

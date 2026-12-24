@@ -30,6 +30,7 @@ use cakrawala_engine::store::{Draft, Store};
 use crate::heavy::{self, Heavy};
 use crate::preflight;
 use crate::progress::{self, Progress};
+use crate::proposal;
 use crate::show::{self, To, plain};
 use crate::{ask, connect, engine, own_program, use_logins};
 
@@ -129,6 +130,8 @@ fn run(options: &Options) -> Result<ExitCode, String> {
     let Some(in_use) = in_use else {
         return Err("this project is being cleared right now; try again in a moment".to_owned());
     };
+    // Before anything else, because half of a proposal can also be a project with mistakes.
+    proposal::interrupted(folder);
     let code = run_with(options, &store);
     // The work is done, so a file that cannot be deleted now is no failure.
     let _ = store.sweep(in_use);
