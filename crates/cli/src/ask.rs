@@ -278,7 +278,10 @@ pub fn may(asks: &[Permission], has_sandbox: bool) -> String {
         words.push(match asked {
             Permission::Network => "use the network, also other programs here".to_owned(),
             Permission::Gpu => "use the graphics card".to_owned(),
-            Permission::Read { written, .. } => format!("read {}", visible(written)),
+            Permission::Read { written, .. } => match asked.leads_to() {
+                Some(place) => format!("read {}, which is {}", visible(written), visible(&place)),
+                None => format!("read {}", visible(written)),
+            },
             Permission::Everything => "do everything you can, without the sandbox".to_owned(),
             Permission::Hidden { written, .. } => format!("read {}, {HIDDEN}", visible(written)),
             // No program asks for these.

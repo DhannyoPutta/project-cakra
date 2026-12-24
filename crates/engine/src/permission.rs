@@ -195,6 +195,25 @@ impl Asked {
 }
 
 impl Permission {
+    /// Where a path of `allow` really is, if that is not the place it names.
+    pub fn leads_to(&self) -> Option<String> {
+        let Self::Read { written, real } = self else {
+            return None;
+        };
+        let real = real.to_string_lossy();
+        // Windows writes a place that it has looked up like this.
+        let real = real.strip_prefix(r"\\?\").unwrap_or(&real);
+        let named = allow::place(written).ok();
+        let is_same = named.is_some_and(|named| match cfg!(windows) {
+            true => {
+                let named = named.to_string_lossy().to_lowercase();
+                Path::new(&named) == Path::new(&real.to_lowercase())
+            }
+            false => named == Path::new(real),
+        });
+        (!is_same).then(|| real.to_owned())
+    }
+
     fn covers(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Everything, _) => true,

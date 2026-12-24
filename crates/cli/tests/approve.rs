@@ -324,3 +324,31 @@ fn a_yes_counts_only_for_what_the_question_showed() {
     // What was known before still is.
     asks_nothing(&demo, &["run"]);
 }
+
+/// The project says a harmless path, and the yes is for where that leads now.
+#[test]
+fn a_path_that_leads_somewhere_else_is_shown_with_that_place() {
+    let step = script("echo ok", "'ok'");
+    let place = tempfile::tempdir().expect("folder");
+    let place = place.path().canonicalize().expect("real");
+    fs::create_dir(place.join("secrets")).expect("create");
+    fs::create_dir(place.join("models")).expect("create");
+    let link = place.join("link");
+    std::os::unix::fs::symlink("secrets", &link).expect("link");
+    let models = place.join("models");
+    let nodes = format!(
+        "[nodes.x]\nrun = [{}]\ngives = \"txt\"\nallow = [\"{}\", \"{}\"]\n",
+        step.run,
+        link.display(),
+        models.display()
+    );
+    let demo = Demo::new(&nodes, &[step.file]);
+    let (shown, _) = screen(&demo, &["approve"], "n\n");
+    let expected = format!(
+        "\n  x  run a program  read {}, which is {}, read {}\n",
+        link.display(),
+        place.join("secrets").display(),
+        models.display()
+    );
+    contains(&shown, &expected);
+}
