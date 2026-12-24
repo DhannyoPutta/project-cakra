@@ -21,6 +21,9 @@ const GRADES: [Grade; 4] = [Grade::Light, Grade::Medium, Grade::Heavy, Grade::Ex
 /// For `ask_from`, if nothing should ever be asked.
 const NEVER: &str = "never";
 
+/// For a limit that should not be there.
+const NONE: &str = "none";
+
 /// The file or one run says these.
 const LIMITS: [&str; 3] = ["time", "memory", "disk"];
 
@@ -81,14 +84,8 @@ impl Settings {
                     .to_owned(),
             );
         }
-        if limit == "none" {
-            self.says_memory |= name == "memory";
-            match name {
-                "time" => self.time = None,
-                "memory" => self.memory = None,
-                _ => self.disk = None,
-            }
-            return Ok(());
+        if limit == NONE {
+            return self.set(name, limit);
         }
         // In a terminal, nobody wants to write a space.
         let end = limit.find(|c: char| !c.is_ascii_digit() && c != '.');
@@ -105,13 +102,18 @@ impl Settings {
 
     /// The error is the end of a sentence that starts with the name.
     fn set(&mut self, name: &str, text: &str) -> Result<(), String> {
+        let size = || match text {
+            NONE => Ok(None),
+            _ => database::limits::size(text).map(Some),
+        };
         match name {
+            "time" if text == NONE => self.time = None,
             "time" => self.time = Some(database::limits::time(text)?),
             "memory" => {
-                self.memory = Some(database::limits::size(text)?);
+                self.memory = size()?;
                 self.says_memory = true;
             }
-            _ => self.disk = Some(database::limits::size(text)?),
+            _ => self.disk = size()?,
         }
         Ok(())
     }
@@ -189,6 +191,12 @@ mod tests {
         let folder = tempfile::tempdir().expect("folder");
         assert_eq!(Settings::read(folder.path()), Ok(Settings::default()));
         assert_eq!(read("# nothing\n"), Ok(Settings::default()));
+        let none = "limits = { time = \"none\", memory = \"none\", disk = \"none\" }";
+        let expected = Settings {
+            says_memory: true,
+            ..Settings::default()
+        };
+        assert_eq!(read(none), Ok(expected));
         let settings = read("ask_from = \"heavy\"\nlimits = { time = \"2 h\", disk = \"5 GB\" }\n");
         let settings = settings.expect("settings");
         assert_eq!(settings.ask_from, Some(Grade::Heavy));
