@@ -1,6 +1,8 @@
+mod approve;
 mod ask;
 mod clear;
 mod connect;
+mod diff;
 mod heavy;
 mod mcp;
 mod preflight;
@@ -72,6 +74,9 @@ enum Command {
     },
     /// Allow a project to run programs, without running it
     Approve {
+        /// Look at what an agent wants to do in this branch
+        #[arg(long, value_name = "NAME")]
+        branch: Option<String>,
         /// The folder that contains cakrawala.toml
         #[arg(default_value = ".")]
         folder: PathBuf,
@@ -141,8 +146,12 @@ fn main() -> ExitCode {
             with(&folder, |project| status::log(&folder, project, &node))
         }
         Command::Clear { folder } => with(&folder, clear::clear),
-        Command::Approve { folder } => with(&folder, |project| {
-            ask::approve(&folder, project).map(|text| println!("{text}"))
+        Command::Approve { branch, folder } => with(&folder, |project| {
+            let done = match branch {
+                Some(name) => approve::branch(&folder, project, &name),
+                None => ask::approve(&folder, project),
+            };
+            done.map(|text| println!("{text}"))
         }),
         Command::Connect { name, folder } => {
             with(&folder, |project| connect::connect(&folder, project, &name))
