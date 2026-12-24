@@ -456,6 +456,12 @@ impl Against<'_> {
         steps
     }
 
+    /// What came out of comparing, without what only comes from steps that were taken.
+    pub fn results(&self) -> Results {
+        let results = &self.about.results;
+        results.of_open(self.own, self.there, &self.steps())
+    }
+
     /// Whether the project would have this step.
     pub fn keeps(&self, step: &str) -> bool {
         self.there.nodes.iter().any(|node| node.name == step)

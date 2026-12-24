@@ -126,13 +126,17 @@ impl super::Asking {
         let engine = &agent.engine;
         let own_data = Data::look(own, &own_store, engine, own_approved, &self.stop);
         let data = Data::look(&frozen.project, &store, engine, approved, &self.stop);
-        let own_recipes = recipe::recipes(own, &own_data, &own_store).map_err(because)?;
-        let recipes = recipe::recipes(&frozen.project, &data, &store).map_err(because)?;
+        let own_known = recipe::with_choices(own, &own_data, &own_store, None);
+        let (own_recipes, own_answers, own_left_out) = own_known.map_err(because)?;
+        let known = recipe::with_choices(&frozen.project, &data, &store, None);
+        let (recipes, answers, left_out) = known.map_err(because)?;
         let results = results::find(
             &Known {
                 project: own,
                 store: &own_store,
                 recipes: &own_recipes,
+                answers: &own_answers,
+                left_out: &own_left_out,
                 side: &own_side,
                 columns: columns(own, &before),
             },
@@ -140,6 +144,8 @@ impl super::Asking {
                 project: &frozen.project,
                 store: &store,
                 recipes: &recipes,
+                answers: &answers,
+                left_out: &left_out,
                 side: &side,
                 columns: columns(&frozen.project, &now),
             },

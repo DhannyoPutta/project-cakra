@@ -12,10 +12,11 @@ use serde::{Deserialize, Serialize};
 use super::compare::{Compared, Comparing, short};
 use super::side::Side;
 use crate::approval::visible;
+use crate::choice::Said;
 use crate::database::query;
 use crate::feeds;
 use crate::project::{Kind, Node, Project, Reuse};
-use crate::recipe::Recipes;
+use crate::recipe::{Answers, Recipes};
 use crate::run::{Failure, Why};
 use crate::store::Store;
 
@@ -67,6 +68,12 @@ pub enum NotCompared {
     /// that.
     YouChanged(String),
     Failed(String),
+    /// Another answer leads to it now, if that is why.
+    RunsNow(Option<Said>),
+    /// This answer no longer leads to it.
+    SkippedNow(Said),
+    /// It is skipped in both.
+    Skipped(Said),
 }
 
 /// A project or a branch with what is known about its results.
@@ -74,9 +81,31 @@ pub(crate) struct Known<'a> {
     pub project: &'a Project,
     pub store: &'a Store,
     pub recipes: &'a Recipes,
+    /// What the choices said, and the steps that they leave out.
+    pub answers: &'a Answers,
+    pub left_out: &'a BTreeMap<String, Said>,
     pub side: &'a Side,
     /// By the name of the step.
     pub columns: BTreeMap<String, Columns>,
+}
+
+impl Results {
+    /// Without what only comes from steps that are not `open` any more. `own` and `there`
+    /// are the project as it is now and the branch.
+    pub(super) fn of_open(&self, own: &Project, there: &Project, open: &[String]) -> Self {
+        let is_open = |step: &String| {
+            [own, there].into_iter().any(|project| {
+                let node = feeds::find(project, step);
+                let before = node.map(|node| feeds::before(project, node));
+                before.is_some_and(|before| open.iter().any(|open| before.contains(&open[..])))
+            }) || open.contains(step)
+        };
+        let mut results = self.clone();
+        results.ends.retain(|end| is_open(&end.step));
+        results.columns.retain(|other| is_open(&other.step));
+        results.between.retain(is_open);
+        results
+    }
 }
 
 impl Known<'_> {
@@ -114,15 +143,20 @@ pub(crate) fn find(
         let is_end = there.ends_with(step) || before.is_some() && own.ends_with(step);
         match before {
             None if is_end => results.ends.push(without(step, NotCompared::New)),
-            Some(before) if can_differ(own, there, node, before) => match is_end {
-                true => results
-                    .ends
-                    .extend(end(own, there, base, [before, node], comparing)?),
-                false => {
-                    results.between.push(step.clone());
-                    results.columns.extend(columns(own, there, step));
+            Some(before)
+                if can_differ(own, there, node, before)
+                    || is_end && turns(own, there, step).is_some() =>
+            {
+                match is_end {
+                    true => results
+                        .ends
+                        .extend(end(own, there, base, [before, node], comparing)?),
+                    false => {
+                        results.between.push(step.clone());
+                        results.columns.extend(columns(own, there, step));
+                    }
                 }
-            },
+            }
             _ => {}
         }
     }
@@ -172,6 +206,23 @@ fn can_differ(own: &Known<'_>, there: &Known<'_>, now: &Node, before: &Node) -> 
     steps.any(|step| changed.contains(step)) && (keys.0.is_none() || keys.0 != keys.1)
 }
 
+/// Whether a choice skips this step in one of them and not in the other.
+fn turns(own: &Known<'_>, there: &Known<'_>, step: &str) -> Option<NotCompared> {
+    match (own.left_out.get(step), there.left_out.get(step)) {
+        (Some(before), None) => {
+            // It can also be that it no longer waits for this choice.
+            let answer = there.answers.get(&before.choice);
+            let other = answer.filter(|answer| **answer != before.answer);
+            Some(NotCompared::RunsNow(other.map(|answer| Said {
+                choice: before.choice.clone(),
+                answer: *answer,
+            })))
+        }
+        (None, Some(now)) => Some(NotCompared::SkippedNow(now.clone())),
+        _ => None,
+    }
+}
+
 fn end(
     own: &Known<'_>,
     there: &Known<'_>,
@@ -196,6 +247,12 @@ fn end(
     });
     if let Some(varies) = varies {
         return one(NotCompared::Varies((*varies).to_owned()));
+    }
+    if let Some(turns) = turns(own, there, step) {
+        return one(turns);
+    }
+    if let Some(said) = there.left_out.get(step) {
+        return one(NotCompared::Skipped(said.clone()));
     }
 
     let saved = |known: &Known<'_>| {

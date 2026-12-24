@@ -7,6 +7,7 @@
 //! case and accents do not count.
 
 mod pairs;
+mod texts;
 mod written;
 
 use std::cmp::Reverse;
@@ -65,6 +66,8 @@ pub enum Compared {
     },
     /// Two values or answers, ready to be shown.
     Values(String, String),
+    /// Two texts in files.
+    Lines(Lines),
     /// A file with something else in it.
     Other,
     /// Another kind of result, so there is nothing to compare.
@@ -79,6 +82,14 @@ pub struct Unseen {
     pub name: String,
     pub is_folder: bool,
     pub is_hidden: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lines {
+    pub counts: Counts,
+    /// The first ones that are only in one of them, ready to be shown, and whether that is
+    /// the one now.
+    pub some: Vec<(bool, String)>,
 }
 
 /// What is different between two results that are the same otherwise.
@@ -195,7 +206,7 @@ impl Comparing<'_> {
                     Ok(values(&read(before)?, &read(now)?))
                 }
                 (_, Some(before), Some(now)) => Ok(files(before, now)),
-                _ => Ok(Compared::Other),
+                _ => texts::compare(&before.path, &now.path).map_err(problem),
             };
         }
         let draft = self.store.draft().map_err(problem)?;

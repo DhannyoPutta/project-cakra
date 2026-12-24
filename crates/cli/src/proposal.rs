@@ -12,7 +12,7 @@ use cakrawala_engine::branch::Branch;
 use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::preflight::{self as weighing, Unknown};
 use cakrawala_engine::project::{Project, command, quoted};
-use cakrawala_engine::proposal::compare::{Compared, Counts, Nearly, Table};
+use cakrawala_engine::proposal::compare::{Compared, Counts, Lines, Nearly, Table};
 use cakrawala_engine::proposal::refusal::LONGEST;
 use cakrawala_engine::proposal::{
     self, Against, End, Merged, NotCompared, Price, Proposal, Refused, Results, Since,
@@ -22,7 +22,7 @@ use console::{Alignment, measure_text_width, pad_str};
 
 use crate::preflight::{before_a_run, grade_of};
 use crate::show::{To, count, number, plain, size, when};
-use crate::{approve, ask, engine, own_program, progress, wallet};
+use crate::{approve, ask, diff, engine, own_program, progress, wallet};
 
 const TO: To = To::Errors;
 
@@ -103,12 +103,17 @@ pub fn all(folder: &Path, own: &Project) -> Result<String, String> {
     let to = To::Output;
     let rows = all.iter().map(|proposal| {
         let (before, now) = proposal.prices();
-        let steps = match proposal.against(own).map(|against| against.steps()) {
-            Ok(steps) if steps.is_empty() => "taken".to_owned(),
-            Ok(steps) => format!("{} changed", count(steps.len(), "step")),
-            Err(_) => to.yellow("does not fit any more").to_string(),
+        let (steps, results) = match proposal.against(own) {
+            Ok(against) if against.steps().is_empty() => ("taken".to_owned(), String::new()),
+            Ok(against) => (
+                format!("{} changed", count(against.steps().len(), "step")),
+                in_short(&against.results(), to),
+            ),
+            Err(_) => (
+                to.yellow("does not fit any more").to_string(),
+                in_short(proposal.results(), to),
+            ),
         };
-        let results = in_short(proposal.results(), to);
         vec![
             proposal.name.clone(),
             when(proposal.made()),
@@ -140,10 +145,17 @@ pub fn all(folder: &Path, own: &Project) -> Result<String, String> {
 /// What came out of comparing, for the end of a line. It never sounds as if more was
 /// compared than was.
 fn in_short(results: &Results, to: To) -> String {
-    let is_new = |end: &&End| matches!(end.found, Err(NotCompared::New));
-    let known = results.ends.iter().filter(|end| !is_new(end)).count();
-    let compared = results.ends.iter();
-    let compared = compared.filter_map(|end| end.found.as_ref().ok());
+    // Nobody could compare one that is skipped in both.
+    let is_there = |end: &&End| !matches!(end.found, Err(NotCompared::Skipped(_)));
+    let ends: Vec<&End> = results.ends.iter().filter(is_there).collect();
+    let is_new = |end: &&&End| matches!(end.found, Err(NotCompared::New));
+    let turns = |end: &&&End| {
+        use NotCompared::{RunsNow, SkippedNow};
+        matches!(end.found, Err(RunsNow(_) | SkippedNow(_)))
+    };
+    let turned = ends.iter().filter(turns).count();
+    let known = ends.iter().filter(|end| !is_new(end)).count() - turned;
+    let compared = ends.iter().filter_map(|end| end.found.as_ref().ok());
     let compared: Vec<&Compared> = compared.collect();
     let is_other = |found: &&&Compared| match found {
         Compared::Same(_) => false,
@@ -164,8 +176,13 @@ fn in_short(results: &Results, to: To) -> String {
     let missing = known - compared.len();
     let others = compared.iter().filter(is_other).count();
     let text = match &compared[..] {
-        [] if results.ends.is_empty() => return String::new(),
-        [] if known == 0 => return count(results.ends.len(), "new result"),
+        [] if ends.is_empty() => return String::new(),
+        all if turned > 0 => {
+            let (others, all) = (others + turned, all.len() + turned);
+            let differ = if others == 1 { "differs" } else { "differ" };
+            format!("{others} of {} {differ}", count(all, "result"))
+        }
+        [] if known == 0 => return count(ends.len(), "new result"),
         [] => return to.yellow("results not compared").to_string(),
         all if others == 0 && missing > 0 => {
             let are = format!("{} of {} compared", all.len(), count(known, "result"));
@@ -181,6 +198,10 @@ fn in_short(results: &Results, to: To) -> String {
             };
             format!("{} of {} rows differ", whole(differ), whole(most))
         }
+        [Compared::Lines(lines)] => {
+            let (differ, most) = differing_lines(lines);
+            format!("{} of {} lines differ", whole(differ), whole(most))
+        }
         all => format!(
             "{others} of {} {}",
             count(all.len(), "result"),
@@ -194,6 +215,14 @@ fn in_short(results: &Results, to: To) -> String {
             format!("{text}, {missing}")
         }
     }
+}
+
+/// How many lines are different, and of how many.
+fn differing_lines(lines: &Lines) -> (u64, u64) {
+    let counts = lines.counts;
+    // One that changed is gone once and added once.
+    let differ = counts.gone().max(counts.added());
+    (differ, counts.now.max(counts.before))
 }
 
 /// Rows that are not the same, each of them once.
@@ -315,7 +344,7 @@ pub fn show(folder: &Path, own: &Project, name: &str, is_half: bool) -> Result<S
     let (before, now) = proposal.prices();
     text += &prices(before, now, "with this");
     text += &format!("\n{}", of_steps(&proposal, &against, own, &steps));
-    text += &of_results(proposal.results());
+    text += &of_results(&against.results());
     text += &of_since(&since);
     if !reasons.is_empty() {
         text += &blocked(&reasons, &free, part.is_some());
@@ -824,13 +853,14 @@ fn of_steps(
             Some((weight, false)) => format!("at least {}", size(*weight)),
         })
     };
+    let results = against.results();
     let columns = |step: &str| {
-        let other = proposal.results().columns.iter().find(|it| it.step == step);
+        let other = results.columns.iter().find(|it| it.step == step);
         other
             .map(|other| of_columns(&other.gone, &other.new))
             .unwrap_or_default()
     };
-    let ends = proposal.results().ends.iter().map(|end| &end.step);
+    let ends = results.ends.iter().map(|end| &end.step);
     let same = ends.filter(|step| !changed.contains(step));
     let mut seen = BTreeSet::new();
     let steps = changed.iter().chain(same).filter(|step| seen.insert(*step));
@@ -894,7 +924,7 @@ fn of_results(results: &Results) -> String {
         .max()
         .unwrap_or(0);
     for end in &results.ends {
-        let (line, below) = one(end);
+        let (line, below) = one(end, TO.width().saturating_sub(width + 4));
         text += &format!("\n  {:<width$}  {line}\n", name(end));
         for line in below {
             text += &format!("  {:<width$}  {line}\n", "");
@@ -915,11 +945,18 @@ fn of_between(steps: &[String]) -> String {
     format!("\n  {not}, because other steps go on from {them}: {steps}\n")
 }
 
-/// What to say about one result, and the lines below that.
-fn one(end: &End) -> (String, Vec<String>) {
+/// What to say about one result, and the lines below that, which have room for so many
+/// characters.
+fn one(end: &End, room: usize) -> (String, Vec<String>) {
     let yellow = |text: String| TO.yellow(text).to_string();
     let compared = match &end.found {
         Ok(compared) => compared,
+        Err(why @ NotCompared::Skipped(_)) => {
+            return (
+                TO.grey(not_compared(&end.step, why)).to_string(),
+                Vec::new(),
+            );
+        }
         Err(why) => return (yellow(not_compared(&end.step, why)), Vec::new()),
     };
     match compared {
@@ -927,6 +964,7 @@ fn one(end: &End) -> (String, Vec<String>) {
         Compared::Table(table) => of_table(table),
         Compared::Nearly(found) => (nearly(found), Vec::new()),
         Compared::Values(before, now) => (format!("{before} → {}", TO.yellow(now)), Vec::new()),
+        Compared::Lines(lines) => of_lines(lines, room),
         Compared::Files { counts, unseen } => {
             let unseen = unseen.iter().map(|unseen| {
                 let hidden = if unseen.is_hidden { "hidden " } else { "" };
@@ -938,6 +976,20 @@ fn one(end: &End) -> (String, Vec<String>) {
         Compared::Other => (yellow("not the same".to_owned()), Vec::new()),
         Compared::OtherKind => (yellow("another kind of result".to_owned()), Vec::new()),
     }
+}
+
+fn of_lines(lines: &Lines, room: usize) -> (String, Vec<String>) {
+    let (differ, most) = differing_lines(lines);
+    let verb = if differ == 1 { "differs" } else { "differ" };
+    let of = count(usize::try_from(most).unwrap_or(usize::MAX), "line");
+    let mut below = diff::marked(&lines.some, room, TO);
+    let gone_and_new = lines.counts.gone() + lines.counts.added();
+    let more = gone_and_new.saturating_sub(lines.some.len() as u64);
+    if more > 0 {
+        below.push(TO.grey(format!("and {} more", whole(more))).to_string());
+    }
+    let text = TO.yellow(format!("{} of {of} {verb}", whole(differ)));
+    (text.to_string(), below)
 }
 
 /// Such as `199 rows, the same except for the last digits`.
@@ -996,6 +1048,19 @@ fn not_compared(end: &str, why: &NotCompared) -> String {
             )
         }
         NotCompared::Failed(why) => format!("could not be compared: {why}"),
+        NotCompared::RunsNow(Some(said)) => {
+            format!("runs now, because {} says {}", said.choice, said.answer)
+        }
+        NotCompared::RunsNow(None) => "runs now, and a choice skipped it before".to_owned(),
+        NotCompared::SkippedNow(said) => {
+            format!(
+                "is skipped now, because {} says {}",
+                said.choice, said.answer
+            )
+        }
+        NotCompared::Skipped(said) => {
+            format!("is skipped, because {} says {}", said.choice, said.answer)
+        }
     }
 }
 

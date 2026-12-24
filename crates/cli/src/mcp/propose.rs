@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use cakrawala_engine::agent::{Agent, Asking, NoProposal};
 use cakrawala_engine::project::command;
-use cakrawala_engine::proposal::compare::{Compared, Unseen};
+use cakrawala_engine::proposal::compare::{Compared, Lines, Unseen};
 use cakrawala_engine::proposal::refusal::LONGEST;
 use cakrawala_engine::proposal::{End, NotCompared, OtherColumns};
 
@@ -140,6 +140,10 @@ fn one(end: &End) -> Map {
             )
         }
         Compared::Values(..) => map.with("same", false),
+        Compared::Lines(Lines { counts, .. }) => map
+            .with("lines", counts.now)
+            .with("lines_before", counts.before)
+            .with("same_lines", counts.same),
         Compared::Other => map.with("same", false),
         Compared::OtherKind => map.with("not_compared", said("it gives another kind of result")),
     }
@@ -177,6 +181,16 @@ fn not_compared(why: &NotCompared) -> String {
         NotCompared::NotRun => "the branch has no result of it; name it in `steps` of run, then propose again".to_owned(),
         NotCompared::Varies(step) => format!("{step} gives something else in every run"),
         NotCompared::YouChanged(step) => format!("the user changed {step} after the branch began"),
+        NotCompared::RunsNow(said) => match said {
+            Some(said) => format!("it runs now, because {} says {}", said.choice, said.answer),
+            None => "it runs now, and a choice skipped it before".to_owned(),
+        },
+        NotCompared::SkippedNow(said) => {
+            format!("it is skipped now, because {} says {}", said.choice, said.answer)
+        }
+        NotCompared::Skipped(said) => {
+            format!("it is skipped, because {} says {}", said.choice, said.answer)
+        }
         // The reason can repeat a value, so only the user sees it.
         NotCompared::Failed(_) => "comparing it failed; the user sees why".to_owned(),
     }

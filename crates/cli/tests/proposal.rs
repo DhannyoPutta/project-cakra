@@ -35,6 +35,7 @@ inputs = ["long_trips"]
 
 const LONG_TRIPS: &str = "SELECT *\nFROM trips\nWHERE fare > 10\n";
 const BY_ZONE: &str = "SELECT zone, count(*) AS trips\nFROM long_trips\nGROUP BY zone\n";
+const TOP: &str = "SELECT max(fare) AS top FROM long_trips\n";
 const DEAREST: &str = "SELECT max(fare) AS fare\nFROM long_trips\n";
 
 /// One zone counts one more, one is gone, and there is a new one.
@@ -429,6 +430,97 @@ fn another_order_from_a_program_is_said() {
         json!({"step": "y", "same": true, "rows": 3, "note": "the rows are in another order"}),
         "{answer}"
     );
+}
+
+/// `by_zone` and `dearest` change, and `mail` is a text about the first one.
+#[cfg(unix)]
+fn with_mail(demo: &Demo) -> Client {
+    let more = "\n[nodes.mail]\nrun = [\"sh\", \"mail.sh\", \"{by_zone}\"]\ngives = \"txt\"\n\
+                inputs = [\"by_zone\"]\n";
+    demo.write("cakrawala.toml", &format!("{PROJECT}{more}"));
+    demo.write("mail.sh", "echo Trips\ntail -n +2 \"$1\" | sort\n");
+    common::approve(demo);
+    let ended = cakrawala(demo, &["run"], "", false);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    let files = [("nodes/by_zone.sql", OTHER), ("nodes/dearest.sql", TOP)];
+    agent(demo, &files)
+}
+
+/// The agent gets no line of it, because each one can have values.
+#[cfg(unix)]
+#[test]
+fn a_text_is_compared_by_its_lines() {
+    let demo = demo();
+    let mut client = with_mail(&demo);
+    let answer = propose(&mut client);
+    let mail = json!({"step": "mail", "lines": 8, "lines_before": 8, "same_lines": 6});
+    let results = answer["results"].as_array().expect("a list");
+    assert!(results.contains(&mail), "{answer}");
+    assert!(!answer.to_string().contains("zone 9"), "{answer}");
+    let screen = shown(&demo);
+    let expected = "  mail     2 of 8 lines differ\n           - zone 1,382\n           + zone 1,383\n           - zone 6,382\n";
+    assert!(screen.contains(expected), "{screen}");
+    assert!(screen.contains("\n           + zone 9,382\n"), "{screen}");
+}
+
+/// The steps of a choice change places if its answer does, although their own code is the
+/// same.
+#[test]
+fn a_choice_that_turns_says_which_steps_run_now() {
+    let demo = demo();
+    let more = "\n[nodes.enough]\ncode = \"nodes/enough.sql\"\ninputs = [\"trips\"]\ngives = \"choice\"\n\
+                [nodes.big]\ncode = \"nodes/big.sql\"\ninputs = [\"trips\"]\nafter = [\"enough.yes\"]\n\
+                [nodes.small]\ncode = \"nodes/small.sql\"\ninputs = [\"trips\"]\nafter = [\"enough.no\"]\n";
+    demo.write("cakrawala.toml", &format!("{PROJECT}{more}"));
+    demo.write("nodes/enough.sql", "SELECT count(*) > 1 FROM trips\n");
+    demo.write("nodes/big.sql", "SELECT sum(fare) AS fare FROM trips\n");
+    demo.write("nodes/small.sql", "SELECT 0 AS fare FROM trips\n");
+    let ended = cakrawala(&demo, &["run"], "", false);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+
+    let other = "SELECT count(*) > 100000000 FROM trips\n";
+    let mut client = agent(&demo, &[("nodes/enough.sql", other)]);
+    let answer = propose(&mut client);
+    assert_eq!(
+        answer["results"],
+        json!([
+            {"step": "enough", "same": false},
+            {"step": "big", "not_compared": "it is skipped now, because enough says no"},
+            {"step": "small", "not_compared": "it runs now, because enough says no"},
+        ])
+    );
+    let screen = shown(&demo);
+    for expected in [
+        "\n  enough  yes → no\n",
+        "\n  big     is skipped now, because enough says no\n",
+        "\n  small   runs now, because enough says no\n",
+    ] {
+        assert!(screen.contains(expected), "{expected}: {screen}");
+    }
+    let list = cakrawala(&demo, &["proposal"], "", false).output;
+    assert!(list.contains("3 of 3 results differ"), "{list}");
+
+    // A step that the answer skips in both can not run, whoever asks for it.
+    write(
+        &mut client,
+        "nodes/enough.sql",
+        "SELECT count(*) > 1 FROM trips\n",
+    );
+    write(
+        &mut client,
+        "nodes/small.sql",
+        "SELECT 1 AS fare FROM trips\n",
+    );
+    let run = client.done("run", json!({"branch": "faster", "wait": 60}));
+    assert_eq!(run["state"], "done", "{run}");
+    let answer = propose(&mut client);
+    assert_eq!(
+        answer["results"],
+        json!([{"step": "small", "not_compared": "it is skipped, because enough says yes"}])
+    );
+    let screen = shown(&demo);
+    let expected = "\n  small  is skipped, because enough says yes\n";
+    assert!(screen.contains(expected), "{screen}");
 }
 
 #[test]
@@ -1122,6 +1214,27 @@ mod in_a_terminal {
         assert!(!demo.folder.path().join("gone").exists());
     }
 
+    /// Those results are in the project already.
+    #[test]
+    fn what_only_comes_from_a_taken_step_is_no_longer_compared() {
+        let demo = demo();
+        propose(&mut with_mail(&demo));
+        assert!(shown(&demo).contains("\n  mail     2 of 8 lines differ\n"));
+        let answers = [
+            ("Take it? [y/N/some]", "some\n"),
+            ("Which steps?", "by_zone\n"),
+            ("? [y/N]", "y\n"),
+        ];
+        take(&demo, &answers);
+        let screen = shown(&demo);
+        assert!(!screen.contains("mail"), "{screen}");
+        assert!(screen.contains("You took by_zone already."), "{screen}");
+        assert!(screen.contains("\n  dearest  "), "{screen}");
+        let list = cakrawala(&demo, &["proposal"], "", false).output;
+        assert!(list.contains("1 step changed, "), "{list}");
+        assert!(!list.contains("2 results"), "{list}");
+    }
+
     /// What the user took is no part of the answer to the agent.
     #[test]
     fn what_was_taken_stays_if_the_rest_is_refused() {
@@ -1494,8 +1607,6 @@ mod in_a_terminal {
         let refused = client.refused("propose", json!({"branch": "faster", "why": "x"}));
         mentions(&refused, "the user changed `nodes/by_zone.sql`");
     }
-
-    const TOP: &str = "SELECT max(fare) AS top FROM long_trips\n";
 
     /// After each part, the agent goes on from what the user has then.
     #[test]

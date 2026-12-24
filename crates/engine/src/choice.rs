@@ -4,13 +4,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 use crate::command::{OUTPUT, Type};
 use crate::manifest::FILE;
 use crate::problem::Problem;
 use crate::project::{Node, Project};
 use crate::store::Saved;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Answer {
     Yes,
     No,
@@ -52,7 +55,7 @@ impl fmt::Display for Answer {
 }
 
 /// An answer, and the step it is about.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Said {
     pub choice: String,
     pub answer: Answer,

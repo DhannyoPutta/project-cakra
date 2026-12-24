@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::alias;
 use crate::allow::ALLOW;
 use crate::approval::Approved;
-use crate::choice::{self, Said, State, Turn};
+use crate::choice::{self, Answer, Said, State, Turn};
 use crate::command::{Command, Type};
 use crate::files::{self, Belongs, Heed, Look, Tree};
 use crate::merge::{self, Merged};
@@ -246,9 +246,22 @@ pub(crate) fn recipes_with(
     store: &Store,
     pick: Option<usize>,
 ) -> io::Result<Recipes> {
+    Ok(with_choices(project, data, store, pick)?.0)
+}
+
+/// The saved answers, by the name of the choice.
+pub(crate) type Answers = BTreeMap<String, Answer>;
+
+/// Also returns those answers, and the steps that they leave out.
+pub(crate) fn with_choices(
+    project: &Project,
+    data: &Data,
+    store: &Store,
+    pick: Option<usize>,
+) -> io::Result<(Recipes, Answers, BTreeMap<String, Said>)> {
     let mut recipes = Recipes::new();
     let mut answers = BTreeMap::new();
-    let mut left_out: BTreeMap<&str, Said> = BTreeMap::new();
+    let mut left_out: BTreeMap<String, Said> = BTreeMap::new();
     // Inputs come before the nodes that read them.
     for node in &project.nodes {
         let state = |need: &str| match left_out.get(need) {
@@ -261,7 +274,7 @@ pub(crate) fn recipes_with(
             Turn::Go(node) => node,
             turn => {
                 if let Turn::LeftOut(said) = turn {
-                    left_out.insert(&node.name, said);
+                    left_out.insert(node.name.clone(), said);
                 }
                 if node.has_several_sources() {
                     let unknown = Unknown {
@@ -283,7 +296,7 @@ pub(crate) fn recipes_with(
         }
         recipes.insert(node.name.clone(), recipe);
     }
-    Ok(recipes)
+    Ok((recipes, answers, left_out))
 }
 
 /// The recipe of one node. `known` has those of its inputs. An input for which

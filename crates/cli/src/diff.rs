@@ -1,22 +1,12 @@
 //! Shows what is different between two texts, line by line.
 
+use cakrawala_engine::lines::{Line, compare};
 use console::measure_text_width;
 
 use crate::show::To;
 
 /// How many lines to show around a change.
 const AROUND: usize = 2;
-
-/// Above this, looking for the shortest way takes too long. Then all that is between the
-/// first and the last change counts as changed.
-const MOST: usize = 4_000_000;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Line<'a> {
-    Same(&'a str),
-    Gone(&'a str),
-    New(&'a str),
-}
 
 /// Each line of the result begins with two spaces, and has no line break at its end. A line
 /// that is too long for the terminal goes on in the next one, under its start. If the
@@ -56,6 +46,25 @@ fn show_in(width: usize, before: &[String], now: &[String], to: To) -> Vec<Strin
     shown
 }
 
+/// Single lines with their marks, `+` for each that is new, in at most this many characters.
+pub fn marked(lines: &[(bool, String)], width: usize, to: To) -> Vec<String> {
+    let mut shown = Vec::new();
+    for (is_new, text) in lines {
+        let (mark, paint): (_, fn(To, String) -> _) = match is_new {
+            true => ('+', |to: To, text: String| to.green(text).to_string()),
+            false => ('-', |to: To, text: String| to.red(text).to_string()),
+        };
+        let pieces = broken(text, width.saturating_sub(2))
+            .into_iter()
+            .enumerate();
+        shown.extend(pieces.map(|(at, piece)| {
+            let mark = if at == 0 { mark } else { ' ' };
+            paint(to, format!("{mark} {piece}"))
+        }));
+    }
+    shown
+}
+
 /// The text in pieces that are at most this wide. Some characters take two places, and
 /// accents take none.
 fn broken(text: &str, most: usize) -> Vec<&str> {
@@ -71,61 +80,6 @@ fn broken(text: &str, most: usize) -> Vec<&str> {
     }
     pieces.push(&text[start..]);
     pieces
-}
-
-fn compare<'a>(before: &'a [String], now: &'a [String]) -> Vec<Line<'a>> {
-    let both = before.iter().zip(now);
-    let start = both.take_while(|(one, other)| one == other).count();
-    let (before_rest, now_rest) = (&before[start..], &now[start..]);
-    let both = before_rest.iter().rev().zip(now_rest.iter().rev());
-    let end = both.take_while(|(one, other)| one == other).count();
-    let (old, new) = (
-        &before_rest[..before_rest.len() - end],
-        &now_rest[..now_rest.len() - end],
-    );
-    let same = |lines: &'a [String]| lines.iter().map(|line| Line::Same(line));
-    let mut lines: Vec<Line<'_>> = same(&before[..start]).collect();
-    lines.extend(middle(old, new));
-    lines.extend(same(&before_rest[before_rest.len() - end..]));
-    lines
-}
-
-/// The longest list of lines that is in both stays, and the rest is gone or new.
-fn middle<'a>(old: &'a [String], new: &'a [String]) -> Vec<Line<'a>> {
-    let gone = |lines: &'a [String]| lines.iter().map(|line| Line::Gone(line));
-    let added = |lines: &'a [String]| lines.iter().map(|line| Line::New(line));
-    if old.len().saturating_mul(new.len()) > MOST {
-        return gone(old).chain(added(new)).collect();
-    }
-    // How many lines the rest of both has in common, from each pair of places on.
-    let width = new.len() + 1;
-    let mut common = vec![0_u32; (old.len() + 1) * width];
-    for i in (0..old.len()).rev() {
-        for j in (0..new.len()).rev() {
-            common[i * width + j] = if old[i] == new[j] {
-                common[(i + 1) * width + j + 1] + 1
-            } else {
-                common[(i + 1) * width + j].max(common[i * width + j + 1])
-            };
-        }
-    }
-    let (mut i, mut j) = (0, 0);
-    let mut lines = Vec::new();
-    while i < old.len() && j < new.len() {
-        if old[i] == new[j] {
-            lines.push(Line::Same(&old[i]));
-            (i, j) = (i + 1, j + 1);
-        } else if common[(i + 1) * width + j] >= common[i * width + j + 1] {
-            lines.push(Line::Gone(&old[i]));
-            i += 1;
-        } else {
-            lines.push(Line::New(&new[j]));
-            j += 1;
-        }
-    }
-    lines.extend(gone(&old[i..]));
-    lines.extend(added(&new[j..]));
-    lines
 }
 
 #[cfg(test)]
@@ -169,30 +123,5 @@ mod tests {
             show("\u{5b57}\u{5b57}\u{5b57}", "abcde\u{301}f"),
             "  - \u{5b57}\u{5b57}\n    \u{5b57}\n  + abcde\u{301}\n    f"
         );
-    }
-
-    /// Whatever it does to be quick, nothing may be missing.
-    #[test]
-    fn both_texts_can_be_made_from_it() {
-        for (before, now) in [
-            ("a b c d e f", "b x d f g"),
-            ("a a a b", "a b b a a"),
-            ("a", "b"),
-            ("a b a b a b", "b a b a"),
-        ] {
-            let (before, now) = (lines(before), lines(now));
-            let found = compare(&before, &now);
-            let of = |other: fn(&Line<'_>) -> bool| {
-                let kept = found.iter().filter(|line| !other(line));
-                let texts = kept.map(|line| match line {
-                    Line::Same(text) | Line::Gone(text) | Line::New(text) => (*text).to_owned(),
-                });
-                texts.collect::<Vec<_>>()
-            };
-            assert_eq!(of(|line| matches!(line, Line::New(_))), before);
-            assert_eq!(of(|line| matches!(line, Line::Gone(_))), now);
-        }
-        let long = |word: &str| (0..3000).map(|n| format!("{word}{n}")).collect::<Vec<_>>();
-        assert_eq!(compare(&long("a"), &long("b")).len(), 6000);
     }
 }
