@@ -780,7 +780,7 @@ fn why_unknown(unknown: &Unknown) -> Json {
         Unknown::Outside => "it reads a file outside the project, which needs the user first",
         Unknown::Database => "it asks a database, which needs the user first",
         Unknown::Silent => "its database does not say how much there is to read",
-        Unknown::Input => "it needs a result that is not there yet",
+        Unknown::Input => "it needs a result that is not there yet, and a run pays for it then",
         Unknown::Broken(message) => return text(message),
     })
 }

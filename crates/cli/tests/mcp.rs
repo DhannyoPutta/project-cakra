@@ -608,6 +608,29 @@ fn step_state<'a>(answer: &'a Value, name: &str) -> &'a str {
     text(&step(answer, name)["growth"])
 }
 
+/// Such a query is weighed when its input is there, and the wallet pays for it then.
+#[test]
+fn a_query_that_pays_later_is_said() {
+    let program = script("cat $1 > $2\n", "Copy-Item $args[0] $args[1]\n");
+    let demo = taxi();
+    let manifest = read(&demo.folder.path().join("cakrawala.toml"));
+    let steps = format!(
+        "\n[nodes.copied]\nrun = [{}, \"{{by_zone}}\", \"{{output}}\"]\ninputs = [\"by_zone\"]\ngives = \"csv\"\n\
+         [nodes.counted]\ncode = \"nodes/counted.sql\"\ninputs = [\"copied\"]\n",
+        program.run
+    );
+    demo.write("cakrawala.toml", &(manifest + &steps));
+    demo.write(program.file.0, program.file.1);
+    demo.write("nodes/counted.sql", "SELECT count(*) AS n FROM copied\n");
+    approve(&demo);
+    let mut client = Client::start(&demo, NEWEST);
+    client.done("start_branch", json!({"name": "a"}));
+    let found = client.done("preflight", json!({"branch": "a"}));
+    assert_eq!(found["not_known"][1]["step"], "counted");
+    mentions(&found["not_known"][1]["why"], "a run pays for it then");
+    client.leave();
+}
+
 /// Names and errors are data. They stay in their place, short, and without anything
 /// that a terminal obeys.
 #[test]
