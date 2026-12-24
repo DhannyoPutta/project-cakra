@@ -30,12 +30,15 @@ impl Run<'_> {
         let explain = |failure| self.explain_remote(remote, &query, failure);
         let database = super::open(login).map_err(explain)?;
         self.refuse_too_much(&*database, login, remote, &query)?;
-        let answer = database
-            .run(&query.text, draft.folder(), self.stop)
+        self.budget.start();
+        let answer = self
+            .budget
+            .watch(draft.folder(), |stop| {
+                database.run(&query.text, draft.folder(), stop)
+            })
             .map_err(explain)?;
         let job = keep(answer, remote.choice, &draft, self.sharing);
-        self.engine
-            .run(&job, self.stop)
+        self.engine_job(job)
             // The query of this job is ours, so a place in it says nothing.
             .map_err(|failure| self.broken(failure))?;
         if !remote.choice {
@@ -73,7 +76,7 @@ impl Run<'_> {
             sharing: self.sharing,
             limits: Limits::default(),
         };
-        self.engine.run(&job, self.stop)?;
+        self.engine_job(job)?;
         let unread = |error| format!("could not look at the result: {error}");
         let rows = fs::read_to_string(rows).map_err(unread)?;
         let made_of = (&self.project.duckdb_version, &query.text, rows);

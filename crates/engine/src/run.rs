@@ -258,10 +258,14 @@ impl<'a> Context<'a> {
         Budget::new(self.stop, limits).writes_to(self.store.root())
     }
 
-    /// The limits that hold for a step. In a database, those of the login do.
+    /// The limits that hold for a step. In a database, those of the login do too.
     pub(crate) fn limits_of(&self, node: &Node) -> Limits {
         match node.kind {
-            Kind::Remote(_) => Limits::default(),
+            // Its memory is that of the database.
+            Kind::Remote(_) => Limits {
+                memory: None,
+                ..self.limits
+            },
             _ => node.limits.stricter(self.limits),
         }
     }

@@ -7,7 +7,7 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use cakrawala_engine::branch::Branch;
 use cakrawala_engine::database::logins::Logins;
@@ -33,6 +33,8 @@ struct Mind {
     rows: u64,
     /// An error for every step, with its number.
     error: Option<(u32, String)>,
+    /// How long a step takes.
+    takes: Duration,
     /// The SQL of the steps that ran.
     ran: Vec<String>,
 }
@@ -122,6 +124,7 @@ fn answer(mut stream: TcpStream, mind: &Mutex<Mind>) {
             } else if sql.contains("system.columns") {
                 b"shop\torders\tn\tInt64\t\t8000\t1000\t8000\n".to_vec()
             } else if is_step {
+                thread::sleep(mind.takes);
                 mind.ran.push(sql);
                 parquet(&mind.table)
             } else {
@@ -514,6 +517,23 @@ fn a_step_that_reads_too_much_does_not_run() {
     demo.write("sales.sql", "SELECT n FROM orders Limit 5");
     run(&demo);
     assert_eq!(server.ran().len(), 1);
+}
+
+/// The user's own limits hold everywhere, next to those of the login.
+#[test]
+fn a_step_in_a_database_stops_at_the_limit_of_the_run() {
+    let server = Server::start("SELECT 1::INTEGER AS n");
+    server.change(|mind| mind.takes = Duration::from_secs(20));
+    let demo = demo(&server);
+    approve(&demo);
+    let clock = Instant::now();
+    let ended = cakrawala(&demo, &["run", "--limit", "time=1s"], "", false);
+    assert!(clock.elapsed() < Duration::from_secs(15));
+    assert_eq!(ended.code, Some(1));
+    let state = &lines(&ended.errors)["sales"];
+    assert!(state.starts_with("stopped after"), "{}", ended.errors);
+    let more = "To give it more: cakrawala run --limit time=1min";
+    assert!(ended.errors.contains(more), "{}", ended.errors);
 }
 
 #[test]

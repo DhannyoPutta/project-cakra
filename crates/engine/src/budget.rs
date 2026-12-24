@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::computer;
@@ -194,6 +195,35 @@ impl<'a> Budget<'a> {
         }
     }
 
+    /// For work that only knows how to stop. `act` gets what tells it to, also when the
+    /// step goes over a limit. It writes into `folder`.
+    pub fn watch<T>(
+        &self,
+        folder: &Path,
+        act: impl FnOnce(&AtomicBool) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
+        let (stop, has_ended) = (AtomicBool::new(false), AtomicBool::new(false));
+        let result = thread::scope(|scope| {
+            scope.spawn(|| {
+                while !has_ended.load(Ordering::Relaxed) {
+                    if self.check().and_then(|()| self.wrote(folder)).is_err() {
+                        stop.store(true, Ordering::Relaxed);
+                        return;
+                    }
+                    thread::sleep(LOOK_AT_MEMORY);
+                }
+            });
+            // Also after a mistake of ours, or the thread would look on for ever.
+            let _end = SetAtTheEnd(&has_ended);
+            act(&stop)
+        });
+        // The reason that we have is better than that it was stopped.
+        match self.over.get() {
+            Some(over) => Err(Failure::over(*over)),
+            None => result,
+        }
+    }
+
     /// For one program of the step.
     pub fn meter<'b>(&'b self, family: &'b Family, folder: Option<&'b Path>) -> Meter<'b> {
         let now = Instant::now();
@@ -312,6 +342,14 @@ impl Meter<'_> {
 impl Drop for Meter<'_> {
     fn drop(&mut self) {
         lock(&self.budget.memory).remove(&self.number);
+    }
+}
+
+struct SetAtTheEnd<'a>(&'a AtomicBool);
+
+impl Drop for SetAtTheEnd<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
     }
 }
 
