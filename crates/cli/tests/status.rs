@@ -219,3 +219,47 @@ fn nothing_from_a_project_can_control_the_terminal() {
     assert!(why.contains("is gone"), "{why}");
     assert!(!why.contains('\u{1b}'), "{why:?}");
 }
+
+/// Each step reads the two before it, so there are more than a million ways to the first.
+#[test]
+fn a_reason_is_said_once_however_many_ways_lead_to_it() {
+    let mut nodes = String::from("[nodes.start]\ndata = \"start.csv\"\n");
+    let mut files = vec![("start.csv".to_owned(), "x\n1\n".to_owned())];
+    let name = |at: usize| match at.checked_sub(2) {
+        Some(step) => format!("s{step}"),
+        None => "start".to_owned(),
+    };
+    for at in 2..34 {
+        let (step, one, two) = (name(at), name(at - 1), name(at - 2));
+        let (inputs, sql) = match at {
+            2 => (format!("\"{one}\""), format!("SELECT x FROM {one}")),
+            _ => (
+                format!("\"{one}\", \"{two}\""),
+                format!("SELECT x FROM {one} UNION ALL SELECT x FROM {two} WHERE x < 0"),
+            ),
+        };
+        nodes +=
+            &format!("[nodes.{step}]\ncode = \"{step}.sql\"\ninputs = [{inputs}]\nsave = true\n");
+        files.push((format!("{step}.sql"), sql));
+    }
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(name, text)| (&name[..], &text[..]))
+        .collect();
+    let demo = Demo::new(&nodes, &files);
+    ask(&demo, &["run"]);
+    change(&demo, "s0.sql", "x", "x + 1 AS x");
+    let start = std::time::Instant::now();
+    let why = ask(&demo, &["why", "s3"]);
+    let expected = "\n  input `s1`    changed, because\
+                    \n    input `s0`  changed, because\
+                    \n      s0.sql    changed\
+                    \n  input `s2`    changed, because\
+                    \n    input `s0`  changed\
+                    \n    input `s1`  changed\n";
+    assert!(why.contains(expected), "{why}");
+    let why = ask(&demo, &["why", "s31"]);
+    assert_eq!(why.matches("s0.sql").count(), 1, "{why}");
+    ask(&demo, &["preflight"]);
+    assert!(start.elapsed().as_secs() < 30);
+}

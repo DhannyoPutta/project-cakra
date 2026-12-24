@@ -370,7 +370,7 @@ impl Look<'_> {
         let Some(before) = self.ledger.last_recipe(name)? else {
             return Ok(Standing::WouldRun(Why::NeverFinished));
         };
-        let mut comparison = self.compare(node, &before, recipe)?;
+        let mut comparison = self.compare(node, &before, recipe, &mut BTreeSet::new())?;
         comparison.last_run = self.ledger.made(name, &before.key().to_string())?;
         Ok(if !comparison.changed.is_empty() {
             Standing::WouldRun(Why::Changed(comparison))
@@ -381,7 +381,14 @@ impl Look<'_> {
         })
     }
 
-    fn compare(&self, node: &Node, before: &Recipe, now: &Recipe) -> rusqlite::Result<Comparison> {
+    /// `told` are the inputs that were explained already, each with its key from before.
+    fn compare(
+        &self,
+        node: &Node,
+        before: &Recipe,
+        now: &Recipe,
+        told: &mut BTreeSet<(String, String)>,
+    ) -> rusqlite::Result<Comparison> {
         let is_python = matches!(&node.kind, Kind::Command(command) if command.python.is_some());
         let mut comparison = Comparison::default();
         let mut same = Vec::new();
@@ -427,7 +434,7 @@ impl Look<'_> {
                     (Some(old), Some(new)) if old != new => {
                         change.how = format!("comes from {} now", visible(new));
                     }
-                    _ => self.explain(node, input, old, &mut change)?,
+                    _ => self.explain(node, input, old, &mut change, told)?,
                 }
             }
             push(&mut comparison.changed, change);
@@ -442,13 +449,14 @@ impl Look<'_> {
     }
 
     /// Looks further back, if the input is SQL. Its code can have changed, or
-    /// something before it.
+    /// something before it. Many ways can lead to the same one, so it is explained only once.
     fn explain(
         &self,
         node: &Node,
         input: &str,
         old: &str,
         change: &mut Change,
+        told: &mut BTreeSet<(String, String)>,
     ) -> rusqlite::Result<()> {
         let Some(input) = node.inputs.iter().find(|found| found.name == input) else {
             return Ok(());
@@ -466,8 +474,9 @@ impl Look<'_> {
             Kind::Remote(_) if !matches!(node.kind, Kind::Remote(_)) => {}
             Kind::Sql { .. } if recipe::can_differ(self.project, &source.name) => {}
             Kind::Sql { .. } | Kind::Remote(_) => {
-                if let Some(before) = self.ledger.recipe(old)? {
-                    change.because = self.compare(source, &before, now)?.changed;
+                let is_new = told.insert((source.name.clone(), old.to_owned()));
+                if is_new && let Some(before) = self.ledger.recipe(old)? {
+                    change.because = self.compare(source, &before, now, told)?.changed;
                 }
             }
             _ => {}
