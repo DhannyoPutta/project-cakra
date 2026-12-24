@@ -482,7 +482,7 @@ fn a_branch_of_a_newer_cakrawala_is_left_alone() {
     let branch = start(&demo, "faster");
     fs::write(
         branch.folder().join(".cakrawala/branch.json"),
-        "{\"version\":2}",
+        "{\"version\":99}",
     )
     .expect("write");
     let refused = Branch::open(demo.folder.path(), "faster").expect_err("refused");
@@ -571,7 +571,7 @@ fn a_branch_of_another_version_can_be_deleted() {
     let demo = demo();
     let branch = start(&demo, "faster");
     let mark = branch.folder().join(".cakrawala/branch.json");
-    fs::write(mark, "{\"version\":2}").expect("write");
+    fs::write(mark, "{\"version\":99}").expect("write");
     Branch::delete(demo.folder.path(), "faster").expect("deleted");
     assert!(!branch.folder().exists());
 }

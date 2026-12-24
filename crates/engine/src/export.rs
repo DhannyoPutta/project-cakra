@@ -1,12 +1,13 @@
 //! Hands a saved result out of the project, as a file that others can read.
 
+use std::io;
 use std::path::PathBuf;
 
 use crate::command::Type;
 use crate::limits::Limits;
 use crate::recipe::Recipes;
 use crate::run::{Context, Format, Job, JobInput, Source, recipe_of};
-use crate::store::Draft;
+use crate::store::{Draft, SavedResult};
 
 /// A result that is ready to be copied. Only valid as long as this exists.
 pub struct Exported {
@@ -40,20 +41,13 @@ pub fn export(
         });
     }
 
-    let path = std::path::absolute(&result.path).map_err(store_error)?;
     let draft = context.store.draft().map_err(store_error)?;
     let job = Job {
         step: None,
         sql: "FROM result".to_owned(),
         inputs: vec![JobInput {
             name: "result".to_owned(),
-            source: match &result.kind {
-                Type::File(ending) if ending == "csv" => {
-                    Source::Csv(path.to_string_lossy().into_owned())
-                }
-                Type::File(_) => Source::Parquet(path.to_string_lossy().into_owned()),
-                _ => Source::Saved(path),
-            },
+            source: source(&result).map_err(store_error)?,
         }],
         steps: Vec::new(),
         output: draft.result(output, &wanted),
@@ -75,5 +69,16 @@ pub fn export(
         path: job.output,
         kind: wanted,
         _draft: Some(draft),
+    })
+}
+
+/// How the engine reads a saved table.
+pub(crate) fn source(result: &SavedResult) -> io::Result<Source> {
+    let path = std::path::absolute(&result.path)?;
+    let text = || path.to_string_lossy().into_owned();
+    Ok(match &result.kind {
+        Type::File(ending) if ending == "csv" => Source::Csv(text()),
+        Type::File(_) => Source::Parquet(text()),
+        _ => Source::Saved(path),
     })
 }

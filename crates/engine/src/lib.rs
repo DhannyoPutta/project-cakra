@@ -44,6 +44,7 @@ mod program;
 pub mod programs;
 pub mod progress;
 pub mod project;
+pub mod proposal;
 mod python;
 mod reach;
 pub mod recipe;

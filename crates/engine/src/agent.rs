@@ -1,13 +1,16 @@
 //! What an agent may do in one project: look, start a branch, write files there, have
-//! it weighed, run it (`agent/runs.rs`) and see a few rows (`agent/rows.rs`). A server for agents uses this, and not the wallet or the
-//! approvals, because nothing here can fill a wallet, close one, or say yes for the
-//! user. What needs the user is said instead.
+//! it weighed, run it (`agent/runs.rs`), see a few rows (`agent/rows.rs`) and propose it
+//! (`agent/propose.rs`). A server for agents uses this, and not the wallet or the
+//! approvals, because nothing here can fill a wallet, close one, say yes for the user or
+//! take a proposal. What needs the user is said instead.
 //!
 //! Every look takes time from the wallet, so asking again and again comes to an end.
 
+mod propose;
 mod rows;
 mod runs;
 
+pub use propose::NoProposal;
 pub use rows::{NoRows, Rows};
 pub use runs::{Ending, NoRun, Now as RunNow, Run, StepNow, StepState};
 

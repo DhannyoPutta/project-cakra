@@ -431,6 +431,28 @@ impl Store {
         Ok(path)
     }
 
+    /// Makes a new folder of our own that stays. If there is one, another number is added
+    /// to its name.
+    pub(crate) fn own_folder(&self, name: &str) -> io::Result<PathBuf> {
+        self.prepare()?;
+        let path = self.root.join(name);
+        if let Some(around) = path.parent() {
+            fs::create_dir_all(around)?;
+            refuse_link(around)?;
+        }
+        for number in 1.. {
+            let path = match number {
+                1 => path.clone(),
+                _ => self.root.join(format!("{name}-{number}")),
+            };
+            match fs::create_dir(&path) {
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                made => return made.map(|()| path),
+            }
+        }
+        unreachable!("there is always another number")
+    }
+
     /// Says that a run is going on, until the file is dropped. `None` if the
     /// project is being cleared.
     pub fn in_use(&self) -> io::Result<Option<File>> {

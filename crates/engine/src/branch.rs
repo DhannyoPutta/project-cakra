@@ -7,7 +7,8 @@
 //!   project
 //! - `.cakrawala/` inside of that has the keys, logs and ledger of the branch, the
 //!   names of the Python packages it uses, `branch.json` with the version of all
-//!   this, `writing.lock`, so that nobody writes files while the branch runs, and
+//!   this, `base.json` with what the project was when the branch began,
+//!   `writing.lock`, so that nobody writes files while the branch runs, and
 //!   `running.lock`, so that an agent runs it only once at a time
 
 use std::collections::BTreeSet;
@@ -26,15 +27,17 @@ use crate::ledger::Ledger;
 use crate::manifest::FILE;
 use crate::problem::Problem;
 use crate::project::{self, Kind, Project, Reuse};
+use crate::proposal::side::{self, Side};
 use crate::python::FOR_PYTHON;
 use crate::recipe::{self, Data};
 use crate::store::{self, ROOT, Store, held, if_exists, refuse_link};
 
 /// Raise this when the folder of a branch looks different.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 const BRANCHES: &str = "branches";
 const MARK: &str = "branch.json";
+const BASE: &str = "base.json";
 
 /// Held together by all runs, or alone by one that writes.
 const WRITING: &str = "writing.lock";
@@ -124,7 +127,7 @@ impl Branch {
             folder: draft.file("branch"),
             project: branch.project.clone(),
         };
-        new.copy(project)?;
+        new.take_files_of(project)?;
         new.fill(project, data)
             .map_err(|reason| format!("could not make the branch `{name}`: {reason}"))?;
         let branches = branch.project.join(ROOT).join(BRANCHES);
@@ -193,6 +196,23 @@ impl Branch {
         // open on Windows, stays in `drafts` until someone clears the project.
         let _ = store::remove(&old);
         Ok(())
+    }
+
+    /// The same for a copy that is somewhere else and has no part of ours. It can only be
+    /// loaded.
+    pub(crate) fn copy_at(folder: &Path, project_folder: &Path) -> io::Result<Self> {
+        Ok(Self {
+            folder: folder.to_owned(),
+            project: std::path::absolute(project_folder)?,
+        })
+    }
+
+    /// What the project was when the branch began.
+    pub(crate) fn base(&self) -> Result<Side, String> {
+        let path = self.own().join(BASE);
+        let text = refuse_link(&path).and_then(|()| fs::read(path));
+        text.and_then(|text| Ok(serde_json::from_slice(&text)?))
+            .map_err(|error| format!("could not read from what the branch began: {error}"))
     }
 
     fn at(project_folder: &Path, name: &str) -> io::Result<Self> {
@@ -455,29 +475,11 @@ impl Branch {
         ))
     }
 
-    /// Copies every file that the project names.
-    fn copy(&self, project: &Project) -> Result<(), String> {
+    /// Copies every file that the project or branch names.
+    pub(crate) fn take_files_of(&self, project: &Project) -> Result<(), String> {
         let mut names = BTreeSet::from([FILE.to_owned()]);
         for node in &project.nodes {
-            match &node.kind {
-                Kind::Data(_) => {}
-                Kind::Sql { path, .. } => {
-                    names.insert(path.clone());
-                }
-                Kind::Remote(remote) => {
-                    names.insert(remote.path.clone());
-                }
-                Kind::Command(command) => {
-                    let named = recipe::named_files(&self.project, command);
-                    names.extend(named.map(|name| files::with_slashes(&name)));
-                    if command.python.is_some() {
-                        let there = FOR_PYTHON
-                            .iter()
-                            .filter(|name| self.project.join(name).exists());
-                        names.extend(there.map(|name| (*name).to_owned()));
-                    }
-                }
-            }
+            names.extend(side::names(&project.folder, node));
         }
         for name in &names {
             let could_not = |reason: String| format!("`{name}` cannot be in a branch: {reason}");
@@ -485,8 +487,8 @@ impl Branch {
             if parts[0].eq_ignore_ascii_case(ROOT) {
                 return Err(could_not("that folder belongs to Cakrawala".to_owned()));
             }
-            let from = self.project.join(name);
-            let outside = files::outside(&from, &self.project);
+            let from = project.folder.join(name);
+            let outside = files::outside(&from, &project.folder);
             if !outside
                 .map_err(|error| could_not(error.to_string()))?
                 .is_empty()
@@ -515,6 +517,9 @@ impl Branch {
             let problems: Vec<String> = problems.iter().map(ToString::to_string).collect();
             problems.join("\n")
         })?;
+        let base = serde_json::to_vec(&Side::read(&project)?).map_err(io::Error::from);
+        base.and_then(|base| fs::write(self.own().join(BASE), base))
+            .map_err(text)?;
         // Without them, nobody knows the keys of what came from a database.
         project.use_logins_of(from);
         let store = self.store();
@@ -600,7 +605,7 @@ pub fn is_code(path: &str) -> bool {
 
 /// Small letters only, because `Faster` and `faster` are one folder on some
 /// systems.
-fn check_name(name: &str) -> Result<(), String> {
+pub(crate) fn check_name(name: &str) -> Result<(), String> {
     let is_simple = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "-_".contains(c);
     let starts_well = name.starts_with(|c: char| c.is_ascii_alphanumeric());
     if !starts_well || !name.chars().all(is_simple) || name.len() > LONGEST_NAME {
