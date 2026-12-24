@@ -72,6 +72,17 @@ pub struct Project {
 }
 
 impl Project {
+    /// The files and folders with data that are not there, as the project file names them.
+    pub fn missing_data(&self) -> Vec<&str> {
+        let locations = self.nodes.iter().filter_map(|node| match &node.kind {
+            Kind::Data(location) if !recipe::is_remote(location) => Some(&location[..]),
+            _ => None,
+        });
+        let is_missing = |location: &&str| !self.data_folder.join(location).exists();
+        let missing: BTreeSet<&str> = locations.filter(is_missing).collect();
+        missing.into_iter().collect()
+    }
+
     /// Whether its steps are a copy of those of another project.
     pub(crate) fn is_branch(&self) -> bool {
         self.folder != self.data_folder
@@ -256,6 +267,13 @@ impl Given {
 /// Returns the project, or every problem found in it.
 pub fn load(folder: &Path) -> Result<Project, Vec<Problem>> {
     load_with(folder, &Replaced::new())
+}
+
+/// The same, but data files can be missing: see `Project::missing_data`. It is only for
+/// looking at what the project file and the code say.
+pub fn load_without_data(folder: &Path) -> Result<Project, Vec<Problem>> {
+    let scout = Scout::without_data();
+    load_from(folder, None, &Replaced::new(), Brand::read, scout)
 }
 
 /// The same, but with other data in the place of some data nodes.
@@ -662,7 +680,9 @@ fn check_data(
         report("file patterns are not supported yet; use the whole folder".to_owned());
     } else if !is_given && location.contains('\\') {
         report(format!("write `{location}` with `/` instead of `\\`"));
-    } else if !scout.may_look(&path, folder).unwrap_or(false) {
+    } else if !scout.may_look(&path, folder).unwrap_or(false)
+        || scout.lets_data_miss() && !path.exists()
+    {
         // The user is asked first, also if nothing is there. Everything but a table can
         // be a folder.
         return match kind.is_table() {

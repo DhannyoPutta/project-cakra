@@ -18,6 +18,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use cakrawala_engine::Problem;
 use cakrawala_engine::command::Type;
 use cakrawala_engine::duck::{self, Duck};
 use cakrawala_engine::minder;
@@ -194,7 +195,12 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
             let half = proposal::interrupted(&folder);
-            with(&folder, |project| {
+            // The list needs no data, and one missing file would hide it.
+            let load = match (&name, &refuse) {
+                (None, None) => project::load_without_data,
+                _ => project::load,
+            };
+            with_loaded(load(&folder), |project| {
                 let done = match (name, refuse) {
                     (Some(name), Some(why)) => {
                         proposal::refuse(&folder, project, &name, why, &half)
@@ -225,9 +231,12 @@ fn load(folder: &Path) -> Option<Project> {
     if show::no_project(folder) {
         return None;
     }
-    let mut project = project::load(folder)
-        .map_err(|problems| show::problems(&problems))
-        .ok()?;
+    usable(project::load(folder))
+}
+
+/// The project with the logins, or prints what is wrong with it.
+fn usable(loaded: Result<Project, Vec<Problem>>) -> Option<Project> {
+    let mut project = loaded.map_err(|problems| show::problems(&problems)).ok()?;
     use_logins(&mut project);
     Some(project)
 }
@@ -242,10 +251,19 @@ fn use_logins(project: &mut Project) {
 
 /// Loads a project and does something with it. Prints what went wrong.
 fn with(folder: &Path, act: impl FnOnce(&Project) -> Result<(), String>) -> bool {
-    let Some(project) = load(folder) else {
-        return false;
-    };
-    let done = act(&project);
+    load(folder).is_some_and(|project| does(&project, act))
+}
+
+/// The same with a project that was loaded in another way.
+fn with_loaded(
+    loaded: Result<Project, Vec<Problem>>,
+    act: impl FnOnce(&Project) -> Result<(), String>,
+) -> bool {
+    usable(loaded).is_some_and(|project| does(&project, act))
+}
+
+fn does(project: &Project, act: impl FnOnce(&Project) -> Result<(), String>) -> bool {
+    let done = act(project);
     if let Err(message) = &done {
         eprintln!("{}", plain(message));
     }

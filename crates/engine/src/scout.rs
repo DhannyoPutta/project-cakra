@@ -20,6 +20,8 @@ pub(crate) struct Scout {
     question: Option<Arc<Question>>,
     /// The places outside the project that an agent may look at.
     allowed: Vec<PathBuf>,
+    /// Whether a data file can be missing. Then nothing may run or be taken.
+    without_data: bool,
 }
 
 /// One question of an agent, which can be about a project and a branch of it.
@@ -47,7 +49,7 @@ impl Scout {
         let walked = Mutex::default();
         Self {
             question: Some(Arc::new(Question { stop, walked })),
-            allowed: Vec::new(),
+            ..Self::default()
         }
     }
 
@@ -56,7 +58,20 @@ impl Scout {
         Self {
             question: self.question.clone(),
             allowed,
+            without_data: self.without_data,
         }
+    }
+
+    /// For the user, who only wants to see what the project file and the code say.
+    pub fn without_data() -> Self {
+        Self {
+            without_data: true,
+            ..Self::default()
+        }
+    }
+
+    pub fn lets_data_miss(&self) -> bool {
+        self.without_data
     }
 
     pub fn is_for_agent(&self) -> bool {

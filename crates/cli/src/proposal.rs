@@ -126,7 +126,7 @@ fn say_half(half: &Interrupted) {
 /// Every proposal in one line.
 pub fn all(folder: &Path, own: &Project) -> Result<String, String> {
     let project = plain(&own.name);
-    let (all, damaged) = Proposal::all(&ask::home()?, &own.folder).map_err(unreadable)?;
+    let (all, damaged) = Proposal::all(&ask::home()?, own).map_err(unreadable)?;
     if all.is_empty() && damaged.is_empty() {
         return Ok(format!("{project}: no proposal is waiting for you"));
     }
@@ -165,7 +165,21 @@ pub fn all(folder: &Path, own: &Project) -> Result<String, String> {
     });
     let rows: Vec<Vec<String>> = rows.chain(damaged).collect();
     let mut text = format!("{project}\n\n{}", lines(&rows, 2));
-    if let Some(first) = all.first() {
+    let missing = own.missing_data();
+    if !missing.is_empty() && !all.is_empty() {
+        let are = if missing.len() == 1 { "is" } else { "are" };
+        let missing: Vec<String> = missing.iter().map(plain).collect();
+        let missing: Vec<&str> = missing.iter().map(|file| &file[..]).collect();
+        let none = match all.len() {
+            1 => "it cannot be taken",
+            _ => "none of them can be taken",
+        };
+        text += &format!(
+            "\n{} {} {are} missing, so {none} now.",
+            to.yellow("!"),
+            listed(&missing)
+        );
+    } else if let Some(first) = all.first() {
         let next = command(&format!("proposal {}", first.name), folder);
         text += &format!("\nLook at one: {next}");
     }

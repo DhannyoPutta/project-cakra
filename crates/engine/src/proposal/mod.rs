@@ -319,15 +319,16 @@ impl From<String> for Refused {
 impl Proposal {
     /// Those of a project, the newest first, and the names of those that are damaged. Some
     /// can be left out because they are from another version, or from a project that was in
-    /// the same place before.
-    pub fn all(home: &Path, project_folder: &Path) -> io::Result<(Vec<Self>, Vec<String>)> {
+    /// the same place before. `own` can be without its data.
+    pub fn all(home: &Path, own: &Project) -> io::Result<(Vec<Self>, Vec<String>)> {
+        let project_folder = &own.folder;
         let folder = folder_of(home, project_folder)?;
         // If this fails, it is not because of one of them.
         binding::code(project_folder)?;
         let (mut all, mut damaged) = (Vec::new(), Vec::new());
         for entry in if_exists(fs::read_dir(&folder))?.into_iter().flatten() {
             let name = entry?.file_name().to_string_lossy().into_owned();
-            match Self::open(home, project_folder, &name) {
+            match Self::open_with(home, project_folder, &name, &own.scout) {
                 Ok(found) => all.extend(found),
                 Err(_) => damaged.push(name),
             }
@@ -338,6 +339,15 @@ impl Proposal {
     }
 
     pub fn open(home: &Path, project_folder: &Path, name: &str) -> io::Result<Option<Self>> {
+        Self::open_with(home, project_folder, name, &Scout::default())
+    }
+
+    fn open_with(
+        home: &Path,
+        project_folder: &Path,
+        name: &str,
+        scout: &Scout,
+    ) -> io::Result<Option<Self>> {
         if check_name(name).is_err() {
             return Ok(None);
         }
@@ -364,7 +374,7 @@ impl Proposal {
             if if_exists(files::copy(&from, &to, Belongs::ToUser, &mut |_| Ok(())))?.is_none() {
                 continue;
             }
-            let there = Branch::copy_at(&to, project_folder)?.load();
+            let there = Branch::copy_at(&to, project_folder)?.load_for(scout.clone());
             let is_whole = match &there {
                 Ok(there) => Side::read(there).is_ok_and(|side| side == about.there),
                 // It can also be fine and not fit to the project any more.

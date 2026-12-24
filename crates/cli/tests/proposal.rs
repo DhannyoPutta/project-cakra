@@ -1117,6 +1117,41 @@ fn a_result_that_needs_a_step_that_cannot_be_taken_says_so() {
     assert!(dearest.contains(expected), "{screen}");
 }
 
+/// The list needs no data, and one missing file is easy to overlook.
+#[test]
+fn a_missing_data_file_does_not_hide_the_list() {
+    let demo = demo();
+    let mut client = agent(&demo, &[("nodes/by_zone.sql", OTHER)]);
+    propose(&mut client);
+    let list = || cakrawala(&demo, &["proposal"], "", false);
+    let before = list().output;
+    let data = demo.folder.path().join("data/trips.csv");
+    fs::remove_file(&data).expect("remove");
+    let now = list();
+    assert_eq!(now.code, Some(0), "{}", now.errors);
+    let rows = before.split("\nLook at one").next().expect("rows");
+    let expected = "\n! data/trips.csv is missing, so it cannot be taken now.\n";
+    assert_eq!(now.output, format!("{rows}{expected}"));
+    // Whoever takes one still needs all of it.
+    let one = cakrawala(&demo, &["proposal", "faster"], "", false);
+    assert_eq!(one.code, Some(1), "{}", one.output);
+    assert!(
+        one.errors
+            .contains("there is no file or folder `data/trips.csv`"),
+        "{}",
+        one.errors
+    );
+    // Every other mistake still comes first.
+    fs::remove_file(demo.folder.path().join("nodes/dearest.sql")).expect("remove");
+    let now = list();
+    assert_eq!(now.code, Some(1), "{}", now.output);
+    assert!(
+        now.errors.contains("there is no file `nodes/dearest.sql`"),
+        "{}",
+        now.errors
+    );
+}
+
 /// The others are shown, and this one says what to do.
 #[test]
 fn a_damaged_proposal_does_not_hide_the_others() {
