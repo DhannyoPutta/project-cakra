@@ -1116,6 +1116,21 @@ fn what_a_step_adds_to_its_cache_counts_for_its_limit() {
     assert_eq!(place.run().as_deref(), Ok("ok\n"));
 }
 
+/// Each file gets a program of its own, and all of them share the cache.
+#[test]
+fn the_programs_of_a_step_count_together_for_its_limit() {
+    let script = "echo $$ >> \"$XDG_CACHE_HOME/ran\"\nhead -c 2M /dev/zero > \"$XDG_CACHE_HOME/$$-$RANDOM\"\nsleep 0.3\necho ok\n";
+    let step = "run = [\"bash\", \"step.sh\", \"{files}\"]\ninputs = [\"files\"]\nfor_each = \"files\"\n\
+                limits = { disk = \"20 MB\" }\n\n[nodes.files]\ndata = \"all/\"";
+    let names: Vec<String> = (0..60).map(|number| format!("all/{number}.txt")).collect();
+    let mut files = vec![("step.sh", script)];
+    files.extend(names.iter().map(|name| (&name[..], "a\n")));
+    let place = Place::step(step, &files);
+    let done = place.command().output().expect("start");
+    let errors = String::from_utf8_lossy(&done.stderr);
+    assert!(errors.contains("the limit of 20 MB"), "{errors}");
+}
+
 #[test]
 fn clear_finds_the_caches_of_a_project_that_is_gone() {
     let place = Place::bash(COUNTS, "");

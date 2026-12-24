@@ -208,13 +208,14 @@ impl<'a> Budget<'a> {
         self.wrote_with(place, 0, &mut Scale::default(), &mut || Ok(true))
     }
 
-    /// From now on, only what is added to this folder counts.
+    /// From now on, only what is added to this folder counts. Every program of a step says
+    /// this, and what one of them added is nothing that was there before the step.
     pub fn has_already(&self, folder: &Path) -> Result<(), Failure> {
-        if self.limits.disk.is_none() {
+        if self.limits.disk.is_none() || lock(&self.before).contains_key(folder) {
             return Ok(());
         }
         let bytes = Scale::default().weigh(folder, &mut |_| self.check())?;
-        lock(&self.before).insert(folder.to_owned(), bytes);
+        lock(&self.before).entry(folder.to_owned()).or_insert(bytes);
         Ok(())
     }
 
