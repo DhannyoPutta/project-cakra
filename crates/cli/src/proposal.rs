@@ -477,9 +477,14 @@ pub fn show(
     eprint!("\nTake it? {answers} ");
     match (&ask::answer()[..], whole) {
         ("y" | "yes", Ok((merged, _))) => take(folder, own, proposal, &merged, name, true, &half),
-        ("some" | "s", _) if !is_one => {
-            some(folder, own, proposal, &steps, shown.as_deref(), &half)
-        }
+        ("some" | "s", _) if !is_one => some(
+            folder,
+            own,
+            proposal,
+            [&steps, &free],
+            shown.as_deref(),
+            &half,
+        ),
         _ => Ok(stays(folder, name)),
     }
 }
@@ -660,19 +665,21 @@ fn of_those_that_stay(files: &[String]) -> String {
 /// How many files of one kind are named.
 const MOST_FILES: usize = 4;
 
-/// Lets the user pick steps, and shows what those alone would do. `shown` has the changes
+/// Lets the user pick steps, and shows what those alone would do. `steps` are all, and
+/// `free` those to offer: who names another one hears why not. `shown` has the changes
 /// that are on the screen already. The project can be another one since then.
 fn some(
     folder: &Path,
     own: &Project,
     proposal: Proposal,
-    steps: &[String],
+    [steps, free]: [&[String]; 2],
     shown: Option<&str>,
     half: &[&Interrupted],
 ) -> Result<String, String> {
     eprintln!("\nWhich steps? Write their names with a space between them.");
+    eprintln!("You can pick: {}", free.join(", "));
     let picked = loop {
-        eprint!("{}: ", steps.join(", "));
+        eprint!("Take: ");
         let answer = ask::answer();
         let names = answer.split([' ', ',']).filter(|name| !name.is_empty());
         let picked: Vec<String> = names.map(str::to_owned).collect();

@@ -1969,7 +1969,7 @@ mod in_a_terminal {
         demo.write("nodes/by_zone.sql", mine);
         let answers = [
             ("Take it? [N/some]", "some\n"),
-            ("Which steps?", "dearest\n"),
+            ("Take: ", "dearest\n"),
             ("? [y/N]", "y\n"),
         ];
         let screen = take(&demo, &answers);
@@ -1980,11 +1980,36 @@ mod in_a_terminal {
             // What can still be taken is there to read.
             "+ SELECT max(fare) AS dearest FROM long_trips\n",
             "To get it back: cp .cakrawala/before/faster/nodes/dearest.sql nodes/dearest.sql\n",
+            // The other one is not offered.
+            "\nYou can pick: dearest\nTake: ",
         ] {
             assert!(screen.contains(expected), "{expected}: {screen}");
         }
         assert_eq!(in_project(&demo, "nodes/by_zone.sql"), mine);
         assert!(in_project(&demo, "nodes/dearest.sql").contains("dearest"));
+    }
+
+    /// After a wrong name, the question comes again.
+    #[test]
+    fn the_names_to_pick_stand_above_the_place_to_write() {
+        let demo = demo();
+        let files_ = [("nodes/by_zone.sql", OTHER), ("nodes/dearest.sql", TOP)];
+        propose(&mut agent(&demo, &files_));
+        let answers = [
+            ("Take it? [y/N/some]", "some\n"),
+            ("Take: ", "dearst\n"),
+            ("Take: ", "dearest\n"),
+            ("Take dearest? [y/N]", "y\n"),
+        ];
+        let screen = take(&demo, &answers);
+        for expected in [
+            "\nWhich steps? Write their names with a space between them.\n\
+             You can pick: by_zone, dearest\nTake: ",
+            "\nThere is no step dearst in this proposal.\nTake: ",
+        ] {
+            assert!(screen.contains(expected), "{expected}: {screen}");
+        }
+        assert_eq!(in_project(&demo, "nodes/dearest.sql"), TOP);
     }
 
     #[test]
