@@ -433,6 +433,8 @@ pub fn visible(text: &str) -> String {
             '\'' | '"' | '\\' => false,
             // Unlike a space, these can hide the rest of a line.
             c if c.is_whitespace() && c != ' ' => true,
+            // Rust takes these for signs that people can see, but nothing is there.
+            '\u{2800}' | '\u{1d159}' => true,
             c if is_accent(c) => false,
             c => c.escape_debug().len() > 1,
         };
@@ -488,6 +490,11 @@ mod tests {
             ("rm\u{202e}gpj", r"`rm\u{202e}gpj`"),
             ("a\u{200b}b", r"`a\u{200b}b`"),
             ("a\nb", r"`a\u{a}b`"),
+            // An empty Braille sign, a note without a head, and Korean letters without a sound.
+            ("a\u{2800}b", r"`a\u{2800}b`"),
+            ("a\u{1d159}b", r"`a\u{1d159}b`"),
+            ("a\u{3164}\u{ffa0}b", r"`a\u{3164}\u{ffa0}b`"),
+            ("a\u{2801}b", "`a\u{2801}b`"),
             ("a` `b", r"`a\` \`b`"),
         ] {
             assert_eq!(quoted(argument), expected);
