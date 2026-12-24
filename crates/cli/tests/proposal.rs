@@ -1387,8 +1387,8 @@ mod in_a_terminal {
     /// Does what the screen says.
     fn copy_back(demo: &Demo, screen: &str) {
         let command = screen.lines().find_map(|line| {
-            let (_, command) = line.split_once("back: ")?;
-            line.starts_with("To get ").then_some(command)
+            let (_, command) = line.strip_prefix("To get ")?.split_once(": ")?;
+            Some(command)
         });
         let mut shell = std::process::Command::new("sh");
         shell.args(["-c", command.expect("a command")]);
@@ -1982,6 +1982,85 @@ mod in_a_terminal {
         assert_eq!(in_project(&demo, "a/by_zone.sql"), OTHER);
     }
 
+    /// The rest is refused, so there is nothing to take again.
+    #[test]
+    fn refusing_the_rest_ends_the_warning() {
+        let demo = demo();
+        let files_ = [("nodes/by_zone.sql", OTHER), ("nodes/dearest.sql", TOP)];
+        let mut client = agent(&demo, &files_);
+        propose(&mut client);
+        demo.write("nodes/by_zone.sql", OTHER);
+        let files_ = [
+            ("nodes/by_zone.sql", Some(BY_ZONE), OTHER),
+            ("nodes/dearest.sql", Some(DEAREST), TOP),
+        ];
+        leave_a_note(&demo, "faster", &files_);
+        assert_ne!(half(&demo), ["", ""]);
+        let screen = refuse(&demo, "faster", &[]);
+        assert!(
+            screen.contains("by_zone, which you took, stays"),
+            "{screen}"
+        );
+        assert_eq!(half(&demo), ["", ""]);
+    }
+
+    /// It would be wrong that the project is as it was.
+    #[test]
+    fn refusing_the_rest_says_that_the_project_stays() {
+        let demo = demo();
+        let files_ = [("nodes/by_zone.sql", OTHER), ("nodes/dearest.sql", TOP)];
+        let mut client = agent(&demo, &files_);
+        propose(&mut client);
+        let part = [
+            ("Take it? [y/N/some]", "some\n"),
+            ("Which steps?", "by_zone\n"),
+            ("? [y/N]", "y\n"),
+        ];
+        take(&demo, &part);
+        demo.write("nodes/by_zone.sql", &OTHER.replace("zone 9", "zone 11"));
+        let screen = refuse(&demo, "faster", &[]);
+        let expected = "What is left of faster is refused. Nothing in your project changed.";
+        assert!(screen.contains(expected), "{screen}");
+    }
+
+    /// A step could still use the new one.
+    #[test]
+    fn the_way_back_names_new_files() {
+        let demo = demo();
+        let more = format!("{PROJECT}\n[nodes.new]\ncode = \"nodes/new.sql\"\n");
+        let new = [
+            ("cakrawala.toml", &more[..]),
+            ("nodes/new.sql", "SELECT 1 AS one\n"),
+        ];
+        let mut client = agent(&demo, &new);
+        propose(&mut client);
+        let screen = take(&demo, &[("Take it?", "y\n")]);
+        let expected = "To get it back, delete nodes/new.sql and run: \
+                        cp .cakrawala/before/faster/cakrawala.toml cakrawala.toml\n";
+        assert!(screen.contains(expected), "{screen}");
+    }
+
+    /// Only our own words can stand at the start of a line.
+    #[test]
+    fn a_wide_table_is_cut_to_the_terminal() {
+        let demo = demo();
+        let wide = "SELECT zone, repeat('.', 59) AS dots, count(*) AS trips,
+              'checked before, all of it is right' AS word FROM long_trips GROUP BY zone\n";
+        let own = wide.replace("'checked before, all of it is right'", "'ok'");
+        demo.write("nodes/by_zone.sql", &own);
+        let ran = cakrawala(&demo, &["run"], "", true);
+        assert_eq!(ran.code, Some(0), "{}", ran.errors);
+        let mut client = agent(&demo, &[("nodes/by_zone.sql", wide)]);
+        propose(&mut client);
+        let screen = take(&demo, &[("Take it?", "n\n")]);
+        let results = screen.split("  Results").nth(1).expect("results");
+        let results = results.split("nodes/by_zone.sql").next().expect("results");
+        assert!(results.contains("ok → "), "{screen}");
+        for line in results.lines() {
+            assert!(console::measure_text_width(line) <= 80, "{line}");
+        }
+    }
+
     /// Nothing else puts the first one in order, also if it goes wrong.
     #[test]
     fn taking_another_proposal_keeps_the_warning_about_the_first() {
@@ -2109,6 +2188,16 @@ mod in_a_terminal {
             let kept = demo.folder.path().join(".cakrawala/before/faster/tool.sh");
             assert_eq!(read(&kept), TOOL);
             assert_eq!(rights(&kept) & 0o100, before & 0o100);
+            // The version from before comes with its right.
+            let back = "cp -p .cakrawala/before/faster/tool.sh tool.sh";
+            assert!(screen.contains(back), "{screen}");
+            let folder = demo.folder.path();
+            let done = std::process::Command::new("sh")
+                .args(["-c", back])
+                .current_dir(folder)
+                .status();
+            assert!(done.expect("start").success());
+            assert_eq!(rights(&folder.join("tool.sh")) & 0o100, before & 0o100);
         }
     }
 

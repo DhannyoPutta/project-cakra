@@ -268,6 +268,7 @@ pub fn refuse(
         ));
     }
     let has_reason = why.is_some();
+    let was_taken = proposal.was_taken_in_part();
     let taken = proposal
         .against(own)
         .map(|against| against.since().taken)
@@ -287,6 +288,10 @@ pub fn refuse(
         false => "The agent hears that when it looks again.",
     };
     let done = match &taken[..] {
+        // The user went on with it, or put it back.
+        [] if was_taken => {
+            format!("What is left of {name} is refused. Nothing in your project changed.")
+        }
         [] => format!("{name} is refused, and your project is as it was."),
         taken => {
             let stay = if taken.len() == 1 { "stays" } else { "stay" };
@@ -677,6 +682,16 @@ fn take(
     };
     let old = files.iter().filter(|name| before.join(name).exists());
     let old: Vec<&String> = old.collect();
+    let new = files.iter().filter(|name| !old.contains(name)).map(plain);
+    let new: Vec<String> = new.collect();
+    let new: Vec<&str> = new.iter().map(|name| &name[..]).collect();
+    let changes = merged.changes();
+    let with_rights = changes.iter().any(|change| change.starts.is_some());
+    // The command is the last thing in its line, so that all after the `:` can be copied.
+    let delete = match new.is_empty() {
+        true => String::new(),
+        false => format!(", delete {} and run", listed(&new)),
+    };
     let kept = match before.strip_prefix(&own.folder) {
         Ok(place) if !old.is_empty() => {
             let (is, them) = match old.len() {
@@ -684,11 +699,12 @@ fn take(
                 _ => ("versions from before are", "them"),
             };
             format!(
-                "\nYour {is} in {}/\nTo get {them} back: {}",
+                "\nYour {is} in {}/\nTo get {them} back{delete}: {}",
                 place.display(),
-                To::Output.yellow(copy_back(folder, place, &old))
+                To::Output.yellow(copy_back(folder, place, &old, with_rights))
             )
         }
+        _ if !new.is_empty() => format!("\nTo undo this, delete {}", listed(&new)),
         _ => String::new(),
     };
     let files: Vec<String> = files.iter().map(plain).collect();
@@ -703,8 +719,10 @@ fn take(
 }
 
 /// The command that brings the versions from before back. `place` has them and nothing else,
-/// and is a path in the project like `files`.
-fn copy_back(folder: &Path, place: &Path, files: &[&String]) -> String {
+/// and is a path in the project like `files`. Without `with_rights`, what can be started as a
+/// program stays as it is.
+fn copy_back(folder: &Path, place: &Path, files: &[&String], with_rights: bool) -> String {
+    let also = if with_rights { " -p" } else { "" };
     let path = |path: &Path| {
         let path = match folder == Path::new(".") {
             true => path.to_owned(),
@@ -723,7 +741,10 @@ fn copy_back(folder: &Path, place: &Path, files: &[&String]) -> String {
     };
     match (files, cfg!(windows)) {
         ([file], windows) if is_plain(file) => {
-            let program = if windows { "copy" } else { "cp" };
+            let program = match windows {
+                true => "copy".to_owned(),
+                false => format!("cp{also}"),
+            };
             let file = Path::new(file);
             format!("{program} {} {}", path(&place.join(file)), path(file))
         }
@@ -733,7 +754,7 @@ fn copy_back(folder: &Path, place: &Path, files: &[&String]) -> String {
             quoted(&folder.display().to_string())
         ),
         (_, false) => format!(
-            "cp -r {} {}",
+            "cp -r{also} {} {}",
             path(&place.join(".")),
             quoted(&folder.display().to_string())
         ),
