@@ -50,10 +50,12 @@ pub fn all() -> [Tool; 4] {
         Tool {
             name: "look",
             description: "Shows the steps of the project and how heavy each one is. With \
-                `step`, shows the code and the columns of one step or data node.",
+                `step`, shows the code and the columns of one step or data node. With \
+                `branch` and `file`, shows a file of that branch.",
             takes: json!({
                 "step": text("The name of a step or data node"),
                 "branch": text("Look at this branch instead of the project"),
+                "file": text("A file of the branch, such as `cakrawala.toml`"),
             }),
             needs: &[],
             only_reads: true,
@@ -73,7 +75,7 @@ pub fn all() -> [Tool; 4] {
         Tool {
             name: "write_file",
             description: "Writes a whole file of a branch, also a new one. A file that was \
-                there is replaced.",
+                there is replaced. `look` with `file` shows what is in it now.",
             takes: json!({
                 "branch": text("The name of the branch"),
                 "path": text("As in the project file, such as `nodes/by_zone.sql`"),
@@ -241,7 +243,11 @@ fn wrong_type(name: &str, expected: &str) -> Map {
 fn look(_: &Arc<Agent>, asking: &Asking, mut arguments: Arguments) -> Answered {
     let step = arguments.text("step")?;
     let branch = arguments.text("branch")?;
+    let file = arguments.text("file")?;
     arguments.end("look")?;
+    if let Some(path) = file {
+        return show_file(asking, branch, step, &path);
+    }
     let own = own_project(asking)?;
     let Some(name) = branch else {
         let found = asking.weigh(&own).map_err(cannot_weigh)?;
@@ -252,6 +258,40 @@ fn look(_: &Arc<Agent>, asking: &Asking, mut arguments: Arguments) -> Answered {
     let found = asking.weigh_branch(&own, &branch, &project);
     let found = found.map_err(cannot_weigh)?;
     show(asking, &project, &found, Some(&name), step)
+}
+
+/// Also works in a branch with a mistake, because the agent has to repair it.
+fn show_file(
+    asking: &Asking,
+    branch: Option<String>,
+    step: Option<String>,
+    path: &str,
+) -> Answered {
+    if step.is_some() {
+        return Err(problem(
+            "`file` and `step` cannot be together",
+            "send either `file` or `step`",
+        ));
+    }
+    let branch = branch.ok_or_else(|| {
+        problem(
+            "`file` only works in a branch",
+            "add `branch`, or start_branch first",
+        )
+    })?;
+    let branch = open(asking, &branch)?;
+    let code = branch.read(path).map_err(|reason| {
+        let files = branch.files().unwrap_or_default();
+        let files = files.iter().map(|file| text(file)).collect();
+        problem(reason, "use a file from `files`").with_list("files", files)
+    })?;
+    let project = asking.load(&branch).ok();
+    let used_by = project.map(|project| asking.used_by(&project, path));
+    let used_by = used_by.iter().flatten().map(said).collect();
+    Ok(Map::new()
+        .with("file", text(path))
+        .with("code", Json::Code(code))
+        .with_list("used_by", used_by))
 }
 
 fn show(

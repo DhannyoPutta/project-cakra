@@ -868,6 +868,72 @@ fn no_password_from_an_address_gets_out() {
     client.leave();
 }
 
+/// An agent without file tools of its own could otherwise only guess what it replaces.
+#[test]
+fn look_shows_a_file_of_a_branch_and_no_other() {
+    let demo = taxi();
+    demo.write(".env", "password=hunter2\n");
+    let outside = tempfile::tempdir().expect("folder");
+    let secret = outside.path().join("secret.txt");
+    std::fs::write(&secret, "password=hunter2\n").expect("write");
+    let mut client = Client::start(&demo, NEWEST);
+    client.done("start_branch", json!({"name": "a"}));
+    let file = |path: &str| json!({"branch": "a", "file": path});
+
+    let manifest = client.done("look", file("cakrawala.toml"));
+    let own = read(&demo.folder.path().join("cakrawala.toml"));
+    assert_eq!(manifest, json!({"file": "cakrawala.toml", "code": own}));
+    let step = client.done("look", file("nodes/by_zone.sql"));
+    let expected = json!({"file": "nodes/by_zone.sql", "code": SLOW, "used_by": ["by_zone"]});
+    assert_eq!(step, expected);
+    let new = json!({"branch": "a", "path": "nodes/new.sql", "text": "SELECT 1\n"});
+    client.done("write_file", new);
+    let new = client.done("look", file("nodes/new.sql"));
+    assert_eq!(new, json!({"file": "nodes/new.sql", "code": "SELECT 1\n"}));
+
+    // A folder of the branch can have more in it than was written through the tools.
+    let folder = demo.folder.path().join(".cakrawala/branches/a");
+    std::fs::write(folder.join(".env"), "password=hunter2\n").expect("write");
+    std::fs::write(folder.join("binary"), [0xff, 0xfe]).expect("write");
+    let complete = secret.to_str().expect("text").to_owned();
+    let mut refused = vec![
+        "../../../cakrawala.toml",
+        &complete,
+        ".env",
+        ".cakrawala/branch.json",
+        "data/trips.csv",
+        "nodes",
+        "./cakrawala.toml",
+        "nothing.sql",
+        "binary",
+        "",
+    ];
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink(&secret, folder.join("nodes/link.sql")).expect("link");
+        symlink(outside.path(), folder.join("linked")).expect("link");
+        refused.extend(["nodes/link.sql", "linked/secret.txt"]);
+    }
+    for path in refused {
+        let answer = client.refused("look", file(path));
+        assert!(answer["problem"].is_string() && answer["do"].is_string());
+        assert!(!answer.to_string().contains("hunter2"), "{answer}");
+        assert!(!answer["files"].to_string().contains("link"), "{answer}");
+    }
+    // Also in a branch with a mistake, because the agent has to repair it.
+    client.done("look", file("cakrawala.toml"));
+
+    let both = json!({"branch": "a", "file": "cakrawala.toml", "step": "by_zone"});
+    mentions(
+        &client.refused("look", both)["do"],
+        "either `file` or `step`",
+    );
+    let alone = client.refused("look", json!({"file": "cakrawala.toml"}));
+    mentions(&alone["do"], "`branch`");
+    client.leave();
+}
+
 #[test]
 fn long_answers_are_cut_and_say_so() {
     let mut nodes = PROJECT.to_owned();
