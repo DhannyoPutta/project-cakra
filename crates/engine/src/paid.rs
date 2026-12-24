@@ -1,10 +1,12 @@
 //! A run that is paid from a wallet: its data before anything starts, its time
-//! while it runs. When the wallet gives no more, the whole run ends.
+//! while it runs. What cannot be weighed before pays later, see `toll.rs`. When the
+//! wallet gives no more, the whole run ends.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -17,6 +19,7 @@ use crate::project::{Kind, Node, Project};
 use crate::recipe::{self, Data};
 use crate::run::Context;
 use crate::status;
+use crate::toll::{Taken, Toll};
 use crate::wallet::{Refused, RunId, Wallet, Work};
 
 /// How much time to take for each running step at once, and how often. It is
@@ -33,7 +36,7 @@ pub struct Payer<'a> {
 }
 
 /// What a run costs before it starts.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Price {
     /// In bytes, as `Preflight::load_now` adds them up.
     pub data: u64,
@@ -44,7 +47,8 @@ pub struct Price {
 /// Why only the time holds a step.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ByTime {
-    /// Nothing is known, so it costs no data.
+    /// Nothing is known, so it costs no data. A query that only waits for an input
+    /// pays when that is there, see `Paid::later`.
     Unknown(Unknown),
     /// It costs what is known, and there can be more.
     AtLeast(Open),
@@ -80,11 +84,18 @@ pub struct Heaviest {
 #[derive(Debug)]
 pub struct Paid {
     pub id: RunId,
+    /// From before anything started.
     pub price: Price,
+    /// What came to that for queries that could not be weighed before, because an
+    /// input was not there yet. Those that are still in `by_time` here were weighed
+    /// again, and only the time held them.
+    pub later: Price,
     pub report: Report,
     /// Why the wallet ended the run, if it did. Its steps are `End::Stopped`, as
     /// if the user had done it.
     pub ended_by: Option<Refused>,
+    /// The query that too little data was left for, if that is why. It did not start.
+    pub ended_at: Option<String>,
     /// Why the end is not in the wallet, if so. What was taken stays taken.
     pub not_noted: Option<Refused>,
 }
@@ -144,7 +155,17 @@ impl<'a> Payer<'a> {
         let mut meter = Meter::new(self.wallet, &id, self.since);
         let too_late = meter.pay().err().and_then(end);
 
+        let toll = Toll {
+            project: context.project,
+            engine: context.engine,
+            wallet: self.wallet,
+            run: &id,
+            late: bill.late.clone(),
+            end: &end,
+            paid: Mutex::default(),
+        };
         let own = Context {
+            engine: &toll,
             stop: &stop,
             ..*context
         };
@@ -180,16 +201,25 @@ impl<'a> Payer<'a> {
         });
 
         let is_complete = report.ends.values().all(End::is_good);
+        let taken = toll.paid.into_inner();
+        let Taken { price, refused, .. } = taken.unwrap_or_else(PoisonError::into_inner);
+        let (ended_at, refused) = refused.unzip();
         // It can also have come too late to end anything.
-        let ended_by = too_late.or(ended_by).filter(|_| !is_complete);
-        let (outcome, message) = outcome(&report, ended_by.as_ref());
+        let ended_by = too_late.or(ended_by).or(refused);
+        let ended_by = ended_by.filter(|_| !is_complete);
+        let is_data = matches!(ended_by, Some(Refused::NoData { .. }));
+        let ended_at = ended_at.filter(|_| is_data);
+        let (outcome, message) = outcome(&report, ended_by.as_ref(), ended_at.as_deref());
         let used = bill.used(context.project, context.data, &started, &report);
+        let used = used.saturating_add(price.data);
         let noted = self.wallet.finish(&id, outcome, &message, Some(used));
         Ok(Paid {
             id,
             price: bill.price,
+            later: price,
             report,
             ended_by,
+            ended_at,
             not_noted: noted.err(),
         })
     }
@@ -249,6 +279,7 @@ impl<'a> Payer<'a> {
             data: bytes(weight),
             by_time: by_time.collect(),
         };
+        let late = late(project, &found, &now);
         let steps: Vec<&str> = runs().map(|(name, _)| *name).collect();
         let steps = steps.join(", ");
         Ok(Bill {
@@ -256,6 +287,7 @@ impl<'a> Payer<'a> {
             weight,
             heaviest,
             steps,
+            late,
             found,
         })
     }
@@ -269,7 +301,37 @@ struct Bill<'p> {
     heaviest: Option<Heaviest>,
     /// The names of the steps, for the user.
     steps: String,
+    /// The queries to weigh again when their inputs are there, with the weight that
+    /// is known now.
+    late: BTreeMap<String, f64>,
     found: Preflight<'p>,
+}
+
+/// See `Bill::late`. That is also so for a query that reads what a program made
+/// earlier and makes again now, with `reuse = false`. It can be much more this time.
+fn late(project: &Project, found: &Preflight<'_>, now: &Now<'_>) -> BTreeMap<String, f64> {
+    let mut made_again: BTreeSet<&str> = BTreeSet::new();
+    for node in &project.nodes {
+        let is_new = !matches!(node.kind, Kind::Data(_) | Kind::Sql { .. })
+            && now.runs.contains(&node.name[..]);
+        let mut inputs = node.inputs.iter();
+        if is_new || inputs.any(|input| made_again.contains(&input.node[..])) {
+            made_again.insert(&node.name);
+        }
+    }
+    let is_query = |name: &str| {
+        let mut nodes = project.nodes.iter();
+        nodes.any(|node| node.name == name && matches!(node.kind, Kind::Sql { .. }))
+    };
+    let steps = found.steps.iter().filter(|(name, _)| is_query(name));
+    let late = steps.filter_map(|(name, work)| match work {
+        Ok(work) => {
+            let known = work.amount().weight();
+            made_again.contains(name).then_some((*name, known))
+        }
+        Err(_) => Some((*name, 0.0)),
+    });
+    late.map(|(name, known)| (name.to_owned(), known)).collect()
 }
 
 impl Bill<'_> {
@@ -321,7 +383,7 @@ impl Bill<'_> {
 }
 
 /// Upwards, and what makes no sense is more than any wallet has.
-fn bytes(weight: f64) -> u64 {
+pub(crate) fn bytes(weight: f64) -> u64 {
     match weight.is_nan() {
         true => u64::MAX,
         false => weight.ceil() as u64,
@@ -420,10 +482,20 @@ impl<'a> Meter<'a> {
 }
 
 /// How the run ended, in words for the list of runs in the wallet.
-fn outcome(report: &Report, ended_by: Option<&Refused>) -> (Outcome, String) {
+fn outcome(
+    report: &Report,
+    ended_by: Option<&Refused>,
+    ended_at: Option<&str>,
+) -> (Outcome, String) {
     if let Some(refused) = ended_by {
         let message = match refused {
             Refused::NoTime => "the time in the wallet was used up".to_owned(),
+            Refused::NoData { needs, left } => {
+                let step = ended_at.unwrap_or_default();
+                format!(
+                    "too little data was left in the wallet for `{step}`: it needs {needs} bytes, and {left} were there"
+                )
+            }
             Refused::Closed | Refused::UnknownRun => "the wallet was closed".to_owned(),
             Refused::Ended => "the last day of the wallet was over".to_owned(),
             Refused::Unusable(reason) => format!("the wallet could not be used: {reason}"),

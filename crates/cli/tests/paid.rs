@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use cakrawala_engine::branch::Branch;
@@ -26,7 +26,7 @@ mod common;
 
 use common::{
     Demo, ENDLESS, FREE, KEEP_GOING, PROGRAM, approved, assert_no_process, checked, duck, endless,
-    guard, script,
+    guard, script, serve,
 };
 
 /// More than any run needs. An endless query weighs a lot.
@@ -524,6 +524,293 @@ fn the_time_before_the_first_step_counts_once() {
     });
     let paid = paid.expect("enough data");
     assert_eq!((started, paid.ended_by), (0, Some(Refused::NoTime)));
+}
+
+/// `sorted` also reads the small result of `first`, which is not there at first.
+fn behind_a_program() -> Demo {
+    let first = script("echo n\necho 1\n", "'n'\n'1'\n");
+    let rows: String = (0..200_000)
+        .map(|row| format!("{row},some text that takes room {row}\n"))
+        .collect();
+    Demo::new(
+        &format!(
+            "[nodes.t]\ndata = \"t.csv\"\n[nodes.first]\nrun = [{}]\ngives = \"csv\"\n\
+             [nodes.sorted]\ncode = \"sorted.sql\"\ninputs = [\"t\", \"first\"]\n",
+            first.run
+        ),
+        &[
+            first.file,
+            ("t.csv", &format!("a,b\n{rows}")),
+            (
+                "sorted.sql",
+                "SELECT t.* FROM t WHERE (SELECT max(n) FROM first) = 1 ORDER BY b",
+            ),
+        ],
+    )
+}
+
+/// Otherwise one small program in front would make any query free.
+#[test]
+fn a_query_that_waited_for_its_input_pays_before_it_starts() {
+    let demo = behind_a_program();
+    let wallet = filled(&demo, 1000, HOUR);
+    let paid = paid(&demo, &wallet);
+    assert_eq!(paid.price.data, 0);
+    assert!(matches!(ends(&paid)["first"], End::Done(_)));
+    assert!(is_stopped(&paid, "sorted"), "{:?}", paid.report.ends);
+    let Some(Refused::NoData { needs, left: 1000 }) = paid.ended_by else {
+        panic!("{:?}", paid.ended_by);
+    };
+    assert_eq!(paid.ended_at.as_deref(), Some("sorted"));
+    assert_eq!((count(&demo, "results"), count(&demo, "drafts")), (1, 0));
+    let run = &state(&wallet).runs[0];
+    assert_eq!(run.ended, Some(Ended::Run(Outcome::Stopped)));
+    let message = "too little data was left in the wallet for `sorted`: it needs ";
+    assert!(run.message.starts_with(message), "{}", run.message);
+
+    // It is what a run would cost that finds the input there.
+    fill(&wallet, state(&wallet).data_used + 1000, HOUR);
+    let refused = pay(&demo, &wallet).expect_err("too much");
+    let Refusal::TooMuch { needs: again, .. } = refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(needs, again);
+}
+
+/// The input is there when a run of `first` alone comes before, and then all of it
+/// is known. Both ways cost nearly the same.
+#[test]
+fn what_is_weighed_late_costs_what_it_would_have_before() {
+    let first = script("echo n\necho 1\n", "'n'\n'1'\n");
+    let rest = "[nodes.x]\ncode = \"x.sql\"\ninputs = [\"t\", \"first\"]\n";
+    let chain = |last: &str| format!("{rest}{last}");
+    for (what, gives, more, x, done_now) in [
+        (
+            // It runs inside both of the others, and is paid once.
+            "merged",
+            "gives = \"csv\"\n",
+            chain(
+                "[nodes.y]\ncode = \"y.sql\"\ninputs = [\"x\"]\n\
+                 [nodes.z]\ncode = \"z.sql\"\ninputs = [\"x\"]\n",
+            ),
+            "SELECT t.* FROM t, first WHERE b <> 'n'",
+            vec!["first", "y", "z"],
+        ),
+        (
+            "choice",
+            "gives = \"csv\"\n",
+            chain(
+                "gives = \"choice\"\n\
+                 [nodes.y]\ncode = \"yes.sql\"\ninputs = [\"t\"]\nafter = [\"x.yes\"]\n\
+                 [nodes.z]\ncode = \"no.sql\"\ninputs = [\"t\"]\nafter = [\"x.no\"]\n",
+            ),
+            "SELECT count(*) > 5 AS yes FROM t, first",
+            vec!["first", "x", "y"],
+        ),
+        (
+            "for_each",
+            "gives = \"csv\"\ninputs = [\"many\"]\nfor_each = \"many\"\n",
+            chain(""),
+            "SELECT t.*, file FROM t, first ORDER BY b",
+            vec!["first", "x"],
+        ),
+    ] {
+        let new = || {
+            Demo::new(
+                &format!(
+                    "[nodes.t]\ndata = \"t.csv\"\n[nodes.many]\ndata = \"many\"\n\
+                     [nodes.first]\nrun = [{}]\n{gives}{more}",
+                    first.run
+                ),
+                &[
+                    first.file,
+                    ("many/a", "a"),
+                    ("many/b", "b"),
+                    ("t.csv", &format!("b\n{}", "some text\n".repeat(1000))),
+                    ("x.sql", x),
+                    ("y.sql", "SELECT b FROM x ORDER BY b"),
+                    ("z.sql", "SELECT count(*) AS n FROM x"),
+                    ("yes.sql", "SELECT b FROM t ORDER BY b"),
+                    ("no.sql", "SELECT 1 AS a FROM t"),
+                ],
+            )
+        };
+        let demo = new();
+        let wallet = filled(&demo, PLENTY, HOUR);
+        let at_once = paid(&demo, &wallet);
+        assert_eq!(done(&at_once), done_now, "{what}");
+        assert_eq!(at_once.later.by_time, [], "{what}");
+        assert!(at_once.later.data > 0, "{what}");
+        let used = state(&wallet).data_used;
+
+        let demo = new();
+        let wallet = filled(&demo, PLENTY, HOUR);
+        let mut asked = Asked::new(&demo, &wallet);
+        asked.targets = vec!["first".to_owned()];
+        asked.run().expect("enough");
+        let then = paid(&demo, &wallet);
+        assert_eq!(then.later.data, 0, "{what}");
+        let all = at_once.price.data + at_once.later.data;
+        // Alone, a query pays for the worse of its size and its values. Together, some
+        // are about size and others about values, which can be a little less.
+        let most = then.price.data + then.price.data / 100;
+        assert!(
+            (then.price.data..=most).contains(&all),
+            "{what}: {all}, {most}"
+        );
+        // The rest is the work of the program.
+        assert!(used >= all, "{what}");
+    }
+}
+
+/// Notes how many queries came together.
+struct Together<'a> {
+    duck: Duck,
+    most: &'a AtomicUsize,
+}
+
+impl Engine for Together<'_> {
+    fn run(&self, job: &Job, stop: &AtomicBool) -> Result<(), Failure> {
+        self.duck.run(job, stop)
+    }
+
+    fn run_together(
+        &self,
+        jobs: &[Job],
+        stop: &AtomicBool,
+        done: &mut dyn FnMut(usize, Result<(), Failure>),
+    ) {
+        self.most.fetch_max(jobs.len(), Ordering::Relaxed);
+        self.duck.run_together(jobs, stop, done);
+    }
+
+    fn remote_version(&self, address: &str, stop: &AtomicBool) -> Result<Option<String>, Failure> {
+        self.duck.remote_version(address, stop)
+    }
+
+    fn weigh(&self, steps: &[Step], stop: &AtomicBool) -> Vec<Result<Work, Failure>> {
+        self.duck.weigh(steps, stop)
+    }
+}
+
+/// They share one DuckDB, because they read the same file on the web.
+#[test]
+fn queries_that_run_together_pay_too() {
+    let (address, _) = serve(|_| "ETag: \"1\"\r\n".to_owned());
+    let first = script("echo n\necho 1\n", "'n'\n'1'\n");
+    let demo = Demo::new(
+        &format!(
+            "[nodes.t]\ndata = \"{address}\"\n[nodes.first]\nrun = [{}]\ngives = \"csv\"\n\
+             [nodes.x]\ncode = \"x.sql\"\ninputs = [\"t\", \"first\"]\n\
+             [nodes.y]\ncode = \"y.sql\"\ninputs = [\"t\", \"first\"]\n",
+            first.run
+        ),
+        &[
+            first.file,
+            ("x.sql", "SELECT a, n FROM t, first ORDER BY a"),
+            ("y.sql", "SELECT max(a) AS a, max(n) AS n FROM t, first"),
+        ],
+    );
+    let most = AtomicUsize::new(0);
+    let run = |wallet: &Wallet| {
+        let mut asked = Asked::new(&demo, wallet);
+        asked.engine = Box::new(Together {
+            duck: duck(),
+            most: &most,
+        });
+        asked.run().expect("enough")
+    };
+    let wallet = filled(&demo, 0, HOUR);
+    let refused = run(&wallet);
+    assert!(is_stopped(&refused, "x") && is_stopped(&refused, "y"));
+    assert!(matches!(refused.ended_by, Some(Refused::NoData { .. })));
+    assert_eq!((most.load(Ordering::Relaxed), refused.later.data), (0, 0));
+
+    // As if `first` had never run.
+    fs::remove_dir_all(demo.folder.path().join(".cakrawala")).expect("delete");
+    fill(&wallet, PLENTY, HOUR);
+    let paid = run(&wallet);
+    assert_eq!(done(&paid), ["first", "x", "y"]);
+    assert_eq!(most.load(Ordering::Relaxed), 2);
+    assert!(paid.later.data > 0 && paid.later.by_time.is_empty());
+}
+
+/// What it made last time is there, but says nothing about this time.
+#[test]
+fn a_query_pays_for_what_a_program_makes_again() {
+    let first = script("cat rows.txt\n", "Get-Content rows.txt\n");
+    let demo = Demo::new(
+        &format!(
+            "[nodes.first]\n{FREE}run = [{}]\ngives = \"csv\"\nreuse = false\n\
+             [nodes.sorted]\ncode = \"sorted.sql\"\ninputs = [\"first\"]\n",
+            first.run
+        ),
+        &[
+            first.file,
+            ("rows.txt", &table(10)),
+            ("sorted.sql", "SELECT a FROM first ORDER BY a"),
+        ],
+    );
+    let wallet = filled(&demo, PLENTY, HOUR);
+    let small = paid(&demo, &wallet);
+    assert!(small.later.data > 0);
+    // The query is changed, because it would be up to date otherwise.
+    demo.write("sorted.sql", "SELECT a FROM first ORDER BY a DESC");
+    let same = paid(&demo, &wallet);
+    assert_eq!((same.price.data, same.later.data), (small.later.data, 0));
+
+    demo.write("rows.txt", &table(100_000));
+    demo.write("sorted.sql", "SELECT a + 1 AS a FROM first ORDER BY a");
+    let large = paid(&demo, &wallet);
+    assert_eq!(done(&large), ["first", "sorted"]);
+    assert!(large.price.data < 2 * same.price.data, "{:?}", large.price);
+    assert!(
+        large.later.data > 1000 * same.price.data,
+        "{:?}",
+        large.later
+    );
+}
+
+/// Cannot tell how heavy a query is that reads a result.
+struct Blind(Duck);
+
+impl Engine for Blind {
+    fn run(&self, job: &Job, stop: &AtomicBool) -> Result<(), Failure> {
+        self.0.run(job, stop)
+    }
+
+    fn remote_version(&self, _: &str, _: &AtomicBool) -> Result<Option<String>, Failure> {
+        unreachable!("this project has only local files")
+    }
+
+    fn weigh(&self, steps: &[Step], _: &AtomicBool) -> Vec<Result<Work, Failure>> {
+        let unknown = || Err(Failure::new("nobody can tell"));
+        steps.iter().map(|_| unknown()).collect()
+    }
+}
+
+#[test]
+fn a_query_that_nobody_can_weigh_is_shown_as_such() {
+    let demo = behind_a_program();
+    let wallet = filled(&demo, 0, HOUR);
+    let mut asked = Asked::new(&demo, &wallet);
+    asked.engine = Box::new(Blind(duck()));
+    let paid = asked.run().expect("nothing is known");
+    assert_eq!(done(&paid), ["first", "sorted"]);
+    let why = |why| ("sorted".to_owned(), ByTime::Unknown(why));
+    assert!(paid.price.by_time.contains(&why(Unknown::Input)));
+    let broken = Unknown::Broken("nobody can tell".to_owned());
+    assert_eq!(paid.later.by_time, [why(broken)]);
+    assert_eq!(paid.later.data, 0);
+
+    // A mistake in the SQL can show only now, and has its line as before a run.
+    let demo = behind_a_program();
+    demo.write("sorted.sql", "SELECT n,\n    missing\nFROM t, first");
+    let paid = self::paid(&demo, &filled(&demo, PLENTY, HOUR));
+    let [(_, ByTime::Unknown(Unknown::Broken(message)))] = &paid.later.by_time[..] else {
+        panic!("{:?}", paid.later);
+    };
+    assert!(message.starts_with("sorted.sql:2: "), "{message}");
 }
 
 /// It works for a second, and nobody knew that before.

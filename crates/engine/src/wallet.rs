@@ -353,6 +353,32 @@ impl Wallet {
         })
     }
 
+    /// Takes more data for a run that goes on, if something in it could not be
+    /// weighed before. All of it or nothing.
+    pub fn take_more(&self, run: &RunId, data: u64) -> Result<(), Refused> {
+        self.change(|change, now| {
+            now.must_be_open()?;
+            let Running { number, wallet, .. } = running(change, run)?;
+            if wallet != now.number {
+                return Err(Refused::Closed);
+            }
+            let left = now.data_left();
+            let price = i64::try_from(data).ok().filter(|price| *price <= left);
+            let price = price.ok_or(Refused::NoData {
+                needs: data,
+                left: left.unsigned_abs(),
+            })?;
+            add(change, "data_used", now.number, now.data_used, price)?;
+            change
+                .execute(
+                    "UPDATE runs SET data = min(data, ?1 - ?2) + ?2 WHERE number = ?3",
+                    params![i64::MAX, price, number],
+                )
+                .map(|_| ())
+                .map_err(refused)
+        })
+    }
+
     /// Takes time for a step that runs, best before it uses it. Gives less if less
     /// is left, and refuses when nothing is. The step has to stop then.
     pub fn take_time(&self, run: &RunId, time: Duration) -> Result<Duration, Refused> {

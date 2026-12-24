@@ -43,6 +43,7 @@ pub fn export(
     let path = std::path::absolute(&result.path).map_err(store_error)?;
     let draft = context.store.draft().map_err(store_error)?;
     let job = Job {
+        step: None,
         sql: "FROM result".to_owned(),
         inputs: vec![JobInput {
             name: "result".to_owned(),

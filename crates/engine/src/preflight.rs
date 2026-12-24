@@ -8,7 +8,7 @@ use std::sync::atomic::AtomicBool;
 use crate::approval::Approved;
 use crate::choice::Answer;
 use crate::command::Type;
-use crate::complexity::{self, Amount, Grade, Load, Work, longest_chain};
+use crate::complexity::{Amount, Grade, Load, Work, longest_chain};
 use crate::files;
 use crate::problem::{Problem, line_at};
 use crate::project::{Input, Kind, Node, Project};
@@ -155,12 +155,11 @@ pub fn look<'a>(
             continue;
         }
         match answer {
-            Ok(mut work) => {
-                // What runs inside of another step is not saved.
-                if !project.runs_inside(name).is_empty() {
-                    work.parts
-                        .retain(|part| part.kind != complexity::Kind::Save);
-                }
+            Ok(work) => {
+                let work = match project.runs_inside(name).is_empty() {
+                    true => work,
+                    false => work.without_saving(),
+                };
                 let weight = |work: &Work| work.amount().weight();
                 // Of several ways to run, the heaviest counts.
                 let is_more = |old: &Work| weight(old) < weight(&work);
@@ -204,7 +203,7 @@ pub fn look<'a>(
 }
 
 /// The message about a mistake, with the file and the line if they are known.
-fn placed(project: &Project, node: &str, failure: Failure) -> String {
+pub(crate) fn placed(project: &Project, node: &str, failure: Failure) -> String {
     let step = failure.step.as_deref().unwrap_or(node);
     let found = project.nodes.iter().find(|node| node.name == step);
     let code = found.and_then(|node| match &node.kind {

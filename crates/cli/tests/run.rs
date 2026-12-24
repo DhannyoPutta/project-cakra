@@ -22,6 +22,7 @@ use common::{Demo, KEEP_GOING, Meddler, PROGRAM, approved, duck, only, rows, run
 
 fn job(folder: &Path, sql: &str, inputs: &[(&str, Source)]) -> Job {
     Job {
+        step: None,
         sql: sql.to_owned(),
         inputs: inputs
             .iter()

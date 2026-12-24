@@ -56,6 +56,7 @@ impl Run<'_> {
             false => "answer",
         };
         let job = Job {
+            step: None,
             sql: format!(
                 "SELECT count(*) AS rows, sum(hash(*COLUMNS(*))) AS sum,
                      typeof(any_value(\"the row\")) AS columns
@@ -185,6 +186,7 @@ fn keep(answer: Answer, is_choice: bool, draft: &Draft, sharing: usize) -> Job {
         false => (Type::Table, Format::DuckDb),
     };
     Job {
+        step: None,
         sql: sql.to_owned(),
         inputs: vec![JobInput {
             name: "answer".to_owned(),

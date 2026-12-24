@@ -437,6 +437,7 @@ mod tests {
 
     fn job(folder: &Path, sql: &str, limits: Limits) -> Job {
         Job {
+            step: None,
             sql: sql.to_owned(),
             inputs: Vec::new(),
             steps: Vec::new(),

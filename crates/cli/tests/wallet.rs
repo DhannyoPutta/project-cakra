@@ -219,6 +219,42 @@ fn it_is_all_or_nothing() {
 }
 
 #[test]
+fn a_run_can_take_more_data_while_it_goes_on() {
+    let demo = demo();
+    let wallet = filled(&demo, 10, MINUTE);
+    let run = wallet.take(&WORK, 1).expect("enough");
+    let other = wallet.take(&WORK, 1).expect("enough");
+    // Two runs that ask again and again, at the same time.
+    let taken: u64 = std::thread::scope(|scope| {
+        let ask = |run| {
+            let wallet = &wallet;
+            scope.spawn(move || {
+                let asked = (0..10).filter(|_| wallet.take_more(run, 3).is_ok());
+                asked.count() as u64
+            })
+        };
+        let asked = [ask(&run), ask(&other)];
+        asked.map(|one| one.join().expect("no panic")).iter().sum()
+    });
+    assert_eq!(taken, 2);
+    assert_eq!(state(&wallet).data_used, 8);
+    let too_much = Refused::NoData { needs: 3, left: 2 };
+    assert_eq!(wallet.take_more(&run, 3), Err(too_much));
+    assert_eq!(wallet.take_more(&run, 2), Ok(()));
+
+    // It is a part of what the run took, so the end does not take it again.
+    let took = state(&wallet).runs[1].data;
+    let all = Some(took);
+    wallet.finish(&run, Outcome::Done, "", all).expect("known");
+    assert_eq!(state(&wallet).data_used, 10);
+    assert_eq!(wallet.take_more(&run, 0), Err(Refused::UnknownRun));
+    wallet.close().expect("closed");
+    assert_eq!(wallet.take_more(&other, 0), Err(Refused::Closed));
+    wallet.fill(&limits(10, MINUTE)).expect("a new one");
+    assert_eq!(wallet.take_more(&other, 1), Err(Refused::Closed));
+}
+
+#[test]
 fn time_is_taken_while_a_run_goes_on() {
     let demo = demo();
     let wallet = filled(&demo, GB, Duration::from_millis(2500));

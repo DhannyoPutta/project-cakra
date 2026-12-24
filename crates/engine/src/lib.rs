@@ -50,6 +50,7 @@ mod sql;
 pub mod status;
 pub mod store;
 mod tally;
+mod toll;
 mod undeclared;
 mod usage;
 mod uv_files;

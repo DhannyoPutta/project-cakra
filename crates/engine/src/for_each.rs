@@ -510,6 +510,7 @@ impl Run<'_> {
                 ("FROM many".to_owned(), source)
             };
             let job = Job {
+                step: None,
                 sql,
                 inputs: vec![JobInput {
                     name: "many".to_owned(),

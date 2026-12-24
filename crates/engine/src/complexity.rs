@@ -235,6 +235,13 @@ impl Work {
         self.amount_at(1.0)
     }
 
+    /// The same for a step that runs inside another one. Its result is not saved.
+    #[must_use]
+    pub(crate) fn without_saving(mut self) -> Self {
+        self.parts.retain(|part| part.kind != Kind::Save);
+        self
+    }
+
     /// The same when the data has `times` as many rows.
     fn amount_at(&self, times: f64) -> Amount {
         let parts = self.parts.iter();

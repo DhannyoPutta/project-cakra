@@ -72,6 +72,9 @@ pub trait Engine: Sync {
 /// One piece of SQL and everything it may touch.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Job {
+    /// The step whose own SQL this is. Nothing if we only prepare or put together
+    /// something for a step.
+    pub step: Option<String>,
     pub sql: String,
     pub inputs: Vec<JobInput>,
     /// Earlier steps that run as part of this query. Each comes after the ones
@@ -450,6 +453,7 @@ impl<'a> Run<'a> {
             _ => (Type::Table, Format::DuckDb),
         };
         let job = Job {
+            step: Some(self.node.name.clone()),
             sql: self.project.code[&self.node.name].text.clone(),
             inputs,
             steps,
@@ -973,6 +977,7 @@ impl<'a> Run<'a> {
         if kind.is_table() && (is_remote || *kind != Type::File(ending.to_owned())) {
             let output = draft.converted(&input.name, ending);
             let job = Job {
+                step: None,
                 sql: format!("FROM \"{}\"", input.name),
                 inputs: vec![JobInput {
                     name: input.name.clone(),
