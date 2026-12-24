@@ -13,12 +13,15 @@ clap.workspace = true
 console.workspace = true
 ctrlc.workspace = true
 jiff.workspace = true
+rmcp.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 tempfile.workspace = true
+tokio = { workspace = true, features = ["sync"] }
 
 [dev-dependencies]
 duckdb.workspace = true
 rusqlite.workspace = true
-serde_json.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]
 nix = { workspace = true, features = ["signal", "term"] }

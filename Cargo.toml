@@ -26,6 +26,9 @@ landlock = "0.4.8"
 # The version that `process-wrap` has anyway.
 nix = { version = "0.32", features = ["signal", "time"] }
 process-wrap = { version = "11.1", default-features = false, features = ["std", "job-object", "kill-on-drop", "creation-flags"] }
+# The protocol that agents speak. It releases often, so the version is exact and only
+# `crates/cli/src/mcp.rs` uses it.
+rmcp = { version = "=3.17.0", default-features = false, features = ["server", "transport-io"] }
 # Its own SQLite, so nothing has to be installed.
 rusqlite = { version = "0.44", features = ["bundled"] }
 # The encryption for databases. DuckDB's download already builds this cryptography,
