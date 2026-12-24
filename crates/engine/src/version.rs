@@ -170,7 +170,8 @@ impl Reading {
         }
         let start = format!("{path}/");
         let inside = self.hashes.iter().filter_map(|(name, hash)| {
-            let name = name.strip_prefix(&start)?;
+            // The folder itself is there too, if it is in another one that counts.
+            let name = name.strip_prefix(&start).filter(|name| !name.is_empty())?;
             Some((name.to_owned(), hash.clone()))
         });
         Tree(inside.collect()).hash()

@@ -134,7 +134,8 @@ fn run_with(
 
 /// What a step gave in this run, as text.
 fn text_of(branch: &Branch, report: &Report, step: &str) -> String {
-    let key = report.recipes[step].as_ref().expect("a recipe").key();
+    let recipe = report.recipes.get(step).and_then(|it| it.as_ref().ok());
+    let key = recipe.unwrap_or_else(|| panic!("{:?}", report.ends)).key();
     let saved = branch.store().get(&key).expect("readable").expect("saved");
     fs::read_to_string(only(&saved)).expect("read")
 }
@@ -1072,6 +1073,26 @@ fn a_link_that_comes_later_brings_no_other_file_into_the_copy() {
             fs::write(&link, "a").expect("write");
         }
     }
+}
+
+/// Nothing changes here, so nothing may stop it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_before_it_can_use_a_folder_and_one_inside_that() {
+    let demo = Demo::new(
+        &format!(
+            "[nodes.label]\nrun = [\"cat\", \"lib/a\"]\nuses = [\"lib\", \"lib/more\", \"lib/more/most/\"]\ngives = \"txt\"\n\
+             [nodes.up]\n{FREE}run = [\"cat\", \"{{label}}\"]\ninputs = [\"label\"]\ngives = \"txt\"\n"
+        ),
+        &[
+            ("lib/a", "a"),
+            ("lib/more/b", "b"),
+            ("lib/more/most/c", "c"),
+        ],
+    );
+    let branch = start(&demo, "b");
+    let report = run_after(&branch, &demo, || {}, None);
+    assert_eq!(text_of(&branch, &report, "up"), "a");
 }
 
 /// The packages of a program before it are in no file that its recipe names.
