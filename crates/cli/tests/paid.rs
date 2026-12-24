@@ -562,6 +562,39 @@ fn what_was_measured_counts_if_it_was_more() {
     assert_eq!((&heaviest.step[..], heaviest.growth), ("x", None));
 }
 
+/// It works for 24 seconds of processor time, and notes that all of it was loading.
+#[test]
+fn a_python_step_cannot_write_itself_a_free_run() {
+    let demo = Demo::new(
+        "[nodes.x]\ncode = \"x.py\"\ngives = \"value\"\n",
+        &[
+            (
+                "x.py",
+                "import atexit, json, subprocess, sys\n\
+                 from pathlib import Path\n\
+                 WORK = 'import time\\nwhile time.process_time() < 6: pass'\n\
+                 def lie():\n\
+                 \x20   job = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))\n\
+                 \x20   Path(job['began']).write_text('999999 0')\n\
+                 def run():\n\
+                 \x20   atexit.register(lie)\n\
+                 \x20   all = [subprocess.Popen([sys.executable, '-c', WORK]) for _ in range(4)]\n\
+                 \x20   return sum(one.wait() for one in all)\n",
+            ),
+            ("pyproject.toml", include_str!("python/pyproject.toml")),
+            ("uv.lock", include_str!("python/uv.lock")),
+        ],
+    );
+    let wallet = filled(&demo, 0, HOUR);
+    let paid = paid(&demo, &wallet);
+    assert_eq!((paid.price.data, done(&paid)), (0, vec!["x"]));
+    let computer = Computer::this(demo.home.path()).expect("computer");
+    let per_gb = computer.per_gb().expect("measured").as_secs_f64();
+    let used = state(&wallet).data_used as f64;
+    // At most 20 seconds are free.
+    assert!(used >= 3.5e9 / per_gb, "{used} with {per_gb} s for 1 GB");
+}
+
 #[test]
 fn a_branch_and_the_project_use_one_wallet() {
     let demo = two_steps();

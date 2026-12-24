@@ -21,6 +21,15 @@ use crate::usage::Usage;
 /// home of the step, because the sandbox lets it write there.
 pub(crate) const BEGAN: &str = "home/step.began";
 
+/// Starting and ending Python never counts for more than this. The rest is work of the
+/// step.
+///
+/// Known limit: up to here, a Python step can look lighter than it is, and with
+/// `for_each` that is so for every file. The step can write its own note, and what the
+/// user's file does at its top counts as loading, because nobody can tell that from
+/// importing packages.
+pub(crate) const MOST_STARTING: Duration = Duration::from_secs(20);
+
 /// The data that goes into one run of a program.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Load {
@@ -84,7 +93,8 @@ impl Spent {
                 let ending = after.map_or(Duration::ZERO, |after| all.saturating_sub(after));
                 // What takes longer than loading everything is something that the step
                 // left running, and that is its work.
-                all.min(before.saturating_add(ending.min(before)))
+                let around = before.saturating_add(ending.min(before));
+                around.min(all).min(MOST_STARTING)
             }),
         }
     }
@@ -226,6 +236,29 @@ mod tests {
             let found = spent(&note);
             assert_eq!(found.starting, Some(Duration::from_secs(1)), "{text}");
             assert!(found.usage.took <= Duration::from_secs(1), "{text}");
+        }
+    }
+
+    /// It can say that nearly everything was loading, on purpose or by mistake.
+    #[test]
+    fn a_note_makes_no_more_than_20_seconds_free() {
+        let folder = tempfile::tempdir().expect("folder");
+        let note = folder.path().join("began");
+        let usage = |seconds| Usage {
+            took: Duration::from_secs(seconds),
+            processor: Some(Duration::from_secs(seconds)),
+            memory: None,
+        };
+        for (text, all, free) in [
+            ("999999 0", 60, 20),
+            ("999999 0 0", 60, 20),
+            ("15 0 50", 60, 20),
+            ("999999 0", 19, 19),
+            ("3 0 58", 60, 5),
+        ] {
+            std::fs::write(&note, text).expect("write");
+            let found = Spent::new(usage(all), Some(&note));
+            assert_eq!(found.starting, Some(Duration::from_secs(free)), "{text}");
         }
     }
 

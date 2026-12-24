@@ -9,6 +9,7 @@ use crate::complexity::{Amount, Basis, Grade, Growth, Kind, Learned, Open, Part,
 use crate::files::{self, Belongs};
 use crate::for_each;
 use crate::ledger::{Computer, Ended, Ledger, MadeOf, Measurement};
+use crate::measure::MOST_STARTING;
 use crate::project::{Input, Kind as NodeKind, Node};
 use crate::recipe::{self, Data, Key, Recipe};
 use crate::run::{Failure, JobInput, Step};
@@ -78,7 +79,7 @@ impl Ran {
         let starting = match one.starting {
             Some(starting) => starting,
             // It did not get as far as its own work.
-            None if is_python && one.ended != Ended::Done => all,
+            None if is_python && one.ended != Ended::Done => all.min(MOST_STARTING),
             None => Duration::ZERO,
         };
         let worked = all.saturating_sub(starting);
@@ -453,5 +454,32 @@ impl Look<'_> {
             }
         };
         Some(bytes as f64)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Its note can be missing because the step deleted it.
+    #[test]
+    fn a_python_step_that_fails_without_a_note_is_not_free() {
+        let failed = |seconds| Measurement {
+            file: None,
+            ended: Ended::Failed,
+            rows_in: None,
+            values_in: None,
+            bytes_in: None,
+            rows_out: None,
+            bytes_out: None,
+            took: Some(Duration::from_secs(seconds)),
+            processor: Some(Duration::from_secs(seconds)),
+            starting: None,
+            memory: None,
+            expected: None,
+            per_gb: Duration::from_secs(1),
+        };
+        assert!(weight(&[failed(19)], true) < 1.0);
+        assert!((weight(&[failed(60)], true) - 40e9).abs() < 1.0);
     }
 }
