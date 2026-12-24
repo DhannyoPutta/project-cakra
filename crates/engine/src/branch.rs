@@ -462,7 +462,7 @@ impl Branch {
         // Once more, now that its folders are there. Someone could have put a link in
         // the way.
         let to = self.path(path)?;
-        fs::rename(&new, to).map_err(problem)
+        moved::rename(&new, &to).map_err(problem)
     }
 
     fn lock_file(&self, name: &str) -> io::Result<File> {
