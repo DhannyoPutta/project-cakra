@@ -5,7 +5,9 @@ use std::sync::atomic::AtomicBool;
 
 use cakrawala_engine::command::OUTPUT;
 use cakrawala_engine::limits::Limits;
-use cakrawala_engine::proposal::compare::{Compared, Comparing, Counts, Example, Nearly, Table};
+use cakrawala_engine::proposal::compare::{
+    Compared, Comparing, Counts, Example, Nearly, Table, Unseen,
+};
 
 mod common;
 
@@ -646,10 +648,40 @@ fn a_csv_file_can_be_the_same_table_and_another_text() {
         };
         assert_eq!(csv(before, now), Compared::Nearly(written), "{now}");
     }
-    let Compared::Table(table) = csv(before, &before.replace(",6", ",7")) else {
-        panic!("a table");
-    };
-    assert_eq!(table.rows, counts(2, 2, 1, 1));
+    // Next to a difference in a row, that is said too, but only if it is so.
+    let slashes = before
+        .replace("-01-", "/01/")
+        .replace("day,", "REPORT\\n\\nday,");
+    let quoted = "day,paid\\n2026-01-02,\"5\\n\"\\n2026-01-03,6\\n";
+    for (before, now, written) in [
+        (before, before.replace(",6", ",7"), false),
+        (
+            before,
+            before.replace(",6", ",7") + "2026-01-04,8\\n",
+            false,
+        ),
+        (before, slashes.replace(",6", ",7"), true),
+        (
+            before,
+            before.replace(",6", ",7").replace("\\n", "\\r\\n"),
+            true,
+        ),
+        (quoted, quoted.replace("5\\n", "7\\n"), false),
+        // The last digits are no other way to write the file.
+        (
+            "a,b\\nx,0.3\\ny,1\\n",
+            "a,b\\nx,0.30000000000000004\\ny,2\\n".to_owned(),
+            false,
+        ),
+    ] {
+        let Compared::Table(table) = csv(before, &now) else {
+            panic!("a table");
+        };
+        assert_eq!(table.rows.changed + table.rows.gone(), 1, "{now}");
+        assert_eq!(table.is_written, written, "{now}");
+    }
+    let close = csv("a,b\\nx,0.3\\n", "a,b\\nx,0.30000000000000004\\n");
+    assert_eq!(close, last_digits(Some(1)));
 }
 
 #[cfg(unix)]
@@ -660,14 +692,36 @@ fn a_hidden_file_in_a_folder_is_no_secret() {
     };
     let compare = |now: &str| compare_files("folder", &folder(""), &folder(now));
     let same = counts(2, 2, 2, 0);
-    let hidden = |name: &str| Some(name.to_owned());
+    let unseen = |name: &str, is_folder, is_hidden| {
+        let name = name.to_owned();
+        Some(Unseen {
+            name,
+            is_folder,
+            is_hidden,
+        })
+    };
+    let hidden = |name: &str| unseen(name, false, true);
     for (now, counts, hidden) in [
         ("echo all > \"$1/.htaccess\"", same, hidden(".htaccess")),
         ("echo all > \"$1/in/.x\"", same, hidden("in/.x")),
+        ("mkdir \"$1/keep\"", same, unseen("keep", true, false)),
+        (
+            "mkdir -p \"$1/in/.keep\"",
+            same,
+            unseen("in/.keep", true, true),
+        ),
         ("echo c > \"$1/a.txt\"", counts(2, 2, 1, 1), None),
+        // The file in it says enough, and a hidden one says more than its folder.
+        (
+            "mkdir \"$1/n\"; echo c > \"$1/n/c\"",
+            counts(2, 3, 2, 0),
+            None,
+        ),
+        ("mkdir \"$1/n\"; echo c > \"$1/n/.c\"", same, hidden("n/.c")),
         ("mv \"$1/a.txt\" \"$1/c.txt\"", counts(2, 2, 1, 0), None),
     ] {
-        assert_eq!(compare(now), Compared::Files { counts, hidden }, "{now}");
+        let unseen = hidden;
+        assert_eq!(compare(now), Compared::Files { counts, unseen }, "{now}");
     }
     assert_eq!(compare("true"), Compared::Same(None));
 }

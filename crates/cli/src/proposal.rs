@@ -631,10 +631,13 @@ fn one(end: &End) -> (String, Vec<String>) {
         Compared::Table(table) => of_table(table),
         Compared::Nearly(found) => (nearly(found), Vec::new()),
         Compared::Values(before, now) => (format!("{before} → {}", TO.yellow(now)), Vec::new()),
-        Compared::Files { counts, hidden } => {
-            let hidden = hidden.iter();
-            let hidden = hidden.map(|name| yellow(format!("the hidden file {name} differs")));
-            (counted(*counts, "file"), hidden.collect())
+        Compared::Files { counts, unseen } => {
+            let unseen = unseen.iter().map(|unseen| {
+                let hidden = if unseen.is_hidden { "hidden " } else { "" };
+                let what = if unseen.is_folder { "folder" } else { "file" };
+                yellow(format!("the {hidden}{what} {} differs", unseen.name))
+            });
+            (counted(*counts, "file"), unseen.collect())
         }
         Compared::Other => (yellow("not the same".to_owned()), Vec::new()),
         Compared::OtherKind => (yellow("another kind of result".to_owned()), Vec::new()),
@@ -749,6 +752,10 @@ fn of_table(table: &Table) -> (String, Vec<String>) {
     if table.is_moved {
         let moved = TO.yellow("the columns are in another order");
         below.push(moved.to_string());
+    }
+    if table.is_written {
+        let written = TO.yellow("the file is written in another way too");
+        below.push(written.to_string());
     }
     let is_all = table.columns_gone.is_empty() && table.columns_new.is_empty();
     if differing(table.rows) == 0 {

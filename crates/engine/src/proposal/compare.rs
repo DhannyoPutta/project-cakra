@@ -7,7 +7,10 @@
 //! case and accents do not count.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs::File;
+use std::io::{self, BufRead, BufReader};
+use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use serde::de::DeserializeOwned;
@@ -16,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use crate::approval::visible;
 use crate::command::Type;
 use crate::export;
-use crate::files::Tree;
+use crate::files::{Tree, is_hidden};
 use crate::limits::Limits;
 use crate::run::{Engine, Failure, Format, Job, JobInput, read_value};
 use crate::store::{Draft, SavedResult, Store};
@@ -52,11 +55,11 @@ pub enum Compared {
     /// The same too, but not in every way.
     Nearly(Nearly),
     Table(Table),
-    /// Files in a folder. The hidden ones are not counted, so `hidden` is the first of
-    /// those that is not the same.
+    /// Files in a folder. Only the ones that people see are counted, so `unseen` is the
+    /// first of the others that is not the same.
     Files {
         counts: Counts,
-        hidden: Option<String>,
+        unseen: Option<Unseen>,
     },
     /// Two values or answers, ready to be shown.
     Values(String, String),
@@ -64,6 +67,16 @@ pub enum Compared {
     Other,
     /// Another kind of result, so there is nothing to compare.
     OtherKind,
+}
+
+/// A hidden file in a folder, or a folder in it. A folder with files is only one of these if
+/// all of them are hidden.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unseen {
+    /// Ready to be shown.
+    pub name: String,
+    pub is_folder: bool,
+    pub is_hidden: bool,
 }
 
 /// What is different between two results that are the same otherwise.
@@ -108,6 +121,8 @@ pub struct Table {
     /// Only in one of them. The others are compared.
     pub columns_gone: Vec<String>,
     pub columns_new: Vec<String>,
+    /// Whether the file is written in another way too, if it is a CSV file.
+    pub is_written: bool,
     /// With another type: its name, and the type before and now.
     pub types: Vec<(String, String, String)>,
     /// Whether the columns of both are in another order.
@@ -195,18 +210,97 @@ impl Comparing<'_> {
             let (rows,): (u64,) = tables.ask("[count(*)]", "now", 0)?;
             return Ok(Compared::Same(Some(rows)));
         }
-        let is_csv = |result: &SavedResult| result.kind == Type::File("csv".to_owned());
-        let has_csv = is_csv(before) || is_csv(now);
-        Ok(match tables.compare(has_order)? {
-            Compared::Same(rows) if has_csv => Compared::Nearly(Nearly {
+        let csv = Type::File("csv".to_owned());
+        let are_csv = [before, now].map(|result| result.kind == csv);
+        let (found, close) = tables.compare(has_order)?;
+        // `differ` is how many rows of each table are not exactly the same.
+        let is_written = |differ: [u64; 2]| match are_csv {
+            [true, true] => is_written_otherwise(&before.path, &now.path, differ),
+            _ => Ok(true),
+        };
+        Ok(match found {
+            Compared::Same(rows) if are_csv.contains(&true) => Compared::Nearly(Nearly {
                 rows,
                 written: true,
                 ..Nearly::default()
             }),
-            Compared::Table(table) => Compared::Table(shown(table)),
+            Compared::Nearly(found) if are_csv.contains(&true) => Compared::Nearly(Nearly {
+                written: is_written([close; 2]).map_err(problem)?,
+                ..found
+            }),
+            Compared::Table(mut table) => {
+                let has_same_columns = table.columns_gone.is_empty()
+                    && table.columns_new.is_empty()
+                    && !table.is_moved;
+                // With other columns, every line is another one.
+                if are_csv == [true, true] && has_same_columns {
+                    let rows = table.rows;
+                    let differ = [rows.gone(), rows.added()];
+                    let differ = differ.map(|only| only + rows.changed + close);
+                    table.is_written = is_written(differ).map_err(problem)?;
+                }
+                Compared::Table(shown(table))
+            }
             other => other,
         })
     }
+}
+
+/// Whether more lines of two CSV files are different than these rows of each explain. Where
+/// a line is does not count.
+fn is_written_otherwise(before: &Path, now: &Path, rows: [u64; 2]) -> io::Result<bool> {
+    let open = |path: &Path| Ok::<_, io::Error>(BufReader::new(File::open(path)?));
+    let (mut before, mut now) = (open(before)?, open(now)?);
+    // How many more of a line the first file has. Where both go on in the same way, nothing
+    // is in here.
+    let mut more: HashMap<[u8; 16], i64> = HashMap::new();
+    let mut count = |line: &[u8], by: i64| {
+        let mut short = [0; 16];
+        short.copy_from_slice(&blake3::hash(line).as_bytes()[..16]);
+        let number = more.entry(short).or_default();
+        *number += by;
+        if *number == 0 {
+            more.remove(&short);
+        }
+    };
+    loop {
+        let (one, other) = (csv_line(&mut before)?, csv_line(&mut now)?);
+        if one.is_none() && other.is_none() {
+            break;
+        }
+        if one != other {
+            one.inspect(|line| count(line, 1));
+            other.inspect(|line| count(line, -1));
+        }
+    }
+    let only = |sign: i64| {
+        more.values()
+            .map(|it| (it * sign).max(0) as u64)
+            .sum::<u64>()
+    };
+    Ok(only(1) > rows[0] || only(-1) > rows[1])
+}
+
+/// The next line with its end. A text in quotes can go on in the one after it. The end of
+/// the last line is added if it is missing.
+fn csv_line(file: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
+    let mut line = Vec::new();
+    let mut is_open = false;
+    loop {
+        let start = line.len();
+        if file.read_until(b'\n', &mut line)? == 0 {
+            break;
+        }
+        let quotes = line[start..].iter().filter(|byte| **byte == b'"').count();
+        is_open ^= quotes % 2 == 1;
+        if !is_open {
+            break;
+        }
+    }
+    if line.last().is_some_and(|last| *last != b'\n') {
+        line.push(b'\n');
+    }
+    Ok((!line.is_empty()).then_some(line))
 }
 
 fn files(before: &Tree, now: &Tree) -> Compared {
@@ -226,13 +320,25 @@ fn files(before: &Tree, now: &Tree) -> Compared {
     }
     let all = |tree: &Tree| tree.0.iter().cloned().collect::<BTreeSet<_>>();
     let (before, now) = (all(before), all(now));
-    let is_hidden = |name: &str| !known.contains_key(name) && !files.contains_key(name);
-    let mut hidden = before.symmetric_difference(&now).map(|(name, _)| name);
-    let hidden = hidden.find(|name| is_hidden(name));
-    Compared::Files {
-        counts,
-        hidden: hidden.map(|name| short(name)),
-    }
+    let is_seen = |name: &str| {
+        let mut seen = known.keys().chain(files.keys());
+        match name.ends_with('/') {
+            true => seen.any(|file| file.starts_with(name)),
+            false => known.contains_key(name) || files.contains_key(name),
+        }
+    };
+    let unseen = before.symmetric_difference(&now).map(|(name, _)| name);
+    let unseen = unseen.filter(|name| !is_seen(name)).map(|name| {
+        let (is_folder, is_hidden) = (name.ends_with('/'), is_hidden(Path::new(name)));
+        (!is_hidden, is_folder, name)
+    });
+    // A hidden file says the most.
+    let unseen = unseen.min().map(|(is_plain, is_folder, name)| Unseen {
+        name: short(name.trim_end_matches('/')),
+        is_folder,
+        is_hidden: !is_plain,
+    });
+    Compared::Files { counts, unseen }
 }
 
 fn values(before: &str, now: &str) -> Compared {
@@ -276,7 +382,7 @@ fn are_close(before: f64, now: f64, width: f64) -> bool {
             && (before - now).abs() <= width * before.abs().max(now.abs())
 }
 
-fn problem(error: std::io::Error) -> Failure {
+fn problem(error: io::Error) -> Failure {
     Failure::new(format!("could not use the saved results: {error}"))
 }
 
@@ -317,7 +423,8 @@ impl Tables<'_> {
             .map_err(|error| Failure::new(format!("could not read the comparison: {error}")))
     }
 
-    fn compare(&self, has_order: bool) -> Result<Compared, Failure> {
+    /// Also says how many rows are only the same because they are so close.
+    fn compare(&self, has_order: bool) -> Result<(Compared, u64), Failure> {
         let of = |table: &str| {
             format!("(SELECT list([column_name, column_type]) FROM (DESCRIBE {table}))")
         };
@@ -348,6 +455,7 @@ impl Tables<'_> {
             last_digits: false,
             columns_gone: only_in(&before, &now),
             columns_new: only_in(&now, &before),
+            is_written: false,
             types: types.collect(),
             is_moved: {
                 let there = before.iter().map(|column| &column.0);
@@ -364,23 +472,24 @@ impl Tables<'_> {
         let what = "[(SELECT count(*) FROM before), (SELECT count(*) FROM now)]";
         (table.rows.before, table.rows.now) = self.ask(what, "(SELECT 1)", 1)?;
         if both.is_empty() {
-            return Ok(Compared::Table(table));
+            return Ok((Compared::Table(table), 0));
         }
-        match self.key(&both, table.rows)? {
+        let close = match self.key(&both, table.rows)? {
             Some(key) => self.by_key(&mut table, &key, &both)?,
             None => self.as_a_whole(&mut table, &both)?,
-        }
+        };
+        table.last_digits = close > 0;
         let is_alike = table.columns_gone.is_empty()
             && table.columns_new.is_empty()
             && table.types.is_empty()
             && !table.is_moved;
         let rows = table.rows;
         if !is_alike || rows.same != rows.before.max(rows.now) {
-            return Ok(Compared::Table(table));
+            return Ok((Compared::Table(table), close));
         }
         let order = has_order && self.is_in_another_order(&both)?;
         let rows = Some(rows.now);
-        Ok(match table.last_digits || order {
+        let found = match table.last_digits || order {
             true => Compared::Nearly(Nearly {
                 rows,
                 last_digits: table.last_digits,
@@ -388,7 +497,8 @@ impl Tables<'_> {
                 ..Nearly::default()
             }),
             false => Compared::Same(rows),
-        })
+        };
+        Ok((found, close))
     }
 
     /// For two tables with the same rows: whether another one is in some place.
@@ -462,7 +572,7 @@ impl Tables<'_> {
         Ok(key)
     }
 
-    fn by_key(&self, table: &mut Table, key: &[Column], all: &[Column]) -> Result<(), Failure> {
+    fn by_key(&self, table: &mut Table, key: &[Column], all: &[Column]) -> Result<u64, Failure> {
         let is_key = |column: &&Column| key.iter().any(|it| it.name == column.name);
         let rest: Vec<&Column> = all.iter().filter(|column| !is_key(column)).collect();
         let on: Vec<String> = key.iter().map(Column::is_equal).collect();
@@ -488,7 +598,6 @@ impl Tables<'_> {
         let found: Found = self.ask(&what, &format!("before b JOIN now n ON {on}"), 10)?;
         table.rows.changed = found.changed;
         table.rows.same = found.both - found.changed;
-        table.last_digits = found.close > 0;
         table.key = key.iter().map(|column| column.name.clone()).collect();
 
         let is_moved = found.both < table.rows.before.max(table.rows.now);
@@ -557,13 +666,13 @@ impl Tables<'_> {
                 &order("n"),
             ),
         );
-        let found: Vec<Vec<Row>> = self.ask(&what, "(SELECT 1)", 11)?;
-        table.examples = examples(&some_of_each(found), &table.are_numbers);
-        Ok(())
+        let rows: Vec<Vec<Row>> = self.ask(&what, "(SELECT 1)", 11)?;
+        table.examples = examples(&some_of_each(rows), &table.are_numbers);
+        Ok(found.close)
     }
 
     /// Without a key, a row is only in both or not.
-    fn as_a_whole(&self, table: &mut Table, all: &[Column]) -> Result<(), Failure> {
+    fn as_a_whole(&self, table: &mut Table, all: &[Column]) -> Result<u64, Failure> {
         let (parts, last) = only_in_one(all);
         let order = (0..all.len()).map(|at| format!("c{at}"));
         let order = order.collect::<Vec<_>>().join(", ");
@@ -591,7 +700,6 @@ impl Tables<'_> {
         let from = format!("(WITH {parts} SELECT {what} AS answer)");
         let mut rows: Rows = self.ask("answer", &from, 12)?;
         table.rows.same = table.rows.before.saturating_sub(rows.gone);
-        table.last_digits = rows.close > 0;
         let columns = tell_apart(all, &rows.some_gone, &mut rows.some_added);
         table.columns = columns.iter().map(|at| all[*at].name.clone()).collect();
         table.are_numbers = columns.iter().map(|at| all[*at].is_number()).collect();
@@ -609,7 +717,7 @@ impl Tables<'_> {
         let added = rows.some_added.into_iter().map(|cells| row(cells, false));
         let some = some_of_each(vec![gone.collect(), added.collect()]);
         table.examples = examples(&some, &table.are_numbers);
-        Ok(())
+        Ok(rows.close)
     }
 }
 

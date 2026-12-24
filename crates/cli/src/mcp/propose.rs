@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use cakrawala_engine::agent::{Agent, Asking, NoProposal};
 use cakrawala_engine::project::command;
-use cakrawala_engine::proposal::compare::Compared;
+use cakrawala_engine::proposal::compare::{Compared, Unseen};
 use cakrawala_engine::proposal::{End, NotCompared, OtherColumns};
 
 use super::answer::{Json, Map, said, text};
@@ -90,25 +90,33 @@ fn one(end: &End) -> Map {
                 note(&[
                     (table.is_moved, "the columns are in another order"),
                     (table.last_digits, LAST_DIGITS),
+                    (table.is_written, WRITTEN),
                 ]),
             ),
-        Compared::Files { counts, hidden } => map
+        Compared::Files { counts, unseen } => map
             .with("files", counts.now)
             .with("files_before", counts.before)
             .with("same_files", counts.same)
-            .with_some("hidden_file_differs", hidden.as_deref().map(text)),
+            .with_some(
+                match unseen {
+                    Some(Unseen {
+                        is_folder: true, ..
+                    }) => "folder_differs",
+                    _ => "hidden_file_differs",
+                },
+                unseen.as_ref().map(|unseen| text(&unseen.name)),
+            ),
         Compared::Nearly(found) => {
             let map = match found.written {
                 true => map.with_some("same_rows", found.rows),
                 false => map.with("same", true).with_some("rows", found.rows),
             };
-            let written = "the file with them is written in another way";
             map.with_some(
                 "note",
                 note(&[
                     (found.last_digits, LAST_DIGITS),
                     (found.order, "the rows are in another order"),
-                    (found.written, written),
+                    (found.written, WRITTEN),
                 ]),
             )
         }
@@ -118,6 +126,7 @@ fn one(end: &End) -> Map {
     }
 }
 
+const WRITTEN: &str = "the file with them is written in another way";
 const LAST_DIGITS: &str =
     "some numbers only count as the same because no more than their last digits differ";
 
