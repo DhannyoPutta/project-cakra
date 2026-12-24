@@ -181,7 +181,12 @@ fn odd_values_are_compared_as_they_are() {
     let odd = "SELECT * FROM (VALUES (1, 'nan'::DOUBLE, [1, 2], 'a\"b'), (2, 'inf'::DOUBLE, NULL, NULL), (3, -0.0::DOUBLE, [], '')) t(id, x, l, \"we\"\"ird\")";
     assert_eq!(
         compare(odd, &format!("SELECT * FROM ({odd}) ORDER BY id DESC")),
-        Compared::Same(Some(3))
+        Compared::Nearly(Nearly {
+            rows: Some(3),
+            last_digits: false,
+            order: true,
+            written: false
+        })
     );
     let other = odd.replace("(2, 'inf'::DOUBLE, NULL", "(2, 5e300::DOUBLE, [7]");
     let table = table(odd, &other);
