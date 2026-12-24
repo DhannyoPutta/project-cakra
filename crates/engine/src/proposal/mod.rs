@@ -328,7 +328,7 @@ impl Proposal {
         let (mut all, mut damaged) = (Vec::new(), Vec::new());
         for entry in if_exists(fs::read_dir(&folder))?.into_iter().flatten() {
             let name = entry?.file_name().to_string_lossy().into_owned();
-            match Self::open_with(home, project_folder, &name, &own.scout) {
+            match Self::open_with(home, project_folder, &name, Some(own)) {
                 Ok(found) => all.extend(found),
                 Err(_) => damaged.push(name),
             }
@@ -339,14 +339,15 @@ impl Proposal {
     }
 
     pub fn open(home: &Path, project_folder: &Path, name: &str) -> io::Result<Option<Self>> {
-        Self::open_with(home, project_folder, name, &Scout::default())
+        Self::open_with(home, project_folder, name, None)
     }
 
+    /// What is missing of the data of `own` can be missing here too.
     fn open_with(
         home: &Path,
         project_folder: &Path,
         name: &str,
-        scout: &Scout,
+        own: Option<&Project>,
     ) -> io::Result<Option<Self>> {
         if check_name(name).is_err() {
             return Ok(None);
@@ -374,7 +375,16 @@ impl Proposal {
             if if_exists(files::copy(&from, &to, Belongs::ToUser, &mut |_| Ok(())))?.is_none() {
                 continue;
             }
-            let there = Branch::copy_at(&to, project_folder)?.load_for(scout.clone());
+            let there = Branch::copy_at(&to, project_folder)?;
+            let missing = own.map(Project::places_of_missing_data).unwrap_or_default();
+            let there = match missing.is_empty() {
+                true => there.load(),
+                // If more is missing, that is a mistake of the proposal.
+                false => match there.load_for(Scout::without_data()) {
+                    Ok(found) if found.places_of_missing_data().is_subset(&missing) => Ok(found),
+                    _ => there.load(),
+                },
+            };
             let is_whole = match &there {
                 Ok(there) => Side::read(there).is_ok_and(|side| side == about.there),
                 // It can also be fine and not fit to the project any more.

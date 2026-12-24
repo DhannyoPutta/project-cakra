@@ -8,6 +8,7 @@ use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
+use cakrawala_engine::approval::visible;
 use cakrawala_engine::branch::Branch;
 use cakrawala_engine::changes::name_of_file;
 use cakrawala_engine::ledger::Ledger;
@@ -168,7 +169,7 @@ pub fn all(folder: &Path, own: &Project) -> Result<String, String> {
     let missing = own.missing_data();
     if !missing.is_empty() && !all.is_empty() {
         let are = if missing.len() == 1 { "is" } else { "are" };
-        let missing: Vec<String> = missing.iter().map(plain).collect();
+        let missing: Vec<String> = missing.iter().map(|file| visible(file)).collect();
         let missing: Vec<&str> = missing.iter().map(|file| &file[..]).collect();
         let none = match all.len() {
             1 => "it cannot be taken",

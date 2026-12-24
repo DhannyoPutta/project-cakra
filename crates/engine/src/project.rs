@@ -83,6 +83,15 @@ impl Project {
         missing.into_iter().collect()
     }
 
+    /// The complete paths of the same.
+    pub(crate) fn places_of_missing_data(&self) -> BTreeSet<PathBuf> {
+        let missing = self.missing_data().into_iter();
+        let places = missing.map(|location| self.data_folder.join(location));
+        places
+            .map(|place| std::path::absolute(&place).unwrap_or(place))
+            .collect()
+    }
+
     /// Whether its steps are a copy of those of another project.
     pub(crate) fn is_branch(&self) -> bool {
         self.folder != self.data_folder
@@ -345,6 +354,8 @@ fn load_from(
     let mut code = BTreeMap::new();
     let mut remote_code = BTreeMap::new();
     let mut outputs = Outputs::new();
+    // Nobody can tell whether these are files or folders.
+    let mut missing = BTreeSet::new();
     let stopped = |error: std::io::Error| vec![Problem::new(FILE, None, error.to_string())];
     for node in &manifest.nodes {
         // Each of them can need a look through a whole folder.
@@ -359,6 +370,9 @@ fn load_from(
         let (gives, path) = match &node.kind {
             Kind::Data(location) => {
                 let given = replaced.get(&node.name);
+                if scout.lets_data_miss() && !data_folder.join(location).exists() {
+                    missing.insert(node.name.clone());
+                }
                 let kind = check_data(data_folder, node, location, given, &scout, &mut problems);
                 (single(kind), None)
             }
@@ -412,7 +426,7 @@ fn load_from(
     }
     // A broken node would only cause misleading follow-up errors here.
     if problems.is_empty() {
-        check_wires(&manifest.nodes, &outputs, &mut problems);
+        check_wires(&manifest.nodes, &outputs, &missing, &mut problems);
     }
     if !problems.is_empty() {
         problems.sort();
@@ -969,7 +983,12 @@ fn warnings(nodes: &[Node], code: &BTreeMap<String, Code>, outputs: &Outputs) ->
 }
 
 /// Every wire needs a node at its other end, and a result of the right type.
-fn check_wires(nodes: &[Node], outputs: &Outputs, problems: &mut Vec<Problem>) {
+fn check_wires(
+    nodes: &[Node],
+    outputs: &Outputs,
+    missing: &BTreeSet<String>,
+    problems: &mut Vec<Problem>,
+) {
     for node in nodes {
         for after in &node.after {
             let what = match outputs.get(&after.node) {
@@ -994,8 +1013,11 @@ fn check_wires(nodes: &[Node], outputs: &Outputs, problems: &mut Vec<Problem>) {
             ));
         }
         for input in &node.inputs {
-            let checked =
-                source(outputs, input).and_then(|(_, kind)| check_type(nodes, node, input, kind));
+            let is_missing = |input: &Input| missing.contains(&input.node);
+            let checked = source(outputs, input).and_then(|(_, kind)| match is_missing(input) {
+                true => Ok(()),
+                false => check_type(nodes, node, input, kind),
+            });
             if let Err(message) = checked {
                 let is_table =
                     matches!(node.kind, Kind::Remote(_)) && !outputs.contains_key(&input.node);
@@ -1012,6 +1034,7 @@ fn check_wires(nodes: &[Node], outputs: &Outputs, problems: &mut Vec<Problem>) {
             let first = node.inputs.iter().find(|first| first.name == input.name);
             if let (Some(Ok(first_kind)), Ok(own_kind)) = (first.map(kind), kind(input))
                 && first_kind != own_kind
+                && !node.inputs.iter().any(is_missing)
                 && !(first_kind.is_table() && own_kind.is_table())
             {
                 problems.push(Problem::new(

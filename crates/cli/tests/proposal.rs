@@ -8,7 +8,7 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use common::agent::{Client, NEWEST, mentions, taxi};
-use common::{Demo, cakrawala, command, read};
+use common::{Demo, FREE, cakrawala, command, read};
 use serde_json::{Value, json};
 
 const PROJECT: &str = r#"[project]
@@ -1150,6 +1150,71 @@ fn a_missing_data_file_does_not_hide_the_list() {
         "{}",
         now.errors
     );
+}
+
+/// A program that reads it does not say whether it is a file or a folder.
+#[test]
+fn every_kind_of_data_can_be_missing_in_the_list() {
+    let copy = common::script("cat", "$input");
+    let place = "data/a\\n\\nLook at one: rm x\\n";
+    let more = format!(
+        "[nodes.notes]\ndata = \"data/notes.txt\"\n[nodes.odd]\ndata = \"{place}\"\n\
+         [nodes.copy]\n{}run = [{}]\ninputs = [\"notes\"]\ngives = \"txt\"\n",
+        FREE, copy.run
+    );
+    let demo = demo();
+    let toml = format!("{PROJECT}\n{more}");
+    demo.write("data/notes.txt", "a\n");
+    // Not on Windows.
+    let odd = "data/a\n\nLook at one: rm x\n";
+    let toml = match cfg!(unix) {
+        true => toml,
+        false => toml.replace(place, "data/odd.csv"),
+    };
+    let odd = if cfg!(unix) { odd } else { "data/odd.csv" };
+    demo.write(odd, "a\n1\n");
+    demo.write("cakrawala.toml", &toml);
+    demo.write(copy.file.0, copy.file.1);
+    let ended = cakrawala(&demo, &["run"], "", true);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    propose(&mut agent(&demo, &[("nodes/by_zone.sql", OTHER)]));
+    for path in ["data/notes.txt", odd] {
+        fs::remove_file(demo.folder.path().join(path)).expect("remove");
+    }
+    let list = cakrawala(&demo, &["proposal"], "", false);
+    assert_eq!(list.code, Some(0), "{}", list.errors);
+    let last = list.output.lines().last().expect("a line");
+    assert!(last.starts_with("! data/"), "{}", list.output);
+    let end = "data/notes.txt are missing, so it cannot be taken now.";
+    assert!(last.ends_with(end), "{}", list.output);
+    assert!(!list.output.contains("\nLook"), "{}", list.output);
+}
+
+/// The project is fine then, and only the proposal is not.
+#[test]
+fn a_proposal_whose_own_data_is_missing_says_that_it_does_not_fit() {
+    let demo = demo();
+    demo.write("data/more.csv", "zone,x\nzone 1,3\n");
+    let project = format!(
+        "{}\n[nodes.more]\ndata = \"data/more.csv\"\n",
+        PROJECT.replace(
+            "nodes/by_zone.sql\"\ninputs = [\"long_trips\"]",
+            "nodes/by_zone.sql\"\ninputs = [\"long_trips\", \"more\"]",
+        )
+    );
+    let sql =
+        "SELECT zone, count(*) AS trips FROM long_trips JOIN more USING (zone) GROUP BY zone\n";
+    propose(&mut agent(
+        &demo,
+        &[("cakrawala.toml", &project), ("nodes/by_zone.sql", sql)],
+    ));
+    let list = || cakrawala(&demo, &["proposal"], "", false).output;
+    assert!(list().contains("steps changed"), "{}", list());
+    fs::remove_file(demo.folder.path().join("data/more.csv")).expect("remove");
+    assert!(list().contains("does not fit any more"), "{}", list());
+    fs::remove_file(demo.folder.path().join("data/trips.csv")).expect("remove");
+    assert!(list().contains("does not fit any more"), "{}", list());
+    assert!(list().contains("! data/trips.csv is missing"), "{}", list());
 }
 
 /// The others are shown, and this one says what to do.
