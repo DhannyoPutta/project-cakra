@@ -1093,6 +1093,57 @@ fn what_a_step_with_allow_waits_for_counts_too() {
     }
 }
 
+/// A step before it that never runs sends nothing either, so what that one waits for
+/// counts too.
+#[test]
+fn what_a_step_before_one_with_allow_waits_for_counts_too() {
+    let step = script("cat \"$1\"", "Get-Content $args[0]");
+    let demo = Demo::new(
+        &format!(
+            "[nodes.trips]\ndata = \"trips.csv\"\n\
+             [nodes.count]\ncode = \"count.sql\"\ninputs = [\"trips\"]\n\
+             [nodes.verify]\ncode = \"verify.sql\"\ninputs = [\"count\"]\n\
+             [nodes.report]\ncode = \"report.sql\"\ninputs = [\"trips\"]\nafter = [\"verify\"]\n\
+             [nodes.up]\n{FREE}run = [{}, \"{{report}}\"]\ninputs = {{ report = \"report\" }}\ngives = \"txt\"\n",
+            step.run
+        ),
+        &[
+            step.file,
+            ("trips.csv", "name\nSari\n"),
+            ("count.sql", "SELECT count(name) AS n FROM trips"),
+            ("verify.sql", "SELECT 1 AS a FROM count"),
+            ("report.sql", "SELECT * FROM trips"),
+        ],
+    );
+    let branch = start(&demo, "b");
+    assert_eq!(asks(&demo, &branch), [""; 0]);
+    let project = "cakrawala.toml";
+    let changed = |node| vec![(node, Difference::Changed)];
+    for (file, from, to, expected) in [
+        (project, "after = [\"verify\"]\n", "", changed("report")),
+        ("verify.sql", "1", "2", changed("verify")),
+        ("count.sql", "count(name)", "0", changed("count")),
+        // The project has it only as something to wait for.
+        (
+            project,
+            "{ report = \"report\" }",
+            "{ report = \"verify\" }",
+            vec![
+                ("count", Difference::NotBefore),
+                ("verify", Difference::NotBefore),
+            ],
+        ),
+    ] {
+        edit(&branch, file, from, to);
+        let program = shown(&demo, &branch);
+        assert_eq!((&program.step[..], program.only_data), ("up", true));
+        assert_eq!(feeds(&program), expected, "{file}: {to}");
+        let own = demo.folder.path().join(file);
+        fs::copy(own, branch.path(file).expect("a file")).expect("copy");
+        assert_eq!(asks(&demo, &branch), [""; 0], "{file}");
+    }
+}
+
 /// Without `for_each`, a program gets the whole folder, also the hidden files in it.
 #[test]
 fn how_a_step_with_allow_gets_a_folder_and_what_it_gives_counts_too() {

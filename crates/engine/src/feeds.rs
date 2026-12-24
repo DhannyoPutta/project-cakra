@@ -17,7 +17,7 @@ pub(crate) struct Steps<'a> {
 
 /// The nodes that decide what a step gets, and whether it runs at all: the check that
 /// stops an upload is a part of what the user agreed to. So everything that it waits for
-/// counts, and every answer before it.
+/// counts, and also what the steps before it wait for.
 pub(crate) fn before<'a>(project: &'a Project, node: &'a Node) -> BTreeSet<&'a str> {
     reach(project, node, true)
 }
@@ -32,9 +32,7 @@ fn reach<'a>(project: &'a Project, node: &'a Node, waits: bool) -> BTreeSet<&'a 
     let mut waiting = vec![node];
     while let Some(next) = waiting.pop() {
         let inputs = next.inputs.iter().map(|input| &input.node[..]);
-        let is_own = next.name == node.name;
-        let after = next.after.iter();
-        let after = after.filter(|after| waits && (is_own || after.answer.is_some()));
+        let after = next.after.iter().filter(|_| waits);
         for name in inputs.chain(after.map(|after| &after.node[..])) {
             if found.insert(name) {
                 waiting.extend(find(project, name));
@@ -125,11 +123,7 @@ impl Steps<'_> {
                 "for each": command.for_each,
             }),
         };
-        let after = node.after.iter();
-        let after: BTreeSet<_> = after
-            .filter_map(|after| Some((&after.node, after.answer?.to_string())))
-            .collect();
-        Some(json!({ "is": own, "inputs": wires(node), "after": after }))
+        Some(json!({ "is": own, "inputs": wires(node), "after": waits(node) }))
     }
 }
 
