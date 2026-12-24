@@ -209,6 +209,8 @@ impl<'a> Trial<'a> {
         let budget = context.budget_of(node, Some(MOST));
         let mut run = Run::new(context, node, self.recipes, 1, &used, &budget)?;
         let input = node.inputs.iter().find(|input| input.name == self.input);
+        // All of the rows are what a run gets, so then it gets the very same file.
+        let input = input.filter(|_| rows < self.rows);
         run.cut = input.map(|input| Cut { input, rows });
         let command = command_of(node).expect("`new` has checked it");
         let ended = run.on_a_piece(command);

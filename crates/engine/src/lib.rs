@@ -38,6 +38,7 @@ pub mod minder;
 mod netrc;
 pub mod paid;
 pub mod permission;
+mod piece;
 pub mod preflight;
 mod problem;
 mod program;

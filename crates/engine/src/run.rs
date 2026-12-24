@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
-use std::io::{ErrorKind, Read};
+use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -24,6 +24,7 @@ use crate::ledger::Measurement;
 use crate::limits::{Limits, Over, SetBy};
 use crate::manifest::FILE;
 use crate::measure::{BEGAN, Spent};
+use crate::piece;
 use crate::problem::{Problem, line_at};
 use crate::program::{self, Program, Watched};
 use crate::programs::Checked;
@@ -1077,6 +1078,14 @@ impl<'a> Run<'a> {
         let is_other = is_remote || *kind != Type::File(ending.to_owned());
         if kind.is_table() && (is_other || cut.is_some()) {
             let output = draft.converted(&input.name, ending);
+            // A real run hands over the file as it is, so a piece has the same text. What
+            // cannot be cut like that, such as a compressed file or Parquet, DuckDB writes
+            // anew: the same rows, but maybe with other quotes or another separator.
+            if let Some(cut) = cut.filter(|_| !is_other && ending == "csv")
+                && self.piece(input, cut.rows, &output)?
+            {
+                return Ok((output, Belongs::ToStore));
+            }
             let job = Job {
                 step: None,
                 sql: match cut {
@@ -1109,6 +1118,27 @@ impl<'a> Run<'a> {
             Some(location) => Ok((self.local(location)?, self.owner(input))),
             None => Ok((self.handed(input, draft)?.path, Belongs::ToStore)),
         }
+    }
+
+    /// Writes the first rows of a CSV file as they are there. False if that is no text.
+    fn piece(&self, input: &Input, rows: u64, output: &Path) -> Result<bool, Failure> {
+        let whole = match self.project.data_location(input) {
+            Some(location) => self.local(location)?,
+            None => self.saved(input)?.path,
+        };
+        let heed = &mut |_| {
+            self.budget
+                .check()
+                .map_err(|why| io::Error::other(why.message))
+        };
+        let is_cut = piece::cut(&whole, output, rows, heed);
+        self.budget.check()?;
+        let name = &input.name;
+        let is_cut = is_cut.map_err(|error| format!("could not cut `{name}`: {error}"))?;
+        if is_cut {
+            self.budget.wrote(output)?;
+        }
+        Ok(is_cut)
     }
 
     /// Whose the data of a data node is.

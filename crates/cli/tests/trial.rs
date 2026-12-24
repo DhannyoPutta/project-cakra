@@ -272,3 +272,35 @@ fn it_ends_when_nobody_reads_any_more() {
     assert!(!screen.contains("panicked"), "{screen}");
     common::assert_no_process(demo.folder.path());
 }
+
+/// A real run hands over the file as it is, so a piece has to look like it.
+#[cfg(unix)]
+#[test]
+fn a_piece_of_a_csv_file_is_the_same_text() {
+    // `seen` keeps what it got each time.
+    let mut text = "\u{feff}zip;price;note\r\n".to_owned();
+    for row in 0..5_000 {
+        write!(text, "{row:05};1,50;\"two\r\nlines; \"\"{row}\"\"\"\r\n").expect("text");
+    }
+    let demo = Demo::new(
+        "[nodes.t]\ndata = \"t.csv\"\n\
+         [nodes.x]\nrun = [\"bash\", \"step.sh\", \"{t}\"]\ninputs = [\"t\"]\ngives = \"txt\"\n\
+         allow = [\"everything\"]\n",
+        &[("t.csv", &text)],
+    );
+    let seen = demo.folder.path().join("seen");
+    fs::create_dir(&seen).expect("create");
+    let step = format!(
+        "cat \"$1\" > \"{0}/$(ls {0} | wc -l)\"; echo ok\n",
+        seen.display()
+    );
+    demo.write("step.sh", &step);
+    let ended = attempt(&demo, "x");
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    // Each row is two lines, and the names are one.
+    for (place, rows) in [1_000, 4_000, 5_000].into_iter().enumerate() {
+        let lines = text.split_inclusive('\n').take(1 + 2 * rows);
+        let got = fs::read_to_string(seen.join(place.to_string())).expect("read");
+        assert!(got == lines.collect::<String>(), "{rows}: {got:.200}");
+    }
+}
