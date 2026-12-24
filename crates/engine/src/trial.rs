@@ -14,6 +14,7 @@ use crate::problem::Problem;
 use crate::project::{Input, Kind, Node, Project};
 use crate::recipe::Recipes;
 use crate::run::{Context, Failure, Run, Used, Why};
+use crate::turn::{self, Waited};
 
 /// So many rows come first, and then this many times more each time.
 const FIRST: u64 = 1_000;
@@ -65,8 +66,8 @@ pub struct Try {
     seen: f64,
     /// The limit that stopped it.
     pub stopped: Option<Over>,
-    /// Whether it did nothing for most of the time.
-    waited: bool,
+    /// Whether it did nothing for most of the time, and why.
+    waited: Waited,
 }
 
 /// What a run on all rows would be.
@@ -84,6 +85,11 @@ pub struct Estimate {
 pub enum Doubt {
     /// It waited for something for most of the time, and that is no work.
     Waited,
+    /// It did nothing for most of the time, but the computer was too busy to tell whether it
+    /// only waited for its turn.
+    Busy,
+    /// The same, on a system that does not say how busy it is.
+    Unseen,
     /// Too few of the runs came to an end in time.
     TooSlow,
     /// One of the runs was stopped, and nobody knows how much work was left.
@@ -228,13 +234,16 @@ impl<'a> Trial<'a> {
         };
         let measured = used.measured.into_inner().unwrap_or_default();
         let one = measured.first();
-        let took = one.and_then(|one| one.took).unwrap_or_default();
         let worked = one.and_then(|one| {
             let starting = one.starting.unwrap_or_default();
             Some(one.processor?.saturating_sub(starting))
         });
         let seen = preflight::weight(&measured, command.python.is_some());
-        let waited = took.saturating_sub(worked.unwrap_or(took)) > took / 2;
+        let last = used.last.into_inner().unwrap_or_default();
+        let took = last.map(|usage| usage.took).unwrap_or_default();
+        let waited = last
+            .zip(worked)
+            .map(|(usage, worked)| turn::waited(&usage, worked));
         Ok(Try {
             rows,
             took: match stopped {
@@ -244,7 +253,7 @@ impl<'a> Trial<'a> {
             weight: one.filter(|_| stopped.is_none()).map(|_| seen),
             seen,
             stopped,
-            waited: waited && took > Duration::from_secs(1),
+            waited: waited.unwrap_or(Waited::Little),
         })
     }
 }
@@ -287,7 +296,7 @@ fn estimate(tries: &[Try], all: u64) -> Estimate {
     let waited = tries
         .iter()
         .max_by_key(|one| one.rows)
-        .is_some_and(|one| one.waited);
+        .map_or(Waited::Little, |one| one.waited);
     let cut_off = || tries.iter().filter(|one| one.stopped.is_some());
     // More rows are at least as much work as fewer.
     let least = cut_off().map(|one| one.seen).fold(0.0, f64::max);
@@ -298,14 +307,17 @@ fn estimate(tries: &[Try], all: u64) -> Estimate {
         },
         growth,
         at_least: match waited {
-            true => Some(Doubt::Waited),
-            false => at_least,
+            Waited::ForSomething => Some(Doubt::Waited),
+            Waited::Busy => Some(Doubt::Busy),
+            Waited::Unseen => Some(Doubt::Unseen),
+            Waited::Little => at_least,
         },
     };
     let Some(&(rows, weight)) = known.last() else {
         return is(0.0, None, Some(Doubt::TooSlow));
     };
-    let power = power(&known).filter(|_| !waited);
+    // Its work grows in the same way, however long it had to wait for its turn.
+    let power = power(&known).filter(|_| matches!(waited, Waited::Little | Waited::Busy));
     let growth = power.and_then(|power| {
         let whole = power.round();
         ((power - whole).abs() <= NEAR).then_some(Growth {
@@ -374,7 +386,7 @@ mod tests {
             weight: Some(weight),
             seen: weight,
             stopped: None,
-            waited: false,
+            waited: Waited::Little,
         }
     }
 
@@ -496,9 +508,14 @@ mod tests {
         assert_eq!((same.growth, same.at_least), (None, Some(Doubt::Alike)));
         assert_eq!(same.amount.weight(), 7e9);
         let mut waiting = tries(all, 0.0, 1e6, 1.0);
-        waiting.last_mut().expect("a try").waited = true;
+        waiting.last_mut().expect("a try").waited = Waited::ForSomething;
         let found = estimate(&waiting, all);
         assert_eq!((found.growth, found.at_least), (None, Some(Doubt::Waited)));
+        // On a busy computer, its work still shows how it grows.
+        waiting.last_mut().expect("a try").waited = Waited::Busy;
+        let found = estimate(&waiting, all);
+        assert_eq!(found.growth.map(|growth| growth.power), Some(1));
+        assert_eq!(found.at_least, Some(Doubt::Busy));
         // All rows were tried.
         let whole = estimate(&tries(2_000, 0.0, 10.0, 1.0), 2_000);
         assert_eq!((whole.at_least, whole.amount.weight()), (None, 20_000.0));

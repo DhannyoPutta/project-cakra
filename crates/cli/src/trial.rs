@@ -116,6 +116,12 @@ fn attempt_with(folder: &Path, project: &Project, step: &str, store: &Store) -> 
     let why = match found.at_least {
         None => "",
         Some(Doubt::Waited) => "It mostly waited, for example for a website, and that is no work.",
+        Some(Doubt::Busy) => {
+            "This computer was too busy to tell whether it also waited for something, such as a website."
+        }
+        Some(Doubt::Unseen) => {
+            "It did nothing for most of the time, and this system does not say whether it waited for its turn."
+        }
         Some(Doubt::TooSlow) => "Too few of these runs came to an end in time to say more.",
         Some(Doubt::Stopped) => {
             "One of these runs was stopped, so nobody knows how much more it would be."

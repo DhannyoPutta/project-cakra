@@ -15,6 +15,7 @@ use crate::ledger::{Ended, Measurement};
 use crate::run::{Failure, Given, Run, SavedInput, Why};
 use crate::store::Saved;
 use crate::tally::{Tally, tally};
+use crate::turn;
 use crate::usage::Usage;
 
 /// The file in which a Python step notes that its own work begins now. It is in the
@@ -171,6 +172,9 @@ impl Run<'_> {
         else {
             return;
         };
+        if let Ok(mut last) = self.used.last.lock() {
+            *last = Some(usage);
+        }
         let results = result.ok().map(|saved| &saved.results);
         let results = || results.into_iter().flat_map(BTreeMap::values);
         let tables = results().filter(|result| result.kind.is_table());
@@ -194,7 +198,7 @@ impl Run<'_> {
             bytes_in: load.bytes,
             rows_out: came_out.map(|tables| tables.rows),
             bytes_out: sizes.sum(),
-            took: Some(usage.took),
+            took: Some(turn::without_turns(&usage)),
             processor: usage.processor,
             starting,
             memory: usage.memory,
@@ -216,7 +220,7 @@ mod tests {
         let usage = Usage {
             took: second,
             processor: Some(second),
-            memory: None,
+            ..Usage::default()
         };
         Spent::new(usage, Some(note))
     }
@@ -252,7 +256,7 @@ mod tests {
         let usage = |seconds| Usage {
             took: Duration::from_secs(seconds),
             processor: Some(Duration::from_secs(seconds)),
-            memory: None,
+            ..Usage::default()
         };
         for (text, all, free) in [
             ("999999 0", 60, 20),

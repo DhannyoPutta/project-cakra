@@ -7,6 +7,8 @@
 
 use std::time::{Duration, Instant};
 
+use crate::turn::Clock;
+
 pub(crate) use family::Family;
 
 /// How often to look. Between two looks, a step can go further than its limit.
@@ -24,6 +26,11 @@ pub(crate) struct Usage {
     pub processor: Option<Duration>,
     /// The most that was seen at one time.
     pub memory: Option<u64>,
+    /// How long it was ready to work, but others had the processors. Added up like
+    /// `processor`. Only Linux tells it.
+    pub queued: Option<Duration>,
+    /// How long all processors worked in the meantime, for any program, on average.
+    pub busy: Option<Duration>,
 }
 
 /// When to look for the first time. A shorter program is over before looking
@@ -42,6 +49,7 @@ pub(crate) struct Gauge<'a> {
     next: Option<Instant>,
     has_looked: bool,
     memory: Option<u64>,
+    clock: Clock,
     /// What the program itself worked, once it has ended.
     own: Option<Option<Duration>>,
 }
@@ -57,6 +65,7 @@ impl<'a> Gauge<'a> {
             next: is_wanted.then(|| started + FIRST_LOOK),
             has_looked: false,
             memory: None,
+            clock: Clock::start(),
             own: None,
         }
     }
@@ -101,6 +110,9 @@ impl<'a> Gauge<'a> {
                 true => self.memory,
                 false => self.family.most_memory(self.memory),
             },
+            // A quick program is over before anybody could care.
+            queued: self.has_looked.then(|| self.family.queued()).flatten(),
+            busy: self.clock.busy(),
         }
     }
 
@@ -110,6 +122,8 @@ impl<'a> Gauge<'a> {
             took: self.started.elapsed(),
             processor: self.family.worked(None),
             memory: self.family.most_memory(self.memory),
+            queued: self.family.queued(),
+            busy: self.clock.busy(),
         }
     }
 }
@@ -139,6 +153,9 @@ mod family {
         /// What those worked whose parent is gone, by number and start. Nobody
         /// else remembers it when they end.
         orphans: RefCell<BTreeMap<(u32, u64), u64>>,
+        /// How long each thread waited for its turn so far, in nanoseconds, by the number
+        /// and start of its process and its own number. Nobody remembers that either.
+        turns: RefCell<BTreeMap<(u32, u64, u32), u64>>,
     }
 
     struct Process {
@@ -164,6 +181,7 @@ mod family {
             Self {
                 groups: group.numbers(),
                 orphans: RefCell::default(),
+                turns: RefCell::default(),
             }
         }
 
@@ -222,9 +240,35 @@ mod family {
             Some(Duration::from_millis(ticks * 1000 / TICKS))
         }
 
-        /// The larger one of `before` and now. Also remembers who has no parent.
+        /// How long all of it waited for a turn on a processor. What came and went
+        /// between two looks is missing.
+        pub fn queued(&self) -> Option<Duration> {
+            self.note_turns(&self.members());
+            let turns = self.turns.borrow();
+            let all = turns
+                .values()
+                .fold(0, |all: u64, one| all.saturating_add(*one));
+            (!turns.is_empty()).then(|| Duration::from_nanos(all))
+        }
+
+        fn note_turns(&self, members: &[Process]) {
+            let mut turns = self.turns.borrow_mut();
+            for process in members {
+                let threads = fs::read_dir(format!("/proc/{}/task", process.id));
+                for thread in threads.into_iter().flatten().flatten() {
+                    let number = || thread.file_name().to_str()?.parse().ok();
+                    if let (Some(number), Some(waited)) = (number(), turn(&thread.path())) {
+                        turns.insert((process.id, process.started, number), waited);
+                    }
+                }
+            }
+        }
+
+        /// The larger one of `before` and now. Also remembers who has no parent, and how
+        /// long each waited for its turn.
         pub fn most_memory(&self, before: Option<u64>) -> Option<u64> {
             let members = self.members();
+            self.note_turns(&members);
             let ids: BTreeSet<u32> = members.iter().map(|process| process.id).collect();
             for process in &members {
                 let is_ours = self.groups.contains(&process.id);
@@ -312,6 +356,12 @@ mod family {
         }
     }
 
+    /// The second number: the first is the time that it worked. Not every Linux has this.
+    fn turn(thread: &Path) -> Option<u64> {
+        let text = fs::read_to_string(thread.join("schedstat")).ok()?;
+        text.split_whitespace().nth(1)?.parse().ok()
+    }
+
     fn process(id: u32) -> Option<Process> {
         let text = fs::read_to_string(format!("/proc/{id}/stat")).ok()?;
         // The name of a program can contain anything, also brackets.
@@ -367,6 +417,7 @@ mod family {
             let nobody = Family {
                 groups: Vec::new(),
                 orphans: RefCell::default(),
+                turns: RefCell::default(),
             };
             assert_eq!(nobody.worked(None), None);
             assert_eq!(nobody.most_memory(None), None);
@@ -435,6 +486,11 @@ mod family {
                 .filter_map(footprint)
                 .reduce(|one, other| one + other);
             before.max(now)
+        }
+
+        #[expect(clippy::unused_self, reason = "other systems need it")]
+        pub fn queued(&self) -> Option<Duration> {
+            None
         }
 
         /// The program can have a group of its own, or be in the first one.
@@ -577,6 +633,11 @@ mod family {
             Some(found.peak_job_memory as u64)
         }
 
+        #[expect(clippy::unused_self, reason = "other systems need it")]
+        pub fn queued(&self) -> Option<Duration> {
+            None
+        }
+
         /// A job remembers everything until the end.
         #[expect(clippy::unused_self, reason = "other systems need it")]
         pub fn ended(&self, _: u32) -> Option<Option<Duration>> {
@@ -657,6 +718,10 @@ mod family {
         }
 
         pub fn most_memory(&self, _: Option<u64>) -> Option<u64> {
+            None
+        }
+
+        pub fn queued(&self) -> Option<Duration> {
             None
         }
 

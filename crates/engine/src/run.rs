@@ -36,6 +36,7 @@ use crate::recipe::{self, Data, Recipe, Recipes};
 use crate::store::{Draft, RESULTS, Saved, SavedResult, Store};
 use crate::trial::Cut;
 use crate::undeclared::{self, Advice};
+use crate::usage::Usage;
 
 /// Something that can run SQL. Several steps may use it at the same time.
 pub trait Engine: Sync {
@@ -296,6 +297,8 @@ pub struct Used {
     pub(crate) per_gb: Option<Duration>,
     /// One for each time that a program ran.
     pub(crate) measured: Mutex<Vec<Measurement>>,
+    /// What the last one of them used, with what the ledger does not keep.
+    pub(crate) last: Mutex<Option<Usage>>,
     /// Only if a step with `for_each` was stopped halfway.
     pub(crate) files: OnceLock<Files>,
 }

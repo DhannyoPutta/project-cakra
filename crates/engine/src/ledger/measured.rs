@@ -42,8 +42,9 @@ pub struct Measurement {
     pub bytes_in: Option<u64>,
     pub rows_out: Option<u64>,
     pub bytes_out: Option<u64>,
-    /// From start to end, without installing packages. Much more than
-    /// `processor` if it mostly waited.
+    /// From start to end, without installing packages and without waiting for a turn on
+    /// the processor, as far as the system tells that. Much more than `processor` if it
+    /// mostly waited for something else.
     pub took: Option<Duration>,
     /// What all its processes worked, added up.
     pub processor: Option<Duration>,
