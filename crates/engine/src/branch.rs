@@ -24,7 +24,7 @@ use crate::problem::Problem;
 use crate::project::{self, Kind, Project, Reuse};
 use crate::python::{LOCK_FILE, PROJECT_FILE};
 use crate::recipe::{self, Data};
-use crate::store::{ROOT, Store, if_exists, refuse_link};
+use crate::store::{self, ROOT, Store, if_exists, refuse_link};
 
 /// Raise this when the folder of a branch looks different.
 const VERSION: u32 = 1;
@@ -122,6 +122,40 @@ impl Branch {
                 "the branch `{name}` was made by another version of Cakrawala; delete it and start a new one"
             )),
         }
+    }
+
+    /// The names of all branches of a project, sorted.
+    pub fn names(project_folder: &Path) -> io::Result<Vec<String>> {
+        let own = all_own(&std::path::absolute(project_folder)?.join(ROOT))?;
+        let name = |own: &PathBuf| Some(own.parent()?.file_name()?.to_str()?.to_owned());
+        let mut names: Vec<String> = own.iter().filter_map(name).collect();
+        names.retain(|name| check_name(name).is_ok());
+        names.sort();
+        Ok(names)
+    }
+
+    /// Deletes a branch with everything that was changed in it, also one of another
+    /// version. Its results stay where they are, until someone clears the project.
+    pub fn delete(project_folder: &Path, name: &str) -> Result<(), String> {
+        check_name(name)?;
+        let problem = |error: io::Error| format!("could not delete the branch `{name}`: {error}");
+        let branch = Self::at(project_folder, name).map_err(problem)?;
+        let root = branch.project.join(ROOT);
+        // Not through a link: what is behind it is no branch.
+        for folder in [&root, &root.join(BRANCHES), &branch.folder] {
+            if if_exists(refuse_link(folder)).map_err(problem)?.is_none() {
+                return Err(format!("there is no branch `{name}`"));
+            }
+        }
+        let store = Store::new(&branch.project);
+        let _alone = store.alone().map_err(problem)?.ok_or_else(|| {
+            format!("could not delete the branch `{name}`, because this project is running or being cleared right now; try again after that")
+        })?;
+        // It goes away completely or not at all: the folder is moved first.
+        let draft = store.draft().map_err(problem)?;
+        let old = draft.file("branch");
+        fs::rename(&branch.folder, &old).map_err(problem)?;
+        store::remove(&old).map_err(problem)
     }
 
     fn at(project_folder: &Path, name: &str) -> io::Result<Self> {

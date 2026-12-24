@@ -482,6 +482,72 @@ fn a_branch_of_a_newer_cakrawala_is_left_alone() {
 }
 
 #[test]
+fn a_deleted_branch_is_gone_and_nothing_else_is() {
+    let demo = demo();
+    run_project(&demo);
+    let folder = demo.folder.path();
+    let none: [&str; 0] = [];
+    assert_eq!(Branch::names(folder).expect("read"), none);
+    let branch = start(&demo, "faster");
+    let other = start(&demo, "other");
+    assert_eq!(Branch::names(folder).expect("read"), ["faster", "other"]);
+    let (project, kept) = (seen(&demo), files(other.folder()));
+    edit(branch.folder(), "nodes/long.sql", "SELECT", "SELECT ");
+
+    // Whoever works in any part of the project has to finish first.
+    let in_use = other.store().in_use().expect("lock").expect("free");
+    let refused = Branch::delete(folder, "faster").expect_err("in use");
+    assert!(refused.contains("try again"), "{refused}");
+    assert!(branch.load().is_ok());
+    drop(in_use);
+
+    Branch::delete(folder, "faster").expect("deleted");
+    assert_eq!(Branch::names(folder).expect("read"), ["other"]);
+    assert!(!branch.folder().exists());
+    assert_eq!((seen(&demo), files(other.folder())), (project, kept));
+    let drafts = fs::read_dir(folder.join(".cakrawala/drafts"));
+    assert_eq!(drafts.expect("folder").count(), 0);
+
+    let again = Branch::delete(folder, "faster").expect_err("gone");
+    assert_eq!(again, "there is no branch `faster`");
+    for name in ["", ".", "..", "../branches", "other/nodes", "Other"] {
+        assert!(Branch::delete(folder, name).is_err(), "{name:?}");
+    }
+    assert!(other.load().is_ok());
+    // The name is free again.
+    start(&demo, "faster");
+}
+
+/// The advice for one that this version cannot open is to delete it.
+#[test]
+fn a_branch_of_another_version_can_be_deleted() {
+    let demo = demo();
+    let branch = start(&demo, "faster");
+    let mark = branch.folder().join(".cakrawala/branch.json");
+    fs::write(mark, "{\"version\":2}").expect("write");
+    Branch::delete(demo.folder.path(), "faster").expect("deleted");
+    assert!(!branch.folder().exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn deleting_a_branch_does_not_follow_links() {
+    use std::os::unix::fs::symlink;
+    let demo = demo();
+    let branch = start(&demo, "faster");
+    let outside = demo.home.path().join("outside");
+    fs::create_dir(&outside).expect("folder");
+    fs::write(outside.join("mine"), "x").expect("write");
+    symlink(&outside, branch.folder().join("link")).expect("link");
+    let branches = demo.folder.path().join(".cakrawala/branches");
+    symlink(&outside, branches.join("other")).expect("link");
+
+    assert!(Branch::delete(demo.folder.path(), "other").is_err());
+    Branch::delete(demo.folder.path(), "faster").expect("deleted");
+    assert!(outside.join("mine").exists());
+}
+
+#[test]
 fn files_of_a_branch_stay_inside() {
     let demo = demo();
     let branch = start(&demo, "faster");
