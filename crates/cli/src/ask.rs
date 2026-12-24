@@ -155,11 +155,18 @@ pub fn ask(question: &str) -> bool {
 
 /// Reads one answer. Everything but a clear yes is a no.
 pub fn yes() -> bool {
+    matches!(&answer()[..], "y" | "yes")
+}
+
+/// In small letters. Nothing if it cannot be read.
+pub fn answer() -> String {
     let mut answer = String::new();
     let read = io::stdin().read_line(&mut answer);
-    let is_yes = matches!(&answer.trim().to_lowercase()[..], "y" | "yes");
     eprintln!();
-    read.is_ok() && is_yes
+    match read {
+        Ok(_) => answer.trim().to_lowercase(),
+        Err(_) => String::new(),
+    }
 }
 
 /// The server and user in the words about a database.

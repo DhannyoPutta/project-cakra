@@ -165,7 +165,7 @@ fn of_program(program: &Program) -> String {
 }
 
 /// Each file with its changes. `why` goes next to the name.
-fn of_changes(changes: &[Change], why: &str) -> String {
+pub fn of_changes(changes: &[Change], why: &str) -> String {
     let mut text = String::new();
     for Change { name, before, now } in changes {
         text += &format!("\n  {name}");

@@ -308,7 +308,7 @@ fn open(options: &Options, project: &Project, wallet: &Wallet) -> Result<String,
 
 /// Claude Code says so to whatever it starts. That stops an agent that means well, and
 /// no other one.
-fn is_from_an_agent() -> bool {
+pub fn is_from_an_agent() -> bool {
     std::env::var_os("CLAUDE_CODE_CHILD_SESSION").is_some_and(|value| !value.is_empty())
 }
 

@@ -7,6 +7,7 @@ mod heavy;
 mod mcp;
 mod preflight;
 mod progress;
+mod proposal;
 mod run;
 mod show;
 mod status;
@@ -108,6 +109,14 @@ enum Command {
     },
     /// Say how much an AI agent may run in a project, and see what it did with that
     Wallet(wallet::Options),
+    /// See what an AI agent proposes to change in a project, and take it or not
+    Proposal {
+        /// The one to look at. Without a name, all are listed
+        name: Option<String>,
+        /// The folder that contains cakrawala.toml
+        #[arg(default_value = ".")]
+        folder: PathBuf,
+    },
     /// Let an AI agent work in a project, inside of what its wallet allows
     ///
     /// An agent program starts this itself and speaks the Model Context Protocol (MCP)
@@ -166,6 +175,13 @@ fn main() -> ExitCode {
             with(&folder, |project| trial::attempt(&folder, project, &step))
         }
         Command::Wallet(options) => wallet::main(&options),
+        Command::Proposal { name, folder } => with(&folder, |project| {
+            let done = match name {
+                Some(name) => proposal::show(&folder, project, &name),
+                None => proposal::all(&folder, project),
+            };
+            done.map(|text| println!("{text}"))
+        }),
         Command::Check { folder } => check(&folder),
         Command::Mcp { folder, no_rows } => return mcp::main(&folder, !no_rows),
         Command::Doctor => doctor(),
