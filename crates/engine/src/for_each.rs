@@ -12,7 +12,7 @@ use std::thread;
 use crate::command::{Command, TABLE_FORMATS, Type};
 use crate::files::{self, Belongs, Look, Tree};
 use crate::limits::Limits;
-use crate::measure::Spent;
+use crate::measure::{Load, Spent};
 use crate::program;
 use crate::project::{Input, Node, Project};
 use crate::recipe::{self, Data, Key, Recipe};
@@ -160,8 +160,9 @@ impl Run<'_> {
                     Ok(Some(saved)) => Ok(saved),
                     Ok(None) => {
                         let spent = OnceLock::new();
-                        let one = self.one(command, input, item, &given, &shared, &saved, &spent);
                         let load = load.with_file(&item.look);
+                        let one =
+                            self.one(command, input, item, &given, &shared, &saved, load, &spent);
                         let file = Some(item.recipe.key().to_string());
                         self.note(file, load, spent, &command.gives, one.as_ref());
                         one
@@ -416,6 +417,7 @@ impl Run<'_> {
         given: &Given,
         shared: &[Shared],
         saved: &[SavedInput<'_>],
+        load: Load,
         spent: &OnceLock<Spent>,
     ) -> Result<Saved, Failure> {
         let mut given = given.clone();
@@ -428,7 +430,7 @@ impl Run<'_> {
             given.stdin = Some(item.path.clone());
         }
         let draft = self.draft()?;
-        let ended = self.command(command, given, saved, &draft, spent);
+        let ended = self.command(command, given, saved, &draft, load, spent);
         let _ = std::fs::rename(draft.file("log"), &item.log);
         ended?;
 

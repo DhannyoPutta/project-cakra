@@ -12,6 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::command::Type;
 use crate::files::{self, Look};
 use crate::ledger::{Ended, Measurement};
+use crate::preflight;
 use crate::run::{Failure, Given, Run, SavedInput, Why};
 use crate::store::Saved;
 use crate::tally::{Tally, tally};
@@ -98,6 +99,48 @@ impl Spent {
                 around.min(all).min(MOST_STARTING)
             }),
         }
+    }
+}
+
+/// What one run of a program did up to now, in the same way as at its end.
+pub(crate) struct SoFar<'a> {
+    load: Load,
+    per_gb: Duration,
+    /// The note of a Python step.
+    began: Option<&'a Path>,
+}
+
+impl<'a> SoFar<'a> {
+    pub fn new(load: Load, per_gb: Duration, began: Option<&'a Path>) -> Self {
+        Self {
+            load,
+            per_gb,
+            began,
+        }
+    }
+
+    /// Like `preflight::weight` at the end, and never more than that will be.
+    pub fn weight(&self, processor: Option<Duration>) -> f64 {
+        let note = self.began.and_then(read);
+        // Ending Python can still take as long as starting it.
+        let around = |note: Note| note.before.saturating_mul(2).min(MOST_STARTING);
+        let starting = processor.and_then(|all| Some(around(note?).min(all)));
+        let measured = Measurement {
+            file: None,
+            ended: Ended::Stopped,
+            rows_in: self.load.tables.map(|tables| tables.rows),
+            values_in: self.load.tables.map(|tables| tables.values),
+            bytes_in: self.load.bytes,
+            rows_out: None,
+            bytes_out: None,
+            took: None,
+            processor,
+            starting,
+            memory: None,
+            expected: None,
+            per_gb: self.per_gb,
+        };
+        preflight::weight(&[measured], self.began.is_some())
     }
 }
 
@@ -205,6 +248,7 @@ impl Run<'_> {
             expected: None,
             per_gb,
         };
+        self.budget.has_done(&measurement);
         if let Ok(mut all) = self.used.measured.lock() {
             all.push(measurement);
         }
@@ -223,6 +267,32 @@ mod tests {
             ..Usage::default()
         };
         Spent::new(usage, Some(note))
+    }
+
+    /// Otherwise a step would pay more than it would have at its end.
+    #[test]
+    fn what_is_counted_on_the_way_is_never_more_than_at_the_end() {
+        let folder = tempfile::tempdir().expect("folder");
+        let note = folder.path().join("began");
+        let load = Load {
+            tables: None,
+            bytes: Some(5_000_000_000),
+        };
+        let second = Duration::from_secs(1);
+        let so_far = |began, seconds| {
+            let all = Some(Duration::from_secs(seconds));
+            SoFar::new(load, second, began).weight(all) / 1e9
+        };
+        assert!((so_far(None, 3) - 8.0).abs() < 1e-6, "all of it is its own");
+        // It has not begun, and loading can take that long.
+        assert!((so_far(Some(&note), 3) - 5.0).abs() < 1e-6);
+        assert!((so_far(Some(&note), 23) - 8.0).abs() < 1e-6);
+        // Ending it can take as long as starting it did.
+        std::fs::write(&note, "2 0").expect("write");
+        assert!((so_far(Some(&note), 3) - 5.0).abs() < 1e-6);
+        assert!((so_far(Some(&note), 30) - 31.0).abs() < 1e-6);
+        std::fs::write(&note, "999999 0").expect("write");
+        assert!((so_far(Some(&note), 30) - 15.0).abs() < 1e-6);
     }
 
     /// The code of the step can write anything there.

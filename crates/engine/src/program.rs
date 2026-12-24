@@ -14,6 +14,7 @@ use process_wrap::std::{ChildWrapper, CommandWrap};
 
 use crate::budget::Budget;
 use crate::hide::Secrets;
+use crate::measure::SoFar;
 use crate::minder::Group;
 use crate::progress::{Eyes, Watch};
 use crate::run::Failure;
@@ -120,6 +121,8 @@ pub struct Program<'a> {
     pub watched: Option<Watched<'a>>,
     /// Where to note what it used, also if it fails or is stopped.
     pub usage: Option<&'a OnceLock<Usage>>,
+    /// Turns what it worked so far into a weight, for who counts that.
+    pub so_far: Option<SoFar<'a>>,
 }
 
 pub struct Watched<'a> {
@@ -200,7 +203,7 @@ impl Program<'_> {
         let program = child.id();
         group.started(program);
         let family = Family::new(&group, &*child);
-        let mut meter = budget.meter(&family, places.collect());
+        let mut meter = budget.meter(&family, places.collect(), self.so_far.as_ref());
         let mut gauge = Gauge::new(&family, program, self.usage.is_some());
         let ended = wait(&mut *child, budget, &mut gauge, &mut || {
             if let Some(eyes) = &mut eyes {

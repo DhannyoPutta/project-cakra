@@ -244,7 +244,7 @@ pub(super) fn no_wallet(agent: &Agent, refused: &Refused) -> Answer {
         Refused::Ended => user("the last day of the wallet is over"),
         Refused::Damaged => user("the wallet is damaged"),
         Refused::Newer => user("the wallet was made by a newer Cakrawala"),
-        Refused::NoTime | Refused::NoData { .. } => Map::new()
+        Refused::NoTime | Refused::DataUsedUp | Refused::NoData { .. } => Map::new()
             .with("refused", said("the time in the wallet is used up"))
             .with(
                 "do",

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use crate::turn::Clock;
 
-pub(crate) use family::Family;
+pub(crate) use family::{Family, worked_by};
 
 /// How often to look. Between two looks, a step can go further than its limit.
 pub(crate) const LOOK_AT_DISK: Duration = Duration::from_millis(250);
@@ -135,6 +135,7 @@ mod family {
     use std::fs;
     use std::os::unix::fs::MetadataExt;
     use std::path::Path;
+    use std::process::Child;
     use std::time::Duration;
 
     use nix::libc;
@@ -362,6 +363,14 @@ mod family {
         text.split_whitespace().nth(1)?.parse().ok()
     }
 
+    /// What one process of ours worked so far, in steps of 10 ms. Also answers for one
+    /// that has ended, until somebody asks how.
+    pub fn worked_by(child: &Child) -> Option<Duration> {
+        Some(Duration::from_millis(
+            process(child.id())?.worked * 1000 / TICKS,
+        ))
+    }
+
     fn process(id: u32) -> Option<Process> {
         let text = fs::read_to_string(format!("/proc/{id}/stat")).ok()?;
         // The name of a program can contain anything, also brackets.
@@ -431,6 +440,7 @@ mod family {
 #[cfg(target_os = "macos")]
 mod family {
     use std::path::Path;
+    use std::process::Child;
     use std::time::Duration;
 
     use nix::libc;
@@ -565,6 +575,11 @@ mod family {
         Some(Duration::from_nanos(u64::try_from(nanos).ok()?))
     }
 
+    /// What one process of ours worked so far.
+    pub fn worked_by(child: &Child) -> Option<Duration> {
+        worked(child.id().cast_signed())
+    }
+
     /// Also answers for one that has ended, until somebody asks how it ended.
     #[expect(unsafe_code, reason = "Rust has no way to ask macOS for this")]
     fn ask(id: libc::pid_t) -> Option<libc::rusage_info_v1> {
@@ -582,14 +597,17 @@ mod family {
     use std::any::Any;
     use std::os::windows::io::{AsHandle, AsRawHandle};
     use std::path::Path;
+    use std::process::Child;
     use std::time::Duration;
 
     use process_wrap::std::{ChildWrapper, JobObjectChild, JobObjectHandle};
+    use windows_sys::Win32::Foundation::FILETIME;
     use windows_sys::Win32::System::JobObjects::{
         JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_BASIC_LIMIT_INFORMATION,
         JOBOBJECTINFOCLASS, JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
         QueryInformationJobObject,
     };
+    use windows_sys::Win32::System::Threading::GetProcessTimes;
 
     use crate::minder::Group;
 
@@ -687,12 +705,37 @@ mod family {
         #[expect(clippy::unused_self, reason = "other systems need it")]
         pub fn end(&self) {}
     }
+
+    /// What one process of ours worked so far. It has no job, so Windows is asked about
+    /// the process itself. Nobody could try this one yet.
+    #[expect(unsafe_code, reason = "Rust has no way to ask Windows for this")]
+    pub fn worked_by(child: &Child) -> Option<Duration> {
+        let mut times = [FILETIME::default(); 4];
+        let [began, ended, system, user] = &mut times;
+        // SAFETY: the process stays open during the call, and Windows fills in the four
+        // times, which live longer than it.
+        let went_well = unsafe {
+            GetProcessTimes(
+                child.as_raw_handle(),
+                &raw mut *began,
+                &raw mut *ended,
+                &raw mut *system,
+                &raw mut *user,
+            )
+        };
+        // In units of 100 ns.
+        let units =
+            |time: FILETIME| u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime);
+        let all = units(times[2]).checked_add(units(times[3]))?;
+        (went_well != 0).then_some(Duration::from_nanos(all.checked_mul(100)?))
+    }
 }
 
 /// Nothing is known about other systems, so a limit for memory is refused there.
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 mod family {
     use std::path::Path;
+    use std::process::Child;
     use std::time::Duration;
 
     use process_wrap::std::ChildWrapper;
@@ -738,5 +781,9 @@ mod family {
         }
 
         pub fn end(&self) {}
+    }
+
+    pub fn worked_by(_: &Child) -> Option<Duration> {
+        None
     }
 }

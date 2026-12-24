@@ -21,7 +21,7 @@ mod remote;
 
 pub use learned::Lessons;
 use learned::Past;
-pub(crate) use learned::weight;
+pub(crate) use learned::{weight, work};
 
 /// Why nobody can say yet how heavy a step is.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]

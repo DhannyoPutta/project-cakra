@@ -84,9 +84,8 @@ impl Ran {
         };
         let worked = all.saturating_sub(starting);
         let took = one.took.unwrap_or_default();
-        let per_gb = one.per_gb.as_secs_f64().max(1e-6);
         Some(Self {
-            work: worked.as_secs_f64() / per_gb * 1e9,
+            work: work(worked, one.per_gb),
             worked: worked.as_secs_f64(),
             waited: took.saturating_sub(worked + MOMENT).as_secs_f64(),
             rows: one.rows_in.map(|rows| rows as f64),
@@ -119,6 +118,12 @@ impl Ran {
             extra: 0.0,
         }
     }
+}
+
+/// Turns the time that a processor worked into the bytes that would take as long to go
+/// through.
+pub(crate) fn work(worked: Duration, per_gb: Duration) -> f64 {
+    worked.as_secs_f64() / per_gb.as_secs_f64().max(1e-6) * 1e9
 }
 
 /// How heavy a run of a program turned out, like `Amount::weight`. For a step with

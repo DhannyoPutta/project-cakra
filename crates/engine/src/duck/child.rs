@@ -13,13 +13,14 @@ use std::time::{Duration, Instant};
 use serde::de::DeserializeOwned;
 
 use super::{Answer, Line, Reply, Request, Start, TOO_LONG, Wanted, Weighed};
+use crate::budget::after;
 use crate::complexity::Work;
 use crate::computer;
 use crate::disk::Scale;
 use crate::limits::{Limit, Over};
 use crate::minder;
-use crate::run::{Engine, Failure, Job, Step, Why};
-use crate::usage::LOOK_AT_DISK;
+use crate::run::{Engine, Failure, Job, Step, Why, Worked};
+use crate::usage::{LOOK_AT_DISK, LOOK_AT_MEMORY, worked_by};
 
 /// The only environment variables a worker gets, so passwords and tokens that
 /// happen to be set stay out of it.
@@ -78,7 +79,17 @@ impl Duck {
         stop: &AtomicBool,
         tell: &mut dyn FnMut(usize, Reply),
     ) -> Failure {
-        self.hear(request, stop, &mut |line| {
+        self.ask_and_count(request, stop, None, tell)
+    }
+
+    fn ask_and_count(
+        &self,
+        request: &Request,
+        stop: &AtomicBool,
+        worked: Option<&Worked<'_>>,
+        tell: &mut dyn FnMut(usize, Reply),
+    ) -> Failure {
+        self.hear(request, stop, worked, &mut |line| {
             if let Line::Ended(Answer { job, reply }) = line {
                 tell(job, reply);
             }
@@ -86,12 +97,18 @@ impl Duck {
     }
 
     /// The same, and also says when each job begins.
-    fn hear(&self, request: &Request, stop: &AtomicBool, tell: &mut dyn FnMut(Line)) -> Failure {
+    fn hear(
+        &self,
+        request: &Request,
+        stop: &AtomicBool,
+        worked: Option<&Worked<'_>>,
+        tell: &mut dyn FnMut(Line),
+    ) -> Failure {
         let mut child = match self.start(request.uses_network()) {
             Ok(child) => child,
             Err(error) => return Failure::new(format!("could not start DuckDB: {error}")),
         };
-        let finished = talk(&mut child, request, stop, tell);
+        let finished = talk(&mut child, request, stop, worked, tell);
         // Does nothing if the worker has already ended.
         let _ = child.kill();
         let _ = child.wait();
@@ -121,9 +138,15 @@ impl Duck {
     }
 
     /// With the time that is left after an attempt that took this long.
-    fn run_again(&self, job: &Job, used: Duration, stop: &AtomicBool) -> Result<(), Failure> {
+    fn run_again(
+        &self,
+        job: &Job,
+        used: Duration,
+        stop: &AtomicBool,
+        worked: Option<&Worked<'_>>,
+    ) -> Result<(), Failure> {
         let Some(limit) = job.limits.time else {
-            return self.run(job, stop);
+            return self.alone(job, stop, worked);
         };
         // People know the whole limit, and not what was left of it.
         let over = Failure::over(Over::Time(limit));
@@ -133,10 +156,84 @@ impl Duck {
         }
         let mut job = job.clone();
         job.limits.time = Some(Limit { most, ..limit });
-        self.run(&job, stop).map_err(|failure| match failure.why {
-            Why::Over(Over::Time(_)) => over,
-            _ => failure,
-        })
+        self.alone(&job, stop, worked)
+            .map_err(|failure| match failure.why {
+                Why::Over(Over::Time(_)) => over,
+                _ => failure,
+            })
+    }
+
+    fn alone(
+        &self,
+        job: &Job,
+        stop: &AtomicBool,
+        worked: Option<&Worked<'_>>,
+    ) -> Result<(), Failure> {
+        let mut result = None;
+        let request = Request::Run(vec![job.clone()]);
+        let ended = self.ask_and_count(&request, stop, worked, &mut |_, reply| {
+            // One that was ended by us can still have sent another answer.
+            result.get_or_insert(reply.map(|_| ()));
+        });
+        result.unwrap_or(Err(ended))?;
+        // It can grow fast between the last look and the end.
+        match too_large(job) {
+            Some(over) => Err(Failure::over(over)),
+            None => Ok(()),
+        }
+    }
+
+    fn together(
+        &self,
+        jobs: &[Job],
+        stop: &AtomicBool,
+        worked: Option<&Worked<'_>>,
+        done: &mut dyn FnMut(usize, Result<(), Failure>),
+    ) {
+        let mut left: BTreeSet<usize> = (0..jobs.len()).collect();
+        let mut started: BTreeMap<usize, Instant> = BTreeMap::new();
+        let mut used: BTreeMap<usize, Duration> = BTreeMap::new();
+        self.hear(
+            &Request::Run(jobs.to_vec()),
+            stop,
+            worked,
+            &mut |line| match line {
+                Line::Started(job) => {
+                    started.insert(job, Instant::now());
+                }
+                Line::Ended(Answer { job, reply }) => {
+                    if reply.as_ref().is_err_and(can_come_from_others) {
+                        used.extend(started.remove(&job).map(|start| (job, start.elapsed())));
+                    } else if left.remove(&job) {
+                        done(job, reply.map(|_| ()));
+                    }
+                }
+            },
+        );
+        // These were still running when the process ended.
+        used.extend(started.iter().map(|(job, start)| (*job, start.elapsed())));
+        // Company must not make a job fail, so these get another chance. It is not
+        // a reason to go further than the limit either.
+        for index in left {
+            let job = &jobs[index];
+            let used = used.get(&index).copied().unwrap_or_default();
+            let result = match stop.load(Ordering::Relaxed) {
+                true => Err(Failure::stopped()),
+                false => match forget(job) {
+                    Ok(()) => {
+                        // There, it is the first one.
+                        let own = |_: &[usize], more: Duration| {
+                            if let Some(worked) = worked {
+                                worked(&[index], more);
+                            }
+                        };
+                        self.run_again(job, used, stop, worked.is_some().then_some(&own as _))
+                    }
+                    Err(error) => Err(Failure::new(format!("could not start again: {error}"))),
+                },
+            };
+            done(index, result);
+        }
     }
 
     /// Reads the first rows of a table, and nothing else.
@@ -203,18 +300,7 @@ fn read_answer<T: DeserializeOwned>(reply: Reply) -> Result<T, Failure> {
 
 impl Engine for Duck {
     fn run(&self, job: &Job, stop: &AtomicBool) -> Result<(), Failure> {
-        let mut result = None;
-        let request = Request::Run(vec![job.clone()]);
-        let ended = self.ask(&request, stop, &mut |_, reply| {
-            // One that was ended by us can still have sent another answer.
-            result.get_or_insert(reply.map(|_| ()));
-        });
-        result.unwrap_or(Err(ended))?;
-        // It can grow fast between the last look and the end.
-        match too_large(job) {
-            Some(over) => Err(Failure::over(over)),
-            None => Ok(()),
-        }
+        self.alone(job, stop, None)
     }
 
     fn run_together(
@@ -223,36 +309,19 @@ impl Engine for Duck {
         stop: &AtomicBool,
         done: &mut dyn FnMut(usize, Result<(), Failure>),
     ) {
-        let mut left: BTreeSet<usize> = (0..jobs.len()).collect();
-        let mut started: BTreeMap<usize, Instant> = BTreeMap::new();
-        let mut used: BTreeMap<usize, Duration> = BTreeMap::new();
-        self.hear(&Request::Run(jobs.to_vec()), stop, &mut |line| match line {
-            Line::Started(job) => {
-                started.insert(job, Instant::now());
-            }
-            Line::Ended(Answer { job, reply }) => {
-                if reply.as_ref().is_err_and(can_come_from_others) {
-                    used.extend(started.remove(&job).map(|start| (job, start.elapsed())));
-                } else if left.remove(&job) {
-                    done(job, reply.map(|_| ()));
-                }
-            }
-        });
-        // These were still running when the process ended.
-        used.extend(started.iter().map(|(job, start)| (*job, start.elapsed())));
-        // Company must not make a job fail, so these get another chance. It is not
-        // a reason to go further than the limit either.
-        for index in left {
-            let job = &jobs[index];
-            let used = used.get(&index).copied().unwrap_or_default();
-            let result = match stop.load(Ordering::Relaxed) {
-                true => Err(Failure::stopped()),
-                false => match forget(job) {
-                    Ok(()) => self.run_again(job, used, stop),
-                    Err(error) => Err(Failure::new(format!("could not start again: {error}"))),
-                },
-            };
-            done(index, result);
+        self.together(jobs, stop, None, done);
+    }
+
+    fn run_and_count(
+        &self,
+        jobs: &[Job],
+        stop: &AtomicBool,
+        worked: &Worked<'_>,
+        done: &mut dyn FnMut(usize, Result<(), Failure>),
+    ) {
+        match jobs {
+            [job] => done(0, self.alone(job, stop, Some(worked))),
+            jobs => self.together(jobs, stop, Some(worked), done),
         }
     }
 
@@ -326,6 +395,13 @@ struct Running<'a> {
 }
 
 impl<'a> Running<'a> {
+    /// Their places.
+    fn places(&self) -> Vec<usize> {
+        let started = self.started.iter().enumerate();
+        let running = started.filter_map(|(job, started)| started.is_some().then_some(job));
+        running.collect()
+    }
+
     fn new(request: &'a Request) -> Self {
         let jobs = match request {
             Request::Run(jobs) => &jobs[..],
@@ -368,11 +444,43 @@ impl<'a> Running<'a> {
     }
 }
 
+/// Tells how much a worker did since it began with its first job. Starting DuckDB is no
+/// work of a step.
+struct Clock<'a> {
+    worked: &'a Worked<'a>,
+    /// How long it had worked when that was told.
+    told: Option<Duration>,
+    next: Instant,
+}
+
+impl Clock<'_> {
+    fn look(&mut self, child: &Child, running: &Running<'_>) {
+        let started = Instant::now();
+        let Some(all) = worked_by(child) else {
+            return;
+        };
+        let more = all.saturating_sub(self.told.unwrap_or(all));
+        self.told = Some(all);
+        let running = running.places();
+        if !more.is_zero() && !running.is_empty() {
+            (self.worked)(&running, more);
+        }
+        self.next = after(started, LOOK_AT_MEMORY);
+    }
+
+    fn look_in_time(&mut self, child: &Child, running: &Running<'_>) {
+        if self.told.is_some() && Instant::now() >= self.next {
+            self.look(child, running);
+        }
+    }
+}
+
 /// Returns how the worker ended and its error output.
 fn talk(
     child: &mut Child,
     request: &Request,
     stop: &AtomicBool,
+    worked: Option<&Worked<'_>>,
     tell: &mut dyn FnMut(Line),
 ) -> io::Result<(ExitStatus, Vec<u8>)> {
     // Kept open until the end: a worker whose standard input closes knows that
@@ -397,9 +505,18 @@ fn talk(
     let _ = input.write_all(&line);
 
     let mut running = Running::new(request);
+    let mut clock = worked.map(|worked| Clock {
+        worked,
+        told: None,
+        next: Instant::now(),
+    });
     loop {
         match answers.recv_timeout(PAUSE) {
             Ok(line) => {
+                // Both before others begin and before this one is forgotten.
+                if let Some(clock) = &mut clock {
+                    clock.look(child, &running);
+                }
                 match &line {
                     Line::Started(job) => running.set(*job, Some(Instant::now())),
                     Line::Ended(answer) => running.set(answer.job, None),
@@ -407,6 +524,9 @@ fn talk(
                 tell(line);
             }
             Err(RecvTimeoutError::Timeout) => {
+                if let Some(clock) = &mut clock {
+                    clock.look_in_time(child, &running);
+                }
                 let over = running.over();
                 if !over.is_empty() {
                     // First, because whoever hears it deletes the files. Others in

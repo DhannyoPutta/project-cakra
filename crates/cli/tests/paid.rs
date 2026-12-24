@@ -371,7 +371,7 @@ fn two_steps_at_once_use_twice_the_time() {
         ),
         &[step.file],
     );
-    let wallet = filled(&demo, 0, HOUR);
+    let wallet = filled(&demo, PLENTY, HOUR);
     let start = Instant::now();
     let (mut running, mut at_once) = (0, 0);
     let paid = Asked::new(&demo, &wallet).run_with(&KEEP_GOING, |event| {
@@ -604,14 +604,17 @@ fn behind_a_program() -> Demo {
 #[test]
 fn a_query_that_waited_for_its_input_pays_before_it_starts() {
     let demo = behind_a_program();
-    let wallet = filled(&demo, 1000, HOUR);
+    // Enough for `first`, however slowly it starts.
+    needs_for_1_gb(&demo, Duration::from_secs(100));
+    let wallet = filled(&demo, 20_000_000, HOUR);
     let paid = paid(&demo, &wallet);
     assert_eq!(paid.price.data, 0);
     assert!(matches!(ends(&paid)["first"], End::Done(_)));
     assert!(is_stopped(&paid, "sorted"), "{:?}", paid.report.ends);
-    let Some(Refused::NoData { needs, left: 1000 }) = paid.ended_by else {
+    let Some(Refused::NoData { needs, left }) = paid.ended_by else {
         panic!("{:?}", paid.ended_by);
     };
+    assert!((1..20_000_000).contains(&left), "{left}");
     assert_eq!(paid.ended_at.as_deref(), Some("sorted"));
     assert_eq!((count(&demo, "results"), count(&demo, "drafts")), (1, 0));
     let run = &state(&wallet).runs[0];
@@ -748,7 +751,10 @@ impl Engine for Together<'_> {
 #[test]
 fn queries_that_run_together_pay_too() {
     let (address, _) = serve(|_| "ETag: \"1\"\r\n".to_owned());
-    let first = script("echo n\necho 1\n", "'n'\n'1'\n");
+    let first = script(
+        "echo n\nseq 1 3000000\n",
+        "'n'\n(1..3000000) -join \"`n\"\n",
+    );
     let demo = Demo::new(
         &format!(
             "[nodes.t]\ndata = \"{address}\"\n[nodes.first]\nrun = [{}]\ngives = \"csv\"\n\
@@ -758,7 +764,7 @@ fn queries_that_run_together_pay_too() {
         ),
         &[
             first.file,
-            ("x.sql", "SELECT a, n FROM t, first ORDER BY a"),
+            ("x.sql", "SELECT a, n FROM t, first ORDER BY n"),
             ("y.sql", "SELECT max(a) AS a, max(n) AS n FROM t, first"),
         ],
     );
@@ -771,7 +777,9 @@ fn queries_that_run_together_pay_too() {
         });
         asked.run().expect("enough")
     };
-    let wallet = filled(&demo, 0, HOUR);
+    // Enough for `first`, however slowly it starts.
+    needs_for_1_gb(&demo, Duration::from_secs(100));
+    let wallet = filled(&demo, 20_000_000, HOUR);
     let refused = run(&wallet);
     assert!(is_stopped(&refused, "x") && is_stopped(&refused, "y"));
     assert!(matches!(refused.ended_by, Some(Refused::NoData { .. })));
@@ -843,7 +851,7 @@ impl Engine for Blind {
 #[test]
 fn a_query_that_nobody_can_weigh_is_shown_as_such() {
     let demo = behind_a_program();
-    let wallet = filled(&demo, 0, HOUR);
+    let wallet = filled(&demo, PLENTY, HOUR);
     let mut asked = Asked::new(&demo, &wallet);
     asked.engine = Box::new(Blind(duck()));
     let paid = asked.run().expect("nothing is known");
@@ -879,7 +887,7 @@ fn what_was_measured_counts_if_it_was_more() {
         ),
         &[step.file],
     );
-    let wallet = filled(&demo, 0, HOUR);
+    let wallet = filled(&demo, PLENTY, HOUR);
     // The ledger does not know the computer, and it is measured all the same.
     let paid = pay(&demo, &wallet).expect("nothing is known");
     assert_eq!((paid.price.data, done(&paid)), (0, vec!["x"]));
@@ -889,6 +897,7 @@ fn what_was_measured_counts_if_it_was_more() {
     assert!(used >= 1e9 / per_gb, "{used} with {per_gb} s for 1 GB");
 
     // From now on it can be known before.
+    fill(&wallet, state(&wallet).data_used, HOUR);
     let mut asked = Asked::new(&demo, &wallet);
     asked.payer = asked.payer.with_lessons();
     let refused = asked.run();
@@ -901,6 +910,113 @@ fn what_was_measured_counts_if_it_was_more() {
         panic!("{refused:?}");
     };
     assert_eq!((&heaviest.step[..], heaviest.growth), ("x", None));
+}
+
+/// As if this computer had been measured, so that no test depends on how fast it is.
+fn needs_for_1_gb(demo: &Demo, time: Duration) {
+    let speed = format!("2 {}\n", time.as_nanos());
+    fs::write(demo.home.path().join("speed"), speed).expect("write");
+    let computer = Computer::this(demo.home.path()).expect("computer");
+    assert_eq!(computer.per_gb().expect("known"), time);
+}
+
+/// A run in which `step` has to be ended because no data is left. Otherwise, a limit ends
+/// it after a while.
+fn assert_uses_up_the_data(demo: &Demo, wallet: &Wallet, step: &str) -> Paid {
+    let mut asked = Asked::new(demo, wallet);
+    let minute = Some(Duration::from_secs(60));
+    asked.limits = limits::Limits::new(SetBy::User, minute, None, None);
+    let paid = asked.run().expect("nothing is known");
+    assert_eq!(
+        paid.ended_by,
+        Some(Refused::DataUsedUp),
+        "{:?}",
+        ends(&paid)
+    );
+    assert_eq!(paid.ended_at.as_deref(), Some(step));
+    assert!(is_stopped(&paid, step), "{:?}", paid.report.ends);
+    assert_no_process(demo.folder.path());
+    assert_eq!((count(demo, "results"), count(demo, "drafts")), (0, 0));
+    let now = state(wallet);
+    assert!(now.data_used >= now.limits.data, "{now:?}");
+    assert_eq!(now.data_used, paid.used);
+    let message = format!("the data in the wallet was used up while `{step}` ran");
+    assert_eq!(now.runs[0].message, message);
+    paid
+}
+
+/// Only its time would hold it otherwise, and a fast computer does much in that.
+#[test]
+fn a_program_ends_when_it_did_more_than_is_left() {
+    let step = script("while true; do :; done\n", "while ($true) { }\n");
+    let demo = Demo::new(
+        &format!("[nodes.x]\n{FREE}run = [{}]\ngives = \"txt\"\n", step.run),
+        &[step.file],
+    );
+    needs_for_1_gb(&demo, Duration::from_secs(1));
+    let wallet = filled(&demo, 1_000_000_000, HOUR);
+    let paid = assert_uses_up_the_data(&demo, &wallet, "x");
+    assert_eq!(paid.price.data, 0);
+}
+
+#[test]
+fn a_query_with_an_open_weight_ends_when_it_did_more_than_is_left() {
+    let rounds = "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n FROM c) \
+                  SELECT count(*) AS n FROM c";
+    let demo = Demo::new("[nodes.x]\ncode = \"x.sql\"\n", &[("x.sql", rounds)]);
+    needs_for_1_gb(&demo, Duration::from_secs(1));
+    let wallet = filled(&demo, 1_000_000_000, HOUR);
+    let paid = assert_uses_up_the_data(&demo, &wallet, "x");
+    assert_eq!(
+        paid.price.by_time,
+        [("x".to_owned(), ByTime::AtLeast(Open::Rounds))]
+    );
+}
+
+/// Each is over before anyone could look at it much.
+#[test]
+fn many_short_programs_end_when_they_did_more_than_is_left() {
+    let step = script("cat\n", "$input\n");
+    let files: Vec<String> = (0..300).map(|file| format!("in/{file}.txt")).collect();
+    let mut all = vec![step.file];
+    all.extend(files.iter().map(|file| (&file[..], "x")));
+    let demo = Demo::new(
+        &format!(
+            "[nodes.t]\ndata = \"in\"\n[nodes.x]\n{FREE}run = [{}]\ninputs = [\"t\"]\n\
+             for_each = \"t\"\ngives = \"txt\"\n",
+            step.run
+        ),
+        &all,
+    );
+    // So 1 GB is 10 ms, and one program needs some of that.
+    needs_for_1_gb(&demo, Duration::from_millis(10));
+    let wallet = filled(&demo, 2_000_000_000, HOUR);
+    let paid = Asked::new(&demo, &wallet).run().expect("nothing is known");
+    assert_eq!(paid.ended_by, Some(Refused::DataUsedUp));
+    assert!(is_stopped(&paid, "x"), "{:?}", paid.report.ends);
+}
+
+/// Here every query takes far longer than its weight says. That is only about those of
+/// which nobody knows the whole weight.
+#[test]
+fn a_query_with_a_complete_price_keeps_it() {
+    let rows = table(300_000);
+    let demo = Demo::new(
+        "[nodes.t]\ndata = \"t.csv\"\n\
+         [nodes.x]\ncode = \"x.sql\"\ninputs = [\"t\"]\n",
+        &[
+            ("t.csv", &rows),
+            ("x.sql", "SELECT * FROM t ORDER BY hash(a)"),
+        ],
+    );
+    needs_for_1_gb(&demo, Duration::from_millis(10));
+    let wallet = filled(&demo, shown(&demo, &["x"]), HOUR);
+    let paid = paid(&demo, &wallet);
+    assert_eq!(done(&paid), ["x"]);
+    assert_eq!(
+        (paid.used, state(&wallet).data_used),
+        (paid.price.data, paid.price.data)
+    );
 }
 
 /// It works for 24 seconds of processor time, and notes that all of it was loading.
@@ -926,7 +1042,7 @@ fn a_python_step_cannot_write_itself_a_free_run() {
             ("uv.lock", include_str!("python/uv.lock")),
         ],
     );
-    let wallet = filled(&demo, 0, HOUR);
+    let wallet = filled(&demo, PLENTY, HOUR);
     let paid = paid(&demo, &wallet);
     assert_eq!((paid.price.data, done(&paid)), (0, vec!["x"]));
     let computer = Computer::this(demo.home.path()).expect("computer");

@@ -14,7 +14,7 @@ use serde_json::json;
 
 use crate::approval::visible;
 use crate::arguments::{self, Piece, Places};
-use crate::budget::Budget;
+use crate::budget::{Account, Budget};
 use crate::choice::Answer;
 use crate::command::{Command, Mention, OUTPUT, Part, Python, Type, parts, table_format};
 use crate::complexity::{Amount, Grade, Work};
@@ -23,7 +23,7 @@ use crate::guard::Guard;
 use crate::ledger::Measurement;
 use crate::limits::{Limits, Over, SetBy};
 use crate::manifest::FILE;
-use crate::measure::{BEGAN, Spent};
+use crate::measure::{BEGAN, Load, SoFar, Spent};
 use crate::piece;
 use crate::problem::{Problem, line_at};
 use crate::program::{self, Program, Watched};
@@ -60,6 +60,28 @@ pub trait Engine: Sync {
         }
     }
 
+    /// Like `run`, or `run_together` if there are several. Says from time to time how
+    /// long the processors worked since the last time, and which jobs ran then. An
+    /// engine that cannot tell says nothing.
+    fn run_and_count(
+        &self,
+        jobs: &[Job],
+        stop: &AtomicBool,
+        _: &Worked<'_>,
+        done: &mut dyn FnMut(usize, Result<(), Failure>),
+    ) {
+        match jobs {
+            [job] => done(0, self.run(job, stop)),
+            jobs => self.run_together(jobs, stop, done),
+        }
+    }
+
+    /// Who wants to know what programs do while they run. Only a run that is paid from a
+    /// wallet has someone.
+    fn counts(&self) -> Option<&dyn Counts> {
+        None
+    }
+
     /// A text that changes when the remote file does, or `None` if its server
     /// does not say.
     fn remote_version(&self, address: &str, stop: &AtomicBool) -> Result<Option<String>, Failure>;
@@ -70,6 +92,15 @@ pub trait Engine: Sync {
         let unknown = || Err(Failure::new("this engine cannot tell"));
         steps.iter().map(|_| unknown()).collect()
     }
+}
+
+/// Hears which jobs ran, by their place, and how long the processors worked for them.
+pub type Worked<'a> = dyn Fn(&[usize], Duration) + Sync + 'a;
+
+/// Hears what a program does while it does it.
+pub trait Counts: Sync {
+    /// All that the programs of this step did so far, in bytes like `Amount::weight`.
+    fn did(&self, step: &str, weight: f64);
 }
 
 /// One piece of SQL and everything it may touch.
@@ -322,6 +353,10 @@ pub fn node(
     used: &Used,
 ) -> Result<Saved, Broken> {
     let budget = context.budget_of(node, None);
+    let is_python = matches!(&node.kind, Kind::Command(command) if command.python.is_some());
+    let account = context.engine.counts();
+    let account = account.map(|counts| Account::new(counts, &node.name, is_python));
+    let budget = budget.counted_by(account);
     let run = Run::new(context, node, recipes, sharing, used, &budget)?;
     let problem = |failure: Failure| run.broken(failure);
     if matches!(node.kind, Kind::Sql { .. }) {
@@ -345,7 +380,7 @@ pub fn node(
                 .map_err(|message| run.problem(message))?;
             let load = run.load(&given, &saved, None);
             let spent = OnceLock::new();
-            let ended = run.command(command, given, &saved, &draft, &spent);
+            let ended = run.command(command, given, &saved, &draft, load, &spent);
             // Without it, everything else still works.
             let log = draft.file("log");
             let _ = program::clean(&log).and_then(|()| context.store.keep_log(&node.name, &log));
@@ -543,7 +578,7 @@ impl<'a> Run<'a> {
         let saved = self.saved_inputs(None, &draft)?;
         let load = self.load(&given, &saved, None);
         let spent = OnceLock::new();
-        let ended = self.command(command, given, &saved, &draft, &spent);
+        let ended = self.command(command, given, &saved, &draft, load, &spent);
         let failure = ended.as_ref().err();
         // Nobody asks what it gave.
         let nothing = Failure::stopped();
@@ -870,6 +905,7 @@ impl<'a> Run<'a> {
         mut given: Given,
         saved: &[SavedInput<'_>],
         draft: &Draft,
+        load: Load,
         spent: &OnceLock<Spent>,
     ) -> Result<(), Failure> {
         let name = command.name();
@@ -924,6 +960,7 @@ impl<'a> Run<'a> {
             environment.extend(start.environment);
         }
         let usage = OnceLock::new();
+        let began = command.python.is_some().then(|| draft.file(BEGAN));
         let ended = Program {
             path: &given.program,
             arguments: &arguments,
@@ -940,6 +977,10 @@ impl<'a> Run<'a> {
                 inputs: &given.reads,
             }),
             usage: self.used.per_gb.map(|_| &usage),
+            so_far: self
+                .used
+                .per_gb
+                .map(|per_gb| SoFar::new(load, per_gb, began.as_deref())),
         }
         .run(self.budget)
         .map_err(|failure| {
@@ -964,7 +1005,6 @@ impl<'a> Run<'a> {
             })
         });
         if let Some(usage) = usage.into_inner() {
-            let began = command.python.is_some().then(|| draft.file(BEGAN));
             let _ = spent.set(Spent::new(usage, began.as_deref()));
         }
         // Otherwise what was too much would stay there for good.

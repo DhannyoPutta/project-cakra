@@ -14,6 +14,7 @@ use crate::again::Again;
 use crate::approval::Approved;
 use crate::complexity::{Growth, Open};
 use crate::database::limits::size_in_words;
+use crate::extra::{Beyond, Extra};
 use crate::flow::{self, End, Event, NotRun, Plan, Report};
 use crate::ledger::{Ledger, Outcome};
 use crate::preflight::{self, Before, Lessons, Now, Preflight, Unknown};
@@ -99,7 +100,8 @@ pub struct Paid {
     /// Why the wallet ended the run, if it did. Its steps are `End::Stopped`, as
     /// if the user had done it.
     pub ended_by: Option<Refused>,
-    /// The query that too little data was left for, if that is why. It did not start.
+    /// The step that too little data was left for, if that is why. With
+    /// `Refused::NoData` it did not start.
     pub ended_at: Option<String>,
     /// Why the end is not in the wallet, if so. What was taken stays taken.
     pub not_noted: Option<Refused>,
@@ -163,6 +165,14 @@ impl<'a> Payer<'a> {
         let mut meter = Meter::new(self.wallet, &id, self.since);
         let too_late = meter.pay().err().and_then(end);
 
+        let extra = Extra {
+            wallet: self.wallet,
+            run: &id,
+            end: &end,
+            known: bill.known(),
+            taken: Mutex::default(),
+        };
+        let open = bill.price.by_time.iter().map(|(step, _)| step.clone());
         let toll = Toll {
             project: context.project,
             engine: context.engine,
@@ -171,6 +181,9 @@ impl<'a> Payer<'a> {
             late: bill.late.clone(),
             end: &end,
             paid: Mutex::default(),
+            extra: &extra,
+            open: open.collect(),
+            per_gb: bill.per_gb,
         };
         let own = Context {
             engine: &toll,
@@ -211,20 +224,29 @@ impl<'a> Payer<'a> {
         let is_complete = report.ends.values().all(End::is_good);
         let taken = toll.paid.into_inner();
         let Taken { price, refused, .. } = taken.unwrap_or_else(PoisonError::into_inner);
-        let (ended_at, refused) = refused.unzip();
+        let beyond = extra.taken.into_inner();
+        let Beyond {
+            steps,
+            paid: on_the_way,
+            refused: at,
+        } = beyond.unwrap_or_else(PoisonError::into_inner);
+        let (ended_at, refused) = refused.or(at).unzip();
         // It can also have come too late to end anything.
         let ended_by = too_late.or(ended_by).or(refused);
         let ended_by = ended_by.filter(|_| !is_complete);
-        let is_data = matches!(ended_by, Some(Refused::NoData { .. }));
+        let is_data = matches!(ended_by, Some(Refused::NoData { .. } | Refused::DataUsedUp));
         let ended_at = ended_at.filter(|_| is_data);
         let (outcome, message) = outcome(&report, ended_by.as_ref(), ended_at.as_deref());
-        let used = bill.used(context.project, context.data, &started, &report);
+        let used = bill.used(context.project, context.data, &started, &report, &steps);
         let used = used.saturating_add(price.data);
         let noted = self.wallet.finish(&id, outcome, &message, Some(used));
         let used = match noted {
             Ok(()) => used,
             // The end did not take anything any more.
-            Err(_) => bill.price.data.saturating_add(price.data),
+            Err(_) => {
+                let taken = bill.price.data.saturating_add(price.data);
+                taken.saturating_add(on_the_way)
+            }
         };
         Ok(Paid {
             id,
@@ -256,10 +278,7 @@ impl<'a> Payer<'a> {
         } = *context;
         let is_program = |node: &Node| matches!(node.kind, Kind::Command(_));
         let mut nodes = project.nodes.iter().filter(|node| plan.has(&node.name));
-        if let Some(computer) = ledger.computer().filter(|_| nodes.any(is_program)) {
-            // Without it, a run would measure nothing and not say so.
-            computer.per_gb()?;
-        }
+        let has_programs = nodes.any(is_program);
         let recipes = recipe::recipes(project, data, store)?;
         let before = Before {
             recipes: &recipes,
@@ -303,12 +322,19 @@ impl<'a> Payer<'a> {
             by_time: by_time.collect(),
         };
         let late = late(project, &found, &now);
+        let is_open = has_programs || !price.by_time.is_empty() || !late.is_empty();
+        // Without it, a run would measure nothing and not say so.
+        let per_gb = match ledger.computer().filter(|_| is_open) {
+            Some(computer) => Some(computer.per_gb()?),
+            None => None,
+        };
         Ok(Bill {
             price,
             weight,
             heaviest,
             steps,
             late,
+            per_gb,
             found,
         })
     }
@@ -325,6 +351,8 @@ struct Bill<'p> {
     /// The queries to weigh again when their inputs are there, with the weight that
     /// is known now.
     late: BTreeMap<String, f64>,
+    /// How long this computer needs for 1 GB, if something in the run is open.
+    per_gb: Option<Duration>,
     found: Preflight<'p>,
 }
 
@@ -371,6 +399,15 @@ impl Bill<'_> {
         }
     }
 
+    /// The weight of each step, if anything is known of it.
+    fn known(&self) -> BTreeMap<String, f64> {
+        let steps = self.found.steps.iter();
+        let known = steps.filter_map(|(name, work)| Some((name, work.as_ref().ok()?)));
+        known
+            .map(|(name, work)| ((*name).to_owned(), work.amount().weight()))
+            .collect()
+    }
+
     /// The data that the run used, as far as anyone knows. At least the price.
     fn used(
         &self,
@@ -378,6 +415,7 @@ impl Bill<'_> {
         data: &Data,
         started: &BTreeSet<String>,
         report: &Report,
+        beyond: &BTreeMap<String, u64>,
     ) -> u64 {
         // A step can run although it was up to date before, for example if
         // someone deleted its result in the meantime.
@@ -392,18 +430,21 @@ impl Bill<'_> {
                 |node| matches!(&node.kind, Kind::Command(command) if command.python.is_some()),
             )
         };
-        let weight_of = |step: &str| {
-            let found = self.found.steps.iter().find(|(name, _)| *name == step);
-            let work = found.and_then(|(_, work)| work.as_ref().ok());
-            work.map_or(0.0, |work| work.amount().weight())
-        };
+        let known = self.known();
         // Each step by itself. One that was lighter than expected does not pay
         // for another.
-        let more = report.measured.iter().map(|(step, measured)| {
+        let measured = report.measured.iter().map(|(step, measured)| {
             let measured = preflight::weight(measured, is_python(step));
-            (measured - weight_of(step)).max(0.0)
+            let known = known.get(step).copied().unwrap_or(0.0);
+            (step, (measured - known).max(0.0))
         });
-        bytes(expected.max(self.weight) + more.sum::<f64>())
+        let mut more: BTreeMap<&String, f64> = measured.collect();
+        for (step, beyond) in beyond {
+            // Taken on the way, so that never comes back.
+            let more = more.entry(step).or_default();
+            *more = more.max(*beyond as f64);
+        }
+        bytes(expected.max(self.weight) + more.values().sum::<f64>())
     }
 }
 
@@ -521,6 +562,10 @@ fn outcome(
     if let Some(refused) = ended_by {
         let message = match refused {
             Refused::NoTime => "the time in the wallet was used up".to_owned(),
+            Refused::DataUsedUp => {
+                let step = ended_at.unwrap_or_default();
+                format!("the data in the wallet was used up while `{step}` ran")
+            }
             Refused::NoData { needs, left } => {
                 let step = ended_at.unwrap_or_default();
                 format!(

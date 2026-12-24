@@ -314,6 +314,7 @@ fn uv(
         cache: None,
         watched: None,
         usage: None,
+        so_far: None,
     }
     .run(&Budget::without_limits(stop))
     .map_err(|failure| {

@@ -172,6 +172,10 @@ fn is_bad(end: &End) -> bool {
 fn why_ended(refused: &Refused, at: Option<&str>) -> String {
     match refused {
         Refused::NoTime => "the time in the wallet is used up".to_owned(),
+        Refused::DataUsedUp => format!(
+            "the data in the wallet was used up while {} ran",
+            at.unwrap_or("a step")
+        ),
         Refused::NoData { needs, left } => format!(
             "too little data was left for {}: it needs {}, and {} were there",
             at.unwrap_or("a step"),

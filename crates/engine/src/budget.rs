@@ -10,8 +10,11 @@ use std::time::{Duration, Instant};
 
 use crate::computer;
 use crate::disk::Scale;
+use crate::ledger::Measurement;
 use crate::limits::{Limit, Limits, Over};
-use crate::run::{Failure, Why};
+use crate::measure::SoFar;
+use crate::preflight;
+use crate::run::{Counts, Failure, Why};
 use crate::usage::{Family, LOOK_AT_DISK, LOOK_AT_MEMORY};
 
 pub(crate) struct Budget<'a> {
@@ -32,6 +35,43 @@ pub(crate) struct Budget<'a> {
     programs: AtomicUsize,
     /// Where the step writes, and when to look at how full that disk is.
     place: Option<(&'a Path, Mutex<Instant>)>,
+    account: Option<Account<'a>>,
+}
+
+/// What the programs of a step did, for someone who pays for it.
+pub(crate) struct Account<'a> {
+    counts: &'a dyn Counts,
+    step: String,
+    is_python: bool,
+    done: Mutex<Done>,
+}
+
+#[derive(Default)]
+struct Done {
+    /// Of those that ended.
+    ended: f64,
+    /// Of each that runs.
+    running: BTreeMap<usize, f64>,
+}
+
+impl<'a> Account<'a> {
+    pub fn new(counts: &'a dyn Counts, step: &str, is_python: bool) -> Self {
+        Self {
+            counts,
+            step: step.to_owned(),
+            is_python,
+            done: Mutex::default(),
+        }
+    }
+
+    fn change(&self, change: impl FnOnce(&mut Done)) {
+        let all = {
+            let mut done = lock(&self.done);
+            change(&mut done);
+            done.ended + done.running.values().sum::<f64>()
+        };
+        self.counts.did(&self.step, all);
+    }
 }
 
 impl<'a> Budget<'a> {
@@ -46,6 +86,20 @@ impl<'a> Budget<'a> {
             before: Mutex::default(),
             programs: AtomicUsize::new(0),
             place: None,
+            account: None,
+        }
+    }
+
+    /// Without this, nobody hears what the programs do.
+    pub fn counted_by(self, account: Option<Account<'a>>) -> Self {
+        Self { account, ..self }
+    }
+
+    /// Counts a program that has ended, as it was measured then.
+    pub fn has_done(&self, measured: &Measurement) {
+        if let Some(account) = &self.account {
+            let weight = preflight::weight(std::slice::from_ref(measured), account.is_python);
+            account.change(|done| done.ended += weight);
         }
     }
 
@@ -239,7 +293,12 @@ impl<'a> Budget<'a> {
     }
 
     /// For one program of the step, which writes into these folders.
-    pub fn meter<'b>(&'b self, family: &'b Family, folders: Vec<&'b Path>) -> Meter<'b> {
+    pub fn meter<'b>(
+        &'b self,
+        family: &'b Family,
+        folders: Vec<&'b Path>,
+        so_far: Option<&'b SoFar<'b>>,
+    ) -> Meter<'b> {
         let now = Instant::now();
         Meter {
             budget: self,
@@ -249,6 +308,8 @@ impl<'a> Budget<'a> {
                 .into_iter()
                 .map(|folder| (folder, Scale::default()))
                 .collect(),
+            so_far,
+            next_count: now + LOOK_AT_MEMORY,
             next_memory: now,
             next_disk: now + LOOK_AT_DISK,
         }
@@ -271,6 +332,8 @@ pub(crate) struct Meter<'a> {
     number: usize,
     family: &'a Family,
     folders: Vec<(&'a Path, Scale)>,
+    so_far: Option<&'a SoFar<'a>>,
+    next_count: Instant,
     next_memory: Instant,
     next_disk: Instant,
 }
@@ -283,12 +346,29 @@ impl Meter<'_> {
     /// Does nothing if the last look was just now.
     pub fn look(&mut self) -> Result<(), Failure> {
         self.look_at_memory_in_time()?;
+        self.count_in_time();
         let started = Instant::now();
         if self.budget.limits.disk.is_some() && started >= self.next_disk {
             self.look_at_disk()?;
             self.next_disk = after(started, LOOK_AT_DISK);
         }
         Ok(())
+    }
+
+    /// If the wallet has nothing left, this stops the whole run.
+    fn count_in_time(&mut self) {
+        let started = Instant::now();
+        let (Some(account), Some(so_far)) = (&self.budget.account, self.so_far) else {
+            return;
+        };
+        if started < self.next_count {
+            return;
+        }
+        let weight = so_far.weight(self.family.worked(None));
+        account.change(|done| {
+            done.running.insert(self.number, weight);
+        });
+        self.next_count = after(started, LOOK_AT_MEMORY);
     }
 
     fn look_at_memory_in_time(&mut self) -> Result<(), Failure> {
@@ -332,6 +412,7 @@ impl Meter<'_> {
             };
             budget.wrote_with(place, nameless, scale, &mut || {
                 self.look_at_memory_in_time()?;
+                self.count_in_time();
                 // Whether the program has ended by itself in the meantime is not known
                 // here, so this is no reason yet.
                 Ok(!budget.has_to_end())
@@ -363,6 +444,10 @@ impl Meter<'_> {
 impl Drop for Meter<'_> {
     fn drop(&mut self) {
         lock(&self.budget.memory).remove(&self.number);
+        if let Some(account) = &self.budget.account {
+            // It is counted again when it was measured.
+            lock(&account.done).running.remove(&self.number);
+        }
     }
 }
 
@@ -374,7 +459,8 @@ impl Drop for SetAtTheEnd<'_> {
     }
 }
 
-fn after(started: Instant, pause: Duration) -> Instant {
+/// When to look again.
+pub(crate) fn after(started: Instant, pause: Duration) -> Instant {
     started + pause.max(started.elapsed() * PART)
 }
 

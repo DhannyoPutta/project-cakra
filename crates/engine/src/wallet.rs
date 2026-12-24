@@ -114,6 +114,8 @@ pub enum Refused {
         needs: u64,
         left: u64,
     },
+    /// A step that runs did more than anyone knew before, and nothing is left for it.
+    DataUsedUp,
     NoTime,
     /// There is no such run, or it has ended.
     UnknownRun,
