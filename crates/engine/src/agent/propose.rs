@@ -7,7 +7,7 @@ use super::{Found, Need, branch_name, in_use};
 use crate::branch::Branch;
 use crate::project::Project;
 use crate::proposal::compare::Comparing;
-use crate::proposal::refusal::{Refusal, Refusals};
+use crate::proposal::refusal::{Alone, Refusal, Refusals};
 use crate::proposal::results::{self, Columns, Known};
 use crate::proposal::side::{Conflict, Side};
 use crate::proposal::{self, Frozen, New, Price, Proposal};
@@ -96,11 +96,14 @@ impl super::Asking {
         }
         let name = branch_name(branch);
         let brought = side.brings(&base.side);
-        let refusals = Refusals::read(&agent.home, &own.folder).map_err(because)?;
-        if let Some(refusal) = refusals.about(&brought) {
-            let Refusal { branch, why, .. } = refusal.clone();
-            return Err(NoProposal::Refused { branch, why });
-        }
+        let is_open = |refusals: &Refusals| match refusals.about(&brought) {
+            None => Ok(()),
+            Some(refusal) => {
+                let Refusal { branch, why, .. } = refusal.clone();
+                Err(NoProposal::Refused { branch, why })
+            }
+        };
+        is_open(&Refusals::read(&agent.home, &own.folder).map_err(because)?)?;
         let conflict = side.conflict(&base.side, &own_side, own, &changed);
         match conflict.map_err(because)? {
             None => {}
@@ -177,7 +180,10 @@ impl super::Asking {
         drop(now);
         // Otherwise it would replace an earlier one that is complete.
         self.scout.go_on().map_err(because)?;
-        Ok(frozen.propose(&agent.home, own, new)?)
+        // The user can have refused the same while it was compared.
+        let refusals = Alone::new(&agent.home, &own.folder).map_err(because)?;
+        is_open(refusals.all())?;
+        Ok(frozen.propose(&agent.home, own, new, &refusals)?)
     }
 
     /// Whether the user refused what is in this branch, or what it proposed last, and why.

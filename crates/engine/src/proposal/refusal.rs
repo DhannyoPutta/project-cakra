@@ -50,7 +50,8 @@ pub(crate) struct Refusals {
     file: PathBuf,
 }
 
-/// The same, and nobody else can change them as long as this exists.
+/// The same. As long as this exists, nobody else can change them, propose anything in the
+/// project or refuse it. So whoever looks for one here can save a proposal after that.
 pub(crate) struct Alone {
     refusals: Refusals,
     _alone: File,
@@ -95,6 +96,10 @@ impl Alone {
             refusals: Refusals::read(home, project_folder)?,
             _alone: alone,
         })
+    }
+
+    pub fn all(&self) -> &Refusals {
+        &self.refusals
     }
 
     pub fn add(&mut self, branch: &str, why: Option<String>, what: Brought) -> io::Result<()> {

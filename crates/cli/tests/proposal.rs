@@ -1153,6 +1153,42 @@ mod in_a_terminal {
         propose(&mut client);
     }
 
+    /// The user reads the proposal while the agent proposes the same again.
+    #[test]
+    fn a_refusal_that_comes_while_the_agent_compares_counts() {
+        let demo = demo();
+        // Comparing these takes a few seconds, because no column is a key.
+        let slow = "SELECT 'a' AS zone, i // 2 AS trips FROM range(2000000) t(i)\nWHERE (SELECT count(*) FROM long_trips) > 0\n";
+        demo.write("nodes/by_zone.sql", slow);
+        assert_eq!(cakrawala(&demo, &["run"], "", true).code, Some(0));
+        let other = slow.replace("// 2", "// 2 + 1");
+        let mut client = agent(&demo, &[("nodes/by_zone.sql", &other)]);
+        propose(&mut client);
+        let places = fs::read_dir(demo.home.path().join("proposals")).expect("proposals");
+        let place = places.map(|place| place.expect("place").path()).next();
+        let place = place.expect("the project");
+        let again = client.start_call("propose", json!({"branch": "faster", "why": "Please."}));
+        // It has looked for a refusal soon after it has its copy.
+        let is_copied = || {
+            let mut all = fs::read_dir(&place).expect("a folder").flatten();
+            all.any(|entry| {
+                entry.path().join("files/nodes").is_dir() && entry.file_name() != "faster"
+            })
+        };
+        while !is_copied() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        refuse(&demo, "faster", &["never"]);
+        let answer = client.end_call(again);
+        assert!(answer.is_error, "{}", answer.text);
+        mentions(&answer.value["reason"], "never");
+        let list = cakrawala(&demo, &["proposal"], "", false).output;
+        assert!(list.contains("no agent has proposed anything"), "{list}");
+        let seen = client.done("look", json!({"branch": "faster"}));
+        mentions(&seen["reason"], "never");
+    }
+
     #[test]
     fn a_refusal_is_over_when_something_of_that_name_is_taken() {
         let demo = demo();

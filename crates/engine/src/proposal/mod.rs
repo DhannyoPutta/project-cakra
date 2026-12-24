@@ -225,8 +225,15 @@ impl Frozen {
         Ok(Self { draft, project })
     }
 
-    /// Makes a proposal of it, in the place of an earlier one of the same branch.
-    pub fn propose(self, home: &Path, own: &Project, new: New<'_>) -> Result<Proposal, String> {
+    /// Makes a proposal of it, in the place of an earlier one of the same branch. The
+    /// refusals must have nothing about it.
+    pub fn propose(
+        self,
+        home: &Path,
+        own: &Project,
+        new: New<'_>,
+        _: &Alone,
+    ) -> Result<Proposal, String> {
         let problem = |error: io::Error| format!("could not save the proposal: {error}");
         check_name(new.name)?;
         let since = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -403,13 +410,14 @@ impl Proposal {
     /// read `why`. Says `false` and does nothing if the agent proposed something else in the
     /// meantime, because the user has not seen that.
     pub fn refuse(self, own: &Project, why: Option<String>) -> io::Result<bool> {
+        let mut refusals = Alone::new(&self.home, &own.folder)?;
         let now = About::read(&self.folder, &own.folder)?;
         if now.is_some_and(|(now, _)| !now.is_the_same(&self.about)) {
             return Ok(false);
         }
         // First, so that the agent never finds neither of them.
         let what = self.about.there.brings(&self.about.base.side);
-        Alone::new(&self.home, &own.folder)?.add(&self.name, why, what)?;
+        refusals.add(&self.name, why, what)?;
         store::remove(&self.folder).map(|()| true)
     }
 
@@ -418,7 +426,8 @@ impl Proposal {
     /// proposed something else in the meantime, which stays and goes on in the same way.
     /// What the user refused of this branch before is over.
     pub fn settle(self, own: &Project, merged: &Merged, is_all: bool) -> io::Result<bool> {
-        Alone::new(&self.home, &own.folder)?.forget(&self.name)?;
+        let mut refusals = Alone::new(&self.home, &own.folder)?;
+        refusals.forget(&self.name)?;
         let Some((mut now, text)) = About::read(&self.folder, &own.folder)? else {
             return Ok(false);
         };
