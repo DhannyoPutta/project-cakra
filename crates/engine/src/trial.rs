@@ -8,12 +8,12 @@ use std::time::Duration;
 
 use crate::command::{Command, Type};
 use crate::complexity::{Amount, Growth};
-use crate::limits::{Over, SetBy};
+use crate::limits::Over;
 use crate::preflight;
 use crate::problem::Problem;
 use crate::project::{Input, Kind, Node, Project};
 use crate::recipe::Recipes;
-use crate::run::{Context, Run, Used, Why};
+use crate::run::{Context, Failure, Run, Used, Why};
 
 /// So many rows come first, and then this many times more each time.
 const FIRST: u64 = 1_000;
@@ -59,10 +59,12 @@ pub struct Try {
     pub rows: u64,
     pub took: Duration,
     /// How much work it was, as bytes that take as long to go through. `None` if it was
-    /// stopped, because it took too long.
+    /// stopped.
     pub weight: Option<f64>,
     /// The same, but until the stop if it was stopped.
     seen: f64,
+    /// The limit that stopped it.
+    pub stopped: Option<Over>,
     /// Whether it did nothing for most of the time.
     waited: bool,
 }
@@ -210,15 +212,17 @@ impl<'a> Trial<'a> {
         run.cut = input.map(|input| Cut { input, rows });
         let command = command_of(node).expect("`new` has checked it");
         let ended = run.on_a_piece(command);
-        let is_late =
-            |why| matches!(why, Why::Over(Over::Time(limit)) if limit.set_by == SetBy::Computer);
-        let took_too_long = match ended {
-            Err(failure) if is_late(failure.why) => true,
+        let stopped = match ended {
+            Ok(()) => None,
+            // Limits are there to stop a run. But a full disk says nothing about the step.
+            Err(Failure {
+                why: Why::Over(over @ (Over::Time(_) | Over::Memory(_) | Over::Disk(_))),
+                ..
+            }) => Some(over),
             Err(failure) => {
                 let about = format!("on {rows} rows: ");
                 return Err(run.problem(failure.told(|message| about + message).message));
             }
-            Ok(()) => false,
         };
         let measured = used.measured.into_inner().unwrap_or_default();
         let one = measured.first();
@@ -231,9 +235,13 @@ impl<'a> Trial<'a> {
         let waited = took.saturating_sub(worked.unwrap_or(took)) > took / 2;
         Ok(Try {
             rows,
-            took: if took_too_long { MOST } else { took },
-            weight: one.filter(|_| !took_too_long).map(|_| seen),
+            took: match stopped {
+                Some(Over::Time(limit)) => limit.most,
+                _ => took,
+            },
+            weight: one.filter(|_| stopped.is_none()).map(|_| seen),
             seen,
+            stopped,
             waited: waited && took > Duration::from_secs(1),
         })
     }
@@ -252,7 +260,8 @@ fn next(tries: &[Try], all: u64) -> Option<u64> {
     let Some(most) = most else {
         return Some(FIRST.min(all));
     };
-    if tries.iter().all(|one| one.took < LONG) {
+    let is_quick = |one: &Try| one.took < LONG && one.stopped.is_none();
+    if tries.iter().all(is_quick) {
         return (most < all).then(|| most.saturating_mul(TIMES).min(all));
     }
     // It is long enough. Fewer rows can show how it grows.
@@ -277,7 +286,7 @@ fn estimate(tries: &[Try], all: u64) -> Estimate {
         .iter()
         .max_by_key(|one| one.rows)
         .is_some_and(|one| one.waited);
-    let cut_off = || tries.iter().filter(|one| one.weight.is_none());
+    let cut_off = || tries.iter().filter(|one| one.stopped.is_some());
     // More rows are at least as much work as fewer.
     let least = cut_off().map(|one| one.seen).fold(0.0, f64::max);
     let is = |weight: f64, growth, at_least: Option<Doubt>| Estimate {
@@ -354,6 +363,7 @@ fn power(known: &[(f64, f64)]) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::limits::{Limit, SetBy};
 
     fn one(rows: u64, weight: f64) -> Try {
         Try {
@@ -361,6 +371,7 @@ mod tests {
             took: Duration::from_secs_f64(weight / 1e9),
             weight: Some(weight),
             seen: weight,
+            stopped: None,
             waited: false,
         }
     }
@@ -369,6 +380,10 @@ mod tests {
     fn stopped(rows: u64) -> Try {
         Try {
             weight: None,
+            stopped: Some(Over::Time(Limit {
+                most: MOST,
+                set_by: SetBy::Computer,
+            })),
             ..one(rows, 60e9)
         }
     }
@@ -433,6 +448,12 @@ mod tests {
         );
         // Too long at once, so it tries fewer.
         assert_eq!(rows(tries(1_000_000, 0.0, 1e7, 1.0)), [1_000, 250, 62]);
+        // A limit of the user can be shorter than what counts as long.
+        let short = Try {
+            took: Duration::from_secs(2),
+            ..stopped(4_000)
+        };
+        assert_eq!(next(&[one(1_000, 7e8), short], 5_000), Some(250));
         // Never quick enough, and it ends all the same.
         assert_eq!(rows(tries(1_000_000, 1e12, 1.0, 1.0)), [1_000, 250, 62, 15]);
     }

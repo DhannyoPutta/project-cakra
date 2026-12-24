@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use cakrawala_engine::command::Type;
 use cakrawala_engine::computer;
 use cakrawala_engine::guard::Guard;
+use cakrawala_engine::limits::{Over, SetBy};
 use cakrawala_engine::programs::Checked;
 use cakrawala_engine::project::{Project, command};
 use cakrawala_engine::recipe;
@@ -76,9 +77,11 @@ fn attempt_with(folder: &Path, project: &Project, step: &str, store: &Store) -> 
         TO.bold(step),
         TO.bold(&trial.input)
     );
+    let mut over_a_limit = false;
     let found = watched(|show| {
         trial.run(&mut |rows| show(Some(rows)), &mut |one| {
             show(None);
+            over_a_limit |= one.stopped.is_some_and(is_a_real_one);
             println!("{}", line(one));
         })
     });
@@ -99,7 +102,7 @@ fn attempt_with(folder: &Path, project: &Project, step: &str, store: &Store) -> 
         TO.yellow("learned from this try")
     );
     let why = match found.at_least {
-        None => return Ok(()),
+        None => "",
         Some(Doubt::Waited) => "It mostly waited, for example for a website, and that is no work.",
         Some(Doubt::TooSlow) => "Too few of these runs came to an end in time to say more.",
         Some(Doubt::Stopped) => {
@@ -107,15 +110,30 @@ fn attempt_with(folder: &Path, project: &Project, step: &str, store: &Store) -> 
         }
         Some(Doubt::Alike) => "It worked about as long each time, so nobody can say more.",
     };
-    println!("  {}", TO.grey(why));
+    let limit = "A run on all rows would probably go over that limit too.";
+    let limit = if over_a_limit { limit } else { "" };
+    for words in [why, limit].iter().filter(|words| !words.is_empty()) {
+        println!("  {}", TO.grey(words));
+    }
     Ok(())
+}
+
+/// Not the one that only ends a try, because a run does not have it.
+fn is_a_real_one(over: Over) -> bool {
+    !matches!(over, Over::Time(limit) if limit.set_by == SetBy::Computer)
 }
 
 /// Such as `  16,000 rows   9.9 s`.
 fn line(one: &Try) -> String {
-    let took = match one.weight {
-        Some(_) => TO.bold(seconds(one.took)).to_string(),
-        None => format!("{} after {}", TO.red("stopped"), seconds(one.took)),
+    let took = match one.stopped {
+        None => TO.bold(seconds(one.took)).to_string(),
+        Some(over) => {
+            let why = match is_a_real_one(over) {
+                true => format!(": {over}"),
+                false => String::new(),
+            };
+            format!("{} after {}{why}", TO.red("stopped"), seconds(one.took))
+        }
     };
     format!("  {}   {took}", rows(one.rows))
 }

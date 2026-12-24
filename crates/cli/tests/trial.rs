@@ -199,3 +199,28 @@ fn it_finds_that_a_step_compares_every_row_with_every_other() {
     let last = "All 300,000 rows: heavy [O(n²)]  learned from this try\n";
     assert!(ended.output.ends_with(last), "{}", ended.output);
 }
+
+/// That is what a limit is for, and what it stopped says something too.
+#[cfg(unix)]
+#[test]
+fn a_limit_of_the_user_ends_a_run_and_not_the_try() {
+    let cliff = "my @a = <STDIN>; if (@a > 2000) { while (1) { $x++ } }\n\
+                 for my $n (1 .. 3000 * @a) { $y++ } print \"n\\n1\\n\";\n";
+    let demo = Demo::new(
+        "[nodes.t]\ndata = \"t.csv\"\n\
+         [nodes.cliff]\nrun = [\"perl\", \"cliff.pl\"]\nuses = [\"cliff.pl\"]\ninputs = [\"t\"]\n\
+         gives = \"csv\"\n",
+        &[("t.csv", &table(5_000)), ("cliff.pl", cliff)],
+    );
+    demo.set("limits = { time = \"3 s\" }\n");
+    let ended = attempt(&demo, "cliff");
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    let shown = &ended.output;
+    let stop =
+        "    4,000 rows   stopped after 3.0 s: it went over your limit of 3 s.\n      250 rows";
+    assert!(shown.contains(stop), "{shown}");
+    assert!(shown.contains("All 5,000 rows: at least "), "{shown}");
+    assert!(shown.contains("[growth unknown]"), "{shown}");
+    let last = "\n  A run on all rows would probably go over that limit too.\n";
+    assert!(shown.ends_with(last), "{shown}");
+}
