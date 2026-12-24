@@ -189,7 +189,8 @@ fn add_in_branch(client: &mut Client, demo: &Demo, nodes: &str) {
 }
 
 fn data(name: &str, place: &Path) -> String {
-    let place = json!(place.to_str().expect("text"));
+    // Windows writes it with `\`, which no project may.
+    let place = json!(place.to_str().expect("text").replace('\\', "/"));
     format!("\n[nodes.{name}]\ndata = {place}\n")
 }
 
