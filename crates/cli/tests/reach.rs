@@ -414,6 +414,13 @@ fn a_file_that_was_not_declared_is_named_with_the_line_to_add() {
         let message = failed(step, x, "");
         assert!(!message.contains("uses = ["), "{message}");
     }
+    // It is only a guess, and a folder can have the name of something else.
+    let later = "echo started; echo 'no column data in the table: not found' >&2; exit 4";
+    let step = format!("run = [\"bash\", \"-c\", \"{later}\"]");
+    let message = failed(&step, "", "");
+    let expected = "`bash`: it failed (exit status: 4)\n  no column data in the table: not found\n\
+                    it could not open data/, because it is not in `inputs` or `uses`.\n";
+    assert!(message.contains(expected), "{message}");
     // What it said last stays, if that was something else.
     let later = "cat 'data/extra list.csv'; echo 'the oven is cold' >&2; exit 1";
     let step = format!("run = [\"bash\", \"-c\", \"{later}\"]");

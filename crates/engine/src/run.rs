@@ -941,12 +941,19 @@ impl<'a> Run<'a> {
                 let printed = program::last_words(&draft.file("log")).unwrap_or_default();
                 let advice = self.not_copied(command, &printed);
                 let advice = advice.or_else(|| reach.and_then(|reach| reach.advice(&printed)));
-                match advice {
+                let Some(advice) = advice else {
+                    return format!("`{name}`: {message}");
+                };
+                // It is a guess, so what the program said itself has to be there too.
+                let message = match (advice.is_reason, message.split_once('\n')) {
                     // The rest is in its log.
-                    Some(advice) if advice.is_reason => advice.text,
-                    Some(advice) => format!("`{name}`: {message}\n{}", advice.text),
-                    None => format!("`{name}`: {message}"),
-                }
+                    (true, Some((how, lines))) => {
+                        let last = lines.lines().last().unwrap_or_default();
+                        format!("{how}\n{last}")
+                    }
+                    _ => message.to_owned(),
+                };
+                format!("`{name}`: {message}\n{}", advice.text)
             })
         });
         if let Some(usage) = usage.into_inner() {
