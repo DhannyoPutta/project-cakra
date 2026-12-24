@@ -372,6 +372,38 @@ fn another_order_from_a_program_is_said() {
     );
 }
 
+/// So it is on a disk of Windows below `/mnt/c`.
+#[cfg(unix)]
+#[test]
+fn a_disk_where_every_file_can_be_started_says_nothing_about_that() {
+    use std::os::unix::fs::PermissionsExt;
+    let demo = demo();
+    let let_all_start = || {
+        let mut open = vec![demo.folder.path().to_owned()];
+        while let Some(folder) = open.pop() {
+            for entry in fs::read_dir(folder).expect("a folder") {
+                let path = entry.expect("an entry").path();
+                if path.is_dir() {
+                    open.push(path);
+                } else {
+                    fs::set_permissions(path, fs::Permissions::from_mode(0o777)).expect("change");
+                }
+            }
+        }
+    };
+    let_all_start();
+    let more = format!("{PROJECT}\n[nodes.a]\ncode = \"nodes/a.sql\"\ninputs = [\"by_zone\"]\n");
+    let files = [
+        ("nodes/a.sql", "SELECT * FROM by_zone\n"),
+        ("cakrawala.toml", &more),
+    ];
+    let mut client = agent(&demo, &files);
+    let_all_start();
+    propose(&mut client);
+    let screen = shown(&demo);
+    assert!(screen.contains("\n  nodes/a.sql\n  + SELECT"), "{screen}");
+}
+
 /// `by_zone` and `dearest` change, and `mail` is a text about the first one.
 #[cfg(unix)]
 fn with_mail(demo: &Demo) -> Client {
@@ -1141,7 +1173,7 @@ mod in_a_terminal {
         assert_eq!(in_project(&demo, "cakrawala.toml"), project);
         assert_eq!(in_project(&demo, "nodes/by_zone.sql"), BY_ZONE);
         let list = cakrawala(&demo, &["proposal"], "", false).output;
-        assert!(list.contains("no agent has proposed anything"), "{list}");
+        assert!(list.contains("no proposal is waiting for you"), "{list}");
 
         let seen = look(&mut client);
         assert_eq!(seen["proposal"], "refused by the user");
@@ -1229,7 +1261,7 @@ mod in_a_terminal {
         assert!(answer.is_error, "{}", answer.text);
         mentions(&answer.value["reason"], "never");
         let list = cakrawala(&demo, &["proposal"], "", false).output;
-        assert!(list.contains("no agent has proposed anything"), "{list}");
+        assert!(list.contains("no proposal is waiting for you"), "{list}");
         let seen = client.done("look", json!({"branch": "faster"}));
         mentions(&seen["reason"], "never");
     }
@@ -2044,7 +2076,7 @@ mod in_a_terminal {
         assert_eq!(in_project(&demo, "tool.sh"), TOOL);
 
         let screen = shown(&demo);
-        let changed = "tool cannot be taken: you changed tool.sh after faster began";
+        let changed = "You and the agent both changed tool.sh, so tool cannot be taken.";
         assert!(screen.contains(changed), "{screen}");
         let again = json!({"branch": "faster", "why": "x"});
         mentions(

@@ -139,9 +139,11 @@ fn a_proposal_can_be_made_again_and_refused() {
         client.done("write_file", file);
         client.done("propose", json!({"branch": "a", "why": "better"}));
     }
-    let refuse = ["proposal", "a", "--refuse", "no"];
-    let ended = cakrawala(&demo, &refuse, "", false);
-    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    // As `--refuse` does it, which needs a terminal.
+    let own = project::load(demo.folder.path()).expect("valid");
+    let proposal = Proposal::open(demo.home.path(), &own.folder, "a").expect("readable");
+    let proposal = proposal.expect("a proposal");
+    assert!(proposal.refuse(&own, None).expect("refused"));
     client.leave();
 }
 

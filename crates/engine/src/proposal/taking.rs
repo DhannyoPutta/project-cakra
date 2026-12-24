@@ -18,6 +18,7 @@ use crate::binding;
 use crate::branch::check_name;
 use crate::changes::name_of_file;
 use crate::files::{self, Content};
+use crate::moved;
 use crate::scout::Scout;
 use crate::store::{self, Draft, ROOT, Store, if_exists};
 
@@ -147,7 +148,7 @@ impl Note {
     fn save(&self, draft: &Draft, place: &Path) -> io::Result<()> {
         let new = draft.file("note");
         super::write_new(&new, &serde_json::to_vec(self)?)?;
-        fs::rename(new, place)
+        moved::rename(&new, place)
     }
 
     /// Takes these changes along. Returns whether anything is different now.
