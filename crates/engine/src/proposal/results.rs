@@ -19,6 +19,7 @@ use crate::project::{Kind, Node, Project, Reuse};
 use crate::recipe::{Answers, Recipes};
 use crate::run::{Failure, Why};
 use crate::store::{Saved, Store};
+use crate::together;
 
 /// The columns of a table with their types.
 pub(crate) type Columns = Vec<(String, String)>;
@@ -151,6 +152,8 @@ pub(crate) fn find(
     comparing: &Comparing<'_>,
 ) -> Result<Results, Failure> {
     let mut results = Results::default();
+    // Those to compare, and before which of the `ends` they come.
+    let mut open = Vec::new();
     for node in there.steps() {
         let step = &node.name;
         let before = feeds::find(own.project, step).filter(is_step);
@@ -162,9 +165,7 @@ pub(crate) fn find(
                     || is_end && turns(own, there, step).is_some() =>
             {
                 match is_end {
-                    true => results
-                        .ends
-                        .extend(end(own, there, base, [before, node], comparing)?),
+                    true => open.push((results.ends.len(), [before, node])),
                     false => {
                         results.between.push(step.clone());
                         results.columns.extend(columns(own, there, step));
@@ -187,6 +188,14 @@ pub(crate) fn find(
         } else if is_data {
             results.between.push(step.clone());
         }
+    }
+    let threads = together::threads().min(open.len());
+    let found = together::map(&open, threads, |(_, nodes)| {
+        end(own, there, base, *nodes, comparing, threads)
+    });
+    // From the back, so that the places before it stay right.
+    for ((place, _), found) in open.iter().zip(found).rev() {
+        results.ends.splice(place..place, found?);
     }
     Ok(results)
 }
@@ -254,6 +263,7 @@ fn end(
     base: &Side,
     [before, node]: [&Node; 2],
     comparing: &Comparing<'_>,
+    sharing: usize,
 ) -> Result<Vec<End>, Failure> {
     let step = &node.name;
     let one = |found| Ok(vec![without(step, found)]);
@@ -294,7 +304,7 @@ fn end(
         let found = match (before.results.get(output), now.results.get(output)) {
             (None, _) => Err(NotCompared::New),
             (_, None) => Err(NotCompared::Gone),
-            (Some(before), Some(now)) => match comparing.compare(before, now, has_order) {
+            (Some(before), Some(now)) => match comparing.compare(before, now, has_order, sharing) {
                 Ok(found) => Ok(found),
                 Err(failure) if failure.why == Why::Stopped => return Err(failure),
                 Err(failure) => Err(NotCompared::Failed(visible(&failure.message))),

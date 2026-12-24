@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
+use std::sync::{PoisonError, RwLock};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -24,8 +25,8 @@ use crate::approval::visible;
 use crate::command::Type;
 use crate::export;
 use crate::files::{Tree, is_hidden};
-use crate::limits::Limits;
-use crate::run::{Engine, Failure, Format, Job, JobInput, read_value};
+use crate::limits::{Limits, Over};
+use crate::run::{Engine, Failure, Format, Job, JobInput, Why, read_value};
 use crate::store::{Draft, SavedResult, Store};
 
 /// How many rows are shown.
@@ -50,6 +51,9 @@ const CLOSE_FLOAT: f64 = 1e-6;
 /// With fewer digits, nobody worked out a single value from fractions. It can be the number
 /// of a version.
 const LAST_DIGITS: usize = 15;
+/// Up to this many bytes, two results together are small. Starting DuckDB then takes most
+/// of the time, and several can be compared at the same time.
+const SMALL: u64 = 4_000_000;
 
 /// What a comparison found.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -181,10 +185,12 @@ pub struct Example {
 
 /// What a comparison needs.
 pub struct Comparing<'a> {
-    pub store: &'a Store,
-    pub engine: &'a dyn Engine,
-    pub limits: Limits,
-    pub stop: &'a AtomicBool,
+    store: &'a Store,
+    engine: &'a dyn Engine,
+    limits: Limits,
+    stop: &'a AtomicBool,
+    /// Whoever compares something large has this for itself. The others share it.
+    room: RwLock<()>,
 }
 
 /// A column that both tables have.
@@ -195,14 +201,52 @@ struct Column {
     now: String,
 }
 
-impl Comparing<'_> {
+impl<'a> Comparing<'a> {
+    pub fn new(
+        store: &'a Store,
+        engine: &'a dyn Engine,
+        limits: Limits,
+        stop: &'a AtomicBool,
+    ) -> Self {
+        Self {
+            store,
+            engine,
+            limits,
+            stop,
+            room: RwLock::new(()),
+        }
+    }
+
     /// What comes out can go to a terminal. `has_order` says whether the order of the rows
-    /// counts.
+    /// counts. Up to `sharing` threads may call this at the same time: together they stay
+    /// below the limits, and something large still gets all of the memory.
     pub fn compare(
         &self,
         before: &SavedResult,
         now: &SavedResult,
         has_order: bool,
+        sharing: usize,
+    ) -> Result<Compared, Failure> {
+        if sharing > 1 && is_small([before, now]) {
+            let _some = self.room.read().unwrap_or_else(PoisonError::into_inner);
+            let found = self.compare_with(before, now, has_order, sharing);
+            match &found {
+                // It can need more than its share.
+                Err(failure) if !matches!(failure.why, Why::Stopped | Why::Over(Over::Time(_))) => {
+                }
+                _ => return found,
+            }
+        }
+        let _all = self.room.write().unwrap_or_else(PoisonError::into_inner);
+        self.compare_with(before, now, has_order, 1)
+    }
+
+    fn compare_with(
+        &self,
+        before: &SavedResult,
+        now: &SavedResult,
+        has_order: bool,
+        sharing: usize,
     ) -> Result<Compared, Failure> {
         let is_table = before.kind.is_table() && now.kind.is_table();
         if !is_table && before.kind != now.kind {
@@ -233,6 +277,7 @@ impl Comparing<'_> {
                 })
                 .collect::<Result<_, Failure>>()?,
             of: self,
+            sharing,
         };
         if before.hash == now.hash || before.identity == now.identity {
             let (rows,): (u64,) = tables.ask("[count(*)]", "now", 0)?;
@@ -355,6 +400,12 @@ fn are_close(before: f64, now: f64, width: f64) -> bool {
             && (before - now).abs() <= width * before.abs().max(now.abs())
 }
 
+fn is_small(results: [&SavedResult; 2]) -> bool {
+    let bytes = results.map(|result| std::fs::metadata(&result.path).map(|found| found.len()));
+    let bytes: io::Result<u64> = bytes.into_iter().sum();
+    bytes.is_ok_and(|bytes| bytes <= SMALL)
+}
+
 fn problem(error: io::Error) -> Failure {
     Failure::new(format!("could not use the saved results: {error}"))
 }
@@ -363,6 +414,7 @@ struct Tables<'a> {
     draft: &'a Draft,
     inputs: Vec<JobInput>,
     of: &'a Comparing<'a>,
+    sharing: usize,
 }
 
 impl Tables<'_> {
@@ -388,6 +440,10 @@ impl Tables<'_> {
 
     /// Runs this, and says where its rows are as CSV. Each number is a file of its own.
     fn write(&self, sql: String, number: usize) -> Result<PathBuf, Failure> {
+        let mut limits = self.of.limits;
+        for limit in [&mut limits.memory, &mut limits.disk].into_iter().flatten() {
+            limit.most /= self.sharing as u64;
+        }
         let job = Job {
             step: None,
             sql,
@@ -395,9 +451,9 @@ impl Tables<'_> {
             steps: Vec::new(),
             output: self.draft.file(&format!("compared-{number}.csv")),
             format: Format::Csv,
-            limits: self.of.limits,
+            limits,
             spill: self.draft.file(&format!("spill-{number}")),
-            sharing: 1,
+            sharing: self.sharing,
         };
         self.of.engine.run(&job, self.of.stop)?;
         Ok(job.output)

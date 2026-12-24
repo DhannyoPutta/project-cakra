@@ -63,6 +63,7 @@ mod sql;
 pub mod status;
 pub mod store;
 mod tally;
+mod together;
 mod toll;
 pub mod trial;
 mod turn;

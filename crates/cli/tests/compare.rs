@@ -1,13 +1,15 @@
 //! Two results of one step, side by side. Every difference is put there on purpose, so
 //! one that is not found or not real is a mistake of ours.
 
+use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 
 use cakrawala_engine::command::OUTPUT;
-use cakrawala_engine::limits::Limits;
+use cakrawala_engine::limits::{Limits, Over, SetBy};
 #[cfg(unix)]
 use cakrawala_engine::proposal::compare::Unseen;
 use cakrawala_engine::proposal::compare::{Compared, Comparing, Counts, Example, Nearly, Table};
+use cakrawala_engine::run::{Engine, Failure, Job, Why};
 
 mod common;
 
@@ -28,14 +30,9 @@ fn compare_steps(step: &str, file: &str, before: &str, now: &str) -> Compared {
     };
     let has_order = [before, now].iter().any(|text| text.contains("ORDER BY"));
     let (before, now) = (give(before), give(now));
-    let comparing = Comparing {
-        store: &demo.store,
-        engine: &engine,
-        limits: Limits::default(),
-        stop: &AtomicBool::new(false),
-    };
-    comparing
-        .compare(&before, &now, has_order)
+    let stop = AtomicBool::new(false);
+    Comparing::new(&demo.store, &engine, Limits::default(), &stop)
+        .compare(&before, &now, has_order, 1)
         .expect("compared")
 }
 
@@ -1020,4 +1017,69 @@ fn nothing_shown_can_move_the_cursor() {
     let all = [table.columns.join(" "), shown(&table).join(" ")].join(" ");
     assert!(!all.contains('\u{1b}'), "{all:?}");
     assert!(shown(&table)[0].chars().count() < 100, "{all}");
+}
+
+/// Never has enough memory for a job that shares it, and knows what each job got.
+struct Tight {
+    duck: cakrawala_engine::duck::Duck,
+    /// How many share the memory, and the limit for it.
+    jobs: Mutex<Vec<(usize, u64)>>,
+}
+
+impl Engine for Tight {
+    fn run(&self, job: &Job, stop: &AtomicBool) -> Result<(), Failure> {
+        let limit = job.limits.memory.expect("a limit");
+        self.jobs
+            .lock()
+            .expect("jobs")
+            .push((job.sharing, limit.most));
+        if job.sharing > 1 {
+            let mut failure = Failure::new("too little memory");
+            failure.why = Why::Over(Over::Memory(limit));
+            return Err(failure);
+        }
+        self.duck.run(job, stop)
+    }
+
+    fn remote_version(&self, _: &str, _: &AtomicBool) -> Result<Option<String>, Failure> {
+        unreachable!("this project has only local files")
+    }
+}
+
+/// What each job got if several compare at the same time.
+fn shares(before: &str, now: &str) -> Vec<(usize, u64)> {
+    let demo = Demo::new("[nodes.x]\ncode = \"x.sql\"\n", &[("x.sql", before)]);
+    let give = |text: &str| {
+        demo.write("x.sql", text);
+        let mut saved = demo.run(&duck()).expect("it runs");
+        saved.results.remove(OUTPUT).expect("a result")
+    };
+    let (before, now) = (give(before), give(now));
+    let engine = Tight {
+        duck: duck(),
+        jobs: Mutex::default(),
+    };
+    let limits = Limits::new(SetBy::Project, None, Some(4_000_000_000), None);
+    let stop = AtomicBool::new(false);
+    let comparing = Comparing::new(&demo.store, &engine, limits, &stop);
+    let found = comparing.compare(&before, &now, false, 4);
+    assert!(matches!(found, Ok(Compared::Table(_))), "{found:?}");
+    engine.jobs.into_inner().expect("jobs")
+}
+
+#[test]
+fn small_results_share_the_memory_and_can_still_get_all_of_it() {
+    let jobs = shares("SELECT 1 AS a", "SELECT 2 AS a");
+    assert_eq!(jobs[0], (4, 1_000_000_000));
+    assert!(jobs.len() > 1);
+    let all = (1, 4_000_000_000);
+    assert!(jobs[1..].iter().all(|job| *job == all), "{jobs:?}");
+}
+
+#[test]
+fn large_results_get_all_of_the_memory_at_once() {
+    let rows = |more: u32| format!("SELECT i AS id, hash(i + {more}) AS x FROM range(600000) t(i)");
+    let jobs = shares(&rows(0), &rows(1));
+    let all = (1, 4_000_000_000);
+    assert!(jobs.iter().all(|job| *job == all), "{jobs:?}");
 }

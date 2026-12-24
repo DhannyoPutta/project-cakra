@@ -158,12 +158,7 @@ impl super::Asking {
                 columns: columns(&frozen.project, &now),
             },
             &base.side,
-            &Comparing {
-                store: &store,
-                engine,
-                limits,
-                stop: &self.stop,
-            },
+            &Comparing::new(&store, engine, limits, &self.stop),
         );
         let results = results.map_err(|failure| failure.message)?;
         let new = New {
