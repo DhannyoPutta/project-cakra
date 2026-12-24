@@ -51,8 +51,11 @@ fn refused(branch: &str, why: NoProposal) -> Map {
             format!("`{branch}` has the same steps as the project"),
             "change something in the branch first",
         ),
-        NoProposal::Refused(why) => problem(
-            format!("the user refused exactly this version of `{branch}`"),
+        NoProposal::Refused { branch: other, why } => problem(
+            match other == branch {
+                true => format!("the user refused exactly this version of `{branch}`"),
+                false => format!("the user refused exactly this in `{other}`"),
+            },
             "change the branch first, or ask the user what they want",
         )
         .with_some("reason", why.map(|why| words_of_user(&why))),

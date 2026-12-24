@@ -366,7 +366,8 @@ fn look(agent: &Arc<Agent>, asking: &Asking, mut arguments: Arguments) -> Answer
     let found = found.map_err(cannot_weigh)?;
     let is_all = step.is_none();
     let map = show(asking, &project, &found, Some(&name), step)?;
-    let refusal = asking.refusal(&own, &branch).filter(|_| is_all);
+    let refusal = is_all.then(|| asking.refusal(&own, &branch, &project));
+    let refusal = refusal.flatten();
     let state = refusal.as_ref().map(|_| said("refused by the user"));
     let why = refusal.and_then(|refusal| refusal.why);
     Ok(map

@@ -44,7 +44,7 @@ use crate::preflight::{self, Before, Lessons, Now, Preflight, Unknown};
 use crate::problem::{Problem, line_at};
 use crate::programs::{Programs, Question};
 use crate::project::{self, Kind, Node, Project};
-use crate::proposal::refusal::Refusal;
+use crate::proposal::refusal::Alone;
 use crate::recipe::{self, Data, is_remote};
 use crate::run::{Engine, Failure, Job, Source, Step};
 use crate::scout::Scout;
@@ -449,7 +449,8 @@ impl Asking {
         }
         let branch = Branch::create(project, &data, &store, name).map_err(NoBranch::Because)?;
         // An earlier branch with this name was another one.
-        Refusal::forget(&self.agent.home, &project.folder, name)
+        Alone::new(&self.agent.home, &project.folder)
+            .and_then(|mut refusals| refusals.forget(name))
             .map_err(|error| NoBranch::Because(error.to_string()))?;
         Ok(branch)
     }

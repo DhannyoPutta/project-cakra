@@ -1109,10 +1109,64 @@ mod in_a_terminal {
         mentions(&refused["problem"], "the user refused exactly this version");
         mentions(&refused["reason"], "the zones are missing");
 
-        // Something else can be proposed, and then the old answer is over.
+        // Something else can be proposed, and nobody has said anything about that yet.
         write(&mut client, "nodes/by_zone.sql", &format!("{OTHER}-- 2\n"));
         propose(&mut client);
         assert_eq!(look(&mut client)["proposal"], Value::Null);
+    }
+
+    /// On the screen of the user it would be the same again.
+    #[test]
+    fn what_was_refused_does_not_come_back_in_another_way() {
+        let demo = demo();
+        let mut client = agent(&demo, &[("nodes/by_zone.sql", OTHER)]);
+        propose(&mut client);
+        refuse(&demo, "faster", &["the zones are missing"]);
+        let is_refused = |client: &mut Client, branch: &str| {
+            let again = json!({"branch": branch, "why": "Please."});
+            let refused = client.refused("propose", again);
+            mentions(&refused["problem"], "the user refused exactly this");
+            mentions(&refused["problem"], "`faster`");
+            mentions(&refused["reason"], "the zones are missing");
+            let seen = client.done("look", json!({"branch": branch}));
+            assert_eq!(seen["proposal"], "refused by the user");
+            mentions(&seen["reason"], "the zones are missing");
+        };
+        // A step that is no part of it.
+        let other = PROJECT.replace("# My own words.", "# My  own words.");
+        write(&mut client, "cakrawala.toml", &other);
+        is_refused(&mut client, "faster");
+        // Something else first.
+        write(&mut client, "nodes/by_zone.sql", &format!("{OTHER}\n"));
+        propose(&mut client);
+        write(&mut client, "nodes/by_zone.sql", OTHER);
+        is_refused(&mut client, "faster");
+        // Another name.
+        client.done("start_branch", json!({"name": "second"}));
+        let file = json!({"branch": "second", "path": "nodes/by_zone.sql", "text": OTHER});
+        client.done("write_file", file);
+        is_refused(&mut client, "second");
+
+        // A comment of the step itself would come along.
+        let own = PROJECT.replace("[nodes.by_zone]", "# By day\n[nodes.by_zone]");
+        write(&mut client, "cakrawala.toml", &own);
+        propose(&mut client);
+    }
+
+    #[test]
+    fn a_refusal_is_over_when_something_of_that_name_is_taken() {
+        let demo = demo();
+        let mut client = agent(&demo, &[("nodes/by_zone.sql", OTHER)]);
+        propose(&mut client);
+        refuse(&demo, "faster", &[]);
+        let better = OTHER.replace("zone 9", "zone 10");
+        write(&mut client, "nodes/by_zone.sql", &better);
+        propose(&mut client);
+        take(&demo, &[("Take it? [y/N]", "y\n")]);
+        let seen = client.done("look", json!({"branch": "faster"}));
+        assert_eq!(seen["proposal"], Value::Null);
+        write(&mut client, "nodes/by_zone.sql", OTHER);
+        propose(&mut client);
     }
 
     #[test]
@@ -1133,6 +1187,8 @@ mod in_a_terminal {
         client.done("start_branch", json!({"name": "faster"}));
         let seen = client.done("look", json!({"branch": "faster"}));
         assert_eq!(seen["proposal"], Value::Null);
+        write(&mut client, "nodes/by_zone.sql", OTHER);
+        propose(&mut client);
     }
 
     #[test]

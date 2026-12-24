@@ -43,7 +43,7 @@ use crate::scout::Scout;
 use crate::store::{self, ROOT, Store, create_private, if_exists};
 use crate::version::Text;
 
-use refusal::Refusal;
+use refusal::Alone;
 pub use results::{End, NotCompared, OtherColumns, Results};
 use side::{Conflict, Side};
 
@@ -149,6 +149,8 @@ impl About {
 #[derive(Debug)]
 pub struct Proposal {
     pub name: String,
+    /// The user's own folder.
+    home: PathBuf,
     folder: PathBuf,
     about: About,
     /// Goes away with it.
@@ -188,6 +190,12 @@ pub(crate) fn looks(project: &Project) -> BTreeMap<String, String> {
         _ => None,
     });
     looks.collect()
+}
+
+/// Whether there is a proposal of a branch with this name.
+pub(crate) fn is_there(home: &Path, project_folder: &Path, name: &str) -> io::Result<bool> {
+    let folder = folder_of(home, project_folder)?.join(name);
+    Ok(About::read(&folder, project_folder)?.is_some())
 }
 
 /// Where the proposals of a project are.
@@ -343,6 +351,7 @@ impl Proposal {
             if is_whole {
                 return Ok(Some(Self {
                     name: name.to_owned(),
+                    home: home.to_owned(),
                     folder,
                     about,
                     copy,
@@ -393,21 +402,23 @@ impl Proposal {
     /// Deletes it, because the user does not want it. The branch stays, and the agent can
     /// read `why`. Says `false` and does nothing if the agent proposed something else in the
     /// meantime, because the user has not seen that.
-    pub fn refuse(self, home: &Path, own: &Project, why: Option<String>) -> io::Result<bool> {
+    pub fn refuse(self, own: &Project, why: Option<String>) -> io::Result<bool> {
         let now = About::read(&self.folder, &own.folder)?;
         if now.is_some_and(|(now, _)| !now.is_the_same(&self.about)) {
             return Ok(false);
         }
         // First, so that the agent never finds neither of them.
-        let refusal = Refusal::new(&own.folder, why, self.about.there)?;
-        refusal.save(home, &own.folder, &self.name)?;
+        let what = self.about.there.brings(&self.about.base.side);
+        Alone::new(&self.home, &own.folder)?.add(&self.name, why, what)?;
         store::remove(&self.folder).map(|()| true)
     }
 
     /// Call this after `merged` was taken. A proposal of which nothing is left goes away, and
     /// otherwise it goes on from what the project is now. Returns whether the agent has
     /// proposed something else in the meantime, which stays and goes on in the same way.
+    /// What the user refused of this branch before is over.
     pub fn settle(self, own: &Project, merged: &Merged, is_all: bool) -> io::Result<bool> {
+        Alone::new(&self.home, &own.folder)?.forget(&self.name)?;
         let Some((mut now, text)) = About::read(&self.folder, &own.folder)? else {
             return Ok(false);
         };

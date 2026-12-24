@@ -7,7 +7,7 @@ use super::{Found, Need, branch_name, in_use};
 use crate::branch::Branch;
 use crate::project::Project;
 use crate::proposal::compare::Comparing;
-use crate::proposal::refusal::Refusal;
+use crate::proposal::refusal::{Refusal, Refusals};
 use crate::proposal::results::{self, Columns, Known};
 use crate::proposal::side::{Conflict, Side};
 use crate::proposal::{self, Frozen, New, Price, Proposal};
@@ -23,8 +23,11 @@ pub enum NoProposal {
     NeedsUser(Vec<Need>),
     /// The branch and the project have the same steps.
     NoChange,
-    /// The user refused exactly this already, perhaps with a reason.
-    Refused(Option<String>),
+    /// The user refused exactly this already, maybe in another branch.
+    Refused {
+        branch: String,
+        why: Option<String>,
+    },
     /// The user changed this file after the branch began, and so did the agent for this
     /// step.
     UserChanged {
@@ -92,9 +95,11 @@ impl super::Asking {
             return Err(NoProposal::NoChange);
         }
         let name = branch_name(branch);
-        let refusal = Refusal::of(&agent.home, &own.folder, &name).map_err(because)?;
-        if let Some(refusal) = refusal.filter(|refusal| refusal.is_about(&side)) {
-            return Err(NoProposal::Refused(refusal.why));
+        let brought = side.brings(&base.side);
+        let refusals = Refusals::read(&agent.home, &own.folder).map_err(because)?;
+        if let Some(refusal) = refusals.about(&brought) {
+            let Refusal { branch, why, .. } = refusal.clone();
+            return Err(NoProposal::Refused { branch, why });
         }
         let conflict = side.conflict(&base.side, &own_side, own, &changed);
         match conflict.map_err(because)? {
@@ -172,17 +177,23 @@ impl super::Asking {
         drop(now);
         // Otherwise it would replace an earlier one that is complete.
         self.scout.go_on().map_err(because)?;
-        let proposal = frozen.propose(&agent.home, own, new)?;
-        // That one is over. The user decides about this one again.
-        Refusal::forget(&agent.home, &own.folder, &name).map_err(because)?;
-        Ok(proposal)
+        Ok(frozen.propose(&agent.home, own, new)?)
     }
 
-    /// Whether the user refused what this branch proposed last, and why.
-    pub fn refusal(&self, own: &Project, branch: &Branch) -> Option<Refusal> {
-        Refusal::of(&self.agent.home, &own.folder, &branch_name(branch))
-            .ok()
-            .flatten()
+    /// Whether the user refused what is in this branch, or what it proposed last, and why.
+    /// `project` is the branch.
+    pub fn refusal(&self, own: &Project, branch: &Branch, project: &Project) -> Option<Refusal> {
+        let home = &self.agent.home;
+        let refusals = Refusals::read(home, &own.folder).ok()?;
+        let brought = branch.base().and_then(|base| {
+            let side = Side::read(project)?;
+            Ok(side.brings(&base.side))
+        });
+        let name = branch_name(branch);
+        let is_waiting = || proposal::is_there(home, &own.folder, &name).unwrap_or(false);
+        let same = brought.ok().and_then(|brought| refusals.about(&brought));
+        let refusal = same.or_else(|| refusals.of(&name).filter(|_| !is_waiting()));
+        refusal.cloned()
     }
 }
 

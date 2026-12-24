@@ -266,7 +266,7 @@ pub fn refuse(
         .map(|against| against.since().taken)
         .unwrap_or_default();
     let is_done = proposal
-        .refuse(&ask::home()?, own, why)
+        .refuse(own, why)
         .map_err(|error| format!("could not delete the proposal: {error}"))?;
     if !is_done {
         let next = command(&format!("proposal {name}"), folder);

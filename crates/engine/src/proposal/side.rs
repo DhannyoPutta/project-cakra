@@ -44,6 +44,18 @@ struct Parts {
     connection: Option<String>,
 }
 
+/// What the nodes that change bring into a project, as far as a person can see it: what
+/// the project file says about them and their connections, the comments there, and their
+/// files.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Brought {
+    /// Nothing for one that goes.
+    nodes: BTreeMap<String, Option<Json>>,
+    connections: BTreeMap<String, Json>,
+    comments: BTreeMap<String, String>,
+    files: BTreeMap<String, String>,
+}
+
 /// The files that a node names, as paths in the project. A folder is one of them.
 pub(crate) fn names(folder: &Path, node: &Node) -> BTreeSet<String> {
     match &node.kind {
@@ -138,6 +150,31 @@ impl Side {
             .filter(is_changed)
             .map(|name| (*name).clone())
             .collect()
+    }
+
+    /// What the nodes bring that are not as in `base`.
+    pub fn brings(&self, base: &Self) -> Brought {
+        fn some<T: Clone>(
+            from: &BTreeMap<String, T>,
+            names: impl Iterator<Item = String>,
+        ) -> BTreeMap<String, T> {
+            let found = names.filter_map(|name| Some((name.clone(), from.get(&name)?.clone())));
+            found.collect()
+        }
+        let changed = self.changed(base);
+        let connections = self.connections_of(&changed);
+        let parts = changed.iter().filter_map(|node| self.parts.get(node));
+        let files = parts.flat_map(|parts| parts.files.iter().cloned());
+        let entries = changed.iter().map(|node| entry(NODES, node));
+        let entries = entries.chain(connections.iter().map(|name| entry(CONNECTIONS, name)));
+        let nodes = changed.iter();
+        let nodes = nodes.map(|node| (node.clone(), self.nodes.get(node).cloned()));
+        Brought {
+            nodes: nodes.collect(),
+            connections: some(&self.connections, connections.iter().cloned()),
+            comments: some(&self.comments, entries),
+            files: some(&self.files, files),
+        }
     }
 
     /// Whether each part of a node is as in one of the two.
