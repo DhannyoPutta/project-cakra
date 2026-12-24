@@ -115,6 +115,13 @@ struct About {
     now: Price,
 }
 
+/// The part of `About` that every version has.
+#[derive(Deserialize)]
+struct Of {
+    version: u32,
+    code: String,
+}
+
 impl About {
     /// What is in the folder of a proposal, also as text. Nothing if it is from another
     /// version, or from a project that was in the same place before.
@@ -122,11 +129,11 @@ impl About {
         let Some(text) = if_exists(fs::read(folder.join(ABOUT)))? else {
             return Ok(None);
         };
-        let about = serde_json::from_slice::<Self>(&text).ok();
-        let code = binding::code(project_folder)?;
-        let about = about.filter(|about| about.version == VERSION);
-        let about = about.filter(|about| Some(&about.code) == code.as_ref());
-        Ok(about.map(|about| (about, text)))
+        let Of { version, code } = serde_json::from_slice(&text)?;
+        if version != VERSION || Some(code) != binding::code(project_folder)? {
+            return Ok(None);
+        }
+        Ok(Some((serde_json::from_slice(&text)?, text)))
     }
 }
 
@@ -271,17 +278,24 @@ impl From<String> for Refused {
 }
 
 impl Proposal {
-    /// Those of a project, the newest first. Some can be left out because they are from
-    /// another version, or from a project that was in the same place before.
-    pub fn all(home: &Path, project_folder: &Path) -> io::Result<Vec<Self>> {
+    /// Those of a project, the newest first, and the names of those that are damaged. Some
+    /// can be left out because they are from another version, or from a project that was in
+    /// the same place before.
+    pub fn all(home: &Path, project_folder: &Path) -> io::Result<(Vec<Self>, Vec<String>)> {
         let folder = folder_of(home, project_folder)?;
-        let mut all = Vec::new();
+        // If this fails, it is not because of one of them.
+        binding::code(project_folder)?;
+        let (mut all, mut damaged) = (Vec::new(), Vec::new());
         for entry in if_exists(fs::read_dir(&folder))?.into_iter().flatten() {
             let name = entry?.file_name().to_string_lossy().into_owned();
-            all.extend(Self::open(home, project_folder, &name)?);
+            match Self::open(home, project_folder, &name) {
+                Ok(found) => all.extend(found),
+                Err(_) => damaged.push(name),
+            }
         }
         all.sort_by(|one, other| (other.about.made, &one.name).cmp(&(one.about.made, &other.name)));
-        Ok(all)
+        damaged.sort();
+        Ok((all, damaged))
     }
 
     pub fn open(home: &Path, project_folder: &Path, name: &str) -> io::Result<Option<Self>> {
@@ -291,8 +305,19 @@ impl Proposal {
         let folder = folder_of(home, project_folder)?.join(name);
         // The agent can put another one in its place while this is read.
         for _ in 0..5 {
-            let Some((about, text)) = About::read(&folder, project_folder)? else {
-                return Ok(None);
+            let (about, _) = match About::read(&folder, project_folder) {
+                Ok(Some(found)) => found,
+                Ok(None) => return Ok(None),
+                // It is not complete, or no text of ours.
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof
+                    ) =>
+                {
+                    break;
+                }
+                Err(error) => return Err(error),
             };
             let copy = tempfile::tempdir()?;
             let to = copy.path().join(FILES);
@@ -301,12 +326,12 @@ impl Proposal {
                 continue;
             }
             let there = Branch::copy_at(&to, project_folder)?.load();
-            let is_whole = there
-                .as_ref()
-                .is_ok_and(|there| Side::read(there).is_ok_and(|side| side == about.there));
-            // It can also be fine and not fit to the project any more.
-            if is_whole || there.is_err() && fs::read(folder.join(ABOUT)).ok() == Some(text.clone())
-            {
+            let is_whole = match &there {
+                Ok(there) => Side::read(there).is_ok_and(|side| side == about.there),
+                // It can also be fine and not fit to the project any more.
+                Err(_) => about.there.is_in(&to),
+            };
+            if is_whole {
                 return Ok(Some(Self {
                     name: name.to_owned(),
                     folder,
@@ -317,7 +342,7 @@ impl Proposal {
             }
         }
         Err(io::Error::other(format!(
-            "the files of `{name}` are not those that were proposed"
+            "the proposal `{name}` is damaged; ask the agent to propose it again"
         )))
     }
 

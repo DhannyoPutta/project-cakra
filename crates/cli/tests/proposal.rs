@@ -579,6 +579,59 @@ fn a_file_of_the_user_in_the_place_of_a_folder_is_named() {
     mentions(&refused, "extra makes `nodes/sub`");
 }
 
+/// Of the proposal `second`.
+fn in_second(demo: &Demo, name: &str) -> PathBuf {
+    let places = fs::read_dir(demo.home.path().join("proposals")).expect("proposals");
+    let mut places = places.map(|place| place.expect("place").path().join("second"));
+    let place = places.find(|place| place.is_dir()).expect("the proposal");
+    place.join(name)
+}
+
+/// The others are shown, and this one says what to do.
+#[test]
+fn a_damaged_proposal_does_not_hide_the_others() {
+    let demo = demo();
+    let mut client = agent(&demo, &[("nodes/by_zone.sql", OTHER)]);
+    propose(&mut client);
+    client.done("start_branch", json!({"name": "second"}));
+    let text = "SELECT max(fare) AS top FROM long_trips\n";
+    let file = json!({"branch": "second", "path": "nodes/dearest.sql", "text": text});
+    client.done("write_file", file);
+    let why = json!({"branch": "second", "why": "It is faster."});
+    client.done("propose", why.clone());
+
+    let about = fs::read(in_second(&demo, "proposal.json")).expect("read");
+    let damages: [&dyn Fn(); 3] = [
+        &|| fs::write(in_second(&demo, "files/nodes/dearest.sql"), "SELECT 1\n").expect("write"),
+        &|| fs::write(in_second(&demo, "proposal.json"), &about[..100]).expect("write"),
+        &|| fs::remove_dir_all(in_second(&demo, "files")).expect("remove"),
+    ];
+    for damage in damages {
+        client.done("propose", why.clone());
+        damage();
+        let list = cakrawala(&demo, &["proposal"], "", false);
+        assert_eq!(list.code, Some(0), "{}", list.errors);
+        let row = |name: &str| {
+            let mut lines = list.output.lines().map(str::trim);
+            let row = lines.find(|line| line.starts_with(name));
+            row.unwrap_or_else(|| panic!("no {name}: {}", list.output))
+        };
+        assert!(row("faster").contains("1 step changed"), "{}", list.output);
+        let expected = "damaged; ask the agent to propose it again";
+        assert!(row("second").ends_with(expected), "{}", list.output);
+        assert!(
+            list.output
+                .contains("Look at one: cakrawala proposal faster"),
+            "{}",
+            list.output
+        );
+        let one = cakrawala(&demo, &["proposal", "second"], "", false);
+        assert_eq!(one.code, Some(1), "{}", one.output);
+        let expected = "the proposal `second` is damaged; ask the agent to propose it again";
+        assert!(one.errors.contains(expected), "{}", one.errors);
+    }
+}
+
 #[test]
 fn a_folder_can_stand_where_the_name_does() {
     let demo = demo();

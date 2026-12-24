@@ -99,6 +99,21 @@ impl Side {
         Ok(side)
     }
 
+    /// Whether this folder has the same files. It also finds out if its steps have mistakes,
+    /// so that `read` has no project to look at.
+    pub fn is_in(&self, folder: &Path) -> bool {
+        let text = read(&folder.join(FILE), FILE);
+        let is_same = text.and_then(|text| parse(&text)).is_ok_and(|document| {
+            plain_table(&document, NODES) == self.nodes
+                && plain_table(&document, CONNECTIONS) == self.connections
+        });
+        let mut files = self.files.iter();
+        is_same
+            && files.all(|(file, hash)| {
+                files::hash(&folder.join(file), Belongs::ToUser).is_ok_and(|found| found == *hash)
+            })
+    }
+
     /// The nodes that are not as in `base`, also those that only one of them has.
     pub fn changed(&self, base: &Self) -> BTreeSet<String> {
         let names = self.nodes.keys().chain(base.nodes.keys());

@@ -79,10 +79,10 @@ pub fn interrupted(folder: &Path) -> bool {
 /// Every proposal in one line.
 pub fn all(folder: &Path, own: &Project) -> Result<String, String> {
     let project = plain(&own.name);
-    let all = Proposal::all(&ask::home()?, &own.folder).map_err(unreadable)?;
-    let Some(first) = all.first() else {
+    let (all, damaged) = Proposal::all(&ask::home()?, &own.folder).map_err(unreadable)?;
+    if all.is_empty() && damaged.is_empty() {
         return Ok(format!("{project}: no agent has proposed anything"));
-    };
+    }
     let to = To::Output;
     let rows = all.iter().map(|proposal| {
         let (before, now) = proposal.prices();
@@ -106,12 +106,18 @@ pub fn all(folder: &Path, own: &Project) -> Result<String, String> {
             },
         ]
     });
-    let rows: Vec<Vec<String>> = rows.collect();
-    let next = command(&format!("proposal {}", first.name), folder);
-    Ok(format!(
-        "{project}\n\n{}\nLook at one: {next}",
-        lines(&rows, 2)
-    ))
+    let damaged = damaged.into_iter().map(|name| {
+        let what = to.yellow("damaged").to_string();
+        let what = format!("{what}; ask the agent to propose it again");
+        vec![name, String::new(), String::new(), what]
+    });
+    let rows: Vec<Vec<String>> = rows.chain(damaged).collect();
+    let mut text = format!("{project}\n\n{}", lines(&rows, 2));
+    if let Some(first) = all.first() {
+        let next = command(&format!("proposal {}", first.name), folder);
+        text += &format!("\nLook at one: {next}");
+    }
+    Ok(text.trim_end().to_owned())
 }
 
 /// What came out of comparing, for the end of a line. It never sounds as if more was
