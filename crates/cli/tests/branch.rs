@@ -942,3 +942,41 @@ fn a_project_opens_nothing_more_for_its_branch() {
     std::os::unix::fs::symlink(secret.join("lib"), tools.join("lib")).expect("link");
     assert_eq!(run_with(&demo, &tools.join("bin")), Ok(()));
 }
+
+#[test]
+fn a_file_is_replaced_whole_and_never_while_the_branch_runs() {
+    let demo = Demo::new(
+        "[nodes.n]\nrun = [\"bash\", \"{code}\"]\nsettings = { code = \"tools/n.sh\" }\nuses = [\"tools/n.sh\"]\ngives = \"txt\"\n",
+        &[("tools/n.sh", "exit 1\n")],
+    );
+    let file = demo.folder.path().join("tools/n.sh");
+    let mut rights = fs::metadata(&file).expect("there").permissions();
+    #[cfg(unix)]
+    std::os::unix::fs::PermissionsExt::set_mode(&mut rights, 0o755);
+    fs::set_permissions(&file, rights).expect("rights");
+    let rights = fs::metadata(&file).expect("there").permissions();
+    let branch = start(&demo, "a");
+    let copy = branch.folder().join("tools/n.sh");
+    let open = fs::File::open(&copy).expect("open");
+
+    let still = branch.keep_still().expect("lock").expect("free");
+    let refused = branch.write("tools/n.sh", "exit 2\n").expect_err("it runs");
+    assert!(refused.contains("is running"), "{refused}");
+    // A second run is fine.
+    assert!(branch.keep_still().expect("lock").is_some());
+    drop(still);
+
+    branch.write("tools/n.sh", "exit 2\n").expect("written");
+    branch.write("tools/new/other.sh", "").expect("written");
+    // Whoever reads the old one still has all of it.
+    assert_eq!(std::io::read_to_string(open).expect("read"), "exit 1\n");
+    assert_eq!(read(&copy), "exit 2\n");
+    assert_eq!(read(&file), "exit 1\n");
+    let now = fs::metadata(&copy).expect("there").permissions();
+    assert_eq!(now, rights);
+    let names = branch.files().expect("readable");
+    assert_eq!(
+        names,
+        ["cakrawala.toml", "tools/n.sh", "tools/new/other.sh"]
+    );
+}

@@ -229,7 +229,7 @@ struct Known {
     files: Option<Tree>,
 }
 
-fn held(locked: Result<(), TryLockError>) -> io::Result<bool> {
+pub(crate) fn held(locked: Result<(), TryLockError>) -> io::Result<bool> {
     match locked {
         Ok(()) => Ok(true),
         Err(TryLockError::WouldBlock) => Ok(false),

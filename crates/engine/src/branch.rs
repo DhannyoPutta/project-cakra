@@ -6,16 +6,19 @@
 //! - `.cakrawala/branches/NAME/` has the copy, with the same paths as in the
 //!   project
 //! - `.cakrawala/` inside of that has the keys, logs and ledger of the branch, the
-//!   names of the Python packages it uses, and `branch.json` with the version of
-//!   all this
+//!   names of the Python packages it uses, `branch.json` with the version of all
+//!   this, and `writing.lock`, so that nobody writes files while the branch runs
 
 use std::collections::BTreeSet;
-use std::fs;
-use std::io;
+use std::fs::{self, File};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use crate::approval::visible;
 use crate::files::{self, Belongs};
 use crate::for_each;
 use crate::ledger::Ledger;
@@ -24,13 +27,23 @@ use crate::problem::Problem;
 use crate::project::{self, Kind, Project, Reuse};
 use crate::python::FOR_PYTHON;
 use crate::recipe::{self, Data};
-use crate::store::{self, ROOT, Store, if_exists, refuse_link};
+use crate::store::{self, ROOT, Store, held, if_exists, refuse_link};
 
 /// Raise this when the folder of a branch looks different.
 const VERSION: u32 = 1;
 
 const BRANCHES: &str = "branches";
 const MARK: &str = "branch.json";
+
+/// Held together by all runs, or alone by one that writes.
+const WRITING: &str = "writing.lock";
+
+/// How long to wait for others that write, before it counts as a run.
+const PATIENCE: Duration = Duration::from_secs(1);
+
+/// The largest text for `write`, in bytes. As much as a question about a program
+/// can show.
+const LONGEST_TEXT: usize = 256 * 1024;
 
 /// Windows does not like long paths, and the steps come after the name.
 const LONGEST_NAME: usize = 40;
@@ -219,6 +232,98 @@ impl Branch {
             }
         }
         Ok(full)
+    }
+
+    /// The names of its files, as in a project file, sorted.
+    pub fn files(&self) -> io::Result<Vec<String>> {
+        let entries = files::entries(&self.folder)?.into_iter();
+        let mut names: Vec<String> = entries.map(|(name, _)| name).collect();
+        names.retain(|name| !name.ends_with('/'));
+        names.sort();
+        Ok(names)
+    }
+
+    /// Makes sure that `write` changes nothing until the file is dropped. Every run
+    /// of the branch needs it. `None` if something is being written right now.
+    pub fn keep_still(&self) -> io::Result<Option<File>> {
+        let file = self.writing()?;
+        Self::soon(|| held(file.try_lock_shared())).map(|held| held.then_some(file))
+    }
+
+    /// Writes a file of the branch, for someone who should not get anywhere else. A
+    /// file that is there already is the old one or the new one, and never half of it.
+    pub fn write(&self, path: &str, text: &str) -> Result<(), String> {
+        let shown = visible(path);
+        let problem = |error: io::Error| format!("could not write `{shown}`: {error}");
+        if files::is_hidden(Path::new(path)) {
+            return Err(format!(
+                "`{shown}` is hidden, because a part of its name begins with a dot"
+            ));
+        }
+        if text.len() > LONGEST_TEXT {
+            return Err(format!(
+                "the text for `{shown}` is too long: a file can have {} KB",
+                LONGEST_TEXT / 1024
+            ));
+        }
+        let store = self.store();
+        let _in_use = store
+            .in_use()
+            .map_err(problem)?
+            .ok_or("this project is being cleared right now; try again in a moment")?;
+        let alone = self.writing().map_err(problem)?;
+        if !Self::soon(|| held(alone.try_lock())).map_err(problem)? {
+            return Err("this branch is running, so its files cannot change now".to_owned());
+        }
+
+        let to = self.path(path)?;
+        let before = if_exists(fs::symlink_metadata(&to)).map_err(problem)?;
+        if before.as_ref().is_some_and(|before| !before.is_file()) {
+            return Err(format!("`{shown}` is not a file"));
+        }
+        let folder = to.parent().unwrap_or(&self.folder);
+        fs::create_dir_all(folder).map_err(problem)?;
+        let draft = store.draft().map_err(problem)?;
+        let new = draft.file("written");
+        let mut file = File::create_new(&new).map_err(problem)?;
+        file.write_all(text.as_bytes())
+            .and_then(|()| match &before {
+                Some(before) => file.set_permissions(before.permissions()),
+                None => Ok(()),
+            })
+            .and_then(|()| file.sync_all())
+            .map_err(problem)?;
+        drop(file);
+        // Once more, now that its folders are there. Someone could have put a link in
+        // the way.
+        let to = self.path(path)?;
+        fs::rename(&new, to).map_err(problem)
+    }
+
+    fn writing(&self) -> io::Result<File> {
+        let own = self.own();
+        refuse_link(&own)?;
+        let path = own.join(WRITING);
+        if_exists(refuse_link(&path))?;
+        File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)
+    }
+
+    /// Whether it works within a moment. Writing takes no longer than that.
+    fn soon(mut works: impl FnMut() -> io::Result<bool>) -> io::Result<bool> {
+        let until = Instant::now() + PATIENCE;
+        loop {
+            if works()? {
+                return Ok(true);
+            }
+            if Instant::now() > until {
+                return Ok(false);
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 
     /// If a step failed because a file is only in the project, says which one. The
