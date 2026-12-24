@@ -33,7 +33,8 @@ fn limits(data: u64, time: Duration) -> Limits {
 }
 
 fn demo() -> Demo {
-    Demo::new("", &[])
+    // With a program, so that there is something to approve.
+    Demo::new("[nodes.x]\nrun = [\"echo\"]\ngives = \"txt\"\n", &[])
 }
 
 fn wallet(demo: &Demo) -> Wallet {
@@ -499,8 +500,7 @@ fn it_belongs_to_one_project() {
 fn a_wallet_and_an_approval_go_together() {
     let approve = |demo: &Demo| {
         let project = project::load(demo.folder.path()).expect("valid");
-        let approvals = Approvals::new(demo.home.path());
-        approvals.allow(&project, true).expect("approve");
+        common::say_yes(demo.home.path(), &project, true).expect("approve");
     };
     let is_approved = |demo: &Demo| {
         let project = project::load(demo.folder.path()).expect("valid");
@@ -523,7 +523,7 @@ fn an_approval_keeps_the_code_of_a_newer_wallet() {
     let demo = demo();
     let id = demo.folder.path().join(".cakrawala/id");
     let project = project::load(demo.folder.path()).expect("valid");
-    let approvals = Approvals::new(demo.home.path());
+    let approve = || common::say_yes(demo.home.path(), &project, true);
     filled(&demo, GB, MINUTE);
     let code = fs::read(&id).expect("a code");
     let set_version = |version: i64| {
@@ -533,7 +533,7 @@ fn an_approval_keeps_the_code_of_a_newer_wallet() {
     };
 
     set_version(2);
-    let Err(refused) = approvals.allow(&project, true) else {
+    let Err(refused) = approve() else {
         panic!("it gave the project another code");
     };
     assert!(refused.to_string().contains("newer Cakrawala"), "{refused}");
@@ -541,9 +541,9 @@ fn an_approval_keeps_the_code_of_a_newer_wallet() {
 
     // An approval that knows the code is enough to go on.
     set_version(1);
-    approvals.allow(&project, true).expect("written");
+    approve().expect("written");
     set_version(2);
-    approvals.allow(&project, true).expect("written");
+    approve().expect("written");
     assert_eq!(fs::read(&id).expect("a code"), code);
 }
 

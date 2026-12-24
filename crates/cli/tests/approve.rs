@@ -284,3 +284,43 @@ fn a_file_with_the_name_of_our_own_words_is_shown_too() {
     contains(&shown, "\n  cakrawala.toml, upload\n");
     contains(&shown, "\n  \"cakrawala.toml, upload\"\n");
 }
+
+/// One file from the web tells nobody anything, so a run does not ask about it. Next to
+/// data of the user it does, also if there was a yes to something else before.
+#[test]
+fn a_yes_counts_only_for_what_the_question_showed() {
+    let step = script("echo ok", "'ok'");
+    let (address, _) = common::serve(|_| String::new());
+    let nodes = format!(
+        "[nodes.w]\ndata = \"{address}\"\n[nodes.x]\nrun = [{}]\ngives = \"txt\"\n",
+        step.run
+    );
+    let demo = Demo::new(
+        &nodes,
+        &[
+            step.file,
+            ("own.csv", "a\n1\n"),
+            ("q.sql", "FROM w JOIN own USING (a)"),
+        ],
+    );
+    let (shown, is_done) = screen(&demo, &["run"], "y\n");
+    assert!(is_done, "{shown}");
+    contains(&shown, "  x  run a program");
+    assert!(!shown.contains(&address), "{shown}");
+    asks_nothing(&demo, &["run"]);
+
+    let more = "[nodes.own]\ndata = \"own.csv\"\n\
+                [nodes.q]\ncode = \"q.sql\"\ninputs = [\"w\", \"own\"]\n";
+    demo.write(
+        "cakrawala.toml",
+        &format!("[project]\nname = \"demo\"\nformat = 1\n{nodes}{more}"),
+    );
+    let (shown, _) = screen(&demo, &["run"], "y\n");
+    contains(
+        &shown,
+        &format!("read {address} together with files from this computer"),
+    );
+    assert!(!shown.contains("run a program"), "{shown}");
+    // What was known before still is.
+    asks_nothing(&demo, &["run"]);
+}

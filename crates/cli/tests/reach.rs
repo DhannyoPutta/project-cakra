@@ -841,11 +841,9 @@ fn a_program_can_use_tmp_where_the_project_is_somewhere_else() {
         .expect("move");
     // The caches of steps are in there.
     let home = elsewhere.path().join("home");
-    let approvals = cakrawala_engine::approval::Approvals::new(&home);
     let loaded = cakrawala_engine::project::load(&project).expect("valid");
-    approvals
-        .allow(&loaded, common::guard().has_sandbox().expect("known"))
-        .expect("approve");
+    let has_sandbox = common::guard().has_sandbox().expect("known");
+    common::say_yes(&home, &loaded, has_sandbox).expect("approve");
     let mut command = Command::new(common::PROGRAM);
     command
         .args(["run", "--out", "x"])

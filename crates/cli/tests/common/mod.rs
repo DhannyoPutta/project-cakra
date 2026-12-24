@@ -203,9 +203,17 @@ pub fn cakrawala(demo: &Demo, arguments: &[&str], input: &str, approved: bool) -
 /// Says yes for the user. That counts for later changes of the project too.
 pub fn approve(demo: &Demo) {
     let project = project::load(demo.folder.path()).expect("a valid project");
-    let approvals = Approvals::new(demo.home.path());
     let has_sandbox = guard().has_sandbox().expect("known");
-    approvals.allow(&project, has_sandbox).expect("approve");
+    say_yes(demo.home.path(), &project, has_sandbox).expect("approve");
+}
+
+/// Says yes to everything that the project could ever ask as it is now.
+pub fn say_yes(home: &Path, project: &Project, has_sandbox: bool) -> std::io::Result<()> {
+    let approvals = Approvals::new(home);
+    match approvals.question(project, has_sandbox)? {
+        Some(question) => approvals.allow(&question).map(|_| ()),
+        None => Ok(()),
+    }
 }
 
 pub fn command(demo: &Demo, arguments: &[&str], approved: bool) -> Command {

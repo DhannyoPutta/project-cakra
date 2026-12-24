@@ -50,6 +50,8 @@ pub struct Question {
     pub has_sandbox: bool,
     /// The line about each program, by its step.
     programs: BTreeMap<String, String>,
+    /// The folder.
+    project: PathBuf,
 }
 
 /// One thing a project wants to do.
@@ -134,14 +136,14 @@ impl Approvals {
     /// Whether the user said yes to all that is in `question`.
     pub fn is_approved(&self, project: &Project, has_sandbox: bool) -> io::Result<bool> {
         // Whoever never said yes to the project did not say it to a web address either.
-        Ok(self.known(project)?.is_some()
+        Ok(self.known(&project.folder)?.is_some()
             && self.open(project, true, has_sandbox)?.wants.is_empty())
     }
 
     /// The question without what the user said yes to.
     fn open(&self, project: &Project, gets_data: bool, has_sandbox: bool) -> io::Result<Question> {
         let mut question = question(project, gets_data, has_sandbox)?;
-        let Some(known) = self.known(project)? else {
+        let Some(known) = self.known(&project.folder)? else {
             return Ok(question);
         };
         // Without a sandbox, each program can do everything the user can. So the user has to
@@ -162,7 +164,7 @@ impl Approvals {
     /// to be approved, nor for the branch. Without its programs, because `Programs` asks
     /// about each version of those.
     pub fn news_of_branch(&self, own: &Project, branch: &Project) -> io::Result<Vec<Want>> {
-        let mut allowed = allowed(&self.known(branch)?.unwrap_or_default());
+        let mut allowed = allowed(&self.known(&branch.folder)?.unwrap_or_default());
         // Whether there is a sandbox says nothing about these.
         for want in question(own, true, true)?.wants {
             allowed.extend(want.asked());
@@ -182,17 +184,17 @@ impl Approvals {
     /// Remembers that the user said yes to these for a branch. It can have changed since
     /// they were shown, so nothing else counts.
     pub fn allow_in_branch(&self, branch: &Project, shown: &[Want]) -> io::Result<()> {
-        let mut lines = self.known(branch)?.unwrap_or_default();
+        let mut lines = self.known(&branch.folder)?.unwrap_or_default();
         for asked in shown.iter().flat_map(Want::asked) {
             lines.insert(line(&asked)?);
         }
-        self.remember(branch, lines.into_iter().collect())
+        self.remember(&branch.folder, lines)
     }
 
     /// What the user said yes to, if it was to this project.
-    fn known(&self, project: &Project) -> io::Result<Option<BTreeSet<String>>> {
-        let code = binding::code(&project.folder)?;
-        let Some(known) = self.read(&project.folder)? else {
+    fn known(&self, project_folder: &Path) -> io::Result<Option<BTreeSet<String>>> {
+        let code = binding::code(project_folder)?;
+        let Some(known) = self.read(project_folder)? else {
             return Ok(None);
         };
         let mut lines = known.lines();
@@ -210,22 +212,26 @@ impl Approvals {
         if_exists(fs::read_to_string(self.place(project_folder)?))
     }
 
-    /// Remembers that the user said yes to a `Question` about this project.
-    pub fn allow(&self, project: &Project, has_sandbox: bool) -> io::Result<Approved> {
-        // The same that the question showed, and as if the user gave data too.
-        let shown = question(project, true, has_sandbox)?;
-        let asked = shown.wants.iter().flat_map(Want::asked);
-        let mut lines: Vec<String> = asked.map(|asked| line(&asked)).collect::<Result<_, _>>()?;
-        if !has_sandbox {
-            lines.extend(shown.programs.into_values());
+    /// Remembers that the user said yes to all of this, and to nothing that it does not
+    /// show. An earlier yes still counts.
+    pub fn allow(&self, question: &Question) -> io::Result<Approved> {
+        let mut lines = self.known(&question.project)?.unwrap_or_default();
+        for want in &question.wants {
+            for asked in want.asked() {
+                lines.insert(line(&asked)?);
+            }
+            // In a sandbox, nobody was asked about what it may do without one.
+            if !question.has_sandbox {
+                lines.extend(question.programs.get(&want.node).cloned());
+            }
         }
-        self.remember(project, lines)?;
+        self.remember(&question.project, lines)?;
         Ok(Approved::without_asking(&self.home))
     }
 
-    fn remember(&self, project: &Project, lines: Vec<String>) -> io::Result<()> {
-        let code = binding::settle(&self.home, &project.folder)?;
-        let place = self.place(&project.folder)?;
+    fn remember(&self, project_folder: &Path, lines: BTreeSet<String>) -> io::Result<()> {
+        let code = binding::settle(&self.home, project_folder)?;
+        let place = self.place(project_folder)?;
         fs::create_dir_all(place.parent().unwrap_or(&self.home))?;
         let lines: Vec<String> = [code].into_iter().chain(lines).collect();
         fs::write(place, lines.join("\n"))
@@ -265,6 +271,7 @@ fn question(project: &Project, gets_data: bool, has_sandbox: bool) -> io::Result
         users: BTreeSet::new(),
         has_sandbox,
         programs: BTreeMap::new(),
+        project: project.folder.clone(),
     };
     let permissions = permissions(project)?;
     let mut local = gets_data;

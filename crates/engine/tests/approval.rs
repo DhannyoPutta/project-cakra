@@ -46,6 +46,14 @@ impl Demo {
         Approvals::new(&self.folder.path().join("home"))
     }
 
+    /// Says yes to all that `cakrawala approve` shows.
+    fn allow(&self, project: &Project, has_sandbox: bool) -> std::io::Result<()> {
+        match self.approvals().question(project, has_sandbox)? {
+            Some(question) => self.approvals().allow(&question).map(|_| ()),
+            None => Ok(()),
+        }
+    }
+
     fn asks(&self) -> Option<Question> {
         self.asks_with(&Replaced::new())
     }
@@ -164,7 +172,7 @@ fn reading_several_files_from_the_web_is_asked_about() {
 fn yes_counts_for_later_changes_but_not_for_another_project() {
     let demo = Demo::new(&(data("a.csv") + PROGRAM));
     let project = demo.load(&Replaced::new());
-    demo.approvals().allow(&project, true).expect("saved");
+    demo.allow(&project, true).expect("saved");
     assert!(demo.asks().is_none());
     // Its programs can change, but not what they reach.
     demo.fill(&(data("a.csv") + PROGRAM).replace("echo", "printf"));
@@ -249,11 +257,11 @@ fn no_file_outside_the_folder_hides_behind_another() {
 
     // The question has shown them, so a yes covers them. Another place is news.
     let project = demo.load(&Replaced::new());
-    demo.approvals().allow(&project, true).expect("saved");
+    demo.allow(&project, true).expect("saved");
     assert_eq!(news(&demo, &project), []);
     link("harmless.csv", "shared/more.csv");
     assert_eq!(news(&demo, &project).len(), 1);
-    demo.approvals().allow(&project, true).expect("saved");
+    demo.allow(&project, true).expect("saved");
     assert_eq!(news(&demo, &project), []);
 }
 
@@ -281,8 +289,8 @@ fn a_folder_that_cannot_be_listed_stops_the_question() {
         let shown = [
             approvals.check(&project, true).err(),
             approvals.question(&project, true).err(),
-            approvals.allow(&project, true).err(),
-            approvals.allow(&project, true).err(),
+            demo.allow(&project, true).err(),
+            demo.allow(&project, true).err(),
         ];
         for error in shown {
             let error = error.expect("an error").to_string();
@@ -296,7 +304,7 @@ fn a_folder_that_cannot_be_listed_stops_the_question() {
     // Also in a project that the user knows, because it could lead to something new.
     std::fs::remove_file(&link).expect("delete");
     let project = demo.load(&Replaced::new());
-    demo.approvals().allow(&project, true).expect("saved");
+    demo.allow(&project, true).expect("saved");
     symlink("../..", &link).expect("link");
     let error = demo
         .approvals()
@@ -347,7 +355,7 @@ fn each_new_server_or_user_of_a_database_is_asked_about() {
     let (found, project) = asks();
     let first = "ask ClickHouse at db.example.com:8443, as sari";
     assert_eq!(found, [first]);
-    demo.approvals().allow(&project, true).expect("saved");
+    demo.allow(&project, true).expect("saved");
     assert_eq!(asks().0, Vec::<String>::new());
     assert!(
         demo.approvals()
@@ -413,10 +421,9 @@ fn asked(permission: Permission) -> Asked {
 #[test]
 fn only_what_a_project_newly_asks_for_is_news() {
     let demo = Demo::new(PLAIN);
-    let approvals = demo.approvals();
     let project = allowing(&demo, "\"network\"");
     assert_eq!(news(&demo, &project), [asked(Permission::Network)]);
-    approvals.allow(&project, true).expect("saved");
+    demo.allow(&project, true).expect("saved");
     assert_eq!(news(&demo, &project), []);
 
     let project = allowing(&demo, "\"gpu\", \"network\"");
@@ -425,7 +432,7 @@ fn only_what_a_project_newly_asks_for_is_news() {
     let project = allowing(&demo, "\"everything\"");
     assert_eq!(news(&demo, &project), [asked(Permission::Everything)]);
     // Who may do everything may do this too.
-    approvals.allow(&project, true).expect("saved");
+    demo.allow(&project, true).expect("saved");
     let project = allowing(&demo, "\"gpu\", \"/\"");
     assert_eq!(news(&demo, &project), []);
     // But only this step.
@@ -458,7 +465,7 @@ fn a_folder_is_known_by_where_it_really_is() {
         real: base.join("one"),
     };
     assert_eq!(news(&demo, &project), [asked(permission)]);
-    demo.approvals().allow(&project, true).expect("saved");
+    demo.allow(&project, true).expect("saved");
     // The same place by another name, and something in it.
     for same in ["link", "one", "one/in", "link/in/a.csv"] {
         let project = allowing(&demo, &folder(same));
@@ -484,15 +491,15 @@ fn a_sandbox_that_is_gone_is_news_for_programs() {
         checked.err().map(|question| question.has_sandbox)
     };
     let project = allowing(&demo, "");
-    approvals.allow(&project, true).expect("saved");
+    demo.allow(&project, true).expect("saved");
     assert_eq!(asks(&project, true), None);
     assert_eq!(asks(&project, false), Some(false));
     assert!(!approvals.is_approved(&project, false).expect("readable"));
     // The other way round, the user agreed to more.
-    approvals.allow(&project, false).expect("saved");
+    demo.allow(&project, false).expect("saved");
     assert_eq!((asks(&project, false), asks(&project, true)), (None, None));
 
-    approvals.allow(&project, true).expect("saved");
+    demo.allow(&project, true).expect("saved");
     demo.fill(&(data("a.csv") + SQL));
     assert_eq!(asks(&demo.load(&Replaced::new()), false), None);
 }
@@ -506,7 +513,7 @@ fn another_server_is_news() {
     };
     let demo = Demo::new(&web("https://example.com/2025.csv"));
     let project = demo.load(&Replaced::new());
-    demo.approvals().allow(&project, true).expect("saved");
+    demo.allow(&project, true).expect("saved");
     assert_eq!(wants(demo.asks()), [""; 0]);
     demo.fill(&web("https://example.com/2026.csv"));
     assert_eq!(wants(demo.asks()), [""; 0]);
@@ -627,7 +634,7 @@ fn hidden_files_that_a_step_uses_are_news() {
 
     // Seen once, it is known, but only for this step and this file.
     let loaded = uses("\".env\"");
-    demo.approvals().allow(&loaded, true).expect("saved");
+    demo.allow(&loaded, true).expect("saved");
     assert_eq!(news(&demo, &loaded), []);
     assert_eq!(news(&demo, &uses("\".env\", \"lib/deep/\"")).len(), 2);
 }
@@ -675,7 +682,7 @@ fn hidden_files_that_are_data_are_news() {
     }
 
     let loaded = demo.load(&Replaced::new());
-    demo.approvals().allow(&loaded, true).expect("saved");
+    demo.allow(&loaded, true).expect("saved");
     assert_eq!(news(&demo, &loaded), []);
 
     // A dot in front of the project itself says nothing.
@@ -700,7 +707,7 @@ fn hidden_files_that_are_data_are_news() {
 fn permissions_belong_to_one_project() {
     let demo = Demo::new(PLAIN);
     let project = allowing(&demo, "\"network\"");
-    demo.approvals().allow(&project, true).expect("saved");
+    demo.allow(&project, true).expect("saved");
     demo.write("project/.cakrawala/id", "another");
     assert_eq!(news(&demo, &project), [asked(Permission::Network)]);
 }
@@ -727,8 +734,7 @@ fn without_a_sandbox_each_new_program_is_news() {
     let python = "[nodes.p]\ncode = \"x.py\"\ngives = \"txt\"\n";
     let known = format!("{PLAIN}{python}");
     assert_eq!(asks(&known, false), ["p", "x"]);
-    approvals
-        .allow(&demo.load(&Replaced::new()), false)
+    demo.allow(&demo.load(&Replaced::new()), false)
         .expect("saved");
     for (from, to, expected) in [
         ("", "", vec![]),

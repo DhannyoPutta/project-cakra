@@ -112,7 +112,7 @@ fn answer_to(project: &Project, question: &Question, answer: bool) -> Result<App
     }
     match ask(&text(&project.name, question)) {
         true => approvals()?
-            .allow(project, question.has_sandbox)
+            .allow(question)
             .map_err(|error| format!("could not save your answer: {error}")),
         false => Err("Nothing was run.".to_owned()),
     }
@@ -138,7 +138,7 @@ pub fn approve(folder: &Path, project: &Project) -> Result<String, String> {
         return Err(format!("{name} is not approved"));
     }
     approvals()?
-        .allow(project, question.has_sandbox)
+        .allow(&question)
         .map_err(|error| format!("could not save your answer: {error}"))?;
     Ok(format!("{name} is approved"))
 }
