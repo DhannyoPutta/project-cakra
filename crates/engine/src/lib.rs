@@ -1,3 +1,4 @@
+pub mod agent;
 mod alias;
 mod allow;
 pub mod approval;

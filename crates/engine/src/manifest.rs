@@ -45,7 +45,7 @@ pub struct Node {
 impl Node {
     /// The nodes that each input can come from. An input with several gets the
     /// result of the one that ran, and is in `inputs` once for each.
-    pub(crate) fn sources(&self) -> BTreeMap<&str, Vec<&str>> {
+    pub fn sources(&self) -> BTreeMap<&str, Vec<&str>> {
         let mut sources: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         for input in &self.inputs {
             sources.entry(&input.name).or_default().push(&input.node);
