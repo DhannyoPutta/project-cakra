@@ -60,6 +60,17 @@ limits = { time = "10 min", memory = "4 GB" }
 
 The time counts from when the step starts. Getting Python packages before that is not part of it. For a step in a database, the limits of its login hold too.
 
+Before the first run of a project, `run` lists what it wants to do on your computer. On Linux, a program sees only the files that its step names, and has no internet. A step asks for more with a line in the project file, and you see that before you say yes:
+
+```toml
+[nodes.weather]
+code = "weather.py"
+uses = ["places.txt"]     # a file that it opens by itself
+allow = ["network"]       # or "gpu", a folder such as "~/models", or "everything"
+```
+
+You are asked again if the project wants something new. Windows and macOS have no such sandbox yet, and the question says so.
+
 The code of a program does not tell how heavy it is. After its first run its grade is learned from that. To know before, let it try a piece of its data. It really runs, on 1,000 rows and then on more, but no result is kept:
 
 ```sh
