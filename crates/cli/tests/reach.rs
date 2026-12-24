@@ -616,6 +616,9 @@ fn only_programs_of_the_user_are_open_and_not_what_is_next_to_them() {
         ("work/shop/pyvenv.cfg", "1 settings"),
         ("work/shop/bin/tool", "1 tool"),
         ("work/shop/lib/python3/site-packages/a.py", "1 package"),
+        ("work/shop/share/jupyter/kernels/k.json", "1 kernel"),
+        ("work/shop/etc/jupyter/config.json", "1 config"),
+        ("work/shop/share/customers.csv", "decoy"),
         ("work/shop/.env", "decoy"),
         ("work/shop/customers.csv", "decoy"),
     ];
@@ -657,7 +660,10 @@ fn only_programs_of_the_user_are_open_and_not_what_is_next_to_them() {
             "work/other/bin",
             &["5 python", "5 library", "5 settings", "5 tool"][..],
         ),
-        ("work/shop/bin", &["1 settings", "1 tool", "1 package"][..]),
+        (
+            "work/shop/bin",
+            &["1 settings", "1 tool", "1 package", "1 kernel", "1 config"][..],
+        ),
         ("scripts", &["2 tool"]),
         ("conda/bin", &["3 history", "3 tool", "3 words"]),
         ("bin", &["4 tool"]),

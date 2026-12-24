@@ -13,7 +13,16 @@ use crate::reach::{Trail, route};
 const LIBRARIES: &[&str] = &["lib", "lib64", "libexec"];
 
 /// The parts of a virtual environment.
-const ENVIRONMENT: &[&str] = &["bin", "lib", "lib64", "pyvenv.cfg"];
+const ENVIRONMENT: &[&str] = &[
+    "bin",
+    "lib",
+    "lib64",
+    "pyvenv.cfg",
+    // The templates, kernels and settings of Jupyter. Not all of `share`, because
+    // people can have a folder with that name of their own around here.
+    "share/jupyter",
+    "etc/jupyter",
+];
 
 /// Each names one folder or file with things that programs need.
 const PLACES: &[&str] = &["JAVA_HOME", "SSL_CERT_DIR", "SSL_CERT_FILE"];
