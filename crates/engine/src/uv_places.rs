@@ -71,14 +71,13 @@ impl Places {
 
     /// Looks at one package. If it is a path, that starts in the folder `index`.
     pub fn package(&self, index: &str, place: &str, file: &str) -> Result<(), String> {
-        let is_fine = is_server(place, file)? || {
-            let folder = match is_server(index, file) {
-                Ok(false) => self.inside(&self.project, index),
-                _ => None,
-            };
-            folder.is_some_and(|folder| self.inside(&folder, place).is_some())
-        };
+        let is_fine = is_server(place, file)? || self.package_file(index, place).is_some();
         is_fine.then_some(()).ok_or_else(|| elsewhere(place, file))
+    }
+
+    /// The file of a package that lies in a folder of the project.
+    pub fn package_file(&self, index: &str, place: &str) -> Option<PathBuf> {
+        self.inside(&self.inside(&self.project, index)?, place)
     }
 
     /// The complete path of something that is inside the project, by its name and in

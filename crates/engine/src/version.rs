@@ -52,6 +52,8 @@ pub(crate) struct Version {
     /// A hash of each file and folder by its name in the arguments or in `uses`, as in
     /// the recipe of a result.
     sums: BTreeMap<String, String>,
+    /// What uv gets, as `ForUv::hashes`. Nothing if this is no Python step.
+    for_uv: BTreeMap<String, String>,
 }
 
 /// A version together with what the user has to see of it. Both come from the same
@@ -70,10 +72,11 @@ pub(crate) fn read(folder: &Path, project: &Path, command: &Command) -> Result<F
         written.insert(name, path);
     }
     let mut names: BTreeSet<String> = written.values().cloned().collect();
+    let mut for_uv = BTreeMap::new();
     if command.python.is_some() {
         // What uv will not get is no question for the user. What the files say about
         // packages could also be somewhere that nobody shows.
-        uv_files::copy(folder, project)?;
+        for_uv = uv_files::copy(folder, project)?.hashes;
         let there = FOR_PYTHON.iter().filter(|name| folder.join(name).is_file());
         names.extend(there.map(|name| (*name).to_owned()));
     }
@@ -82,6 +85,7 @@ pub(crate) fn read(folder: &Path, project: &Path, command: &Command) -> Result<F
         files: Vec::new(),
         packages: Vec::new(),
         room: MOST_SHOWN,
+        for_uv,
     };
     for name in &names {
         let is_lock = command.python.is_some() && name == LOCK_FILE;
@@ -104,6 +108,7 @@ pub(crate) fn read(folder: &Path, project: &Path, command: &Command) -> Result<F
         "settings": settings,
         "allow": command.allow.words(),
         "files": found.hashes,
+        "for uv": found.for_uv,
     });
     Ok(Found {
         version: Version {
@@ -111,6 +116,7 @@ pub(crate) fn read(folder: &Path, project: &Path, command: &Command) -> Result<F
             names,
             hashes: found.hashes,
             sums,
+            for_uv: found.for_uv,
         },
         files: found.files,
         packages: found.packages,
@@ -152,6 +158,7 @@ struct Reading {
     packages: Vec<String>,
     /// How many bytes can still be shown.
     room: u64,
+    for_uv: BTreeMap<String, String>,
 }
 
 impl Reading {
@@ -185,7 +192,7 @@ impl Reading {
             }
             if is_lock {
                 let bytes = fs::read(&path).map_err(problem)?;
-                self.packages = packages(&bytes)?;
+                self.packages = packages(&bytes, &self.for_uv)?;
                 let hash = blake3::hash(&bytes).to_string();
                 self.hashes.insert(name, hash);
                 continue;
@@ -253,9 +260,12 @@ impl Version {
 
     /// The first file that is new, gone or different in the other one.
     pub fn first_change<'a>(&'a self, other: &'a Self) -> Option<&'a str> {
-        let mut names = self.hashes.keys().chain(other.hashes.keys());
-        let is_other = |name: &&String| self.hashes.get(*name) != other.hashes.get(*name);
-        names.find(is_other).map(String::as_str)
+        let all = [(&self.hashes, &other.hashes), (&self.for_uv, &other.for_uv)];
+        all.into_iter().find_map(|(here, there)| {
+            let mut names = here.keys().chain(there.keys());
+            let is_other = |name: &&String| here.get(*name) != there.get(*name);
+            names.find(is_other).map(String::as_str)
+        })
     }
 
     /// Whether a step with this recipe was made of the same files. `packages` has the
@@ -264,10 +274,7 @@ impl Version {
         let parts = recipe.parts().iter();
         let files = parts.filter_map(|(name, hash)| Some((name.strip_prefix("file ")?, hash)));
         let sums = self.sums.iter().map(|(name, hash)| (&name[..], hash));
-        let is_same = |name: &&str| {
-            packages.is_none_or(|packages| packages.get(*name) == self.hashes.get(*name))
-        };
-        files.eq(sums) && FOR_PYTHON.iter().all(is_same)
+        files.eq(sums) && packages.is_none_or(|packages| *packages == self.for_uv)
     }
 
     /// Whether this is one of the files, or in one of the folders.
@@ -277,8 +284,9 @@ impl Version {
 }
 
 /// The packages in a lock file, and where they come from if that is not the usual
-/// place. Fails if one of them could change without a change in the file.
-fn packages(lock: &[u8]) -> Result<Vec<String>, String> {
+/// place. Fails if one of them could change without a change in the file, unless its
+/// hash is in `known`, by `uv_files::package_name`.
+fn packages(lock: &[u8], known: &BTreeMap<String, String>) -> Result<Vec<String>, String> {
     let problem = |reason: &str| format!("`{LOCK_FILE}` cannot be read: {reason}");
     let text = std::str::from_utf8(lock).map_err(|error| problem(&error.to_string()))?;
     let lock: DocumentMut = text
@@ -301,7 +309,11 @@ fn packages(lock: &[u8]) -> Result<Vec<String>, String> {
         for file in ["sdist", "wheels"].iter().filter_map(|it| package.get(it)) {
             for file in tables(file) {
                 let text = |name: &str| file.get(name).and_then(Item::as_str);
-                if text("hash").is_none() {
+                // The index comes first in the list.
+                let key = places.first().zip(text("path"));
+                let key = key.map(|(index, path)| uv_files::package_name(index, path));
+                let is_known = key.is_some_and(|key| known.contains_key(&key));
+                if text("hash").is_none() && !is_known {
                     return Err(format!(
                         "the package `{}` has no hash in `{LOCK_FILE}`, so nobody could tell whether it changed",
                         visible(name)

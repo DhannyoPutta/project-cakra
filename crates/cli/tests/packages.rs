@@ -804,48 +804,35 @@ fn a_package_with_an_address_is_refused_before_anything_is_asked() {
     assert_eq!(*heard.lock().expect("log"), "");
 }
 
-/// Otherwise a file with the same name could have something else in it the next time,
-/// and a result from before would still count.
+/// `uv` writes no hash for a package in a folder. The file is there to look at, so its
+/// content counts without one.
 #[test]
-fn a_package_without_a_hash_is_refused() {
+fn a_package_of_the_project_counts_as_it_is_now() {
     let place = Place::new();
     place
         .demo
         .write("x.py", "def run():\n    import thing\n    return thing.x\n");
-    let expected = |file: &str| format!("`thing` in `uv.lock` has no `sha256` hash for `{file}`");
     let name = place.pack("thing", "thing.py", "x = 'first'\n");
     let without = format!("wheels = [{{ path = \"{name}\" }}]");
     place.write_project("", &without);
-    let first = common::keys(&place.demo, "x");
-    place.pack("thing", "thing.py", "x = 'second'\n");
-    let second = common::keys(&place.demo, "x");
-    let is_same = first.is_ok() && first == second;
-    assert!(!is_same, "nobody notices the other file");
+    let lock = place.demo.folder.path().join("uv.lock");
+    let before = read(&lock);
 
-    let md5 = format!(
-        "wheels = [{{ path = \"{name}\", hash = \"md5:{}\" }}]",
-        "0".repeat(32)
-    );
-    // One of several is enough, and it need not be the one for this computer.
-    let more = place
-        .locked(&name)
-        .replace("}]", "}, { path = \"thing-1.0-py3-none-win_arm64.whl\" }]");
-    for (package, file) in [
-        (&without, &name[..]),
-        (&md5, &name),
-        (&more, "thing-1.0-py3-none-win_arm64.whl"),
-    ] {
-        place.write_project("", package);
-        let problem = place.run().expect_err(package);
-        assert!(problem.contains(&expected(file)), "{problem}");
-    }
+    let first = common::keys(&place.demo, "x").expect("a key");
+    assert_eq!(place.run().as_deref(), Ok("first"));
+    // `other` is as long as `first`.
+    place.pack("thing", "thing.py", "x = 'other'\n");
+    let other = common::keys(&place.demo, "x").expect("a key");
+    assert_ne!(first, other);
+    assert_eq!(place.run().as_deref(), Ok("other"));
+    assert_eq!(read(&lock), before, "the file belongs to the user");
+    // Who writes the right hash there says nothing new.
+    place.write_project("", &place.locked(&name));
+    assert_eq!(common::keys(&place.demo, "x").as_ref(), Ok(&other));
 
-    let locked = place.locked(&name);
-    place.write_project("", &locked);
-    assert_eq!(place.run().as_deref(), Ok("second"));
-    // Now there is another file behind it. uv still has the right one, but not in a
-    // new home.
-    fs::remove_dir_all(place.demo.folder.path().join(".cakrawala")).expect("delete");
+    // One that does not fit stays, even though we know a better one. uv still has the
+    // right file in its own folder, but not in a new home.
+    let _ = fs::remove_dir_all(place.demo.folder.path().join(".cakrawala"));
     place.pack("thing", "thing.py", "x = 'third'\n");
     let home = tempfile::tempdir().expect("folder");
     let problem = place.fails_at_home(home.path());
@@ -853,6 +840,45 @@ fn a_package_without_a_hash_is_refused() {
         problem.to_lowercase().contains("hash mismatch"),
         "{problem}"
     );
+}
+
+/// A server could send something else for the same name the next time, and a result from
+/// before would still count.
+#[test]
+fn a_package_without_a_hash_is_refused() {
+    let place = Place::new();
+    let name = place.pack("thing", "thing.py", "");
+    let inside = place.packages.to_str().expect("text").to_owned();
+    let address = format!("url = \"https://files.example/{name}\"");
+    let strong = format!("hash = \"sha256:{}\"", "0".repeat(64));
+    let md5 = format!("hash = \"md5:{}\"", "0".repeat(32));
+    for (index, wheels) in [
+        ("https://pypi.example/simple", format!("{{ {address} }}")),
+        (
+            "https://pypi.example/simple",
+            format!("{{ {address}, {md5} }}"),
+        ),
+        // One of several is enough.
+        (
+            "https://pypi.example/simple",
+            format!("{{ {address}, {strong} }}, {{ {address} }}"),
+        ),
+        // A folder can name an address too.
+        (&inside, format!("{{ {address} }}")),
+        (&inside, format!("{{ {address}, path = \"{name}\" }}")),
+        // This says something, and we do not write over it.
+        (&inside, format!("{{ path = \"{name}\", {md5} }}")),
+        (&inside, format!("{{ path = \"{name}\", hash = \"\" }}")),
+    ] {
+        place.write_project("", &format!("wheels = [{wheels}]"));
+        let lock = read(&place.demo.folder.path().join("uv.lock"));
+        let source = |index: &str| format!("registry = \"{index}\"");
+        let lock = lock.replace(&source(&inside), &source(index));
+        place.demo.write("uv.lock", &lock);
+        let problem = place.run().expect_err(&wheels);
+        let expected = format!("`thing` in `uv.lock` has no `sha256` hash for `{name}`");
+        assert!(problem.contains(&expected), "{wheels}\n{problem}");
+    }
 }
 
 /// Nobody told the user about any other place.

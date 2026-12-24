@@ -11,6 +11,7 @@ use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, TableLike, Value, 
 
 use crate::approval::visible;
 use crate::python::{LOCK_FILE, PROJECT_FILE, same_group};
+use crate::sha256;
 use crate::store::if_exists;
 use crate::uv_places::Places;
 
@@ -159,7 +160,8 @@ pub(crate) const NO_BUILD_PROGRAM: &str = "cakrawala_builds_nothing";
 /// The files for uv in a folder of their own.
 pub(crate) struct ForUv {
     pub folder: TempDir,
-    /// A hash of each file as it was in the project, by name.
+    /// A hash of each file as it was in the project, by name. Also of the packages in
+    /// there that the lock has no hash of, by `package_name`.
     pub hashes: BTreeMap<String, String>,
 }
 
@@ -188,6 +190,7 @@ pub(crate) fn copy(project: &Path, around: &Path) -> Result<ForUv, String> {
     };
 
     let mut own_name = None;
+    let mut added = BTreeMap::new();
     if let Some(text) = read(PROJECT_FILE)? {
         let mut file = parse(PROJECT_FILE, &text)?;
         check_project(&file)?;
@@ -201,6 +204,7 @@ pub(crate) fn copy(project: &Path, around: &Path) -> Result<ForUv, String> {
     }
     if let Some(text) = read(LOCK_FILE)? {
         let mut file = parse(LOCK_FILE, &text)?;
+        added = add_hashes(&mut file, &places)?;
         check_lock(&file, own_name.as_deref(), &places)?;
         each_text(file.as_item_mut(), "", &mut |name, text| match name {
             "registry" => places.settle(text, LOCK_FILE),
@@ -220,6 +224,7 @@ pub(crate) fn copy(project: &Path, around: &Path) -> Result<ForUv, String> {
             write(name, &text)?;
         }
     }
+    hashes.extend(added);
     Ok(ForUv { folder: to, hashes })
 }
 
@@ -368,6 +373,47 @@ fn check_package(package: &str, file: &str) -> Result<(), String> {
     }
 }
 
+/// The packages of a lock that have no hash because they are in a folder, as uv writes
+/// them. They get the one that the file has now, so uv makes sure that it installs just
+/// that. Returns these hashes too.
+fn add_hashes(lock: &mut DocumentMut, places: &Places) -> Result<BTreeMap<String, String>, String> {
+    let mut hashes = BTreeMap::new();
+    let packages = lock.get_mut("package").into_iter().flat_map(tables_mut);
+    for package in packages {
+        let source = package.get("source").and_then(Item::as_table_like);
+        let index = source.and_then(|source| source.get("registry")?.as_str());
+        let Some(index) = index.map(str::to_owned) else {
+            continue;
+        };
+        for name in ["sdist", "wheels"] {
+            for file in package.get_mut(name).into_iter().flat_map(tables_mut) {
+                // One that is there stays, right or wrong. uv would take the address.
+                if file.contains_key("hash") || file.contains_key("url") {
+                    continue;
+                }
+                let Some(place) = file.get("path").and_then(Item::as_str) else {
+                    continue;
+                };
+                // Any other place is refused later.
+                let Some(path) = places.package_file(&index, place) else {
+                    continue;
+                };
+                let name = package_name(&index, place);
+                let hash = sha256::of_file(&path)
+                    .map_err(|error| format!("could not read `{}`: {error}", visible(&name)))?;
+                file.insert("hash", value(format!("sha256:{hash}")));
+                hashes.insert(name, hash);
+            }
+        }
+    }
+    Ok(hashes)
+}
+
+/// Where a package is, from what the lock says about its index and about itself.
+pub(crate) fn package_name(index: &str, place: &str) -> String {
+    format!("{index}/{place}")
+}
+
 /// uv asks each folder in here what it needs, before it compares the two files.
 /// `own_name` is the name of the project.
 fn check_lock(file: &DocumentMut, own_name: Option<&str>, places: &Places) -> Result<(), String> {
@@ -396,9 +442,6 @@ fn check_lock(file: &DocumentMut, own_name: Option<&str>, places: &Places) -> Re
         if sources().any(is_other) {
             return Err(local(shown, LOCK_FILE));
         }
-        for wheel in package.get("wheels").into_iter().flat_map(tables) {
-            check_hash(wheel, shown)?;
-        }
         let index = sources().find_map(|(_, index)| index.as_str());
         for name in ["sdist", "wheels"] {
             let files = package.get(name).into_iter().flat_map(tables);
@@ -407,6 +450,9 @@ fn check_lock(file: &DocumentMut, own_name: Option<&str>, places: &Places) -> Re
                     places.package(index.unwrap_or_default(), place, LOCK_FILE)?;
                 }
             }
+        }
+        for wheel in package.get("wheels").into_iter().flat_map(tables) {
+            check_hash(wheel, shown)?;
         }
     }
     Ok(())
@@ -431,7 +477,7 @@ fn check_hash(wheel: &dyn TableLike, package: &str) -> Result<(), String> {
     let place = text("url").or(text("path")).unwrap_or("a file");
     let name = place.rsplit('/').next().unwrap_or(place);
     Err(format!(
-        "`{}` in `{LOCK_FILE}` has no `sha256` hash for `{}`, so nobody would notice if its content changed: run `uv lock` with an index that gives hashes, or for a file of your own, add `hash = \"sha256:...\"` behind its path",
+        "`{}` in `{LOCK_FILE}` has no `sha256` hash for `{}`, so nobody would notice if its content changed: run `uv lock` with an index that gives hashes, or put the file in a folder of the project, where it needs none",
         visible(package),
         visible(name)
     ))

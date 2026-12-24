@@ -260,6 +260,29 @@ fn a_change_in_the_packages_asks_again() {
     assert!(error.contains("`thing`"), "{error}");
 }
 
+/// The lock has no hash of such a file, so it says the same about any other one.
+#[test]
+fn a_package_in_a_folder_of_the_project_is_part_of_the_version() {
+    let demo = python();
+    let folder = lock("1.0", PYPI, "")
+        .replace("https://pypi.org/simple", "wheels")
+        .replace(&format!("url = \"{PYPI}/"), "path = \"");
+    demo.write("uv.lock", &folder);
+    demo.write("wheels/thing.whl", "first");
+    // Nobody named this one.
+    demo.write("wheels/more.whl", "first");
+    let branch = start(&demo, "b");
+    edit(&branch, "x.py", "'a'", "'b'");
+    assert!(shown(&demo, &branch).packages[0].starts_with("thing 1.0 "));
+    allow(&demo, &branch);
+    demo.write("wheels/more.whl", "other");
+    assert_eq!(asks(&demo, &branch), [""; 0]);
+    demo.write("wheels/thing.whl", "other");
+    assert_eq!(asks(&demo, &branch), ["x"]);
+    demo.write("wheels/thing.whl", "first");
+    assert_eq!(asks(&demo, &branch), [""; 0]);
+}
+
 /// Such files are never given to `uv`, so nobody has to answer a question about them.
 #[test]
 fn what_uv_may_not_get_is_refused_and_not_asked_about() {
