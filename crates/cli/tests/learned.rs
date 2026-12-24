@@ -41,11 +41,15 @@ fn about(text: &str, step: &str) -> (String, String) {
     (words[1..].join(" "), why.collect())
 }
 
+/// True of a website, and of a computer that is busy with something else.
+const NOTHING: &str =
+    "Most of the time in its last run it did nothing, and its work does not show that.";
+
 /// The same without what a busy computer adds: a step that had to share the
 /// processor with others also counts as one that waited.
 fn calm(text: &str, step: &str) -> (String, String) {
     let (line, why) = about(text, step);
-    match why.contains("mostly waited") {
+    match why.contains(NOTHING) {
         true => (line.replacen("at least ", "", 1), String::new()),
         false => (line, why),
     }
@@ -231,7 +235,7 @@ fn what_mostly_waited_is_at_least_that() {
     let text = preflight(&demo);
     let (line, why) = about(&text, "x");
     assert!(line.starts_with("at least light"), "{text}");
-    assert!(why.contains("mostly waited"), "{text}");
+    assert!(why.contains(NOTHING), "{text}");
 }
 
 #[test]

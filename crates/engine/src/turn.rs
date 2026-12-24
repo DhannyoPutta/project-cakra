@@ -47,7 +47,8 @@ pub(crate) fn waited(usage: &Usage, worked: Duration) -> Waited {
 /// How long it would have taken if it had always been its turn, at the least. What the
 /// ledger keeps, so that a busy computer does not look like a website later.
 pub(crate) fn without_turns(usage: &Usage) -> Duration {
-    let turns = usage.queued.or(usage.busy).unwrap_or_default();
+    // How busy the computer was is not enough: real waiting would be gone too.
+    let turns = usage.queued.unwrap_or_default();
     let worked = usage.processor.unwrap_or_default().min(usage.took);
     usage.took.saturating_sub(turns).max(worked)
 }
@@ -180,7 +181,8 @@ mod tests {
         for (worked, queued, busy, expected) in [
             // It only computes, and 60 others do too.
             (2.0, Some(7.5), Some(10.0), 2.5),
-            (2.0, None, Some(10.0), 2.0),
+            // Nobody sees the queue, so all of it could be a download.
+            (2.0, None, Some(10.0), 10.0),
             // A download, and a system that says nothing.
             (0.5, Some(0.5), Some(5.0), 9.5),
             (0.5, None, None, 10.0),

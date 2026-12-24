@@ -598,7 +598,9 @@ fn unknown(found: &Preflight<'_>) -> String {
             Open::Lists => "Nobody knows how many rows come out of its lists or functions.",
             Open::Larger => "It gets more than 3 times as much data as in its last run.",
             Open::Unseen => "How much data it gets this time is not known yet.",
-            Open::Waited => "It mostly waited in its last run, which does not show in its work.",
+            Open::Waited => {
+                "Most of the time in its last run it did nothing, and its work does not show that."
+            }
             Open::Limit => "It went over a limit in its last run, so it needs more than that.",
         };
         if !names.is_empty() {
