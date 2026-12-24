@@ -78,7 +78,13 @@ impl Place {
             "thing.pth",
             &format!("import os; {}\n", self.note()),
         );
-        format!("wheels = [{{ path = \"{name}\" }}]")
+        self.locked(&name)
+    }
+
+    /// What the lock says about a package that is there.
+    fn locked(&self, name: &str) -> String {
+        let hash = sha256(&self.packages.path().join(name));
+        format!("wheels = [{{ path = \"{name}\", hash = \"sha256:{hash}\" }}]")
     }
 
     /// Makes a package with one file, for `uv` to find, and returns its name.
@@ -427,10 +433,11 @@ fn uv_starts_no_other_program_for_a_project() {
         "{own}dependencies = [{{ name = \"other\" }}]\n[package.metadata]\n\
          requires-dist = [{{ name = \"other\" }}]\n\n\
          [[package]]\nname = \"other\"\nversion = \"1.0\"\nsource = {{ registry = \"{from}\" }}\n\
-         dependencies = [{{ name = \"thing\" }}]\nwheels = [{{ path = \"{other}\" }}]\n\n\
+         dependencies = [{{ name = \"thing\" }}]\n{}\n\n\
          [[package]]\nname = \"thing\"\nversion = \"1.0\"\n\
          source = {{ git = \"{repository}?path={wheel}#{}\" }}\n\
          wheels = [{{ filename = \"{wheel}\", hash = \"sha256:{}\" }}]\n",
+        place.locked(&other),
         "0".repeat(40),
         "0".repeat(64)
     );
@@ -791,6 +798,57 @@ fn a_package_with_an_address_is_refused_before_anything_is_asked() {
         "{problem}"
     );
     assert_eq!(*heard.lock().expect("log"), "");
+}
+
+/// Otherwise a file with the same name could have something else in it the next time,
+/// and a result from before would still count.
+#[test]
+fn a_package_without_a_hash_is_refused() {
+    let place = Place::new();
+    place
+        .demo
+        .write("x.py", "def run():\n    import thing\n    return thing.x\n");
+    let expected = |file: &str| format!("`thing` in `uv.lock` has no `sha256` hash for `{file}`");
+    let name = place.pack("thing", "thing.py", "x = 'first'\n");
+    let without = format!("wheels = [{{ path = \"{name}\" }}]");
+    place.write_project("", &without);
+    let first = common::keys(&place.demo, "x");
+    place.pack("thing", "thing.py", "x = 'second'\n");
+    let second = common::keys(&place.demo, "x");
+    let is_same = first.is_ok() && first == second;
+    assert!(!is_same, "nobody notices the other file");
+
+    let md5 = format!(
+        "wheels = [{{ path = \"{name}\", hash = \"md5:{}\" }}]",
+        "0".repeat(32)
+    );
+    // One of several is enough, and it need not be the one for this computer.
+    let more = place
+        .locked(&name)
+        .replace("}]", "}, { path = \"thing-1.0-py3-none-win_arm64.whl\" }]");
+    for (package, file) in [
+        (&without, &name[..]),
+        (&md5, &name),
+        (&more, "thing-1.0-py3-none-win_arm64.whl"),
+    ] {
+        place.write_project("", package);
+        let problem = place.run().expect_err(package);
+        assert!(problem.contains(&expected(file)), "{problem}");
+    }
+
+    let locked = place.locked(&name);
+    place.write_project("", &locked);
+    assert_eq!(place.run().as_deref(), Ok("second"));
+    // Now there is another file behind it. uv still has the right one, but not in a
+    // new home.
+    fs::remove_dir_all(place.demo.folder.path().join(".cakrawala")).expect("delete");
+    place.pack("thing", "thing.py", "x = 'third'\n");
+    let home = tempfile::tempdir().expect("folder");
+    let problem = place.fails_at_home(home.path());
+    assert!(
+        problem.to_lowercase().contains("hash mismatch"),
+        "{problem}"
+    );
 }
 
 /// `uv` has a second name for some of what it writes there, and a new one may come.

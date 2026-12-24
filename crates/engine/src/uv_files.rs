@@ -22,7 +22,7 @@ const NEEDS_CODE: [&str; 2] = ["dependencies", "optional-dependencies"];
 /// or a server for Python itself, or make a check weaker. uv gets new settings all the
 /// time, so any other one is refused by its name.
 const KEPT: [&str; 39] = [
-    // Where packages come from. The lock has a hash of each file from there.
+    // Where packages come from. The lock must have a hash of each file from there.
     "index",
     "index-url",
     "extra-index-url",
@@ -146,6 +146,8 @@ const IN_PACKAGE: [&str; 12] = [
     "dev-dependencies",
     "group-requires-python",
 ];
+/// The kinds of hash that nobody can make a second file for.
+const STRONG: [&str; 4] = ["sha256", "sha384", "sha512", "blake2b"];
 /// Where single packages come from.
 const SOURCES: &str = "sources";
 
@@ -430,6 +432,9 @@ fn check_lock(text: &str, own_name: Option<&str>) -> Result<(), String> {
         if places().any(is_other) {
             return Err(local(shown, LOCK_FILE));
         }
+        for wheel in package.get("wheels").into_iter().flat_map(tables) {
+            check_hash(wheel, shown)?;
+        }
         let index = places().map(|(_, index)| index);
         let mut files = Vec::new();
         for name in ["sdist", "wheels"] {
@@ -439,6 +444,31 @@ fn check_lock(text: &str, own_name: Option<&str>) -> Result<(), String> {
         check_addresses(index.chain(files), LOCK_FILE)?;
     }
     Ok(())
+}
+
+/// Without a hash, uv takes whatever the index sends for this version, and no recipe
+/// would say that it was something else. Only ready-made files are ever installed.
+fn check_hash(wheel: &dyn TableLike, package: &str) -> Result<(), String> {
+    let text = |name: &str| wheel.get(name).and_then(Item::as_str);
+    // Two different files can have the same `md5`.
+    let is_strong = |hash: &str| {
+        let hash = hash.split_once(':');
+        hash.is_some_and(|(kind, hash)| {
+            STRONG.contains(&kind)
+                && hash.len() >= 64
+                && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
+    };
+    if text("hash").is_some_and(is_strong) {
+        return Ok(());
+    }
+    let place = text("url").or(text("path")).unwrap_or("a file");
+    let name = place.rsplit('/').next().unwrap_or(place);
+    Err(format!(
+        "`{}` in `{LOCK_FILE}` has no `sha256` hash for `{}`, so nobody would notice if its content changed: run `uv lock` with an index that gives hashes, or for a file of your own, add `hash = \"sha256:...\"` behind its path",
+        visible(package),
+        visible(name)
+    ))
 }
 
 fn check_keys(table: &Table, known: &[&str]) -> Result<(), String> {
