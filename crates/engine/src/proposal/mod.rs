@@ -127,6 +127,16 @@ struct Of {
 }
 
 impl About {
+    /// What the branch and `now`, the project, both began with. Steps that the user took and
+    /// then put back count as if nobody had taken them, so that they are open again.
+    fn base_for(&self, now: &Side) -> Side {
+        let changed = now.changed(&self.own);
+        let open = self.there.changed(now);
+        let is_back = |step: &&String| !changed.contains(*step) && open.contains(*step);
+        let back = self.taken.iter().filter(is_back).cloned().collect();
+        self.base.side.with(&self.own, &back)
+    }
+
     /// What is in the folder of a proposal, also as text. Nothing if it is from another
     /// version, or from a project that was in the same place before.
     fn read(folder: &Path, project_folder: &Path) -> io::Result<Option<(Self, Vec<u8>)>> {
@@ -400,11 +410,13 @@ impl Proposal {
 
     /// Next to the project as it is now.
     pub fn against<'a>(&'a self, own: &'a Project) -> Result<Against<'a>, Refused> {
+        let now = Side::read(own)?;
         Ok(Against {
             about: &self.about,
             there: self.there.as_ref().map_err(Clone::clone)?,
             own,
-            now: Side::read(own)?,
+            base: self.about.base_for(&now),
+            now,
         })
     }
 
@@ -418,7 +430,10 @@ impl Proposal {
             return Ok(false);
         }
         // First, so that the agent never finds neither of them.
-        let what = self.about.there.brings(&self.about.base.side);
+        let base = self
+            .about
+            .base_for(&Side::read(own).map_err(io::Error::other)?);
+        let what = self.about.there.brings(&base);
         refusals.add(&self.name, why, what)?;
         store::remove(&self.folder).map(|()| true)
     }
@@ -457,6 +472,8 @@ pub struct Against<'a> {
     about: &'a About,
     there: &'a Project,
     own: &'a Project,
+    /// Where both began, see `About::base_for`.
+    base: Side,
     /// The project.
     now: Side,
 }
@@ -466,7 +483,7 @@ impl Against<'_> {
     pub fn steps(&self) -> Vec<String> {
         let side = &self.about.there;
         // Those that are taken already are as in the project.
-        let mut changed = side.changed(&self.about.base.side);
+        let mut changed = side.changed(&self.base);
         let open = side.changed(&self.now);
         changed.retain(|name| open.contains(name));
         let nodes = self.there.nodes.iter().chain(&self.own.nodes);
@@ -497,7 +514,7 @@ impl Against<'_> {
         let changed = self.now.changed(&self.about.own).into_iter();
         let (open, same): (Vec<_>, Vec<_>) = changed.partition(|step| open.contains(step));
         // Of the other steps, the user only undid an own change.
-        let proposed = self.about.there.changed(&self.about.base.side);
+        let proposed = self.about.there.changed(&self.base);
         let can_be_taken =
             |step: &String| proposed.contains(step) || self.about.taken.contains(step);
         let (taken, undone): (Vec<_>, Vec<_>) = same.into_iter().partition(can_be_taken);
@@ -506,7 +523,7 @@ impl Against<'_> {
         // the old start, but then the agent had made the same change.
         let is_older = |step: &String| {
             let is_other = |side: &Side| side.changed(&self.about.own).contains(step);
-            !self.now.changed(&self.about.base.side).contains(step) && is_other(&self.about.there)
+            !self.now.changed(&self.base).contains(step) && is_other(&self.about.there)
         };
         let (taken_older, open): (Vec<_>, Vec<_>) = open.into_iter().partition(is_older);
         let (partly, mut by_user): (Vec<_>, Vec<_>) = open
@@ -532,7 +549,7 @@ impl Against<'_> {
     /// another one needs them: first that one, then what it needs.
     pub fn with(&self, steps: &[String]) -> Result<(Merged, Vec<(String, String)>), Refused> {
         let (there, side, own) = (self.there, &self.about.there, self.own);
-        let base = &self.about.base.side;
+        let base = &self.base;
         let mut taken: BTreeSet<String> = steps.iter().cloned().collect();
         let mut along = Vec::new();
         loop {

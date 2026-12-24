@@ -1411,6 +1411,27 @@ mod in_a_terminal {
         assert!(!list.contains("2 results"), "{list}");
     }
 
+    /// The screen itself says how to do that, so it cannot be the last word about the step.
+    #[test]
+    fn a_step_that_was_put_back_can_be_taken_again() {
+        let demo = demo();
+        let files_ = [("nodes/by_zone.sql", OTHER), ("nodes/dearest.sql", TOP)];
+        propose(&mut agent(&demo, &files_));
+        let first = shown(&demo);
+        let answers = [
+            ("Take it? [y/N/some]", "some\n"),
+            ("Which steps?", "by_zone\n"),
+            ("? [y/N]", "y\n"),
+        ];
+        let screen = take(&demo, &answers);
+        copy_back(&demo, &screen);
+        assert_eq!(in_project(&demo, "nodes/by_zone.sql"), BY_ZONE);
+        assert_eq!(shown(&demo), first);
+        take(&demo, &[("Take it? [y/N/some]", "y\n")]);
+        assert_eq!(in_project(&demo, "nodes/by_zone.sql"), OTHER);
+        assert_eq!(in_project(&demo, "nodes/dearest.sql"), TOP);
+    }
+
     /// What the user took is no part of the answer to the agent.
     #[test]
     fn what_was_taken_stays_if_the_rest_is_refused() {
@@ -1798,10 +1819,11 @@ mod in_a_terminal {
         ];
         take(&demo, &part);
         // What was taken is the user's own now, also for the rest of this proposal.
-        demo.write("nodes/by_zone.sql", BY_ZONE);
+        let own = OTHER.replace("zone 9", "zone 11");
+        demo.write("nodes/by_zone.sql", &own);
         let screen = take(&demo, &[("Take it?", "y\n")]);
         assert!(!screen.contains("by_zone  changed"), "{screen}");
-        assert_eq!(in_project(&demo, "nodes/by_zone.sql"), BY_ZONE);
+        assert_eq!(in_project(&demo, "nodes/by_zone.sql"), own);
         assert_eq!(in_project(&demo, "nodes/dearest.sql"), TOP);
         demo.write("nodes/by_zone.sql", OTHER);
         let better = TOP.replace("top", "highest");
