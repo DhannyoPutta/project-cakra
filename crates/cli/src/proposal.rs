@@ -806,6 +806,17 @@ fn of_table(table: &Table) -> (String, Vec<String>) {
     if more > 0 {
         below.push(TO.grey(format!("and {} more", whole(more))).to_string());
     }
+    if !table.others.is_empty() {
+        let others = table.others.iter().map(|(name, count)| {
+            let rows = if *count == 1 { "row" } else { "rows" };
+            format!("{name} in {} {rows}", whole(*count))
+        });
+        let mut others = others.collect::<Vec<_>>().join(", ");
+        if table.more_others > 0 {
+            others += &format!(" and {} more", whole(table.more_others));
+        }
+        below.push(TO.yellow(format!("also differ: {others}")).to_string());
+    }
     if table.last_digits {
         let text = "some of the other rows are the same except for the last digits";
         below.push(TO.yellow(text).to_string());

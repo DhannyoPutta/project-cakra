@@ -252,7 +252,7 @@ fn a_month_is_not_30_days() {
 /// missing.
 #[test]
 fn only_the_last_digits_of_a_fraction_may_differ() {
-    #[derive(Debug, PartialEq)]
+    #[derive(Debug, Clone, Copy, PartialEq)]
     enum Is {
         Same,
         Close,
@@ -277,24 +277,34 @@ fn only_the_last_digits_of_a_fraction_may_differ() {
         ("(1 / 7)::FLOAT", "(1 / 7 * 1.00001)::FLOAT", Other),
         ("1234567::FLOAT", "1234568::FLOAT", Other),
     ];
-    // All in one table is quicker than a table for each.
-    for with_key in [true, false] {
-        for (kind, is_float) in [("DOUBLE", false), ("FLOAT", true)] {
-            for (before, now, expected) in &cases {
-                if before.contains("FLOAT") != is_float {
+    for kind in ["DOUBLE", "FLOAT"] {
+        for expected in [Same, Close, Other] {
+            let cases = cases.iter().filter(|case| case.2 == expected);
+            let cases: Vec<_> = cases.filter(|case| case.0.contains(kind)).collect();
+            // Each of them twice has no name.
+            for copies in [1, 2] {
+                let sql = |of: fn(&(&'static str, &'static str, Is)) -> &'static str| {
+                    let rows = cases.iter().enumerate();
+                    let rows =
+                        rows.map(|(at, case)| format!("('case {at}', ({})::{kind})", of(case)));
+                    let rows = rows.collect::<Vec<_>>().join(", ");
+                    format!("SELECT name, v FROM (VALUES {rows}) t(name, v), range({copies})")
+                };
+                if cases.is_empty() {
                     continue;
                 }
-                let id = if with_key { "i" } else { "1" };
-                let sql = |value: &str| {
-                    format!("SELECT {id} AS id, ({value})::{kind} AS v FROM range(2) t(i)")
-                };
-                let compared = compare(&sql(before), &sql(now));
-                let found = match &compared {
-                    Compared::Same(Some(2)) => Same,
-                    same if *same == last_digits(Some(2)) => Close,
-                    _ => Other,
-                };
-                assert_eq!(found, *expected, "{with_key} {before} {now} {compared:?}");
+                let compared = compare(&sql(|case| case.0), &sql(|case| case.1));
+                let rows = (cases.len() * copies) as u64;
+                match expected {
+                    Same => assert_eq!(compared, Compared::Same(Some(rows))),
+                    Close => assert_eq!(compared, last_digits(Some(rows)), "{cases:?}"),
+                    Other => match compared {
+                        Compared::Table(table) => {
+                            assert_eq!(table.rows.same, 0, "{cases:?} {table:?}");
+                        }
+                        other => panic!("{cases:?} {other:?}"),
+                    },
+                }
             }
         }
     }
@@ -343,7 +353,7 @@ fn close_money_without_a_key_is_compared_too() {
     // As it is in the result, not rounded.
     assert_eq!(
         shown(&table),
-        [": a 77.385 -> -", ": - -> a 78.38500000000003"]
+        [": 77.385 a -> -", ": - -> 78.38500000000003 a"]
     );
 }
 
@@ -387,6 +397,137 @@ fn another_order_of_the_columns_is_said() {
         "SELECT i AS more, i AS id, i * 3 AS b FROM range(9) t(i)",
     );
     assert!(!other.is_moved);
+}
+
+/// Every row is there twice, so nothing names one.
+const TWICE: &str = "(SELECT i FROM range(1, 200) t(i), range(2) u(j))";
+
+/// They say why a row is only in one of them, so they come first.
+#[test]
+fn without_a_key_the_columns_that_differ_are_shown() {
+    let sql = |status: &str| {
+        format!("SELECT i AS a, i AS b, i AS c, i AS d, i AS e, {status} AS status FROM {TWICE}")
+    };
+    let table = table(
+        &sql("'paid'"),
+        &sql("CASE WHEN i = 3 THEN 'stolen' ELSE 'paid' END"),
+    );
+    assert_eq!(table.columns, ["status", "a", "b", "c"]);
+    assert_eq!(
+        shown(&table),
+        [
+            ": paid 3 3 3 -> -",
+            ": paid 3 3 3 -> -",
+            ": - -> stolen 3 3 3",
+            ": - -> stolen 3 3 3"
+        ]
+    );
+}
+
+/// No row may stand there as only in yours and as only in the proposal.
+#[test]
+fn without_a_key_no_row_looks_like_one_of_the_other_table() {
+    let columns = |of: &dyn Fn(usize) -> String| {
+        let columns = (0..9).map(|at| format!("{} AS c{at}", of(at)));
+        columns.collect::<Vec<_>>().join(", ")
+    };
+    let before = format!("SELECT {} FROM {TWICE}", columns(&|_| "'x'".to_owned()));
+    // In each row, another column is different.
+    let other = columns(&|at| format!("CASE WHEN i = {at} THEN 'y' ELSE 'x' END"));
+    let table = table(&before, &format!("SELECT {other} FROM {TWICE}"));
+    assert_eq!(table.rows, counts(398, 398, 382, 0));
+    let of = |side: fn(&Example) -> &Option<Vec<Option<String>>>| {
+        table
+            .examples
+            .iter()
+            .filter_map(|it| side(it).as_ref())
+            .collect::<Vec<_>>()
+    };
+    let (gone, added) = (of(|it| &it.before), of(|it| &it.now));
+    assert!(!gone.is_empty() && !added.is_empty(), "{table:?}");
+    assert!(added.iter().all(|row| !gone.contains(row)), "{table:?}");
+}
+
+#[test]
+fn without_a_key_long_texts_are_told_apart() {
+    for length in [100, 5000] {
+        let sql = |end: &str| {
+            format!("SELECT 'k' AS k, repeat('x', {length}) || {end} AS t FROM {TWICE}")
+        };
+        let table = table(&sql("'a'"), &sql("CASE WHEN i = 3 THEN 'b' ELSE 'a' END"));
+        let shown = shown(&table);
+        let cells: Vec<&str> = shown
+            .iter()
+            .map(|it| it.trim_start_matches(": - -> "))
+            .collect();
+        assert_eq!(cells.len(), 4, "{shown:?}");
+        assert_ne!(cells[0].trim_end_matches(" -> -"), cells[2], "{shown:?}");
+    }
+}
+
+/// With a name for each row too, however late the difference comes.
+#[test]
+fn values_that_differ_late_are_told_apart() {
+    let table = table(
+        "SELECT 1 AS id, repeat('x', 5000) || 'a' AS t",
+        "SELECT 1 AS id, repeat('x', 5000) || 'b' AS t",
+    );
+    let example = &table.examples[0];
+    assert_ne!(example.before, example.now);
+}
+
+/// Numbers as they are in the data, and not as they are compared.
+#[test]
+fn without_a_key_numbers_look_as_they_are() {
+    let float =
+        |more: &str| format!("SELECT 'x' AS k, (i / 10 {more})::FLOAT AS price FROM {TWICE}");
+    let found = table(&float(""), &float("+ (i = 3)::INT"));
+    assert_eq!(found.columns, ["price", "k"]);
+    let twice = |row: &'static str| [row, row];
+    let expected = [twice(": 0.3 x -> -"), twice(": - -> 1.3 x")].concat();
+    assert_eq!(shown(&found), expected);
+
+    let found = table(
+        &format!("SELECT 'x' AS k, i AS n FROM {TWICE}"),
+        &format!("SELECT 'x' AS k, (i + (i = 3)::INT)::DOUBLE AS n FROM {TWICE}"),
+    );
+    let expected = [twice(": 3 x -> -"), twice(": - -> 4.0 x")].concat();
+    assert_eq!(shown(&found), expected);
+}
+
+/// An agent could otherwise change three columns a little, and a fourth where it matters.
+#[test]
+fn columns_that_are_not_shown_are_named() {
+    let sql = |more: &str, status: &str| {
+        let columns = ["a", "b", "c"].map(|name| format!("i + ({more})::INT AS {name}"));
+        format!(
+            "SELECT i AS id, {}, {status} AS status FROM range(1, 200) t(i)",
+            columns.join(", ")
+        )
+    };
+    let before = sql("false", "'paid'");
+    let stolen = sql("i > 50", "CASE WHEN i < 6 THEN 'stolen' ELSE 'paid' END");
+    let found = table(&before, &stolen);
+    assert_eq!(found.columns, ["a", "b", "c"]);
+    assert_eq!(found.others, [("status".to_owned(), 5)]);
+    assert_eq!(found.more_others, 0);
+    // The rows show a difference.
+    assert_eq!(found.examples[0].key, [Some("51".to_owned())]);
+    assert!(
+        found.examples.iter().all(|it| it.before != it.now),
+        "{found:?}"
+    );
+
+    let many = |more: &str| {
+        let columns = (0..10).map(|at| format!("i {more} AS c{at}"));
+        format!(
+            "SELECT i AS id, {} FROM range(1, 200) t(i)",
+            columns.collect::<Vec<_>>().join(", ")
+        )
+    };
+    let found = table(&many(""), &many("+ (i = 5)::INT"));
+    assert_eq!(found.others.len() as u64 + found.more_others, 7);
+    assert!(found.more_others > 0);
 }
 
 /// Otherwise nobody sees what is different.

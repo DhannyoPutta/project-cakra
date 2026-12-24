@@ -374,6 +374,25 @@ fn a_result_that_was_not_compared_is_not_called_the_same() {
     assert!(list.contains("1 of 2 results compared, the same"), "{list}");
 }
 
+/// Three columns are shown, and a fourth could be the one that matters.
+#[test]
+fn a_column_that_differs_and_is_not_shown_is_named() {
+    let demo = demo();
+    let sql = |more: &str, paid: &str| {
+        format!(
+            "SELECT trip_id, zone, fare {more} AS a, fare {more} AS b, fare {more} AS c, {paid} AS paid\nFROM long_trips\n"
+        )
+    };
+    demo.write("nodes/dearest.sql", &sql("", "true"));
+    let ended = cakrawala(&demo, &["run"], "", true);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    let now = sql("+ (trip_id > 1000)::INT", "trip_id <> 99");
+    let mut client = agent(&demo, &[("nodes/dearest.sql", &now)]);
+    propose(&mut client);
+    let screen = shown(&demo);
+    assert!(screen.contains(" also differ: paid in 1 row\n"), "{screen}");
+}
+
 /// Neither the user nor the agent should think that nothing is different.
 #[test]
 fn results_that_are_only_close_are_not_called_the_same() {

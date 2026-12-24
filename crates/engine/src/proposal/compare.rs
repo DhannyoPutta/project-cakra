@@ -24,6 +24,8 @@ use crate::store::{Draft, SavedResult, Store};
 const EXAMPLES: usize = 5;
 /// How many columns are shown next to the key.
 const MOST_COLUMNS: usize = 3;
+/// How many of the other columns with a difference are named.
+const MOST_OTHERS: usize = 4;
 /// The most of one value to show, in characters.
 const LONGEST: usize = 60;
 /// Columns that could name a row are tried alone, and then the first of these in pairs.
@@ -109,8 +111,14 @@ pub struct Table {
     pub is_moved: bool,
     /// The columns that name a row, so that it can be found again in the other table.
     pub key: Vec<String>,
-    /// The other columns in `examples`: those with the most differences.
+    /// The other columns in `examples`: those with the most differences. Without a key,
+    /// first those that tell the rows of the two tables apart.
     pub columns: Vec<String>,
+    /// Some of the others with a difference, each with its number of rows. Without a key,
+    /// nobody knows them.
+    pub others: Vec<(String, u64)>,
+    /// How many more there are.
+    pub more_others: u64,
     /// For each of `key` and then `columns`, whether it has numbers.
     pub are_numbers: Vec<bool>,
     pub examples: Vec<Example>,
@@ -238,9 +246,15 @@ fn values(before: &str, now: &str) -> Compared {
             ..Nearly::default()
         });
     }
-    let mut both = (Some(before.to_owned()), Some(now.to_owned()));
-    show_pair(&mut both.0, &mut both.1, false);
-    Compared::Values(both.0.unwrap_or_default(), both.1.unwrap_or_default())
+    let [before, now] = [before, now].map(|text| Cell {
+        text: Some(text.to_owned()),
+        hash: None,
+    });
+    let mut both = show(&[&before, &now], false).into_iter().flatten();
+    Compared::Values(
+        both.next().unwrap_or_default(),
+        both.next().unwrap_or_default(),
+    )
 }
 
 /// As `Column::differs` in SQL.
@@ -333,6 +347,8 @@ impl Tables<'_> {
             },
             key: Vec::new(),
             columns: Vec::new(),
+            others: Vec::new(),
+            more_others: 0,
             are_numbers: Vec::new(),
             examples: Vec::new(),
         };
@@ -457,18 +473,29 @@ impl Tables<'_> {
         // Rows that are only in one table show all, so there the first ones have to do.
         different.retain(|(_, count)| *count > 0 || is_moved);
         different.sort_by_key(|(_, count)| Reverse(*count));
-        different.truncate(MOST_COLUMNS);
+        let others = different.split_off(different.len().min(MOST_COLUMNS));
+        let others = others.into_iter().filter(|(_, count)| *count > 0);
+        let mut others = others.map(|(column, count)| (column.name.clone(), count));
+        table.others = others.by_ref().take(MOST_OTHERS).collect();
+        table.more_others = others.count() as u64;
         let columns: Vec<&Column> = different.into_iter().map(|(column, _)| column).collect();
         table.columns = columns.iter().map(|column| column.name.clone()).collect();
         let all = key.iter().chain(columns.iter().copied());
         table.are_numbers = all.map(Column::is_number).collect();
 
+        // The rows with a difference that can be seen.
+        let shown: Vec<String> = columns.iter().map(|column| column.differs()).collect();
+        let shown = match shown.is_empty() {
+            true => "false".to_owned(),
+            false => shown.join(" OR "),
+        };
+
         let list = |of: &str, columns: &[&Column]| {
-            let columns = columns.iter().map(|column| {
-                let value = column.text(&format!("{of}."));
-                format!("left({value}, {LONGEST_READ})")
+            let cells = columns.iter().map(|column| {
+                let value = format!("{of}.{}", column.quoted());
+                column.cell(&value)
             });
-            format!("[{}]::VARCHAR[]", columns.collect::<Vec<_>>().join(", "))
+            format!("[{}]::{CELL}[]", cells.collect::<Vec<_>>().join(", "))
         };
         let keys: Vec<&Column> = key.iter().collect();
         let order = |of: &str| {
@@ -482,14 +509,14 @@ impl Tables<'_> {
                 "coalesce((SELECT list({{'key': k, 'before': b, 'now': n}}) FROM (SELECT {key} AS k, {before} AS b, {now} AS n FROM {from} ORDER BY {order} LIMIT {EXAMPLES})), [])"
             )
         };
-        let none = "NULL::VARCHAR[]";
+        let none = &format!("NULL::{CELL}[]");
         let what = format!(
             "[{}, {}, {}]",
             some(
                 &list("b", &keys),
                 &list("b", &columns),
                 &list("n", &columns),
-                &format!("before b JOIN now n ON {on} WHERE {any}"),
+                &format!("before b JOIN now n ON {on} WHERE {shown}"),
                 &order("b"),
             ),
             some(
@@ -507,53 +534,58 @@ impl Tables<'_> {
                 &order("n"),
             ),
         );
-        let found: Vec<Vec<Example>> = self.ask(&what, "(SELECT 1)", 11)?;
-        table.examples = some_of_each(found);
+        let found: Vec<Vec<Row>> = self.ask(&what, "(SELECT 1)", 11)?;
+        table.examples = examples(&some_of_each(found), &table.are_numbers);
         Ok(())
     }
 
     /// Without a key, a row is only in both or not.
     fn as_a_whole(&self, table: &mut Table, all: &[Column]) -> Result<(), Failure> {
-        let first = || all.iter().take(MOST_COLUMNS + 1).enumerate();
+        let (parts, last) = only_in_one(all);
         let order = (0..all.len()).map(|at| format!("c{at}"));
         let order = order.collect::<Vec<_>>().join(", ");
-        let some = |of: &str| {
-            let columns = first().map(|(at, column)| {
-                let value = match column.compared() {
-                    By::Text => format!("decode(c{at})"),
-                    By::Itself | By::Closeness(_) => format!("c{at}::VARCHAR"),
-                };
-                format!("left({value}, {LONGEST_READ})")
-            });
+        // They come from the table itself: what was compared can look different.
+        let some = |of: &str, table: &str| {
+            let columns = all.iter().enumerate();
+            let columns = columns.map(|(at, column)| format!("t.{} AS v{at}", column.quoted()));
             let columns = columns.collect::<Vec<_>>().join(", ");
+            let cells = all.iter().enumerate();
+            let cells = cells.map(|(at, column)| column.cell(&format!("v{at}")));
+            let cells = cells.collect::<Vec<_>>().join(", ");
             format!(
-                "coalesce((SELECT list([{columns}]::VARCHAR[]) FROM (FROM {of} ORDER BY {order} LIMIT {EXAMPLES})), [])"
+                "coalesce((SELECT list([{cells}]::{CELL}[] ORDER BY place) \
+                 FROM (SELECT row_number() OVER () AS r, {columns} FROM {table} t) \
+                 JOIN (SELECT r, row_number() OVER (ORDER BY {order}, r) AS place FROM {of} \
+                       ORDER BY place LIMIT {EXAMPLES}) USING (r)), [])"
             )
         };
-        let (parts, last) = only_in_one(all);
         let [gone, added] = ["b", "n"].map(|side| format!("{side}{last}"));
         let what = format!(
             "{{'gone': (SELECT count(*) FROM {gone}), 'close': (SELECT count(*) FROM b0) - (SELECT count(*) FROM {gone}), 'some_gone': {}, 'some_added': {}}}",
-            some(&gone),
-            some(&added),
+            some(&gone, "before"),
+            some(&added, "now"),
         );
         let from = format!("(WITH {parts} SELECT {what} AS answer)");
-        let rows: Rows = self.ask("answer", &from, 12)?;
+        let mut rows: Rows = self.ask("answer", &from, 12)?;
         table.rows.same = table.rows.before.saturating_sub(rows.gone);
         table.last_digits = rows.close > 0;
-        table.columns = first().map(|(_, column)| column.name.clone()).collect();
-        table.are_numbers = first().map(|(_, column)| column.is_number()).collect();
-        let example = |row, is_gone| {
+        let columns = tell_apart(all, &rows.some_gone, &mut rows.some_added);
+        table.columns = columns.iter().map(|at| all[*at].name.clone()).collect();
+        table.are_numbers = columns.iter().map(|at| all[*at].is_number()).collect();
+        let pick = |row: Vec<Cell>| columns.iter().map(|at| row[*at].clone()).collect();
+        let row = |cells, is_gone| {
+            let cells = Some(pick(cells));
             let (before, now) = match is_gone {
-                true => (Some(row), None),
-                false => (None, Some(row)),
+                true => (cells, None),
+                false => (None, cells),
             };
             let key = Vec::new();
-            Example { key, before, now }
+            Row { key, before, now }
         };
-        let gone = rows.some_gone.into_iter().map(|row| example(row, true));
-        let added = rows.some_added.into_iter().map(|row| example(row, false));
-        table.examples = some_of_each(vec![gone.collect(), added.collect()]);
+        let gone = rows.some_gone.into_iter().map(|cells| row(cells, true));
+        let added = rows.some_added.into_iter().map(|cells| row(cells, false));
+        let some = some_of_each(vec![gone.collect(), added.collect()]);
+        table.examples = examples(&some, &table.are_numbers);
         Ok(())
     }
 }
@@ -563,9 +595,9 @@ impl Tables<'_> {
 /// columns are `c0`, `c1` and so on.
 ///
 /// The first tables are without the rows that are exactly the same. Then those that are
-/// close find each other. For that, all numbers are cut into cells that are as wide as two
-/// close ones may be apart. Two of them can still be on both sides of a border, so it
-/// happens again with the borders moved by half a cell.
+/// close find each other. For that, all numbers are cut into cells, and the first one of a
+/// cell is compared with the first one there from the other table, and so on. Two that are
+/// close can still be on both sides of a border, so it happens again with other cells.
 fn only_in_one(all: &[Column]) -> (String, usize) {
     let list = |what: &dyn Fn(usize, &Column) -> String, by: &str| {
         let parts = all.iter().enumerate();
@@ -617,12 +649,12 @@ fn only_in_one(all: &[Column]) -> (String, usize) {
         },
         " AND ",
     );
-    for round in 0..2 {
+    for (round, (times, shift)) in ROUNDS.iter().enumerate() {
         let cell = |at: usize, column: &Column| {
             let By::Closeness(width) = column.compared() else {
                 return format!("c{at}");
             };
-            let shift = f64::from(round) / 2.0;
+            let width = width * times;
             // Zero, infinity and what is no number have a cell of their own.
             format!(
                 "CASE WHEN c{at} = 0 OR NOT isfinite(c{at}) THEN c{at} + 0.0 \
@@ -649,8 +681,13 @@ fn only_in_one(all: &[Column]) -> (String, usize) {
             ));
         }
     }
-    (parts.join(", "), 2)
+    (parts.join(", "), ROUNDS.len())
 }
+
+/// How wide the cells are, as a number of times that two close ones may be apart, and by
+/// which part of a cell the borders are moved. Never by nothing, because then 1 would be on
+/// a border every time.
+const ROUNDS: &[(f64, f64)] = &[(1.0, 0.137), (1.0, 0.637)];
 
 /// Whether two DOUBLE values are too far apart to count as the same.
 fn far(before: &str, now: &str, width: f64) -> String {
@@ -662,7 +699,23 @@ fn far(before: &str, now: &str, width: f64) -> String {
     )
 }
 
-type Values = Vec<Option<String>>;
+/// The start of a value, and a hash of all of it if there is more.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+struct Cell {
+    text: Option<String>,
+    hash: Option<String>,
+}
+
+/// The type of that in DuckDB.
+const CELL: &str = "STRUCT(\"text\" VARCHAR, hash VARCHAR)";
+
+/// An example before it is ready to be shown.
+#[derive(Deserialize)]
+struct Row {
+    key: Vec<Cell>,
+    before: Option<Vec<Cell>>,
+    now: Option<Vec<Cell>>,
+}
 
 #[derive(Deserialize)]
 struct Found {
@@ -676,12 +729,121 @@ struct Found {
 struct Rows {
     gone: u64,
     close: u64,
-    some_gone: Vec<Values>,
-    some_added: Vec<Values>,
+    some_gone: Vec<Vec<Cell>>,
+    some_added: Vec<Vec<Cell>>,
+}
+
+/// Which columns to show of rows that are only in one table. Each of `gone` should look
+/// different from each of `added`. The ones in `added` for which that is not possible go away.
+fn tell_apart(all: &[Column], gone: &[Vec<Cell>], added: &mut Vec<Vec<Cell>>) -> Vec<usize> {
+    let differing = |b: &Vec<Cell>, n: &Vec<Cell>| -> BTreeSet<usize> {
+        let columns = (0..all.len()).filter(|at| !all[*at].is_alike(&b[*at], &n[*at]));
+        columns.collect()
+    };
+    let pairs: Vec<Vec<BTreeSet<usize>>> = gone
+        .iter()
+        .map(|b| added.iter().map(|n| differing(b, n)).collect())
+        .collect();
+    let fewest = |sets: &mut dyn Iterator<Item = &BTreeSet<usize>>| {
+        let sets = sets.filter(|set| !set.is_empty());
+        sets.min_by_key(|set| set.len()).cloned()
+    };
+    // What is different to the row that is most alike says why it is not the same.
+    let nearest = pairs.iter().map(|sets| fewest(&mut sets.iter()));
+    let nearest = nearest
+        .chain((0..added.len()).map(|at| fewest(&mut pairs.iter().map(|sets: &Vec<_>| &sets[at]))));
+    let mut open: Vec<BTreeSet<usize>> = nearest.flatten().collect();
+    let mut chosen: Vec<usize> = Vec::new();
+    let mut choose = |open: &mut Vec<BTreeSet<usize>>| {
+        open.retain(|set| !chosen.iter().any(|at| set.contains(at)));
+        while !open.is_empty() && chosen.len() <= MOST_COLUMNS {
+            let count = |at: usize| open.iter().filter(|set| set.contains(&at)).count();
+            let best = (0..all.len()).max_by_key(|at| (count(*at), Reverse(*at)));
+            chosen.extend(best);
+            open.retain(|set| !best.is_some_and(|at| set.contains(&at)));
+        }
+    };
+    choose(&mut open);
+    choose(
+        &mut pairs
+            .into_iter()
+            .flatten()
+            .filter(|set| !set.is_empty())
+            .collect(),
+    );
+    let rest = (0..all.len()).filter(|at| !chosen.contains(at));
+    let rest: Vec<usize> = rest
+        .take((MOST_COLUMNS + 1).saturating_sub(chosen.len()))
+        .collect();
+    chosen.extend(rest);
+    let looks_like = |b: &Vec<Cell>, n: &Vec<Cell>| chosen.iter().all(|at| b[*at] == n[*at]);
+    added.retain(|n| !gone.iter().any(|b| looks_like(b, n)));
+    chosen
+}
+
+/// The rows, ready to be shown.
+fn examples(rows: &[Row], are_numbers: &[bool]) -> Vec<Example> {
+    let has_key = rows.first().is_some_and(|row| !row.key.is_empty());
+    // One column over all rows: nobody should take two values in it for the same one.
+    let column = |of: fn(&Row) -> [Option<&[Cell]>; 2], at: usize, is_number: bool| {
+        let cells = rows
+            .iter()
+            .flat_map(|row| of(row).map(|cells| cells.map(|it| &it[at])));
+        let cells: Vec<Option<&Cell>> = cells.collect();
+        let there: Vec<&Cell> = cells.iter().flatten().copied().collect();
+        let mut shown = show(&there, is_number).into_iter();
+        let shown = cells
+            .iter()
+            .map(|cell| cell.and_then(|_| shown.next().flatten()));
+        shown.collect::<Vec<Option<String>>>()
+    };
+    let keys = rows.first().map_or(0, |row| row.key.len());
+    let of_key: Vec<_> = (0..keys)
+        .map(|at| column(|row| [Some(&row.key), None], at, are_numbers[at]))
+        .collect();
+    let numbers = &are_numbers[keys.min(are_numbers.len())..];
+    let of_columns: Vec<_> = match has_key {
+        true => Vec::new(),
+        false => (0..numbers.len())
+            .map(|at| {
+                column(
+                    |row| [row.before.as_deref(), row.now.as_deref()],
+                    at,
+                    numbers[at],
+                )
+            })
+            .collect(),
+    };
+    let example = |(number, row): (usize, &Row)| {
+        let side = |other: usize, cells: &Option<Vec<Cell>>| {
+            let count = cells.as_ref()?.len();
+            let value = |at: usize| match (has_key, &row.before, &row.now) {
+                (false, ..) => of_columns[at][number * 2 + other].clone(),
+                // Only next to the other one, because the key says which row it is.
+                (true, Some(before), Some(now)) => {
+                    show(&[&before[at], &now[at]], numbers[at])[other].clone()
+                }
+                (true, one, two) => {
+                    let cells = one.as_ref().or(two.as_ref())?;
+                    show(&[&cells[at]], numbers[at])[0].clone()
+                }
+            };
+            Some((0..count).map(value).collect())
+        };
+        Example {
+            key: of_key
+                .iter()
+                .map(|column| column[number * 2].clone())
+                .collect(),
+            before: side(0, &row.before),
+            now: side(1, &row.now),
+        }
+    };
+    rows.iter().enumerate().map(example).collect()
 }
 
 /// The first ones of each kind, so that none hides another.
-fn some_of_each(kinds: Vec<Vec<Example>>) -> Vec<Example> {
+fn some_of_each(kinds: Vec<Vec<Row>>) -> Vec<Row> {
     let mut takes = vec![0; kinds.len()];
     let mut left = EXAMPLES;
     while left > 0 {
@@ -764,13 +926,26 @@ impl Column {
         }
     }
 
-    /// The value as people see it.
-    fn text(&self, of: &str) -> String {
-        let value = format!("{of}{}", self.quoted());
-        match self.has_union() {
+    /// The start of a value as people see it, as a `Cell`.
+    fn cell(&self, value: &str) -> String {
+        let text = match self.has_union() {
             true => format!("to_json({value})::VARCHAR"),
             false => format!("{value}::VARCHAR"),
-        }
+        };
+        format!(
+            "{{'text': left({text}, {LONGEST_READ}), \
+             'hash': CASE WHEN length({text}) > {LONGEST_READ} THEN md5({text}) END}}"
+        )
+    }
+
+    /// Whether two values count as the same, as far as their texts say.
+    fn is_alike(&self, before: &Cell, now: &Cell) -> bool {
+        let By::Closeness(width) = self.compared() else {
+            return before == now;
+        };
+        let number = |cell: &Cell| cell.text.as_ref()?.parse::<f64>().ok();
+        let both = number(before).zip(number(now));
+        before == now || both.is_some_and(|(b, n)| are_close(b, n, width))
     }
 
     /// As a text, a value in a `UNION` does not say of which kind it is.
@@ -834,7 +1009,7 @@ impl Column {
     }
 }
 
-/// Everything in it as in `approval::visible`, and short.
+/// Every name in it as in `approval::visible`, and short.
 fn shown(mut table: Table) -> Table {
     let names = [
         &mut table.columns_gone,
@@ -842,25 +1017,13 @@ fn shown(mut table: Table) -> Table {
         &mut table.key,
         &mut table.columns,
     ];
-    for name in names.into_iter().flatten() {
+    let others = table.others.iter_mut().map(|(name, _)| name);
+    for name in names.into_iter().flatten().chain(others) {
         *name = short(name);
     }
     for (name, before, now) in &mut table.types {
         for text in [name, before, now] {
             *text = short(text);
-        }
-    }
-    let (of_key, of_columns) = table.are_numbers.split_at(table.key.len());
-    for example in &mut table.examples {
-        for (value, is_number) in example.key.iter_mut().zip(of_key) {
-            show_pair(value, &mut None, *is_number);
-        }
-        let count = of_columns.len();
-        let (mut none, mut none_now) = (vec![None; count], vec![None; count]);
-        let before = example.before.as_mut().unwrap_or(&mut none);
-        let now = example.now.as_mut().unwrap_or(&mut none_now);
-        for ((before, now), is_number) in before.iter_mut().zip(now).zip(of_columns) {
-            show_pair(before, now, *is_number);
         }
     }
     table
@@ -892,25 +1055,48 @@ fn cut(text: &str, start: usize) -> String {
     shown
 }
 
-/// Two values that stand next to each other. If only the end of a long one is different,
-/// that is shown. A text that could be taken for something else is in quotes.
-fn show_pair(before: &mut Option<String>, now: &mut Option<String>, are_numbers: bool) {
-    let mut start = 0;
-    if let (Some(before), Some(now)) = (&before, &now) {
-        let both = before.chars().zip(now.chars());
-        let same = both.take_while(|(before, now)| before == now).count();
-        if before != now && same + LEAD > LONGEST {
-            start = same - LEAD;
+/// Values that stand next to or below each other. If only the end of a long one is
+/// different, that is shown. A text that could be taken for something else is in quotes, and
+/// two different ones never look the same.
+fn show(cells: &[&Cell], are_numbers: bool) -> Vec<Option<String>> {
+    let start = |cell: &Cell, text: &str| {
+        let others = cells.iter().filter(|other| **other != cell);
+        let same = others.filter_map(|other| {
+            let both = text.chars().zip(other.text.as_ref()?.chars());
+            Some(both.take_while(|(one, other)| one == other).count())
+        });
+        let same = same.max().unwrap_or(0);
+        if same + LEAD > LONGEST {
+            same - LEAD
+        } else {
+            0
         }
-    }
-    for value in [before, now].into_iter().flatten() {
-        let is_odd = value.is_empty()
-            || value.starts_with([' ', '"'])
-            || value.ends_with(' ')
-            || value == "nothing";
-        *value = match is_odd && !are_numbers {
-            true => format!("\"{}\"", cut(value, start)),
-            false => cut(value, start),
-        };
-    }
+    };
+    let mut known: BTreeMap<String, &Cell> = BTreeMap::new();
+    let shown = cells.iter().map(|cell| {
+        let text = cell.text.as_ref()?;
+        let is_odd = text.is_empty()
+            || text.starts_with([' ', '"'])
+            || text.ends_with(' ')
+            || text == "nothing";
+        let mut shown = cut(text, start(cell, text));
+        if cell.hash.is_some() && !shown.ends_with('…') {
+            shown.push('…');
+        }
+        if is_odd && !are_numbers {
+            shown = format!("\"{shown}\"");
+        }
+        let plain = shown.clone();
+        let mut number = 1;
+        while known.get(&shown).is_some_and(|other| other != cell) {
+            number += 1;
+            shown = match number {
+                2 => format!("{plain} (another text)"),
+                _ => format!("{plain} (another text, {number})"),
+            };
+        }
+        known.insert(shown.clone(), cell);
+        Some(shown)
+    });
+    shown.collect()
 }
