@@ -202,6 +202,31 @@ fn what_is_kept_is_listed_too() {
     }
 }
 
+/// How much is kept is only something to know, and no reason to stop.
+#[cfg(unix)]
+#[test]
+fn what_nobody_can_count_does_not_stop_it() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let demo = Demo::new(
+        "[nodes.x]\ncode = \"x.sql\"\n",
+        &[("x.sql", "SELECT 1 AS a")],
+    );
+    run(&demo, None);
+    demo.write(".cakrawala/before/faster/open.sql", "12");
+    demo.write(".cakrawala/before/faster/shut/x.sql", "12");
+    let before = demo.folder.path().join(".cakrawala/before");
+    let shut = before.join("faster/shut");
+    let set = |mode| fs::set_permissions(&shut, fs::Permissions::from_mode(mode));
+    set(0o000).expect("change");
+    let stock = find(&demo).kept.before;
+    set(0o700).expect("change");
+    assert_eq!((stock.number, stock.bytes), (1, 2));
+    let away = demo.home.path().join("before");
+    fs::rename(&before, &away).expect("move");
+    symlink(&away, &before).expect("link");
+    assert_eq!(find(&demo).kept.before.number, 0);
+}
+
 #[test]
 fn a_running_project_is_not_cleared() {
     let demo = Demo::new("", &[]);

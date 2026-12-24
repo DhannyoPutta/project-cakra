@@ -36,6 +36,32 @@ pub struct Stock {
     pub bytes: u64,
 }
 
+impl Stock {
+    /// The files in this folder, however deep. An agent can change them meanwhile, and a
+    /// folder can be closed, so what cannot be read is left out. Never follows a link.
+    fn of(path: &Path) -> Self {
+        let mut all = Self::default();
+        let Ok(found) = fs::symlink_metadata(path) else {
+            return all;
+        };
+        if !found.is_dir() {
+            return Self {
+                number: 1,
+                bytes: found.len(),
+            };
+        }
+        for entry in fs::read_dir(path).into_iter().flatten().flatten() {
+            all.add(Self::of(&entry.path()));
+        }
+        all
+    }
+
+    fn add(&mut self, other: Self) {
+        self.number += other.number;
+        self.bytes += other.bytes;
+    }
+}
+
 /// What nobody deletes here, but takes space too.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Kept {
@@ -123,12 +149,17 @@ impl Leftovers {
             }
         }
         // A branch says itself what it uses, so nothing in it has to be looked at.
+        let mut of_branches = BTreeSet::new();
         for path in store.keys_of_branches()? {
-            results.extend(store.results_of(&path));
+            of_branches.extend(store.results_of(&path));
         }
         for path in store.everything("results")? {
-            if !results.contains(&path) {
-                found.results.add(path)?;
+            if results.contains(&path) {
+                continue;
+            }
+            match of_branches.contains(&path) {
+                true => found.kept.branches.bytes += Stock::of(&path).bytes,
+                false => found.results.add(path)?,
             }
         }
         for path in store.everything("python")? {
@@ -147,11 +178,11 @@ impl Leftovers {
         for own in branch::all_own(store.root())? {
             let folder = own.parent().unwrap_or(&own);
             found.kept.branches.number += 1;
-            found.kept.branches.bytes += size_of_all(folder)?;
+            found.kept.branches.bytes += Stock::of(folder).bytes;
         }
-        for path in store.everything(BEFORE)? {
-            found.kept.before.number += files_in(&path)?;
-            found.kept.before.bytes += size_of_all(&path)?;
+        // The user can have moved it away and left a link.
+        for path in store.everything(BEFORE).unwrap_or_default() {
+            found.kept.before.add(Stock::of(&path));
         }
         for path in store.everything("drafts")? {
             found.drafts.add(path)?;
@@ -176,7 +207,7 @@ impl Leftovers {
     pub fn with_used_caches(mut self, home: &Path, project: &Project) -> io::Result<Self> {
         for path in Caches::used(home, project)? {
             // Each step in the sandbox gets one, and most keep nothing in it.
-            if size(&path)? > 0 {
+            if size(&path)? > 0 || is_closed(&path) {
                 self.used_caches.add(path)?;
             }
         }
@@ -212,11 +243,15 @@ impl Leftovers {
     }
 }
 
-/// How many files are in this folder, however deep. Never follows a link.
-fn files_in(path: &Path) -> io::Result<usize> {
-    match fs::symlink_metadata(path)?.is_dir() {
-        true => fs::read_dir(path)?.try_fold(0, |all, entry| Ok(all + files_in(&entry?.path())?)),
-        false => Ok(1),
+/// Whether a program closed this folder or one in it, so that nobody can say how large it
+/// is.
+fn is_closed(path: &Path) -> bool {
+    if !fs::symlink_metadata(path).is_ok_and(|found| found.is_dir()) {
+        return false;
+    }
+    match fs::read_dir(path) {
+        Ok(entries) => entries.flatten().any(|entry| is_closed(&entry.path())),
+        Err(error) => error.kind() == io::ErrorKind::PermissionDenied,
     }
 }
 

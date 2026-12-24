@@ -364,6 +364,29 @@ fn clear_keeps_what_a_branch_uses() {
     assert!(clear(&demo) >= 2);
 }
 
+/// They are with those of the project, and take the space only because of the branch.
+#[test]
+fn what_only_a_branch_uses_counts_as_part_of_it() {
+    let demo = demo();
+    run_project(&demo);
+    let branch = start(&demo, "faster");
+    let kept = || {
+        let project = project::load(demo.folder.path()).expect("valid");
+        let ledger = Ledger::open(&demo.store).expect("ledger");
+        let data = look(&project, &demo.store);
+        let found = Leftovers::find(&project, &data, &demo.store, &ledger).expect("readable");
+        found.kept.branches
+    };
+    let before = kept();
+    let large = "SELECT hash(i) AS a FROM range(100000) t(i), (SELECT count(*) FROM trips)";
+    fs::write(branch.folder().join("nodes/other.sql"), large).expect("write");
+    assert_eq!(ran(&demo, &branch), ["other"]);
+    let after = kept();
+    assert_eq!((before.number, after.number), (1, 1));
+    assert!(before.bytes < 300_000, "{before:?}");
+    assert!(after.bytes > before.bytes + 700_000, "{after:?}");
+}
+
 #[test]
 fn single_files_and_folders_are_shared_too() {
     let step = script("cat $1 lib/more", "Get-Content $args[0], lib/more");

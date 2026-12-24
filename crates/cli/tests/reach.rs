@@ -1079,6 +1079,19 @@ fn a_step_without_anything_in_its_cache_has_none_to_empty() {
     );
 }
 
+/// Nobody can say how large it is, but it is there.
+#[test]
+fn a_cache_that_its_program_closed_is_found_too() {
+    let place = Place::bash(
+        "mkdir \"$XDG_CACHE_HOME/x\"; echo 1 > \"$XDG_CACHE_HOME/x/y\"; chmod 000 \"$XDG_CACHE_HOME/x\"; echo ok\n",
+        "",
+    );
+    place.run().expect("ran");
+    let mut clear = common::command(&place.demo, &["clear", "--caches"], false);
+    let found = String::from_utf8(clear.output().expect("start").stdout).expect("text");
+    assert!(found.contains("make it again:\n\n  1 cache  "), "{found}");
+}
+
 /// Programs that do not expect others in their cache would break.
 #[test]
 fn programs_at_the_same_time_have_a_cache_each() {
