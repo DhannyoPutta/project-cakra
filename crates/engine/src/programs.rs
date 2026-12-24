@@ -51,13 +51,17 @@ pub struct Program {
     pub allow: Vec<String>,
     /// Every file that it names.
     pub files: Vec<Shown>,
-    /// Whether the project has the very same program, so that only the data it gets is
-    /// different.
+    /// Whether the project has the very same program, so that only the data it gets or
+    /// what it waits for is different.
     pub only_data: bool,
     /// What it gets, if it has anything in `allow`. That counts for the yes too, because
     /// such a program can take it out of the project.
     pub inputs: Vec<Wire>,
-    /// The nodes that decide what it gets and that are not as in the project.
+    /// What it waits for, and what it does not wait for any more. That counts in the same
+    /// way, because it can stop the program before anything gets out.
+    pub after: Vec<Wait>,
+    /// The nodes that decide what it gets or whether it runs, and that are not as in the
+    /// project.
     pub feeds: Vec<Feed>,
 }
 
@@ -69,6 +73,22 @@ pub struct Wire {
     pub from: String,
     /// Whether the step in the project does not have this one.
     pub is_other: bool,
+}
+
+/// Something that such a program waits for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wait {
+    /// As `node`, or `node.yes` if it needs that answer.
+    pub on: String,
+    /// Nothing if the step in the project waits for it too.
+    pub change: Option<Change>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    Added,
+    /// Only the step in the project waits for it.
+    Removed,
 }
 
 /// A node somewhere before such a program.
@@ -84,7 +104,8 @@ pub enum Difference {
     New,
     /// Its code, its location or what it is connected to.
     Changed,
-    /// The project has the same one, but the step does not get its data there.
+    /// The project has the same one, but there it does not decide this, or only whether the
+    /// step runs and not what it gets.
     NotBefore,
 }
 
@@ -286,7 +307,7 @@ impl Programs {
                 in_sandbox.insert(name);
             }
             if feeds::may_do_more(node) {
-                let before = feeds::before(project, node).nodes;
+                let before = feeds::before(project, node);
                 let is_program = |name: &&str| {
                     let node = feeds::find(project, name);
                     node.is_some_and(|node| matches!(node.kind, Kind::Command(_)))
@@ -430,6 +451,7 @@ impl Program {
             files,
             only_data: false,
             inputs: Vec::new(),
+            after: Vec::new(),
             feeds: Vec::new(),
         }
     }
@@ -455,12 +477,35 @@ impl Program {
                 from: wire.1,
             })
             .collect();
+        let own_waits = own_node.map(feeds::waits).unwrap_or_default();
+        let waits = feeds::waits(node);
+        self.after = waits
+            .union(&own_waits)
+            .map(|on| Wait {
+                on: on.clone(),
+                change: match (waits.contains(on), own_waits.contains(on)) {
+                    (true, true) => None,
+                    (true, false) => Some(Change::Added),
+                    (false, _) => Some(Change::Removed),
+                },
+            })
+            .collect();
         let before = feeds::before(here.project, node);
-        let own_before = own_node.map(|node| feeds::before(own.project, node).nodes);
-        for name in &before.nodes {
+        let gives = feeds::data_before(here.project, node);
+        let own_before = own_node.map(|node| {
+            let project = own.project;
+            (
+                feeds::before(project, node),
+                feeds::data_before(project, node),
+            )
+        });
+        for name in &before {
             let is_there = feeds::find(own.project, name).is_some();
-            let is_same = here.describe(name, &before) == own.describe(name, &before);
-            let is_before = |nodes: &BTreeSet<&str>| nodes.contains(name);
+            let is_same = here.describe(name) == own.describe(name);
+            // One that only stops it in the project may not give it data here.
+            let is_before = |(all, data): &(BTreeSet<&str>, BTreeSet<&str>)| {
+                all.contains(name) && (data.contains(name) || !gives.contains(name))
+            };
             let difference = match (is_there, is_same) {
                 (false, _) => Difference::New,
                 (true, false) => Difference::Changed,

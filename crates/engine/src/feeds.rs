@@ -1,6 +1,6 @@
-//! What decides the data that a step gets: every node before it, and how they are
-//! connected. Only the content of data files is left out, because that is the user's own
-//! and changes all the time.
+//! What decides the data that a step gets, and whether it runs: every node before it, and
+//! how they are connected. Only the content of data files is left out, because that is
+//! the user's own and changes all the time.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,37 +15,26 @@ pub(crate) struct Steps<'a> {
     pub versions: BTreeMap<&'a str, Version>,
 }
 
-/// The nodes that decide what a step gets.
-pub(crate) struct Before<'a> {
-    pub nodes: BTreeSet<&'a str>,
-    /// Whether answers count, because an input comes from whichever node ran.
-    answers: bool,
+/// The nodes that decide what a step gets, and whether it runs at all: the check that
+/// stops an upload is a part of what the user agreed to. So everything that it waits for
+/// counts, and every answer before it.
+pub(crate) fn before<'a>(project: &'a Project, node: &'a Node) -> BTreeSet<&'a str> {
+    reach(project, node, true)
 }
 
-pub(crate) fn before<'a>(project: &'a Project, node: &'a Node) -> Before<'a> {
-    let nodes = reach(project, node, false);
-    let found = nodes.iter().filter_map(|name| find(project, name));
-    // Otherwise an answer decides only whether anything arrives, and not what.
-    let answers = found.chain([node]).any(Node::has_several_sources);
-    Before {
-        nodes: match answers {
-            true => reach(project, node, true),
-            false => nodes,
-        },
-        answers,
-    }
+/// Only those whose data can get to it.
+pub(crate) fn data_before<'a>(project: &'a Project, node: &'a Node) -> BTreeSet<&'a str> {
+    reach(project, node, false)
 }
 
-fn reach<'a>(project: &'a Project, node: &'a Node, answers: bool) -> BTreeSet<&'a str> {
+fn reach<'a>(project: &'a Project, node: &'a Node, waits: bool) -> BTreeSet<&'a str> {
     let mut found = BTreeSet::new();
     let mut waiting = vec![node];
     while let Some(next) = waiting.pop() {
         let inputs = next.inputs.iter().map(|input| &input.node[..]);
-        // Its own answers decide whether it runs.
-        let after = next
-            .after
-            .iter()
-            .filter(|after| answers && after.answer.is_some() && next.name != node.name);
+        let is_own = next.name == node.name;
+        let after = next.after.iter();
+        let after = after.filter(|after| waits && (is_own || after.answer.is_some()));
         for name in inputs.chain(after.map(|after| &after.node[..])) {
             if found.insert(name) {
                 waiting.extend(find(project, name));
@@ -71,6 +60,15 @@ pub(crate) fn wires(node: &Node) -> BTreeSet<(&str, String)> {
         .collect()
 }
 
+/// Everything that a step waits for, as `node` or `node.yes`.
+pub(crate) fn waits(node: &Node) -> BTreeSet<String> {
+    let after = node.after.iter().map(|after| match after.answer {
+        Some(answer) => format!("{}.{answer}", after.node),
+        None => after.node.clone(),
+    });
+    after.collect()
+}
+
 impl Steps<'_> {
     /// Those of all programs.
     pub fn ids(&self) -> impl Iterator<Item = String> {
@@ -78,26 +76,30 @@ impl Steps<'_> {
     }
 
     /// What a yes for this program is about. If it has anything in `allow`, it can take
-    /// its data out of the project, so that has to be the same too. `None` if part of it
-    /// could not be read.
+    /// its data out of the project. Then everything that decides what it gets has to be
+    /// the same too, and what can stop it. `None` if part of it could not be read.
     pub fn id(&self, node: &Node) -> Option<String> {
         let version = self.versions.get(&node.name[..])?;
         if !may_do_more(node) {
             return Some(version.id.clone());
         }
-        let before = before(self.project, node);
         let mut feeds = BTreeMap::new();
-        for name in &before.nodes {
-            feeds.insert(*name, self.describe(name, &before)?);
+        for name in before(self.project, node) {
+            feeds.insert(name, self.describe(name)?);
         }
-        let all = json!({ "program": version.id, "inputs": wires(node), "feeds": feeds });
+        let all = json!({
+            "program": version.id,
+            "inputs": wires(node),
+            "after": waits(node),
+            "feeds": feeds,
+        });
         Some(blake3::hash(all.to_string().as_bytes()).to_string())
     }
 
     /// Everything about one node that can change what comes out of it, without the nodes
     /// before it. The SQL is the text that was read when the project was loaded. A run
     /// uses that same text and never the file, so nobody has to look again later.
-    pub fn describe(&self, name: &str, before: &Before<'_>) -> Option<Value> {
+    pub fn describe(&self, name: &str) -> Option<Value> {
         let node = find(self.project, name)?;
         let own = match &node.kind {
             // As in a branch, where it is always complete.
@@ -120,7 +122,7 @@ impl Steps<'_> {
                 "for each": command.for_each,
             }),
         };
-        let after = node.after.iter().filter(|_| before.answers);
+        let after = node.after.iter();
         let after: BTreeSet<_> = after
             .filter_map(|after| Some((&after.node, after.answer?.to_string())))
             .collect();
