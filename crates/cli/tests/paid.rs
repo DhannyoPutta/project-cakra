@@ -1275,6 +1275,182 @@ fn a_query_with_a_complete_price_keeps_it() {
     );
 }
 
+/// Leaves exactly this much in the wallet.
+fn drain(wallet: &Wallet, left: u64) {
+    let now = state(wallet);
+    let work = Paying {
+        branch: "",
+        steps: "other",
+        on_sample: false,
+    };
+    let rest = now.limits.data - now.data_used - left;
+    wallet.take(&work, rest).expect("enough");
+}
+
+/// Weights are rough, and beginning with a small query takes longer than the query. That
+/// is no reason to end one that has paid, however little is left.
+#[test]
+fn an_ordinary_query_needs_no_more_than_its_price() {
+    let all = [
+        "SELECT k, avg(id) AS a, max(s) AS m FROM t GROUP BY k",
+        "SELECT regexp_extract(s, '[0-9]+') AS r, count(*) AS n FROM t GROUP BY 1",
+        "SELECT k, string_agg(s, ',') AS l FROM t GROUP BY k",
+        "SELECT * FROM t ORDER BY id DESC",
+        "SELECT * FROM t",
+    ];
+    for rows in [1_000_u64, 20_000] {
+        let lines = (0..rows).map(|n| {
+            let (some, key) = (n * 7919 % 100_003, n % 977);
+            format!("{n},Some Text {some} with words,{key}\n")
+        });
+        let table = format!("id,s,k\n{}", lines.collect::<String>());
+        for sql in all {
+            let demo = Demo::new(
+                "[nodes.t]\ndata = \"t.csv\"\n[nodes.x]\ncode = \"x.sql\"\ninputs = [\"t\"]\n",
+                &[("t.csv", &table), ("x.sql", sql)],
+            );
+            needs_for_1_gb(&demo, Duration::from_millis(500));
+            let price = shown(&demo, &["x"]);
+            let wallet = filled(&demo, 20_000_000_000, HOUR);
+            drain(&wallet, price);
+            let paid = paid(&demo, &wallet);
+            assert_eq!(done(&paid), ["x"], "{sql} with {rows} rows");
+            assert_eq!(paid.used, price, "{sql} with {rows} rows");
+        }
+    }
+}
+
+/// A program cannot read our tables, so we write each one out for it. That can be more
+/// work than the program itself.
+#[test]
+fn writing_out_a_table_is_in_the_price_of_a_program() {
+    let step = script("wc -l < $1\n", "(Get-Item $args[0]).Length\n");
+    let demo = Demo::new(
+        &format!(
+            "[nodes.t]\ndata = \"t.csv\"\n[nodes.p]\ncode = \"p.sql\"\ninputs = [\"t\"]\n\
+             [nodes.x]\n{FREE}run = [{}, \"{{p}}\"]\ninputs = [\"p\"]\ngives = \"txt\"\nreuse = false\n",
+            step.run
+        ),
+        &[
+            step.file,
+            ("t.csv", &table(1_500_000)),
+            (
+                "p.sql",
+                "SELECT *, a * 7 AS b, 'some text ' || a AS c FROM t",
+            ),
+        ],
+    );
+    needs_for_1_gb(&demo, Duration::from_millis(500));
+    let wallet = filled(&demo, 200_000_000_000, HOUR);
+    paid(&demo, &wallet);
+    let learned = || {
+        let mut asked = Asked::new(&demo, &wallet);
+        asked.payer = asked.payer.with_lessons();
+        asked.run().expect("enough")
+    };
+    let second = learned();
+    assert_eq!(done(&second), ["x"]);
+    let more = second.used - second.price.data;
+    // The program itself can take a little longer than the last time.
+    assert!(more < 150_000_000, "{more} more than {:?}", second.price);
+
+    // Enough for that, and for what has to be set aside.
+    drain(&wallet, second.price.data + 700_000_000);
+    let third = learned();
+    assert_eq!(done(&third), ["x"], "{:?}", state(&wallet).runs[0]);
+}
+
+/// A step is always named, also if it was ended while we prepared something for it.
+#[test]
+fn a_run_that_ends_while_a_table_is_written_out_says_for_which_step() {
+    let step = script("wc -l < $1\n", "(Get-Item $args[0]).Length\n");
+    let demo = Demo::new(
+        &format!(
+            "[nodes.t]\ndata = \"t.csv\"\n[nodes.p]\ncode = \"p.sql\"\ninputs = [\"t\"]\n\
+             [nodes.x]\n{FREE}run = [{}, \"{{p}}\"]\ninputs = [\"p\"]\ngives = \"txt\"\n",
+            step.run
+        ),
+        &[
+            step.file,
+            ("t.csv", &table(2000)),
+            ("p.sql", "SELECT x.a, y.a AS b FROM t x, t y LIMIT 3000000"),
+        ],
+    );
+    needs_for_1_gb(&demo, Duration::from_millis(500));
+    let wallet = filled(&demo, 200_000_000_000, HOUR);
+    let mut asked = Asked::new(&demo, &wallet);
+    asked.targets = vec!["p".to_owned()];
+    asked.run().expect("enough");
+    // Enough to start, and not enough for all rows.
+    drain(&wallet, 700_000_000);
+    let paid = paid(&demo, &wallet);
+    assert_eq!(paid.ended_by, Some(Refused::DataUsedUp));
+    assert_eq!(paid.ended_at.as_deref(), Some("x"));
+    let now = state(&wallet);
+    let message = "the data in the wallet ran low while `x` ran";
+    assert_eq!(now.runs[0].message, message);
+}
+
+/// What a program did the last time is no promise.
+#[cfg(unix)]
+#[test]
+fn a_program_that_does_more_than_the_last_time_does_not_pass_the_limit() {
+    let busy = "echo x >> n\nwhile [ $(wc -l < n) -gt 1 ]; do :; done\necho ok\n";
+    let step = script(busy, "");
+    for more in [60_000_000, 600_000_000] {
+        let demo = Demo::new(
+            &format!(
+                "[nodes.x]\n{FREE}run = [{}]\ngives = \"txt\"\nreuse = false\n",
+                step.run
+            ),
+            &[step.file],
+        );
+        needs_for_1_gb(&demo, Duration::from_millis(500));
+        let wallet = filled(&demo, 20_000_000_000, HOUR);
+        let first = paid(&demo, &wallet);
+        drain(&wallet, first.used + more);
+        let mut asked = Asked::new(&demo, &wallet);
+        asked.payer = asked.payer.with_lessons();
+        let ran = asked.run();
+        if more < 500_000_000 {
+            // Between two looks it could do more than that.
+            let is_x = matches!(&ran, Err(Refusal::NoRoom { step, .. }) if step == "x");
+            assert!(is_x, "{ran:?}");
+        } else {
+            assert_eq!(ran.expect("room").ended_by, Some(Refused::DataUsedUp));
+        }
+        let now = state(&wallet);
+        assert!(now.data_used <= now.limits.data, "{more}: {now:?}");
+    }
+}
+
+/// Only the wallet takes processors from a program for good. Cakrawala can also have fewer
+/// than there are, for example in a container.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_chooses_among_the_processors_that_it_may_have() {
+    let place = fs::read_link("/proc/thread-self").expect("proc");
+    let thread = place.file_name().expect("a number").to_owned();
+    let mut limited = Command::new("taskset");
+    let limited = limited.args(["-cp", "0,1"]).arg(thread).output();
+    let limited = limited.expect("taskset");
+    assert!(limited.status.success(), "{limited:?}");
+    let demo = Demo::new(
+        "[nodes.x]\nrun = [\"taskset\", \"-c\", \"0\", \"echo\", \"ok\"]\ngives = \"txt\"\nreuse = false\n",
+        &[],
+    );
+    needs_for_1_gb(&demo, Duration::from_millis(500));
+    // Enough for all.
+    let wallet = filled(&demo, PLENTY, HOUR);
+    assert_eq!(done(&paid(&demo, &wallet)), ["x"]);
+    wallet.close().expect("open");
+    // Enough for one.
+    let wallet = filled(&demo, 1_500_000_000, HOUR);
+    let paid = paid(&demo, &wallet);
+    let failed = matches!(ends(&paid)["x"], End::Failed(..));
+    assert!(failed, "{:?}", paid.report.ends);
+}
+
 /// It works for 24 seconds of processor time, and notes that all of it was loading.
 #[test]
 fn a_python_step_cannot_write_itself_a_free_run() {

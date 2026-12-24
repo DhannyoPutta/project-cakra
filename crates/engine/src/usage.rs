@@ -17,6 +17,14 @@ pub(crate) const LOOK_AT_MEMORY: Duration = Duration::from_millis(50);
 /// For someone who pays for it from a wallet. A look at a program can take longer than that.
 pub(crate) const LOOK_AT_WORK: Duration = Duration::from_millis(10);
 
+#[cfg(not(target_os = "linux"))]
+impl Family {
+    /// Here, looking takes no time.
+    pub fn worked_lately(&self) -> Option<Duration> {
+        self.worked(None)
+    }
+}
+
 /// Whether this system tells how much memory a program has. See the last `Family`.
 pub(crate) const SEES_MEMORY: bool = cfg!(any(target_os = "linux", target_os = "macos", windows));
 
@@ -138,7 +146,8 @@ mod family {
     use std::os::unix::fs::MetadataExt;
     use std::path::Path;
     use std::process::Child;
-    use std::time::Duration;
+    use std::sync::{Mutex, PoisonError};
+    use std::time::{Duration, Instant};
 
     use nix::libc;
 
@@ -146,6 +155,7 @@ mod family {
     use nix::unistd::Pid;
     use process_wrap::std::ChildWrapper;
 
+    use super::LOOK_AT_WORK;
     use crate::disk::taken;
     use crate::minder::Group;
 
@@ -161,6 +171,7 @@ mod family {
         turns: RefCell<BTreeMap<(u32, u64, u32), u64>>,
     }
 
+    #[derive(Clone, Copy)]
     struct Process {
         id: u32,
         parent: u32,
@@ -225,7 +236,10 @@ mod family {
         /// What all of it worked so far, except this one. In steps of 10 ms for
         /// each process.
         pub fn worked(&self, except: Option<u32>) -> Option<Duration> {
-            let members = self.members();
+            self.worked_of(&self.members(), except)
+        }
+
+        fn worked_of(&self, members: &[Process], except: Option<u32>) -> Option<Duration> {
             if members.is_empty() {
                 return None;
             }
@@ -241,6 +255,21 @@ mod family {
             let ticks = rest.map(|process| process.worked).sum::<u64>()
                 + gone.map(|(_, worked)| worked).sum::<u64>();
             Some(Duration::from_millis(ticks * 1000 / TICKS))
+        }
+
+        /// The same for all of it, as it was a moment ago. Many programs that run at the same
+        /// time ask for this again and again, and all look through the same list.
+        pub fn worked_lately(&self) -> Option<Duration> {
+            static LAST: Mutex<Option<(Instant, Vec<Process>)>> = Mutex::new(None);
+            let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+            let all = match last.take() {
+                Some((at, all)) if at.elapsed() < LOOK_AT_WORK / 2 => (at, all),
+                _ => (Instant::now(), everything()),
+            };
+            let members = self.members_of(all.1.clone());
+            *last = Some(all);
+            drop(last);
+            self.worked_of(&members, None)
         }
 
         /// How long all of it waited for a turn on a processor. What came and went
@@ -325,6 +354,18 @@ mod family {
             files.values().sum()
         }
 
+        /// Nothing of it goes on after this, until it is ended.
+        pub fn freeze(&self) {
+            use nix::sys::signal::killpg;
+            // Without looking for them first, so most stop at once.
+            for group in &self.groups {
+                let _ = killpg(Pid::from_raw(group.cast_signed()), Signal::SIGSTOP);
+            }
+            for id in self.ids() {
+                let _ = kill(Pid::from_raw(id.cast_signed()), Signal::SIGSTOP);
+            }
+        }
+
         /// Ends all of it at once. Ending the groups would miss who left them.
         pub fn end(&self) {
             for id in self.ids() {
@@ -338,10 +379,10 @@ mod family {
         }
 
         fn members(&self) -> Vec<Process> {
-            let entries = fs::read_dir("/proc").into_iter().flatten().flatten();
-            let mut others: Vec<Process> = entries
-                .filter_map(|entry| process(entry.file_name().to_str()?.parse().ok()?))
-                .collect();
+            self.members_of(everything())
+        }
+
+        fn members_of(&self, mut others: Vec<Process>) -> Vec<Process> {
             let mut ids = BTreeSet::new();
             let mut found = Vec::new();
             loop {
@@ -357,6 +398,13 @@ mod family {
             }
             found
         }
+    }
+
+    /// All processes of this computer.
+    fn everything() -> Vec<Process> {
+        let entries = fs::read_dir("/proc").into_iter().flatten().flatten();
+        let number = entries.filter_map(|entry| entry.file_name().to_str()?.parse().ok());
+        number.filter_map(process).collect()
     }
 
     /// The second number: the first is the time that it worked. Not every Linux has this.
@@ -529,6 +577,10 @@ mod family {
 
         #[expect(clippy::unused_self, reason = "other systems need it")]
         pub fn end(&self) {}
+
+        /// Looking takes no time here, so it can go on for that long.
+        #[expect(clippy::unused_self, reason = "other systems need it")]
+        pub fn freeze(&self) {}
     }
 
     #[expect(unsafe_code, reason = "Rust has no way to ask macOS for this")]
@@ -706,6 +758,10 @@ mod family {
         /// The job ends all of it.
         #[expect(clippy::unused_self, reason = "other systems need it")]
         pub fn end(&self) {}
+
+        /// Looking takes no time here, so it can go on for that long.
+        #[expect(clippy::unused_self, reason = "other systems need it")]
+        pub fn freeze(&self) {}
     }
 
     /// What one process of ours worked so far. It has no job, so Windows is asked about
@@ -783,6 +839,9 @@ mod family {
         }
 
         pub fn end(&self) {}
+
+        /// Looking takes no time here, so it can go on for that long.
+        pub fn freeze(&self) {}
     }
 
     pub fn worked_by(_: &Child) -> Option<Duration> {

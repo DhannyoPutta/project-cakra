@@ -160,7 +160,7 @@ pub enum Kind {
     Match,
     /// Functions, such as a search in texts.
     Compute,
-    /// Writing the result to disk.
+    /// Writing the result to disk. For a program, writing out the tables that it gets.
     Save,
     /// Whatever a program did in its last run. Only how long it worked is known.
     Learned,
@@ -242,6 +242,13 @@ impl Work {
     pub(crate) fn without_saving(mut self) -> Self {
         self.parts.retain(|part| part.kind != Kind::Save);
         self
+    }
+
+    /// What we do for a program ourselves, which is not in what it is measured by.
+    pub(crate) fn beside(&self) -> f64 {
+        let parts = self.parts.iter();
+        let ours = parts.filter(|part| self.learned.is_some() && part.kind == Kind::Save);
+        ours.map(|part| part.amount).sum::<Amount>().weight()
     }
 
     /// The same when the data has `times` as many rows.

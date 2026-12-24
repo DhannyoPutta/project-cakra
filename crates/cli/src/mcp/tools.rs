@@ -653,13 +653,23 @@ fn compare(
         Some(runs) => runs.contains(name),
         None => needed.contains(name),
     };
-    let mut all = found.preflight.steps.iter();
+    // What can do more than anyone knows. A program always can.
+    let all = found
+        .preflight
+        .steps
+        .iter()
+        .filter(|(name, _)| counts(name));
     let is_known = |work| matches!(work, &Ok(Work { open: None, .. }));
-    let open = all.find(|(name, work)| counts(name) && !is_known(work));
+    let is_program = |name: &str| {
+        let mut nodes = project.nodes.iter();
+        nodes.any(|node| node.name == name && matches!(node.kind, Kind::Command(_)))
+    };
+    let open = all.clone().find(|(_, work)| !is_known(work));
+    let unsure = open.or_else(|| all.clone().find(|(name, _)| is_program(name)));
     let fits = price
         .as_ref()
-        .and_then(|price| asking.fits(agent::price(price), open.is_some()));
-    let no_room = match (&fits, open) {
+        .and_then(|price| asking.fits(agent::price(price), unsure.is_some()));
+    let no_room = match (&fits, unsure) {
         (Some(Err(Refused::NoRoom { needs, .. })), Some((step, _))) => {
             Some(format!("{}: {}", size(*needs as f64), no_room(step)))
         }

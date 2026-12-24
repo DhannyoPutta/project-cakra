@@ -24,8 +24,9 @@ use crate::wallet::{Refused, RunId, Wallet};
 const ROUGH: f64 = 6.0;
 /// What DuckDB does before it begins with a query, for example to find out how a text file
 /// is written. In bytes that would take as long, because it also takes longer on a slow
-/// computer. This much is free too, once for the run and then for each query.
-const FREE: (f64, f64) = (200e6, 80e6);
+/// computer. This much is free too, once for the run and then for each query. With other
+/// programs on all processors, small queries needed up to 700e6 beyond their weight.
+const FREE: (f64, f64) = (800e6, 80e6);
 
 /// Stands between a paid run and its engine. A run without a wallet has none.
 pub(crate) struct Toll<'a> {
@@ -44,6 +45,8 @@ pub(crate) struct Toll<'a> {
     /// How long this computer needs for 1 GB, if that is known.
     pub per_gb: Option<Duration>,
     pub sure: Mutex<Sure>,
+    /// What we do ourselves for a program that is in its price, see `Work::beside`.
+    pub beside: BTreeMap<String, f64>,
 }
 
 /// The queries of a run of which the whole weight was known, all together.
@@ -87,6 +90,12 @@ impl Toll<'_> {
         let taken = self.lock();
         let inside = job.steps.iter().map(|step| &step.name);
         let mut all = Weighed::default();
+        if let (None, Some(step)) = (&job.step, &job.helps) {
+            return Weighed {
+                weight: self.beside.get(step).copied().unwrap_or(0.0),
+                is_open: self.open.contains(step),
+            };
+        }
         for step in inside.chain(&job.step) {
             let before = || Weighed {
                 weight: self.extra.known.get(step).copied().unwrap_or(0.0),
@@ -115,7 +124,14 @@ impl Toll<'_> {
                 jobs => self.engine.run_together(jobs, stop, done),
             };
         };
-        let name = |job: usize| jobs[job].step.as_deref().unwrap_or_default();
+        let name = |job: usize| {
+            let Job { step, helps, .. } = &jobs[job];
+            step.as_ref().or(helps.as_ref()).map_or("", String::as_str)
+        };
+        let owes = |job: usize, more: f64| match jobs[job].step {
+            Some(_) => self.extra.owes_more(name(job), more),
+            None => self.extra.owes_beside(name(job), more),
+        };
         let open = known.iter().position(|one| one.is_open);
         // It can also have been up to date when the run was paid.
         if let Some(open) = open
@@ -139,12 +155,15 @@ impl Toll<'_> {
                 *did += more;
                 let more = f64::max(*did - paid, 0.0) - before;
                 drop(did);
-                self.extra.owes_more(name(*open), more);
+                owes(*open, more);
             } else if let Some(one) = running.first() {
-                self.sure_did(name(*one), more);
+                let more = self.sure_did(name(*one), more);
+                if more > 0.0 {
+                    owes(*one, more);
+                }
             }
         };
-        let few = open.and_then(|_| self.extra.few());
+        let few = open.and_then(|open| self.extra.few(name(open)));
         let counting = Counting {
             few,
             worked: &worked,
@@ -156,19 +175,26 @@ impl Toll<'_> {
         self.sure.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn sure_did(&self, step: &str, more: f64) {
+    /// Returns what it owes for that. A run pays from what is set aside a little later than
+    /// from `most` on, because without that it has to end there, and goes on until it does.
+    fn sure_did(&self, step: &str, more: f64) -> f64 {
         let mut sure = self.sure();
         sure.did += more;
         let most = sure.most();
-        let owed = sure.owed.max(sure.did - most);
+        let beyond = sure.did - most;
+        let look = self.extra.in_one_look();
+        let owed = sure.owed.max(beyond - look);
         let more = owed - sure.owed;
         sure.owed = owed;
-        // Before it owes anything, because it goes on until we can end it.
-        let is_near = sure.did > f64::max(most / 2.0, most - self.extra.at_once());
+        let is_near = sure.did > f64::max(most / 2.0, most - self.extra.until_held());
         drop(sure);
-        if is_near && self.extra.hold_late(step) && more > 0.0 {
-            self.extra.owes_more(step, more);
+        if is_near {
+            self.extra.hold_soon(step);
         }
+        if beyond > 0.0 {
+            self.extra.must_fit(step, more + beyond.min(look));
+        }
+        more
     }
 
     fn lock(&self) -> MutexGuard<'_, Taken> {

@@ -347,10 +347,10 @@ fn how_far(progress: &Progress) -> Option<Json> {
 
 /// Why something has to be left in the wallet that is no price.
 pub(super) fn no_room(step: &str) -> String {
-    format!("nobody can say how much {step} needs, so this much has to be left when it starts")
+    format!("nobody can be sure how much {step} needs, so this much has to be left when it starts")
 }
 
-pub(super) const NO_ROOM: &str = "run only `steps` whose weight is known, or write it so that \
+pub(super) const NO_ROOM: &str = "run only `steps` that are queries with a known weight, or write it so that \
     `preflight` can weigh it. Only the user can fill the wallet";
 
 /// Why nothing ran, and what helps.

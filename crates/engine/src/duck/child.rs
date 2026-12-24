@@ -537,6 +537,12 @@ fn talk(
                 if let Some(clock) = &mut clock {
                     clock.look_in_time(child, &running);
                 }
+                // First, because looking at the disk can take a while. The system then works to
+                // clear its memory, which is no work of a step.
+                if stop.load(Ordering::Relaxed) {
+                    child.kill()?;
+                    clock = None;
+                }
                 let over = running.over();
                 if !over.is_empty() {
                     // First, because whoever hears it deletes the files. Others in
@@ -548,9 +554,6 @@ fn talk(
                     running.set(job, None);
                     let reply = Err(Failure::over(over));
                     tell(Line::Ended(Answer { job, reply }));
-                }
-                if stop.load(Ordering::Relaxed) {
-                    child.kill()?;
                 }
             }
             // The worker closed its output, so it has ended or is about to.
@@ -606,6 +609,7 @@ mod tests {
     fn job(folder: &Path, sql: &str, limits: Limits) -> Job {
         Job {
             step: None,
+            helps: None,
             sql: sql.to_owned(),
             inputs: Vec::new(),
             steps: Vec::new(),

@@ -2,14 +2,19 @@
 //! on, and what it can do in that time grows with every processor. So a step that nobody
 //! could weigh gets only as many as its wallet can pay for, see `Wallet::hold`.
 //!
-//! Known limits: macOS has nothing like this. On Linux a program can take the others back,
-//! unless it is in the sandbox. On Windows only the first 64 processors are known.
+//! Known limits: macOS has nothing like this. On Linux and Windows a program can take the
+//! others back, unless it is in the sandbox. On Windows only the first 64 processors are
+//! known.
 
 use std::io;
 use std::num::NonZeroUsize;
 use std::process::Child;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
+
+/// Tells our sandbox that the program inside may not take the other processors back. It does
+/// not pass this on.
+pub(crate) const LIMITED: &str = "CAKRAWALA_LIMITED";
 
 /// These, in the order of the system, starting again after the last one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,20 +61,6 @@ pub(crate) fn start<C>(
         system::limit(few, child);
     }
     Ok(started)
-}
-
-/// Whether we have fewer than there are, because of `start` or something like it.
-#[cfg(target_os = "linux")]
-pub(crate) fn is_limited() -> bool {
-    use nix::sched::sched_getaffinity;
-    use nix::unistd::{Pid, SysconfVar, sysconf};
-    let Ok(ours) = sched_getaffinity(Pid::from_raw(0)) else {
-        return false;
-    };
-    let is_ours = |place: &usize| ours.is_set(*place).unwrap_or(false);
-    let ours = (0..nix::sched::CpuSet::count()).filter(is_ours).count();
-    let all = sysconf(SysconfVar::_NPROCESSORS_ONLN).ok().flatten();
-    all.is_some_and(|all| usize::try_from(all).is_ok_and(|all| ours < all))
 }
 
 /// Linux passes it on from the thread that starts something.

@@ -20,6 +20,7 @@ use nix::sys::stat::{SFlag, fstat};
 
 use super::view::{self, Place};
 use super::{Allowed, Order, Refusal, SYSTEM, calls};
+use crate::few;
 
 /// About the computer and its programs. DuckDB and joblib do not work without the
 /// whole of `/proc`. Linux itself keeps the memory and settings in it closed.
@@ -53,6 +54,7 @@ const WITH_SIGNALS: ABI = ABI::V6;
 pub(super) fn become_program(program: &[OsString], has_tmp: bool) -> Result<(), String> {
     let (program, arguments) = program.split_first().ok_or("there is no program")?;
     let mut command = Command::new(program);
+    command.env_remove(few::LIMITED);
     if has_tmp {
         // Unix sockets are made there, and their path has to be short.
         command.env("TMPDIR", view::TMP);
@@ -116,8 +118,14 @@ pub(super) fn lock(order: &Order) -> Result<bool, Refusal> {
             &*error,
         )
     })?;
-    calls::limit(order.allowed.network, unix_sockets, order.view)
-        .map_err(|error| refused("this Linux cannot limit what a program asks for", &*error))?;
+    let few_processors = std::env::var_os(few::LIMITED).is_some();
+    calls::limit(
+        order.allowed.network,
+        unix_sockets,
+        order.view,
+        few_processors,
+    )
+    .map_err(|error| refused("this Linux cannot limit what a program asks for", &*error))?;
     Ok(has_tmp)
 }
 

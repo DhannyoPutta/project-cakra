@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use crate::again::Again;
 use crate::approval::Approved;
-use crate::complexity::{Growth, Open};
+use crate::complexity::{Growth, Open, Work};
 use crate::database::limits::size_in_words;
 use crate::extra::{Beyond, Closes, Extra, room};
 use crate::flow::{self, End, Event, NotRun, Plan, Report};
@@ -23,7 +23,7 @@ use crate::recipe::{self, Data};
 use crate::run::Context;
 use crate::status;
 use crate::toll::{Taken, Toll};
-use crate::wallet::{self, Refused, RunId, Wallet, Work};
+use crate::wallet::{self, Refused, RunId, Wallet};
 
 /// How much time to take for each running step at once, and how often. It is
 /// taken before it is used, so a run that is killed has paid already. What the
@@ -66,7 +66,7 @@ pub enum Refusal {
         left: u64,
         heaviest: Option<Heaviest>,
     },
-    /// Nobody can weigh a step that would run, see `Wallet::hold`. `needs` has the data
+    /// Nobody can be sure what a step needs that would run, see `Wallet::hold`. `needs` has the data
     /// that is known in it.
     NoRoom { needs: u64, left: u64, step: String },
     /// For another reason than too little data.
@@ -154,23 +154,17 @@ impl<'a> Payer<'a> {
         if context.stop.load(Ordering::Relaxed) {
             return Err(Refusal::Stopped);
         }
-        let work = Work {
+        let work = wallet::Work {
             branch: self.branch,
             steps: &bill.steps,
             on_sample: false,
         };
         let room = bill.per_gb.map(room);
-        let needs_room = room.filter(|_| !bill.price.by_time.is_empty());
+        let needs_room = room.filter(|_| bill.unsure.is_some());
         let taken = self
             .wallet
             .take_and_hold(&work, bill.price.data, needs_room);
-        let (id, held) = taken.map_err(|refused| bill.refusal(refused))?;
-        // Without room, a program whose weight is known can still start. Then it has to
-        // keep to that.
-        let held = held.or_else(|| {
-            let room = room.filter(|_| bill.has_programs)?;
-            self.wallet.hold(&id, room).ok()
-        });
+        let (id, held, left) = taken.map_err(|refused| bill.refusal(refused))?;
 
         // The run gets a switch of its own, because the wallet can end it as well
         // as the user. Whoever is first is the reason.
@@ -186,7 +180,7 @@ impl<'a> Payer<'a> {
             end: &end,
             known: bill.known(),
             room,
-            taken: Mutex::new(Beyond::holding(held)),
+            taken: Mutex::new(Beyond::new(held, left)),
             paying: Mutex::default(),
             wake: Mutex::new(Some(wake)),
         };
@@ -202,6 +196,7 @@ impl<'a> Payer<'a> {
             open: bill.open(),
             per_gb: bill.per_gb,
             sure: Mutex::default(),
+            beside: bill.beside(),
         };
         let own = Context {
             engine: &toll,
@@ -252,6 +247,7 @@ impl<'a> Payer<'a> {
         let held = beyond.held();
         let Beyond {
             steps,
+            beside,
             paid: on_the_way,
             refused: at,
             ..
@@ -266,7 +262,13 @@ impl<'a> Payer<'a> {
         );
         let ended_at = ended_at.filter(|_| is_data);
         let (outcome, message) = outcome(&report, ended_by.as_ref(), ended_at.as_deref());
-        let used = bill.used(context.project, context.data, &started, &report, &steps);
+        let used = bill.used(
+            context.project,
+            context.data,
+            &started,
+            &report,
+            (&steps, &beside),
+        );
         let used = used.saturating_add(price.data);
         let wallet = self.wallet;
         let noted = wallet.finish_and_release(&id, outcome, &message, Some(used), held);
@@ -352,6 +354,11 @@ impl<'a> Payer<'a> {
         let is_program = |node: &Node| matches!(node.kind, Kind::Command(_));
         let mut nodes = project.nodes.iter().filter(|node| plan.has(&node.name));
         let has_programs = nodes.any(is_program);
+        let mut nodes = project.nodes.iter();
+        // What a program did the last time is no promise.
+        let program = nodes.find(|node| now.runs.contains(&node.name[..]) && is_program(node));
+        let unknown = price.by_time.first().map(|(step, _)| step.clone());
+        let unsure = unknown.or_else(|| program.map(|node| node.name.clone()));
         let is_open = has_programs || !late.is_empty() || !open(&found).is_empty();
         let computer = ledger.computer().filter(|_| !now.runs.is_empty());
         let per_gb = match computer.map(Computer::per_gb) {
@@ -366,7 +373,7 @@ impl<'a> Payer<'a> {
             steps,
             late,
             per_gb,
-            has_programs,
+            unsure,
             found,
         })
     }
@@ -391,7 +398,8 @@ struct Bill<'p> {
     late: BTreeMap<String, f64>,
     /// How long this computer needs for 1 GB, if anything runs.
     per_gb: Option<Duration>,
-    has_programs: bool,
+    /// A step that can do more than anyone knows, so that something has to be set aside.
+    unsure: Option<String>,
     found: Preflight<'p>,
 }
 
@@ -435,8 +443,7 @@ impl Bill<'_> {
                 heaviest: self.heaviest.clone(),
             },
             Refused::NoRoom { needs, left } => {
-                let step = self.price.by_time.first().map(|(step, _)| step.clone());
-                let step = step.unwrap_or_default();
+                let step = self.unsure.clone().unwrap_or_default();
                 Refusal::NoRoom { needs, left, step }
             }
             other => Refusal::Wallet(other),
@@ -449,12 +456,22 @@ impl Bill<'_> {
         open(&self.found)
     }
 
-    /// The weight of each step, if anything is known of it.
+    /// The weight of each step, if anything is known of it. Of a program, only what it does
+    /// itself.
     fn known(&self) -> BTreeMap<String, f64> {
+        self.each(|work| work.amount().weight() - work.beside())
+    }
+
+    /// See `Toll::beside`.
+    fn beside(&self) -> BTreeMap<String, f64> {
+        self.each(Work::beside)
+    }
+
+    fn each(&self, weight: impl Fn(&Work) -> f64) -> BTreeMap<String, f64> {
         let steps = self.found.steps.iter();
         let known = steps.filter_map(|(name, work)| Some((name, work.as_ref().ok()?)));
         known
-            .map(|(name, work)| ((*name).to_owned(), work.amount().weight()))
+            .map(|(name, work)| ((*name).to_owned(), weight(work)))
             .collect()
     }
 
@@ -465,7 +482,7 @@ impl Bill<'_> {
         data: &Data,
         started: &BTreeSet<String>,
         report: &Report,
-        beyond: &BTreeMap<String, u64>,
+        (beyond, beside): (&BTreeMap<String, u64>, &BTreeMap<String, u64>),
     ) -> u64 {
         // A step can run although it was up to date before, for example if
         // someone deleted its result in the meantime.
@@ -494,7 +511,8 @@ impl Bill<'_> {
             let more = more.entry(step).or_default();
             *more = more.max(*beyond as f64);
         }
-        bytes(expected.max(self.weight) + more.values().sum::<f64>())
+        let beside = beside.values().map(|more| *more as f64);
+        bytes(expected.max(self.weight) + more.values().sum::<f64>() + beside.sum::<f64>())
     }
 }
 

@@ -137,8 +137,8 @@ pub enum Refused {
         needs: u64,
         left: u64,
     },
-    /// Nobody can weigh a step, and there is no room for what it could do before it is
-    /// ended. `needs` is that room, with the data that is known.
+    /// Nobody can be sure what a step needs, and there is no room for what it could do before
+    /// it is ended. `needs` is that room, with the data that is known.
     NoRoom {
         needs: u64,
         left: u64,
@@ -391,16 +391,16 @@ impl Wallet {
 
     /// Takes the data for a run, before it starts. All of it or nothing.
     pub fn take(&self, work: &Work<'_>, data: u64) -> Result<RunId, Refused> {
-        self.take_and_hold(work, data, None).map(|(run, _)| run)
+        self.take_and_hold(work, data, None).map(|(run, ..)| run)
     }
 
-    /// The same, and also sets something aside, see `hold`.
+    /// The same, and also sets something aside, see `hold`. Says what is left after that.
     pub(crate) fn take_and_hold(
         &self,
         work: &Work<'_>,
         data: u64,
         room: Option<Room>,
-    ) -> Result<(RunId, Option<Held>), Refused> {
+    ) -> Result<(RunId, Option<Held>, u64), Refused> {
         self.change(|change, now| {
             now.must_be_open()?;
             let answer = match now.time_left() {
@@ -447,7 +447,8 @@ impl Wallet {
                 .map_err(refused)?;
             let (all, held) = answer?;
             add(change, "data_used", now.number, now.data_used, all)?;
-            Ok((run, held))
+            let left = now.data_left().saturating_sub(all).unsigned_abs();
+            Ok((run, held, left))
         })
     }
 
@@ -465,16 +466,18 @@ impl Wallet {
         })
     }
 
-    /// Sets data aside for a run in which something runs that nobody could weigh. Between
+    /// Sets data aside for a run in which something can do more than anyone knows. Between
     /// two looks at that, it goes on. What it can do in that time has to be in the wallet,
     /// also if another run takes all the rest. `finish` gives back what was not needed.
     ///
-    /// With little left, it gets only few processors, so that this is little too.
-    pub(crate) fn hold(&self, run: &RunId, room: Room) -> Result<Held, Refused> {
+    /// With little left, it gets only few processors, so that this is little too. Also says
+    /// what is left after that.
+    pub(crate) fn hold(&self, run: &RunId, room: Room) -> Result<(Held, u64), Refused> {
         self.take_somehow(run, |now| {
             let held = now.room(room, 0)?;
             let data = i64::try_from(held.data).unwrap_or(i64::MAX);
-            Ok((data, held))
+            let left = now.data_left().saturating_sub(data).unsigned_abs();
+            Ok((data, (held, left)))
         })
     }
 

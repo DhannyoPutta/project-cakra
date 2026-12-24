@@ -98,7 +98,8 @@ impl<'a> Budget<'a> {
 
     /// How many processors a program of the step may have. `None` are all.
     pub fn few(&self) -> Option<Few> {
-        self.account.as_ref()?.counts.few()
+        let account = self.account.as_ref()?;
+        account.counts.few(&account.step)
     }
 
     /// Counts a program that has ended, as it was measured then.
@@ -371,7 +372,7 @@ impl Meter<'_> {
         if started < self.next_count {
             return;
         }
-        let weight = so_far.weight(self.family.worked(None));
+        let weight = so_far.weight(self.family.worked_lately());
         // Longer looks may take half of the time, because what the program does until the
         // next one has to be in the wallet.
         let pause = LOOK_AT_WORK.max(started.elapsed());

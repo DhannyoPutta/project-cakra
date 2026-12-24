@@ -107,7 +107,7 @@ pub struct Counting<'a> {
 /// Hears what a program does while it does it.
 pub trait Counts: Sync {
     /// How many processors they may have together. `None` are all.
-    fn few(&self) -> Option<Few>;
+    fn few(&self, step: &str) -> Option<Few>;
 
     /// All that the programs of this step did so far, in bytes like `Amount::weight`.
     fn did(&self, step: &str, weight: f64);
@@ -119,6 +119,8 @@ pub struct Job {
     /// The step whose own SQL this is. Nothing if we only prepare or put together
     /// something for a step.
     pub step: Option<String>,
+    /// That step.
+    pub helps: Option<String>,
     pub sql: String,
     pub inputs: Vec<JobInput>,
     /// Earlier steps that run as part of this query. Each comes after the ones
@@ -521,6 +523,7 @@ impl<'a> Run<'a> {
     /// Runs a job that is only a part of the work of this step.
     pub fn engine_job(&self, mut job: Job) -> Result<(), Failure> {
         job.limits = self.budget.left()?;
+        job.helps = Some(self.node.name.clone());
         let ended = self.engine.run(&job, self.stop);
         ended.map_err(|failure| self.budget.explain(failure))
     }
@@ -538,6 +541,7 @@ impl<'a> Run<'a> {
         };
         let job = Job {
             step: Some(self.node.name.clone()),
+            helps: None,
             sql: self.project.code[&self.node.name].text.clone(),
             inputs,
             steps,
@@ -603,6 +607,7 @@ impl<'a> Run<'a> {
         let output = draft.file("rows.csv");
         self.engine_job(Job {
             step: None,
+            helps: None,
             sql: format!("SELECT count(*) AS n FROM \"{}\"", input.name),
             inputs: vec![JobInput {
                 name: input.name.clone(),
@@ -1147,11 +1152,11 @@ impl<'a> Run<'a> {
     ) -> Result<(PathBuf, Belongs), Failure> {
         let kind = self.project.source(input).1;
         let ending = table_format(format);
+        let cut = self.cut.filter(|cut| cut.is_of(input, self.project));
         let is_remote = self
             .project
             .data_location(input)
             .is_some_and(recipe::is_remote);
-        let cut = self.cut.filter(|cut| cut.is_of(input, self.project));
         let is_other = is_remote || *kind != Type::File(ending.to_owned());
         if kind.is_table() && (is_other || cut.is_some()) {
             let output = draft.converted(&input.name, ending);
@@ -1165,6 +1170,7 @@ impl<'a> Run<'a> {
             }
             let job = Job {
                 step: None,
+                helps: None,
                 sql: match cut {
                     Some(Cut { rows, .. }) => format!("FROM \"{}\" LIMIT {rows}", input.name),
                     None => format!("FROM \"{}\"", input.name),

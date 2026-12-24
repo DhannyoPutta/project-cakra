@@ -61,6 +61,8 @@ struct Today {
     /// How many of the inputs are tables, and whether others are not.
     tables: usize,
     has_others: bool,
+    /// Which of the tables, in their order, are written out for it as another kind of file.
+    written: Vec<bool>,
     /// In a step with `for_each`, only what concerns the files.
     files: Option<Files>,
 }
@@ -219,6 +221,11 @@ impl Past {
 
         let (done, over) = newest(known.iter(), is_python);
         let is_table = |input: &&Input| look.project.source(input).1.is_table();
+        let is_written = |input: &Input| {
+            let is_remote = look.project.data_location(input);
+            is_remote.is_some_and(recipe::is_remote)
+                || command.converts(&input.name, look.project.source(input).1)
+        };
         let tables: Vec<&Input> = node.inputs.iter().filter(is_table).collect();
         let sizes = node.inputs.iter().map(|input| look.size(input, data));
         let today = Today {
@@ -226,6 +233,7 @@ impl Past {
             bytes: sizes.sum::<Option<f64>>().filter(|_| is_sure),
             tables: tables.len(),
             has_others: tables.len() < node.inputs.len(),
+            written: tables.iter().map(|input| is_written(input)).collect(),
             files: None,
         };
         // One question for each, because a step can read the same table twice. The
@@ -308,6 +316,7 @@ impl Past {
             bytes: sum.bytes,
             tables: 0,
             has_others: true,
+            written: Vec::new(),
             files: Some(Files {
                 is_scaled: !new.is_empty(),
                 is_far: new_bytes > 0.0 && is_far,
@@ -375,6 +384,11 @@ impl Past {
             }
             false => ran.data(),
         };
+        let written = tables.iter().zip(&self.today.written);
+        let written = written.filter(|(_, is_written)| is_complete && **is_written);
+        let written = written.flat_map(|(table, _)| &table.parts);
+        let written = written.filter(|part| part.kind == Kind::Save);
+        let written: Amount = written.map(|part| part.amount).sum();
         let largest = tables
             .iter()
             .max_by(|one, other| one.rows.total_cmp(&other.rows));
@@ -383,7 +397,11 @@ impl Past {
             rows,
             columns: largest.map_or(0, |table| table.columns),
             basis: basis.unwrap_or(Basis::Counted),
-            parts: vec![part(Kind::Learned, work), part(Kind::Through, through)],
+            parts: vec![
+                part(Kind::Learned, work),
+                part(Kind::Through, through),
+                part(Kind::Save, written),
+            ],
             open,
             learned: Some(match is_scaled {
                 true => Learned::Scaled,

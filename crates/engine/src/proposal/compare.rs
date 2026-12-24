@@ -449,6 +449,7 @@ impl Tables<'_> {
         }
         let job = Job {
             step: None,
+            helps: None,
             sql,
             inputs: self.inputs.clone(),
             steps: Vec::new(),

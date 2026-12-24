@@ -25,6 +25,9 @@ use crate::wallet::{Held, Refused, Room, RunId, Wallet};
 /// were measured.
 const BLIND: Duration = Duration::from_millis(250);
 
+/// The same for DuckDB, which is one process and quick to look at. On all processors.
+const ONE_LOOK: Duration = Duration::from_millis(25);
+
 /// How small a piece may be, as a part of what is set aside. Each has to wait for the disk.
 const PIECES: u64 = 8;
 
@@ -64,8 +67,14 @@ pub(crate) struct Beyond {
     owed: u64,
     /// The step that did the last of it.
     last: String,
-    /// What was left in the wallet after we paid the last time.
-    left: Option<u64>,
+    /// The same for what we did for a program ourselves, such as writing out its tables.
+    pub beside: BTreeMap<String, u64>,
+    /// What was left in the wallet when we asked it the last time.
+    left: u64,
+    /// A step that will soon do more than anyone knew, so that something has to be set
+    /// aside. The thread in `pay_all` asks for it, and only once.
+    wants: Option<String>,
+    has_asked: bool,
     /// What is set aside, and the processors that this pays for.
     held: Option<(Held, Few)>,
     /// The step that ended the run.
@@ -73,9 +82,11 @@ pub(crate) struct Beyond {
 }
 
 impl Beyond {
-    pub fn holding(held: Option<Held>) -> Self {
+    /// `left` is what is there besides that.
+    pub fn new(held: Option<Held>, left: u64) -> Self {
         Self {
             held: held.map(with_few),
+            left,
             ..Self::default()
         }
     }
@@ -95,57 +106,104 @@ impl Extra<'_> {
         self.taken.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The step did this much more beyond its price.
+    /// The query did this much more beyond its price.
     pub fn owes_more(&self, step: &str, more: f64) {
-        self.take(step, |before| before.saturating_add(bytes(more)));
+        self.take(step, |taken| add(&mut taken.steps, step, bytes(more)));
     }
 
-    /// Sets something aside before a step starts that nobody could weigh, if that is not
-    /// done yet. If there is no room for that, the run ends. Says whether it goes on.
+    /// We did this much more for the step, before or after its program.
+    pub fn owes_beside(&self, step: &str, more: f64) {
+        self.take(step, |taken| add(&mut taken.beside, step, bytes(more)));
+    }
+
+    /// Sets something aside before a step starts that can do more than anyone knows, if that
+    /// is not done yet. If there is no room for that, the run ends. Says whether it goes on.
     pub fn hold(&self, step: &str) -> bool {
-        self.hold_in(&mut self.lock(), step, |refused| refused)
-    }
-
-    /// The same for a step that runs already and does more than anyone knew.
-    pub fn hold_late(&self, step: &str) -> bool {
-        self.hold_in(&mut self.lock(), step, used_up)
-    }
-
-    fn hold_in(
-        &self,
-        taken: &mut Beyond,
-        step: &str,
-        why: impl FnOnce(Refused) -> Refused,
-    ) -> bool {
-        let Some(room) = self.room.filter(|_| taken.held.is_none()) else {
+        let Some(room) = self.room else {
             return true;
         };
-        if taken.refused.is_some() {
-            return false;
+        let mut taken = self.lock();
+        if taken.held.is_some() || taken.refused.is_some() {
+            return taken.refused.is_none();
         }
         match self.wallet.hold(self.run, room) {
-            Ok(held) => {
+            Ok((held, left)) => {
                 taken.held = Some(with_few(held));
+                taken.left = left;
                 true
             }
             Err(refused) => {
-                self.end_for(taken, step, why(refused));
+                self.end_for(&mut taken, step, refused);
                 false
             }
         }
     }
 
-    /// What a query on all processors can do before a look at it. A quarter of `BLIND`,
-    /// because looking at one process takes nearly no time.
-    pub fn at_once(&self) -> f64 {
+    /// The same for a query that runs already and will soon do more than anyone knew. Does
+    /// not wait for the answer, and goes on without it: see `must_fit`.
+    pub fn hold_soon(&self, step: &str) {
+        let mut taken = self.lock();
+        if self.room.is_none() || taken.held.is_some() || taken.has_asked {
+            return;
+        }
+        taken.has_asked = true;
+        taken.wants = Some(step.to_owned());
+        drop(taken);
+        self.wake();
+    }
+
+    fn hold_now(&self) {
+        let step = self.lock().wants.take();
+        let (Some(room), Some(step)) = (self.room, step) else {
+            return;
+        };
+        let answer = self.wallet.hold(self.run, room);
+        let mut taken = self.lock();
+        match answer {
+            Ok((held, left)) => {
+                taken.held = Some(with_few(held));
+                taken.left = left;
+            }
+            // Then it has to stay within that.
+            Err(Refused::NoRoom { left, .. }) => taken.left = left,
+            Err(refused) => self.end_for(&mut taken, &step, refused),
+        }
+    }
+
+    /// Ends the run if nothing is set aside, and less than this is left. For what a query did
+    /// beyond its price that is not owed yet.
+    pub fn must_fit(&self, step: &str, more: f64) {
+        let mut taken = self.lock();
+        let all = taken.owed.saturating_add(taken.paying);
+        if taken.held.is_none() && all.saturating_add(bytes(more)) > taken.left {
+            self.end_for(&mut taken, step, Refused::DataUsedUp);
+        }
+    }
+
+    /// What a query on all processors can do in this time.
+    fn all_in(&self, time: Duration) -> f64 {
+        let part = time.as_secs_f64() / BLIND.as_secs_f64();
         let all = |room: Room| room.one as f64 * room.processors as f64;
-        self.room.map_or(0.0, all) / 4.0
+        self.room.map_or(0.0, all) * part
+    }
+
+    /// What it can do until a look at it ends it.
+    pub fn in_one_look(&self) -> f64 {
+        self.all_in(ONE_LOOK)
+    }
+
+    /// What it can do until something is set aside.
+    pub fn until_held(&self) -> f64 {
+        self.all_in(4 * ONE_LOOK)
     }
 
     /// Pays whenever there is something to pay, until `Closes`. On a thread of its own,
     /// because the disk can be busy, and whoever looks at a step cannot wait for that.
     pub fn pay_all(&self, wake: Receiver<()>) {
-        wake.into_iter().for_each(|()| self.settle());
+        for () in wake {
+            self.hold_now();
+            self.settle();
+        }
     }
 
     /// Nothing runs any more. The end of the run takes what is still owed.
@@ -180,7 +238,7 @@ impl Extra<'_> {
         match answer {
             Ok(left) => {
                 taken.paid = taken.paid.saturating_add(owed);
-                taken.left = Some(left);
+                taken.left = left;
             }
             Err(refused) => {
                 taken.owed = taken.owed.saturating_add(owed);
@@ -196,30 +254,18 @@ impl Extra<'_> {
         }
     }
 
-    /// `all` gets how much the step did beyond its price until now, and says how much
-    /// it is in truth.
-    fn take(&self, step: &str, all: impl FnOnce(u64) -> u64) {
+    /// `note` writes down what the step did, and says how much of that is new. Never waits
+    /// for the disk, because the step goes on in the meantime.
+    fn take(&self, step: &str, note: impl FnOnce(&mut Beyond) -> u64) {
         let mut taken = self.lock();
-        let before = taken.steps.get(step).copied().unwrap_or(0);
-        let more = all(before).saturating_sub(before);
-        if more == 0 {
-            return;
-        }
-        taken
-            .steps
-            .insert(step.to_owned(), before.saturating_add(more));
-        // After that, the end of the run takes the rest.
-        if taken.refused.is_some() {
+        let more = note(&mut taken);
+        // After a refusal, the end of the run takes the rest.
+        if more == 0 || taken.refused.is_some() {
             return;
         }
         step.clone_into(&mut taken.last);
         taken.owed = taken.owed.saturating_add(more);
-        if !self.hold_in(&mut taken, step, used_up) {
-            return;
-        }
-        let owed = taken.owed.saturating_add(taken.paying);
-        // It was that much when we paid the last time.
-        if taken.left.is_some_and(|left| owed > left) {
+        if taken.owed.saturating_add(taken.paying) > taken.left {
             return self.end_for(&mut taken, step, Refused::DataUsedUp);
         }
         let is_paying = taken.paying > 0;
@@ -228,6 +274,12 @@ impl Extra<'_> {
             self.wake();
         }
     }
+}
+
+fn add(all: &mut BTreeMap<String, u64>, step: &str, more: u64) -> u64 {
+    let before = all.entry(step.to_owned()).or_default();
+    *before = before.saturating_add(more);
+    more
 }
 
 /// Closes it when this is dropped.
@@ -250,13 +302,17 @@ fn used_up(refused: Refused) -> Refused {
 impl Counts for Extra<'_> {
     fn did(&self, step: &str, weight: f64) {
         let known = self.known.get(step).copied().unwrap_or(0.0);
-        self.take(step, |_| bytes((weight - known).max(0.0)));
+        let all = bytes((weight - known).max(0.0));
+        self.take(step, |taken| {
+            let before = taken.steps.get(step).copied().unwrap_or(0);
+            add(&mut taken.steps, step, all.saturating_sub(before))
+        });
     }
 
-    /// Without anything set aside, it is a program whose weight is known. It gets one,
-    /// because it can do more this time.
-    fn few(&self) -> Option<Few> {
+    /// Without room for that, the run ends here.
+    fn few(&self, step: &str) -> Option<Few> {
         let room = self.room?;
+        self.hold(step);
         match self.lock().held {
             Some((held, _)) if held.processors >= room.processors => None,
             Some((_, few)) => Some(few),

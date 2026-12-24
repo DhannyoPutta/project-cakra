@@ -242,6 +242,10 @@ impl Program<'_> {
             }
             meter.look()
         });
+        // Measuring looks through all processes, and it would go on in the meantime.
+        if !matches!(ended, Ok(Ok(_))) {
+            family.freeze();
+        }
         if let Some(place) = self.usage {
             let _ = place.set(match &ended {
                 Ok(Err(_)) => gauge.so_far(),
@@ -313,6 +317,9 @@ impl Program<'_> {
                 .stdin(stdin)
                 .stdout(stdout)
                 .stderr(log);
+            if few.is_some() {
+                command.env(few::LIMITED, "1");
+            }
             group.add(command);
         });
         #[cfg(windows)]
@@ -381,7 +388,8 @@ fn wait(
             return Ok(Ok(status));
         }
         gauge.look();
-        if let Err(failure) = budget.check().and_then(|()| look()) {
+        let look = |()| look().and_then(|()| budget.check());
+        if let Err(failure) = budget.check().and_then(look) {
             return Ok(Err(failure));
         }
         thread::sleep(PAUSE);

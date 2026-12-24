@@ -537,6 +537,7 @@ impl Run<'_> {
             };
             let job = Job {
                 step: None,
+                helps: None,
                 sql,
                 inputs: vec![JobInput {
                     name: "many".to_owned(),

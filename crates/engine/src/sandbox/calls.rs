@@ -11,8 +11,6 @@ use seccompiler::{
     SeccompFilter, SeccompRule, TargetArch, sock_filter,
 };
 
-use crate::few;
-
 /// Always refused.
 const REFUSED: &[libc::c_long] = &[
     // Other programs and their memory.
@@ -122,17 +120,18 @@ const NAMESPACES: &[libc::c_int] = &[
 /// From now on for this process and everything it becomes or starts. Unix sockets
 /// are how programs on one computer talk. They may only be allowed if nobody
 /// outside can be reached with them, and `watching` only if the program sees none
-/// but its own files.
+/// but its own files. With `few_processors`, it keeps those that it has.
 pub(super) fn limit(
     network: bool,
     unix_sockets: bool,
     watching: bool,
+    few_processors: bool,
 ) -> Result<(), Box<dyn Error>> {
     refuse_second_numbers()?;
     apply(always(ABSENT), libc::ENOSYS)?;
     apply(always(MARKS), libc::EOPNOTSUPP)?;
     let mut refused = refused(network, unix_sockets)?;
-    if few::is_limited() {
+    if few_processors {
         // It would take back the processors that the wallet cannot pay for.
         refused.extend(always(&[libc::SYS_sched_setaffinity]));
     }

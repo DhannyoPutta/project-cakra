@@ -60,6 +60,7 @@ impl Run<'_> {
         };
         let job = Job {
             step: None,
+            helps: None,
             sql: format!(
                 "SELECT count(*) AS rows, sum(hash(*COLUMNS(*))) AS sum,
                      typeof(any_value(\"the row\")) AS columns
@@ -190,6 +191,7 @@ fn keep(answer: Answer, is_choice: bool, draft: &Draft, sharing: usize) -> Job {
     };
     Job {
         step: None,
+        helps: None,
         sql: sql.to_owned(),
         inputs: vec![JobInput {
             name: "answer".to_owned(),
