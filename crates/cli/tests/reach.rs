@@ -307,7 +307,6 @@ fn nothing_stays_behind_when_a_step_ends() {
     assert_eq!(free.run().as_deref(), Ok("ended\n"));
     let was_beating = is_beating(&free);
     // Ends it, because the test has shown that nobody else does.
-    fs::remove_dir_all(free.demo.folder.path()).expect("delete");
     let folder = free.demo.folder.path().to_owned();
     for process in fs::read_dir("/proc").expect("/proc").flatten() {
         let place = fs::read_link(process.path().join("cwd")).unwrap_or_default();
