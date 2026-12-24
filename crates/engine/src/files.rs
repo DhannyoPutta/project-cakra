@@ -163,6 +163,17 @@ pub fn read_with(
     }
 }
 
+/// A file, and who hears how much of it was read.
+pub struct Heard<'a>(pub File, pub Heed<'a>);
+
+impl io::Read for Heard<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let read = self.0.read(buffer)?;
+        (self.1)(read)?;
+        Ok(read)
+    }
+}
+
 fn is_visible_file(name: &str) -> bool {
     !name.ends_with('/') && !name.split('/').any(|part| part.starts_with('.'))
 }
@@ -173,14 +184,6 @@ pub fn hash(path: &Path, belongs: Belongs) -> io::Result<String> {
 
 /// Reads the file piece by piece, so its size does not matter for memory.
 fn hash_file(path: &Path, heed: Heed<'_>) -> io::Result<String> {
-    struct Heard<'a>(File, Heed<'a>);
-    impl io::Read for Heard<'_> {
-        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-            let read = self.0.read(buffer)?;
-            (self.1)(read)?;
-            Ok(read)
-        }
-    }
     let mut hasher = blake3::Hasher::new();
     File::open(path)
         .and_then(|file| hasher.update_reader(Heard(file, heed)).map(|_| ()))

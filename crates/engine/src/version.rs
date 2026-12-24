@@ -12,7 +12,7 @@ use toml_edit::{DocumentMut, Item, TableLike};
 
 use crate::approval::visible;
 use crate::command::Command;
-use crate::files::{self, Tree};
+use crate::files::{self, Heard, Heed, Tree};
 use crate::python::{FOR_PYTHON, LOCK_FILE};
 use crate::recipe::{self, Recipe};
 use crate::store::ROOT;
@@ -21,6 +21,9 @@ use crate::uv_files;
 /// The most text to show of all files of a step together, in bytes. Nobody reads
 /// more, and `uses` can name a folder with anything in it.
 const MOST_SHOWN: u64 = 256 * 1024;
+
+/// How much of a file is copied before anyone hears of it, in bytes.
+const PIECE: u64 = 16 * 1024 * 1024;
 
 /// Where packages come from if nobody says otherwise.
 const USUAL: &[&str] = &["https://pypi.org/", "https://files.pythonhosted.org/"];
@@ -66,7 +69,12 @@ pub(crate) struct Found {
 }
 
 /// Reads all of it from `folder`. `project` is the project around that, or the same.
-pub(crate) fn read(folder: &Path, project: &Path, command: &Command) -> Result<Found, String> {
+pub(crate) fn read(
+    folder: &Path,
+    project: &Path,
+    command: &Command,
+    heed: Heed<'_>,
+) -> Result<Found, String> {
     let mut written = BTreeMap::new();
     for name in recipe::named_files(folder, command) {
         let path = files::inside(&files::with_slashes(&name))?.join("/");
@@ -90,10 +98,10 @@ pub(crate) fn read(folder: &Path, project: &Path, command: &Command) -> Result<F
     };
     for name in &names {
         let is_lock = command.python.is_some() && name == LOCK_FILE;
-        found.add(name, &folder.join(name), is_lock)?;
+        found.add(name, &folder.join(name), is_lock, heed)?;
     }
     for path in complete_paths(folder, project, command)? {
-        found.add(&path, Path::new(&path), false)?;
+        found.add(&path, Path::new(&path), false, heed)?;
     }
 
     let sums = written.into_iter();
@@ -177,7 +185,13 @@ impl Reading {
         Tree(inside.collect()).hash()
     }
 
-    fn add(&mut self, name: &str, place: &Path, is_lock: bool) -> Result<(), String> {
+    fn add(
+        &mut self,
+        name: &str,
+        place: &Path,
+        is_lock: bool,
+        heed: Heed<'_>,
+    ) -> Result<(), String> {
         let problem = |error: io::Error| format!("could not read `{}`: {error}", visible(name));
         for (inner, path) in files::entries(place).map_err(problem)? {
             let name = match &inner[..] {
@@ -199,7 +213,7 @@ impl Reading {
                 self.hashes.insert(name, hash);
                 continue;
             }
-            let (hash, text) = self.look(&path).map_err(problem)?;
+            let (hash, text) = self.look(&path, heed).map_err(problem)?;
             self.files.push(Shown {
                 name: visible(&name),
                 text,
@@ -209,15 +223,17 @@ impl Reading {
         Ok(())
     }
 
-    fn look(&mut self, path: &Path) -> io::Result<(String, Text)> {
+    fn look(&mut self, path: &Path, heed: Heed<'_>) -> io::Result<(String, Text)> {
         let mut file = File::open(path)?;
         let mut start = Vec::new();
         (&mut file).take(self.room + 1).read_to_end(&mut start)?;
+        // Also for a file without content, because there can be many.
+        heed(start.len())?;
         let mut hasher = blake3::Hasher::new();
         hasher.update(&start);
         let length = start.len() as u64;
         let text = if length > self.room {
-            hasher.update_reader(file)?;
+            hasher.update_reader(Heard(file, heed))?;
             Text::TooLong
         } else {
             match String::from_utf8(start) {
@@ -233,8 +249,9 @@ impl Reading {
 }
 
 impl Version {
-    /// Copies what it names in a branch to a new folder.
-    pub fn copy(&self, from: &Path, to: &Path) -> io::Result<()> {
+    /// Copies what it names in a branch to a new folder. That can be a lot, so `heed`
+    /// can end it.
+    pub fn copy(&self, from: &Path, to: &Path, heed: Heed<'_>) -> io::Result<()> {
         fs::create_dir_all(to)?;
         let inside = from.canonicalize()?;
         let own = inside.join(ROOT);
@@ -265,7 +282,7 @@ impl Version {
                 }
                 // `uses` can name a file and also the folder around it.
                 if !to.exists() {
-                    fs::copy(real, to)?;
+                    copy_file(&real, &to, heed)?;
                 }
             }
         }
@@ -313,6 +330,19 @@ fn first_difference<'a>(
     let mut names = here.keys().chain(there.keys());
     let is_other = |name: &&String| here.get(*name) != there.get(*name);
     names.find(is_other).map(String::as_str)
+}
+
+/// Copies a file piece by piece, with its permissions: a script can be a program.
+fn copy_file(from: &Path, to: &Path, heed: Heed<'_>) -> io::Result<()> {
+    heed(0)?;
+    let (mut from, mut to) = (File::open(from)?, File::create_new(to)?);
+    loop {
+        match io::copy(&mut (&mut from).take(PIECE), &mut to)? {
+            0 => break,
+            copied => heed(usize::try_from(copied).unwrap_or(usize::MAX))?,
+        }
+    }
+    to.set_permissions(from.metadata()?.permissions())
 }
 
 /// The packages in a lock file, and where they come from if that is not the usual
@@ -387,4 +417,44 @@ fn tables(item: &Item) -> Vec<Item> {
 fn server(address: &str) -> &str {
     let rest = address.split_once("://").map(|(_, rest)| rest);
     rest.map_or(address, |rest| rest.split('/').next().unwrap_or(rest))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copying_a_large_file_can_be_ended() {
+        let folder = tempfile::tempdir().expect("folder");
+        let (from, to) = (folder.path().join("a"), folder.path().join("b"));
+        // Nothing but its size is on the disk.
+        let large = File::create(&from).expect("create");
+        large.set_len(4 * PIECE).expect("a size");
+        let mut heard = 0;
+        let ended = copy_file(&from, &to, &mut |bytes| {
+            heard += bytes as u64;
+            match heard < 2 * PIECE {
+                true => Ok(()),
+                false => Err(io::Error::other("stopped")),
+            }
+        });
+        assert!(ended.is_err());
+        assert_eq!(fs::metadata(to).expect("a file").len(), 2 * PIECE);
+    }
+
+    #[test]
+    fn a_copy_is_the_same_and_can_run_too() {
+        let folder = tempfile::tempdir().expect("folder");
+        let (from, to) = (folder.path().join("a"), folder.path().join("b"));
+        fs::write(&from, "#!/bin/sh\n").expect("write");
+        #[cfg(unix)]
+        {
+            let mode = std::os::unix::fs::PermissionsExt::from_mode(0o550);
+            fs::set_permissions(&from, mode).expect("allow");
+        }
+        copy_file(&from, &to, &mut |_| Ok(())).expect("copied");
+        assert_eq!(fs::read(&to).expect("read"), b"#!/bin/sh\n");
+        let mode = |path| fs::metadata(path).expect("a file").permissions();
+        assert_eq!(mode(&to), mode(&from));
+    }
 }

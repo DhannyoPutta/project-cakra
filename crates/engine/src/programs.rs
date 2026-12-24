@@ -10,11 +10,13 @@ use std::path::{Path, PathBuf};
 
 use crate::approval::visible;
 use crate::binding;
+use crate::budget::Budget;
 use crate::command::Command;
 use crate::feeds::{self, Steps};
 use crate::guard::Guard;
 use crate::project::{self, Kind, Node, Project};
 use crate::recipe::{Data, Recipes};
+use crate::run::Failure;
 use crate::store::{Draft, if_exists};
 use crate::version::{self, Version};
 
@@ -241,23 +243,35 @@ impl<'a> Checked<'a> {
     /// so it does not matter what happens to the others afterwards. That includes programs
     /// that nobody is asked about: what they give is saved, and a step with `allow` can get
     /// it later. The copy has nothing that the recipe does not count.
-    pub(crate) fn folder(&self, step: &str, draft: &Draft) -> Result<PathBuf, String> {
+    /// Copying can take long, so whatever ends the step ends that too.
+    pub(crate) fn folder(
+        &self,
+        step: &str,
+        draft: &Draft,
+        budget: &Budget<'_>,
+    ) -> Result<PathBuf, Failure> {
         let from = &self.project.folder;
         let Some(version) = self.version(step)? else {
             return Ok(from.clone());
         };
         let node = feeds::find(self.project, step);
         let Some(Kind::Command(command)) = node.map(|node| &node.kind) else {
-            return Err("it is not a program".to_owned());
+            return Err(Failure::new("it is not a program"));
         };
-        let to = draft.for_program().ok_or("a branch needs its own store")?;
-        let copied = version.copy(from, &to);
-        copied
-            .map_err(|error| format!("could not copy its files, so it was not started: {error}"))?;
-        let now = version::read(&to, &self.project.data_folder, command)?.version;
+        let to = draft.for_program();
+        let to = to.ok_or_else(|| Failure::new("a branch needs its own store"))?;
+        let heed = &mut |_| budget.check().map_err(|why| io::Error::other(why.message));
+        let copied = version.copy(from, &to, heed);
+        let copied = copied
+            .map_err(|error| format!("could not copy its files, so it was not started: {error}"));
+        let now =
+            copied.and_then(|()| version::read(&to, &self.project.data_folder, command, heed));
+        // Otherwise that would look like a mistake in a file.
+        budget.check()?;
+        let now = now?.version;
         match now.id == version.id {
             true => Ok(to),
-            false => Err(changed(version.first_change(&now).unwrap_or(step))),
+            false => Err(changed(version.first_change(&now).unwrap_or(step)).into()),
         }
     }
 }
@@ -342,7 +356,9 @@ impl Programs {
             let Kind::Command(command) = &node.kind else {
                 continue;
             };
-            match version::read(&project.folder, &project.data_folder, command) {
+            match version::read(&project.folder, &project.data_folder, command, &mut |_| {
+                Ok(())
+            }) {
                 Ok(found) => {
                     here.versions.insert(name, found.version);
                     if needs_yes.contains(name) {
@@ -554,7 +570,11 @@ fn own_steps(project: &Project) -> Steps<'_> {
     let folder = &project.folder;
     let read = |node: &'_ Node| match &node.kind {
         // A step that a branch could not have is none of the same.
-        Kind::Command(command) => Some(version::read(folder, folder, command).ok()?.version),
+        Kind::Command(command) => Some(
+            version::read(folder, folder, command, &mut |_| Ok(()))
+                .ok()?
+                .version,
+        ),
         _ => None,
     };
     let nodes = project.nodes.iter();

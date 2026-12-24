@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use cakrawala_engine::branch::Branch;
@@ -728,6 +728,50 @@ fn a_path_next_to_the_file_of_one_run_is_still_in_the_input() {
         assert!(message.contains("1 of 3 files failed"), "{message}");
         assert!(message.contains("`in/a_b_b`: `cat`"), "{message}");
     }
+}
+
+/// `uses` can name a folder with anything in it. The user, or a wallet without time, must
+/// not have to wait until all of it is copied.
+#[test]
+fn copying_the_files_of_a_program_can_be_stopped() {
+    const FILES: usize = 4000;
+    let demo = demo();
+    let lib = demo.folder.path().join("lib");
+    for file in 0..FILES {
+        fs::write(lib.join(file.to_string()), "x").expect("write");
+    }
+    let branch = start(&demo, "b");
+    let project = branch.load().expect("valid");
+    let guard = guard();
+    let checked = Programs::new(demo.home.path()).check(&project, &guard);
+    let checked = checked.expect("readable").expect("nothing to ask");
+    let (stop, has_ended) = (AtomicBool::new(false), AtomicBool::new(false));
+    let drafts = demo.folder.path().join(".cakrawala/drafts");
+    let copied = || {
+        let drafts = fs::read_dir(&drafts).into_iter().flatten().flatten();
+        let count = |folder: fs::DirEntry| {
+            let lib = folder.path().join("-program/lib");
+            fs::read_dir(lib).map_or(0, Iterator::count)
+        };
+        drafts.map(count).sum::<usize>()
+    };
+    let (report, most) = std::thread::scope(|scope| {
+        let watching = scope.spawn(|| {
+            let mut most = 0;
+            while !has_ended.load(Ordering::Relaxed) {
+                most = most.max(copied());
+                if most > 0 {
+                    stop.store(true, Ordering::Relaxed);
+                }
+            }
+            most
+        });
+        let report = run_with(&branch, &project, &checked, &guard, None, &stop, |_| {});
+        has_ended.store(true, Ordering::Relaxed);
+        (report, watching.join().expect("counted"))
+    });
+    assert_eq!(report.ends["x"], End::Stopped);
+    assert!((1..FILES).contains(&most), "{most} files were copied");
 }
 
 #[test]
