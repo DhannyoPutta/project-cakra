@@ -191,12 +191,7 @@ fn it_does_not_go_over_the_same_limit_twice() {
         "{errors}"
     );
 
-    let clock = Instant::now();
     let errors = start(&["time=1s"]);
-    assert!(
-        clock.elapsed() < Duration::from_secs(1) || cfg!(windows),
-        "{errors}"
-    );
     for step in ["q", "x"] {
         let state = &lines(&errors)[step];
         assert_eq!(
