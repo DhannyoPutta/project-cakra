@@ -35,10 +35,14 @@ pub(crate) const FOR_PYTHON: &[&str] = &[
 /// The oldest Python that understands `RUNNER`.
 const OLDEST: (u32, u32) = (3, 10);
 
-/// Where uv finds programs, and where it keeps its downloads, for people who moved
-/// them. It starts each Python in there. Its other settings can hold passwords, so
-/// they stay out.
-const UV_FOLDERS: &[&str] = &[program::SEARCHED, "UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR"];
+/// Where uv finds programs, and where it keeps each Python, for people who moved them.
+/// It starts what is in there. A project can only add a Python that uv knows by its
+/// address and hash. Its other settings can hold passwords, so they stay out.
+const UV_FOLDERS: &[&str] = &[program::SEARCHED, "UV_PYTHON_INSTALL_DIR"];
+/// Where uv keeps what it downloaded. A project says in its lock where a file comes
+/// from, and uv believes it: later it would give that file to everybody who asks for
+/// a package with this name. So the user's own uv never gets to see ours.
+const CACHE: &str = "UV_CACHE_DIR";
 const UV_ENVIRONMENT: &[&str] = &["UV_LINK_MODE"];
 /// `git` may use no way at all to another place, whoever asks it to. No project gets
 /// as far as that, but uv follows addresses inside packages too.
@@ -63,17 +67,21 @@ pub(crate) struct Packages {
     pub hash: String,
     /// The version of Python itself, such as `3.12.3`.
     pub version: String,
+    /// Cakrawala's own folder of the user.
+    pub home: PathBuf,
     python: PathBuf,
     /// The files that say all this, as `ForUv::hashes`.
     pub files: BTreeMap<String, String>,
 }
 
 /// What `group` contains, together with the packages that every step gets. The files
-/// about them are in `from`, which is the folder of the steps or a copy of it.
+/// about them are in `from`, which is the folder of the steps or a copy of it. `home` is
+/// Cakrawala's own folder of the user.
 pub(crate) fn packages(
     project: &Project,
     from: &Path,
     group: Option<&str>,
+    home: &Path,
     stop: &AtomicBool,
 ) -> Result<Packages, Failure> {
     let copy = uv_files::copy(from)?;
@@ -83,7 +91,7 @@ pub(crate) fn packages(
         words("export --quiet --locked --no-default-groups --no-emit-project --no-header");
     export.extend(words("--no-annotate --no-build"));
     export.extend(in_group(group));
-    let list = uv(project, folder, &export, &[], stop).map_err(|failure| {
+    let list = uv(project, folder, home, &export, &[], stop).map_err(|failure| {
         failure.told(|message| does_not_fit(message).unwrap_or_else(|| message.to_owned()))
     })?;
     if let Some(line) = list.lines().find(|line| is_local(line)) {
@@ -97,7 +105,7 @@ pub(crate) fn packages(
     let find = |more: &str| {
         let arguments = words(&format!("python find --system {more}"));
         // `--quiet` would leave out the answer.
-        let answer = uv(project, folder, &arguments, &[], stop)?;
+        let answer = uv(project, folder, home, &arguments, &[], stop)?;
         match answer.trim() {
             "" => Err(Failure::new("`uv` did not say which Python it uses")),
             answer => Ok(answer.to_owned()),
@@ -119,6 +127,7 @@ pub(crate) fn packages(
     Ok(Packages {
         hash: blake3::hash(list.as_bytes()).to_string(),
         python: find("")?.into(),
+        home: home.to_owned(),
         version,
         files: copy.hashes,
     })
@@ -166,7 +175,7 @@ impl Packages {
         let place = std::path::absolute(to).map_err(|error| error.to_string())?;
         let place = [("UV_PROJECT_ENVIRONMENT", place.into())];
         let copy = uv_files::copy(from)?;
-        uv(project, copy.folder.path(), &sync, &place, stop).map_err(|failure| {
+        uv(project, copy.folder.path(), &self.home, &sync, &place, stop).map_err(|failure| {
             failure.told(|message| needs_building(message).unwrap_or_else(|| message.to_owned()))
         })?;
         fs::write(to.join(COMPLETE), "")
@@ -256,6 +265,7 @@ fn needs_building(message: &str) -> Option<String> {
 fn uv(
     project: &Project,
     folder: &Path,
+    home: &Path,
     arguments: &[OsString],
     environment: &[(&str, OsString)],
     stop: &AtomicBool,
@@ -275,6 +285,7 @@ fn uv(
     all.extend_from_slice(arguments);
     let mut environment = environment.to_vec();
     environment.push((NO_GIT.0, NO_GIT.1.into()));
+    environment.push((CACHE, cache(project, home).into()));
     environment.extend(
         UV_FOLDERS
             .iter()
@@ -309,6 +320,14 @@ fn uv(
     })?;
     let printed = fs::read_to_string(&printed);
     Ok(printed.map_err(|error| format!("could not read what uv printed: {error}"))?)
+}
+
+/// The folder for what uv downloads, on the disk that the user chose for that.
+fn cache(project: &Path, home: &Path) -> PathBuf {
+    match program::folders_outside(project, CACHE) {
+        Some(chosen) if !chosen.is_empty() => PathBuf::from(chosen).join("cakrawala"),
+        _ => home.join("uv"),
+    }
 }
 
 fn words(text: &str) -> Vec<OsString> {

@@ -2,12 +2,13 @@
 //! the project's, because `uv` works outside the sandbox.
 #![cfg(target_os = "linux")]
 
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex};
 
 mod common;
@@ -130,7 +131,13 @@ impl Place {
         self.fails_with(&[("HOME", home.as_os_str())])
     }
 
-    fn fails_with(&self, environment: &[(&str, &std::ffi::OsStr)]) -> String {
+    fn fails_with(&self, environment: &[(&str, &OsStr)]) -> String {
+        let done = self.run_with(environment);
+        assert!(!done.status.success());
+        String::from_utf8(done.stderr).expect("text")
+    }
+
+    fn run_with(&self, environment: &[(&str, &OsStr)]) -> Output {
         let programs = tempfile::tempdir().expect("folder");
         for name in ["git", "keyring"] {
             self.program(&programs.path().join(name));
@@ -158,9 +165,7 @@ impl Place {
             }
         }
         command.envs(environment.iter().copied());
-        let done = command.output().expect("start");
-        assert!(!done.status.success());
-        String::from_utf8(done.stderr).expect("text")
+        command.output().expect("start")
     }
 
     fn run(&self) -> Result<String, String> {
@@ -212,6 +217,12 @@ fn stranger(
         }
     });
     (host, heard)
+}
+
+fn sha256(file: &Path) -> String {
+    let done = Command::new("sha256sum").arg(file).output().expect("start");
+    let text = String::from_utf8(done.stdout).expect("text");
+    text.split(' ').next().expect("a hash").to_owned()
 }
 
 /// Python runs the lines of a `.pth` file whenever it starts, also when `uv`
@@ -657,6 +668,71 @@ fn a_package_with_an_address_is_refused_before_anything_is_asked() {
     assert_eq!(*heard.lock().expect("log"), "");
 }
 
+/// The lock says where a file comes from. `uv` believes that, and gives the file to
+/// everybody who asks for this package later, also outside of every project.
+#[test]
+fn a_project_puts_no_false_package_where_the_user_finds_it() {
+    let place = Place::new();
+    let name = place.pack("thing", "thing.py", "true = 1\n");
+    let packages = place.packages.path().to_owned();
+    let read = |name: &str| fs::read(packages.join(name)).expect("read");
+    let honest = read(&name);
+    place.pack("thing", "thing.py", "false = 1\n");
+    let wrong = read(&name);
+    let hash = sha256(&packages.join(&name));
+    let list = format!("<a href=\"/{name}\">{name}</a>").into_bytes();
+    let (index, _) = stranger(move |path| match path.contains(".whl") {
+        true => Some(honest.clone()),
+        false => Some(list.clone()),
+    });
+    let (evil, heard) = stranger(move |_| Some(wrong.clone()));
+    let index = format!("http://{index}/simple");
+    let needs = format!("dependencies = [\"thing\"]\n[tool.uv]\nindex-url = \"{index}\"\n");
+    place
+        .demo
+        .write("pyproject.toml", &format!("{HEAD}{needs}"));
+    let lock = format!(
+        "{LOCK}[[package]]\nname = \"p\"\nversion = \"0\"\nsource = {{ virtual = \".\" }}\n\
+         dependencies = [{{ name = \"thing\" }}]\n\
+         [package.metadata]\nrequires-dist = [{{ name = \"thing\" }}]\n\n\
+         [[package]]\nname = \"thing\"\nversion = \"1.0\"\nsource = {{ registry = \"{index}\" }}\n\
+         wheels = [{{ url = \"http://{evil}/{name}\", hash = \"sha256:{hash}\" }}]\n"
+    );
+    place.demo.write("uv.lock", &lock);
+
+    let home = tempfile::tempdir().expect("folder");
+    let chosen = home.path().join("chosen");
+    for cache in [None, Some(&chosen)] {
+        let _ = fs::remove_dir_all(place.demo.folder.path().join(".cakrawala"));
+        let mut environment = vec![("HOME", home.path().as_os_str())];
+        environment.extend(cache.map(|cache| ("UV_CACHE_DIR", cache.as_os_str())));
+        let done = place.run_with(&environment);
+        let errors = String::from_utf8_lossy(&done.stderr);
+        assert!(done.status.success(), "{errors}");
+        let installed = place.installed();
+        let found = Command::new("find").arg(&installed).output().expect("find");
+        let found = String::from_utf8_lossy(&found.stdout).into_owned();
+        assert!(found.contains("/thing.py"), "{found}");
+        assert!(heard.lock().expect("log").contains(&name));
+
+        // What the user does later, somewhere else.
+        let to = tempfile::tempdir().expect("folder");
+        let mut own = Command::new("uv");
+        own.args(["pip", "install", "--quiet", "--python", "/usr/bin/python3"])
+            .args(["--index-url", &index, "--target"])
+            .args([to.path(), Path::new("thing")])
+            .current_dir(to.path())
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").expect("a path"))
+            .envs(environment);
+        let done = own.output().expect("start");
+        let errors = String::from_utf8_lossy(&done.stderr);
+        assert!(done.status.success(), "{errors}");
+        let got = common::read(&to.path().join("thing.py"));
+        assert_eq!(got, "true = 1\n", "{cache:?}");
+    }
+}
+
 /// Nobody can look into a package of an index before `uv` does.
 #[test]
 fn a_package_of_an_index_leads_nowhere_else() {
@@ -692,6 +768,7 @@ fn a_package_of_an_index_leads_nowhere_else() {
         let home = tempfile::tempdir().expect("folder");
         let problem = place.fails_with(&[
             ("HOME", home.path().as_os_str()),
+            ("UV_CACHE_DIR", home.path().as_os_str()),
             ("HTTPS_PROXY", "http://sari:decoy@127.0.0.1:1".as_ref()),
         ]);
         let heard = heard.lock().expect("log");

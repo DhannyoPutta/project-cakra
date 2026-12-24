@@ -796,6 +796,7 @@ fn python_step(step: &mut Step, access: Option<Walls>, code: &str) -> (bool, Str
         .arg("--no-install-project")
         .current_dir(step.folder.path())
         .env("UV_PROJECT_ENVIRONMENT", &packages)
+        .env("UV_CACHE_DIR", common::DOWNLOADS)
         .status();
     assert!(installed.expect("these tests need uv").success());
     let python = packages.join("bin/python");

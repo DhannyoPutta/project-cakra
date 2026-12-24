@@ -25,9 +25,13 @@ use cakrawala_engine::store::{Saved, Store};
 pub const PROGRAM: &str = env!("CARGO_BIN_EXE_cakrawala");
 pub static KEEP_GOING: AtomicBool = AtomicBool::new(false);
 
+/// Where all tests together keep the packages that they download, so nobody's own uv
+/// sees them, and they come from the internet only once.
+pub const DOWNLOADS: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/downloads");
+
 /// These projects are our own.
 pub fn approved() -> Approved {
-    Approved::without_asking()
+    Approved::without_asking(Path::new(env!("CARGO_TARGET_TMPDIR")))
 }
 
 pub fn duck() -> Duck {
@@ -197,6 +201,7 @@ pub fn command(demo: &Demo, arguments: &[&str], approved: bool) -> Command {
         .args(arguments)
         .current_dir(demo.folder.path())
         .env("CAKRAWALA_HOME", demo.home.path())
+        .env("UV_CACHE_DIR", DOWNLOADS)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     command

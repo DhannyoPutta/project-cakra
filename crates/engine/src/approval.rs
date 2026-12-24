@@ -22,12 +22,17 @@ const WITHOUT_SANDBOX: &str = "without a sandbox";
 /// data of a project needs it, because even that opens files outside the project
 /// and asks other computers.
 #[derive(Debug)]
-pub struct Approved(());
+pub struct Approved {
+    /// Cakrawala's own folder of the user, where the packages of Python steps are kept.
+    pub(crate) home: PathBuf,
+}
 
 impl Approved {
-    /// For callers that know the project themselves, such as tests.
-    pub fn without_asking() -> Self {
-        Self(())
+    /// For callers that know the project themselves, such as tests. `home` is what
+    /// `Approvals` gets too.
+    pub fn without_asking(home: &Path) -> Self {
+        let home = home.to_owned();
+        Self { home }
     }
 }
 
@@ -85,7 +90,7 @@ impl Approvals {
             question.runs_programs = false;
         }
         Ok(match question.wants.is_empty() {
-            true => Ok(Approved(())),
+            true => Ok(Approved::without_asking(&self.home)),
             false => Err(question),
         })
     }
@@ -183,7 +188,7 @@ impl Approvals {
         let databases = project.used_logins().map(|(_, login)| login.identity());
         let lines: Vec<String> = [code].into_iter().chain(databases).chain(more).collect();
         fs::write(place, lines.join("\n"))?;
-        Ok(Approved(()))
+        Ok(Approved::without_asking(&self.home))
     }
 
     fn place(&self, project_folder: &Path) -> io::Result<PathBuf> {

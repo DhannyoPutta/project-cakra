@@ -480,6 +480,7 @@ fn nothing_of_a_project_runs_before_it_is_approved() {
     let locked = std::process::Command::new("uv")
         .args(["lock", "--quiet"])
         .current_dir(demo.folder.path())
+        .env("UV_CACHE_DIR", common::DOWNLOADS)
         .status();
     assert!(locked.expect("uv").success());
     let ran = demo.folder.path().join("ran");

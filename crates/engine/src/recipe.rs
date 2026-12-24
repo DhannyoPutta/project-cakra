@@ -159,7 +159,7 @@ impl Data {
         project: &Project,
         store: &Store,
         engine: &dyn Engine,
-        _: &Approved,
+        approved: &Approved,
         stop: &AtomicBool,
         tell: &mut dyn FnMut(&str, &Count),
     ) -> Self {
@@ -181,8 +181,8 @@ impl Data {
             {
                 let group = &python.packages;
                 packages.entry(group.clone()).or_insert_with(|| {
-                    let from = &project.folder;
-                    let found = python::packages(project, from, group.as_deref(), stop);
+                    let (from, home) = (&project.folder, &approved.home);
+                    let found = python::packages(project, from, group.as_deref(), home, stop);
                     found.map_err(|failure| failure.message)
                 });
             }

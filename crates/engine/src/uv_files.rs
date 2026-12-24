@@ -105,6 +105,9 @@ const LEFT_OUT: [&str; 24] = [
 /// This one makes uv ask a program called `keyring` for the user's passwords, unless
 /// it says `disabled`.
 const KEYRING: &str = "keyring-provider";
+/// In an index. It makes uv believe an old list of versions, for years if it says so,
+/// and that would count for every other project too.
+const KEEP_FOR: &str = "cache-control";
 /// Settings with addresses that are not those of a package.
 const NOT_PACKAGES: [&str; 5] = [
     "index",
@@ -266,6 +269,23 @@ fn check_sources(sources: &Item, file: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A table, or all tables in a list.
+fn tables(item: &mut Item) -> Vec<&mut dyn TableLike> {
+    fn like(table: &mut impl TableLike) -> &mut dyn TableLike {
+        table
+    }
+    match item {
+        Item::Table(table) => vec![like(table)],
+        Item::Value(Value::InlineTable(table)) => vec![like(table)],
+        Item::ArrayOfTables(list) => list.iter_mut().map(like).collect(),
+        Item::Value(Value::Array(list)) => {
+            let list = list.iter_mut().filter_map(Value::as_inline_table_mut);
+            list.map(like).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// The keys of a table, or of all tables in a list.
 fn keys(source: &Item) -> Vec<&str> {
     let one = source.as_table_like().into_iter().flat_map(TableLike::iter);
@@ -343,6 +363,9 @@ fn choose_settings(settings: &mut dyn TableLike, file: &str) -> Result<(), Strin
     }
     for name in LEFT_OUT {
         settings.remove(name);
+    }
+    for index in settings.get_mut("index").into_iter().flat_map(tables) {
+        index.remove(KEEP_FOR);
     }
     Ok(())
 }
@@ -519,6 +542,32 @@ mod tests {
             let is_there = |name: &&&str| text.contains(&format!("{name} = [\"x"));
             let left = LEFT_OUT.iter().find(is_there);
             assert_eq!(left, None, "{text}");
+        }
+    }
+
+    #[test]
+    fn an_index_cannot_say_how_long_its_list_is_kept() {
+        let folder = tempfile::tempdir().expect("folder");
+        let place = |file: &str| folder.path().join(file);
+        let keep = "cache-control = { api = \"max-age=365000000\" }";
+        let index = format!("url = \"https://a.example\"\n{keep}\n");
+        let inline = format!("[{{ url = \"https://a.example\", {keep} }}]");
+        let first = "[[index]]\nurl = \"https://b.example\"\n";
+        for (project, settings) in [
+            (format!("[[tool.uv.index]]\n{index}"), String::new()),
+            (format!("[tool.uv]\nindex = {inline}\n"), String::new()),
+            (String::new(), format!("{first}[[index]]\n{index}")),
+            (String::new(), format!("index = {inline}\n")),
+        ] {
+            let project = format!("[project]\nname = \"p\"\n{project}");
+            fs::write(place(PROJECT_FILE), project).expect("write");
+            fs::write(place(SETTINGS_FILE), settings).expect("write");
+            let copy = copy(folder.path()).expect("allowed");
+            let text = [PROJECT_FILE, SETTINGS_FILE]
+                .map(|file| fs::read_to_string(copy.folder.path().join(file)).expect("read"))
+                .concat();
+            assert!(text.contains("https://a.example"), "{text}");
+            assert!(!text.contains("max-age"), "{text}");
         }
     }
 }

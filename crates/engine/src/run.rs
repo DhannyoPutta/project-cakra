@@ -643,7 +643,8 @@ impl<'a> Run<'a> {
     fn install(&self, python: &Python, from: &Path) -> Result<PathBuf, Failure> {
         let group = python.packages.as_deref();
         let packages = self.data.packages(&python.packages)?;
-        if python::packages(self.project, from, group, self.stop)?.id() != packages.id() {
+        let now = python::packages(self.project, from, group, &packages.home, self.stop)?;
+        if now.id() != packages.id() {
             return Err(Failure::new(
                 "the Python packages changed since the run started",
             ));

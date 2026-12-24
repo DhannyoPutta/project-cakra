@@ -96,7 +96,7 @@ fn recipes(folder: &Path) -> BTreeMap<String, Result<Recipe, Unknown>> {
         &project,
         &Store::new(folder),
         &FakeEngine,
-        &Approved::without_asking(),
+        &Approved::without_asking(&std::env::temp_dir()),
         &AtomicBool::new(false),
     );
     recipe::recipes(&project, &data, &Store::new(folder)).expect("readable store")
@@ -290,7 +290,7 @@ fn a_new_duckdb_joins_the_tables_of_a_step_again() {
                 &project,
                 &demo.store(),
                 &FakeEngine,
-                &Approved::without_asking(),
+                &Approved::without_asking(&std::env::temp_dir()),
                 &AtomicBool::new(false),
             );
             let recipes = recipe::recipes(&project, &data, &demo.store()).expect("store");
