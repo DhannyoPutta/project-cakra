@@ -894,7 +894,7 @@ impl<'a> Run<'a> {
                 if !is_ours && arguments::is_far(&whole) {
                     return Err(format!("`{shown}` {FAR}"));
                 }
-                if !places.leads_back(argument) {
+                if !places.is_named_in(argument) && !places.leads_back(argument) {
                     continue;
                 }
                 return Err(format!(

@@ -772,6 +772,11 @@ fn a_path_that_is_complete_only_in_the_run_does_not_lead_back_either() {
         "{docs}/../.cakrawala/branches/b/{w}.sh".to_owned(),
         // This one is not there yet, and could come while the program runs.
         format!("{place}/{{w}}.later"),
+        // Somewhere in a script.
+        format!("cat lib/a; . {place}/x.sh"),
+        "cat lib/a;  . ../../../branches/b/x.sh".to_owned(),
+        format!("PATH=/usr/bin:{place}/own"),
+        "cd ../.. && cat .cakrawala/branches/b/x.sh".to_owned(),
     ] {
         let report = run(&format!("\"{{docs}}\", \"{{output}}\", \"{path}\""));
         let message = failure(&report, "x");
@@ -791,8 +796,15 @@ fn a_path_that_is_complete_only_in_the_run_does_not_lead_back_either() {
         "https://example.com/{w}",
         "/usr/{w}",
         "s/{w}/y/",
+        "-F: '{print $1 / $2, $NF}' lib/a.txt",
+        "s,/usr/{w},/opt/x,; s/ \\+/ /g; s|^../||",
+        "import re; print(re.sub('(a|b)/c', '/', open('lib/a.txt').read()))",
+        "cat {docs}/a.txt | sort > {output}/x; echo \"done: 10:30\" & wait",
+        "PATH=/usr/bin:/bin:$PATH",
+        "from 10:30 to 11:45, 1/2 of https://example.com:80/a/../b?c=/d",
     ];
-    let report = run(&honest.map(|text| format!("\"{text}\"")).join(", "));
+    let honest = honest.map(|text| format!("{text:?}"));
+    let report = run(&honest.join(", "));
     assert!(matches!(report.ends["x"], End::Done(_)), "{report:?}");
 }
 

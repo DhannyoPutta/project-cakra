@@ -6,6 +6,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf, is_separator};
 
 use crate::project::is_on_another_computer;
+use crate::store::ROOT;
 
 /// A part of a filled argument.
 #[derive(Debug, Clone)]
@@ -40,6 +41,8 @@ pub(crate) struct Places {
     project: PathBuf,
     /// The inputs, the results and the copy.
     may: Vec<PathBuf>,
+    /// The project as it can be in a text, by `plain`.
+    names: [String; 2],
 }
 
 impl Places {
@@ -48,16 +51,18 @@ impl Places {
     pub fn new(folder: &Path, project: &Path, may: &[&Path]) -> std::io::Result<Self> {
         let folder = folder.canonicalize()?;
         let may = may.iter().filter_map(|place| place.canonicalize().ok());
+        let real = project.canonicalize()?;
         Ok(Self {
-            project: project.canonicalize()?,
+            names: [project, &real].map(|place| plain(&place.to_string_lossy())),
+            project: real,
             may: may.chain([folder.clone()]).collect(),
             folder,
         })
     }
 
     /// Whether any path in the argument leads to something else in the project. Looks at
-    /// the whole argument and at what is after each `=`, also behind a letter, as in
-    /// `-f/a` or `@/a`.
+    /// the whole argument, at what is after each `=`, and at each word of a script. Also
+    /// behind a letter, as in `-f/a` or `@/a`.
     pub fn leads_back(&self, argument: &[Piece]) -> bool {
         argument.iter().enumerate().any(|(index, piece)| {
             let rest = &argument[index + 1..];
@@ -69,7 +74,10 @@ impl Places {
                     Some(next) => {
                         let next = next.as_text().to_string_lossy();
                         let goes_on = next.starts_with(is_separator);
+                        let mut word = path.clone();
+                        word.push(until_end(&next));
                         self.is_back(&joined(path, rest), goes_on)
+                            || goes_on && self.is_back(&word, true)
                     }
                 },
                 Piece::Text(text) => {
@@ -77,15 +85,61 @@ impl Places {
                     let starts = ends.chain((index == 0).then_some(0));
                     // At the end of the text, a path of ours begins.
                     let mut starts = starts.filter(|start| *start < text.len());
-                    starts.any(|start| self.leads_back_from(&text[start..], rest))
+                    starts.any(|start| self.leads_back_from(&text[start..], rest, false))
+                        || self.has_word_back(text, index == 0, rest)
                 }
             }
         })
     }
 
-    fn leads_back_from(&self, text: &str, rest: &[Piece]) -> bool {
+    /// Whether the text itself has the place of the project in it, or its `.cakrawala`. A
+    /// program could take it apart in any way, and a path does not need it.
+    pub fn is_named_in(&self, argument: &[Piece]) -> bool {
+        argument.iter().any(|piece| {
+            let Piece::Text(text) = piece else {
+                return false;
+            };
+            let text = plain(text);
+            let goes_on = |c: char| c.is_alphanumeric() || "-_.".contains(c);
+            let mut names = self.names.iter().map(|name| (&name[..], true));
+            let is_there = |(name, is_whole): (&str, bool)| {
+                text.match_indices(name).any(|(at, _)| {
+                    !text[at + name.len()..].starts_with(goes_on)
+                        && (is_whole || !text[..at].ends_with(goes_on))
+                })
+            };
+            names.any(is_there) || is_there((ROOT, false))
+        })
+    }
+
+    /// Whether a word of a script leads back, such as in `cat a; . ../b`.
+    fn has_word_back(&self, text: &str, is_start: bool, rest: &[Piece]) -> bool {
+        let mut start = 0;
+        for (at, c) in text.char_indices().chain([(text.len(), ' ')]) {
+            if !ends_word(c) || (c == ':' && is_disk(&text[start..at])) {
+                continue;
+            }
+            let (word, is_first) = (&text[start..at], start == 0);
+            start = at + c.len_utf8();
+            // Before the first, a path of ours can end.
+            if (is_first && !is_start) || !word.contains(is_separator) {
+                continue;
+            }
+            let rest = if at == text.len() { rest } else { &[] };
+            if self.leads_back_from(word, rest, true) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// `is_word` if this is from the middle of a script, so perhaps no path at all.
+    fn leads_back_from(&self, text: &str, rest: &[Piece], is_word: bool) -> bool {
         let whole = joined(text.as_ref(), rest);
-        if self.is_back(&whole, true) {
+        let is_back = |path: &OsStr, is_certain| {
+            self.is_back(path, is_certain) && !(is_word && self.is_around(path))
+        };
+        if is_back(&whole, true) {
             return true;
         }
         let is_option = text.starts_with('-');
@@ -104,8 +158,16 @@ impl Places {
                 let path = joined(text[at..].as_ref(), rest);
                 // The others are a guess, so only what is there counts.
                 let is_certain = is_option && (at == 2 || Some(at) == slash);
-                self.is_back(&path, is_certain)
+                is_back(&path, is_certain)
             })
+    }
+
+    /// Whether this is only the folder around the copy, as in `s/^../x/`, or would be right
+    /// in there. Nobody else writes there while the program runs.
+    fn is_around(&self, path: &OsStr) -> bool {
+        let full = self.folder.join(path);
+        let real = full.ancestors().find_map(|path| path.canonicalize().ok());
+        real.as_deref() == self.folder.parent()
     }
 
     /// If there is nothing, `is_certain` says whether it counts where that would be. It
@@ -188,6 +250,36 @@ pub(crate) fn may_not_look(path: &OsStr) -> bool {
     cfg!(windows) && is_on_another_computer(&path) && on_a_disk(&path).is_none()
 }
 
+/// Whether a path in a script can end here. It can go on behind a space too, but then the
+/// folder before that is looked at.
+fn ends_word(c: char) -> bool {
+    c.is_whitespace() || "'\"`;:,()[]{}<>|&=".contains(c)
+}
+
+fn until_end(text: &str) -> &str {
+    text.split(ends_word).next().unwrap_or(text)
+}
+
+/// Whether a `:` after this belongs to a disk, as in `C:` or `-fC:`.
+fn is_disk(word: &str) -> bool {
+    let mut letters = word.chars().rev();
+    cfg!(windows) && letters.next().is_some_and(|c| c.is_ascii_alphabetic()) && word.len() < 4
+}
+
+/// Paths in a text in the same way, whoever wrote them: Windows takes both kinds of `/`, and
+/// some scripts need two of them. It and macOS take capital letters for small ones.
+fn plain(text: &str) -> String {
+    let text = on_a_disk(text).unwrap_or(text);
+    let mut plain = String::with_capacity(text.len());
+    for c in text.chars().flat_map(char::to_lowercase) {
+        let c = if c == '\\' { '/' } else { c };
+        if c != '/' || !plain.ends_with('/') {
+            plain.push(c);
+        }
+    }
+    plain
+}
+
 fn joined(start: &OsStr, rest: &[Piece]) -> OsString {
     let mut all = start.to_owned();
     all.extend(rest.iter().map(Piece::as_text));
@@ -220,7 +312,7 @@ mod tests {
 
     /// The place of the project as people write it. Windows itself writes it with `\\?\` in
     /// front, and then takes no `/`.
-    fn plain(project: &Path) -> String {
+    fn shown(project: &Path) -> String {
         let project = project.display().to_string();
         project.trim_start_matches(r"\\?\").to_owned()
     }
@@ -228,7 +320,7 @@ mod tests {
     /// `PROJECT` is the place of the project, and what is between `<` and `>` a path in it
     /// that Cakrawala chose.
     fn argument(project: &Path, text: &str) -> Vec<Piece> {
-        let shown = plain(project);
+        let name = shown(project);
         let mut pieces = Vec::new();
         for part in text.split('>') {
             let (text, path) = match part.split_once('<') {
@@ -236,7 +328,7 @@ mod tests {
                 None => (part, None),
             };
             if !text.is_empty() {
-                add(&mut pieces, Piece::Text(text.replace("PROJECT", &shown)));
+                add(&mut pieces, Piece::Text(text.replace("PROJECT", &name)));
             }
             if let Some(path) = path {
                 add(&mut pieces, Piece::Path(project.join(path).into()));
@@ -283,10 +375,59 @@ mod tests {
             ("-v<data/a.csv>:<results>", false),
             ("<data/a.csv>=<results>", false),
             ("<data/a.csv>=PROJECT/branch/x", true),
+            // A script can have a path anywhere.
+            ("cat lib/a; . PROJECT/branch/x", true),
+            ("cat lib/a;. '../branch/x'", true),
+            (
+                "cat lib/a; . ./../../PROJECTNAME/branch/later && echo",
+                true,
+            ),
+            (". lib/../../branch/x;", true),
+            ("P=/bin:PROJECT/branch", true),
+            ("open(\"PROJECT/branch/x\")", true),
+            ("[PROJECT/branch/x,1]", true),
+            ("x -fPROJECT/branch/x", true),
+            ("cat <data/in>/../../branch/x; echo", true),
+            ("cat <data/in>/x; echo <results>", false),
+            // A folder in the folder of this run, where nobody else writes.
+            ("s/.. ../x/", false),
+            ("s,../,,", false),
+            ("cd .. ; ls", false),
+            ("at 10:30, 1/2 (or 3/4); `a/b` | c", false),
         ] {
-            let argument = argument(&project, text);
+            let name = project.file_name().expect("a name").to_string_lossy();
+            let argument = argument(&project, &text.replace("PROJECTNAME", &name));
             assert_eq!(places.leads_back(&argument), expected, "{text}");
         }
+    }
+
+    /// A program can take such a text apart, so it may not even have it.
+    #[test]
+    fn the_place_of_the_project_is_found_in_any_text() {
+        let folder = tempfile::tempdir().expect("folder");
+        let project = folder.path().canonicalize().expect("a folder");
+        let places = places(&project);
+        for (text, expected) in [
+            ("PROJECT", true),
+            ("xPROJECT/copy/lib", true),
+            ("cd PROJECT; ls", true),
+            ("cat lib/a .cakrawala", true),
+            ("../../.Cakrawala/x", true),
+            ("a/.cakrawala;", true),
+            ("PROJECT2/x", false),
+            ("PROJECT.old", false),
+            ("a.cakrawala", false),
+            (".cakrawalarc", false),
+            ("cakrawala.toml", false),
+            ("<data/in>/.cakrawala", true),
+            ("cat <data/in>/x <results>", false),
+            ("", false),
+        ] {
+            let argument = argument(&project, text);
+            assert_eq!(places.is_named_in(&argument), expected, "{text}");
+        }
+        let doubled = shown(&project).replace(['/', '\\'], "//");
+        assert!(places.is_named_in(&[Piece::Text(format!("{doubled}//x"))]));
     }
 
     /// `/data/x` is in there too, but nobody means that.
@@ -295,7 +436,7 @@ mod tests {
         let folder = tempfile::tempdir().expect("folder");
         let project = folder.path().canonicalize().expect("a folder");
         let places = places(&project);
-        let inner = format!("lib{}", plain(&project.join("branch/x")));
+        let inner = format!("lib{}", shown(&project.join("branch/x")));
         assert!(places.leads_back(&[Piece::Text(inner.clone())]));
         if cfg!(windows) {
             // It has a `:`, so nothing in the copy can be called like that.
@@ -365,7 +506,7 @@ mod tests {
             assert_eq!(places.leads_back(&argument), expected, "{text}");
         }
         // From the folder of that disk where the program starts.
-        let disk = &plain(&project)[..2];
+        let disk = &shown(&project)[..2];
         for (text, expected) in [(r"..\branch\x", true), (r"lib\data\x", false)] {
             let text = format!("{disk}{text}");
             assert_eq!(places.leads_back(&[Piece::Text(text)]), expected);
