@@ -272,10 +272,10 @@ fn data_that_leads_to_the_results_of_others_later_is_refused() {
 #[test]
 fn the_home_of_a_step_is_empty_and_for_itself() {
     let script = "ls -A ~ | wc -l\necho x > ~/left\necho y > \"$TMPDIR/also\"\nmktemp > /dev/null\n\
-                  mkdir -p \"$XDG_CACHE_HOME\"; ls -A ~ | grep -v tmp";
+                  ls -A ~ | grep -v tmp";
     let place = Place::bash(script, "reuse = false");
     for _ in 0..2 {
-        assert_eq!(place.run().expect("it runs"), "0\n.cache\nalso\nleft\n");
+        assert_eq!(place.run().expect("it runs"), "0\nalso\nleft\n");
     }
     assert!(!place.home.path().join("left").exists());
     let drafts = fs::read_dir(place.demo.folder.path().join(".cakrawala/drafts"));
@@ -839,7 +839,9 @@ fn a_program_can_use_tmp_where_the_project_is_somewhere_else() {
             done.map(|_| ())
         })
         .expect("move");
-    let approvals = cakrawala_engine::approval::Approvals::new(place.demo.home.path());
+    // The caches of steps are in there.
+    let home = elsewhere.path().join("home");
+    let approvals = cakrawala_engine::approval::Approvals::new(&home);
     let loaded = cakrawala_engine::project::load(&project).expect("valid");
     approvals
         .allow(&loaded, common::guard().has_sandbox().expect("known"))
@@ -848,7 +850,7 @@ fn a_program_can_use_tmp_where_the_project_is_somewhere_else() {
     command
         .args(["run", "--out", "x"])
         .current_dir(&project)
-        .env("CAKRAWALA_HOME", place.demo.home.path());
+        .env("CAKRAWALA_HOME", &home);
     // The libraries of these tests can be in `/tmp` too.
     let libraries = std::env::var_os("LD_LIBRARY_PATH").unwrap_or_default();
     let mut libraries = std::env::split_paths(&libraries).map(|folder| folder.join("libduckdb.so"));
@@ -943,4 +945,76 @@ fn a_time_limit_ends_a_step_in_its_sandbox() {
         let words = fs::read(process.path().join("cmdline")).unwrap_or_default();
         assert_ne!(words, b"sleep\x0071.25\0", "still running");
     }
+}
+
+/// Says how often it ran, as far as its cache knows.
+const COUNTS: &str = "echo x >> \"$XDG_CACHE_HOME/count\"\nwc -l < \"$XDG_CACHE_HOME/count\"\n";
+
+#[test]
+fn a_step_finds_its_cache_again() {
+    let place = Place::bash(COUNTS, "");
+    let again = |more: &str| {
+        place.demo.write("step.sh", &format!("{COUNTS}# {more}\n"));
+        place.run().expect("ran").trim().to_owned()
+    };
+    assert_eq!([again("1"), again("2"), again("3")], ["1", "2", "3"]);
+    // The project comes with nothing of it, and nothing of the user's own changed.
+    let folder = place.demo.folder.path().join(".cakrawala/cache");
+    assert!(!folder.exists());
+    assert!(!place.home.path().join(".cache").exists());
+}
+
+/// Otherwise a step that nobody was asked about could leave code there for one that may
+/// use the internet, or read more.
+#[test]
+fn a_step_that_may_do_more_starts_with_an_empty_cache() {
+    let place = Place::bash(COUNTS, "");
+    assert_eq!(place.run().expect("ran").trim(), "1");
+    let step = "gives = \"txt\"\nrun = [\"bash\", \"step.sh\"]\n";
+    place.write_nodes(&format!("[nodes.x]\n{step}allow = [\"network\"]\n"));
+    // Otherwise it would not run again.
+    place.demo.write("step.sh", &format!("{COUNTS}# 2\n"));
+    assert_eq!(place.run().expect("ran").trim(), "1");
+    // Another step has its own too.
+    place.write_nodes(&format!("[nodes.y]\n{step}"));
+    place.demo.write("step.sh", &format!("{COUNTS}# 3\n"));
+    assert_eq!(place.run().expect("ran").trim(), "1");
+}
+
+#[test]
+fn a_step_sees_no_cache_of_another() {
+    let place = Place::bash(COUNTS, "");
+    place.run().expect("ran");
+    let script = "ls \"$XDG_CACHE_HOME/..\" || echo closed\ncat \"$XDG_CACHE_HOME\"/../*/count || echo nothing\n";
+    place.demo.write("other.sh", script);
+    place.write_nodes("[nodes.y]\ngives = \"txt\"\nrun = [\"bash\", \"other.sh\"]\n");
+    let seen = place.run().expect("ran");
+    assert!(seen.ends_with("nothing\n"), "{seen}");
+}
+
+/// A project that somebody else puts in the same place later gets nothing of this one.
+#[test]
+fn another_project_in_the_same_place_starts_with_an_empty_cache() {
+    let place = Place::bash(COUNTS, "");
+    assert_eq!(place.run().expect("ran").trim(), "1");
+    fs::remove_dir_all(place.demo.folder.path().join(".cakrawala")).expect("deleted");
+    assert_eq!(place.run().expect("ran").trim(), "1");
+}
+
+#[test]
+fn clear_finds_the_cache_of_a_step_that_is_gone() {
+    let place = Place::bash(COUNTS, "");
+    place.run().expect("ran");
+    let step = "gives = \"txt\"\nrun = [\"bash\", \"step.sh\"]\n";
+    place.write_nodes(&format!("[nodes.y]\n{step}"));
+    place.demo.write("step.sh", &format!("{COUNTS}# y\n"));
+    place.run().expect("ran");
+    let clear = || common::command(&place.demo, &["clear"], false);
+    let list = || String::from_utf8(clear().output().expect("start").stdout).expect("text");
+    assert!(list().contains("1 old cache"), "{}", list());
+    common::answering(&mut clear(), &[("[y/N] ", "y\n")]);
+    assert_eq!(list(), "There is nothing to clear\n");
+    // The other one is still there.
+    place.demo.write("step.sh", &format!("{COUNTS}# new\n"));
+    assert_eq!(place.run().expect("ran").trim(), "2");
 }

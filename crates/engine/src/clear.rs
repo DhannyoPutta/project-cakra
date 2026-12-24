@@ -5,6 +5,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::cache::Caches;
 use crate::for_each;
 use crate::ledger::Ledger;
 use crate::project::{Kind, Project};
@@ -32,6 +33,8 @@ pub struct Leftovers {
     pub packages: Pile,
     /// What runs left behind that did not end by themselves.
     pub drafts: Pile,
+    /// What steps kept for the next time, in the user's own folder.
+    pub caches: Pile,
     /// Small files that say where the results are, and the like.
     records: Pile,
 }
@@ -127,8 +130,16 @@ impl Leftovers {
         Ok(found)
     }
 
+    /// Adds the caches, which are in this folder of the user.
+    pub fn with_caches(mut self, home: &Path, project: &Project) -> io::Result<Self> {
+        for path in Caches::unused(home, project)? {
+            self.caches.add(path)?;
+        }
+        Ok(self)
+    }
+
     pub fn is_empty(&self) -> bool {
-        let piles = [&self.results, &self.packages, &self.drafts];
+        let piles = [&self.results, &self.packages, &self.drafts, &self.caches];
         piles.iter().all(|pile| pile.paths.is_empty())
     }
 
@@ -140,6 +151,7 @@ impl Leftovers {
             (&self.results, &agreed.results),
             (&self.packages, &agreed.packages),
             (&self.drafts, &agreed.drafts),
+            (&self.caches, &agreed.caches),
         ] {
             for path in pile.paths.intersection(&agreed.paths) {
                 remove(path)?;

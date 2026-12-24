@@ -205,7 +205,7 @@ fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
     .map_err(|error| format!("could not listen for Ctrl-C: {error}"))?;
 
     let engine: Duck = engine()?;
-    let guard = Guard::new(own_program()?);
+    let guard = Guard::new(own_program()?).with_caches(&ask::home()?);
     let mut ledger = Ledger::open(store).map_err(|error| store_problem(&error))?;
     if let Some(computer) = ask::computer() {
         ledger = ledger.on(computer);

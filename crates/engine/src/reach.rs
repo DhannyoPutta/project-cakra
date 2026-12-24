@@ -18,6 +18,8 @@ use crate::sandbox::{Access, Allowed, Sandbox, is_system};
 use crate::store::{self, ROOT};
 use crate::undeclared::{self, Advice};
 
+/// Tells a program where to keep what it does not want to make again.
+const CACHE: &str = "XDG_CACHE_HOME";
 /// More links than this in one path are a circle.
 const MOST_LINKS: usize = 40;
 
@@ -221,26 +223,29 @@ impl Reach {
     }
 
     /// The program to start instead of this one, its arguments and what to add to
-    /// its environment. It writes only into these two folders, which exist, and as
-    /// much as `memory` into the one that is only in memory.
+    /// its environment. It writes only into these folders, which exist, and as much as
+    /// `memory` into the one that is only in memory. `cache` stays for the next time.
     pub fn start(
         &self,
         program: &Path,
         arguments: &[OsString],
         results: &Path,
         home: &Path,
+        cache: Option<&Path>,
         memory: Option<u64>,
     ) -> Result<Start, String> {
         let problem = |error| format!("could not prepare the sandbox: {error}");
         let mut trail = self.files.trail.clone();
         let results = trail.walk(results).map_err(problem)?;
         let home = trail.walk(home).map_err(problem)?;
+        let cache = cache.map(|cache| trail.walk(cache)).transpose();
+        let cache = cache.map_err(problem)?;
         let access = Access::Only(Allowed {
             read: trail.real,
             ways: trail.ways,
             list: self.list.clone(),
             write: vec![results],
-            temporary: vec![home.clone()],
+            temporary: [home.clone()].into_iter().chain(cache.clone()).collect(),
             network: self.command.allow.network,
             gpu: self.command.allow.gpu,
             shared_memory: memory,
@@ -251,7 +256,7 @@ impl Reach {
             ("TMPDIR", ""),
             ("TMP", ""),
             ("TEMP", ""),
-            ("XDG_CACHE_HOME", ".cache"),
+            (CACHE, ".cache"),
             ("XDG_CONFIG_HOME", ".config"),
             ("XDG_DATA_HOME", ".local/share"),
         ]
@@ -261,6 +266,10 @@ impl Reach {
             inside => (name, home.join(inside).into()),
         })
         .collect();
+        if let Some(cache) = cache {
+            environment.retain(|(name, _)| *name != CACHE);
+            environment.push((CACHE, cache.into()));
+        }
         if let Some(own) = &self.files.python_packages {
             environment.push(("PYTHONUSERBASE", own.into()));
         }

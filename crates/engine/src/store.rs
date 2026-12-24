@@ -760,7 +760,7 @@ fn key_path(place: &Path, key: &Key) -> PathBuf {
 
 /// Results can come from files that only this user may read, so nobody else may
 /// look inside. On Windows the folder follows the rules of the project folder.
-fn create_private(folder: &Path) -> io::Result<()> {
+pub(crate) fn create_private(folder: &Path) -> io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]

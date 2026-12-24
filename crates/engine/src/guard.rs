@@ -4,7 +4,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use crate::allow::Allow;
+use crate::cache::Caches;
 use crate::installed::Installed;
+use crate::project::Project;
 use crate::sandbox::{Missing, Sandbox, Walls};
 
 pub struct Guard {
@@ -12,6 +15,9 @@ pub struct Guard {
     helper: PathBuf,
     found: OnceLock<Result<Walls, Missing>>,
     installed: OnceLock<Installed>,
+    /// The folder of the user in which steps keep their caches.
+    home: Option<PathBuf>,
+    caches: OnceLock<Option<Caches>>,
 }
 
 impl Guard {
@@ -20,7 +26,15 @@ impl Guard {
             helper,
             found: OnceLock::new(),
             installed: OnceLock::new(),
+            home: None,
+            caches: OnceLock::new(),
         }
+    }
+
+    /// Lets each step of the project keep a cache, in this folder of the user.
+    pub fn with_caches(mut self, home: &Path) -> Self {
+        self.home = Some(home.to_owned());
+        self
     }
 
     /// Which walls there are. Without any, programs can do everything the user can,
@@ -54,5 +68,14 @@ impl Guard {
     /// The programs of the user. A run is always about one project.
     pub(crate) fn installed(&self, project: &Path) -> &Installed {
         self.installed.get_or_init(|| Installed::find(project))
+    }
+
+    /// The folder for the cache of a step. Without one, it works too, only slower.
+    pub(crate) fn cache(&self, project: &Project, step: &str, allow: &Allow) -> Option<PathBuf> {
+        let home = self.home.as_ref().filter(|_| !project.is_branch())?;
+        let caches = self
+            .caches
+            .get_or_init(|| Caches::of(home, &project.folder).ok());
+        caches.as_ref()?.step(step, allow).ok()
     }
 }

@@ -902,7 +902,17 @@ impl<'a> Run<'a> {
             }
             let results = draft.file(RESULTS);
             let memory = self.budget.memory();
-            let start = reach.start(&given.program, &arguments, &results, &home, memory)?;
+            let cache = self
+                .guard
+                .cache(self.project, &self.node.name, &command.allow);
+            let start = reach.start(
+                &given.program,
+                &arguments,
+                &results,
+                &home,
+                cache.as_deref(),
+                memory,
+            )?;
             given.program = start.program;
             arguments = start.arguments;
             environment.extend(start.environment);

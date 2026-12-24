@@ -44,7 +44,7 @@ fn attempt_with(folder: &Path, project: &Project, step: &str, store: &Store) -> 
     let settings = ask::settings()?;
     let approved = ask::approval(project, true)?;
     let engine = engine()?;
-    let guard = Guard::new(own_program()?);
+    let guard = Guard::new(own_program()?).with_caches(&ask::home()?);
     let per_gb = ask::computer().and_then(|computer| computer.per_gb().ok());
     let per_gb = per_gb.ok_or("could not measure how fast this computer is")?;
     static STOP: AtomicBool = AtomicBool::new(false);

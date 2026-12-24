@@ -7,6 +7,7 @@ mod arguments;
 mod binding;
 pub mod branch;
 mod budget;
+mod cache;
 pub mod changes;
 pub mod choice;
 pub mod clear;

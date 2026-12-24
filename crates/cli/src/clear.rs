@@ -19,6 +19,7 @@ pub fn clear(project: &Project) -> Result<(), String> {
     // Finding out what is still used can already run code of the project.
     let approved = ask::approval_to_look(project)?;
     let engine = engine()?;
+    let home = ask::home()?;
     let find = || -> Result<(File, Leftovers), String> {
         let alone = store.alone().map_err(problem)?;
         let alone = alone.ok_or_else(|| {
@@ -27,7 +28,9 @@ pub fn clear(project: &Project) -> Result<(), String> {
         })?;
         let ledger = Ledger::open(&store).map_err(problem)?;
         let data = progress::look(project, &store, &engine, &approved, &false.into(), None);
-        let found = Leftovers::find(project, &data, &store, &ledger).map_err(problem)?;
+        let found = Leftovers::find(project, &data, &store, &ledger)
+            .and_then(|found| found.with_caches(&home, project))
+            .map_err(problem)?;
         Ok((alone, found))
     };
 
@@ -64,6 +67,7 @@ fn list(found: &Leftovers) -> String {
         (&found.results, "old result"),
         (&found.packages, sets),
         (&found.drafts, "unfinished run"),
+        (&found.caches, "old cache"),
     ]
     .into_iter()
     .filter(|(pile, _)| !pile.paths.is_empty())
