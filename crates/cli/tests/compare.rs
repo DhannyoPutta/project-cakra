@@ -213,6 +213,33 @@ fn a_collation_hides_no_difference() {
     assert_eq!(table.rows, counts(2, 2, 1, 1));
 }
 
+/// As a text, both are `1`.
+#[test]
+fn the_kind_of_a_value_in_a_union_counts() {
+    let one = |kind: &str| {
+        format!("union_value({kind} := 1)::UNION(paid INT, refunded INT, note VARCHAR)")
+    };
+    for id in ["i", "1"] {
+        for around in [("", ""), ("[", "]"), ("{'a': ", "}")] {
+            let sql = |kind: &str| {
+                let value = format!("{}{}{}", around.0, one(kind), around.1);
+                format!("SELECT {id} AS id, {value} AS v FROM range(3) t(i)")
+            };
+            let table = table(&sql("paid"), &sql("refunded"));
+            assert_eq!(table.rows.same, 0, "{id} {around:?}");
+            let shown = shown(&table).join(" ");
+            assert!(
+                shown.contains("paid") && shown.contains("refunded"),
+                "{shown}"
+            );
+            assert_eq!(
+                compare(&sql("paid"), &(sql("paid") + " ")),
+                Compared::Same(Some(3))
+            );
+        }
+    }
+}
+
 #[test]
 fn a_month_is_not_30_days() {
     let sql = |time: &str| format!("SELECT i AS id, INTERVAL '{time}' AS t FROM range(3) t(i)");

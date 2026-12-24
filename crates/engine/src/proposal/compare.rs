@@ -465,7 +465,7 @@ impl Tables<'_> {
 
         let list = |of: &str, columns: &[&Column]| {
             let columns = columns.iter().map(|column| {
-                let value = format!("{of}.{}::VARCHAR", column.quoted());
+                let value = column.text(&format!("{of}."));
                 format!("left({value}, {LONGEST_READ})")
             });
             format!("[{}]::VARCHAR[]", columns.collect::<Vec<_>>().join(", "))
@@ -757,8 +757,27 @@ impl Column {
         match self.compared() {
             By::Itself => value,
             By::Closeness(_) => format!("{value}::DOUBLE"),
+            By::Text if self.has_union() => {
+                format!("encode(concat({value}::VARCHAR, ' ', to_json({value})::VARCHAR))")
+            }
             By::Text => format!("encode({value}::VARCHAR)"),
         }
+    }
+
+    /// The value as people see it.
+    fn text(&self, of: &str) -> String {
+        let value = format!("{of}{}", self.quoted());
+        match self.has_union() {
+            true => format!("to_json({value})::VARCHAR"),
+            false => format!("{value}::VARCHAR"),
+        }
+    }
+
+    /// As a text, a value in a `UNION` does not say of which kind it is.
+    fn has_union(&self) -> bool {
+        [&self.before, &self.now]
+            .iter()
+            .any(|kind| kind.contains("UNION("))
     }
 
     /// Whether it could say which row is which.
