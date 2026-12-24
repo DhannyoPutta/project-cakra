@@ -15,6 +15,7 @@ use std::time::Duration;
 use crate::budget::Budget;
 use crate::netrc::Netrc;
 use crate::program::{self, Program};
+use crate::progress::Watch;
 use crate::project::Project;
 use crate::run::Failure;
 use crate::uv_files;
@@ -143,19 +144,23 @@ impl Packages {
     }
 
     /// Installs them in `to`, or checks that they are there, and returns the
-    /// Python program inside. `from` is as in `packages`.
-    pub fn install(
+    /// Python program inside. `from` is as in `packages`, and `watch` hears of it if they
+    /// are not there yet.
+    pub(crate) fn install(
         &self,
         project: &Project,
         from: &Path,
         group: Option<&str>,
         to: &Path,
+        watch: &Watch,
         stop: &AtomicBool,
     ) -> Result<PathBuf, Failure> {
         let program = to.join(match cfg!(windows) {
             true => "Scripts/python.exe",
             false => "bin/python",
         });
+        // Another step can be getting them already, and then this one waits for that.
+        let _getting = (!self.are_in(to, &program)).then(|| watch.gets_packages());
 
         // Without the lock, a folder that another step is still filling would
         // look like one that was left half done.

@@ -438,6 +438,43 @@ fn code_that_was_compiled_before_is_not_used() {
     assert_eq!(read(only(&demo.run(&duck()).expect("it runs"))), "2");
 }
 
+/// The first time can take minutes, and then nobody knows why such a small step is slow.
+#[cfg(unix)]
+#[test]
+fn a_step_that_waits_for_its_packages_says_so() {
+    let demo = demo("", "def run(t): return t\n");
+    demo.run(&duck()).expect("it runs");
+    let all = std::fs::read_dir(demo.folder.path().join(".cakrawala/python")).expect("packages");
+    let mut all = all.map(|entry| entry.expect("entry").path());
+    let packages = all.find(|path| path.is_dir()).expect("packages");
+    std::fs::remove_dir_all(&packages).expect("remove");
+    demo.write("nodes/x.py", "def run(t): return t.head(1)\n");
+    // As if they came from a slow server.
+    let lock = std::fs::File::options();
+    let lock = lock
+        .clone()
+        .write(true)
+        .open(packages.with_extension("lock"));
+    let lock = lock.expect("the lock");
+    lock.lock().expect("locked");
+    let later = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(2500));
+        drop(lock);
+    });
+    let (code, screen) = common::on_a_screen(&mut common::command(&demo, &["run"], true));
+    later.join().expect("unlocked");
+    assert_eq!(code, Some(0), "{screen}");
+    assert!(
+        screen.contains(" x  getting Python packages    1 s"),
+        "{screen}"
+    );
+    let rest = screen
+        .rsplit("getting Python packages")
+        .next()
+        .expect("the end");
+    assert!(rest.contains(" x  done "), "{screen}");
+}
+
 /// Somebody who looks for space wants to know where it went.
 #[test]
 fn clear_says_how_large_the_packages_are_that_stay() {

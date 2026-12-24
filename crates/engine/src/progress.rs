@@ -26,6 +26,8 @@ pub struct Progress {
     /// The last line the program printed. Without colour codes, but anything
     /// else can be in it.
     pub printed: Option<String>,
+    /// Whether the Python packages of the step are not there yet.
+    pub gets_packages: bool,
 }
 
 impl Progress {
@@ -243,6 +245,8 @@ struct Watched {
     files: Option<Track>,
     /// Of a database.
     seen: Progress,
+    /// How many of its programs wait for their packages.
+    getting: usize,
 }
 
 impl Watch {
@@ -252,14 +256,24 @@ impl Watch {
 
     pub fn now(&self) -> Progress {
         let watched = self.lock();
-        match &watched.files {
+        let seen = match &watched.files {
             None => watched.seen.clone(),
             Some(files) => Progress {
                 count: files.count(Instant::now()),
                 files: Some(files.total as u64),
                 ..Progress::default()
             },
+        };
+        Progress {
+            gets_packages: watched.getting > 0,
+            ..seen
         }
+    }
+
+    /// Until what this gives is dropped, the step gets its packages.
+    pub fn gets_packages(&self) -> Getting<'_> {
+        self.lock().getting += 1;
+        Getting(self)
     }
 
     /// From now on, files are counted.
@@ -275,6 +289,15 @@ impl Watch {
             }
             files.set(Instant::now(), files.done + 1.0);
         }
+    }
+}
+
+/// As long as a step gets its packages.
+pub(crate) struct Getting<'a>(&'a Watch);
+
+impl Drop for Getting<'_> {
+    fn drop(&mut self) {
+        self.0.lock().getting -= 1;
     }
 }
 
@@ -329,6 +352,7 @@ impl<'a> Eyes<'a> {
             files: None,
             read: self.inputs.read(),
             printed: self.log.last.clone(),
+            gets_packages: false,
         };
         self.watch.lock().seen = seen;
     }

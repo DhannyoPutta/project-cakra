@@ -167,8 +167,13 @@ impl<'a> Progress<'a> {
             }
             State::Running(since) => {
                 let dots = TO.blue(show::dots(*since));
+                let seconds = since.elapsed().as_secs();
+                if progress.gets_packages {
+                    let word = TO.blue("getting Python packages");
+                    return format!("{dots} {name:<width$}  {word}  {seconds:>3} s");
+                }
                 let word = TO.blue("running  ");
-                let rest = running(since.elapsed().as_secs(), progress);
+                let rest = running(seconds, progress);
                 format!("{dots} {name:<width$}  {word}  {rest}")
             }
             State::Ended(end, answer) => match end {

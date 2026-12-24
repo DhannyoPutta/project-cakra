@@ -781,7 +781,14 @@ impl<'a> Run<'a> {
             .store
             .packages(&packages.id())
             .map_err(|error| format!("could not write to `.cakrawala`: {error}"))?;
-        packages.install(self.project, from, group, &place, self.stop)
+        packages.install(
+            self.project,
+            from,
+            group,
+            &place,
+            &self.used.watch,
+            self.stop,
+        )
     }
 
     /// Writes down what a Python step gets, and returns the arguments that make
