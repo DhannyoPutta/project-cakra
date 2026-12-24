@@ -273,27 +273,45 @@ impl Version {
 
     /// The first file that is new, gone or different in the other one.
     pub fn first_change<'a>(&'a self, other: &'a Self) -> Option<&'a str> {
-        let all = [(&self.hashes, &other.hashes), (&self.for_uv, &other.for_uv)];
-        all.into_iter().find_map(|(here, there)| {
-            let mut names = here.keys().chain(there.keys());
-            let is_other = |name: &&String| here.get(*name) != there.get(*name);
-            names.find(is_other).map(String::as_str)
-        })
+        first_difference(&self.hashes, &other.hashes)
+            .or_else(|| first_difference(&self.for_uv, &other.for_uv))
     }
 
-    /// Whether a step with this recipe was made of the same files. `packages` has the
-    /// hashes of those that say which packages a Python step gets.
-    pub fn is_in(&self, recipe: &Recipe, packages: Option<&BTreeMap<String, String>>) -> bool {
+    /// The first file or folder that a step with this recipe was made of in another
+    /// version. `packages` has the hashes of those that say which packages a Python step
+    /// gets.
+    pub fn first_other<'a>(
+        &'a self,
+        recipe: &'a Recipe,
+        packages: Option<&'a BTreeMap<String, String>>,
+    ) -> Option<&'a str> {
         let parts = recipe.parts().iter();
-        let files = parts.filter_map(|(name, hash)| Some((name.strip_prefix("file ")?, hash)));
-        let sums = self.sums.iter().map(|(name, hash)| (&name[..], hash));
-        files.eq(sums) && packages.is_none_or(|packages| *packages == self.for_uv)
+        let files: BTreeMap<&str, &String> = parts
+            .filter_map(|(name, hash)| Some((name.strip_prefix("file ")?, hash)))
+            .collect();
+        let mut names = self
+            .sums
+            .keys()
+            .map(String::as_str)
+            .chain(files.keys().copied());
+        let other = names.find(|name| self.sums.get(*name) != files.get(name).copied());
+        other.or_else(|| first_difference(&self.for_uv, packages?))
     }
 
     /// Whether this is one of the files, or in one of the folders.
     pub fn names(&self, path: &Path) -> bool {
         self.names.iter().any(|name| path.starts_with(name))
     }
+}
+
+/// The first name that has another hash in one of them, or none.
+fn first_difference<'a>(
+    here: &'a BTreeMap<String, String>,
+    there: &'a BTreeMap<String, String>,
+) -> Option<&'a str> {
+    let mut names = here.keys().chain(there.keys());
+    let is_other = |name: &&String| here.get(*name) != there.get(*name);
+    names.find(is_other).map(String::as_str)
 }
 
 /// The packages in a lock file, and where they come from if that is not the usual

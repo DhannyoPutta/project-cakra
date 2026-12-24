@@ -561,6 +561,8 @@ impl<'a> Run<'a> {
         self.checked
             .got_what_was_checked(&self.node.name, self.recipes, self.data)?;
         given.folder = self.checked.folder(&self.node.name, draft)?;
+        self.checked
+            .is_as_in_the_recipe(&self.node.name, self.recipes, self.data)?;
         given.program = match &command.python {
             None => program::find(&given.folder, &command.run[0])?,
             Some(python) => self.install(python, &given.folder)?,

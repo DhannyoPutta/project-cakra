@@ -2,9 +2,11 @@
 
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
+use std::time::{Duration, Instant};
 
 use cakrawala_engine::branch::Branch;
-use cakrawala_engine::flow::{self, End, Plan, Report};
+use cakrawala_engine::flow::{self, End, Event, Plan, Report};
 use cakrawala_engine::guard::Guard;
 use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::limits::Limits;
@@ -94,6 +96,18 @@ fn run(
     guard: &Guard,
     wallet: Option<&Wallet>,
 ) -> Report {
+    run_with(branch, project, checked, guard, wallet, &KEEP_GOING, |_| {})
+}
+
+fn run_with(
+    branch: &Branch,
+    project: &Project,
+    checked: &Checked<'_>,
+    guard: &Guard,
+    wallet: Option<&Wallet>,
+    stop: &AtomicBool,
+    tell: impl FnMut(Event<'_>),
+) -> Report {
     let store = branch.store();
     let _in_use = store.in_use().expect("lock").expect("free");
     let data = Data::look(project, &store, &duck(), &approved(), &KEEP_GOING);
@@ -103,16 +117,16 @@ fn run(
         data: &data,
         store: &store,
         engine: &duck(),
-        stop: &KEEP_GOING,
+        stop,
         limits: Limits::default(),
         guard,
     };
     let plan = Plan::new(project, &data, &[]);
     match wallet {
-        None => flow::run(&context, &plan, &mut ledger, |_| {}),
+        None => flow::run(&context, &plan, &mut ledger, tell),
         Some(wallet) => {
             let payer = Payer::new(wallet, "b");
-            let paid = payer.run(&context, &approved(), &plan, &mut ledger, |_| {});
+            let paid = payer.run(&context, &approved(), &plan, &mut ledger, tell);
             paid.expect("enough").report
         }
     }
@@ -134,7 +148,7 @@ fn failure(report: &Report, step: &str) -> String {
 
 fn filled(demo: &Demo) -> Wallet {
     let wallet = Wallet::new(demo.home.path(), demo.folder.path()).expect("a project");
-    let hour = std::time::Duration::from_secs(3600);
+    let hour = Duration::from_secs(3600);
     let limits = wallet::Limits {
         data: u64::from(u32::MAX),
         time: hour,
@@ -495,6 +509,40 @@ fn a_program_of_the_project_that_changes_after_the_check_does_not_start() {
     let change = || edit(&branch, "lib/helper.txt", "help", "bad");
     let message = failure(&run_after(&branch, &demo, change, None), "x");
     assert!(message.contains("`lib/helper.txt` changed"), "{message}");
+}
+
+/// The file is as it was checked again when the program starts, and as in the recipe
+/// again at the end.
+#[cfg(unix)]
+#[test]
+fn a_result_is_not_saved_under_the_key_of_other_code() {
+    let demo = Demo::new(
+        &format!(
+            "[nodes.x]\n{FREE}run = [\"bash\", \"x.sh\"]\nuses = [\"lib\"]\ngives = \"txt\"\n"
+        ),
+        &[("x.sh", "cat lib/a; sleep 3"), ("lib/a", "good\n")],
+    );
+    let branch = start(&demo, "b");
+    let project = branch.load().expect("valid");
+    let guard = guard();
+    let checked = Programs::new(demo.home.path()).check(&project, &guard);
+    let checked = checked.expect("readable").expect("nothing to ask");
+    edit(&branch, "lib/a", "good", "other");
+    let mut since = None;
+    let tell = |event: Event<'_>| match event {
+        Event::Started("x") => {
+            edit(&branch, "lib/a", "other", "good");
+            since = Some(Instant::now());
+        }
+        Event::Tick if since.is_some_and(|since| since.elapsed() > Duration::from_secs(1)) => {
+            edit(&branch, "lib/a", "good", "other");
+            since = None;
+        }
+        _ => {}
+    };
+    let report = run_with(&branch, &project, &checked, &guard, None, &KEEP_GOING, tell);
+    let message = failure(&report, "x");
+    assert!(message.contains("changed after"), "{message}");
 }
 
 /// Python gets its packages and its code from the copy too.

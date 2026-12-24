@@ -158,27 +158,55 @@ impl<'a> Checked<'a> {
         let before = self.held(step)?.map(|held| &held.before[..]);
         for name in before.unwrap_or_default() {
             // One that an answer left out gave nothing.
-            let Some(recipe) = recipes.get(name) else {
+            if !recipes.contains_key(name) {
                 continue;
-            };
-            let node = feeds::find(self.project, name);
-            let python = node.and_then(|node| match &node.kind {
-                Kind::Command(command) => command.python.as_ref(),
-                _ => None,
-            });
-            let packages = python.map(|python| data.packages(&python.packages));
-            let packages = packages.transpose()?.map(|packages| &packages.files);
-            let version = self.version(name)?;
-            let is_same = version
-                .zip(recipe.as_ref().ok())
-                .is_some_and(|(version, recipe)| version.is_in(recipe, packages));
-            if !is_same {
+            }
+            if self.not_in_the_recipe(name, recipes, data)?.is_some() {
                 return Err(format!(
                     "`{name}`, which decides what this program gets, changed after it was checked, so this was not started; start the run again"
                 ));
             }
         }
         Ok(())
+    }
+
+    /// Whether a step is saved under what it really is. Its recipe was made at another
+    /// moment than its copy, and its files can have been something else then.
+    pub(crate) fn is_as_in_the_recipe(
+        &self,
+        step: &str,
+        recipes: &Recipes,
+        data: &Data,
+    ) -> Result<(), String> {
+        if self.held.is_none() {
+            return Ok(());
+        }
+        match self.not_in_the_recipe(step, recipes, data)? {
+            None => Ok(()),
+            Some(name) => Err(changed(name)),
+        }
+    }
+
+    /// The first file of a program that its recipe has in another version, or the program
+    /// itself if there is nothing to compare.
+    fn not_in_the_recipe<'b>(
+        &'b self,
+        name: &'b str,
+        recipes: &'b Recipes,
+        data: &'b Data,
+    ) -> Result<Option<&'b str>, String> {
+        let node = feeds::find(self.project, name);
+        let python = node.and_then(|node| match &node.kind {
+            Kind::Command(command) => command.python.as_ref(),
+            _ => None,
+        });
+        let packages = python.map(|python| data.packages(&python.packages));
+        let packages = packages.transpose()?.map(|packages| &packages.files);
+        let recipe = recipes.get(name).and_then(|recipe| recipe.as_ref().ok());
+        Ok(match self.version(name)?.zip(recipe) {
+            Some((version, recipe)) => version.first_other(recipe, packages),
+            None => Some(name),
+        })
     }
 
     /// The folder in which a step starts. In a branch, that is a checked copy of its files,
@@ -201,12 +229,16 @@ impl<'a> Checked<'a> {
         let now = version::read(&to, &self.project.data_folder, command)?.version;
         match now.id == version.id {
             true => Ok(to),
-            false => Err(format!(
-                "`{}` changed after this program was checked, so it was not started; start the run again",
-                visible(version.first_change(&now).unwrap_or(step))
-            )),
+            false => Err(changed(version.first_change(&now).unwrap_or(step))),
         }
     }
+}
+
+fn changed(name: &str) -> String {
+    format!(
+        "`{}` changed after this program was checked, so it was not started; start the run again",
+        visible(name)
+    )
 }
 
 impl Deref for Checked<'_> {
