@@ -984,7 +984,7 @@ fn it_says_what_it_does_not_know() {
         "  ? program  It runs a program, which does not tell.\n",
         "  ? far      It reads data from the web, which is not looked up yet.\n",
         "  ? later    It needs a result that is not there yet.\n",
-        "  ? wrong    Binder error: ",
+        "\n  ✗ wrong  wrong.sql:1: Binder error: ",
         "\n  ▲ fine, so far\n",
     ] {
         assert!(text.contains(expected), "{expected:?} is not in:\n{text}");
@@ -1006,7 +1006,10 @@ fn it_stays_inside_the_project_without_approval() {
         &[("a.sql", "SELECT nothing FROM t")],
     );
     let approved = ask(&demo, &["preflight"]);
-    assert!(approved.contains("? every  Binder error"), "{approved}");
+    assert!(
+        approved.contains("✗ every  a.sql:1: Binder error"),
+        "{approved}"
+    );
     demo.write(".cakrawala/id", "another project");
     let ended = cakrawala(&demo, &["preflight"], "", false);
     let expected = "? every  It reads a file outside the project, which needs your approval first.";

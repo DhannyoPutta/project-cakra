@@ -87,21 +87,18 @@ impl Run<'_> {
         remote: &Remote,
         query: &Query,
     ) -> Result<(), Problem> {
-        // With `LIMIT` it often reads far less than the estimate says.
         if !login.brand.can_limit_reading() || query.has_limit {
             return Ok(());
         }
-        // A mistake in the SQL appears again when it runs, with more about it.
-        let Ok(Some(Amount {
-            bytes: Some(bytes), ..
-        })) = database.estimate(&query.text, self.stop)
-        else {
-            return Ok(());
+        let estimate = Estimate {
+            // A mistake in the SQL appears again when it runs, with more about it.
+            amount: database.estimate(&query.text, self.stop).unwrap_or(None),
+            has_limit: query.has_limit,
         };
-        if bytes <= login.limits.read as f64 {
-            return Ok(());
+        match estimate.over(login) {
+            Some(bytes) => Err(self.problem(too_much(bytes, login, remote, &self.connect(remote)))),
+            None => Ok(()),
         }
-        Err(self.problem(too_much(bytes, login, remote, &self.connect(remote))))
     }
 
     fn connect(&self, remote: &Remote) -> String {
@@ -202,6 +199,22 @@ fn keep(answer: Answer, is_choice: bool, draft: &Draft, sharing: usize) -> Job {
     }
 }
 
+/// What a database says about a query before it runs.
+pub(crate) struct Estimate {
+    pub amount: Option<Amount>,
+    /// Whether it has `LIMIT`. Then it often reads far less than the amount.
+    has_limit: bool,
+}
+
+impl Estimate {
+    /// How much it would read, if that is more than the user allows.
+    pub fn over(&self, login: &Login) -> Option<f64> {
+        let bytes = self.amount?.bytes?;
+        let counts = login.brand.can_limit_reading() && !self.has_limit;
+        (counts && bytes > login.limits.read as f64).then_some(bytes)
+    }
+}
+
 /// What a step would read together with those that are a part of it, as far as
 /// the database says. A step can read the same through several sources, and
 /// the first one stands for all.
@@ -210,14 +223,20 @@ pub(crate) fn estimate(
     node: &Node,
     database: &dyn Database,
     stop: &AtomicBool,
-) -> Result<Option<Amount>, Failure> {
+) -> Result<Estimate, Failure> {
     let pick = |node: &Node| node.with_sources(0);
     let query = Query::new(project, node, &pick).map_err(Failure::new)?;
-    database.estimate(&query.text, stop).map_err(|mut failure| {
-        let place = place(&query, &failure);
-        let place = place.map(|(step, offset)| (step.to_owned(), offset));
-        failure.step = place.as_ref().map(|(step, _)| step.clone());
-        failure.offset = place.map(|(_, offset)| offset);
-        failure
+    let amount = database
+        .estimate(&query.text, stop)
+        .map_err(|mut failure| {
+            let place = place(&query, &failure);
+            let place = place.map(|(step, offset)| (step.to_owned(), offset));
+            failure.step = place.as_ref().map(|(step, _)| step.clone());
+            failure.offset = place.map(|(_, offset)| offset);
+            failure
+        })?;
+    Ok(Estimate {
+        amount,
+        has_limit: query.has_limit,
     })
 }

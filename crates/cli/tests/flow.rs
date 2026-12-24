@@ -125,7 +125,7 @@ fn only_what_the_result_needs_runs() {
     assert_eq!(ended.output.trim(), "b", "{}", ended.errors);
     assert_eq!(
         without_times(&ended.errors),
-        "demo  At least light [growth unknown]\n\n  a  done       TIME\n  b  done       TIME\n\n2 steps done in TIME"
+        "demo  Not known yet\n\n  a  done       TIME\n  b  done       TIME\n\n2 steps done in TIME"
     );
 }
 

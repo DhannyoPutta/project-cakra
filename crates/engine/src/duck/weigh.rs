@@ -122,7 +122,14 @@ fn plan_of(
 ) -> Result<(Vec<Column>, Vec<plan::Operation>), Failure> {
     // A view cannot write, and finds its tables in its own schema.
     let result = format!("{schema}.\"the result\"");
-    duckdb.execute_batch(&format!("CREATE VIEW {result} AS\n{sql}\n;"))?;
+    let start = format!("CREATE VIEW {result} AS\n");
+    let made = duckdb.execute_batch(&format!("{start}{sql}\n;"));
+    made.map_err(|error| {
+        let (mut failure, position) = worker::explain(&error);
+        let place = position.and_then(|position| position.checked_sub(start.len()));
+        failure.offset = place.filter(|place| *place < sql.len());
+        failure
+    })?;
     let columns = look::columns(duckdb, &format!("FROM {result}"))?;
     let json: String =
         duckdb.query_row(&format!("EXPLAIN (FORMAT json) FROM {result}"), [], |row| {

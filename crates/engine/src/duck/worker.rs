@@ -771,7 +771,7 @@ struct JsonError {
 }
 
 /// What went wrong, and where in the SQL that DuckDB was given.
-fn explain(error: &duckdb::Error) -> (Failure, Option<usize>) {
+pub(super) fn explain(error: &duckdb::Error) -> (Failure, Option<usize>) {
     let text = error.to_string();
     let json = text.find('{').map_or("", |start| &text[start..]);
     match serde_json::from_str::<JsonError>(json) {
@@ -786,7 +786,7 @@ fn explain(error: &duckdb::Error) -> (Failure, Option<usize>) {
     }
 }
 
-/// Leaves the position out: only `run` knows whether it is in the user's SQL.
+/// Leaves the position out: only who made the SQL knows whether it is in the user's.
 impl From<duckdb::Error> for Failure {
     fn from(error: duckdb::Error) -> Self {
         explain(&error).0

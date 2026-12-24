@@ -1,10 +1,10 @@
 //! Judges a step whose code does not tell how much it does, by what it used in
 //! its last run on this computer. Says when that is no longer certain.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use super::{Look, Unknown};
+use super::{Look, Unknown, What};
 use crate::complexity::{Amount, Basis, Grade, Growth, Kind, Learned, Open, Part, Work};
 use crate::files::{self, Belongs};
 use crate::for_each;
@@ -194,7 +194,14 @@ impl Past {
         };
         if known.is_empty() {
             let grade = grade_before(ledger, &node.name, made_of, computer, is_python);
-            return Err(grade.map_or(usual, Unknown::Changed));
+            let Some(grade) = grade else {
+                return Err(usual);
+            };
+            let now = recipe::without_data(look.project, node, data, before.store);
+            let now = now.ok().and_then(Result::ok);
+            let then = ledger.last_recipe(&node.name).ok().flatten();
+            let what = then.zip(now).map(|(then, now)| what_changed(&then, &now));
+            return Err(Unknown::Changed(what.unwrap_or(What::Several), grade));
         }
 
         if command.for_each.is_some() {
@@ -413,6 +420,27 @@ fn with_sources_of(node: &Node, recipe: &Recipe) -> Node {
 /// rather says too much.
 fn scale(times: f64) -> f64 {
     times.max(1.0 / FAR)
+}
+
+/// Which part of a program is not as it was. The data that it gets does not count.
+fn what_changed(then: &Recipe, now: &Recipe) -> What {
+    let (then, now) = (then.parts(), now.parts());
+    let names: BTreeSet<&String> = then.keys().chain(now.keys()).collect();
+    let changed = names
+        .into_iter()
+        .filter(|name| then.get(*name) != now.get(*name));
+    let kinds = changed.filter_map(|name| match name.split(' ').next()? {
+        "input" | "name" => None,
+        "code" | "file" | "run" => Some(What::Code),
+        "setting" => Some(What::Settings),
+        "packages" | "python" => Some(What::Packages),
+        _ => Some(What::Several),
+    });
+    let kinds: BTreeSet<What> = kinds.collect();
+    match kinds.len() {
+        1 => kinds.into_iter().next().unwrap_or(What::Several),
+        _ => What::Several,
+    }
 }
 
 /// How heavy a step was with the code, settings or packages it had before.

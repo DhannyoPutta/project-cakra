@@ -2,21 +2,15 @@
 //! rule for when such a grade stops being true has a test.
 
 use std::path::Path;
-use std::process::Stdio;
 
 mod common;
 
-use common::{Demo, Ended, approve, cakrawala, command, serve};
+use common::{Demo, Ended, approve, cakrawala, serve};
 
-/// With the switch that the command line leaves off for now.
 fn learned(demo: &Demo, arguments: &[&str]) -> String {
-    let mut program = command(demo, arguments, true);
-    let program = program.env("CAKRAWALA_LEARNED", "1").stdin(Stdio::null());
-    let ended = program.output().expect("start");
-    let text = String::from_utf8_lossy(&ended.stdout).replace("\r\n", "\n");
-    let errors = String::from_utf8_lossy(&ended.stderr);
-    assert!(ended.status.success(), "{errors}");
-    text
+    let ended = cakrawala(demo, arguments, "", true);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    ended.output
 }
 
 fn preflight(demo: &Demo) -> String {
@@ -112,14 +106,11 @@ fn a_program_gets_a_grade_from_its_first_run() {
     );
     // The usual screen too.
     let text = learned(&demo, &["preflight"]);
-    assert!(
-        text.contains("Learned from its last run here: x."),
-        "{text}"
-    );
-    // Nobody sees it without the switch.
-    let text = cakrawala(&demo, &["preflight", "--all"], "", true).output;
-    assert_eq!(calm(&text, "x").0, NOT_KNOWN);
-    assert!(!text.contains("earned"), "{text}");
+    let line = text.lines().find(|line| line.ends_with(" learned"));
+    let line = line.unwrap_or_else(|| panic!("{text}"));
+    assert!(line.starts_with("  x  "), "{text}");
+    let why = "\n  learned: measured when it last ran on this computer. Its code does not tell.\n";
+    assert!(text.contains(why), "{text}");
 }
 
 #[test]
@@ -131,14 +122,48 @@ fn changed_code_makes_it_unknown_again_and_says_what_it_was() {
     let (line, why) = calm(&text, "x");
     assert_eq!(line, NOT_KNOWN, "{text}");
     assert!(
-        why.contains("changed since its last run, when it was medium."),
+        why.contains("Its code changed since its last run, when it was medium."),
         "{text}"
     );
+    // The usual screen says it too, and knows nothing else.
+    let text = learned(&demo, &["preflight"]);
+    assert!(text.contains("\n  Not known yet\n"), "{text}");
+    let all = learned(&demo, &["preflight", "--all"]);
+    assert!(all.contains("\n  work       not known  1 step\n"), "{all}");
+    let why = "  ? x  Its code changed since its last run, when it was medium.\n";
+    assert!(text.contains(why), "{text}");
     // The file that it runs counts as code too.
     set_work(&demo, "3,0");
     assert!(calm(&preflight(&demo), "x").0.starts_with("medium"));
     demo.write("work.py", &format!("{WORK}#\n"));
     assert_eq!(calm(&preflight(&demo), "x").0, NOT_KNOWN);
+}
+
+#[test]
+fn it_says_what_changed() {
+    let demo = demo("0,0", 10);
+    let with = |settings: &str, name: &str| {
+        let toml = format!(
+            "[project]\nname = \"demo\"\nformat = 1\n[nodes.t]\ndata = \"t.csv\"\n[nodes.x]\n\
+             run = [\"python3\", \"{name}\", \"0,0\", \"{{t}}\", \"{{speed}}\"]\ninputs = [\"t\"]\n\
+             gives = \"csv\"\nsettings = {{ {settings} }}\n"
+        );
+        demo.write("cakrawala.toml", &toml);
+    };
+    demo.write("other.py", WORK);
+    with("speed = 1", "work.py");
+    run(&demo);
+    let why = |expected: &str| {
+        let text = preflight(&demo);
+        let start = format!("{expected} changed since its last run");
+        assert!(about(&text, "x").1.contains(&start), "{text}");
+    };
+    with("speed = 2", "work.py");
+    why("Its settings");
+    with("speed = 1", "other.py");
+    why("Its code");
+    with("speed = 2", "other.py");
+    why("Its code, settings or packages");
 }
 
 /// The number in the column `work`, in MB, and whether it says `~`.

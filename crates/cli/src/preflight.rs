@@ -10,7 +10,7 @@ use cakrawala_engine::complexity::{
 };
 use cakrawala_engine::duck::Duck;
 use cakrawala_engine::ledger::Ledger;
-use cakrawala_engine::preflight::{self, Before, Lessons, Now, Preflight, Unknown};
+use cakrawala_engine::preflight::{self, Before, Lessons, Now, Preflight, TooMuch, Unknown, What};
 use cakrawala_engine::project::{Kind, Node, Project, command};
 use cakrawala_engine::recipe::{self, Data};
 use cakrawala_engine::status;
@@ -36,18 +36,6 @@ const WIDE: usize = 30;
 
 /// So many steps get a bar. The others share a line.
 const MOST_BARS: usize = 5;
-
-/// Whether steps get a grade from their last run.
-///
-/// TEMPORARY: off until the owner has agreed to the screens. Then this function
-/// goes away. It is the only place that knows the variable.
-fn shows_learned() -> bool {
-    std::env::var_os("CAKRAWALA_LEARNED").is_some_and(|value| value == "1")
-}
-
-fn lessons<'a>(ledger: &'a Ledger, data: &'a Data) -> Option<Lessons<'a>> {
-    shows_learned().then_some(Lessons { ledger, data })
-}
 
 pub fn preflight(folder: &Path, project: &Project, all: bool) -> Result<String, String> {
     let engine = engine()?;
@@ -80,11 +68,14 @@ pub fn preflight(folder: &Path, project: &Project, all: bool) -> Result<String, 
     let before = Before {
         recipes: &recipes,
         store: &store,
-        lessons: lessons(&ledger, &data),
+        lessons: Some(Lessons {
+            ledger: &ledger,
+            data: &data,
+        }),
     };
     let found = preflight::look(project, Some(known), true, Some(before), &engine, &never);
     let standings = status::all(project, &data, &store, &ledger).map_err(problem)?;
-    let now = Now::new(&standings);
+    let now = (Now::new(&standings), found.load_now(&standings));
     Ok(text(folder, project, &found, Some(&now), all))
 }
 
@@ -117,7 +108,7 @@ pub fn on_one_line(
     let before = Before {
         recipes: &recipes,
         store,
-        lessons: lessons(ledger, data),
+        lessons: Some(Lessons { ledger, data }),
     };
     let found = preflight::look(project, Some(approved), true, Some(before), engine, stop);
     match found.steps.is_empty() {
@@ -129,6 +120,9 @@ pub fn on_one_line(
 /// Such as **Heavy** `O(n²)`.
 fn headline(load: &Load<'_>, to: To) -> String {
     let overall = load.overall();
+    if says_nothing(load) {
+        return to.yellow("Not known yet").bold().to_string();
+    }
     let (at_least, first) = match overall.complete {
         true => (String::new(), true),
         false => (format!("{} ", to.yellow("At least")), false),
@@ -139,6 +133,11 @@ fn headline(load: &Load<'_>, to: To) -> String {
     }
     let grade = colour_of(overall.grade)(to, grade).bold();
     format!("{at_least}{grade} {}", tag(load.growth(), to))
+}
+
+/// Whether nobody knows anything about these steps that would make a grade.
+fn says_nothing(load: &Load<'_>) -> bool {
+    load.known.is_empty() && load.unknown > 0 && load.overall().grade == Grade::Light
 }
 
 type Colour = fn(To, String) -> StyledObject<String>;
@@ -212,7 +211,7 @@ fn text(
     folder: &Path,
     project: &Project,
     found: &Preflight<'_>,
-    now: Option<&Now<'_>>,
+    now: Option<&(Now<'_>, Load<'_>)>,
     all: bool,
 ) -> String {
     let name = plain(&project.name);
@@ -221,6 +220,12 @@ fn text(
     }
     let load = found.load();
     let start = format!("{name}\n\n  {}\n\n", headline(&load, TO));
+    let runs = |step: &str| now.is_none_or(|(now, _)| now.runs.contains(step));
+    let bad = would_not_start(folder, found, &runs);
+    let start = match bad.is_empty() {
+        true => start,
+        false => format!("{start}{bad}\n"),
+    };
     if all {
         return format!("{start}{}\n{}", table(found, &load), axes(found, &load));
     }
@@ -231,8 +236,7 @@ fn text(
     let parts = [
         unknown(found),
         where_the_work_is(&load),
-        learned(&load),
-        now.and_then(|now| if_run_now(found, now))
+        now.and_then(|(now, left)| if_run_now(found, now, left))
             .unwrap_or_default(),
     ];
     for part in parts.iter().filter(|part| !part.is_empty()) {
@@ -320,7 +324,13 @@ fn where_the_work_is(load: &Load<'_>) -> String {
     };
     // One of an unknown number of steps would have a bar that is always full.
     if !is_complete && load.known.len() == 1 {
-        return String::new();
+        return learned(work).map_or(String::new(), |learned| {
+            format!(
+                "  {}  {learned}\n\n  {}\n",
+                TO.bold(heaviest),
+                TO.grey(LEARNED)
+            )
+        });
     }
     let mut steps = load.known.clone();
     steps.sort_by(|(_, one), (_, other)| {
@@ -346,6 +356,10 @@ fn where_the_work_is(load: &Load<'_>) -> String {
             true => TO.bold(name).to_string(),
             false => (*name).to_owned(),
         };
+        if let Some(learned) = learned(work) {
+            text += &format!("  {name}{space}  {bar}  {:>4}  {learned}\n", percent(share));
+            continue;
+        }
         let shares = work.shares();
         let shares = shares.iter().enumerate().filter(|(place, (_, share))| {
             // The largest always, and one more if it says something.
@@ -368,6 +382,9 @@ fn where_the_work_is(load: &Load<'_>) -> String {
         let bar = TO.bar(share, To::grey);
         text += &format!("  {rest_name:<width$}  {bar}  {:>4}\n", percent(share));
     }
+    if steps.iter().any(|(_, work)| work.learned.is_some()) {
+        text += &format!("\n  {}\n", TO.grey(LEARNED));
+    }
     // Without the growth of all of them, nobody knows which is the fastest.
     if is_complete
         && load.growth().is_some()
@@ -388,22 +405,21 @@ fn where_the_work_is(load: &Load<'_>) -> String {
     text
 }
 
-/// Which grades come from the last run and not from the code.
-fn learned(load: &Load<'_>) -> String {
-    let known = load.known.iter();
-    let known = known.filter(|(_, work)| work.learned.is_some());
-    let names: Vec<&str> = known.map(|(name, _)| *name).collect();
-    let runs = match names.len() {
-        0 => return String::new(),
-        1 => "its last run",
-        _ => "their last run",
+/// How much work a step was in its last run, such as `700 MB learned`. Nothing if its
+/// weight comes from its code.
+fn learned(work: &Work) -> Option<String> {
+    let about = if work.learned? == Learned::Scaled {
+        "~"
+    } else {
+        ""
     };
-    format!(
-        "  {} {}.\n",
-        TO.grey(format!("Learned from {runs} here:")),
-        names.join(", ")
-    )
+    let amount = format!("{about}{}", size(work.amount().weight()));
+    Some(format!("{} {}", TO.bold(amount), TO.yellow("learned")))
 }
+
+/// What it means that a step says that.
+const LEARNED: &str =
+    "learned: measured when it last ran on this computer. Its code does not tell.";
 
 /// With a sign if it was not counted.
 fn rows(work: &Work) -> String {
@@ -414,11 +430,49 @@ fn rows(work: &Work) -> String {
     format!("{sign}{}", number(work.rows))
 }
 
+/// The steps of which it is clear already that a run would not start or not finish
+/// them.
+fn would_not_start(folder: &Path, found: &Preflight<'_>, runs: &dyn Fn(&str) -> bool) -> String {
+    let sign = TO.red("✗");
+    let mut text = String::new();
+    for (step, too_much) in found.too_much.iter().filter(|(step, _)| runs(step)) {
+        let TooMuch {
+            connection,
+            bytes,
+            limit,
+        } = too_much;
+        text += &format!(
+            "  {sign} {step} would not start: it reads about {}, and your limit for {connection} is {}.\n    Change the limit: {}\n",
+            TO.bold(size(*bytes)),
+            size(*limit as f64),
+            TO.yellow(plain(&command(&format!("connect {connection}"), folder)))
+        );
+    }
+    // Several steps can have the same mistake, for example in their data.
+    let mut mistakes: Vec<(&str, Vec<&str>)> = Vec::new();
+    for (step, work) in &found.steps {
+        let Err(Unknown::Broken(message)) = work else {
+            continue;
+        };
+        match mistakes.iter_mut().find(|(known, _)| known == message) {
+            Some((_, steps)) => steps.push(step),
+            None => mistakes.push((message, vec![step])),
+        }
+    }
+    for (message, steps) in mistakes {
+        let message = plain(&message).replace('\n', "\n    ");
+        text += &format!("  {sign} {}  {message}\n", steps.join(", "));
+    }
+    text
+}
+
 /// Which steps nobody can judge yet, and why.
 fn unknown(found: &Preflight<'_>) -> String {
     let mut reasons: BTreeMap<&Unknown, Vec<&str>> = BTreeMap::new();
     for (name, work) in &found.steps {
-        if let Err(reason) = work {
+        if let Err(reason) = work
+            && !matches!(reason, Unknown::Broken(_))
+        {
             reasons.entry(reason).or_default().push(name);
         }
     }
@@ -435,14 +489,24 @@ fn unknown(found: &Preflight<'_>) -> String {
                 "It runs a program, which does not tell.",
                 "They run programs, which do not tell.",
             ),
-            Unknown::Changed(grade) => pick(
-                &format!(
-                    "Its code, settings or packages changed since its last run, when it was {grade}."
-                ),
-                &format!(
-                    "Their code, settings or packages changed since their last run, when they were {grade}."
-                ),
-            ),
+            Unknown::Changed(what, grade) => {
+                let what = match what {
+                    What::Code => "code",
+                    What::Settings => "settings",
+                    What::Packages => "packages",
+                    What::Several => "code, settings or packages",
+                };
+                let grade = colour_of(*grade)(TO, grade.to_string());
+                let (start, end) = (pick("Its", "Their"), pick("it was", "they were"));
+                let last = pick("its", "their");
+                format!(
+                    "{} {grade}{}",
+                    TO.grey(format!(
+                        "{start} {what} changed since {last} last run, when {end}"
+                    )),
+                    TO.grey(".")
+                )
+            }
             Unknown::Web => pick(
                 "It reads data from the web, which is not looked up yet.",
                 "They read data from the web, which is not looked up yet.",
@@ -463,7 +527,7 @@ fn unknown(found: &Preflight<'_>) -> String {
                 "It needs a result that is not there yet.",
                 "They need results that are not there yet.",
             ),
-            Unknown::Broken(message) => plain(message),
+            Unknown::Broken(_) => continue,
         };
         lines.push((names.join(", "), why));
     }
@@ -499,7 +563,12 @@ fn unknown(found: &Preflight<'_>) -> String {
     let width = widths.filter(|width| *width <= WIDE).max().unwrap_or(0);
     let line = |(names, why): (String, String)| {
         let why = why.replace('\n', "\n    ");
-        format!("  {} {names:<width$}  {}\n", TO.yellow("?"), TO.grey(why))
+        // One that has colours already stays as it is.
+        let why = match console::strip_ansi_codes(&why) == why {
+            true => TO.grey(why).to_string(),
+            false => why,
+        };
+        format!("  {} {names:<width$}  {why}\n", TO.yellow("?"))
     };
     lines.into_iter().map(line).collect()
 }
@@ -516,7 +585,7 @@ fn who(names: &[&str], all: usize) -> String {
 }
 
 /// Nothing if everything would run, because the grade says that already.
-fn if_run_now(found: &Preflight<'_>, now: &Now<'_>) -> Option<String> {
+fn if_run_now(found: &Preflight<'_>, now: &Now<'_>, left: &Load<'_>) -> Option<String> {
     let all = found.steps.len();
     let names = found.steps.iter().map(|(name, _)| *name);
     let (runs, rest): (Vec<&str>, Vec<&str>) = names.partition(|name| now.runs.contains(name));
@@ -527,9 +596,11 @@ fn if_run_now(found: &Preflight<'_>, now: &Now<'_>) -> Option<String> {
         _ if rest.is_empty() => return None,
         [] => vec![TO.green("nothing to do").to_string()],
         runs => {
-            let left = found.load_of(&|step| now.runs.contains(step)).overall();
             let has = if runs.len() == 1 { "has" } else { "have" };
-            let grade = colour_of(left.grade)(TO, grade(left)).bold();
+            let grade = match (says_nothing(left), left.overall()) {
+                (true, _) => TO.yellow("not known yet".to_owned()).bold(),
+                (false, left) => colour_of(left.grade)(TO, grade(left)).bold(),
+            };
             vec![format!("{grade}  only {} {has} to run", who(runs, all))]
         }
     };
@@ -676,9 +747,7 @@ fn table(found: &Preflight<'_>, load: &Load<'_>) -> String {
     let learned = load.known.iter().filter_map(|(_, work)| work.learned);
     let learned: Vec<Learned> = learned.collect();
     if !learned.is_empty() {
-        let text_of =
-            "learned: measured when it last ran on this computer. Its code does not tell.";
-        text += &format!("  {}\n", TO.grey(text_of));
+        text += &format!("  {}\n", TO.grey(LEARNED));
     }
     if learned.contains(&Learned::Scaled) {
         let scaled =
@@ -706,7 +775,10 @@ fn axes(found: &Preflight<'_>, load: &Load<'_>) -> String {
             " of data"
         }
     );
-    if load.unknown > 0 {
+    let nothing = says_nothing(load);
+    if nothing {
+        data = count(load.unknown, "step");
+    } else if load.unknown > 0 {
         data = format!("{data}, and {} not known", count(load.unknown, "step"));
     }
     // Nobody sees what a program does by itself.
@@ -731,10 +803,18 @@ fn axes(found: &Preflight<'_>, load: &Load<'_>) -> String {
         ("money", load.money(), money),
     ];
     let worst = load.overall().grade;
-    let width = axes.iter().map(|(_, axis, _)| grade(*axis).len()).max();
-    let width = width.unwrap_or(0);
+    let cell = |name: &str, axis: Axis| match nothing && name == "work" {
+        true => "not known".to_owned(),
+        false => grade(axis),
+    };
+    let width = axes.iter().map(|(name, axis, _)| cell(name, *axis).len());
+    let width = width.max().unwrap_or(0);
     let lines = axes.into_iter().map(|(name, axis, why)| {
-        let space = " ".repeat(width - grade(axis).len());
+        let plain = cell(name, axis);
+        let space = " ".repeat(width - plain.len());
+        if nothing && name == "work" {
+            return format!("  {name:<9}  {}{space}  {why}", TO.yellow(plain));
+        }
         let text = colour_of(axis.grade)(TO, axis.grade.to_string());
         let at_least = match axis.complete {
             true => String::new(),

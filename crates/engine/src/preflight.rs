@@ -10,6 +10,7 @@ use crate::choice::Answer;
 use crate::command::Type;
 use crate::complexity::{self, Amount, Grade, Load, Work, longest_chain};
 use crate::files;
+use crate::problem::{Problem, line_at};
 use crate::project::{Input, Kind, Node, Project};
 use crate::recipe::{Recipes, format_of, is_remote};
 use crate::run::{Engine, Failure, JobInput, Source, Step};
@@ -30,8 +31,8 @@ pub enum Unknown {
     Python,
     /// Neither does a program.
     Program,
-    /// It was known, and this heavy. Its code, settings or packages changed.
-    Changed(Grade),
+    /// It was known, and this heavy, until something about the step changed.
+    Changed(What, Grade),
     /// It reads data from the web, and nobody has allowed to look there.
     Web,
     /// It reads a file outside the project, which needs the approval of D10.
@@ -42,8 +43,28 @@ pub enum Unknown {
     Silent,
     /// An input is a result that is not there yet, and its size is not known.
     Input,
-    /// Its SQL does not work, or its data cannot be read.
+    /// Its SQL does not work, or its data cannot be read. With the file and line, if
+    /// that is known.
     Broken(String),
+}
+
+/// What changed about a program since its last run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum What {
+    Code,
+    Settings,
+    Packages,
+    /// Something else, or several of them.
+    Several,
+}
+
+/// A step that would not start, because its database would read too much.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TooMuch<'a> {
+    pub connection: &'a str,
+    pub bytes: f64,
+    /// What the user allows for each step, in bytes.
+    pub limit: u64,
 }
 
 /// How much every step of a project has to do, from the start.
@@ -51,6 +72,8 @@ pub struct Preflight<'a> {
     project: &'a Project,
     /// Each step with its work, in run order.
     pub steps: Vec<(&'a str, Result<Work, Unknown>)>,
+    /// The steps that would not start.
+    pub too_much: BTreeMap<&'a str, TooMuch<'a>>,
 }
 
 /// What is known from earlier runs. Looking it up needs the approval of D10.
@@ -91,9 +114,9 @@ pub fn look<'a>(
     // Those that the engine is asked about, and whose they are.
     let mut asked: Vec<(&str, Step)> = Vec::new();
     let mut unknown: BTreeMap<&str, Unknown> = BTreeMap::new();
-    let mut remote = match approved {
+    let (mut remote, too_much) = match approved {
         Some(_) => remote::look(project, stop),
-        None => BTreeMap::new(),
+        None => Default::default(),
     };
     for node in steps.clone() {
         if matches!(node.kind, Kind::Remote(_)) {
@@ -145,13 +168,13 @@ pub fn look<'a>(
                     known.insert(name, work);
                 }
             }
-            Err(Failure { message, .. }) => {
+            Err(failure) => {
                 let needs_unknown = step.inputs.iter().any(|input| {
                     matches!(&input.source, Source::Step(step) if unknown.contains_key(&step[..]))
                 });
                 let reason = match needs_unknown {
                     true => Unknown::Input,
-                    false => Unknown::Broken(message),
+                    false => Unknown::Broken(placed(project, name, failure)),
                 };
                 unknown.insert(name, reason);
             }
@@ -176,6 +199,25 @@ pub fn look<'a>(
     Preflight {
         project,
         steps: steps.collect(),
+        too_much,
+    }
+}
+
+/// The message about a mistake, with the file and the line if they are known.
+fn placed(project: &Project, node: &str, failure: Failure) -> String {
+    let step = failure.step.as_deref().unwrap_or(node);
+    let found = project.nodes.iter().find(|node| node.name == step);
+    let code = found.and_then(|node| match &node.kind {
+        Kind::Sql { path, .. } => Some((path, &project.code.get(step)?.text)),
+        Kind::Remote(remote) => Some((&remote.path, &project.remote_code.get(step)?.text)),
+        _ => None,
+    });
+    match (code, failure.offset) {
+        (Some((path, code)), Some(offset)) => {
+            let line = line_at(code, offset);
+            Problem::new(path, line, failure.message).to_string()
+        }
+        _ => failure.message,
     }
 }
 

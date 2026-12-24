@@ -416,6 +416,45 @@ fn an_answer_is_kept_for_as_long_as_the_step_says() {
     assert_eq!(server.ran().len(), 1);
 }
 
+/// The server says it would read 1,000 rows with 8 bytes each.
+#[test]
+fn preflight_says_that_a_step_would_not_start() {
+    let server = Server::start("SELECT 5::INTEGER AS n");
+    let demo = demo(&server);
+    approve(&demo);
+    let preflight = || cakrawala(&demo, &["preflight"], "", false).output;
+    assert!(!preflight().contains('✗'), "{}", preflight());
+    let limits = |read| Limits {
+        read,
+        ..Limits::default()
+    };
+    server.sign_in(&demo, limits(4_000));
+    approve(&demo);
+    let text = preflight();
+    let expected = "\n  ✗ sales would not start: it reads about 8 kB, and your limit for shop is 4 kB.\n    \
+                    Change the limit: cakrawala connect shop\n";
+    assert!(text.contains(expected), "{text}");
+    // It is right about that.
+    let ended = run(&demo);
+    assert_eq!(ended.code, Some(1));
+    assert!(
+        ended.errors.contains("your limit is 4 kB"),
+        "{}",
+        ended.errors
+    );
+
+    // With `LIMIT`, nobody knows how much of that it really reads.
+    demo.write("sales.sql", "SELECT n FROM orders LIMIT 3");
+    assert!(!preflight().contains('✗'), "{}", preflight());
+    // A mistake has its place.
+    demo.write("best.sql", "SELECT max(n) AS n\nFROM sales\nWHERE m > 1");
+    server.sign_in(&demo, Limits::default());
+    approve(&demo);
+    let ended = run(&demo);
+    assert_eq!(ended.code, Some(1));
+    assert!(ended.errors.contains("best.sql:3"), "{}", ended.errors);
+}
+
 #[test]
 fn nothing_is_asked_before_the_user_agrees() {
     let server = Server::start("SELECT 1::INTEGER AS n");
