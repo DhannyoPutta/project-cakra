@@ -104,8 +104,7 @@ pub fn permissions(project: &Project) -> io::Result<Vec<Asked>> {
 fn hidden_file(project: &Project, path: &str) -> io::Result<Vec<Permission>> {
     let mut found = hidden(&project.folder, path)?;
     // A branch has a copy of what a link leads to, and only the project has the link.
-    let is_copy = project.folder != project.data_folder;
-    if is_copy && project.data_folder.join(path).exists() {
+    if project.is_branch() && project.data_folder.join(path).exists() {
         let name = |found: &Permission| match found {
             Permission::Hidden { written, .. } => Some(written.clone()),
             _ => None,

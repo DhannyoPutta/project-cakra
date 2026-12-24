@@ -618,8 +618,9 @@ impl<'a> Run<'a> {
     /// that has them.
     fn install(&self, python: &Python) -> Result<PathBuf, Failure> {
         let group = python.packages.as_deref();
+        let from = &self.project.folder;
         let packages = self.data.packages(&python.packages)?;
-        if python::packages(self.project, group, self.stop)? != *packages {
+        if python::packages(self.project, from, group, self.stop)? != *packages {
             return Err(Failure::new(
                 "the Python packages changed since the run started",
             ));
@@ -631,7 +632,7 @@ impl<'a> Run<'a> {
             .store
             .packages(&packages.id())
             .map_err(|error| format!("could not write to `.cakrawala`: {error}"))?;
-        packages.install(self.project, group, &place, self.stop)
+        packages.install(self.project, from, group, &place, self.stop)
     }
 
     /// Writes down what a Python step gets, and returns the arguments that make

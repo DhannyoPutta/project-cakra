@@ -69,6 +69,11 @@ pub struct Project {
 }
 
 impl Project {
+    /// Whether its steps are a copy of those of another project.
+    pub(crate) fn is_branch(&self) -> bool {
+        self.folder != self.data_folder
+    }
+
     /// The steps whose query takes this one along, as far as that is clear
     /// without looking at the data. For a run, ask `Data::runs_inside`.
     pub fn runs_inside(&self, node: &str) -> &[String] {

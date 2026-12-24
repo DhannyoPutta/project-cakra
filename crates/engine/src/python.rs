@@ -22,6 +22,14 @@ pub(crate) const RUNNER: &str = include_str!("step.py");
 
 pub(crate) const PROJECT_FILE: &str = "pyproject.toml";
 pub(crate) const LOCK_FILE: &str = "uv.lock";
+/// Files that `uv` looks for by itself.
+pub(crate) const FOR_PYTHON: &[&str] = &[
+    PROJECT_FILE,
+    LOCK_FILE,
+    "uv.toml",
+    ".python-version",
+    ".python-versions",
+];
 
 /// The oldest Python that understands `RUNNER`.
 const OLDEST: (u32, u32) = (3, 10);
@@ -57,13 +65,15 @@ pub(crate) struct Packages {
     python: PathBuf,
 }
 
-/// What `group` contains, together with the packages that every step gets.
+/// What `group` contains, together with the packages that every step gets. The files
+/// about them are in `from`, which is the folder of the steps or a copy of it.
 pub(crate) fn packages(
     project: &Project,
+    from: &Path,
     group: Option<&str>,
     stop: &AtomicBool,
 ) -> Result<Packages, Failure> {
-    let copy = uv_files::copy(&project.folder)?;
+    let copy = uv_files::copy(from)?;
     let folder = copy.path();
     // `locked` refuses a lock file that no longer fits `pyproject.toml`.
     let mut export =
@@ -118,10 +128,11 @@ impl Packages {
     }
 
     /// Installs them in `to`, or checks that they are there, and returns the
-    /// Python program inside.
+    /// Python program inside. `from` is as in `packages`.
     pub fn install(
         &self,
         project: &Project,
+        from: &Path,
         group: Option<&str>,
         to: &Path,
         stop: &AtomicBool,
@@ -150,7 +161,7 @@ impl Packages {
         sync.extend(in_group(group));
         let place = std::path::absolute(to).map_err(|error| error.to_string())?;
         let place = [("UV_PROJECT_ENVIRONMENT", place.into())];
-        let copy = uv_files::copy(&project.folder)?;
+        let copy = uv_files::copy(from)?;
         uv(project, copy.path(), &sync, &place, stop).map_err(|failure| {
             failure.told(|message| needs_building(message).unwrap_or_else(|| message.to_owned()))
         })?;

@@ -22,7 +22,7 @@ use crate::ledger::Ledger;
 use crate::manifest::FILE;
 use crate::problem::Problem;
 use crate::project::{self, Kind, Project, Reuse};
-use crate::python::{LOCK_FILE, PROJECT_FILE};
+use crate::python::FOR_PYTHON;
 use crate::recipe::{self, Data};
 use crate::store::{self, ROOT, Store, if_exists, refuse_link};
 
@@ -34,15 +34,6 @@ const MARK: &str = "branch.json";
 
 /// Windows does not like long paths, and the steps come after the name.
 const LONGEST_NAME: usize = 40;
-
-/// Files that `uv` looks for by itself.
-const FOR_PYTHON: &[&str] = &[
-    PROJECT_FILE,
-    LOCK_FILE,
-    "uv.toml",
-    ".python-version",
-    ".python-versions",
-];
 
 /// What `MARK` contains.
 #[derive(Serialize, Deserialize)]
@@ -68,7 +59,7 @@ impl Branch {
         name: &str,
     ) -> Result<Self, String> {
         check_name(name)?;
-        if project.folder != project.data_folder {
+        if project.is_branch() {
             return Err("a branch cannot have branches of its own".to_owned());
         }
         let problem = |error: io::Error| format!("could not make the branch `{name}`: {error}");

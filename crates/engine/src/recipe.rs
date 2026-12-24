@@ -181,7 +181,8 @@ impl Data {
             {
                 let group = &python.packages;
                 packages.entry(group.clone()).or_insert_with(|| {
-                    let found = python::packages(project, group.as_deref(), stop);
+                    let from = &project.folder;
+                    let found = python::packages(project, from, group.as_deref(), stop);
                     found.map_err(|failure| failure.message)
                 });
             }
@@ -525,15 +526,20 @@ pub(crate) fn command_files(
 
 /// The same without the hashes. A path can come twice.
 pub(crate) fn named_files(folder: &Path, command: &Command) -> impl Iterator<Item = String> {
-    let named = command.with_settings().flat_map(|argument| {
-        let value = argument.split_once('=').map(|(_, value)| value.to_owned());
-        [Some(argument), value].into_iter().flatten()
-    });
+    let named = words(command);
     let named =
         named.filter(move |path| Path::new(path).is_relative() && folder.join(path).is_file());
     named
         .chain(command.python.iter().map(|python| python.code.clone()))
         .chain(command.uses.iter().cloned())
+}
+
+/// Everything in the arguments that can be a path: each of them, and what is after a `=`.
+pub(crate) fn words(command: &Command) -> impl Iterator<Item = String> {
+    command.with_settings().flat_map(|argument| {
+        let value = argument.split_once('=').map(|(_, value)| value.to_owned());
+        [Some(argument), value].into_iter().flatten()
+    })
 }
 
 /// Adds what each input contains.
