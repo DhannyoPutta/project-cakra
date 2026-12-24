@@ -13,7 +13,7 @@ use cakrawala_engine::preflight::{self as weighing, Unknown};
 use cakrawala_engine::project::{Project, command};
 use cakrawala_engine::proposal::compare::{Compared, Counts, Nearly, Table};
 use cakrawala_engine::proposal::{
-    self, End, Merged, NotCompared, Price, Proposal, Refused, Results, Since,
+    self, Against, End, Merged, NotCompared, Price, Proposal, Refused, Results, Since,
 };
 use cakrawala_engine::store::Store;
 use console::{Alignment, measure_text_width, pad_str};
@@ -186,7 +186,7 @@ pub fn show(folder: &Path, own: &Project, name: &str) -> Result<String, String> 
     let mut text = format!("{}: {}  {made}\n\n", plain(&own.name), TO.bold(name));
     let (before, now) = proposal.prices();
     text += &prices(before, now, "with this");
-    text += &format!("\n{}", of_steps(&proposal, own, &steps));
+    text += &format!("\n{}", of_steps(&proposal, &against, own, &steps));
     text += &of_results(proposal.results());
     text += &of_since(&since);
     if let Ok((merged, _)) = &whole {
@@ -519,7 +519,12 @@ fn prices(before: &Price, now: &Price, title: &str) -> String {
 }
 
 /// The steps that change, and those that get something else because of that.
-fn of_steps(proposal: &Proposal, own: &Project, changed: &[String]) -> String {
+fn of_steps(
+    proposal: &Proposal,
+    against: &Against<'_>,
+    own: &Project,
+    changed: &[String],
+) -> String {
     let (before, now) = proposal.prices();
     let weight = |price: &Price, step: &str| {
         price.steps.get(step).map(|weight| match weight {
@@ -541,11 +546,11 @@ fn of_steps(proposal: &Proposal, own: &Project, changed: &[String]) -> String {
     let rows = steps.map(|step| {
         let is_own = own.nodes.iter().any(|node| &node.name == step);
         let (before, now) = (weight(before, step), weight(now, step));
-        let word = match (changed.contains(step), is_own, &now) {
+        let word = match (changed.contains(step), is_own, against.keeps(step)) {
             (false, ..) => "same code".to_owned(),
             (true, false, _) => TO.yellow("new").to_string(),
-            (true, true, None) => TO.yellow("gone").to_string(),
-            (true, true, _) => "changed".to_owned(),
+            (true, true, false) => TO.yellow("gone").to_string(),
+            (true, true, true) => "changed".to_owned(),
         };
         let weights = match (before, now) {
             (Some(before), Some(now)) if before == now => now,
@@ -682,6 +687,7 @@ fn not_compared(end: &str, why: &NotCompared) -> String {
     match why {
         NotCompared::New => "new, so there is nothing to compare".to_owned(),
         NotCompared::Gone => "gone with this".to_owned(),
+        NotCompared::Data => "is a data file now, so it was not compared".to_owned(),
         NotCompared::NoResult => {
             "cannot be compared, because it did not run in your project as that is now".to_owned()
         }

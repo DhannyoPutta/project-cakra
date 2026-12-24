@@ -392,6 +392,11 @@ impl Against<'_> {
         steps
     }
 
+    /// Whether the project would have this step.
+    pub fn keeps(&self, step: &str) -> bool {
+        self.there.nodes.iter().any(|node| node.name == step)
+    }
+
     /// What happened to the project since this was proposed. What was compared did not have
     /// that yet.
     pub fn since(&self) -> Since {

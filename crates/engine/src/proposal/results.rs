@@ -55,6 +55,8 @@ pub enum NotCompared {
     New,
     /// Only the project has it.
     Gone,
+    /// It is a data file in the branch, and those are not compared.
+    Data,
     /// The project has no result that fits its files now.
     NoResult,
     /// The step did not run in the branch.
@@ -90,9 +92,12 @@ impl Known<'_> {
     }
 
     fn steps(&self) -> impl Iterator<Item = &Node> {
-        let nodes = self.project.nodes.iter();
-        nodes.filter(|node| !matches!(node.kind, Kind::Data(_)))
+        self.project.nodes.iter().filter(is_step)
     }
+}
+
+fn is_step(node: &&Node) -> bool {
+    !matches!(node.kind, Kind::Data(_))
 }
 
 /// Compares what is there. Nothing runs for it.
@@ -105,7 +110,7 @@ pub(crate) fn find(
     let mut results = Results::default();
     for node in there.steps() {
         let step = &node.name;
-        let before = feeds::find(own.project, step);
+        let before = feeds::find(own.project, step).filter(is_step);
         let is_end = there.ends_with(step) || before.is_some() && own.ends_with(step);
         match before {
             None if is_end => results.ends.push(without(step, NotCompared::New)),
@@ -121,11 +126,20 @@ pub(crate) fn find(
             _ => {}
         }
     }
-    let gone = own.steps().filter(|node| {
-        own.ends_with(&node.name) && feeds::find(there.project, &node.name).is_none()
-    });
-    let gone = gone.map(|node| without(&node.name, NotCompared::Gone));
-    results.ends.extend(gone);
+    for node in own.steps() {
+        let step = &node.name;
+        let why = match feeds::find(there.project, step) {
+            None => NotCompared::Gone,
+            Some(node) if !is_step(&node) => NotCompared::Data,
+            Some(_) => continue,
+        };
+        let is_data = why == NotCompared::Data;
+        if own.ends_with(step) || is_data && there.ends_with(step) {
+            results.ends.push(without(step, why));
+        } else if is_data {
+            results.between.push(step.clone());
+        }
+    }
     Ok(results)
 }
 

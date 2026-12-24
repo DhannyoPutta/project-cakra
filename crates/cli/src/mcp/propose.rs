@@ -141,6 +141,7 @@ fn not_compared(why: &NotCompared) -> String {
     match why {
         NotCompared::New => "the project does not have this step".to_owned(),
         NotCompared::Gone => "the branch does not have this step any more".to_owned(),
+        NotCompared::Data => "it is a data file in the branch".to_owned(),
         NotCompared::NoResult => {
             "the project has no result of it for its files as they are now; only the user can run that".to_owned()
         }

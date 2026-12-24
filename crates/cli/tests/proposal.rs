@@ -469,6 +469,40 @@ fn a_result_that_is_gone_is_said() {
     assert!(list.contains("results not compared"), "{list}");
 }
 
+/// It is not gone, and nobody compared it.
+#[test]
+fn a_step_that_became_a_data_file_is_said() {
+    let demo = demo();
+    demo.write("data/fake.csv", "zone,trips\nzone 1,1\n");
+    let fake = PROJECT.replace(
+        "code = \"nodes/by_zone.sql\"\ninputs = [\"long_trips\"]",
+        "data = \"data/fake.csv\"",
+    );
+    assert_ne!(fake, PROJECT);
+    let mut client = Client::start(&demo, NEWEST);
+    client.done("start_branch", json!({"name": "faster"}));
+    write(&mut client, "cakrawala.toml", &fake);
+    let answer = propose(&mut client);
+    let data = "it is a data file in the branch";
+    assert_eq!(
+        answer["results"],
+        json!([{"step": "by_zone", "not_compared": data}])
+    );
+    let screen = shown(&demo);
+    let expected = "  by_zone  is a data file now, so it was not compared\n";
+    assert!(screen.contains(expected), "{screen}");
+    assert!(screen.contains("  by_zone  changed  "), "{screen}");
+    assert!(!screen.contains("gone"), "{screen}");
+
+    // Data that comes from another file was never a step.
+    let moved = PROJECT.replace("data/trips.csv", "data/fake.csv");
+    write(&mut client, "cakrawala.toml", &moved);
+    propose(&mut client);
+    let screen = shown(&demo);
+    assert!(screen.contains("  trips    changed"), "{screen}");
+    assert!(!screen.contains("gone"), "{screen}");
+}
+
 /// A long text could otherwise fill up its line, so that the rest looks like one of ours.
 #[test]
 fn a_long_reason_has_a_mark_before_each_line() {
