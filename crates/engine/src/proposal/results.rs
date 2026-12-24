@@ -336,21 +336,29 @@ fn varies(project: &Project, step: &str) -> bool {
 /// Whether the order of the rows counts for a step: it asks for one, or gets it from a step
 /// before it. Of a program nobody knows that.
 fn has_order(project: &Project, step: &str) -> bool {
-    let Some(node) = feeds::find(project, step) else {
-        return false;
-    };
-    match &node.kind {
-        Kind::Sql { .. } => project.code.get(step).is_some_and(|code| {
-            let mut inputs = node.inputs.iter();
-            code.has_order
-                || inputs.any(|input| {
-                    code.passes_order.contains(&input.name) && has_order(project, &input.node)
-                })
-        }),
-        Kind::Remote(_) => query::has_order(project, node),
-        Kind::Command(_) => true,
-        Kind::Data(_) => false,
+    let mut open = vec![step];
+    let mut seen = BTreeSet::new();
+    while let Some(step) = open.pop() {
+        // There can be many ways to the same one.
+        let Some(node) = feeds::find(project, step).filter(|_| seen.insert(step)) else {
+            continue;
+        };
+        let has_order = match &node.kind {
+            Kind::Sql { .. } => project.code.get(step).is_some_and(|code| {
+                let inputs = node.inputs.iter();
+                let inputs = inputs.filter(|input| code.passes_order.contains(&input.name));
+                open.extend(inputs.map(|input| &input.node[..]));
+                code.has_order
+            }),
+            Kind::Remote(_) => query::has_order(project, node),
+            Kind::Command(_) => true,
+            Kind::Data(_) => false,
+        };
+        if has_order {
+            return true;
+        }
     }
+    false
 }
 
 fn columns(own: &Known<'_>, there: &Known<'_>, step: &str) -> Option<OtherColumns> {

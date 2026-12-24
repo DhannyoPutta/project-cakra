@@ -1,6 +1,7 @@
 //! Makes one query out of a step and the steps it reads, because they run in
 //! the database as one.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 use crate::manifest::{Kind, Node};
@@ -125,16 +126,27 @@ fn has_word(sql: &str, word: &str) -> bool {
 /// the order of a step that does. What makes groups or takes rows together cannot.
 pub(crate) fn has_order(project: &Project, node: &Node) -> bool {
     const TOGETHER: &[&str] = &["group", "distinct", "union", "intersect", "except"];
-    let Some(code) = project.remote_code.get(&node.name) else {
-        return false;
-    };
-    let has = |word: &&str| has_word(&code.text, word);
-    let inputs = node.inputs.iter().filter_map(|input| {
-        let mut nodes = project.nodes.iter();
-        nodes.find(|node| node.name == input.node)
-    });
-    has(&"order")
-        || !TOGETHER.iter().any(has) && inputs.into_iter().any(|node| has_order(project, node))
+    let mut open = vec![&node.name];
+    let mut seen = BTreeSet::new();
+    while let Some(name) = open.pop() {
+        // There can be many ways to the same one.
+        let Some(code) = project.remote_code.get(name).filter(|_| seen.insert(name)) else {
+            continue;
+        };
+        let has = |word: &&str| has_word(&code.text, word);
+        if has(&"order") {
+            return true;
+        }
+        let node = project.nodes.iter().find(|node| node.name == *name);
+        let inputs = node.filter(|_| !TOGETHER.iter().any(has));
+        open.extend(
+            inputs
+                .into_iter()
+                .flat_map(|node| &node.inputs)
+                .map(|input| &input.node),
+        );
+    }
+    false
 }
 
 /// Every step whose SQL is a part of this one, with itself.
