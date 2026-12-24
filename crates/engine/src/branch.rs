@@ -155,7 +155,10 @@ impl Branch {
         let draft = store.draft().map_err(problem)?;
         let old = draft.file("branch");
         fs::rename(&branch.folder, &old).map_err(problem)?;
-        store::remove(&old).map_err(problem)
+        // It is gone from here on. What cannot be deleted now, for example because it is
+        // open on Windows, stays in `drafts` until someone clears the project.
+        let _ = store::remove(&old);
+        Ok(())
     }
 
     fn at(project_folder: &Path, name: &str) -> io::Result<Self> {

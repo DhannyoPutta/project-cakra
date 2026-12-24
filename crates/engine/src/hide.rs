@@ -8,7 +8,8 @@ use base64::prelude::BASE64_STANDARD;
 /// What stands there instead.
 const HIDDEN: &[u8] = b"***";
 /// A shorter password is left where it stands without its user. It would be found
-/// inside ordinary words, and those would then tell what it is.
+/// inside ordinary words, and those would then tell what it is. The same goes for a user
+/// without a password.
 const SHORTEST: usize = 4;
 /// How much of a file to have in memory at once.
 const PIECE: usize = 64 * 1024;
@@ -126,23 +127,28 @@ fn secrets_in(address: &[u8]) -> Vec<Vec<u8>> {
         return Vec::new();
     };
     let user = &rest[..end];
-    if user.is_empty() {
+    let colon = user.iter().position(|byte| *byte == b':');
+    let (name, password) = match colon {
+        Some(at) => (&user[..at], &user[at + 1..]),
+        None => (user, &[][..]),
+    };
+    let is_long = |secret: &[u8]| decoded(secret).len() >= SHORTEST;
+    let mut secrets = vec![address];
+    if !password.is_empty() {
+        secrets.push(user);
+        secrets.extend(is_long(password).then_some(password));
+    } else if is_long(name) {
+        // It can be a key, and then it is as secret as a password.
+        secrets.push(name);
+    } else if name.is_empty() {
         return Vec::new();
     }
-    let colon = user.iter().position(|byte| *byte == b':');
-    let password = colon.map(|at| &user[at + 1..]);
-    let password = password.filter(|password| password.len() >= SHORTEST);
-    let secrets = [Some(address), Some(user), password];
     let mut all: Vec<Vec<u8>> = secrets
         .into_iter()
-        .flatten()
         .flat_map(|secret| [secret.to_vec(), decoded(secret)])
         .collect();
     // This is how a program sends it to the proxy, and some print that.
-    let mut sent = decoded(user);
-    if colon.is_none() {
-        sent.push(b':');
-    }
+    let sent = [decoded(name), b":".to_vec(), decoded(password)].concat();
     all.push(BASE64_STANDARD.encode(sent).into_bytes());
     all
 }
@@ -208,13 +214,26 @@ mod tests {
             assert_eq!(without(text, proxy), text);
         }
         // Also without the start of an address, or with only a key.
-        for proxy in ["key-1234@proxy.example", "http://key-1234@proxy.example"] {
+        for proxy in [
+            "key-1234@proxy.example",
+            "http://key-1234@proxy.example",
+            "http://key-1234:@proxy.example",
+        ] {
             let shown = without("sent key-1234 there", proxy);
             assert_eq!(shown, "sent *** there");
         }
         // The password alone is too short, but not together with its user.
         let shown = without("a tab: me:tab", "http://me:tab@proxy");
         assert_eq!(shown, "a tab: ***");
+    }
+
+    /// It would be found inside ordinary words.
+    #[test]
+    fn a_short_name_without_a_password_stays() {
+        for proxy in ["http://me@proxy", "http://me:@proxy", "http://%6de@proxy"] {
+            let shown = without(&format!("the name me: at {proxy}/"), proxy);
+            assert_eq!(shown, "the name me: at ***/", "{proxy}");
+        }
     }
 
     /// `curl -v` prints this.

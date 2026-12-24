@@ -520,6 +520,45 @@ fn a_deleted_branch_is_gone_and_nothing_else_is() {
     start(&demo, "faster");
 }
 
+/// On Windows, another program can have one of its files open. Here, a disk that is put
+/// into the branch cannot be deleted either. That needs a process of its own, where the
+/// user may do so.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_branch_that_is_not_deleted_completely_is_gone_all_the_same() {
+    let demo = demo();
+    let branch = start(&demo, "faster");
+    fs::create_dir(branch.folder().join("disk")).expect("create");
+    let mut deleting = std::process::Command::new("unshare");
+    let deleting = deleting
+        .args(["--user", "--map-root-user", "--mount", "sh", "-c"])
+        .arg("mount -t tmpfs none \"$PLACE/disk\" && exec \"$0\" deleter --exact --ignored --nocapture")
+        .arg(std::env::current_exe().expect("this program"))
+        .env("PLACE", branch.folder())
+        .env("PROJECT", demo.folder.path())
+        .output()
+        .expect("start");
+    let said = String::from_utf8_lossy(&deleting.stdout);
+    assert!(said.contains("deleted: Ok(())"), "{deleting:?}");
+    assert!(!branch.folder().exists());
+    // Whatever is left goes away with the next `clear`.
+    let drafts = demo.folder.path().join(".cakrawala/drafts");
+    assert_eq!(fs::read_dir(&drafts).expect("folder").count(), 1);
+    clear(&demo);
+    assert_eq!(fs::read_dir(&drafts).expect("folder").count(), 0);
+}
+
+/// Not a test of its own. The one before starts it as another program.
+#[test]
+#[ignore = "another test starts it"]
+fn deleter() {
+    let Some(project) = std::env::var_os("PROJECT") else {
+        return;
+    };
+    let deleted = Branch::delete(Path::new(&project), "faster");
+    println!("deleted: {deleted:?}");
+}
+
 /// The advice for one that this version cannot open is to delete it.
 #[test]
 fn a_branch_of_another_version_can_be_deleted() {
