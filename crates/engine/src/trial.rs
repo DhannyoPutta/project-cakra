@@ -61,6 +61,8 @@ pub struct Try {
     /// How much work it was, as bytes that take as long to go through. `None` if it was
     /// stopped, because it took too long.
     pub weight: Option<f64>,
+    /// The same, but until the stop if it was stopped.
+    seen: f64,
     /// Whether it did nothing for most of the time.
     waited: bool,
 }
@@ -82,6 +84,8 @@ pub enum Doubt {
     Waited,
     /// Too few of the runs came to an end in time.
     TooSlow,
+    /// One of the runs was stopped, and nobody knows how much work was left.
+    Stopped,
     /// It worked about as long on many rows as on few.
     Alike,
 }
@@ -223,13 +227,13 @@ impl<'a> Trial<'a> {
             let starting = one.starting.unwrap_or_default();
             Some(one.processor?.saturating_sub(starting))
         });
+        let seen = preflight::weight(&measured, command.python.is_some());
         let waited = took.saturating_sub(worked.unwrap_or(took)) > took / 2;
         Ok(Try {
             rows,
             took: if took_too_long { MOST } else { took },
-            weight: one
-                .filter(|_| !took_too_long)
-                .map(|_| preflight::weight(&measured, command.python.is_some())),
+            weight: one.filter(|_| !took_too_long).map(|_| seen),
+            seen,
             waited: waited && took > Duration::from_secs(1),
         })
     }
@@ -273,9 +277,12 @@ fn estimate(tries: &[Try], all: u64) -> Estimate {
         .iter()
         .max_by_key(|one| one.rows)
         .is_some_and(|one| one.waited);
+    let cut_off = || tries.iter().filter(|one| one.weight.is_none());
+    // More rows are at least as much work as fewer.
+    let least = cut_off().map(|one| one.seen).fold(0.0, f64::max);
     let is = |weight: f64, growth, at_least: Option<Doubt>| Estimate {
         amount: Amount {
-            extra: weight,
+            extra: weight.max(least),
             ..Amount::default()
         },
         growth,
@@ -301,6 +308,7 @@ fn estimate(tries: &[Try], all: u64) -> Estimate {
     let (Some(power), [.., (fewer, less), _]) = (power, &known[..]) else {
         let doubt = match known.len() < POINTS {
             true => Doubt::TooSlow,
+            false if least > 0.0 => Doubt::Stopped,
             false => Doubt::Alike,
         };
         return is(weight, None, Some(doubt));
@@ -311,8 +319,11 @@ fn estimate(tries: &[Try], all: u64) -> Estimate {
     };
     // less = same + a * fewer^power, and weight = same + a * rows^power
     let per = (weight - less) / (rows.powf(power) - fewer.powf(power));
-    let more = per * (all.powf(power) - rows.powf(power));
-    is(weight + more, growth, None)
+    let on = |many: f64| weight + per * (many.powf(power) - rows.powf(power));
+    // Then something changes between the rows of the others and these.
+    let is_wrong = cut_off().any(|one| on(one.rows as f64) < one.seen);
+    let doubt = cut_off().next().map(|_| Doubt::Stopped);
+    is(on(all), growth.filter(|_| !is_wrong), doubt)
 }
 
 /// The power of the rows that the work grows with, from the last three runs.
@@ -349,7 +360,16 @@ mod tests {
             rows,
             took: Duration::from_secs_f64(weight / 1e9),
             weight: Some(weight),
+            seen: weight,
             waited: false,
+        }
+    }
+
+    /// One that was stopped after a minute.
+    fn stopped(rows: u64) -> Try {
+        Try {
+            weight: None,
+            ..one(rows, 60e9)
         }
     }
 
@@ -361,7 +381,7 @@ mod tests {
             let weight = same + per * (rows as f64).powf(power);
             let mut one = one(rows, weight);
             if one.took >= MOST {
-                (one.took, one.weight) = (MOST, None);
+                one = stopped(rows);
             }
             tries.push(one);
         }
@@ -415,6 +435,32 @@ mod tests {
         assert_eq!(rows(tries(1_000_000, 0.0, 1e7, 1.0)), [1_000, 250, 62]);
         // Never quick enough, and it ends all the same.
         assert_eq!(rows(tries(1_000_000, 1e12, 1.0, 1.0)), [1_000, 250, 62, 15]);
+    }
+
+    /// What was stopped worked for a minute, whatever the others say.
+    #[test]
+    fn a_run_that_was_stopped_is_the_least_that_all_rows_need() {
+        // Up to 1,000 rows it is quick, and then something changes.
+        let runs = [
+            one(1_000, 7e8),
+            stopped(4_000),
+            one(250, 2.5e8),
+            one(62, 1.1e8),
+        ];
+        let found = estimate(&runs, 5_000);
+        assert_eq!(found.growth, None);
+        assert_eq!(found.at_least, Some(Doubt::Stopped));
+        assert_eq!(found.amount.weight(), 60e9);
+        // Nothing came to an end.
+        let found = estimate(&[1_000, 250, 62, 15].map(stopped), 5_000);
+        assert_eq!(found.at_least, Some(Doubt::TooSlow));
+        assert_eq!(found.amount.weight(), 60e9);
+        // The others say more, and how it grows.
+        let all = 1_000_000;
+        let found = estimate(&tries(all, 0.0, 200.0, 3.0), all);
+        assert_eq!(found.growth.map(|growth| growth.power), Some(3));
+        assert_eq!(found.at_least, Some(Doubt::Stopped));
+        assert!(found.amount.weight() > 1.9e20);
     }
 
     #[test]
