@@ -114,7 +114,18 @@ SQL cannot use `current_setting` or `SHOW`. The security review of step 1.7c use
 
 The same leak works between two web addresses. One of them can be a server that only the user's computer can reach, such as one inside a company, and the other a stranger's. Looking at the addresses is not enough to tell, because DuckDB follows redirects.
 
-Known limits: approving a project with commands or Python means trusting it fully, because those run as the user until there is a sandbox (step 2.8). Changes that arrive later, for example through `git pull`, are not asked about again.
+Changed on 24 December 2026:
+
+- **You are asked again if the project wants something new**: another program, web server, server for Python packages, database, place outside the project, hidden file or word in `allow`. The question shows only what is new. What was approved is remembered as it was shown.
+- With the sandbox (D28), a changed program needs no new yes, because it can reach only what was approved. Without one, each new program is asked about. A yes that was given before this rule is asked for once more there.
+- **A web address next to any program is always shown.** A program counts as something that reads from this computer, because it can read more than it says.
+- **Servers for Python packages are shown**, except PyPI, because `uv` asks them outside the sandbox.
+- Without a sandbox, a changed setting in the arguments of a program is asked about too.
+- On Windows, paths on other computers, such as `//server/share`, are refused by their text. Windows logs in there as soon as anybody looks.
+- An argument cannot contain the place of the project or a path into `.cakrawala`, so that a program does not read files of it that nobody checked. In a web address, the same words mean something else and are fine. A project in a very short place such as `/opt` can meet this rule by chance.
+- Files with hidden names, such as `.env`, are named in the question.
+
+Known limits: a program that may use the network can send what it reads to any server. Where there is no sandbox, approving a project means trusting it fully.
 
 ### D11. Linux pipes with a UI: what that means (23 December 2026)
 - **Any command or program can be a step**, including Bash and PowerShell scripts. Python is one case of this, not a separate design. So is a compiled program in any language: what counts is what goes in, what comes out and whether it ended without an error (the owner's words, 23 December 2026). The content of the program file is part of what decides whether a step runs again.
@@ -159,7 +170,7 @@ inputs = { counts = "trim.report" }
 - A command starts in the project folder. An exit code other than 0 fails the step, and the message shows its last lines of output.
 - `after = ["backup"]` waits for a step without using its result.
 - When a step ends or is stopped, everything it started is ended too.
-- A command gets a fixed list of environment variables, such as `PATH` and `HOME`. Other variables, such as access tokens, do not reach it, and there is no way yet to ask for one. A password inside a proxy address does, because downloads need it.
+- A command gets a fixed list of environment variables, such as `PATH` and `HOME`. Other variables, such as access tokens, do not reach it, and there is no way yet to ask for one. The address of a proxy, which can have a password in it, reaches only steps that may use the network (D28).
 - A command cannot read a web address directly. A step that runs `curl` can download it.
 
 **Reuse**
@@ -474,3 +485,156 @@ The way out is a later step without `connection`, which reads the saved result.
 - **Names that ClickHouse would mix up are an error.** If one step reads the table `orders` and a later step also calls something `orders`, ClickHouse gives the first step the wrong one without saying so. `shop.orders` is always clear. PostgreSQL does not have this problem.
 - **A login without encryption works only for a database on this computer.**
 - A company that allows the internet only through a proxy cannot connect yet, because the settings for a proxy are ignored. Otherwise a variable could pick who sees the password.
+
+### D25. Limits for steps, and the question before an extreme one (24 December 2026)
+
+```toml
+[nodes.nearest]
+code = "nodes/nearest.sql"
+limits = { time = "5 min", memory = "2 GB", disk = "10 GB" }
+```
+
+- **A step that goes over a limit is stopped**, with everything it started. Nothing half done is saved, other branches of the flow go on, and the message names the limit and who set it. It is not started again until something changes or the limit is raised.
+- **The project and the user can both set limits.** The project does it for a step, the user for every step on their computer, in `settings.toml` in their own folder or with `--limit`. The lower one counts, so a project cannot loosen what the user chose.
+- **`run` asks before an extreme step.** `ask_from` in `settings.toml` moves that to another grade or to `never`. In a script nobody can answer, so the step is left out and the run ends with exit code 1, unless it has `--allow extreme`.
+- **Two nets are always there.** A program is stopped at 80% of the computer's memory, and any step when less than 5 GB of the disk is free, or half of what was free at its start if that is less. There is no limit for the time unless someone sets one.
+- A limit belongs to the whole step. With `for_each`, all files share it.
+- A step with a limit for memory or disk gets a DuckDB of its own, so it is not part of another step.
+
+Known limits:
+
+- DuckDB can take more memory than told (788 of 700 MB in a test). The memory of programs is looked at every 50 ms, so a shorter peak is missed on Linux.
+- Each step has its own limit, so several programs at once can need more than 80% together.
+- `disk` counts what a step writes into `.cakrawala` and what it adds to its lasting cache (D28), but not the answer of a database. A cache that goes over the limit is emptied. Files without a name on another disk are not seen.
+- `time` leaves out getting packages, the start of DuckDB, opening files from the web, and saving.
+- The limits of a user do not hold inside a database. Its login has its own (D24).
+- What a step will need is not known before the first run of a program, so `run` does not ask about it then.
+
+### D26. A program gets its grade from its last run, or from a try (24 December 2026)
+Until now, Cakrawala learns the weight of a program by running it and does not read it from the code.
+
+- **Work is processor time**, turned into data by how fast this computer goes through 1 GB. Starting Python and what a file loads at its top do not count, up to 20 seconds.
+- **A grade is learned only for the same code, settings and packages on the same computer.** If one of them changed, the grade is "not known" again, and `preflight` says what it was.
+- With other data, the work is scaled along. From 3 times as much data on, and after a step that was stopped, it says "at least".
+- One run does not tell how work grows, so the growth stays unknown.
+- **`cakrawala try STEP` finds out before a whole run.** It runs the step on 1,000 rows and then on more, keeps no result, and says how the work grows and what the grade for all rows would be. It runs only when typed, because it really starts the program.
+
+The test had cases that whoever built this had not seen and ran once. Its reader did not know one sign on the screen, so the kept answers were read again, without changing cases or targets. The owner accepted that.
+
+| | Target | Reached |
+|---|---|---|
+| Not known before the first run | 15 of 15 | 15 |
+| The right grade after it | 14 of 15 | 14 |
+| Says that it was learned | 15 of 15 | 15 |
+| "At least" only where it belongs | 14 of 15 | 15 |
+| Says when a grade is no longer true | 10 of 10 | 10 |
+| A program that loads slowly, and one that mostly waits | 2 of 2 | 1, **missed** |
+| Names the growth of work | 4 of 6 | 0, **missed** |
+
+After that, `cakrawala try` was built for the growth, and programs that packages start while loading no longer count.
+
+Two more tests, again with cases that whoever built this had not seen, each run on 24 December 2026.
+
+*Does loading packages stay out of the grade?* The first two versions of this test stopped without a score, because its own programs read a table as CSV or returned what D17 does not allow. The third one ran to the end:
+
+| | Target | Reached |
+|---|---|---|
+| Loads a lot and does almost nothing: light | 5 of 5 | 4, **missed** |
+| Really works: medium | 4 of 4 | 4 |
+| All programs | 9 of 10 | 9 |
+
+*Does `cakrawala try` get it right?*
+
+| | Target | Reached |
+|---|---|---|
+| The right grade | 15 of 18 | 17 |
+| The right growth | 14 of 18 | 12, **missed** |
+| Too low without "at least" | at most 1 | 0 |
+| Too high | at most 2 | 1 |
+| Says O(1) or O(n) where the work grows faster | at most 1 of 6 | 0 |
+| Wrong about waiting | at most 1 | 0 |
+| Slowest try, and the middle one | 180 s, 45 s | 45 s, 14 s |
+
+Four of the six growths that count as wrong were "growth unknown", which hides nothing. One said O(n⁵) for a step with a long start and nearly the same time for any number of rows. That was a mistake in Cakrawala and is repaired. The numbers above are from before that.
+
+Known limits:
+
+- A package that is loaded inside `run` counts as work, so such a step can look one grade too heavy.
+- Graphics cards are not seen. A step can change its own note about when its work began, which changes only its own grade.
+- `try` takes the first rows, which can be easier than the rest. O(n log n) looks like O(n), and a power is rounded up to the next quarter. Other work on the computer makes it less exact, and it says so when it notices. Of a step that mostly waits, or a table so small that there is only one run, it does not say how the work grows. It refuses `for_each`, SQL and inputs that are not tables.
+- A step that sends data somewhere does that during a try too. One with `allow = ["everything"]` can damage its input as in a run.
+
+### D27. An agent works in a branch and pays from a wallet (24 December 2026)
+
+- **A branch is a copy of the files that the project names**, in `.cakrawala/branches/NAME/`. Data stays where it is. A branch uses the results of the project and never changes them.
+- **A wallet holds an amount of data and of time.** Only the user fills it, in a terminal. The data of a run is taken before it starts, and its time while it runs. If nobody can say before how much a step needs, such as a new program or a recursive query, it pays on the way for what it does. When nothing is left, the whole run is stopped. Nothing comes back, also after a crash. Asking takes time too, so asking for ever comes to an end. A wallet ends after 24 hours.
+- Wallets are kept in the user's own folder, next to the approvals.
+- **The server is `cakrawala mcp`** and speaks the Model Context Protocol. It can look, start a branch, write files there, weigh it, run it, show rows and propose it. Nothing in it can fill a wallet, say yes or change the project, and a test holds its code to that.
+- **An agent sees up to 20 rows at a time**, or none with `--no-rows`. Hidden files such as `.env` stay closed to it, and so does what a program prints that reads one. The rows of that program's result are shown, because a project that gets its data with a key would otherwise be closed to agents.
+- **A branch asks only about what could send something out**: programs with `allow` and what feeds them, new web addresses, files outside the project, and each new version of a program where there is no sandbox. The user sees the old and the new text and answers with `cakrawala approve --branch NAME`. That yes is for this version only.
+- **The promise:** the wallet limits what an agent does through Cakrawala. An agent that can use a terminal can go around it, and the question for the wallet says so.
+
+Known limits:
+
+- The data of a query is an estimate. Where it says "at least", the work is counted while it runs, and otherwise not.
+- A step is looked at about every 50 ms. So a run can use as much more than the wallet has as the computer does in that time: up to 0.7 GB in tests with a wallet of 1 GB and twelve processors.
+- Queries that share one DuckDB cannot be told apart, so they pay together. What a database server does for a query is not counted.
+- An agent that starts 1,000 new runs pushes the oldest ones out of the list. Runs that were refused go first.
+- With `--no-rows`, an agent still sees names of columns, numbers of rows, weights, times and the text of code files.
+- What a program writes from a hidden file into its result can be seen in the rows.
+- On Windows, a path through the name of a server, such as `\\localhost\C$\…`, is not recognised as the user's own project if it stands directly behind an option like `-f`. Looking would contact that server.
+- A project that uses a folder outside with a hidden file in it is closed to agents.
+- A mistake in one step of a branch stops `preflight` for all of its steps.
+- Each step has its own limit for memory, and one server runs at most two runs at once.
+- The file of the wallet can be held by another program for up to 60 seconds, and a run goes on for that long.
+- If Cakrawala is killed the hard way, the line of a run stays open in the wallet.
+- Results of old tries stay until the folder of the branch is deleted.
+- A step whose file is outside the project cannot be in a branch.
+- A program that reads a hidden file can leave something of it in its cache, where a later version of that step finds it. Branches have no cache, so an agent's code gets there only after the user took it.
+- The last copy of a proposal is not stopped when the wallet runs out.
+
+### D28. On Linux, a step sees only what it declares (24 December 2026)
+
+```toml
+[nodes.label]
+code = "nodes/label.py"
+uses = ["places.txt"]
+allow = ["network"]
+```
+
+- **Without `allow`, a program or Python step has no network, no graphics card and no file except** its inputs, `uses`, its own code, its results, a home folder that is thrown away, and installed programs.
+- `allow` has the words `network`, `gpu` and `everything`, and folders outside the project such as `"~/models"`. The user is asked about each (D10).
+- **It is made of three walls of Linux**: Landlock, seccomp and a view of its own. If a wall cannot be built, the step does not start, or the user hears that this computer has none.
+- **`uv` runs no code of the project or its packages, and sends nothing without encryption**, except on this computer. Packages come from an index over `https://`, this computer or a folder in the project, and each needs a strong hash. Packages that have to be built, and those from `git`, are refused.
+- **A step keeps a cache for its next run**, in the user's own folder, one for each step and for what it may do. Two programs at the same time get one each. Otherwise Matplotlib makes its list of fonts each time: the chart of the cafe took 26 seconds instead of 5. A branch has none. `cakrawala clear` deletes old ones, and with `--caches` also those still used.
+- Windows and macOS have no sandbox yet. A yes there means that programs can do everything the user can, and the question says so.
+
+What changes for projects from before: a step that writes into the project, reads a file it does not name, or uses the network needs `uses` or `allow`. A project in `/tmp` has no `/tmp` for its steps. Programs from places such as pyenv or nix may not be found.
+
+Known limits: the list at the top of `crates/engine/src/sandbox/mod.rs`. Someone who has a proxy for `https` and also a `NO_PROXY` can still reach the servers named there without encryption. A script can put a path together itself, for example with several `cd ..`. The hint which file a step forgot to name can be missing, for example when PowerShell breaks its error into lines. A folder called `bin` in `PATH` is open as a whole. The start costs about 30 ms for each step.
+
+### D29. An agent proposes, and the user takes all, a part or nothing (24 December 2026)
+
+- **A proposal is a copy of the branch at that moment**, in the user's own folder. What the agent changes later does not change it.
+- **`cakrawala proposal NAME` shows** the grade and weight before and after, how each result at the end of the flow differs, the changed code, what the project would newly do on this computer, and one sentence of the agent. Everything but that sentence comes from Cakrawala.
+- **Results are compared on all rows, without their order.** Whole numbers and texts have to be exactly the same. Numbers with a fraction may differ by a trillionth of themselves, or a millionth for `FLOAT`, because sums get other last digits in every run, and the screen says when that happened. It also says when the rows have another order, if the step asks for one, gets it from a step before it, or is a program. A column that names each row is looked for, so that the screen can show examples of what differs. A step that differs on every run is not compared, and the screen says so.
+- **Texts are compared by lines**, and the screen shows the first ten that differ. The agent hears only how many. If the answer of a choice turns around, the screen names the steps that run or are skipped now.
+- Nothing runs for a proposal. A result that is missing in the project or the branch is not compared, and one between two steps is only named. If a new step has no result, the screen says that nobody knows whether it works. The screen says how many were compared.
+- **Only a person at a terminal can take it.** With `some`, the user picks steps, and what those need comes along. A step that the user changed too cannot be taken, and the screen shows what still can. After a part was taken, only the results of the rest are shown. The screen warns if a step of the user would stop working, or uses a file that changes.
+- **Nothing of the user is lost.** Old versions of changed files are kept in `.cakrawala/before/NAME`, and no file is deleted. A step that the agent took out only loses its entry in the project file. Line ends, comments and the right of a file to start as a program stay as they should be, and a new right is shown. The last line on the screen is the command that brings the old version back, and a step that was put back is offered again. A file that the user saves while a proposal is taken stops that, and is kept. If taking is stopped halfway, the next look at the proposal and the next `run` say so, and taking it again finishes it.
+- **`cakrawala proposal NAME --refuse` deletes a proposal for good**, with a reason if the user gives one. The branch stays. The agent reads the reason, and cannot propose the same again, also not under another name. The newest 20 are remembered for each project. Refusing needs a terminal too. A plain no only closes the question.
+- Taking a proposal is no yes to its programs. `run` asks as always.
+
+Known limits:
+
+- Only results at the end of the flow are compared. If some steps are taken, their results were not compared alone.
+- Without a column that names each row, the screen shows rows that only one side has, and cannot say which other columns differ. In very large tables with several columns of fractions, trying every pair takes too long. Then the screen says how many of the rows that differ may only have other last digits, or that the order was not compared.
+- A sum above 9 quadrillion in a `DOUBLE` is a whole number, so its last digits count. A whole number that is too large for `DECIMAL(38,10)` cannot be compared with a decimal.
+- An `ORDER BY` with ties can give another order in each run, and the screen reports it.
+- If the computer goes off while a proposal is taken and it is then taken again, the newest copy in `.cakrawala/before` has the `cakrawala.toml` that was half changed. The one from before that is there too.
+- If more than 250,000 lines of two CSV files differ, the screen may not say that the file is written in another way.
+- If two proposals were both taken only halfway and change the same file, bringing back the older version undoes the newer one there.
+- On a disk of Windows below `/mnt/c`, nobody knows which files can start as a program, so nothing is said about it.
+- Branches and proposals made by a version before this one have to be started again.
+- Fractions inside lists and structs have to be exactly the same, and a 0 differs from 0.00000000000000001. The order inside a `MAP` counts.
+- An example of what differs shows only the first 1,000 characters of a long text. The comparison itself reads all of it.

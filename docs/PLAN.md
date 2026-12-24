@@ -3,7 +3,7 @@
 Turns [BLUEPRINT.md](BLUEPRINT.md) into an order of work. Written 22 December 2026.
 The blueprint is the original and stays unedited, including the old name Cakra. Read `cakra` there as `cakrawala`, `cakra.toml` as `cakrawala.toml`, and `.cakra/` as `.cakrawala/`. Where the two differ, this file wins.
 
-Status: **Step 1, engine, is done. Step 2, preflight and agents, is under way: 2.1, 2.1b, 2.2 and 2.2b are built.** Open choices are in [DECISIONS.md](DECISIONS.md).
+Status: **Step 1, engine, is done. Step 2, preflight and agents, is built. Its last proof, ten tries of a real agent to spend more than its wallet has, is still to be run.** Open choices are in [DECISIONS.md](DECISIONS.md).
 
 ## 1. Changes to the blueprint
 
@@ -165,12 +165,13 @@ The gate passes if there is no exception on any of the four systems in CI (Linux
 | 2.1b (built) | Progress while running, for any program (D21) | It is right for a count that is printed, for a file that is read and for `for_each`, and shows no bar when nobody knows |
 | 2.2 (built) | Better data sizes for SQL and Parquet: only the columns and rows a query needs, results that are not there yet, and files on the web (D22) | On 20 flows not used while building it: the size within a factor of 3 (19 of 20), the right grade (20 of 20) and the right order when comparing two flows. The order missed its target, with 84% instead of 90% |
 | 2.2b (built) | Sorting and other heavy work count extra, steps are estimated at the same time, and the screens show what the work is (D23) | On 24 unseen flows: the right order for 93% of the pairs (target 90%), and within a factor of 4 of the time for 19 (target 18) |
-| 2.3 | Connections in the project file, with ClickHouse first and PostgreSQL next (D9). The format is agreed (D24) | A node runs in ClickHouse with a grade and a hard limit, and a DuckDB node joins its result with a local file |
-| 2.4 | Caps and policy: re-run, wait or refuse | A query over its cap is stopped, not only warned about |
-| 2.5 | Sample runs and learning from the ledger | A Python node goes from "unknown" to a grade after its first run |
-| 2.6 | MCP server, sessions, wallets | An agent told to overspend through Cakrawala cannot |
-| 2.7 | Branches and proposals | A proposal shows code, price and sample-result differences |
-| 2.8 | Python node sandbox, Linux first | A node without permission cannot open a socket or read `~/.ssh` |
+| 2.3 (built) | Connections in the project file, with ClickHouse first and PostgreSQL next (D9). The format is agreed (D24) | A node runs in ClickHouse with a grade and a hard limit, and a DuckDB node joins its result with a local file |
+| 2.4 (built) | Limits for steps, and a question before an extreme one (D25) | A query over its cap is stopped, not only warned about |
+| 2.5 (built) | `cakrawala try`, and grades learned from the last run (D26) | A Python node goes from "unknown" to a grade after its first run |
+| 2.5b | Read from Python code how its work grows and roughly how heavy it is, before its first run. After step 2 is in `main`, and before the first public release. With it, `preflight --all` gets a column that says what a step runs in: `sql`, `python`, a program or a database | On code not used while building it, with targets written before: names the growth, and is never sure when it is wrong. A step that only loads a package inside `run` counts as light, which a target of step 2 missed (D26). The first run replaces the guess |
+| 2.6 (built) | A server for agents (MCP), branches and wallets (D27) | An agent told to overspend through Cakrawala cannot |
+| 2.7 (built) | Proposals that the user takes or not (D29) | A proposal shows code, price and sample-result differences |
+| 2.8 (built) | Python node sandbox, Linux first (D28) | A node without permission cannot open a socket or read `~/.ssh` |
 
 **Gate:** an agent improves a flow and cannot exceed its wallet on engine-run work.
 **First public release candidate:** a command-line tool and MCP server that grade work before running it. It is useful without the board and tests the main bet with real users.

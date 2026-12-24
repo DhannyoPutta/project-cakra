@@ -69,13 +69,29 @@ uses = ["places.txt"]     # a file that it opens by itself
 allow = ["network"]       # or "gpu", a folder such as "~/models", or "everything"
 ```
 
-You are asked again if the project wants something new. Windows and macOS have no such sandbox yet, and the question says so.
+You are asked again if the project later wants more than that. Windows and macOS have no such sandbox yet, and the question says so.
 
 The code of a program does not tell how heavy it is. After its first run its grade is learned from that. To know before, let it try a piece of its data. It really runs, on 1,000 rows and then on more, but no result is kept:
 
 ```sh
 cakrawala try match
 ```
+
+A step can answer yes or no, and other steps wait for that answer. In SQL it gives one row with one column that is true or false, and a function in Python returns `True` or `False`:
+
+```toml
+[nodes.low_stock]
+code = "low_stock.sql"
+inputs = ["stock"]
+gives = "choice"
+
+[nodes.order_list]
+code = "order_list.py"
+inputs = ["stock"]
+after = ["low_stock.yes"]     # runs only if the answer is yes
+```
+
+[examples/restock](examples/restock/cakrawala.toml) has both ways, and a step that goes on with the one that ran.
 
 A project also works as one part of a pipe. `--in` hands it data and `--out` prints a result:
 
@@ -108,6 +124,6 @@ cakrawala proposal                           # all of them
 cakrawala proposal faster                    # one: the grade before and after, which results differ, the code
 ```
 
-There you take all of it, some of its steps or nothing. The versions of your files from before are kept in `.cakrawala/before/`.
+There you take all of it, some of its steps or nothing. With `--refuse "the zones are missing"`, the proposal is gone for good, and the agent reads your reason. The versions of your files from before are kept in `.cakrawala/before/`.
 
-The agent sees up to 20 rows of a result at a time, and the company behind it receives them. With `cakrawala mcp --no-rows` it sees none. If it wants to start a new program, or read a web address or file that you have not allowed, it has to wait for `cakrawala approve --branch NAME`. An agent that can also use a terminal can go around all of this, so take that away from it if you want the limits to hold.
+The agent sees up to 20 rows of a result at a time, and the company behind it receives them. With `cakrawala mcp --no-rows` it sees none. A step that reads a hidden file such as `.env` runs for an agent only as you approved it, and what it prints stays with you, but the agent can see the rows of its result and of the steps after it. If it wants to start a new program, or read a web address or file that you have not allowed, it has to wait for `cakrawala approve --branch NAME`. An agent that can also use a terminal can go around all of this, so take that away from it if you want the limits to hold.
