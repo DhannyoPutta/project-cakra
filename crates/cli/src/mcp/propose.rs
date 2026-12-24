@@ -169,6 +169,10 @@ fn of_table(table: &Table) -> Option<Json> {
     note(&[
         (table.is_moved, "the columns are in another order"),
         (table.is_reordered, moved),
+        (
+            table.is_order_unknown,
+            "the order of the rows was not compared",
+        ),
         (table.last_digits, LAST_DIGITS),
         (table.may_be_close > 0, &may_be_close),
         (table.is_written, WRITTEN),

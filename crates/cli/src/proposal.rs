@@ -1221,6 +1221,10 @@ fn of_table(table: &Table, room: usize) -> (String, Vec<String>) {
         let moved = TO.yellow("the rows that both have are in another order");
         below.push(moved.to_string());
     }
+    if table.is_order_unknown {
+        let unknown = TO.yellow("the order of the rows was not compared");
+        below.push(unknown.to_string());
+    }
     if table.examples.is_empty() {
         return (counted(table.rows, "row"), below);
     }

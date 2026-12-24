@@ -446,7 +446,7 @@ fn read<T>(path: &Path, parse: impl Fn(&[&str]) -> Option<T>) -> Result<Vec<T>, 
 }
 
 /// Goes on as long as `next` says so.
-fn each(path: &Path, mut next: impl FnMut(&[&str]) -> bool) -> io::Result<()> {
+pub(super) fn each(path: &Path, mut next: impl FnMut(&[&str]) -> bool) -> io::Result<()> {
     let mut lines = BufReader::new(File::open(path)?);
     let mut line = String::new();
     lines.read_line(&mut line)?;

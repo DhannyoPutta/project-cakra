@@ -334,7 +334,11 @@ fn another_order_is_said_next_to_other_differences() {
     let sql = |id: &str, v: &str, order: &str| {
         format!("SELECT {id} AS id, {v} AS v FROM range(1, 200) t(i) ORDER BY i {order}")
     };
-    let is_reordered = |before: &str, now: &str| table(before, now).is_reordered;
+    let is_reordered = |before: &str, now: &str| {
+        let found = table(before, now);
+        assert!(!found.is_order_unknown, "{found:?}");
+        found.is_reordered
+    };
     for id in ["i", "1"] {
         // Each value is there twice, so that nothing names a row.
         let before = sql(id, "i // 2", "");
@@ -352,12 +356,39 @@ fn another_order_is_said_next_to_other_differences() {
         let less = sql(id, "i // 2", "").replace("range(1, 200)", "range(3, 190)");
         assert!(!is_reordered(&before, &less), "{id}");
     }
-    // Nobody can say which of the two is gone.
+    // Nobody can say which of the two is gone, but with the first one it is as before.
     let list = |names: &str| {
         format!("SELECT unnest({names}) AS name, unnest(range(9)) // 9 AS n ORDER BY n")
     };
-    let table = table(&list("['a', 'b', 'a']"), &list("['b', 'a']"));
-    assert!(!table.is_reordered, "{table:?}");
+    let two = list("['a', 'b', 'a']");
+    assert!(!is_reordered(&two, &list("['b', 'a']")));
+    let two = list("['a', 'b', 'b', 'a', 'c']");
+    assert!(is_reordered(&two, &list("['c', 'b', 'a', 'b']")));
+}
+
+/// Then no row is exactly the same, and the partners say it.
+#[test]
+fn another_order_is_said_next_to_the_last_digits_and_another_difference() {
+    let sql = |more: &str, order: &str| {
+        format!("SELECT 1 AS id, i / 7{more} AS v FROM range(1, 200) t(i) ORDER BY i {order}")
+    };
+    let close = " * (1 + 1e-14) + (i = 5)::INT";
+    let found = |order: &str| {
+        let found = table(&sql("", ""), &sql(close, order));
+        assert_eq!((found.rows.same, found.last_digits), (198, true));
+        (found.is_reordered, found.is_order_unknown)
+    };
+    assert_eq!(found("DESC"), (true, false));
+    assert_eq!(found(""), (false, false));
+    // With so many differences, nobody tries all of it.
+    let many = |more: &str, order: &str| sql(more, order).replace("200", "9000");
+    let found = table(&many("", ""), &many(" * (1 + 1e-14) + i % 2", "DESC"));
+    assert_eq!(
+        (found.is_reordered, found.is_order_unknown),
+        (false, true),
+        "{:?}",
+        found.rows
+    );
 }
 
 /// How far two numbers may be apart, with a key and without one. Whole numbers can be the

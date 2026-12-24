@@ -757,6 +757,42 @@ fn another_order_is_said_if_it_comes_from_a_step_before() {
     }
 }
 
+/// See `another_order_is_said_next_to_the_last_digits_and_another_difference` in `compare.rs`.
+#[test]
+fn an_order_that_nobody_knows_is_said() {
+    let demo = demo();
+    let sql = |more: &str, order: &str| {
+        format!(
+            "SELECT 1 AS id, i / 7{more} AS v\nFROM range(1, 9000) t(i), \
+             (SELECT count(*) FROM long_trips)\nORDER BY i {order}\n"
+        )
+    };
+    demo.write("nodes/dearest.sql", &sql("", ""));
+    let ended = cakrawala(&demo, &["run"], "", true);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    let mut client = Client::start(&demo, NEWEST);
+    client.done("start_branch", json!({"name": "faster"}));
+    for (more, expected) in [
+        (
+            " * (1 + 1e-14) + i % 2",
+            "the order of the rows was not compared",
+        ),
+        (
+            " * (1 + 1e-14) + (i = 5)::INT",
+            "the rows that both have are in another order",
+        ),
+    ] {
+        write(&mut client, "nodes/dearest.sql", &sql(more, "DESC"));
+        let run = client.done("run", json!({"branch": "faster", "wait": 60}));
+        assert_eq!(run["state"], "done", "{run}");
+        let answer = propose(&mut client);
+        mentions(&answer["results"][0]["note"], expected);
+        let screen = shown(&demo);
+        let line = format!("           {expected}\n");
+        assert!(screen.contains(&line), "{expected}: {screen}");
+    }
+}
+
 /// Three columns are shown, and a fourth could be the one that matters.
 #[test]
 fn a_column_that_differs_and_is_not_shown_is_named() {
