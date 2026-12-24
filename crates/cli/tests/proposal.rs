@@ -908,6 +908,47 @@ mod in_a_terminal {
         }
     }
 
+    /// What was compared did not have it, and nobody deletes a file of the user.
+    #[test]
+    fn a_file_that_the_branch_no_longer_has_stays_and_is_said() {
+        let demo = demo();
+        let more = format!(
+            "{PROJECT}\n[nodes.names]\nrun = [\"bash\", \"lib/x.sh\"]\nuses = [\"lib\"]\ngives = \"txt\"\n"
+        );
+        demo.write("cakrawala.toml", &more);
+        demo.write("lib/x.sh", "ls lib\n");
+        demo.write("lib/in/old one.txt", "a\n");
+        demo.write("lib/kept.txt", "a\n");
+        common::approve(&demo);
+        let mut client = Client::start(&demo, NEWEST);
+        client.done("start_branch", json!({"name": "faster"}));
+        let branch = demo.folder.path().join(".cakrawala/branches/faster");
+        fs::remove_file(branch.join("lib/in/old one.txt")).expect("deleted");
+        write(&mut client, "lib/x.sh", "ls lib | sort\n");
+        write(&mut client, "nodes/by_zone.sql", OTHER);
+        let mut allow = command(&demo, &["approve", "--branch", "faster"], false);
+        answering(&mut allow, &[("[y/N]", "y\n")]);
+        propose(&mut client);
+        // One of the user that came later is no other case.
+        demo.write("lib/new.txt", "a\n");
+        let said = "  ! \"lib/in/old one.txt\" and lib/new.txt are not in the proposal, but stay in your project, so results can be different.\n";
+        let answers = [
+            ("Take it? [y/N/some]", "some\n"),
+            ("Which steps?", "by_zone\n"),
+            ("? [y/N]", "n\n"),
+        ];
+        let screen = take(&demo, &answers);
+        let (all, part) = screen.split_once("Which steps?").expect("a question");
+        assert!(all.contains(said), "{screen}");
+        assert!(!part.contains("not in the proposal"), "{screen}");
+        fs::remove_file(demo.folder.path().join("lib/new.txt")).expect("deleted");
+        let screen = take(&demo, &[("Take it? [y/N/some]", "y\n")]);
+        let said = "  ! \"lib/in/old one.txt\" is not in the proposal, but stays in your project, so results can be different.\n";
+        assert!(screen.contains(said), "{screen}");
+        assert_eq!(in_project(&demo, "lib/in/old one.txt"), "a\n");
+        assert_eq!(in_project(&demo, "lib/x.sh"), "ls lib | sort\n");
+    }
+
     /// It did not fit at first, so nothing of it was shown. Then the user made it fit.
     #[test]
     fn what_is_taken_was_on_the_screen() {

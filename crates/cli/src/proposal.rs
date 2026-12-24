@@ -239,6 +239,7 @@ pub fn show(folder: &Path, own: &Project, name: &str) -> Result<String, String> 
 fn of_changes(own: &Project, proposal: &Proposal, merged: &Merged) -> Result<String, String> {
     let mut text = approve::of_changes(&merged.changes(), "", &proposal.files());
     text += &of_others(merged);
+    text += &of_those_that_stay(&merged.stay);
     text += &allows(own, merged)?;
     Ok(text)
 }
@@ -328,6 +329,31 @@ fn of_others(merged: &Merged) -> String {
     });
     others.collect()
 }
+
+/// Files that the results were worked out without.
+fn of_those_that_stay(files: &[String]) -> String {
+    if files.is_empty() {
+        return String::new();
+    }
+    let (are, stay) = match files.len() {
+        1 => ("is", "stays"),
+        _ => ("are", "stay"),
+    };
+    let more = format!("{} more", files.len().saturating_sub(MOST_FILES));
+    let mut named: Vec<&str> = files.iter().map(|name| &name[..]).collect();
+    if named.len() > MOST_FILES {
+        named.truncate(MOST_FILES);
+        named.push(&more);
+    }
+    let files = listed(&named);
+    format!(
+        "\n  {} {files} {are} not in the proposal, but {stay} in your project, so results can be different.\n",
+        TO.yellow("!")
+    )
+}
+
+/// How many files of one kind are named.
+const MOST_FILES: usize = 4;
 
 /// Lets the user pick steps, and shows what those alone would do. `shown` has the changes
 /// that are on the screen already. The project can be another one since then.

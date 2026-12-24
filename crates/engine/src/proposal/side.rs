@@ -147,6 +147,33 @@ impl Side {
             .collect()
     }
 
+    /// The files of the user in the folders that these nodes use, if this one does not have
+    /// them. `there` is the project of this one, and `own` the folder of the user.
+    pub fn stay(
+        &self,
+        there: &Project,
+        own: &Path,
+        taken: &BTreeSet<String>,
+    ) -> Result<BTreeSet<String>, String> {
+        let mut stay = BTreeSet::new();
+        for node in there.nodes.iter().filter(|it| taken.contains(&it.name)) {
+            for name in names(&there.folder, node) {
+                let name = files::inside(&name)?.join("/");
+                if !own.join(&name).is_dir() {
+                    continue;
+                }
+                let entries = files::entries(&own.join(&name));
+                let entries = entries
+                    .map_err(|error| format!("could not read `{}`: {error}", visible(&name)))?;
+                let entries = entries.into_iter().filter(|(file, _)| !file.ends_with('/'));
+                let entries = entries.map(|(file, _)| format!("{name}/{file}"));
+                let known = &self.parts.get(&node.name).ok_or("the step is gone")?.files;
+                stay.extend(entries.filter(|file| !known.contains(file)));
+            }
+        }
+        Ok(stay)
+    }
+
     /// Which other changed nodes have to come along, each with one that needs it. A file
     /// or a connection that two of them use can only change for both.
     pub fn needs(

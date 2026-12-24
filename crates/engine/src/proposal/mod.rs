@@ -496,6 +496,12 @@ impl Against<'_> {
             _folder: folder,
             project,
             others: self.now.others_with(&changed, &taken),
+            stay: {
+                let stay = side.stay(there, &own.folder, &taken)?;
+                stay.iter()
+                    .map(|file| name_of_file(&visible(file)))
+                    .collect()
+            },
             began: base.clone(),
             begins: base.with(side, &taken),
             edits,
@@ -510,6 +516,9 @@ pub struct Merged {
     pub project: Project,
     /// Steps of the user that use a file that changes, each with that file.
     pub others: Vec<(String, String)>,
+    /// Files of the user in a folder that one of the steps uses, ready to be shown. The
+    /// proposal does not have them, so nobody knows what the step does with them.
+    pub stay: Vec<String>,
     /// From what the branch began, and from what it goes on after this is taken.
     began: Side,
     begins: Side,
