@@ -16,6 +16,8 @@ use crate::program;
 pub struct Progress {
     /// Nothing if nobody knows, and also when everything counted is done.
     pub count: Option<Count>,
+    /// Whether `count` is from what the program printed.
+    pub is_said: bool,
     /// How many files a step has that runs once for each.
     pub files: Option<u64>,
     /// The size of the input, once the program went through all of it. It can
@@ -24,6 +26,16 @@ pub struct Progress {
     /// The last line the program printed. Without colour codes, but anything
     /// else can be in it.
     pub printed: Option<String>,
+}
+
+impl Progress {
+    /// What can be seen from outside, without anything that the program said itself.
+    pub fn forget_words(&mut self) {
+        self.printed = None;
+        if std::mem::take(&mut self.is_said) {
+            self.count = None;
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -312,6 +324,7 @@ impl<'a> Eyes<'a> {
         let is_recent = self.log.since <= STALE;
         let printed = self.printed.count(now).filter(|_| is_recent);
         let seen = Progress {
+            is_said: printed.is_some(),
             count: printed.or_else(|| self.inputs.count(now)),
             files: None,
             read: self.inputs.read(),

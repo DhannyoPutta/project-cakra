@@ -294,7 +294,7 @@ impl Run {
                 if let StepState::Running(_, before) = &mut step.state {
                     before.clone_from(progress);
                     if !work.agent.rows {
-                        before.printed = None;
+                        before.forget_words();
                     }
                 }
             }),

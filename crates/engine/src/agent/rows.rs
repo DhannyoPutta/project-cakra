@@ -73,6 +73,10 @@ fn only_the_kind(message: &str) -> String {
     if let Some((before, _)) = first.split_once(", and this gave ") {
         return format!("{before}. {OFF}");
     }
+    // A program can end with any number that it read.
+    if let Some(at) = first.find("it failed (") {
+        return format!("{}. {OFF}", &first[..at + "it failed".len()]);
+    }
     match first.len() < message.len() {
         true => format!("{first}. {OFF}"),
         false => first.to_owned(),
@@ -220,7 +224,7 @@ mod tests {
             ),
             (
                 "`bash`: it failed (exit status: 3)\n  hunter2",
-                "`bash`: it failed (exit status: 3). ",
+                "`bash`: it failed. ",
             ),
             (
                 "a choice has to answer `yes` or `no`, and this gave `hunter2`",

@@ -138,3 +138,38 @@ fn addresses_in_rows_stay_the_same_without_a_password() {
     assert_eq!(shown["rows"], json!(expected));
     client.leave();
 }
+
+/// A program can count up to any value that it read, and end with one.
+#[test]
+fn without_rows_a_program_says_no_number_that_it_chose() {
+    let program = script(
+        "for i in 1 2 3 4 5 6 7 8; do echo \"4821$i/999999\"; sleep 0.4; done\nexit 57\n",
+        "1..8 | ForEach-Object { \"4821$_/999999\"; Start-Sleep -Milliseconds 400 }\nexit 57\n",
+    );
+    let demo = taxi();
+    add(
+        &demo,
+        &format!(
+            "\n[nodes.told]\nrun = [{}, \"{{output}}\"]\ngives = \"csv\"\n{FREE}",
+            program.run
+        ),
+    );
+    demo.write(program.file.0, program.file.1);
+    approve(&demo);
+    for (rows, is_seen) in [(&["mcp"][..], true), (&["mcp", "--no-rows"], false)] {
+        let mut client = Client::start_with(&demo, NEWEST, rows);
+        client.call("start_branch", json!({"name": "a"}));
+        let steps = json!({"branch": "a", "steps": ["told"], "wait": 0});
+        let mut run = client.done("run", steps);
+        let name = run["run"].clone();
+        let mut seen = String::new();
+        while ["running", "looking at the data"].contains(&text(&run["state"])) {
+            run = client.call("get_run", json!({"run": name})).value;
+            seen += &run.to_string();
+        }
+        assert!(seen.contains("it failed"), "{seen}");
+        assert_eq!(seen.contains("999,999"), is_seen, "{seen}");
+        assert_eq!(seen.contains("57)"), is_seen, "{seen}");
+        client.leave();
+    }
+}

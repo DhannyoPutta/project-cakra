@@ -575,7 +575,7 @@ fn without_rows_no_answer_has_a_value() {
     let mut seen = Vec::new();
     seen.push(client.call("run", json!({"branch": "a", "wait": 1})).text);
     let run = client.refused("get_run", json!({"run": "r1", "wait": 45}));
-    mentions(step(&run, "copied"), "it failed (");
+    mentions(step(&run, "copied"), "it failed. ");
     mentions(step(&run, "copied"), "turned rows off");
     seen.push(run.to_string());
     for (sql, says) in [
