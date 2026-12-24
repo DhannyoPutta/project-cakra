@@ -173,7 +173,7 @@ fn why_ended(refused: &Refused, at: Option<&str>) -> String {
     match refused {
         Refused::NoTime => "the time in the wallet is used up".to_owned(),
         Refused::DataUsedUp => format!(
-            "the data in the wallet was used up while {} ran",
+            "the data in the wallet ran low while {} ran",
             at.unwrap_or("a step")
         ),
         Refused::NoData { needs, left } => format!(

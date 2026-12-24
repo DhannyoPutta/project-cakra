@@ -166,8 +166,13 @@ impl Toll<'_> {
             names.push((step.name, weighed));
         }
         let data = bytes((amount.weight() - known).max(0.0));
-        if data > 0
-            && let Err(refused) = self.wallet.take_more(self.run, data)
+        let keep = match by_time.is_empty() {
+            true => 0,
+            false => self.extra.keep,
+        };
+        self.extra.settle();
+        if (data > 0 || keep > 0)
+            && let Err(refused) = self.wallet.take_more_and_keep(self.run, data, keep)
         {
             if let Some(refused) = (self.end)(refused) {
                 taken.refused = Some((query.clone(), refused));

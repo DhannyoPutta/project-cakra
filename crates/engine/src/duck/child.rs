@@ -20,7 +20,7 @@ use crate::disk::Scale;
 use crate::limits::{Limit, Over};
 use crate::minder;
 use crate::run::{Engine, Failure, Job, Step, Why, Worked};
-use crate::usage::{LOOK_AT_DISK, LOOK_AT_MEMORY, worked_by};
+use crate::usage::{LOOK_AT_DISK, LOOK_AT_WORK, worked_by};
 
 /// The only environment variables a worker gets, so passwords and tokens that
 /// happen to be set stay out of it.
@@ -461,7 +461,7 @@ impl Clock<'_> {
         };
         let more = all.saturating_sub(self.told.unwrap_or(all));
         self.told = Some(all);
-        let pause = after(started, LOOK_AT_MEMORY).saturating_duration_since(started);
+        let pause = after(started, LOOK_AT_WORK).saturating_duration_since(started);
         let running = running.places();
         if !more.is_zero() && !running.is_empty() {
             (self.worked)(&running, more);

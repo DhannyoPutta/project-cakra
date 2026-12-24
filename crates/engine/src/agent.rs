@@ -394,6 +394,21 @@ impl Asking {
         self.agent.left()
     }
 
+    /// Whether a run would start now that takes this much data. If nobody can weigh all of
+    /// it, some has to stay in the wallet, see `paid::keep`.
+    pub fn fits(&self, price: u64, is_open: bool) -> Option<bool> {
+        let left = self.left().ok()?.data;
+        let wallet = &self.agent.wallet;
+        let keep = match is_open {
+            true => {
+                let per_gb = wallet.computer().and_then(|computer| computer.per_gb());
+                crate::paid::keep(wallet, Some(per_gb.ok()?)).ok()?
+            }
+            false => 0,
+        };
+        Some(price.saturating_add(keep) <= left)
+    }
+
     /// The project of the user.
     pub fn project(&self) -> Result<Project, Vec<Problem>> {
         let scout = self.scout_for(&[&self.agent.folder])?;

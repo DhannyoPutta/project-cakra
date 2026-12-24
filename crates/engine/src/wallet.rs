@@ -55,6 +55,9 @@ const TABLES: &str = "
     ) STRICT;
 ";
 
+/// See `Wallet::reserve`. One part of so many.
+const PART_TO_KEEP: i64 = 4;
+
 /// How many runs to remember. An agent could ask again and again.
 const MOST_RUNS: i64 = 1000;
 
@@ -114,7 +117,8 @@ pub enum Refused {
         needs: u64,
         left: u64,
     },
-    /// A step that runs did more than anyone knew before, and nothing is left for it.
+    /// A step that runs did more than anyone knew before, and what is left is not enough
+    /// to let it go on, see `Wallet::reserve`.
     DataUsedUp,
     NoTime,
     /// There is no such run, or it has ended.
@@ -206,6 +210,18 @@ impl Current {
     /// Never below zero, because a run can use more than it took at first.
     fn data_left(&self) -> i64 {
         self.data.saturating_sub(self.data_used).max(0)
+    }
+
+    /// This much data, if as much as `keep` is there after that.
+    fn price(&self, data: u64, keep: u64) -> Result<i64, Refused> {
+        let left = self.data_left();
+        let needs = data.saturating_add(keep);
+        let fits = needs <= left.unsigned_abs();
+        let price = i64::try_from(data).ok().filter(|_| fits);
+        price.ok_or(Refused::NoData {
+            needs,
+            left: left.unsigned_abs(),
+        })
     }
 
     fn time_left(&self) -> i64 {
@@ -321,19 +337,30 @@ impl Wallet {
         })
     }
 
+    /// How much has to stay in it while something runs that nobody could weigh. That is
+    /// what this can do before anyone looks again, `most`. A small wallet keeps only a
+    /// part, or nothing like that could ever run.
+    pub(crate) fn reserve(&self, most: u64) -> Result<u64, Refused> {
+        self.change(|_, now| Ok(most.min((now.data / PART_TO_KEEP).unsigned_abs())))
+    }
+
     /// Takes the data for a run, before it starts. All of it or nothing.
     pub fn take(&self, work: &Work<'_>, data: u64) -> Result<RunId, Refused> {
+        self.take_and_keep(work, data, 0)
+    }
+
+    /// The same, if as much as `keep` stays in it.
+    pub(crate) fn take_and_keep(
+        &self,
+        work: &Work<'_>,
+        data: u64,
+        keep: u64,
+    ) -> Result<RunId, Refused> {
         self.change(|change, now| {
             now.must_be_open()?;
-            let left = now.data_left();
-            let price = i64::try_from(data).ok().filter(|price| *price <= left);
-            let answer = match price {
-                _ if now.time_left() == 0 => Err(Refused::NoTime),
-                Some(price) => Ok(price),
-                None => Err(Refused::NoData {
-                    needs: data,
-                    left: left.unsigned_abs(),
-                }),
+            let answer = match now.time_left() {
+                0 => Err(Refused::NoTime),
+                _ => now.price(data, keep),
             };
             let run = RunId(binding::random());
             let ended = answer.is_err().then_some(word(Ended::Refused));
@@ -374,18 +401,23 @@ impl Wallet {
     /// Takes more data for a run that goes on, if something in it could not be
     /// weighed before. All of it or nothing.
     pub fn take_more(&self, run: &RunId, data: u64) -> Result<(), Refused> {
+        self.take_more_and_keep(run, data, 0)
+    }
+
+    /// The same, if as much as `keep` stays in it.
+    pub(crate) fn take_more_and_keep(
+        &self,
+        run: &RunId,
+        data: u64,
+        keep: u64,
+    ) -> Result<(), Refused> {
         self.change(|change, now| {
             now.must_be_open()?;
             let Running { number, wallet, .. } = running(change, run)?;
             if wallet != now.number {
                 return Err(Refused::Closed);
             }
-            let left = now.data_left();
-            let price = i64::try_from(data).ok().filter(|price| *price <= left);
-            let price = price.ok_or(Refused::NoData {
-                needs: data,
-                left: left.unsigned_abs(),
-            })?;
+            let price = now.price(data, keep)?;
             add(change, "data_used", now.number, now.data_used, price)?;
             change
                 .execute(

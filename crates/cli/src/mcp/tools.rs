@@ -645,16 +645,18 @@ fn compare(
         .as_ref()
         .map(|standings| found.preflight.load_now(standings));
     let left = left(asking);
-    let fits = price
-        .as_ref()
-        .zip(left.as_ref())
-        .map(|(price, (left, _))| agent::price(price) <= left.data);
     let needed = project.needed(targets);
     // Those that would run, or all that are needed if nobody knows which.
     let counts = |name: &str| match &runs {
         Some(runs) => runs.contains(name),
         None => needed.contains(name),
     };
+    let mut all = found.preflight.steps.iter();
+    let is_known = |work| matches!(work, &Ok(Work { open: None, .. }));
+    let is_open = all.any(|(name, work)| counts(name) && !is_known(work));
+    let fits = price
+        .as_ref()
+        .and_then(|price| asking.fits(agent::price(price), is_open));
     let too_much = found.preflight.too_much.iter();
     let too_much: Vec<_> = too_much.filter(|(name, _)| counts(name)).collect();
     let over_again = found.over_again(project, targets);

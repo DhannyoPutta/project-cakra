@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use cakrawala_engine::approval::Approvals;
 use cakrawala_engine::branch::Branch;
 use cakrawala_engine::project;
+use cakrawala_engine::wallet::Work;
 use common::agent::{Client, FAST, NEWEST, fill, mentions, step as step_of, taxi, text, wallet};
 use common::{Demo, FREE, approve, assert_no_process, cakrawala, read, script};
 use serde_json::{Value, json};
@@ -738,9 +739,10 @@ fn a_step_that_does_more_than_anyone_knew_ends_with_the_data() {
         let run = client.call("run", run).value;
         println!("{run}");
         assert_eq!(run["state"], "stopped", "{run}");
-        let why = format!("the data in the wallet was used up while {step} ran");
+        let why = format!("the data in the wallet ran low while {step} ran");
         assert_eq!(run["why"], why, "{run}");
-        assert!(bytes(&run["price"]) >= 1e9, "{run}");
+        let price = bytes(&run["price"]);
+        assert!((0.6e9..=1e9).contains(&price), "{run}");
     };
     assert_ends(&mut client, "again");
     for sql in [
@@ -754,4 +756,44 @@ fn a_step_that_does_more_than_anyone_knew_ends_with_the_data() {
     }
     client.leave();
     assert_no_process(demo.folder.path());
+}
+
+/// Nobody can weigh the step, so it needs some room, and `preflight` says so before.
+#[test]
+fn preflight_knows_that_an_empty_wallet_starts_nothing_unknown() {
+    let demo = taxi();
+    add(&demo, "\n[nodes.x]\ncode = \"nodes/x.sql\"\n");
+    demo.write(
+        "nodes/x.sql",
+        "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 5)\n\
+         SELECT count(*) AS n FROM c",
+    );
+    approve(&demo);
+    let mut client = Client::start(&demo, NEWEST);
+    client.done("start_branch", json!({"name": "a"}));
+    let ask = json!({"branch": "a", "steps": ["x"]});
+    let found = client.done("preflight", ask.clone());
+    assert_eq!(found["fits"], true, "{found}");
+
+    let used = wallet(&demo).state().expect("a wallet").data_used;
+    fill(&demo, used + 1_000_000, Duration::from_secs(1800));
+    let found = client.done("preflight", ask.clone());
+    assert_eq!(
+        found["fits"], true,
+        "a small wallet is no empty one: {found}"
+    );
+    // More was there once, and hardly anything is left of it.
+    fill(&demo, 100_000_000_000, Duration::from_secs(1800));
+    let work = Work {
+        branch: "a",
+        steps: "x",
+        on_sample: false,
+    };
+    let all = 100_000_000_000 - used - 1_000_000;
+    wallet(&demo).take(&work, all).expect("enough");
+    let found = client.done("preflight", ask.clone());
+    assert_eq!(found["fits"], false, "{found}");
+    let run = client.refused("run", ask);
+    assert_eq!(run["refused"], "over the wallet", "{run}");
+    client.leave();
 }

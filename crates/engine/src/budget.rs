@@ -15,7 +15,7 @@ use crate::limits::{Limit, Limits, Over};
 use crate::measure::SoFar;
 use crate::preflight;
 use crate::run::{Counts, Failure, Why};
-use crate::usage::{Family, LOOK_AT_DISK, LOOK_AT_MEMORY};
+use crate::usage::{Family, LOOK_AT_DISK, LOOK_AT_MEMORY, LOOK_AT_WORK};
 
 pub(crate) struct Budget<'a> {
     /// Whether the user stopped the whole run.
@@ -310,7 +310,7 @@ impl<'a> Budget<'a> {
                 .map(|folder| (folder, Scale::default()))
                 .collect(),
             so_far,
-            next_count: now + LOOK_AT_MEMORY,
+            next_count: now + LOOK_AT_WORK,
             next_memory: now,
             next_disk: now + LOOK_AT_DISK,
         }
@@ -366,7 +366,7 @@ impl Meter<'_> {
             return;
         }
         let weight = so_far.weight(self.family.worked(None));
-        let pause = after(started, LOOK_AT_MEMORY).saturating_duration_since(started);
+        let pause = after(started, LOOK_AT_WORK).saturating_duration_since(started);
         account.change(|done| {
             done.running.insert(self.number, weight);
         });

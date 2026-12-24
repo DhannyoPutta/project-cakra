@@ -939,12 +939,19 @@ fn assert_uses_up_the_data(demo: &Demo, wallet: &Wallet, step: &str) -> Paid {
     assert!(is_stopped(&paid, step), "{:?}", paid.report.ends);
     assert_no_process(demo.folder.path());
     assert_eq!((count(demo, "results"), count(demo, "drafts")), (0, 0));
-    let now = state(wallet);
-    assert!(now.data_used >= now.limits.data, "{now:?}");
-    assert_eq!(now.data_used, paid.used);
-    let message = format!("the data in the wallet was used up while `{step}` ran");
+    assert_eq!(state(wallet).data_used, paid.used);
+    let now = assert_held(wallet);
+    let message = format!("the data in the wallet ran low while `{step}` ran");
     assert_eq!(now.runs[0].message, message);
     paid
+}
+
+/// Most of it was used, and never more than there was.
+fn assert_held(wallet: &Wallet) -> State {
+    let now = state(wallet);
+    let (used, all) = (now.data_used, now.limits.data);
+    assert!((all / 10 * 6..=all).contains(&used), "{used} of {all}");
+    now
 }
 
 /// Only its time would hold it otherwise, and a fast computer does much in that.
@@ -973,6 +980,78 @@ fn a_query_with_an_open_weight_ends_when_it_did_more_than_is_left() {
         paid.price.by_time,
         [("x".to_owned(), ByTime::AtLeast(Open::Rounds))]
     );
+}
+
+/// It works on all processors, so it does the most that is possible between two looks.
+#[test]
+fn a_query_on_all_processors_ends_before_the_data_does() {
+    let demo = Demo::new(
+        "[nodes.t]\ndata = \"t.csv\"\n[nodes.x]\ncode = \"x.sql\"\ninputs = [\"t\"]\n",
+        &[
+            ("t.csv", &table(400_000)),
+            (
+                "x.sql",
+                "SELECT count(*) AS n, sum(x % 7) AS s \
+                 FROM (SELECT unnest(range(a * 0 + 50000)) AS x FROM t)",
+            ),
+        ],
+    );
+    needs_for_1_gb(&demo, Duration::from_secs(1));
+    let wallet = filled(&demo, 2_000_000_000, HOUR);
+    assert_uses_up_the_data(&demo, &wallet, "x");
+}
+
+/// Otherwise each such run gets a little more than there is.
+#[test]
+fn what_nobody_can_weigh_does_not_start_when_nothing_is_left() {
+    let program = script("echo ok\n", "'ok'\n");
+    let demo = Demo::new(
+        &format!(
+            "[nodes.t]\ndata = \"t.csv\"\n\
+             [nodes.counted]\ncode = \"counted.sql\"\ninputs = [\"t\"]\n\
+             [nodes.rounds]\ncode = \"rounds.sql\"\n\
+             [nodes.wrong]\ncode = \"wrong.sql\"\ninputs = [\"t\"]\n\
+             [nodes.program]\n{FREE}run = [{}]\ngives = \"txt\"\n",
+            program.run
+        ),
+        &[
+            program.file,
+            ("t.csv", &table(1000)),
+            ("counted.sql", "SELECT count(*) AS n FROM t"),
+            (
+                "rounds.sql",
+                "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 5) \
+                 SELECT count(*) AS n FROM c",
+            ),
+            ("wrong.sql", "SELECT sum(missing) AS n FROM t"),
+        ],
+    );
+    let wallet = filled(&demo, PLENTY, HOUR);
+    let run = |step: &str| {
+        let mut asked = Asked::new(&demo, &wallet);
+        asked.targets = vec![step.to_owned()];
+        let mut started = 0;
+        let paid = asked.run_with(&KEEP_GOING, |event| {
+            started += usize::from(matches!(event, Event::Started(_)));
+        });
+        (paid, started)
+    };
+    run("counted").0.expect("enough");
+    let used = state(&wallet).data_used;
+    fill(&wallet, used, HOUR);
+    for step in ["rounds", "wrong", "program"] {
+        let (refused, started) = run(step);
+        let Err(Refusal::TooMuch { needs, left: 0, .. }) = refused else {
+            panic!("{step}: {refused:?}");
+        };
+        assert!(needs > 0 && started == 0, "{step}");
+        assert_eq!(state(&wallet).data_used, used, "{step}");
+    }
+
+    // With some left, they start.
+    fill(&wallet, used + 10_000_000_000, HOUR);
+    assert_eq!(done(&run("rounds").0.expect("enough")), ["rounds"]);
+    assert_eq!(done(&run("program").0.expect("enough")), ["program"]);
 }
 
 /// Each is over before anyone could look at it much.

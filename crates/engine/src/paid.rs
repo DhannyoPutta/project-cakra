@@ -30,6 +30,10 @@ use crate::wallet::{self, Refused, RunId, Wallet, Work};
 /// last steps leave of it is lost.
 const SLICE: Duration = Duration::from_secs(1);
 
+/// How long a step can work before a look at it ends it: until the look, until the wallet
+/// has answered, and until the step is gone.
+const BLIND: Duration = Duration::from_millis(40);
+
 /// Someone who is about to run something and pays for it.
 pub struct Payer<'a> {
     wallet: &'a Wallet,
@@ -156,7 +160,12 @@ impl<'a> Payer<'a> {
             steps: &bill.steps,
             on_sample: false,
         };
-        let id = self.wallet.take(&work, bill.price.data);
+        let keep = keep(self.wallet, bill.per_gb).map_err(Refusal::Wallet)?;
+        let keep_now = match bill.price.by_time.is_empty() {
+            true => 0,
+            false => keep,
+        };
+        let id = self.wallet.take_and_keep(&work, bill.price.data, keep_now);
         let id = id.map_err(|refused| bill.refusal(refused))?;
 
         // The run gets a switch of its own, because the wallet can end it as well
@@ -171,6 +180,7 @@ impl<'a> Payer<'a> {
             run: &id,
             end: &end,
             known: bill.known(),
+            keep,
             taken: Mutex::default(),
         };
         let toll = Toll {
@@ -229,6 +239,7 @@ impl<'a> Payer<'a> {
             steps,
             paid: on_the_way,
             refused: at,
+            ..
         } = beyond.unwrap_or_else(PoisonError::into_inner);
         let (ended_at, refused) = refused.or(at).unzip();
         // It can also have come too late to end anything.
@@ -460,6 +471,16 @@ impl Bill<'_> {
     }
 }
 
+/// How much of the wallet has to stay there while something runs that nobody could weigh:
+/// the work that this computer can do while nobody looks. `per_gb` is how long it needs for
+/// 1 GB, if that is known.
+pub(crate) fn keep(wallet: &Wallet, per_gb: Option<Duration>) -> Result<u64, Refused> {
+    let processors = thread::available_parallelism().map_or(1, usize::from);
+    let processors = u32::try_from(processors).unwrap_or(u32::MAX);
+    let blind = BLIND.saturating_mul(processors);
+    wallet.reserve(per_gb.map_or(0, |per_gb| bytes(preflight::work(blind, per_gb))))
+}
+
 /// Upwards, and what makes no sense is more than any wallet has.
 pub(crate) fn bytes(weight: f64) -> u64 {
     match weight.is_nan() {
@@ -576,7 +597,7 @@ fn outcome(
             Refused::NoTime => "the time in the wallet was used up".to_owned(),
             Refused::DataUsedUp => {
                 let step = ended_at.unwrap_or_default();
-                format!("the data in the wallet was used up while `{step}` ran")
+                format!("the data in the wallet ran low while `{step}` ran")
             }
             Refused::NoData { needs, left } => {
                 let step = ended_at.unwrap_or_default();
