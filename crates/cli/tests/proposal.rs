@@ -311,7 +311,7 @@ fn nothing_is_refused_by_an_agent_or_by_mistake() {
         // Nobody is there who could have decided it.
         (
             &["proposal", "faster", "--refuse", "no"][..],
-            "Nothing was changed. To refuse it, run this in a terminal",
+            "To refuse it, run this in a terminal: cakrawala proposal faster --refuse",
         ),
         (&["proposal", "faster", "--refuse", &long], "at most 500"),
         (&["proposal", "other", "--refuse"], "no proposal `other`"),

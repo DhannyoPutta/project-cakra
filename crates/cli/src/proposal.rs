@@ -260,7 +260,10 @@ pub fn refuse(
     }
     let proposal = find(own, name)?.ok_or_else(|| no_such(folder, name))?;
     if !ask::can_answer() {
-        return Err("Nothing was changed. To refuse it, run this in a terminal".to_owned());
+        let refuse = refusing(folder, name);
+        return Err(format!(
+            "Nothing was changed. To refuse it, run this in a terminal: {refuse}"
+        ));
     }
     let has_reason = why.is_some();
     let taken = proposal
@@ -303,9 +306,13 @@ fn no_such(folder: &Path, name: &str) -> String {
     )
 }
 
+fn refusing(folder: &Path, name: &str) -> String {
+    format!("{} --refuse", command(&format!("proposal {name}"), folder))
+}
+
 /// The user said no, perhaps only for now.
 fn stays(folder: &Path, name: &str) -> String {
-    let refuse = format!("{} --refuse", command(&format!("proposal {name}"), folder));
+    let refuse = refusing(folder, name);
     format!(
         "\nNothing changed. The proposal stays here until you decide.\nTo refuse it for good: {}",
         To::Output.yellow(refuse)
