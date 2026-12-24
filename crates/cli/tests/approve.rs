@@ -367,11 +367,15 @@ fn no_change_of_a_file_is_silent() {
     // With these line ends, bash goes on after a mistake.
     let shown = after("set -e\ncat\n", "set -e\r\ncat\n");
     contains(&shown, "\n  - set -e\n  + set -e\\u{d}\n    cat\n");
+    // Python ends a comment at this one, also in the middle of a line.
+    let shown = after("# all\ncat\n", "# \rall\ncat\n");
+    contains(&shown, "\n  - # all\n  + # \\u{d}all\n    cat\n");
     // Written out, it is something else than the character itself.
     let shown = after("echo '\\u{a0}'\n", "echo '\u{a0}'\n");
     contains(&shown, "\n  - echo '\\\\u{a0}'\n  + echo '\\u{a0}'\n");
 
-    let silent = "Something in this file is different that no line shows, such as its line ends.";
+    let silent =
+        "Something in this file is different that no line shows, such as the end of its last line.";
     let shown = after("cat\n", "cat");
     contains(&shown, &format!("\n  {code}\n  {silent}\n"));
     demo.write(code, "cat\n");

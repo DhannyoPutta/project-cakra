@@ -522,25 +522,29 @@ struct Edit {
 impl Merged {
     /// Every file that would change, for people.
     pub fn changes(&self) -> Vec<Change> {
-        let text = |bytes: &[u8], has_ends| match std::str::from_utf8(bytes) {
-            _ if bytes.len() > MOST_SHOWN => Text::TooLong,
-            Ok(text) if has_ends => Text::of(text),
-            Ok(text) => Text::of(&text.replace('\r', "")),
-            Err(_) => Text::NotText,
-        };
-        let without_ends = |bytes: &[u8]| -> Vec<u8> {
-            let bytes = bytes.iter().copied();
-            bytes.filter(|byte| *byte != b'\r').collect()
+        // Only of whole lines: SQL and Python also end a comment at a single `\r` in the
+        // middle of one.
+        let same_ends = |bytes: &[u8]| {
+            let text = std::str::from_utf8(bytes).ok()?;
+            Some(text.replace("\r\n", "\n"))
         };
         let changes = self.edits.iter().map(|edit| {
             let before = edit.before.as_deref();
             // Otherwise every line would be there twice, to say this one thing.
-            let only_ends =
-                before.is_some_and(|before| without_ends(before) == without_ends(&edit.now));
+            let only_ends = before
+                .and_then(same_ends)
+                .is_some_and(|before| Some(before) == same_ends(&edit.now));
+            let text = |bytes: &[u8]| match std::str::from_utf8(bytes) {
+                _ if bytes.len() > MOST_SHOWN => Text::TooLong,
+                Ok(text) if only_ends => Text::of(&text.replace("\r\n", "\n")),
+                Ok(text) => Text::of(text),
+                Err(_) => Text::NotText,
+            };
             Change {
                 name: name_of_file(&visible(&edit.path)),
-                before: before.map(|before| text(before, !only_ends)),
-                now: Some(text(&edit.now, !only_ends)),
+                before: before.map(text),
+                now: Some(text(&edit.now)),
+                only_ends,
             }
         });
         changes.collect()

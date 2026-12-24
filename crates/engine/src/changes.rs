@@ -25,6 +25,9 @@ pub struct Change {
     pub before: Option<Text>,
     /// Nothing if only the project has it.
     pub now: Option<Text>,
+    /// Whether the two have other line ends and nothing else. Then the lines are without
+    /// them.
+    pub only_ends: bool,
 }
 
 /// What a piece of a node is. A file can have any name, also the one that another piece
@@ -63,6 +66,7 @@ pub(crate) fn changes(here: &Steps<'_>, own: &Steps<'_>, node: &str) -> Vec<Chan
                 },
                 before: before.map(|piece| piece.text),
                 now: now.map(|piece| piece.text),
+                only_ends: false,
             });
         }
     }
@@ -93,6 +97,7 @@ pub fn of_packages(own: &Project, branch: &Project) -> io::Result<Vec<Change>> {
                 name: (*name).to_owned(),
                 before: before.map(text),
                 now: now.map(text),
+                only_ends: false,
             });
         }
     }

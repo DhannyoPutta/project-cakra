@@ -168,7 +168,10 @@ fn of_program(program: &Program, folder: &Path) -> String {
 /// `folder` has the files as they would be, for those that cannot be shown.
 pub fn of_changes(changes: &[Change], why: &str, folder: &Path) -> String {
     let mut text = String::new();
-    for Change { name, before, now } in changes {
+    for change in changes {
+        let Change {
+            name, before, now, ..
+        } = change;
         text += &format!("\n  {name}");
         if !why.is_empty() {
             text += &format!("  {}", TO.grey(why));
@@ -191,6 +194,7 @@ pub fn of_changes(changes: &[Change], why: &str, folder: &Path) -> String {
             (Some(old), Some(new), _) if old == new => vec![match (before, now) {
                 (None, _) => format!("  {}", TO.green("+ an empty file")),
                 (_, None) => format!("  {}", TO.red("- an empty file")),
+                _ if change.only_ends => format!("  {}", TO.yellow(ONLY_ENDS)),
                 _ => format!("  {}", TO.yellow(NO_LINE)),
             }],
             (Some(before), Some(now), _) => diff::show(&before, &now, TO),
@@ -213,5 +217,6 @@ pub fn of_changes(changes: &[Change], why: &str, folder: &Path) -> String {
     text
 }
 
+const ONLY_ENDS: &str = "Only the line ends of this file are different.";
 const NO_LINE: &str =
-    "Something in this file is different that no line shows, such as its line ends.";
+    "Something in this file is different that no line shows, such as the end of its last line.";

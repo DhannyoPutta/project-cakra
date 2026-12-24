@@ -893,10 +893,42 @@ mod in_a_terminal {
         propose(&mut client);
         let screen = shown(&demo);
         assert!(
-            screen.contains("different that no line shows, such as its line ends."),
+            screen.contains("  Only the line ends of this file are different.\n"),
             "{screen}"
         );
         assert!(!screen.contains("- SELECT"), "{screen}");
+    }
+
+    /// SQL and Python also end a comment there, so the rest of the line would run.
+    #[test]
+    fn a_return_in_the_middle_of_a_line_is_shown() {
+        let demo = demo();
+        let mine = BY_ZONE.replace("GROUP", "-- WHERE zone = 'zone 1'\nGROUP");
+        demo.write("nodes/by_zone.sql", &mine);
+        let run = cakrawala(&demo, &["run"], "", true);
+        assert_eq!(run.code, Some(0), "{}", run.errors);
+        for (now, is_all) in [
+            (mine.replace("-- W", "-- \rW"), false),
+            // Also if the other line ends change too.
+            (mine.replace("-- W", "-- \rW").replace('\n', "\r\n"), true),
+        ] {
+            let _ = fs::remove_dir_all(demo.folder.path().join(".cakrawala/branches/faster"));
+            let mut client = Client::start(&demo, NEWEST);
+            client.done("start_branch", json!({"name": "faster"}));
+            write(&mut client, "nodes/by_zone.sql", &now);
+            propose(&mut client);
+            let screen = shown(&demo);
+            assert!(
+                screen.contains("  + -- \\u{d}WHERE zone = 'zone 1'"),
+                "{screen}"
+            );
+            assert_eq!(
+                screen.contains("+ GROUP BY zone\\u{d}\n"),
+                is_all,
+                "{screen}"
+            );
+            assert!(!screen.contains("line ends"), "{screen}");
+        }
     }
 
     /// The approval is of the branch, and a proposal is a copy of it.
