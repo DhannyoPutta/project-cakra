@@ -58,21 +58,33 @@ impl super::Asking {
                 "`why` needs a reason with at most {LONGEST} characters"
             )));
         }
+        // First of all, because most of what follows reads files of the user.
+        let access = agent.access(own)?;
+        let Some(own_approved) = &access.approved else {
+            return Err(NoProposal::NeedsUser(access.needs));
+        };
+        let scout = self.scout_for(&[&agent.folder, branch.folder()]);
+        let scout = scout.map_err(|problems| {
+            let problems: Vec<String> = problems.iter().map(ToString::to_string).collect();
+            problems.join("\n")
+        })?;
         let mut frozen = {
             let still = branch.keep_still().map_err(because)?;
             let _still = still.ok_or_else(|| {
                 "a file of this branch is being written right now; try again".to_owned()
             })?;
-            Frozen::new(&agent.home, branch, own)?
+            Frozen::new(&agent.home, branch, own, &scout)?
         };
         frozen.project.use_logins(&agent.logins);
+        // Refuses what is hidden before anything of it is compared.
+        let there = agent.access_of_branch(own, branch, &frozen.project)?;
         let (base, own_side) = (branch.base()?, Side::read(own)?);
         let side = Side::read(&frozen.project)?;
         let changed = side.changed(&base);
         if changed.is_empty() {
             return Err(NoProposal::NoChange);
         }
-        let conflict = side.conflict(&base, &own_side, &own.folder, &changed);
+        let conflict = side.conflict(&base, &own_side, own, &changed);
         match conflict.map_err(because)? {
             None => {}
             Some(Conflict::Changed { step, file }) => {
@@ -85,14 +97,9 @@ impl super::Asking {
         // Before anything is read, so that no change is missed.
         let looks = proposal::looks(own);
 
-        let access = agent.access(own)?;
-        let there = agent.access_of_branch(own, branch, &frozen.project)?;
-        let (Some(own_approved), Some(approved)) = (&access.approved, &there.approved) else {
+        let Some(approved) = there.approved.as_ref().filter(|_| there.compare) else {
             return Err(NoProposal::NeedsUser(there.needs));
         };
-        if !there.compare {
-            return Err(NoProposal::NeedsUser(there.needs));
-        }
         let (store, own_store) = (branch.store(), Store::new(&own.folder));
         // Nothing may be deleted while it is compared.
         let _in_use = in_use(&own_store)?;
@@ -148,6 +155,8 @@ impl super::Asking {
             there: side,
         };
         drop(now);
+        // Otherwise it would replace an earlier one that is complete.
+        self.scout.go_on().map_err(because)?;
         Ok(frozen.propose(&agent.home, own, new)?)
     }
 }

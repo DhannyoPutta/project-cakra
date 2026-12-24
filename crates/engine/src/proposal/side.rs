@@ -10,11 +10,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 use toml_edit::{Decor, DocumentMut, Item, Table, TableLike, Value};
 
+use crate::approval::visible;
 use crate::files::{self, Belongs};
 use crate::manifest::FILE;
 use crate::project::{Kind, Node, Project};
 use crate::python::FOR_PYTHON;
 use crate::recipe;
+use crate::store::if_exists;
 
 /// The parts of the project file that steps are made of.
 const NODES: &str = "nodes";
@@ -62,6 +64,7 @@ pub(crate) fn names(folder: &Path, node: &Node) -> BTreeSet<String> {
 }
 
 impl Side {
+    /// Ends when nobody pays for the project any more.
     pub fn read(project: &Project) -> Result<Self, String> {
         let folder = &project.folder;
         let text = read(&folder.join(FILE), FILE)?;
@@ -82,7 +85,7 @@ impl Side {
             for name in names(folder, node) {
                 let name = files::inside(&name)?.join("/");
                 if !known.contains_key(&name) {
-                    let found = hashes(folder, &name)
+                    let found = hashes(project, &name)
                         .map_err(|error| format!("could not read `{name}`: {error}"))?;
                     known.insert(name.clone(), found);
                 }
@@ -197,13 +200,13 @@ impl Side {
         found
     }
 
-    /// What the user did that these nodes would overwrite. `own` is the project now, and
-    /// its folder says what else is there.
+    /// What the user did that these nodes would overwrite. `own` is `project` now, and its
+    /// folder says what else is there.
     pub fn conflict(
         &self,
         base: &Self,
         own: &Self,
-        folder: &Path,
+        project: &Project,
         taken: &BTreeSet<String>,
     ) -> io::Result<Option<Conflict>> {
         let changed = |step: &str, file: &str| {
@@ -226,9 +229,11 @@ impl Side {
                 }
             }
             for file in self.files_to_take(base, &BTreeSet::from([node.clone()])) {
-                let path = folder.join(file);
+                let path = project.folder.join(file);
+                refuse_secret(project, file)?;
+                let mut heed = |_| project.scout.go_on();
                 let now = match fs::symlink_metadata(&path) {
-                    Ok(_) => Some(files::hash(&path, Belongs::ToUser)?),
+                    Ok(_) => Some(files::read_with(&path, Belongs::ToUser, &mut heed)?.0),
                     Err(error) if error.kind() == io::ErrorKind::NotFound => None,
                     Err(error) => return Err(error),
                 };
@@ -431,8 +436,32 @@ fn forget_places(table: &mut Table) {
     }
 }
 
-fn hashes(folder: &Path, name: &str) -> io::Result<Vec<(String, String)>> {
-    let (hash, tree) = files::read(&folder.join(name), Belongs::ToUser)?;
+/// An agent chooses the names of its files and what is in them. If those were compared with
+/// a file of the user that it may not see, it could guess until they are the same.
+fn refuse_secret(project: &Project, file: &str) -> io::Result<()> {
+    let scout = &project.scout;
+    if !scout.is_for_agent() {
+        return Ok(());
+    }
+    let refused = |why: &str| {
+        let shown = visible(file);
+        Err(io::Error::other(format!(
+            "`{shown}` {why}, so choose another name"
+        )))
+    };
+    if !scout.may_look(&project.folder.join(file), &project.folder)? {
+        return refused("would be outside the project, because a link in the project leads there");
+    }
+    let hidden = if_exists(scout.hidden(&project.folder, file))?;
+    if hidden.is_some_and(|hidden| !hidden.is_empty()) {
+        return refused("leads to something hidden in the project");
+    }
+    Ok(())
+}
+
+fn hashes(project: &Project, name: &str) -> io::Result<Vec<(String, String)>> {
+    let path = project.folder.join(name);
+    let (hash, tree) = files::read_with(&path, Belongs::ToUser, &mut |_| project.scout.go_on())?;
     let Some(tree) = tree else {
         return Ok(vec![(name.to_owned(), hash)]);
     };

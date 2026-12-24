@@ -37,6 +37,7 @@ use crate::preflight::Preflight;
 use crate::problem::Problem;
 use crate::project::{Kind, Project};
 use crate::recipe;
+use crate::scout::Scout;
 use crate::store::{self, ROOT, Store, create_private, if_exists};
 use crate::version::Text;
 
@@ -164,8 +165,9 @@ fn folder_of(home: &Path, project_folder: &Path) -> io::Result<PathBuf> {
 }
 
 impl Frozen {
-    /// Copies the branch, which has to be kept still meanwhile.
-    pub fn new(home: &Path, branch: &Branch, own: &Project) -> Result<Self, String> {
+    /// Copies the branch, which has to be kept still meanwhile. Ends when nobody pays for
+    /// `scout` any more.
+    pub fn new(home: &Path, branch: &Branch, own: &Project, scout: &Scout) -> Result<Self, String> {
         let problem = |error: io::Error| format!("could not copy the branch: {error}");
         let folder = folder_of(home, &own.folder).map_err(problem)?;
         create_private(&folder).map_err(problem)?;
@@ -173,10 +175,14 @@ impl Frozen {
             .prefix(".draft-")
             .tempdir_in(&folder)
             .map_err(problem)?;
-        let project = branch.load().map_err(|problems| list(&problems))?;
+        let project = branch
+            .load_for(scout.clone())
+            .map_err(|problems| list(&problems))?;
         let copy = Branch::copy_at(&draft.path().join(FILES), &own.folder).map_err(problem)?;
         copy.take_files_of(&project)?;
-        let project = copy.load().map_err(|problems| list(&problems))?;
+        let project = copy
+            .load_for(scout.clone())
+            .map_err(|problems| list(&problems))?;
         Ok(Self { draft, project })
     }
 
@@ -420,7 +426,7 @@ impl Against<'_> {
             along.extend(more);
         }
         let conflict = side
-            .conflict(base, &self.now, &own.folder, &taken)
+            .conflict(base, &self.now, own, &taken)
             .map_err(|error| format!("could not compare your files: {error}"))?;
         match conflict {
             None => {}

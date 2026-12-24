@@ -228,6 +228,7 @@ fn a_hidden_file_in_an_approved_folder_outside_stays_hidden() {
             ("read_rows", json!({"branch": "a", "step": step})),
             ("run", json!({"branch": "a"})),
             ("preflight", json!({"branch": "a"})),
+            ("propose", json!({"branch": "a", "why": "better"})),
             // The project itself has the folder too.
             ("look", json!({})),
         ] {
@@ -340,6 +341,7 @@ fn a_branch_does_not_find_out_what_is_outside() {
             ("preflight", json!({"branch": "a"})),
             ("read_rows", json!({"branch": "a", "step": "other"})),
             ("run", json!({"branch": "a"})),
+            ("propose", json!({"branch": "a", "why": "better"})),
         ] {
             let mut answer = client.call(tool, arguments).value;
             mentions(&answer, "other reads a file outside the project");
@@ -351,7 +353,117 @@ fn a_branch_does_not_find_out_what_is_outside() {
     }
     answers.sort();
     answers.dedup();
-    assert_eq!(answers.len(), 3, "{answers:#?}");
+    assert_eq!(answers.len(), 4, "{answers:#?}");
+    client.leave();
+}
+
+/// The folder in the project is a link, and in the branch it is a folder. Otherwise an
+/// agent could guess what a file of the user says until nobody objects.
+#[cfg(unix)]
+#[test]
+fn a_proposal_does_not_compare_files_behind_a_link_to_outside() {
+    let outside = tempfile::tempdir().expect("folder");
+    let demo = taxi();
+    std::os::unix::fs::symlink(outside.path(), demo.folder.path().join("notes")).expect("link");
+    let mut client = Client::start(&demo, NEWEST);
+    client.done("start_branch", json!({"name": "a"}));
+    add_in_branch(
+        &mut client,
+        &demo,
+        "\n[nodes.new]\ncode = \"notes/pay.sql\"\n",
+    );
+    write(&mut client, "notes/pay.sql", "SELECT 5000 AS pay\n");
+    let file = outside.path().join("pay.sql");
+    let mut answers = Vec::new();
+    for there in [
+        None,
+        Some("SELECT 5000 AS pay\n"),
+        Some("SELECT 1 AS pay\n"),
+    ] {
+        if let Some(text) = there {
+            std::fs::write(&file, text).expect("write");
+        }
+        let refused = client.refused("propose", json!({"branch": "a", "why": "better"}));
+        mentions(&refused, "outside the project");
+        answers.push(refused.to_string());
+    }
+    answers.dedup();
+    assert_eq!(answers.len(), 1, "{answers:#?}");
+    client.leave();
+}
+
+/// The same for a harmless name that leads to a password.
+#[cfg(unix)]
+#[test]
+fn a_proposal_does_not_compare_hidden_files() {
+    let demo = taxi();
+    demo.write(".env", "SELECT 5000 AS pay\n");
+    let link = demo.folder.path().join("pay.sql");
+    std::os::unix::fs::symlink(".env", link).expect("link");
+    let mut client = Client::start(&demo, NEWEST);
+    client.done("start_branch", json!({"name": "a"}));
+    add_in_branch(&mut client, &demo, "\n[nodes.new]\ncode = \"pay.sql\"\n");
+    for text in ["SELECT 5000 AS pay\n", "SELECT 1 AS pay\n"] {
+        write(&mut client, "pay.sql", text);
+        let refused = client.refused("propose", json!({"branch": "a", "why": "better"}));
+        mentions(&refused, "hidden");
+    }
+    client.leave();
+}
+
+/// The user has not said yes to the project, so nothing of it is read for an agent.
+#[test]
+fn a_proposal_needs_a_yes_to_the_project_first() {
+    let demo = taxi();
+    let mut client = Client::start(&demo, NEWEST);
+    client.done("start_branch", json!({"name": "a"}));
+    write(&mut client, "nodes/by_zone.sql", FAST);
+    demo.write("tool.txt", "");
+    add(
+        &demo,
+        "\n[nodes.told]\nrun = [\"echo\", \"hello\"]\nuses = [\"tool.txt\"]\ngives = \"txt\"\n",
+    );
+    // Whoever reads it finds that it takes for ever.
+    let large = File::options()
+        .write(true)
+        .open(demo.folder.path().join("tool.txt"));
+    large
+        .expect("a file")
+        .set_len(400_000_000_000)
+        .expect("large");
+    let since = Instant::now();
+    let refused = client.refused("propose", json!({"branch": "a", "why": "better"}));
+    mentions(&refused, "cakrawala approve");
+    assert!(since.elapsed() < Duration::from_secs(10));
+    client.leave();
+}
+
+#[test]
+fn the_time_of_the_wallet_ends_the_comparing_of_files() {
+    let demo = taxi();
+    demo.write("large.bin", "");
+    add(
+        &demo,
+        "\n[nodes.told]\nrun = [\"echo\", \"hello\"]\nuses = [\"large.bin\"]\ngives = \"txt\"\n",
+    );
+    approve(&demo);
+    let mut client = Client::start(&demo, NEWEST);
+    client.done("start_branch", json!({"name": "a"}));
+    write(&mut client, "nodes/by_zone.sql", FAST);
+    let large = File::options()
+        .write(true)
+        .open(demo.folder.path().join("large.bin"));
+    large
+        .expect("a file")
+        .set_len(400_000_000_000)
+        .expect("large");
+    let used = wallet(&demo).state().expect("a wallet").time_used;
+    fill(&demo, 20_000_000_000, used + Duration::from_secs(3));
+    let since = Instant::now();
+    let refused = client.refused("propose", json!({"branch": "a", "why": "better"}));
+    mentions(&refused, "used up");
+    let took = since.elapsed();
+    assert!(took < Duration::from_secs(20), "{took:?}");
     client.leave();
 }
 
