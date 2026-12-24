@@ -434,6 +434,17 @@ fn passes_order(query: &Value, with: &HashMap<String, BTreeSet<String>>) -> BTre
                 .flat_map(|child| passes_order(child, &with))
                 .collect()
         }
+        // It begins with its first part, and reads its own rows in the second one. With a key,
+        // a later row takes the place of an earlier one.
+        Some("RECURSIVE_CTE_NODE")
+            if query["union_all"] == true && list("key_targets").next().is_none() =>
+        {
+            let mut found = passes_order(&query["left"], &with);
+            let name = query["cte_name"].as_str().unwrap_or_default();
+            with.insert(name.to_ascii_lowercase(), found.clone());
+            found.extend(passes_order(&query["right"], &with));
+            found
+        }
         _ => BTreeSet::new(),
     }
 }
@@ -966,6 +977,27 @@ mod tests {
             (
                 "WITH x AS (SELECT a FROM t GROUP BY a) FROM x JOIN u USING (a)",
                 &["u"],
+            ),
+            (
+                "WITH RECURSIVE r AS (SELECT a FROM t UNION ALL SELECT a + 1 FROM r, u WHERE a < 9) FROM r",
+                &["t", "u"],
+            ),
+            (
+                "WITH RECURSIVE t2 AS (FROM t), r AS (FROM t2 UNION ALL FROM r) SELECT * FROM r",
+                &["t"],
+            ),
+            // Without `ALL`, equal rows become one.
+            (
+                "WITH RECURSIVE r AS (SELECT a FROM t UNION SELECT a + 1 FROM r) FROM r",
+                &[],
+            ),
+            (
+                "WITH RECURSIVE r(a) USING KEY (a) AS (FROM t UNION ALL SELECT a + 1 FROM r) FROM r",
+                &[],
+            ),
+            (
+                "WITH RECURSIVE r AS (SELECT a FROM t UNION ALL SELECT a + 1 FROM r) SELECT DISTINCT a FROM r",
+                &[],
             ),
             ("SELECT a FROM t GROUP BY a", &[]),
             ("SELECT a, count(*) FROM t GROUP BY ALL", &[]),
