@@ -597,7 +597,9 @@ impl Tables<'_> {
 /// The first tables are without the rows that are exactly the same. Then those that are
 /// close find each other. For that, all numbers are cut into cells, and the first one of a
 /// cell is compared with the first one there from the other table, and so on. Two that are
-/// close can still be on both sides of a border, so it happens again with other cells.
+/// close can still be on both sides of a border, so it happens again with other cells: narrow
+/// ones for many rows that are nearly alike, and wide ones for many columns. If only a few
+/// rows are left then, each is compared with each.
 fn only_in_one(all: &[Column]) -> (String, usize) {
     let list = |what: &dyn Fn(usize, &Column) -> String, by: &str| {
         let parts = all.iter().enumerate();
@@ -681,13 +683,42 @@ fn only_in_one(all: &[Column]) -> (String, usize) {
             ));
         }
     }
-    (parts.join(", "), ROUNDS.len())
+    let last = ROUNDS.len();
+    let next = last + 1;
+    parts.push(format!(
+        "pairs AS MATERIALIZED (SELECT t.r AS b, o.r AS n FROM \
+           (FROM b{last} WHERE lost IS NULL AND (SELECT count(*) FROM b{last}) * (SELECT count(*) FROM n{last}) <= {MOST_PAIRS}) t \
+           JOIN n{last} o ON o.lost IS NULL AND {close})"
+    ));
+    // All that are close to the same one belong together, and each of them gets a partner.
+    parts.push(
+        "b_of AS MATERIALIZED (SELECT b, min(n) AS first FROM pairs GROUP BY b), \
+         n_of AS (SELECT n, min(first) AS first FROM pairs JOIN b_of USING (b) GROUP BY n), \
+         partners AS MATERIALIZED (SELECT b, n \
+           FROM (SELECT *, row_number() OVER (PARTITION BY first ORDER BY b) AS copy FROM b_of) \
+           JOIN (SELECT *, row_number() OVER (PARTITION BY first ORDER BY n) AS copy FROM n_of) USING (first, copy) \
+           JOIN pairs USING (b, n))"
+            .to_owned(),
+    );
+    for side in ["b", "n"] {
+        parts.push(format!(
+            "{side}{next} AS MATERIALIZED (SELECT t.* FROM {side}{last} t ANTI JOIN partners o ON t.r = o.{side})"
+        ));
+    }
+    (parts.join(", "), next)
 }
 
 /// How wide the cells are, as a number of times that two close ones may be apart, and by
 /// which part of a cell the borders are moved. Never by nothing, because then 1 would be on
 /// a border every time.
-const ROUNDS: &[(f64, f64)] = &[(1.0, 0.137), (1.0, 0.637)];
+const ROUNDS: &[(f64, f64)] = &[
+    (1.0, 0.137),
+    (1.0, 0.637),
+    (100.0, 0.382),
+    (10_000.0, 0.731),
+];
+/// How many rows of one table times those of the other are compared one by one at the end.
+const MOST_PAIRS: u64 = 25_000_000;
 
 /// Whether two DOUBLE values are too far apart to count as the same.
 fn far(before: &str, now: &str, width: f64) -> String {

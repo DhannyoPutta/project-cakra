@@ -495,6 +495,37 @@ fn without_a_key_numbers_look_as_they_are() {
     assert_eq!(shown(&found), expected);
 }
 
+/// The same answer as with a name for each row. Many numbers lie so that their neighbours
+/// are on the other side of whatever border.
+#[test]
+fn close_numbers_in_many_columns_find_each_other_without_a_key() {
+    for (kind, more) in [("FLOAT", "1.0000001"), ("DOUBLE", "1.0000000000005")] {
+        for (id, from) in [
+            ("i", "range(1, 3000) t(i)"),
+            ("0", "(SELECT i FROM range(1, 3000) t(i), range(2) u(j))"),
+        ] {
+            let sql = |more: &str, other: &str| {
+                let columns = [1.37, 2.91, 7.77, 0.33, 0.01, 1.0].iter().enumerate();
+                let columns = columns.map(|(at, by)| {
+                    format!("((i * {by})::{kind} * {more}::{kind} {other})::{kind} AS c{at}")
+                });
+                let columns = columns.collect::<Vec<_>>().join(", ");
+                format!("SELECT {id} AS id, {columns} FROM {from}")
+            };
+            let rows = if id == "i" { 2999 } else { 5998 };
+            let before = sql("1.0", "");
+            assert_eq!(
+                compare(&before, &sql(more, "")),
+                last_digits(Some(rows)),
+                "{kind} {id}"
+            );
+            // And the ones that are not close stay.
+            let found = table(&before, &sql(more, "* (1 + (i = 77)::INT / 100)"));
+            assert_eq!(found.rows.same, rows * 2998 / 2999, "{kind} {id}");
+        }
+    }
+}
+
 /// An agent could otherwise change three columns a little, and a fourth where it matters.
 #[test]
 fn columns_that_are_not_shown_are_named() {
