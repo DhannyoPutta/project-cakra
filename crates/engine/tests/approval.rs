@@ -753,6 +753,35 @@ fn without_a_sandbox_each_new_program_is_news() {
     assert_eq!(asks(&known, false), [""; 0]);
 }
 
+#[test]
+fn two_answers_at_the_same_time_both_count() {
+    let demo = Demo::new(PLAIN);
+    let approvals = demo.approvals();
+    let project = demo.load(&Replaced::new());
+    // The code of the project is there before.
+    demo.allow(&project, true).expect("saved");
+    let node = |name: usize| {
+        format!("[nodes.x{name}]\nrun = [\"echo\"]\nallow = [\"network\"]\ngives = \"txt\"\n")
+    };
+    let questions: Vec<_> = (0..40)
+        .map(|name| {
+            demo.fill(&node(name));
+            let project = demo.load(&Replaced::new());
+            let question = approvals.question(&project, true).expect("readable");
+            question.expect("a question")
+        })
+        .collect();
+    std::thread::scope(|scope| {
+        for question in &questions {
+            scope.spawn(|| approvals.allow(question).expect("saved"));
+        }
+    });
+    let all: String = (0..40).map(node).collect();
+    demo.fill(&all);
+    let project = demo.load(&Replaced::new());
+    assert!(approvals.is_approved(&project, true).expect("readable"));
+}
+
 /// The question showed them, and what is in one can be the whole program.
 #[test]
 fn without_a_sandbox_another_setting_in_an_argument_is_news() {

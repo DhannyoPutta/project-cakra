@@ -5,6 +5,7 @@
 //! project that later sits in the same place does not have that code.
 
 use std::collections::hash_map::RandomState;
+use std::fs::{self, File};
 use std::hash::{BuildHasher, Hasher};
 use std::io;
 use std::path::Path;
@@ -22,6 +23,21 @@ const CODE: &str = "id";
 pub(crate) fn place(project_folder: &Path) -> io::Result<String> {
     let folder = project_folder.canonicalize()?;
     Ok(blake3::hash(folder.as_os_str().as_encoded_bytes()).to_string())
+}
+
+/// Whoever reads and then writes this file of the user has to hold this until the end.
+/// Otherwise one of two answers at the same moment would write over the other.
+pub(crate) fn alone(place: &Path) -> io::Result<File> {
+    if let Some(folder) = place.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    let alone = File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(place.with_extension("lock"))?;
+    alone.lock()?;
+    Ok(alone)
 }
 
 /// The code that the project has now. It can have come with the project, so it

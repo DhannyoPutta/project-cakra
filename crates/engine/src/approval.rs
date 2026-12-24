@@ -194,6 +194,7 @@ impl Approvals {
     /// Remembers that the user said yes to these for a branch. It can have changed since
     /// they were shown, so nothing else counts.
     pub fn allow_in_branch(&self, branch: &Project, shown: &[Want]) -> io::Result<()> {
+        let _alone = binding::alone(&self.place(&branch.folder)?)?;
         let mut lines = self.known(&branch.folder)?.unwrap_or_default();
         for asked in shown.iter().flat_map(Want::asked) {
             lines.insert(line(&asked)?);
@@ -235,6 +236,7 @@ impl Approvals {
     /// Remembers that the user said yes to all of this, and to nothing that it does not
     /// show. An earlier yes still counts.
     pub fn allow(&self, question: &Question) -> io::Result<Approved> {
+        let _alone = binding::alone(&self.place(&question.project)?)?;
         let mut lines = self.known(&question.project)?.unwrap_or_default();
         for want in &question.wants {
             for asked in want.asked() {
@@ -249,10 +251,10 @@ impl Approvals {
         Ok(Approved::without_asking(&self.home))
     }
 
+    /// Only for who holds `binding::alone`.
     fn remember(&self, project_folder: &Path, lines: BTreeSet<String>) -> io::Result<()> {
         let code = binding::settle(&self.home, project_folder)?;
         let place = self.place(project_folder)?;
-        fs::create_dir_all(place.parent().unwrap_or(&self.home))?;
         let lines: Vec<String> = [code].into_iter().chain(lines).collect();
         fs::write(place, lines.join("\n"))
     }
