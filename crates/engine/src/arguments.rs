@@ -5,6 +5,8 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf, is_separator};
 
+use crate::project::is_on_another_computer;
+
 /// A part of a filled argument.
 #[derive(Debug, Clone)]
 pub(crate) enum Piece {
@@ -100,20 +102,19 @@ impl Places {
             .filter(|at| slash.is_some() || (is_option && *at == 2))
             .any(|at| {
                 let path = joined(text[at..].as_ref(), rest);
-                // On Windows, this would ask another computer, for example the one in the
-                // address of a web page.
-                let is_server = cfg!(windows)
-                    && own[at..].chars().take(2).all(is_separator)
-                    && on_a_disk(&own[at..]).is_none();
                 // The others are a guess, so only what is there counts.
                 let is_certain = is_option && (at == 2 || Some(at) == slash);
-                !is_server && self.is_back(&path, is_certain)
+                self.is_back(&path, is_certain)
             })
     }
 
     /// If there is nothing, `is_certain` says whether it counts where that would be. It
     /// could come while the program runs.
     fn is_back(&self, path: &OsStr, is_certain: bool) -> bool {
+        // Such as the one in the address of a web page.
+        if may_not_look(path) {
+            return false;
+        }
         let full = match cfg!(windows) {
             true => self.folder.join(self.as_windows_reads_it(path)),
             false => self.folder.join(path),
@@ -160,6 +161,31 @@ fn on_a_disk(path: &str) -> Option<&str> {
         if is_slash(a) && (is_slash(b) || b == '?') && is_slash(c));
     let is_disk = rest.starts_with(|c: char| c.is_ascii_alphabetic()) && rest[1..].starts_with(':');
     (is_device && is_disk).then_some(rest)
+}
+
+/// Whether an argument, or what is after a `=` in it, is a path on another computer. By its
+/// text alone. Without a name and a share, as in `//c`, it is something else.
+pub(crate) fn is_far(argument: &OsStr) -> bool {
+    let text = argument.to_string_lossy();
+    let ends = text.match_indices('=').map(|(at, _)| at + 1);
+    [0].into_iter().chain(ends).any(|start| {
+        let path = &text[start..];
+        let mut parts = path.get(2..).unwrap_or_default().split(['/', '\\']);
+        let is_name = |name: &str| {
+            let is_known = |c: char| c.is_alphanumeric() || ".-_:[]?$@%".contains(c);
+            !name.is_empty() && name.chars().all(is_known)
+        };
+        is_on_another_computer(path)
+            && on_a_disk(path).is_none()
+            && parts.next().is_some_and(is_name)
+            && parts.next().is_some_and(|share| !share.is_empty())
+    })
+}
+
+/// Whether Windows could ask another computer when somebody looks at this path.
+pub(crate) fn may_not_look(path: &OsStr) -> bool {
+    let path = path.to_string_lossy();
+    cfg!(windows) && is_on_another_computer(&path) && on_a_disk(&path).is_none()
 }
 
 fn joined(start: &OsStr, rest: &[Piece]) -> OsString {
@@ -279,6 +305,38 @@ mod tests {
         fs::create_dir_all(copy.parent().expect("a folder")).expect("create");
         fs::write(copy, "").expect("write");
         assert!(!places.leads_back(&[Piece::Text(inner)]));
+    }
+
+    /// Windows logs in there only to look, so nobody may even do that.
+    #[test]
+    fn a_path_on_another_computer_is_known_by_its_text() {
+        for path in [
+            "//evil.example/share/x",
+            r"\\evil.example\share\x",
+            r"/\evil.example/share",
+            "//?/UNC/evil.example/share/x",
+            r"\\.\UNC\evil.example\share\x",
+            "--from=//evil.example/share/x",
+            r"a=b=\\evil.example\share",
+        ] {
+            assert!(is_far(OsStr::new(path)), "{path}");
+        }
+        for path in [
+            "https://example.com/a",
+            "--from=https://example.com/a",
+            "/a//b",
+            "//",
+            "//c",
+            "//d;s/a/b/",
+            ".a // 1",
+            "// a / b",
+            r"\\?\C:\a",
+            "//./C:/a",
+            r"\d+",
+            "",
+        ] {
+            assert!(!is_far(OsStr::new(path)), "{path}");
+        }
     }
 
     /// Windows understands all of these, and none of them asks another computer.

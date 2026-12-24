@@ -694,6 +694,44 @@ fn a_path_out_of_the_copy_does_not_lead_back_into_the_branch() {
     }
 }
 
+/// Windows logs in there as the user only to look, so this comes before any question.
+#[test]
+fn an_argument_leads_to_no_other_computer() {
+    let demo = Demo::new(
+        &format!(
+            "[nodes.w]\n{FREE}run = [{}]\ngives = \"value\"\n",
+            script("", "").run
+        ),
+        &[script("echo //evil.example/share", "'//evil.example/share'").file],
+    );
+    let branch = start(&demo, "b");
+    let file = branch.path("cakrawala.toml").expect("a file");
+    let before = fs::read_to_string(&file).expect("read");
+    let load = |argument: &str| {
+        let step = script("", "").run;
+        let node = format!(
+            "[nodes.x]\n{FREE}run = [{step}, '{argument}']\ninputs = [\"w\"]\ngives = \"txt\"\n"
+        );
+        fs::write(&file, format!("{before}{node}")).expect("write");
+        branch.load().expect("valid")
+    };
+    for argument in [
+        "//evil.example/share/x",
+        r"\\evil.example\share\x",
+        "--from=//evil.example/share/x",
+    ] {
+        let project = load(argument);
+        let checked = Programs::new(demo.home.path()).check(&project, &guard());
+        let error = checked.expect_err("refused").to_string();
+        assert!(error.contains("is on another computer"), "{error}");
+    }
+    // This one is complete only in the run.
+    load("{w}/x");
+    allow(&demo, &branch);
+    let message = failure(&run_after(&branch, &demo, || {}, None), "x");
+    assert!(message.contains("is on another computer"), "{message}");
+}
+
 /// Nobody can see where such a path leads until the program runs. The question shows
 /// only the arguments as they are written.
 #[cfg(unix)]

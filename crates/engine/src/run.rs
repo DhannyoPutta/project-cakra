@@ -29,7 +29,7 @@ use crate::problem::{Problem, line_at};
 use crate::program::{self, Program, Watched};
 use crate::programs::Checked;
 use crate::progress::Watch;
-use crate::project::{Input, Kind, Node, Project};
+use crate::project::{FAR, Input, Kind, Node, Project};
 use crate::python;
 use crate::reach::Reach;
 use crate::recipe::{self, Data, Recipe, Recipes};
@@ -886,11 +886,20 @@ impl<'a> Run<'a> {
                 .collect();
             let places = Places::new(&given.folder, &self.project.data_folder, &may)
                 .map_err(|error| format!("the project cannot be found: {error}"))?;
-            if let Some(argument) = filled.iter().find(|argument| places.leads_back(argument)) {
-                let argument: OsString = argument.iter().map(Piece::as_text).collect();
+            for argument in &filled {
+                let whole: OsString = argument.iter().map(Piece::as_text).collect();
+                let shown = visible(&whole.to_string_lossy());
+                // Those that Cakrawala chose are not only text.
+                let is_ours = matches!(argument[..], [Piece::Path(_), ..]);
+                if !is_ours && arguments::is_far(&whole) {
+                    return Err(format!("`{shown}` {FAR}"));
+                }
+                if !places.leads_back(argument) {
+                    continue;
+                }
                 return Err(format!(
                     "`{}` leads into the project, to something that nobody checked, so it was not started: write it as a path from the folder of the project file, or make it an input",
-                    visible(&argument.to_string_lossy())
+                    shown
                 ));
             }
         }

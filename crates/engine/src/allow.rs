@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use crate::approval::visible;
+use crate::project::{FAR, is_on_another_computer};
 
 /// The setting itself.
 pub(crate) const ALLOW: &str = "allow";
@@ -37,6 +38,11 @@ impl Allow {
                 return Err(format!(
                     "is not known: it can be `{NETWORK}`, `{GPU}`, `{EVERYTHING}`, or a path that starts with `/` or `{HOME}`"
                 ));
+            }
+            _ if is_on_another_computer(word)
+                || word.strip_prefix(HOME).is_some_and(is_on_another_computer) =>
+            {
+                return Err(FAR.to_owned());
             }
             _ if word.split('/').any(|part| part == "..") => {
                 return Err("cannot have `..` in it".to_owned());

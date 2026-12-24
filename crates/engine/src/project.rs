@@ -452,6 +452,9 @@ pub fn location(folder: &Path, node: &str) -> Option<String> {
     }
 }
 
+/// The end of a sentence about such a path.
+pub(crate) const FAR: &str = "is on another computer, which is not supported";
+
 /// Windows contacts another computer as soon as anyone looks at such a path. It
 /// takes `\` for `/` too.
 pub fn is_on_another_computer(location: &str) -> bool {
@@ -649,9 +652,7 @@ fn check_data(
         return kind;
     }
     if !is_given && is_on_another_computer(location) {
-        report(format!(
-            "`{location}` is on another computer, which is not supported"
-        ));
+        report(format!("`{location}` {FAR}"));
         return kind;
     }
     let path = folder.join(location);

@@ -4,6 +4,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use crate::approval::visible;
+use crate::arguments::may_not_look;
 use crate::command::Command;
 use crate::files;
 use crate::recipe;
@@ -144,7 +145,7 @@ fn inside(project: &Path, text: &str) -> Option<String> {
         Some(at) if !project.join(text).exists() => &text[..=text[..at].rfind('/')?],
         _ => text,
     };
-    if text.is_empty() || text.contains('\0') {
+    if text.is_empty() || text.contains('\0') || may_not_look(text.as_ref()) {
         return None;
     }
     let full = project.join(text);

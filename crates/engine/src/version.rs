@@ -11,8 +11,10 @@ use serde_json::json;
 use toml_edit::{DocumentMut, Item, TableLike};
 
 use crate::approval::{visible, visible_line};
+use crate::arguments::{is_far, may_not_look};
 use crate::command::Command;
 use crate::files::{self, Heard, Heed, Tree};
+use crate::project::FAR;
 use crate::python::{FOR_PYTHON, LOCK_FILE};
 use crate::recipe::{self, Recipe};
 use crate::store::ROOT;
@@ -154,6 +156,12 @@ fn complete_paths(
     let here = folder.canonicalize().map_err(problem)?;
     let mut paths = BTreeSet::new();
     for path in recipe::words(command) {
+        if is_far(path.as_ref()) {
+            return Err(format!("`{}` {FAR}", visible(&path)));
+        }
+        if may_not_look(path.as_ref()) {
+            continue;
+        }
         let is_complete = Path::new(&path).is_absolute();
         let Ok(real) = folder.join(&path).canonicalize() else {
             continue;

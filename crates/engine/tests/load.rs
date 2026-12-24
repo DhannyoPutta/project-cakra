@@ -377,6 +377,28 @@ fn data_on_another_computer_is_refused() {
     }
 }
 
+/// The question about a step says where such a path leads, so it is looked at before anyone
+/// can say no.
+#[test]
+fn nothing_on_another_computer_can_be_allowed() {
+    for path in [
+        "//evil.example/share",
+        "///evil.example/share",
+        r"/\evil.example\share",
+        "~///evil.example/share",
+        r"~/\\evil.example\share",
+        "//?/UNC/evil.example/share",
+    ] {
+        let nodes = format!("[nodes.x]\nrun = [\"echo\"]\ngives = \"txt\"\nallow = ['{path}']\n");
+        assert_eq!(
+            problems(&nodes, &[]),
+            [format!(
+                "cakrawala.toml:7: `{path}` in `allow` of node `x` is on another computer, which is not supported"
+            )]
+        );
+    }
+}
+
 #[test]
 fn a_newer_format_is_refused() {
     let found = load("[project]\nname = \"demo\"\nformat = 2\n", &[]).expect_err("too new");
