@@ -10,6 +10,7 @@ use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::again::Again;
 use crate::approval::Approved;
 use crate::complexity::{Growth, Open};
 use crate::flow::{self, End, Event, Plan, Report};
@@ -258,6 +259,15 @@ impl<'a> Payer<'a> {
         let found = preflight::look(project, Some(approved), true, Some(before), engine, stop);
         let mut standings = status::all(project, data, store, ledger)?;
         standings.retain(|(name, _)| plan.has(name));
+        let steps = Now::new(&standings);
+        let steps = found
+            .steps
+            .iter()
+            .filter(|(name, _)| steps.runs.contains(name));
+        let steps = steps.map(|(name, _)| *name).collect::<Vec<_>>().join(", ");
+        // The user reads about those too, but what does not start costs nothing.
+        let again = Again::find(project, &standings, &recipes, context.limits, ledger);
+        again.without(&mut standings);
 
         let load = found.load_now(&standings);
         let weight = load.amount().weight();
@@ -283,8 +293,6 @@ impl<'a> Payer<'a> {
             by_time: by_time.collect(),
         };
         let late = late(project, &found, &now);
-        let steps: Vec<&str> = runs().map(|(name, _)| *name).collect();
-        let steps = steps.join(", ");
         Ok(Bill {
             price,
             weight,
@@ -522,6 +530,13 @@ fn outcome(
         .filter(is_failed)
         .map(|(step, _)| &step[..])
         .collect();
+    if let [step] = failed[..]
+        && let Some(End::Over(_, went)) = report.ends.get(step)
+    {
+        let how = went.over.to_string();
+        let how = how.trim_start_matches("it ").trim_end_matches('.');
+        return (Outcome::Failed, format!("{step} {how}"));
+    }
     match failed.is_empty() {
         true => (Outcome::Done, String::new()),
         false => (Outcome::Failed, format!("failed: {}", failed.join(", "))),

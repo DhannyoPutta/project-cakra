@@ -19,7 +19,7 @@ use cakrawala_engine::wallet::Refused;
 use serde_json::{Map as Object, Value, json};
 
 use super::answer::{Answer, Json, Map, said, text};
-use super::results;
+use super::results::{self, why_not};
 use crate::preflight::{grade, says_nothing};
 use crate::show::{number, size};
 use crate::status::{if_changes, if_says, short};
@@ -618,8 +618,9 @@ fn compare(
     let counts = |name: &str| runs.as_ref().is_none_or(|runs| runs.contains(name));
     let too_much = found.preflight.too_much.iter();
     let too_much: Vec<_> = too_much.filter(|(name, _)| counts(name)).collect();
-    // That is a limit of the login, so a full wallet does not help.
-    let fits = match too_much.is_empty() {
+    let over_again = found.over_again(project, targets);
+    // Those are other limits, so a full wallet does not help.
+    let fits = match too_much.is_empty() && over_again.is_empty() {
         true => fits,
         false => Some(false),
     };
@@ -640,6 +641,11 @@ fn compare(
         let map = Map::new().with("step", said(name));
         map.with("why", over_limit(too_much)).into()
     });
+    let again = over_again.iter().map(|(name, why)| {
+        let map = Map::new().with("step", said(name));
+        map.and(why_not(name, why)).into()
+    });
+    let would_not_start = would_not_start.chain(again);
     let by_itself = |(name, standing): &(String, Standing)| {
         let is_inside = matches!(standing, Standing::Inside(_));
         (!is_inside && counts(name)).then(|| said(name))
@@ -648,10 +654,11 @@ fn compare(
     let would_run = standings.is_some().then(|| would_run.collect::<Vec<_>>());
 
     let todo = match (&heaviest, fits) {
-        _ if !found.needs.is_empty() => "ask the user to run what is in needs_user".to_owned(),
+        _ if !found.needs.is_empty() => "ask the user for what is in needs_user".to_owned(),
         _ if let Some((step, _)) = too_much.first() => {
             format!("make {step} read less, because only the user can change that limit")
         }
+        _ if !over_again.is_empty() => "see what helps in would_not_start".to_owned(),
         (Some((step, _)), Some(false)) => {
             format!("make {step} lighter, because only the user can fill the wallet")
         }
@@ -943,5 +950,8 @@ pub(super) fn needs(needs: &[Need]) -> Vec<Json> {
 }
 
 pub(super) fn ask_user(need: &Need) -> Json {
-    said(format!("ask the user to run: {}", need.command))
+    said(match &need.command {
+        Some(command) => format!("ask the user to run: {command}"),
+        None => "ask the user to repair that file".to_owned(),
+    })
 }

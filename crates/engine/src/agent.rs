@@ -21,14 +21,18 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use crate::again::Again;
 use crate::approval::{Approvals, Approved, Way, visible};
 use crate::branch::Branch;
 use crate::complexity::{self, Load};
+use crate::computer;
 use crate::database::logins::Logins;
 use crate::duck::{Duck, Shape, Weighed};
 use crate::files;
+use crate::flow::NotRun;
 use crate::guard::Guard;
 use crate::ledger::{Computer, Ledger, Outcome};
+use crate::limits;
 use crate::minder;
 use crate::permission::{Asked, Permission, permissions};
 use crate::preflight::{self, Before, Lessons, Now, Preflight, Unknown};
@@ -37,6 +41,7 @@ use crate::programs::{Programs, Question};
 use crate::project::{self, Kind, Node, Project};
 use crate::recipe::{self, Data, is_remote};
 use crate::run::{Engine, Failure, Job, Source, Step};
+use crate::settings::Settings;
 use crate::status::{self, Standing};
 use crate::store::Store;
 use crate::wallet::{Refused, RunId, Standing as WalletStanding, Wallet, Work};
@@ -91,8 +96,8 @@ pub struct Left {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Need {
     pub why: String,
-    /// The command for that, without `cakrawala`.
-    pub command: String,
+    /// What the user can run for that. Without one, `why` names a file to repair.
+    pub command: Option<String>,
 }
 
 /// Why there is no branch.
@@ -115,6 +120,7 @@ pub struct Found<'a> {
     /// The queries that a run weighs again when their inputs are there, because those
     /// are not there yet or are made again. They can cost more then.
     pub later: BTreeSet<String>,
+    again: Again,
 }
 
 /// How far a project may be looked at.
@@ -242,10 +248,17 @@ impl Agent {
         }
     }
 
+    /// What each step may use. An agent has no say in this: its branch can only make them
+    /// stricter.
+    fn limits(&self, folder: &Path) -> Result<limits::Limits, Need> {
+        let settings = Settings::read(&self.home).map_err(|why| Need { why, command: None })?;
+        Ok(settings.limits(computer::limits(folder)))
+    }
+
     fn need(&self, why: impl Into<String>, words: &str) -> Need {
         Need {
             why: why.into(),
-            command: project::command(words, &self.folder),
+            command: Some(project::command(words, &self.folder)),
         }
     }
 
@@ -415,7 +428,7 @@ impl Asking {
         let mut access = self.agent.access(own)?;
         let store = Store::new(&own.folder);
         access.compare &= store.has_results();
-        self.weigh_with(own, &store, access)
+        self.weigh_with(own, &store, access, None)
     }
 
     /// Weighs a branch of it, with what a run would do now. The programs that wait for a
@@ -429,7 +442,12 @@ impl Asking {
     ) -> Result<Found<'a>, String> {
         let access = self.agent.access_of_branch(own, branch, project)?;
         let has_access = access.approved.is_some();
-        let mut found = self.weigh_with(project, &branch.store(), access)?;
+        let (limits, mistake) = match self.agent.limits(&own.folder) {
+            Ok(limits) => (Some(limits), None),
+            Err(need) => (None, Some(need)),
+        };
+        let mut found = self.weigh_with(project, &branch.store(), access, limits)?;
+        found.needs.extend(mistake);
         if has_access {
             let checked = self
                 .agent
@@ -448,6 +466,7 @@ impl Asking {
         project: &'a Project,
         store: &Store,
         access: Access,
+        limits: Option<limits::Limits>,
     ) -> Result<Found<'a>, String> {
         let Access {
             approved,
@@ -461,6 +480,7 @@ impl Asking {
             seen: Mutex::new(Vec::new()),
         };
         let problem = |error: io::Error| format!("could not use the saved results: {error}");
+        let mut again = Again::default();
         let (mut preflight, standings) = match &approved {
             Some(approved) if compare => {
                 let _in_use = in_use(store)?;
@@ -483,6 +503,9 @@ impl Asking {
                 let found =
                     preflight::look(project, approved, web, Some(before), &engine, &self.stop);
                 let standings = status::all(project, &data, store, &ledger).map_err(problem)?;
+                if let Some(limits) = limits {
+                    again = Again::find(project, &standings, &recipes, limits, &ledger);
+                }
                 (found, Some(standings))
             }
             approved => {
@@ -512,6 +535,7 @@ impl Asking {
             mistakes,
             needs,
             later: later.unwrap_or_default(),
+            again,
         })
     }
 
@@ -556,7 +580,7 @@ impl Asking {
 }
 
 impl Found<'_> {
-    /// The steps that a run of `targets` needs and that would run now. Without
+    /// The steps that a run of `targets` needs and that would start now. Without
     /// targets, of all. Nothing if nobody may look that up yet.
     pub fn standings_for(
         &self,
@@ -566,7 +590,17 @@ impl Found<'_> {
         let needed = project.needed(targets);
         let mut standings = self.standings.clone()?;
         standings.retain(|(name, _)| needed.contains(&name[..]));
+        self.again.without(&mut standings);
         Some(standings)
+    }
+
+    /// The steps that a run of `targets` would not start, because they went over a limit
+    /// before and nothing changed since.
+    pub fn over_again(&self, project: &Project, targets: &[String]) -> Vec<(&str, &NotRun)> {
+        let needed = project.needed(targets);
+        let over = self.again.over.iter();
+        let over = over.filter(|(name, _)| needed.contains(&name[..]));
+        over.map(|(name, why)| (&name[..], why)).collect()
     }
 
     /// The columns of a node, if any SQL reads or gives them.

@@ -16,7 +16,6 @@ use crate::branch::Branch;
 use crate::choice::Answer;
 use crate::flow::{End, Event, Plan};
 use crate::ledger::Ledger;
-use crate::limits;
 use crate::paid::{Heaviest, Paid, Payer, Refusal};
 use crate::problem::Problem;
 use crate::progress::Progress;
@@ -272,9 +271,11 @@ impl Run {
     fn hear(&self, event: Event<'_>, work: &Work<'_>) {
         // Reading a log takes a moment, so nobody waits for that.
         let printed = match event {
-            Event::Ended(name, End::Done(_) | End::Failed(..) | End::Stopped, _)
-                if work.agent.rows && self.is_running(name) && work.is_program(name) =>
-            {
+            Event::Ended(
+                name,
+                End::Done(_) | End::Failed(..) | End::Stopped | End::Over(..),
+                _,
+            ) if work.agent.rows && self.is_running(name) && work.is_program(name) => {
                 last_lines(&work.store, name).unwrap_or_default()
             }
             _ => Vec::new(),
@@ -411,7 +412,12 @@ impl Work<'_> {
                 None
             }
         };
-        let (Some(approved), Some(checked), []) = (access.approved, checked, &needs[..]) else {
+        // Read for each run, so that a change of the user counts at once.
+        let limits = agent.limits(&own.folder);
+        let limits = limits.map_err(|need| needs.push(need)).ok();
+        let (Some(approved), Some(checked), Some(limits), []) =
+            (access.approved, checked, limits, &needs[..])
+        else {
             return Err(NoRun::NeedsUser(needs));
         };
 
@@ -428,7 +434,7 @@ impl Work<'_> {
             store: &self.store,
             engine: &agent.engine,
             stop,
-            limits: limits::Limits::default(),
+            limits,
             guard: &agent.guard,
         };
         // The price is that of `weigh_branch`, which learns from earlier runs too.

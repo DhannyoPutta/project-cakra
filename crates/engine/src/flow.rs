@@ -9,6 +9,7 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::again::over_again;
 use crate::budget::Budget;
 use crate::choice::{self, Answer, Said, State, Turn};
 use crate::command::Command;
@@ -22,7 +23,7 @@ use crate::preflight::{Now, Preflight};
 use crate::problem::Problem;
 use crate::progress::{Progress, Watch};
 use crate::project::{Kind, Node, Project};
-use crate::recipe::{self, Data, Key, Recipes};
+use crate::recipe::{self, Data, Recipes};
 use crate::run::{self, Broken, Context, Files, Run, Used, Why, recipe_of};
 use crate::store::Saved;
 
@@ -509,7 +510,7 @@ fn decide(
     };
     let start = |now: Box<Node>| {
         let held = plan.held.get(&node.name).copied();
-        let held = held.or_else(|| over_again(context, &now, &recipe.key(), ledger));
+        let held = held.or_else(|| over_again(context.limits, &now, &recipe.key(), ledger));
         Some(match held {
             Some(why) => Next::End(End::NotRun(why)),
             None => Next::Start(now),
@@ -535,24 +536,6 @@ fn decide(
         Ok(None) => start(now),
         Err(error) => store_error(error),
     }
-}
-
-/// Why it would be a waste to start a step that went over a limit the last time.
-fn over_again(context: &Context<'_>, node: &Node, key: &Key, ledger: &Ledger) -> Option<NotRun> {
-    match &node.kind {
-        Kind::Sql { .. } => {}
-        // One that runs once for each file goes on where it was. And one that runs every
-        // time does so because something can be different that nobody sees.
-        Kind::Command(command) if command.reuse && command.for_each.is_none() => {}
-        _ => return None,
-    }
-    let limits = context.limits_of(node);
-    let before = ledger.overs_with(&node.name, &key.to_string()).ok()?;
-    let mut again = before.into_iter().filter_map(|then| {
-        let now = then.0.comes_again(&limits)?;
-        Some(NotRun::OverAgain { then, now })
-    });
-    again.next()
 }
 
 /// Whether a saved result is not too old. Only what comes from a database is

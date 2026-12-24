@@ -156,6 +156,12 @@ impl Demo {
         std::fs::write(self.home.path().join("settings.toml"), settings).expect("write");
     }
 
+    /// Writes how long this computer needs for 1 GB, instead of measuring it.
+    pub fn set_speed(&self, per_gb: Duration) {
+        let file = self.home.path().join("speed");
+        std::fs::write(file, format!("2 {}\n", per_gb.as_nanos())).expect("write");
+    }
+
     pub fn run(&self, engine: &dyn Engine) -> Result<Saved, Problem> {
         run_project(self.folder.path(), &self.store, engine)
     }

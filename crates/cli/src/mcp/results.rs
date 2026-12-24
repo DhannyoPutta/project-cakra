@@ -9,7 +9,8 @@ use cakrawala_engine::agent::{
     Agent, Asking, Ending, NoRows, NoRun, Rows, Run, RunNow, StepNow, StepState,
 };
 use cakrawala_engine::choice::Said;
-use cakrawala_engine::flow::End;
+use cakrawala_engine::flow::{End, NotRun};
+use cakrawala_engine::limits::{Over, SetBy, time_in_words};
 use cakrawala_engine::progress::Progress;
 use cakrawala_engine::wallet::Refused;
 use console::strip_ansi_codes;
@@ -127,7 +128,7 @@ fn show(agent: &Agent, run: &Run) -> Answered {
     let mut steps: Vec<&StepNow> = now.steps.iter().collect();
     // If the answer has to be cut, these have to stay.
     steps.sort_by_key(|step| match &step.state {
-        StepState::Ended(End::Failed(..), _) => 0,
+        StepState::Ended(End::Failed(..) | End::Over(..) | End::NotRun(_), _) => 0,
         StepState::Running(..) => 1,
         StepState::Ended(End::Stopped, _) => 2,
         _ => 3,
@@ -157,10 +158,15 @@ fn state(now: &RunNow) -> &'static str {
         None => "running",
         Some(Ending::Refused(NoRun::Stopped)) => "stopped",
         Some(Ending::Refused(_)) => "refused",
-        Some(Ending::Ran { .. }) if has(|end| matches!(end, End::Failed(..))) => "failed",
+        Some(Ending::Ran { .. }) if has(is_bad) => "failed",
         Some(Ending::Ran { .. }) if has(|end| *end == End::Stopped) => "stopped",
         Some(Ending::Ran { .. }) => "done",
     }
+}
+
+/// Whether the agent has something to change before it runs this again.
+fn is_bad(end: &End) -> bool {
+    matches!(end, End::Failed(..) | End::Over(..) | End::NotRun(_))
 }
 
 fn why_ended(refused: &Refused, at: Option<&str>) -> String {
@@ -204,9 +210,18 @@ fn about(step: &StepNow, room: &mut usize) -> Map {
                 End::LeftOut(Said { choice, answer }) => {
                     map.with("why", said(format!("{choice} said {answer}")))
                 }
-                End::Unchanged | End::Kept(_) | End::Stopped | End::Over(..) | End::NotRun(_) => {
-                    map
+                End::Unchanged | End::Kept(_) | End::Stopped => map,
+                End::Over(took, went) => {
+                    let why = format!("{}, so it was stopped", how_over(went.over));
+                    let kept = went.files.as_ref();
+                    let kept =
+                        kept.map(|files| said(format!("{} of {} files", files.done, files.all)));
+                    map.with("took", said(seconds(*took)))
+                        .with("why", said(why))
+                        .with_some("kept", kept)
+                        .with("do", said(under_limit(&step.name, went.over)))
                 }
+                End::NotRun(why) => map.and(why_not(&step.name, why)),
             };
             map.with_some("said", answer.map(|answer| said(answer.to_string())))
         }
@@ -241,6 +256,67 @@ fn word(end: &End) -> &'static str {
         End::Stopped => "stopped",
         End::Over(..) => "over a limit",
         End::NotRun(_) => "not run",
+    }
+}
+
+/// Why a step did not start, and what helps.
+pub(super) fn why_not(step: &str, why: &NotRun) -> Map {
+    let (why, todo) = match why {
+        NotRun::OverAgain {
+            then: (then, _),
+            now,
+        } => (
+            format!(
+                "{} the last time, and nothing changed since",
+                how_over(*then)
+            ),
+            under_limit(step, *now),
+        ),
+        // The wallet is a yes already, so nothing asks about the grade here.
+        NotRun::SaidNo(grade) | NotRun::NobodyHere(grade) | NotRun::FoundOut(grade, _) => (
+            format!("it is {grade}, and the user has to say yes to that"),
+            format!("make {step} lighter"),
+        ),
+    };
+    Map::new().with("why", said(why)).with("do", said(todo))
+}
+
+/// The start of a sentence about a step that went over a limit.
+fn how_over(over: Over) -> String {
+    let whose = match over.set_by() {
+        SetBy::User => "the user's limit",
+        SetBy::Computer => "the limit of this computer",
+        SetBy::Project => "the limit in cakrawala.toml",
+    };
+    match over {
+        Over::Time(limit) => format!(
+            "it ran longer than {whose} of {}",
+            time_in_words(limit.most)
+        ),
+        Over::Memory(limit) => format!(
+            "it needed more memory than {whose} of {}",
+            size(limit.most as f64)
+        ),
+        Over::Disk(limit) => format!(
+            "it wrote more to disk than {whose} of {}",
+            size(limit.most as f64)
+        ),
+        Over::Room(limit) => format!("less than {} of the disk was free", size(limit.most as f64)),
+    }
+}
+
+/// What an agent can do about it itself, and what only the user can.
+fn under_limit(step: &str, over: Over) -> String {
+    match (over, over.set_by()) {
+        (Over::Room(_), _) => {
+            format!("make {step} write less, or ask the user to make room on the disk")
+        }
+        (_, SetBy::Project) => format!(
+            "make {step} lighter, or change its `limits` in cakrawala.toml. Those of the user count too"
+        ),
+        _ => format!(
+            "make {step} lighter. Only if that cannot be done, ask the user for a higher limit: `limits` in settings.toml"
+        ),
     }
 }
 
