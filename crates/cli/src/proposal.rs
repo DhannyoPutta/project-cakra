@@ -189,9 +189,11 @@ pub fn show(folder: &Path, own: &Project, name: &str) -> Result<String, String> 
     text += &format!("\n{}", of_steps(&proposal, &against, own, &steps));
     text += &of_results(proposal.results());
     text += &of_since(&since);
+    let mut shown = None;
     if let Ok((merged, _)) = &whole {
-        text += &approve::of_changes(&merged.changes(), "", &proposal.files());
-        text += &of_others(merged);
+        let changes = of_changes(own, &proposal, merged)?;
+        text += &changes;
+        shown = Some(changes);
         // Nobody has seen yet how it fits to what the user did since.
         if !since.by_user.is_empty() {
             let (_, mistakes) = weigh(folder, own, merged, name)?;
@@ -201,7 +203,6 @@ pub fn show(folder: &Path, own: &Project, name: &str) -> Result<String, String> 
                 text += &format!("{}\n", indented(&mistake));
             }
         }
-        text += &allows(own, merged)?;
     }
     text += &format!("\n{}", words_of_agent(&proposal.why(), width()));
     eprint!("{text}");
@@ -229,9 +230,17 @@ pub fn show(folder: &Path, own: &Project, name: &str) -> Result<String, String> 
     eprint!("\nTake it? {answers} ");
     match (&ask::answer()[..], whole) {
         ("y" | "yes", Some(merged)) => take(folder, own, proposal, &merged, name, true),
-        ("some" | "s", _) if !is_one => some(folder, own, proposal, &steps, &since),
+        ("some" | "s", _) if !is_one => some(folder, own, proposal, &steps, shown.as_deref()),
         _ => Ok("Nothing was changed".to_owned()),
     }
+}
+
+/// All that would be different in the project: its files, and what it may do.
+fn of_changes(own: &Project, proposal: &Proposal, merged: &Merged) -> Result<String, String> {
+    let mut text = approve::of_changes(&merged.changes(), "", &proposal.files());
+    text += &of_others(merged);
+    text += &allows(own, merged)?;
+    Ok(text)
 }
 
 /// The lines of a mistake below each other.
@@ -320,13 +329,14 @@ fn of_others(merged: &Merged) -> String {
     others.collect()
 }
 
-/// Lets the user pick steps, and shows what those alone would do.
+/// Lets the user pick steps, and shows what those alone would do. `shown` has the changes
+/// that are on the screen already. The project can be another one since then.
 fn some(
     folder: &Path,
     own: &Project,
     proposal: Proposal,
     steps: &[String],
-    since: &Since,
+    shown: Option<&str>,
 ) -> Result<String, String> {
     eprint!("Which steps? Of {}: ", steps.join(" "));
     let answer = ask::answer();
@@ -345,9 +355,11 @@ fn some(
             steps.join(", ")
         ));
     }
-    let (merged, along) = proposal
+    let against = proposal
         .against(own)
-        .and_then(|against| against.with(&picked))
+        .map_err(|why| cannot(&why, &proposal))?;
+    let (merged, along) = against
+        .with(&picked)
         .map_err(|why| cannot(&why, &proposal))?;
     let taken = steps
         .iter()
@@ -364,7 +376,7 @@ fn some(
     let is_all = taken.len() == steps.len();
     let (before, _) = proposal.prices();
     let (now, mistakes) = match is_all {
-        true if since.by_user.is_empty() => (proposal.prices().1.clone(), Vec::new()),
+        true if against.since().by_user.is_empty() => (proposal.prices().1.clone(), Vec::new()),
         _ => weigh(folder, own, &merged, &proposal.name)?,
     };
     if let Some((step, mistake)) = mistakes.first() {
@@ -377,9 +389,10 @@ fn some(
     text += &prices(before, &now, &format!("with {names}"));
     if !is_all {
         text += "\n  The results above are for all of it. This part was not compared.\n";
-        text += &approve::of_changes(&merged.changes(), "", &proposal.files());
-        text += &of_others(&merged);
-        text += &allows(own, &merged)?;
+    }
+    let changes = of_changes(own, &proposal, &merged)?;
+    if shown != Some(&changes[..]) {
+        text += &changes;
     }
     eprint!("{text}\nTake {names}? [y/N] ");
     match ask::yes() {

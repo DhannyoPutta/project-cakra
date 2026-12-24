@@ -888,6 +888,34 @@ mod in_a_terminal {
         }
     }
 
+    /// It did not fit at first, so nothing of it was shown. Then the user made it fit.
+    #[test]
+    fn what_is_taken_was_on_the_screen() {
+        let demo = demo();
+        let top = "SELECT max(fare) AS top FROM long_trips\n";
+        let files_ = [("nodes/by_zone.sql", OTHER), ("nodes/dearest.sql", top)];
+        let mut client = agent(&demo, &files_);
+        propose(&mut client);
+        let mine = format!("{DEAREST}-- mine\n");
+        let answers = [
+            ("some]", "some\n"),
+            ("Which steps?", "by_zone dearest\n"),
+            ("Take by_zone and dearest? [y/N]", "n\n"),
+        ];
+        for (mine, was_shown) in [(&mine[..], false), (DEAREST, true)] {
+            demo.write("nodes/dearest.sql", mine);
+            let mut command = command(&demo, &["proposal", "faster"], false);
+            let mut back = |_| demo.write("nodes/dearest.sql", DEAREST);
+            let (code, screen, asked) = common::answering_with(&mut command, &answers, &mut back);
+            assert_eq!((code, asked), (Some(0), 3), "{screen}");
+            let (before, after) = screen.split_once("Which steps?").expect("a question");
+            let line = "+ SELECT max(fare) AS top FROM long_trips";
+            assert_eq!(before.contains(line), was_shown, "{screen}");
+            // Once is enough.
+            assert_eq!(after.contains(line), !was_shown, "{screen}");
+        }
+    }
+
     /// The agent goes on in the same branch after the user took what it had.
     #[test]
     fn a_second_round_in_the_same_branch_works() {
