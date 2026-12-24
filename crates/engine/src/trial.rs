@@ -273,6 +273,13 @@ fn next(tries: &[Try], all: u64) -> Option<u64> {
     };
     let is_quick = |one: &Try| one.took < LONG && one.stopped.is_none();
     if tries.iter().all(is_quick) {
+        if let [.., _, before, last] = tries
+            && most.saturating_mul(TIMES) <= all
+            && last.took.as_secs_f64().powi(2) > before.took.as_secs_f64() * MOST.as_secs_f64()
+        {
+            // If it grows as before, the next one would be stopped and show nothing new.
+            return None;
+        }
         return (most < all).then(|| most.saturating_mul(TIMES).min(all));
     }
     // It is long enough. Fewer rows can show how it grows.
@@ -462,6 +469,11 @@ mod tests {
         );
         // Too long at once, so it tries fewer.
         assert_eq!(rows(tries(1_000_000, 0.0, 1e7, 1.0)), [1_000, 250, 62]);
+        // Quick so far, but the next one would be stopped after a minute and show no more.
+        let pairs = [one(1_000, 2e7), one(4_000, 3e8), one(16_000, 4.9e9)];
+        assert_eq!(next(&pairs, 300_000), None);
+        // All rows are few enough to try them.
+        assert_eq!(next(&pairs, 20_000), Some(20_000));
         // A limit of the user can be shorter than what counts as long.
         let short = Try {
             took: Duration::from_secs(2),
