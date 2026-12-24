@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use cakrawala_engine::agent::{Agent, Asking, NoProposal};
 use cakrawala_engine::project::command;
-use cakrawala_engine::proposal::compare::{Compared, Unseen};
+use cakrawala_engine::proposal::compare::{Compared, Table, Unseen};
 use cakrawala_engine::proposal::refusal::LONGEST;
 use cakrawala_engine::proposal::{End, NotCompared, OtherColumns};
 
@@ -101,21 +101,7 @@ fn one(end: &End) -> Map {
                 table.columns_new.iter().map(|it| text(it)).collect(),
             )
             .with_list("other_types", table.types.iter().map(other_type).collect())
-            .with_some(
-                "note",
-                note(&[
-                    (table.is_moved, "the columns are in another order"),
-                    (
-                        table.is_reordered,
-                        match table.rows.same < table.rows.before.max(table.rows.now) {
-                            true => "the rows that both have are in another order",
-                            false => ROWS_MOVED,
-                        },
-                    ),
-                    (table.last_digits, LAST_DIGITS),
-                    (table.is_written, WRITTEN),
-                ]),
-            ),
+            .with_some("note", of_table(table)),
         Compared::Files { counts, unseen } => map
             .with("files", counts.now)
             .with("files_before", counts.before)
@@ -168,8 +154,29 @@ const WRITTEN: &str = "the file with them is written in another way";
 const LAST_DIGITS: &str =
     "some numbers only count as the same because no more than their last digits differ";
 
+/// What a table has next to its numbers.
+fn of_table(table: &Table) -> Option<Json> {
+    let may_be_close = format!(
+        "up to {} of the rows that are not the same may differ only in the last digits, because \
+         there are too many alike to try all of them",
+        table.may_be_close
+    );
+    let rows = table.rows;
+    let moved = match rows.same < rows.before.max(rows.now) {
+        true => "the rows that both have are in another order",
+        false => ROWS_MOVED,
+    };
+    note(&[
+        (table.is_moved, "the columns are in another order"),
+        (table.is_reordered, moved),
+        (table.last_digits, LAST_DIGITS),
+        (table.may_be_close > 0, &may_be_close),
+        (table.is_written, WRITTEN),
+    ])
+}
+
 /// Those that are true.
-fn note(parts: &[(bool, &'static str)]) -> Option<Json> {
+fn note(parts: &[(bool, &str)]) -> Option<Json> {
     let parts = parts.iter().filter(|(is_so, _)| *is_so);
     let parts: Vec<&str> = parts.map(|(_, text)| *text).collect();
     (!parts.is_empty()).then(|| said(parts.join("; ")))

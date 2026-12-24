@@ -532,6 +532,43 @@ fn close_numbers_in_several_columns_change_partners() {
     assert_eq!(compare(&before, &now), last_digits(Some(4)));
 }
 
+/// Then each of thousands of rows could be the partner of thousands of others, and nobody can
+/// try all of that.
+#[test]
+fn rows_that_may_have_a_partner_are_not_called_different() {
+    // `one` row is really another one.
+    let sql = |noise: &str, one: &str| {
+        let value = |at: u32| {
+            let noise = noise.replace("AT", &at.to_string());
+            format!("(1.5 + (hash(i, {at}) % 1000003 / 1000003.0{noise}) * 8e-12) AS v{at}")
+        };
+        format!(
+            "SELECT v1{one} AS v1, v2 FROM (SELECT i, {}, {} FROM range(16000) t(i))",
+            value(1),
+            value(2)
+        )
+    };
+    let noise = " + ((hash(i, AT, 'n') % 1001) / 1000.0 - 0.5) * 0.3";
+    let found = table(&sql("", ""), &sql(noise, " + (i = 77)::INT"));
+    let alone = found.rows.gone();
+    assert!(
+        alone > 1,
+        "this has to be too much for the exact way: {found:?}"
+    );
+    // The row that is really different has no partner, so it does not count.
+    assert_eq!(found.rows.added(), alone);
+    assert_eq!(found.may_be_close, alone - 1);
+    // Each of the other rows is in both. The one at each end is close to some of them, but not
+    // to the other one, so it only has a partner if many of these change theirs.
+    let and = |end: &str| format!("{} UNION ALL SELECT 1.5 {end}, 1.5", sql("", ""));
+    let found = table(&and("- 1e-12"), &and("+ 9e-12"));
+    assert_eq!((found.rows.gone(), found.may_be_close), (1, 1));
+    // Then nobody else could have one.
+    let few = |text: String| text.replace("range(16000)", "range(300)");
+    let found = table(&few(sql("", "")), &few(sql(noise, " + (i = 77)::INT")));
+    assert_eq!((found.rows.same, found.may_be_close), (299, 0));
+}
+
 #[test]
 fn a_column_can_have_any_name() {
     let texts = &[("'abc'", "'abd'")][..];

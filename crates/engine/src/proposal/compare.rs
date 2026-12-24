@@ -134,6 +134,11 @@ pub struct Table {
     pub rows: Counts,
     /// Whether some rows only count as the same because their numbers are so close.
     pub last_digits: bool,
+    /// How many of those that are only in one table may differ from a row of the other one
+    /// only in their last digits. So many in each of the two, at most. It is not 0 if there
+    /// was too much to look at.
+    #[serde(default)]
+    pub may_be_close: u64,
     /// Only in one of them. The others are compared.
     pub columns_gone: Vec<String>,
     pub columns_new: Vec<String>,
@@ -424,6 +429,7 @@ impl Tables<'_> {
         let mut table = Table {
             rows: Counts::default(),
             last_digits: false,
+            may_be_close: 0,
             columns_gone: only_in(&before, &now),
             columns_new: only_in(&now, &before),
             is_written: false,
@@ -694,9 +700,12 @@ impl Tables<'_> {
 
     /// Without a key, a row is only in both or not.
     fn as_a_whole(&self, table: &mut Table, all: &[Column]) -> Result<u64, Failure> {
-        let alone = match all.iter().any(Column::can_be_close) {
-            true => self.alone(all)?,
-            false => None,
+        let (alone, cells) = match all.iter().any(Column::can_be_close) {
+            true => match self.alone(all)? {
+                pairs::Found::Alone(alone) => (Some(alone), None),
+                pairs::Found::TooMuch(cells) => (None, Some(cells)),
+            },
+            false => (None, None),
         };
         let order = (0..all.len()).map(|at| format!("c{at}"));
         let order = order.collect::<Vec<_>>().join(", ");
@@ -718,6 +727,7 @@ impl Tables<'_> {
             Some(pairs::Alone {
                 sides: [gone, added],
                 close,
+                may_be_close,
             }) => {
                 let places = |side: &pairs::Side| {
                     let rows = side.some.iter().enumerate();
@@ -728,7 +738,7 @@ impl Tables<'_> {
                     format!("(VALUES {rows}) places(r, place)")
                 };
                 format!(
-                    "(SELECT {{'gone': {}, 'close': {close}, 'some_gone': {}, 'some_added': {}}} AS answer)",
+                    "(SELECT {{'gone': {}, 'close': {close}, 'may_be_close': {may_be_close}, 'some_gone': {}, 'some_added': {}}} AS answer)",
                     gone.count,
                     some(&places(&gone), "before"),
                     some(&places(&added), "now"),
@@ -743,8 +753,18 @@ impl Tables<'_> {
                     )
                 };
                 let [gone, added] = ["b", "n"].map(|side| format!("{side}{last}"));
+                let may_be_close = cells.map_or_else(
+                    || "0".to_owned(),
+                    |cells| {
+                        let gone =
+                            cells.near(&format!("(SELECT *, 1 AS copies FROM {gone})"), "n_all");
+                        let added =
+                            cells.near(&format!("(SELECT *, 1 AS copies FROM {added})"), "b_all");
+                        format!("least({gone}, {added})")
+                    },
+                );
                 format!(
-                    "(WITH {parts} SELECT {{'gone': (SELECT count(*) FROM {gone}), 'close': (SELECT count(*) FROM b0) - (SELECT count(*) FROM {gone}), 'some_gone': {}, 'some_added': {}}} AS answer)",
+                    "(WITH {parts} SELECT {{'gone': (SELECT count(*) FROM {gone}), 'close': (SELECT count(*) FROM b0) - (SELECT count(*) FROM {gone}), 'may_be_close': {may_be_close}, 'some_gone': {}, 'some_added': {}}} AS answer)",
                     some(&places(&gone), "before"),
                     some(&places(&added), "now"),
                 )
@@ -752,6 +772,7 @@ impl Tables<'_> {
         };
         let mut rows: Rows = self.ask("answer", &from, 12)?;
         table.rows.same = table.rows.before.saturating_sub(rows.gone);
+        table.may_be_close = rows.may_be_close;
         let columns = tell_apart(all, &rows.some_gone, &mut rows.some_added);
         table.columns = columns.iter().map(|at| all[*at].name.clone()).collect();
         table.are_numbers = columns.iter().map(|at| all[*at].is_number()).collect();
@@ -943,6 +964,7 @@ struct Found {
 struct Rows {
     gone: u64,
     close: u64,
+    may_be_close: u64,
     some_gone: Vec<Vec<Cell>>,
     some_added: Vec<Vec<Cell>>,
 }

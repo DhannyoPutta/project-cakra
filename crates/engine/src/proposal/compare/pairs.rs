@@ -5,7 +5,8 @@
 //! one that another row had. With one column of fractions the rows of both tables are read in
 //! the order of its values, and the one that waits the longest goes first. That works for
 //! any size. With several, all pairs that are close are listed, and rows change partners
-//! until nobody more can get one. That needs memory, so there it is limited.
+//! until nobody more can get one. That needs time and memory, so there it is limited, and it
+//! says how many more could have a partner.
 
 use std::collections::VecDeque;
 use std::fs::File;
@@ -17,11 +18,13 @@ use serde::Deserialize;
 
 use super::{By, Column, EXAMPLES, Failure, MOST_PAIRS, Tables, far, problem};
 
-/// How many different rows can change partners. More are possible if they are the same in
-/// both tables, but then those keep each other.
-const MOST_ROWS: u64 = 500_000;
+/// How many different rows can change partners. Those that are the same in both tables and
+/// close to nobody else do not count.
+const MOST_ROWS: u64 = 2_000_000;
 /// How many pairs of them that are close.
-const MOST_CLOSE: usize = 1_000_000;
+const MOST_CLOSE: usize = 8_000_000;
+/// How many steps it may take to change partners. It is about 3 seconds.
+const MOST_WORK: u64 = 150_000_000;
 /// The cells are a little wider than two close values can be apart, so that those are in the
 /// same one or next to each other.
 const CELL_WIDTH: f64 = 1.5;
@@ -36,6 +39,85 @@ pub(super) struct Alone {
     pub sides: [Side; 2],
     /// How many rows have a partner that is not exactly the same.
     pub close: u64,
+    /// How many more of each table could have one, at most. It is 0 if everything was tried.
+    pub may_be_close: u64,
+}
+
+pub(super) enum Found {
+    Alone(Alone),
+    /// There is too much to try, and a quicker way leaves more of them alone. These say
+    /// which of them could have a partner all the same.
+    TooMuch(Cells),
+}
+
+/// The values of a few columns with fractions, cut into cells. Two rows that are close are in
+/// the same cell or in two next to each other.
+pub(super) struct Cells {
+    /// More columns of each row with its cells, once for each place to look, and only once.
+    around: String,
+    own: String,
+    /// What makes the row there as many times.
+    steps: String,
+    /// The columns that are equal then.
+    equal: Vec<String>,
+}
+
+impl Cells {
+    /// `close` are the columns with fractions, and `values` about how many each of them has.
+    fn new(columns: usize, close: &[(usize, f64)], values: &[u64]) -> Self {
+        // Those with many values make small cells.
+        let mut cells: Vec<(u64, usize, f64)> = close
+            .iter()
+            .zip(values)
+            .map(|((at, width), values)| (*values, *at, *width))
+            .collect();
+        cells.sort_by(|one, other| other.partial_cmp(one).unwrap_or(std::cmp::Ordering::Equal));
+        cells.truncate(MOST_CELLS);
+        let has_neighbours = |at: usize| format!("coalesce(isfinite(c{at}) AND c{at} <> 0, false)");
+        let (mut around, mut own, mut steps) = (String::new(), String::new(), String::new());
+        for (_, at, width) in &cells {
+            let width = width * CELL_WIDTH;
+            let cell = format!(
+                "CASE WHEN {} THEN sign(c{at}) * (1e15 + floor(ln(abs(c{at})) / {width:e})) ELSE c{at} END",
+                has_neighbours(*at)
+            );
+            around += &format!(", {cell} + d{at} AS g{at}");
+            own += &format!(", {cell} AS g{at}");
+            let near = format!("(SELECT unnest([-1, 0, 1]) AS d{at})");
+            steps += &format!(" JOIN {near} ON d{at} = 0 OR {}", has_neighbours(*at));
+        }
+        let is_close = |at: &usize| close.iter().any(|(close, _)| close == at);
+        let equal = (0..columns).filter(|at| !is_close(at));
+        let equal = equal.map(|at| format!("c{at}"));
+        let equal = equal.chain(cells.iter().map(|(_, at, _)| format!("g{at}")));
+        Self {
+            around,
+            own,
+            steps,
+            equal: equal.collect(),
+        }
+    }
+
+    /// Whether `b` has a row around `n`.
+    fn on(&self) -> String {
+        let equal = self.equal.iter();
+        let equal = equal.map(|it| format!("b.{it} IS NOT DISTINCT FROM n.{it}"));
+        equal.collect::<Vec<_>>().join(" AND ")
+    }
+
+    /// How many of these rows have one of the other table around them. Only those could be
+    /// close to one. `r` is a number for each, and `copies` how many are the same.
+    pub(super) fn near(&self, rows: &str, others: &str) -> String {
+        format!(
+            "(SELECT coalesce(sum(copies), 0)::BIGINT FROM (SELECT any_value(copies) AS copies \
+              FROM (SELECT *{} FROM (FROM {rows} WHERE lost IS NULL){}) b \
+              SEMI JOIN (SELECT *{} FROM {others} WHERE lost IS NULL) n ON {} GROUP BY r))",
+            self.around,
+            self.steps,
+            self.own,
+            self.on(),
+        )
+    }
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -84,8 +166,7 @@ struct Rows {
 }
 
 impl Tables<'_> {
-    /// Nothing if this is too much work.
-    pub(super) fn alone(&self, all: &[Column]) -> Result<Option<Alone>, Failure> {
+    pub(super) fn alone(&self, all: &[Column]) -> Result<Found, Failure> {
         let rows = distinct(all);
         let close = all.iter().enumerate();
         let close = close.filter_map(|(at, column)| match column.compared() {
@@ -104,15 +185,25 @@ impl Tables<'_> {
                 }
                 side.count = count;
             }
-            return Ok(Some(Alone { sides, close: 0 }));
+            return Ok(Found::Alone(Alone {
+                sides,
+                ..Alone::default()
+            }));
         }
-        let sides = match close[..] {
-            [(at, width)] if !exact.has_long => Some(self.by_value(all, &rows, at, width)?),
-            _ => self.by_pairs(all, &rows, &close, &exact)?,
+        let (sides, may_be_close) = match close[..] {
+            [(at, width)] if !exact.has_long => (self.by_value(all, &rows, at, width)?, 0),
+            _ => {
+                let cells = Cells::new(all.len(), &close, &exact.values);
+                match self.by_pairs(&rows, &close, &cells, &exact)? {
+                    Some(found) => found,
+                    None => return Ok(Found::TooMuch(cells)),
+                }
+            }
         };
-        Ok(sides.map(|sides| Alone {
+        Ok(Found::Alone(Alone {
             close: exact.gone.saturating_sub(sides[0].count),
             sides,
+            may_be_close,
         }))
     }
 
@@ -176,62 +267,73 @@ impl Tables<'_> {
         in_order(&path, width, self.of.stop)?.ok_or_else(Failure::stopped)
     }
 
-    /// For any columns. Nothing if there are too many pairs.
+    /// For any columns. The number says how many more of each table could have a partner.
+    /// Nothing if there is too much to try.
     fn by_pairs(
         &self,
-        all: &[Column],
         rows: &str,
         close: &[(usize, f64)],
+        cells: &Cells,
         exact: &Exact,
-    ) -> Result<Option<[Side; 2]>, Failure> {
-        let some = match () {
-            () if exact.all <= MOST_ROWS => "true",
-            () if exact.uneven <= MOST_ROWS => "nb <> nn",
-            () => return Ok(None),
-        };
-        // Those with many values make small cells.
-        let mut cells: Vec<(u64, usize, f64)> = close
-            .iter()
-            .zip(&exact.values)
-            .map(|((at, width), values)| (*values, *at, *width))
-            .collect();
-        cells.sort_by(|one, other| other.partial_cmp(one).unwrap_or(std::cmp::Ordering::Equal));
-        cells.truncate(MOST_CELLS);
-        let rows = format!(
-            "SELECT * EXCLUDE (id), row_number() OVER (ORDER BY id) - 1 AS id FROM ({rows}) WHERE {some}"
-        );
-        let has_neighbours = |at: usize| format!("coalesce(isfinite(c{at}) AND c{at} <> 0, false)");
-        let cell = |at: usize, width: f64| {
-            let width = width * CELL_WIDTH;
-            format!(
-                "CASE WHEN {} THEN sign(c{at}) * (1e15 + floor(ln(abs(c{at})) / {width:e})) ELSE c{at} END",
-                has_neighbours(at)
-            )
-        };
-        let (mut before, mut now, mut steps) = (String::new(), String::new(), String::new());
-        for (_, at, width) in &cells {
-            let cell = cell(*at, *width);
-            before += &format!(", {cell} + d{at} AS g{at}");
-            now += &format!(", {cell} AS g{at}");
-            let near = format!("(SELECT unnest([-1, 0, 1]) AS d{at})");
-            steps += &format!(" JOIN {near} ON d{at} = 0 OR {}", has_neighbours(*at));
+    ) -> Result<Option<([Side; 2], u64)>, Failure> {
+        if exact.uneven > MOST_ROWS || exact.all > u64::from(u32::MAX) {
+            return Ok(None);
         }
-        let is_close = |at: &usize| close.iter().any(|(close, _)| close == at);
-        let equal = (0..all.len())
-            .filter(|at| !is_close(at))
-            .map(|at| format!("c{at}"));
-        let equal = equal.chain(cells.iter().map(|(_, at, _)| format!("g{at}")));
-        let equal: Vec<String> = equal.collect();
-        let on = equal
-            .iter()
-            .map(|it| format!("b.{it} IS NOT DISTINCT FROM n.{it}"));
-        let on = on.collect::<Vec<_>>().join(" AND ");
+        // A row that is in both tables as often could still give its partner to another one.
+        // If that is too much, those keep each other.
+        let has_even = exact.uneven < exact.all;
+        for is_all in [true, false] {
+            if !is_all && !has_even {
+                break;
+            }
+            let some = if is_all { "true" } else { "nb <> nn" };
+            let some = format!("SELECT * FROM ({rows}) WHERE {some}");
+            let Some(pairs) = self.close_pairs(&some, close, cells)? else {
+                continue;
+            };
+            let Some((sides, is_done)) = self.exchanged(&some, pairs)? else {
+                continue;
+            };
+            if is_all && is_done {
+                return Ok(Some((sides, 0)));
+            }
+            let near = |more: &str, less: &str| {
+                let of = format!(
+                    "(SELECT *, id AS r, {more} - {less} AS copies FROM rows WHERE {more} > {less})"
+                );
+                cells.near(&of, &format!("(FROM rows WHERE {less} > 0)"))
+            };
+            let from = format!(
+                "(WITH rows AS MATERIALIZED ({rows}) SELECT least({}, {}) AS near)",
+                near("nb", "nn"),
+                near("nn", "nb"),
+            );
+            let (near,): (u64,) = self.ask("[near]", &from, 25)?;
+            let [gone, added] = &sides;
+            let most = near.min(gone.count).min(added.count);
+            return Ok(Some((sides, most)));
+        }
+        Ok(None)
+    }
+
+    /// The numbers of the rows that are close to each other: the one from before, and the one
+    /// now. Nothing if they are too many.
+    fn close_pairs(
+        &self,
+        rows: &str,
+        close: &[(usize, f64)],
+        cells: &Cells,
+    ) -> Result<Option<Vec<(u32, u32)>>, Failure> {
+        let Cells {
+            around, own, steps, ..
+        } = cells;
+        let on = cells.on();
         let parts = format!(
             "rows AS MATERIALIZED ({rows}), \
-             b AS (SELECT *{before} FROM (FROM rows WHERE nb > 0 AND lost IS NULL){steps}), \
-             n AS (SELECT *{now} FROM rows WHERE nn > 0 AND lost IS NULL)"
+             b AS (SELECT *{around} FROM (FROM rows WHERE nb > 0 AND lost IS NULL){steps}), \
+             n AS (SELECT *{own} FROM rows WHERE nn > 0 AND lost IS NULL)"
         );
-        let equal = equal.join(", ");
+        let equal = cells.equal.join(", ");
         let count = |of: &str| format!("(SELECT {equal}, count(*) AS many FROM {of} GROUP BY ALL)");
         let from = format!(
             "(WITH {parts} SELECT coalesce(sum(b.many::DOUBLE * n.many), 0) AS many FROM {} b JOIN {} n ON {on})",
@@ -257,13 +359,47 @@ impl Tables<'_> {
             let number = |at: usize| cells.get(at)?.parse::<u32>().ok();
             Some((number(0)?, number(1)?))
         })?;
-        if pairs.len() > MOST_CLOSE {
-            return Ok(None);
-        }
+        Ok((pairs.len() <= MOST_CLOSE).then_some(pairs))
+    }
+
+    /// See `by_exchange`. Nothing if too many rows could change partners.
+    fn exchanged(
+        &self,
+        rows: &str,
+        mut pairs: Vec<(u32, u32)>,
+    ) -> Result<Option<([Side; 2], bool)>, Failure> {
         let rows =
             format!("SELECT id AS part, NULL AS value, nb, nn, rb, rn FROM ({rows}) ORDER BY id");
-        let rows = read(&self.write(rows, 24)?, row)?;
-        let found = by_exchange(&rows, &pairs, self.of.stop);
+        let path = self.write(rows, 24)?;
+        // Who is close to nobody and is there as often in both has nothing to change.
+        let mut ids: Vec<u32> = pairs.iter().flat_map(|(b, n)| [*b, *n]).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let mut some = Vec::new();
+        let mut places = Vec::with_capacity(ids.len());
+        let mut next = ids.iter().peekable();
+        each(&path, |cells| {
+            let Some(rows) = row(cells) else {
+                return true;
+            };
+            let has_pair = next.next_if(|id| u64::from(**id) == rows.group).is_some();
+            if has_pair {
+                places.push(some.len() as u32);
+            }
+            if has_pair || rows.counts[0] != rows.counts[1] {
+                some.push(rows);
+            }
+            some.len() as u64 <= MOST_ROWS
+        })
+        .map_err(problem)?;
+        if some.len() as u64 > MOST_ROWS {
+            return Ok(None);
+        }
+        let place = |id: u32| ids.binary_search(&id).map_or(0, |at| places[at]);
+        for (before, now) in &mut pairs {
+            (*before, *now) = (place(*before), place(*now));
+        }
+        let found = by_exchange(&some, &pairs, MOST_WORK, self.of.stop);
         found.map(Some).ok_or_else(Failure::stopped)
     }
 }
@@ -427,7 +563,13 @@ impl Waiting {
 /// First every row takes those that are exactly the same. Then, again and again, one that is
 /// alone asks the ones that are close. If such a one has a partner, that partner asks further,
 /// until someone is alone too. On such a way everyone gets a partner, and nobody loses one.
-fn by_exchange(rows: &[Rows], pairs: &[(u32, u32)], stop: &AtomicBool) -> Option<[Side; 2]> {
+/// It also says whether it got to the end, because after `most` steps no new round begins.
+fn by_exchange(
+    rows: &[Rows],
+    pairs: &[(u32, u32)],
+    most: u64,
+    stop: &AtomicBool,
+) -> Option<([Side; 2], bool)> {
     // Places 0 to `count` are the rows from before, and the ones after that the rows now.
     let count = rows.len();
     let same = rows.iter().enumerate().filter_map(|(at, rows)| {
@@ -443,7 +585,12 @@ fn by_exchange(rows: &[Rows], pairs: &[(u32, u32)], stop: &AtomicBool) -> Option
         let more = |rows: &Rows| rows.counts[side] - rows.counts[0].min(rows.counts[1]);
         left.extend(rows.iter().map(more));
     }
-    while ways.measure(&left, count) {
+    let mut is_done = false;
+    while ways.work < most {
+        if !ways.measure(&left, count) {
+            is_done = true;
+            break;
+        }
         if stop.load(Ordering::Relaxed) {
             return None;
         }
@@ -461,7 +608,7 @@ fn by_exchange(rows: &[Rows], pairs: &[(u32, u32)], stop: &AtomicBool) -> Option
         let (side, at) = (at / count, at % count);
         alone[side].add(rows[at].places[side], more);
     }
-    Some(alone)
+    Some((alone, is_done))
 }
 
 /// Who can ask whom. Each pair is there twice, one after the other: from the row before to the
@@ -476,6 +623,8 @@ struct Ways {
     level: Vec<u32>,
     /// Which of its ways are tried already.
     tried: Vec<u32>,
+    /// How many steps were taken.
+    work: u64,
 }
 
 const NEVER: u32 = u32::MAX;
@@ -510,6 +659,7 @@ impl Ways {
             of,
             level: vec![NEVER; places],
             tried: vec![0; places],
+            work: 0,
         }
     }
 
@@ -531,6 +681,7 @@ impl Ways {
         let mut is_found = false;
         while let Some(place) = waiting.pop_front() {
             let place = place as usize;
+            self.work += u64::from(self.starts[place + 1] - self.starts[place]);
             is_found |= place >= count && left[place] > 0;
             for at in self.starts[place]..self.starts[place + 1] {
                 let way = self.of[at as usize] as usize;
@@ -550,6 +701,7 @@ impl Ways {
         let mut path: Vec<usize> = Vec::new();
         let mut place = start;
         loop {
+            self.work += 1;
             if place >= count && left[place] > 0 {
                 let rooms = path.iter().map(|way| self.room[*way]);
                 let moved = rooms.min()?.min(most).min(left[place]);
@@ -646,7 +798,9 @@ mod tests {
                 let close = close.filter(|(n, other)| *n != b && is_close(*one, **other));
                 pairs.extend(close.map(|(n, _)| (b as u32, n as u32)));
             }
-            let found = by_exchange(&rows, &pairs, &stop).expect("nobody stopped it");
+            let (found, is_done) =
+                by_exchange(&rows, &pairs, u64::MAX, &stop).expect("nobody stopped it");
+            assert!(is_done);
             assert_eq!(found.map(|side| side.count), expected, "{before:?} {now:?}");
         }
     }
@@ -664,7 +818,10 @@ mod tests {
         });
         let rows: Vec<Rows> = rows.collect();
         let pairs: Vec<(u32, u32)> = (0..count).map(|at| (at, at + 1)).collect();
-        let found = by_exchange(&rows, &pairs, &AtomicBool::new(false));
-        assert_eq!(found, Some(Default::default()));
+        let found = |most| by_exchange(&rows, &pairs, most, &AtomicBool::new(false));
+        assert_eq!(found(u64::MAX), Some((Default::default(), true)));
+        // Without the time for that, the two are alone and it says so.
+        let (sides, is_done) = found(0).expect("nobody stopped it");
+        assert_eq!((sides.map(|side| side.count), is_done), ([1, 1], false));
     }
 }

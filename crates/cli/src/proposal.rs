@@ -215,7 +215,8 @@ fn of_compared(results: &Results, to: To) -> String {
                 true => rows.gone().max(rows.added()),
                 false => differing(rows).min(most),
             };
-            format!("{} of {} rows differ", whole(differ), whole(most))
+            let up_to = if table.may_be_close > 0 { "up to " } else { "" };
+            format!("{up_to}{} of {} rows differ", whole(differ), whole(most))
         }
         [Compared::Lines(lines)] => {
             let (differ, most) = differing_lines(lines);
@@ -1178,6 +1179,11 @@ fn counted(counts: Counts, thing: &str) -> String {
 
 fn of_table(table: &Table, room: usize) -> (String, Vec<String>) {
     let mut below = Vec::new();
+    if table.may_be_close > 0 {
+        let most = whole(table.may_be_close);
+        let text = format!("of which up to {most} may differ only in the last digits");
+        below.push(TO.yellow(text).to_string());
+    }
     let columns = of_columns(&table.columns_gone, &table.columns_new);
     if !columns.is_empty() {
         below.push(columns);

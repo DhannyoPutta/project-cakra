@@ -801,6 +801,50 @@ fn results_that_are_only_close_are_not_called_the_same() {
     assert!(list.contains(expected), "{list}");
 }
 
+/// See `rows_that_may_have_a_partner_are_not_called_different` in `compare.rs`.
+#[test]
+fn rows_that_could_be_only_close_are_said() {
+    let demo = demo();
+    let sql = |noise: &str, one: &str| {
+        let value = |at: u32| {
+            let noise = noise.replace("AT", &at.to_string());
+            format!("1.5 + (hash(i, {at}) % 1000003 / 1000003.0{noise}) * 8e-12 AS v{at}")
+        };
+        format!(
+            "SELECT v1{one} AS v1, v2 FROM (SELECT i, {}, {} FROM range(16000) t(i), \
+             (SELECT count(*) FROM long_trips))\n",
+            value(1),
+            value(2)
+        )
+    };
+    demo.write("nodes/dearest.sql", &sql("", ""));
+    let ended = cakrawala(&demo, &["run"], "", true);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    let noise = " + ((hash(i, AT, 'n') % 1001) / 1000.0 - 0.5) * 0.3";
+    let other = sql(noise, " + (i = 77)::INT");
+    let mut client = agent(&demo, &[("nodes/dearest.sql", &other)]);
+    let answer = propose(&mut client);
+    let found = &answer["results"][0];
+    let alone = 16000 - found["same_rows"].as_u64().expect("a number");
+    let most = alone - 1;
+    mentions(
+        &found["note"],
+        &format!(
+            "up to {most} of the rows that are not the same may differ only in the last digits, \
+             because there are too many alike to try all of them"
+        ),
+    );
+    let screen = shown(&demo);
+    let most = match most {
+        1000.. => format!("{},{:03}", most / 1000, most % 1000),
+        _ => most.to_string(),
+    };
+    let expected = format!("of which up to {most} may differ only in the last digits\n");
+    assert!(screen.contains(&expected), "{expected}: {screen}");
+    let list = cakrawala(&demo, &["proposal"], "", false).output;
+    assert!(list.contains(", up to "), "{list}");
+}
+
 #[test]
 fn a_result_that_is_gone_is_said() {
     let demo = demo();
