@@ -365,10 +365,12 @@ impl Meter<'_> {
             return;
         }
         let weight = so_far.weight(self.family.worked(None));
+        let pause = after(started, LOOK_AT_MEMORY).saturating_duration_since(started);
         account.change(|done| {
             done.running.insert(self.number, weight);
         });
-        self.next_count = after(started, LOOK_AT_MEMORY);
+        // Paying can take a while on a busy disk. That is no reason to look less often.
+        self.next_count = Instant::now() + pause;
     }
 
     fn look_at_memory_in_time(&mut self) -> Result<(), Failure> {

@@ -3,7 +3,8 @@
 //! open. When the wallet has nothing left, the whole run ends.
 //!
 //! Known limit: between two looks, a step goes on. So it can use as much more than is
-//! left as the computer does in that time, about 50 ms.
+//! left as the computer does in that time. That is about 50 ms, and longer while the disk
+//! is so busy that writing to the wallet takes a while.
 
 use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};

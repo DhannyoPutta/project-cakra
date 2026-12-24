@@ -461,11 +461,13 @@ impl Clock<'_> {
         };
         let more = all.saturating_sub(self.told.unwrap_or(all));
         self.told = Some(all);
+        let pause = after(started, LOOK_AT_MEMORY).saturating_duration_since(started);
         let running = running.places();
         if !more.is_zero() && !running.is_empty() {
             (self.worked)(&running, more);
         }
-        self.next = after(started, LOOK_AT_MEMORY);
+        // Paying can take a while on a busy disk. That is no reason to look less often.
+        self.next = Instant::now() + pause;
     }
 
     fn look_in_time(&mut self, child: &Child, running: &Running<'_>) {

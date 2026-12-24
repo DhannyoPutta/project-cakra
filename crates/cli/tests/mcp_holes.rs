@@ -1,5 +1,5 @@
-//! What a review of the server for agents and its first real agent found: files of the user that got out, work that
-//! the wallet did not stop, and answers that were not true.
+//! What a review of the server for agents and its first real agent found: files of the
+//! user that got out, work that the wallet did not stop, and answers that were not true.
 
 mod common;
 
@@ -11,7 +11,7 @@ use cakrawala_engine::approval::Approvals;
 use cakrawala_engine::branch::Branch;
 use cakrawala_engine::project;
 use common::agent::{Client, FAST, NEWEST, fill, mentions, step as step_of, taxi, text, wallet};
-use common::{Demo, FREE, approve, cakrawala, read, script};
+use common::{Demo, FREE, approve, assert_no_process, cakrawala, read, script};
 use serde_json::{Value, json};
 
 fn write(client: &mut Client, path: &str, text: &str) {
@@ -507,4 +507,57 @@ fn preflight_of_some_steps_is_only_about_those() {
         assert_eq!(new[about]["now"], "not in the project", "{new}");
     }
     client.leave();
+}
+
+/// What an agent tried with 1 GB. Each of them went through much more than that, and
+/// nobody knew it before.
+#[test]
+fn a_step_that_does_more_than_anyone_knew_ends_with_the_data() {
+    let demo = taxi();
+    let rows: String = (0..200_000)
+        .map(|row| format!("{row},{}\n", row % 5_000))
+        .collect();
+    demo.write("data/orders.csv", &format!("id,minute\n{rows}"));
+    let program = script(
+        "while true; do cat $1 > $2; done\n",
+        "while ($true) { Get-Content $args[0] | Set-Content $args[1] }\n",
+    );
+    demo.write(program.file.0, program.file.1);
+    add(
+        &demo,
+        &format!(
+            "\n[nodes.orders]\ndata = \"data/orders.csv\"\n\
+             [nodes.again]\nrun = [{}, \"{{orders}}\", \"{{output}}\"]\ninputs = [\"orders\"]\ngives = \"csv\"\n{FREE}\
+             [nodes.x]\ncode = \"nodes/x.sql\"\ninputs = [\"orders\"]\n",
+            program.run
+        ),
+    );
+    demo.write("nodes/x.sql", "SELECT count(*) AS n FROM orders");
+    approve(&demo);
+    demo.set_speed(Duration::from_secs(1));
+    let mut client = Client::start(&demo, NEWEST);
+    client.done("start_branch", json!({"name": "a"}));
+    let assert_ends = |client: &mut Client, step: &str| {
+        let used = wallet(&demo).state().expect("a wallet").data_used;
+        fill(&demo, used + 1_000_000_000, Duration::from_secs(1800));
+        let run = json!({"branch": "a", "steps": [step], "wait": 40});
+        let run = client.call("run", run).value;
+        println!("{run}");
+        assert_eq!(run["state"], "stopped", "{run}");
+        let why = format!("the data in the wallet was used up while {step} ran");
+        assert_eq!(run["why"], why, "{run}");
+        assert!(bytes(&run["price"]) >= 1e9, "{run}");
+    };
+    assert_ends(&mut client, "again");
+    for sql in [
+        "SELECT a.id, len(list_filter(l.m, lambda x: x > a.minute - 60 AND x <= a.minute)) AS n
+         FROM orders a, (SELECT list(minute) AS m FROM orders) l",
+        "SELECT count(*) AS n, sum(t.i) AS total
+         FROM orders o, LATERAL (SELECT unnest(range(o.id)) AS i) t",
+    ] {
+        write(&mut client, "nodes/x.sql", sql);
+        assert_ends(&mut client, "x");
+    }
+    client.leave();
+    assert_no_process(demo.folder.path());
 }
