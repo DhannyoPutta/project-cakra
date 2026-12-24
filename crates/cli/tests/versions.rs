@@ -1219,21 +1219,37 @@ fn how_a_step_with_allow_gets_a_folder_and_what_it_gives_counts_too() {
     );
 }
 
-/// A computer without a sandbox asks about each program, and not about its data.
+/// Without a sandbox every program can take out what it gets, so its data counts too.
 #[test]
-fn without_allow_only_the_program_counts() {
+fn without_allow_the_data_counts_only_if_there_is_no_sandbox() {
     let demo = uploader();
     let file = demo.folder.path().join("cakrawala.toml");
     let text = fs::read_to_string(&file).expect("read");
     fs::write(file, text.replace(FREE, "")).expect("write");
     let branch = start(&demo, "b");
-    edit(&branch, "report.sql", "km", "km + 1 AS km");
-    edit(&branch, "other.sql", "km", "km + 1 AS km");
-    edit(&branch, "cakrawala.toml", "after = [\"other\"]\n", "");
-    edit(&branch, "cakrawala.toml", "\"txt\"", "\"csv\"");
     let guard = no_sandbox(&demo);
-    let question = look(demo.home.path(), &branch, &guard);
-    assert_eq!(names(question.as_ref()), [""; 0]);
+    let home = demo.home.path();
+    assert_eq!(names(look(home, &branch, &guard).as_ref()), [""; 0]);
+    let wire = ("{ report = \"report\" }", "{ report = \"other\" }");
+    for (file, from, to) in [
+        ("report.sql", "km", "km + 1 AS km"),
+        ("cakrawala.toml", wire.0, wire.1),
+        ("cakrawala.toml", "after = [\"other\"]\n", ""),
+        ("cakrawala.toml", "\"txt\"", "\"csv\""),
+    ] {
+        edit(&branch, file, from, to);
+        let question = look(home, &branch, &guard).expect(to);
+        assert_eq!(names(Some(&question)), ["up"], "{to}");
+        let program = &question.programs[0];
+        assert!(program.only_data && !program.in_sandbox, "{to}");
+        assert_eq!(program.inputs[0].is_other, to != "km + 1 AS km");
+        assert!(!program.changes.is_empty() || !program.feeds.is_empty());
+        if cfg!(target_os = "linux") {
+            assert_eq!(asks(&demo, &branch), [""; 0], "{to}");
+        }
+        Programs::new(home).allow(&question).expect("saved");
+        assert_eq!(names(look(home, &branch, &guard).as_ref()), [""; 0]);
+    }
 }
 
 /// The answer of `ask` decides which of the two gets to `up`.

@@ -15,6 +15,7 @@ pub(crate) struct Steps<'a> {
     pub versions: BTreeMap<&'a str, Version>,
     /// The files and packages of the same programs, as they are shown.
     pub seen: BTreeMap<&'a str, (Vec<Shown>, Vec<String>)>,
+    pub has_sandbox: bool,
 }
 
 /// The nodes that decide what a step gets, and whether it runs at all: the check that
@@ -75,13 +76,13 @@ impl Steps<'_> {
         self.project.nodes.iter().filter_map(|node| self.id(node))
     }
 
-    /// What a yes for this program is about. If it has anything in `allow`, it can take
-    /// its data out of the project. Then everything that decides what it gets has to be
+    /// What a yes for this program is about. If it has anything in `allow`, or there is no
+    /// sandbox, it can take its data out of the project. Then everything that decides what it gets has to be
     /// the same too, and what can stop it. `None` if part of it could not be read.
     pub fn id(&self, node: &Node) -> Option<String> {
         let version = self.versions.get(&node.name[..])?;
         let command = match &node.kind {
-            Kind::Command(command) if may_do_more(node) => command,
+            Kind::Command(command) if may_do_more(node, self.has_sandbox) => command,
             _ => return Some(version.id.clone()),
         };
         let mut feeds = BTreeMap::new();
@@ -129,7 +130,7 @@ impl Steps<'_> {
     }
 }
 
-/// Whether a program has anything in `allow`.
-pub(crate) fn may_do_more(node: &Node) -> bool {
-    matches!(&node.kind, Kind::Command(command) if !command.allow.words().is_empty())
+/// Whether a program could take out what it gets. Without a sandbox, each of them could.
+pub(crate) fn may_do_more(node: &Node, has_sandbox: bool) -> bool {
+    matches!(&node.kind, Kind::Command(command) if !has_sandbox || !command.allow.words().is_empty())
 }

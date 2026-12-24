@@ -60,8 +60,8 @@ pub struct Program {
     /// Whether the project has the very same program, so that only the data it gets, what
     /// it gives or what it waits for is different.
     pub only_data: bool,
-    /// What it gets, if it has anything in `allow`. That counts for the yes too, because
-    /// such a program can take it out of the project.
+    /// What it gets, if it has anything in `allow` or there is no sandbox. That counts for
+    /// the yes too, because such a program can take it out of the project.
     pub inputs: Vec<Wire>,
     /// The input that is a folder, if it runs once for each visible file in there.
     /// Otherwise it gets the whole folder. This and what it gives count in the same way.
@@ -345,6 +345,13 @@ impl Programs {
             nodes.filter(|node| needed.contains(&node.name[..]))
         };
         let known = self.known(&project.data_folder)?;
+        let is_program = |name: &&str| {
+            let node = feeds::find(project, name);
+            node.is_some_and(|node| matches!(node.kind, Kind::Command(_)))
+        };
+        // Nobody has to find out for a branch without programs.
+        let has_sandbox =
+            !needed.iter().any(is_program) || guard.sandbox().map_err(io::Error::other)?.is_some();
         let mut held: BTreeMap<&str, Held> = BTreeMap::new();
         let mut needs_yes = BTreeSet::new();
         let mut in_sandbox = BTreeSet::new();
@@ -355,18 +362,13 @@ impl Programs {
                 continue;
             };
             let name = &node.name[..];
-            let is_held =
-                !command.allow.everything && guard.sandbox().map_err(io::Error::other)?.is_some();
+            let is_held = !command.allow.everything && has_sandbox;
             let mut new = Held::default();
             if is_held {
                 in_sandbox.insert(name);
             }
-            if feeds::may_do_more(node) {
+            if feeds::may_do_more(node, has_sandbox) {
                 let before = feeds::before(project, node);
-                let is_program = |name: &&str| {
-                    let node = feeds::find(project, name);
-                    node.is_some_and(|node| matches!(node.kind, Kind::Command(_)))
-                };
                 let before: Vec<&str> = before.into_iter().filter(is_program).collect();
                 new.before = before.iter().map(|name| (*name).to_owned()).collect();
                 counts.extend(before);
@@ -384,6 +386,7 @@ impl Programs {
             project,
             versions: BTreeMap::new(),
             seen: BTreeMap::new(),
+            has_sandbox,
         };
         for node in nodes() {
             let name = &node.name[..];
@@ -416,7 +419,7 @@ impl Programs {
         }
         if !asked.is_empty() {
             let own = load_own(&project.data_folder)?;
-            let own = own_steps(&own);
+            let own = own_steps(&own, has_sandbox);
             let ids: BTreeSet<String> = own.ids().collect();
             asked.retain(|(_, id)| !ids.contains(id));
             let programs = asked.iter().filter_map(|(node, _)| {
@@ -542,7 +545,7 @@ impl Program {
         };
         self.only_data = id(own).is_some() && id(here) == id(own);
         self.changes = changes(here, own, &node.name);
-        if !feeds::may_do_more(node) {
+        if !feeds::may_do_more(node, here.has_sandbox) {
             return;
         }
         let own_command = own_node.and_then(|node| match &node.kind {
@@ -614,12 +617,13 @@ fn load_own(folder: &Path) -> io::Result<Project> {
     })
 }
 
-fn own_steps(project: &Project) -> Steps<'_> {
+fn own_steps(project: &Project, has_sandbox: bool) -> Steps<'_> {
     let folder = &project.folder;
     let mut steps = Steps {
         project,
         versions: BTreeMap::new(),
         seen: BTreeMap::new(),
+        has_sandbox,
     };
     for node in &project.nodes {
         let Kind::Command(command) = &node.kind else {
