@@ -15,6 +15,7 @@ use crate::command::Command;
 use crate::files::{self, Tree};
 use crate::python::{FOR_PYTHON, LOCK_FILE};
 use crate::recipe::{self, Recipe};
+use crate::uv_files;
 
 /// The most text to show of all files of a step together, in bytes. Nobody reads
 /// more, and `uses` can name a folder with anything in it.
@@ -70,6 +71,9 @@ pub(crate) fn read(folder: &Path, project: &Path, command: &Command) -> Result<F
     }
     let mut names: BTreeSet<String> = written.values().cloned().collect();
     if command.python.is_some() {
+        // What uv will not get is no question for the user. What the files say about
+        // packages could also be somewhere that nobody shows.
+        uv_files::copy(folder, project)?;
         let there = FOR_PYTHON.iter().filter(|name| folder.join(name).is_file());
         names.extend(there.map(|name| (*name).to_owned()));
     }

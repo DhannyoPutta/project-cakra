@@ -206,7 +206,8 @@ fn lock(version: &str, address: &str, hash: &str) -> String {
 }
 
 const PYPI: &str = "https://files.pythonhosted.org/packages";
-const HASH: &str = ", hash = \"sha256:00\"";
+const HASH: &str =
+    ", hash = \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"";
 
 fn python() -> Demo {
     Demo::new(
@@ -257,6 +258,46 @@ fn a_change_in_the_packages_asks_again() {
     let checked = Programs::new(demo.home.path()).check(&project, &guard());
     let error = checked.expect_err("refused").to_string();
     assert!(error.contains("`thing`"), "{error}");
+}
+
+/// Such files are never given to `uv`, so nobody has to answer a question about them.
+#[test]
+fn what_uv_may_not_get_is_refused_and_not_asked_about() {
+    let demo = python();
+    let branch = start(&demo, "b");
+    let honest = lock("1.1", PYPI, HASH);
+    let project = "[project]\nname = \"demo\"\nversion = \"0\"\n";
+    let index = |address: &str| format!("{project}[tool.uv]\nindex-url = \"{address}\"\n");
+    for (project, lock, expected) in [
+        (
+            project.to_owned(),
+            honest.replace("[[package]]", "[[distribution]]"),
+            "`distribution` in `uv.lock` is not known",
+        ),
+        (
+            project.to_owned(),
+            honest.replace(PYPI, "file://server.example/share"),
+            "in `uv.lock` is not in this project",
+        ),
+        (
+            index("http://pypi.example/simple"),
+            honest.clone(),
+            "`http://pypi.example/simple` in `pyproject.toml` is not encrypted",
+        ),
+        (
+            index("../other"),
+            honest.clone(),
+            "`../other` in `pyproject.toml` is not in this project",
+        ),
+    ] {
+        for (file, text) in [("pyproject.toml", project), ("uv.lock", lock)] {
+            fs::write(branch.path(file).expect("a file"), text).expect("write");
+        }
+        let loaded = branch.load().expect("valid");
+        let checked = Programs::new(demo.home.path()).check(&loaded, &guard());
+        let error = checked.expect_err(expected).to_string();
+        assert!(error.contains(expected), "{error}");
+    }
 }
 
 #[test]
