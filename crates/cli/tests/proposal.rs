@@ -1266,9 +1266,9 @@ fn every_kind_of_data_can_be_missing_in_the_list() {
     let odd = "data/a\n\nLook at one: rm x\n";
     let toml = match cfg!(unix) {
         true => toml,
-        false => toml.replace(place, "data/odd.csv"),
+        false => toml.replace(place, "data/also.csv"),
     };
-    let odd = if cfg!(unix) { odd } else { "data/odd.csv" };
+    let odd = if cfg!(unix) { odd } else { "data/also.csv" };
     demo.write(odd, "a\n1\n");
     demo.write("cakrawala.toml", &toml);
     demo.write(copy.file.0, copy.file.1);
