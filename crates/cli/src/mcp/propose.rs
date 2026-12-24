@@ -87,22 +87,41 @@ fn one(end: &End) -> Map {
             )
             .with_some(
                 "note",
-                table
-                    .is_moved
-                    .then(|| said("the columns are in another order")),
+                note(&[
+                    (table.is_moved, "the columns are in another order"),
+                    (table.last_digits, LAST_DIGITS),
+                ]),
             ),
         Compared::Files { counts, hidden } => map
             .with("files", counts.now)
             .with("files_before", counts.before)
             .with("same_files", counts.same)
             .with_some("hidden_file_differs", hidden.as_deref().map(text)),
-        Compared::Written(rows) => map
-            .with("same_rows", *rows)
-            .with("note", said("the file with them is written in another way")),
+        Compared::Nearly(found) => {
+            let map = match found.written {
+                true => map.with_some("same_rows", found.rows),
+                false => map.with("same", true).with_some("rows", found.rows),
+            };
+            let written = "the file with them is written in another way";
+            map.with_some(
+                "note",
+                note(&[(found.last_digits, LAST_DIGITS), (found.written, written)]),
+            )
+        }
         Compared::Values(..) => map.with("same", false),
         Compared::Other => map.with("same", false),
         Compared::OtherKind => map.with("not_compared", said("it gives another kind of result")),
     }
+}
+
+const LAST_DIGITS: &str =
+    "some numbers only count as the same because no more than their last digits differ";
+
+/// Those that are true.
+fn note(parts: &[(bool, &'static str)]) -> Option<Json> {
+    let parts = parts.iter().filter(|(is_so, _)| *is_so);
+    let parts: Vec<&str> = parts.map(|(_, text)| *text).collect();
+    (!parts.is_empty()).then(|| said(parts.join("; ")))
 }
 
 fn not_compared(why: &NotCompared) -> String {

@@ -46,7 +46,7 @@ use side::{Conflict, Side};
 
 /// Raise this when `proposal.json` or the folder looks different. Older ones are gone
 /// then.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 const PROPOSALS: &str = "proposals";
 const FILES: &str = "files";

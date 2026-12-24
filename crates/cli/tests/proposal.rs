@@ -374,6 +374,31 @@ fn a_result_that_was_not_compared_is_not_called_the_same() {
     assert!(list.contains("1 of 2 results compared, the same"), "{list}");
 }
 
+/// Neither the user nor the agent should think that nothing is different.
+#[test]
+fn results_that_are_only_close_are_not_called_the_same() {
+    let demo = demo();
+    let seventh = "SELECT max(fare) / 7 AS fare\nFROM long_trips\n";
+    demo.write("nodes/dearest.sql", seventh);
+    let ended = cakrawala(&demo, &["run"], "", true);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    let close = seventh.replace("/ 7", "/ 7 * (1 + 4e-16)");
+    let mut client = agent(&demo, &[("nodes/dearest.sql", &close)]);
+    let answer = propose(&mut client);
+    let result = &answer["results"][0];
+    assert_eq!(
+        (&result["same"], &result["rows"]),
+        (&json!(true), &json!(1))
+    );
+    mentions(&result["note"], "last digits");
+    let screen = shown(&demo);
+    let expected = "  dearest  1 row, the same except for the last digits\n";
+    assert!(screen.contains(expected), "{screen}");
+    let list = cakrawala(&demo, &["proposal"], "", false).output;
+    let expected = "same results except for the last digits";
+    assert!(list.contains(expected), "{list}");
+}
+
 #[test]
 fn a_result_that_is_gone_is_said() {
     let demo = demo();

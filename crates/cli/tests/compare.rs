@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicBool;
 
 use cakrawala_engine::command::OUTPUT;
 use cakrawala_engine::limits::Limits;
-use cakrawala_engine::proposal::compare::{Compared, Comparing, Counts, Example, Table};
+use cakrawala_engine::proposal::compare::{Compared, Comparing, Counts, Example, Nearly, Table};
 
 mod common;
 
@@ -90,15 +90,26 @@ fn each_changed_row_is_found_and_no_other() {
     );
 }
 
+/// The same but for what the last digits say, and that is said too.
+fn last_digits(rows: Option<u64>) -> Compared {
+    Compared::Nearly(Nearly {
+        rows,
+        last_digits: true,
+        ..Nearly::default()
+    })
+}
+
 #[test]
 fn another_order_and_the_last_digits_are_no_difference() {
+    let other = ZONES.replace("range(1, 266)", "range(265, 0, -1)");
+    assert_eq!(compare(ZONES, &other), Compared::Same(Some(265)));
     let other = "SELECT 'zone ' || i AS zone, i * 10 AS trips, i / 7 * (1 + 3e-13) AS fare
-                 FROM range(1, 266) t(i) ORDER BY hash(i)";
-    assert_eq!(compare(ZONES, other), Compared::Same(Some(265)));
+                 FROM range(265, 0, -1) t(i)";
+    assert_eq!(compare(ZONES, other), last_digits(Some(265)));
     // Without anything that names a row.
     let many = "SELECT i / 7 AS fare FROM range(1, 266) t(i) UNION ALL SELECT i / 7 FROM range(1, 266) t(i)";
-    let other = many.replace("i / 7", "i / 7 * (1 + 3e-13)") + " ORDER BY 1 DESC";
-    assert_eq!(compare(many, &other), Compared::Same(Some(530)));
+    let other = many.replace("i / 7", "i / 7 * (1 + 3e-13)");
+    assert_eq!(compare(many, &other), last_digits(Some(530)));
     // But this is one.
     let other = "SELECT 'zone ' || i AS zone, i * 10 AS trips, i / 7 * (1 + 1e-7) AS fare
                  FROM range(1, 266) t(i)";
@@ -209,26 +220,89 @@ fn a_month_is_not_30_days() {
     assert_eq!(table.rows, counts(3, 3, 0, 3));
 }
 
-/// Two rows without a name are the same if their fractions agree in 9 digits, and not
-/// because both are rounded to the same number, or to different ones.
+/// How far two numbers may be apart, with a key and without one. Whole numbers can be the
+/// number of a customer, also in a DOUBLE: Python makes one of them as soon as one is
+/// missing.
 #[test]
-fn close_numbers_are_the_same_without_a_key_too() {
-    let twice = |value: &str| format!("SELECT unnest([{value}, {value}]) AS v");
-    for (before, now, is_same) in [
-        ("1.000000004::DOUBLE", "0.9999999996::DOUBLE", false),
-        ("1234567.375::DOUBLE", "1234567.3749999999::DOUBLE", true),
-        ("0.0::DOUBLE", "-0.0::DOUBLE", true),
-        ("'nan'::DOUBLE", "'nan'::DOUBLE", true),
-        ("5::DOUBLE", "'inf'::DOUBLE", false),
-        ("-5::DOUBLE", "5::DOUBLE", false),
-        // A FLOAT has fewer digits.
-        ("(1 / 7)::FLOAT", "(1 / 7 * 1.0000001)::FLOAT", true),
-        ("(1 / 7)::FLOAT", "(1 / 7 * 1.00001)::FLOAT", false),
-    ] {
-        let compared = compare(&twice(before), &twice(now));
-        let expected = Compared::Same(Some(2));
-        assert_eq!(compared == expected, is_same, "{before} {now} {compared:?}");
+fn only_the_last_digits_of_a_fraction_may_differ() {
+    #[derive(Debug, PartialEq)]
+    enum Is {
+        Same,
+        Close,
+        Other,
     }
+    use Is::{Close, Other, Same};
+    let cases = [
+        ("1.000000004::DOUBLE", "0.9999999996::DOUBLE", Other),
+        ("1234567.375::DOUBLE", "1234567.3749999998::DOUBLE", Close),
+        ("1234567.375::DOUBLE", "1234567.37501::DOUBLE", Other),
+        ("0.0::DOUBLE", "-0.0::DOUBLE", Same),
+        ("'nan'::DOUBLE", "'nan'::DOUBLE", Same),
+        ("5::DOUBLE", "'inf'::DOUBLE", Other),
+        ("-5::DOUBLE", "5::DOUBLE", Other),
+        ("0::DOUBLE", "1e-300::DOUBLE", Other),
+        ("3::DOUBLE", "3.0000000000000004::DOUBLE", Close),
+        ("1234567890::DOUBLE", "1234567891::DOUBLE", Other),
+        ("1234567890124::DOUBLE", "1234567890125::DOUBLE", Other),
+        ("1e15::DOUBLE", "1e15::DOUBLE + 1", Other),
+        // A FLOAT has fewer digits.
+        ("(1 / 7)::FLOAT", "(1 / 7 * 1.0000001)::FLOAT", Close),
+        ("(1 / 7)::FLOAT", "(1 / 7 * 1.00001)::FLOAT", Other),
+        ("1234567::FLOAT", "1234568::FLOAT", Other),
+    ];
+    // All in one table is quicker than a table for each.
+    for with_key in [true, false] {
+        for (kind, is_float) in [("DOUBLE", false), ("FLOAT", true)] {
+            for (before, now, expected) in &cases {
+                if before.contains("FLOAT") != is_float {
+                    continue;
+                }
+                let id = if with_key { "i" } else { "1" };
+                let sql = |value: &str| {
+                    format!("SELECT {id} AS id, ({value})::{kind} AS v FROM range(2) t(i)")
+                };
+                let compared = compare(&sql(before), &sql(now));
+                let found = match &compared {
+                    Compared::Same(Some(2)) => Same,
+                    same if *same == last_digits(Some(2)) => Close,
+                    _ => Other,
+                };
+                assert_eq!(found, *expected, "{with_key} {before} {now} {compared:?}");
+            }
+        }
+    }
+}
+
+/// A DOUBLE has no place for the last digits of a long number, so another customer comes out.
+#[test]
+fn a_whole_number_that_became_a_double_is_compared_exactly() {
+    for id in ["i", "1"] {
+        let sql = |kind: &str| {
+            format!(
+                "SELECT {id} AS id, (9007199254740993 + 2 * i)::{kind} AS customer FROM range(3) t(i)"
+            )
+        };
+        assert_eq!(table(&sql("BIGINT"), &sql("DOUBLE")).rows.same, 0, "{id}");
+        assert_eq!(table(&sql("DOUBLE"), &sql("BIGINT")).rows.same, 0, "{id}");
+        let small = |kind: &str| sql(kind).replace("9007199254740993", "5");
+        assert_eq!(table(&small("BIGINT"), &small("DOUBLE")).rows.same, 3);
+    }
+}
+
+#[test]
+fn close_numbers_next_to_real_differences_are_said() {
+    for id in ["i", "1"] {
+        let sql =
+            |more: &str| format!("SELECT {id} AS id, i / 7 {more} AS v FROM range(1, 20) t(i)");
+        let found = table(&sql(""), &sql("* (1 + 4e-16) + (i = 5)::INT"));
+        assert_eq!(found.rows.same, 18);
+        assert!(found.last_digits);
+        assert!(!table(&sql(""), &sql("+ (i = 5)::INT")).last_digits);
+    }
+}
+
+#[test]
+fn close_money_without_a_key_is_compared_too() {
     // Money, 1,000 times, with other last digits and one real difference.
     let money = |more: &str| {
         format!(
@@ -332,8 +406,12 @@ fn a_csv_file_can_be_the_same_table_and_another_text() {
         "day,paid\\r\\n2026-01-02,5\\r\\n2026-01-03,6\\r\\n",
         "day,paid\\n2026-01-03,6\\n2026-01-02,5\\n",
     ] {
-        let compared = csv(before, now);
-        assert_eq!(compared, Compared::Written(2), "{now}");
+        let written = Nearly {
+            rows: Some(2),
+            written: true,
+            ..Nearly::default()
+        };
+        assert_eq!(csv(before, now), Compared::Nearly(written), "{now}");
     }
     let Compared::Table(table) = csv(before, &before.replace(",6", ",7")) else {
         panic!("a table");
@@ -369,7 +447,15 @@ fn two_values_are_shown() {
         compare_files("value", &write(before), &write(now))
     };
     let both = |before: &str, now: &str| Compared::Values(before.to_owned(), now.to_owned());
-    assert_eq!(values("0.3", "0.30000000000000004"), Compared::Same(None));
+    assert_eq!(values("0.3", "0.30000000000000004"), last_digits(None));
+    for (before, now) in [
+        ("1.10", "1.1"),
+        ("98765432100.50", "98765432100.75"),
+        ("1234567890123456.0", "1234567890123457.0"),
+        ("12345678901234567.0", "12345678901234568.0"),
+    ] {
+        assert_eq!(values(before, now), both(before, now));
+    }
     assert_eq!(values("0.3", "0.31"), both("0.3", "0.31"));
     assert_eq!(values("Paid", "PAID"), both("Paid", "PAID"));
     assert_eq!(values("a", "a\u{1b}[2J "), both("a", "\"a\\u{1b}[2J \""));

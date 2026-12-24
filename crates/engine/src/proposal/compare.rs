@@ -1,8 +1,9 @@
 //! Finds what is different between two results of the same step.
 //!
 //! The order of rows does not count, and neither do the last digits of a number with a
-//! fraction: sums get other ones in every run. Everything else does, whatever DuckDB takes
-//! for equal: a column can say itself that case and accents do not count.
+//! fraction: sums get other ones in every run. If only those are different, that is said.
+//! Everything else counts, whatever DuckDB takes for equal: a column can say itself that
+//! case and accents do not count.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,19 +32,22 @@ const IN_PAIRS: usize = 5;
 const LONGEST_READ: usize = 1000;
 /// How much of what is the same comes before that, in characters.
 const LEAD: usize = 20;
-/// How far two numbers with a fraction may be apart, as a part of themselves.
-const CLOSE: f64 = 1e-9;
+/// How far two numbers may be apart, as a part of themselves, if one of them has a
+/// fraction. Two whole numbers have to be the same.
+const CLOSE: f64 = 1e-12;
 /// The same for a `FLOAT`, which has only about 7 digits.
 const CLOSE_FLOAT: f64 = 1e-6;
+/// With fewer digits, nobody worked out a single value from fractions. It can be the number
+/// of a version.
+const LAST_DIGITS: usize = 15;
 
 /// What a comparison found.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Compared {
     /// The number of rows, if it is a table.
     Same(Option<u64>),
-    /// The same rows, but the file with them is written in another way, such as in another
-    /// order.
-    Written(u64),
+    /// The same too, but not in every way.
+    Nearly(Nearly),
     Table(Table),
     /// Files in a folder. The hidden ones are not counted, so `hidden` is the first of
     /// those that is not the same.
@@ -57,6 +61,17 @@ pub enum Compared {
     Other,
     /// Another kind of result, so there is nothing to compare.
     OtherKind,
+}
+
+/// What is different between two results that are the same otherwise.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Nearly {
+    /// How many, if it is a table.
+    pub rows: Option<u64>,
+    /// The last digits of some numbers.
+    pub last_digits: bool,
+    /// The file with the rows is written in another way, such as in another order.
+    pub written: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +98,8 @@ impl Counts {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Table {
     pub rows: Counts,
+    /// Whether some rows only count as the same because their numbers are so close.
+    pub last_digits: bool,
     /// Only in one of them. The others are compared.
     pub columns_gone: Vec<String>,
     pub columns_new: Vec<String>,
@@ -162,8 +179,13 @@ impl Comparing<'_> {
             return Ok(Compared::Same(Some(rows)));
         }
         let is_csv = |result: &SavedResult| result.kind == Type::File("csv".to_owned());
+        let has_csv = is_csv(before) || is_csv(now);
         Ok(match tables.compare()? {
-            Compared::Same(Some(rows)) if is_csv(before) || is_csv(now) => Compared::Written(rows),
+            Compared::Same(rows) if has_csv => Compared::Nearly(Nearly {
+                rows,
+                written: true,
+                ..Nearly::default()
+            }),
             Compared::Table(table) => Compared::Table(shown(table)),
             other => other,
         })
@@ -197,21 +219,38 @@ fn files(before: &Tree, now: &Tree) -> Compared {
 }
 
 fn values(before: &str, now: &str) -> Compared {
+    if before == now {
+        return Compared::Same(None);
+    }
     // Only with a point, because 007 is not 7.
     let number = |text: &str| {
         let is_one = text.contains('.') && !text.starts_with("00");
         text.parse::<f64>().ok().filter(|_| is_one)
     };
-    let is_close = number(before).zip(number(now)).is_some_and(|(b, n)| {
-        let (b, n): (f64, f64) = (b, n);
-        (b - n).abs() <= CLOSE * b.abs().max(n.abs())
-    });
-    if before == now || is_close {
-        return Compared::Same(None);
+    let digits = |text: &str| text.chars().filter(char::is_ascii_digit).count();
+    let is_long = digits(before).max(digits(now)) >= LAST_DIGITS;
+    let is_near = number(before).zip(number(now));
+    // Two whole ones with other digits are never the same, also if a DOUBLE has no place
+    // for these digits.
+    if is_long && is_near.is_some_and(|(b, n)| b != n && are_close(b, n, CLOSE)) {
+        return Compared::Nearly(Nearly {
+            last_digits: true,
+            ..Nearly::default()
+        });
     }
     let mut both = (Some(before.to_owned()), Some(now.to_owned()));
     show_pair(&mut both.0, &mut both.1, false);
     Compared::Values(both.0.unwrap_or_default(), both.1.unwrap_or_default())
+}
+
+/// As `Column::differs` in SQL.
+fn are_close(before: f64, now: f64, width: f64) -> bool {
+    let is_whole = |number: f64| number == number.trunc();
+    before == now
+        || before.is_finite()
+            && now.is_finite()
+            && !(is_whole(before) && is_whole(now))
+            && (before - now).abs() <= width * before.abs().max(now.abs())
 }
 
 fn problem(error: std::io::Error) -> Failure {
@@ -283,6 +322,7 @@ impl Tables<'_> {
         let types = types.map(|it| (it.name.clone(), it.before.clone(), it.now.clone()));
         let mut table = Table {
             rows: Counts::default(),
+            last_digits: false,
             columns_gone: only_in(&before, &now),
             columns_new: only_in(&now, &before),
             types: types.collect(),
@@ -311,6 +351,11 @@ impl Tables<'_> {
             && !table.is_moved;
         let rows = table.rows;
         Ok(match is_alike && rows.same == rows.before.max(rows.now) {
+            true if table.last_digits => Compared::Nearly(Nearly {
+                rows: Some(rows.now),
+                last_digits: true,
+                ..Nearly::default()
+            }),
             true => Compared::Same(Some(rows.now)),
             false => Compared::Table(table),
         })
@@ -391,13 +436,20 @@ impl Tables<'_> {
         };
         let each = differs.iter().map(|it| format!("count(*) FILTER ({it})"));
         let each: Vec<String> = each.collect();
+        let close = rest.iter().filter(|column| column.can_be_close());
+        let close: Vec<String> = close.map(|column| column.is_other()).collect();
+        let close = match close.is_empty() {
+            true => "false".to_owned(),
+            false => format!("NOT ({any}) AND ({})", close.join(" OR ")),
+        };
         let what = format!(
-            "{{'both': count(*), 'changed': count(*) FILTER ({any}), 'each': [{}]::BIGINT[]}}",
+            "{{'both': count(*), 'changed': count(*) FILTER ({any}), 'close': count(*) FILTER ({close}), 'each': [{}]::BIGINT[]}}",
             each.join(", ")
         );
         let found: Found = self.ask(&what, &format!("before b JOIN now n ON {on}"), 10)?;
         table.rows.changed = found.changed;
         table.rows.same = found.both - found.changed;
+        table.last_digits = found.close > 0;
         table.key = key.iter().map(|column| column.name.clone()).collect();
 
         let is_moved = found.both < table.rows.before.max(table.rows.now);
@@ -463,6 +515,8 @@ impl Tables<'_> {
     /// Without a key, a row is only in both or not.
     fn as_a_whole(&self, table: &mut Table, all: &[Column]) -> Result<(), Failure> {
         let first = || all.iter().take(MOST_COLUMNS + 1).enumerate();
+        let order = (0..all.len()).map(|at| format!("c{at}"));
+        let order = order.collect::<Vec<_>>().join(", ");
         let some = |of: &str| {
             let columns = first().map(|(at, column)| {
                 let value = match column.compared() {
@@ -473,19 +527,20 @@ impl Tables<'_> {
             });
             let columns = columns.collect::<Vec<_>>().join(", ");
             format!(
-                "coalesce((SELECT list([{columns}]::VARCHAR[]) FROM (FROM {of} ORDER BY ALL LIMIT {EXAMPLES})), [])"
+                "coalesce((SELECT list([{columns}]::VARCHAR[]) FROM (FROM {of} ORDER BY {order} LIMIT {EXAMPLES})), [])"
             )
         };
         let (parts, last) = only_in_one(all);
         let [gone, added] = ["b", "n"].map(|side| format!("{side}{last}"));
         let what = format!(
-            "{{'gone': (SELECT count(*) FROM {gone}), 'some_gone': {}, 'some_added': {}}}",
+            "{{'gone': (SELECT count(*) FROM {gone}), 'close': (SELECT count(*) FROM b0) - (SELECT count(*) FROM {gone}), 'some_gone': {}, 'some_added': {}}}",
             some(&gone),
             some(&added),
         );
         let from = format!("(WITH {parts} SELECT {what} AS answer)");
         let rows: Rows = self.ask("answer", &from, 12)?;
         table.rows.same = table.rows.before.saturating_sub(rows.gone);
+        table.last_digits = rows.close > 0;
         table.columns = first().map(|(_, column)| column.name.clone()).collect();
         table.are_numbers = first().map(|(_, column)| column.is_number()).collect();
         let example = |row, is_gone| {
@@ -504,29 +559,66 @@ impl Tables<'_> {
 }
 
 /// The rows of each table that the other does not have, or not as often. They are in `b`
-/// and `n` with the number that comes back, and their columns are `c0`, `c1` and so on.
+/// and `n` with the number that comes back. `r` is the place of a row in its table, and its
+/// columns are `c0`, `c1` and so on.
 ///
 /// The first tables are without the rows that are exactly the same. Then those that are
 /// close find each other. For that, all numbers are cut into cells that are as wide as two
 /// close ones may be apart. Two of them can still be on both sides of a border, so it
 /// happens again with the borders moved by half a cell.
 fn only_in_one(all: &[Column]) -> (String, usize) {
-    let columns = |of: &str| {
-        let columns = all.iter().enumerate();
-        let columns = columns.map(|(at, column)| format!("{} AS c{at}", column.exact(of)));
-        columns.collect::<Vec<_>>().join(", ")
+    let list = |what: &dyn Fn(usize, &Column) -> String, by: &str| {
+        let parts = all.iter().enumerate();
+        let parts = parts.map(|(at, column)| what(at, column));
+        parts.collect::<Vec<_>>().join(by)
     };
-    let [before, now] = ["before", "now"].map(|it| format!("SELECT {} FROM {it} t", columns("t.")));
-    let mut parts = vec![
-        format!("b0 AS MATERIALIZED ({before} EXCEPT ALL {now})"),
-        format!("n0 AS MATERIALIZED ({now} EXCEPT ALL {before})"),
-    ];
-    let is_close = |column: &Column| matches!(column.compared(), By::Closeness(_));
-    if !all.iter().any(is_close) {
+    let named = |at: usize, _: &Column| format!("c{at}");
+    let names = list(&named, ", ");
+    let mut parts = Vec::new();
+    for (side, table) in [("b", "before"), ("n", "now")] {
+        let columns = list(
+            &|at, column| format!("{} AS c{at}", column.exact("t.")),
+            ", ",
+        );
+        // What is lost on the way to a DOUBLE cannot be in the other table.
+        let lost = all.iter().filter_map(|column| column.is_lost("t.", side));
+        let lost = lost.collect::<Vec<_>>().join(" OR ");
+        let lost = match lost.is_empty() {
+            true => "NULL".to_owned(),
+            false => format!("CASE WHEN {lost} THEN '{side}' END"),
+        };
+        parts.push(format!(
+            "{side}_all AS MATERIALIZED (SELECT *, row_number() OVER (PARTITION BY {names}) AS copy \
+             FROM (SELECT row_number() OVER () AS r, {columns}, {lost}::VARCHAR AS lost FROM {table} t))"
+        ));
+    }
+    let same = list(
+        &|at, _| format!("t.c{at} IS NOT DISTINCT FROM o.c{at}"),
+        " AND ",
+    );
+    for (side, other) in [("b", "n"), ("n", "b")] {
+        parts.push(format!(
+            "{side}0 AS MATERIALIZED (SELECT t.* EXCLUDE (copy) FROM {side}_all t ANTI JOIN {other}_all o \
+             ON t.copy = o.copy AND t.lost IS NULL AND o.lost IS NULL AND {same})"
+        ));
+    }
+    if !all.iter().any(Column::can_be_close) {
         return (parts.join(", "), 0);
     }
+    let close = list(
+        &|at, column| match column.compared() {
+            By::Closeness(width) => {
+                format!(
+                    "NOT {}",
+                    far(&format!("t.c{at}"), &format!("o.c{at}"), width)
+                )
+            }
+            By::Itself | By::Text => format!("t.c{at} IS NOT DISTINCT FROM o.c{at}"),
+        },
+        " AND ",
+    );
     for round in 0..2 {
-        let cells = all.iter().enumerate().map(|(at, column)| {
+        let cell = |at: usize, column: &Column| {
             let By::Closeness(width) = column.compared() else {
                 return format!("c{at}");
             };
@@ -536,29 +628,38 @@ fn only_in_one(all: &[Column]) -> (String, usize) {
                 "CASE WHEN c{at} = 0 OR NOT isfinite(c{at}) THEN c{at} + 0.0 \
                  ELSE sign(c{at}) * (1e15 + floor(ln(abs(c{at})) / {width:e} + {shift})) END"
             )
-        });
-        let cells: Vec<String> = cells.collect();
-        let named = cells.iter().enumerate();
-        let named: Vec<String> = named.map(|(at, it)| format!("{it} AS g{at}")).collect();
+        };
+        let cells = list(&cell, ", ");
+        let g = list(&|at, column| format!("{} AS g{at}", cell(at, column)), ", ");
         for side in ["b", "n"] {
             parts.push(format!(
-                "{side}_{round} AS MATERIALIZED (SELECT *, {}, row_number() OVER (PARTITION BY {}) AS copy FROM {side}{round})",
-                named.join(", "),
-                cells.join(", "),
+                "{side}_{round} AS MATERIALIZED (SELECT *, {g}, row_number() OVER (PARTITION BY {cells} ORDER BY {names}) AS copy FROM {side}{round})"
             ));
         }
-        let pairs = (0..all.len()).map(|at| format!("t.g{at} IS NOT DISTINCT FROM o.g{at}"));
-        let pairs = pairs.collect::<Vec<_>>().join(" AND ");
-        let own = (0..all.len()).map(|at| format!("t.c{at}"));
-        let own = own.collect::<Vec<_>>().join(", ");
+        let pairs = list(
+            &|at, _| format!("t.g{at} IS NOT DISTINCT FROM o.g{at}"),
+            " AND ",
+        );
         for (side, other) in [("b", "n"), ("n", "b")] {
             parts.push(format!(
-                "{side}{} AS MATERIALIZED (SELECT {own} FROM {side}_{round} t ANTI JOIN {other}_{round} o ON t.copy = o.copy AND {pairs})",
-                round + 1
+                "{side}{} AS MATERIALIZED (SELECT t.r, t.lost, {} FROM {side}_{round} t ANTI JOIN {other}_{round} o \
+                 ON t.copy = o.copy AND t.lost IS NULL AND o.lost IS NULL AND {pairs} AND {close})",
+                round + 1,
+                list(&|at, _| format!("t.c{at}"), ", "),
             ));
         }
     }
     (parts.join(", "), 2)
+}
+
+/// Whether two DOUBLE values are too far apart to count as the same.
+fn far(before: &str, now: &str, width: f64) -> String {
+    let (b, n) = (before, now);
+    format!(
+        "({b} IS DISTINCT FROM {n} AND NOT coalesce(isfinite({b}) AND isfinite({n}) \
+         AND NOT ({b} = trunc({b}) AND {n} = trunc({n})) \
+         AND abs({b} - {n}) <= {width:e} * greatest(abs({b}), abs({n})), false))"
+    )
 }
 
 type Values = Vec<Option<String>>;
@@ -567,12 +668,14 @@ type Values = Vec<Option<String>>;
 struct Found {
     both: u64,
     changed: u64,
+    close: u64,
     each: Vec<u64>,
 }
 
 #[derive(Deserialize)]
 struct Rows {
     gone: u64,
+    close: u64,
     some_gone: Vec<Values>,
     some_added: Vec<Values>,
 }
@@ -672,16 +775,43 @@ impl Column {
         format!("{} = {}", self.exact("b."), self.exact("n."))
     }
 
+    /// Whether two values count as different.
     fn differs(&self) -> String {
-        let [b, n] = ["b.", "n."].map(|of| self.exact(of));
-        let differs = format!("{b} IS DISTINCT FROM {n}");
         let By::Closeness(width) = self.compared() else {
-            return format!("({differs})");
+            return self.is_other();
         };
+        let far = far(&self.exact("b."), &self.exact("n."), width);
+        let lost = [("b.", "b"), ("n.", "n")];
+        let lost = lost.iter().filter_map(|(of, side)| self.is_lost(of, side));
+        let lost: String = lost.map(|lost| format!(" OR {lost}")).collect();
+        format!("({far}{lost})")
+    }
+
+    /// Whether two values are not exactly the same.
+    fn is_other(&self) -> String {
         format!(
-            "({differs} AND NOT coalesce(isfinite({b}) AND isfinite({n}) \
-             AND abs({b} - {n}) <= {width:e} * greatest(abs({b}), abs({n})), false))"
+            "({} IS DISTINCT FROM {})",
+            self.exact("b."),
+            self.exact("n.")
         )
+    }
+
+    fn can_be_close(&self) -> bool {
+        matches!(self.compared(), By::Closeness(_))
+    }
+
+    /// Whether a whole number is so long that a DOUBLE cannot say it exactly. `side` is `b`
+    /// or `n`. Nothing if the column has no such numbers there.
+    fn is_lost(&self, of: &str, side: &str) -> Option<String> {
+        let kind = if side == "b" { &self.before } else { &self.now };
+        if !self.can_be_close() || kind == "FLOAT" || kind == "DOUBLE" {
+            return None;
+        }
+        let value = format!("{of}{}", self.quoted());
+        Some(format!(
+            "coalesce({value} = trunc({value}) AND TRY_CAST({value}::DOUBLE AS HUGEINT) \
+             IS DISTINCT FROM TRY_CAST({value} AS HUGEINT), false)"
+        ))
     }
 }
 

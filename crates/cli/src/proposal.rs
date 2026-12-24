@@ -11,7 +11,7 @@ use cakrawala_engine::branch::Branch;
 use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::preflight::{self as weighing, Unknown};
 use cakrawala_engine::project::{Project, command};
-use cakrawala_engine::proposal::compare::{Compared, Counts, Table};
+use cakrawala_engine::proposal::compare::{Compared, Counts, Nearly, Table};
 use cakrawala_engine::proposal::{
     self, End, Merged, NotCompared, Price, Proposal, Refused, Results, Since,
 };
@@ -112,7 +112,19 @@ fn in_short(results: &Results, to: To) -> String {
     let compared = results.ends.iter();
     let compared = compared.filter_map(|end| end.found.as_ref().ok());
     let compared: Vec<&Compared> = compared.collect();
-    let is_other = |found: &&&Compared| !matches!(found, Compared::Same(_));
+    let is_other = |found: &&&Compared| match found {
+        Compared::Same(_) => false,
+        Compared::Nearly(found) => found.written,
+        _ => true,
+    };
+    let has = |what: fn(&Nearly) -> bool| {
+        let mut all = compared.iter();
+        all.any(|found| matches!(found, Compared::Nearly(found) if what(found)))
+    };
+    let mut but = String::new();
+    if has(|found| found.last_digits) {
+        but += &format!(" {LAST_DIGITS}");
+    }
     let missing = known - compared.len();
     let others = compared.iter().filter(is_other).count();
     let text = match &compared[..] {
@@ -121,9 +133,9 @@ fn in_short(results: &Results, to: To) -> String {
         [] => return to.yellow("results not compared").to_string(),
         all if others == 0 && missing > 0 => {
             let are = format!("{} of {} compared", all.len(), count(known, "result"));
-            return to.yellow(format!("{are}, the same")).to_string();
+            return to.yellow(format!("{are}, the same{but}")).to_string();
         }
-        _ if others == 0 => "same results".to_owned(),
+        _ if others == 0 => format!("same results{but}"),
         [Compared::Table(table)] if differing(table.rows) > 0 => format!(
             "{} of {} rows differ",
             whole(differing(table.rows)),
@@ -612,17 +624,9 @@ fn one(end: &End) -> (String, Vec<String>) {
         Err(why) => return (yellow(not_compared(&end.step, why)), Vec::new()),
     };
     match compared {
-        Compared::Same(Some(rows)) => {
-            let rows = rows_of(*rows);
-            (format!("{rows}, {}", TO.green("all the same")), Vec::new())
-        }
-        Compared::Same(None) => (TO.green("the same").to_string(), Vec::new()),
+        Compared::Same(rows) => (same(*rows, false), Vec::new()),
         Compared::Table(table) => of_table(table),
-        Compared::Written(rows) => {
-            let rows = rows_of(*rows);
-            let but = yellow("the file is written in another way".to_owned());
-            (format!("{rows}, all the same, but {but}"), Vec::new())
-        }
+        Compared::Nearly(found) => (nearly(found), Vec::new()),
         Compared::Values(before, now) => (format!("{before} → {}", TO.yellow(now)), Vec::new()),
         Compared::Files { counts, hidden } => {
             let hidden = hidden.iter();
@@ -633,6 +637,30 @@ fn one(end: &End) -> (String, Vec<String>) {
         Compared::OtherKind => (yellow("another kind of result".to_owned()), Vec::new()),
     }
 }
+
+/// Such as `199 rows, the same except for the last digits`.
+fn nearly(found: &Nearly) -> String {
+    let mut text = same(found.rows, found.last_digits);
+    if found.written {
+        let but = TO.yellow("the file is written in another way");
+        text += &format!(", but {but}");
+    }
+    text
+}
+
+fn same(rows: Option<u64>, last_digits: bool) -> String {
+    let same = match (last_digits, rows) {
+        (true, _) => format!("{} {}", TO.green("the same"), TO.yellow(LAST_DIGITS)),
+        (false, None) => TO.green("the same").to_string(),
+        (false, Some(_)) => TO.green("all the same").to_string(),
+    };
+    match rows {
+        Some(rows) => format!("{}, {same}", rows_of(rows)),
+        None => same,
+    }
+}
+
+const LAST_DIGITS: &str = "except for the last digits";
 
 fn not_compared(end: &str, why: &NotCompared) -> String {
     let named = |step: &str| {
@@ -717,9 +745,19 @@ fn of_table(table: &Table) -> (String, Vec<String>) {
         below.push(moved.to_string());
     }
     let is_all = table.columns_gone.is_empty() && table.columns_new.is_empty();
-    if differing(table.rows) == 0 && !is_all {
-        let same = TO.green("the same in the columns that both have");
-        return (format!("{}, {same}", rows_of(table.rows.now)), below);
+    if differing(table.rows) == 0 {
+        let rows = rows_of(table.rows.now);
+        let mut text = match is_all {
+            true => same(Some(table.rows.now), table.last_digits),
+            false => {
+                let same = TO.green("the same in the columns that both have");
+                format!("{rows}, {same}")
+            }
+        };
+        if !is_all && table.last_digits {
+            text += &format!(" {}", TO.yellow(LAST_DIGITS));
+        }
+        return (text, below);
     }
     if table.examples.is_empty() {
         return (counted(table.rows, "row"), below);
@@ -767,6 +805,10 @@ fn of_table(table: &Table) -> (String, Vec<String>) {
     below.extend(lines(&rows, 0).lines().map(str::to_owned));
     if more > 0 {
         below.push(TO.grey(format!("and {} more", whole(more))).to_string());
+    }
+    if table.last_digits {
+        let text = "some of the other rows are the same except for the last digits";
+        below.push(TO.yellow(text).to_string());
     }
     (counted(table.rows, "row"), below)
 }
