@@ -16,7 +16,9 @@ use crate::measure::Spent;
 use crate::program;
 use crate::project::{Input, Node, Project};
 use crate::recipe::{self, Data, Key, Recipe};
-use crate::run::{Failure, Format, Given, Job, JobInput, Run, SavedInput, Source, Why, read_value};
+use crate::run::{
+    Failure, Files, Format, Given, Job, JobInput, Run, SavedInput, Source, Why, read_value,
+};
 use crate::store::{Draft, Saved, SavedResult, Store};
 
 /// How many failed files to name in the message.
@@ -216,6 +218,23 @@ impl Run<'_> {
         }
         if ended_early.is_none() && done.len() + failed.len() < items.len() {
             ended_early = self.budget.check().err();
+        }
+        if command.reuse
+            && !done.is_empty()
+            && let Some(Failure {
+                why: Why::Over(over),
+                message,
+                ..
+            }) = &mut ended_early
+        {
+            *message = match done.len() {
+                1 => format!("{over} The file that was finished is kept."),
+                some => format!("{over} The {some} finished files are kept."),
+            };
+            let _ = self.used.files.set(Files {
+                done: done.len(),
+                all: items.len(),
+            });
         }
         if failed.is_empty()
             && let Some(mut failure) = ended_early

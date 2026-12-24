@@ -12,13 +12,15 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::budget::Budget;
 use crate::choice::{self, Answer, Said, State, Turn};
 use crate::command::Command;
+use crate::complexity::Grade;
 use crate::ledger::{self, Ledger, MadeOf, Measurement, NewRun, Outcome};
+use crate::limits::Over;
 use crate::manifest::FILE;
 use crate::problem::Problem;
 use crate::progress::{Progress, Watch};
 use crate::project::{Kind, Node, Project};
-use crate::recipe::{self, Data, Recipes};
-use crate::run::{self, Broken, Context, Run, Used, Why, recipe_of};
+use crate::recipe::{self, Data, Key, Recipes};
+use crate::run::{self, Broken, Context, Files, Run, Used, Why, recipe_of};
 use crate::store::Saved;
 
 /// The most steps at the same time, so that each still gets 5% of the memory.
@@ -41,7 +43,33 @@ pub enum End {
     Skipped(String),
     /// This answer leads to other steps. Not a failure.
     LeftOut(Said),
+    /// The user stopped the whole run.
     Stopped,
+    /// We stopped it, because it went over a limit.
+    Over(Duration, Box<Went>),
+    /// It has to run and did not start.
+    NotRun(NotRun),
+}
+
+/// How a step went over a limit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Went {
+    pub over: Over,
+    pub problem: Problem,
+    /// What is kept of a step that runs once for each file.
+    pub files: Option<Files>,
+}
+
+/// Why a step did not start, although everything that it needs is there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotRun {
+    /// The user was asked about a step this heavy, and said no.
+    SaidNo(Grade),
+    /// Nobody was there to say yes.
+    NobodyHere(Grade),
+    /// It went over this limit when it started then. Nothing changed since, so it
+    /// would again.
+    OverAgain(Over, SystemTime),
 }
 
 impl End {
@@ -90,6 +118,8 @@ pub struct Plan<'a> {
     all_needs: BTreeMap<&'a str, BTreeSet<&'a str>>,
     project: &'a Project,
     data: &'a Data,
+    /// The steps that may not start in this run.
+    held: BTreeMap<String, NotRun>,
 }
 
 impl<'a> Plan<'a> {
@@ -116,7 +146,14 @@ impl<'a> Plan<'a> {
             all_needs,
             project,
             data,
+            held: BTreeMap::new(),
         }
+    }
+
+    /// A step that does not start in this run. If its result is there, it counts as
+    /// always.
+    pub fn hold(&mut self, step: &str, why: NotRun) {
+        self.held.insert(step.to_owned(), why);
     }
 
     /// The steps that run by themselves, in run order.
@@ -252,7 +289,7 @@ pub fn run(
             let mut index = 0;
             while let Some(node) = waiting.get(index).copied() {
                 let stopping = context.stop.load(Ordering::Relaxed);
-                let Some(next) = decide(context, plan, node, &mut report, stopping) else {
+                let Some(next) = decide(context, plan, node, &mut report, ledger, stopping) else {
                     index += 1;
                     continue;
                 };
@@ -362,6 +399,7 @@ fn decide(
     plan: &Plan<'_>,
     node: &Node,
     report: &mut Report,
+    ledger: &Ledger,
     stopping: bool,
 ) -> Option<Next> {
     let runs = plan.runs(node);
@@ -427,12 +465,20 @@ fn decide(
         Ok(recipe) => recipe,
         Err(message) => return failed(message),
     };
+    let start = |now: Box<Node>| {
+        let held = plan.held.get(&node.name).copied();
+        let held = held.or_else(|| over_again(context, &now, &recipe.key(), ledger));
+        Some(match held {
+            Some(why) => Next::End(End::NotRun(why)),
+            None => Next::Start(now),
+        })
+    };
     if matches!(node.kind, Kind::Command(Command { reuse: false, .. })) {
-        return Some(Next::Start(now));
+        return start(now);
     }
     let gives = &context.project.outputs[&node.name];
     match context.store.get_as(&recipe.key(), gives) {
-        Ok(Some(saved)) if !is_fresh(node, &saved) => Some(Next::Start(now)),
+        Ok(Some(saved)) if !is_fresh(node, &saved) => start(now),
         Ok(Some(saved)) => match choice::answer(&saved) {
             Ok(answer) => {
                 let answer = answer.map(|answer| (node.name.clone(), answer));
@@ -444,9 +490,26 @@ fn decide(
             }
             Err(message) => failed(message),
         },
-        Ok(None) => Some(Next::Start(now)),
+        Ok(None) => start(now),
         Err(error) => store_error(error),
     }
+}
+
+/// Why it would be a waste to start a step that went over a limit the last time.
+fn over_again(context: &Context<'_>, node: &Node, key: &Key, ledger: &Ledger) -> Option<NotRun> {
+    match &node.kind {
+        Kind::Sql { .. } => {}
+        // One that runs once for each file goes on where it was. And one that runs every
+        // time does so because something can be different that nobody sees.
+        Kind::Command(command) if command.reuse && command.for_each.is_none() => {}
+        _ => return None,
+    }
+    let last = ledger.last_with(&node.name, &key.to_string()).ok()??;
+    let Outcome::Over(over) = last.outcome else {
+        return None;
+    };
+    let again = over.comes_again(&context.limits_of(node));
+    again.then_some(NotRun::OverAgain(over, last.started))
 }
 
 /// Whether a saved result is not too old. Only what comes from a database is
@@ -627,6 +690,23 @@ fn record(
         Err(Broken {
             why: Why::Stopped, ..
         }) => (End::Stopped, Outcome::Stopped, String::new()),
+        Err(Broken {
+            why: Why::Over(over),
+            problem,
+        }) => {
+            let message = problem.to_string();
+            let files = finished.used.files.get().copied();
+            let went = Went {
+                over,
+                problem,
+                files,
+            };
+            (
+                End::Over(took, Box::new(went)),
+                Outcome::Over(over),
+                message,
+            )
+        }
         Err(Broken { problem, .. }) => {
             let message = problem.to_string();
             (End::Failed(took, problem), Outcome::Failed, message)

@@ -5,17 +5,18 @@ use std::io::{self, ErrorKind, IsTerminal, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant, SystemTime};
 
 use cakrawala_engine::approval::visible;
 use cakrawala_engine::choice::Said;
 use cakrawala_engine::command::Type;
+use cakrawala_engine::database::limits::size_in_words;
 use cakrawala_engine::duck::Duck;
 use cakrawala_engine::export::{Exported, export};
-use cakrawala_engine::flow::{self, End, Plan, Report};
+use cakrawala_engine::flow::{self, End, NotRun, Plan, Report};
 use cakrawala_engine::guard::Guard;
 use cakrawala_engine::ledger::Ledger;
-use cakrawala_engine::limits::Limits;
+use cakrawala_engine::limits::{Over, SetBy, time_in_words};
 use cakrawala_engine::programs::Checked;
 use cakrawala_engine::project::{self, Given, Kind, Project, Replaced, command};
 use cakrawala_engine::run::Context;
@@ -42,6 +43,10 @@ pub struct Options {
     /// Hand out a result: to a file, or through a pipe. Runs only what it needs
     #[arg(long = "out", value_name = "NODE[=FILE]")]
     outputs: Vec<String>,
+    /// How far each step may go in this run, such as time=10min, memory=4GB or disk=none.
+    /// Without this, your settings.toml says it
+    #[arg(long = "limit", value_name = "WHAT=MOST")]
+    limits: Vec<String>,
 }
 
 /// One `--out`.
@@ -87,6 +92,12 @@ fn run(options: &Options) -> Result<ExitCode, String> {
 
 fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
     let folder = &options.folder;
+    let mut settings = ask::settings()?;
+    for limit in &options.limits {
+        settings
+            .set_limit(limit)
+            .map_err(|message| format!("`--limit {limit}`: {message}"))?;
+    }
     let mut replaced = Replaced::new();
     let mut pipe = None;
     for input in &options.inputs {
@@ -164,7 +175,7 @@ fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
         store,
         engine: &engine,
         stop: &STOP,
-        limits: Limits::default(),
+        limits: settings.limits(),
         guard: &guard,
     };
     let mut progress = Progress::new(&project, &plan);
@@ -229,8 +240,15 @@ fn split<'a>(text: &'a str, option: &str) -> Result<(&'a str, Option<PathBuf>), 
 fn failures(steps: &[&str], report: &Report, store: &Store, folder: &Path) -> String {
     let mut text = String::new();
     for step in steps {
-        let Some(End::Failed(_, problem)) = report.ends.get(*step) else {
-            continue;
+        let problem = match report.ends.get(*step) {
+            Some(End::Failed(_, problem)) => problem,
+            Some(End::Over(_, went)) => &went.problem,
+            Some(End::NotRun(NotRun::OverAgain(over, then))) => {
+                let (limit, more) = (before(*over, *then), more(step, *over, folder));
+                text += &format!("{}: {limit}\n{more}\n\n", To::Errors.yellow(step));
+                continue;
+            }
+            _ => continue,
         };
         // The step is named already.
         let own = problem.message.strip_prefix(&format!("node `{step}`: "));
@@ -240,9 +258,45 @@ fn failures(steps: &[&str], report: &Report, store: &Store, folder: &Path) -> St
             let command = command(&format!("log {step}"), folder);
             text += &format!("Everything it printed: {command}\n");
         }
+        if let Some(End::Over(_, went)) = report.ends.get(*step) {
+            text += &format!("{}\n", more(step, went.over, folder));
+        }
         text.push('\n');
     }
     text
+}
+
+/// Such as "it was stopped after 10 min today at 14:02, and nothing changed since."
+fn before(over: Over, then: SystemTime) -> String {
+    let then = show::when(then).replacen(' ', " at ", 1);
+    let how = match over {
+        Over::Time(limit) => format!("after {}", time_in_words(limit.most)),
+        Over::Memory(limit) => format!("at {} of memory", size_in_words(limit.most)),
+        Over::Disk(limit) => format!("at {} on disk", size_in_words(limit.most)),
+    };
+    format!("it was stopped {how} {then}, and nothing changed since.")
+}
+
+/// How a step can get more than this limit.
+fn more(step: &str, over: Over, folder: &Path) -> String {
+    let start = "To give it more:";
+    if over.set_by() == SetBy::Project {
+        return format!("{start} change `limits` of `{step}` in cakrawala.toml");
+    }
+    let limit = match over {
+        Over::Time(limit) => {
+            let twice = limit.most.saturating_mul(2);
+            let next = [60, 600, 3600, 6 * 3600, 24 * 3600]
+                .map(Duration::from_secs)
+                .into_iter()
+                .find(|next| *next >= twice);
+            format!("time={}", time_in_words(next.unwrap_or(twice)))
+        }
+        Over::Memory(limit) => format!("memory={}", size_in_words(limit.most.saturating_mul(2))),
+        Over::Disk(limit) => format!("disk={}", size_in_words(limit.most.saturating_mul(2))),
+    };
+    let command = command(&format!("run --limit {}", limit.replace(' ', "")), folder);
+    format!("{start} {}", To::Errors.yellow(command))
 }
 
 /// A place for what arrives on standard input.

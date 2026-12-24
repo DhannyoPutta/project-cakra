@@ -846,7 +846,7 @@ mod tests {
             ("Conversion Error: 'out of memory error' is no number", None),
         ] {
             let of = |limits| as_limit(Failure::new(text), limits).message;
-            let expected = over.map_or(text.to_owned(), |over| over.to_string());
+            let expected = over.map_or(text.to_owned(), |over| Failure::over(over).message);
             assert_eq!(of(&limits), expected);
             assert_eq!(of(&Limits::default()), text, "not a limit of ours");
         }

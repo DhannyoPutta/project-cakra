@@ -509,7 +509,9 @@ fn outcome(
     if report.ends.values().any(|end| *end == End::Stopped) {
         return (Outcome::Stopped, String::new());
     }
-    let is_failed = |(_, end): &(&String, &End)| matches!(end, End::Failed(..));
+    let is_failed = |(_, end): &(&String, &End)| {
+        matches!(end, End::Failed(..) | End::Over(..) | End::NotRun(_))
+    };
     let failed: Vec<&str> = report
         .ends
         .iter()

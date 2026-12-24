@@ -115,6 +115,7 @@ pub fn short(why: &Why) -> String {
         },
         Why::Failed(_) => "failed last time".to_owned(),
         Why::Stopped(_) => "was stopped last time".to_owned(),
+        Why::Over(_) => "went over a limit last time".to_owned(),
         Why::ResultGone => "its saved result is gone".to_owned(),
         Why::Changed(comparison) => {
             let Some(first) = comparison.changed.first() else {
@@ -218,6 +219,11 @@ fn would_run(name: &str, why: Why) -> String {
                 ran(&run)
             )
         }
+        Why::Over(run) => format!(
+            "{name} has no result, because it went over a limit {}:\n{}",
+            ran(&run),
+            plain(&run.message)
+        ),
         Why::ResultGone => {
             format!("{name} would run again, because its saved result is gone or damaged")
         }
@@ -301,7 +307,7 @@ pub fn log(folder: &Path, project: &Project, name: &str) -> Result<(), String> {
     let ended = match run.outcome {
         Outcome::Done => "took",
         Outcome::Failed => "failed after",
-        Outcome::Stopped => "stopped after",
+        Outcome::Stopped | Outcome::Over(_) => "stopped after",
     };
     println!(
         "{}",
@@ -314,7 +320,7 @@ pub fn log(folder: &Path, project: &Project, name: &str) -> Result<(), String> {
     let mut log = match store.open_log(name).map_err(problem)? {
         Some(log) => log,
         // SQL prints nothing, but it can fail.
-        _ if run.outcome == Outcome::Failed => {
+        _ if matches!(run.outcome, Outcome::Failed | Outcome::Over(_)) => {
             println!("{}", plain(&run.message));
             return Ok(());
         }

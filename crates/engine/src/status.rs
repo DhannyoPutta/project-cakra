@@ -44,6 +44,8 @@ pub enum Why {
     TooOld(Option<Run>),
     Failed(Run),
     Stopped(Run),
+    /// It went over a limit.
+    Over(Run),
     Changed(Comparison),
     ResultGone,
 }
@@ -360,6 +362,7 @@ impl Look<'_> {
                 match last.outcome {
                     Outcome::Failed => return Ok(Standing::WouldRun(Why::Failed(last))),
                     Outcome::Stopped => return Ok(Standing::WouldRun(Why::Stopped(last))),
+                    Outcome::Over(_) => return Ok(Standing::WouldRun(Why::Over(last))),
                     Outcome::Done => {}
                 }
             }

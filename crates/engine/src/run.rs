@@ -190,7 +190,7 @@ impl Failure {
     pub fn over(over: Over) -> Self {
         Self {
             why: Why::Over(over),
-            ..Self::new(over.to_string())
+            ..Self::new(format!("{over} Its unfinished result was deleted."))
         }
     }
 
@@ -273,6 +273,16 @@ pub struct Used {
     pub(crate) per_gb: Option<Duration>,
     /// One for each time that a program ran.
     pub(crate) measured: Mutex<Vec<Measurement>>,
+    /// Only if a step with `for_each` was stopped halfway.
+    pub(crate) files: OnceLock<Files>,
+}
+
+/// How far a step got that runs once for each file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Files {
+    /// Their results are kept for the next run.
+    pub done: usize,
+    pub all: usize,
 }
 
 /// Runs one node and saves its results under its recipe. The results of its

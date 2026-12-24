@@ -451,10 +451,11 @@ fn the_user_and_the_limits_still_end_a_step() {
     let second = Some(Duration::from_secs(1));
     asked.limits = limits::Limits::new(SetBy::User, second, None, None);
     let paid = asked.run().expect("enough");
-    let End::Failed(_, problem) = ends(&paid)["query"] else {
+    let End::Over(_, went) = ends(&paid)["query"] else {
         panic!("{:?}", paid.report.ends);
     };
-    assert!(problem.message.contains("your limit of 1 s"), "{problem}");
+    let message = &went.problem.message;
+    assert!(message.contains("your limit of 1 s"), "{message}");
     assert_eq!(paid.ended_by, None);
     let run = &state(&wallet).runs[0];
     assert_eq!(run.ended, Some(Ended::Run(Outcome::Failed)));

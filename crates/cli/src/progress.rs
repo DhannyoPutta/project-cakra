@@ -8,11 +8,13 @@ use std::time::{Duration, Instant, SystemTime};
 use cakrawala_engine::approval::{Approved, visible};
 use cakrawala_engine::choice::{Answer, Said};
 use cakrawala_engine::duck::Duck;
-use cakrawala_engine::flow::{End, Event, Plan};
+use cakrawala_engine::flow::{End, Event, NotRun, Plan};
+use cakrawala_engine::limits::SetBy;
 use cakrawala_engine::progress as engine;
 use cakrawala_engine::progress::Count;
 use cakrawala_engine::project::{Kind, Project, Reuse};
 use cakrawala_engine::recipe::Data;
+use cakrawala_engine::run::Files;
 use cakrawala_engine::store::Store;
 use console::{Term, truncate_str};
 
@@ -209,6 +211,28 @@ impl<'a> Progress<'a> {
                     start("") + &TO.grey(why).to_string()
                 }
                 End::Stopped => start("") + &TO.yellow("stopped").to_string(),
+                End::Over(took, went) => {
+                    let files = went.files.map_or(String::new(), |Files { done, all }| {
+                        let are = if done == 1 { "is" } else { "are" };
+                        let files = TO.bold(format!("{done} of {}", show::count(all, "file")));
+                        format!(", {files} {are} done")
+                    });
+                    let word = TO.red("stopped");
+                    start("") + &format!("{word}    after {}{files}", seconds(*took))
+                }
+                End::NotRun(why) => {
+                    let why = match why {
+                        NotRun::SaidNo(grade) => format!("{grade}, and you said no"),
+                        NotRun::NobodyHere(grade) => {
+                            format!("{grade}, and nobody is here to say yes")
+                        }
+                        NotRun::OverAgain(over, _) => match over.set_by() {
+                            SetBy::User => "it would go over your limit again".to_owned(),
+                            SetBy::Project => "it would go over its limit again".to_owned(),
+                        },
+                    };
+                    start("") + &format!("{}    {}", TO.yellow("not run"), TO.grey(why))
+                }
             },
         }
     }
@@ -318,10 +342,12 @@ pub fn summary(ends: &BTreeMap<String, End>, steps: &[&str], took: Duration) -> 
     };
     let done = count(|end| matches!(end, End::Done(_)));
     let failed = count(|end| matches!(end, End::Failed(..)));
-    let stopped = count(|end| *end == End::Stopped);
+    let stopped = count(|end| matches!(end, End::Stopped | End::Over(..)));
+    let not_run = count(|end| matches!(end, End::NotRun(_)));
     let skipped = count(|end| matches!(end, End::Skipped(_) | End::LeftOut(_)));
     // Without a failure it only means that a choice led elsewhere.
-    let (bad, fine) = match failed + stopped {
+    let wrong = failed + stopped + not_run;
+    let (bad, fine) = match wrong {
         0 => (0, skipped),
         _ => (skipped, 0),
     };
@@ -329,6 +355,7 @@ pub fn summary(ends: &BTreeMap<String, End>, steps: &[&str], took: Duration) -> 
     for (number, word) in [
         (failed, "failed"),
         (stopped, "stopped"),
+        (not_run, "not run"),
         (bad, "skipped"),
         (done, "done"),
         (count(|end| matches!(end, End::Kept(_))), "kept"),
@@ -343,7 +370,7 @@ pub fn summary(ends: &BTreeMap<String, End>, steps: &[&str], took: Duration) -> 
             let steps = if number == 1 { "step" } else { "steps" };
             part = format!("{number} {steps} {word}");
         }
-        if word == "done" && failed + stopped == 0 {
+        if word == "done" && wrong == 0 {
             part += &format!(" in {}", seconds(took));
         }
         parts.push(part);

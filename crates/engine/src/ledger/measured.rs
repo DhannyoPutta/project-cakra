@@ -80,7 +80,7 @@ const SET_BY: &[(SetBy, &str)] = &[(SetBy::Project, "project"), (SetBy::User, "u
 impl Ended {
     /// One word, or such as `over memory 4000000000 user`. Times are in
     /// microseconds.
-    fn to_text(self) -> String {
+    pub(super) fn to_text(self) -> String {
         let (which, most, set_by) = match self {
             Self::Over(Over::Time(limit)) => ("time", micros(limit.most), limit.set_by),
             Self::Over(Over::Memory(limit)) => ("memory", whole(limit.most), limit.set_by),
@@ -94,7 +94,7 @@ impl Ended {
         format!("over {which} {most} {}", who.map_or("", |(_, name)| name))
     }
 
-    fn parse(text: &str) -> Option<Self> {
+    pub(super) fn parse(text: &str) -> Option<Self> {
         let Some(over) = text.strip_prefix("over ") else {
             let found = ENDS.iter().find(|(_, name)| *name == text);
             return found.map(|(ended, _)| *ended);

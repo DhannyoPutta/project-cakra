@@ -79,8 +79,16 @@ fn an_endless_query_and_an_endless_program_end_and_leave_nothing() {
     let ended = run(&demo);
     assert_eq!(ended.code, Some(1));
     let lines = lines(&ended.errors);
-    assert!(lines["query"].starts_with("failed"), "{}", ended.errors);
-    assert!(lines["program"].starts_with("failed"), "{}", ended.errors);
+    assert!(
+        lines["query"].starts_with("stopped after "),
+        "{}",
+        ended.errors
+    );
+    assert!(
+        lines["program"].starts_with("stopped after "),
+        "{}",
+        ended.errors
+    );
     assert_eq!(lines["next"], "skipped needs query");
     assert!(lines["other"].starts_with("done"), "{}", ended.errors);
     for (step, time) in [("query", "1 s"), ("program", time)] {
@@ -114,12 +122,151 @@ fn all_files_of_a_step_share_its_time() {
     let time = if cfg!(windows) { "5 s" } else { "2 s" };
     let demo = Demo::new(&nodes(time), &all);
     let ended = run(&demo);
-    let message = format!("\nx: {}\n", TOO_LONG.replace("1 s", time));
-    assert!(ended.errors.contains(&message), "{}", ended.errors);
     assert_eq!(ended.code, Some(1));
     // What was ready is kept, so with more time only the rest runs.
-    let ready = results(&demo);
-    assert!((1..files.len()).contains(&ready), "{ready}");
+    let ready = |ended: &Ended| -> usize {
+        let state = &lines(&ended.errors)["x"];
+        let number = state.strip_prefix("stopped after TIME ");
+        let number = number.and_then(|rest| rest.split_once(" of 8 files "));
+        let number = number.and_then(|(number, _)| number.parse().ok());
+        number.unwrap_or_else(|| panic!("{}", ended.errors))
+    };
+    let some = ready(&ended);
+    let kept = match some {
+        1 => "The file that was finished is kept.".to_owned(),
+        _ => format!("The {some} finished files are kept."),
+    };
+    let start = TOO_LONG.replace("1 s", time);
+    let start = start.split_once(" Its").expect("two sentences").0;
+    let message = format!("\nx: {start} {kept}\n");
+    assert!(ended.errors.contains(&message), "{}", ended.errors);
+    // It got further, so the same limit is no reason not to start again.
+    let again = run(&demo);
+    assert!(ready(&again) > some, "{}", again.errors);
+}
+
+/// The query `q` and the program `x` never end, and `y` waits for `q`.
+fn endless_demo(limits: &str) -> Demo {
+    let step = endless();
+    let nodes = format!(
+        "[nodes.q]\ncode = \"q.sql\"\n{limits}\n[nodes.x]\nrun = [{}]\ngives = \"txt\"\n{limits}\n\
+         [nodes.y]\ncode = \"y.sql\"\nafter = [\"q\"]\n",
+        step.run
+    );
+    Demo::new(
+        &nodes,
+        &[("q.sql", ENDLESS), ("y.sql", "SELECT 1 AS one"), step.file],
+    )
+}
+
+#[test]
+fn it_does_not_go_over_the_same_limit_twice() {
+    let demo = endless_demo("");
+    let start = |limits: &[&str]| {
+        let mut arguments = vec!["run"];
+        for limit in limits {
+            arguments.extend(["--limit", limit]);
+        }
+        let ended = cakrawala(&demo, &arguments, "", true);
+        assert_eq!(ended.code, Some(1), "{}", ended.errors);
+        ended.errors
+    };
+    let errors = start(&["time=1s"]);
+    let more = "To give it more: cakrawala run --limit time=1min\n";
+    assert!(
+        errors.contains(&format!(
+            "\nq: it went over your limit of 1 s. Its unfinished result was deleted.\n{more}"
+        )),
+        "{errors}"
+    );
+    let found = lines(&errors);
+    assert!(found["q"].starts_with("stopped after "), "{errors}");
+    assert!(found["x"].starts_with("stopped after "), "{errors}");
+    assert_eq!(found["y"], "skipped needs q");
+    assert!(
+        errors.ends_with("\n2 steps stopped, 1 skipped\n"),
+        "{errors}"
+    );
+
+    let clock = Instant::now();
+    let errors = start(&["time=1s"]);
+    assert!(
+        clock.elapsed() < Duration::from_secs(1) || cfg!(windows),
+        "{errors}"
+    );
+    for step in ["q", "x"] {
+        let state = &lines(&errors)[step];
+        assert_eq!(
+            state, "not run it would go over your limit again",
+            "{errors}"
+        );
+        assert!(errors.contains(&format!("\n{step}: it was stopped after 1 s today at ")));
+    }
+    assert!(
+        errors.contains(&format!(", and nothing changed since.\n{more}")),
+        "{errors}"
+    );
+    assert!(
+        errors.ends_with("\n2 steps not run, 1 skipped\n"),
+        "{errors}"
+    );
+    // Not much more, but more.
+    assert!(lines(&start(&["time=2s"]))["q"].starts_with("stopped after "));
+    // Another kind of limit has nothing to do with it. A change always counts.
+    demo.write("q.sql", &format!("{ENDLESS} -- changed"));
+    let state = &lines(&start(&["time=2s", "memory=4GB"]))["q"];
+    assert!(state.starts_with("stopped after "), "{state}");
+    let status = cakrawala(&demo, &["status"], "", true).output;
+    assert!(status.contains("went over a limit last time"), "{status}");
+    let why = cakrawala(&demo, &["why", "q"], "", true).output;
+    assert!(
+        why.starts_with("q has no result, because it went over a limit today at "),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_limit_of_the_project_changes_in_the_project() {
+    let demo = endless_demo("limits = { time = \"1 s\" }");
+    run(&demo);
+    let errors = cakrawala(&demo, &["run", "--limit", "time=1h"], "", true).errors;
+    assert_eq!(
+        lines(&errors)["q"],
+        "not run it would go over its limit again"
+    );
+    let more = "To give it more: change `limits` of `q` in cakrawala.toml\n";
+    assert!(errors.contains(more), "{errors}");
+}
+
+#[test]
+fn your_own_settings_hold_for_every_project() {
+    let demo = endless_demo("");
+    let write =
+        |text: &str| fs::write(demo.home.path().join("settings.toml"), text).expect("write");
+    write("limits = { time = \"1 s\" }\n");
+    let ended = run(&demo);
+    assert!(
+        ended.errors.contains("your limit of 1 s."),
+        "{}",
+        ended.errors
+    );
+    write("limits = { time = \"1\" }\n");
+    let ended = cakrawala(&demo, &["run"], "", true);
+    assert_eq!(ended.code, Some(1));
+    assert!(
+        ended.errors.contains("settings.toml:1: `time` must be"),
+        "{}",
+        ended.errors
+    );
+    write("");
+    let ended = cakrawala(&demo, &["run", "--limit", "speed=1"], "", true);
+    assert!(
+        ended
+            .errors
+            .starts_with("`--limit speed=1`: must be `time`"),
+        "{}",
+        ended.errors
+    );
 }
 
 /// Stops the whole run just before it reports a mistake.
@@ -762,11 +909,11 @@ fn a_project_can_only_make_the_limits_of_the_user_stricter() {
         let limits = Limits::new(SetBy::User, time, None, None);
         let report = run_with(&demo, &duck(), &KEEP_GOING, limits);
         for step in ["x", "y"] {
-            let End::Failed(_, problem) = &report.ends[step] else {
+            let End::Over(_, went) = &report.ends[step] else {
                 panic!("{:?}", report.ends);
             };
             let message = format!("node `{step}`: {expected} Its unfinished result was deleted.");
-            assert_eq!(problem.message, message);
+            assert_eq!(went.problem.message, message);
         }
     }
 }

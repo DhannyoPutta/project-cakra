@@ -19,6 +19,7 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 pub use computer::Computer;
 pub use measured::{Ended, MadeOf, Measurement};
 
+use crate::limits::Over;
 use crate::recipe::{Recipe, Recipes};
 use crate::store::Store;
 
@@ -35,14 +36,33 @@ pub struct Ledger {
 pub enum Outcome {
     Done,
     Failed,
+    /// The user stopped it.
     Stopped,
+    /// It went over a limit.
+    Over(Over),
 }
 
-const OUTCOMES: &[(Outcome, &str)] = &[
-    (Outcome::Done, "done"),
-    (Outcome::Failed, "failed"),
-    (Outcome::Stopped, "stopped"),
-];
+impl Outcome {
+    fn to_text(self) -> String {
+        match self {
+            Self::Done => Ended::Done,
+            Self::Failed => Ended::Failed,
+            Self::Stopped => Ended::Stopped,
+            Self::Over(over) => Ended::Over(over),
+        }
+        .to_text()
+    }
+
+    /// What nobody can read is no success.
+    fn parse(text: &str) -> Self {
+        match Ended::parse(text) {
+            Some(Ended::Done) => Self::Done,
+            Some(Ended::Stopped) => Self::Stopped,
+            Some(Ended::Over(over)) => Self::Over(over),
+            Some(Ended::Failed) | None => Self::Failed,
+        }
+    }
+}
 
 /// One time that a step ran.
 #[derive(Debug, Clone)]
@@ -214,6 +234,13 @@ impl Ledger {
         self.db()?.query_row(find, [node], to_run).optional()
     }
 
+    /// The last time that a step ran with this key, however it ended.
+    pub(crate) fn last_with(&self, node: &str, key: &str) -> rusqlite::Result<Option<Run>> {
+        let find = "SELECT started, seconds, outcome, message, key FROM runs
+                    WHERE node = ? AND key = ? ORDER BY id DESC LIMIT 1";
+        self.db()?.query_row(find, [node, key], to_run).optional()
+    }
+
     /// When the result with this key was made.
     pub fn made(&self, node: &str, key: &str) -> rusqlite::Result<Option<Run>> {
         let find = "SELECT started, seconds, outcome, message, key FROM runs
@@ -225,7 +252,6 @@ impl Ledger {
 /// Returns the number of the run.
 fn add_run(change: &Transaction<'_>, new: &NewRun<'_>) -> rusqlite::Result<i64> {
     let run = &new.run;
-    let outcome = OUTCOMES.iter().find(|(outcome, _)| *outcome == run.outcome);
     let started = run.started.duration_since(UNIX_EPOCH).unwrap_or_default();
     change.execute(
         "INSERT INTO runs (node, key, started, seconds, outcome, message, packages, given)
@@ -235,7 +261,7 @@ fn add_run(change: &Transaction<'_>, new: &NewRun<'_>) -> rusqlite::Result<i64> 
             run.key,
             i64::try_from(started.as_millis()).unwrap_or(i64::MAX),
             run.took.as_secs_f64(),
-            outcome.map(|(_, name)| *name),
+            run.outcome.to_text(),
             run.message,
             new.packages,
             new.given,
@@ -254,11 +280,10 @@ fn to_run(row: &Row<'_>) -> rusqlite::Result<Run> {
     let started = Duration::from_millis(started.try_into().unwrap_or_default());
     let seconds: f64 = row.get(1)?;
     let name: String = row.get(2)?;
-    let outcome = OUTCOMES.iter().find(|(_, found)| *found == name);
     Ok(Run {
         started: UNIX_EPOCH.checked_add(started).unwrap_or(UNIX_EPOCH),
         took: Duration::try_from_secs_f64(seconds).unwrap_or_default(),
-        outcome: outcome.map_or(Outcome::Failed, |(outcome, _)| *outcome),
+        outcome: Outcome::parse(&name),
         message: row.get(3)?,
         key: row.get(4)?,
     })
@@ -267,6 +292,7 @@ fn to_run(row: &Row<'_>) -> rusqlite::Result<Run> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::limits::{Limit, SetBy};
 
     fn run(key: &str, outcome: Outcome) -> Run {
         Run {
@@ -299,6 +325,13 @@ mod tests {
         let mut ledger = Ledger::open(&store).expect("open");
         add(&mut ledger, "k1", Outcome::Done);
         add(&mut ledger, "k2", Outcome::Failed);
+        let limit = Limit {
+            most: Duration::from_secs(1),
+            set_by: SetBy::User,
+        };
+        let over = Outcome::Over(Over::Time(limit));
+        add(&mut ledger, "k3", over);
+        add(&mut ledger, "k2", Outcome::Failed);
         drop(ledger);
 
         let ledger = Ledger::open(&store).expect("open");
@@ -307,6 +340,9 @@ mod tests {
         assert_eq!(last.took, Duration::from_millis(1500));
         assert!(ledger.made("a", "k1").expect("read").is_some());
         assert!(ledger.made("a", "k2").expect("read").is_none());
+        assert!(ledger.made("a", "k3").expect("read").is_none());
+        let before = ledger.last_with("a", "k3").expect("read").expect("a run");
+        assert_eq!(before.outcome, over);
         assert!(ledger.last_run("b").expect("read").is_none());
     }
 }

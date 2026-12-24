@@ -7,6 +7,7 @@ use cakrawala_engine::approval::{Approvals, Approved, Question, Want, quoted, vi
 use cakrawala_engine::database::logins::Logins;
 use cakrawala_engine::ledger::Computer;
 use cakrawala_engine::project::{Project, command};
+use cakrawala_engine::settings::Settings;
 
 use crate::preflight;
 use crate::show::To;
@@ -37,6 +38,11 @@ pub fn home() -> Result<PathBuf, String> {
 
 pub fn approvals() -> Result<Approvals, String> {
     Ok(Approvals::new(&home()?))
+}
+
+/// What the user chose for all projects.
+pub fn settings() -> Result<Settings, String> {
+    Settings::read(&home()?)
 }
 
 pub fn logins() -> Result<Logins, String> {

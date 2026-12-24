@@ -78,7 +78,28 @@ pub enum Over {
     Disk(Limit<u64>),
 }
 
-/// The whole sentence for people.
+impl Over {
+    /// Whether a step that needs as much as before goes over these limits too.
+    pub fn comes_again(self, limits: &Limits) -> bool {
+        fn is_enough<T: PartialOrd>(before: Limit<T>, now: Option<Limit<T>>) -> bool {
+            now.is_some_and(|now| now.most <= before.most)
+        }
+        match self {
+            Self::Time(before) => is_enough(before, limits.time),
+            Self::Memory(before) => is_enough(before, limits.memory),
+            Self::Disk(before) => is_enough(before, limits.disk),
+        }
+    }
+
+    pub fn set_by(self) -> SetBy {
+        match self {
+            Self::Time(limit) => limit.set_by,
+            Self::Memory(limit) | Self::Disk(limit) => limit.set_by,
+        }
+    }
+}
+
+/// The whole sentence for people, without what happened to its result.
 impl fmt::Display for Over {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let file = crate::manifest::FILE;
@@ -110,13 +131,12 @@ impl fmt::Display for Over {
                     ),
                 }
             }
-        }?;
-        f.write_str(" Its unfinished result was deleted.")
+        }
     }
 }
 
 /// Short, as in the project file: `90 s` or `10 min`.
-fn time_in_words(time: Duration) -> String {
+pub fn time_in_words(time: Duration) -> String {
     let seconds = time.as_secs();
     for (unit, one) in [("h", 3600), ("min", 60)] {
         if seconds >= one && seconds.is_multiple_of(one) {
@@ -162,7 +182,6 @@ mod tests {
             most: 4_000_000_000,
             set_by,
         };
-        let deleted = "Its unfinished result was deleted.";
         for (over, expected) in [
             (
                 time(SetBy::Project, 1),
@@ -186,7 +205,19 @@ mod tests {
                 "it wrote more to disk than the limit of 4 GB in cakrawala.toml.",
             ),
         ] {
-            assert_eq!(over.to_string(), format!("{expected} {deleted}"));
+            assert_eq!(over.to_string(), expected);
         }
+    }
+
+    #[test]
+    fn only_a_higher_limit_can_help() {
+        let before = seconds(SetBy::User, 60).time.map(Over::Time);
+        let before = before.expect("a limit");
+        for (now, expected) in [(59, true), (60, true), (61, false)] {
+            let now = seconds(SetBy::Project, now);
+            assert_eq!(before.comes_again(&now), expected);
+        }
+        let memory = Limits::new(SetBy::User, None, Some(5), None);
+        assert!(!before.comes_again(&memory));
     }
 }
