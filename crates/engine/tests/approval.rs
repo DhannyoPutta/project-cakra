@@ -540,6 +540,36 @@ fn hidden_files_that_a_step_uses_are_news() {
         assert_eq!(found, [hidden("data/settings", ".env")]);
     }
 
+    // Many projects have these, and nobody keeps a password in them.
+    for file in ["plain/.gitkeep", "plain/.gitignore", "plain/a/.DS_Store"] {
+        demo.write(&format!("project/{file}"), "");
+        assert_eq!(news(&demo, &uses(&format!("\"{file}\""))), [], "{file}");
+    }
+    assert_eq!(news(&demo, &uses("\"plain/\"")), []);
+    // Only the name is harmless, and not what is around it or behind it.
+    demo.write("project/.keys/.gitkeep", "");
+    demo.write("project/odd/.gitkeep/key", "x");
+    for (file, real) in [
+        ("\".keys/.gitkeep\"", ".keys/.gitkeep"),
+        ("\"odd/.gitkeep\"", "odd/.gitkeep"),
+    ] {
+        let found = news(&demo, &uses(file));
+        assert_eq!(found, [hidden(real, real)], "{file}");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let link = |to: &str, from: &str| symlink(to, project.join(from)).expect("link");
+        link(".gitkeep", "plain/notes");
+        assert_eq!(news(&demo, &uses("\"plain/\"")), []);
+        std::fs::create_dir(project.join("links")).expect("create");
+        link("../.env", "links/.gitkeep");
+        for file in ["links/", "links/.gitkeep"] {
+            let found = news(&demo, &uses(&format!("\"{file}\"")));
+            assert_eq!(found, [hidden("links/.gitkeep", ".env")], "{file}");
+        }
+    }
+
     // An argument that is a file is open to the step without `uses`.
     let runs = |run: &str, more: &str| {
         demo.fill(&format!(

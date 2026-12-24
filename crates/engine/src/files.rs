@@ -315,6 +315,9 @@ pub fn is_hidden(path: &Path) -> bool {
     path.components().any(starts_with_dot)
 }
 
+/// Tools leave these behind in many projects, and nobody keeps a password in them.
+const HARMLESS: &[&str] = &[".gitkeep", ".gitignore", ".DS_Store"];
+
 /// What is hidden in a file or folder of the project, by its name or behind a link,
 /// and where that really is. A hidden folder counts as one.
 pub fn hidden(project: &Path, path: &str) -> io::Result<Vec<(String, PathBuf)>> {
@@ -325,12 +328,20 @@ pub fn hidden(project: &Path, path: &str) -> io::Result<Vec<(String, PathBuf)>> 
     let mut look = |name: String, place: &Path| -> io::Result<()> {
         let real = place.canonicalize().map_err(|error| named(place, error))?;
         let is_known = real.ancestors().any(|place| known.contains(place));
-        let behind = real.strip_prefix(&inside).is_ok_and(is_hidden);
+        let around = |path: &Path| is_hidden(path.parent().unwrap_or(path));
+        let is_harmless = |path: &Path| {
+            let is_one = HARMLESS.iter().any(|name| path.ends_with(name));
+            real.is_file() && is_one && !around(path)
+        };
+        let is_secret = |path: &Path| is_hidden(path) && !is_harmless(path);
+        let behind = real.strip_prefix(&inside).is_ok_and(is_secret);
+        // A link with a harmless name can lead to anything.
+        let is_link = fs::symlink_metadata(place)?.is_symlink();
         // In a complete path, only the part in the project counts.
         let named = Path::new(&name);
         let named = named.strip_prefix(project).unwrap_or(named);
         let named = named.strip_prefix(&inside).unwrap_or(named);
-        let is_named = named.is_relative() && is_hidden(named);
+        let is_named = named.is_relative() && is_hidden(named) && (is_link || !is_harmless(named));
         if !is_known && (is_named || behind) {
             known.insert(real.clone());
             found.push((name, real));
