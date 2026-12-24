@@ -933,7 +933,9 @@ fn a_proposal_that_was_taken_only_in_part_is_said() {
             demo.write("nodes/new.sql", new);
         }
     };
-    let before = demo.folder.path().join(".cakrawala/before/faster-2");
+    // As the system writes it: with `\` on Windows.
+    let before: PathBuf = [".cakrawala", "before", "faster-2"].iter().collect();
+    let before = demo.folder.path().join(before);
     for (state, changed, open, more) in [
         (
             (OTHER, DEAREST, false),
