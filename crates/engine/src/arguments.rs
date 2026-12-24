@@ -102,7 +102,9 @@ impl Places {
                 let path = joined(text[at..].as_ref(), rest);
                 // On Windows, this would ask another computer, for example the one in the
                 // address of a web page.
-                let is_server = cfg!(windows) && own[at..].chars().take(2).all(is_separator);
+                let is_server = cfg!(windows)
+                    && own[at..].chars().take(2).all(is_separator)
+                    && on_a_disk(&own[at..]).is_none();
                 // The others are a guess, so only what is there counts.
                 let is_certain = is_option && (at == 2 || Some(at) == slash);
                 !is_server && self.is_back(&path, is_certain)
@@ -112,7 +114,10 @@ impl Places {
     /// If there is nothing, `is_certain` says whether it counts where that would be. It
     /// could come while the program runs.
     fn is_back(&self, path: &OsStr, is_certain: bool) -> bool {
-        let full = self.folder.join(path);
+        let full = match cfg!(windows) {
+            true => self.folder.join(self.as_windows_reads_it(path)),
+            false => self.folder.join(path),
+        };
         let mut found = full.ancestors().map(Path::canonicalize);
         let real = match is_certain {
             true => found.find_map(Result::ok),
@@ -122,6 +127,39 @@ impl Places {
             real.starts_with(&self.project) && !self.may.iter().any(|may| real.starts_with(may))
         })
     }
+
+    /// Without `\\?\`, behind which Windows takes neither `/` nor `..`, but a program can
+    /// take them. `C:x` is `x` in the folder where the program is on that disk.
+    fn as_windows_reads_it(&self, path: &OsStr) -> PathBuf {
+        let Some(text) = path.to_str() else {
+            return path.into();
+        };
+        let text = on_a_disk(text).unwrap_or(text);
+        let is_same_disk = |disk: &str| {
+            let own = self.folder.to_string_lossy();
+            let own = on_a_disk(&own).unwrap_or(&own).get(..2);
+            own.is_some_and(|own| own.eq_ignore_ascii_case(disk))
+        };
+        match text.split_at_checked(2) {
+            Some((disk, rest))
+                if disk.ends_with(':') && !rest.starts_with(is_separator) && is_same_disk(disk) =>
+            {
+                rest.into()
+            }
+            _ => text.into(),
+        }
+    }
+}
+
+/// `C:\x` of `\\?\C:\x`, `\\.\C:\x` or `\??\C:\x`. Nothing if it does not begin like that.
+fn on_a_disk(path: &str) -> Option<&str> {
+    let is_slash = |c: char| c == '\\' || c == '/';
+    let (start, rest) = path.split_at_checked(4)?;
+    let start: Vec<char> = start.chars().collect();
+    let is_device = matches!(start[..], [a, b, '?' | '.', c]
+        if is_slash(a) && (is_slash(b) || b == '?') && is_slash(c));
+    let is_disk = rest.starts_with(|c: char| c.is_ascii_alphabetic()) && rest[1..].starts_with(':');
+    (is_device && is_disk).then_some(rest)
 }
 
 fn joined(start: &OsStr, rest: &[Piece]) -> OsString {
@@ -154,10 +192,17 @@ mod tests {
         Places::new(&project.join("copy"), project, &may).expect("a project")
     }
 
+    /// The place of the project as people write it. Windows itself writes it with `\\?\` in
+    /// front, and then takes no `/`.
+    fn plain(project: &Path) -> String {
+        let project = project.display().to_string();
+        project.trim_start_matches(r"\\?\").to_owned()
+    }
+
     /// `PROJECT` is the place of the project, and what is between `<` and `>` a path in it
     /// that Cakrawala chose.
     fn argument(project: &Path, text: &str) -> Vec<Piece> {
-        let shown = project.display().to_string();
+        let shown = plain(project);
         let mut pieces = Vec::new();
         for part in text.split('>') {
             let (text, path) = match part.split_once('<') {
@@ -224,11 +269,48 @@ mod tests {
         let folder = tempfile::tempdir().expect("folder");
         let project = folder.path().canonicalize().expect("a folder");
         let places = places(&project);
-        let inner = format!("lib{}", project.join("branch/x").display());
+        let inner = format!("lib{}", plain(&project.join("branch/x")));
         assert!(places.leads_back(&[Piece::Text(inner.clone())]));
+        if cfg!(windows) {
+            // It has a `:`, so nothing in the copy can be called like that.
+            return;
+        }
         let copy = project.join("copy").join(&inner);
         fs::create_dir_all(copy.parent().expect("a folder")).expect("create");
         fs::write(copy, "").expect("write");
         assert!(!places.leads_back(&[Piece::Text(inner)]));
+    }
+
+    /// Windows understands all of these, and none of them asks another computer.
+    #[cfg(windows)]
+    #[test]
+    fn every_way_to_write_a_path_on_windows_is_understood() {
+        let folder = tempfile::tempdir().expect("folder");
+        let project = folder.path().canonicalize().expect("a folder");
+        let places = places(&project);
+        for (text, expected) in [
+            (r"PROJECT\branch\x", true),
+            (r"PROJECT\data\in\later", false),
+            (r"\\?\PROJECT\branch\x", true),
+            (r"\\?\PROJECT/branch/x", true),
+            (r"\\?\PROJECT\copy\..\branch\x", true),
+            (r"\\?\PROJECT\copy\lib", false),
+            (r"\\.\PROJECT\branch\x", true),
+            (r"\??\PROJECT\branch\x", true),
+            ("//?/PROJECT/branch/x", true),
+            (r"-f\\?\PROJECT\branch\x", true),
+            (r"@\\?\PROJECT\branch\x", true),
+            (r"a=\\?\PROJECT\branch\x", true),
+            ("-fPROJECT/branch/x", true),
+        ] {
+            let argument = argument(&project, text);
+            assert_eq!(places.leads_back(&argument), expected, "{text}");
+        }
+        // From the folder of that disk where the program starts.
+        let disk = &plain(&project)[..2];
+        for (text, expected) in [(r"..\branch\x", true), (r"lib\data\x", false)] {
+            let text = format!("{disk}{text}");
+            assert_eq!(places.leads_back(&[Piece::Text(text)]), expected);
+        }
     }
 }
