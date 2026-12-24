@@ -315,6 +315,17 @@ impl Programs {
         project: &'a Project,
         guard: &Guard,
     ) -> io::Result<Result<Checked<'a>, Question>> {
+        self.check_for(project, guard, &[])
+    }
+
+    /// The same for a run of `targets` and what they need. Every other program of the
+    /// project counts as one that nobody checked, so it cannot start.
+    pub fn check_for<'a>(
+        &self,
+        project: &'a Project,
+        guard: &Guard,
+        targets: &[String],
+    ) -> io::Result<Result<Checked<'a>, Question>> {
         if let Ok(checked) = Checked::of_project(project) {
             return Ok(Ok(checked));
         }
@@ -327,13 +338,19 @@ impl Programs {
             let mut asks = asks.get(step).into_iter().flatten();
             asks.any(|permission| matches!(permission, Permission::Hidden { .. }))
         };
+        // Has everything before a target too, so whatever feeds a program is in there.
+        let needed = project.needed(targets);
+        let nodes = || {
+            let nodes = project.nodes.iter();
+            nodes.filter(|node| needed.contains(&node.name[..]))
+        };
         let known = self.known(&project.data_folder)?;
         let mut held: BTreeMap<&str, Held> = BTreeMap::new();
         let mut needs_yes = BTreeSet::new();
         let mut in_sandbox = BTreeSet::new();
         // Those that a yes is about. Without their version, there is no question.
         let mut counts = BTreeSet::new();
-        for node in &project.nodes {
+        for node in nodes() {
             let Kind::Command(command) = &node.kind else {
                 continue;
             };
@@ -368,7 +385,7 @@ impl Programs {
             versions: BTreeMap::new(),
             seen: BTreeMap::new(),
         };
-        for node in &project.nodes {
+        for node in nodes() {
             let name = &node.name[..];
             let Kind::Command(command) = &node.kind else {
                 continue;

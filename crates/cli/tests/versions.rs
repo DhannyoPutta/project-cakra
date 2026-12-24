@@ -283,6 +283,44 @@ fn a_change_in_the_packages_asks_again() {
     assert!(error.contains("`thing`"), "{error}");
 }
 
+/// The question is only about what a run needs, and the rest cannot start then.
+#[test]
+fn a_program_that_is_not_needed_is_not_asked_about_and_does_not_run() {
+    let nodes = format!(
+        "[nodes.x]\n{FREE}run = [\"echo\", \"x\"]\ngives = \"txt\"\n\
+         [nodes.y]\n{FREE}run = [\"echo\", \"y\"]\ngives = \"txt\"\n\
+         [nodes.after_x]\n{FREE}run = [\"echo\", \"{{x}}\"]\ninputs = [\"x\"]\ngives = \"txt\"\n"
+    );
+    let demo = Demo::new(&nodes, &[]);
+    let branch = start(&demo, "b");
+    edit(
+        &branch,
+        "cakrawala.toml",
+        "\"echo\", \"x\"",
+        "\"echo\", \"new\"",
+    );
+    assert!(asks(&demo, &branch).contains(&"x".to_owned()));
+    let project = branch.load().expect("valid");
+    let programs = Programs::new(demo.home.path());
+    let guard = guard();
+    let check = |step: &str| {
+        let targets = [step.to_owned()];
+        programs
+            .check_for(&project, &guard, &targets)
+            .expect("readable")
+    };
+    assert!(check("x").is_err());
+    assert!(names(check("after_x").err().as_ref()).contains(&"x".to_owned()));
+    let checked = check("y").expect("nothing to ask");
+    // Even if someone runs everything after that.
+    let report = run(&branch, &project, &checked, &guard, None);
+    assert!(report.ends["y"].is_good(), "{report:?}");
+    let End::Failed(_, problem) = &report.ends["x"] else {
+        panic!("{report:?}");
+    };
+    assert!(problem.message.contains("nobody checked"), "{problem}");
+}
+
 /// The lock has no hash of such a file, so it says the same about any other one.
 #[test]
 fn a_package_in_a_folder_of_the_project_is_part_of_the_version() {
