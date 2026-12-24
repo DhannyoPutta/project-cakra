@@ -97,3 +97,44 @@ fn the_wallet_counts_the_steps_of_a_run_and_keeps_whole_names() {
     assert!(last.contains("  a  nothing to run "), "{last}");
     client.leave();
 }
+
+#[test]
+fn addresses_in_rows_stay_the_same_without_a_password() {
+    let same = [
+        "https://example.com:8080/@joe/post",
+        "https://example.com/find?q=cats&at=@joe#top",
+        "https://example.com:8080?by=a:b@c",
+        "http://[::1]/@joe",
+        "https://web.example/https://example.com:80/@joe",
+        "ssh://git@example.com/a.git",
+        "at 12:30 joe@example.com wrote",
+    ];
+    let hidden = [
+        (
+            "https://u:hunter2@a.example/b?c=1",
+            "https://…@a.example/b?c=1",
+        ),
+        ("https://u:hunter/2@a.example", "https://…@a.example"),
+        ("https://u:hunter?2@a.example", "https://…@a.example"),
+        ("https://u:hunt@er2@a.example", "https://…@a.example"),
+        (
+            "https://web.example/https://u:hunter2@a.example and ftp://v:hunter2@b.example",
+            "https://web.example/https://…@a.example and ftp://…@b.example",
+        ),
+    ];
+    let demo = taxi();
+    let written = same.into_iter().chain(hidden.map(|(written, _)| written));
+    let rows = written.map(|address| format!("{address}\n"));
+    demo.write(
+        "data/links.csv",
+        &format!("link\n{}", rows.collect::<String>()),
+    );
+    add(&demo, "\n[nodes.links]\ndata = \"data/links.csv\"\n");
+    approve(&demo);
+    let mut client = Client::start(&demo, NEWEST);
+    let shown = client.done("read_rows", json!({"step": "links"}));
+    let expected = same.into_iter().chain(hidden.map(|(_, shown)| shown));
+    let expected: Vec<Value> = expected.map(|address| json!([address])).collect();
+    assert_eq!(shown["rows"], json!(expected));
+    client.leave();
+}

@@ -16,7 +16,7 @@ use cakrawala_engine::wallet::Refused;
 use console::strip_ansi_codes;
 use serde_json::{Number, Value};
 
-use super::answer::{Json, LONGEST, Map, said, short_text, text};
+use super::answer::{Json, LONGEST, Map, cell, said, text};
 use super::tools::{
     Answered, Arguments, MOST_WAIT, NOTE, ask_user, is_data, left_text, needs, no_name, no_wallet,
     one_problem, open, own_project, problem, problems, rows_are_off, without_values,
@@ -456,11 +456,11 @@ fn table(found: &Rows) -> Map {
     let mut longest = 200;
     let (names, rows) = loop {
         let names = found.columns[..shown].iter();
-        let names = names.map(|(name, _)| short_text(name, longest));
+        let names = names.map(|(name, _)| cell(name, longest));
         let names = Json::List(names.collect());
         let rows = found.rows.iter().map(|row| {
             let cells = found.columns.iter().zip(row).take(shown);
-            let cells = cells.map(|((_, kind), cell)| value(kind, cell.as_deref(), longest));
+            let cells = cells.map(|((_, kind), value)| as_json(kind, value.as_deref(), longest));
             Json::List(cells.collect())
         });
         let rows: Vec<Json> = rows.collect();
@@ -505,25 +505,25 @@ fn table(found: &Rows) -> Map {
 
 /// Numbers and yes or no as such, if nothing gets lost on the way. Everything else as a
 /// text.
-fn value(kind: &str, cell: Option<&str>, longest: usize) -> Json {
+fn as_json(kind: &str, value: Option<&str>, longest: usize) -> Json {
     /// The largest whole number that every reader of JSON keeps exactly.
     const EXACT: i64 = 1 << 53;
-    let Some(cell) = cell else {
+    let Some(value) = value else {
         return Json::Value(Value::Null);
     };
     let whole = || {
-        let number: i64 = cell.parse().ok()?;
+        let number: i64 = value.parse().ok()?;
         (-EXACT..=EXACT).contains(&number).then(|| number.into())
     };
     let number = match without_values(kind) {
-        "BOOLEAN" => return Json::Bool(cell == "true"),
+        "BOOLEAN" => return Json::Bool(value == "true"),
         "TINYINT" | "SMALLINT" | "INTEGER" | "BIGINT" | "HUGEINT" | "UTINYINT" | "USMALLINT"
         | "UINTEGER" | "UBIGINT" | "UHUGEINT" => whole(),
-        "DOUBLE" => cell.parse().ok().and_then(Number::from_f64),
+        "DOUBLE" => value.parse().ok().and_then(Number::from_f64),
         _ => None,
     };
     number.map_or_else(
-        || short_text(cell, longest),
+        || cell(value, longest),
         |number| Json::Value(Value::Number(number)),
     )
 }

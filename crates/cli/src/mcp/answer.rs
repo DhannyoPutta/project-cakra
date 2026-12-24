@@ -41,12 +41,16 @@ pub struct Answer {
 /// Text that somebody else wrote. It stays on one line, and nobody can hide anything
 /// in it.
 pub fn text(text: &str) -> Json {
-    short_text(text, LONGEST_TEXT)
+    short(&without_secrets(text), LONGEST_TEXT)
 }
 
-/// The same with another length.
-pub fn short_text(text: &str, longest: usize) -> Json {
-    let one_line = without_secrets(text).replace(['\n', '\r', '\t'], " ");
+/// A value from a table. The agent works with it, so whatever is left out has a mark.
+pub fn cell(text: &str, longest: usize) -> Json {
+    short(&without_passwords(text), longest)
+}
+
+fn short(text: &str, longest: usize) -> Json {
+    let one_line = text.replace(['\n', '\r', '\t'], " ");
     let shown = visible(one_line.trim());
     Json::Text(match shown.char_indices().nth(longest - 1) {
         Some((end, last)) if end + last.len_utf8() < shown.len() => format!("{}…", &shown[..end]),
@@ -61,7 +65,9 @@ pub fn said(text: impl AsRef<str>) -> Json {
 
 /// Addresses can have a password in front, or a key behind the question mark.
 fn without_secrets(text: &str) -> String {
-    let mut rest = text;
+    // There can be one address inside another one.
+    let text = without_passwords(text);
+    let mut rest = &text[..];
     let mut shown = String::new();
     while let Some(start) = rest.find("://") {
         let (before, after) = rest.split_at(start + 3);
@@ -81,6 +87,45 @@ fn without_secrets(text: &str) -> String {
             None => shown += address,
         }
         rest = others;
+    }
+    shown + rest
+}
+
+/// The same text with `…` for each name and password in front of an address. Everything
+/// else stays, also what only looks like that, such as `https://a.b:80/@joe`.
+fn without_passwords(text: &str) -> String {
+    // The engine reads one character more than is shown, and not the rest.
+    let is_cut = text.chars().count() > LONGEST_TEXT;
+    let mut rest = text;
+    let mut shown = String::new();
+    while let Some(start) = rest.find("://") {
+        let (before, after) = rest.split_at(start + 3);
+        shown += before;
+        let ends = |c: char| c.is_whitespace() || "\"'`<>)".contains(c);
+        let address = after.split(ends).next().unwrap_or_default();
+        let host = address.split(['/', '?', '#']).next().unwrap_or_default();
+        let is_port = |port: &str| port.bytes().all(|byte| byte.is_ascii_digit());
+        let port = host.rsplit_once(':').filter(|_| !host.starts_with('['));
+        let end = match (host.rfind('@'), port) {
+            (Some(end), _) => host[..end].contains(':').then_some(end),
+            // A password with one of these signs in it.
+            (None, Some((_, port))) if !is_port(port) => address.rfind('@'),
+            _ => None,
+        };
+        let is_last = is_cut && address.len() == after.len();
+        rest = match end {
+            // Its `@` can be in the rest.
+            None if is_last && port.is_some_and(|(_, port)| !is_port(port) || host == address) => {
+                shown.push('…');
+                ""
+            }
+            Some(end) => {
+                shown.push('…');
+                &after[end..]
+            }
+            // There can be another address inside.
+            None => after,
+        };
     }
     shown + rest
 }
@@ -312,6 +357,7 @@ mod tests {
             ("https://u:p/q@a.b/c.csv", "https://a.b/c.csv"),
             ("https://u:p?q@a.b/c.csv", "https://a.b/c.csv"),
             ("s3://a/b@c.csv", "s3://a/b@c.csv"),
+            ("https://a.b/https://u:p@c.d", "https://a.b/https://…@c.d"),
             (
                 "\"https://a.b/c?key=1\" and http://u:p@x.y failed",
                 "\"https://a.b/c?…\" and http://x.y failed",
@@ -319,6 +365,20 @@ mod tests {
         ] {
             assert_eq!(without_secrets(written), expected);
         }
+    }
+
+    /// Of a long value, nobody reads the rest, and the `@` can be there.
+    #[test]
+    fn a_password_at_the_end_of_a_cut_value_is_left_out() {
+        for start in ["https://u:hunt", "https://u:12", "https://u:hunt/er"] {
+            let around = "x".repeat(LONGEST_TEXT + 1 - start.len());
+            let Json::Text(shown) = cell(&format!("{around}{start}"), LONGEST_TEXT) else {
+                panic!("no text");
+            };
+            assert!(!shown.contains("u:"), "{shown}");
+        }
+        let whole = "http://host:x";
+        assert_eq!(cell(whole, LONGEST_TEXT), Json::Text(whole.to_owned()));
     }
 
     #[test]
