@@ -35,6 +35,21 @@ cargo run -p cakrawala -- log chart examples/cafe     # everything the step prin
 
 While a step runs, a line such as `60/200` or `30%` that it prints becomes a progress bar. This works in any language, and tqdm does it already.
 
+Before an extreme step starts, `run` asks you. In a script nobody can answer, so there the step is left out and the run fails, unless you wrote `--allow extreme`. A step can also have a limit, which stops it and keeps everything else:
+
+```sh
+cakrawala run --limit time=10min --limit memory=4GB
+```
+
+What should hold for every project goes into `settings.toml` in your own folder. That is `~/.local/share/cakrawala` on Linux, `~/Library/Application Support/cakrawala` on macOS and `%LOCALAPPDATA%\cakrawala` on Windows:
+
+```toml
+ask_from = "heavy"      # or medium, extreme, never
+limits = { time = "2 h", memory = "8 GB", disk = "50 GB" }
+```
+
+Without it there is no limit for the time. A program is stopped at 80% of your computer's memory, and any step is stopped when less than 5 GB of the disk is free.
+
 A project also works as one part of a pipe. `--in` hands it data and `--out` prints a result:
 
 ```sh
