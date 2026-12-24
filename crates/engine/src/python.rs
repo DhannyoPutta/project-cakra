@@ -18,6 +18,7 @@ use crate::program::{self, Program};
 use crate::project::Project;
 use crate::run::Failure;
 use crate::uv_files;
+use crate::uv_proxy;
 
 /// Runs inside the packages of a step and calls the user's function.
 pub(crate) const RUNNER: &str = include_str!("step.py");
@@ -289,6 +290,7 @@ fn uv(
     environment.push((CACHE, cache(project, home).into()));
     let netrc = Netrc::look()?;
     environment.extend(netrc.variable()?);
+    environment.extend(uv_proxy::variables(|name| std::env::var_os(name)));
     environment.extend(
         UV_FOLDERS
             .iter()
@@ -319,7 +321,10 @@ fn uv(
     .run(&Budget::without_limits(stop))
     .map_err(|failure| {
         failure.told(|message| {
-            let message = netrc.explain(program::without_passwords(message));
+            let message = match uv_proxy::led_away(message) {
+                Some(message) => message,
+                None => netrc.explain(program::without_passwords(message)),
+            };
             format!("`uv` could not prepare the Python packages: {message}")
         })
     })?;

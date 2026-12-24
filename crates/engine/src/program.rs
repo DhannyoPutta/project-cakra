@@ -19,6 +19,7 @@ use crate::minder::Group;
 use crate::progress::{Eyes, Watch};
 use crate::run::Failure;
 use crate::usage::{Family, Gauge, SEES_MEMORY, Usage};
+use crate::uv_proxy;
 
 /// The environment variables a command gets. Passwords and tokens that happen
 /// to be set stay out, and a result cannot quietly depend on anything else.
@@ -296,7 +297,8 @@ impl Program<'_> {
 
 /// The passwords that programs get from us. Usually there are none.
 pub(crate) fn secrets() -> Secrets {
-    let values = PROXY.iter().filter_map(|name| passed_on(name));
+    let names = PROXY.iter().chain(uv_proxy::FOR_ALL);
+    let values = names.filter_map(|name| passed_on(name));
     Secrets::in_addresses(values.map(OsString::into_encoded_bytes))
 }
 

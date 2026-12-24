@@ -180,7 +180,7 @@ fn elsewhere(place: &str, file: &str) -> String {
 }
 
 /// Whether this is a way over the network that others can listen to.
-fn is_open(address: &str) -> bool {
+pub(crate) fn is_open(address: &str) -> bool {
     // As lenient as the programs that read it later.
     let is_seen = |c: &char| !c.is_whitespace() && !c.is_control();
     let plain: String = address.chars().filter(is_seen).collect();
@@ -201,7 +201,7 @@ fn is_here(rest: &str) -> bool {
 }
 
 /// The address without the user and password in it.
-fn without_user(address: &str) -> String {
+pub(crate) fn without_user(address: &str) -> String {
     let start = address.find("://").map_or(0, |at| at + 3);
     let rest = &address[start..];
     let end = rest.find(['/', '\\', '?', '#']).unwrap_or(rest.len());

@@ -68,6 +68,7 @@ mod undeclared;
 mod usage;
 mod uv_files;
 mod uv_places;
+mod uv_proxy;
 mod version;
 pub mod wallet;
 

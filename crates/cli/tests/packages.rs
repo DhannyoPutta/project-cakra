@@ -169,6 +169,8 @@ impl Place {
             "https_proxy",
             "NO_PROXY",
             "no_proxy",
+            "ALL_PROXY",
+            "all_proxy",
         ] {
             if !environment.is_empty() {
                 command.env_remove(name);
@@ -196,7 +198,15 @@ impl Place {
 fn stranger(
     answer: impl Fn(&str) -> Option<Vec<u8>> + Send + 'static,
 ) -> (String, Arc<Mutex<String>>) {
-    let server = TcpListener::bind("127.0.0.1:0").expect("bind");
+    server_at("127.0.0.1", answer)
+}
+
+/// The same with an address of its own. An answer that is an address leads there.
+fn server_at(
+    place: &str,
+    answer: impl Fn(&str) -> Option<Vec<u8>> + Send + 'static,
+) -> (String, Arc<Mutex<String>>) {
+    let server = TcpListener::bind(format!("{place}:0")).expect("bind");
     let host = server.local_addr().expect("address").to_string();
     let heard = Arc::new(Mutex::new(String::new()));
     let log = Arc::clone(&heard);
@@ -208,8 +218,15 @@ fn stranger(
             let first = request.first().cloned().unwrap_or_default();
             let path = first.split(' ').nth(1).unwrap_or_default();
             let (status, body) = match answer(path) {
-                Some(body) => ("200 OK", body),
-                None => ("401 Unauthorized\r\nWWW-Authenticate: Basic", Vec::new()),
+                Some(body) if body.starts_with(b"http") => {
+                    let to = String::from_utf8(body).expect("text");
+                    (format!("302 Found\r\nLocation: {to}"), Vec::new())
+                }
+                Some(body) => ("200 OK".to_owned(), body),
+                None => {
+                    let status = "401 Unauthorized\r\nWWW-Authenticate: Basic";
+                    (status.to_owned(), Vec::new())
+                }
             };
             // uv takes a list of packages only if it says that it is one.
             let kind = match body.starts_with(b"<") {
@@ -646,6 +663,112 @@ fn the_password_for_every_server_goes_to_none() {
     let expected =
         "`uv` got no passwords from your `.netrc`, because line 2 in it could not be understood";
     assert!(problem.contains(expected), "{problem}");
+}
+
+/// A server that may be asked can lead `uv` to one where others can listen, and `uv` would
+/// send the user's password there.
+#[test]
+fn no_server_leads_a_password_to_where_others_can_listen() {
+    let try_it = |leads: &dyn Fn(&str) -> String| {
+        let place = Place::new();
+        let needs = format!("{HEAD}dependencies = [\"thing\"]\n");
+        place.demo.write("pyproject.toml", &needs);
+        // This stands for another computer. Only the names of this one are allowed.
+        let (open, heard) = server_at("127.0.0.2", |_| None);
+        let answer = leads(&open);
+        let (host, asked) = stranger(move |_| Some(answer.clone().into_bytes()));
+        let settings = format!("index-url = \"http://{host}/simple\"\n");
+        place.demo.write("uv.toml", &settings);
+        let home = tempfile::tempdir().expect("folder");
+        let login = "machine 127.0.0.2 login sari password decoy\n";
+        fs::write(home.path().join(".netrc"), login).expect("write");
+        let problem = place.fails_with(&[
+            ("HOME", home.path().as_os_str()),
+            // What the user has for unencrypted addresses is no way around it.
+            ("http_proxy", format!("http://{open}").as_ref()),
+            ("no_proxy", "127.0.0.2".as_ref()),
+        ]);
+        let asked = asked.lock().expect("log").to_lowercase();
+        assert!(asked.contains("get /simple/thing"), "{asked}\n{problem}");
+        let heard = heard.lock().expect("log");
+        assert_eq!(*heard, "", "{problem}");
+        let expected = format!(
+            "a server led to `http://{open}/thing-1.0-py3-none-any.whl`, which is not encrypted, so nothing was sent there"
+        );
+        assert!(problem.contains(&expected), "{problem}");
+    };
+    let to = |open: &str| format!("http://{open}/thing-1.0-py3-none-any.whl");
+    let link = |open: &str| format!("<a href=\"{}\">thing-1.0-py3-none-any.whl</a>", to(open));
+    // `uv` tries again for some seconds.
+    std::thread::scope(|scope| {
+        scope.spawn(|| try_it(&link));
+        scope.spawn(|| try_it(&to));
+    });
+}
+
+/// Nobody can listen on the way to a program on this computer.
+#[test]
+fn an_index_on_this_computer_is_asked_without_a_proxy() {
+    let (proxy, passed) = stranger(|_| None);
+    for (place, name) in [
+        ("127.0.0.1", "127.0.0.1"),
+        ("127.0.0.1", "localhost"),
+        ("[::1]", "[::1]"),
+    ] {
+        let demo = Place::new();
+        let needs = format!("{HEAD}dependencies = [\"thing\"]\n");
+        demo.demo.write("pyproject.toml", &needs);
+        let (host, heard) = server_at(place, |_| None);
+        let (_, port) = host.rsplit_once(':').expect("a port");
+        let settings = format!("index-url = \"http://{name}:{port}/simple\"\n");
+        demo.demo.write("uv.toml", &settings);
+        let home = tempfile::tempdir().expect("folder");
+        let problem = demo.fails_with(&[
+            ("HOME", home.path().as_os_str()),
+            ("HTTPS_PROXY", format!("http://{proxy}").as_ref()),
+            ("HTTP_PROXY", format!("http://{proxy}").as_ref()),
+            ("NO_PROXY", "pypi.company.example".as_ref()),
+        ]);
+        let heard = heard.lock().expect("log").to_lowercase();
+        assert!(heard.contains("get /simple/thing"), "{name}: {problem}");
+    }
+    assert_eq!(*passed.lock().expect("log"), "");
+}
+
+/// A company can let nobody out without its proxy.
+#[test]
+fn an_encrypted_server_is_asked_through_the_proxy_of_the_user() {
+    let try_it = |name: &str, around: &str, expected: bool| {
+        let place = Place::new();
+        let needs = format!("{HEAD}dependencies = [\"thing\"]\n");
+        place.demo.write("pyproject.toml", &needs);
+        let settings = "index-url = \"https://pypi.company.example/simple\"\n";
+        place.demo.write("uv.toml", settings);
+        let (proxy, heard) = stranger(|_| None);
+        let home = tempfile::tempdir().expect("folder");
+        let problem = place.fails_with(&[
+            ("HOME", home.path().as_os_str()),
+            (name, format!("http://sari:decoy-1234@{proxy}").as_ref()),
+            ("no_proxy", around.as_ref()),
+        ]);
+        let heard = heard.lock().expect("log");
+        let is_asked = heard.contains("CONNECT pypi.company.example:443");
+        assert_eq!(is_asked, expected, "{name} {around}: {heard}\n{problem}");
+        assert!(!problem.contains("decoy-1234"), "{problem}");
+    };
+    // `uv` tries again for some seconds.
+    std::thread::scope(|scope| {
+        for (name, around, expected) in [
+            ("HTTPS_PROXY", "other.example", true),
+            ("https_proxy", "other.example", true),
+            ("ALL_PROXY", "other.example", true),
+            ("all_proxy", "other.example", true),
+            ("ALL_PROXY", "pypi.company.example", false),
+        ] {
+            let try_it = &try_it;
+            scope.spawn(move || try_it(name, around, expected));
+        }
+    });
 }
 
 /// `uv` sends a password also where everybody on the way can read it.
