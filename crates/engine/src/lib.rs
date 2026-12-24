@@ -45,6 +45,7 @@ pub mod recipe;
 mod remote;
 pub mod run;
 pub mod sandbox;
+pub mod settings;
 mod sha256;
 pub mod span;
 mod sql;
