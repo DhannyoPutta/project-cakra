@@ -12,6 +12,7 @@ use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader};
 use std::path::Path;
+use std::sync::PoisonError;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Deserialize;
@@ -23,6 +24,8 @@ use super::{By, Column, EXAMPLES, Failure, MOST_PAIRS, Tables, far, problem};
 const MOST_ROWS: u64 = 2_000_000;
 /// How many pairs of them that are close.
 const MOST_CLOSE: usize = 8_000_000;
+/// What one of them needs in memory at most, with all that is worked out from it.
+const PAIR_BYTES: u64 = 64;
 /// How many steps it may take to change partners. It is about 3 seconds.
 const MOST_WORK: u64 = 150_000_000;
 /// The cells are a little wider than two close values can be apart, so that those are in the
@@ -283,6 +286,8 @@ impl Tables<'_> {
         // A row that is in both tables as often could still give its partner to another one.
         // If that is too much, those keep each other.
         let has_even = exact.uneven < exact.all;
+        // The pairs are in the memory of this process, where nothing else limits them.
+        let _alone = self.of.pairs.lock().unwrap_or_else(PoisonError::into_inner);
         for is_all in [true, false] {
             if !is_all && !has_even {
                 break;
@@ -350,7 +355,7 @@ impl Tables<'_> {
             format!("NOT {far}")
         });
         let far = far.collect::<Vec<_>>().join(" AND ");
-        let most = MOST_CLOSE + 1;
+        let most = self.most_close() + 1;
         let pairs = format!(
             "SELECT * FROM (WITH {parts} SELECT b.id AS b, n.id AS n FROM b JOIN n \
              ON {on} AND b.id <> n.id AND {far} LIMIT {most})"
@@ -360,7 +365,13 @@ impl Tables<'_> {
             let number = |at: usize| cells.get(at)?.parse::<u32>().ok();
             Some((number(0)?, number(1)?))
         })?;
-        Ok((pairs.len() <= MOST_CLOSE).then_some(pairs))
+        Ok((pairs.len() < most).then_some(pairs))
+    }
+
+    /// As many as fit into the limit for memory.
+    fn most_close(&self) -> usize {
+        let memory = self.of.limits.memory.map(|limit| limit.most / PAIR_BYTES);
+        memory.map_or(MOST_CLOSE, |most| (most as usize).min(MOST_CLOSE))
     }
 
     /// See `by_exchange`. Nothing if too many rows could change partners.

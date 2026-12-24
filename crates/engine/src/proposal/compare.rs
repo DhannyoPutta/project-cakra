@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::sync::{PoisonError, RwLock};
+use std::sync::{Mutex, PoisonError, RwLock};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -191,6 +191,8 @@ pub struct Comparing<'a> {
     stop: &'a AtomicBool,
     /// Whoever compares something large has this for itself. The others share it.
     room: RwLock<()>,
+    /// For who has pairs of close rows in memory.
+    pairs: Mutex<()>,
 }
 
 /// A column that both tables have.
@@ -214,6 +216,7 @@ impl<'a> Comparing<'a> {
             limits,
             stop,
             room: RwLock::new(()),
+            pairs: Mutex::new(()),
         }
     }
 
