@@ -696,6 +696,25 @@ fn a_file_of_the_user_in_the_place_of_a_folder_is_named() {
     mentions(&refused, "extra makes `nodes/sub`");
 }
 
+/// Without a key, a changed row is gone once and added once.
+#[test]
+fn never_more_rows_differ_than_there_are() {
+    let demo = demo();
+    let text = "SELECT 'a' AS name, fare + 1000 AS fare\nFROM long_trips\n";
+    demo.write("nodes/dearest.sql", &text.replace(" + 1000", ""));
+    let ended = cakrawala(&demo, &["run"], "", true);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    let mut client = agent(&demo, &[("nodes/dearest.sql", text)]);
+    let answer = propose(&mut client);
+    let rows = &answer["results"][0]["rows"];
+    let list = cakrawala(&demo, &["proposal"], "", false).output;
+    let list = list.replace(',', "");
+    assert!(
+        list.contains(&format!(" {rows} of {rows} rows differ")),
+        "{list}"
+    );
+}
+
 /// Of the proposal `second`.
 fn in_second(demo: &Demo, name: &str) -> PathBuf {
     let places = fs::read_dir(demo.home.path().join("proposals")).expect("proposals");

@@ -173,7 +173,8 @@ fn in_short(results: &Results, to: To) -> String {
         _ if others == 0 => format!("same results{but}"),
         [Compared::Table(table)] if differing(table.rows) > 0 => format!(
             "{} of {} rows differ",
-            whole(differing(table.rows)),
+            // Without a key, a changed row is gone once and added once.
+            whole(table.rows.changed + table.rows.gone().max(table.rows.added())),
             whole(table.rows.now.max(table.rows.before))
         ),
         all => format!(
