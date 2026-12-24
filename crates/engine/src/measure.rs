@@ -186,6 +186,8 @@ impl Run<'_> {
                 Err(Why::Mistake) => Ended::Failed,
                 Err(Why::Stopped) => Ended::Stopped,
                 Err(Why::Over(over)) => Ended::Over(over),
+                // A program is never weighed that late.
+                Err(Why::TooHeavy(..)) => return,
             },
             rows_in: load.tables.map(|tables| tables.rows),
             values_in: load.tables.map(|tables| tables.values),

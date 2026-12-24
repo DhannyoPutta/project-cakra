@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Demo, ENDLESS, cakrawala, lines};
+use common::{Demo, ENDLESS, FREE, cakrawala, lines};
 
 /// `pairs` is extreme, `report` needs it, and `daily` has nothing to do with it.
 fn demo() -> Demo {
@@ -170,4 +170,127 @@ mod in_a_terminal {
         assert_eq!(code, Some(130), "{screen}");
         assert!(!screen.contains("not run"), "{screen}");
     }
+}
+
+/// How much a program gives is known only when it ran. The question is over by then.
+#[test]
+fn a_query_that_turns_out_to_be_extreme_does_not_start() {
+    let endless = ENDLESS.replace(" WHERE", ", n WHERE");
+    let demo = Demo::new(
+        &format!(
+            "[nodes.n]\n{FREE}run = [\"hostname\"]\ngives = \"csv\"\n\
+             [nodes.pairs]\ncode = \"pairs.sql\"\ninputs = [\"n\"]\n\
+             [nodes.small]\ncode = \"small.sql\"\ninputs = [\"n\"]\n\
+             [nodes.report]\ncode = \"report.sql\"\nafter = [\"pairs\"]\n"
+        ),
+        &[
+            ("pairs.sql", &endless),
+            ("small.sql", "SELECT count(*) AS n FROM n"),
+            ("report.sql", "SELECT 1 AS n"),
+        ],
+    );
+    // The time only ends the test if it is wrong.
+    let run = ["run", "--limit", "time=20s"];
+    let ended = cakrawala(&demo, &run, "", true);
+    assert_eq!(ended.code, Some(1), "{}", ended.errors);
+    let states = lines(&ended.errors);
+    assert_eq!(
+        states["pairs"], "not run extreme, which nobody knew before",
+        "{}",
+        ended.errors
+    );
+    assert_eq!(states["report"], "skipped needs pairs");
+    assert!(states["small"].starts_with("done"), "{}", ended.errors);
+    let how = " to go through, so it only runs if you allow it.\n\
+               To allow it: cakrawala run --allow extreme --limit time=20s\n";
+    assert!(ended.errors.contains(how), "{}", ended.errors);
+    // Now it is known before.
+    let ended = cakrawala(&demo, &run, "", true);
+    let state = &lines(&ended.errors)["pairs"];
+    assert!(
+        state.ends_with("nobody is here to say yes"),
+        "{}",
+        ended.errors
+    );
+}
+
+/// There are three times more ways through the project with each layer.
+#[test]
+fn many_steps_side_by_side_take_no_time_to_look_at() {
+    let mut nodes =
+        "[nodes.pairs]\ncode = \"pairs.sql\"\n[nodes.first]\ncode = \"first.sql\"\n".to_owned();
+    let mut before = "\"first\"".to_owned();
+    for layer in 0..20 {
+        let names = [0, 1, 2].map(|step| format!("s{layer}_{step}"));
+        for name in &names {
+            nodes += &format!("[nodes.{name}]\ncode = \"one.sql\"\nafter = [{before}]\n");
+        }
+        before = names.map(|name| format!("\"{name}\"")).join(", ");
+    }
+    let demo = Demo::new(
+        &nodes,
+        &[
+            ("pairs.sql", ENDLESS),
+            // None of the others starts, so only the question takes time.
+            ("first.sql", "SELECT error('no') AS n"),
+            ("one.sql", "SELECT 1 AS n"),
+        ],
+    );
+    let clock = std::time::Instant::now();
+    let ended = cakrawala(&demo, &["run"], "", true);
+    assert!(
+        ended
+            .errors
+            .ends_with("\n1 step failed, 1 not run, 60 skipped\n"),
+        "{}",
+        ended.errors
+    );
+    assert!(clock.elapsed().as_secs() < 30);
+}
+
+/// It says so at the end, and the question comes all the same.
+#[test]
+fn a_ledger_that_cannot_be_used_stops_nothing() {
+    let demo = demo();
+    cakrawala(&demo, &["run"], "", true);
+    let ledger = demo.folder.path().join(".cakrawala/ledger.db");
+    let ledger = rusqlite::Connection::open(ledger).expect("open");
+    ledger
+        .pragma_update(None, "user_version", 99)
+        .expect("change");
+    drop(ledger);
+    demo.write("daily.sql", "SELECT 2 AS day");
+    let ended = cakrawala(&demo, &["run"], "", true);
+    let states = lines(&ended.errors);
+    assert!(states["daily"].starts_with("done"), "{}", ended.errors);
+    assert!(
+        states["pairs"].starts_with("not run extreme"),
+        "{}",
+        ended.errors
+    );
+    assert!(ended.errors.contains("newer Cakrawala"), "{}", ended.errors);
+}
+
+#[test]
+fn the_advice_keeps_what_you_typed() {
+    let demo = demo();
+    let run = |more: &[&str]| {
+        let mut arguments = vec![
+            "run",
+            "--out",
+            "report=my report.csv",
+            "--limit",
+            "memory=4GB",
+        ];
+        arguments.extend(more);
+        cakrawala(&demo, &arguments, "", true).errors
+    };
+    let quote = if cfg!(windows) { '"' } else { '\'' };
+    let start = format!("cakrawala run --out {quote}report=my report.csv{quote}");
+    let errors = run(&["--limit", "time=1s"]);
+    let advice = format!("{start} --allow extreme --limit memory=4GB --limit time=1s\n");
+    assert!(errors.contains(&advice), "{errors}");
+    let errors = run(&["--limit", "time=1s", "--allow", "extreme"]);
+    let advice = format!("{start} --allow extreme --limit memory=4GB --limit time=1min\n");
+    assert!(errors.contains(&advice), "{errors}");
 }

@@ -270,6 +270,77 @@ fn your_own_settings_hold_for_every_project() {
     );
 }
 
+/// Whoever set the limit that is in the way now.
+#[test]
+fn the_advice_is_about_the_limit_that_holds_now() {
+    let demo = endless_demo("");
+    let errors = |limit: &str| {
+        let arguments = ["run", "--out", "q", "--limit", limit];
+        cakrawala(&demo, &arguments, "", true).errors
+    };
+    errors("time=2s");
+    let file = demo.folder.path().join("cakrawala.toml");
+    let text = common::read(&file);
+    let first = "[nodes.q]\n";
+    let text = text.replace(first, &format!("{first}limits = {{ time = \"1 s\" }}\n"));
+    fs::write(file, text).expect("write");
+    let found = errors("time=1min");
+    assert_eq!(
+        lines(&found)["q"],
+        "not run it would go over its limit again"
+    );
+    let more = "To give it more: change `limits` of `q` in cakrawala.toml\n";
+    assert!(found.contains(more), "{found}");
+}
+
+/// Also if another limit ended it later.
+#[test]
+fn it_remembers_every_limit_that_was_too_low() {
+    let demo = Demo::new(
+        "[nodes.big]\ncode = \"big.sql\"\n",
+        &[("big.sql", BIG_LIST)],
+    );
+    let state = |limit: &str| {
+        let ended = cakrawala(&demo, &["run", "--limit", limit], "", true);
+        lines(&ended.errors)["big"].clone()
+    };
+    assert!(state("time=1s").starts_with("stopped after"));
+    assert!(state("memory=100MB").starts_with("stopped after"));
+    for limit in ["time=1s", "memory=100MB"] {
+        assert_eq!(state(limit), "not run it would go over your limit again");
+    }
+}
+
+/// A project can come with a ledger that somebody else filled.
+#[test]
+fn only_what_this_computer_stopped_counts() {
+    let demo = endless_demo("");
+    let run = || {
+        let ended = cakrawala(&demo, &["run", "--limit", "time=1s"], "", true);
+        lines(&ended.errors)["q"].clone()
+    };
+    assert!(run().starts_with("stopped after"));
+    assert!(run().starts_with("not run"));
+    // A copy for another user.
+    let other = tempfile::tempdir().expect("folder");
+    let copy = Demo {
+        home: other,
+        ..demo
+    };
+    copy.set(NEVER_ASK);
+    let ended = cakrawala(&copy, &["run", "--limit", "time=1s"], "", true);
+    let state = &lines(&ended.errors)["q"];
+    assert!(state.starts_with("stopped after"), "{state}");
+    let ledger = copy.folder.path().join(".cakrawala/ledger.db");
+    let ledger = rusqlite::Connection::open(ledger).expect("open");
+    let much = "UPDATE runs SET outcome = 'over time 9000000000000 computer'";
+    ledger.execute(much, []).expect("change");
+    drop(ledger);
+    let ended = cakrawala(&copy, &["run", "--limit", "time=1s"], "", true);
+    let state = &lines(&ended.errors)["q"];
+    assert!(state.starts_with("stopped after"), "{state}");
+}
+
 /// Stops the whole run just before it reports a mistake.
 struct Unlucky(AtomicBool);
 

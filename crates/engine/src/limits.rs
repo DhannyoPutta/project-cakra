@@ -99,17 +99,17 @@ pub enum Over {
 }
 
 impl Over {
-    /// Whether a step that needs as much as before goes over these limits too.
-    pub fn comes_again(self, limits: &Limits) -> bool {
-        fn is_enough<T: PartialOrd>(before: Limit<T>, now: Option<Limit<T>>) -> bool {
-            now.is_some_and(|now| now.most <= before.most)
+    /// Which of these limits a step that needs as much as before goes over too.
+    pub fn comes_again(self, limits: &Limits) -> Option<Self> {
+        fn too_low<T: PartialOrd>(before: Limit<T>, now: Option<Limit<T>>) -> Option<Limit<T>> {
+            now.filter(|now| now.most <= before.most)
         }
         match self {
-            Self::Time(before) => is_enough(before, limits.time),
-            Self::Memory(before) => is_enough(before, limits.memory),
-            Self::Disk(before) => is_enough(before, limits.disk),
+            Self::Time(before) => too_low(before, limits.time).map(Self::Time),
+            Self::Memory(before) => too_low(before, limits.memory).map(Self::Memory),
+            Self::Disk(before) => too_low(before, limits.disk).map(Self::Disk),
             // Another program could have filled the disk, or the user made room since.
-            Self::Room(_) => false,
+            Self::Room(_) => None,
         }
     }
 
@@ -255,9 +255,10 @@ mod tests {
         let before = before.expect("a limit");
         for (now, expected) in [(59, true), (60, true), (61, false)] {
             let now = seconds(SetBy::Project, now);
-            assert_eq!(before.comes_again(&now), expected);
+            let again = expected.then(|| now.time.map(Over::Time)).flatten();
+            assert_eq!(before.comes_again(&now), again);
         }
         let memory = Limits::new(SetBy::User, None, Some(5), None);
-        assert!(!before.comes_again(&memory));
+        assert_eq!(before.comes_again(&memory), None);
     }
 }

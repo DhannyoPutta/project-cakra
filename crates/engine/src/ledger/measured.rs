@@ -240,7 +240,7 @@ impl Ledger {
         measurements: &[Measurement],
     ) -> rusqlite::Result<()> {
         let change = self.change()?;
-        let run = super::add_run(&change, new)?;
+        let run = super::add_run(&change, new, Some(computer))?;
         // A row that is there already is not from us, because the run is new.
         let mut add = change.prepare(&format!(
             "INSERT OR REPLACE INTO measured

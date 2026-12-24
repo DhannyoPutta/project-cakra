@@ -20,6 +20,7 @@ mod feeds;
 mod files;
 pub mod flow;
 mod for_each;
+mod gate;
 mod graph;
 pub mod guard;
 mod hide;

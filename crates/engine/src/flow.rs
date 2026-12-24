@@ -13,9 +13,12 @@ use crate::budget::Budget;
 use crate::choice::{self, Answer, Said, State, Turn};
 use crate::command::Command;
 use crate::complexity::Grade;
+use crate::gate::Gate;
 use crate::ledger::{self, Ledger, MadeOf, Measurement, NewRun, Outcome};
 use crate::limits::Over;
 use crate::manifest::FILE;
+use crate::paid;
+use crate::preflight::{Now, Preflight};
 use crate::problem::Problem;
 use crate::progress::{Progress, Watch};
 use crate::project::{Kind, Node, Project};
@@ -67,9 +70,17 @@ pub enum NotRun {
     SaidNo(Grade),
     /// Nobody was there to say yes.
     NobodyHere(Grade),
-    /// It went over this limit when it started then. Nothing changed since, so it
-    /// would again.
-    OverAgain(Over, SystemTime),
+    /// Only when its inputs were there, this turned out, with its weight in bytes. The
+    /// user was asked before.
+    FoundOut(Grade, u64),
+    /// It went over a limit when it started before. Nothing changed since, so it would
+    /// again.
+    OverAgain {
+        /// That limit, and when it was.
+        then: (Over, SystemTime),
+        /// The one that is in the way now.
+        now: Over,
+    },
 }
 
 impl End {
@@ -120,6 +131,9 @@ pub struct Plan<'a> {
     data: &'a Data,
     /// The steps that may not start in this run.
     held: BTreeMap<String, NotRun>,
+    /// The user is asked from this grade on, and these queries are weighed only when
+    /// their inputs are there.
+    late: Option<(Grade, BTreeSet<String>)>,
 }
 
 impl<'a> Plan<'a> {
@@ -147,7 +161,26 @@ impl<'a> Plan<'a> {
             project,
             data,
             held: BTreeMap::new(),
+            late: None,
         }
+    }
+
+    /// The user is asked about steps from this grade on. That happens before the run, so
+    /// what turns out to be so heavy later does not start. Unless it is `agreed`.
+    pub fn asks_from(
+        &mut self,
+        from: Grade,
+        found: &Preflight<'_>,
+        now: &Now<'_>,
+        agreed: &dyn Fn(&str) -> bool,
+    ) {
+        let late = paid::late(self.project, found, now).into_keys();
+        self.late = Some((from, late.filter(|step| !agreed(step)).collect()));
+    }
+
+    /// Whether a step cannot run without the other one, maybe through others.
+    pub fn needs(&self, step: &str, other: &str) -> bool {
+        self.all_needs[step].contains(other)
     }
 
     /// A step that does not start in this run. If its result is there, it counts as
@@ -266,6 +299,15 @@ pub fn run(
     ledger: &mut Ledger,
     mut tell: impl FnMut(Event<'_>),
 ) -> Report {
+    let gate = plan.late.as_ref().map(|(from, late)| Gate {
+        engine: context.engine,
+        late,
+        from: *from,
+    });
+    let context = &Context {
+        engine: gate.as_ref().map_or(context.engine, |gate| gate),
+        ..*context
+    };
     // More would only make each of them slower. Two always fit, because many
     // steps wait for a disk or the network.
     let most = thread::available_parallelism()
@@ -504,12 +546,13 @@ fn over_again(context: &Context<'_>, node: &Node, key: &Key, ledger: &Ledger) ->
         Kind::Command(command) if command.reuse && command.for_each.is_none() => {}
         _ => return None,
     }
-    let last = ledger.last_with(&node.name, &key.to_string()).ok()??;
-    let Outcome::Over(over) = last.outcome else {
-        return None;
-    };
-    let again = over.comes_again(&context.limits_of(node));
-    again.then_some(NotRun::OverAgain(over, last.started))
+    let limits = context.limits_of(node);
+    let before = ledger.overs_with(&node.name, &key.to_string()).ok()?;
+    let mut again = before.into_iter().filter_map(|then| {
+        let now = then.0.comes_again(&limits)?;
+        Some(NotRun::OverAgain { then, now })
+    });
+    again.next()
 }
 
 /// Whether a saved result is not too old. Only what comes from a database is
@@ -707,6 +750,10 @@ fn record(
                 message,
             )
         }
+        Err(Broken {
+            why: Why::TooHeavy(grade, weight),
+            ..
+        }) => return End::NotRun(NotRun::FoundOut(grade, weight)),
         Err(Broken { problem, .. }) => {
             let message = problem.to_string();
             (End::Failed(took, problem), Outcome::Failed, message)

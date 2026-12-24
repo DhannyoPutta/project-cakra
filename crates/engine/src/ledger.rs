@@ -55,7 +55,7 @@ impl Outcome {
 
     /// What nobody can read is no success.
     fn parse(text: &str) -> Self {
-        match Ended::parse(text) {
+        match Ended::parse(unsealed(text).0) {
             Some(Ended::Done) => Self::Done,
             Some(Ended::Stopped) => Self::Stopped,
             Some(Ended::Over(over)) => Self::Over(over),
@@ -140,8 +140,9 @@ impl Ledger {
     }
 
     pub(crate) fn add(&mut self, new: &NewRun<'_>) -> rusqlite::Result<()> {
+        let computer = self.computer.clone();
         let change = self.change()?;
-        add_run(&change, new)?;
+        add_run(&change, new, computer.as_ref())?;
         change.commit()
     }
 
@@ -234,11 +235,47 @@ impl Ledger {
         self.db()?.query_row(find, [node], to_run).optional()
     }
 
-    /// The last time that a step ran with this key, however it ended.
-    pub(crate) fn last_with(&self, node: &str, key: &str) -> rusqlite::Result<Option<Run>> {
-        let find = "SELECT started, seconds, outcome, message, key FROM runs
-                    WHERE node = ? AND key = ? ORDER BY id DESC LIMIT 1";
-        self.db()?.query_row(find, [node, key], to_run).optional()
+    /// The limits that a step went over with this key since it last ran to its end, and
+    /// when. The newest comes first. Only what this computer stopped, because a project
+    /// can come with a ledger that somebody else filled.
+    pub(crate) fn overs_with(
+        &self,
+        node: &str,
+        key: &str,
+    ) -> rusqlite::Result<Vec<(Over, SystemTime)>> {
+        /// Nobody tries more limits than this.
+        const MOST: usize = 100;
+        let mut find = self.db()?.prepare(&format!(
+            "SELECT started, seconds, outcome, message, key FROM runs
+             WHERE node = ?1 AND key = ?2 AND outcome LIKE 'over %' AND id >
+             (SELECT coalesce(max(id), 0) FROM runs
+              WHERE node = ?1 AND key = ?2 AND outcome = 'done')
+             ORDER BY id DESC LIMIT {MOST}"
+        ))?;
+        let Some(computer) = &self.computer else {
+            return Ok(Vec::new());
+        };
+        let found = find.query_map([node, key], |row| {
+            let text: String = row.get(2)?;
+            let (over, seal) = unsealed(&text);
+            let is_ours = seal == Some(&seal_of(computer, node, key, over)[..]);
+            Ok((is_ours, to_run(row)?))
+        })?;
+        let mut overs = Vec::new();
+        for one in found {
+            if let (
+                true,
+                Run {
+                    outcome: Outcome::Over(over),
+                    started,
+                    ..
+                },
+            ) = one?
+            {
+                overs.push((over, started));
+            }
+        }
+        Ok(overs)
     }
 
     /// When the result with this key was made.
@@ -249,9 +286,32 @@ impl Ledger {
     }
 }
 
+/// How a run ended, and the seal of the computer that stopped it, if there is one.
+fn unsealed(outcome: &str) -> (&str, Option<&str>) {
+    match outcome.rsplit_once(' ') {
+        Some((over, seal)) if seal.len() == SEAL => (over, Some(seal)),
+        _ => (outcome, None),
+    }
+}
+
+/// How many letters a seal has. No other word in an outcome is as long.
+const SEAL: usize = blake3::OUT_LEN * 2;
+
+fn seal_of(computer: &Computer, node: &str, key: &str, over: &str) -> String {
+    computer.seal(format!("over {} {node} {key} {over}", node.len()).as_bytes())
+}
+
 /// Returns the number of the run.
-fn add_run(change: &Transaction<'_>, new: &NewRun<'_>) -> rusqlite::Result<i64> {
+fn add_run(
+    change: &Transaction<'_>,
+    new: &NewRun<'_>,
+    computer: Option<&Computer>,
+) -> rusqlite::Result<i64> {
     let run = &new.run;
+    let mut outcome = run.outcome.to_text();
+    if let (Outcome::Over(_), Some(computer)) = (run.outcome, computer) {
+        outcome += &format!(" {}", seal_of(computer, new.node, &run.key, &outcome));
+    }
     let started = run.started.duration_since(UNIX_EPOCH).unwrap_or_default();
     change.execute(
         "INSERT INTO runs (node, key, started, seconds, outcome, message, packages, given)
@@ -261,7 +321,7 @@ fn add_run(change: &Transaction<'_>, new: &NewRun<'_>) -> rusqlite::Result<i64> 
             run.key,
             i64::try_from(started.as_millis()).unwrap_or(i64::MAX),
             run.took.as_secs_f64(),
-            run.outcome.to_text(),
+            outcome,
             run.message,
             new.packages,
             new.given,
@@ -341,8 +401,50 @@ mod tests {
         assert!(ledger.made("a", "k1").expect("read").is_some());
         assert!(ledger.made("a", "k2").expect("read").is_none());
         assert!(ledger.made("a", "k3").expect("read").is_none());
-        let before = ledger.last_with("a", "k3").expect("read").expect("a run");
-        assert_eq!(before.outcome, over);
         assert!(ledger.last_run("b").expect("read").is_none());
+    }
+
+    #[test]
+    fn it_knows_the_limits_that_this_computer_stopped_a_step_at() {
+        let folder = tempfile::tempdir().expect("folder");
+        let store = Store::new(folder.path());
+        let computer = |name: &str| {
+            let home = folder.path().join(name);
+            std::fs::create_dir_all(&home).expect("create");
+            Computer::this(&home).expect("a computer")
+        };
+        let over = |seconds| {
+            Over::Time(Limit {
+                most: Duration::from_secs(seconds),
+                set_by: SetBy::User,
+            })
+        };
+        let mut ledger = Ledger::open(&store).expect("open").on(computer("own"));
+        let known = |ledger: &Ledger, key| -> Vec<Over> {
+            let known = ledger.overs_with("a", key).expect("read");
+            known.into_iter().map(|(over, _)| over).collect()
+        };
+        for outcome in [
+            Outcome::Over(over(1)),
+            Outcome::Done,
+            Outcome::Over(over(2)),
+            Outcome::Failed,
+            Outcome::Over(over(3)),
+        ] {
+            add(&mut ledger, "k", outcome);
+        }
+        // What came before the end does not count any more.
+        assert_eq!(known(&ledger, "k"), [over(3), over(2)]);
+        assert_eq!(known(&ledger, "other"), []);
+        let last = ledger.last_run("a").expect("read").expect("a run");
+        assert_eq!(last.outcome, Outcome::Over(over(3)));
+        // A seal belongs to one key.
+        let change = "UPDATE runs SET key = 'other'";
+        let db = ledger.db().expect("open");
+        db.execute(change, []).expect("change");
+        assert_eq!(known(&ledger, "other"), []);
+        db.execute("UPDATE runs SET key = 'k'", []).expect("change");
+        let ledger = ledger.on(computer("another"));
+        assert_eq!(known(&ledger, "k"), []);
     }
 }

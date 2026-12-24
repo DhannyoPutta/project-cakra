@@ -2,13 +2,11 @@
 //! only if such a step has to run now.
 
 use std::collections::BTreeSet;
-use std::path::Path;
 
 use cakrawala_engine::complexity::Grade;
 use cakrawala_engine::flow::{NotRun, Plan};
 use cakrawala_engine::preflight::{Now, Preflight};
-use cakrawala_engine::project::{Project, command};
-use cakrawala_engine::status::Standing;
+use cakrawala_engine::project::Project;
 
 use crate::preflight::{coloured, grade_of_rest};
 use crate::show::{To, size};
@@ -17,10 +15,10 @@ const TO: To = To::Errors;
 
 /// A step that needs a yes before it starts.
 pub struct Heavy {
-    step: String,
+    pub step: String,
     pub grade: Grade,
     /// In bytes, with the steps that run inside it.
-    weight: f64,
+    pub weight: f64,
     /// The steps that cannot run without it.
     needed_by: Vec<String>,
 }
@@ -30,12 +28,14 @@ pub struct Heavy {
 pub fn find(
     project: &Project,
     found: &Preflight<'_>,
-    standings: &[(String, Standing)],
+    now: &Now<'_>,
     plan: &Plan<'_>,
     from: Grade,
 ) -> (Vec<Heavy>, Option<String>) {
-    let now = Now::new(standings).runs;
-    let runs: Vec<&str> = plan.steps().filter(|step| now.contains(step)).collect();
+    let runs: Vec<&str> = plan
+        .steps()
+        .filter(|step| now.runs.contains(step))
+        .collect();
     let is_part = |node: &str, step: &str| {
         let mut steps = project.runs_inside(node).iter();
         node == step || steps.any(|other| other == step)
@@ -47,7 +47,7 @@ pub fn find(
         if grade < from || load.known.is_empty() {
             continue;
         }
-        let needs = |other: &&&str| needs(plan, other, step);
+        let needs = |other: &&&str| plan.needs(other, step);
         heavy.push(Heavy {
             step: (*step).to_owned(),
             grade,
@@ -66,11 +66,6 @@ pub fn find(
         grade_of_rest(&load, TO)
     });
     (heavy, rest)
-}
-
-fn needs(plan: &Plan<'_>, step: &str, other: &str) -> bool {
-    let mut before = plan.waits_for(step).into_iter();
-    before.any(|before| before == other || needs(plan, before, other))
 }
 
 /// What to read before the answer.
@@ -114,14 +109,12 @@ pub fn hold(plan: &mut Plan<'_>, heavy: &[Heavy], why: fn(Grade) -> NotRun) {
     }
 }
 
-/// How to run a step in a script, where nobody can answer.
-pub fn how_to_allow(heavy: &[Heavy], step: &str, folder: &Path) -> Option<String> {
-    let found = heavy.iter().find(|heavy| heavy.step == step)?;
-    let command = command(&format!("run --allow {}", found.grade), folder);
-    Some(format!(
+/// How to run a step that did not start because nobody said yes. `command` allows it.
+pub fn how_to_allow(step: &str, weight: f64, command: &str) -> String {
+    format!(
         "{}: {} to go through, so it only runs if you allow it.\nTo allow it: {}\n",
         TO.yellow(step),
-        size(found.weight),
+        size(weight),
         TO.yellow(command)
-    ))
+    )
 }

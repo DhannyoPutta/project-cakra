@@ -443,6 +443,16 @@ impl<'a> Now<'a> {
         Self::of(standings.iter())
     }
 
+    /// If nobody can say what is up to date.
+    pub fn everything(project: &'a Project) -> Self {
+        let steps = project.nodes.iter();
+        let steps = steps.filter(|node| !matches!(node.kind, Kind::Data(_)));
+        Self {
+            runs: steps.map(|node| &node.name[..]).collect(),
+            skipped: BTreeSet::new(),
+        }
+    }
+
     fn of(standings: impl Iterator<Item = &'a (String, Standing)> + Clone) -> Self {
         let mut now = Self::default();
         for (name, standing) in standings.clone() {

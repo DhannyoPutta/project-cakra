@@ -17,7 +17,7 @@ use crate::arguments::{self, Piece, Places};
 use crate::budget::Budget;
 use crate::choice::Answer;
 use crate::command::{Command, Mention, OUTPUT, Part, Python, Type, parts, table_format};
-use crate::complexity::Work;
+use crate::complexity::{Amount, Grade, Work};
 use crate::files::{self, Belongs, Look};
 use crate::guard::Guard;
 use crate::ledger::Measurement;
@@ -168,6 +168,8 @@ pub enum Why {
     Stopped,
     /// We ended it, because it went over a limit.
     Over(Over),
+    /// It did not start: it is this heavy, in bytes, and the user was not asked.
+    TooHeavy(Grade, u64),
 }
 
 impl Failure {
@@ -185,6 +187,14 @@ impl Failure {
         Self {
             why: Why::Stopped,
             ..Self::new("stopped")
+        }
+    }
+
+    pub(crate) fn too_heavy(amount: Amount) -> Self {
+        let weight = crate::paid::bytes(amount.weight());
+        Self {
+            why: Why::TooHeavy(amount.grade(), weight),
+            ..Self::new("nobody was asked about it")
         }
     }
 

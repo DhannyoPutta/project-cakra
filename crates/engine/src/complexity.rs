@@ -16,7 +16,7 @@ const BYTES: [f64; 3] = [1e9, 1e11, 1e13];
 const CHAIN: [f64; 3] = [20.0, 100.0, 1_000.0];
 const EXTERNAL: [f64; 3] = [10.0, 1_000.0, 100_000.0];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Grade {
     Light,
     Medium,

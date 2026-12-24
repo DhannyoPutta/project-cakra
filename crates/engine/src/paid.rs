@@ -312,7 +312,11 @@ struct Bill<'p> {
 
 /// See `Bill::late`. That is also so for a query that reads what a program made
 /// earlier and makes again now, with `reuse = false`. It can be much more this time.
-fn late(project: &Project, found: &Preflight<'_>, now: &Now<'_>) -> BTreeMap<String, f64> {
+pub(crate) fn late(
+    project: &Project,
+    found: &Preflight<'_>,
+    now: &Now<'_>,
+) -> BTreeMap<String, f64> {
     let mut made_again: BTreeSet<&str> = BTreeSet::new();
     for node in &project.nodes {
         let is_new = !matches!(node.kind, Kind::Data(_) | Kind::Sql { .. })

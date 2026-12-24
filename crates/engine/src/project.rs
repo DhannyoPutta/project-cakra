@@ -212,14 +212,18 @@ pub fn command(words: &str, folder: &Path) -> String {
     if folder == Path::new(".") {
         return format!("cakrawala {words}");
     }
-    let folder = folder.display().to_string();
-    let is_simple = |c: char| c.is_alphanumeric() || "_-./\\:~".contains(c);
-    let folder = match folder.chars().all(is_simple) {
-        true => folder,
-        false if cfg!(windows) => format!("\"{folder}\""),
-        false => format!("'{}'", folder.replace('\'', r"'\''")),
-    };
+    let folder = quoted(&folder.display().to_string());
     format!("cakrawala {words} {folder}")
+}
+
+/// One argument the way a shell takes it.
+pub fn quoted(text: &str) -> String {
+    let is_simple = |c: char| c.is_alphanumeric() || "_-./\\:~=".contains(c);
+    match text.chars().all(is_simple) {
+        true => text.to_owned(),
+        false if cfg!(windows) => format!("\"{text}\""),
+        false => format!("'{}'", text.replace('\'', r"'\''")),
+    }
 }
 
 /// Other data for this run, by the name of the data node.

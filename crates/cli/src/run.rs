@@ -19,8 +19,9 @@ use cakrawala_engine::flow::{self, End, NotRun, Plan, Report};
 use cakrawala_engine::guard::Guard;
 use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::limits::{Over, SetBy, time_in_words};
+use cakrawala_engine::preflight::Now;
 use cakrawala_engine::programs::Checked;
-use cakrawala_engine::project::{self, Given, Kind, Project, Replaced, command};
+use cakrawala_engine::project::{self, Given, Kind, Project, Replaced, command, quoted};
 use cakrawala_engine::run::Context;
 use cakrawala_engine::settings;
 use cakrawala_engine::status;
@@ -59,6 +60,34 @@ pub struct Options {
     /// no project that you have not approved
     #[arg(long, value_name = "GRADE", value_parser = grade)]
     allow: Option<Grade>,
+}
+
+impl Options {
+    /// The command for the same run again, but with more allowed.
+    fn again(&self, allow: Option<Grade>, limit: Option<&str>) -> String {
+        let mut words = vec!["run".to_owned()];
+        let mut add = |name: &str, value: &str| {
+            words.extend([name.to_owned(), quoted(value)]);
+        };
+        for input in &self.inputs {
+            add("--in", input);
+        }
+        for output in &self.outputs {
+            add("--out", output);
+        }
+        if let Some(grade) = allow.max(self.allow) {
+            add("--allow", &grade.to_string());
+        }
+        let name = |limit: &str| limit.split('=').next().map(str::to_owned);
+        let is_other = |old: &&String| limit.is_none_or(|new| name(new) != name(old));
+        for limit in self.limits.iter().filter(is_other) {
+            add("--limit", limit);
+        }
+        if let Some(limit) = limit {
+            add("--limit", limit);
+        }
+        command(&words.join(" "), &self.folder)
+    }
 }
 
 fn grade(text: &str) -> Result<Grade, String> {
@@ -195,9 +224,15 @@ fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
     // How long the user thought about it.
     let mut asked = Duration::ZERO;
     if let Some(from) = settings.ask_from {
-        let standings = status::all(&project, &data, store, &ledger);
-        let standings = standings.map_err(unusable)?;
-        let (steps, rest) = heavy::find(&project, &found, &standings, &plan, from);
+        // Without a ledger that can be used, any step could have to run. The run itself
+        // says at the end that there is none.
+        let standings = status::all(&project, &data, store, &ledger).ok();
+        let now = match &standings {
+            Some(standings) => Now::new(standings),
+            None => Now::everything(&project),
+        };
+        let (steps, rest) = heavy::find(&project, &found, &now, &plan, from);
+        let mut is_agreed = false;
         if !steps.is_empty() && !STOP.load(Ordering::Relaxed) {
             if !(pipe.is_none() && ask::can_answer()) {
                 heavy::hold(&mut plan, &steps, NotRun::NobodyHere);
@@ -208,11 +243,14 @@ fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
                 let is_yes = ask::yes();
                 ASKING.store(false, Ordering::Relaxed);
                 asked = since.elapsed();
+                is_agreed = is_yes;
                 if !is_yes {
                     heavy::hold(&mut plan, &steps, NotRun::SaidNo);
                 }
             }
         }
+        let agreed = |step: &str| is_agreed && steps.iter().any(|heavy| heavy.step == step);
+        plan.asks_from(from, &found, &now, &agreed);
         heavy = steps;
     }
     let context = Context {
@@ -228,7 +266,7 @@ fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
     let report = flow::run(&context, &plan, &mut ledger, |event| progress.tell(&event));
 
     let steps: Vec<&str> = plan.steps().collect();
-    let failed = failures(&steps, &report, &heavy, store, folder);
+    let failed = failures(&steps, &report, &heavy, store, options);
     let summary = progress::summary(&report.ends, &steps, clock.elapsed().saturating_sub(asked));
     eprintln!("\n{failed}{summary}");
     if let Some(reason) = &report.not_recorded {
@@ -288,22 +326,29 @@ fn failures(
     report: &Report,
     heavy: &[Heavy],
     store: &Store,
-    folder: &Path,
+    options: &Options,
 ) -> String {
     let mut text = String::new();
     for step in steps {
         let problem = match report.ends.get(*step) {
             Some(End::Failed(_, problem)) => problem,
             Some(End::Over(_, went)) => &went.problem,
-            Some(End::NotRun(NotRun::OverAgain(over, then))) => {
-                let (limit, more) = (before(*over, *then), more(step, *over, folder));
+            Some(End::NotRun(NotRun::OverAgain { then, now })) => {
+                let (limit, more) = (before(*then), more(step, *now, options));
                 text += &format!("{}: {limit}\n{more}\n\n", To::Errors.yellow(step));
                 continue;
             }
-            Some(End::NotRun(NotRun::NobodyHere(_))) => {
-                if let Some(how) = heavy::how_to_allow(heavy, step, folder) {
-                    text += &format!("{how}\n");
-                }
+            Some(End::NotRun(NotRun::NobodyHere(grade))) => {
+                let found = heavy.iter().find(|heavy| heavy.step == *step);
+                let weight = found.map_or(0.0, |heavy| heavy.weight);
+                let command = options.again(Some(*grade), None);
+                text += &format!("{}\n", heavy::how_to_allow(step, weight, &command));
+                continue;
+            }
+            Some(End::NotRun(NotRun::FoundOut(grade, weight))) => {
+                let command = options.again(Some(*grade), None);
+                let how = heavy::how_to_allow(step, *weight as f64, &command);
+                text += &format!("{how}\n");
                 continue;
             }
             _ => continue,
@@ -313,11 +358,11 @@ fn failures(
         let message = own.map_or_else(|| problem.to_string(), str::to_owned);
         text += &format!("{}: {}\n", To::Errors.red(step), plain(&message));
         if store.open_log(step).is_ok_and(|log| log.is_some()) {
-            let command = command(&format!("log {step}"), folder);
+            let command = command(&format!("log {step}"), &options.folder);
             text += &format!("Everything it printed: {command}\n");
         }
         if let Some(End::Over(_, went)) = report.ends.get(*step) {
-            text += &format!("{}\n", more(step, went.over, folder));
+            text += &format!("{}\n", more(step, went.over, options));
         }
         text.push('\n');
     }
@@ -325,7 +370,7 @@ fn failures(
 }
 
 /// Such as "it was stopped after 10 min today at 14:02, and nothing changed since."
-fn before(over: Over, then: SystemTime) -> String {
+fn before((over, then): (Over, SystemTime)) -> String {
     let then = show::when(then).replacen(' ', " at ", 1);
     let how = match over {
         Over::Time(limit) => format!("after {}", time_in_words(limit.most)),
@@ -337,7 +382,7 @@ fn before(over: Over, then: SystemTime) -> String {
 }
 
 /// How a step can get more than this limit.
-fn more(step: &str, over: Over, folder: &Path) -> String {
+fn more(step: &str, over: Over, options: &Options) -> String {
     let start = "To give it more:";
     if over.set_by() == SetBy::Project {
         return format!("{start} change `limits` of `{step}` in cakrawala.toml");
@@ -356,7 +401,7 @@ fn more(step: &str, over: Over, folder: &Path) -> String {
         Over::Memory(limit) => format!("memory={}", size_in_words(limit.most.saturating_mul(2))),
         Over::Disk(limit) => format!("disk={}", size_in_words(limit.most.saturating_mul(2))),
     };
-    let command = command(&format!("run --limit {}", limit.replace(' ', "")), folder);
+    let command = options.again(None, Some(&limit.replace(' ', "")));
     format!("{start} {}", To::Errors.yellow(command))
 }
 
