@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use crate::hide::Secrets;
+use crate::program;
+
 /// How far one step is, as far as anyone can tell.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Progress {
@@ -338,6 +341,8 @@ struct Log {
     last: Option<String>,
     /// How many lines came after the last count.
     since: usize,
+    /// What the last line must not show.
+    secrets: Secrets,
 }
 
 impl Log {
@@ -349,6 +354,7 @@ impl Log {
             rest: Vec::new(),
             last: None,
             since: 0,
+            secrets: program::secrets(),
         }
     }
 
@@ -393,7 +399,10 @@ impl Log {
     }
 
     fn line(&mut self, line: &str, is_whole: bool, is_count: &mut dyn FnMut(&str) -> bool) {
-        let line = without_colours(line);
+        let mut line = without_colours(line);
+        if !self.secrets.is_empty() {
+            line = self.secrets.hide(&line);
+        }
         let line: String = line.trim().chars().take(LONGEST).collect();
         if line.is_empty() {
             return;
@@ -965,6 +974,17 @@ mod tests {
             self.log.look(heard).expect("read");
             lines
         }
+    }
+
+    /// Also if the line is too long to show all of it.
+    #[test]
+    fn the_last_line_has_no_password() {
+        let mut printing = Printing::new();
+        printing.log.secrets = Secrets::in_addresses([b"http://sari:decoy@proxy".to_vec()]);
+        let start = "x".repeat(LONGEST - "http://sari:dec".len());
+        printing.print(&format!("{start}http://sari:decoy@proxy\n"));
+        let last = printing.log.last.expect("a line");
+        assert_eq!(last, format!("{start}***"));
     }
 
     #[test]

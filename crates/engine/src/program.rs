@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 use std::sync::{Mutex, OnceLock, PoisonError};
@@ -13,7 +13,7 @@ use std::time::Duration;
 use process_wrap::std::{ChildWrapper, CommandWrap};
 
 use crate::budget::Budget;
-use crate::hide;
+use crate::hide::Secrets;
 use crate::minder::Group;
 use crate::progress::{Eyes, Watch};
 use crate::run::Failure;
@@ -43,7 +43,7 @@ const ENVIRONMENT: &[&str] = &[
     "VIRTUAL_ENV",
     "JAVA_HOME",
     // To reach the network from inside a company. A proxy address can hold a
-    // password, but without it no step could download anything there.
+    // password, but without it no step could download anything there. See `PROXY`.
     "HTTP_PROXY",
     "HTTPS_PROXY",
     "NO_PROXY",
@@ -75,8 +75,16 @@ const ENVIRONMENT: &[&str] = &[
     "PROCESSOR_ARCHITECTURE",
 ];
 
-/// Those of them that can hold a password.
-const WITH_PASSWORD: &[&str] = &["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"];
+/// Those of them that are of no use without the network. All but the last two can hold
+/// a password.
+const PROXY: &[&str] = &[
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "NO_PROXY",
+    "no_proxy",
+];
 
 /// Folders with programs.
 pub(crate) const SEARCHED: &str = "PATH";
@@ -97,10 +105,14 @@ pub struct Program<'a> {
     pub folder: &'a Path,
     /// Added to `ENVIRONMENT`.
     pub environment: &'a [(&'a str, OsString)],
+    /// Whether it can reach the network, so that it needs `PROXY`.
+    pub has_network: bool,
     pub stdin: Option<&'a Path>,
     /// Where to keep what it prints. Otherwise that goes to the log too.
     pub stdout: Option<&'a Path>,
-    /// What is in the same folder counts as written by the program.
+    /// What is in the same folder counts as written by the program. While it runs, and
+    /// if we are killed then until the user clears the project, this has everything that
+    /// it printed, also a password. `clean` changes that.
     pub log: &'a Path,
     /// Where to say how far it is.
     pub watched: Option<Watched<'a>>,
@@ -222,7 +234,7 @@ impl Program<'_> {
             Err(failure) => Err(failure),
             Ok(status) if status.success() => Ok(()),
             Ok(status) => {
-                let lines = last_lines(self.log).unwrap_or_default();
+                let lines = last_lines(self.log, &secrets()).unwrap_or_default();
                 Err(Failure::new(format!("it failed ({status}){lines}")))
             }
         }
@@ -248,6 +260,7 @@ impl Program<'_> {
         };
         let environment = ENVIRONMENT
             .iter()
+            .filter(|name| self.has_network || !PROXY.contains(name))
             .filter_map(|name| Some((name, passed_on(name)?)));
         let mut command = CommandWrap::with_new(self.path, |command| {
             command
@@ -272,13 +285,31 @@ impl Program<'_> {
     }
 }
 
-/// What a program said, without the passwords that it got from us.
+/// The passwords that programs get from us. Usually there are none.
+pub(crate) fn secrets() -> Secrets {
+    let values = PROXY.iter().filter_map(|name| passed_on(name));
+    Secrets::in_addresses(values.map(OsString::into_encoded_bytes))
+}
+
+/// What a program said, without those passwords.
 pub(crate) fn without_passwords(text: &str) -> String {
-    let values = WITH_PASSWORD
-        .iter()
-        .filter_map(|name| passed_on(name))
-        .map(|value| value.to_string_lossy().into_owned());
-    hide::without(text, &values.collect::<Vec<_>>())
+    secrets().hide(text)
+}
+
+/// Takes them out of a log, before it is kept. The program has ended.
+pub(crate) fn clean(log: &Path) -> io::Result<()> {
+    let secrets = secrets();
+    if secrets.is_empty() {
+        return Ok(());
+    }
+    let folder = log.parent().ok_or(io::ErrorKind::NotFound)?;
+    let clean = tempfile::NamedTempFile::new_in(folder)?;
+    let mut to = BufWriter::new(&clean);
+    secrets.copy(&mut File::open(log)?, &mut to)?;
+    to.flush()?;
+    drop(to);
+    clean.persist(log)?;
+    Ok(())
 }
 
 /// The user's own value of a variable, if it has one.
@@ -318,21 +349,31 @@ fn wait(
 
 /// The end of what a program printed.
 pub fn last_words(log: &Path) -> io::Result<String> {
-    let mut file = File::open(log)?;
-    let length = file.metadata()?.len();
-    file.seek(SeekFrom::Start(length.saturating_sub(LOG_BYTES)))?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    Ok(String::from_utf8_lossy(&end_of(log)?.0).into_owned())
 }
 
-/// The same for an error message.
-fn last_lines(log: &Path) -> io::Result<String> {
-    let text = last_words(log)?;
+/// Also says whether anything came before it.
+fn end_of(log: &Path) -> io::Result<(Vec<u8>, bool)> {
+    let mut file = File::open(log)?;
+    let start = file.metadata()?.len().saturating_sub(LOG_BYTES);
+    file.seek(SeekFrom::Start(start))?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok((bytes, start > 0))
+}
+
+/// The same for an error message, without the passwords that the program got from us.
+fn last_lines(log: &Path, secrets: &Secrets) -> io::Result<String> {
+    let (bytes, is_cut) = end_of(log)?;
     // The first word can be the rest of a password, which nobody would recognise.
-    let is_cut = File::open(log)?.metadata()?.len() > LOG_BYTES;
-    let start = text.find(char::is_whitespace).filter(|_| is_cut);
-    let lines: Vec<String> = text[start.unwrap_or(0)..]
+    let start = match bytes.iter().position(u8::is_ascii_whitespace) {
+        _ if !is_cut => 0,
+        Some(end) => end,
+        None if secrets.is_empty() => 0,
+        None => bytes.len(),
+    };
+    let text = secrets.hide_bytes(&bytes[start..]);
+    let lines: Vec<String> = String::from_utf8_lossy(&text)
         .lines()
         .map(|line| line.chars().filter(|c| !c.is_control()).collect::<String>())
         .filter(|line| !line.trim().is_empty())
@@ -354,12 +395,19 @@ mod tests {
         let rest = "x".repeat(LOG_BYTES as usize - "decoy@proxy ".len() - end.len());
         let text = format!("http://sari:decoy@proxy {rest}{end}");
         std::fs::write(&log, &text).expect("write");
+        let secrets = Secrets::in_addresses([b"http://sari:decoy@proxy".to_vec()]);
         assert_eq!(
-            last_lines(&log).expect("read"),
+            last_lines(&log, &secrets).expect("read"),
             format!("\n   {rest}\n  it failed")
         );
         // All of it is there.
         std::fs::write(&log, "one word\n").expect("write");
-        assert_eq!(last_lines(&log).expect("read"), "\n  one word");
+        assert_eq!(last_lines(&log, &secrets).expect("read"), "\n  one word");
+        // There is no other word. Without a password, that does no harm.
+        let rest = "x".repeat(LOG_BYTES as usize - "decoy@proxy".len());
+        std::fs::write(&log, format!("http://sari:decoy@proxy{rest}")).expect("write");
+        assert_eq!(last_lines(&log, &secrets).expect("read"), "");
+        let none = Secrets::in_addresses([]);
+        assert!(last_lines(&log, &none).expect("read").ends_with(&rest));
     }
 }

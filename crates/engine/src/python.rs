@@ -278,6 +278,7 @@ fn uv(
         arguments: &all,
         folder,
         environment: &environment,
+        has_network: true,
         stdin: None,
         stdout: Some(&printed),
         log: &output.path().join("log"),

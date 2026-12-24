@@ -13,6 +13,7 @@ use crate::command::{Command, TABLE_FORMATS, Type};
 use crate::files::{self, Belongs, Look, Tree};
 use crate::limits::Limits;
 use crate::measure::Spent;
+use crate::program;
 use crate::project::{Input, Node, Project};
 use crate::recipe::{self, Data, Key, Recipe};
 use crate::run::{Failure, Format, Given, Job, JobInput, Run, SavedInput, Source, Why, read_value};
@@ -450,6 +451,7 @@ impl Run<'_> {
             }
         }
         drop(all);
+        program::clean(&path)?;
         self.store.keep_log(&self.node.name, &path)
     }
 

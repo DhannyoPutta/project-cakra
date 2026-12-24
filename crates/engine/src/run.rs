@@ -304,7 +304,8 @@ pub fn node(
             let spent = OnceLock::new();
             let ended = run.command(command, given, &saved, &draft, &spent);
             // Without it, everything else still works.
-            let _ = context.store.keep_log(&node.name, &draft.file("log"));
+            let log = draft.file("log");
+            let _ = program::clean(&log).and_then(|()| context.store.keep_log(&node.name, &log));
             let result = ended
                 .and_then(|()| run.nothing_changed())
                 .and_then(|()| Ok(run.save(draft)?));
@@ -757,6 +758,7 @@ impl<'a> Run<'a> {
             arguments: &arguments,
             folder: &self.project.folder,
             environment: &environment,
+            has_network: given.reach.is_none() || command.allow.network,
             stdin: given.stdin.as_deref(),
             stdout: printed.as_deref(),
             log: &draft.file("log"),
@@ -1082,7 +1084,7 @@ fn settle_answer(path: &Path) -> Result<(), String> {
             None => "a lot of empty space".to_owned(),
             Some(line) => match line.split_whitespace().next().and_then(Answer::parse) {
                 Some(answer) => format!("more than the word `{answer}`"),
-                None => format!("`{}`", visible(line)),
+                None => format!("`{}`", visible(&program::without_passwords(line))),
             },
         };
         format!("a choice has to answer `yes` or `no`, and this gave {gave}")
