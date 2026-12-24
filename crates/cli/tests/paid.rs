@@ -752,8 +752,9 @@ impl Engine for Together<'_> {
 fn queries_that_run_together_pay_too() {
     let (address, _) = serve(|_| "ETag: \"1\"\r\n".to_owned());
     let first = script(
-        "echo n\nseq 1 3000000\n",
-        "'n'\n(1..3000000) -join \"`n\"\n",
+        "echo n\nseq 1 300000\n",
+        // Every line has to end in the same way, or DuckDB does not take it for a table.
+        "[Console]::Write(\"n`n\" + [string]::Join(\"`n\", [Linq.Enumerable]::Range(1, 300000)) + \"`n\")\n",
     );
     let demo = Demo::new(
         &format!(
@@ -777,7 +778,8 @@ fn queries_that_run_together_pay_too() {
         });
         asked.run().expect("enough")
     };
-    // Enough for `first`, however slowly it starts.
+    // Enough for `first`: starting PowerShell alone takes a fifth of it. But `x` alone needs six
+    // times as much.
     needs_for_1_gb(&demo, Duration::from_secs(100));
     let wallet = filled(&demo, 20_000_000, HOUR);
     let refused = run(&wallet);
