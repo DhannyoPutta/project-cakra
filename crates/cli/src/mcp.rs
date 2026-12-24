@@ -4,6 +4,7 @@
 //! Standard output belongs to the protocol, so nothing here may print there.
 
 mod answer;
+mod propose;
 mod results;
 mod tools;
 

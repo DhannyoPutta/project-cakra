@@ -258,6 +258,12 @@ impl From<bool> for Json {
     }
 }
 
+impl From<u64> for Json {
+    fn from(number: u64) -> Self {
+        Self::Value(number.into())
+    }
+}
+
 impl From<usize> for Json {
     fn from(value: usize) -> Self {
         Self::Number(value)

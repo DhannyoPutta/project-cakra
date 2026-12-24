@@ -1,0 +1,109 @@
+//! What `propose` answers. It has no values from the data: the user sees those.
+
+use std::sync::Arc;
+
+use cakrawala_engine::agent::{Agent, Asking, NoProposal};
+use cakrawala_engine::project::command;
+use cakrawala_engine::proposal::compare::Compared;
+use cakrawala_engine::proposal::{End, NotCompared, OtherColumns};
+
+use super::answer::{Json, Map, said, text};
+use super::tools::{Answered, Arguments, needs, open, own_project, problem};
+use crate::preflight::price;
+
+pub(super) fn propose(agent: &Arc<Agent>, asking: &Asking, mut arguments: Arguments) -> Answered {
+    let name = arguments.needed("branch")?;
+    let why = arguments.needed("why")?;
+    arguments.end("propose")?;
+    let own = own_project(asking)?;
+    let branch = open(asking, &name)?;
+    let proposal = asking.propose(&own, &branch, &why);
+    let proposal = proposal.map_err(|why| refused(&name, why))?;
+    let (before, now) = proposal.prices();
+    let results = proposal.results();
+    let ends: Vec<Json> = results.ends.iter().map(|end| one(end).into()).collect();
+    let columns: Vec<Json> = results.columns.iter().map(columns).collect();
+    let next = command(&format!("proposal {name}"), agent.folder());
+    Ok(Map::new()
+        .with("proposal", said(&name))
+        .with("project", said(price(before)))
+        .with("with_this", said(price(now)))
+        .with_list("results", ends)
+        .with_list("other_columns", columns)
+        .with("next", said(format!("ask the user to run: {next}"))))
+}
+
+fn refused(branch: &str, why: NoProposal) -> Map {
+    match why {
+        NoProposal::NeedsUser(all) => Map::new()
+            .with("refused", said("needs the user"))
+            .with_list("needs_user", needs(&all)),
+        NoProposal::NoChange => problem(
+            format!("`{branch}` has the same steps as the project"),
+            "change something in the branch first",
+        ),
+        NoProposal::UserChanged { step, file } => problem(
+            format!(
+                "the user changed `{file}` after `{branch}` began, and you changed it for {step} too"
+            ),
+            "start a new branch from their version, and do your change again there",
+        ),
+        NoProposal::Because(why) => problem(why, "repair that, then propose again"),
+    }
+}
+
+fn one(end: &End) -> Map {
+    let name = match &end.output {
+        Some(output) => format!("{}.{output}", end.step),
+        None => end.step.clone(),
+    };
+    let map = Map::new().with("step", said(name));
+    let compared = match &end.found {
+        Ok(compared) => compared,
+        Err(why) => return map.with("not_compared", said(not_compared(why))),
+    };
+    match compared {
+        Compared::Same(rows) => map.with("same", true).with_some("rows", *rows),
+        Compared::Table(table) => map
+            .with("rows", table.rows.now)
+            .with("rows_before", table.rows.before)
+            .with("same_rows", table.rows.same)
+            .with_list(
+                "no_longer_gives",
+                table.columns_gone.iter().map(|it| text(it)).collect(),
+            )
+            .with_list(
+                "gives_too",
+                table.columns_new.iter().map(|it| text(it)).collect(),
+            ),
+        Compared::Files(files) => map
+            .with("files", files.now)
+            .with("files_before", files.before)
+            .with("same_files", files.same),
+        Compared::Other => map.with("same", false),
+        Compared::OtherKind => map.with("not_compared", said("it gives another kind of result")),
+    }
+}
+
+fn not_compared(why: &NotCompared) -> String {
+    match why {
+        NotCompared::New => "the project does not have this step".to_owned(),
+        NotCompared::NoResult => {
+            "the project has no result of it for its files as they are now; only the user can run that".to_owned()
+        }
+        NotCompared::NotRun => "it did not run in the branch; run it, then propose again".to_owned(),
+        NotCompared::Varies(step) => format!("{step} gives something else in every run"),
+        NotCompared::YouChanged(step) => format!("the user changed {step} after the branch began"),
+        // The reason can repeat a value, so only the user sees it.
+        NotCompared::Failed(_) => "comparing it failed; the user sees why".to_owned(),
+    }
+}
+
+fn columns(other: &OtherColumns) -> Json {
+    let names = |names: &[String]| names.iter().map(|name| text(name)).collect::<Vec<_>>();
+    Map::new()
+        .with("step", said(&other.step))
+        .with_list("no_longer_gives", names(&other.gone))
+        .with_list("gives_too", names(&other.new))
+        .into()
+}

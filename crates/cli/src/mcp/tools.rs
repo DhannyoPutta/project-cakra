@@ -19,6 +19,7 @@ use cakrawala_engine::wallet::Refused;
 use serde_json::{Map as Object, Value, json};
 
 use super::answer::{Answer, Json, Map, said, text};
+use super::propose;
 use super::results::{self, why_not};
 use crate::preflight::{grade, says_nothing};
 use crate::show::{number, size};
@@ -42,8 +43,8 @@ pub(super) const MOST_WAIT: u64 = 45;
 /// What an agent program hears about all of them.
 pub const ABOUT: &str = "\
 Cakrawala runs the steps of a data project and says how heavy each one is before it runs. \
-Work in a branch: `start_branch`, change files with `write_file`, `preflight`, then `run`. The \
-project itself only changes when the user takes your branch over.
+Work in a branch: `start_branch`, change files with `write_file`, `preflight`, `run`, and at the \
+end `propose`. The project itself only changes when the user takes your proposal.
 Every question takes a little time from a wallet that only the user can fill, and a run \
 takes the data it goes through and the time of its steps. Only `get_run` is free. A step is \
 light, medium, heavy or extreme by the data it goes through. `more` says how many entries \
@@ -162,6 +163,19 @@ pub fn all(rows: bool) -> Vec<Tool> {
             only_reads: true,
             replaces: false,
         },
+        Tool {
+            name: "propose",
+            description: "Hands your branch to the user, who takes it or not. Copies it as it \
+                is now and compares its results with those of the project, so run the branch \
+                first. Runs nothing. An earlier proposal of the same branch is replaced.",
+            takes: json!({
+                "branch": text("The name of the branch"),
+                "why": text("One or two sentences for the user: what you did, and what can be different"),
+            }),
+            needs: &["branch", "why"],
+            only_reads: false,
+            replaces: true,
+        },
     ];
     all.retain(|tool| rows || tool.name != "read_rows");
     all
@@ -194,12 +208,15 @@ pub fn call(
         "write_file" => write_file,
         "preflight" => preflight,
         "read_rows" => results::read_rows,
+        "propose" => propose::propose,
         _ => return None,
     };
     let answer = tool(agent, &asking, Arguments(arguments));
     Some(match asking.ended() {
         // Whatever was found out is not complete, but a branch or a file is there.
-        Some(refused) if answer.is_err() || !["start_branch", "write_file"].contains(&name) => {
+        Some(refused)
+            if answer.is_err() || !["start_branch", "write_file", "propose"].contains(&name) =>
+        {
             no_wallet(agent, &refused)
         }
         _ => split(answer),

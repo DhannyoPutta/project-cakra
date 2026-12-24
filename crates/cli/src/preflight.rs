@@ -13,6 +13,7 @@ use cakrawala_engine::duck::Duck;
 use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::preflight::{self, Before, Lessons, Now, Preflight, TooMuch, Unknown, What};
 use cakrawala_engine::project::{Kind, Node, Project, command};
+use cakrawala_engine::proposal::Price;
 use cakrawala_engine::recipe::{self, Data};
 use cakrawala_engine::status;
 use cakrawala_engine::store::Store;
@@ -123,10 +124,14 @@ pub fn on_one_line(found: &Preflight<'_>) -> String {
 
 /// Such as **Heavy** `O(n²)`.
 fn headline(load: &Load<'_>, to: To) -> String {
-    let overall = load.overall();
     if says_nothing(load) {
         return to.yellow("Not known yet").bold().to_string();
     }
+    format!("{} {}", big(load.overall(), to), tag(load.growth(), to))
+}
+
+/// Such as **Heavy**, for the start of a line.
+fn big(overall: Axis, to: To) -> String {
     let (at_least, first) = match overall.complete {
         true => (String::new(), true),
         false => (format!("{} ", to.yellow("At least")), false),
@@ -136,7 +141,33 @@ fn headline(load: &Load<'_>, to: To) -> String {
         first.make_ascii_uppercase();
     }
     let grade = colour_of(overall.grade)(to, grade).bold();
-    format!("{at_least}{grade} {}", tag(load.growth(), to))
+    format!("{at_least}{grade}")
+}
+
+/// The same for a proposal, with or without its growth.
+pub fn grade_of(price: &Price, has_growth: bool, to: To) -> String {
+    let (grade, complete) = (price.grade, price.complete);
+    let is_known = |step: &Option<(f64, bool)>| step.is_some();
+    if !complete && grade == Grade::Light && !price.steps.values().any(is_known) {
+        return to.yellow("Not known yet").bold().to_string();
+    }
+    let grade = big(Axis { grade, complete }, to);
+    match has_growth {
+        true => format!("{grade} {}", tag(price.growth, to)),
+        false => grade,
+    }
+}
+
+/// The same without colours, such as `at least heavy, O(n²), 131 GB`.
+pub fn price(price: &Price) -> String {
+    let (grade, complete) = (price.grade, price.complete);
+    let growth = price.growth.map(|growth| format!("{growth}, "));
+    let grade = self::grade(Axis { grade, complete });
+    format!(
+        "{grade}, {}{}",
+        growth.unwrap_or_default(),
+        size(price.weight)
+    )
 }
 
 /// Whether nobody knows anything about these steps that would make a grade.

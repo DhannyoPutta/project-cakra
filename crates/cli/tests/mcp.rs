@@ -28,7 +28,7 @@ use common::{
 };
 use serde_json::{Value, json};
 
-const TOOLS: [&str; 7] = [
+const TOOLS: [&str; 8] = [
     "look",
     "start_branch",
     "write_file",
@@ -36,6 +36,7 @@ const TOOLS: [&str; 7] = [
     "run",
     "get_run",
     "read_rows",
+    "propose",
 ];
 
 /// A whole session, once with each version of the protocol.
@@ -51,8 +52,8 @@ fn session(version: &'static str) {
     assert_eq!(names, TOOLS);
     for tool in tools {
         assert_eq!(tool["inputSchema"]["additionalProperties"], false);
-        let changes =
-            ["start_branch", "write_file", "run", "get_run"].contains(&text(&tool["name"]));
+        let changes = ["start_branch", "write_file", "run", "get_run", "propose"]
+            .contains(&text(&tool["name"]));
         assert_eq!(tool["annotations"]["readOnlyHint"], !changes);
     }
 
@@ -907,11 +908,13 @@ fn the_server_has_no_way_to_say_yes() {
         "src/mcp/tools.rs",
         "src/mcp/results.rs",
         "src/mcp/answer.rs",
+        "src/mcp/propose.rs",
     ];
     let behind = [
         "../engine/src/agent.rs",
         "../engine/src/agent/runs.rs",
         "../engine/src/agent/rows.rs",
+        "../engine/src/agent/propose.rs",
     ];
     let is_code = |line: &&str| !line.trim_start().starts_with("//");
     let code = |file: &str| {
@@ -931,6 +934,8 @@ fn the_server_has_no_way_to_say_yes() {
             "::fill",
             "::close",
             "::allow",
+            "Merged",
+            ".take(own",
             "println!",
         ] {
             assert!(!code.contains(word), "{file} has {word}");
