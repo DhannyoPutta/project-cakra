@@ -166,7 +166,9 @@ impl Approvals {
     pub fn news_of_branch(&self, own: &Project, branch: &Project) -> io::Result<Vec<Want>> {
         let mut allowed = allowed(&self.known(&branch.folder)?.unwrap_or_default());
         // Whether there is a sandbox says nothing about these.
-        for want in question(own, true, true)?.wants {
+        let known = question(own, true, true)?.wants.into_iter();
+        // What a program may read is no yes to data, which shows its rows to an agent.
+        for want in known.filter(|want| want.kind != Way::Program) {
             allowed.extend(want.asked());
         }
         let mut news = question(branch, true, true)?.wants;

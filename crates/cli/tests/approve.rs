@@ -397,3 +397,29 @@ fn no_change_of_a_file_is_silent() {
     let (shown, _) = screen(&demo, FASTER, "n\n");
     contains(&shown, "\n  mark\n  + an empty file\n");
 }
+
+/// The program was read before the yes, but rows of a data node go to whoever asks.
+#[test]
+fn a_hidden_file_of_a_program_is_another_question_as_data() {
+    let step = script("wc -l .secret.csv", "(Get-Content .secret.csv).Count");
+    let nodes = format!(
+        "[nodes.x]\nrun = [{}]\nuses = [\".secret.csv\"]\ngives = \"txt\"\n",
+        step.run
+    );
+    let demo = Demo::new(&nodes, &[step.file, (".secret.csv", "a\n1\n")]);
+    common::approve(&demo);
+    let project = project::load(demo.folder.path()).expect("valid");
+    let data = Data::look(&project, &demo.store, &duck(), &approved(), &KEEP_GOING);
+    let branch = Branch::create(&project, &data, &demo.store, "faster").expect("a branch");
+    asks_nothing(&demo, FASTER);
+    let data = "[nodes.d]\ndata = \".secret.csv\"\n\n[nodes.x]";
+    edit(&branch, "cakrawala.toml", "[nodes.x]", data);
+    let (shown, is_done) = screen(&demo, FASTER, "y\n");
+    assert!(is_done);
+    contains(&shown, "\n  d  read ");
+    contains(
+        &shown,
+        "/.secret.csv  a hidden file, which can hold passwords\n",
+    );
+    asks_nothing(&demo, FASTER);
+}
