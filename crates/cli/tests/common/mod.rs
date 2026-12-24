@@ -25,6 +25,8 @@ use cakrawala_engine::run::{self, Context, Engine, Failure, Job, Used};
 use cakrawala_engine::store::{Saved, Store};
 
 pub const PROGRAM: &str = env!("CARGO_BIN_EXE_cakrawala");
+/// In the settings of the user, so that an extreme step starts.
+pub const NEVER_ASK: &str = "ask_from = \"never\"\n";
 pub static KEEP_GOING: AtomicBool = AtomicBool::new(false);
 
 /// Where all tests together keep the packages that they download, so nobody's own uv
@@ -149,6 +151,11 @@ impl Demo {
         std::fs::write(path, content).expect("write");
     }
 
+    /// Writes the user's own settings.
+    pub fn set(&self, settings: &str) {
+        std::fs::write(self.home.path().join("settings.toml"), settings).expect("write");
+    }
+
     pub fn run(&self, engine: &dyn Engine) -> Result<Saved, Problem> {
         run_project(self.folder.path(), &self.store, engine)
     }
@@ -207,6 +214,59 @@ pub fn command(demo: &Demo, arguments: &[&str], approved: bool) -> Command {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     command
+}
+
+/// Runs the real program in a terminal, and answers each question once the screen shows it.
+/// As an answer, `\u{3}` is Ctrl-C. Gives the exit code and the screen without colours.
+#[cfg(unix)]
+pub fn in_a_terminal(
+    demo: &Demo,
+    arguments: &[&str],
+    answers: &[(&str, &str)],
+) -> (Option<i32>, String) {
+    use std::io::Read;
+
+    use nix::sys::signal::{Signal, kill};
+    use nix::unistd::Pid;
+
+    let pair = nix::pty::openpty(None, None).expect("a terminal");
+    let mut child = command(demo, arguments, true)
+        .env("TERM", "xterm-256color")
+        .env_remove("NO_COLOR")
+        .stdin(pair.slave.try_clone().expect("clone"))
+        .stdout(Stdio::null())
+        .stderr(pair.slave)
+        .spawn()
+        .expect("start");
+    let mut terminal = std::fs::File::from(pair.master);
+    let mut screen = Vec::new();
+    let mut answers = answers.iter();
+    let mut next = answers.next();
+    let mut seen = 0;
+    let mut piece = [0; 4096];
+    // At the end there is nobody on the other side, which is an error on Linux.
+    while let Ok(length @ 1..) = terminal.read(&mut piece) {
+        screen.extend(&piece[..length]);
+        let Some((question, answer)) = next else {
+            continue;
+        };
+        if !String::from_utf8_lossy(&screen[seen..]).contains(question) {
+            continue;
+        }
+        seen = screen.len();
+        next = answers.next();
+        if *answer == "\u{3}" {
+            let id = Pid::from_raw(child.id().try_into().expect("a process"));
+            kill(id, Signal::SIGINT).expect("interrupt");
+        } else {
+            terminal.write_all(answer.as_bytes()).expect("answer");
+        }
+    }
+    let code = child.wait().expect("wait").code();
+    let screen = String::from_utf8_lossy(&screen).replace("\r\n", "\n");
+    let screen = console::strip_ansi_codes(&screen).into_owned();
+    assert!(next.is_none(), "it never asked {next:?}: {screen}");
+    (code, screen)
 }
 
 /// Without the times, which are different each time.

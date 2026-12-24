@@ -10,6 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 use cakrawala_engine::approval::visible;
 use cakrawala_engine::choice::Said;
 use cakrawala_engine::command::Type;
+use cakrawala_engine::complexity::Grade;
 use cakrawala_engine::database::limits::size_in_words;
 use cakrawala_engine::duck::Duck;
 use cakrawala_engine::export::{Exported, export};
@@ -20,8 +21,11 @@ use cakrawala_engine::limits::{Over, SetBy, time_in_words};
 use cakrawala_engine::programs::Checked;
 use cakrawala_engine::project::{self, Given, Kind, Project, Replaced, command};
 use cakrawala_engine::run::Context;
+use cakrawala_engine::settings;
+use cakrawala_engine::status;
 use cakrawala_engine::store::{Draft, Store};
 
+use crate::heavy::{self, Heavy};
 use crate::preflight;
 use crate::progress::{self, Progress};
 use crate::show::{self, To, plain};
@@ -31,6 +35,8 @@ use crate::{ask, connect, engine, own_program, use_logins};
 const INTERRUPTED: u8 = 130;
 
 static STOP: AtomicBool = AtomicBool::new(false);
+/// Whether we wait for the user, who can also answer with Ctrl-C.
+static ASKING: AtomicBool = AtomicBool::new(false);
 
 #[derive(clap::Args)]
 pub struct Options {
@@ -47,6 +53,14 @@ pub struct Options {
     /// Without this, your settings.toml says it
     #[arg(long = "limit", value_name = "WHAT=MOST")]
     limits: Vec<String>,
+    /// Do not ask about steps up to this grade: medium, heavy or extreme. Allows no
+    /// project that you have not approved
+    #[arg(long, value_name = "GRADE", value_parser = grade)]
+    allow: Option<Grade>,
+}
+
+fn grade(text: &str) -> Result<Grade, String> {
+    settings::grade(text).ok_or_else(|| "must be light, medium, heavy or extreme".to_owned())
 }
 
 /// One `--out`.
@@ -98,6 +112,9 @@ fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
             .set_limit(limit)
             .map_err(|message| format!("`--limit {limit}`: {message}"))?;
     }
+    if let Some(grade) = options.allow {
+        settings.allow(grade);
+    }
     let mut replaced = Replaced::new();
     let mut pipe = None;
     for input in &options.inputs {
@@ -148,8 +165,9 @@ fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
     }
     // Before this, an interruption can simply end everything.
     ctrlc::set_handler(|| {
-        // The second time, whoever pressed it does not want to wait.
-        if STOP.swap(true, Ordering::Relaxed) {
+        // The second time, whoever pressed it does not want to wait. And while a question
+        // is open, nothing runs.
+        if STOP.swap(true, Ordering::Relaxed) || ASKING.load(Ordering::Relaxed) {
             std::process::exit(INTERRUPTED.into());
         }
     })
@@ -166,9 +184,35 @@ fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
     eprint!("{title}");
     let clock = Instant::now();
     let data = progress::look(&project, store, &engine, &approved, &STOP, Some(&title));
-    let grade = preflight::on_one_line(&project, &approved, &data, store, &ledger, &engine, &STOP);
-    eprintln!("{grade}\n");
-    let plan = Plan::new(&project, &data, &targets);
+    let found = preflight::before_a_run(&project, &approved, &data, store, &ledger, &engine, &STOP);
+    let unusable = |error: io::Error| format!("could not use the saved results: {error}");
+    let found = found.map_err(unusable)?;
+    eprintln!("{}\n", preflight::on_one_line(&found));
+    let mut plan = Plan::new(&project, &data, &targets);
+    let mut heavy = Vec::new();
+    // How long the user thought about it.
+    let mut asked = Duration::ZERO;
+    if let Some(from) = settings.ask_from {
+        let standings = status::all(&project, &data, store, &ledger);
+        let standings = standings.map_err(unusable)?;
+        let (steps, rest) = heavy::find(&project, &found, &standings, &plan, from);
+        if !steps.is_empty() && !STOP.load(Ordering::Relaxed) {
+            if !(pipe.is_none() && ask::can_answer()) {
+                heavy::hold(&mut plan, &steps, NotRun::NobodyHere);
+            } else {
+                eprint!("{}", heavy::question(&steps, rest.as_deref()));
+                let since = Instant::now();
+                ASKING.store(true, Ordering::Relaxed);
+                let is_yes = ask::yes();
+                ASKING.store(false, Ordering::Relaxed);
+                asked = since.elapsed();
+                if !is_yes {
+                    heavy::hold(&mut plan, &steps, NotRun::SaidNo);
+                }
+            }
+        }
+        heavy = steps;
+    }
     let context = Context {
         project: &Checked::of_project(&project)?,
         data: &data,
@@ -182,8 +226,8 @@ fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
     let report = flow::run(&context, &plan, &mut ledger, |event| progress.tell(&event));
 
     let steps: Vec<&str> = plan.steps().collect();
-    let failed = failures(&steps, &report, store, folder);
-    let summary = progress::summary(&report.ends, &steps, clock.elapsed());
+    let failed = failures(&steps, &report, &heavy, store, folder);
+    let summary = progress::summary(&report.ends, &steps, clock.elapsed().saturating_sub(asked));
     eprintln!("\n{failed}{summary}");
     if let Some(reason) = &report.not_recorded {
         eprintln!("The ledger could not be written, so `cakrawala why` knows less: {reason}");
@@ -237,7 +281,13 @@ fn split<'a>(text: &'a str, option: &str) -> Result<(&'a str, Option<PathBuf>), 
 }
 
 /// What failed and why, each with a line about where to read more.
-fn failures(steps: &[&str], report: &Report, store: &Store, folder: &Path) -> String {
+fn failures(
+    steps: &[&str],
+    report: &Report,
+    heavy: &[Heavy],
+    store: &Store,
+    folder: &Path,
+) -> String {
     let mut text = String::new();
     for step in steps {
         let problem = match report.ends.get(*step) {
@@ -246,6 +296,12 @@ fn failures(steps: &[&str], report: &Report, store: &Store, folder: &Path) -> St
             Some(End::NotRun(NotRun::OverAgain(over, then))) => {
                 let (limit, more) = (before(*over, *then), more(step, *over, folder));
                 text += &format!("{}: {limit}\n{more}\n\n", To::Errors.yellow(step));
+                continue;
+            }
+            Some(End::NotRun(NotRun::NobodyHere(_))) => {
+                if let Some(how) = heavy::how_to_allow(heavy, step, folder) {
+                    text += &format!("{how}\n");
+                }
                 continue;
             }
             _ => continue,

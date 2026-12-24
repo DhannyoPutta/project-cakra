@@ -15,8 +15,8 @@ use cakrawala_engine::recipe::Data;
 use cakrawala_engine::run::{Context, Engine, Failure, Job};
 
 use common::{
-    Demo, ENDLESS, Ended, FREE, KEEP_GOING, Script, approved, assert_no_process, cakrawala, duck,
-    endless, guard, lines, results, script, serve_and_count,
+    Demo, ENDLESS, Ended, FREE, KEEP_GOING, NEVER_ASK, Script, approved,
+    assert_no_process, cakrawala, duck, endless, guard, lines, results, script, serve_and_count,
 };
 
 /// Generous, because the computer can be busy. By hand it is about a second.
@@ -76,6 +76,7 @@ fn an_endless_query_and_an_endless_program_end_and_leave_nothing() {
             ("other.sql", "SELECT 1 AS a"),
         ],
     );
+    demo.set(NEVER_ASK);
     let ended = run(&demo);
     assert_eq!(ended.code, Some(1));
     let lines = lines(&ended.errors);
@@ -153,10 +154,12 @@ fn endless_demo(limits: &str) -> Demo {
          [nodes.y]\ncode = \"y.sql\"\nafter = [\"q\"]\n",
         step.run
     );
-    Demo::new(
+    let demo = Demo::new(
         &nodes,
         &[("q.sql", ENDLESS), ("y.sql", "SELECT 1 AS one"), step.file],
-    )
+    );
+    demo.set(NEVER_ASK);
+    demo
 }
 
 #[test]
@@ -241,16 +244,14 @@ fn a_limit_of_the_project_changes_in_the_project() {
 #[test]
 fn your_own_settings_hold_for_every_project() {
     let demo = endless_demo("");
-    let write =
-        |text: &str| fs::write(demo.home.path().join("settings.toml"), text).expect("write");
-    write("limits = { time = \"1 s\" }\n");
+    demo.set(&format!("{NEVER_ASK}limits = {{ time = \"1 s\" }}\n"));
     let ended = run(&demo);
     assert!(
         ended.errors.contains("your limit of 1 s."),
         "{}",
         ended.errors
     );
-    write("limits = { time = \"1\" }\n");
+    demo.set("limits = { time = \"1\" }\n");
     let ended = cakrawala(&demo, &["run"], "", true);
     assert_eq!(ended.code, Some(1));
     assert!(
@@ -258,7 +259,7 @@ fn your_own_settings_hold_for_every_project() {
         "{}",
         ended.errors
     );
-    write("");
+    demo.set("");
     let ended = cakrawala(&demo, &["run", "--limit", "speed=1"], "", true);
     assert!(
         ended

@@ -1,6 +1,7 @@
 //! `cakrawala preflight`, and the grade at the start of a run.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
@@ -91,26 +92,30 @@ pub fn asks_nobody(project: &Project) -> Result<bool, String> {
     approved.map_err(|error| format!("could not look up whether this project is approved: {error}"))
 }
 
-/// What comes after the name of the project in the first line of a run.
-pub fn on_one_line(
-    project: &Project,
+/// How heavy everything is, just before a run.
+pub fn before_a_run<'a>(
+    project: &'a Project,
     approved: &Approved,
     data: &Data,
     store: &Store,
     ledger: &Ledger,
     engine: &Duck,
     stop: &AtomicBool,
-) -> String {
-    // A run must not fail because of this.
-    let Ok(recipes) = recipe::recipes(project, data, store) else {
-        return String::new();
-    };
+) -> io::Result<Preflight<'a>> {
+    let recipes = recipe::recipes(project, data, store)?;
     let before = Before {
         recipes: &recipes,
         store,
         lessons: Some(Lessons { ledger, data }),
     };
-    let found = preflight::look(project, Some(approved), true, Some(before), engine, stop);
+    let (approved, before) = (Some(approved), Some(before));
+    Ok(preflight::look(
+        project, approved, true, before, engine, stop,
+    ))
+}
+
+/// What comes after the name of the project in the first line of a run.
+pub fn on_one_line(found: &Preflight<'_>) -> String {
     match found.steps.is_empty() {
         true => String::new(),
         false => format!("  {}", headline(&found.load(), To::Errors)),
@@ -138,6 +143,18 @@ fn headline(load: &Load<'_>, to: To) -> String {
 /// Whether nobody knows anything about these steps that would make a grade.
 pub fn says_nothing(load: &Load<'_>) -> bool {
     load.known.is_empty() && load.unknown > 0 && load.overall().grade == Grade::Light
+}
+
+/// Such as **light**, for the middle of a sentence.
+pub fn grade_of_rest(load: &Load<'_>, to: To) -> String {
+    match (says_nothing(load), load.overall()) {
+        (true, _) => to.yellow("not known yet".to_owned()).bold().to_string(),
+        (false, axis) => colour_of(axis.grade)(to, grade(axis)).bold().to_string(),
+    }
+}
+
+pub fn coloured(grade: Grade, to: To) -> StyledObject<String> {
+    colour_of(grade)(to, grade.to_string()).bold()
 }
 
 type Colour = fn(To, String) -> StyledObject<String>;
@@ -597,10 +614,7 @@ fn if_run_now(found: &Preflight<'_>, now: &Now<'_>, left: &Load<'_>) -> Option<S
         [] => vec![TO.green("nothing to do").to_string()],
         runs => {
             let has = if runs.len() == 1 { "has" } else { "have" };
-            let grade = match (says_nothing(left), left.overall()) {
-                (true, _) => TO.yellow("not known yet".to_owned()).bold(),
-                (false, left) => colour_of(left.grade)(TO, grade(left)).bold(),
-            };
+            let grade = grade_of_rest(left, TO);
             vec![format!("{grade}  only {} {has} to run", who(runs, all))]
         }
     };

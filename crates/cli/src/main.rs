@@ -1,6 +1,7 @@
 mod ask;
 mod clear;
 mod connect;
+mod heavy;
 mod mcp;
 mod preflight;
 mod progress;
