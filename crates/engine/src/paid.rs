@@ -18,7 +18,7 @@ use crate::extra::{Beyond, Extra};
 use crate::flow::{self, End, Event, NotRun, Plan, Report};
 use crate::ledger::{Ledger, Outcome};
 use crate::preflight::{self, Before, Lessons, Now, Preflight, Unknown};
-use crate::project::{Kind, Node, Project};
+use crate::project::{Kind, Project};
 use crate::recipe::{self, Data};
 use crate::run::Context;
 use crate::status;
@@ -287,9 +287,6 @@ impl<'a> Payer<'a> {
             stop,
             ..
         } = *context;
-        let is_program = |node: &Node| matches!(node.kind, Kind::Command(_));
-        let mut nodes = project.nodes.iter().filter(|node| plan.has(&node.name));
-        let has_programs = nodes.any(is_program);
         let recipes = recipe::recipes(project, data, store)?;
         let before = Before {
             recipes: &recipes,
@@ -333,9 +330,8 @@ impl<'a> Payer<'a> {
             by_time: by_time.collect(),
         };
         let late = late(project, &found, &now);
-        let is_open = has_programs || !late.is_empty() || !open(&found).is_empty();
         // Without it, a run would measure nothing and not say so.
-        let per_gb = match ledger.computer().filter(|_| is_open) {
+        let per_gb = match ledger.computer().filter(|_| !now.runs.is_empty()) {
             Some(computer) => Some(computer.per_gb()?),
             None => None,
         };
@@ -368,7 +364,7 @@ struct Bill<'p> {
     /// The queries to weigh again when their inputs are there, with the weight that
     /// is known now.
     late: BTreeMap<String, f64>,
-    /// How long this computer needs for 1 GB, if something in the run is open.
+    /// How long this computer needs for 1 GB, if anything runs.
     per_gb: Option<Duration>,
     found: Preflight<'p>,
 }

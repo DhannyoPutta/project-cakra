@@ -1,7 +1,8 @@
 //! What the queries of a paid run pay after its start. Nobody knew the weight of some
 //! when the run was paid, because an input was not there yet. Each of those is weighed
 //! when its inputs are there, and pays before it starts. What a query with an open
-//! weight does beyond it is counted while it runs, see `extra.rs`.
+//! weight does beyond it is counted while it runs, see `extra.rs`. The same is so for one
+//! that does far more than it weighs, see `ROUGH`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,6 +16,15 @@ use crate::preflight::{self, Unknown};
 use crate::project::Project;
 use crate::run::{Counts, Engine, Failure, Job, Step};
 use crate::wallet::{Refused, RunId, Wallet};
+
+/// Weights are rough. 33 ordinary queries on 12 processors took one to six times as long as
+/// their weight says, and one 23 times. So a query keeps its price up to this many times its
+/// weight. What goes further was weighed wrong, for example a join in which every row has
+/// the same key, and pays from there on.
+const ROUGH: f64 = 6.0;
+/// How long DuckDB works before it begins with a query, for example to find out how a text
+/// file is written. This much is free too, on a busy computer.
+const TO_BEGIN: Duration = Duration::from_millis(250);
 
 /// Stands between a paid run and its engine. A run without a wallet has none.
 pub(crate) struct Toll<'a> {
@@ -30,7 +40,7 @@ pub(crate) struct Toll<'a> {
     pub extra: &'a Extra<'a>,
     /// The queries whose weight was open before the run.
     pub open: BTreeSet<String>,
-    /// How long this computer needs for 1 GB, if anything is open.
+    /// How long this computer needs for 1 GB.
     pub per_gb: Option<Duration>,
 }
 
@@ -51,6 +61,16 @@ struct Weighed {
     is_open: bool,
 }
 
+/// What the jobs of one DuckDB did, in bytes like `Amount::weight`.
+#[derive(Default)]
+struct Did {
+    all: f64,
+    /// While one with an open weight ran.
+    open: f64,
+    /// Beyond what was paid before.
+    owed: f64,
+}
+
 impl Toll<'_> {
     /// What was paid for a job when it starts, with the steps inside it.
     fn known(&self, job: &Job) -> Weighed {
@@ -69,8 +89,8 @@ impl Toll<'_> {
         all
     }
 
-    /// Runs jobs that have paid. If the weight of one is open, it pays on the way for
-    /// what it does beyond that. One DuckDB does not tell which of its jobs worked, so
+    /// Runs jobs that have paid. If the weight of one is open or wrong, it pays on the way
+    /// for what it does beyond that. One DuckDB does not tell which of its jobs worked, so
     /// those that run at the same time as an open one count with it.
     fn go(
         &self,
@@ -79,26 +99,32 @@ impl Toll<'_> {
         done: &mut dyn FnMut(usize, Result<(), Failure>),
     ) {
         let known: Vec<Weighed> = jobs.iter().map(|job| self.known(job)).collect();
-        let per_gb = self.per_gb.filter(|_| known.iter().any(|one| one.is_open));
-        let Some(per_gb) = per_gb else {
+        let Some(per_gb) = self.per_gb else {
             return match jobs {
                 [job] => done(0, self.engine.run(job, stop)),
                 jobs => self.engine.run_together(jobs, stop, done),
             };
         };
         let paid: f64 = known.iter().map(|one| one.weight).sum();
-        let so_far = Mutex::new(0.0);
+        let most = ROUGH * paid + preflight::work(TO_BEGIN, per_gb);
+        let so_far = Mutex::new(Did::default());
         let worked = |running: &[usize], more: Duration| {
+            let more = preflight::work(more, per_gb);
             let open = running.iter().find(|job| known[**job].is_open);
-            let Some(step) = open.and_then(|job| jobs[*job].step.as_ref()) else {
-                return;
-            };
             let mut so_far = so_far.lock().unwrap_or_else(PoisonError::into_inner);
-            let before = f64::max(*so_far - paid, 0.0);
-            *so_far += preflight::work(more, per_gb);
-            let now = f64::max(*so_far - paid, 0.0);
+            so_far.all += more;
+            if open.is_some() {
+                so_far.open += more;
+            }
+            let owed = f64::max(so_far.open - paid, so_far.all - most);
+            let owed = owed.max(so_far.owed);
+            let more = owed - so_far.owed;
+            so_far.owed = owed;
             drop(so_far);
-            self.extra.owes_more(step, now - before);
+            let step = open.or(running.first());
+            if let Some(step) = step.and_then(|job| jobs[*job].step.as_ref()) {
+                self.extra.owes_more(step, more);
+            }
         };
         self.engine.run_and_count(jobs, stop, &worked, done);
     }

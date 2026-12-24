@@ -1001,6 +1001,28 @@ fn a_query_on_all_processors_ends_before_the_data_does() {
     assert_uses_up_the_data(&demo, &wallet, "x");
 }
 
+/// Every row fits to every other one, but the key looks like any other. An agent paid
+/// 62 MB for 6.4 billion pairs in this way.
+#[test]
+fn a_query_that_does_far_more_than_it_weighs_pays_for_that() {
+    for (join, key) in [("one key", "a * 0"), ("half", "if(a % 2 = 0, 0, a)")] {
+        let sql = format!(
+            "SELECT count(*) AS n, sum(x.a * y.a % 11) AS s \
+             FROM (SELECT a, {key} AS k FROM t) x JOIN (SELECT a, {key} AS k FROM t) y ON x.k = y.k"
+        );
+        let demo = Demo::new(
+            "[nodes.t]\ndata = \"t.csv\"\n[nodes.x]\ncode = \"x.sql\"\ninputs = [\"t\"]\n",
+            &[("t.csv", &table(200_000)), ("x.sql", &sql)],
+        );
+        needs_for_1_gb(&demo, Duration::from_secs(1));
+        let wallet = filled(&demo, 2_000_000_000, HOUR);
+        let paid = assert_uses_up_the_data(&demo, &wallet, "x");
+        // Nobody knew it before.
+        assert_eq!(paid.price.by_time, [], "{join}");
+        assert!(paid.price.data < 200_000_000, "{join}: {:?}", paid.price);
+    }
+}
+
 /// Otherwise each such run gets a little more than there is.
 #[test]
 fn what_nobody_can_weigh_does_not_start_when_nothing_is_left() {
@@ -1077,8 +1099,8 @@ fn many_short_programs_end_when_they_did_more_than_is_left() {
     assert!(is_stopped(&paid, "x"), "{:?}", paid.report.ends);
 }
 
-/// Here every query takes far longer than its weight says. That is only about those of
-/// which nobody knows the whole weight.
+/// Weights are rough, so a query may take somewhat longer than its weight says. That is
+/// only about those that do far more, and about those of which nobody knows the whole.
 #[test]
 fn a_query_with_a_complete_price_keeps_it() {
     let rows = table(300_000);
@@ -1090,7 +1112,7 @@ fn a_query_with_a_complete_price_keeps_it() {
             ("x.sql", "SELECT * FROM t ORDER BY hash(a)"),
         ],
     );
-    needs_for_1_gb(&demo, Duration::from_millis(10));
+    needs_for_1_gb(&demo, Duration::from_secs(1));
     let wallet = filled(&demo, shown(&demo, &["x"]), HOUR);
     let paid = paid(&demo, &wallet);
     assert_eq!(done(&paid), ["x"]);
