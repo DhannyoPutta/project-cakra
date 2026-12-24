@@ -37,6 +37,14 @@ impl Guard {
         self
     }
 
+    /// Lets them keep one only as long as this folder is there. It must be new and ours. For
+    /// runs on a piece of the data, because a step can keep something about its data.
+    pub fn with_caches_for_now(mut self, folder: PathBuf) -> Self {
+        self.home = None;
+        self.caches = OnceLock::from(Caches::for_now(folder).ok());
+        self
+    }
+
     /// Which walls there are. Without any, programs can do everything the user can,
     /// and the user has to be told: `Missing::NotHere` says why. After
     /// `Missing::Unclear`, no program starts.
@@ -72,10 +80,12 @@ impl Guard {
 
     /// The cache for a program of a step. Without one, it works too, only slower.
     pub(crate) fn cache(&self, project: &Project, step: &str, allow: &Allow) -> Option<Cache> {
-        let home = self.home.as_ref().filter(|_| !project.is_branch())?;
+        if project.is_branch() {
+            return None;
+        }
         let caches = self
             .caches
-            .get_or_init(|| Caches::of(home, &project.folder).ok());
+            .get_or_init(|| Caches::of(self.home.as_ref()?, &project.folder).ok());
         caches.as_ref()?.step(step, allow).ok()
     }
 }

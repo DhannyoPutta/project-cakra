@@ -304,3 +304,54 @@ fn a_piece_of_a_csv_file_is_the_same_text() {
         assert!(got == lines.collect::<String>(), "{rows}: {got:.200}");
     }
 }
+
+/// Only the sandbox gives a step a cache of ours. What it keeps there from a piece of the
+/// data would be wrong for all of it.
+#[cfg(target_os = "linux")]
+#[test]
+fn what_a_step_keeps_for_later_is_not_from_a_piece() {
+    let steps = "[nodes.t]\ndata = \"t.csv\"\n\
+                 [nodes.count]\nrun = [\"bash\", \"count.sh\", \"{t}\"]\ninputs = [\"t\"]\n\
+                 gives = \"txt\"\n[nodes.slow]\nrun = [\"bash\", \"slow.sh\", \"{t}\"]\n\
+                 inputs = [\"t\"]\ngives = \"txt\"\n";
+    let count = "cd \"$XDG_CACHE_HOME\"\nif test -e n; then echo again >&2; fi\n\
+                 test -e n || wc -l < \"$1\" > n\ncat n\n";
+    let slow = "echo x > \"$XDG_CACHE_HOME/n\"\necho started >&2\nsleep 71\n";
+    let demo = Demo::new(
+        steps,
+        &[
+            ("t.csv", &table(11_000)),
+            ("count.sh", count),
+            ("slow.sh", slow),
+        ],
+    );
+    let ended = attempt(&demo, "count");
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+
+    let mut child = common::command(&demo, &["try", "slow"], true)
+        .spawn()
+        .expect("start");
+    let drafts = demo.folder.path().join(".cakrawala/drafts");
+    let is_started = || {
+        let found = fs::read_dir(&drafts).into_iter().flatten().flatten();
+        let mut logs = found.filter_map(|draft| fs::read_to_string(draft.path().join("log")).ok());
+        logs.any(|log| log.contains("started"))
+    };
+    while !is_started() {
+        assert_eq!(child.try_wait().expect("wait"), None, "it did not wait");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let process = child.id().to_string();
+    let sent = std::process::Command::new("kill")
+        .args(["-INT", &process])
+        .status();
+    assert!(sent.expect("kill").success());
+    assert_ne!(child.wait().expect("wait").code(), Some(0));
+
+    // Neither here nor with the caches of the user.
+    assert_eq!(fs::read_dir(&drafts).expect("folder").count(), 0);
+    assert!(!demo.home.path().join("cache").exists());
+
+    let ended = cakrawala(&demo, &["run", "--out", "count"], "", true);
+    assert_eq!(ended.output.trim(), "11001", "{}", ended.errors);
+}

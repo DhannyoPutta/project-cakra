@@ -58,6 +58,13 @@ impl Caches {
         Ok(caches)
     }
 
+    /// Those for a few runs, in a folder that is deleted after them.
+    pub(crate) fn for_now(folder: PathBuf) -> io::Result<Self> {
+        create_private(&folder)?;
+        let code = String::new();
+        Ok(Self { folder, code })
+    }
+
     fn with(home: &Path, project_folder: &Path, code: String) -> io::Result<Self> {
         let folder = home.join("cache").join(binding::place(project_folder)?);
         Ok(Self { folder, code })
