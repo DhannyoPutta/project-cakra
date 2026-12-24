@@ -39,7 +39,7 @@ windows-sys.workspace = true
 
 [features]
 # Compiles DuckDB into the binary. Slow; used for release builds only.
-bundled = ["duckdb/bundled", "duckdb/icu", "duckdb/json", "duckdb/parquet"]
+bundled = ["duckdb/bundled", "duckdb/bundled-icu", "duckdb/json", "duckdb/parquet"]
 
 [lints]
 workspace = true

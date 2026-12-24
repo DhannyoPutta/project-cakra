@@ -1316,7 +1316,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d1c27e11ec482b43f1e55c782835ec441b3f188a065bfa0d8962b1ba678711ed"
 dependencies = [
  "cc",
- "cmake",
  "flate2",
  "pkg-config",
  "serde",
@@ -1325,7 +1324,6 @@ dependencies = [
  "tar",
  "ureq",
  "vcpkg",
- "which",
 ]
 
 [[package]]
