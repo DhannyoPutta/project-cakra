@@ -28,6 +28,9 @@ pub struct Ledger {
     db: Option<Connection>,
     notice: Option<String>,
     computer: Option<Computer>,
+    /// In a branch, that of the project. It knows how heavy the steps are that did not
+    /// change.
+    of_project: Option<Box<Ledger>>,
     /// Rust drops these in this order, so the database is closed by then.
     _in_use: Option<File>,
 }
@@ -95,7 +98,10 @@ impl Ledger {
     /// so, and nobody thinks that nothing ran.
     pub fn open(store: &Store) -> io::Result<Self> {
         let opened = open::open(store)?;
+        // Without it, a branch only knows less.
+        let of_project = store.of_project().and_then(|store| Self::open(&store).ok());
         Ok(Self {
+            of_project: of_project.map(Box::new),
             db: opened.db,
             notice: opened.notice,
             computer: None,

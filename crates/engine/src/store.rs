@@ -256,6 +256,12 @@ impl Store {
         }
     }
 
+    /// For the store of a branch: that of its project.
+    pub(crate) fn of_project(&self) -> Option<Self> {
+        let folder = self.root.parent().filter(|_| self.own != self.root)?;
+        Some(Self::new(folder))
+    }
+
     /// Whether anything was saved here before.
     pub fn has_results(&self) -> bool {
         let keys = fs::read_dir(self.own.join("keys"));

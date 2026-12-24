@@ -271,7 +271,8 @@ impl Ledger {
     /// The last time that a step ran to its end, and before that a later one that
     /// went over a limit, if there is one. For a step with `for_each`, that is so
     /// for each file it ever worked on, also for files that are gone by now.
-    /// Compare `file` with the files of today before adding them up.
+    /// Compare `file` with the files of today before adding them up. A branch asks the
+    /// project if it knows nothing itself.
     pub fn last_measured(
         &self,
         node: &str,
@@ -292,7 +293,10 @@ impl Ledger {
             }
             true
         })?;
-        Ok(found)
+        match &self.of_project {
+            Some(project) if found.is_empty() => project.last_measured(node, made_of, computer),
+            _ => Ok(found),
+        }
     }
 
     /// The same for what the step was made of before `now`.

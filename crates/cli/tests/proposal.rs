@@ -653,6 +653,29 @@ fn a_file_of_the_user_that_no_step_uses_is_not_overwritten() {
     mentions(&refused, "choose another name");
 }
 
+/// The user ran it, so there is nothing to find out in the branch.
+#[test]
+fn a_program_that_did_not_change_keeps_the_grade_that_is_known() {
+    let demo = demo();
+    let step = common::script("echo ok\n", "'ok'\n");
+    demo.write(step.file.0, step.file.1);
+    let more = format!(
+        "{PROJECT}\n[nodes.x]\nrun = [{}]\ngives = \"txt\"\n",
+        step.run
+    );
+    demo.write("cakrawala.toml", &more);
+    common::approve(&demo);
+    let ended = cakrawala(&demo, &["run"], "", false);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    let mut client = agent(&demo, &[("nodes/by_zone.sql", OTHER)]);
+    let answer = propose(&mut client);
+    let price = |name: &str| answer[name].as_str().expect("a price").to_owned();
+    assert!(price("project").starts_with("light, "), "{answer}");
+    assert!(price("with_this").starts_with("light, "), "{answer}");
+    let screen = shown(&demo);
+    assert!(!screen.contains("at least"), "{screen}");
+}
+
 /// The proposal needs a folder there.
 #[test]
 fn a_file_of_the_user_in_the_place_of_a_folder_is_named() {
