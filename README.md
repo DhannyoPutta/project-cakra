@@ -91,3 +91,23 @@ cakrawala run
 ```
 
 `cakrawala help` lists the other commands.
+
+## Work with an AI agent
+
+An agent can make a project lighter for you. It works in a copy, may run only as much as you allow, and changes nothing of yours until you say yes. Open a wallet for the project, then tell your agent program to start `cakrawala mcp` with the folder of the project. It speaks the Model Context Protocol (MCP).
+
+```sh
+cakrawala wallet --data 20GB --time 30min    # how much its steps may read, and how long they may run
+cakrawala wallet                             # what it did with that. --close ends it
+```
+
+When the agent is done, it proposes its version:
+
+```sh
+cakrawala proposal                           # all of them
+cakrawala proposal faster                    # one: the grade before and after, which results differ, the code
+```
+
+There you take all of it, some of its steps or nothing. The versions of your files from before are kept in `.cakrawala/before/`.
+
+The agent sees up to 20 rows of a result at a time, and the company behind it receives them. With `cakrawala mcp --no-rows` it sees none. If it wants to start a new program, or read a web address or file that you have not allowed, it has to wait for `cakrawala approve --branch NAME`. An agent that can also use a terminal can go around all of this, so take that away from it if you want the limits to hold.
