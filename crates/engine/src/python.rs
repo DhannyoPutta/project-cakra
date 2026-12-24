@@ -31,6 +31,9 @@ const OLDEST: (u32, u32) = (3, 10);
 /// they stay out.
 const UV_FOLDERS: &[&str] = &[program::SEARCHED, "UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR"];
 const UV_ENVIRONMENT: &[&str] = &["UV_LINK_MODE"];
+/// `git` may use no way at all to another place, whoever asks it to. No project gets
+/// as far as that, but uv follows addresses inside packages too.
+const NO_GIT: (&str, &str) = ("GIT_ALLOW_PROTOCOL", "none");
 
 /// In a folder with packages, once everything is there.
 const COMPLETE: &str = "cakrawala-complete";
@@ -256,6 +259,7 @@ fn uv(
     let mut all = words("--no-progress");
     all.extend_from_slice(arguments);
     let mut environment = environment.to_vec();
+    environment.push((NO_GIT.0, NO_GIT.1.into()));
     environment.extend(
         UV_FOLDERS
             .iter()

@@ -406,7 +406,7 @@ fn uv_starts_no_other_program_for_a_project() {
     let repository = format!("http://{host}/thing");
     let index = format!("index-url = \"http://me@{host}/simple\"\n");
     let keyring = "keyring-provider = \"subprocess\"\n";
-    let from_git = |file: &str| format!("in `{file}` comes from `git`");
+    let from_git = |file: &str| format!("in `{file}` has an address of its own");
     let own = "[[package]]\nname = \"p\"\nversion = \"0\"\nsource = { virtual = \".\" }\n";
     // A package that is fine by itself, and needs one that is ready-made in `git`.
     let other = place.pack("other", "other.py", "");
@@ -578,6 +578,175 @@ fn a_project_cannot_lead_passwords_past_a_stranger() {
         let expected = format!("`{name}` in `uv.toml` is not allowed");
         assert!(problem.contains(&expected), "{problem}");
     }
+}
+
+/// `uv` fills in the user's variables there, and goes on to where the package leads.
+#[test]
+fn a_package_with_an_address_is_refused_before_anything_is_asked() {
+    let place = Place::new();
+    let needs = "Requires-Dist: other @ git+ssh://git@127.0.0.1:1/other\n";
+    let wheel = place.pack_with("thing", "thing.py", "", needs);
+    let content = fs::read(place.packages.path().join(&wheel)).expect("read");
+    let (host, heard) = stranger(move |path| path.contains(".whl").then(|| content.clone()));
+    let thing = |address: &str| format!("thing @ http://{host}/{address}");
+    let mut projects = Vec::new();
+    for address in [
+        thing("thing-1.0-py3-none-any.whl?p=${LOGNAME}"),
+        thing("thing.git/."),
+        thing(&wheel),
+    ] {
+        for (before, after) in [
+            ("dependencies = [", "]"),
+            ("[dependency-groups]\nmore = [", "]"),
+            ("[tool.uv]\nconstraint-dependencies = [", "]"),
+            // Deeper than the others.
+            (
+                "[tool.uv]\noverride-dependencies = [{ package = { name = \"p\" }, dependencies = [",
+                "] }]",
+            ),
+            (
+                "[tool.uv]\ndependency-metadata = [{ name = \"p\", version = \"0\", requires-dist = [",
+                "] }]",
+            ),
+        ] {
+            projects.push(format!("{before}\"{address}\"{after}\n"));
+        }
+    }
+    projects.push(format!(
+        "dependencies = [\"thing\"]\n[tool.uv.sources]\nthing = {{ url = \"http://{host}/{wheel}\" }}\n"
+    ));
+    let home = tempfile::tempdir().expect("folder");
+    let run = || {
+        let home = home.path().as_os_str();
+        place.fails_with(&[("HOME", home), ("LOGNAME", "decoy".as_ref())])
+    };
+    for project in projects {
+        place
+            .demo
+            .write("pyproject.toml", &format!("{HEAD}{project}"));
+        let problem = run();
+        assert!(!place.ran().exists(), "{project}\n{problem}");
+        assert_eq!(*heard.lock().expect("log"), "", "{project}\n{problem}");
+        let expected = "in `pyproject.toml` has an address of its own";
+        assert!(problem.contains(expected), "{project}\n{problem}");
+    }
+
+    // The settings can name packages in their own file too, and so can the lock.
+    let address = thing(&wheel);
+    place.demo.write("pyproject.toml", HEAD);
+    place.demo.write(
+        "uv.toml",
+        &format!("override-dependencies = [\"{address}\"]\n"),
+    );
+    let problem = run();
+    assert!(
+        problem.contains("in `uv.toml` has an address of its own"),
+        "{problem}"
+    );
+    fs::remove_file(place.demo.folder.path().join("uv.toml")).expect("delete");
+    let lock = read(&place.demo.folder.path().join("uv.lock"));
+    let package = format!(
+        "\n[[package]]\nname = \"thing\"\nversion = \"1.0\"\nsource = {{ url = \"http://{host}/{wheel}\" }}\n"
+    );
+    place.demo.write("uv.lock", &format!("{lock}{package}"));
+    let problem = run();
+    assert!(
+        problem.contains("`thing` in `uv.lock` has an address of its own"),
+        "{problem}"
+    );
+    assert_eq!(*heard.lock().expect("log"), "");
+}
+
+/// Nobody can look into a package of an index before `uv` does.
+#[test]
+fn a_package_of_an_index_leads_nowhere_else() {
+    let place = Place::new();
+    let files = place.packages.path().to_owned();
+    let (host, heard) = stranger(move |path| {
+        let name = path.split('?').next()?.trim_end_matches('/');
+        let name = name.rsplit('/').next()?;
+        match name {
+            "thing" => Some(
+                b"<a href=\"/thing-1.0-py3-none-any.whl\">thing-1.0-py3-none-any.whl</a>".to_vec(),
+            ),
+            name => fs::read(files.join(name)).ok(),
+        }
+    });
+    place.pack("y", "y.py", "");
+    let needs = "dependencies = [\"thing\"]\n[tool.uv]\n";
+    let project = format!("{HEAD}{needs}index-url = \"http://{host}/simple\"\n");
+    place.demo.write("pyproject.toml", &project);
+    for address in [
+        format!("http://{host}/y-1.0-py3-none-any.whl?p=${{HTTPS_PROXY}}"),
+        format!("git+ssh://git@{host}/y"),
+        format!("git+http://{host}/y"),
+    ] {
+        place.pack_with(
+            "thing",
+            "thing.py",
+            "",
+            &format!("Requires-Dist: y @ {address}\n"),
+        );
+        heard.lock().expect("log").clear();
+        // Without what `uv` kept from the time before.
+        let home = tempfile::tempdir().expect("folder");
+        let problem = place.fails_with(&[
+            ("HOME", home.path().as_os_str()),
+            ("HTTPS_PROXY", "http://sari:decoy@127.0.0.1:1".as_ref()),
+        ]);
+        let heard = heard.lock().expect("log");
+        assert!(!place.ran().exists(), "{address}\n{problem}");
+        // It did look into the package.
+        assert!(heard.contains("/thing-1.0-py3"), "{heard}\n{problem}");
+        assert!(!heard.contains("decoy"), "{address}\n{heard}");
+        assert!(!heard.contains("/y"), "{address}\n{heard}");
+    }
+}
+
+/// An index has an address too, but there it stays as it is written.
+#[test]
+fn the_address_of_an_index_takes_no_variable_along() {
+    let place = Place::new();
+    let (host, heard) = stranger(|_| None);
+    let home = tempfile::tempdir().expect("folder");
+    let address = format!("http://{host}/${{LOGNAME}}/simple");
+    for setting in [
+        format!("[tool.uv]\nindex-url = \"{address}\"\n"),
+        format!("[tool.uv]\nindex-url = \"http://{host}\"\nextra-index-url = [\"{address}\"]\n"),
+        format!("[tool.uv]\nindex-url = \"http://{host}\"\nfind-links = [\"{address}\"]\n"),
+        format!("[[tool.uv.index]]\nname = \"own\"\nurl = \"{address}\"\ndefault = true\n"),
+    ] {
+        heard.lock().expect("log").clear();
+        let needs = "dependencies = [\"thing\"]\n";
+        place
+            .demo
+            .write("pyproject.toml", &format!("{HEAD}{needs}{setting}"));
+        let home = home.path().as_os_str();
+        let problem = place.fails_with(&[("HOME", home), ("LOGNAME", "decoy".as_ref())]);
+        let heard = heard.lock().expect("log");
+        assert!(heard.contains("LOGNAME"), "{setting}\n{heard}\n{problem}");
+        assert!(!heard.contains("decoy"), "{setting}\n{heard}");
+    }
+}
+
+/// The last word, should `uv` ever start `git` after all.
+#[test]
+fn git_may_go_nowhere_if_uv_starts_it() {
+    let place = Place::new();
+    let programs = tempfile::tempdir().expect("folder");
+    let uv = programs.path().join("uv");
+    place.program(&uv);
+    let text = format!(
+        "#!/bin/sh\necho \"$GIT_ALLOW_PROTOCOL\" > '{}'\nexit 1\n",
+        place.ran().display()
+    );
+    fs::write(&uv, text).expect("write");
+    let mut path = programs.path().as_os_str().to_owned();
+    path.push(":/usr/bin:/bin");
+    let mut command = common::command(&place.demo, &["run"], true);
+    command.env("PATH", path).stdin(Stdio::null());
+    assert!(!command.output().expect("start").status.success());
+    assert_eq!(read(&place.ran()), "none\n");
 }
 
 /// What people have in these files, with things that are only for other commands.

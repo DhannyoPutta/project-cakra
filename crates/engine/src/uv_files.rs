@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 
 use tempfile::TempDir;
-use toml_edit::{Array, DocumentMut, InlineTable, Item, TableLike, value};
+use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, TableLike, Value, value};
 
 use crate::approval::visible;
 use crate::python::{LOCK_FILE, PROJECT_FILE, same_group};
@@ -29,10 +29,10 @@ const KEPT: [&str; 39] = [
     "no-index",
     "index-strategy",
     // Checked by itself: only an index can be named there.
-    "sources",
+    SOURCES,
     "no-sources",
     "no-sources-package",
-    // Which packages and versions.
+    // Which packages and versions. The names in here are checked for addresses.
     "dev-dependencies",
     "dependency-groups",
     "default-groups",
@@ -104,13 +104,16 @@ const LEFT_OUT: [&str; 24] = [
 /// This one makes uv ask a program called `keyring` for the user's passwords, unless
 /// it says `disabled`.
 const KEYRING: &str = "keyring-provider";
-/// Lists in `[tool.uv]` that name packages.
-const MORE_PACKAGES: [&str; 4] = [
-    "dev-dependencies",
-    "override-dependencies",
-    "constraint-dependencies",
-    "build-constraint-dependencies",
+/// Settings with addresses that are not those of a package.
+const NOT_PACKAGES: [&str; 5] = [
+    "index",
+    "index-url",
+    "extra-index-url",
+    "find-links",
+    SOURCES,
 ];
+/// Where single packages come from.
+const SOURCES: &str = "sources";
 
 /// The build program that uv finds in the copy. There is none with this name, so
 /// uv stops where it would run code of the project.
@@ -209,7 +212,7 @@ fn check_project(file: &DocumentMut) -> Result<(), String> {
     };
     let (project, uv) = (table(&["project"]), table(&["tool", "uv"]));
     let dynamic = project.and_then(|project| project.get("dynamic"));
-    if let Some(name) = texts(dynamic).find(|name| NEEDS_CODE.contains(name)) {
+    if let Some(name) = texts(dynamic).iter().find(|name| NEEDS_CODE.contains(name)) {
         return Err(format!(
             "`dynamic` in `{PROJECT_FILE}` has `{name}`, so uv would run code of the project outside the sandbox to find out what it needs: list the packages in `{name}` instead"
         ));
@@ -219,48 +222,59 @@ fn check_project(file: &DocumentMut) -> Result<(), String> {
             "`tool.uv.workspace` in `{PROJECT_FILE}` is not supported: it brings other folders along, whose code uv would run outside the sandbox"
         ));
     }
-    let sources = table(&["tool", "uv", "sources"]).into_iter();
-    for (name, source) in sources.flat_map(TableLike::iter) {
-        let is_local = |source: &dyn TableLike| {
-            let mut keys = source.iter().map(|(key, _)| key);
-            keys.any(|key| matches!(key, "path" | "workspace" | "editable"))
-        };
-        let is_git = |source: &dyn TableLike| {
-            let url = source.get("url").and_then(Item::as_str);
-            source.contains_key("git") || url.is_some_and(is_repository)
-        };
-        let any = |is: &dyn Fn(&dyn TableLike) -> bool| {
-            let list = source.as_array().into_iter().flatten();
-            let mut list = list.filter_map(|source| source.as_inline_table());
-            let mut tables = source.as_array_of_tables().into_iter().flatten();
-            source.as_table_like().is_some_and(is)
-                || list.any(|source| is(source))
-                || tables.any(|source| is(source))
-        };
-        if any(&is_git) {
-            return Err(from_git(name, PROJECT_FILE));
-        }
-        if any(&is_local) {
-            return Err(local(name, PROJECT_FILE));
-        }
-    }
     let groups = [
         table(&["project", "optional-dependencies"]),
         table(&["dependency-groups"]),
     ];
     let groups = groups.into_iter().flatten().flat_map(TableLike::iter);
     let own = project.and_then(|project| project.get("dependencies"));
-    let more = MORE_PACKAGES.map(|name| uv.and_then(|uv| uv.get(name)));
-    let lists = groups.map(|(_, list)| Some(list)).chain([own]).chain(more);
-    for package in lists.flat_map(texts) {
-        if address(package).is_some_and(is_repository) {
-            return Err(from_git(package, PROJECT_FILE));
+    let lists = groups.map(|(_, list)| Some(list)).chain([own]);
+    lists
+        .flat_map(texts)
+        .try_for_each(|package| check_package(package, PROJECT_FILE))
+}
+
+/// A package can come from an index of the project, and from nowhere else.
+fn check_sources(sources: &Item, file: &str) -> Result<(), String> {
+    let sources = sources.as_table_like().into_iter();
+    for (name, source) in sources.flat_map(TableLike::iter) {
+        let keys = keys(source);
+        let is_local = |key: &&str| ["path", "workspace", "editable"].contains(key);
+        if keys.iter().any(is_local) {
+            return Err(local(name, file));
         }
-        if is_local(package) {
-            return Err(local(package, PROJECT_FILE));
+        // The others say when it counts.
+        let is_known = |key: &&str| ["index", "marker", "extra", "group"].contains(key);
+        if !keys.iter().all(is_known) {
+            return Err(with_address(name, file));
         }
     }
     Ok(())
+}
+
+/// The keys of a table, or of all tables in a list.
+fn keys(source: &Item) -> Vec<&str> {
+    let one = source.as_table_like().into_iter().flat_map(TableLike::iter);
+    let list = source.as_array().into_iter().flatten();
+    let list = list.filter_map(Value::as_inline_table);
+    let list = list.flat_map(|table| table.iter().map(|(key, _)| key));
+    let tables = source.as_array_of_tables().into_iter().flatten();
+    let tables = tables.flat_map(|table| table.iter().map(|(key, _)| key));
+    one.map(|(key, _)| key).chain(list).chain(tables).collect()
+}
+
+/// Only a name and versions are fine. uv looks into a package with an address before
+/// it knows whether the lock fits. It fills the user's variables into the address, and
+/// follows other addresses in the package, also with `git`.
+fn check_package(package: &str, file: &str) -> Result<(), String> {
+    let known = ["https://", "http://", "git+", "ssh://"];
+    match address(package) {
+        None => Ok(()),
+        Some(from) if known.iter().any(|start| from.starts_with(start)) => {
+            Err(with_address(package, file))
+        }
+        Some(_) => Err(local(package, file)),
+    }
 }
 
 /// uv asks each folder in here what it needs, before it compares the two files.
@@ -279,16 +293,13 @@ fn check_lock(text: &str, own_name: Option<&str>) -> Result<(), String> {
             .zip(name)
             .is_some_and(|(own, name)| same_group(own, name));
         let shown = name.unwrap_or("a package");
-        let is_git = |(kind, place): (&str, &Item)| {
-            kind == "git" || kind == "url" && place.as_str().is_some_and(is_repository)
-        };
-        if places().any(is_git) {
-            return Err(from_git(shown, LOCK_FILE));
+        if places().any(|(kind, _)| matches!(kind, "git" | "url")) {
+            return Err(with_address(shown, LOCK_FILE));
         }
         // The project itself is `.`.
         let is_other = |(kind, place): (&str, &Item)| {
             let is_own = is_project && place.as_str() == Some(".");
-            !matches!(kind, "registry" | "url") && !is_own
+            kind != "registry" && !is_own
         };
         if places().any(is_other) {
             return Err(local(shown, LOCK_FILE));
@@ -306,6 +317,14 @@ fn choose_settings(settings: &mut dyn TableLike, file: &str) -> Result<(), Strin
                 "`{}` in `{file}` is not allowed, because it could bring a program, a server or a weaker check from somebody else: take it out, or put it in your own settings of uv instead",
                 visible(name)
             ));
+        }
+        if name == SOURCES {
+            check_sources(setting, file)?;
+        }
+        if KEPT.contains(&name) && !NOT_PACKAGES.contains(&name) {
+            for package in texts(Some(setting)) {
+                check_package(package, file)?;
+            }
         }
     }
     for name in LEFT_OUT {
@@ -341,15 +360,29 @@ fn check_version(text: &str, file: &str) -> Result<(), String> {
     }
 }
 
-/// The texts in a list, also in tables in it. Those name other groups, or say when
-/// uv takes another version.
-fn texts(list: Option<&Item>) -> impl Iterator<Item = &str> {
-    let list = list.and_then(Item::as_array).into_iter().flatten();
-    list.flat_map(|entry| {
-        let table = entry.as_inline_table().into_iter();
-        let inside = table.flat_map(|table| table.iter().map(|(_, value)| value));
-        inside.chain([entry]).filter_map(|text| text.as_str())
-    })
+/// Every text in here, however deep: a package can be in a list in a table in a list.
+fn texts(item: Option<&Item>) -> Vec<&str> {
+    fn inside(value: &Value) -> Vec<&str> {
+        match value {
+            Value::String(text) => vec![text.value()],
+            Value::Array(list) => list.iter().flat_map(inside).collect(),
+            Value::InlineTable(table) => {
+                let values = table.iter().map(|(_, value)| value);
+                values.flat_map(inside).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+    fn in_table(table: &Table) -> Vec<&str> {
+        let items = table.iter().map(|(_, item)| Some(item));
+        items.flat_map(texts).collect()
+    }
+    match item {
+        Some(Item::Value(value)) => inside(value),
+        Some(Item::Table(table)) => in_table(table),
+        Some(Item::ArrayOfTables(tables)) => tables.iter().flat_map(in_table).collect(),
+        Some(Item::None) | None => Vec::new(),
+    }
 }
 
 /// Where a package such as `tool @ https://example.com/tool.whl` comes from.
@@ -359,25 +392,9 @@ fn address(package: &str) -> Option<&str> {
     (!name.contains(';')).then(|| from.trim())
 }
 
-/// Whether that is on this computer.
-fn is_local(package: &str) -> bool {
-    let known = ["https://", "http://"];
-    address(package).is_some_and(|from| !known.iter().any(|start| from.starts_with(start)))
-}
-
-/// Whether uv gets it with `git`. The end of the name is enough for that.
-fn is_repository(address: &str) -> bool {
-    // uv does not see these either.
-    let address: String = address.chars().filter(|c| !c.is_control()).collect();
-    let address = address.to_lowercase();
-    let end = address.find(['?', '#', ';', ' ']).unwrap_or(address.len());
-    let path = address[..end].trim_end_matches(['/', '\\']);
-    address.starts_with("git+") || path.ends_with(".git")
-}
-
-fn from_git(package: &str, file: &str) -> String {
+fn with_address(package: &str, file: &str) -> String {
     format!(
-        "`{}` in `{file}` comes from `git`, which is not supported: uv would start that program outside the sandbox, with your own settings and keys. Use a released version, or the address of a `.whl` file",
+        "`{}` in `{file}` has an address of its own, and only packages from an index such as PyPI are supported: for an address, uv could start `git` outside the sandbox, with your own settings and keys. Name a released version instead, such as `thing==1.0`",
         visible(package)
     )
 }
@@ -435,6 +452,41 @@ mod tests {
         ] {
             let problem = check_version(version, ".python-version").expect_err(version);
             assert!(problem.contains("is not a version of Python"), "{problem}");
+        }
+    }
+
+    /// No version of uv may find something there that nobody looked at.
+    #[test]
+    fn sources_name_only_an_index_in_both_files() {
+        let folder = tempfile::tempdir().expect("folder");
+        let place = |file: &str| folder.path().join(file);
+        for (source, expected) in [
+            ("{ index = \"own\", marker = \"extra == 'a'\" }", None),
+            ("{ url = \"http://127.0.0.1:1/x.whl\" }", Some("address")),
+            ("{ git = \"http://127.0.0.1:1/x\" }", Some("address")),
+            ("[{ index = \"own\" }, { new = \"x\" }]", Some("address")),
+            ("{ path = \"x\" }", Some("folder or file")),
+            ("[{ workspace = true }]", Some("folder or file")),
+        ] {
+            for (file, table) in [
+                (PROJECT_FILE, "tool.uv.sources"),
+                (SETTINGS_FILE, "sources"),
+            ] {
+                fs::write(place(PROJECT_FILE), "[project]\nname = \"p\"\n").expect("write");
+                let _ = fs::remove_file(place(SETTINGS_FILE));
+                fs::write(place(file), format!("[{table}]\nthing = {source}\n")).expect("write");
+                let problem = copy(folder.path()).err();
+                let Some(expected) = expected else {
+                    assert_eq!(problem, None, "{file} {source}");
+                    continue;
+                };
+                let problem = problem.expect(source);
+                assert!(
+                    problem.contains(&format!("`thing` in `{file}`")),
+                    "{problem}"
+                );
+                assert!(problem.contains(expected), "{problem}");
+            }
         }
     }
 
