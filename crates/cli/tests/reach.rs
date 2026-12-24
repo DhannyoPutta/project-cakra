@@ -1056,6 +1056,10 @@ fn a_cache_that_a_step_still_uses_is_emptied_only_if_the_user_says_so() {
     again(3);
     assert_eq!(place.run().expect("ran").trim(), "3");
 
+    let without = common::command(&place.demo, &["clear", "--caches"], false).output();
+    let errors = String::from_utf8(without.expect("start").stderr).expect("text");
+    let next = "Run this in a terminal: cakrawala clear --caches\n";
+    assert!(errors.ends_with(next), "{errors}");
     let list = answer(&["clear", "--caches"]);
     let found = "\n\nStill used, but the next run can make it again:\n\n  1 cache  ";
     assert!(list.contains(found), "{list}");
@@ -1069,7 +1073,10 @@ fn a_step_without_anything_in_its_cache_has_none_to_empty() {
     place.run().expect("ran");
     let clear = common::command(&place.demo, &["clear", "--caches"], false).output();
     let list = String::from_utf8(clear.expect("start").stdout).expect("text");
-    assert_eq!(list, "There is nothing to clear\n");
+    assert_eq!(
+        list,
+        "There is nothing to clear, and no step keeps a cache.\n"
+    );
 }
 
 /// Programs that do not expect others in their cache would break.

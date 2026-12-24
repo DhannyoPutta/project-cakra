@@ -166,7 +166,9 @@ fn main() -> ExitCode {
         Command::Log { node, folder } => {
             with(&folder, |project| status::log(&folder, project, &node))
         }
-        Command::Clear { caches, folder } => with(&folder, |project| clear::clear(project, caches)),
+        Command::Clear { caches, folder } => {
+            with(&folder, |project| clear::clear(&folder, project, caches))
+        }
         Command::Approve { branch, folder } => with(&folder, |project| {
             let done = match branch {
                 Some(name) => approve::branch(&folder, project, &name),

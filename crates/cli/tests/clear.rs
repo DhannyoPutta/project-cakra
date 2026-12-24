@@ -2,6 +2,7 @@
 
 use std::fs;
 
+use cakrawala_engine::branch::Branch;
 use cakrawala_engine::clear::Leftovers;
 use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::project;
@@ -51,10 +52,10 @@ fn only_what_no_step_uses_is_deleted() {
         "{}",
         shown.output
     );
-    assert!(
-        shown.errors.starts_with("Nothing was deleted"),
-        "{}",
-        shown.errors
+    assert_eq!(
+        shown.errors,
+        "Nothing was deleted, because only you can allow it. \
+         Run this in a terminal: cakrawala clear\n"
     );
     assert_eq!(results(&demo), 3);
 
@@ -152,6 +153,53 @@ fn files_that_went_well_are_kept_after_a_failure() {
     found.delete(&found).expect("deleted");
     fs::remove_file(demo.folder.path().join("ran")).expect("delete");
     assert_eq!(run(&demo, None), "1 step unchanged");
+}
+
+/// They can take much space too, and nobody should think that they are gone.
+#[test]
+fn what_is_kept_is_listed_too() {
+    let demo = Demo::new(
+        "[nodes.x]\ncode = \"x.sql\"\n",
+        &[("x.sql", "SELECT 1 AS a")],
+    );
+    run(&demo, None);
+    let project = project::load(demo.folder.path()).expect("valid");
+    let data = Data::look(&project, &demo.store, &duck(), &approved(), &KEEP_GOING);
+    Branch::create(&project, &data, &demo.store, "faster").expect("a branch");
+    demo.write(".cakrawala/before/faster/x.sql", "SELECT 0");
+    demo.write(".cakrawala/before/faster-2/nodes/y.sql", "12");
+    let list = || cakrawala(&demo, &["clear"], "", true).output;
+    let kept = |list: &str| {
+        let kept = list.split_once("Kept, because it is still needed:\n\n");
+        let kept = kept.unwrap_or_else(|| panic!("nothing kept: {list}")).1;
+        let words = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
+        let lines = kept.lines().take_while(|line| !line.is_empty());
+        lines.map(words).collect::<Vec<String>>()
+    };
+    let nothing = list();
+    assert!(
+        nothing.starts_with("There is nothing to clear\n\nKept"),
+        "{nothing}"
+    );
+    let lines = kept(&nothing);
+    assert!(lines[0].starts_with("1 branch of an agent "), "{nothing}");
+    assert_eq!(
+        lines[1..],
+        ["2 old versions of files 10 B .cakrawala/before"]
+    );
+
+    demo.write(".cakrawala/drafts/crashed/spill", "12345");
+    let some = list();
+    let start = "Not used by this project any more:\n\n  1 unfinished run  5 B\n\nKept, ";
+    assert!(some.starts_with(start), "{some}");
+    assert_eq!(kept(&some), lines);
+    #[cfg(unix)]
+    {
+        let answers = [("Delete the first list? [y/N] ", "y\n")];
+        let (code, screen) = common::in_a_terminal(&demo, &["clear"], &answers);
+        assert_eq!(code, Some(0), "{screen}");
+        assert_eq!(list(), nothing);
+    }
 }
 
 #[test]

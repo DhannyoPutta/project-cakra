@@ -58,7 +58,7 @@ const PROPOSALS: &str = "proposals";
 const FILES: &str = "files";
 const ABOUT: &str = "proposal.json";
 /// Where the user's own versions go, in `.cakrawala`.
-const BEFORE: &str = "before";
+pub(crate) const BEFORE: &str = "before";
 
 /// The most of a file to show, in bytes.
 const MOST_SHOWN: usize = 256 * 1024;

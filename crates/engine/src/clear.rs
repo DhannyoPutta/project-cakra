@@ -5,10 +5,12 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::branch;
 use crate::cache::Caches;
 use crate::for_each;
 use crate::ledger::Ledger;
 use crate::project::{Kind, Project};
+use crate::proposal::BEFORE;
 use crate::recipe::{self, Data};
 use crate::store::{Store, remove};
 
@@ -27,6 +29,23 @@ impl Pile {
     }
 }
 
+/// How many things of one kind stay, and how many bytes they take.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Stock {
+    pub number: usize,
+    pub bytes: u64,
+}
+
+/// What nobody deletes here, but takes space too.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Kept {
+    /// Those that steps use.
+    pub packages: Stock,
+    pub branches: Stock,
+    /// The files that proposals changed, as the user had them.
+    pub before: Stock,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Leftovers {
     pub results: Pile,
@@ -37,8 +56,7 @@ pub struct Leftovers {
     pub caches: Pile,
     /// The same of steps that the project still has. Only if the user asked for that.
     pub used_caches: Pile,
-    /// How large the packages are that stay, because steps use them.
-    pub kept_packages: u64,
+    pub kept: Kept,
     /// Small files that say where the results are, and the like.
     records: Pile,
 }
@@ -116,13 +134,24 @@ impl Leftovers {
         for path in store.everything("python")? {
             let id = path.file_stem().and_then(|id| id.to_str());
             if id.is_some_and(|id| packages.contains(id)) {
-                found.kept_packages += size_of_all(&path)?;
+                // Next to each set is a lock for it.
+                found.kept.packages.number += usize::from(path.is_dir());
+                found.kept.packages.bytes += size_of_all(&path)?;
                 continue;
             }
             match path.extension() {
                 Some(_) => found.records.add(path)?,
                 None => found.packages.add(path)?,
             }
+        }
+        for own in branch::all_own(store.root())? {
+            let folder = own.parent().unwrap_or(&own);
+            found.kept.branches.number += 1;
+            found.kept.branches.bytes += size_of_all(folder)?;
+        }
+        for path in store.everything(BEFORE)? {
+            found.kept.before.number += files_in(&path)?;
+            found.kept.before.bytes += size_of_all(&path)?;
         }
         for path in store.everything("drafts")? {
             found.drafts.add(path)?;
@@ -180,6 +209,14 @@ impl Leftovers {
             }
         }
         Ok(())
+    }
+}
+
+/// How many files are in this folder, however deep. Never follows a link.
+fn files_in(path: &Path) -> io::Result<usize> {
+    match fs::symlink_metadata(path)?.is_dir() {
+        true => fs::read_dir(path)?.try_fold(0, |all, entry| Ok(all + files_in(&entry?.path())?)),
+        false => Ok(1),
     }
 }
 

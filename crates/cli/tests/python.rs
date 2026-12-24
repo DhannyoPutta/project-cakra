@@ -481,9 +481,11 @@ fn clear_says_how_large_the_packages_are_that_stay() {
     let demo = demo("packages = \"pandas\"\n", "def run(t): return t\n");
     demo.run(&duck()).expect("it runs");
     let ended = cakrawala(&demo, &["clear"], "", true);
-    let size = ended.output.strip_prefix("There is nothing to clear. ");
-    let size = size.and_then(|rest| rest.split_once(" MB of Python packages stay, because"));
-    let size = size.and_then(|(size, _)| size.parse::<f64>().ok());
+    let start = "There is nothing to clear\n\nKept, because it is still needed:\n\n  \
+                 1 set of Python packages  ";
+    let size = ended.output.strip_prefix(start);
+    let size = size.and_then(|rest| rest.strip_suffix(" MB\n"));
+    let size = size.and_then(|size| size.trim().parse::<f64>().ok());
     // It counts them although `uv` has them under a second name.
     assert!(size.is_some_and(|size| size > 30.0), "{}", ended.output);
 }

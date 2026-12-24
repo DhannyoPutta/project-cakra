@@ -2,19 +2,20 @@
 
 use std::fs::File;
 use std::io;
+use std::path::Path;
 
-use cakrawala_engine::clear::{Leftovers, Pile};
+use cakrawala_engine::clear::{Kept, Leftovers, Pile, Stock};
 use cakrawala_engine::ledger::Ledger;
-use cakrawala_engine::project::Project;
+use cakrawala_engine::project::{Project, command};
 use cakrawala_engine::store::Store;
 
 use crate::{ask, engine, progress};
 use cakrawala_engine::approval::visible;
 
-use crate::show::{count, size};
+use crate::show::{To, size};
 
 /// With `caches`, also what steps still keep for their next run.
-pub fn clear(project: &Project, caches: bool) -> Result<(), String> {
+pub fn clear(folder: &Path, project: &Project, caches: bool) -> Result<(), String> {
     let problem = |error: io::Error| format!("could not clear `.cakrawala`: {error}");
     let store = Store::new(&project.folder);
     // Finding out what is still used can already run code of the project.
@@ -41,31 +42,47 @@ pub fn clear(project: &Project, caches: bool) -> Result<(), String> {
 
     let (alone, shown) = find()?;
     if shown.is_empty() {
-        let kept = match shown.kept_packages {
-            0 => String::new(),
-            bytes => format!(
-                ". {} of Python packages stay, because your steps use them.",
-                size(bytes as f64)
-            ),
-        };
-        println!("There is nothing to clear{kept}");
+        println!(
+            "There is nothing to clear{}",
+            match caches {
+                true => ", and no step keeps a cache.",
+                false => "",
+            }
+        );
+        if let Some(kept) = kept(&shown.kept) {
+            println!("\n{kept}");
+        }
         return Ok(());
     }
     // The answer can take a while, and until then others can go on.
     drop(alone);
+    let mut lists = 0;
     if !shown.is_all_used() {
+        lists += 1;
         println!("Not used by this project any more:\n\n{}\n", list(&shown));
     }
     if !shown.used_caches.paths.is_empty() {
-        let list = rows(&[(&shown.used_caches, "cache")]);
+        lists += 1;
+        let list = rows(&[of_pile(&shown.used_caches, "cache", "caches")]);
         println!("Still used, but the next run can make it again:\n\n{list}\n");
     }
-    if !ask::can_answer() {
-        return Err(
-            "Nothing was deleted, because only you can allow it: run this in a terminal".to_owned(),
-        );
+    let kept = kept(&shown.kept);
+    if let Some(kept) = &kept {
+        println!("{kept}\n");
     }
-    eprint!("Delete them? [y/N] ");
+    if !ask::can_answer() {
+        let words = if caches { "clear --caches" } else { "clear" };
+        return Err(format!(
+            "Nothing was deleted, because only you can allow it. Run this in a terminal: {}",
+            command(words, folder)
+        ));
+    }
+    let what = match (kept, lists) {
+        (None, _) => "them",
+        (Some(_), 1) => "the first list",
+        (Some(_), _) => "the first two lists",
+    };
+    eprint!("Delete {what}? [y/N] ");
     if !ask::yes() {
         println!("Nothing was deleted");
         return Ok(());
@@ -76,37 +93,57 @@ pub fn clear(project: &Project, caches: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Such as `41 old results  1.2 GB`: how many, the words for one and for several, how many
+/// bytes, and what else there is to say.
+type Row<'a> = (usize, [&'a str; 2], u64, &'a str);
+
+fn of_pile<'a>(pile: &Pile, one: &'a str, many: &'a str) -> Row<'a> {
+    (pile.paths.len(), [one, many], pile.bytes, "")
+}
+
+const PACKAGES: [&str; 2] = ["set of Python packages", "sets of Python packages"];
+
 fn list(found: &Leftovers) -> String {
-    let sets = match found.packages.paths.len() {
-        1 => "set of Python packages",
-        _ => "sets of Python packages",
-    };
+    let [set, sets] = PACKAGES;
     rows(&[
-        (&found.results, "old result"),
-        (&found.packages, sets),
-        (&found.drafts, "unfinished run"),
-        (&found.caches, "old cache"),
+        of_pile(&found.results, "old result", "old results"),
+        of_pile(&found.packages, set, sets),
+        of_pile(&found.drafts, "unfinished run", "unfinished runs"),
+        of_pile(&found.caches, "old cache", "old caches"),
     ])
 }
 
-fn rows(piles: &[(&Pile, &str)]) -> String {
-    let lines = piles.iter().filter(|(pile, _)| !pile.paths.is_empty());
-    let lines = lines.map(|(pile, name)| {
-        let number = pile.paths.len();
-        let name = match name.contains(" of ") {
-            true => format!("{number} {name}"),
-            false => count(number, name),
-        };
-        (number.to_string().len(), name, size(pile.bytes as f64))
+/// What nobody deletes here, or nothing if there is nothing of that kind.
+fn kept(kept: &Kept) -> Option<String> {
+    let branches = ["branch of an agent", "branches of an agent"];
+    let versions = ["old version of a file", "old versions of files"];
+    let row = |stock: Stock, names, more| (stock.number, names, stock.bytes, more);
+    let list = rows(&[
+        row(kept.packages, PACKAGES, ""),
+        row(kept.branches, branches, ""),
+        row(kept.before, versions, ".cakrawala/before"),
+    ]);
+    (!list.is_empty()).then(|| format!("Kept, because it is still needed:\n\n{list}"))
+}
+
+/// Those of which there are any, below each other.
+fn rows(rows: &[Row<'_>]) -> String {
+    let some = rows.iter().filter(|(number, ..)| *number > 0);
+    let lines = some.map(|(number, [one, many], bytes, more)| {
+        let name = if *number == 1 { one } else { many };
+        (number.to_string(), *name, size(*bytes as f64), *more)
     });
-    let lines: Vec<(usize, String, String)> = lines.collect();
-    let digits = lines.iter().map(|line| line.0).max().unwrap_or(0);
-    let names = lines.iter().map(|line| line.1.len() + digits - line.0);
-    let width = names.max().unwrap_or(0);
-    let sizes = lines.iter().map(|line| line.2.len()).max().unwrap_or(0);
-    let lines = lines.iter().map(|(own, name, size)| {
-        let name = format!("{}{name}", " ".repeat(digits - own));
-        format!("  {name:<width$}  {size:>sizes$}")
+    let lines: Vec<(String, &str, String, &str)> = lines.collect();
+    let widest = |of: fn(&(String, &str, String, &str)) -> usize| lines.iter().map(of).max();
+    let digits = widest(|line| line.0.len()).unwrap_or(0);
+    let names = widest(|line| line.1.len()).unwrap_or(0);
+    let sizes = widest(|line| line.2.len()).unwrap_or(0);
+    let lines = lines.iter().map(|(number, name, size, more)| {
+        let line = format!("  {number:>digits$} {name:<names$}  {size:>sizes$}");
+        match more.is_empty() {
+            true => line,
+            false => format!("{line}  {}", To::Output.grey(more)),
+        }
     });
     lines.collect::<Vec<_>>().join("\n")
 }
@@ -138,6 +175,24 @@ mod tests {
         assert_eq!(
             list(&found),
             "  1 set of Python packages   5 B\n  1 unfinished run          4 MB"
+        );
+    }
+
+    #[test]
+    fn what_stays_is_a_list_of_its_own() {
+        let stock = |number, bytes| Stock { number, bytes };
+        let mut all = Kept::default();
+        assert_eq!(kept(&all), None);
+        all.packages = stock(2, 170_000_000);
+        all.branches = stock(3, 12_000_000);
+        all.before = stock(4, 80_000);
+        let start = "Kept, because it is still needed:\n\n";
+        assert_eq!(
+            kept(&all).expect("some"),
+            format!(
+                "{start}  2 sets of Python packages  170 MB\n  3 branches of an agent      12 MB\n  \
+                 4 old versions of files     80 kB  .cakrawala/before"
+            )
         );
     }
 }
