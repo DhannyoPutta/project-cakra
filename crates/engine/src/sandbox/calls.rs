@@ -76,9 +76,11 @@ const REFUSED: &[libc::c_long] = &[
 ];
 
 /// These "do not exist", so that programs use an older way, which the rules can
-/// see. `io_uring` can open a socket without asking for one.
+/// see. `io_uring` can open a socket without asking for one, and `openat2` keeps what it
+/// asks for in memory.
 const ABSENT: &[libc::c_long] = &[
     libc::SYS_clone3,
+    libc::SYS_openat2,
     libc::SYS_io_uring_setup,
     libc::SYS_io_uring_enter,
     libc::SYS_io_uring_register,
@@ -193,6 +195,43 @@ fn refused(network: bool, unix_sockets: bool) -> Result<Rules, Box<dyn Error>> {
     // New limits for another program, for example for its time on the processor.
     let limits = vec![If::new(0, Dword, Op::Ne, 0)?, If::new(2, Qword, Op::Ne, 0)?];
     rules.insert(libc::SYS_prlimit64, vec![SeccompRule::new(limits)?]);
+    rules.extend(unreadable()?);
+    Ok(rules)
+}
+
+/// Making a file that its owner can start but not read. Linux does not count for us what such
+/// a program works, see `counter`, and nobody else needs one.
+fn unreadable() -> Result<Rules, BackendError> {
+    let (start, read) = (0o100, 0o400);
+    let mode = |argument| If::new(argument, Dword, Op::MaskedEq(start | read), start);
+    let mut rules = Rules::new();
+    let mut refuse = |call, conditions: Vec<If>| -> Result<(), BackendError> {
+        let rule = SeccompRule::new(conditions)?;
+        rules.entry(call).or_default().push(rule);
+        Ok(())
+    };
+    refuse(libc::SYS_fchmod, vec![mode(1)?])?;
+    refuse(libc::SYS_fchmodat, vec![mode(2)?])?;
+    // `fchmodat2`, which is too new to have a name here.
+    refuse(452, vec![mode(2)?])?;
+    refuse(libc::SYS_mknodat, vec![mode(2)?])?;
+    // What this takes away is missing in each new file.
+    refuse(
+        libc::SYS_umask,
+        vec![If::new(0, Dword, Op::MaskedEq(start | read), read)?],
+    )?;
+    // Otherwise there is no mode, and anything can be in its place.
+    for makes in [libc::O_CREAT, libc::O_TMPFILE & !libc::O_DIRECTORY] {
+        let bit = u64::from(makes.cast_unsigned());
+        let makes = |argument| If::new(argument, Dword, Op::MaskedEq(bit), bit);
+        refuse(libc::SYS_openat, vec![makes(2)?, mode(3)?])?;
+        #[cfg(target_arch = "x86_64")]
+        refuse(libc::SYS_open, vec![makes(1)?, mode(2)?])?;
+    }
+    #[cfg(target_arch = "x86_64")]
+    for call in [libc::SYS_chmod, libc::SYS_creat, libc::SYS_mknod] {
+        refuse(call, vec![mode(1)?])?;
+    }
     Ok(rules)
 }
 

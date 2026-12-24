@@ -624,6 +624,16 @@ fn a_program_can_use_its_folders() {
     }
 }
 
+/// Linux does not count for us how long such a program works. So one could work for nothing.
+#[test]
+fn a_program_makes_no_file_that_starts_but_cannot_be_read() {
+    for walls in [two_walls(), three_walls()] {
+        let step = Step::new(&[("unreadable.py", include_str!("sandbox/unreadable.py"))]);
+        let printed = step.run(walls, PYTHON, &[&step.path("unreadable.py")]);
+        assert_eq!(printed.trim(), "ready");
+    }
+}
+
 /// Scripts often use these names. Linux opens the file behind them again, which
 /// is one that the program was not given by its path.
 #[test]
