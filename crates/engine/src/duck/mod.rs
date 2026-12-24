@@ -10,11 +10,13 @@ mod crew;
 mod guess;
 mod kind;
 mod look;
+mod peek;
 mod plan;
 mod weigh;
 pub mod worker;
 
 pub use child::Duck;
+pub use peek::{Start, Wanted};
 
 use serde::{Deserialize, Serialize};
 
@@ -54,12 +56,14 @@ enum Request {
         steps: Vec<Step>,
         one_by_one: bool,
     },
+    Peek(Wanted),
 }
 
 impl Request {
     fn uses_network(&self) -> bool {
         match self {
             Self::RemoteVersion(_) => true,
+            Self::Peek(_) => false,
             Self::Weigh { steps, .. } => steps.iter().flat_map(|step| &step.inputs).any(is_on_web),
             Self::Run(jobs) => {
                 let steps = jobs.iter().flat_map(|job| &job.steps);
@@ -83,7 +87,7 @@ fn is_on_web(input: &JobInput) -> bool {
 }
 
 /// The worker's answer: a version for `RemoteVersion`, and `Weighed` as JSON for
-/// `Weigh`. `Run` answers with `None`.
+/// `Weigh`, or `Start` for `Peek`. `Run` answers with `None`.
 type Reply = Result<Option<String>, Failure>;
 
 /// One line of JSON on the worker's standard output.

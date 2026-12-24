@@ -1,0 +1,119 @@
+//! Reads the first rows of a table, each value as a short text. The rest of the table is
+//! not read, so this is no work that a wallet has to pay data for.
+
+use serde::{Deserialize, Serialize};
+
+use super::worker::{Sources, check_saved, columns, name, open, quote};
+use crate::run::{Failure, Source};
+
+/// More columns than anybody reads, and few enough that a file cannot make this slow.
+const MOST_COLUMNS: usize = 100;
+
+/// What to read.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Wanted {
+    pub source: Source,
+    /// Without any, the first ones.
+    pub columns: Vec<String>,
+    pub rows: usize,
+    /// How many characters of each value. One more comes, if there are more.
+    pub characters: usize,
+}
+
+/// The start of a table.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Start {
+    /// The name and the type of each column.
+    pub columns: Vec<(String, String)>,
+    /// How many columns nobody asked for and that are not here.
+    pub more_columns: usize,
+    /// Nothing stands for a value that is not there.
+    pub rows: Vec<Vec<Option<String>>>,
+    /// Of the whole table, if it says so itself.
+    pub all_rows: Option<u64>,
+    /// Whether there are more rows than these.
+    pub has_more: bool,
+}
+
+pub(super) fn peek(wanted: &Wanted) -> Result<Start, Failure> {
+    let duckdb = open()?;
+    let mut sources = Sources {
+        duckdb: &duckdb,
+        allowed: Vec::new(),
+        folders: Vec::new(),
+        saved: std::collections::BTreeMap::new(),
+    };
+    let from = sources.from(&wanted.source)?;
+    // One thread, because others would read on while the first rows are there already.
+    duckdb.execute_batch(&format!(
+        "SET threads = 1;
+         SET allowed_paths = [{}];
+         SET enable_external_access = false;
+         SET lock_configuration = true;",
+        sources.allowed.join(", ")
+    ))?;
+    for database in sources.saved.values() {
+        check_saved(&duckdb, database)?;
+    }
+    let from = format!("FROM {from}");
+    let all = columns(&duckdb, &from)?;
+    let picked = pick(&all, &wanted.columns)?;
+    let values: Vec<String> = picked
+        .iter()
+        .map(|(column, _)| {
+            let most = wanted.characters + 1;
+            format!("left(CAST({} AS VARCHAR), {most})", name(column))
+        })
+        .collect();
+    let sql = format!(
+        "SELECT {} {from} LIMIT {}",
+        values.join(", "),
+        wanted.rows + 1
+    );
+    let mut statement = duckdb.prepare(&sql)?;
+    let rows = statement.query_map([], |row| (0..picked.len()).map(|at| row.get(at)).collect())?;
+    let mut rows = rows.collect::<Result<Vec<Vec<Option<String>>>, _>>()?;
+    let has_more = rows.len() > wanted.rows;
+    rows.truncate(wanted.rows);
+    let all_rows = match &wanted.source {
+        // Both write down how many there are, and others would have to be read.
+        Source::Saved(_) | Source::Parquet(_) => {
+            let count = format!("SELECT count(*) {from}");
+            Some(duckdb.query_row(&count, [], |row| row.get(0))?)
+        }
+        _ => None,
+    };
+    let more_columns = match wanted.columns.is_empty() {
+        true => all.len() - picked.len(),
+        false => 0,
+    };
+    Ok(Start {
+        columns: picked,
+        more_columns,
+        rows,
+        all_rows,
+        has_more,
+    })
+}
+
+/// The columns with these names. As in SQL, capital letters do not matter.
+fn pick(all: &[(String, String)], wanted: &[String]) -> Result<Vec<(String, String)>, Failure> {
+    if wanted.is_empty() {
+        return Ok(all.iter().take(MOST_COLUMNS).cloned().collect());
+    }
+    if wanted.len() > MOST_COLUMNS {
+        return Err(Failure::new(format!(
+            "only {MOST_COLUMNS} columns can be read at once"
+        )));
+    }
+    let find = |wanted: &String| {
+        let exact = all.iter().find(|(column, _)| column == wanted);
+        let similar = || {
+            let mut all = all.iter();
+            all.find(|(column, _)| column.to_lowercase() == wanted.to_lowercase())
+        };
+        let found = exact.or_else(similar).cloned();
+        found.ok_or_else(|| Failure::new(format!("there is no column {}", quote(wanted))))
+    };
+    wanted.iter().map(find).collect()
+}

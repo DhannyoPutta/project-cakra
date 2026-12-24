@@ -14,10 +14,11 @@ use std::thread;
 use std::time::Duration;
 
 use duckdb::Connection;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::crew;
 use super::kind;
+use super::peek;
 use super::{Answer, Line, Reply, Request};
 use crate::choice;
 use crate::flow::MOST;
@@ -45,17 +46,20 @@ pub fn main() -> ExitCode {
     match request {
         Request::Run(jobs) => run(&jobs),
         Request::RemoteVersion(address) => tell(0, remote_version(&address)),
+        Request::Peek(wanted) => tell(0, peek::peek(&wanted).and_then(|start| as_json(&start))),
         Request::Weigh { steps, one_by_one } => {
             crew::weigh(&steps, one_by_one, &|step, weighed| {
-                let text = weighed.and_then(|weighed| {
-                    let text = serde_json::to_string(&weighed);
-                    text.map_err(|error| Failure::new(error.to_string()))
-                });
-                tell(step, text.map(Some));
+                tell(step, weighed.and_then(|weighed| as_json(&weighed)));
             })
         }
     }
     ExitCode::SUCCESS
+}
+
+fn as_json(answer: &impl Serialize) -> Reply {
+    let text = serde_json::to_string(answer);
+    text.map(Some)
+        .map_err(|error| Failure::new(error.to_string()))
 }
 
 /// The engine sees from the end of our output which answers are missing, so it
@@ -465,12 +469,7 @@ fn one_answer(
     sql: &str,
     script: &Script<'_>,
 ) -> Result<choice::Answer, Failure> {
-    let columns: Vec<(String, String)> = duckdb
-        .prepare(&format!(
-            "SELECT column_name, column_type FROM (DESCRIBE {sql})"
-        ))?
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .collect::<Result<_, _>>()?;
+    let columns = columns(duckdb, sql)?;
     match &columns[..] {
         [(_, kind)] if kind == "BOOLEAN" => {}
         [(name, kind)] => {
@@ -574,6 +573,14 @@ impl<'a> Script<'a> {
 
 fn schema(step: &str) -> String {
     format!("\"step {step}\"")
+}
+
+/// The name and the type of each column.
+pub(super) fn columns(duckdb: &Connection, from: &str) -> Result<Vec<(String, String)>, Failure> {
+    let sql = format!("SELECT column_name, column_type FROM (DESCRIBE {from})");
+    let mut statement = duckdb.prepare(&sql)?;
+    let columns = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok(columns.collect::<Result<_, _>>()?)
 }
 
 /// Parquet has no type for DuckDB's largest whole numbers, which every `sum()`

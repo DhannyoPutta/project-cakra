@@ -10,7 +10,9 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::{Answer, Line, Reply, Request, TOO_LONG, Weighed};
+use serde::de::DeserializeOwned;
+
+use super::{Answer, Line, Reply, Request, Start, TOO_LONG, Wanted, Weighed};
 use crate::complexity::Work;
 use crate::computer;
 use crate::disk::Scale;
@@ -137,6 +139,15 @@ impl Duck {
         })
     }
 
+    /// Reads the first rows of a table, and nothing else.
+    pub fn peek(&self, wanted: Wanted, stop: &AtomicBool) -> Result<Start, Failure> {
+        let mut result = None;
+        let ended = self.ask(&Request::Peek(wanted), stop, &mut |_, reply| {
+            result.get_or_insert(reply);
+        });
+        read_answer(result.unwrap_or(Err(ended)))
+    }
+
     /// Like `weigh`, and also says which columns each step reads and gives. A mistake
     /// in the SQL comes with its place.
     pub fn weigh_and_describe(
@@ -160,12 +171,8 @@ impl Duck {
             let mut said_why = false;
             let ended = self.ask(&request, stop, &mut |position, reply| {
                 said_why = reply.as_ref().is_err_and(|why| why.message == TOO_LONG);
-                let weighed = reply.and_then(|text| {
-                    let weighed = serde_json::from_str(&text.unwrap_or_default());
-                    weighed.map_err(|error| Failure::new(format!("DuckDB gave no answer: {error}")))
-                });
                 if let Some(step) = asked.get(position) {
-                    all[*step] = Some(weighed);
+                    all[*step] = Some(read_answer(reply));
                 }
             });
             let Some(first) = all.iter().position(Option::is_none) else {
@@ -186,6 +193,12 @@ impl Duck {
             .map(|weighed| weighed.unwrap_or_else(missing))
             .collect()
     }
+}
+
+/// Reads what a worker sent as JSON.
+fn read_answer<T: DeserializeOwned>(reply: Reply) -> Result<T, Failure> {
+    let answer = serde_json::from_str(&reply?.unwrap_or_default());
+    answer.map_err(|error| Failure::new(format!("DuckDB gave no answer: {error}")))
 }
 
 impl Engine for Duck {
