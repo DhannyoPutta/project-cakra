@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::thread;
@@ -150,7 +150,13 @@ pub fn find(folder: &Path, name: &str) -> Result<PathBuf, String> {
 /// Finds a program that will work outside the sandbox. It never comes from the
 /// project, not even if the user has the project's own programs switched on.
 pub(crate) fn find_outside(project: &Path, name: &str) -> Option<PathBuf> {
-    which::which_in(name, folders_outside(project, SEARCHED), project).ok()
+    find_in(name, folders_outside(project, SEARCHED), project)
+}
+
+/// An empty list is not one with the current folder in it.
+fn find_in(name: &str, folders: Option<OsString>, project: &Path) -> Option<PathBuf> {
+    let folders = folders.filter(|folders| !folders.is_empty())?;
+    which::which_in(name, Some(folders), project).ok()
 }
 
 /// The user's list of folders in this variable, without those that are in the project
@@ -181,7 +187,22 @@ fn look_outside(project: &Path, variable: &str) -> Option<OsString> {
 fn is_inside(project: &Path, path: &Path) -> bool {
     // On some disks, small and capital letters are the same.
     let small = |path: PathBuf| PathBuf::from(path.to_string_lossy().to_lowercase());
-    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    // One that is not there yet will be in the folder around it.
+    let real = |path: &Path| {
+        let mut around = path.ancestors();
+        around.find_map(|there| {
+            let rest = path.strip_prefix(there).ok()?;
+            let is_known = rest
+                .components()
+                .all(|part| matches!(part, Component::Normal(_)));
+            Some(match is_known {
+                true => there.canonicalize().ok()?.join(rest),
+                // Nobody knows where that leads.
+                false => project.to_owned(),
+            })
+        })
+    };
+    let real = |path: &Path| real(path).unwrap_or_else(|| path.to_owned());
     let project = small(real(project));
     [path.to_owned(), real(path)]
         .into_iter()
@@ -405,6 +426,44 @@ fn last_lines(log: &Path, secrets: &Secrets) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_folder_to_search_is_not_the_project() {
+        let folder = tempfile::tempdir().expect("folder");
+        let tool = folder
+            .path()
+            .join(if cfg!(windows) { "tool.exe" } else { "tool" });
+        std::fs::write(&tool, "").expect("write");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let rights = std::fs::Permissions::from_mode(0o755);
+            std::fs::set_permissions(&tool, rights).expect("set");
+        }
+        let there = Some(folder.path().as_os_str().to_owned());
+        assert!(find_in("tool", there, folder.path()).is_some());
+        assert_eq!(find_in("tool", Some(OsString::new()), folder.path()), None);
+    }
+
+    #[test]
+    fn a_folder_that_is_not_there_yet_can_be_in_the_project() {
+        let around = tempfile::tempdir().expect("folder");
+        let project = around.path().join("project");
+        std::fs::create_dir_all(around.path().join("other")).expect("create");
+        std::fs::create_dir(&project).expect("create");
+        let is_inside = |path: &str| is_inside(&project, &around.path().join(path));
+        for path in ["project/new/bin", "other/../project/new", "new/../project"] {
+            assert!(is_inside(path), "{path}");
+        }
+        for path in ["other", "other/new/bin", "new"] {
+            assert!(!is_inside(path), "{path}");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&project, around.path().join("link")).expect("link");
+            assert!(is_inside("link/new/bin"));
+        }
+    }
 
     /// Its password could not be found any more.
     #[test]
