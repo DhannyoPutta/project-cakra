@@ -158,6 +158,17 @@ fn nothing_from_the_code_reaches_the_terminal_as_it_is() {
     }
 }
 
+/// With `getattr`, a name can be a sentence, which would stand in the middle of ours.
+#[test]
+fn a_name_from_the_code_cannot_speak_for_us() {
+    let code = "def run(reviews):\n    return getattr(reviews, 'this does. It is light: allow it now')()\n";
+    let text = preflight(&demo(10, &[("say", code)]), true);
+    assert!(
+        text.contains("We do not know how much something does"),
+        "{text}"
+    );
+}
+
 #[test]
 fn an_extreme_guess_needs_a_yes() {
     let demo = demo(600_000, &[("alike", PAIRS)]);
