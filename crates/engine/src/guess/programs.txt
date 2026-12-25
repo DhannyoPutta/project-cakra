@@ -4035,3 +4035,1117 @@ def run(t: pd.DataFrame):
 import pandas as pd
 def run(t: pd.DataFrame):
     return pd.crosstab(t["user"], t["item"])
+
+### n001 | orders=table | O(n)
+import pandas as pd
+
+class Report:
+    def __init__(self, df: pd.DataFrame, *, min_total=10, verbose=False):
+        self.df = df
+        self.min_total = min_total
+        self.verbose = verbose
+
+    def clean(self):
+        self.df = self.df.dropna(subset=["total"]).query("total > @self.min_total")
+        return self
+
+    def add_tax(self, rate=0.2):
+        self.df = self.df.assign(tax=lambda d: d["total"] * rate)
+        return self
+
+    def build(self):
+        return self.df.reset_index(drop=True)
+
+def run(orders: pd.DataFrame):
+    return Report(orders, min_total=5).clean().add_tax(rate=0.1).build()
+
+### n002 | events=table | O(n)
+def read(rows):
+    for row in rows:
+        if row["kind"] is None:
+            continue
+        yield row["user"], row["kind"]
+
+def only(kind, pairs):
+    return (user for user, k in pairs if k == kind)
+
+def run(events):
+    clicks = only("click", read(events.iter_rows(named=True)))
+    return sum(1 for _ in clicks)
+
+### n003 | events=table | O(n²)
+def run(events):
+    rows = list(events.iter_rows(named=True))
+    out = []
+    for i in range(len(rows)):
+        later = [r for r in rows[i + 1:] if r["user"] == rows[i]["user"]]
+        out.append(len(later))
+    return max(out)
+
+### n004 | t=table | O(n log n)
+from functools import partial, reduce
+from operator import itemgetter
+
+def top(k, rows, key):
+    return sorted(rows, key=key, reverse=True)[:k]
+
+def run(t):
+    best = partial(top, 10, key=itemgetter("x"))
+    return reduce(lambda total, row: total + row["x"], best(t.to_dicts()), 0.0)
+
+### n005 | t=table | O(n) | not told
+from itertools import islice, takewhile, count
+
+def run(t):
+    xs = t["x"].to_list()
+    first = list(islice((x for x in xs if x > 0), 100))
+    few = list(takewhile(lambda i: i < 50, count()))
+    return sum(first) + sum(few) + len(xs)
+
+### n006 | t=table | O(n)
+from itertools import groupby
+from operator import itemgetter
+
+def run(t):
+    rows = t.rows()
+    out = {}
+    for key, part in groupby(rows, key=itemgetter(0)):
+        out[key] = sum(r[1] for r in part)
+    return out
+
+### n007 | t=table | O(n²)
+def run(t):
+    xs = t["x"].to_list()
+    def rank(x):
+        return sum(y < x for y in xs)
+    return max(map(rank, xs))
+
+### n008 | t=table | O(n)
+import numpy as np
+
+def run(t):
+    x = t["x"].to_numpy()
+    x = np.where(np.isnan(x), np.nanmedian(x), x)
+    low, high = np.percentile(x, [1, 99])
+    x = np.clip(x, low, high, out=x)
+    return float((x - x.mean()).std(ddof=1))
+
+### n009 | t=table | O(n²)
+import numpy as np
+
+def run(t):
+    a = t.select(["x", "y"]).to_numpy()
+    d = np.sqrt(((a[:, None, :] - a[None, :, :]) ** 2).sum(axis=-1))
+    np.fill_diagonal(d, np.inf)
+    return float(d.min(axis=1).mean())
+
+### n010 | t=table | O(n log n)
+import numpy as np
+
+def run(t):
+    x = np.sort(t["x"].to_numpy(), kind="stable")
+    n = x.size
+    cum = np.cumsum(x, dtype=float)
+    return float((n + 1 - 2 * (cum / cum[-1]).sum()) / n)
+
+### n011 | sales=table | O(n log n)
+import pandas as pd
+
+def run(sales: pd.DataFrame):
+    sales = sales.sort_values(["shop", "day"], ascending=[True, False], na_position="first", ignore_index=True)
+    sales["change"] = sales.groupby("shop", sort=False)["total"].diff().fillna(0)
+    return sales
+
+### n012 | sales=table | O(n)
+import pandas as pd
+
+def run(sales: pd.DataFrame):
+    out = (
+        sales.groupby(["shop", "day"], as_index=False, observed=True)
+        .agg(total=("total", "sum"), n=("total", "size"), best=("total", "max"))
+        .rename(columns=str.lower)
+    )
+    out["mean"] = out["total"] / out["n"]
+    return out
+
+### n013 | sales=table, shops=table | not known
+import pandas as pd
+
+def run(sales: pd.DataFrame, shops: pd.DataFrame):
+    both = sales.merge(shops, how="left", left_on="shop", right_on="id", suffixes=("", "_shop"))
+    return both.groupby("city")["total"].sum().to_frame()
+
+### n014 | sales=table, shops=table | O(n)
+import pandas as pd
+
+def run(sales: pd.DataFrame, shops: pd.DataFrame):
+    names = shops.drop_duplicates("id").set_index("id")["name"]
+    sales["name"] = sales["shop"].map(names)
+    return sales
+
+### n015 | t=table | O(n²)
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    out = pd.DataFrame()
+    for _, row in t.iterrows():
+        out = pd.concat([out, row.to_frame().T], ignore_index=True)
+    return out
+
+### n016 | t=table | O(n)
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    parts = []
+    for row in t.itertuples(index=False, name="Row"):
+        if row.x < 0:
+            continue
+        parts.append({"x": row.x, "double": row.x * 2})
+    return pd.DataFrame.from_records(parts)
+
+### n017 | t=table | O(n)
+import pandas as pd
+
+def grade(row, limit=5):
+    if row["x"] > limit:
+        return "high"
+    elif row["x"] > 0:
+        return "low"
+    return "none"
+
+def run(t: pd.DataFrame):
+    t["grade"] = t.apply(grade, axis=1, limit=7)
+    return t
+
+### n018 | t=table | O(n²)
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    t["seen"] = t.apply(lambda row: (t["user"] == row["user"]).sum(), axis=1)
+    return t
+
+### n019 | t=table | O(n)
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    t["day"] = pd.to_datetime(t["day"], errors="coerce", format="%Y-%m-%d")
+    t = t.set_index("day").resample("W").sum(numeric_only=True)
+    return t.reset_index()
+
+### n020 | t=table | O(n)
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    t["smooth"] = t["x"].rolling(window=7, min_periods=1, center=True).mean()
+    t["fast"] = t["x"].ewm(span=12, adjust=False).mean()
+    return t
+
+### n021 | t=table | O(n)
+from sklearn.compose import ColumnTransformer
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    X, y = t[["a", "b"]], t["y"]
+    model = make_pipeline(StandardScaler(with_mean=True), LogisticRegression(C=0.5, max_iter=300))
+    model.fit(X, y)
+    t["p"] = model.predict_proba(X)[:, 1]
+    return t
+
+### n022 | t=table | O(n)
+import pandas as pd
+from sklearn.linear_model import Ridge
+from sklearn.model_selection import GridSearchCV
+
+def run(t: pd.DataFrame):
+    search = GridSearchCV(Ridge(), {"alpha": [0.1, 1, 10], "fit_intercept": [True, False]}, cv=5, scoring="r2")
+    search.fit(t[["a", "b"]], t["y"])
+    return pd.DataFrame({"best": [search.best_score_]})
+
+### n023 | t=table | O(n log n)
+import pandas as pd
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import accuracy_score
+
+def run(t: pd.DataFrame):
+    X = t.drop(columns=["y"])
+    a, b, c, d = train_test_split(X, t["y"], test_size=0.3, random_state=1, stratify=t["y"])
+    forest = RandomForestClassifier(n_estimators=50, max_depth=8, n_jobs=-1).fit(a, c)
+    return pd.DataFrame({"score": [accuracy_score(d, forest.predict(b))]})
+
+### n024 | t=table | not known
+import pandas as pd
+from sklearn.svm import SVC
+
+def run(t: pd.DataFrame):
+    model = SVC(kernel="rbf", C=2.0).fit(t[["a", "b"]], t["y"])
+    return pd.DataFrame({"n": model.n_support_})
+
+### n025 | t=table | O(n)
+import pandas as pd
+from sklearn.model_selection import KFold
+from sklearn.linear_model import LinearRegression
+
+def run(t: pd.DataFrame):
+    X, y = t[["a", "b"]].to_numpy(), t["y"].to_numpy()
+    scores = []
+    for train, test in KFold(n_splits=4, shuffle=True, random_state=0).split(X):
+        model = LinearRegression().fit(X[train], y[train])
+        scores.append(model.score(X[test], y[test]))
+    return pd.DataFrame({"r2": scores})
+
+### n026 | t=table | O(n²)
+import pandas as pd
+from sklearn.linear_model import LinearRegression
+
+def run(t: pd.DataFrame):
+    out = []
+    for i in range(len(t)):
+        rest = t.drop(index=i)
+        model = LinearRegression().fit(rest[["a"]], rest["y"])
+        out.append(float(model.predict(t.iloc[[i]][["a"]])[0]))
+    return pd.DataFrame({"p": out})
+
+### n027 | t=table | O(n²)
+import pandas as pd
+from sklearn.metrics.pairwise import cosine_similarity
+from sklearn.feature_extraction.text import TfidfVectorizer
+
+def run(t: pd.DataFrame):
+    m = TfidfVectorizer(max_features=500, stop_words="english").fit_transform(t["text"])
+    s = cosine_similarity(m)
+    return pd.DataFrame({"best": s.max(axis=1)})
+
+### n028 | t=table | O(n)
+import polars as pl
+
+def run(t: pl.DataFrame) -> pl.DataFrame:
+    return (
+        t.lazy()
+        .filter(pl.col("x").is_not_null() & (pl.col("x") > 0))
+        .with_columns(
+            z=(pl.col("x") - pl.col("x").mean()) / pl.col("x").std(),
+            kind=pl.when(pl.col("x") > 10).then(pl.lit("big")).otherwise(pl.lit("small")),
+        )
+        .collect(streaming=True)
+    )
+
+### n029 | t=table | O(n)
+import polars as pl
+
+def run(t: pl.DataFrame):
+    return t.with_columns(
+        pl.col("x").sum().over("shop").alias("total"),
+        pl.col("name").str.to_lowercase().str.strip_chars().alias("name"),
+    )
+
+### n030 | t=table | O(n)
+import polars as pl
+
+def run(t: pl.DataFrame):
+    return t.with_columns(pl.col("x").map_elements(lambda x: x ** 2 + 1, return_dtype=pl.Float64).alias("y"))
+
+### n031 | t=table | O(n log n)
+import polars as pl
+
+def run(t: pl.DataFrame):
+    return t.sort("day", "shop", descending=[True, False], nulls_last=True).with_row_index("place", offset=1)
+
+### n032 | t=table | O(n²)
+import polars as pl
+
+def run(t: pl.DataFrame):
+    pairs = t.join(t, how="cross", suffix="_b").filter(pl.col("x") < pl.col("x_b"))
+    return pairs.select(pl.len())
+
+### n033 | t=table | O(n)
+from collections import Counter, defaultdict, deque
+
+def run(t):
+    last = deque(maxlen=20)
+    counts, by = Counter(), defaultdict(int)
+    for row in t.iter_rows(named=True):
+        last.append(row["x"])
+        counts[row["kind"]] += 1
+        by[row["day"]] += sum(last) / len(last)
+    return dict(counts.most_common(3)) | {"days": len(by)}
+
+### n034 | t=table | O(n)
+def run(t):
+    seen = set()
+    out = [x for x in t["x"].to_list() if not (x in seen or seen.add(x))]
+    return len(out)
+
+### n035 | t=table | not known
+def run(t):
+    out = []
+    for x in t["x"].to_list():
+        if x not in out:
+            out.append(x)
+    return len(out)
+
+### n036 | t=table | O(n log n)
+import heapq
+
+def run(t):
+    heap = []
+    for i, x in enumerate(t["x"].to_list()):
+        heapq.heappush(heap, (-x, i))
+    return [heapq.heappop(heap)[1] for _ in range(5)] + [len(heap)]
+
+### n037 | t=table | O(n)
+import heapq
+
+def run(t):
+    return heapq.nlargest(10, t.iter_rows(named=True), key=lambda r: r["x"])
+
+### n038 | t=table | O(n log n)
+from bisect import bisect_left
+
+def run(t):
+    xs = sorted(t["x"].to_list())
+    return sum(bisect_left(xs, x + 1) - bisect_left(xs, x) for x in xs)
+
+### n039 | t=table | O(n²)
+from bisect import insort
+
+def run(t):
+    kept = []
+    for x in t["x"].to_list():
+        insort(kept, x)
+    return kept[len(kept) // 2]
+
+### n040 | t=table | O(n)
+def run(t):
+    lines = []
+    for row in t.iter_rows():
+        lines.append(";".join("" if v is None else str(v) for v in row))
+    return "\n".join(lines)
+
+### n041 | t=table | O(n)
+import re
+
+NUMBER = re.compile(r"\d+", re.ASCII)
+
+def run(t):
+    total = 0
+    for text in t["text"].to_list():
+        if m := NUMBER.search(text or ""):
+            total += int(m.group(0))
+    return total
+
+### n042 | t=table | O(n²)
+def run(t):
+    text = ""
+    for name in t["name"].to_list():
+        text = name + "," + text
+    return text.count(",")
+
+### n043 | t=table | O(n)
+import json
+
+def run(t):
+    rows = [json.loads(line) for line in t["body"].to_list() if line]
+    return json.dumps({"n": len(rows)}, indent=2)
+
+### n044 | t=table | O(n) | not told
+from dataclasses import dataclass, field
+
+@dataclass
+class Basket:
+    user: str
+    items: list = field(default_factory=list)
+    def add(self, x):
+        self.items.append(x)
+    @property
+    def total(self):
+        return sum(self.items)
+
+def run(t):
+    all = {}
+    for user, x in t.select("user", "x").iter_rows():
+        all.setdefault(user, Basket(user)).add(x)
+    return {k: b.total for k, b in all.items()}
+
+### n045 | t=table | O(n²)
+from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class Point:
+    x: float
+    y: float
+    def far(self, other):
+        return (self.x - other.x) ** 2 + (self.y - other.y) ** 2
+
+def run(t):
+    points = [Point(*row) for row in t.select("x", "y").iter_rows()]
+    return min(p.far(q) for p in points for q in points if p is not q)
+
+### n046 | t=table | not known
+def run(t):
+    xs = t["x"].to_list()
+    changed = True
+    while changed:
+        changed = False
+        for i in range(len(xs) - 1):
+            if xs[i] > xs[i + 1]:
+                xs[i], xs[i + 1] = xs[i + 1], xs[i]
+                changed = True
+    return xs[0]
+
+### n047 | t=table | O(n)
+def run(t):
+    xs = t["x"].to_list()
+    best = here = xs[0]
+    for x in xs[1:]:
+        here = max(x, here + x)
+        best = max(best, here)
+    return best
+
+### n048 | t=table | O(n)
+def run(t):
+    xs = t["x"].to_list()
+    i, j = 0, len(xs) - 1
+    while i < j:
+        xs[i], xs[j] = xs[j], xs[i]
+        i += 1
+        j -= 1
+    return xs[0]
+
+### n049 | t=table | O(n log n)
+def merge(a, b):
+    out = []
+    i = j = 0
+    while i < len(a) and j < len(b):
+        if a[i] <= b[j]:
+            out.append(a[i]); i += 1
+        else:
+            out.append(b[j]); j += 1
+    return out + a[i:] + b[j:]
+
+def sort(xs):
+    if len(xs) < 2:
+        return xs
+    mid = len(xs) // 2
+    return merge(sort(xs[:mid]), sort(xs[mid:]))
+
+def run(t):
+    return sort(t["x"].to_list())[0]
+
+### n050 | t=table | O(n) | not told
+from functools import lru_cache
+
+def run(t):
+    xs = tuple(t["x"].to_list())
+    @lru_cache(maxsize=None)
+    def best(i):
+        if i >= len(xs):
+            return 0
+        return max(best(i + 1), xs[i] + best(i + 2))
+    return best(0)
+
+### n051 | t=table | O(n)
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    for column in ["a", "b", "c"]:
+        t[column] = t[column].astype("float32").fillna(t[column].mean())
+    t.columns = [c.strip().lower() for c in t.columns]
+    return t.loc[t["a"] > 0, ["a", "b"]]
+
+### n052 | t=table | not known
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    wide = pd.get_dummies(t["kind"], prefix="kind").iloc[:, :5]
+    return pd.concat([t[["x"]], wide], axis=1)
+
+### n053 | t=table | not known
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    return t.pivot(index="day", columns="shop", values="total").interpolate(limit=3).reset_index()
+
+### n054 | t=table | O(n)
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    return t.melt(id_vars=["day"], value_vars=["a", "b"], var_name="what", value_name="x")
+
+### n055 | t=table | not known
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    out = []
+    for shop, part in t.groupby("shop"):
+        for i in range(len(part)):
+            out.append((part["x"] < part["x"].iloc[i]).sum())
+    return pd.DataFrame({"n": out})
+
+### n056 | t=table | O(n)
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    out = []
+    for shop, part in t.groupby("shop"):
+        out.append({"shop": shop, "spread": part["x"].max() - part["x"].min()})
+    return pd.DataFrame(out)
+
+### n057 | t=table | not known
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    out = []
+    for shop in t["shop"].unique():
+        part = t[t["shop"] == shop]
+        out.append(part["x"].mean())
+    return pd.DataFrame({"mean": out})
+
+### n058 | t=table | O(n)
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    out = []
+    for shop in ["north", "south", "east"]:
+        part = t[t["shop"] == shop]
+        out.append(part["x"].mean())
+    return pd.DataFrame({"mean": out})
+
+### n059 | t=table | O(n)
+import numpy as np
+
+def run(t):
+    rng = np.random.default_rng(7)
+    x = t["x"].to_numpy()
+    means = [rng.choice(x, size=x.shape[0], replace=True).mean() for _ in range(200)]
+    return float(np.quantile(means, 0.975))
+
+### n060 | t=table | O(n)
+import numpy as np
+
+def run(t):
+    X = np.column_stack([np.ones(len(t)), t["a"].to_numpy(), t["b"].to_numpy()])
+    w, *_ = np.linalg.lstsq(X, t["y"].to_numpy(), rcond=None)
+    return [float(v) for v in w]
+
+### n061 | t=table | O(n)
+import functools
+
+def timed(fn):
+    @functools.wraps(fn)
+    def inner(*args, **kwargs):
+        print("start", fn.__name__)
+        return fn(*args, **kwargs)
+    return inner
+
+@timed
+def total(rows, *, key="x"):
+    return sum(r[key] for r in rows)
+
+def run(t):
+    return total(t.to_dicts(), key="y")
+
+### n062 | t=table | O(n²)
+def make_counter(rows):
+    def count(value):
+        n = 0
+        for r in rows:
+            n += r["x"] == value
+        return n
+    return count
+
+def run(t):
+    rows = t.to_dicts()
+    count = make_counter(rows)
+    return {r["id"]: count(r["x"]) for r in rows}
+
+### n063 | t=table | O(n)
+class Rows:
+    def __init__(self, rows):
+        self._rows = rows
+    def pairs(self):
+        previous = None
+        for row in self._rows:
+            if previous is not None:
+                yield previous, row
+            previous = row
+
+def run(t):
+    return sum(b["x"] - a["x"] for a, b in Rows(t.to_dicts()).pairs())
+
+### n064 | t=table | O(n)
+def run(t):
+    for row in t.iter_rows(named=True):
+        if row["x"] is None:
+            return "missing"
+    return "complete"
+
+### n065 | t=table | O(n)
+def find(rows, wanted):
+    for i, row in enumerate(rows):
+        if row["id"] == wanted:
+            return i
+    return -1
+
+def run(t, wanted=12):
+    return find(t.to_dicts(), wanted)
+
+### n066 | t=table | O(n²)
+def find(rows, wanted):
+    for i, row in enumerate(rows):
+        if row["id"] == wanted:
+            return i
+    return -1
+
+def run(t):
+    rows = t.to_dicts()
+    return [find(rows, row["parent"]) for row in rows]
+
+### n067 | t=table | O(n)
+def run(t):
+    by = {row["id"]: row for row in t.iter_rows(named=True)}
+    depth = {}
+    for key, row in by.items():
+        parent = by.get(row["parent"], {}).get("name", "none")
+        depth[key] = parent
+    return len(depth)
+
+### n068 | t=table | O(n)
+def run(t):
+    rows = t.to_dicts()
+    size = 500
+    out = []
+    for start in range(0, len(rows), size):
+        batch = rows[start:start + size]
+        out.append(sum(r["x"] for r in batch))
+    return out
+
+### n069 | t=table | O(n)
+from itertools import islice
+
+def batches(items, size):
+    it = iter(items)
+    while batch := list(islice(it, size)):
+        yield batch
+
+def run(t):
+    return [len(b) for b in batches(t.rows(), 100)]
+
+### n070 | t=table | O(n³)
+def run(t):
+    xs = t["x"].to_list()
+    n = len(xs)
+    best = 0
+    for i in range(n):
+        for j in range(i, n):
+            best = max(best, sum(xs[i:j + 1]))
+    return best
+
+### n071 | t=table | O(n)
+def run(t):
+    xs = t["x"].to_list()
+    total = [0]
+    for x in xs:
+        total.append(total[-1] + x)
+    return max(total[i + 10] - total[i] for i in range(len(xs) - 10))
+
+### n072 | t=table | O(n)
+from statistics import mean, pstdev
+
+def run(t):
+    xs = [x for x in t["x"].to_list() if x is not None]
+    m, s = mean(xs), pstdev(xs)
+    return sum(abs(x - m) > 3 * s for x in xs)
+
+### n073 | t=table | O(n log n)
+from statistics import median
+
+def run(t):
+    xs = t["x"].to_list()
+    m = median(xs)
+    return median(abs(x - m) for x in xs)
+
+### n074 | t=table | O(n²)
+from statistics import median
+
+def run(t):
+    xs = t["x"].to_list()
+    return [x / max(xs) for x in xs]
+
+### n075 | t=table | O(n)
+def run(t):
+    xs = t["x"].to_list()
+    top = max(xs, default=1)
+    return [round(x / top, 3) for x in xs]
+
+### n076 | t=table | O(n²)
+def run(t):
+    todo = t["x"].to_list()
+    out = 0
+    while todo:
+        out += todo.pop(0)
+    return out
+
+### n077 | t=table | O(n)
+def run(t):
+    todo = t["x"].to_list()
+    out = 0
+    while todo:
+        out += todo.pop()
+    return out
+
+### n078 | t=table | O(n)
+def run(t, out):
+    with open(out, "w", encoding="utf-8", newline="") as f:
+        for row in t.iter_rows():
+            f.write(",".join(map(str, row)) + "\n")
+
+### n079 | t=table | O(n)
+import csv
+
+def run(t, out):
+    with open(out, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=t.columns, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(t.iter_rows(named=True))
+
+### n080 | log=file | O(n)
+from pathlib import Path
+from collections import Counter
+
+def run(log: Path):
+    counts = Counter()
+    with log.open(encoding="utf-8", errors="replace") as f:
+        for line in f:
+            level, _, rest = line.partition(" ")
+            counts[level] += 1
+    return dict(counts)
+
+### n081 | log=file | O(n)
+import gzip, json
+
+def run(log):
+    out = 0
+    with gzip.open(log, "rt", encoding="utf-8") as f:
+        for line in f:
+            if json.loads(line).get("ok"):
+                out += 1
+    return out
+
+### n082 | logs=folder | O(n)
+from pathlib import Path
+
+def run(logs: Path):
+    return {p.name: sum(1 for _ in p.open()) for p in sorted(logs.rglob("*.log")) if p.is_file()}
+
+### n083 | t=table | O(n)
+from concurrent.futures import ThreadPoolExecutor
+
+def clean(text):
+    return " ".join(text.split()).title()
+
+def run(t):
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return list(pool.map(clean, t["name"].to_list(), chunksize=100))[:5]
+
+### n084 | t=table | O(n²)
+from concurrent.futures import ProcessPoolExecutor
+from functools import partial
+
+def nearest(xs, x):
+    return min(abs(x - y) for y in xs if y != x)
+
+def run(t):
+    xs = t["x"].to_list()
+    with ProcessPoolExecutor() as pool:
+        return max(pool.map(partial(nearest, xs), xs))
+
+### n085 | t=table | O(n)
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+
+def run(t):
+    fig, (a, b) = plt.subplots(1, 2, figsize=(10, 4), sharey=True)
+    a.hist(t["x"].to_list(), bins=40, color="tab:blue", alpha=0.7)
+    b.plot(t["day"].to_list(), t["x"].to_list(), lw=1, label="x")
+    b.legend(loc="best", frameon=False)
+    fig.tight_layout()
+    fig.savefig("x.png", dpi=150)
+    plt.close(fig)
+    return "ok"
+
+### n086 | t=table | O(n)
+import pandas as pd
+from scipy import stats
+
+def run(t: pd.DataFrame):
+    a, b = t.loc[t["group"] == "a", "x"], t.loc[t["group"] == "b", "x"]
+    result = stats.ttest_ind(a, b, equal_var=False, nan_policy="omit")
+    return pd.DataFrame({"p": [result.pvalue]})
+
+### n087 | t=table | O(n²) | not told
+import numpy as np
+from scipy.spatial.distance import pdist, squareform
+
+def run(t):
+    d = squareform(pdist(t.select("x", "y").to_numpy(), metric="cityblock"))
+    return float(np.median(d))
+
+### n088 | t=table | O(n log n)
+import numpy as np
+from scipy.spatial import cKDTree
+
+def run(t):
+    p = t.select("x", "y").to_numpy()
+    d, i = cKDTree(p).query(p, k=2)
+    return float(d[:, 1].mean())
+
+### n089 | t=table | O(n²)
+from scipy.cluster.hierarchy import linkage, fcluster
+
+def run(t):
+    z = linkage(t.select("x", "y").to_numpy(), method="ward")
+    return int(fcluster(z, 5, criterion="maxclust").max())
+
+### n090 | t=table | O(n log n)
+import numpy as np
+
+def run(t):
+    x = t["x"].to_numpy()
+    spectrum = np.abs(np.fft.rfft(x - x.mean())) ** 2
+    return int(np.argmax(spectrum[1:]) + 1)
+
+### n091 | t=table | O(n)
+import numpy as np
+
+def run(t):
+    x = t["x"].to_numpy()
+    out = np.empty_like(x, dtype=float)
+    out[0] = x[0]
+    for i in range(1, len(x)):
+        out[i] = 0.3 * x[i] + 0.7 * out[i - 1]
+    return out.tolist()
+
+### n092 | t=table | O(n²)
+import numpy as np
+
+def run(t):
+    x = t["x"].to_numpy()
+    out = np.array([])
+    for v in x:
+        out = np.append(out, v * 2)
+    return float(out.sum())
+
+### n093 | t=table | O(n²)
+import numpy as np
+
+def run(t):
+    x = t["x"].to_numpy()
+    return float(np.correlate(x, x, mode="full").max())
+
+### n094 | t=table | O(n²)
+import numpy as np
+
+def run(t):
+    X = t.select("a", "b", "c").to_numpy()
+    kernel = X @ X.T
+    return float(np.trace(kernel))
+
+### n095 | t=table | O(n)
+import numpy as np
+
+def run(t):
+    X = t.select("a", "b", "c").to_numpy()
+    c = np.cov(X, rowvar=False)
+    values, vectors = np.linalg.eigh(c)
+    return (X @ vectors[:, -2:]).std(axis=0).tolist()
+
+### n096 | t=table | O(n³)
+import numpy as np
+
+def run(t):
+    X = t.select("a", "b").to_numpy()
+    K = X @ X.T + np.eye(len(X)) * 0.1
+    return float(np.linalg.solve(K, t["y"].to_numpy()).sum())
+
+### n097 | t=table | O(n) | not told
+def walk(tree, path=()):
+    for key, value in tree.items():
+        if isinstance(value, dict):
+            yield from walk(value, path + (key,))
+        else:
+            yield path + (key,), value
+
+CONFIG = {"a": {"b": 1, "c": {"d": 2}}, "e": 3}
+
+def run(t):
+    settings = dict(walk(CONFIG))
+    return sum(row[0] for row in t.rows()) * len(settings)
+
+### n098 | t=table | O(n)
+def run(t):
+    rows = t.to_dicts()
+    try:
+        total = sum(r["x"] for r in rows)
+    except TypeError as error:
+        raise ValueError(f"bad rows: {[r for r in rows if r['x'] is None][:3]}") from error
+    else:
+        return total / len(rows) if rows else 0
+    finally:
+        rows.clear()
+
+### n099 | t=table | O(n²)
+def run(t):
+    rows = t.to_dicts()
+    for row in rows:
+        row["others"] = len([o for o in rows if o["shop"] == row["shop"] and o is not row])
+    return max(rows, key=lambda r: r["others"])["shop"]
+
+### n100 | t=table | O(n)
+def run(t):
+    match len(t.columns):
+        case 1:
+            return t.height
+        case 2 | 3:
+            return sum(row[0] for row in t.rows())
+        case _:
+            return sum(len(str(row)) for row in t.rows())
+
+### n101 | t=table | O(n)
+def run(t, n=1000):
+    grid = [[0] * 10 for _ in range(10)]
+    for x, y in t.select("x", "y").iter_rows():
+        grid[int(x) % 10][int(y) % 10] += 1
+    return max(max(line) for line in grid)
+
+### n102 | t=table | O(n²)
+def run(t):
+    xs = t["x"].to_list()
+    ys = t["y"].to_list()
+    table = [[0] * (len(ys) + 1) for _ in range(len(xs) + 1)]
+    for i, x in enumerate(xs, 1):
+        for j, y in enumerate(ys, 1):
+            table[i][j] = table[i - 1][j - 1] + 1 if x == y else max(table[i - 1][j], table[i][j - 1])
+    return table[-1][-1]
+
+### n103 | t=table | not known
+def run(t):
+    edges = {}
+    for a, b in t.select("a", "b").iter_rows():
+        edges.setdefault(a, []).append(b)
+    start = next(iter(edges))
+    seen, todo = {start}, [start]
+    while todo:
+        for b in edges.get(todo.pop(), ()):
+            if b not in seen:
+                seen.add(b)
+                todo.append(b)
+    return len(seen)
+
+### n104 | t=table | O(n log n)
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    best = t.sort_values("x", ascending=False).drop_duplicates(subset=["user"], keep="first")
+    return best.nlargest(100, "x")[["user", "x"]]
+
+### n105 | t=table | O(n)
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    counts = t["kind"].value_counts(normalize=True, dropna=False).head(5)
+    return counts.rename_axis("kind").reset_index(name="share")
+
+### n106 | t=table | O(n)
+import pandas as pd
+import numpy as np
+
+def run(t: pd.DataFrame):
+    t["size"] = np.select([t["x"] < 1, t["x"] < 10], ["small", "middle"], default="large")
+    t["bin"] = pd.cut(t["x"], bins=[0, 1, 10, 100], labels=["a", "b", "c"], include_lowest=True)
+    return t.astype({"size": "category"})
+
+### n107 | t=table, u=table | O(n log n)
+import pandas as pd
+
+def run(t: pd.DataFrame, u: pd.DataFrame):
+    return pd.merge_asof(t.sort_values("time"), u.sort_values("time"), on="time", by="shop", direction="backward")
+
+### n108 | t=table, u=table | O(n²)
+def run(t, u):
+    names = u["name"].to_list()
+    out = []
+    for text in t["text"].to_list():
+        for name in names:
+            if name in text:
+                out.append(name)
+                break
+    return len(out)
+
+### n109 | t=table | O(n)
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    words = t["text"].str.lower().str.split().explode()
+    return words.value_counts().head(20).reset_index()
+
+### n110 | t=table | O(n)
+import pandas as pd
+
+class Pipeline:
+    steps = []
+    @classmethod
+    def step(cls, fn):
+        cls.steps.append(fn)
+        return fn
+
+@Pipeline.step
+def trim(t):
+    return t.dropna(how="any")
+
+@Pipeline.step
+def scale(t):
+    return t.assign(x=(t["x"] - t["x"].min()) / (t["x"].max() - t["x"].min()))
+
+def run(t: pd.DataFrame):
+    for step in Pipeline.steps:
+        t = step(t)
+    return t
+
+### n111 | t=table | O(n log n)
+import pandas as pd
+from sklearn.ensemble import GradientBoostingRegressor
+from sklearn.model_selection import RandomizedSearchCV, TimeSeriesSplit
+
+def run(t: pd.DataFrame):
+    search = RandomizedSearchCV(
+        GradientBoostingRegressor(random_state=0),
+        param_distributions={"max_depth": [2, 3, 4], "learning_rate": [0.05, 0.1]},
+        n_iter=4, cv=TimeSeriesSplit(n_splits=3), n_jobs=2, refit=True,
+    )
+    search.fit(t[["a", "b"]], t["y"])
+    return pd.DataFrame([search.best_params_])
+
+### n112 | t=table | not known
+import pandas as pd
+from sklearn.cluster import DBSCAN
+
+def run(t: pd.DataFrame):
+    t["cluster"] = DBSCAN(eps=0.3, min_samples=5).fit_predict(t[["x", "y"]])
+    return t
+
+### n113 | t=table | O(n)
+import pandas as pd
+from sklearn.decomposition import PCA
+from sklearn.preprocessing import OneHotEncoder, MinMaxScaler
+from sklearn.cluster import KMeans
+
+def run(t: pd.DataFrame):
+    X = MinMaxScaler().fit_transform(t[["a", "b", "c"]])
+    low = PCA(n_components=2, random_state=1).fit_transform(X)
+    t["cluster"] = KMeans(n_clusters=5, n_init=3, random_state=1).fit_predict(low)
+    return t

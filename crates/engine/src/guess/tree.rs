@@ -110,6 +110,8 @@ pub(super) struct Class {
     pub name: String,
     pub decorators: Vec<Expr>,
     pub bases: Vec<Expr>,
+    /// The names that have a type, in their order.
+    pub fields: Vec<String>,
     pub body: Body,
 }
 
@@ -452,6 +454,15 @@ impl Lines {
                     name: class.name.to_string(),
                     decorators: self.decorators(&class.decorator_list),
                     bases: bases.unwrap_or_default(),
+                    fields: {
+                        let fields = class.body.iter().filter_map(|one| match one {
+                            S::AnnAssign(one) => Some((&*one.target, &*one.annotation)),
+                            _ => None,
+                        });
+                        let fields = fields.filter(|(_, kind)| !is_shared(kind));
+                        let names = fields.filter_map(|(target, _)| target.as_name_expr());
+                        names.map(|name| name.id.to_string()).collect()
+                    },
                     body: self.body(&class.body),
                 }))
             }
@@ -903,5 +914,16 @@ fn comparison(sign: ast::CmpOp) -> Comparison {
         C::IsNot => Comparison::IsNot,
         C::In => Comparison::In,
         C::NotIn => Comparison::NotIn,
+    }
+}
+
+/// `ClassVar`, `typing.ClassVar[int]`: that is no field of `dataclass`.
+fn is_shared(kind: &ruff_python_ast::Expr) -> bool {
+    use ruff_python_ast::Expr as X;
+    match kind {
+        X::Subscript(one) => is_shared(&one.value),
+        X::Attribute(one) => &one.attr == "ClassVar",
+        X::Name(one) => one.id.as_str() == "ClassVar",
+        _ => false,
     }
 }

@@ -696,6 +696,9 @@ impl Reader<'_> {
 
     /// Whether this reads the next part of a file, or the next item.
     fn reads(&self, value: &Expr) -> bool {
+        if next_items(value).is_some() {
+            return true;
+        }
         match &value.is {
             E::Call(called, given) => match &called.is {
                 E::Of(_, name) => {
@@ -709,6 +712,18 @@ impl Reader<'_> {
     }
 
     fn turns_of_reading(&mut self, value: &Expr, scope: &Rc<Scope>) -> Res<Option<Turns>> {
+        if let Some((items, size)) = next_items(value) {
+            let items = self.eval(items, scope)?;
+            let size = self.eval(size, scope)?;
+            let (Value::Items(items), Some(size)) = (&items, size.exact()) else {
+                return Ok(None);
+            };
+            let turns = items
+                .size
+                .as_ref()
+                .map(|all| all.scaled(1.0 / size.max(1.0)));
+            return Ok(turns.map(|turns| (turns, Vec::new(), items.name.clone())));
+        }
         let E::Call(called, given) = &value.is else {
             return Ok(None);
         };
@@ -917,6 +932,29 @@ impl Reader<'_> {
             self.charges[index].size = sum;
         }
         Ok(())
+    }
+}
+
+/// `list(islice(items, 100))`, which takes the next ones of what `iter` gave.
+fn next_items(value: &Expr) -> Option<(&Expr, &Expr)> {
+    let E::Call(list, given) = &value.is else {
+        return None;
+    };
+    let ([one], E::Name(list)) = (&given[..], &list.is) else {
+        return None;
+    };
+    let E::Call(called, given) = &one.value.is else {
+        return None;
+    };
+    let is_it = match &called.is {
+        E::Name(name) | E::Of(_, name) => name == "islice",
+        _ => false,
+    };
+    match &given[..] {
+        [items, size] if is_it && (list == "list" || list == "tuple") => {
+            matches!(items.value.is, E::Name(_)).then_some((&items.value, &size.value))
+        }
+        _ => None,
     }
 }
 

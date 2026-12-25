@@ -296,6 +296,8 @@ pub(super) struct Class {
     pub scope: Rc<Scope>,
     /// Its fields are its parameters, as with `dataclass`.
     pub is_record: bool,
+    /// Those of the classes that it is made from come first.
+    pub fields: Vec<Rc<str>>,
     /// What it takes from others, or does by itself, is not clear.
     pub is_strange: bool,
 }

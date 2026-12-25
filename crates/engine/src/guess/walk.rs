@@ -1002,6 +1002,10 @@ impl Reader<'_> {
             (one, other) if one.is_function() && other.is_function() => {
                 Value::Either(Rc::new((one.clone(), other.clone())))
             }
+            // Such as a sum of numbers in the data, before and after the first one.
+            (Value::Number(_), other) | (other, Value::Number(_)) if self.is_plain(other) => {
+                Value::VALUE
+            }
             (one, other) => {
                 // Two small things of different kinds are a small thing.
                 if self.is_plain(one) && self.is_plain(other) {
@@ -2932,6 +2936,7 @@ impl Reader<'_> {
         let inside = Scope::inside(Some(scope.clone()));
         let mut is_strange = false;
         let mut is_record = false;
+        let mut fields: Vec<Rc<str>> = Vec::new();
         let mut bases = Bases::None;
         // The first one wins if two have the same name.
         for base in code.bases.iter().rev() {
@@ -2953,6 +2958,7 @@ impl Reader<'_> {
                     let names = base.scope.names.borrow().clone();
                     is_strange |= base.is_strange;
                     is_record |= base.is_record;
+                    fields.extend(base.fields.iter().cloned());
                     inside.names.borrow_mut().extend(names);
                 }
                 _ => is_strange = true,
@@ -2969,6 +2975,11 @@ impl Reader<'_> {
                 "dataclasses.dataclass" => is_record = true,
                 "functools.total_ordering" => is_strange = true,
                 _ => return self.stop(Why::Decorator(code.name.clone())),
+            }
+        }
+        for name in &code.fields {
+            if !fields.iter().any(|one| **one == **name) {
+                fields.push(Rc::from(&name[..]));
             }
         }
         self.classes.push((inside.clone(), bases));
@@ -2998,6 +3009,7 @@ impl Reader<'_> {
             code: code.clone(),
             scope: inside,
             is_record,
+            fields,
             is_strange,
         })))
     }
@@ -3303,7 +3315,7 @@ impl Reader<'_> {
         };
         self.cells[cell].class = Some(class.clone());
         let names = class.scope.names.borrow().clone();
-        if class.is_record {
+        if class.is_record && !names.contains_key("__init__") {
             let fields = class.code.body.iter().filter_map(|one| match &one.does {
                 Does::Assign(targets, _) => match &targets[..] {
                     [
@@ -3330,12 +3342,28 @@ impl Reader<'_> {
                 }
             }
             self.cells[cell].fields.extend(given.named.iter().cloned());
-            // Without their names, nobody sees here which one is which.
+            // One that the class does not take would be somewhere else than here.
+            let has_own = |value: &Value| matches!(value, Value::Object(object) if &*object.path == "dataclasses.field");
+            let is_plain = class.fields.iter().all(|name| {
+                names.get(name).is_none_or(|value| !has_own(value)) || given.all.is_empty()
+            });
+            if given.all.len() > class.fields.len() || given.others.is_some() {
+                return self.stop_at_call(&class.code.name);
+            }
+            for (name, value) in class.fields.iter().zip(&given.all).filter(|_| is_plain) {
+                self.cells[cell].fields.insert(name.clone(), value.clone());
+            }
+            // Nobody sees here which one is which.
+            let unclear = given.all.iter().filter(|_| !is_plain);
+            let rest = match &given.rest {
+                Some(rest) => Some(self.iterate(rest)?.item.clone()),
+                None => None,
+            };
             let mut item = Value::Unset;
-            for value in &given.all {
+            for value in unclear.chain(&rest) {
                 item = self.join(&item, value);
             }
-            self.cells[cell].item = (!given.all.is_empty()).then_some(item);
+            self.cells[cell].item = (!matches!(item, Value::Unset)).then_some(item);
             if let Some(after) = names.get("__post_init__") {
                 self.call_with_owner(after, &made, Given::default())?;
             }
@@ -3599,13 +3627,13 @@ fn written_name(expr: &Expr) -> Name {
 }
 
 fn targets(target: &Expr) -> Vec<String> {
-    let mut names = Vec::new();
-    tree::inside(target, &mut |expr| {
-        if let E::Name(name) = &expr.is {
-            names.push(name.clone());
-        }
-    });
-    names
+    match &target.is {
+        E::Name(name) => vec![name.clone()],
+        E::Star(one) => targets(one),
+        E::Tuple(all) | E::List(all) => all.iter().flat_map(targets).collect(),
+        // `x[i] = 1` gives nothing new to `x` or `i`.
+        _ => Vec::new(),
+    }
 }
 
 /// The names that get something new in these lines.

@@ -800,6 +800,7 @@ impl Reader<'_> {
             }
             "heappush" | "heappushpop" | "heapreplace" => {
                 self.work(80.0 * NS);
+                self.charge(Kind::Loops, &log.scaled(5.0 * NS), None);
                 if let (Value::Cell(cell), Some(value)) = (&first, given.all.get(1)) {
                     if name == "heappush" {
                         self.grow(*cell, &Size::one());

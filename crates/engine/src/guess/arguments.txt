@@ -922,31 +922,31 @@ append_column: field~ column+
 set_column add_column: i~ field~ column+
 
 [numpy]
-abs absolute arccos arccosh arcsin arcsinh arctan arctanh cbrt ceil conj cos cosh deg2rad degrees exp exp2 expm1 fabs floor invert isfinite isinf isnan log log10 log1p log2 logical_not negative positive rad2deg radians reciprocal rint sign signbit sin sinh sqrt square tan tanh trunc isnat conjugate: a * where+ dtype~ casting~
-add arctan2 copysign divide equal float_power floor_divide fmax fmin fmod greater greater_equal heaviside hypot less less_equal logaddexp logical_and logical_or logical_xor maximum minimum mod multiply not_equal power remainder subtract true_divide bitwise_and bitwise_or bitwise_xor: a b * where+ dtype~ casting~
-isclose: a b rtol~ atol~ equal_nan~
-around round: a decimals~
-clip: a b c * min+ max+
-real imag sinc fix fliplr flipud: a
-angle: a deg~
-flip: a axis~
-diff: a n# axis~ prepend+ append+
-cumsum cumprod nancumsum: a axis~ dtype~
-gradient: a *x+ * axis~ edge_order~
-nan_to_num: a copy~ nan~ posinf~ neginf~
-roll: a shift~ axis~
-tril triu: a k~
-unwrap: a discont~ axis~ * period~
-copy: a order~
-array asarray asanyarray: a dtype~ order~ * copy~ subok~ ndmin~
-ascontiguousarray: a dtype~
-astype: a dtype~ * copy~
-zeros_like ones_like empty_like: a dtype~ order~ subok~ shape=None
-full_like: a fill~ dtype~ order~ subok~ shape=None
-polyval: a x
-datetime64 timedelta64: a unit~
-float64 float32 float16 int64 int32 int16 int8 uint8 uint16 uint32 uint64 intp bool_ str_: a
-select: a b default~
+abs absolute arccos arccosh arcsin arcsinh arctan arctanh cbrt ceil conj cos cosh deg2rad degrees exp exp2 expm1 fabs floor invert isfinite isinf isnan log log10 log1p log2 logical_not negative positive rad2deg radians reciprocal rint sign signbit sin sinh sqrt square tan tanh trunc isnat conjugate: a * where+ dtype~ casting~ out+
+add arctan2 copysign divide equal float_power floor_divide fmax fmin fmod greater greater_equal heaviside hypot less less_equal logaddexp logical_and logical_or logical_xor maximum minimum mod multiply not_equal power remainder subtract true_divide bitwise_and bitwise_or bitwise_xor: a b * where+ dtype~ casting~ out+
+isclose: a b rtol~ atol~ equal_nan~ * out+
+around round: a decimals~ * out+
+clip: a b c * min+ max+ out+
+real imag sinc fix fliplr flipud: a * out+
+angle: a deg~ * out+
+flip: a axis~ * out+
+diff: a n# axis~ prepend+ append+ * out+
+cumsum cumprod nancumsum: a axis~ dtype~ * out+
+gradient: a *x+ * axis~ edge_order~ out+
+nan_to_num: a copy~ nan~ posinf~ neginf~ * out+
+roll: a shift~ axis~ * out+
+tril triu: a k~ * out+
+unwrap: a discont~ axis~ * period~ out+
+copy: a order~ * out+
+array asarray asanyarray: a dtype~ order~ * copy~ subok~ ndmin~ out+
+ascontiguousarray: a dtype~ * out+
+astype: a dtype~ * copy~ out+
+zeros_like ones_like empty_like: a dtype~ order~ subok~ shape=None * out+
+full_like: a fill~ dtype~ order~ subok~ shape=None * out+
+polyval: a x * out+
+datetime64 timedelta64: a unit~ * out+
+float64 float32 float16 int64 int32 int16 int8 uint8 uint16 uint32 uint64 intp bool_ str_: a * out+
+select: a b default~ * out+
 where: a b c
 sum prod nansum nanprod mean nanmean: a axis dtype~ * keepdims where+ initial~
 std var nanstd nanvar: a axis dtype~ * ddof~ keepdims where+ mean~ correction~
@@ -1027,9 +1027,9 @@ save: a arr+ allow_pickle~
 savetxt: a x+ fmt~ delimiter~ newline~ header~ footer~ comments~ encoding~
 savez savez_compressed: a *x+ **x+
 tolist: a
-fill: a value~
+fill: a value~ * out+
 item: a *x~
-view: a dtype~
+view: a dtype~ * out+
 take: a indices axis=0
 nbytes: a
 add.at subtract.at multiply.at maximum.at minimum.at: a indices+ b+
