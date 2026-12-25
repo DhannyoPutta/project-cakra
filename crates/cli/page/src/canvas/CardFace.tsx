@@ -1,0 +1,80 @@
+// One card. It is drawn again only if it moves or its content changes.
+//
+// Browsers sort everything that is clipped, moved or scaled by itself, in every frame. With
+// 200 cards that took longer than all the rest. So a card clips only what is too long, its
+// connection points are one drawing without a scale, and only a held card has a transform.
+
+import { memo } from "../react.ts";
+import { theme } from "../theme.ts";
+import { heightOf, isLong, sizeOf, type Card, type Port } from "./cards.ts";
+
+type Props = {
+  card: Card;
+  x: number;
+  y: number;
+  isChosen: boolean;
+  isHeld: boolean;
+};
+
+/** Half the side of the square of an icon. */
+const HALF = 7;
+
+export const CardFace = memo(function CardFace({ card, x, y, isChosen, isHeld }: Props) {
+  drawn.cards += 1;
+  const { width, height } = sizeOf(card);
+  const { name, kind, grade, inputs, results, look, foot } = card;
+  const cut = (line: keyof typeof isLong, text: string, more = 0) =>
+    isLong[line](text.length + more, width) ? "cut" : "";
+  const ports = [
+    ...inputs.map((port) => ({ port, side: "in", at: 0 })),
+    ...results.map((port) => ({ port, side: "out", at: width })),
+  ];
+  return (
+    <button
+      type="button"
+      className="card"
+      data-card={name}
+      data-held={isHeld || undefined}
+      aria-pressed={isChosen}
+      style={
+        isHeld
+          ? { width, height, transform: `translate(${x}px, ${y}px)` }
+          : { width, height, left: x, top: y }
+      }
+    >
+      <span className="head">
+        <span className={`name ${cut("head", name, grade ? grade.word.length + 2 : 0)}`}>
+          {name}
+        </span>
+        {grade && <span className={`grade tone-${grade.tone}`}>{grade.word}</span>}
+      </span>
+      <span className={`kind ${cut("kind", kind)}`}>{kind}</span>
+      {ports.map(({ port, side }, index) => (
+        <span key={side + port.name} className={`port ${side}`} style={{ top: heightOf(index) }}>
+          <span className={cut("point", port.name)}>{port.name}</span>
+        </span>
+      ))}
+      <svg className="points" aria-hidden="true">
+        {ports.map(({ port, side, at }, index) => (
+          <Point key={side + port.name} port={port} x={at} y={heightOf(index)} />
+        ))}
+      </svg>
+      {look !== null && <span className={`look ${cut("head", look, look.length)}`}>{look}</span>}
+      <span className={`foot ${cut("kind", foot)}`}>{foot}</span>
+    </button>
+  );
+});
+
+function Point({ port, x, y }: { port: Port; x: number; y: number }) {
+  const { solid, line } = theme.icons[port.shape];
+  const start = `M${x - HALF} ${y - HALF}`;
+  return (
+    <g>
+      <path className="solid" d={start + solid} />
+      {line && <path className="line" d={start + line} />}
+    </g>
+  );
+}
+
+/** How often something was drawn, for the tests. */
+export const drawn = { cards: 0, wires: 0 };

@@ -1,0 +1,28 @@
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  color-scheme: dark;
+  color: var(--colours-text);
+  background: var(--colours-page);
+  font-family: var(--fonts-text);
+  font-size: var(--fonts-size);
+  line-height: 1.45;
+}
+
+/* Only for screen readers. */
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
