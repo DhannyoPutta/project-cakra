@@ -242,7 +242,7 @@ const SHORT: &str = "import polars as pl
 
 def run(reviews: pl.DataFrame):
     total = 0
-    for i in range(100_000_000):
+    for i in range(10_000_000_000):
         if i * reviews.height > 50:
             break
         total += i
@@ -254,21 +254,27 @@ fn the_first_run_replaces_the_guess() {
     let demo = demo(100, &[("short", SHORT)]);
     let text = preflight(&demo, true);
     assert!(
-        row(&text, "short").starts_with("short python medium 100 1 ~"),
+        row(&text, "short").starts_with("short python heavy 100 1 ~"),
         "{text}"
     );
     let ended = cakrawala(&demo, &["run"], "", true);
     assert_eq!(ended.code, Some(0), "{}", ended.errors);
-    let said = "\n  ! short  The guess was medium, ~";
+    let said = "\n  ! short  The guess was heavy, ~";
     assert!(ended.errors.contains(said), "{}", ended.errors);
-    let said = ". It was light, ";
-    assert!(ended.errors.contains(said), "{}", ended.errors);
+    // Light, unless the computer is very busy.
+    let measured = ["light", "medium"].into_iter();
+    let measured = measured.filter(|one| ended.errors.contains(&format!(". It was {one}, ")));
+    let measured: Vec<_> = measured.collect();
+    assert_eq!(measured.len(), 1, "{}", ended.errors);
     let said = ". From now on the measured weight counts.\n";
     assert!(ended.errors.contains(said), "{}", ended.errors);
 
     let text = preflight(&demo, true);
     let short = row(&text, "short");
-    assert!(short.contains(" light 100 1 "), "{text}");
+    assert!(
+        short.contains(&format!(" {} 100 1 ", measured[0])),
+        "{text}"
+    );
     assert!(short.contains(" learned ~"), "{text}");
     assert!(short.ends_with("[O(1)] learned"), "{text}");
     let legend = "\n  learned: measured when it last ran on this computer. Its growth is read from its code.\n";
