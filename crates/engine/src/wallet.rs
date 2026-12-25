@@ -646,9 +646,11 @@ impl Wallet {
             let paid = run.taken.saturating_sub_unsigned(held.data).max(0);
             let used = data.map_or(0, |data| i64::try_from(data).unwrap_or(i64::MAX));
             let used = used.max(paid.saturating_add_unsigned(given));
-            // While something was set aside, it could not be given.
+            // While something was set aside, it could not be given. What was given stays so, also
+            // if the user made the wallet smaller since then.
             let before = held.given.saturating_add(given);
-            let there = given_left(run.data, run.given).saturating_add(before);
+            let others = run.given.saturating_sub_unsigned(before);
+            let there = given_left(run.data, others).max(given);
             let given = known.min(there).min(used.unsigned_abs());
             let used = used.saturating_sub_unsigned(given);
             let more = i64::try_from(given).unwrap_or(i64::MAX);
@@ -1069,6 +1071,41 @@ mod tests {
         assert_eq!(wallet.take(&WORK, 1), Err(Refused::Ended));
         let state = wallet.state().expect("a wallet");
         assert_eq!((state.standing, state.data_used), (Standing::Ended, 7));
+    }
+
+    #[test]
+    fn a_smaller_wallet_gives_nothing_back_for_what_was_paid() {
+        let folder = tempfile::tempdir().expect("folder");
+        let wallet = Wallet::new(&folder.path().join("home"), folder.path()).expect("a project");
+        let fill = |data| {
+            let ends = SystemTime::now() + DAY;
+            let time = DAY;
+            wallet.fill(&Limits { data, time, ends }).expect("filled");
+        };
+        fill(1000);
+        let room = Room {
+            one: 10,
+            processors: 1,
+            is_known: true,
+        };
+        let (run, held, _) = wallet.take_and_hold(&WORK, 20, Some(room)).expect("enough");
+        let held = held.expect("set aside");
+        assert_eq!((held.data, held.given), (0, 10));
+        let owed = Owed { data: 0, known: 60 };
+        assert_eq!(wallet.settle(&run, owed).expect("enough").1, 60);
+        fill(100);
+        let owed = Owed { data: 0, known: 30 };
+        assert_eq!(wallet.settle(&run, owed).expect("enough").1, 0);
+
+        let beyond = Settled {
+            held,
+            known: 90,
+            given: 60,
+        };
+        let used = 20 + 90;
+        let paid = wallet.finish_and_release(&run, Outcome::Done, "", Some(used), beyond);
+        assert_eq!(paid, Ok(20 + 30));
+        assert_eq!(wallet.state().expect("a wallet").data_used, 20 + 30);
     }
 
     /// Nobody can cut the power in a test, so this looks at the setting. 3 is
