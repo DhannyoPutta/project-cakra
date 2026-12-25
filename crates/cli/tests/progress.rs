@@ -1,5 +1,6 @@
 //! What is known about a step while it runs, and how that looks in a terminal.
 
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use cakrawala_engine::flow::{self, Event, Plan};
@@ -253,8 +254,12 @@ fn a_terminal_gets_dots_a_bar_and_the_last_line() {
     );
     let screen = terminal(&step);
     let plain = console::strip_ansi_codes(&screen);
-    // The dots turn.
-    assert!(plain.contains("⠋ x  running") && plain.contains("⠙ x  running"));
+    // The dots turn. A busy computer can miss any of them, except the first one.
+    let before = plain
+        .split(" x  running")
+        .filter_map(|text| text.chars().last());
+    let dots: BTreeSet<char> = before.filter(|dot| "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏".contains(*dot)).collect();
+    assert!(dots.contains(&'⠋') && dots.len() > 2, "{dots:?}: {plain}");
     assert!(plain.contains("  4 of 6 "), "{plain}");
     assert!(plain.contains(" per second, "), "{plain}");
     assert!(plain.contains("very busy\\u{1b}]0;title\\u{7}"), "{plain}");
