@@ -66,7 +66,7 @@ impl Growth {
         // With fewer rows, a logarithm says nothing.
         let rows = rows.max(2.0);
         let log = match self.log {
-            true => (rows * times).ln() / rows.ln(),
+            true => (rows * times).max(2.0).ln() / rows.ln(),
             false => 1.0,
         };
         times.powi(self.power.min(1_000).cast_signed()) * log
@@ -219,6 +219,18 @@ pub struct Work {
     /// from the code too, unless it is learned.
     #[serde(default)]
     pub by_code: Option<Growth>,
+    /// Set if the data is not as large as in the run that it was learned from.
+    #[serde(skip)]
+    pub since: Option<Since>,
+}
+
+/// How learned work was scaled to other data, as long as nobody knew how it grows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Since {
+    /// So many times more data there is now.
+    pub times: f64,
+    /// So many times more work was counted for that.
+    pub counted: f64,
 }
 
 /// How the data of a step compares to that of the run it was learned from.
@@ -315,12 +327,30 @@ impl Work {
     }
 
     /// Measured work, with the growth that the code tells. `parts` is what the code says
-    /// about its weight, if it can be said with the data of today.
+    /// about its weight, if it can be said with the data of today. If there is other data
+    /// than in the run that was measured, the work is scaled by that growth.
     #[must_use]
     pub(crate) fn growing(mut self, growth: Growth, parts: Option<&[Part]>) -> Self {
         self.by_code = Some(growth);
         let parts = parts.unwrap_or_default();
         let whole: f64 = parts.iter().map(|part| part.amount.weight()).sum();
+        if let Some(Since { times, counted }) = self.since.take() {
+            // Each part of it was smaller then, in its own way.
+            let then = parts.iter().map(|part| {
+                let rows = part.rows / times;
+                part.amount.weight() / part.growth.factor(rows, times)
+            });
+            let factor = match whole / then.sum::<f64>() {
+                factor if whole > 0.0 && factor.is_finite() => factor,
+                _ => growth.factor(self.rows / times, times),
+            };
+            let learned = self.parts.iter_mut();
+            for part in learned.filter(|part| part.kind == Kind::Learned) {
+                part.amount = part.amount.times(factor / counted);
+            }
+            // That is known now, however much more data there is.
+            self.open = self.open.filter(|open| *open != Open::Larger);
+        }
         if whole <= 0.0 || !whole.is_finite() {
             return self;
         }
@@ -655,6 +685,52 @@ mod tests {
         };
         assert_eq!(unknown.growth(), Some(n(3)));
         assert!(!unknown.overall().complete);
+    }
+
+    /// 728 MB with 5,000 rows, and then there are more rows, or fewer.
+    #[test]
+    fn measured_work_is_scaled_by_the_growth_of_the_code() {
+        let pairs = Growth {
+            power: 2,
+            log: false,
+        };
+        let learned = |times: f64| {
+            let counted = times.max(1.0 / 3.0);
+            Work {
+                rows: 5_000.0 * times,
+                learned: Some(Learned::Scaled),
+                open: (times > 3.0).then_some(Open::Larger),
+                since: Some(Since { times, counted }),
+                ..work(vec![Part {
+                    kind: Kind::Learned,
+                    ..part(728e6 * counted, 0.0, 0, false)
+                }])
+            }
+        };
+        let weight = |work: &Work| work.amount().weight();
+        let is = |found: f64, expected: f64| {
+            assert!(
+                (found / expected - 1.0).abs() < 0.001,
+                "{found}, not {expected}"
+            );
+        };
+        is(weight(&learned(2.8).growing(pairs, None)), 5.70752e9);
+        let far = learned(120.0).growing(pairs, None);
+        is(weight(&far), 10.4832e12);
+        assert_eq!((far.amount().grade(), far.open), (Grade::Extreme, None));
+        is(weight(&learned(0.1).growing(pairs, None)), 7.28e6);
+        // Nobody knows more about what was stopped, however it grows.
+        let stopped = Work {
+            open: Some(Open::Limit),
+            ..learned(120.0)
+        };
+        assert_eq!(stopped.growing(pairs, None).open, Some(Open::Limit));
+        // Today half of it goes over all pairs. With half the rows that was a third.
+        let parts = [part(100.0, 0.0, 1, false), part(100.0, 0.0, 2, false)];
+        let half = learned(2.0).growing(pairs, Some(&parts));
+        is(weight(&half), 728e6 * 200.0 / 75.0);
+        // Without its code, it stays as it was.
+        is(weight(&learned(120.0)), 728e6 * 120.0);
     }
 
     /// The numbers of the screens that the owner agreed to.

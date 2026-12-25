@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use super::{Look, Unknown, What};
-use crate::complexity::{Amount, Basis, Grade, Growth, Kind, Learned, Open, Part, Work};
+use crate::complexity::{Amount, Basis, Grade, Growth, Kind, Learned, Open, Part, Since, Work};
 use crate::files::{self, Belongs};
 use crate::for_each;
 use crate::ledger::{Computer, Ended, Ledger, MadeOf, Measurement};
@@ -411,6 +411,12 @@ impl Past {
                 false => Learned::AsBefore,
             }),
             by_code: None,
+            since: times
+                .filter(|times| self.today.files.is_none() && *times != 1.0)
+                .map(|times| Since {
+                    times,
+                    counted: scale(times),
+                }),
         }
     }
 }

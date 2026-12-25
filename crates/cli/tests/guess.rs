@@ -184,6 +184,27 @@ fn an_extreme_guess_needs_a_yes() {
     }
 }
 
+/// One small run says how heavy it is, and the code how that grows.
+#[test]
+fn a_small_run_and_then_much_more_data_needs_a_yes_too() {
+    let demo = demo(3_000, &[("alike", PAIRS)]);
+    let ended = cakrawala(&demo, &["run"], "", true);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    let rows: String = (0..600_000).map(|row| format!("{row}\n")).collect();
+    demo.write("reviews.csv", &format!("n\n{rows}"));
+    let text = preflight(&demo, true);
+    let alike = row(&text, "alike");
+    assert!(
+        alike.starts_with("alike python extreme 600,000 1 "),
+        "{text}"
+    );
+    assert!(alike.ends_with(" times the work [O(n²)] learned"), "{text}");
+    let ended = cakrawala(&demo, &["run"], "", true);
+    assert_eq!(ended.code, Some(1), "{}", ended.errors);
+    let state = &lines(&ended.errors)["alike"];
+    assert_eq!(state, "not run extreme, and nobody is here to say yes");
+}
+
 /// Its code looks as if it went through much, and then it stops at once.
 const SHORT: &str = "import polars as pl
 
