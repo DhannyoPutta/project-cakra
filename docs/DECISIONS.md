@@ -2,9 +2,6 @@
 
 ## Open
 
-### O1. When to make the repository public
-Private for now. Before switching: a trademark search for "Cakrawala" (DJKI in Indonesia, WIPO elsewhere).
-
 ### O2. Contributor sign-off
 **Proposed:** require a signed-off commit (DCO) from outside contributors. A sign-off keeps their work under Apache-2.0 only. If the company should ever get different terms, contributors would have to agree to that separately, so settle this before accepting the first outside contribution.
 
@@ -681,3 +678,22 @@ Known limits:
 - Branches and proposals made by a version before this one have to be started again.
 - Fractions inside lists and structs have to be exactly the same, and a 0 differs from 0.00000000000000001. The order inside a `MAP` counts.
 - An example of what differs shows only the first 1,000 characters of a long text. The comparison itself reads all of it.
+
+### D31. The repository is public (25 December 2026)
+Settles O1. The owner moved the repository from the organisation to their own account and made it public, on purpose and "for now".
+
+Still open, and to be done before a first release is announced: a trademark search for "Cakrawala" (DJKI in Indonesia, WIPO elsewhere), and the attack test of the steps that run in a database (D24). Contributions from outside wait for O2.
+
+### D32. What the board does first (25 December 2026)
+Agreed with the owner before step 3 was built. The first screen was agreed from a mockup of the café example.
+
+- **Five parts, each useful alone:** look and run, edit, scratchpad, views, and proposals of agents.
+- **The files are the only truth.** The board reads and writes the same `cakrawala.toml`, `.sql` and `.py` files as any editor, and follows what changes outside. If both changed the same file, it shows both versions and never overwrites one silently. Of its own, it keeps only where the cards are.
+- **Light SQL runs by itself.** Grades change while you type. A light SQL step on local files runs without a click. Everything heavier waits for one, and so does every Python step, program and database. A switch turns this off.
+- **Nothing runs before the yes of D10**, not even light SQL. For your own project, that yes can be a click on the board. For the branch of an agent and for a wallet, it stays in the terminal. Known limit: an agent that controls your browser could click it, as one with a terminal can already type it.
+- **`cakrawala board` opens the board in your browser.** It listens on this computer only, and each session has a secret key. A desktop app comes after step 3.
+- **Closing the tab stops nothing.** A run goes on until it is done, or until `cakrawala board` ends.
+- **The screen:** the grade is at the top, the cards are in the middle, and the clicked card is below with its result, code, output and why it would run. The button at the top runs everything that is out of date, the one of a card runs that step and what it needs.
+- **A card shows its result only if it is a picture or a single value.** Of a table it shows the number of rows.
+- **A view shows a result and is not a step**, so changing a colour runs nothing again. Views have files of their own in `views/`, and are not in `cakrawala.toml`. Their format is agreed after OpenUI and json-render were tried on the same screen (D19). A picture that other steps need stays a step.
+- **No chat on the board.** Your own agent works through the MCP server (D27), and what it proposes shows on the board. So the board needs no key and no paid service.
