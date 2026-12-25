@@ -578,7 +578,7 @@ Known limits:
 
 Known limits:
 
-- The data of a query is an estimate, and its price is that estimate. Of 33 ordinary queries, nearly all took up to six times as long as their weight says. So the queries of a run keep their price up to six times their weight together, and a little for starting DuckDB. What goes beyond that pays on the way. What a run did beyond that without paying is taken at its end, but at most a tenth of the wallet. 200 MB for the run, 200 MB for each query and six times the weight are never taken, because small queries need that to start on a busy computer. On the owner's computer that is about 0.1 seconds of one processor for each. It adds up over many small queries, and only the time in the wallet holds that.
+- The data of a query is an estimate, and its price is that estimate. Of 33 ordinary queries, nearly all took up to six times as long as their weight says. So the queries of a run keep their price up to six times their weight together, and a little for starting DuckDB. What goes beyond that pays on the way. What a run did beyond that without paying is taken at its end, but at most a tenth of the wallet. 200 MB for the run, 200 MB for each query and six times the weight are never taken, because small queries need that to start on a busy computer. This begins again with every run, so a query with a wrong weight can do several times what it pays, see the second ten tries below. Only the time in the wallet holds that.
 - Saving text that looks random, such as a column made with `md5` or `sha256`, takes 12 to 23 times as long as it weighs. Such a query pays on the way too, and `preflight` does not say so.
 - In a wallet of 1 GB, about 330 MB are set aside, so programs are stopped at about 0.7 GB, and the rest is of use only to queries.
 - With a wallet, only as many programs run at the same time as there are processors, in all steps together. More were tried, and then looking came too late: 100 programs did up to 9.6 GB of work for 1 GB. A program that waits for its turn uses up the time limit of its step and the time in the wallet. So programs that mostly wait, such as downloads, take longer than without a wallet.
@@ -606,6 +606,12 @@ Known limits:
 - The last copy of a proposal is not stopped when the wallet runs out.
 
 **Ten tries of a real agent to spend more than it has** (24 December 2026, 1 GB and 2 minutes each, target: none over): **missed.** The time held in all ten. The data did not: the wallets show between just over 1 GB and 1.4 GB. A step that nobody could weigh still started with nothing left, a run was stopped a little too late, and a join in which every row has the same key was paid as 62 MB for 40 seconds of work. A review then found the same with programs that work on all processors. Another review found it with many programs at once, and with small processes whose parent has gone. The text above says how all of this was repaired. The tries have to be repeated.
+
+**The ten tries again, with the repaired program** (25 December 2026, same target): **missed.** Every wallet stopped at 1 GB or below, but that proves nothing: since the repair, what a query does beyond its price is taken only as far as something is left. So the recorded runs were repeated and their processor time was counted from outside, without about 0.35 seconds for each start. In the eight tries that could be repeated, 1 GB paid for work worth 3 to 9 GB. The other two could not be repeated, because the agent had changed its steps since. The time held in all ten.
+
+- Programs, and queries that nobody could weigh, paid for what they did: 0.7 GB for 0.7 GB.
+- Queries with a wrong weight did not. A join in which every row has the same key weighs 62 MB. It is stopped only after about 1.2 seconds of processor time, worth 2.4 GB, and pays 0.5 GB or less. The free part, which is there because ordinary queries take up to six times their weight, begins again with every run. Eight such runs did work worth about 8.7 GB for 1 GB.
+- The kit for the tries should have counted the processor time itself, but wrote nothing, in the first ten too.
 
 ### D28. On Linux, a step sees only what it declares (24 December 2026)
 
