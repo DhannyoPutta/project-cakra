@@ -35,6 +35,8 @@ struct Size {
     written: Amount,
     /// How many files are in it, if it is a folder.
     files: Option<f64>,
+    /// It is one value, which stays one value with more data.
+    is_value: bool,
 }
 
 /// Reads the code of every Python step. `steps` is what is known without it, and
@@ -131,6 +133,9 @@ struct Together {
     /// nobody knows how many files there are.
     runs: Option<f64>,
     is_for_each: bool,
+    /// What every one of those runs gets besides its file. Nothing for other steps, and if
+    /// that is no data.
+    others: Option<Amount>,
     rows: f64,
     columns: f64,
     basis: Basis,
@@ -161,6 +166,14 @@ impl Together {
             each: each.collect(),
             runs,
             is_for_each: command.for_each.is_some(),
+            others: {
+                let others = sizes.iter().zip(names);
+                let others = others.filter(|(size, name)| !is_each(name) && !size.is_value);
+                let others = others.map(|(size, _)| size.through.unwrap_or_default());
+                let others: Vec<Amount> = others.collect();
+                let has_some = command.for_each.is_some() && !others.is_empty();
+                has_some.then(|| others.into_iter().sum())
+            },
             rows: tables().filter_map(|size| size.rows).sum(),
             columns: largest.map_or(0.0, |size| size.columns),
             basis: sizes
@@ -174,11 +187,13 @@ impl Together {
     }
 
     /// How the work of all runs together grows, if one of them grows like this. More data
-    /// can be more files or larger ones, and only up to here both are the same.
+    /// can be more files or larger ones, and only up to here both are the same. If each run
+    /// goes through another table too, the work is that of all files times all of its rows.
     fn growth(&self, one: Growth) -> Option<Growth> {
         match (self.is_for_each, one.power) {
             (false, _) => Some(one),
             (true, 0) => Some(Growth::ONCE),
+            (true, 1) if self.others.is_some() => Some(Growth { power: 2, ..one }),
             (true, 1) => Some(one),
             (true, _) => None,
         }
@@ -189,6 +204,22 @@ impl Together {
         for part in &mut parts {
             part.amount.extra *= runs;
             part.growth = self.growth(part.growth)?;
+        }
+        if let Some(others) = self.others {
+            // The first time is counted with the rest of the data.
+            let extra = others.weight() * (runs - 1.0).max(0.0);
+            parts.push(Part {
+                kind: Kind::Through,
+                amount: Amount {
+                    extra,
+                    ..Amount::default()
+                },
+                growth: Growth {
+                    power: 2,
+                    log: false,
+                },
+                rows: self.rows,
+            });
         }
         Some(parts)
     }
@@ -269,6 +300,7 @@ fn size_of(
                 false => Amount::default(),
             },
             files: None,
+            is_value: false,
         };
     }
     if let Some(files) = files_of(look, input).filter(|_| !kind.is_table()) {
@@ -296,6 +328,7 @@ fn size_of(
         rows,
         columns,
         basis: Basis::Guessed,
+        is_value: matches!(kind, Type::Value | Type::Choice),
         through: rows.map(|rows| Amount {
             bytes: rows * columns * PER_VALUE,
             ..Amount::default()

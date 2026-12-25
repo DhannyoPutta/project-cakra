@@ -184,6 +184,38 @@ fn an_extreme_guess_needs_a_yes() {
     }
 }
 
+/// Each file is compared with the whole table, so twice of both is four times the work.
+#[test]
+fn a_table_next_to_the_files_counts_for_each_of_them() {
+    let demo = demo(2_000, &[]);
+    let code = "def run(notes, reviews):\n    text = notes.read_text()\n    \
+                n = sum(len(text) > row['n'] for row in reviews.iter_rows(named=True))\n    \
+                return str(n)\n";
+    let nodes = "[nodes.notes]\ndata = \"notes\"\n[nodes.found]\ncode = \"nodes/found.py\"\n\
+                 inputs = [\"notes\", \"reviews\"]\nfor_each = \"notes\"\ngives = \"txt\"\n\
+                 [nodes.alone]\ncode = \"nodes/alone.py\"\n\
+                 inputs = [\"notes\"]\nfor_each = \"notes\"\ngives = \"txt\"\n";
+    let path = demo.folder.path().join("cakrawala.toml");
+    let toml = std::fs::read_to_string(&path).expect("read");
+    demo.write("cakrawala.toml", &(toml + nodes));
+    demo.write("nodes/found.py", code);
+    demo.write(
+        "nodes/alone.py",
+        "def run(notes):\n    return notes.read_text().upper()\n",
+    );
+    for file in 0..10 {
+        demo.write(&format!("notes/{file}.txt"), "one two three\n");
+    }
+    let text = preflight(&demo, true);
+    let found = row(&text, "found");
+    assert!(found.ends_with(" times the work [O(n²)] guess"), "{text}");
+    let alone = row(&text, "alone");
+    assert!(
+        alone.ends_with(" ~2.0 times the work [O(n)] guess"),
+        "{text}"
+    );
+}
+
 /// One small run says how heavy it is, and the code how that grows.
 #[test]
 fn a_small_run_and_then_much_more_data_needs_a_yes_too() {
