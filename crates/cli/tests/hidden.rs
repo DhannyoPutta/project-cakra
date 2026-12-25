@@ -362,3 +362,25 @@ fn a_name_for_two_things_does_not_look_light() {
     }
     assert!(wrong.is_empty(), "{wrong}");
 }
+
+/// Each step gets 10 seconds in all, and not only for the plan. The same few texts are in
+/// every column here, and each was looked up again and again.
+#[test]
+fn a_query_over_many_columns_is_weighed_in_time() {
+    let folder = tempfile::tempdir().expect("folder");
+    let wide = folder.path().join("wide.parquet");
+    let wide = wide.to_string_lossy().into_owned();
+    let columns = |each: &dyn Fn(usize) -> String| Vec::from_iter((0..150).map(each)).join(", ");
+    let duckdb = duckdb::Connection::open_in_memory().expect("open");
+    let made = duckdb.execute_batch(&format!(
+        "COPY (SELECT {}, {} FROM range(20000) _(i)) TO '{wide}'",
+        columns(&|n| format!("(hash(i, {n}) % 1000)::INT AS i{n}")),
+        columns(&|n| format!("'t' || hash(i, {n}) % {} AS s{n}", 50 + 50 * n)),
+    ));
+    made.expect("a table");
+    let sql = format!(
+        "SELECT {} FROM t",
+        columns(&|n| format!("coalesce(nullif(replace(s{n}, 't', ''), ''), 'none') AS s{n}"))
+    );
+    weighed(&[&sql], &[("t", Source::Parquet(wide))]);
+}

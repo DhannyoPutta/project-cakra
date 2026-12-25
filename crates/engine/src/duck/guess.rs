@@ -78,6 +78,8 @@ pub(super) struct Words<'a> {
     /// The names of its tables, in small letters.
     tables: HashSet<String>,
     known: RefCell<HashMap<String, Option<Rc<Value>>>>,
+    /// The seconds of texts, by the text and what it was read as.
+    times: RefCell<HashMap<(String, String), Option<f64>>>,
     pub tried: Tried,
     /// The longest `generate_series` of the query, if all have fixed ends. The plan says 1.
     pub series: Option<f64>,
@@ -121,6 +123,7 @@ impl<'a> Words<'a> {
             unclear,
             tables,
             known: RefCell::default(),
+            times: RefCell::default(),
             tried: Tried::default(),
             series: series.and_then(|all| all.into_iter().reduce(f64::max)),
         }
@@ -159,8 +162,15 @@ impl<'a> Words<'a> {
 
     /// Seconds, for the text of a date or a time.
     fn seconds(&self, text: &str, kind: &str) -> Option<f64> {
+        let key = (text.to_owned(), kind.to_owned());
+        if let Some(known) = self.times.borrow().get(&key) {
+            return *known;
+        }
         let sql = format!("SELECT epoch(TRY_CAST({} AS {kind}))::DOUBLE", quote(text));
-        self.duckdb.query_row(&sql, [], |row| row.get(0)).ok()?
+        let found = self.duckdb.query_row(&sql, [], |row| row.get(0));
+        let found = found.ok().flatten();
+        self.times.borrow_mut().insert(key, found);
+        found
     }
 }
 
