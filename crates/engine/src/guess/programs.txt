@@ -3053,3 +3053,529 @@ def run(t):
         return t["x"].sum()
     finally:
         log.info("done")
+
+### top_customers | sales=table | O(n log n)
+import polars as pl
+
+def run(sales: pl.DataFrame, limit: int = 10) -> pl.DataFrame:
+    totals: dict[str, float] = {}
+    for customer, amount in zip(sales["customer"], sales["amount"]):
+        totals[customer] = totals.get(customer, 0.0) + amount
+    ranked = sorted(sales["amount"].to_list(), reverse=True)
+    print(ranked[:limit])
+    best = sales.sort("amount", descending=True).head(limit)
+    return best
+
+### moving_average | prices=table | O(n)
+import polars as pl
+from collections import deque
+
+WINDOW = 7
+
+def run(prices):
+    window = deque(maxlen=WINDOW)
+    out = []
+    for value in prices["price"].to_list():
+        window.append(value)
+        out.append(sum(window) / len(window))
+    return prices.with_columns(pl.Series("average", out))
+
+### closest_shop | orders=table, shops=table | O(n²)
+import math
+
+def distance(a, b):
+    return math.hypot(a["x"] - b["x"], a["y"] - b["y"])
+
+def run(orders, shops):
+    result = []
+    for order in orders.iter_rows(named=True):
+        best = None
+        best_distance = float("inf")
+        for shop in shops.iter_rows(named=True):
+            d = distance(order, shop)
+            if d < best_distance:
+                best, best_distance = shop["name"], d
+        result.append({"order": order["id"], "shop": best})
+    import polars as pl
+    return pl.DataFrame(result)
+
+### words_in_file | notes=file | O(n)
+import re
+from collections import Counter
+import polars as pl
+
+WORD = re.compile(r"[a-z']+")
+
+def run(notes):
+    counts = Counter()
+    with open(notes, encoding="utf-8") as lines:
+        for line in lines:
+            counts.update(WORD.findall(line.lower()))
+    top = counts.most_common(20)
+    return pl.DataFrame({"word": [w for w, _ in top], "times": [c for _, c in top]})
+
+### pandas_monthly | sales=table | O(n)
+import pandas as pd
+
+def run(sales: pd.DataFrame) -> pd.DataFrame:
+    df = sales.copy()
+    df["date"] = pd.to_datetime(df["date"])
+    df["month"] = df["date"].dt.to_period("M")
+    df["total"] = df["price"] * df["count"]
+    return df.groupby("month", as_index=False)["total"].sum()
+
+### pandas_iloc_loop | sales=table | O(n)
+import pandas as pd
+
+def run(sales: pd.DataFrame):
+    total = 0
+    for i in range(len(sales)):
+        row = sales.iloc[i]
+        if row["price"] > 10:
+            total += row["price"] * row["count"]
+    return pd.DataFrame({"total": [total]})
+
+### pandas_filter_loop | people=table | O(n²)
+import pandas as pd
+
+def run(people: pd.DataFrame):
+    counts = []
+    for _, person in people.iterrows():
+        older = people[people["age"] > person["age"]]
+        counts.append(len(older))
+    people["older"] = counts
+    return people
+
+### duplicates_list | names=table | O(n²)
+def run(names):
+    ids = names["id"].to_list()
+    doubles = []
+    for i, one in enumerate(ids):
+        for other in ids[i + 1:]:
+            if one == other:
+                doubles.append(one)
+    import polars as pl
+    return pl.DataFrame({"id": doubles})
+
+### duplicates_set | names=table | O(n)
+def run(names):
+    seen = set()
+    doubles = []
+    for one in names.get_column("id"):
+        if one in seen:
+            doubles.append(one)
+        else:
+            seen.add(one)
+    import polars as pl
+    return pl.DataFrame({"id": doubles})
+
+### kmeans | points=table | O(n)
+from sklearn.cluster import KMeans
+from sklearn.preprocessing import StandardScaler
+
+def run(points, clusters: int = 5):
+    import polars as pl
+    x = points.select("x", "y").to_numpy()
+    x = StandardScaler().fit_transform(x)
+    model = KMeans(n_clusters=clusters, n_init=10, random_state=0)
+    labels = model.fit_predict(x)
+    return points.with_columns(pl.Series("cluster", labels))
+
+### forest | table=table | O(n log n)
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import mean_absolute_error
+import pandas as pd
+
+def run(table: pd.DataFrame):
+    features = [c for c in table.columns if c != "price"]
+    x, y = table[features], table["price"]
+    x_train, x_test, y_train, y_test = train_test_split(x, y, test_size=0.2)
+    model = RandomForestRegressor(n_estimators=50, n_jobs=-1)
+    model.fit(x_train, y_train)
+    error = mean_absolute_error(y_test, model.predict(x_test))
+    return pd.DataFrame([{"error": error}])
+
+### distance_matrix | points=table | O(n²)
+import numpy as np
+import polars as pl
+
+def run(points):
+    xy = points.select("x", "y").to_numpy()
+    diff = xy[:, None, :] - xy[None, :, :]
+    d = np.sqrt((diff ** 2).sum(axis=-1))
+    np.fill_diagonal(d, np.inf)
+    return pl.DataFrame({"nearest": d.min(axis=1)})
+
+### class_based | events=table | O(n)
+from dataclasses import dataclass, field
+
+@dataclass
+class Totals:
+    count: int = 0
+    amounts: list = field(default_factory=list)
+
+    def add(self, amount):
+        self.count += 1
+        self.amounts.append(amount)
+
+    def mean(self):
+        return sum(self.amounts) / self.count if self.count else 0
+
+def run(events):
+    import polars as pl
+    totals = Totals()
+    for row in events.iter_rows(named=True):
+        totals.add(row["amount"])
+    return pl.DataFrame({"mean": [totals.mean()]})
+
+### generator_pipeline | log=file | O(n)
+import json
+
+def read(path):
+    with open(path) as f:
+        for line in f:
+            yield json.loads(line)
+
+def errors(events):
+    for event in events:
+        if event["level"] == "error":
+            yield event
+
+def run(log, out):
+    with open(out, "w") as f:
+        for event in errors(read(log)):
+            f.write(json.dumps(event) + "\n")
+
+### matrix_product | a=table | O(n²)
+import numpy as np
+
+def run(a, out):
+    m = a.to_numpy()
+    similarity = m @ m.T
+    np.save(out, similarity)
+
+### small_plot | sales=table | O(n)
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+
+def run(sales, picture):
+    fig, ax = plt.subplots(figsize=(8, 4))
+    ax.plot(sales["date"], sales["amount"])
+    ax.set_title("Sales")
+    fig.tight_layout()
+    fig.savefig(picture)
+    plt.close(fig)
+
+### insertion_sort | numbers=table | not known
+def run(numbers):
+    xs = numbers["x"].to_list()
+    for i in range(1, len(xs)):
+        j = i
+        while j > 0 and xs[j - 1] > xs[j]:
+            xs[j - 1], xs[j] = xs[j], xs[j - 1]
+            j -= 1
+    import polars as pl
+    return pl.DataFrame({"x": xs})
+
+### merge_sort | numbers=table | O(n log n)
+def merge(a, b):
+    out, i, j = [], 0, 0
+    while i < len(a) and j < len(b):
+        if a[i] <= b[j]:
+            out.append(a[i]); i += 1
+        else:
+            out.append(b[j]); j += 1
+    return out + a[i:] + b[j:]
+
+def merge_sort(xs):
+    if len(xs) <= 1:
+        return xs
+    mid = len(xs) // 2
+    return merge(merge_sort(xs[:mid]), merge_sort(xs[mid:]))
+
+def run(numbers):
+    import polars as pl
+    return pl.DataFrame({"x": merge_sort(numbers["x"].to_list())})
+
+### fuzzy | names=table | O(n²)
+import difflib
+import polars as pl
+
+def run(names):
+    values = names["name"].to_list()
+    out = []
+    for name in values:
+        match = difflib.get_close_matches(name, values, n=2)
+        out.append(match[-1] if match else None)
+    return names.with_columns(pl.Series("match", out))
+
+### svc | samples=table | not known
+from sklearn.svm import SVC
+
+def run(samples):
+    x = samples.drop("label").to_numpy()
+    y = samples["label"].to_numpy()
+    model = SVC(kernel="rbf")
+    model.fit(x, y)
+    import polars as pl
+    return pl.DataFrame({"score": [model.score(x, y)]})
+
+### per_group_loop | sales=table | O(n)
+import polars as pl
+
+def run(sales):
+    rows = []
+    for (shop,), part in sales.group_by(["shop"]):
+        rows.append({"shop": shop, "best": part["amount"].max()})
+    return pl.DataFrame(rows)
+
+### lazy | sales=table | O(n)
+import polars as pl
+
+def run(sales: pl.LazyFrame):
+    return (
+        sales.filter(pl.col("amount") > 0)
+        .with_columns((pl.col("amount") * 1.2).alias("gross"))
+        .group_by("shop")
+        .agg(pl.col("gross").sum(), pl.len().alias("orders"))
+    )
+
+### string_building | lines=table | O(n)
+def run(lines, out):
+    text = ""
+    for value in lines["text"]:
+        text += value.strip() + "\n"
+    with open(out, "w") as f:
+        f.write(text)
+
+### list_membership | a=table, b=table | O(n²)
+import polars as pl
+
+def run(a, b):
+    known = list(b["id"])
+    fresh = [x for x in a["id"] if x not in known]
+    return pl.DataFrame({"id": fresh})
+
+### triple | xs=table | O(n³)
+def run(xs):
+    v = xs["x"].to_list()
+    n = len(v)
+    count = 0
+    for i in range(n):
+        for j in range(i + 1, n):
+            for k in range(j + 1, n):
+                if v[i] + v[j] + v[k] == 0:
+                    count += 1
+    import polars as pl
+    return pl.DataFrame({"count": [count]})
+
+### call_api | cities=table | not known
+import subprocess
+
+def run(cities):
+    out = []
+    for c in cities["name"]:
+        out.append(subprocess.run(["lookup", c], capture_output=True).stdout)
+    import polars as pl
+    return pl.DataFrame({"out": out})
+
+### apply_axis | orders=table | O(n)
+import pandas as pd
+
+def label(row):
+    if row["amount"] > 100:
+        return "large"
+    return "small"
+
+def run(orders: pd.DataFrame):
+    orders["label"] = orders.apply(label, axis=1)
+    return orders
+
+### bisecting | a=table, b=table | O(n log n)
+import bisect
+import polars as pl
+
+def run(a, b):
+    limits = sorted(b["x"])
+    places = [bisect.bisect_left(limits, x) for x in a["x"]]
+    return a.with_columns(pl.Series("place", places))
+
+### prefix_sums | xs=table | O(n)
+from itertools import accumulate
+
+def run(xs):
+    import polars as pl
+    sums = list(accumulate(xs["x"].to_list()))
+    return pl.DataFrame({"sum": sums})
+
+### slow_prefix_sums | xs=table | O(n²)
+def run(xs):
+    import polars as pl
+    v = xs["x"].to_list()
+    return pl.DataFrame({"sum": [sum(v[: i + 1]) for i in range(len(v))]})
+
+### simulation | start=table | O(1)
+import random
+
+def run(start, rounds: int = 10000):
+    import polars as pl
+    hits = 0
+    for _ in range(rounds):
+        x, y = random.random(), random.random()
+        if x * x + y * y < 1:
+            hits += 1
+    return pl.DataFrame({"pi": [4 * hits / rounds]})
+
+### pandas_append | readings=table | O(n²)
+import pandas as pd
+
+def run(readings: pd.DataFrame):
+    out = pd.DataFrame(columns=["t", "v"])
+    for _, r in readings.iterrows():
+        out = pd.concat([out, pd.DataFrame([{"t": r["t"], "v": r["v"] * 2}])])
+    return out
+
+### two_pointers | xs=table | O(n log n)
+def run(xs):
+    import polars as pl
+    v = sorted(xs["x"].to_list())
+    low, high = 0, len(v) - 1
+    pairs = 0
+    while low < high:
+        s = v[low] + v[high]
+        if s == 0:
+            pairs += 1
+            low += 1
+            high -= 1
+        elif s < 0:
+            low += 1
+        else:
+            high -= 1
+    return pl.DataFrame({"pairs": [pairs]})
+
+### scatter_text | points=table | O(n)
+import matplotlib.pyplot as plt
+
+def run(points, out):
+    plt.figure()
+    plt.scatter(points["x"], points["y"], s=4)
+    for x, y, name in zip(points["x"], points["y"], points["name"]):
+        plt.annotate(name, (x, y))
+    plt.savefig(out)
+
+### levenshtein_pairs | names=table | O(n² log n)
+def levenshtein(a: str, b: str) -> int:
+    previous = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        current = [i]
+        for j, cb in enumerate(b, 1):
+            cost = 0 if ca == cb else 1
+            current.append(min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + cost))
+        previous = current
+    return previous[-1]
+
+def run(names):
+    import polars as pl
+    all_names = names["name"].to_list()
+    best = []
+    for a in all_names:
+        scores = [levenshtein(a, b) for b in all_names]
+        best.append(sorted(scores)[1])
+    return pl.DataFrame({"best": best})
+
+### dedupe_by_key | rows=table | O(n)
+def run(rows):
+    import polars as pl
+    latest = {}
+    for row in rows.to_dicts():
+        old = latest.get(row["key"])
+        if old is None or row["time"] > old["time"]:
+            latest[row["key"]] = row
+    return pl.DataFrame(list(latest.values()))
+
+### correlation | wide=table | O(n)
+import pandas as pd
+
+def run(wide: pd.DataFrame):
+    c = wide.select_dtypes("number").corr()
+    return c.reset_index()
+
+### global_cache | rows=table | O(n)
+import polars as pl
+
+CACHE = {}
+
+def slow_square(x):
+    if x not in CACHE:
+        CACHE[x] = x * x
+    return CACHE[x]
+
+def run(rows):
+    return rows.with_columns(pl.col("x").map_elements(slow_square, return_dtype=pl.Int64))
+
+### shadowed | rows=table | O(n²)
+import polars as pl
+
+def sorted(xs):
+    out = list(xs)
+    for i in range(len(out)):
+        for j in range(len(out) - 1):
+            if out[j] > out[j + 1]:
+                out[j], out[j + 1] = out[j + 1], out[j]
+    return out
+
+def run(rows):
+    return pl.DataFrame({"x": sorted(rows["x"].to_list())})
+
+### eval_it | rows=table | not known
+def run(rows, rule: str = "x > 3"):
+    import polars as pl
+    keep = [eval(rule, {"x": x}) for x in rows["x"]]
+    return rows.filter(pl.Series(keep))
+
+### batches | rows=table | O(n)
+import polars as pl
+
+def run(rows, size: int = 500):
+    values = rows["x"].to_list()
+    out = []
+    for i in range(0, len(values), size):
+        chunk = values[i:i + size]
+        out.append(max(chunk))
+    return pl.DataFrame({"max": out})
+
+### try_parse | raw=table | O(n)
+import polars as pl
+from datetime import datetime
+
+def parse(text):
+    for form in ("%Y-%m-%d", "%d.%m.%Y", "%m/%d/%Y"):
+        try:
+            return datetime.strptime(text, form).date()
+        except ValueError:
+            continue
+    return None
+
+def run(raw):
+    return raw.with_columns(pl.Series("day", [parse(t) for t in raw["day_text"]]))
+
+### graph_walk | edges=table | not known
+from collections import defaultdict, deque
+import polars as pl
+
+def run(edges):
+    graph = defaultdict(list)
+    for a, b in edges.iter_rows():
+        graph[a].append(b)
+        graph[b].append(a)
+    seen = {1}
+    queue = deque([1])
+    while queue:
+        node = queue.popleft()
+        for other in graph[node]:
+            if other not in seen:
+                seen.add(other)
+                queue.append(other)
+    return pl.DataFrame({"node": list(seen)})
