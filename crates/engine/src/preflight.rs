@@ -8,10 +8,10 @@ use std::sync::atomic::AtomicBool;
 use crate::approval::Approved;
 use crate::choice::Answer;
 use crate::command::Type;
-use crate::complexity::{Amount, Grade, Load, Work, longest_chain};
+use crate::complexity::{Amount, Grade, Load, Starting, Work, longest_chain};
 use crate::problem::{Problem, line_at};
 use crate::project::{Input, Kind, Node, Project};
-use crate::recipe::{Recipes, format_of, is_remote};
+use crate::recipe::{Key, Recipes, format_of, is_remote};
 use crate::run::{Engine, Failure, JobInput, Source, Step};
 use crate::status::Standing;
 use crate::store::Store;
@@ -73,6 +73,9 @@ pub struct Preflight<'a> {
     pub steps: Vec<(&'a str, Result<Work, Unknown>)>,
     /// The steps that would not start.
     pub too_much: BTreeMap<&'a str, TooMuch<'a>>,
+    /// The files of each step with `for_each` that is known from before, and what starting
+    /// Python for each of them takes. Without steps that always run for all.
+    files: BTreeMap<&'a str, Vec<(Key, Starting)>>,
 }
 
 /// What is known from earlier runs. Looking it up needs the approval of D10.
@@ -194,10 +197,13 @@ pub fn look<'a>(
         };
         (name, work)
     });
+    let steps = steps.collect();
+    let files = pasts.into_iter().map(|(name, past)| (name, past.files));
     Preflight {
         project,
-        steps: steps.collect(),
+        steps,
         too_much,
+        files: files.filter(|(_, files)| !files.is_empty()).collect(),
     }
 }
 
@@ -344,6 +350,21 @@ fn file(path: &Path, format: &str) -> Source {
 }
 
 impl Preflight<'_> {
+    /// Leaves out of the prices what starting Python would take for files that have a result
+    /// already, because a run does not start it for them. Without this, a price is too high.
+    /// Asks the store about each file, so only those who need a price do this.
+    pub(crate) fn leave_out_done(&mut self, standings: &[(String, Standing)], store: &Store) {
+        let now = Now::new(standings).runs;
+        for (name, work) in &mut self.steps {
+            let (Some(files), Ok(work), true) = (self.files.get(name), work, now.contains(*name))
+            else {
+                continue;
+            };
+            let starts = files.iter().filter(|(key, _)| !store.may_have(key));
+            work.starting = starts.map(|(_, starting)| *starting).sum();
+        }
+    }
+
     /// The score of the whole project.
     pub fn load(&self) -> Load<'_> {
         self.load_of(&|_| true)

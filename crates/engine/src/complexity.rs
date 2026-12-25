@@ -211,11 +211,38 @@ pub struct Work {
     /// Set if this comes from the last run and not from the code. One run says
     /// nothing about how the work grows.
     pub learned: Option<Learned>,
-    /// What starting Python and loading packages took then, for all that a run would start
-    /// now, as the number of bytes that would take as long to go through. It says nothing
-    /// about the step, so it is not in `amount` and no grade has it. But a wallet pays for
-    /// it, see `price`.
+    /// It says nothing about the step, so it is not in `amount` and no grade has it. But a
+    /// wallet pays for it, see `price`.
+    pub starting: Starting,
+}
+
+/// What a Python step does before its own work begins, learned from the last run. The
+/// amounts are bytes that would take as long to go through.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct Starting {
+    /// How many times Python starts: once, or for each file of a step with `for_each`.
+    pub times: usize,
+    /// For starting it and loading packages. It takes as long with any data.
     pub loading: f64,
+    /// For reading the input tables, which takes longer with more of them. The data itself
+    /// is in `Work::amount`.
+    pub reading: f64,
+}
+
+impl Starting {
+    pub fn plus(self, other: Self) -> Self {
+        Self {
+            times: self.times + other.times,
+            loading: self.loading + other.loading,
+            reading: self.reading + other.reading,
+        }
+    }
+}
+
+impl std::iter::Sum for Starting {
+    fn sum<I: Iterator<Item = Self>>(all: I) -> Self {
+        all.fold(Self::default(), Self::plus)
+    }
 }
 
 /// How the data of a step compares to that of the run it was learned from.
@@ -252,11 +279,11 @@ impl Work {
         self.amount_at(1.0)
     }
 
-    /// What a wallet pays for it: the amount, and loading.
+    /// What a wallet pays for it: the amount, and starting.
     pub fn price(&self) -> Amount {
         let amount = self.amount();
         Amount {
-            extra: amount.extra + self.loading,
+            extra: amount.extra + self.starting.loading + self.starting.reading,
             ..amount
         }
     }
@@ -386,9 +413,9 @@ impl<'a> Load<'a> {
         self.known.iter().map(|(_, work)| work.price()).sum()
     }
 
-    /// The part of that which is loading, in bytes.
-    pub fn loading(&self) -> f64 {
-        self.known.iter().map(|(_, work)| work.loading).sum()
+    /// The part of that which is for starting.
+    pub fn starting(&self) -> Starting {
+        self.known.iter().map(|(_, work)| work.starting).sum()
     }
 
     pub fn data(&self) -> Axis {
@@ -632,9 +659,14 @@ mod tests {
     }
 
     #[test]
-    fn loading_is_in_the_price_and_in_no_grade() {
+    fn starting_is_in_the_price_and_in_no_grade() {
+        let starting = Starting {
+            times: 1,
+            loading: 2e9,
+            reading: 1e9,
+        };
         let loads = Work {
-            loading: 3e9,
+            starting,
             ..work(vec![part(1e6, 0.0, 0, false)])
         };
         let works = work(vec![part(5e8, 0.0, 1, false)]);
@@ -644,7 +676,10 @@ mod tests {
         };
         assert_eq!(load.overall().grade, Grade::Light);
         assert_eq!(load.amount().weight(), 501e6);
-        assert_eq!((load.price().weight(), load.loading()), (3.501e9, 3e9));
+        assert_eq!(
+            (load.price().weight(), load.starting()),
+            (3.501e9, starting)
+        );
         assert_eq!(load.heaviest().expect("a step").0, "works");
         assert_eq!(load.dearest().expect("a step").0, "loads");
     }

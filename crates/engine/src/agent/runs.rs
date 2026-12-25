@@ -17,7 +17,7 @@ use crate::branch::Branch;
 use crate::choice::Answer;
 use crate::flow::{End, Event, Plan};
 use crate::ledger::Ledger;
-use crate::paid::{Heaviest, Paid, Payer, Refusal};
+use crate::paid::{Dearest, Heaviest, Paid, Payer, Refusal};
 use crate::problem::Problem;
 use crate::progress::Progress;
 use crate::project::{Kind, Project};
@@ -123,6 +123,7 @@ pub enum NoRun {
         needs: u64,
         left: u64,
         heaviest: Option<Heaviest>,
+        dearest: Option<Dearest>,
     },
     /// See `Refusal::NoRoom`.
     NoRoom {
@@ -147,10 +148,12 @@ impl From<Refusal> for NoRun {
                 needs,
                 left,
                 heaviest,
+                dearest,
             } => Self::TooMuch {
                 needs,
                 left,
                 heaviest,
+                dearest,
             },
             Refusal::NoRoom {
                 needs,

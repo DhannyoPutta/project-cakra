@@ -46,30 +46,35 @@ def main(job):
         raise Mistake("it needs a function called `run`")
     check_files(project, job)
 
-    arguments, paths = fill(run, job)
-    began = note(job)
+    parameters = parameters_of(run)
+    load_packages(parameters, job["inputs"])
+    loaded = worked()
+    arguments, paths = fill(parameters, job)
+    began = f"{worked()} {time.time()} {loaded}"
+    note(job, began)
     returned = run(**arguments)
     save(returned, {name: to for name, to in job["gives"].items() if name not in paths})
-    note(job, began)
+    note(job, f"{began} {worked()}")
     # Again, because a function can import files too.
     check_files(project, job)
 
 
-def note(job, before=None):
-    """Starting and ending Python and importing packages is not the work of the step,
-    so this notes the time before and after it. Returns the note."""
+def worked():
+    """The processor time until now, in seconds. Starting and ending Python, importing
+    packages and reading tables is not the work of the step, so this is noted between them."""
     # Some packages start other programs, as matplotlib does to list the fonts. On
     # Windows, the time of those is not known here.
     others = os.times()
-    worked = time.process_time() + others.children_user + others.children_system
-    text = f"{before} {worked}" if before else f"{worked} {time.time()}"
+    return time.process_time() + others.children_user + others.children_system
+
+
+def note(job, text):
     # A step works the same if nobody measures it.
     if "began" in job:
         try:
             Path(job["began"]).write_text(text, encoding="utf-8")
         except OSError:
             pass
-    return text
 
 
 def ignore_compiled(project):
@@ -91,12 +96,44 @@ def is_own(file, project):
     return file.is_relative_to(project) and not file.is_relative_to(project / ".cakrawala")
 
 
-def fill(run, job):
-    """The arguments for `run`, and the names of the results that it writes itself."""
+def parameters_of(run):
     try:
-        parameters = inspect.signature(run, eval_str=True).parameters
+        return inspect.signature(run, eval_str=True).parameters
     except Exception as error:
         raise Mistake(f"could not read the parameters of `run`: {error}") from error
+
+
+# Pandas reads Parquet with PyArrow.
+NEEDED = {
+    "polars": ["polars"],
+    "pandas": ["pandas", "pyarrow.parquet"],
+    "pyarrow": ["pyarrow.parquet"],
+}
+
+
+def load_packages(parameters, inputs):
+    """Imports what `read_table` needs, so that the time for that is not taken for reading.
+    What is wrong with a table or a package, `read_table` says."""
+    for name, parameter in parameters.items():
+        if inputs.get(name, {}).get("kind") != "table" or parameter.annotation is Path:
+            continue
+        try:
+            package, _ = package_of(parameter.annotation)
+            for module in NEEDED.get(package, ()):
+                importlib.import_module(module)
+        except Exception:
+            pass
+
+
+def package_of(kind):
+    """The package and the name of the type that a table is wanted as."""
+    if kind is inspect.Parameter.empty:
+        return "polars", "DataFrame"
+    return kind.__module__.split(".")[0], getattr(kind, "__name__", "")
+
+
+def fill(parameters, job):
+    """The arguments for `run`, and the names of the results that it writes itself."""
     inputs, settings, gives = job["inputs"], job["settings"], job["gives"]
     arguments, paths = {}, set()
     for name, parameter in parameters.items():
@@ -159,8 +196,7 @@ def read_value(name, text, kind):
 def read_table(name, path, kind):
     if kind is Path:
         return Path(path)
-    package = "polars" if kind is inspect.Parameter.empty else kind.__module__.split(".")[0]
-    what = "DataFrame" if kind is inspect.Parameter.empty else getattr(kind, "__name__", "")
+    package, what = package_of(kind)
     try:
         match package, what:
             case "polars", "DataFrame":

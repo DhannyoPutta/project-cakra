@@ -23,8 +23,8 @@ use crate::usage::Usage;
 /// home of the step, because the sandbox lets it write there.
 pub(crate) const BEGAN: &str = "home/step.began";
 
-/// Starting and ending Python, and loading packages, never counts for more than this. The
-/// rest is work of the step.
+/// Starting and ending Python, loading packages and reading tables into it never count for
+/// more than this. The rest is work of the step.
 ///
 /// This is only for the grade, which loading says nothing about. A wallet pays for all of it.
 ///
@@ -75,8 +75,10 @@ fn count(tables: impl Iterator<Item = Option<Tally>>) -> Option<Counted> {
 pub(crate) struct Spent {
     usage: Usage,
     /// The processor time around the user's own function, before and after it. The step can
-    /// change this, so only its grade may depend on it.
+    /// change this, so only its grade and the price of its next run may depend on it.
     starting: Option<Duration>,
+    /// The part of that for reading the input tables. Only that price may depend on it.
+    reading: Option<Duration>,
 }
 
 impl Spent {
@@ -84,23 +86,41 @@ impl Spent {
     /// takes a second or more, and says nothing about the step. With many packages,
     /// ending Python takes a while too.
     pub fn new(mut usage: Usage, began: Option<&Path>) -> Self {
-        let Some(Note { before, at, after }) = began.and_then(read) else {
-            let starting = None;
-            return Self { usage, starting };
+        let Some(note) = began.and_then(read) else {
+            return Self {
+                usage,
+                starting: None,
+                reading: None,
+            };
         };
+        let Note {
+            before,
+            at,
+            loaded,
+            after,
+        } = note;
         // The clock can jump, or the step can have changed its own note.
         let since = UNIX_EPOCH.checked_add(at);
         let own = since.and_then(|at| SystemTime::now().duration_since(at).ok());
         usage.took = usage.took.min(own.unwrap_or(usage.took));
+        let ending =
+            |all: Duration| after.map_or(Duration::ZERO, |after| all.saturating_sub(after));
+        let starting = usage.processor.map(|all| {
+            // What takes longer than loading everything is something that the step
+            // left running, and that is its work.
+            let around = before.saturating_add(ending(all).min(before));
+            around.min(all).min(MOST_STARTING)
+        });
+        let reading = usage.processor.and_then(|all| {
+            let loaded = loaded?;
+            // Ending takes longer than that only with a lot of data in memory.
+            let loading = loaded.saturating_add(ending(all).min(loaded));
+            Some(starting?.saturating_sub(loading))
+        });
         Self {
             usage,
-            starting: usage.processor.map(|all| {
-                let ending = after.map_or(Duration::ZERO, |after| all.saturating_sub(after));
-                // What takes longer than loading everything is something that the step
-                // left running, and that is its work.
-                let around = before.saturating_add(ending.min(before));
-                around.min(all).min(MOST_STARTING)
-            }),
+            starting,
+            reading,
         }
     }
 }
@@ -129,6 +149,7 @@ impl SoFar {
             took: None,
             processor,
             starting: None,
+            reading: None,
             memory: None,
             expected: None,
             per_gb: self.per_gb,
@@ -142,7 +163,9 @@ struct Note {
     before: Duration,
     /// The time of day then.
     at: Duration,
-    /// The processor time after it, if it got that far.
+    /// The processor time when its packages were loaded, before its tables were read.
+    loaded: Option<Duration>,
+    /// The processor time after the function, if it got that far.
     after: Option<Duration>,
 }
 
@@ -159,6 +182,7 @@ fn read(note: &Path) -> Option<Note> {
     Some(Note {
         before: parts.next()??,
         at: parts.next()??,
+        loaded: parts.next().flatten(),
         after: parts.next().flatten(),
     })
 }
@@ -202,11 +226,14 @@ impl Run<'_> {
         result: Result<&Saved, &Failure>,
     ) {
         // Without the second, it did not start.
-        let (Some(per_gb), Some(Spent { usage, starting })) =
-            (self.used.per_gb, spent.into_inner())
-        else {
+        let (Some(per_gb), Some(spent)) = (self.used.per_gb, spent.into_inner()) else {
             return;
         };
+        let Spent {
+            usage,
+            starting,
+            reading,
+        } = spent;
         if let Ok(mut last) = self.used.last.lock() {
             *last = Some(usage);
         }
@@ -236,6 +263,7 @@ impl Run<'_> {
             took: Some(turn::without_turns(&usage)),
             processor: usage.processor,
             starting,
+            reading,
             memory: usage.memory,
             expected: None,
             per_gb,
@@ -261,7 +289,8 @@ mod tests {
         Spent::new(usage, Some(note))
     }
 
-    /// Otherwise a step would pay more than it would have at its end.
+    /// A step pays for the data that it got as soon as it starts. Every second of work comes
+    /// on top of that, the first ones too.
     #[test]
     fn what_is_counted_on_the_way_grows_up_to_all_that_it_did() {
         let load = Load {
@@ -309,14 +338,44 @@ mod tests {
         };
         for (text, all, free) in [
             ("999999 0", 60, 20),
-            ("999999 0 0", 60, 20),
-            ("15 0 50", 60, 20),
+            ("999999 0 999999 0", 60, 20),
+            ("15 0 15 50", 60, 20),
             ("999999 0", 19, 19),
-            ("3 0 58", 60, 5),
+            ("3 0 3 58", 60, 5),
+            ("3 0 1 58", 60, 5),
         ] {
             std::fs::write(&note, text).expect("write");
             let found = Spent::new(usage(all), Some(&note));
             assert_eq!(found.starting, Some(Duration::from_secs(free)), "{text}");
+        }
+    }
+
+    /// Only loading takes as long with any data.
+    #[test]
+    fn reading_the_tables_is_told_from_loading() {
+        let folder = tempfile::tempdir().expect("folder");
+        let note = folder.path().join("began");
+        for (text, reading) in [
+            // Loading took 2 seconds, reading 5, the function 30 and ending 1.
+            ("7 0 2 37", Some(5)),
+            // Ending took 3 seconds, which loading alone does not explain.
+            ("7 0 2 35", Some(6)),
+            ("2 0 2 37", Some(0)),
+            // It was stopped before its end.
+            ("7 0 2", Some(5)),
+            // Of the 20 seconds that are not its work.
+            ("30 0 2", Some(18)),
+            ("7 0", None),
+            ("7 0 x 37", None),
+            ("7 0 999999 37", Some(0)),
+        ] {
+            std::fs::write(&note, text).expect("write");
+            let usage = Usage {
+                processor: Some(Duration::from_secs(38)),
+                ..Usage::default()
+            };
+            let found = Spent::new(usage, Some(&note));
+            assert_eq!(found.reading, reading.map(Duration::from_secs), "{text}");
         }
     }
 

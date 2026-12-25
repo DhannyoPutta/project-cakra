@@ -88,6 +88,11 @@ const VERSIONS: &[&str] = &[
         PRIMARY KEY (node, made_of, computer, run, file)
     ) STRICT, WITHOUT ROWID;
 ",
+    // The part of `starting` that a Python step took to read its input tables. Empty for
+    // what was measured before.
+    "
+    ALTER TABLE measured ADD COLUMN reading INTEGER;
+",
 ];
 
 /// How the names of the files end that SQLite puts next to a database.

@@ -9,9 +9,10 @@ use cakrawala_engine::agent::{
     Agent, Asking, Ending, NoRows, NoRun, Rows, Run, RunNow, StepNow, StepState,
 };
 use cakrawala_engine::choice::Said;
+use cakrawala_engine::complexity::Starting;
 use cakrawala_engine::flow::{End, NotRun};
 use cakrawala_engine::limits::{Over, SetBy, time_in_words};
-use cakrawala_engine::paid::Heaviest;
+use cakrawala_engine::paid::{Dearest, Heaviest, Mostly};
 use cakrawala_engine::progress::Progress;
 use cakrawala_engine::wallet::Refused;
 use console::strip_ansi_codes;
@@ -22,7 +23,7 @@ use super::tools::{
     Answered, Arguments, MOST_WAIT, NOTE, ask_user, is_data, left_text, needs, no_name, no_wallet,
     one_problem, open, own_project, problem, problems, rows_are_off, without_values,
 };
-use crate::show::{self, seconds, size};
+use crate::show::{self, number, seconds, size};
 
 /// How long to wait for the end after asking for it.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -155,29 +156,61 @@ fn show(agent: &Agent, run: &Run) -> Answered {
 
 /// Nobody can tell whether it was that or the work of the step.
 const LOADED: &str = "stop and tell the user, because only the user can fill the wallet. \
-    Starting Python and loading packages costs data too, so a query, or a step that loads fewer \
-    packages, can need less";
+    Starting Python and loading packages costs data too, with `for_each` for each file again. So \
+    a query, fewer starts or fewer packages can need less";
 
-/// What the part of a price is for that is in no `go_through`.
-pub(super) const LOADING: &str = "to start Python and load packages";
+/// Such as `2 GB of the price, to start Python and load any packages`, as `loading`. What
+/// it says is also true for a step without packages.
+pub(super) fn loading(starting: Starting, of: &str) -> Option<Json> {
+    let times = match starting.times {
+        0 | 1 => String::new(),
+        times => format!(" {} times", number(times as f64)),
+    };
+    let bytes = size(starting.loading);
+    (starting.loading > 0.0).then(|| {
+        said(format!(
+            "{bytes} {of}, to start Python{times} and load any packages"
+        ))
+    })
+}
 
-/// Such as `by_zone, 2 GB, O(n)`: the step that costs the most.
-pub(super) fn dearest(step: &Heaviest) -> String {
-    let mut text = format!("{}, {}", step.step, size(step.price as f64));
-    if step.loading > 0 {
-        text += &format!(", {} of it {LOADING}", size(step.loading as f64));
+/// The same as `reading`, unless it is so little that nobody would miss it in the sum.
+pub(super) fn reading(starting: Starting, of: &str) -> Option<Json> {
+    const LITTLE: f64 = 0.01;
+    let bytes = size(starting.reading);
+    (starting.reading > starting.loading * LITTLE)
+        .then(|| said(format!("{bytes} {of}, to read tables into Python")))
+}
+
+/// Adds the step that costs the most to a price, if `heaviest` names another one.
+pub(super) fn with_dearest(
+    price: String,
+    heaviest: Option<&Heaviest>,
+    dearest: Option<&Dearest>,
+) -> String {
+    match (heaviest, dearest) {
+        (Some(heaviest), Some(dearest)) if heaviest.step != dearest.step => {
+            let most = size(dearest.price as f64);
+            format!("{price}, {most} of it for {}", dearest.step)
+        }
+        _ => price,
     }
-    text
 }
 
 /// What helps if a step costs more than there is.
-pub(super) fn cheaper(step: &Heaviest) -> String {
-    match step.mostly_loads() {
-        true => format!(
-            "load fewer packages in {0}, or do {0} in a query",
-            step.step
+pub(super) fn cheaper(step: &Dearest) -> String {
+    let name = &step.step;
+    match step.mostly() {
+        Some(Mostly::Loads) => {
+            format!("load fewer packages in {name} if it loads any, or do {name} in a query")
+        }
+        Some(Mostly::LoadsAgain) => format!(
+            "start Python once for all files of {name}, without `for_each`, or do {name} in a query"
         ),
-        false => format!("make {} lighter", step.step),
+        Some(Mostly::Reads) => {
+            format!("give {name} fewer rows or columns, or do {name} in a query")
+        }
+        None => format!("make {name} lighter"),
     }
 }
 
@@ -412,15 +445,23 @@ fn no_run(agent: &Agent, why: &NoRun) -> Map {
             needs,
             left,
             heaviest,
+            dearest,
         } => {
-            let heaviest = heaviest.as_ref();
-            let todo = heaviest.map_or("make it lighter".to_owned(), cheaper);
+            let (heaviest, dearest) = (heaviest.as_ref(), dearest.as_ref());
+            let todo = dearest.map_or("make it lighter".to_owned(), cheaper);
             let about = heaviest.map(|heaviest| {
                 let growth = heaviest.growth.map(|growth| format!(", {growth}"));
-                said(dearest(heaviest) + &growth.unwrap_or_default())
+                let weight = size(heaviest.weight as f64);
+                let growth = growth.unwrap_or_default();
+                said(format!("{}, {weight}{growth}", heaviest.step))
             });
+            let needs = with_dearest(size(*needs as f64), heaviest, dearest);
+            let starting = dearest.map(|step| (step.starting, format!("for {}", step.step)));
+            let starting = starting.as_ref();
             refused("over the wallet")
-                .with("needs", said(size(*needs as f64)))
+                .with("needs", said(needs))
+                .with_some("loading", starting.and_then(|(it, of)| loading(*it, of)))
+                .with_some("reading", starting.and_then(|(it, of)| reading(*it, of)))
                 .with("left", said(size(*left as f64)))
                 .with_some("heaviest", about)
                 .with(

@@ -51,6 +51,9 @@ pub struct Measurement {
     /// The part of `processor` that is not its own work: starting Python, loading
     /// packages, and ending both.
     pub starting: Option<Duration>,
+    /// The part of `starting` for reading the input tables. That takes longer with more
+    /// data, and loading packages does not.
+    pub reading: Option<Duration>,
     /// The most memory that all its processes had together, in bytes.
     pub memory: Option<u64>,
     /// The weight that was worked out before it ran, in bytes.
@@ -135,6 +138,10 @@ struct Stored {
     /// In the order of `NUMBERS`.
     numbers: [Option<i64>; 10],
     per_gb: i64,
+    /// In microseconds. Left out if there is none, because the seals of measurements from
+    /// before this was noted are made without it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reading: Option<i64>,
 }
 
 const NUMBERS: &str = "rows_in, values_in, bytes_in, rows_out, bytes_out,
@@ -160,10 +167,11 @@ impl Stored {
                 number(one.expected),
             ],
             per_gb: micros(one.per_gb),
+            reading: time(one.reading),
         }
     }
 
-    /// From the columns `file`, `ended`, `per_gb` and `NUMBERS`.
+    /// From the columns `file`, `ended`, `per_gb`, `NUMBERS` and `reading`.
     fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
         let mut numbers = [None; 10];
         for (index, number) in numbers.iter_mut().enumerate() {
@@ -173,6 +181,7 @@ impl Stored {
             file: row.get(0)?,
             ended: row.get(1)?,
             per_gb: row.get(2)?,
+            reading: row.get(3 + numbers.len())?,
             numbers,
         })
     }
@@ -204,6 +213,7 @@ impl Stored {
             took: time(took),
             processor: time(processor),
             starting: time(starting),
+            reading: time(self.reading),
             memory: number(memory),
             expected: number(expected),
             per_gb: time(Some(self.per_gb))?,
@@ -245,8 +255,8 @@ impl Ledger {
         // A row that is there already is not from us, because the run is new.
         let mut add = change.prepare(&format!(
             "INSERT OR REPLACE INTO measured
-             (node, made_of, computer, run, seal, file, ended, per_gb, {NUMBERS})
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+             (node, made_of, computer, run, seal, file, ended, per_gb, reading, {NUMBERS})
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         ))?;
         for one in measurements {
             let stored = Stored::new(one);
@@ -259,7 +269,8 @@ impl Ledger {
                 seal,
                 stored.file,
                 stored.ended,
-                stored.per_gb
+                stored.per_gb,
+                stored.reading
             ];
             let numbers = stored.numbers.iter().map(|number| number as &dyn ToSql);
             add.execute(params_from_iter(own.iter().copied().chain(numbers)))?;
@@ -357,7 +368,7 @@ impl Ledger {
         mut with: impl FnMut(Measurement) -> bool,
     ) -> rusqlite::Result<()> {
         let mut find = self.db()?.prepare(&format!(
-            "SELECT file, ended, per_gb, {NUMBERS}, run, seal FROM measured
+            "SELECT file, ended, per_gb, {NUMBERS}, reading, run, seal FROM measured
              WHERE node = ? AND made_of = ? AND computer = ?
              AND octet_length(file) <= {KEY} AND octet_length(ended) <= {KEY}
              AND octet_length(seal) = {KEY}
@@ -436,6 +447,7 @@ mod tests {
             took: Some(Duration::from_millis(2500)),
             processor: Some(Duration::from_micros(1_200_001)),
             starting: Some(Duration::from_millis(900)),
+            reading: Some(Duration::from_millis(300)),
             memory: Some(300_000_000),
             expected: Some(5_000),
             per_gb: Duration::from_millis(570),
@@ -501,6 +513,7 @@ mod tests {
             took: None,
             processor: None,
             starting: None,
+            reading: None,
             memory: None,
             expected: None,
             ..measurement(1)
@@ -647,6 +660,26 @@ mod tests {
         assert_eq!(before("new"), []);
     }
 
+    /// How a ledger looked before it was noted what reading the tables took.
+    #[test]
+    fn a_measurement_of_an_older_ledger_still_counts() {
+        let place = place();
+        let old = Measurement {
+            reading: None,
+            ..measurement(10)
+        };
+        place.ran("x", std::slice::from_ref(&old));
+        place.forge("ALTER TABLE measured DROP COLUMN reading; PRAGMA user_version = 2");
+        assert_eq!(place.last("a", &code("x")), std::slice::from_ref(&old));
+        assert_eq!(place.ledger().notice(), None);
+        place.ran("x", &[measurement(20)]);
+        assert_eq!(place.last("a", &code("x")), [measurement(20)]);
+
+        // Its seal was made from exactly this.
+        let sealed = r#"{"file":"","ended":"done","numbers":[10,20,160,3,24,2500000,1200001,900000,300000000,5000],"per_gb":570000}"#;
+        assert_eq!(json(&Stored::new(&old)), sealed.as_bytes());
+    }
+
     /// Only files that changed run again.
     #[test]
     fn every_file_keeps_its_last_measurement() {
@@ -680,6 +713,8 @@ mod tests {
         for change in [
             "processor = 1",
             "processor = NULL",
+            "reading = 1",
+            "reading = NULL",
             "bytes_in = 1e15",
             "per_gb = 9000000",
             "ended = 'failed'",
@@ -703,7 +738,7 @@ mod tests {
              WHERE made_of = (SELECT min(made_of) FROM measured);
              INSERT INTO measured SELECT 'b', made_of, computer, run, file, ended, rows_in,
              values_in, bytes_in, rows_out, bytes_out, took, processor, starting, memory,
-             expected, per_gb, seal FROM measured",
+             expected, per_gb, seal, reading FROM measured",
         );
         let found = [place.last("a", &code("x")), place.last("a", &code("y"))];
         assert_eq!(found.concat().len(), 1);

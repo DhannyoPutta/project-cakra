@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use crate::again::Again;
 use crate::approval::Approved;
-use crate::complexity::{Growth, Open, Work};
+use crate::complexity::{Growth, Load, Open, Starting, Work};
 use crate::database::limits::size_in_words;
 use crate::extra::{Beyond, Closes, Extra, room};
 use crate::flow::{self, End, Event, NotRun, Plan, Report};
@@ -59,12 +59,13 @@ pub enum ByTime {
 }
 
 /// Why nothing started, and nothing was taken.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Refusal {
     TooMuch {
         needs: u64,
         left: u64,
         heaviest: Option<Heaviest>,
+        dearest: Option<Dearest>,
     },
     /// A step can need more than anyone knows, so some has to be left when it starts, see
     /// `Wallet::hold`. `needs` has the data that is known in it.
@@ -84,30 +85,73 @@ pub enum Refusal {
     Unclear(String),
 }
 
+/// The step that the grade of the data comes from most.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Heaviest {
     pub step: String,
-    /// What it costs, in bytes.
-    pub price: u64,
-    /// The part of that which is for starting Python and loading packages.
-    pub loading: u64,
+    /// In bytes.
+    pub weight: u64,
     /// Nothing if nobody knows how it grows.
     pub growth: Option<Growth>,
 }
 
 impl Heaviest {
-    pub fn new(step: &str, work: &Work) -> Self {
-        Self {
+    pub fn of(load: &Load<'_>) -> Option<Self> {
+        let (step, work) = load.heaviest()?;
+        Some(Self {
+            step: step.to_owned(),
+            weight: bytes(work.amount().weight()),
+            growth: work.growth(),
+        })
+    }
+}
+
+/// The step that costs the most. Often the heaviest, but not if it mostly loads packages.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dearest {
+    pub step: String,
+    /// In bytes.
+    pub price: u64,
+    /// The part of the price that is in no grade.
+    pub starting: Starting,
+}
+
+/// What a price mostly is, as far as it is in no grade. Then a step that does less costs
+/// nearly the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mostly {
+    /// Starting Python once, with its packages.
+    Loads,
+    /// Starting Python again for each file.
+    LoadsAgain,
+    /// Reading the input tables.
+    Reads,
+}
+
+impl Dearest {
+    pub fn of(load: &Load<'_>) -> Option<Self> {
+        let (step, work) = load.dearest()?;
+        Some(Self {
             step: step.to_owned(),
             price: bytes(work.price().weight()),
-            loading: bytes(work.loading),
-            growth: work.growth(),
-        }
+            starting: work.starting,
+        })
     }
 
-    /// Then a lighter step would cost nearly the same.
-    pub fn mostly_loads(&self) -> bool {
-        self.loading > self.price / 2
+    pub fn mostly(&self) -> Option<Mostly> {
+        let half = self.price as f64 / 2.0;
+        let Starting {
+            times,
+            loading,
+            reading,
+        } = self.starting;
+        if loading > half {
+            return Some(match times {
+                0 | 1 => Mostly::Loads,
+                _ => Mostly::LoadsAgain,
+            });
+        }
+        (loading + reading > half).then_some(Mostly::Reads)
     }
 }
 
@@ -339,7 +383,7 @@ impl<'a> Payer<'a> {
             store,
             lessons: self.learns.then_some(Lessons { ledger, data }),
         };
-        let found = preflight::look(project, Some(approved), true, Some(before), engine, stop);
+        let mut found = preflight::look(project, Some(approved), true, Some(before), engine, stop);
         let mut standings = status::all(project, data, store, ledger)?;
         standings.retain(|(name, _)| plan.has(name));
         let steps = Now::new(&standings);
@@ -352,9 +396,10 @@ impl<'a> Payer<'a> {
         let again = Again::find(project, &standings, &recipes, context.limits, ledger);
         again.without(&mut standings);
 
+        found.leave_out_done(&standings, store);
         let load = found.price_now(&standings);
         let weight = load.price().weight();
-        let heaviest = load.dearest().map(|(step, work)| Heaviest::new(step, work));
+        let (heaviest, dearest) = (Heaviest::of(&load), Dearest::of(&load));
         let now = Now::new(&standings);
         let runs = || {
             let steps = found.steps.iter();
@@ -386,6 +431,7 @@ impl<'a> Payer<'a> {
             price,
             weight,
             heaviest,
+            dearest,
             steps,
             late,
             per_gb,
@@ -408,6 +454,7 @@ struct Bill<'p> {
     /// The price before it was rounded.
     weight: f64,
     heaviest: Option<Heaviest>,
+    dearest: Option<Dearest>,
     /// The names of the steps, for the user.
     steps: String,
     /// The queries to weigh again when their inputs are there, with the weight that
@@ -460,6 +507,7 @@ impl Bill<'_> {
                 needs,
                 left,
                 heaviest: self.heaviest.clone(),
+                dearest: self.dearest.clone(),
             },
             Refused::NoRoom { needs, left } => {
                 let step = self.unsure.as_ref().or(self.first.as_ref());
@@ -481,7 +529,7 @@ impl Bill<'_> {
     }
 
     /// What the price has in it for each step, if anything is known of it. Of a program, only
-    /// what it does itself, with loading, because that is counted on the way too.
+    /// what it does itself, with starting, because that is counted on the way too.
     fn known(&self) -> BTreeMap<String, f64> {
         self.each(|work| work.price().weight() - work.beside())
     }

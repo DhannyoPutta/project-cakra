@@ -353,6 +353,15 @@ impl Store {
         Ok(self.get(key)?.filter(fits))
     }
 
+    /// Whether there is a note of a result for this key. Much faster than `get`, because it
+    /// does not look at the result, which can be damaged.
+    pub(crate) fn may_have(&self, key: &Key) -> bool {
+        let places = [&self.own, &self.root];
+        places
+            .into_iter()
+            .any(|place| key_path(place, key).symlink_metadata().is_ok())
+    }
+
     fn saved(&self, entry: Entry) -> Saved {
         let result = |result: EntryResult| SavedResult {
             path: self.result_path(&result.hash, &result.kind),

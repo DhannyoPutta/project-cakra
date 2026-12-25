@@ -513,6 +513,15 @@ impl Asking {
         Ok(found)
     }
 
+    /// Makes the price of a branch as low as that of a run now, see
+    /// `Preflight::leave_out_done`.
+    pub fn leave_out_done(&self, branch: &Branch, found: &mut Found<'_>) {
+        if let Some(standings) = &found.standings {
+            let store = branch.store();
+            found.preflight.leave_out_done(standings, &store);
+        }
+    }
+
     fn weigh_with<'a>(
         &self,
         project: &'a Project,

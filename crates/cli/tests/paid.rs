@@ -198,14 +198,20 @@ fn a_run_that_costs_too_much_is_refused_before_anything_starts() {
         needs: asked,
         left,
         heaviest: Some(heaviest),
+        dearest: Some(dearest),
     }) = refused
     else {
         panic!("{refused:?}");
     };
     assert_eq!((asked, left), (needs, needs - 1));
     assert_eq!(heaviest.step, "sorted");
-    assert_eq!(heaviest.price, shown(&demo, &["sorted"]));
+    assert_eq!(heaviest.weight, shown(&demo, &["sorted"]));
     assert_eq!(heaviest.growth.expect("known").to_string(), "O(n log n)");
+    // Nothing in a query is free of the grade.
+    assert_eq!(
+        (dearest.step, dearest.price),
+        (heaviest.step, heaviest.weight)
+    );
     assert_eq!((events, count(&demo, "results")), (0, 0));
     let now = state(&wallet);
     assert_eq!((left_in(&now), now.time_used), (needs - 1, Duration::ZERO));

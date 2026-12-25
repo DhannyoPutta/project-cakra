@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use super::{Look, Unknown, What};
-use crate::complexity::{Amount, Basis, Grade, Growth, Kind, Learned, Open, Part, Work};
+use crate::complexity::{Amount, Basis, Grade, Growth, Kind, Learned, Open, Part, Starting, Work};
 use crate::files::{self, Belongs};
 use crate::for_each;
 use crate::ledger::{Computer, Ended, Ledger, MadeOf, Measurement};
@@ -39,6 +39,8 @@ pub(super) struct Past {
     /// A later one that went over a limit.
     over: Option<Ran>,
     today: Today,
+    /// See `Preflight::files`.
+    pub files: Vec<(Key, Starting)>,
 }
 
 /// What one run used, or all files of a step with `for_each` together.
@@ -46,8 +48,7 @@ pub(super) struct Past {
 struct Ran {
     /// The work, as bytes that would take as long to go through.
     work: f64,
-    /// The same for starting Python and loading packages, each time that it started.
-    loading: f64,
+    starting: Starting,
     /// In seconds.
     worked: f64,
     waited: f64,
@@ -87,10 +88,17 @@ impl Ran {
             None => Duration::ZERO,
         };
         let worked = all.saturating_sub(starting);
+        let starting = all - worked;
+        // A measurement from before this was noted has all of it as loading.
+        let reading = one.reading.unwrap_or_default().min(starting);
         let took = one.took.unwrap_or_default();
         Some(Self {
             work: work(worked, one.per_gb),
-            loading: work(all - worked, one.per_gb),
+            starting: Starting {
+                times: 1,
+                loading: work(starting - reading, one.per_gb),
+                reading: work(reading, one.per_gb),
+            },
             worked: worked.as_secs_f64(),
             waited: took.saturating_sub(worked + MOMENT).as_secs_f64(),
             rows: one.rows_in.map(|rows| rows as f64),
@@ -103,7 +111,7 @@ impl Ran {
         let both = |one: Option<f64>, other: Option<f64>| Some(one? + other?);
         Self {
             work: self.work + other.work,
-            loading: self.loading + other.loading,
+            starting: self.starting.plus(other.starting),
             worked: self.worked + other.worked,
             waited: self.waited + other.waited,
             rows: None,
@@ -232,12 +240,10 @@ impl Past {
             let recipe = recipe.ok_or(Unknown::Input)?;
             let files = for_each::files(look.project, data, before.store, node, command, recipe);
             let files = files.ok_or(Unknown::Input)?;
-            // As in the run, those with a saved result do not start.
-            let starts = |key: &Key| {
-                let saved = || before.store.get_as(key, &command.gives);
-                !command.reuse || !saved().is_ok_and(|saved| saved.is_some())
-            };
-            let past = Self::of_files(&files, known, is_python, &starts).ok_or(usual)?;
+            let mut past = Self::of_files(&files, known, is_python).ok_or(usual)?;
+            if !command.reuse {
+                past.files.clear();
+            }
             return Ok((past, Vec::new()));
         }
 
@@ -271,17 +277,18 @@ impl Past {
             })
         });
         let questions = questions.collect();
-        Ok((Self { done, over, today }, questions))
+        let past = Self {
+            done,
+            over,
+            today,
+            files: Vec::new(),
+        };
+        Ok((past, questions))
     }
 
     /// Adds up what is known about the files of today. New ones count like the
-    /// others, by their size. `starts` says whether a run would start the program for a file.
-    fn of_files(
-        files: &[(Key, u64)],
-        known: &[Measurement],
-        is_python: bool,
-        starts: &dyn Fn(&Key) -> bool,
-    ) -> Option<Self> {
+    /// others, by their size.
+    fn of_files(files: &[(Key, u64)], known: &[Measurement], is_python: bool) -> Option<Self> {
         let mut by_file: BTreeMap<&str, Vec<&Measurement>> = BTreeMap::new();
         for one in known {
             let file = one.file.as_deref()?;
@@ -311,13 +318,28 @@ impl Past {
         };
         let all = Ran::sum(like.iter().copied())?;
         let new_bytes: f64 = new.iter().sum();
+        // A new file takes as long to load as any other, however large it is, and as long to
+        // read the other tables. With other tables, all files are new and count as larger.
+        let one = 1.0 / like.len() as f64;
+        let grown = match all.bytes {
+            Some(bytes) if bytes > 0.0 && same.is_empty() => {
+                new_bytes / new.len().max(1) as f64 / (bytes * one)
+            }
+            _ => 1.0,
+        };
+        let starting = Starting {
+            times: 1,
+            loading: all.starting.loading * one,
+            reading: all.starting.reading * one * grown,
+        };
         let guess = |size: &f64| {
             let times = match all.bytes {
                 Some(bytes) if bytes > 0.0 => size / bytes,
-                _ => 1.0 / like.len() as f64,
+                _ => one,
             };
             Ran {
                 work: all.work * times,
+                starting,
                 bytes: Some(*size),
                 ..Ran::default()
             }
@@ -339,16 +361,15 @@ impl Past {
             (sum.worked, sum.waited) = (all.worked, all.waited);
         }
         sum.bytes = Some(total);
-        // A new file takes as long to load as any other, however large it is.
-        let usual = all.loading / like.len() as f64;
-        let starting = files
-            .iter()
-            .filter(|(key, _)| all.loading > 0.0 && starts(key));
-        let loading = starting.map(|(key, _)| {
+        let starting = files.iter().map(|(key, _)| {
             let known = ran.get(&key.to_string()[..]);
-            known.map_or(usual, |(ran, _)| ran.loading)
+            (key.clone(), known.map_or(starting, |(ran, _)| ran.starting))
         });
-        sum.loading = loading.sum();
+        // Of other programs, nothing is known that would be left out.
+        let files = match is_python {
+            true => starting.collect(),
+            false => Vec::new(),
+        };
         let today = Today {
             bytes: sum.bytes,
             tables: 0,
@@ -363,7 +384,12 @@ impl Past {
             true => (None, Some(sum)),
             false => (Some(sum), None),
         };
-        Some(Self { done, over, today })
+        Some(Self {
+            done,
+            over,
+            today,
+            files,
+        })
     }
 
     /// The work of today. `tables` has the answers of the engine.
@@ -372,7 +398,8 @@ impl Past {
         let is_complete = tables.len() == self.today.tables;
         let rows = tables.iter().fold(0.0, |rows, table| rows + table.rows);
         let times = |ran: &Ran| self.today.times(ran, is_complete.then_some(rows));
-        let scaled = |ran: &Ran| ran.work * scale(times(ran).unwrap_or(1.0));
+        let more = |ran: &Ran| scale(times(ran).unwrap_or(1.0));
+        let scaled = |ran: &Ran| ran.work * more(ran);
 
         // What was stopped says more only if it was heavier by then.
         let (ran, is_over) = match (&self.done, &self.over) {
@@ -444,8 +471,10 @@ impl Past {
                 true => Learned::Scaled,
                 false => Learned::AsBefore,
             }),
-            // It takes as long with any data.
-            loading: ran.loading,
+            starting: Starting {
+                reading: ran.starting.reading * more(ran),
+                ..ran.starting
+            },
         }
     }
 }
@@ -549,6 +578,8 @@ impl Look<'_> {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     /// Its note can be missing because the step deleted it.
@@ -565,12 +596,60 @@ mod tests {
             took: Some(Duration::from_secs(seconds)),
             processor: Some(Duration::from_secs(seconds)),
             starting: None,
+            reading: None,
             memory: None,
             expected: None,
             per_gb: Duration::from_secs(1),
         };
         assert!(weight(&[failed(19)], true) < 1.0);
         assert!((weight(&[failed(60)], true) - 40e9).abs() < 1.0);
+    }
+
+    /// Every run for a file reads the same other tables. Those grow only if all files are new.
+    #[test]
+    fn a_large_new_file_makes_reading_no_longer() {
+        let key = |code: &str| {
+            let recipe = json!({ "parts": { "code": code }, "made_by": {} });
+            let recipe: Recipe = serde_json::from_value(recipe).expect("a recipe");
+            recipe.key()
+        };
+        let ran = |code: &str| Measurement {
+            file: Some(key(code).to_string()),
+            ended: Ended::Done,
+            rows_in: None,
+            values_in: None,
+            bytes_in: Some(100),
+            rows_out: None,
+            bytes_out: None,
+            took: None,
+            processor: Some(Duration::from_secs(4)),
+            starting: Some(Duration::from_secs(3)),
+            reading: Some(Duration::from_secs(2)),
+            memory: None,
+            expected: None,
+            per_gb: Duration::from_secs(1),
+        };
+        let known = [ran("a"), ran("b")];
+        for (files, loading, reading) in [
+            (vec![("a", 100), ("b", 100)], 2e9, 4e9),
+            (vec![("a", 100), ("new", 9000)], 2e9, 4e9),
+            (vec![("new", 250), ("newer", 150)], 2e9, 8e9),
+        ] {
+            let files: Vec<_> = files
+                .iter()
+                .map(|(code, bytes)| (key(code), *bytes))
+                .collect();
+            let past = Past::of_files(&files, &known, true).expect("known");
+            let starting = past.judge(&[]).starting;
+            let expected = Starting {
+                times: 2,
+                loading,
+                reading,
+            };
+            assert_eq!(starting, expected);
+            let each = past.files.iter().map(|(_, starting)| *starting);
+            assert_eq!(each.sum::<Starting>(), expected);
+        }
     }
 
     /// The step says itself what loading was. That is for its grade only.
@@ -587,6 +666,7 @@ mod tests {
             took: None,
             processor: Some(Duration::from_secs(8)),
             starting,
+            reading: None,
             memory: None,
             expected: None,
             per_gb: Duration::from_secs(2),
