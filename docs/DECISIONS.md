@@ -433,6 +433,15 @@ Known limits:
 - The order was tested for DuckDB on one core of one computer.
 - One step can still slow the others down, because they share the processor.
 
+**Changed with step 2.5b** (25 December 2026), mostly so that small queries weigh what they really take:
+
+- **Beginning counts.** Planning a query, looking into its files again and making its texts smaller while they are saved are in the weight now.
+- **Expressions are tried on real rows.** Whoever asks for a weight also has up to about 20,000 rows of the files looked at, picked so that they are the same each time. This says how many rows a filter leaves, how many groups there are and how long texts become. Only functions from a list run here, because the query can be a stranger's, and how much is tried is counted, so every computer gets the same weight.
+- **A guess that nobody could check never makes a step light.** It gets the heavier weight, or "at least".
+- **A step inside several queries** (D8) counts once for each query that does its work again, and only for those that run.
+
+Known limits of this: estimating takes about half as much time again. Arithmetic counts nothing. `repeat` and `list_sort` on long values can weigh four times too much. Date columns of CSV files with fewer than 2,048 rows can weigh three times too much or half of what they should. A long text that is rare in a large table is missed. Texts that are written into themselves fewer than 200 times can weigh too little.
+
 ### D24. How a project uses a database (24 December 2026)
 Settles the format for D9, before step 2.3 is built. The owner agreed to all three choices. Adds to format 1 (D7), so existing projects stay valid. Example: [`examples/targets`](../examples/targets/cakrawala.toml).
 
@@ -582,7 +591,7 @@ Known limits:
 Known limits:
 
 - Weights of small queries are too low, because beginning takes work too. When the tenth is used up, on the computer of the owner in a wallet of 1 GB, counting the rows of a CSV file of 2 MB weighs 30 MB and pays about 140 MB, a simple join weighs 62 MB and pays about 360 MB, and sorting all rows pays about 450 MB. In a large wallet, nobody notices this.
-- `preflight` takes only time from the wallet, no data.
+- `preflight` takes only time from the wallet, no data. That is also so for the estimate that each run begins with, which does work worth about 300 MB for each query. It is in no price, and counts from outside leave it out.
 - A wallet that was filled by a version before this one has to be filled again.
 - With little left, only as many queries run at once as there are processors paid for, often one. A step that reads a database uses up its time limit while it waits for that.
 - The price of a run is taken for all of its steps at the start. If one step uses up the wallet, the others do not run, and their part does not come back.

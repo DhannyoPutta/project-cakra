@@ -1,6 +1,7 @@
 //! Collects what the complexity score is worked out from, for a whole project.
 //! Runs nothing.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -10,6 +11,7 @@ use crate::choice::Answer;
 use crate::command::Type;
 use crate::complexity::{Amount, Grade, Growth, Load, Starting, Work, longest_chain};
 use crate::guess::{Heavy, Untold};
+use crate::merge::Repeats;
 use crate::problem::{Problem, line_at};
 use crate::project::{Input, Kind, Node, Project};
 use crate::recipe::{Key, Recipes, format_of, is_remote};
@@ -77,7 +79,8 @@ pub struct TooMuch<'a> {
 pub struct Preflight<'a> {
     project: &'a Project,
     /// Each step with its work, in run order. Nothing in it is a guess from Python code, so
-    /// this is what a wallet counts with. See `with_guesses`.
+    /// this is what a wallet counts with. See `with_guesses`. The work of a step inside
+    /// others is what all of them do of it together.
     pub steps: Vec<(&'a str, Result<Work, Unknown>)>,
     /// What Python code says about its steps, in the place of what is in `steps`.
     coded: BTreeMap<&'a str, Result<Work, Unknown>>,
@@ -85,6 +88,9 @@ pub struct Preflight<'a> {
     pub heavy: BTreeMap<&'a str, Heavy>,
     /// The data that goes into Python steps whose weight is not known.
     pub goes_in: BTreeMap<&'a str, Work>,
+    /// The work of a step inside others as if it ran by itself, and how often each of them
+    /// repeats it.
+    inside: BTreeMap<String, (Work, Vec<(String, Repeats)>)>,
     /// The steps that would not start.
     pub too_much: BTreeMap<&'a str, TooMuch<'a>>,
     /// The files of each step with `for_each` that is known from before, and what starting
@@ -178,13 +184,20 @@ pub fn look<'a>(
     let tables: BTreeMap<String, Work> = tables
         .filter_map(|(name, answer)| Some((name, answer.ok()?)))
         .collect();
+    let mut repeats = project.repeats();
+    let mut inside = BTreeMap::new();
     let mut known: BTreeMap<&str, Work> = BTreeMap::new();
     for ((name, step), answer) in asked.iter().zip(answers) {
         match answer {
             Ok(work) => {
-                let work = match project.runs_inside(name).is_empty() {
-                    true => work,
-                    false => work.inside_another(),
+                // Such a step has only one way to run.
+                let work = match repeats.remove(*name) {
+                    None => work,
+                    Some(ends) => {
+                        let all = repeated(&work, &ends, &|_| true);
+                        inside.insert((*name).to_owned(), (work, ends));
+                        all
+                    }
                 };
                 let weight = |work: &Work| work.amount().weight();
                 // Of several ways to run, the heaviest counts.
@@ -233,9 +246,24 @@ pub fn look<'a>(
         coded,
         heavy,
         goes_in,
+        inside,
         too_much,
         files: files.filter(|(_, files)| !files.is_empty()).collect(),
     }
+}
+
+/// The work of a step inside others, for those of them that count.
+pub(crate) fn repeated(
+    work: &Work,
+    ends: &[(String, Repeats)],
+    counts: &dyn Fn(&str) -> bool,
+) -> Work {
+    let counted = ends.iter().filter(|(end, _)| counts(end));
+    let (copies, plans) = counted.fold((0.0, 0.0), |(copies, plans), (_, one)| {
+        (copies + one.copies, plans + one.plans)
+    });
+    work.clone()
+        .inside_others(copies, plans / Repeats::ALONE.plans)
 }
 
 /// The message about a mistake, with the file and the line if they are known.
@@ -301,6 +329,7 @@ impl Look<'_> {
             name: node.name.clone(),
             sql: self.project.code[&node.name].text.clone(),
             inputs: inputs.collect::<Result<_, _>>()?,
+            is_saved: self.project.runs_inside(&node.name).is_empty(),
         })
     }
 
@@ -330,6 +359,7 @@ impl Look<'_> {
                 name: "input".to_owned(),
                 source: self.source(input, unknown).ok()?,
             }],
+            is_saved: false,
         })
     }
 
@@ -425,6 +455,7 @@ impl<'a> Preflight<'a> {
             project: self.project,
             steps: steps.collect(),
             coded: BTreeMap::new(),
+            inside: self.inside.clone(),
             heavy: self.heavy.clone(),
             goes_in: self.goes_in.clone(),
             too_much: self.too_much.clone(),
@@ -485,6 +516,13 @@ impl Preflight<'_> {
             .collect();
         let known = steps.iter().filter_map(|(name, work)| {
             let work = work.as_ref().ok()?;
+            let work = match self.inside.get(*name) {
+                // Only for those that take it along now.
+                Some((alone, ends)) if ends.iter().any(|(end, _)| counts(end)) => {
+                    Cow::Owned(repeated(alone, ends, counts))
+                }
+                _ => Cow::Borrowed(work),
+            };
             Some((*name, work))
         });
         let known: Vec<_> = known.collect();
@@ -533,9 +571,9 @@ impl Preflight<'_> {
             Now::of(standings.iter().filter(|(name, _)| needs(name).all(fits))).runs
         });
         let weight = |runs: &BTreeSet<&str>| {
-            let steps = self.steps.iter().filter(|(name, _)| runs.contains(name));
-            let known = steps.filter_map(|(_, work)| work.as_ref().ok());
-            known.map(amount).sum::<Amount>().weight()
+            let load = self.load_of(&|step| runs.contains(step));
+            let known = load.known.iter().map(|(_, work)| amount(work));
+            known.sum::<Amount>().weight()
         };
         let heaviest = ways
             .map(|runs| (weight(&runs), runs))

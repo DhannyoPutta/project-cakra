@@ -25,6 +25,8 @@ pub(crate) struct Toll<'a> {
     pub run: &'a RunId,
     /// The queries to weigh again, with what is known of their weight already.
     pub late: BTreeMap<String, f64>,
+    /// The steps that run, with those inside them.
+    pub runs: &'a BTreeSet<String>,
     /// Ends the whole run. Returns the reason if nobody was faster.
     pub end: &'a (dyn Fn(Refused) -> Option<Refused> + Sync),
     pub paid: Mutex<Taken>,
@@ -214,6 +216,7 @@ impl Toll<'_> {
             name: query.clone(),
             sql: job.sql.clone(),
             inputs: job.inputs.clone(),
+            is_saved: true,
         });
         let is_paid = {
             let taken = self.lock();
@@ -224,6 +227,7 @@ impl Toll<'_> {
             return Ok(());
         }
         let weighed = self.engine.weigh(&steps, stop);
+        let repeats = self.project.repeats();
         // What was weighed after that says nothing.
         if stop.load(Ordering::Relaxed) {
             return Err(Failure::stopped());
@@ -239,9 +243,13 @@ impl Toll<'_> {
             let mut weighed = Weighed::default();
             let why = match work {
                 Ok(work) => {
-                    let work = match step.name == *query {
-                        true => work,
-                        false => work.inside_another(),
+                    // It pays once, for all that take it along.
+                    let work = match repeats.get(&step.name) {
+                        Some(ends) if step.name != *query => {
+                            let counts = |end: &str| end == query || self.runs.contains(end);
+                            preflight::repeated(&work, ends, &counts)
+                        }
+                        _ => work,
                     };
                     weighed.weight = work.amount().weight();
                     amount = [amount, work.amount()].into_iter().sum();

@@ -226,6 +226,7 @@ fn a_query_in_a_saved_result_never_runs() {
             name: "one".to_owned(),
             inputs: job(folder.path(), "", &inputs).inputs,
             sql: "SELECT a FROM t".to_owned(),
+            is_saved: true,
         };
         let weighed = duck().weigh(&[step], &KEEP_GOING);
         let message = &weighed[0].as_ref().expect_err(what).message;
@@ -385,6 +386,7 @@ fn jobs_in_one_process_can_use_the_same_names() {
             name: "clean".to_owned(),
             sql: "SELECT a * 10 AS a FROM t".to_owned(),
             inputs: std::mem::take(&mut job.inputs),
+            is_saved: false,
         }];
         job.inputs = vec![JobInput {
             name: "t".to_owned(),

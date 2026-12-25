@@ -26,6 +26,7 @@ impl Gate<'_> {
             name: query.clone(),
             sql: job.sql.clone(),
             inputs: job.inputs.clone(),
+            is_saved: true,
         });
         if !steps.iter().any(|step| self.late.contains(&step.name)) {
             return Ok(());

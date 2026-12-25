@@ -3,9 +3,12 @@
 //! there can be as long as it likes. Such a query is not counted here. It only says that
 //! there can be more.
 
+use std::collections::HashMap;
+
 use serde_json::Value;
 
 use super::guess::arguments;
+use super::texts;
 
 /// A list or text of up to so many values made for a row is nothing special.
 const LONG: f64 = 1_000.0;
@@ -40,11 +43,17 @@ const COLLECT: &[&str] = &[
     "histogram",
 ];
 
+/// Writing a text into itself, again in the query around it, makes it longer each time. This
+/// many times as long is still a row put together out of its columns.
+const GROWN: f64 = 200.0;
+
 /// Whether a function in a query can do any amount of work for one row. `query` is what
 /// DuckDB's parser makes of it.
 pub(super) fn is_open(query: &Value) -> bool {
     let mut repeated = 1.0;
-    looks_open(query, &mut repeated) || repeated > REPEATED
+    looks_open(query, &mut repeated)
+        || repeated > REPEATED
+        || grown(query, &mut HashMap::new()) > GROWN
 }
 
 fn looks_open(tree: &Value, repeated: &mut f64) -> bool {
@@ -82,6 +91,13 @@ fn is_open_here(tree: &Value, repeated: &mut f64) -> bool {
             times
         }
         "lpad" | "rpad" | "list_resize" | "array_resize" => number(1),
+        "bar" if given.len() > 3 => number(3),
+        "format" | "printf" => {
+            let format = given
+                .first()
+                .and_then(|one| one["literal"]["text"].as_str());
+            format.map(|format| texts::filled(format).unwrap_or(0.0))
+        }
         "range" | "generate_series" => {
             let (from, to) = match given.len() {
                 1 => (Some(0.0), number(0)),
@@ -99,6 +115,74 @@ fn is_open_here(tree: &Value, repeated: &mut f64) -> bool {
     };
     // Without a number, it depends on the data.
     length.is_none_or(|length| length.is_nan() || length > LONG)
+}
+
+/// How many times as long the longest text of a query can be as those that it gets, by
+/// writing texts one after the other. `with` has the same for each `WITH`.
+fn grown(tree: &Value, with: &mut HashMap<String, f64>) -> f64 {
+    let parts: Vec<&Value> = match tree {
+        Value::Array(items) => items.iter().collect(),
+        // Each `WITH` is gone through below, and once only.
+        Value::Object(object) => {
+            let parts = object.iter().filter(|(name, _)| *name != "cte_map");
+            parts.map(|(_, part)| part).collect()
+        }
+        _ => return 1.0,
+    };
+    for one in tree["cte_map"]["map"].as_array().into_iter().flatten() {
+        let times = grown(&one["value"], with);
+        let name = one["key"].as_str().unwrap_or_default();
+        with.insert(name.to_lowercase(), times);
+    }
+    let Some(items) = tree["select_list"].as_array() else {
+        let name = tree["table_name"].as_str().unwrap_or_default();
+        let own = with.get(&name.to_lowercase()).copied().unwrap_or(1.0);
+        return parts
+            .iter()
+            .map(|part| grown(part, with))
+            .fold(own, f64::max);
+    };
+    let from = grown(&tree["from_table"], with);
+    let items = items.iter().map(|item| written(item, with));
+    from * items.fold(1.0, f64::max)
+}
+
+/// The same for one expression: how many texts are in what it gives.
+fn written(tree: &Value, with: &mut HashMap<String, f64>) -> f64 {
+    match tree {
+        Value::Array(items) => items
+            .iter()
+            .map(|one| written(one, with))
+            .fold(0.0, f64::max),
+        Value::Object(object) => {
+            let own = match tree["class"].as_str() {
+                Some("COLUMN_REF") => return 1.0,
+                Some("SUBQUERY") => return grown(tree, with),
+                Some("FUNCTION") => arguments(tree),
+                _ => {
+                    return object
+                        .values()
+                        .map(|one| written(one, with))
+                        .fold(0.0, f64::max);
+                }
+            };
+            let all: Vec<f64> = own.iter().map(|one| written(one, with)).collect();
+            let largest = all.iter().copied().fold(0.0, f64::max);
+            let length = |place: usize| {
+                let text = own
+                    .get(place)
+                    .and_then(|one| one["literal"]["text"].as_str());
+                text.map_or(1.0, |text| text.len() as f64)
+            };
+            match tree["function_name"].as_str().unwrap_or_default() {
+                "||" | "concat" | "concat_ws" | "list_concat" | "list_value" | "format"
+                | "printf" | "row" | "struct_pack" | "array_to_string" => all.iter().sum(),
+                "replace" | "regexp_replace" => largest * (length(2) / length(1).max(1.0)).max(1.0),
+                _ => largest,
+            }
+        }
+        _ => 0.0,
+    }
 }
 
 /// What an expression without any data comes to.
@@ -162,4 +246,15 @@ pub(super) fn collects_around(item: &str) -> bool {
         && !frame.contains("UNBOUNDED")
         && !frame.contains("RANGE ");
     collects(item) && !is_short
+}
+
+/// How many rows are in the frame of a window, if it has numbers on both ends.
+pub(super) fn frame(item: &str) -> f64 {
+    let frame = item.rsplit(" ROWS BETWEEN ").next().unwrap_or_default();
+    let is_counted = item.contains(" ROWS BETWEEN ") && !frame.contains("UNBOUNDED");
+    let numbers = frame.split(|letter: char| !letter.is_ascii_digit());
+    let sum: f64 = numbers
+        .filter_map(|digits| digits.parse::<f64>().ok())
+        .sum();
+    if is_counted { sum + 1.0 } else { f64::INFINITY }
 }

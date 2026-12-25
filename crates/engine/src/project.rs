@@ -11,7 +11,7 @@ use crate::database::{self, Brand, Login};
 use crate::files;
 use crate::graph;
 use crate::manifest::{self, FILE};
-use crate::merge::{self, Merged};
+use crate::merge::{self, Merged, Repeats};
 use crate::problem::{Problem, line_at};
 use crate::python::{LOCK_FILE, PROJECT_FILE, same_group};
 use crate::recipe;
@@ -101,6 +101,11 @@ impl Project {
     /// without looking at the data. For a run, ask `Data::runs_inside`.
     pub fn runs_inside(&self, node: &str) -> &[String] {
         self.merged.get(node).map_or(&[], Vec::as_slice)
+    }
+
+    /// How often the steps that take others along repeat them, by the name of the other.
+    pub(crate) fn repeats(&self) -> BTreeMap<String, Vec<(String, Repeats)>> {
+        merge::repeats(&self.nodes, &self.code, &self.merged)
     }
 
     /// Makes a step run by itself, so that its result can be handed out.

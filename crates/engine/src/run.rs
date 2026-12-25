@@ -163,6 +163,9 @@ pub struct Step {
     pub sql: String,
     /// The names here have nothing to do with those of other steps.
     pub inputs: Vec<JobInput>,
+    /// Whether it runs by itself, so that others read its result from a file.
+    #[serde(default)]
+    pub is_saved: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -667,6 +670,7 @@ impl<'a> Run<'a> {
                         name: name.clone(),
                         sql: self.project.code[name].text.clone(),
                         inputs,
+                        is_saved: false,
                     });
                 }
                 Source::Step(name.clone())

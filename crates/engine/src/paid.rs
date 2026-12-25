@@ -265,6 +265,7 @@ impl<'a> Payer<'a> {
             wallet: self.wallet,
             run: &id,
             late: bill.late.clone(),
+            runs: &bill.runs,
             end: &end,
             paid: Mutex::default(),
             extra: &extra,
@@ -440,6 +441,7 @@ impl<'a> Payer<'a> {
             per_gb,
             unsure,
             first,
+            runs: now.runs.iter().map(|name| (*name).to_owned()).collect(),
             found,
         })
     }
@@ -470,6 +472,8 @@ struct Bill<'p> {
     /// Any step that runs.
     first: Option<String>,
     found: Preflight<'p>,
+    /// The steps that run now.
+    runs: BTreeSet<String>,
 }
 
 /// See `Bill::late`. That is also so for a query that reads what a program made
@@ -492,10 +496,18 @@ pub(crate) fn late(
         let mut nodes = project.nodes.iter();
         nodes.any(|node| node.name == name && matches!(node.kind, Kind::Sql { .. }))
     };
+    // As much of it as the price has.
+    let priced = found.load_of(&|step| now.runs.contains(step));
+    let priced: BTreeMap<&str, f64> = priced
+        .known
+        .iter()
+        .map(|(name, work)| (*name, work.amount().weight()))
+        .collect();
     let steps = found.steps.iter().filter(|(name, _)| is_query(name));
     let late = steps.filter_map(|(name, work)| match work {
         Ok(work) => {
-            let known = work.amount().weight();
+            let usual = || work.amount().weight();
+            let known = priced.get(name).copied().unwrap_or_else(usual);
             made_again.contains(name).then_some((*name, known))
         }
         Err(_) => Some((*name, 0.0)),
@@ -544,9 +556,19 @@ impl Bill<'_> {
 
     fn each(&self, weight: impl Fn(&Work) -> f64) -> BTreeMap<String, f64> {
         let steps = self.found.steps.iter();
-        let known = steps.filter_map(|(name, work)| Some((name, work.as_ref().ok()?)));
-        known
-            .map(|(name, work)| ((*name).to_owned(), weight(work)))
+        let known = steps.filter_map(|(name, work)| Some((*name, work.as_ref().ok()?)));
+        let mut all: BTreeMap<&str, f64> = known.map(|(name, work)| (name, weight(work))).collect();
+        // As much as the price has: a step inside of queries that are up to date does nothing
+        // for them.
+        let priced = self.found.load_of(&|step| self.runs.contains(step));
+        all.extend(
+            priced
+                .known
+                .iter()
+                .map(|(name, work)| (*name, weight(work))),
+        );
+        let all = all.into_iter();
+        all.map(|(name, weight)| (name.to_owned(), weight))
             .collect()
     }
 

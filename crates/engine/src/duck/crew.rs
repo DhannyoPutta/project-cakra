@@ -22,9 +22,13 @@ const STACK_BYTES: usize = 64 * 1024 * 1024;
 /// one does not hold up the others.
 const THREADS: (usize, usize) = (2, 8);
 
-/// How long to think about one step. DuckDB calculates a number such as the one
-/// after `LIMIT` while it plans, and nothing can interrupt that.
+/// How long DuckDB may plan one step. It calculates a number such as the one
+/// after `LIMIT` while it does that, and nothing can interrupt it.
 const PATIENCE: Duration = Duration::from_secs(10);
+
+/// How long everything else for one step may take. That is counted before it is done, so
+/// this only ends what went wrong, and never something slow on a busy computer.
+const LONGEST: Duration = Duration::from_secs(120);
 
 /// Gets the answer for each step, with its position.
 pub(super) type Tell<'a> = &'a (dyn Fn(usize, Result<Weighed, Failure>) + Sync);
@@ -82,9 +86,22 @@ struct State {
     is_started: Vec<bool>,
     /// What comes out of each step that has its answer.
     results: Vec<Option<Known>>,
-    /// The steps that a thread works on, and since when. Those that already have
-    /// an answer took too long.
-    running: BTreeMap<usize, Instant>,
+    /// The steps that a thread works on. Those that already have an answer took too long.
+    running: BTreeMap<usize, Since>,
+}
+
+/// Since when a thread works on a step, and since when it waits for a plan, if it does.
+#[derive(Clone, Copy)]
+struct Since {
+    start: Instant,
+    plan: Option<Instant>,
+}
+
+impl Since {
+    fn is_too_long(self) -> bool {
+        let is_over = |since: Instant, most| since.elapsed() > most;
+        self.plan.is_some_and(|since| is_over(since, PATIENCE)) || is_over(self.start, LONGEST)
+    }
 }
 
 struct Crew<'a> {
@@ -159,7 +176,13 @@ impl<'a> Crew<'a> {
                 Task::File(name, file) => self.looked_at(name, file.look(looker)),
                 Task::Step(place, inputs) => {
                     let step = &self.steps[place];
-                    let found = weigh::one(planner, looker, step, place, inputs, &self.learned);
+                    let plans = |is_planning: bool| {
+                        if let Some(since) = self.state().running.get_mut(&place) {
+                            since.plan = is_planning.then(Instant::now);
+                        }
+                    };
+                    let learned = &self.learned;
+                    let found = weigh::one(planner, looker, step, place, inputs, learned, &plans);
                     self.answer(&mut self.state(), place, found);
                     self.changed.notify_all();
                 }
@@ -197,7 +220,11 @@ impl<'a> Crew<'a> {
             }
             if inputs.len() == needs.len() {
                 state.is_started[step] = true;
-                state.running.insert(step, Instant::now());
+                let since = Since {
+                    start: Instant::now(),
+                    plan: None,
+                };
+                state.running.insert(step, since);
                 return Some(Task::Step(step, inputs));
             }
             if self.one_by_one {
@@ -234,7 +261,7 @@ impl<'a> Crew<'a> {
             state = waited.unwrap_or_else(PoisonError::into_inner).0;
             let running = state.running.clone();
             for (step, since) in &running {
-                if state.results[*step].is_none() && since.elapsed() > PATIENCE {
+                if state.results[*step].is_none() && since.is_too_long() {
                     self.answer(&mut state, *step, Err(Failure::new(TOO_LONG)));
                     // Its thread is still busy with it.
                     state.running.insert(*step, *since);
