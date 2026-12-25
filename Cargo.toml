@@ -5,7 +5,7 @@ members = ["crates/engine", "crates/cli"]
 [workspace.package]
 version = "0.0.0"
 edition = "2024"
-rust-version = "1.95"
+rust-version = "1.98"
 license = "Apache-2.0"
 repository = "https://github.com/orca-intelligence-lab/project-cakra"
 publish = false
@@ -29,6 +29,11 @@ process-wrap = { version = "11.1", default-features = false, features = ["std", 
 # The protocol that agents speak. It releases often, so the version is exact and only
 # `crates/cli/src/mcp.rs` uses it.
 rmcp = { version = "=3.17.0", default-features = false, features = ["server", "transport-io"] }
+# Read Python code without starting it. Their makers may change them at any time, so the
+# version is exact and only `crates/engine/src/guess/tree.rs` uses them.
+ruff_python_ast = "=0.0.25"
+ruff_python_parser = "=0.0.25"
+ruff_text_size = "=0.0.25"
 # Its own SQLite, so nothing has to be installed.
 rusqlite = { version = "0.44", features = ["bundled"] }
 # The encryption for databases. DuckDB's download already builds this cryptography,
