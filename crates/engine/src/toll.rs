@@ -48,6 +48,17 @@ pub(crate) struct Sure {
     did: f64,
     /// What they paid beyond their price.
     owed: f64,
+    /// What closing their DuckDBs will take.
+    closing: f64,
+}
+
+/// Does something at the end, also after a mistake of ours.
+struct Finally<F: Fn()>(F);
+
+impl<F: Fn()> Drop for Finally<F> {
+    fn drop(&mut self) {
+        (self.0)();
+    }
 }
 
 impl Sure {
@@ -58,6 +69,12 @@ impl Sure {
         let more = owed - self.owed;
         self.owed = owed;
         more
+    }
+
+    /// How much of the closing is not paid already.
+    fn closing(&self) -> u64 {
+        let paid = self.paid + self.owed - self.did;
+        bytes((self.closing - paid).max(0.0))
     }
 }
 
@@ -149,15 +166,23 @@ impl Toll<'_> {
         let lock = || all.lock().unwrap_or_else(PoisonError::into_inner);
         lock().paid += paid;
         // A job that starts again does so in another DuckDB.
-        let closing = Mutex::new(0);
-        let closes = |now: u64| {
-            let mut before = closing.lock().unwrap_or_else(PoisonError::into_inner);
-            self.extra.closes(open.is_none(), *before, now);
-            *before = now;
+        let closing = Mutex::new(0.0);
+        let look = |worked: Worked| {
+            let mut closing = closing.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut all = lock();
+            let before = all.closing();
+            let more = all.did(preflight::work(worked.more, per_gb));
+            let now = preflight::work(worked.closing, per_gb);
+            all.closing += now - *closing;
+            *closing = now;
+            self.extra.closes(open.is_none(), before, all.closing());
+            more
         };
+        let _closed = Finally(|| {
+            look(Worked::default());
+        });
         let worked = |running: &[usize], worked: Worked| {
-            closes(bytes(preflight::work(worked.closing, per_gb)));
-            let more = lock().did(preflight::work(worked.more, per_gb));
+            let more = look(worked);
             let mut open = running.iter().filter(|job| known[**job].is_open);
             if let Some(job) = open.next().or(running.first()) {
                 owes(*job, more);
@@ -168,7 +193,6 @@ impl Toll<'_> {
             worked: &worked,
         };
         self.engine.run_and_count(jobs, stop, &counting, done);
-        closes(0);
     }
 
     fn lock(&self) -> MutexGuard<'_, Taken> {
@@ -302,5 +326,19 @@ mod tests {
         // Another one that needs less than its price.
         all.paid += 40.0;
         assert_eq!(all.did(10.0), 0.0);
+    }
+
+    #[test]
+    fn closing_is_set_aside_as_far_as_the_price_does_not_pay_for_it() {
+        let mut all = Sure {
+            paid: 100.0,
+            closing: 30.0,
+            ..Sure::default()
+        };
+        let closing = [60.0, 20.0, 50.0].map(|more| {
+            all.did(more);
+            all.closing()
+        });
+        assert_eq!(closing, [0, 10, 30]);
     }
 }

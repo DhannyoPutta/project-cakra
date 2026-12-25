@@ -172,7 +172,8 @@ impl Extra<'_> {
         drawn
     }
 
-    /// Closing the DuckDB of queries will take this much, and no longer what it was `before`.
+    /// Closing the DuckDBs of queries will take this much, and no longer what it was `before`.
+    /// Only what no price pays for.
     pub fn closes(&self, is_known: bool, before: u64, now: u64) {
         let closing = &mut self.lock().closing;
         let closing = match is_known {
@@ -334,10 +335,12 @@ impl Extra<'_> {
         };
         taken.known = taken.known.saturating_add(more.known);
         // After a refusal, the end of the run takes the rest.
-        if more.all() == 0 || taken.refused.is_some() {
+        if taken.refused.is_some() || (more.all() == 0 && taken.closing.all() == 0) {
             return;
         }
-        step.clone_into(&mut taken.last);
+        if more.all() > 0 {
+            step.clone_into(&mut taken.last);
+        }
         taken.owed.add(more);
         let mut all = taken.owed;
         all.add(taken.paying);

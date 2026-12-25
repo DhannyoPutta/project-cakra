@@ -506,7 +506,11 @@ impl Bill<'_> {
             let inside = data.runs_inside(step);
             started.contains(step) || inside.iter().any(|step| started.contains(step))
         };
-        let expected = self.found.load_of(&has_run).amount().weight();
+        // Then nobody counted what it did. Otherwise it is in `beyond`.
+        let expected = match self.per_gb {
+            Some(_) => 0.0,
+            None => self.found.load_of(&has_run).amount().weight(),
+        };
         let is_python = |step: &str| {
             let node = project.nodes.iter().find(|node| node.name == step);
             node.is_some_and(

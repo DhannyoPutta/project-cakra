@@ -1713,6 +1713,48 @@ fn many_runs_of_wrong_weights_do_no_more_than_the_wallet_has() {
     assert!(now.data_used <= now.limits.data, "{now:?}");
 }
 
+/// Nobody paid for it at the start, so it pays for what it does, and only that.
+#[test]
+fn a_step_whose_result_disappears_during_a_run_pays_once() {
+    let demo = Demo::new(
+        "[nodes.t]\ndata = \"t.csv\"\n\
+         [nodes.x]\ncode = \"x.sql\"\ninputs = [\"t\"]\nsave = true\n\
+         [nodes.a]\ncode = \"a.sql\"\ninputs = [\"t\"]\nsave = true\n\
+         [nodes.y]\ncode = \"y.sql\"\ninputs = [\"x\", \"a\"]\nafter = [\"a\"]\n",
+        &[
+            ("t.csv", &table(200_000)),
+            (
+                "x.sql",
+                "SELECT a, row_number() OVER (ORDER BY a DESC) AS n FROM t",
+            ),
+            ("a.sql", "SELECT count(*) AS n FROM t"),
+            ("y.sql", "SELECT max(x.n + a.n) AS n FROM x, a"),
+        ],
+    );
+    // So slow that nothing does more than it weighs.
+    needs_for_1_gb(&demo, Duration::from_secs(90));
+    let heavy = shown(&demo, &["x"]);
+    let wallet = filled(&demo, PLENTY, HOUR);
+    paid(&demo, &wallet);
+    demo.write("a.sql", "SELECT count(*) + 1 AS n FROM t");
+    let results = demo.folder.path().join(".cakrawala/results");
+    let paid = Asked::new(&demo, &wallet)
+        .run_with(&KEEP_GOING, |event| {
+            if matches!(event, Event::Started("a")) {
+                let _ = fs::remove_dir_all(&results);
+            }
+        })
+        .expect("enough");
+    println!("{:?} for {:?}", paid.used, paid.price.data);
+    assert_eq!(done(&paid), ["a", "x", "y"]);
+    assert!(
+        paid.used < paid.price.data + heavy / 2,
+        "{} for {}",
+        paid.used,
+        paid.price.data
+    );
+}
+
 /// A step that runs inside several queries is in the price once, but each of them does its work
 /// again. The price of one of them is no reason to do the others for nothing.
 #[cfg(target_os = "linux")]
