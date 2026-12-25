@@ -24,9 +24,9 @@ pub const KEY: &str = "cakrawala-key";
 /// this is a ticket that works once.
 pub const RESULTS: &str = "/result/";
 
-/// The page loads only what is ours, and nobody can put it in a frame.
-const OF_THE_BOARD: &str = "default-src 'none'; script-src 'self'; style-src 'self'; \
-     img-src 'self' blob:; font-src 'self'; connect-src 'self'; frame-src 'self'; \
+/// The page loads only what is ours, and nobody can put it in a frame. It adds which script
+/// and which styles it may use. Nothing else has any.
+pub const OF_THE_BOARD: &str = "default-src 'none'; img-src 'self' blob:; font-src 'self'; connect-src 'self'; frame-src 'self'; \
      base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /// For a result, which a stranger could have written: no scripts, no network, and no part

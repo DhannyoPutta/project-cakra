@@ -1,20 +1,50 @@
+/* The scrollbar of the window listens only to this. */
+:root {
+  color-scheme: dark;
+}
+
 * {
   box-sizing: border-box;
 }
 
 html,
-body {
+body,
+#page {
   height: 100%;
   margin: 0;
 }
 
 body {
-  color-scheme: dark;
   color: var(--colours-text);
   background: var(--colours-page);
   font-family: var(--fonts-text);
   font-size: var(--fonts-size);
   line-height: 1.45;
+}
+
+:focus-visible {
+  outline: var(--shapes-focus) solid var(--colours-main);
+  outline-offset: var(--shapes-focus);
+}
+
+.tone-light {
+  color: var(--colours-light);
+}
+
+.tone-medium {
+  color: var(--colours-medium);
+}
+
+.tone-heavy {
+  color: var(--colours-heavy);
+}
+
+.tone-extreme {
+  color: var(--colours-extreme);
+}
+
+.tone-note {
+  color: var(--colours-note);
 }
 
 /* Only for screen readers. */

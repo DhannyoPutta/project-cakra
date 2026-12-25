@@ -21,7 +21,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
-use super::door::{self, Door, OF_A_RESULT, RESULTS};
+use super::door::{self, Door, OF_A_RESULT, OF_THE_BOARD, RESULTS};
 use super::parts;
 use super::session::{Began, Moment, Order, Session};
 
@@ -43,9 +43,10 @@ const MOST_TICKETS: usize = 64;
 /// How much of a file to send at once.
 const PIECE: usize = 64 * 1024;
 
-/// Until the real page is built.
-const PAGE: &str = "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n\
-     <title>cakrawala board</title>\n<p>The board comes here.</p>\n</html>\n";
+/// The page of `crates/cli/page`, built with `just page`, and the fingerprints of its script
+/// and styles. A browser runs nothing else, also if a text could ever get in as HTML.
+const PAGE: &str = include_str!("../../page/dist/page.html");
+const POLICY: &str = include_str!("../../page/dist/policy.txt");
 
 struct Board {
     session: Arc<Session>,
@@ -92,7 +93,7 @@ pub fn all(session: Arc<Session>, door: Door) -> Router {
         )
     };
     Router::new()
-        .route("/", get(|| async { Html(PAGE) }))
+        .route("/", get(page_itself))
         .route(&format!("{RESULTS}{{code}}"), get(open))
         .route("/api/state", get(state))
         .route("/api/changes", get(changes))
@@ -154,6 +155,15 @@ fn body<T>(given: Result<Json<T>, JsonRejection>) -> Result<T, No> {
 fn query<T>(given: Result<Query<T>, QueryRejection>) -> Result<T, No> {
     let why = |error: QueryRejection| No(error.status(), "bad_question", error.body_text());
     given.map(|Query(given)| given).map_err(why)
+}
+
+async fn page_itself() -> Response {
+    let mut page = Html(PAGE).into_response();
+    let policy = HeaderValue::from_str(&format!("{OF_THE_BOARD}; {POLICY}"));
+    let policy = policy.expect("both parts are plain text of ours");
+    page.headers_mut()
+        .insert(header::CONTENT_SECURITY_POLICY, policy);
+    page
 }
 
 async fn state(State(board): Shared) -> Answer {

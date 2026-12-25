@@ -1,0 +1,127 @@
+.step {
+  flex: none;
+}
+
+.step header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.step h2 {
+  margin: 0;
+  font-size: var(--fonts-title);
+  font-weight: var(--fonts-strong);
+}
+
+.step h3 {
+  margin: 0 0 8px;
+  font-size: var(--fonts-point);
+  font-weight: var(--fonts-strong);
+}
+
+.tabs {
+  display: flex;
+  gap: 18px;
+  margin: 10px 0 12px;
+  border-bottom: var(--shapes-line) solid var(--colours-edge);
+}
+
+.tabs button {
+  margin-bottom: -1px;
+  padding: 7px 0;
+  border: 0;
+  border-bottom: var(--shapes-lineChosen) solid transparent;
+  background: none;
+  color: var(--colours-soft);
+  font: inherit;
+  cursor: pointer;
+}
+
+.tabs button[aria-selected="true"] {
+  border-color: var(--colours-main);
+  color: var(--colours-text);
+}
+
+.body {
+  height: 236px;
+  overflow: auto;
+}
+
+.body pre {
+  margin: 0 0 10px;
+  font-family: var(--fonts-code);
+  font-size: var(--fonts-point);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.body p {
+  margin-bottom: 8px;
+}
+
+.why {
+  white-space: pre-line;
+}
+
+.result h3 span {
+  font-weight: var(--fonts-plain);
+}
+
+.result + .result {
+  margin-top: 14px;
+}
+
+.body table {
+  border-collapse: collapse;
+  font-size: var(--fonts-point);
+}
+
+.body th {
+  position: sticky;
+  top: 0;
+  padding: 0 40px 6px 0;
+  background: var(--colours-panel);
+  font-weight: var(--fonts-strong);
+  text-align: left;
+}
+
+.body small {
+  display: block;
+  color: var(--colours-soft);
+  font-size: var(--fonts-tag);
+  font-weight: var(--fonts-plain);
+}
+
+.body td {
+  max-width: 420px;
+  padding: 5px 40px 5px 0;
+  overflow: hidden;
+  border-top: var(--shapes-line) solid var(--colours-edge);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.body .number {
+  text-align: right;
+}
+
+.body .picture {
+  display: block;
+  max-width: 100%;
+  max-height: 226px;
+  border-radius: var(--shapes-roundWell);
+}
+
+.body iframe {
+  display: block;
+  width: 100%;
+  height: 226px;
+  border: 0;
+  border-radius: var(--shapes-roundWell);
+  background: var(--colours-paper);
+}

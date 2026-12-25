@@ -1,0 +1,157 @@
+// The lower part of the page: the chosen card with its result, code, output and why it would
+// run. Everything from the project is shown as text and never as HTML.
+
+import "./panel.css";
+import { useLoad } from "../load.ts";
+import { useId, useRef, useState, type Pressed, type ReactNode } from "../react.ts";
+import { read } from "../server.ts";
+import { count, gradeOf, type Step } from "../state.ts";
+import { Tag } from "../Tag.tsx";
+import { Results } from "./Results.tsx";
+
+const TABS = ["Result", "Code", "Output", "Why"] as const;
+type Tab = (typeof TABS)[number];
+
+export function Panel({ step }: { step: Step }) {
+  const isData = step.kind === "data";
+  const tabs: readonly Tab[] = isData ? ["Result"] : TABS;
+  // If it failed, the reason is what one looks for.
+  const [tab, setTab] = useState<Tab>(step.standing.is === "failed" ? "Output" : "Result");
+  const id = useId();
+  const list = useRef<HTMLDivElement>(null);
+  const goOn = (event: Pressed) => {
+    const by = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+    if (by === undefined) return;
+    const next = (tabs.indexOf(tab) + by + tabs.length) % tabs.length;
+    setTab(tabs[next]!);
+    list.current!.querySelectorAll<HTMLElement>("[role=tab]")[next]!.focus();
+  };
+  return (
+    <section className="panel step" aria-label={step.name}>
+      <header>
+        <h2 className="code">{step.name}</h2>
+        <About step={step} />
+      </header>
+      <div ref={list} className="tabs" role="tablist" onKeyDown={goOn}>
+        {tabs.map((name) => (
+          <button
+            key={name}
+            type="button"
+            role="tab"
+            id={`${id}-${name}`}
+            aria-selected={name === tab}
+            aria-controls={`${id}-body`}
+            tabIndex={name === tab ? 0 : -1}
+            onClick={() => setTab(name)}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
+      <div
+        className="body"
+        role="tabpanel"
+        id={`${id}-body`}
+        aria-labelledby={`${id}-${tab}`}
+        // So that the arrow keys can scroll it.
+        tabIndex={0}
+      >
+        {tab === "Result" && <Results step={step} />}
+        {tab === "Code" && <Code step={step} />}
+        {tab === "Output" && <Output step={step} />}
+        {tab === "Why" && <Why step={step} />}
+      </div>
+    </section>
+  );
+}
+
+/** How heavy the step is, at the right of its name. */
+function About({ step }: { step: Step }) {
+  const { kind, weight, growth, rows } = step;
+  if (kind === "data") return <p className="soft">{rows !== null && count(rows, "row")}</p>;
+  const by = { guess: "guess from its code", learned: "learned from its last run", plan: null };
+  const said = weight && by[weight.by];
+  return (
+    <p className="soft">
+      {weight ? `${weight.work} of work` : <span className="tone-note">weight not known</span>}{" "}
+      {growth && <Tag>{growth}</Tag>}{" "}
+      {said && <span className={weight.by === "guess" ? "tone-note" : ""}>{said}</span>}
+    </p>
+  );
+}
+
+/** Changes whenever something about the step did, and then its parts are read again. */
+export const versionOf = ({ name, standing, results }: Step) =>
+  JSON.stringify([name, standing, results]);
+
+export const Note = ({ children }: { children: ReactNode }) => <p className="soft">{children}</p>;
+
+function Code({ step }: { step: Step }) {
+  type Read = { file: string | null; text: string };
+  const { value, problem } = useLoad(`code ${versionOf(step)}`, (signal) =>
+    read<Read>(step.name, "code", {}, signal),
+  );
+  if (problem) return <Note>{sentence(problem)}</Note>;
+  if (!value) return null;
+  return (
+    <>
+      {value.file && <p className="soft small code">{value.file}</p>}
+      <pre>{value.text}</pre>
+    </>
+  );
+}
+
+function Output({ step }: { step: Step }) {
+  type Read = { when: string | null; text: string | null; has_more: boolean; instead: string | null };
+  const { value, problem } = useLoad(`log ${versionOf(step)}`, (signal) =>
+    read<Read>(step.name, "log", {}, signal),
+  );
+  const { is, message } = step.standing;
+  if (problem) return <Note>{sentence(problem)}</Note>;
+  if (!value) return null;
+  const { when, text, has_more, instead } = value;
+  return (
+    <>
+      {when && <p className="soft small">{when}</p>}
+      {is === "failed" && message && <pre className="tone-extreme">{message}</pre>}
+      {has_more && <Note>Only the end of it:</Note>}
+      {text === null ? <Note>{sentence(instead ?? "")}</Note> : <pre>{text}</pre>}
+    </>
+  );
+}
+
+function Why({ step }: { step: Step }) {
+  const { value, problem } = useLoad(`why ${versionOf(step)}`, (signal) =>
+    read<{ text: string }>(step.name, "why", {}, signal),
+  );
+  const { unknown, slow, trouble } = step;
+  const places = [...(slow?.places ?? []), ...(unknown?.place ? [unknown.place] : [])];
+  return (
+    <>
+      {value && <p className="why">{sentence(value.text)}</p>}
+      {problem && <Note>{sentence(problem)}</Note>}
+      {trouble && <p className="tone-extreme">{sentence(trouble)}</p>}
+      {unknown && (
+        <p>
+          <span className="tone-note">Its weight is not known.</span> {unknown.why}
+        </p>
+      )}
+      {slow && (
+        <p>
+          <span className={`tone-${gradeOf(step)?.tone}`}>What makes it heavy:</span> {slow.why}
+        </p>
+      )}
+      {places.map(({ at, code }) => (
+        <pre key={at}>
+          <span className="soft">{at}</span> {code}
+        </pre>
+      ))}
+    </>
+  );
+}
+
+/** The words of the server, as a sentence. */
+export function sentence(text: string): string {
+  const whole = text.trim();
+  return whole === "" || /[.!?:…]$/.test(whole) ? whole : `${whole}.`;
+}

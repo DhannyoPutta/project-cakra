@@ -15,6 +15,7 @@ declare module "node:assert/strict" {
 }
 declare module "node:child_process" {
   export type ChildProcess = {
+    stdout: { on(event: "data", heard: (part: unknown) => void): void } | null;
     stderr: { on(event: "data", heard: (part: unknown) => void): void } | null;
     on(event: "error" | "exit", heard: (why: never) => void): void;
     kill(): void;
@@ -22,6 +23,7 @@ declare module "node:child_process" {
   export function spawn(program: string, words: string[], options: object): ChildProcess;
 }
 declare module "node:fs" {
+  export function mkdirSync(path: string): void;
   export function mkdtempSync(start: string): string;
   export function readdirSync(folder: string, options: { recursive: true }): string[];
   export function readFileSync(file: string, as: "utf8"): string;

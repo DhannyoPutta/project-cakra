@@ -200,6 +200,33 @@ fn nobody_gets_in_without_the_key_or_from_elsewhere() {
     assert_eq!(reply.status, 413);
 }
 
+/// Anybody can get the page, because there is nothing of the project in it, and the browser
+/// runs only the script that belongs to it.
+#[test]
+fn the_page_brings_everything_and_may_run_only_its_own_script() {
+    let demo = small();
+    let board = Board::start(&demo, false);
+    let reply = board.raw("GET /", &[("Host", &board.host)], "");
+    assert_eq!(reply.status, 200);
+    let page = reply.text();
+    assert!(page.contains("<div id=\"page\">"), "{page}");
+    assert!(
+        !page.contains(" src=") && !page.contains(" href="),
+        "it loads something else"
+    );
+    assert!(!page.contains(&board.key));
+    let policy = reply.header("content-security-policy").expect("a policy");
+    for what in ["script-src", "style-src"] {
+        let rule = policy.split("; ").find(|rule| rule.starts_with(what));
+        let rule = rule.unwrap_or_else(|| panic!("no {what}: {policy}"));
+        let mut allowed = rule.split(' ').skip(1);
+        assert!(allowed.all(|one| one.starts_with("'sha256-")), "{rule}");
+    }
+    let state = board.get("/api/state");
+    let policy = state.header("content-security-policy").expect("a policy");
+    assert!(!policy.contains("script-src"), "{policy}");
+}
+
 /// Without what differs from time to time.
 fn grades(demo: &Demo) -> String {
     let ended = cakrawala(demo, &["preflight", "--all"], "", false);

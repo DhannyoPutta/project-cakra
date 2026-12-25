@@ -1,0 +1,320 @@
+{
+ "asks": null,
+ "folder": "/home/me/cafe",
+ "last_run": {
+  "is_good": true,
+  "notice": null,
+  "step": null,
+  "was_stopped": false,
+  "words": "4 steps done in 27.3 s"
+ },
+ "mistakes": null,
+ "name": "cafe",
+ "order": [
+  "sales",
+  "daily",
+  "forecast",
+  "chart",
+  "shopping"
+ ],
+ "overall": {
+  "at_least": false,
+  "fastest": {
+   "growth": "O(n log n)",
+   "more": null,
+   "step": "daily"
+  },
+  "grade": "light",
+  "growth": "O(n log n)",
+  "heaviest": {
+   "mostly": "learned",
+   "step": "chart",
+   "work": "192 MB"
+  },
+  "steps": 4,
+  "unknown": [],
+  "words": "Light",
+  "would_run": 0
+ },
+ "question": null,
+ "run": null,
+ "steps": [
+  {
+   "file": "data/sales.csv",
+   "growth": null,
+   "inputs": [],
+   "kind": "data",
+   "looks": [],
+   "name": "sales",
+   "results": [
+    {
+     "is_there": true,
+     "name": "output",
+     "shows": "rows",
+     "type": "csv"
+    }
+   ],
+   "rows": 126,
+   "slow": null,
+   "standing": {
+    "is": "data",
+    "more": "",
+    "word": ""
+   },
+   "trouble": null,
+   "unknown": null,
+   "weight": null
+  },
+  {
+   "file": "nodes/daily.sql",
+   "growth": "O(n log n)",
+   "inputs": [
+    {
+     "from": "sales",
+     "name": "sales",
+     "result": "output",
+     "type": "csv"
+    }
+   ],
+   "kind": "sql",
+   "looks": [],
+   "name": "daily",
+   "results": [
+    {
+     "is_there": true,
+     "name": "output",
+     "shows": "rows",
+     "type": "table"
+    }
+   ],
+   "rows": 42,
+   "slow": null,
+   "standing": {
+    "is": "up_to_date",
+    "more": "today 04:22, took 0.1 s",
+    "ran_at": 1798233728,
+    "seconds": 0.092662729,
+    "word": "up to date"
+   },
+   "trouble": null,
+   "unknown": null,
+   "weight": {
+    "by": "plan",
+    "bytes": 57725410.0,
+    "grade": "light",
+    "mostly": "reading",
+    "part": 0.20685882226380994,
+    "words": "light",
+    "work": "58 MB"
+   }
+  },
+  {
+   "file": "nodes/forecast.py",
+   "growth": "O(n)",
+   "inputs": [
+    {
+     "from": "daily",
+     "name": "daily",
+     "result": "output",
+     "type": "table"
+    }
+   ],
+   "kind": "python",
+   "looks": [
+    {
+     "result": "busiest",
+     "value": "2026-12-19"
+    }
+   ],
+   "name": "forecast",
+   "results": [
+    {
+     "is_there": true,
+     "name": "busiest",
+     "shows": "text",
+     "type": "value"
+    },
+    {
+     "is_there": true,
+     "name": "cups",
+     "shows": "rows",
+     "type": "parquet"
+    }
+   ],
+   "rows": 7,
+   "slow": null,
+   "standing": {
+    "is": "up_to_date",
+    "more": "today 04:22, took 15.5 s",
+    "ran_at": 1798233728,
+    "seconds": 15.454439237,
+    "word": "up to date"
+   },
+   "trouble": null,
+   "unknown": null,
+   "weight": {
+    "by": "learned",
+    "bytes": 13630193.181203257,
+    "grade": "light",
+    "mostly": "learned",
+    "part": 0.048843753707282785,
+    "words": "light",
+    "work": "14 MB"
+   }
+  },
+  {
+   "file": "nodes/chart.py",
+   "growth": "O(n)",
+   "inputs": [
+    {
+     "from": "daily",
+     "name": "daily",
+     "result": "output",
+     "type": "table"
+    },
+    {
+     "from": "forecast",
+     "name": "forecast",
+     "result": "cups",
+     "type": "parquet"
+    },
+    {
+     "from": "forecast",
+     "name": "busiest",
+     "result": "busiest",
+     "type": "value"
+    }
+   ],
+   "kind": "python",
+   "looks": [
+    {
+     "picture": "png",
+     "result": "picture"
+    }
+   ],
+   "name": "chart",
+   "results": [
+    {
+     "is_there": true,
+     "name": "picture",
+     "shows": "picture",
+     "type": "png"
+    }
+   ],
+   "rows": null,
+   "slow": null,
+   "standing": {
+    "is": "up_to_date",
+    "more": "today 04:22, took 11.4 s",
+    "ran_at": 1798233743,
+    "seconds": 11.387975234,
+    "word": "up to date"
+   },
+   "trouble": null,
+   "unknown": null,
+   "weight": {
+    "by": "learned",
+    "bytes": 191501219.73057988,
+    "grade": "light",
+    "mostly": "learned",
+    "part": 0.6862440089303972,
+    "words": "light",
+    "work": "192 MB"
+   }
+  },
+  {
+   "file": "nodes/shopping.sql",
+   "growth": "O(n)",
+   "inputs": [
+    {
+     "from": "forecast",
+     "name": "forecast",
+     "result": "cups",
+     "type": "parquet"
+    }
+   ],
+   "kind": "sql",
+   "looks": [
+    {
+     "result": "output",
+     "value": "15.0"
+    }
+   ],
+   "name": "shopping",
+   "results": [
+    {
+     "is_there": true,
+     "name": "output",
+     "shows": "rows",
+     "type": "table"
+    }
+   ],
+   "rows": 1,
+   "slow": null,
+   "standing": {
+    "is": "up_to_date",
+    "more": "today 04:22, took 0.4 s",
+    "ran_at": 1798233743,
+    "seconds": 0.445554412,
+    "word": "up to date"
+   },
+   "trouble": null,
+   "unknown": null,
+   "weight": {
+    "by": "plan",
+    "bytes": 16200214.0,
+    "grade": "light",
+    "mostly": "reading",
+    "part": 0.05805341509851009,
+    "words": "light",
+    "work": "16 MB"
+   }
+  }
+ ],
+ "trouble": null,
+ "warnings": [],
+ "wires": [
+  {
+   "answer": null,
+   "from": "sales",
+   "input": "sales",
+   "result": "output",
+   "to": "daily"
+  },
+  {
+   "answer": null,
+   "from": "daily",
+   "input": "daily",
+   "result": "output",
+   "to": "forecast"
+  },
+  {
+   "answer": null,
+   "from": "daily",
+   "input": "daily",
+   "result": "output",
+   "to": "chart"
+  },
+  {
+   "answer": null,
+   "from": "forecast",
+   "input": "forecast",
+   "result": "cups",
+   "to": "chart"
+  },
+  {
+   "answer": null,
+   "from": "forecast",
+   "input": "busiest",
+   "result": "busiest",
+   "to": "chart"
+  },
+  {
+   "answer": null,
+   "from": "forecast",
+   "input": "forecast",
+   "result": "cups",
+   "to": "shopping"
+  }
+ ]
+}

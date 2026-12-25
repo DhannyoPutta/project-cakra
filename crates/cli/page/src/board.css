@@ -1,0 +1,140 @@
+.board {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 100%;
+  padding: 16px;
+}
+
+.panel {
+  margin: 0;
+  padding: 16px;
+  border-radius: var(--shapes-roundPanel);
+  background: var(--colours-panel);
+}
+
+.panel p {
+  margin: 0;
+}
+
+.soft {
+  color: var(--colours-soft);
+}
+
+.code {
+  font-family: var(--fonts-code);
+}
+
+.small {
+  font-size: var(--fonts-point);
+}
+
+.tag {
+  display: inline-block;
+  padding: 0 5px;
+  border: var(--shapes-line) solid var(--colours-tagEdge);
+  border-radius: var(--shapes-roundTag);
+  background: var(--colours-tag);
+  color: var(--colours-text);
+  font-family: var(--fonts-code);
+  font-size: var(--fonts-tag);
+  line-height: 17px;
+  white-space: nowrap;
+}
+
+.headline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  align-items: center;
+  margin: 4px 0 0;
+  font-size: var(--fonts-grade);
+  font-weight: var(--fonts-strong);
+  line-height: 1.15;
+}
+
+.headline .tag {
+  padding: 0 9px;
+  font-size: var(--fonts-tagLarge);
+  line-height: 25px;
+}
+
+.panel .say {
+  max-width: 100ch;
+  margin-top: 8px;
+}
+
+.say b {
+  color: var(--colours-text);
+}
+
+.scale {
+  margin-top: 14px;
+  color: var(--colours-soft);
+  font-size: var(--fonts-small);
+}
+
+.bands {
+  position: relative;
+  display: flex;
+  height: 18px;
+  overflow: hidden;
+  border-radius: var(--shapes-roundTag);
+}
+
+.bands span:nth-child(1) {
+  background: var(--colours-scaleLight);
+}
+
+.bands span:nth-child(2) {
+  background: var(--colours-scaleMedium);
+}
+
+.bands span:nth-child(3) {
+  background: var(--colours-scaleHeavy);
+}
+
+.bands span:nth-child(4) {
+  background: var(--colours-scaleExtreme);
+}
+
+.bands i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  margin-left: -2px;
+  background: var(--colours-soft);
+}
+
+.bands i[data-heaviest] {
+  width: 8px;
+  margin-left: -4px;
+  background: var(--colours-text);
+}
+
+.names {
+  display: flex;
+  padding-top: 4px;
+}
+
+.middle {
+  flex: 1 0 300px;
+  min-height: 0;
+}
+
+/* It takes the height that is there, and no more. */
+.middle > .canvas {
+  height: 100%;
+}
+
+.mistakes h2 {
+  margin: 0 0 8px;
+  font-size: var(--fonts-title);
+}
+
+.mistakes ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}

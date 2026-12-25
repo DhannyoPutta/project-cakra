@@ -1,0 +1,97 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { sizeOf } from "../src/canvas/cards.ts";
+import { kindOf } from "../src/panel/kinds.ts";
+import { firstOf, type Standing, type State } from "../src/state.ts";
+import { cafe, cafeState } from "./cafe.ts";
+
+const find = (state: State, name: string) =>
+  cafe(state).cards.find((card) => card.name === name)!;
+
+test("the café as cards", () => {
+  const { cards, wires } = cafe();
+  assert.deepEqual(cards.map(({ name }) => name), ["sales", "daily", "forecast", "chart", "shopping"]);
+  assert.equal(wires.length, 6);
+  const [sales, daily, forecast, chart, shopping] = cards;
+  assert.equal(sales!.kind, "data/sales.csv");
+  assert.equal(sales!.grade, null);
+  assert.equal(sales!.foot.text, "126 rows");
+  assert.deepEqual(daily!.grade, { word: "Light", tone: "light" });
+  assert.deepEqual(daily!.foot, { mark: "✓", tone: "light", text: "42 rows" });
+  assert.deepEqual(forecast!.results, [
+    { name: "busiest", shape: "value" }, { name: "cups", shape: "table" },
+  ]);
+  // Several results: only the number of rows shows.
+  assert.equal(forecast!.look, null);
+  assert.deepEqual(chart!.inputs.map(({ shape }) => shape), ["table", "table", "value"]);
+  assert.equal(chart!.foot.text, "picture");
+  assert.deepEqual(shopping!.look, { value: "15.0" });
+});
+
+test("a card with a picture is as large before the first run", () => {
+  const state = cafeState();
+  const after = sizeOf(find(state, "chart"));
+  const chart = state.steps!.find(({ name }) => name === "chart")!;
+  chart.looks = [];
+  assert.deepEqual(sizeOf(find(state, "chart")), after);
+});
+
+test("each way that a step can stand has words and never only a colour", () => {
+  const ways: [Standing["is"], string, string][] = [
+    ["asks_first", "", ""], ["would_run", "would run", "has not run yet"],
+    ["may_run", "may run", "if a says yes"], ["failed", "failed", "after 2 s"],
+    ["failed", "would run", "failed last time"],
+    ["cannot_run", "cannot run", "no such file"], ["skipped", "skipped", "a said no"],
+    ["stopped", "stopped", ""], ["not_run", "not run", "it would go over"],
+    ["inside", "", "runs inside b"], ["waiting", "waiting", "a"], ["running", "running", ""],
+  ];
+  for (const [is, word, more] of ways) {
+    const state = cafeState();
+    const daily = state.steps!.find(({ name }) => name === "daily")!;
+    daily.standing = { is, word, more };
+    const { foot } = find(state, "daily");
+    assert(foot.text.length > 3, is);
+  }
+});
+
+test("what is not known says so, and an input with two sources is one point", () => {
+  const state = cafeState();
+  const chart = state.steps!.find(({ name }) => name === "chart")!;
+  chart.weight = null;
+  chart.inputs.push({ ...chart.inputs[0]!, from: "sales" });
+  const card = find(state, "chart");
+  assert.deepEqual(card.grade, { word: "Not known", tone: "note" });
+  assert.equal(card.inputs.length, 3);
+});
+
+test("a skipped step says so in one word, and the panel says why", () => {
+  const state = cafeState();
+  const daily = state.steps!.find(({ name }) => name === "daily")!;
+  daily.standing = { is: "skipped", word: "skipped", more: "low_stock said yes" };
+  assert.equal(find(state, "daily").foot.text, "skipped");
+});
+
+test("a step that failed earlier does not only say that it would run", () => {
+  const state = cafeState();
+  const daily = state.steps!.find(({ name }) => name === "daily")!;
+  daily.standing = { is: "failed", word: "would run", more: "failed last time" };
+  assert.equal(find(state, "daily").foot.text, "failed last time");
+});
+
+test("the board opens with what failed, or else with the heaviest", () => {
+  const state = cafeState();
+  assert.equal(firstOf(state), "chart");
+  state.steps!.find(({ name }) => name === "forecast")!.standing.is = "failed";
+  assert.equal(firstOf(state), "forecast");
+  assert.equal(firstOf({ ...state, steps: [], overall: null }), null);
+});
+
+test("kinds of columns in plain words", () => {
+  const word = (type: string) => kindOf(type).word;
+  assert.deepEqual(
+    ["HUGEINT", "INTEGER", "DOUBLE", "DECIMAL(18,3)", "VARCHAR", "TIMESTAMP WITH TIME ZONE",
+      "INTEGER[]", "GEOMETRY"].map(word),
+    ["whole number", "whole number", "number", "number", "text", "date and time", "list",
+      "geometry"],
+  );
+});

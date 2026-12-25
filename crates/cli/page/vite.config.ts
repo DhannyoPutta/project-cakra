@@ -1,0 +1,51 @@
+// Builds the page as one file, which goes into the program. The second file says which script
+// and which styles the page may use, by their fingerprints, so the browser runs nothing else.
+
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { defineConfig, type Plugin } from "vite";
+
+/** What is packed into the page. Its licence asks that this text goes along with it. */
+const PACKED = ["react", "react-dom", "scheduler"];
+
+function licences(): string {
+  const byText = new Map<string, string[]>();
+  for (const name of PACKED) {
+    const file = join(import.meta.dirname, "node_modules", name, "LICENSE");
+    const text = readFileSync(file, "utf8").trim();
+    byText.set(text, [...(byText.get(text) ?? []), name]);
+  }
+  return [...byText].map(([text, names]) => `${names.join(", ")}:\n\n${text}`).join("\n\n");
+}
+
+const oneFile: Plugin = {
+  name: "one-file",
+  enforce: "post",
+  generateBundle(_, bundle) {
+    const files = Object.values(bundle);
+    const script = files.find((file) => file.type === "chunk")!.code
+      // Neither can end or change the element that the code is in.
+      .replaceAll("</script", "<\\/script")
+      .replaceAll("<!--", "<\\!--")
+      .trim();
+    const styles = String(
+      files.find((file) => file.type === "asset" && file.fileName.endsWith(".css"))!.source,
+    ).trim();
+    const page = files.find((file) => file.fileName === "index.html")!;
+    const html = String(page.source)
+      .replace(/\s*<script[^>]*><\/script>/, "")
+      .replace(/<link rel="stylesheet"[^>]*>/, () => `<style>${styles}</style>`)
+      .replace("</body>", () => `  <script type="module">${script}</script>\n  </body>`);
+    const print = (text: string) => createHash("sha256").update(text).digest("base64");
+    const policy = `script-src 'sha256-${print(script)}'; style-src 'sha256-${print(styles)}'`;
+    for (const file of files) delete bundle[file.fileName];
+    this.emitFile({ type: "asset", fileName: "page.html", source: html.replace("</head>", () => `  <!--\n${licences()}\n-->\n  </head>`) });
+    this.emitFile({ type: "asset", fileName: "policy.txt", source: policy });
+  },
+};
+
+export default defineConfig({
+  plugins: [oneFile],
+  build: { modulePreload: false, cssCodeSplit: false, assetsInlineLimit: 0 },
+});
