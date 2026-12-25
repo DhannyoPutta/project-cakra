@@ -354,7 +354,15 @@ pub(super) fn no_room(step: &str, is_known: bool) -> String {
     format!("{why}, so this much has to be left when it starts")
 }
 
-pub(super) const NO_ROOM: &str = "do it in a query whose weight `preflight` knows, or run fewer `steps`. A program \
+/// What an agent can do about that.
+pub(super) fn for_room(is_known: bool) -> &'static str {
+    match is_known {
+        true => "run fewer `steps`. Only the user can fill the wallet",
+        false => NO_ROOM,
+    }
+}
+
+const NO_ROOM: &str = "do it in a query whose weight `preflight` knows, or run fewer `steps`. A program \
     always needs this room. Only the user can fill the wallet";
 
 /// Why nothing ran, and what helps.
@@ -402,13 +410,7 @@ fn no_run(agent: &Agent, why: &NoRun) -> Map {
             .with("needs", said(size(*needs as f64)))
             .with("left", said(size(*left as f64)))
             .with("why", said(no_room(step, *is_known)))
-            .with(
-                "do",
-                said(match is_known {
-                    true => "run fewer `steps`. Only the user can fill the wallet",
-                    false => NO_ROOM,
-                }),
-            ),
+            .with("do", said(for_room(*is_known))),
         NoRun::Unpaid(refused) => no_wallet(agent, refused).parts,
         NoRun::Mistakes(all) => problems(all),
         NoRun::NoStep(name, steps) => no_name(name, steps.iter().map(|step| &step[..])),

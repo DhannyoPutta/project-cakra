@@ -20,7 +20,7 @@ use serde_json::{Map as Object, Value, json};
 
 use super::answer::{Answer, Json, Map, said, text};
 use super::propose;
-use super::results::{self, NO_ROOM, no_room, why_not};
+use super::results::{self, for_room, no_room, why_not};
 use crate::preflight::{grade, says_nothing};
 use crate::show::{self, number, size};
 use crate::status::{if_changes, if_says, short};
@@ -723,7 +723,7 @@ fn compare(
             format!("make {step} read less, because only the user can change that limit")
         }
         _ if !over_again.is_empty() => "see what helps in would_not_start".to_owned(),
-        _ if no_room.is_some() => NO_ROOM.to_owned(),
+        _ if no_room.is_some() => for_room(unsure.is_none()).to_owned(),
         (Some((step, _)), Some(false)) => {
             format!("make {step} lighter, because only the user can fill the wallet")
         }
