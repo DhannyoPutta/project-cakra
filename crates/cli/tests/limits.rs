@@ -106,7 +106,7 @@ fn an_endless_query_and_an_endless_program_end_and_leave_nothing() {
 fn all_files_of_a_step_share_its_time() {
     let step = script(
         "case \"$1\" in *a) echo ok;; *) sleep 0.8; echo ok;; esac\n",
-        "if ($args[0] -notlike '*a') { Start-Sleep -Milliseconds 800 }\n'ok'\n",
+        "if ($args[0] -notlike '*a') { Start-Sleep -Milliseconds 1700 }\n'ok'\n",
     );
     let nodes = |time: &str| {
         format!(
@@ -119,7 +119,8 @@ fn all_files_of_a_step_share_its_time() {
     let files = ["s/a", "s/b", "s/c", "s/d", "s/e", "s/f", "s/g", "s/h"];
     let mut all: Vec<_> = files.iter().map(|file| (*file, *file)).collect();
     all.push(step.file);
-    // PowerShell alone can need a second to start.
+    // PowerShell alone can need a second to start. All files together need more than two
+    // runs have.
     let time = if cfg!(windows) { "5 s" } else { "2 s" };
     let demo = Demo::new(&nodes(time), &all);
     let ended = run(&demo);
