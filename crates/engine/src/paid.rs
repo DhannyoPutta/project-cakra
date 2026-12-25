@@ -262,8 +262,6 @@ impl<'a> Payer<'a> {
         let toll = Toll {
             project: context.project,
             engine: context.engine,
-            wallet: self.wallet,
-            run: &id,
             late: bill.late.clone(),
             runs: &bill.runs,
             end: &end,

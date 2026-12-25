@@ -146,9 +146,15 @@ impl Extra<'_> {
         self.taken.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The wallet took this much more for steps that begin later.
-    pub fn adds(&self, price: u64) {
-        self.lock().credit += price as f64;
+    /// Takes this much more from the wallet, for steps that begin later.
+    pub fn pays_price(&self, price: u64) -> Result<(), Refused> {
+        // Or `settle` could write down what was left before this, after it.
+        let _alone = self.paying.lock().unwrap_or_else(PoisonError::into_inner);
+        let left = self.wallet.settle(self.run, price)?;
+        let mut taken = self.lock();
+        taken.credit += price as f64;
+        taken.left = left;
+        Ok(())
     }
 
     /// What is paid already for something of this weight.
@@ -405,7 +411,10 @@ impl Counts for Extra<'_> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::SystemTime;
+
     use super::*;
+    use crate::wallet::{Limits, Work};
 
     /// The price is the worse of all bytes and all values, so it can be less than the weights
     /// of the steps together.
@@ -416,5 +425,44 @@ mod tests {
             [10.0, 10.0, 10.0].map(|weight| taken.draw(weight)),
             [10.0, 3.0, 0.0]
         );
+    }
+
+    #[test]
+    fn a_price_that_is_paid_late_is_not_left_any_more() {
+        let folder = tempfile::tempdir().expect("folder");
+        let wallet = Wallet::new(&folder.path().join("home"), folder.path()).expect("a project");
+        let hour = Duration::from_secs(3600);
+        let limits = Limits {
+            data: 1000,
+            time: hour,
+            ends: SystemTime::now() + hour,
+        };
+        wallet.fill(&limits).expect("filled");
+        let work = Work {
+            branch: "a",
+            steps: "x",
+            on_sample: false,
+        };
+        let (run, _, left) = wallet.take_and_hold(&work, 0, None).expect("enough");
+        let extra = Extra {
+            wallet: &wallet,
+            run: &run,
+            end: &Some,
+            known: BTreeMap::new(),
+            per_gb: None,
+            taken: Mutex::new(Beyond::new(None, left, 0.0)),
+            paying: Mutex::default(),
+            wake: Mutex::default(),
+        };
+
+        extra.pays_price(900).expect("enough");
+        extra.closes(0, 100);
+        extra.owes_more("x", 0.0);
+        assert_eq!(extra.lock().refused, None);
+
+        extra.closes(100, 101);
+        extra.owes_more("x", 0.0);
+        let refused = Some(("x".to_owned(), Refused::DataUsedUp));
+        assert_eq!(extra.lock().refused, refused);
     }
 }
