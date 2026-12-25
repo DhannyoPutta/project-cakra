@@ -30,7 +30,7 @@ pub(crate) const BEGAN: &str = "home/step.began";
 ///
 /// Known limit: up to here, a Python step can look lighter than it is, and with
 /// `for_each` that is so for every file. The step can write its own note, and what the
-/// user's file does at its top counts as loading, because nobody can tell that from
+/// user's files do at their top counts as loading, because nobody can tell that from
 /// importing packages.
 pub(crate) const MOST_STARTING: Duration = Duration::from_secs(20);
 

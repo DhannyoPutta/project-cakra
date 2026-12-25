@@ -513,10 +513,10 @@ Known limits:
 ### D26. A program gets its grade from its last run, or from a try (24 December 2026)
 Until now, Cakrawala learns the weight of a program by running it and does not read it from the code.
 
-- **Work is processor time**, turned into data by how fast this computer goes through 1 GB. Starting Python and what a file loads at its top do not count for the grade, up to 20 seconds. A wallet pays for that all the same (D27).
+- **Work is processor time**, turned into data by how fast this computer goes through 1 GB. Starting Python, loading packages, also inside `run`, and reading the input tables do not count for the grade, up to 20 seconds. A wallet pays for that all the same (D27).
 - **A grade is learned only for the same code, settings and packages on the same computer.** If one of them changed, the grade is "not known" again, and `preflight` says what it was.
 - With other data, the work is scaled along. From 3 times as much data on, and after a step that was stopped, it says "at least".
-- One run does not tell how work grows, so the growth stays unknown.
+- One run does not tell how work grows, so the growth stays unknown, unless the code of a Python step tells it (D30).
 - **`cakrawala try STEP` finds out before a whole run.** It runs the step on 1,000 rows and then on more, keeps no result, and says how the work grows and what the grade for all rows would be. It runs only when typed, because it really starts the program.
 
 The test had cases that whoever built this had not seen and ran once. Its reader did not know one sign on the screen, so the kept answers were read again, without changing cases or targets. The owner accepted that.
@@ -689,3 +689,16 @@ Known limits:
 - Branches and proposals made by a version before this one have to be started again.
 - Fractions inside lists and structs have to be exactly the same, and a 0 differs from 0.00000000000000001. The order inside a `MAP` counts.
 - An example of what differs shows only the first 1,000 characters of a long text. The comparison itself reads all of it.
+
+### D30. Before its first run, a Python step gets a guess from its code (25 December 2026)
+
+- **The code is read, never started.** The guess says how the work grows with the rows of the inputs, and roughly how heavy it is. `preflight` marks it with the word `guess`, as it marks `learned`.
+- **If the code does not tell, it says "not known" and names the line.** A wrong guess that looks sure is worse than none.
+- **The first run replaces the weight with what was measured** (D26). The growth still comes from the code, because one run cannot show it. If the data is no longer the same as in that run, the measured weight is scaled with this growth: twice the rows are four times the work at O(n²). If the growth is not known, it is scaled along with the data. A price for a wallet never goes down because of what the code says. If the measured grade is another one, `run` says so once.
+- **Every argument of a known function has to be known too.** `guess/arguments.txt` lists them. Any other argument makes the growth "not known". What only the data decides never counts as small, such as how often a key comes back or when a `break` happens. Known limits: joins on keys that may come back, the width of a pivot, functions that call themselves and keep results, queues and `singledispatch` are "not known".
+- **Known limits, left as they are because the guesses are approximate enough.** `cache_clear` and slices are not always followed exactly, and neither are counters that a loop moves itself, so these can still give a wrong growth. Plain joins are "not known". Of a run with several inputs only their sum was kept, so if they changed and the growth is worse than O(n), the step is "at least" what was measured or what the code says, whichever is more.
+- **A wallet does not trust a guess.** It counts what the step really does. Otherwise an agent could write code that looks light and is not.
+- **`run` asks before a step whose guess is extreme**, as it does for SQL (D25). Where nobody can answer, the step is left out unless `--allow` permits it.
+- **`preflight --all` has a column `in`**: `sql`, `python`, `program` or `database`. The short screen has none.
+- **Loading packages costs an agent data, like all other work.** A wallet counts it from the first run on (D27). A guess has nothing of it, because nobody knows before that run what loading will cost.
+- **`ruff_python_parser` reads the code**, fixed to one version and used in one file only, because its makers call it an internal part of Ruff and may change it at any time. It is written in Rust, has the MIT licence, and adds about 1.8 MB. Python's own reader was not chosen, because Python may not be installed before the first run and `preflight` downloads nothing. `rustpython-parser` is no longer kept up to date, and `tree-sitter-python` brings C code. One crate it brings along, `ruff_unicode_names2`, is under MIT or Apache 2.0 and, for the Unicode data in it, the Unicode licence of 2016, so `deny.toml` allows that licence for this crate only.

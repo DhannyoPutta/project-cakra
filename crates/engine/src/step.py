@@ -11,10 +11,12 @@ import json
 import os
 import shutil
 import sys
+import threading
 import time
 import traceback
 from datetime import date
 from decimal import Decimal
+from importlib.machinery import ModuleSpec
 from pathlib import Path
 
 
@@ -48,33 +50,124 @@ def main(job):
 
     parameters = parameters_of(run)
     load_packages(parameters, job["inputs"])
-    loaded = worked()
+    loaded = processor_time()
     arguments, paths = fill(parameters, job)
-    began = f"{worked()} {time.time()} {loaded}"
-    note(job, began)
+    note = Note(job, loaded)
+    note.write()
+    note.count_loading()
     returned = run(**arguments)
     save(returned, {name: to for name, to in job["gives"].items() if name not in paths})
-    note(job, f"{began} {worked()}")
+    note.write(processor_time())
     # Again, because a function can import files too.
     check_files(project, job)
 
 
-def worked():
-    """The processor time until now, in seconds. Starting and ending Python, importing
-    packages and reading tables is not the work of the step, so this is noted between them."""
+class Note:
+    """Starting and ending Python, importing packages and reading tables is not the work of
+    the step, so this notes the time between them."""
+
+    def __init__(self, job, loaded):
+        # A step works the same if nobody measures it.
+        self.path = Path(job["began"]) if "began" in job else None
+        self.before = processor_time()
+        self.loaded = loaded
+        self.at = time.time()
+
+    def write(self, after=""):
+        if not self.path:
+            return
+        # Somebody may read it at any moment, so the new one takes its place at once.
+        new = self.path.with_suffix(".new")
+        try:
+            new.write_text(f"{self.before} {self.at} {self.loaded} {after}", encoding="utf-8")
+            os.replace(new, self.path)
+        except OSError:
+            pass
+
+    def count_loading(self):
+        """What the function loads itself counts as loading too. Python asks here only for
+        what is not loaded yet, so importing the same again costs nothing."""
+        sys.meta_path.insert(0, Loading(self))
+
+
+class Loading:
+    """Finds modules like the others do, and sees when one is loaded. Nothing of this runs
+    between a package and who imports it: packages look at that, and warnings name it."""
+
+    def __init__(self, note):
+        self.note = note
+        self.first = None
+        self.asking = set()
+
+    def find_spec(self, name, path=None, target=None):
+        # Another finder may ask all others too, and then has to get past this one.
+        asked = threading.get_ident(), name
+        if asked in self.asking:
+            return None
+        self.asking.add(asked)
+        try:
+            spec = self.ask(name, path, target)
+        finally:
+            self.asking.discard(asked)
+        if type(spec) is ModuleSpec:
+            spec.__class__ = watched(self)
+        return spec
+
+    def ask(self, name, path, target):
+        # Those before this one were asked already.
+        places = [place for place, one in enumerate(sys.meta_path) if one is self]
+        others = sys.meta_path[places[0] + 1 :] if places else []
+        specs = (one.find_spec(name, path, target) for one in others if hasattr(one, "find_spec"))
+        return next((spec for spec in specs if spec is not None), None)
+
+    def begin(self, spec):
+        # What a package imports itself is part of loading it.
+        if self.first is None:
+            self.first = spec
+            self.is_alone = threading.active_count() == 1
+            self.worked, self.waited = self.time(), time.perf_counter()
+
+    def end(self, spec):
+        if self.first is not spec:
+            return
+        worked = max(self.time() - self.worked, 0)
+        self.first = None
+        self.note.before += worked
+        self.note.loaded += worked
+        self.note.at += time.perf_counter() - self.waited
+        if worked > 0.01:
+            self.note.write()
+
+    def time(self):
+        """With all threads, because packages such as SciPy start some of their own. Unless
+        the step has threads already, which can be busy with its work."""
+        return processor_time() if self.is_alone else time.thread_time()
+
+
+def watched(loading):
+    """The class of a spec that says when Python begins and ends loading its module. That
+    is where Python notes `_initializing`. If it ever stops doing so, nothing is counted."""
+
+    class Watched(ModuleSpec):
+        def __setattr__(self, name, value):
+            super().__setattr__(name, value)
+            if name == "_initializing":
+                if value:
+                    loading.begin(self)
+                else:
+                    self.__class__ = ModuleSpec
+                    loading.end(self)
+
+    Watched.__name__ = Watched.__qualname__ = "ModuleSpec"
+    Watched.__module__ = ModuleSpec.__module__
+    return Watched
+
+
+def processor_time():
     # Some packages start other programs, as matplotlib does to list the fonts. On
     # Windows, the time of those is not known here.
     others = os.times()
     return time.process_time() + others.children_user + others.children_system
-
-
-def note(job, text):
-    # A step works the same if nobody measures it.
-    if "began" in job:
-        try:
-            Path(job["began"]).write_text(text, encoding="utf-8")
-        except OSError:
-            pass
 
 
 def ignore_compiled(project):

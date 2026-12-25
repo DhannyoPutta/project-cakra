@@ -38,7 +38,8 @@ fn about(text: &str, step: &str) -> (String, String) {
     let why = text
         .lines()
         .filter(|line| line.trim().starts_with('?') && line.contains(step));
-    (words[1..].join(" "), why.collect())
+    // The second word says what runs it.
+    (words[2..].join(" "), why.collect())
 }
 
 /// True of a website, and of a computer that is busy with something else.
@@ -113,7 +114,7 @@ fn a_program_gets_a_grade_from_its_first_run() {
     let line = text.lines().find(|line| line.ends_with(" learned"));
     let line = line.unwrap_or_else(|| panic!("{text}"));
     assert!(line.starts_with("  x  "), "{text}");
-    let why = "\n  learned: measured when it last ran on this computer. Its code does not tell.\n";
+    let why = "\n  learned: measured when it last ran on this computer.\n";
     assert!(text.contains(why), "{text}");
 }
 
@@ -507,9 +508,11 @@ fn the_python_steps_of_the_cafe_get_a_grade() {
     let cafe = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/cafe");
     copy(&cafe, demo.folder.path());
     approve(&demo);
-    let text = preflight(&demo);
+    let guessed = preflight(&demo);
     for step in ["forecast", "chart"] {
-        assert_eq!(about(&text, step).0, NOT_KNOWN, "{text}");
+        let line = about(&guessed, step).0;
+        assert!(line.starts_with("light "), "{guessed}");
+        assert!(line.ends_with(" [O(n)] guess"), "{guessed}");
     }
     run(&demo);
     let text = preflight(&demo);
@@ -519,18 +522,24 @@ fn the_python_steps_of_the_cafe_get_a_grade() {
     // In the sandbox, the chart makes the list of fonts again each time. That is
     // work too, and close to where medium begins.
     let chart = calm(&text, "chart").0;
-    let is_known = ["light ", "medium "].iter().any(|it| chart.starts_with(it));
+    let is_known = ["light ", "medium "];
+    let is_known = is_known.iter().any(|it| chart.starts_with(it));
     assert!(is_known, "{text}");
     for line in [forecast, chart] {
-        assert!(line.ends_with("learned"), "{text}");
+        assert!(line.ends_with(" [O(n)] learned"), "{text}");
     }
-    // Only the step that changed is unknown again.
+    // Only the step that changed is a guess again.
     let code = std::fs::read_to_string(demo.folder.path().join("nodes/forecast.py"));
     let code = format!("{}\n# changed\n", code.expect("read"));
     demo.write("nodes/forecast.py", &code);
     let text = preflight(&demo);
+    assert!(about(&text, "forecast").0.ends_with(" guess"), "{text}");
+    assert!(about(&text, "chart").0.ends_with(" learned"), "{text}");
+    // Or not known, if its code does not tell.
+    let code = code.replace("import polars", "import strange as polars");
+    demo.write("nodes/forecast.py", &code);
+    let text = preflight(&demo);
     let (line, why) = about(&text, "forecast");
-    assert_eq!(line, NOT_KNOWN, "{text}");
+    assert!(line.starts_with("not known "), "{text}");
     assert!(why.contains("when it was light"), "{text}");
-    assert_ne!(about(&text, "chart").0, NOT_KNOWN, "{text}");
 }

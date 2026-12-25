@@ -171,8 +171,9 @@ const READS_T: &str = "inputs = [\"t\"]\ngives = \"value\"\n[nodes.t]\ndata = \"
 fn the_price_of_a_known_step_has_loading_in_it_and_its_grade_does_not() {
     let demo = demo(READS_T, LOADS, &[("t.csv", "a\n1\n")]);
     let mut client = agent(&demo, PLENTY);
-    // Nobody knows it yet.
-    mentions(&weighed(&mut client)["not_known"], "it is Python");
+    // Nobody knows it yet, and its code says nothing about loading.
+    let not_known = &weighed(&mut client)["not_known"];
+    mentions(not_known, "a guess from its Python code");
     run_well(&mut client);
     let first = used(&demo);
     demo.write("t.csv", "a\n2\n");

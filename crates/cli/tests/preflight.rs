@@ -1079,9 +1079,9 @@ fn it_shows_the_grade_the_growth_and_the_heaviest_step() {
         ask(&demo, &["preflight", "--all"]),
         "demo\n\
          \n  Light [O(n²)]\n\
-         \n    step     weight  rows  columns  data   work   mostly   twice the data  growth\
-         \n  ▲ similar  light   100   1        51 kB  93 MB  reading  the same work   [O(n²)]\
-         \n    towns    light   100   1        500 B  46 MB  reading  the same work   [O(n)]\n\
+         \n    step     in   weight  rows  columns  data   work   mostly   twice the data  growth\
+         \n  ▲ similar  sql  light   100   1        51 kB  93 MB  reading  the same work   [O(n²)]\
+         \n    towns    sql  light   100   1        500 B  46 MB  reading  the same work   [O(n)]\n\
          \n  work: takes about as long as reading this much data.\n\
          \n  work       light  138 MB, for 52 kB of data\
          \n  structure  light  2 steps, the longest chain is 1\

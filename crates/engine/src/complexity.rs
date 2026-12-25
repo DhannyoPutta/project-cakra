@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 /// How many bytes a typical value takes. It makes the limits for size and for
 /// values agree: 1 GB is about 100 million values.
-const PER_VALUE: f64 = 10.0;
+pub(crate) const PER_VALUE: f64 = 10.0;
 
 /// Where medium, heavy and extreme begin. The same on every computer, so that
 /// everyone sees the same grade for the same project.
@@ -60,12 +60,18 @@ pub struct Growth {
 }
 
 impl Growth {
+    /// Twice the data, twice the work.
+    pub(crate) const ONCE: Self = Self {
+        power: 1,
+        log: false,
+    };
+
     /// How many times more work there is when `rows` becomes `times` as many.
     fn factor(self, rows: f64, times: f64) -> f64 {
         // With fewer rows, a logarithm says nothing.
         let rows = rows.max(2.0);
         let log = match self.log {
-            true => (rows * times).ln() / rows.ln(),
+            true => (rows * times).max(2.0).ln() / rows.ln(),
             false => 1.0,
         };
         times.powi(self.power.min(1_000).cast_signed()) * log
@@ -174,6 +180,14 @@ pub enum Kind {
     Shrink,
     /// Whatever a program did in its last run. Only how long it worked is known.
     Learned,
+    /// Python code that goes over things one by one.
+    Loops,
+    /// Putting rows into groups, in Python.
+    Group,
+    /// Training a model.
+    Fit,
+    /// Making a picture.
+    Draw,
 }
 
 /// One part of the work of a step, such as reading a table.
@@ -214,6 +228,13 @@ pub struct Work {
     /// It says nothing about the step, so it is not in `amount` and no grade has it. But a
     /// wallet pays for it, see `price`.
     pub starting: Starting,
+    /// How it grows by its Python code, if that was read and tells. The weight is a guess
+    /// from the code too, unless it is learned.
+    #[serde(default)]
+    pub by_code: Option<Growth>,
+    /// Set if the data is not as large as in the run that it was learned from.
+    #[serde(skip)]
+    pub since: Option<Since>,
 }
 
 /// What a Python step does before its own work begins, learned from the last run. The
@@ -245,6 +266,15 @@ impl std::iter::Sum for Starting {
     }
 }
 
+/// How learned work was scaled to other data, as long as nobody knew how it grows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Since {
+    /// So many times more data there is now.
+    pub times: f64,
+    /// So many times more work was counted for that.
+    pub counted: f64,
+}
+
 /// How the data of a step compares to that of the run it was learned from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Learned {
@@ -266,6 +296,9 @@ pub enum Open {
     Database,
     /// It has much more data now than in the run it was learned from.
     Larger,
+    /// It has several inputs, and nobody knows how much each of them grew since the run it
+    /// was learned from.
+    Uneven,
     /// It was learned, but nobody knows yet how much data it gets now.
     Unseen,
     /// It mostly waited, and nobody saw for what.
@@ -341,8 +374,91 @@ impl Work {
     }
 
     pub fn growth(&self) -> Option<Growth> {
-        let fastest = self.parts.iter().map(|part| part.growth).max();
-        self.can_grow().then(|| fastest.unwrap_or_default())
+        self.by_code
+            .or_else(|| self.can_grow().then(|| self.fastest_part()))
+    }
+
+    fn fastest_part(&self) -> Growth {
+        let growths = self.parts.iter().map(|part| part.growth);
+        growths.max().unwrap_or_default()
+    }
+
+    /// Whether the weight was only read from code, and never measured.
+    pub fn is_guess(&self) -> bool {
+        self.by_code.is_some() && self.learned.is_none()
+    }
+
+    /// Measured work, with the growth that the code tells. `parts` is what the code says
+    /// about its weight, if it can be said with the data of today. If there is other data
+    /// than in the run that was measured, the work is scaled by that growth.
+    #[must_use]
+    pub(crate) fn growing(mut self, growth: Growth, parts: Option<&[Part]>) -> Self {
+        self.by_code = Some(growth);
+        let parts = parts.unwrap_or_default();
+        let whole: f64 = parts.iter().map(|part| part.amount.weight()).sum();
+        if let Some(Since { times, counted }) = self.since.take() {
+            // Each part of it was smaller then, in its own way.
+            let then = parts.iter().map(|part| {
+                let rows = part.rows / times;
+                part.amount.weight() / part.growth.factor(rows, times)
+            });
+            let factor = match whole / then.sum::<f64>() {
+                factor if whole > 0.0 && factor.is_finite() => factor,
+                _ => growth.factor(self.rows / times, times),
+            };
+            let learned = self.parts.iter_mut();
+            for part in learned.filter(|part| part.kind == Kind::Learned) {
+                part.amount = part.amount.times(factor / counted);
+            }
+            // That is known now, however much more data there is.
+            self.open = self.open.filter(|open| *open != Open::Larger);
+        }
+        if whole <= 0.0 || !whole.is_finite() {
+            return self;
+        }
+        let split = |own: Part| {
+            let shares = parts.iter().map(move |part| Part {
+                amount: own.amount.times(part.amount.weight() / whole),
+                growth: part.growth,
+                rows: part.rows,
+                ..own
+            });
+            shares.collect::<Vec<_>>()
+        };
+        let once = Growth::ONCE.min(growth);
+        let all = self.parts.into_iter().flat_map(|part| match part.kind {
+            Kind::Learned => split(part),
+            _ => vec![Part {
+                growth: once,
+                ..part
+            }],
+        });
+        self.parts = all.collect();
+        self
+    }
+
+    /// Measured work of a step with several inputs that are not as they were. Only their
+    /// sum is known of that run, and a small one that is much larger now hardly shows in it.
+    /// So it is at least what the code says about the data of today, which is `guessed`.
+    #[must_use]
+    pub(crate) fn at_least(mut self, guessed: f64) -> Self {
+        self.open = self.open.or(Some(Open::Uneven));
+        let learned = self.parts.iter().filter(|part| part.kind == Kind::Learned);
+        let own: f64 = learned.map(|part| part.amount.weight()).sum();
+        if guessed <= own || !guessed.is_finite() {
+            return self;
+        }
+        let more = Part {
+            kind: Kind::Learned,
+            amount: Amount {
+                extra: guessed - own,
+                ..Amount::default()
+            },
+            growth: self.by_code.unwrap_or_default(),
+            rows: self.rows,
+        };
+        self.parts.push(more);
+        self
     }
 
     /// Whether anything says how the work grows.
@@ -353,7 +469,12 @@ impl Work {
     /// How many times more work there is with twice the data.
     pub fn when_doubled(&self) -> Option<f64> {
         let now = self.amount().weight();
-        self.can_grow().then(|| match now > 0.0 {
+        let is_known = match self.by_code {
+            // Otherwise the size of its data is missing, so nobody knows what counts most.
+            Some(growth) => self.open.is_none() && self.fastest_part() == growth,
+            None => self.can_grow(),
+        };
+        is_known.then(|| match now > 0.0 {
             true => self.amount_at(2.0).weight() / now,
             false => 1.0,
         })
@@ -363,7 +484,7 @@ impl Work {
     /// `other`, if that ever happens within reason.
     pub fn overtakes(&self, other: &Self) -> Option<f64> {
         const REASON: f64 = 1e6;
-        if self.learned.or(other.learned).is_some() {
+        if self.learned.or(other.learned).is_some() || self.by_code.or(other.by_code).is_some() {
             return None;
         }
         let is_heavier =
@@ -397,6 +518,8 @@ pub struct Load<'a> {
     /// The steps whose work is known.
     pub known: Vec<(&'a str, &'a Work)>,
     pub unknown: usize,
+    /// The growth of those among the unknown steps of which it is known.
+    pub grows: Vec<Growth>,
     /// The number of steps on the longest chain.
     pub chain: usize,
     /// Web files and outside services.
@@ -462,8 +585,9 @@ impl<'a> Load<'a> {
     /// The growth of the fastest-growing step, if it is known of every step.
     pub fn growth(&self) -> Option<Growth> {
         let growths = self.known.iter().map(|(_, work)| work.growth());
-        let growths: Vec<Growth> = growths.collect::<Option<_>>()?;
-        (self.unknown == 0).then(|| growths.into_iter().max().unwrap_or_default())
+        let mut growths: Vec<Growth> = growths.collect::<Option<_>>()?;
+        growths.extend(&self.grows);
+        (self.unknown == self.grows.len()).then(|| growths.into_iter().max().unwrap_or_default())
     }
 
     pub fn heaviest(&self) -> Option<(&'a str, &'a Work)> {
@@ -684,6 +808,81 @@ mod tests {
         assert_eq!(load.dearest().expect("a step").0, "loads");
     }
 
+    #[test]
+    fn code_tells_how_measured_work_grows() {
+        let n = |power| Growth { power, log: false };
+        let learned = || Work {
+            learned: Some(Learned::AsBefore),
+            ..work(vec![Part {
+                kind: Kind::Learned,
+                ..part(1e9, 0.0, 0, false)
+            }])
+        };
+        // By the code, a fifth of it goes over all pairs.
+        let parts = [part(400.0, 0.0, 1, false), part(100.0, 0.0, 2, false)];
+        let known = learned().growing(n(2), Some(&parts));
+        assert_eq!(known.growth(), Some(n(2)));
+        assert_eq!(known.amount().weight().round(), 1e9);
+        assert_eq!((known.when_doubled(), known.is_guess()), (Some(2.4), false));
+        // Without the size of its data, only the growth is known.
+        let known = learned().growing(n(2), None);
+        assert_eq!((known.growth(), known.when_doubled()), (Some(n(2)), None));
+        let unknown = Load {
+            unknown: 1,
+            grows: vec![n(3)],
+            known: vec![("a", &known)],
+            ..Load::default()
+        };
+        assert_eq!(unknown.growth(), Some(n(3)));
+        assert!(!unknown.overall().complete);
+    }
+
+    /// 728 MB with 5,000 rows, and then there are more rows, or fewer.
+    #[test]
+    fn measured_work_is_scaled_by_the_growth_of_the_code() {
+        let pairs = Growth {
+            power: 2,
+            log: false,
+        };
+        let learned = |times: f64| {
+            let counted = times.max(1.0 / 3.0);
+            Work {
+                rows: 5_000.0 * times,
+                learned: Some(Learned::Scaled),
+                open: (times > 3.0).then_some(Open::Larger),
+                since: Some(Since { times, counted }),
+                ..work(vec![Part {
+                    kind: Kind::Learned,
+                    ..part(728e6 * counted, 0.0, 0, false)
+                }])
+            }
+        };
+        let weight = |work: &Work| work.amount().weight();
+        let is = |found: f64, expected: f64| {
+            assert!(
+                (found / expected - 1.0).abs() < 0.001,
+                "{found}, not {expected}"
+            );
+        };
+        is(weight(&learned(2.8).growing(pairs, None)), 5.70752e9);
+        let far = learned(120.0).growing(pairs, None);
+        is(weight(&far), 10.4832e12);
+        assert_eq!((far.amount().grade(), far.open), (Grade::Extreme, None));
+        is(weight(&learned(0.1).growing(pairs, None)), 7.28e6);
+        // Nobody knows more about what was stopped, however it grows.
+        let stopped = Work {
+            open: Some(Open::Limit),
+            ..learned(120.0)
+        };
+        assert_eq!(stopped.growing(pairs, None).open, Some(Open::Limit));
+        // Today half of it goes over all pairs. With half the rows that was a third.
+        let parts = [part(100.0, 0.0, 1, false), part(100.0, 0.0, 2, false)];
+        let half = learned(2.0).growing(pairs, Some(&parts));
+        is(weight(&half), 728e6 * 200.0 / 75.0);
+        // Without its code, it stays as it was.
+        is(weight(&learned(120.0)), 728e6 * 120.0);
+    }
+
     /// The numbers of the screens that the owner agreed to.
     #[test]
     fn the_agreed_example_comes_out_as_agreed() {
@@ -767,6 +966,7 @@ mod tests {
             let load = Load {
                 known: names.iter().map(|name| &name[..]).zip(&steps).collect(),
                 unknown: random.below(2),
+                grows: Vec::new(),
                 chain: random.number(4) as usize,
                 external: random.number(6) as usize,
             };

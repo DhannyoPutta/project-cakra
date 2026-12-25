@@ -8,6 +8,7 @@ use cakrawala_engine::flow::{NotRun, Plan};
 use cakrawala_engine::preflight::{Now, Preflight};
 use cakrawala_engine::project::Project;
 
+use crate::guess;
 use crate::preflight::{coloured, grade_of_rest};
 use crate::show::{To, size};
 
@@ -19,6 +20,9 @@ pub struct Heavy {
     pub grade: Grade,
     /// In bytes, with the steps that run inside it.
     pub weight: f64,
+    /// Whether that is only a guess from Python code, and the lines that make it so heavy.
+    pub is_guess: bool,
+    because: Option<guess::Heavy>,
     /// The steps that cannot run without it.
     needed_by: Vec<String>,
 }
@@ -52,6 +56,8 @@ pub fn find(
             step: (*step).to_owned(),
             grade,
             weight: load.amount().weight(),
+            is_guess: load.known.iter().any(|(_, work)| work.is_guess()),
+            because: found.heavy.get(step).cloned(),
             needed_by: runs
                 .iter()
                 .filter(needs)
@@ -75,6 +81,8 @@ pub fn question(heavy: &[Heavy], rest: Option<&str>) -> String {
         step,
         grade,
         weight,
+        is_guess,
+        because,
         needed_by,
     } in heavy
     {
@@ -85,11 +93,18 @@ pub fn question(heavy: &[Heavy], rest: Option<&str>) -> String {
             more => format!(" {} other steps need it.", more.len()),
         };
         text += &format!(
-            "{} is {}: {} to go through.{needed_by}\n",
+            "{} is {}: {} to go through{}.{needed_by}\n",
             TO.bold(step),
             coloured(*grade, TO),
-            size(*weight)
+            roughly(*weight, *is_guess),
+            if *is_guess { GUESSED } else { "" }
         );
+        if let Some(because) = because.as_ref().filter(|_| *is_guess)
+            && let Some(place) = because.places.first()
+        {
+            let at = TO.grey(guess::at(place));
+            text += &format!("  {at}  {}.\n", guess::cause(because));
+        }
     }
     if let Some(rest) = rest {
         text += &format!("Everything else that has to run is {rest}.\n");
@@ -109,12 +124,21 @@ pub fn hold(plan: &mut Plan<'_>, heavy: &[Heavy], why: fn(Grade) -> NotRun) {
     }
 }
 
+/// What comes after a weight that nobody measured.
+const GUESSED: &str = ", a guess from its code";
+
+fn roughly(weight: f64, is_guess: bool) -> String {
+    let about = if is_guess { "~" } else { "" };
+    format!("{about}{}", size(weight))
+}
+
 /// How to run a step that did not start because nobody said yes. `command` allows it.
-pub fn how_to_allow(step: &str, weight: f64, command: &str) -> String {
+pub fn how_to_allow(step: &str, weight: f64, is_guess: bool, command: &str) -> String {
     format!(
-        "{}: {} to go through, so it only runs if you allow it.\nTo allow it: {}\n",
+        "{}: {} to go through{}, so it only runs if you allow it.\nTo allow it: {}\n",
         TO.yellow(step),
-        size(weight),
+        roughly(weight, is_guess),
+        if is_guess { GUESSED } else { "" },
         TO.yellow(command)
     )
 }

@@ -131,6 +131,179 @@ fn starting_python_is_known_apart() {
     );
 }
 
+/// A thread of the step goes on while something else is loaded.
+#[test]
+fn work_in_a_thread_during_an_import_is_work() {
+    let demo = Demo::new(
+        "[nodes.x]\ncode = \"x.py\"\nuses = [\"slow.py\"]\ngives = \"value\"\n",
+        &[
+            (
+                "x.py",
+                "import threading, time\n\
+                 def work():\n\
+                 \x20   end = time.thread_time() + 1.5\n\
+                 \x20   while time.thread_time() < end: pass\n\
+                 def run():\n\
+                 \x20   one = threading.Thread(target=work)\n\
+                 \x20   one.start()\n\
+                 \x20   import slow\n\
+                 \x20   one.join()\n\
+                 \x20   return 1\n",
+            ),
+            (
+                "slow.py",
+                "import time\n\
+                 end = time.thread_time() + 1\n\
+                 while time.thread_time() < end: pass\n",
+            ),
+            ("pyproject.toml", include_str!("python/pyproject.toml")),
+            ("uv.lock", include_str!("python/uv.lock")),
+        ],
+    );
+    let found = only_one(&demo, "x");
+    let own = seconds(found.processor) - seconds(found.starting);
+    // The thread alone. Counted wrongly, one second or so would be missing.
+    assert!((1.4..2.3).contains(&own), "{found:?}");
+}
+
+/// Many people import a package only where they need it.
+#[test]
+fn loading_inside_the_function_is_known_apart() {
+    let slow = "import time\n\
+         end = time.process_time() + 1\n\
+         while time.process_time() < end: pass\n";
+    // SciPy does this for its sums.
+    let threads = "import threading, time\n\
+         def work():\n\
+         \x20   end = time.thread_time() + 1\n\
+         \x20   while time.thread_time() < end: pass\n\
+         one = threading.Thread(target=work)\n\
+         one.start()\n\
+         one.join()\n";
+    let demo = Demo::new(
+        "[nodes.x]\ncode = \"x.py\"\nuses = [\"slow.py\", \"other\"]\ngives = \"value\"\n",
+        &[
+            (
+                "x.py",
+                "import time\n\
+                 def run():\n\
+                 \x20   import slow\n\
+                 \x20   for _ in range(1000): import slow\n\
+                 \x20   from other import part\n\
+                 \x20   end = time.process_time() + 0.5\n\
+                 \x20   while time.process_time() < end: pass\n\
+                 \x20   try: import missing\n\
+                 \x20   except ImportError: return 1\n",
+            ),
+            ("slow.py", slow),
+            ("other/__init__.py", ""),
+            ("other/part.py", threads),
+            ("pyproject.toml", include_str!("python/pyproject.toml")),
+            ("uv.lock", include_str!("python/uv.lock")),
+        ],
+    );
+    let found = only_one(&demo, "x");
+    assert!(seconds(found.starting) >= 2.0, "{found:?}");
+    // It has no tables, so none of that was reading.
+    assert!(seconds(found.reading) < 0.5, "{found:?}");
+    // With one of the two it would be 1.5 or more.
+    let own = seconds(found.processor) - seconds(found.starting);
+    assert!((0.4..1.4).contains(&own), "{found:?}");
+    // Otherwise it would look like waiting. A busy computer takes longer for all of it.
+    let took = seconds(found.took);
+    assert!(
+        took >= 0.4 && took + 1.5 < 2.0 * seconds(found.processor),
+        "{found:?}"
+    );
+}
+
+/// Packages can look at who imports them, and a warning names the line that does.
+#[test]
+fn a_package_that_is_loaded_sees_nothing_of_us() {
+    let looks = "import sys, warnings\n\
+         files, frame = [], sys._getframe(1)\n\
+         while frame.f_code.co_filename.startswith('<frozen importlib'): frame = frame.f_back\n\
+         caller = frame.f_globals['__name__'] + ' ' + str(frame.f_lineno)\n\
+         frame = sys._getframe(1)\n\
+         while frame.f_globals['__name__'] != 'x':\n\
+         \x20   files.append(frame.f_code.co_filename)\n\
+         \x20   frame = frame.f_back\n\
+         warnings.warn('old', DeprecationWarning, stacklevel=2)\n";
+    let demo = Demo::new(
+        "[nodes.x]\ncode = \"x.py\"\nuses = [\"looks.py\"]\ngives = \"value\"\n",
+        &[
+            (
+                "x.py",
+                "import builtins, sys, warnings\n\
+                 def run():\n\
+                 \x20   with warnings.catch_warnings(record=True) as all:\n\
+                 \x20       warnings.simplefilter('always')\n\
+                 \x20       import looks\n\
+                 \x20   ours = [file for file in looks.files if 'importlib' not in file]\n\
+                 \x20   line = all[0].filename.replace('\\\\', '/').split('/')[-1] + ':' + str(all[0].lineno)\n\
+                 \x20   is_new = type(builtins.__import__).__name__ != 'builtin_function_or_method'\n\
+                 \x20   spec = type(looks.__spec__).__qualname__\n\
+                 \x20   found = f'{looks.caller} {line} {ours} {is_new} {spec}'\n\
+                 \x20   assert found == 'x 5 x.py:5 [] False ModuleSpec', found\n\
+                 \x20   return 1\n",
+            ),
+            ("looks.py", looks),
+            ("pyproject.toml", include_str!("python/pyproject.toml")),
+            ("uv.lock", include_str!("python/uv.lock")),
+        ],
+    );
+    only_one(&demo, "x");
+}
+
+/// Tools that watch code, such as `slipcover`, put a finder before all others and ask those
+/// themselves. It can be there before ours or come after it, and is asked once either way.
+#[test]
+fn a_finder_that_asks_all_others_works_as_without_us() {
+    let code = "import sys
+asked = []
+class Asks:
+    def find_spec(self, name, path=None, target=None):
+        asked.append(name)
+        for one in sys.meta_path:
+            if one is not self and (spec := one.find_spec(name, path, target)):
+                return spec
+class Copied(Asks):
+    def __init__(self):
+        self.all = sys.meta_path.copy()
+    def find_spec(self, name, path=None, target=None):
+        asked.append(name)
+        found = (one.find_spec(name, path, target) for one in self.all)
+        return next((spec for spec in found if spec), None)
+sys.meta_path.insert(0, Asks())
+def run():
+    import first
+    assert asked.count('first') == 1, asked
+    sys.meta_path[:] = [one for one in sys.meta_path if type(one) is not Asks]
+    for finder in Asks, Copied:
+        asked.clear()
+        sys.meta_path.insert(0, finder())
+        import second
+        assert asked == ['second'], asked
+        del sys.modules['second'], sys.meta_path[0]
+    try:
+        import missing
+    except ModuleNotFoundError as error:
+        assert str(error) == \"No module named 'missing'\"
+    return 1
+";
+    let demo = Demo::new(
+        "[nodes.x]\ncode = \"x.py\"\nuses = [\"first.py\", \"second.py\"]\ngives = \"value\"\n",
+        &[
+            ("x.py", code),
+            ("first.py", ""),
+            ("second.py", ""),
+            ("pyproject.toml", include_str!("python/pyproject.toml")),
+            ("uv.lock", include_str!("python/uv.lock")),
+        ],
+    );
+    only_one(&demo, "x");
+}
+
 /// With many packages, Python takes a while to end. Whatever the step left running is
 /// its work all the same.
 #[test]

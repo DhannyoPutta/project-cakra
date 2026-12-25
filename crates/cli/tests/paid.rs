@@ -1028,6 +1028,50 @@ fn a_query_that_does_far_more_than_it_weighs_pays_for_that() {
     }
 }
 
+/// An agent writes its code itself, so it could make heavy work look light.
+#[test]
+fn a_wallet_does_not_believe_what_python_code_looks_like() {
+    let demo = Demo::new(
+        "[nodes.t]\ndata = \"t.csv\"\n\
+         [nodes.x]\ncode = \"x.py\"\ninputs = [\"t\"]\ngives = { x = \"value\" }\n",
+        &[
+            ("t.csv", &table(10)),
+            ("x.py", "def run(t): return {'x': 1}\n"),
+            ("pyproject.toml", include_str!("python/pyproject.toml")),
+            ("uv.lock", include_str!("python/uv.lock")),
+        ],
+    );
+    let project = project::load(demo.folder.path()).expect("a valid project");
+    let yes = approved();
+    let found = preflight::look(&project, Some(&yes), true, None, &duck(), &KEEP_GOING);
+    assert_eq!(found.steps, [("x", Err(Unknown::Python))]);
+    let guessed = found.with_guesses().steps.remove(0).1.expect("a guess");
+    assert!(guessed.is_guess() && guessed.amount().weight() < 1e8);
+
+    let wallet = filled(&demo, PLENTY, HOUR);
+    let paid = paid(&demo, &wallet);
+    assert_eq!(done(&paid), ["x"]);
+    let unknown = ("x".to_owned(), ByTime::Unknown(Unknown::Python));
+    assert_eq!(
+        (paid.price.data, &paid.price.by_time[..]),
+        (0, &[unknown][..])
+    );
+    assert!(paid.used > 0);
+
+    // With nothing left it does not start, the same as what nobody can read.
+    fill(&wallet, state(&wallet).data_used, HOUR);
+    let refused = |code: &str| {
+        demo.write("x.py", code);
+        let refused = pay(&demo, &wallet).expect_err("nothing is left");
+        assert!(
+            matches!(&refused, Refusal::NoRoom { step, is_known: false, .. } if step == "x"),
+            "{refused:?}"
+        );
+    };
+    refused("def run(t): return {'x': 2}\n");
+    refused("def run(t): return {'x': eval('3')}\n");
+}
+
 /// Otherwise each such run gets a little more than there is.
 #[test]
 fn what_nobody_can_weigh_does_not_start_when_nothing_is_left() {

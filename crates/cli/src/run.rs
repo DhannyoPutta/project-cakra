@@ -225,7 +225,8 @@ fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
     let found = preflight::before_a_run(&project, &approved, &data, store, &ledger, &engine, &STOP);
     let unusable = |error: io::Error| format!("could not use the saved results: {error}");
     let found = found.map_err(unusable)?;
-    eprintln!("{}\n", preflight::on_one_line(&found));
+    let guessed = found.with_guesses();
+    eprintln!("{}\n", preflight::on_one_line(&guessed));
     let mut plan = Plan::new(&project, &data, &targets);
     let mut heavy = Vec::new();
     // How long the user thought about it.
@@ -238,7 +239,7 @@ fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
             Some(standings) => Now::new(standings),
             None => Now::everything(&project),
         };
-        let (steps, rest) = heavy::find(&project, &found, &now, &plan, from);
+        let (steps, rest) = heavy::find(&project, &guessed, &now, &plan, from);
         let mut is_agreed = false;
         if !steps.is_empty() && !STOP.load(Ordering::Relaxed) {
             if !(pipe.is_none() && ask::can_answer()) {
@@ -278,8 +279,9 @@ fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
 
     let steps: Vec<&str> = plan.steps().collect();
     let failed = failures(&steps, &report, &heavy, store, options);
+    let surprises = preflight::surprises(&project, &guessed, &report);
     let summary = progress::summary(&report.ends, &steps, clock.elapsed().saturating_sub(asked));
-    eprintln!("\n{failed}{summary}");
+    eprintln!("\n{failed}{surprises}{summary}");
     if let Some(reason) = &report.not_recorded {
         eprintln!("The ledger could not be written, so `cakrawala why` knows less: {reason}");
     }
@@ -352,13 +354,15 @@ fn failures(
             Some(End::NotRun(NotRun::NobodyHere(grade))) => {
                 let found = heavy.iter().find(|heavy| heavy.step == *step);
                 let weight = found.map_or(0.0, |heavy| heavy.weight);
+                let is_guess = found.is_some_and(|heavy| heavy.is_guess);
                 let command = options.again(Some(*grade), None);
-                text += &format!("{}\n", heavy::how_to_allow(step, weight, &command));
+                let how = heavy::how_to_allow(step, weight, is_guess, &command);
+                text += &format!("{how}\n");
                 continue;
             }
             Some(End::NotRun(NotRun::FoundOut(grade, weight))) => {
                 let command = options.again(Some(*grade), None);
-                let how = heavy::how_to_allow(step, *weight as f64, &command);
+                let how = heavy::how_to_allow(step, *weight as f64, false, &command);
                 text += &format!("{how}\n");
                 continue;
             }

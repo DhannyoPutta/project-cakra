@@ -10,6 +10,7 @@ use cakrawala_engine::complexity::{
     self, Amount, Axis, Basis, Grade, Growth, Learned, Load, Open, Work,
 };
 use cakrawala_engine::duck::Duck;
+use cakrawala_engine::flow::{End, Report};
 use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::preflight::{self, Before, Lessons, Now, Preflight, TooMuch, Unknown, What};
 use cakrawala_engine::project::{Kind, Node, Project, command};
@@ -20,7 +21,7 @@ use cakrawala_engine::store::Store;
 use console::StyledObject;
 
 use crate::show::{To, count, number, plain, short, size};
-use crate::{ask, engine, progress};
+use crate::{ask, engine, guess, progress};
 
 const TO: To = To::Output;
 
@@ -59,7 +60,7 @@ pub fn preflight(folder: &Path, project: &Project, all: bool) -> Result<String, 
             &engine,
             &never,
         );
-        return Ok(text(folder, project, &found, None, all));
+        return Ok(text(folder, project, &found.with_guesses(), None, all));
     };
     let data = progress::look(project, &store, &engine, known, &never, None);
     let recipes = recipe::recipes(project, &data, &store).map_err(problem)?;
@@ -76,6 +77,7 @@ pub fn preflight(folder: &Path, project: &Project, all: bool) -> Result<String, 
         }),
     };
     let found = preflight::look(project, Some(known), true, Some(before), &engine, &never);
+    let found = found.with_guesses();
     let standings = status::all(project, &data, &store, &ledger).map_err(problem)?;
     let now = (Now::new(&standings), found.load_now(&standings));
     Ok(text(folder, project, &found, Some(&now), all))
@@ -92,7 +94,8 @@ pub fn asks_nobody(project: &Project) -> Result<bool, String> {
     ask::is_approved(project)
 }
 
-/// How heavy everything is, just before a run.
+/// How heavy everything is, just before a run. Without what the code of Python steps
+/// says, see `with_guesses`.
 pub fn before_a_run<'a>(
     project: &'a Project,
     approved: &Approved,
@@ -112,6 +115,48 @@ pub fn before_a_run<'a>(
     Ok(preflight::look(
         project, approved, true, before, engine, stop,
     ))
+}
+
+/// The steps that were guessed and turned out to have another grade, a line for each.
+pub fn surprises(project: &Project, guessed: &Preflight<'_>, report: &Report) -> String {
+    let to = To::Errors;
+    let mut text = String::new();
+    for (step, work) in &guessed.steps {
+        let Some(work) = work.as_ref().ok().filter(|work| work.is_guess()) else {
+            continue;
+        };
+        let (Some(End::Done(..)), Some(measured)) =
+            (report.ends.get(*step), report.measured.get(*step))
+        else {
+            continue;
+        };
+        let mut nodes = project.nodes.iter();
+        let is_each = nodes.any(|node| {
+            let runs = matches!(&node.kind, Kind::Command(command) if command.for_each.is_some());
+            node.name == *step && runs
+        });
+        let was = work.amount();
+        let is = Amount {
+            extra: preflight::weight(measured, true),
+            ..Amount::default()
+        };
+        // Files that were done before are not in what was measured.
+        if was.grade() == is.grade() || is_each && is.grade() < was.grade() {
+            continue;
+        }
+        text += &format!(
+            "  {} {step}  The guess was {}, ~{}. It was {}, {}. From now on the measured weight counts.\n",
+            to.yellow("!"),
+            colour_of(was.grade())(to, was.grade().to_string()),
+            size(was.weight()),
+            colour_of(is.grade())(to, is.grade().to_string()),
+            size(is.weight())
+        );
+    }
+    match text.is_empty() {
+        true => text,
+        false => text + "\n",
+    }
 }
 
 /// What comes after the name of the project in the first line of a run.
@@ -234,6 +279,10 @@ fn what(kind: complexity::Kind) -> &'static str {
         Kind::Compute => "functions",
         Kind::Save | Kind::Shrink => "saving",
         Kind::Learned => "learned",
+        Kind::Loops => "loops",
+        Kind::Group => "grouping",
+        Kind::Fit => "training",
+        Kind::Draw => "drawing",
     }
 }
 
@@ -274,7 +323,11 @@ fn text(
         false => format!("{start}{bad}\n"),
     };
     if all {
-        return format!("{start}{}\n{}", table(found, &load), axes(found, &load));
+        return format!(
+            "{start}{}\n{}",
+            table(project, found, &load),
+            axes(found, &load)
+        );
     }
     let mut text = start;
     if !load.known.is_empty() {
@@ -333,15 +386,19 @@ fn weight_line(load: &Load<'_>) -> String {
         };
         words += &colour_of(grade)(TO, word).to_string();
     }
-    let marks = load.known.iter();
-    let marks: BTreeSet<usize> = marks
-        .map(|(_, work)| place(work.amount().weight()))
-        .collect();
+    let places = |is_guess: bool| {
+        let known = load.known.iter();
+        let known = known.filter(|(_, work)| work.is_guess() == is_guess);
+        let places = known.map(|(_, work)| place(work.amount().weight()));
+        places.collect::<BTreeSet<usize>>()
+    };
+    let (marks, guesses) = (places(false), places(true));
     let mut line = String::new();
     for position in 0..width {
         let colour = colour_of(grade_at(position));
         line += &match marks.contains(&position) {
             true => colour(TO, "●".to_owned()).bold(),
+            false if guesses.contains(&position) => colour(TO, HOLLOW.to_owned()).bold(),
             false if limits.iter().any(|(place, _)| *place == position) => {
                 colour(TO, "┼".to_owned()).dim()
             }
@@ -371,12 +428,8 @@ fn where_the_work_is(load: &Load<'_>) -> String {
     };
     // One of an unknown number of steps would have a bar that is always full.
     if !is_complete && load.known.len() == 1 {
-        return learned(work).map_or(String::new(), |learned| {
-            format!(
-                "  {}  {learned}\n\n  {}\n",
-                TO.bold(heaviest),
-                TO.grey(LEARNED)
-            )
+        return by_what(work).map_or(String::new(), |by| {
+            format!("  {}  {by}\n\n{}", TO.bold(heaviest), legend(&[work], true))
         });
     }
     let mut steps = load.known.clone();
@@ -403,8 +456,8 @@ fn where_the_work_is(load: &Load<'_>) -> String {
             true => TO.bold(name).to_string(),
             false => (*name).to_owned(),
         };
-        if let Some(learned) = learned(work) {
-            text += &format!("  {name}{space}  {bar}  {:>4}  {learned}\n", percent(share));
+        if let Some(by) = by_what(work) {
+            text += &format!("  {name}{space}  {bar}  {:>4}  {by}\n", percent(share));
             continue;
         }
         let shares = work.shares();
@@ -429,8 +482,10 @@ fn where_the_work_is(load: &Load<'_>) -> String {
         let bar = TO.bar(share, To::grey);
         text += &format!("  {rest_name:<width$}  {bar}  {:>4}\n", percent(share));
     }
-    if steps.iter().any(|(_, work)| work.learned.is_some()) {
-        text += &format!("\n  {}\n", TO.grey(LEARNED));
+    let shown: Vec<&Work> = steps.iter().map(|(_, work)| *work).collect();
+    let legend = legend(&shown, true);
+    if !legend.is_empty() {
+        text += &format!("\n{legend}");
     }
     // Without the growth of all of them, nobody knows which is the fastest.
     if is_complete
@@ -452,21 +507,62 @@ fn where_the_work_is(load: &Load<'_>) -> String {
     text
 }
 
-/// How much work a step was in its last run, such as `700 MB learned`. Nothing if its
-/// weight comes from its code.
-fn learned(work: &Work) -> Option<String> {
-    let about = if work.learned? == Learned::Scaled {
-        "~"
-    } else {
-        ""
+/// How much work a step was in its last run, such as `700 MB learned`, or what its Python
+/// code says, such as `~10 MB guess`. Nothing if its SQL tells.
+fn by_what(work: &Work) -> Option<String> {
+    let by = match (work.learned, work.is_guess()) {
+        (Some(_), _) => "learned",
+        (None, true) => "guess",
+        (None, false) => return None,
     };
-    let amount = format!("{about}{}", size(work.amount().weight()));
-    Some(format!("{} {}", TO.bold(amount), TO.yellow("learned")))
+    let amount = go_through(work);
+    Some(format!("{} {}", TO.bold(amount), TO.yellow(by)))
 }
 
-/// What it means that a step says that.
-const LEARNED: &str =
-    "learned: measured when it last ran on this computer. Its code does not tell.";
+/// With a sign if it was not measured, and the plan of a query does not say it either.
+fn go_through(work: &Work) -> String {
+    let is_rough = work.is_guess() || work.learned == Some(Learned::Scaled);
+    let about = if is_rough { "~" } else { "" };
+    format!("{about}{}", size(work.amount().weight()))
+}
+
+/// The mark of a guess on the line of weights.
+const HOLLOW: &str = "○";
+
+/// What it means that a step says `guess` or `learned`. The line of weights has a mark for
+/// the first one.
+fn legend(shown: &[&Work], has_marks: bool) -> String {
+    let mut text = String::new();
+    if shown.iter().any(|work| work.is_guess()) {
+        let mark = match has_marks {
+            true => format!("{} ", TO.grey(HOLLOW)),
+            false => String::new(),
+        };
+        text += &format!(
+            "  {mark}{}{}\n",
+            TO.yellow("guess"),
+            TO.grey(
+                ": read from its Python code. The first run replaces it with what was measured."
+            )
+        );
+    }
+    let learned = shown.iter().filter(|work| work.learned.is_some());
+    let mut learned = learned.peekable();
+    if learned.peek().is_some() {
+        let more = match learned.all(|work| work.by_code.is_some()) {
+            true => " Its growth is read from its code.",
+            false => "",
+        };
+        text += &format!(
+            "  {}{}\n",
+            TO.yellow("learned"),
+            TO.grey(format!(
+                ": measured when it last ran on this computer.{more}"
+            ))
+        );
+    }
+    text
+}
 
 /// With a sign if it was not counted.
 fn rows(work: &Work) -> String {
@@ -513,7 +609,7 @@ fn would_not_start(folder: &Path, found: &Preflight<'_>, runs: &dyn Fn(&str) -> 
     text
 }
 
-/// Which steps nobody can judge yet, and why.
+/// Which steps grow faster than their data, and which nobody can judge yet, and why.
 fn unknown(found: &Preflight<'_>) -> String {
     let mut reasons: BTreeMap<&Unknown, Vec<&str>> = BTreeMap::new();
     for (name, work) in &found.steps {
@@ -523,7 +619,21 @@ fn unknown(found: &Preflight<'_>) -> String {
             reasons.entry(reason).or_default().push(name);
         }
     }
-    let mut lines: Vec<(String, String)> = Vec::new();
+    let heavy = found.heavy.iter().filter(|(name, _)| {
+        let mut steps = found.steps.iter();
+        steps.any(|(step, work)| {
+            let is_told = matches!(work, Ok(_) | Err(Unknown::Unseen(_)));
+            step == *name && is_told
+        })
+    });
+    let heavy: Vec<(String, String)> = heavy
+        .map(|(name, heavy)| {
+            let cause = format!("{}:", guess::cause(heavy));
+            ((*name).to_owned(), with_lines(cause, &heavy.places))
+        })
+        .collect();
+    let warnings = heavy.len();
+    let mut lines = heavy;
     for (reason, names) in reasons {
         let one = names.len() == 1;
         let pick = |single: &str, many: &str| if one { single } else { many }.to_owned();
@@ -531,6 +641,16 @@ fn unknown(found: &Preflight<'_>) -> String {
             Unknown::Python => pick(
                 "It is Python, and its code does not tell.",
                 "They are Python, and their code does not tell.",
+            ),
+            Unknown::Untold(untold) => {
+                let start = pick("Its code does not tell.", "Their code does not tell.");
+                let end = if untold.place.is_some() { ":" } else { "." };
+                let why = format!("{start} {}{end}", guess::why(untold));
+                with_lines(why, untold.place.as_slice())
+            }
+            Unknown::Unseen(_) => pick(
+                "How much data it gets is not known yet.",
+                "How much data they get is not known yet.",
             ),
             Unknown::Program => pick(
                 "It runs a program, which does not tell.",
@@ -584,6 +704,7 @@ fn unknown(found: &Preflight<'_>) -> String {
         Open::Inside,
         Open::Database,
         Open::Larger,
+        Open::Uneven,
         Open::Unseen,
         Open::Waited,
         Open::Limit,
@@ -599,6 +720,9 @@ fn unknown(found: &Preflight<'_>) -> String {
             Open::Lists => "Nobody knows how many rows come out of its lists or functions.",
             Open::Inside => "Nobody knows how much its functions do for a single row.",
             Open::Larger => "It gets more than 3 times as much data as in its last run.",
+            Open::Uneven => {
+                "It has several inputs, and nobody knows how much each grew since its last run."
+            }
             Open::Unseen => "How much data it gets this time is not known yet.",
             Open::Waited => {
                 "Most of the time in its last run it did nothing, and its work does not show that."
@@ -612,16 +736,30 @@ fn unknown(found: &Preflight<'_>) -> String {
     // A long list of names does not push all the reasons to the right.
     let widths = lines.iter().map(|(names, _)| names.chars().count());
     let width = widths.filter(|width| *width <= WIDE).max().unwrap_or(0);
-    let line = |(names, why): (String, String)| {
-        let why = why.replace('\n', "\n    ");
+    let line = |(place, (names, why)): (usize, (String, String))| {
+        // Lines of code stand below the reason.
+        let space = " ".repeat(width.max(names.chars().count()) + 6);
+        let (first, rest) = why.split_once('\n').unwrap_or((&why, ""));
+        let rest = rest.lines().map(|line| format!("\n{space}{line}"));
+        let (first, rest) = (first.to_owned(), rest.collect::<String>());
+        let sign = if place < warnings { "!" } else { "?" };
+        let has_colours = console::strip_ansi_codes(&why) != why;
+        let why = first;
         // One that has colours already stays as it is.
-        let why = match console::strip_ansi_codes(&why) == why {
-            true => TO.grey(why).to_string(),
-            false => why,
+        let why = match has_colours {
+            true => why,
+            false => TO.grey(why).to_string(),
         };
-        format!("  {} {names:<width$}  {why}\n", TO.yellow("?"))
+        format!("  {} {names:<width$}  {why}{rest}\n", TO.yellow(sign))
     };
-    lines.into_iter().map(line).collect()
+    lines.into_iter().enumerate().map(line).collect()
+}
+
+/// A reason, and below it the lines of code that it is about.
+fn with_lines(reason: String, places: &[guess::Place]) -> String {
+    let lines = guess::lines(places).into_iter();
+    let lines = lines.map(|(at, code)| format!("\n{}{code}", TO.grey(at)));
+    format!("{reason}{}", lines.collect::<String>())
 }
 
 /// Such as "a, b and c", or how many if that is shorter.
@@ -668,9 +806,14 @@ fn if_run_now(found: &Preflight<'_>, now: &Now<'_>, left: &Load<'_>) -> Option<S
     Some(format!("  {}  {}\n", TO.grey("now"), parts.join(", ")))
 }
 
-fn table(found: &Preflight<'_>, load: &Load<'_>) -> String {
-    const HEAD: [&str; 9] = [
+fn table(project: &Project, found: &Preflight<'_>, load: &Load<'_>) -> String {
+    let place = |name: &str| {
+        let mut nodes = project.nodes.iter();
+        nodes.find(|node| node.name == name).map_or("-", runs_in)
+    };
+    const HEAD: [&str; 10] = [
         "step",
+        "in",
         "weight",
         "rows",
         "columns",
@@ -685,19 +828,28 @@ fn table(found: &Preflight<'_>, load: &Load<'_>) -> String {
         let Ok(work) = work else {
             let mut cells = std::array::from_fn(|_| none());
             cells[0] = (*name).to_owned();
-            cells[1] = "not known".to_owned();
-            cells[8] = "unknown".to_owned();
+            cells[1] = place(name).to_owned();
+            cells[2] = "not known".to_owned();
+            if let Some(goes_in) = found.goes_in.get(name) {
+                cells[5] = format!("~{}", amount(goes_in.amount()));
+            }
+            cells[9] = match work {
+                Err(Unknown::Unseen(growth)) => growth.to_string(),
+                _ => "unknown".to_owned(),
+            };
             return cells;
         };
         let doubled = work
             .when_doubled()
             .map_or_else(none, |times| match &short(times)[..] {
+                _ if work.by_code.is_some() => format!("~{times:.1} times the work"),
                 "1" => "the same work".to_owned(),
                 times => format!("{times} times the work"),
             });
         let growth = work.growth().map(|growth| growth.to_string());
         [
             (*name).to_owned(),
+            place(name).to_owned(),
             match work.learned {
                 Some(_) => grade(Axis {
                     grade: work.amount().grade(),
@@ -705,9 +857,9 @@ fn table(found: &Preflight<'_>, load: &Load<'_>) -> String {
                 }),
                 None => work.amount().grade().to_string(),
             },
-            match (work.learned, work.columns) {
+            match (work.learned.is_some() || work.is_guess(), work.columns) {
                 // It gets no table, or the table is not there yet.
-                (Some(_), 0) => "-".to_owned(),
+                (true, 0) => "-".to_owned(),
                 _ => rows(work),
             },
             // A database does not say it.
@@ -715,11 +867,11 @@ fn table(found: &Preflight<'_>, load: &Load<'_>) -> String {
                 0 => "-".to_owned(),
                 columns => columns.to_string(),
             },
-            amount(work.amount()),
-            match work.learned {
-                Some(Learned::Scaled) => format!("~{}", size(work.amount().weight())),
-                _ => size(work.amount().weight()),
+            match work.is_guess() {
+                true => format!("~{}", amount(work.amount())),
+                false => amount(work.amount()),
             },
+            go_through(work),
             match (work.learned, work.shares().first()) {
                 (Some(_), _) => what(complexity::Kind::Learned).to_owned(),
                 (None, Some((kind, _))) => what(*kind).to_owned(),
@@ -729,7 +881,7 @@ fn table(found: &Preflight<'_>, load: &Load<'_>) -> String {
             growth.unwrap_or_else(|| "unknown".to_owned()),
         ]
     };
-    let rows: Vec<[String; 9]> = found.steps.iter().map(row).collect();
+    let rows: Vec<[String; 10]> = found.steps.iter().map(row).collect();
     let width = |column: usize| {
         let cells = rows.iter().map(|row| row[column].chars().count());
         cells.max().unwrap_or(0).max(HEAD[column].len())
@@ -742,8 +894,11 @@ fn table(found: &Preflight<'_>, load: &Load<'_>) -> String {
     let head = head.collect::<Vec<_>>().join("  ");
     let mut text = format!("    {}\n", TO.grey(head.trim_end()));
     for (row, (name, work)) in rows.iter().zip(&found.steps) {
+        let growth = match work {
+            Err(Unknown::Unseen(growth)) => Some(*growth),
+            work => work.as_ref().ok().and_then(Work::growth),
+        };
         let work = work.as_ref().ok();
-        let growth = work.and_then(Work::growth);
         let weight: Colour = match work {
             Some(work) => colour_of(work.amount().grade()),
             None => To::yellow,
@@ -758,26 +913,34 @@ fn table(found: &Preflight<'_>, load: &Load<'_>) -> String {
             let own = || cell.to_owned();
             text += &match column {
                 0 if is_heaviest => weight(TO, own()).bold().to_string(),
-                1 => weight(TO, own()).to_string(),
-                2 if let Some(rows) = cell.strip_prefix('~') => format!("{}{rows}", TO.yellow("~")),
-                5 => TO.bold(cell).to_string(),
-                7 if growth.is_some() => colour_of_growth(growth)(TO, own()).to_string(),
-                8 => TO.tag(cell, colour_of_growth(growth)),
+                2 => weight(TO, own()).to_string(),
+                3 if let Some(rows) = cell.strip_prefix('~') => format!("{}{rows}", TO.yellow("~")),
+                6 => TO.bold(cell).to_string(),
+                8 if growth.is_some() => colour_of_growth(growth)(TO, own()).to_string(),
+                9 => TO.tag(cell, colour_of_growth(growth)),
                 _ => own(),
             };
             if column + 1 < row.len() {
                 text += &space;
             }
         }
-        if work.is_some_and(|work| work.learned.is_some()) {
-            text += &format!("  {}", TO.grey("learned"));
+        // They stand below each other, however long the growth before them is.
+        let space = " ".repeat(widths[9] - row[9].chars().count() + 2);
+        match work {
+            Some(work) if work.learned.is_some() => {
+                text += &format!("{space}{}", TO.grey("learned"));
+            }
+            Some(work) if work.is_guess() => text += &format!("{space}{}", TO.yellow("guess")),
+            _ => {}
         }
         text.push('\n');
     }
     let known = found
         .steps
         .iter()
-        .filter_map(|(_, work)| work.as_ref().ok());
+        .filter_map(|(_, work)| work.as_ref().ok())
+        // Those have a sign of their own.
+        .filter(|work| !work.is_guess());
     if !load.known.is_empty() {
         let work = "work: takes about as long as reading this much data.";
         text += &format!("\n  {}\n", TO.grey(work));
@@ -794,9 +957,8 @@ fn table(found: &Preflight<'_>, load: &Load<'_>) -> String {
     }
     let learned = load.known.iter().filter_map(|(_, work)| work.learned);
     let learned: Vec<Learned> = learned.collect();
-    if !learned.is_empty() {
-        text += &format!("  {}\n", TO.grey(LEARNED));
-    }
+    let shown: Vec<&Work> = load.known.iter().map(|(_, work)| *work).collect();
+    text += &legend(&shown, false);
     if learned.contains(&Learned::Scaled) {
         let scaled =
             "before its work: scaled along with its data, which is not as in its last run.";
@@ -809,12 +971,25 @@ fn table(found: &Preflight<'_>, load: &Load<'_>) -> String {
     text
 }
 
+/// What runs a step, for the column `in`.
+fn runs_in(node: &Node) -> &'static str {
+    match &node.kind {
+        Kind::Data(_) => "-",
+        Kind::Sql { .. } => "sql",
+        Kind::Remote(_) => "database",
+        Kind::Command(command) if command.python.is_some() => "python",
+        Kind::Command(_) => "program",
+    }
+}
+
 /// The four parts of the grade. The overall grade is the worst of them.
 fn axes(found: &Preflight<'_>, load: &Load<'_>) -> String {
     let all = found.steps.len();
     let total = load.amount();
+    let has_guess = load.known.iter().any(|(_, work)| work.is_guess());
     let mut data = format!(
-        "{}, for {}{}",
+        "{}{}, for {}{}",
+        if has_guess { "~" } else { "" },
         size(total.weight()),
         amount(total),
         if total.is_about_values() {

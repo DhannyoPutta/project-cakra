@@ -93,6 +93,8 @@ pub struct Heaviest {
     pub weight: u64,
     /// Nothing if nobody knows how it grows.
     pub growth: Option<Growth>,
+    /// See `Work::is_guess`.
+    pub is_guess: bool,
 }
 
 impl Heaviest {
@@ -102,6 +104,7 @@ impl Heaviest {
             step: step.to_owned(),
             weight: bytes(work.amount().weight()),
             growth: work.growth(),
+            is_guess: work.is_guess(),
         })
     }
 }

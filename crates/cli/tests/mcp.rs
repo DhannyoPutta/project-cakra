@@ -489,6 +489,58 @@ fn hidden_data_of_the_project_stays_hidden() {
     client.leave();
 }
 
+/// The same as on the screens of the user, in words. The lines of code themselves are not
+/// in there, and neither is what a wallet would take.
+#[test]
+fn what_python_code_says_is_a_guess_for_an_agent_too() {
+    let demo = taxi();
+    demo.write("pyproject.toml", include_str!("python/pyproject.toml"));
+    demo.write("uv.lock", include_str!("python/uv.lock"));
+    let manifest = read(&demo.folder.path().join("cakrawala.toml"));
+    let steps = "\n[nodes.pairs]\ncode = \"nodes/pairs.py\"\ninputs = [\"trips\"]\n\
+                 [nodes.model]\ncode = \"nodes/model.py\"\ninputs = [\"trips\"]\n";
+    demo.write("cakrawala.toml", &(manifest + steps));
+    let pairs = "def run(trips):\n    all = trips.rows()\n    \
+                 return [(a, b) for a in all for b in all]\n";
+    demo.write("nodes/pairs.py", pairs);
+    demo.write(
+        "nodes/model.py",
+        "def run(trips):\n    return trips.magic()\n",
+    );
+    approve(&demo);
+    let mut client = Client::start(&demo, NEWEST);
+    let pairs = client.done("look", json!({"step": "pairs"}));
+    assert_eq!(
+        (&pairs["growth"], &pairs["grade"]),
+        (&json!("O(n²)"), &json!("medium"))
+    );
+    mentions(&pairs["go_through"], "about ");
+    mentions(
+        &pairs["why"],
+        "a guess from its Python code, and a wallet pays for what",
+    );
+    assert_eq!(
+        pairs["grows_because"],
+        "A loop inside a loop goes over all of trips each time: nodes/pairs.py:3"
+    );
+    let model = client.done("look", json!({"step": "model"}));
+    assert_eq!(model["grade"], "not known");
+    assert_eq!(
+        model["why"],
+        "its Python code does not tell. We do not know how much magic does: nodes/model.py:2"
+    );
+
+    client.done("start_branch", json!({"name": "a"}));
+    let found = client.done("preflight", json!({"branch": "a", "steps": ["pairs"]}));
+    assert_eq!(found["growth"]["branch"], "O(n²)");
+    assert_eq!(found["price"], "not known");
+    mentions(
+        &found["not_known"][0]["why"],
+        ": a guess from its Python code",
+    );
+    client.leave();
+}
+
 /// Otherwise `uv` would ask servers for them that nobody agreed to.
 #[test]
 fn packages_for_python_wait_for_the_user_too() {
