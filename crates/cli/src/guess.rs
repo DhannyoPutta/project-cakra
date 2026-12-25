@@ -8,8 +8,15 @@ pub use cakrawala_engine::guess::{Heavy, Place};
 /// Longer names than this lose their end.
 const LONGEST: usize = 40;
 
-/// A name from the code. Whoever wrote the project chose it.
+/// A name from the code. Whoever wrote the project chose it, and with `getattr` it can be a
+/// whole sentence, which nobody may take for one of ours.
 fn name(name: &str) -> String {
+    if !name
+        .chars()
+        .all(|letter| letter.is_alphanumeric() || "_.".contains(letter))
+    {
+        return "something".to_owned();
+    }
     let shown = visible(name);
     match shown.char_indices().nth(LONGEST) {
         Some((end, _)) => format!("{}…", &shown[..end]),

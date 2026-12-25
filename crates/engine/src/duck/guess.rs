@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use super::look::Stat;
 use super::sample::{self, Sample, Tried};
+use super::scope;
 use super::texts::{self, Look, Written, either, together, written};
 use super::worker::quote;
 
@@ -72,9 +73,13 @@ pub(super) struct Words<'a> {
     pub looked: Option<&'a Connection>,
     /// What the names after `AS` stand for. The plan shows only the names.
     named: HashMap<String, Rc<Value>>,
+    /// The names that can also mean a column, see `scope::unclear`.
+    unclear: HashSet<String>,
     /// The names of its tables, in small letters.
     tables: HashSet<String>,
     known: RefCell<HashMap<String, Option<Rc<Value>>>>,
+    /// The seconds of texts, by the text and what it was read as.
+    times: RefCell<HashMap<(String, String), Option<f64>>>,
     pub tried: Tried,
     /// The longest `generate_series` of the query, if all have fixed ends. The plan says 1.
     pub series: Option<f64>,
@@ -96,11 +101,13 @@ pub(super) fn tree(duckdb: &Connection, sql: &str) -> Option<Value> {
 }
 
 impl<'a> Words<'a> {
-    pub fn new(duckdb: &'a Connection, sql: &str) -> Self {
+    pub fn new(duckdb: &'a Connection, sql: &str, columns: &scope::Columns) -> Self {
+        let mut unclear = HashSet::new();
         let mut named = HashMap::new();
         let mut series = Vec::new();
         let mut tables = HashSet::new();
         if let Some(mut tree) = tree(duckdb, sql) {
+            unclear = scope::unclear(&tree, columns);
             find_names(&mut tree, &mut named);
             find_series(duckdb, &tree, &mut series);
             find_tables(&tree, &mut tables);
@@ -113,8 +120,10 @@ impl<'a> Words<'a> {
                 .into_iter()
                 .map(|(name, tree)| (name, Rc::new(tree)))
                 .collect(),
+            unclear,
             tables,
             known: RefCell::default(),
+            times: RefCell::default(),
             tried: Tried::default(),
             series: series.and_then(|all| all.into_iter().reduce(f64::max)),
         }
@@ -153,8 +162,15 @@ impl<'a> Words<'a> {
 
     /// Seconds, for the text of a date or a time.
     fn seconds(&self, text: &str, kind: &str) -> Option<f64> {
+        let key = (text.to_owned(), kind.to_owned());
+        if let Some(known) = self.times.borrow().get(&key) {
+            return *known;
+        }
         let sql = format!("SELECT epoch(TRY_CAST({} AS {kind}))::DOUBLE", quote(text));
-        self.duckdb.query_row(&sql, [], |row| row.get(0)).ok()?
+        let found = self.duckdb.query_row(&sql, [], |row| row.get(0));
+        let found = found.ok().flatten();
+        self.times.borrow_mut().insert(key, found);
+        found
     }
 }
 
@@ -202,7 +218,7 @@ fn find_series(duckdb: &Connection, value: &Value, found: &mut Vec<Option<f64>>)
 }
 
 /// Whether two trees are the same but for their place in the query.
-fn is_same(one: &Value, other: &Value) -> bool {
+pub(super) fn is_same(one: &Value, other: &Value) -> bool {
     match (one, other) {
         (Value::Array(one), Value::Array(other)) => {
             let mut both = one.iter().zip(other);
@@ -302,7 +318,7 @@ pub(super) fn find(fields: &[Field], name: &str) -> Option<usize> {
 }
 
 /// The names in a reference, such as `t` and `a` for `t.a`.
-fn parts(tree: &Value) -> Vec<&str> {
+pub(super) fn parts(tree: &Value) -> Vec<&str> {
     let names = tree["column_names"].as_array();
     names.map_or(Vec::new(), |names| {
         names.iter().filter_map(Value::as_str).collect()
@@ -480,6 +496,27 @@ impl Guess<'_> {
     /// What is known about one item of a plan, such as a name, `#1` or an
     /// expression.
     pub fn item(&self, item: &str) -> Field {
+        if let Some(place) = find(self.fields, item)
+            && self.words.unclear.contains(&item.to_lowercase())
+        {
+            // The column, or what the query calls the same. Nobody looked at which one it is.
+            let field = &self.fields[place];
+            return Field {
+                name: item.to_owned(),
+                stat: Stat {
+                    distinct: None,
+                    common: None,
+                    points: None,
+                    empty: None,
+                    looked: None,
+                    sample: None,
+                    ..field.stat.clone()
+                },
+                is_new: true,
+                is_text: field.is_text,
+                ..Field::default()
+            };
+        }
         let Some(tree) = self.tree(item) else {
             let found = find(self.fields, item).map(|place| Field {
                 stat: self.stat_of(place, item.starts_with('#')),
@@ -1534,7 +1571,7 @@ mod tests {
     fn filters_keep_about_the_right_part() {
         let duckdb = super::super::worker::open().expect("open");
         let fields = fields();
-        let words = Words::new(&duckdb, "SELECT 1");
+        let words = Words::new(&duckdb, "SELECT 1", &HashMap::new());
         let guess = Guess {
             words: &words,
             fields: &fields,
@@ -1584,7 +1621,7 @@ mod tests {
         let fields = fields();
         let sql = "SELECT date_trunc('month', t.d) AS month, hour(d) AS h, month AS again,
                           n // 100 AS n FROM t";
-        let words = Words::new(&duckdb, sql);
+        let words = Words::new(&duckdb, sql, &HashMap::new());
         let guess = Guess {
             words: &words,
             fields: &fields,
@@ -1641,7 +1678,7 @@ mod tests {
         let mut fields = fields();
         let second = [1_735_689_600.0, 1_735_689_600.5, 1_735_689_601.0];
         fields[1].stat.points = Some(Arc::from(second));
-        let words = Words::new(&duckdb, "SELECT 1");
+        let words = Words::new(&duckdb, "SELECT 1", &HashMap::new());
         let guess = Guess {
             words: &words,
             fields: &fields,
@@ -1665,7 +1702,7 @@ mod tests {
         let mut fields = fields();
         fields[2].stat.bytes = Some(100.0);
         fields[2].stat.noise = Some(0.1);
-        let words = Words::new(&duckdb, "SELECT 1");
+        let words = Words::new(&duckdb, "SELECT 1", &HashMap::new());
         let guess = Guess {
             words: &words,
             fields: &fields,
@@ -1708,7 +1745,7 @@ mod tests {
         let mut fields = fields();
         fields[2].stat.bytes = Some(5_000.0);
         fields[2].stat.noise = Some(0.1);
-        let words = Words::new(&duckdb, "SELECT 1");
+        let words = Words::new(&duckdb, "SELECT 1", &HashMap::new());
         let guess = Guess {
             words: &words,
             fields: &fields,
@@ -1729,7 +1766,7 @@ mod tests {
     #[test]
     fn a_name_that_stands_for_itself_ends() {
         let duckdb = super::super::worker::open().expect("open");
-        let words = Words::new(&duckdb, "SELECT a + 1 AS b, b + 1 AS a");
+        let words = Words::new(&duckdb, "SELECT a + 1 AS b, b + 1 AS a", &HashMap::new());
         let guess = Guess {
             words: &words,
             fields: &[],

@@ -178,8 +178,11 @@ fn weighing_does_not_do_the_work() {
 #[test]
 fn a_step_that_cannot_be_weighed_does_not_cost_the_others_their_grade() {
     let (_folder, [t, _]) = tables();
-    let endless = "SELECT * FROM t LIMIT list_sum(list_transform(range(20000), lambda v:
-        list_sum(list_transform(range(1000000), lambda w: w + v))))::BIGINT";
+    // Short lists, so that it ends for the time that it takes and not for its memory.
+    let endless = "SELECT * FROM t LIMIT list_sum(list_transform(range(1000), lambda s:
+        list_sum(list_transform(range(1000), lambda u:
+        list_sum(list_transform(range(1000), lambda v:
+        list_sum(list_transform(range(1000), lambda w: s + u + v + w))))))))::BIGINT";
     let from = |step: &str| Source::Step(step.to_owned());
     let start = Instant::now();
     let all = weigh(&[

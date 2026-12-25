@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use super::guess::arguments;
+use super::guess::{arguments, text};
 use super::texts;
 
 /// A list or text of up to so many values made for a row is nothing special.
@@ -92,6 +92,27 @@ fn is_open_here(tree: &Value, repeated: &mut f64) -> bool {
         }
         "lpad" | "rpad" | "list_resize" | "array_resize" => number(1),
         "bar" if given.len() > 3 => number(3),
+        // Two letters such as `%c` become a whole date.
+        "strftime" => {
+            let formats = given.iter().filter_map(|one| text(one));
+            formats
+                .map(|format| 16.0 * format.len() as f64)
+                .reduce(f64::max)
+        }
+        // `$..*` gives each part again with all that is in it. A column can hold it too.
+        "json_extract"
+        | "json_extract_string"
+        | "json_extract_path"
+        | "json_extract_path_text"
+        | "json_value"
+        | "->"
+        | "->>" => {
+            let Some(path) = given.get(1) else {
+                return false;
+            };
+            let is_wide = |path: &str| path.contains("..") && path.contains('*');
+            return path["class"] == "COLUMN_REF" || text(path).is_some_and(is_wide);
+        }
         "format" | "printf" => {
             let format = given
                 .first()
@@ -134,16 +155,18 @@ fn grown(tree: &Value, with: &mut HashMap<String, f64>) -> f64 {
         let name = one["key"].as_str().unwrap_or_default();
         with.insert(name.to_lowercase(), times);
     }
-    let Some(items) = tree["select_list"].as_array() else {
+    if !tree["select_list"].is_array() {
         let name = tree["table_name"].as_str().unwrap_or_default();
         let own = with.get(&name.to_lowercase()).copied().unwrap_or(1.0);
-        return parts
-            .iter()
-            .map(|part| grown(part, with))
-            .fold(own, f64::max);
-    };
+        let own = own.max(written(&tree["condition"], with));
+        let all = parts.iter().map(|part| grown(part, with));
+        return all.fold(own, f64::max);
+    }
     let from = grown(&tree["from_table"], with);
-    let items = items.iter().map(|item| written(item, with));
+    // A filter can make long texts too.
+    let object = tree.as_object().into_iter().flatten();
+    let items = object.filter(|(name, _)| !["cte_map", "from_table"].contains(&&name[..]));
+    let items = items.map(|(_, item)| written(item, with));
     from * items.fold(1.0, f64::max)
 }
 
@@ -178,6 +201,9 @@ fn written(tree: &Value, with: &mut HashMap<String, f64>) -> f64 {
                 "||" | "concat" | "concat_ws" | "list_concat" | "list_value" | "format"
                 | "printf" | "row" | "struct_pack" | "array_to_string" => all.iter().sum(),
                 "replace" | "regexp_replace" => largest * (length(2) / length(1).max(1.0)).max(1.0),
+                "hex" | "to_hex" => largest * 2.0,
+                "url_encode" => largest * 3.0,
+                "bin" | "to_binary" => largest * 8.0,
                 _ => largest,
             }
         }

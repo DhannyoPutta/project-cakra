@@ -17,6 +17,7 @@ use super::cost;
 use super::kind;
 use super::letters;
 use super::sample::{self, Sample};
+use super::size::Size;
 use super::texts;
 use super::worker::{self, Sources, name, no_pattern, quote};
 use crate::complexity::Basis;
@@ -107,6 +108,8 @@ pub(super) struct Looked {
     /// longer all texts are than the others, on average.
     pub lost: f64,
     pub longer: f64,
+    /// How many bytes the longest of the others has.
+    pub longest: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -895,12 +898,8 @@ pub(super) struct Seen {
     /// How often the most common one is there, and in how many pieces.
     top: f64,
     spread: f64,
-    bytes: Option<f64>,
-    /// How many texts are longer than `sample::LONGEST`, and the mean of the others.
-    long: f64,
-    short: Option<f64>,
-    /// How many are longer than `cost::LONGEST`.
-    huge: f64,
+    /// Of texts and lists, and of what else can be long.
+    sizes: Option<Sizes>,
     texts: Option<Vec<String>>,
     pub points: Option<Vec<f64>>,
     pub pieces: f64,
@@ -909,6 +908,18 @@ pub(super) struct Seen {
     /// How many pairs of rows have the same value, and how many of them are in one piece.
     pairs: f64,
     near: f64,
+}
+
+/// How many bytes values have.
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+struct Sizes {
+    mean: Option<f64>,
+    /// How many are longer than `sample::LONGEST`, and the mean and the longest of the others.
+    long: f64,
+    short: Option<f64>,
+    longest: Option<f64>,
+    /// How many are longer than `cost::LONGEST`.
+    huge: f64,
 }
 
 impl Seen {
@@ -1053,7 +1064,8 @@ fn learn(
             distinct = distinct.min((high - low + 1.0) * 1.05);
         }
         let distinct = distinct.max(1.0);
-        let bytes = seen.bytes.filter(|_| column.is_text());
+        let sizes = seen.sizes.unwrap_or_default();
+        let bytes = sizes.mean.filter(|_| column.is_text());
         let points = from_ranges(&table.groups, place).or(seen.points.as_deref().map(Arc::from));
         let texts = seen.texts.as_deref();
         column.stat = Stat {
@@ -1064,7 +1076,7 @@ fn learn(
             points,
             bytes: bytes.or(column.stat.bytes),
             texts: None,
-            huge: column.is_text().then_some(seen.huge / seen_rows),
+            huge: column.is_text().then_some(sizes.huge / seen_rows),
             noise: texts.and_then(|texts| letters::noise(texts.iter().map(|text| &text[..]))),
             empty: Some(empty),
             looked: Some(Arc::new(Looked {
@@ -1074,11 +1086,12 @@ fn learn(
                 origin: origin.clone(),
                 column: format!("c{place}"),
                 is_spread: seen.is_spread(),
-                lost: seen.long / seen_rows,
-                longer: match (seen.bytes, seen.short) {
+                lost: sizes.long / seen_rows,
+                longer: match (bytes, sizes.short) {
                     (Some(all), Some(short)) => (all / short.max(1.0)).max(1.0),
                     _ => 1.0,
                 },
+                longest: sizes.longest.unwrap_or(Size::SMALL.most),
             })),
             sample: None,
         };
@@ -1213,27 +1226,29 @@ pub(super) fn ask(
             steps.join(", ")
         )
     });
+    // The value of an enum can be any text, and a list can be long without one.
+    let sizes = match column.as_number(value) {
+        Some(_) => "NULL".to_owned(),
+        None => format!(
+            "(SELECT {{mean: avg(size), long: count(*) FILTER (size > {most}),
+                       short: avg(size) FILTER (size <= {most}),
+                       longest: max(size) FILTER (size <= {most}),
+                       huge: count(*) FILTER (size > {huge})}}
+              FROM (SELECT strlen({value}::VARCHAR) AS size FROM {from}))",
+            most = sample::LONGEST,
+            huge = cost::LONGEST,
+        ),
+    };
     // From everywhere, but the same ones each time, so that the answer is the same.
-    let (bytes, long, huge, short, texts) = match column.is_text() {
-        true => {
-            let longest = sample::LONGEST;
-            let size = format!("strlen({value}::VARCHAR)");
-            let of = |what: &str| format!("(SELECT {what} FROM {from})");
-            (
-                of(&format!("avg({size})")),
-                of(&format!("count(*) FILTER ({size} > {longest})")),
-                of(&format!("count(*) FILTER ({size} > {})", cost::LONGEST)),
-                of(&format!("avg({size}) FILTER ({size} <= {longest})")),
-                format!(
-                    "(SELECT list(v) FROM (SELECT left({value}::VARCHAR, {LETTERS}) AS v,
-                                                  row_number() OVER () AS place,
-                                                  count(*) OVER () AS rows
-                                           FROM {from})
-                      WHERE v IS NOT NULL AND (place - 1) % (rows // {TEXTS} + 1) = 0)"
-                ),
-            )
-        }
-        false => ["NULL", "0", "0", "NULL", "NULL"].map(str::to_owned).into(),
+    let texts = match column.is_text() {
+        true => format!(
+            "(SELECT list(v) FROM (SELECT left({value}::VARCHAR, {LETTERS}) AS v,
+                                          row_number() OVER () AS place,
+                                          count(*) OVER () AS rows
+                                   FROM {from})
+              WHERE v IS NOT NULL AND (place - 1) % (rows // {TEXTS} + 1) = 0)"
+        ),
+        false => "NULL".to_owned(),
     };
     // Whether two values are the same shows in their hash, which is shorter than a text.
     let json: String = duckdb.query_row(
@@ -1249,10 +1264,7 @@ pub(super) fn ask(
                  different: count(*)::DOUBLE,
                  top: coalesce(max(n), 0)::DOUBLE,
                  spread: coalesce(arg_max(pieces, (n, pieces)), 0)::DOUBLE,
-                 bytes: {bytes}::DOUBLE,
-                 long: {long}::DOUBLE,
-                 huge: {huge}::DOUBLE,
-                 short: {short}::DOUBLE,
+                 sizes: {sizes},
                  texts: {texts}::VARCHAR[],
                  points: {points}::DOUBLE[],
                  pieces: (SELECT count(DISTINCT piece) FROM {from})::DOUBLE,

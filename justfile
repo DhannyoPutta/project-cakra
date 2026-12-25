@@ -46,6 +46,11 @@ check-windows:
         cargo nextest run --workspace --no-fail-fast
         exit $LASTEXITCODE'
 
+# Start all tests on a Mac of GitHub, for a branch that is there. Free while the repository is public.
+check-mac branch="main":
+    gh workflow run ci.yml --ref "{{ branch }}"
+    @echo "Look at it with: gh run list --workflow ci.yml"
+
 # Compare DuckDB's byte counter with bytes a local server really sent.
 smoke-bytes:
     python3 spikes/00-bytes-smoke/run.py

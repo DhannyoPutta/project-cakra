@@ -2,16 +2,20 @@
 //! there yet. Each is weighed when its inputs are there, and does not start if the user
 //! would have been asked about it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::AtomicBool;
 
 use crate::complexity::{Amount, Grade, Work};
+use crate::merge::Repeats;
+use crate::preflight;
 use crate::run::{Engine, Failure, Job, Step};
 
 /// Stands between a run and its engine.
 pub(crate) struct Gate<'a> {
     pub engine: &'a dyn Engine,
     pub late: &'a BTreeSet<String>,
+    /// How often queries repeat the steps inside them.
+    pub repeats: BTreeMap<String, Vec<(String, Repeats)>>,
     /// The user is asked from this grade on.
     pub from: Grade,
 }
@@ -33,7 +37,16 @@ impl Gate<'_> {
         }
         let weighed = self.engine.weigh(&steps, stop);
         // A mistake appears again when it runs, with more about it.
-        let amount: Amount = weighed.iter().flatten().map(Work::amount).sum();
+        let each = steps.iter().zip(weighed).filter_map(|(step, work)| {
+            let work = work.ok()?;
+            let ends = self.repeats.get(&step.name);
+            let ends = ends.filter(|ends| ends.iter().any(|(end, _)| end == query));
+            Some(match ends {
+                Some(ends) => preflight::repeated(&work, ends, &|end| end == query).amount(),
+                None => work.amount(),
+            })
+        });
+        let amount: Amount = each.sum();
         match amount.grade() >= self.from {
             true => Err(Failure::too_heavy(amount)),
             false => Ok(()),

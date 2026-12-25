@@ -958,7 +958,10 @@ impl Reader<'_> {
                 frame.keys = a.keys.clone().filter(|_| a.keys == b.keys);
                 frame.holds = a.holds.max(b.holds);
                 frame.is_loose |= b.is_loose;
-                frame.lists = a.lists.iter().chain(b.lists.iter()).cloned().collect();
+                if a.lists != b.lists {
+                    self.steps += a.lists.len() + b.lists.len();
+                    frame.lists = a.lists.iter().chain(b.lists.iter()).cloned().collect();
+                }
                 frame.name = a.name.clone().filter(|_| a.name == b.name);
                 Value::Frame(Rc::new(frame))
             }
@@ -2179,6 +2182,7 @@ impl Reader<'_> {
                     Value::Series(one) => one.holds,
                     _ => super::value::Holds::Values,
                 };
+                self.spend(frame.lists.len())?;
                 if let Some(new) = super::tables::with_column(frame, key.literal(), holds) {
                     return self.assign(written, new, scope);
                 }
@@ -3096,17 +3100,21 @@ impl Reader<'_> {
                 (0, None) => arguments.all.push(value),
                 (0, Some(name)) => arguments.named.push((Rc::from(&name[..]), value)),
                 (1, _) => match &value {
-                    Value::Tuple(all) => arguments.all.extend(all.iter().cloned()),
+                    Value::Tuple(all) => {
+                        self.spend(all.len())?;
+                        arguments.all.extend(all.iter().cloned());
+                    }
                     Value::Cell(cell) if self.cells[*cell].fixed.is_some() => {
-                        arguments
-                            .all
-                            .extend(self.cells[*cell].fixed.clone().unwrap_or_default());
+                        let fixed = self.cells[*cell].fixed.clone().unwrap_or_default();
+                        self.spend(fixed.len())?;
+                        arguments.all.extend(fixed);
                     }
                     _ => arguments.rest = Some(value),
                 },
                 _ => {
                     if let Value::Cell(cell) = &value {
                         let fields = self.cells[*cell].fields.clone();
+                        self.spend(fields.len())?;
                         arguments.named.extend(fields);
                         let cell = &self.cells[*cell];
                         if cell.key.is_some() || cell.item.is_some() {
@@ -3141,6 +3149,7 @@ impl Reader<'_> {
             Value::Partial(partial) => {
                 let (function, first) = &**partial;
                 let mut all = first.clone();
+                self.spend(all.all.len() + all.named.len())?;
                 all.all.extend(given.all);
                 all.named.extend(given.named);
                 if all.rest.is_some() && given.rest.is_some() {

@@ -15,6 +15,8 @@ mod look;
 mod peek;
 mod plan;
 mod sample;
+mod scope;
+mod size;
 mod texts;
 mod weigh;
 pub mod worker;
@@ -97,7 +99,7 @@ type Reply = Result<Option<String>, Failure>;
 /// One line of JSON on the worker's standard output.
 #[derive(Serialize, Deserialize)]
 enum Line {
-    /// This job of `Run` has got its turn. Its time counts from now.
+    /// This job of `Run` or step of `Weigh` has got its turn. Its time counts from now.
     Started(usize),
     /// Comes as soon as a job ends.
     Ended(Answer),

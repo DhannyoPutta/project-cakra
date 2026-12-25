@@ -90,11 +90,12 @@ impl Duck {
         counting: Option<&Counting<'_>>,
         tell: &mut dyn FnMut(usize, Reply),
     ) -> Failure {
-        self.hear(request, stop, counting, &mut |line| {
+        let end = self.hear(request, stop, counting, &mut |line| {
             if let Line::Ended(Answer { job, reply }) = line {
                 tell(job, reply);
             }
-        })
+        });
+        end.why
     }
 
     /// The same, and also says when each job begins.
@@ -104,22 +105,33 @@ impl Duck {
         stop: &AtomicBool,
         counting: Option<&Counting<'_>>,
         tell: &mut dyn FnMut(Line),
-    ) -> Failure {
+    ) -> End {
         let mut child = match self.start(
             request.uses_network(),
             counting.and_then(|counting| counting.few),
         ) {
             Ok(child) => child,
-            Err(error) => return Failure::new(format!("could not start DuckDB: {error}")),
+            Err(error) => {
+                let why = Failure::new(format!("could not start DuckDB: {error}"));
+                return End {
+                    why,
+                    was_killed: false,
+                };
+            }
         };
         let finished = talk(&mut child, request, stop, counting, tell);
         // Does nothing if the worker has already ended.
         let _ = child.kill();
         let _ = child.wait();
-        match finished {
+        let status = finished.as_ref().ok().map(|(status, _)| *status);
+        let why = match finished {
             _ if stop.load(Ordering::Relaxed) => Failure::stopped(),
             Ok((status, errors)) => Failure::new(crash_message(status, &errors)),
             Err(error) => Failure::new(format!("lost contact with DuckDB: {error}")),
+        };
+        End {
+            why,
+            was_killed: status.is_some_and(was_killed),
         }
     }
 
@@ -274,10 +286,14 @@ impl Duck {
                 one_by_one,
             };
             let mut said_why = false;
-            let ended = self.ask(&request, stop, &mut |position, reply| {
-                said_why = reply.as_ref().is_err_and(|why| why.message == TOO_LONG);
-                if let Some(step) = asked.get(position) {
-                    all[*step] = Some(read_answer(reply));
+            let mut started: BTreeSet<usize> = BTreeSet::new();
+            let ended = self.hear(&request, stop, None, &mut |line| match line {
+                Line::Started(position) => started.extend(asked.get(position)),
+                Line::Ended(Answer { job, reply }) => {
+                    said_why = reply.as_ref().is_err_and(|why| why.message == TOO_LONG);
+                    if let Some(step) = asked.get(job) {
+                        all[*step] = Some(read_answer(reply));
+                    }
                 }
             });
             let Some(first) = all.iter().position(Option::is_none) else {
@@ -286,10 +302,21 @@ impl Duck {
             if stop.load(Ordering::Relaxed) {
                 break;
             }
+            if ended.was_killed {
+                // Trying one of these again could fill the memory again. If there is none, it
+                // was a file that they need.
+                started.retain(|step| all[*step].is_none());
+                for (step, answer) in all.iter_mut().enumerate() {
+                    if answer.is_none() && (started.is_empty() || started.contains(&step)) {
+                        *answer = Some(Err(ended.why.clone()));
+                    }
+                }
+                continue;
+            }
             // It ended because of a step that takes too long, or because of one
             // of those it worked on. Which one shows when they take turns.
             if !said_why && one_by_one {
-                all[first] = Some(Err(ended));
+                all[first] = Some(Err(ended.why));
             }
             one_by_one |= !said_why;
         }
@@ -600,6 +627,29 @@ fn read_all(stream: Option<impl Read + Send + 'static>) -> thread::JoinHandle<Ve
     })
 }
 
+/// Why a worker gives no more answers.
+struct End {
+    why: Failure,
+    was_killed: bool,
+}
+
+/// Whether the system ended a worker, or it gave up itself, as they do without memory.
+fn was_killed(status: ExitStatus) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        const KILL: i32 = nix::sys::signal::Signal::SIGKILL as i32;
+        const ABORT: i32 = nix::sys::signal::Signal::SIGABRT as i32;
+        matches!(status.signal(), Some(KILL | ABORT))
+    }
+    #[cfg(not(unix))]
+    {
+        // Windows gives no reason, so each step gets its turn alone.
+        let _ = status;
+        false
+    }
+}
+
 fn crash_message(status: ExitStatus, errors: &[u8]) -> String {
     let errors = String::from_utf8_lossy(errors);
     match errors.lines().rfind(|line| !line.trim().is_empty()) {
@@ -646,15 +696,11 @@ mod tests {
         }
     }
 
-    /// Stands in for a worker in which one step breaks DuckDB. Several steps at
-    /// the same time get no answer then.
     #[cfg(unix)]
-    #[test]
-    fn a_crash_costs_only_the_step_that_caused_it() {
-        let folder = tempfile::tempdir().expect("folder");
+    fn nothing() -> Weighed {
         use super::super::Shape;
         use crate::complexity::Basis;
-        let nothing = Weighed {
+        Weighed {
             work: Work::default(),
             inputs: Vec::new(),
             gives: Shape {
@@ -662,8 +708,26 @@ mod tests {
                 rows: 0.0,
                 basis: Basis::Counted,
             },
-        };
-        let work = serde_json::to_string(&nothing).expect("text");
+        }
+    }
+
+    #[cfg(unix)]
+    fn named(name: &str) -> Step {
+        Step {
+            name: name.to_owned(),
+            sql: String::new(),
+            inputs: Vec::new(),
+            is_saved: false,
+        }
+    }
+
+    /// Stands in for a worker in which one step breaks DuckDB. Several steps at
+    /// the same time get no answer then.
+    #[cfg(unix)]
+    #[test]
+    fn a_crash_costs_only_the_step_that_caused_it() {
+        let folder = tempfile::tempdir().expect("folder");
+        let work = serde_json::to_string(&nothing()).expect("text");
         let answer = |job| {
             let reply = Ok(Some(work.clone()));
             text(&Line::Ended(Answer { job, reply }))
@@ -678,15 +742,43 @@ mod tests {
             answer(0),
             answer(1)
         );
-        let steps = ["first", "breaks", "last"].map(|name| Step {
-            name: name.to_owned(),
-            sql: String::new(),
-            inputs: Vec::new(),
-            is_saved: false,
-        });
+        let steps = ["first", "breaks", "last"].map(named);
         let all = stand_in(folder.path(), &script).weigh(&steps, &AtomicBool::new(false));
         let known: Vec<bool> = all.iter().map(Result::is_ok).collect();
         assert_eq!(known, [true, false, true], "{all:?}");
+    }
+
+    /// The system kills a worker that fills the memory. Asking for the same again would fill
+    /// it again.
+    #[cfg(unix)]
+    #[test]
+    fn a_step_that_was_worked_on_when_the_worker_was_killed_is_not_tried_again() {
+        let folder = tempfile::tempdir().expect("folder");
+        let work = serde_json::to_string(&nothing()).expect("text");
+        let ended = |job| {
+            text(&Line::Ended(Answer {
+                job,
+                reply: Ok(Some(work.clone())),
+            }))
+        };
+        let script = format!(
+            "case $line in
+                 *huge*) echo again >> '{}'; echo '{}'; echo '{}'; echo '{}'; kill -9 $$ ;;
+             esac
+             echo '{}'; echo '{}'",
+            folder.path().join("starts").display(),
+            text(&Line::Started(0)),
+            ended(0),
+            text(&Line::Started(1)),
+            ended(0),
+            ended(1),
+        );
+        let steps = ["first", "huge", "last"].map(named);
+        let all = stand_in(folder.path(), &script).weigh(&steps, &AtomicBool::new(false));
+        let known: Vec<bool> = all.iter().map(Result::is_ok).collect();
+        assert_eq!(known, [true, false, true], "{all:?}");
+        let starts = fs::read_to_string(folder.path().join("starts")).expect("read");
+        assert_eq!(starts, "again\n");
     }
 
     #[test]

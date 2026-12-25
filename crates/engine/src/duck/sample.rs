@@ -13,6 +13,7 @@ use super::cost;
 use super::guess::{Field, Words, arguments, children, column_exactly, text};
 use super::letters;
 use super::look::{Column, Looked, Seen, Stat, Table, ask, distinct};
+use super::size::{self, Size};
 use super::texts::Look;
 use super::worker::quote;
 
@@ -36,6 +37,9 @@ const LETTERS: usize = 100;
 const MOST_LETTERS: usize = 20_000;
 /// The longest new text or pattern for functions that replace something.
 const SHORT: usize = 100;
+/// Nothing is tried that can make more bytes than this for one row. DuckDB makes them for
+/// 2,048 rows at once in each thread, before it looks at its own limit.
+const MOST_BYTES: f64 = 70_000.0;
 /// So many rows that meet are no chance.
 const ENOUGH: f64 = 30.0;
 
@@ -51,10 +55,14 @@ pub(super) struct Sample {
     /// How many rows there are, and which part of them had to be left out.
     rows: f64,
     lost: f64,
-    /// What it takes to calculate the value for one row, in bytes, and how long the texts
-    /// are that it uses.
+    /// What it takes to calculate the value for one row, in bytes.
     work: f64,
-    width: f64,
+    /// How long the value is.
+    size: Size,
+    /// How many bytes are made for one row at most, until the value is there: for the value,
+    /// and for the rows themselves.
+    made: f64,
+    below: f64,
     /// How many times longer the texts are that were left out, on average.
     longer: f64,
     /// A filter that could not be tried left only one in so many of these rows, and nobody
@@ -106,7 +114,10 @@ pub(super) fn attach(table: &mut Table) {
         let (rows_of, origin) = (Arc::from(rows_of), Arc::from(origin));
         let lost: f64 = columns.iter().map(|(_, looked)| looked.lost).sum();
         for (place, looked) in &columns {
-            let width = table.columns[*place].width().min(LONGEST);
+            let size = Size {
+                mean: table.columns[*place].width().min(LONGEST),
+                most: looked.longest,
+            };
             table.columns[*place].stat.sample = (lost <= MOST_LOST).then(|| {
                 Arc::new(Sample {
                     rows_of: Arc::clone(&rows_of),
@@ -115,7 +126,9 @@ pub(super) fn attach(table: &mut Table) {
                     rows: first.rows / every,
                     lost,
                     work: 0.0,
-                    width,
+                    size,
+                    made: 0.0,
+                    below: 0.0,
                     longer: looked.longer,
                     loose: 1.0,
                     is_spread: looked.is_spread,
@@ -159,10 +172,12 @@ pub(super) struct Hits {
 impl Sample {
     /// The same value for the rows that a filter left.
     pub fn after(&self, left: &Self) -> Option<Self> {
-        (left.rows_of.len() <= MOST_LETTERS).then(|| Self {
+        let is_short = left.rows_of.len() <= MOST_LETTERS;
+        (is_short && self.made + left.below <= MOST_BYTES).then(|| Self {
             rows_of: Arc::clone(&left.rows_of),
             rows: left.rows,
             lost: left.lost,
+            below: left.below,
             is_plain: false,
             ..self.clone()
         })
@@ -297,6 +312,7 @@ impl Words<'_> {
         let duckdb = self.looked?;
         let first = filters.first()?;
         let work: f64 = filters.iter().map(|filter| filter.work + 10.0).sum();
+        let below = made(filters)?;
         if !self.tried.pay(first.rows * (20.0 + 2.0 * work)) {
             return None;
         }
@@ -318,6 +334,7 @@ impl Words<'_> {
             rows_of: Arc::from(format!("(SELECT * FROM {} WHERE {all})", first.rows_of)),
             rows: hits,
             lost: (first.lost * rows / hits.max(1.0)).min(1.0),
+            below,
             is_plain: false,
             ..first.clone()
         };
@@ -387,6 +404,17 @@ impl Words<'_> {
     }
 }
 
+/// How many bytes are made for one row at most, with several values of the same rows. `None`
+/// if that is too much to try it.
+fn made<'a>(all: impl IntoIterator<Item = &'a Sample>) -> Option<f64> {
+    let (mut made, mut below) = (0.0, 0.0);
+    for one in all {
+        made += one.made;
+        below = f64::max(below, one.below);
+    }
+    (made + below <= MOST_BYTES).then_some(made + below)
+}
+
 /// Several values of the same rows as one.
 fn together(side: &[&Stat]) -> Option<Sample> {
     let all = side.iter().map(|stat| stat.sample.as_ref());
@@ -398,8 +426,12 @@ fn together(side: &[&Stat]) -> Option<Sample> {
         1 => format!("TRY({})", first.value),
         _ => format!("row({})", Vec::from_iter(values).join(", ")),
     };
+    let below = first.below;
+    let made = made(all.iter().map(|it| &***it))? - below;
     is_same.then(|| Sample {
         value,
+        size: size::together(all.iter().map(|it| it.size)),
+        made,
         work: all.iter().map(|it| it.work).sum(),
         is_spread: all.iter().all(|it| it.is_spread),
         is_plain: all.len() == 1 && first.is_plain,
@@ -443,6 +475,9 @@ pub(super) fn grouped(keys: &[Stat]) -> Vec<Option<Arc<Sample>>> {
     if rows_of.len() > MOST_LETTERS {
         return nothing();
     }
+    let Some(below) = made(samples.iter().map(|it| &***it)) else {
+        return nothing();
+    };
     let work: f64 = samples.iter().map(|it| it.work).sum();
     let samples = samples.iter().enumerate();
     let samples = samples.map(|(place, it)| {
@@ -450,6 +485,8 @@ pub(super) fn grouped(keys: &[Stat]) -> Vec<Option<Arc<Sample>>> {
             rows_of: Arc::clone(&rows_of),
             value: format!("g{place}"),
             work: work + EACH,
+            made: 0.0,
+            below,
             is_spread: true,
             is_plain: false,
             ..Sample::clone(it)
@@ -482,7 +519,13 @@ pub(super) fn united(sides: &[(f64, &[Field])]) -> Vec<Option<Arc<Sample>>> {
     let least = firsts.iter().map(share).fold(f64::INFINITY, f64::min);
     let mut parts = Vec::new();
     let mut rows = 0.0;
+    let mut below: f64 = 0.0;
     for (number, ((_, fields), first)) in sides.iter().zip(&firsts).enumerate() {
+        let all: Vec<_> = places.iter().filter_map(|it| sample(fields, *it)).collect();
+        let Some(made) = made(all.iter().map(|it| &**it)) else {
+            return nothing();
+        };
+        below = below.max(made);
         let every = (share(first) / least).round().max(1.0);
         rows += first.1.rows / every;
         let values = places.iter().filter_map(|place| {
@@ -512,7 +555,9 @@ pub(super) fn united(sides: &[(f64, &[Field])]) -> Vec<Option<Arc<Sample>>> {
         rows,
         lost: most(&|it| it.lost),
         work: most(&|it| it.work) + EACH,
-        width: most(&|it| it.width),
+        size: Size::NOTHING,
+        made: 0.0,
+        below,
         longer: most(&|it| it.longer),
         loose: most(&|it| it.loose),
         is_spread: firsts.iter().all(|(_, it)| it.is_spread),
@@ -523,6 +568,11 @@ pub(super) fn united(sides: &[(f64, &[Field])]) -> Vec<Option<Arc<Sample>>> {
         is_there.then(|| {
             Arc::new(Sample {
                 value: format!("u{place}"),
+                size: size::either(
+                    sides
+                        .iter()
+                        .filter_map(|(_, it)| Some(sample(it, place)?.size)),
+                ),
                 ..one.clone()
             })
         })
@@ -679,7 +729,6 @@ const FUNCTIONS: &[&str] = &[
     "instr",
     "strpos",
     "position",
-    "typeof",
     "json_extract",
     "json_extract_string",
     "json_value",
@@ -749,13 +798,17 @@ pub(super) fn write(words: &Words<'_>, fields: &[Field], tree: &Value) -> Option
         fields,
         found: None,
         letters: 0,
+        work: 0.0,
+        made: 0.0,
         is_longer: false,
     };
-    let value = writer.write(tree, 0)?;
+    let (value, size) = writer.write(tree, 0)?;
     let found = writer.found?;
-    Some(Sample {
+    (writer.made + found.below <= MOST_BYTES).then_some(Sample {
         value,
-        work: found.work + cost::most(tree, found.width),
+        work: writer.work,
+        size,
+        made: writer.made,
         is_plain: false,
         ..found
     })
@@ -768,9 +821,11 @@ pub(super) fn constant(tree: &Value) -> Option<String> {
         fields: &[],
         found: None,
         letters: 0,
+        work: 0.0,
+        made: 0.0,
         is_longer: false,
     };
-    writer.write(tree, 0)
+    Some(writer.write(tree, 0)?.0)
 }
 
 struct Writer<'a> {
@@ -779,36 +834,50 @@ struct Writer<'a> {
     /// The rows of the columns so far. All have to be the same.
     found: Option<Sample>,
     letters: usize,
+    /// What it takes for one row so far, and how many bytes are made for it at most.
+    work: f64,
+    made: f64,
     is_longer: bool,
 }
+
+/// An expression, and how long its values are.
+type Written = (String, Size);
 
 impl Writer<'_> {
     fn all<'t>(
         &mut self,
         trees: impl IntoIterator<Item = &'t Value>,
         depth: usize,
-    ) -> Option<Vec<String>> {
+    ) -> Option<(Vec<String>, Vec<Size>)> {
         let trees = trees.into_iter();
         trees.map(|tree| self.write(tree, depth + 1)).collect()
     }
 
-    fn write(&mut self, tree: &Value, depth: usize) -> Option<String> {
+    fn write(&mut self, tree: &Value, depth: usize) -> Option<Written> {
         if depth > 100 {
             return None;
         }
-        let written = self.one(tree, depth)?;
+        let (written, size) = self.one(tree, depth)?;
         // Each part counts again in what it is a part of, which only makes this stricter.
         self.letters += written.len();
-        (self.letters <= 10 * MOST_LETTERS && written.len() <= MOST_LETTERS).then_some(written)
+        (self.letters <= 10 * MOST_LETTERS && written.len() <= MOST_LETTERS)
+            .then_some((written, size))
     }
 
-    fn column(&mut self, place: usize) -> Option<String> {
+    /// A value that is made anew for each row.
+    fn make(&mut self, work: f64, size: Size) -> Option<Size> {
+        self.work += work + size.mean;
+        self.made += size.most;
+        (self.made <= MOST_BYTES).then_some(size)
+    }
+
+    fn column(&mut self, place: usize) -> Option<Written> {
         let sample = self.fields[place].stat.sample.as_ref()?;
+        self.work += sample.work;
+        self.made += sample.made;
         let found = match self.found.take() {
             None => Sample::clone(sample),
             Some(found) if found.rows_of == sample.rows_of => Sample {
-                work: found.work + sample.work,
-                width: found.width.max(sample.width),
                 loose: found.loose.max(sample.loose),
                 longer: found.longer.max(sample.longer),
                 is_spread: found.is_spread && sample.is_spread,
@@ -817,10 +886,10 @@ impl Writer<'_> {
             Some(_) => return None,
         };
         self.found = Some(found);
-        Some(format!("({})", sample.value))
+        Some((format!("({})", sample.value), sample.size))
     }
 
-    fn one(&mut self, tree: &Value, depth: usize) -> Option<String> {
+    fn one(&mut self, tree: &Value, depth: usize) -> Option<Written> {
         let kind = tree["type"].as_str()?;
         match tree["class"].as_str()? {
             "COLUMN_REF" => match column_exactly(self.fields, tree) {
@@ -832,7 +901,8 @@ impl Writer<'_> {
             },
             "CONSTANT" => {
                 let text = tree["literal"]["text"].as_str();
-                match tree["literal"]["kind"].as_str()? {
+                let size = Size::of(text.map_or(0, str::len)).or(Size::SMALL);
+                let written = match tree["literal"]["kind"].as_str()? {
                     "STRING" => Some(quote(text?)),
                     "NULL_LITERAL" | "NULL" => Some("NULL".to_owned()),
                     "BOOLEAN" => Some((text? == "true").to_string()),
@@ -842,7 +912,8 @@ impl Writer<'_> {
                         let is_number = text.parse::<f64>().is_ok() && text.bytes().all(is_plain);
                         is_number.then(|| format!("({text})"))
                     }
-                }
+                }?;
+                Some((written, size))
             }
             "CAST" => {
                 let to = &tree["type_expr"];
@@ -857,8 +928,13 @@ impl Writer<'_> {
                     (name, []) if KINDS.contains(&name) => name.to_owned(),
                     _ => return None,
                 };
-                let inner = self.write(&tree["child"], depth + 1)?;
-                Some(format!("CAST({inner} AS {to})"))
+                let (inner, size) = self.write(&tree["child"], depth + 1)?;
+                let size = match &to[..] {
+                    "VARCHAR" | "JSON" => size.or(Size::SMALL),
+                    _ => Size::SMALL,
+                };
+                let size = self.make(45.0, size)?;
+                Some((format!("CAST({inner} AS {to})"), size))
             }
             "COMPARISON" => {
                 let sign = match kind {
@@ -872,12 +948,13 @@ impl Writer<'_> {
                     "COMPARE_NOT_DISTINCT_FROM" => "IS NOT DISTINCT FROM",
                     _ => return None,
                 };
-                let sides = self.all([&tree["left"], &tree["right"]], depth)?;
-                Some(format!("({} {sign} {})", sides[0], sides[1]))
+                let (sides, _) = self.all([&tree["left"], &tree["right"]], depth)?;
+                Some((format!("({} {sign} {})", sides[0], sides[1]), Size::SMALL))
             }
             "BETWEEN" => {
-                let all = self.all([&tree["input"], &tree["lower"], &tree["upper"]], depth)?;
-                Some(format!("({} BETWEEN {} AND {})", all[0], all[1], all[2]))
+                let (all, _) = self.all([&tree["input"], &tree["lower"], &tree["upper"]], depth)?;
+                let written = format!("({} BETWEEN {} AND {})", all[0], all[1], all[2]);
+                Some((written, Size::SMALL))
             }
             "CONJUNCTION" => {
                 let sign = match kind {
@@ -885,23 +962,33 @@ impl Writer<'_> {
                     "CONJUNCTION_OR" => " OR ",
                     _ => return None,
                 };
-                let sides = self.all(children(tree), depth)?;
-                Some(format!("({})", sides.join(sign)))
+                let (sides, _) = self.all(children(tree), depth)?;
+                Some((format!("({})", sides.join(sign)), Size::SMALL))
             }
             "CASE" => {
                 let mut text = "CASE".to_owned();
+                let mut size = Size::SMALL;
                 for check in tree["case_checks"].as_array()? {
-                    let both = self.all([&check["when_expr"], &check["then_expr"]], depth)?;
+                    let (both, sizes) =
+                        self.all([&check["when_expr"], &check["then_expr"]], depth)?;
+                    size = size.or(sizes[1]);
                     text += &format!(" WHEN {} THEN {}", both[0], both[1]);
                 }
-                let last = self.write(&tree["else_expr"], depth + 1)?;
-                Some(format!("({text} ELSE {last} END)"))
+                let (last, other) = self.write(&tree["else_expr"], depth + 1)?;
+                Some((format!("({text} ELSE {last} END)"), size.or(other)))
             }
             "OPERATOR" => {
-                let given = self.all(children(tree), depth)?;
+                let (given, sizes) = self.all(children(tree), depth)?;
+                let size = match kind {
+                    "ARRAY_CONSTRUCTOR" => {
+                        let size = size::made("list_value", &[], &sizes)?;
+                        self.make(0.0, size)?
+                    }
+                    _ => size::either(sizes),
+                };
                 let all = || given.join(", ");
                 let first = given.first()?;
-                Some(match kind {
+                let written = match kind {
                     "OPERATOR_COALESCE" => format!("coalesce({})", all()),
                     "OPERATOR_TRY" => format!("TRY({first})"),
                     "OPERATOR_NOT" => format!("(NOT {first})"),
@@ -915,14 +1002,15 @@ impl Writer<'_> {
                         format!("({first} {not}IN ({}))", given.get(1..)?.join(", "))
                     }
                     _ => return None,
-                })
+                };
+                Some((written, size))
             }
             "FUNCTION" => self.function(tree, depth),
             _ => None,
         }
     }
 
-    fn function(&mut self, tree: &Value, depth: usize) -> Option<String> {
+    fn function(&mut self, tree: &Value, depth: usize) -> Option<Written> {
         let name = tree["function_name"].as_str()?.to_lowercase();
         let name = &name[..];
         let given = arguments(tree);
@@ -947,8 +1035,11 @@ impl Writer<'_> {
         if has_names && name != "struct_pack" {
             return None;
         }
-        let written = self.all(given.iter().copied(), depth)?;
-        match &written[..] {
+        let (written, sizes) = self.all(given.iter().copied(), depth)?;
+        let work = cost::once(name, size::either(sizes.iter().copied()).mean);
+        let size = size::made(name, &given, &sizes)?;
+        let size = self.make(work, size)?;
+        let written = match &written[..] {
             [one, other] if SIGNS.contains(&name) => Some(format!("({one} {name} {other})")),
             [one] if name == "-" => Some(format!("(- {one})")),
             all if name == "struct_pack" => Some(format!("row({})", all.join(", "))),
@@ -959,6 +1050,7 @@ impl Writer<'_> {
                 Some(format!("\"{name}\"({})", all.join(", ")))
             }
             _ => None,
-        }
+        }?;
+        Some((written, size))
     }
 }

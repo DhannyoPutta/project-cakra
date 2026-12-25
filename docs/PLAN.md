@@ -213,9 +213,9 @@ A switch for exact repeats: the project runs on one core, so even sums of floati
 | Linux x64 with an NVIDIA GPU | Daily work | Have: 12 threads, 23 GB, RTX 4060 8 GB, under WSL2 |
 | Windows x64 | Steps 1 to 5 | Have: the WSL2 host. Rust must also be installed on the Windows side |
 | A second Windows laptop and a Linux laptop | Test 0.3, step 5 | Have. A phone hotspot serves as the other network |
-| A Mac with Apple Silicon | Trying the board and a worker on macOS | Do not have. CI ran the tests there until 23 December 2026, and is off now because it costs money. Until someone tries it by hand, call macOS "tested in CI only" |
+| A Mac with Apple Silicon | Trying the board and a worker on macOS | Do not have. The tests run on a Mac of GitHub, by hand (D33). Until someone tries the program on a real one, call macOS "tested on GitHub only" |
 | Public remote Parquet | Step 2.2 | Free |
-| GitHub organisation | Code. CI is off because it costs money | Have admin rights; free plan |
+| GitHub account of the owner | Code, and tests on a Mac (D33) | Have; free while the repository is public |
 | A relay server for iroh | Step 5 release | Later. Public relays are enough for development |
 | Apple and Windows code signing | Desktop app | Later, paid, and best held by the company |
 
