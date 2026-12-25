@@ -1,0 +1,211 @@
+//! What the code of a Python step says before it ever ran, on every screen, and that a
+//! wallet does not believe it. Only the last test starts Python.
+
+mod common;
+
+use common::{Demo, cakrawala, lines};
+
+const PROJECT: &str = include_str!("python/pyproject.toml");
+const LOCK: &str = include_str!("python/uv.lock");
+
+/// Goes over all pairs, so with many rows it is extreme.
+const PAIRS: &str = "import polars as pl
+
+def run(reviews: pl.DataFrame):
+    rows = reviews.to_dicts()
+    same = 0
+    for a in rows:
+        for b in rows:
+            same += a['n'] == b['n']
+    return {'alike': pl.DataFrame({'same': [same]})}
+";
+
+const MODEL: &str = "from mystery import Model
+
+def run(reviews):
+    model = Model()
+    model.fit(reviews)
+    return {'model': reviews}
+";
+
+/// Each step is a Python file that reads the table `reviews`.
+fn demo(rows: usize, steps: &[(&str, &str)]) -> Demo {
+    let node = |(name, _): &(&str, &str)| {
+        format!(
+            "[nodes.{name}]\ncode = \"nodes/{name}.py\"\ninputs = [\"reviews\"]\n\
+             gives = {{ {name} = \"parquet\" }}\n"
+        )
+    };
+    let nodes: String = steps.iter().map(node).collect();
+    let demo = Demo::new(
+        &format!("[nodes.reviews]\ndata = \"reviews.csv\"\n{nodes}"),
+        &[],
+    );
+    let lines: String = (0..rows).map(|row| format!("{row}\n")).collect();
+    demo.write("reviews.csv", &format!("n\n{lines}"));
+    for (name, code) in steps {
+        demo.write(&format!("nodes/{name}.py"), code);
+    }
+    demo.write("pyproject.toml", PROJECT);
+    demo.write("uv.lock", LOCK);
+    demo
+}
+
+fn preflight(demo: &Demo, all: bool) -> String {
+    let arguments: &[&str] = if all {
+        &["preflight", "--all"]
+    } else {
+        &["preflight"]
+    };
+    let ended = cakrawala(demo, arguments, "", true);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    ended.output
+}
+
+/// The words in the line of the table for a step.
+fn row(text: &str, step: &str) -> String {
+    let mut lines = text.lines().map(|line| line.trim_start_matches(['▲', ' ']));
+    let line = lines.find(|line| line.starts_with(&format!("{step} ")));
+    let line = line.unwrap_or_else(|| panic!("no {step}: {text}"));
+    line.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn the_code_tells_how_heavy_a_step_is_before_it_ever_ran() {
+    let demo = demo(20_000, &[("alike", PAIRS), ("model", MODEL)]);
+    let text = preflight(&demo, true);
+    let alike = row(&text, "alike");
+    assert!(
+        alike.starts_with("alike python medium 20,000 1 ~"),
+        "{text}"
+    );
+    assert!(
+        alike.ends_with(" loops ~4.0 times the work [O(n²)] guess"),
+        "{text}"
+    );
+    let model = row(&text, "model");
+    assert!(model.starts_with("model python not known - - ~"), "{text}");
+    assert!(model.ends_with(" - - - [unknown]"), "{text}");
+    let legend =
+        "\n  guess: read from its Python code. The first run replaces it with what was measured.\n";
+    assert!(text.contains(legend), "{text}");
+    let why = "
+  ! alike  A loop inside a loop goes over all of reviews each time:
+           nodes/alike.py:6  for a in rows:
+           nodes/alike.py:7      for b in rows:
+  ? model  Its code does not tell. We do not know how much fit does:
+           nodes/model.py:5  model.fit(reviews)
+";
+    assert!(text.contains(why), "{text}");
+
+    let text = preflight(&demo, false);
+    assert!(text.contains('○') && !text.contains('●'), "{text}");
+    assert!(text.contains(" guess\n"), "{text}");
+    let legend = "\n  ○ guess: read from its Python code. The first run replaces it with what was measured.\n";
+    assert!(text.contains(legend), "{text}");
+}
+
+#[test]
+fn every_kind_of_step_says_what_runs_it() {
+    let demo = demo(10, &[("alike", PAIRS)]);
+    let mut toml =
+        std::fs::read_to_string(demo.folder.path().join("cakrawala.toml")).expect("read");
+    toml += "[nodes.few]\ncode = \"few.sql\"\ninputs = [\"reviews\"]\n\
+             [nodes.words]\nrun = [\"echo\", \"{few}\"]\ninputs = [\"few\"]\ngives = \"csv\"\n\
+             [nodes.later]\ncode = \"nodes/alike.py\"\ninputs = { reviews = \"words\" }\n\
+             gives = { alike = \"parquet\" }\n";
+    demo.write("cakrawala.toml", &toml);
+    demo.write("few.sql", "SELECT * FROM reviews LIMIT 3");
+    let text = preflight(&demo, true);
+    assert!(row(&text, "few").starts_with("few sql light"), "{text}");
+    assert!(
+        row(&text, "words").starts_with("words program not known"),
+        "{text}"
+    );
+    // Nobody knows how much data it gets, but its code still tells how it grows.
+    let later = row(&text, "later");
+    assert_eq!(
+        later, "later python not known - - - - - - [O(n²)]",
+        "{text}"
+    );
+    let why = "  ? later  How much data it gets is not known yet.\n";
+    assert!(text.contains(why), "{text}");
+}
+
+/// Whoever wrote the project chose every name and line that is shown.
+#[test]
+fn nothing_from_the_code_reaches_the_terminal_as_it_is() {
+    let code = "def run(reviews):\n    x = reviews.to_dicts()\n    \
+                weird(x, '\u{1b}[31m \u{202e} \u{7}')\n    return x\n";
+    let demo = demo(10, &[("bad", code)]);
+    for all in [true, false] {
+        let text = preflight(&demo, all);
+        assert!(text.contains("nodes/bad.py:3  weird(x, '"), "{text}");
+        let is_bad = |c: char| (c.is_control() && c != '\n') || c == '\u{202e}';
+        assert!(!text.contains(is_bad), "{text:?}");
+    }
+}
+
+#[test]
+fn an_extreme_guess_needs_a_yes() {
+    let demo = demo(600_000, &[("alike", PAIRS)]);
+    let ended = cakrawala(&demo, &["run"], "", true);
+    assert_eq!(ended.code, Some(1), "{}", ended.errors);
+    let state = &lines(&ended.errors)["alike"];
+    assert_eq!(state, "not run extreme, and nobody is here to say yes");
+    assert!(ended.errors.contains("\nalike: ~"), "{}", ended.errors);
+    let how = " to go through, a guess from its code, so it only runs if you allow it.\n\
+               To allow it: cakrawala run --allow extreme\n";
+    assert!(ended.errors.contains(how), "{}", ended.errors);
+
+    #[cfg(unix)]
+    {
+        let answers = [("[y/N]", "n\n")];
+        let (_, screen) = common::in_a_terminal(&demo, &["run"], &answers);
+        assert!(screen.contains("alike is extreme: ~"), "{screen}");
+        assert!(
+            screen.contains(" to go through, a guess from its code."),
+            "{screen}"
+        );
+        let line = "  nodes/alike.py:6  A loop inside a loop goes over all of reviews each time.";
+        assert!(screen.contains(line), "{screen}");
+    }
+}
+
+/// Its code looks as if it went through much, and then it stops at once.
+const SHORT: &str = "import polars as pl
+
+def run(reviews: pl.DataFrame):
+    total = 0
+    for i in range(100_000_000):
+        if i * reviews.height > 50:
+            break
+        total += i
+    return {'short': pl.DataFrame({'total': [total]})}
+";
+
+#[test]
+fn the_first_run_replaces_the_guess() {
+    let demo = demo(100, &[("short", SHORT)]);
+    let text = preflight(&demo, true);
+    assert!(
+        row(&text, "short").starts_with("short python medium 100 1 ~"),
+        "{text}"
+    );
+    let ended = cakrawala(&demo, &["run"], "", true);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    let said = "\n  ! short  The guess was medium, ~";
+    assert!(ended.errors.contains(said), "{}", ended.errors);
+    let said = ". It was light, ";
+    assert!(ended.errors.contains(said), "{}", ended.errors);
+    let said = ". From now on the measured weight counts.\n";
+    assert!(ended.errors.contains(said), "{}", ended.errors);
+
+    let text = preflight(&demo, true);
+    let short = row(&text, "short");
+    assert!(short.contains(" light 100 1 "), "{text}");
+    assert!(short.contains(" learned ~"), "{text}");
+    assert!(short.ends_with("[O(1)] learned"), "{text}");
+    let legend = "\n  learned: measured when it last ran on this computer. Its growth is read from its code.\n";
+    assert!(text.contains(legend), "{text}");
+}

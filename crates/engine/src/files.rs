@@ -264,7 +264,7 @@ impl io::Read for Heard<'_> {
     }
 }
 
-fn is_visible_file(name: &str) -> bool {
+pub(crate) fn is_visible_file(name: &str) -> bool {
     !name.ends_with('/') && !name.split('/').any(|part| part.starts_with('.'))
 }
 

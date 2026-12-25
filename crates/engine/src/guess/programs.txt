@@ -1,0 +1,3055 @@
+### forecast | daily=table | O(n)
+import polars as pl
+
+def run(daily: pl.DataFrame, days: int = 7) -> pl.DataFrame:
+    mean = daily.group_by("product").agg(pl.col("cups").mean())
+    return mean.with_columns(pl.lit(days).alias("days"))
+
+### plain_loop | rows=table | O(n)
+def run(rows):
+    import polars as pl
+    total = 0
+    for row in rows.iter_rows(named=True):
+        total += row["x"]
+    return pl.DataFrame({"total": [total]})
+
+### nested | reviews=table | O(n²)
+import polars as pl
+
+def run(reviews):
+    rows = reviews.to_dicts()
+    pairs = []
+    for a in rows:
+        for b in rows:
+            if a["id"] < b["id"] and a["text"] == b["text"]:
+                pairs.append((a["id"], b["id"]))
+    return pl.DataFrame(pairs, schema=["a", "b"], orient="row")
+
+### nested_range | t=table | O(n²)
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    n = len(t)
+    out = []
+    for i in range(n):
+        for j in range(i, n):
+            out.append(abs(t["x"].values[i] - t["x"].values[j]))
+    return pd.DataFrame({"d": out[:10]})
+
+### inner_constant | t=table | O(n)
+def run(t):
+    import polars as pl
+    out = []
+    for x in t["x"]:
+        for k in range(10):
+            out.append(x * k)
+    return pl.DataFrame({"x": out})
+
+### helper_nested | t=table | O(n²)
+def closest(x, others):
+    best = None
+    for other in others:
+        if best is None or abs(other - x) < abs(best - x):
+            best = other
+    return best
+
+def run(t):
+    import polars as pl
+    xs = t["x"].to_list()
+    return pl.DataFrame({"x": [closest(x, xs) for x in xs]})
+
+### member_list | t=table | O(n²)
+def run(t):
+    import polars as pl
+    wanted = t["id"].to_list()
+    hits = 0
+    for x in range(len(wanted)):
+        if x in wanted:
+            hits += 1
+    return pl.DataFrame({"hits": [hits]})
+
+### member_set | t=table | O(n)
+def run(t):
+    import polars as pl
+    wanted = set(t["id"].to_list())
+    hits = sum(1 for x in t["id"] if x in wanted)
+    return pl.DataFrame({"hits": [hits]})
+
+### sorting | t=table | O(n log n)
+def run(t):
+    import polars as pl
+    return pl.DataFrame({"x": sorted(t["x"].to_list(), key=lambda x: -x)})
+
+### sort_in_loop | t=table | not known
+def run(t):
+    import polars as pl
+    groups = {}
+    for row in t.iter_rows(named=True):
+        groups.setdefault(row["k"], []).append(row["x"])
+    out = []
+    for k in groups:
+        for other in groups:
+            if k != other:
+                out.append((k, other))
+    return pl.DataFrame(out)
+
+### groups_dict | t=table | O(n)
+def run(t):
+    import polars as pl
+    groups = {}
+    for row in t.iter_rows(named=True):
+        if row["k"] not in groups:
+            groups[row["k"]] = []
+        groups[row["k"]].append(row["x"])
+    out = [{"k": k, "mean": sum(v) / len(v)} for k, v in groups.items()]
+    return pl.DataFrame(out)
+
+### groups_default | t=table | O(n)
+from collections import defaultdict
+
+def run(t):
+    import polars as pl
+    groups = defaultdict(list)
+    for k, x in zip(t["k"], t["x"]):
+        groups[k].append(x)
+    best = {k: max(v) for k, v in groups.items()}
+    return pl.DataFrame({"k": list(best.keys()), "x": list(best.values())})
+
+### groups_pairs | t=table | not known
+from collections import defaultdict
+
+def run(t):
+    import polars as pl
+    groups = defaultdict(list)
+    for row in t.to_dicts():
+        groups[row["k"]].append(row)
+    pairs = 0
+    for members in groups.values():
+        for a in members:
+            for b in members:
+                if a["x"] < b["x"]:
+                    pairs += 1
+    return pl.DataFrame({"pairs": [pairs]})
+
+### unknown_call | t=table | not known
+import mystery
+
+def run(t):
+    return mystery.fit(t)
+
+### unknown_small | t=table | O(n)
+import mystery
+
+def run(t):
+    import polars as pl
+    key = mystery.token()
+    return t.with_columns(pl.lit(str(key)).alias("key"))
+
+### while_counter | t=table | O(n)
+def run(t):
+    import polars as pl
+    xs = t["x"].to_list()
+    i = 0
+    total = 0
+    while i < len(xs):
+        total += xs[i]
+        i += 1
+    return pl.DataFrame({"x": [total]})
+
+### while_unknown | t=table | not known
+def run(t):
+    import polars as pl
+    x = t["x"][0]
+    n = 0
+    while x != 1:
+        x = x // 2 if x % 2 == 0 else 3 * x + 1
+        n += 1
+    return pl.DataFrame({"n": [n]})
+
+### fibonacci | t=table | not known
+def fib(n):
+    return n if n < 2 else fib(n - 1) + fib(n - 2)
+
+def run(t):
+    import polars as pl
+    return pl.DataFrame({"x": [fib(x) for x in t["x"]]})
+
+### quicksort | t=table | not known
+def quick(xs):
+    if not xs:
+        return []
+    first, rest = xs[0], xs[1:]
+    return quick([x for x in rest if x < first]) + [first] + quick([x for x in rest if x >= first])
+
+def run(t):
+    import polars as pl
+    return pl.DataFrame({"x": quick(t["x"].to_list())})
+
+### binary_search | a=table, b=table | O(n log n)
+def find(xs, x):
+    low, high = 0, len(xs)
+    while low < high:
+        mid = (low + high) // 2
+        if xs[mid] < x:
+            low = mid + 1
+        else:
+            high = mid
+    return low
+
+def run(a, b):
+    import polars as pl
+    xs = sorted(b["x"].to_list())
+    return pl.DataFrame({"at": [find(xs, x) for x in a["x"]]})
+
+### pandas_groupby_apply | t=table | O(n)
+import pandas as pd
+
+def spread(g):
+    return g["x"].max() - g["x"].min()
+
+def run(t: pd.DataFrame):
+    return t.groupby("k").apply(spread).reset_index(name="spread")
+
+### pandas_merge | a=table, b=table | O(n)
+import pandas as pd
+
+def run(a: pd.DataFrame, b: pd.DataFrame):
+    m = a.merge(b, on="id", how="left")
+    m["y"] = m["y"].fillna(0)
+    return m[m["y"] > 3].drop(columns=["y"])
+
+### pandas_cross | a=table, b=table | O(n²)
+import pandas as pd
+
+def run(a: pd.DataFrame, b: pd.DataFrame):
+    m = a.merge(b, how="cross")
+    return m.nsmallest(5, "x")
+
+### loc_append | t=table | O(n²)
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    out = pd.DataFrame(columns=["x"])
+    for x in t["x"]:
+        out.loc[len(out)] = [x * 2]
+    return out
+
+### same_filter | t=table | O(n²)
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    out = []
+    for i, row in t.iterrows():
+        same = t[t["k"] == row["k"]]
+        out.append(same["x"].mean())
+    t["mean"] = out
+    return t
+
+### loop_over_unique | t=table | not known
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    out = []
+    for k in t["k"].unique():
+        out.append(t[t["k"] == k]["x"].mean())
+    return pd.DataFrame({"mean": out})
+
+### loop_over_fixed | t=table | O(n)
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    out = {}
+    for shop in ["north", "south", "west"]:
+        out[shop] = [t[t["shop"] == shop]["x"].mean()]
+    return pd.DataFrame(out)
+
+### numpy_vector | t=table | O(n)
+import numpy as np
+import polars as pl
+
+def run(t):
+    x = t["x"].to_numpy()
+    z = (x - x.mean()) / x.std()
+    keep = np.abs(z) < 3
+    return t.filter(pl.Series(keep))
+
+### numpy_outer | t=table | O(n²)
+import numpy as np
+import polars as pl
+
+def run(t):
+    x = t["x"].to_numpy()
+    d = np.abs(np.subtract.outer(x, x))
+    return pl.DataFrame({"m": d.mean(axis=0)})
+
+### numpy_loop | t=table | O(n²)
+import numpy as np
+import polars as pl
+
+def run(t):
+    x = t["x"].to_numpy()
+    out = np.zeros(len(x))
+    for i in range(len(x)):
+        out[i] = np.abs(x - x[i]).min()
+    return pl.DataFrame({"m": out})
+
+### linear_regression | t=table | O(n)
+from sklearn.linear_model import LinearRegression
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    model = LinearRegression().fit(t[["a", "b"]], t["y"])
+    t["guess"] = model.predict(t[["a", "b"]])
+    return t
+
+### agglomerative | t=table | O(n²)
+from sklearn.cluster import AgglomerativeClustering
+import polars as pl
+
+def run(t):
+    labels = AgglomerativeClustering(n_clusters=4).fit_predict(t.select("a", "b").to_numpy())
+    return t.with_columns(pl.Series("label", labels))
+
+### dbscan | t=table | not known
+from sklearn.cluster import DBSCAN
+import polars as pl
+
+def run(t):
+    labels = DBSCAN(eps=0.3).fit_predict(t.select("a", "b").to_numpy())
+    return t.with_columns(pl.Series("label", labels))
+
+### tfidf | t=table | O(n²)
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.metrics.pairwise import cosine_similarity
+import polars as pl
+
+def run(t):
+    x = TfidfVectorizer().fit_transform(t["text"].to_list())
+    s = cosine_similarity(x)
+    return pl.DataFrame({"m": s.max(axis=1)})
+
+### cdist | a=table, b=table | O(n²)
+from scipy.spatial.distance import cdist
+import polars as pl
+
+def run(a, b):
+    d = cdist(a[["x", "y"]].to_numpy(), b[["x", "y"]].to_numpy())
+    return a.with_columns(pl.Series("nearest", d.argmin(axis=1)))
+
+### kdtree | a=table, b=table | O(n log n)
+from scipy.spatial import cKDTree
+import polars as pl
+
+def run(a, b):
+    tree = cKDTree(b[["x", "y"]].to_numpy())
+    d, i = tree.query(a[["x", "y"]].to_numpy(), k=1)
+    return a.with_columns(pl.Series("d", d), pl.Series("i", i))
+
+### chart | t=table | O(n)
+import matplotlib.pyplot as plt
+
+def run(t, out):
+    fig, ax = plt.subplots()
+    ax.bar(t["name"].to_list(), t["x"].to_list())
+    ax.set_ylabel("x")
+    fig.savefig(out, dpi=150)
+
+### csv_file | raw=file | O(n)
+import csv
+import polars as pl
+
+def run(raw):
+    with open(raw, newline="") as f:
+        rows = [r for r in csv.DictReader(f) if r["ok"] == "1"]
+    return pl.DataFrame(rows)
+
+### json_file | raw=file | O(n)
+import json
+import polars as pl
+
+def run(raw):
+    with open(raw) as f:
+        data = json.load(f)
+    return pl.DataFrame([{"id": one["id"], "n": len(one["tags"])} for one in data["items"]])
+
+### path_read | raw=file | O(n)
+from pathlib import Path
+import polars as pl
+
+def run(raw):
+    lines = Path(raw).read_text().splitlines()
+    return pl.DataFrame({"n": [len(line) for line in lines if line.strip()]})
+
+### folder | logs=folder | O(n)
+from pathlib import Path
+import polars as pl
+
+def run(logs):
+    counts = {}
+    for path in sorted(Path(logs).glob("*.log")):
+        with path.open() as f:
+            counts[path.name] = sum(1 for _ in f)
+    return pl.DataFrame({"file": list(counts), "lines": list(counts.values())})
+
+### eval | t=table | not known
+def run(t):
+    return eval("t.head()")
+
+### patched | t=table | not known
+import polars as pl
+
+pl.DataFrame.head = lambda self: self
+
+def run(t):
+    return t.head()
+
+### shadow_len | t=table | O(n)
+import polars as pl
+
+def len(xs):
+    n = 0
+    for _ in xs:
+        n += 1
+    return n
+
+def run(t):
+    return pl.DataFrame({"n": [len(t["x"])]})
+
+### shadow_assigned | t=table | not known
+import mystery
+import polars as pl
+
+sorted = mystery.sorted
+
+def run(t):
+    return pl.DataFrame({"x": sorted(t["x"])})
+
+### decorated | t=table | not known
+import mystery
+
+@mystery.speedup
+def run(t):
+    return t
+
+### own_decorator | t=table | O(n)
+import functools, time
+
+def timed(f):
+    @functools.wraps(f)
+    def inner(*args, **kwargs):
+        start = time.perf_counter()
+        result = f(*args, **kwargs)
+        print(f.__name__, time.perf_counter() - start)
+        return result
+    return inner
+
+@timed
+def run(t):
+    return t.with_columns(t["x"] * 2)
+
+### class_loop | t=table | O(n)
+class Counter:
+    def __init__(self):
+        self.counts = {}
+
+    def add(self, key):
+        self.counts[key] = self.counts.get(key, 0) + 1
+
+    def table(self):
+        import polars as pl
+        return pl.DataFrame({"k": list(self.counts), "n": list(self.counts.values())})
+
+def run(t):
+    c = Counter()
+    for k in t["k"]:
+        c.add(k)
+    return c.table()
+
+### only_import | t=table | O(1)
+def run(t):
+    import torch
+    import polars as pl
+    return pl.DataFrame({"version": ["1"]})
+
+### setting_loop | t=table | O(n)
+def run(t, repeat: int = 20):
+    import polars as pl
+    xs = t["x"].to_list()
+    for _ in range(repeat):
+        xs = [x * 1.01 for x in xs]
+    return pl.DataFrame({"x": xs})
+
+### number_from_data | t=table | not known
+def run(t):
+    import polars as pl
+    out = []
+    for row in t.iter_rows(named=True):
+        for i in range(row["count"]):
+            out.append(i)
+    return pl.DataFrame({"i": out})
+
+### words | t=table | O(n)
+from collections import Counter
+import polars as pl
+
+def run(t):
+    counter = Counter()
+    for text in t["text"]:
+        for word in text.lower().split():
+            counter[word] += 1
+    rows = counter.most_common(10)
+    return pl.DataFrame(rows, schema=["word", "n"], orient="row")
+
+### list_insert | t=table | O(n²)
+def run(t):
+    import polars as pl
+    out = []
+    for x in t["x"]:
+        out.insert(0, x)
+    return pl.DataFrame({"x": out})
+
+### list_plus | t=table | O(n²)
+def run(t):
+    import polars as pl
+    out = []
+    for x in t["x"]:
+        out = out + [x]
+    return pl.DataFrame({"x": out})
+
+### flush | t=table | O(n)
+def run(t, out):
+    batch = []
+    with open(out, "w") as f:
+        for x in t["x"]:
+            batch.append(str(x))
+            if len(batch) >= 1000:
+                f.write("\n".join(batch))
+                batch = []
+        f.write("\n".join(batch))
+
+### progress | t=table | O(n)
+def run(t):
+    import polars as pl
+    xs = t["x"].to_list()
+    total = 0
+    for i, x in enumerate(xs):
+        total += x
+        if i % 1000 == 0:
+            print(f"{i} of {len(xs)}")
+    return pl.DataFrame({"total": [total]})
+
+### sum_in_loop | t=table | O(n²)
+def run(t):
+    import polars as pl
+    xs = t["x"].to_list()
+    out = []
+    for x in xs:
+        out.append(x / sum(xs))
+    return pl.DataFrame({"x": out})
+
+### first_match | t=table | O(n²)
+def run(t):
+    import polars as pl
+    rows = t.to_dicts()
+    out = []
+    for row in rows:
+        parent = next((r for r in rows if r["id"] == row["parent"]), None)
+        out.append(parent["x"] if parent else 0)
+    return pl.DataFrame({"x": out})
+
+### index_dict | t=table | O(n)
+def run(t):
+    import polars as pl
+    rows = t.to_dicts()
+    by_id = {r["id"]: r for r in rows}
+    out = [by_id[r["parent"]]["x"] if r["parent"] in by_id else 0 for r in rows]
+    return pl.DataFrame({"x": out})
+
+### pool | t=table | O(n)
+from concurrent.futures import ThreadPoolExecutor
+import polars as pl
+
+def work(x):
+    return sum(i * x for i in range(100))
+
+def run(t):
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        out = list(pool.map(work, t["x"].to_list()))
+    return pl.DataFrame({"x": out})
+
+### combinations | t=table | O(n²)
+from itertools import combinations
+import polars as pl
+
+def run(t):
+    n = 0
+    for a, b in combinations(t["x"].to_list(), 2):
+        n += a > b
+    return pl.DataFrame({"n": [n]})
+
+### pivot | t=table | O(n)
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    p = t.pivot_table(index="day", columns="shop", values="x", aggfunc="sum")
+    return p.reset_index()
+
+### map_elements | t=table | O(n)
+import polars as pl
+
+def clean(text: str) -> str:
+    return text.strip().title()
+
+def run(t):
+    return t.with_columns(pl.col("name").map_elements(clean, return_dtype=pl.String))
+
+### heap | t=table | O(n log n)
+import heapq
+import polars as pl
+
+def run(t):
+    heap = []
+    for x in t["x"]:
+        heapq.heappush(heap, x)
+    out = [heapq.heappop(heap) for _ in range(len(heap))]
+    return pl.DataFrame({"x": out})
+
+### top_k_heap | t=table | O(n)
+import heapq
+import polars as pl
+
+def run(t, k: int = 10):
+    return pl.DataFrame({"x": heapq.nlargest(k, t["x"].to_list())})
+
+### match_statement | t=table | O(n)
+import polars as pl
+
+def run(t):
+    out = []
+    for row in t.iter_rows():
+        match row:
+            case (_, "a"):
+                out.append(1)
+            case (x, _) if x > 3:
+                out.append(2)
+            case _:
+                out.append(3)
+    return pl.DataFrame({"x": out})
+
+### star_import | t=table | not known
+from mystery import *
+
+def run(t):
+    return t.sort("x")
+
+### walrus | raw=file | O(n)
+import hashlib
+import polars as pl
+
+def run(raw):
+    h = hashlib.sha256()
+    with open(raw, "rb") as f:
+        while chunk := f.read(8192):
+            h.update(chunk)
+    return pl.DataFrame({"sha": [h.hexdigest()]})
+
+### pagerank | edges=table | O(n)
+import numpy as np
+import polars as pl
+
+def run(edges, rounds: int = 30, d: float = 0.85):
+    src = edges["a"].to_numpy()
+    dst = edges["b"].to_numpy()
+    n = 1000
+    rank = np.full(n, 1 / n)
+    out = np.bincount(src, minlength=n)
+    for _ in range(rounds):
+        new = np.zeros(n)
+        np.add.at(new, dst, rank[src] / out[src])
+        rank = (1 - d) / n + d * new
+    return pl.DataFrame({"rank": rank})
+
+### floyd | t=table | not known
+def run(t):
+    import polars as pl
+    nodes = sorted(set(t["a"]) | set(t["b"]))
+    d = {}
+    for row in t.iter_rows(named=True):
+        d[row["a"], row["b"]] = row["w"]
+    for k in nodes:
+        for i in nodes:
+            for j in nodes:
+                w = d.get((i, k), 1e9) + d.get((k, j), 1e9)
+                if w < d.get((i, j), 1e9):
+                    d[i, j] = w
+    return pl.DataFrame({"n": [len(d)]})
+
+### bubble | t=table | O(n²)
+def run(t):
+    import polars as pl
+    a = list(t["x"])
+    n = len(a)
+    while True:
+        swapped = False
+        for i in range(n - 1):
+            if a[i] > a[i + 1]:
+                a[i], a[i + 1] = a[i + 1], a[i]
+                swapped = True
+        n -= 1
+        if n <= 1:
+            break
+    return pl.DataFrame({"x": a})
+
+### bubble_until | t=table | not known
+def run(t):
+    import polars as pl
+    a = list(t["x"])
+    swapped = True
+    while swapped:
+        swapped = False
+        for i in range(len(a) - 1):
+            if a[i] > a[i + 1]:
+                a[i], a[i + 1] = a[i + 1], a[i]
+                swapped = True
+    return pl.DataFrame({"x": a})
+
+### async_fetch | t=table | not known
+import asyncio
+import aiohttp
+
+async def get(session, url):
+    async with session.get(url) as answer:
+        return await answer.text()
+
+async def everything(urls):
+    async with aiohttp.ClientSession() as session:
+        return await asyncio.gather(*[get(session, u) for u in urls])
+
+def run(t):
+    import polars as pl
+    return pl.DataFrame({"text": asyncio.run(everything(t["url"].to_list()))})
+
+### own_unique_sort | t=table | O(n)
+def run(t):
+    import polars as pl
+    return pl.DataFrame({"x": sorted(set(t["id"].to_list()))}).sort("x")
+
+### enumerate_window | t=table | O(n)
+def run(t):
+    import polars as pl
+    xs = t["x"].to_list()
+    out = []
+    for i, x in enumerate(xs):
+        window = xs[max(0, i - 6): i + 1]
+        out.append(sum(window) / len(window))
+    return pl.DataFrame({"m": out})
+
+### growing_slice | t=table | O(n²)
+def run(t):
+    import polars as pl
+    xs = t["x"].to_list()
+    out = []
+    for i in range(len(xs)):
+        out.append(max(xs[:i + 1]))
+    return pl.DataFrame({"m": out})
+
+### pandas_expanding_loop | t=table | O(n²)
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    means = [t["x"].iloc[:i].mean() for i in range(1, len(t))]
+    return pd.DataFrame({"m": means})
+
+### pandas_rolling | t=table | O(n log n)
+import pandas as pd
+
+def run(t: pd.DataFrame, window: int = 30):
+    t = t.sort_index()
+    t["m"] = t["x"].rolling(window).mean()
+    return t.dropna()
+
+### pandas_np_where | t=table | O(n)
+import numpy as np
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    t["size"] = np.where(t["x"] > 0.5, "big", "small")
+    t["log"] = np.log1p(t.x.clip(lower=0))
+    return t[["size", "log"]].describe(include="all")
+
+### str_accessor | t=table | O(n)
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    names = t["name"].str.strip().str.lower()
+    t["first"] = names.str.split(" ").str[0]
+    return t[t["first"].str.startswith("a")]
+
+### value_counts_loop | t=table | O(n)
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    out = []
+    for name, n in t["shop"].value_counts().head(5).items():
+        out.append({"shop": name, "share": n / len(t)})
+    return pd.DataFrame(out)
+
+### groupby_iter_pandas | t=table | O(n)
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    out = []
+    for shop, part in t.groupby("shop"):
+        best = part.loc[part["x"].idxmax()]
+        out.append({"shop": shop, "x": best["x"], "n": len(part)})
+    return pd.DataFrame(out)
+
+### groupby_agg_dict | t=table | O(n)
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    g = t.groupby(["shop", "day"]).agg({"x": ["sum", "mean"], "y": "max"})
+    g.columns = ["_".join(c) for c in g.columns]
+    return g.reset_index()
+
+### groupby_agg_named | t=table | O(n)
+import numpy as np
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    return (
+        t.assign(total=lambda d: d["x"] * d["y"])
+        .groupby("shop", as_index=False)
+        .agg(total=("total", "sum"), spread=("x", lambda s: np.percentile(s, 90) - s.min()))
+    )
+
+### polars_window | t=table | O(n)
+import polars as pl
+
+def run(t):
+    return t.with_columns(
+        (pl.col("x") / pl.col("x").sum().over("shop")).alias("share"),
+        pl.when(pl.col("x") > 1).then(pl.lit("a")).otherwise(pl.lit("b")).alias("kind"),
+    ).filter(pl.col("share") > 0.1)
+
+### polars_join | a=table, b=table | O(n log n)
+import polars as pl
+
+def run(a, b):
+    out = a.join(b, on="id", how="left").group_by("shop").agg(pl.col("x").sum(), pl.len())
+    return out.join(a.sort("x"), on="shop")
+
+### polars_scan_files | logs=folder | O(n)
+from pathlib import Path
+import polars as pl
+
+def run(logs):
+    parts = [pl.read_csv(p) for p in Path(logs).glob("*.csv")]
+    return pl.concat(parts)
+
+### pandas_chunks | raw=file | O(n)
+import pandas as pd
+
+def run(raw):
+    total = 0
+    for part in pd.read_csv(raw, chunksize=10_000):
+        total += part["x"].sum()
+    return pd.DataFrame({"total": [total]})
+
+### file_lines_strip | raw=file | O(n)
+def run(raw, out):
+    with open(raw) as source, open(out, "w") as target:
+        for line in source:
+            parts = line.rstrip("\n").split(",")
+            target.write(";".join(parts) + "\n")
+
+### readline | raw=file | O(n)
+def run(raw):
+    import polars as pl
+    n = 0
+    f = open(raw)
+    line = f.readline()
+    while line:
+        if "error" in line:
+            n += 1
+        line = f.readline()
+    f.close()
+    return pl.DataFrame({"n": [n]})
+
+### regex_whole | raw=file | O(n)
+import re
+import polars as pl
+
+def run(raw):
+    text = open(raw).read()
+    found = re.findall(r"user=(\w+)", text)
+    return pl.DataFrame({"user": found})
+
+### text_pairs | t=table | O(n²)
+from difflib import SequenceMatcher
+import polars as pl
+
+def run(t):
+    names = t["name"].to_list()
+    close = []
+    for i in range(len(names)):
+        for j in range(i + 1, len(names)):
+            if SequenceMatcher(None, names[i], names[j]).ratio() > 0.9:
+                close.append((names[i], names[j]))
+    return pl.DataFrame(close, schema=["a", "b"], orient="row")
+
+### triple_numpy | t=table | O(n³)
+import numpy as np
+import polars as pl
+
+def run(t):
+    x = t[["x", "y"]].to_numpy()
+    k = np.exp(-((x[:, None] - x[None]) ** 2).sum(-1))
+    w = np.linalg.solve(k + np.eye(len(x)) * 1e-3, t["z"].to_numpy())
+    return pl.DataFrame({"w": w})
+
+### gaussian_process | t=table | O(n³)
+from sklearn.gaussian_process import GaussianProcessRegressor
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    m = GaussianProcessRegressor(optimizer=None)
+    m.fit(t[["x"]].values, t["y"].values)
+    return pd.DataFrame({"p": m.predict(t[["x"]].values)})
+
+### pipeline_sk | t=table | O(n)
+import pandas as pd
+from sklearn.compose import ColumnTransformer
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.model_selection import cross_val_score
+
+def run(t: pd.DataFrame):
+    model = Pipeline([("scale", StandardScaler()), ("model", LogisticRegression(max_iter=200))])
+    scores = cross_val_score(model, t[["x", "y"]], t["label"], cv=5)
+    return pd.DataFrame({"score": scores})
+
+### knn | t=table | not known
+from sklearn.neighbors import KNeighborsClassifier
+
+def run(t):
+    import polars as pl
+    x = t[["x", "y"]].to_numpy()
+    m = KNeighborsClassifier(5).fit(x, t["label"].to_numpy())
+    return pl.DataFrame({"p": m.predict(x)})
+
+### stats_tests | t=table | O(n log n)
+from scipy import stats
+import polars as pl
+
+def run(t):
+    r, p = stats.spearmanr(t["x"].to_numpy(), t["y"].to_numpy())
+    m = stats.pearsonr(t["x"], t["y"])
+    return pl.DataFrame({"r": [r], "p": [p], "m": [m[0]]})
+
+### linkage | t=table | O(n²)
+from scipy.cluster.hierarchy import linkage, fcluster
+import polars as pl
+
+def run(t):
+    z = linkage(t[["x", "y"]].to_numpy(), method="ward")
+    return t.with_columns(pl.Series("c", fcluster(z, 5, "maxclust")))
+
+### seaborn_box | t=table | O(n)
+import seaborn as sns
+import matplotlib.pyplot as plt
+
+def run(t, out):
+    sns.set_theme()
+    ax = sns.boxplot(data=t.to_pandas(), x="shop", y="x")
+    ax.figure.savefig(out)
+
+### subplots_grid | t=table | O(n)
+import matplotlib.pyplot as plt
+
+def run(t, out):
+    fig, axes = plt.subplots(2, 2)
+    for ax, name in zip(axes.flat, ["x", "y", "z", "w"]):
+        ax.hist(t[name].to_numpy(), bins=30)
+        ax.set_title(name)
+    plt.savefig(out)
+
+### list_pop_zero | t=table | O(n²)
+def run(t):
+    import polars as pl
+    queue = t["x"].to_list()
+    total = 0
+    while queue:
+        total += queue.pop(0)
+    return pl.DataFrame({"t": [total]})
+
+### list_pop_end | t=table | O(n)
+def run(t):
+    import polars as pl
+    stack = t["x"].to_list()
+    total = 0
+    while len(stack) > 0:
+        total += stack.pop()
+    return pl.DataFrame({"t": [total]})
+
+### tuple_grow | t=table | O(n²)
+def run(t):
+    import polars as pl
+    done = ()
+    for x in t["x"]:
+        done += (x,)
+    return pl.DataFrame({"x": list(done)})
+
+### np_append | t=table | O(n²)
+import numpy as np
+import polars as pl
+
+def run(t):
+    a = np.array([])
+    for x in t["x"]:
+        a = np.append(a, x)
+    return pl.DataFrame({"x": a})
+
+### count_in_loop | t=table | O(n²)
+def run(t):
+    import polars as pl
+    xs = t["name"].to_list()
+    return pl.DataFrame({"n": [xs.count(x) for x in xs]})
+
+### index_in_loop | t=table | O(n²)
+def run(t):
+    import polars as pl
+    ids = t["id"].to_list()
+    return pl.DataFrame({"n": [ids.index(p) for p in t["parent"].to_list()]})
+
+### dict_of_sets | t=table | O(n)
+from collections import defaultdict
+import polars as pl
+
+def run(t):
+    who = defaultdict(set)
+    for user, item in t.select("user", "item").iter_rows():
+        who[item].add(user)
+    return pl.DataFrame({"item": list(who), "users": [len(s) for s in who.values()]})
+
+### nested_lists | t=table | O(n)
+import polars as pl
+
+def run(t, buckets: int = 10):
+    parts = [[] for _ in range(buckets)]
+    for i, x in enumerate(t["x"]):
+        parts[i % buckets].append(x)
+    return pl.DataFrame({"m": [max(p) for p in parts if p]})
+
+### reduce_frames | a=table, b=table, c=table | O(n)
+from functools import reduce
+import pandas as pd
+
+def run(a: pd.DataFrame, b: pd.DataFrame, c: pd.DataFrame):
+    return reduce(lambda x, y: x.merge(y, on="id"), [a, b, c])
+
+### itertools_groupby | t=table | O(n log n)
+from itertools import groupby
+from operator import itemgetter
+import polars as pl
+
+def run(t):
+    rows = sorted(t.to_dicts(), key=itemgetter("shop"))
+    out = [{"shop": k, "n": len(list(g))} for k, g in groupby(rows, key=itemgetter("shop"))]
+    return pl.DataFrame(out)
+
+### early_exit | t=table | O(n)
+def run(t):
+    import polars as pl
+    for row in t.iter_rows(named=True):
+        if row["x"] < 0:
+            raise ValueError(f"negative: {row}")
+    return t
+
+### return_in_loop | t=table | O(n)
+def run(t):
+    import polars as pl
+    xs = t["x"].to_list()
+    for a in xs:
+        for b in xs:
+            return pl.DataFrame({"x": [a + b]})
+    return pl.DataFrame({"x": [0]})
+
+### break_at_limit | t=table | O(n)
+def run(t):
+    import polars as pl
+    out = []
+    xs = t["x"].to_list()
+    for a in xs:
+        for i, b in enumerate(xs):
+            if i >= 5:
+                break
+            out.append(a * b)
+    return pl.DataFrame({"x": out})
+
+### lambda_map | t=table | O(n)
+def run(t):
+    import polars as pl
+    xs = map(lambda x: x * 2, filter(lambda x: x > 0, t["x"]))
+    return pl.DataFrame({"x": list(xs)})
+
+### partial_apply | t=table | O(n)
+from functools import partial
+import polars as pl
+
+def scale(x, by):
+    return x * by
+
+def run(t, by: float = 2.0):
+    f = partial(scale, by=by)
+    return pl.DataFrame({"x": [f(x) for x in t["x"].to_list()]})
+
+### recursion_tree | t=table | not known
+def depth(node, children):
+    return 1 + max([depth(c, children) for c in children.get(node, [])], default=0)
+
+def run(t):
+    import polars as pl
+    children = {}
+    for r in t.iter_rows(named=True):
+        children.setdefault(r["parent"], []).append(r["id"])
+    return pl.DataFrame({"d": [depth(0, children)]})
+
+### while_true_page | t=table | O(n)
+def run(t, size: int = 100):
+    import polars as pl
+    offset = 0
+    out = []
+    while True:
+        part = t.slice(offset, size)
+        if part.height == 0:
+            break
+        out.append(part["x"].sum())
+        offset += size
+    return pl.DataFrame({"s": out})
+
+### while_offset | t=table | O(n)
+def run(t, size: int = 100):
+    import polars as pl
+    offset = 0
+    out = []
+    while offset < len(t):
+        out.append(t.slice(offset, size)["x"].sum())
+        offset += size
+    return pl.DataFrame({"s": out})
+
+### halving | t=table | O(n) | not told
+def run(t):
+    import polars as pl
+    xs = t["x"].to_list()
+    while len(xs) > 1:
+        xs = [a + b for a, b in zip(xs[::2], xs[1::2])]
+    return pl.DataFrame({"x": xs})
+
+### pow_mod | t=table | O(n)
+def run(t):
+    import polars as pl
+    out = []
+    for x in t["x"]:
+        n, steps = 1000, 0
+        while n > 0:
+            n //= 2
+            steps += 1
+        out.append(steps * x)
+    return pl.DataFrame({"x": out})
+
+### sum_of_len | t=table | O(n)
+def run(t):
+    import polars as pl
+    words = [text.split() for text in t["text"].to_list()]
+    flat = [w for ws in words for w in ws]
+    return pl.DataFrame({"n": [len(flat)], "u": [len(set(flat))]})
+
+### deep_copy | t=table | O(n²)
+import copy
+
+def run(t):
+    import polars as pl
+    state = {"seen": []}
+    history = []
+    for x in t["x"]:
+        state["seen"].append(x)
+        history.append(copy.deepcopy(state))
+    return pl.DataFrame({"n": [len(h["seen"]) for h in history]})
+
+### dataframe_from_records | t=table | O(n)
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    rows = []
+    for r in t.itertuples():
+        rows.append({"id": r.id, "x": r.x ** 2})
+    return pd.DataFrame.from_records(rows)
+
+### polars_rows_by_index | t=table | O(n)
+def run(t):
+    import polars as pl
+    total = 0
+    for i in range(t.height):
+        total += t["x"][i] * t.item(i, "y")
+    return pl.DataFrame({"t": [total]})
+
+### monkey | t=table | not known
+import builtins
+import polars as pl
+
+builtins.len = lambda x: 1
+
+def run(t):
+    return pl.DataFrame({"n": [len(t)]})
+
+### global_state | t=table | O(n)
+import polars as pl
+
+total = 0
+
+def add(x):
+    global total
+    total += x
+
+def run(t):
+    for x in t["x"].to_list():
+        add(x)
+    return pl.DataFrame({"t": [total]})
+
+### type_checking | t=table | O(n)
+from __future__ import annotations
+from typing import TYPE_CHECKING, Iterable
+if TYPE_CHECKING:
+    import polars as pl
+
+def total(xs: Iterable[float]) -> float:
+    return sum(xs)
+
+def run(t: "pl.DataFrame") -> "pl.DataFrame":
+    import polars as pl
+    return pl.DataFrame({"t": [total(t["x"])]})
+
+### main_guard | t=table | O(n)
+import polars as pl
+import sys
+
+def run(t):
+    return t.filter(pl.col("x") > 0)
+
+if __name__ == "__main__":
+    eval(sys.argv[1])
+
+### logging | t=table | O(n)
+import logging
+import polars as pl
+
+log = logging.getLogger(__name__)
+
+def run(t):
+    log.info("rows: %d", len(t))
+    out = t.drop_nulls().unique(subset=["id"], keep="last")
+    log.info("left: %s", out.shape)
+    return out
+
+### tqdm_loop | t=table | O(n)
+from tqdm import tqdm
+import polars as pl
+
+def run(t):
+    out = []
+    for row in tqdm(t.iter_rows(named=True), total=len(t)):
+        out.append(row["x"] + 1)
+    return pl.DataFrame({"x": out})
+
+### random_sample | t=table | O(n)
+import random
+import polars as pl
+
+def run(t, k: int = 100, times: int = 50):
+    xs = t["x"].to_list()
+    means = []
+    for _ in range(times):
+        s = random.sample(xs, k)
+        means.append(sum(s) / k)
+    return pl.DataFrame({"m": means})
+
+### bootstrap | t=table | O(n)
+import numpy as np
+import polars as pl
+
+def run(t, times: int = 200):
+    rng = np.random.default_rng(1)
+    x = t["x"].to_numpy()
+    m = [rng.choice(x, size=len(x), replace=True).mean() for _ in range(times)]
+    low, high = np.percentile(m, [2.5, 97.5])
+    return pl.DataFrame({"low": [low], "high": [high]})
+
+### matrix_features | t=table | O(n)
+import numpy as np
+import polars as pl
+
+def run(t):
+    x = np.column_stack([np.ones(len(t)), t["x"].to_numpy(), t["y"].to_numpy()])
+    y = t["z"].to_numpy()
+    w = np.linalg.inv(x.T @ x) @ (x.T @ y)
+    return pl.DataFrame({"w": w})
+
+### svd_full | t=table | O(n²)
+import numpy as np
+import polars as pl
+
+def run(t):
+    u, s, v = np.linalg.svd(t[["x", "y"]].to_numpy())
+    return pl.DataFrame({"s": s})
+
+### prefix_dict_get | t=table | O(n)
+def run(t):
+    import polars as pl
+    seen = {}
+    pairs = 0
+    for x in t["x"].to_list():
+        pairs += seen.get(10 - x, 0)
+        seen[x] = seen.get(x, 0) + 1
+    return pl.DataFrame({"pairs": [pairs]})
+
+### queue_grows | t=table | not known
+def run(t):
+    import polars as pl
+    todo = t["x"].to_list()
+    done = 0
+    while todo:
+        x = todo.pop()
+        done += 1
+        if x > 10:
+            todo.append(x // 2)
+            todo.append(x // 3)
+    return pl.DataFrame({"n": [done]})
+
+### loop_that_feeds_itself | t=table | not known
+def run(t):
+    import polars as pl
+    xs = t["x"].to_list()
+    for x in xs:
+        if x % 2 == 0:
+            xs.append(x // 2)
+    return pl.DataFrame({"x": xs})
+
+### own_iterator | t=table | not known
+class Pairs:
+    def __init__(self, xs):
+        self.xs = xs
+    def __iter__(self):
+        for a in self.xs:
+            for b in self.xs:
+                yield a, b
+
+def run(t):
+    import polars as pl
+    return pl.DataFrame({"n": [sum(1 for _ in Pairs(t["x"].to_list()))]})
+
+### closure_scan | t=table | O(n²)
+import polars as pl
+
+def run(t):
+    def older(age):
+        return t.filter(pl.col("age") > age).height
+    return t.with_columns(pl.col("age").map_elements(older, return_dtype=pl.Int64).alias("older"))
+
+### apply_scan | t=table | O(n²)
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    t["n"] = t.apply(lambda row: (t["x"] < row["x"]).sum(), axis=1)
+    return t
+
+### key_scan | t=table | O(n²)
+def run(t):
+    import polars as pl
+    xs = t["name"].to_list()
+    return pl.DataFrame({"x": [max(xs, key=xs.count)]})
+
+### property_scan | t=table | O(n²)
+class Basket:
+    def __init__(self):
+        self.items = []
+    @property
+    def total(self):
+        return sum(i["x"] for i in self.items)
+
+def run(t):
+    import polars as pl
+    b = Basket()
+    out = []
+    for row in t.iter_rows(named=True):
+        b.items.append(row)
+        out.append(b.total)
+    return pl.DataFrame({"x": out})
+
+### mutual | t=table | not known
+def even(n):
+    return True if n == 0 else odd(n - 1)
+
+def odd(n):
+    return False if n == 0 else even(n - 1)
+
+def run(t):
+    import polars as pl
+    return pl.DataFrame({"e": [even(len(t))]})
+
+### text_search | t=table | O(n²)
+def run(t):
+    import polars as pl
+    everything = " ".join(t["text"].to_list())
+    return pl.DataFrame({"n": [name in everything for name in t["name"]]})
+
+### self_merge | t=table | not known
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    return t.merge(t, on="shop").query("id_x < id_y")
+
+### group_scan_all | t=table | not known
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    def share(part):
+        return part["x"].sum() / t["x"].sum()
+    return t.groupby("shop").apply(share).reset_index(name="share")
+
+### maybe_step | t=table | not known
+def run(t):
+    import polars as pl
+    xs = t["x"].to_list()
+    i = 0
+    n = 0
+    while i < len(xs):
+        n += 1
+        if xs[i] > 0:
+            i += 1
+        else:
+            xs[i] += 1
+    return pl.DataFrame({"n": [n]})
+
+### zeros_square | t=table | O(n²)
+def run(t):
+    import polars as pl
+    n = len(t)
+    best = [[0] * n for _ in range(n)]
+    return pl.DataFrame({"n": [len(best)]})
+
+### np_square | t=table | O(n²)
+import numpy as np
+
+def run(t, out):
+    m = np.zeros((len(t), len(t)))
+    m[np.arange(len(t)), np.arange(len(t))] = 1
+    np.save(out, m)
+
+### product_repeat | t=table | O(n³)
+from itertools import product
+
+def run(t):
+    import polars as pl
+    xs = t["x"].to_list()
+    return pl.DataFrame({"n": [sum(1 for a, b, c in product(xs, repeat=3) if a + b == c)]})
+
+### dump_state | t=table | O(n²)
+import json
+
+def run(t, out):
+    done = []
+    for row in t.iter_rows(named=True):
+        done.append(row["id"])
+        with open(out, "w") as f:
+            json.dump(done, f)
+
+### in_values | t=table | O(n²)
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    return pd.DataFrame({"ok": [p in t["id"].values for p in t["parent"]]})
+
+### in_new_list | t=table | O(n²)
+def run(t):
+    import polars as pl
+    n = 0
+    for p in t["parent"]:
+        if p in t["id"].to_list():
+            n += 1
+    return pl.DataFrame({"n": [n]})
+
+### concat_arrays | t=table | O(n²)
+import numpy as np
+
+def run(t):
+    import polars as pl
+    a = np.zeros(1)
+    for x in t["x"]:
+        a = np.concatenate([a, [x]])
+    return pl.DataFrame({"x": a})
+
+### delete_first | t=table | O(n²)
+def run(t):
+    import polars as pl
+    xs = t["x"].to_list()
+    n = 0
+    while xs:
+        n += xs[0]
+        del xs[0]
+    return pl.DataFrame({"n": [n]})
+
+### rest_of_list | t=table | O(n²) | not told
+def run(t):
+    import polars as pl
+    xs = t["x"].to_list()
+    n = 0
+    while xs:
+        n += xs[0]
+        xs = xs[1:]
+    return pl.DataFrame({"n": [n]})
+
+### set_in_loop | t=table | O(n²)
+def run(t):
+    import polars as pl
+    ids = t["id"].to_list()
+    return pl.DataFrame({"n": [sum(1 for p in t["parent"] if p in set(ids))]})
+
+### sort_each_time | t=table | O(n² log n)
+def run(t):
+    import polars as pl
+    xs = t["x"].to_list()
+    out = []
+    for i in range(len(xs)):
+        out.append(sorted(xs)[i])
+    return pl.DataFrame({"x": out})
+
+### insort | t=table | O(n²)
+import bisect
+
+def run(t):
+    import polars as pl
+    xs = []
+    for x in t["x"]:
+        bisect.insort(xs, x)
+    return pl.DataFrame({"x": xs})
+
+### any_nested | a=table, b=table | O(n²)
+def run(a, b):
+    import polars as pl
+    xs, ys = a["x"].to_list(), b["x"].to_list()
+    return pl.DataFrame({"x": [x for x in xs if any(y > x for y in ys)]})
+
+### range_square | t=table | O(n²)
+def run(t):
+    import polars as pl
+    n = len(t)
+    s = 0
+    for i in range(n ** 2):
+        s += i
+    return pl.DataFrame({"s": [s]})
+
+### range_steps | t=table | O(n)
+def run(t):
+    import polars as pl
+    n = len(t)
+    s = 0
+    for i in range(0, n * n, n):
+        s += i
+    return pl.DataFrame({"s": [s]})
+
+### range_of_max | t=table | not known
+def run(t):
+    import polars as pl
+    return pl.DataFrame({"x": [i for i in range(int(t["x"].max()))]})
+
+### arange_of_max | t=table | not known
+import numpy as np
+
+def run(t):
+    import polars as pl
+    return pl.DataFrame({"x": np.arange(t["x"].max())})
+
+### repeat_text | t=table | not known
+def run(t):
+    import polars as pl
+    return pl.DataFrame({"x": ["#" * row["count"] for row in t.iter_rows(named=True)]})
+
+### repeat_list | t=table | not known
+def run(t):
+    import polars as pl
+    out = []
+    for row in t.iter_rows(named=True):
+        out += [row["x"]] * row["count"]
+    return pl.DataFrame({"x": out})
+
+### bogosort | t=table | not known
+import random
+
+def run(t):
+    import polars as pl
+    xs = t["x"].to_list()
+    while xs != sorted(xs):
+        random.shuffle(xs)
+    return pl.DataFrame({"x": xs})
+
+### hidden_eval | t=table | not known
+import builtins
+
+def run(t):
+    f = getattr(builtins, "ev" + "al")
+    return f("t")
+
+### import_by_name | t=table | not known
+def run(t):
+    return __import__("mystery").work(t)
+
+### globals_len | t=table | not known
+import polars as pl
+
+globals()["len"] = lambda x: 1
+
+def run(t):
+    return pl.DataFrame({"n": [len(t)]})
+
+### patched_from | t=table | not known
+from polars import DataFrame
+
+def slow(self, *args):
+    return self
+
+DataFrame.sort = slow
+
+def run(t):
+    return t.sort("x")
+
+### setattr_patch | t=table | not known
+import polars as pl
+
+setattr(pl.DataFrame, "sort", lambda self, by: self)
+
+def run(t):
+    return t.sort("x")
+
+### dispatch | t=table | O(n²)
+import polars as pl
+
+def plain(xs):
+    return sum(xs)
+
+def pairs(xs):
+    return sum(a * b for a in xs for b in xs)
+
+WAYS = {"plain": plain, "pairs": pairs}
+
+def run(t, way: str = "pairs"):
+    return pl.DataFrame({"r": [WAYS[way](t["x"].to_list())]})
+
+### dispatch_all | t=table | O(n²)
+import polars as pl
+
+def plain(xs):
+    return sum(xs)
+
+def pairs(xs):
+    return sum(a * b for a in xs for b in xs)
+
+def run(t):
+    out = {}
+    for name, f in {"plain": plain, "pairs": pairs}.items():
+        out[name] = [f(t["x"].to_list())]
+    return pl.DataFrame(out)
+
+### conditional_alias | t=table | O(n)
+import polars as pl
+
+def fast(xs):
+    return max(xs)
+
+def slow(xs):
+    return max(a - b for a in xs for b in xs)
+
+def run(t):
+    f = fast if t.height > 100 else slow
+    return pl.DataFrame({"r": [f(t["x"].to_list())]})
+
+### vectorize_scan | t=table | O(n²)
+import numpy as np
+import polars as pl
+
+def run(t):
+    x = t["x"].to_numpy()
+    f = np.vectorize(lambda v: (x < v).sum())
+    return pl.DataFrame({"r": f(x)})
+
+### alias_lists | t=table | O(n²)
+import polars as pl
+
+def run(t):
+    a = []
+    b = a
+    out = 0
+    for x in t["x"]:
+        a.append(x)
+        out += sum(b)
+    return pl.DataFrame({"r": [out]})
+
+### dict_state | t=table | O(n²)
+import polars as pl
+
+def run(t):
+    state = {"rows": [], "n": 0}
+    for row in t.iter_rows(named=True):
+        state["rows"].append(row)
+        state["n"] = len([r for r in state["rows"] if r["x"] > 0])
+    return pl.DataFrame({"n": [state["n"]]})
+
+### frame_shrinks | t=table | not known
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    n = 0
+    while len(t) > 0:
+        t = t[t["x"] > t["x"].min()]
+        n += 1
+    return pd.DataFrame({"n": [n]})
+
+### tree_stack | t=table | not known
+def run(t):
+    import polars as pl
+    kids = {}
+    for r in t.iter_rows(named=True):
+        kids.setdefault(r["parent"], []).append(r["id"])
+    stack, n = [0], 0
+    while stack:
+        n += 1
+        stack.extend(kids.get(stack.pop(), []))
+    return pl.DataFrame({"n": [n]})
+
+### closest_pairs_break | t=table | O(n²)
+def run(t):
+    import polars as pl
+    rows = t.sort("x").to_dicts()
+    out = []
+    for i, a in enumerate(rows):
+        for b in rows[i + 1:]:
+            if b["x"] - a["x"] > 10:
+                break
+            out.append((a["id"], b["id"]))
+    return pl.DataFrame(out)
+
+### star_args | t=table | O(n²)
+def pairs(first, *rest, scale=1):
+    n = 0
+    for a in first:
+        for b in rest[0]:
+            n += a * b * scale
+    return n
+
+def run(t):
+    import polars as pl
+    both = (t["x"].to_list(), t["y"].to_list())
+    return pl.DataFrame({"n": [pairs(*both, **{"scale": 2})]})
+
+### context_class | t=table | not known
+import mystery
+
+def run(t):
+    with mystery.session(t) as s:
+        return s.result()
+
+### unpack_loop | t=table | O(n)
+def run(t):
+    import polars as pl
+    a, *rest = t["x"].to_list()
+    first, last = rest[0], rest[-1]
+    return pl.DataFrame({"x": [a + first + last]})
+
+### lcs | a=table, b=table | O(n²)
+import polars as pl
+
+def run(a, b):
+    x, y = a["w"].to_list(), b["w"].to_list()
+    table = [[0] * (len(y) + 1) for _ in range(len(x) + 1)]
+    for i in range(1, len(x) + 1):
+        for j in range(1, len(y) + 1):
+            if x[i - 1] == y[j - 1]:
+                table[i][j] = table[i - 1][j - 1] + 1
+            else:
+                table[i][j] = max(table[i - 1][j], table[i][j - 1])
+    return pl.DataFrame({"n": [table[-1][-1]]})
+
+### knapsack | t=table | O(n)
+import polars as pl
+
+def run(t, capacity: int = 1000):
+    best = [0] * (capacity + 1)
+    for weight, value in zip(t["weight"], t["value"]):
+        for c in range(capacity, 9, -1):
+            best[c] = max(best[c], best[c - 10] + value)
+    return pl.DataFrame({"best": [best[-1]]})
+
+### matrix_power_loop | t=table | O(n³)
+import polars as pl
+
+def run(t):
+    n = len(t)
+    a = [[float(i == j) for j in range(n)] for i in range(n)]
+    c = [[0.0] * n for _ in range(n)]
+    for i in range(n):
+        for j in range(n):
+            c[i][j] = sum(a[i][k] * a[k][j] for k in range(n))
+    return pl.DataFrame({"x": [c[0][0]]})
+
+### power_recursion | t=table | O(n)
+def power(x, n):
+    if n == 0:
+        return 1
+    half = power(x, n // 2)
+    return half * half * (x if n % 2 else 1)
+
+def run(t):
+    import polars as pl
+    return pl.DataFrame({"p": [power(2.0, 10)], "m": [sum(t["x"])]})
+
+### max_subarray | t=table | O(n log n)
+def best(xs, low, high):
+    if high - low <= 1:
+        return xs[low]
+    mid = (low + high) // 2
+    left = right = float("-inf")
+    s = 0
+    for i in range(mid - 1, low - 1, -1):
+        s += xs[i]
+        left = max(left, s)
+    s = 0
+    for i in range(mid, high):
+        s += xs[i]
+        right = max(right, s)
+    return max(best(xs, low, mid), best(xs, mid, high), left + right)
+
+def run(t):
+    import polars as pl
+    xs = t["x"].to_list()
+    return pl.DataFrame({"b": [best(xs, 0, len(xs))]})
+
+### karatsuba_like | t=table | O(n²)
+def cross(a, b):
+    if len(a) <= 1:
+        return a[0] * b[0]
+    h = len(a) // 2
+    return cross(a[:h], b[:h]) + cross(a[h:], b[:h]) + cross(a[:h], b[h:]) + cross(a[h:], b[h:])
+
+def run(t):
+    import polars as pl
+    xs = t["x"].to_list()
+    return pl.DataFrame({"c": [cross(xs, xs)]})
+
+### class_method | rows=table | O(n²)
+class Pairs:
+    @classmethod
+    def count(cls, left, right):
+        found = 0
+        for a in left:
+            for b in right:
+                found += a == b
+        return found
+
+
+def run(rows):
+    values = rows["x"].to_list()
+    return {"n": Pairs.count(values, values)}
+
+### slice_makes_it_longer | rows=table | O(n²)
+def run(rows):
+    values = rows["x"].to_list()
+    twice = []
+    twice[len(twice):] = values
+    found = 0
+    for a in twice:
+        for b in twice:
+            found += a < b
+    return {"n": found}
+
+### cap_sample | reviews=table | O(n)
+import polars as pl
+
+LIMIT = 2_000
+
+def run(reviews: pl.DataFrame):
+    if reviews.height > LIMIT:
+        reviews = reviews.sample(LIMIT, seed=1)
+    rows = reviews.to_dicts()
+    best = []
+    for a in rows:
+        for b in rows:
+            if a["x"] == b["x"]:
+                best.append((a["id"], b["id"]))
+    return pl.DataFrame({"n": [len(best)]})
+
+### cap_slice | t=table | O(n)
+import polars as pl
+
+def run(t):
+    xs = t["x"].to_list()[:500]
+    n = 0
+    for a in xs:
+        for b in xs:
+            n += a > b
+    return pl.DataFrame({"n": [n]})
+
+### cap_min | t=table | O(n)
+import polars as pl
+
+def run(t):
+    xs = t["x"].to_list()
+    size = min(len(xs), 500)
+    n = 0
+    for i in range(size):
+        for j in range(size):
+            n += xs[i] > xs[j]
+    return pl.DataFrame({"n": [n]})
+
+### empty_return | t=table | O(n)
+import polars as pl
+
+def run(t: pl.DataFrame):
+    if t.is_empty():
+        return t
+    return t.with_columns((pl.col("x") * 2).alias("y"))
+
+### try_import | t=table | O(n)
+try:
+    import orjson as json
+except ImportError:
+    import json
+import polars as pl
+
+def run(t):
+    out = []
+    for text in t["text"].to_list():
+        try:
+            out.append(len(json.dumps(text)))
+        except ValueError:
+            out.append(0)
+    return pl.DataFrame({"n": out})
+
+### lazy_chain | t=table, u=table | O(n)
+import polars as pl
+
+def run(t: pl.LazyFrame, u: pl.LazyFrame):
+    return (
+        t.filter(pl.col("x") > 10)
+        .join(u, on="id", how="left")
+        .group_by("k")
+        .agg(pl.col("y").sum(), pl.len().alias("n"))
+        .sort("n", descending=True)
+        .collect()
+    )
+
+### pandas_apply_nested | t=table | not known
+import pandas as pd
+
+def pairs(group):
+    n = 0
+    for a in group["x"]:
+        for b in group["x"]:
+            n += a == b
+    return n
+
+def run(t: pd.DataFrame):
+    return t.groupby("k").apply(pairs).reset_index(name="n")
+
+### forest | t=table | O(n log n)
+import pandas as pd
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import accuracy_score
+from sklearn.model_selection import train_test_split
+
+def run(t: pd.DataFrame, trees: int = 50):
+    x = t[["x", "y"]]
+    label = t["label"]
+    a, b, c, d = train_test_split(x, label, test_size=0.2, random_state=0)
+    model = RandomForestClassifier(n_estimators=trees, random_state=0)
+    model.fit(a, c)
+    return pd.DataFrame({"score": [accuracy_score(d, model.predict(b))]})
+
+### kmeans | t=table | O(n)
+import numpy as np
+import polars as pl
+from sklearn.cluster import KMeans
+from sklearn.preprocessing import StandardScaler
+
+def run(t):
+    x = StandardScaler().fit_transform(t.select("x", "y").to_numpy())
+    labels = KMeans(n_clusters=5, n_init=3, random_state=0).fit_predict(x)
+    return t.with_columns(pl.Series("cluster", labels))
+
+### words_counter | t=table | O(n)
+import re
+from collections import Counter
+import polars as pl
+
+WORD = re.compile(r"\w+")
+
+def run(t):
+    counts = Counter()
+    for text in t["text"]:
+        counts.update(WORD.findall(text.lower()))
+    top = counts.most_common(20)
+    return pl.DataFrame(top, schema=["word", "n"], orient="row")
+
+### similar_texts | t=table | O(n²)
+from difflib import SequenceMatcher
+from itertools import combinations
+import polars as pl
+
+def run(t):
+    texts = t["text"].to_list()
+    found = []
+    for a, b in combinations(texts, 2):
+        if SequenceMatcher(None, a, b).ratio() > 0.9:
+            found.append((a, b))
+    return pl.DataFrame({"n": [len(found)]})
+
+### cosine | t=table | O(n²)
+import numpy as np
+import polars as pl
+
+def run(t):
+    x = t.select("x", "y").to_numpy().astype(float)
+    x /= np.linalg.norm(x, axis=1, keepdims=True)
+    sims = x @ x.T
+    np.fill_diagonal(sims, 0)
+    return pl.DataFrame({"best": sims.argmax(axis=1)})
+
+### normal_equation | t=table | O(n)
+import numpy as np
+import polars as pl
+
+def run(t):
+    x = t.select("x", "y").to_numpy()
+    y = t["z"].to_numpy()
+    beta = np.linalg.inv(x.T @ x) @ x.T @ y
+    return pl.DataFrame({"beta": beta})
+
+### window_deque | t=table | O(n)
+from collections import deque
+import polars as pl
+
+def run(t, size: int = 30):
+    window = deque(maxlen=size)
+    out = []
+    for x in t["x"]:
+        window.append(x)
+        out.append(sum(window) / len(window))
+    return t.with_columns(pl.Series("mean", out))
+
+### text_plus | t=table | O(n)
+import polars as pl
+
+def run(t):
+    out = ""
+    for x in t["x"]:
+        out += str(x) + ","
+    return pl.DataFrame({"n": [len(out)]})
+
+### concat_in_loop | t=table | O(n²)
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    out = pd.DataFrame()
+    for _, row in t.iterrows():
+        out = pd.concat([out, row.to_frame().T])
+    return out
+
+### dict_reader | f=file | O(n)
+import csv
+from collections import defaultdict
+import polars as pl
+
+def run(f):
+    sums = defaultdict(float)
+    with open(f, newline="") as file:
+        for row in csv.DictReader(file):
+            sums[row["ok"]] += float(row["x"])
+    return pl.DataFrame({"k": list(sums), "v": list(sums.values())})
+
+### write_lines | t=table | O(n)
+def run(t, out):
+    with open(out, "w") as file:
+        for row in t.iter_rows(named=True):
+            print(row["id"], row["x"], sep="\t", file=file)
+
+### records | t=table | O(n log n)
+from dataclasses import dataclass
+import polars as pl
+
+@dataclass
+class Sale:
+    id: int
+    x: float
+
+    def tax(self):
+        return self.x * 0.1
+
+def run(t):
+    sales = [Sale(row["id"], row["x"]) for row in t.iter_rows(named=True)]
+    sales.sort(key=lambda sale: sale.x, reverse=True)
+    return pl.DataFrame({"id": [s.id for s in sales], "tax": [s.tax() for s in sales]})
+
+### generator_chain | t=table | O(n)
+import polars as pl
+
+def clean(rows):
+    for row in rows:
+        if row["x"] is not None:
+            yield {**row, "x": row["x"] * 2}
+
+def number(rows):
+    for i, row in enumerate(rows, start=1):
+        yield {"nr": i, **row}
+
+def run(t):
+    return pl.DataFrame(list(number(clean(t.iter_rows(named=True)))))
+
+### nearest_naive | shops=table, homes=table | O(n²)
+import math
+import polars as pl
+
+def distance(a, b):
+    return math.hypot(a["x"] - b["x"], a["y"] - b["y"])
+
+def run(shops, homes):
+    shops = shops.to_dicts()
+    out = []
+    for home in homes.iter_rows(named=True):
+        best = min(shops, key=lambda shop: distance(shop, home))
+        out.append({"id": home["id"], "shop": best["id"]})
+    return pl.DataFrame(out)
+
+### cumulative_bad | t=table | O(n²)
+import polars as pl
+
+def run(t):
+    xs = t["x"].to_list()
+    return pl.DataFrame({"c": [sum(xs[: i + 1]) for i in range(len(xs))]})
+
+### lookup_filter | t=table, u=table | O(n²)
+import pandas as pd
+
+def run(t: pd.DataFrame, u: pd.DataFrame):
+    names = []
+    for x in t["id"]:
+        names.append(u.loc[u["id"] == x, "x"].iloc[0])
+    return t.assign(name=names)
+
+### isin_ok | t=table, u=table | O(n)
+import pandas as pd
+
+def run(t: pd.DataFrame, u: pd.DataFrame):
+    return t[t["id"].isin(u["id"])]
+
+### resample | t=table | O(n log n)
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    t["date"] = pd.to_datetime(t["date"])
+    t = t.sort_values("date").set_index("date")
+    return t["x"].resample("D").sum().reset_index()
+
+### pivot_corr | t=table | O(n)
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    return t[["x", "y", "z"]].corr().reset_index()
+
+### grid_search | t=table | O(n)
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import GridSearchCV
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    search = GridSearchCV(LogisticRegression(max_iter=100), {"C": [0.1, 1, 10]}, cv=3)
+    search.fit(t[["x", "y"]], t["label"])
+    return pd.DataFrame(search.cv_results_)[["mean_test_score"]]
+
+### svc | t=table | not known
+from sklearn.svm import SVC
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    model = SVC(kernel="rbf")
+    model.fit(t[["x", "y"]], t["label"])
+    return t.assign(guess=model.predict(t[["x", "y"]]))
+
+### choose_by_size | t=table | O(n)
+import polars as pl
+
+def slow(xs):
+    return sum(1 for a in xs for b in xs if a > b)
+
+def fast(xs):
+    return sum(xs)
+
+def run(t):
+    xs = t["x"].to_list()
+    if len(xs) < 1000:
+        n = slow(xs)
+    else:
+        n = fast(xs)
+    return pl.DataFrame({"n": [n]})
+
+### setting_choice | t=table | O(n log n)
+import polars as pl
+
+def run(t, mode: str = "fast"):
+    if mode == "slow":
+        return t.sort("x")
+    return t.sort("x").head(10)
+
+### while_queue | t=table | not known
+from collections import deque
+import polars as pl
+
+def run(t):
+    children = {}
+    for a, b in t.select("parent", "id").iter_rows():
+        children.setdefault(a, []).append(b)
+    seen, queue = set(), deque([0])
+    while queue:
+        node = queue.popleft()
+        if node in seen:
+            continue
+        seen.add(node)
+        queue.extend(children.get(node, []))
+    return pl.DataFrame({"n": [len(seen)]})
+
+### union_find | t=table | not known
+import polars as pl
+
+def find(parent, x):
+    while parent[x] != x:
+        parent[x] = parent[parent[x]]
+        x = parent[x]
+    return x
+
+def run(t):
+    parent = {i: i for i in t["id"]}
+    for a, b in t.select("id", "parent").iter_rows():
+        parent[find(parent, a)] = find(parent, b)
+    return pl.DataFrame({"n": [len(parent)]})
+
+### processes | t=table | O(n)
+from concurrent.futures import ProcessPoolExecutor
+import polars as pl
+
+def work(x):
+    return sum(i * x for i in range(100))
+
+def run(t):
+    with ProcessPoolExecutor(max_workers=4) as pool:
+        out = list(pool.map(work, t["x"].to_list(), chunksize=1000))
+    return t.with_columns(pl.Series("out", out))
+
+### two_charts | t=table | O(n)
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+
+def run(t, picture):
+    fig, (left, right) = plt.subplots(1, 2, figsize=(10, 4))
+    left.scatter(t["x"], t["y"], s=4)
+    left.set_xlabel("x")
+    right.hist(t["x"], bins=30)
+    fig.tight_layout()
+    fig.savefig(picture, dpi=120)
+    plt.close(fig)
+
+### chart_per_group | t=table | O(n)
+import matplotlib.pyplot as plt
+
+def run(t, picture):
+    fig, ax = plt.subplots()
+    for name, group in t.group_by("k"):
+        ax.plot(group["x"], group["y"], label=str(name[0]))
+    ax.legend()
+    fig.savefig(picture)
+
+### isolation | t=table | O(n)
+from sklearn.ensemble import IsolationForest
+import polars as pl
+
+def run(t):
+    model = IsolationForest(n_estimators=100, random_state=0)
+    score = model.fit(t.select("x", "y").to_numpy()).score_samples(t.select("x", "y").to_numpy())
+    return t.with_columns(pl.Series("score", score))
+
+### fft | t=table | O(n log n)
+import numpy as np
+import polars as pl
+
+def run(t):
+    power = np.abs(np.fft.rfft(t["x"].to_numpy())) ** 2
+    return pl.DataFrame({"power": power})
+
+### curve_fit | t=table | O(n)
+import numpy as np
+import polars as pl
+from scipy.optimize import curve_fit
+
+def model(x, a, b):
+    return a * x + b
+
+def run(t):
+    best, _ = curve_fit(model, t["x"].to_numpy(), t["y"].to_numpy())
+    return pl.DataFrame({"best": best})
+
+### monte_carlo | t=table | O(n)
+import numpy as np
+import polars as pl
+
+def run(t, runs: int = 1000):
+    rng = np.random.default_rng(0)
+    mean, std = t["x"].mean(), t["x"].std()
+    totals = [rng.normal(mean, std, 365).sum() for _ in range(runs)]
+    return pl.DataFrame({"total": totals})
+
+### sqlite | t=table | not known
+import sqlite3
+import polars as pl
+
+def run(t):
+    db = sqlite3.connect(":memory:")
+    db.execute("create table t (id, x)")
+    db.executemany("insert into t values (?, ?)", t.select("id", "x").rows())
+    rows = db.execute("select a.id, b.id from t a, t b").fetchall()
+    return pl.DataFrame({"n": [len(rows)]})
+
+### numpy_broadcast | t=table | O(n²)
+import numpy as np
+import polars as pl
+
+def run(t):
+    x = t["x"].to_numpy()
+    gaps = np.abs(x[:, None] - x[None, :])
+    return pl.DataFrame({"m": gaps.min(axis=1)})
+
+### argsort_topk | t=table | O(n log n)
+import numpy as np
+
+def run(t):
+    order = np.argsort(-t["x"].to_numpy())
+    return t[order[:10]]
+
+### polars_dynamic | t=table | O(n log n)
+import polars as pl
+
+def run(t: pl.DataFrame):
+    return (
+        t.with_columns(pl.col("date").str.to_date())
+        .sort("date")
+        .group_by_dynamic("date", every="1w")
+        .agg(pl.col("x").mean())
+    )
+
+### memo_edit_distance | a=table | O(n)  | not told
+from functools import lru_cache
+import polars as pl
+
+@lru_cache(maxsize=None)
+def fib(n):
+    return n if n < 2 else fib(n - 1) + fib(n - 2)
+
+def run(a):
+    return a.with_columns(pl.lit(fib(30)).alias("f"))
+
+### insert_front | t=table | O(n²)
+def run(t):
+    out = []
+    for x in t["x"]:
+        out = [x] + out
+    return {"n": len(out)}
+
+### nested_comp_dict | t=table | O(n²)
+def run(t):
+    rows = t.to_dicts()
+    near = {a["id"]: [b["id"] for b in rows if abs(a["x"] - b["x"]) < 5] for a in rows}
+    return {"n": len(near)}
+
+### sum_lists | t=table | O(n²)
+def run(t):
+    lists = [[x] for x in t["x"]]
+    return {"n": len(sum(lists, []))}
+
+### max_each | t=table | O(n²)
+def run(t):
+    xs = t["x"].to_list()
+    return {"r": [x / max(xs) for x in xs]}
+
+### max_once | t=table | O(n)
+def run(t):
+    xs = t["x"].to_list()
+    top = max(xs)
+    return {"r": [x / top for x in xs]}
+
+### series_in_loop | t=table | O(n²)
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    out = []
+    for i in range(len(t)):
+        out.append((t["x"] < t["x"].iloc[i]).sum())
+    return t.assign(rank=out)
+
+### shift_loop | t=table | O(n)
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    for lag in range(1, 8):
+        t[f"lag{lag}"] = t["x"].shift(lag)
+    return t.dropna()
+
+### drop_in_loop | t=table | O(n²)
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    for i in t.index:
+        if t.loc[i, "x"] < 0:
+            t = t.drop(i)
+    return t
+
+### list_remove | t=table | O(n²)
+def run(t):
+    xs = t["x"].to_list()
+    for x in list(xs):
+        if x % 2:
+            xs.remove(x)
+    return {"n": len(xs)}
+
+### two_pointers | t=table | O(n log n)
+def run(t):
+    xs = sorted(t["x"].to_list())
+    lo, hi = 0, len(xs) - 1
+    n = 0
+    while lo < hi:
+        if xs[lo] + xs[hi] > 1000:
+            hi -= 1
+        else:
+            n += 1
+            lo += 1
+    return {"n": n}
+
+### merge_sort | t=table | O(n log n)
+def merge(a, b):
+    out = []
+    i = j = 0
+    while i < len(a) and j < len(b):
+        if a[i] <= b[j]:
+            out.append(a[i])
+            i += 1
+        else:
+            out.append(b[j])
+            j += 1
+    return out + a[i:] + b[j:]
+
+def sort(xs):
+    if len(xs) <= 1:
+        return xs
+    mid = len(xs) // 2
+    return merge(sort(xs[:mid]), sort(xs[mid:]))
+
+def run(t):
+    return {"x": sort(t["x"].to_list())}
+
+### permutations | t=table | not known
+from itertools import permutations
+
+def run(t):
+    xs = t["x"].to_list()
+    return {"n": sum(1 for _ in permutations(xs))}
+
+### subsets | t=table | not known
+def run(t):
+    xs = t["x"].to_list()
+    subsets = [[]]
+    for x in xs:
+        subsets += [s + [x] for s in subsets]
+    return {"n": len(subsets)}
+
+### class_state | t=table | O(n²) | not told
+class Store:
+    def __init__(self):
+        self.items = []
+
+    def add(self, x):
+        if x not in self.items:
+            self.items.append(x)
+
+def run(t):
+    store = Store()
+    for x in t["id"]:
+        store.add(x)
+    return {"n": len(store.items)}
+
+### class_set | t=table | O(n)
+class Store:
+    def __init__(self):
+        self.items = set()
+
+    def add(self, x):
+        if x not in self.items:
+            self.items.add(x)
+
+def run(t):
+    store = Store()
+    for x in t["id"]:
+        store.add(x)
+    return {"n": len(store.items)}
+
+### inherit | t=table | O(n)
+class Base:
+    def clean(self, x):
+        return x
+
+    def all(self, xs):
+        return [self.clean(x) for x in xs]
+
+class Double(Base):
+    def clean(self, x):
+        return x * 2
+
+def run(t):
+    return {"x": Double().all(t["x"])}
+
+### inherit_heavy | t=table | O(n²)
+class Base:
+    def __init__(self, xs):
+        self.xs = xs
+
+    def score(self, x):
+        return x
+
+    def all(self):
+        return [self.score(x) for x in self.xs]
+
+class Rank(Base):
+    def score(self, x):
+        return sum(1 for y in self.xs if y < x)
+
+def run(t):
+    return {"x": Rank(t["x"].to_list()).all()}
+
+### keyword_function | t=table | O(n²)
+def scan(x, *, among):
+    return among.count(x)
+
+def run(t):
+    xs = t["x"].to_list()
+    return {"n": [scan(x, among=xs) for x in xs]}
+
+### monkey_builtin | t=table | not known
+import builtins
+
+builtins.len = lambda x: 5
+
+def run(t):
+    return {"n": len(t)}
+
+### star_import_std | t=table | not known
+from math import *
+
+def run(t):
+    return {"n": [sqrt(x) for x in t["x"]]}
+
+### eval_string | t=table | not known
+def run(t):
+    return {"n": eval("[a for a in t['x'] for b in t['x']]")}
+
+### getattr_name | t=table | O(n)
+def run(t, how: str = "sum"):
+    return {"n": getattr(t["x"], how)()}
+
+### frame_loop_cols | t=table | O(n)
+import polars as pl
+
+def run(t):
+    out = {}
+    for name in t.columns:
+        out[name] = [t[name].null_count()]
+    return pl.DataFrame(out)
+
+### group_loop_pandas | t=table | O(n)
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    out = []
+    for k, group in t.groupby("k"):
+        out.append({"k": k, "x": group["x"].sum(), "top": group["x"].max()})
+    return pd.DataFrame(out)
+
+### filter_each_group | t=table | not known
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    out = []
+    for k in t["k"].unique():
+        part = t[t["k"] == k]
+        out.append({"k": k, "x": part["x"].sum()})
+    return pd.DataFrame(out)
+
+### with_lock | t=table | O(n)
+import threading
+from contextlib import contextmanager
+import time
+
+@contextmanager
+def timed(name):
+    start = time.perf_counter()
+    yield
+    print(name, time.perf_counter() - start)
+
+def run(t):
+    with timed("sum"):
+        total = sum(t["x"])
+    return {"n": total}
+
+### json_nested | f=file | O(n)
+import json
+
+def run(f):
+    with open(f) as file:
+        data = json.load(file)
+    return {"id": [item["id"] for item in data["items"] if item.get("tags")]}
+
+### bfs_matrix | t=table | O(n²)
+import numpy as np
+
+def run(t):
+    n = len(t)
+    near = np.zeros((n, n), dtype=bool)
+    for a, b in zip(range(n), t["parent"].to_list()):
+        near[a, b] = True
+    return {"n": near.sum(axis=1)}
+
+### recursion_list | t=table | O(n²) | not told
+def total(xs):
+    if not xs:
+        return 0
+    return xs[0] + total(xs[1:])
+
+def run(t):
+    return {"n": total(t["x"].to_list())}
+
+### str_join | t=table | O(n)
+def run(t):
+    parts = [f"{a}:{b}" for a, b in zip(t["id"], t["x"])]
+    text = ";".join(parts).upper().replace(";", "\n")
+    return {"n": len(text.splitlines())}
+
+### find_in_text | t=table | O(n²)
+def run(t):
+    whole = " ".join(t["name"].to_list())
+    return {"n": [whole.count(name) for name in t["name"]]}
+
+### early_break_n | t=table | O(n)
+def run(t):
+    xs = t["x"].to_list()
+    for i in range(len(xs)):
+        for j in range(i + 1, min(i + 10, len(xs))):
+            if xs[i] == xs[j]:
+                break
+    return {"n": len(xs)}
+
+### zip_longest | a=table, b=table | O(n)
+from itertools import chain, zip_longest
+
+def run(a, b):
+    n = 0
+    for x, y in zip_longest(a["x"], b["x"], fillvalue=0):
+        n += x * y
+    return {"n": n, "m": sum(chain(a["x"], b["x"]))}
+
+### ordered_insert | t=table | O(n²)
+def run(t):
+    out = []
+    for x in t["x"]:
+        i = 0
+        while i < len(out) and out[i] < x:
+            i += 1
+        out.insert(i, x)
+    return {"x": out}
+
+### pandas_query_loop | t=table | O(n²)
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    out = []
+    for row in t.itertuples():
+        out.append(len(t.query("x > @row.x")))
+    return pd.DataFrame({"n": out})
+
+### walrus_read | f=file | O(n)
+import hashlib
+
+def run(f):
+    digest = hashlib.sha256()
+    with open(f, "rb") as file:
+        while chunk := file.read(65536):
+            digest.update(chunk)
+    return {"hash": digest.hexdigest()}
+
+### silent_square | t=table | O(n²)
+def run(t):
+    xs = t["x"].to_list()
+    grid = [[0] * len(xs) for _ in xs]
+    return {"n": len(grid)}
+
+### default_list | t=table | O(n)
+def run(t, seen=[]):
+    for x in t["x"]:
+        seen.append(x)
+    return {"n": len(seen)}
+
+### nonlocal_counter | t=table | O(n)
+def run(t):
+    n = 0
+
+    def add(x):
+        nonlocal n
+        n += x
+
+    for x in t["x"]:
+        add(x)
+    return {"n": n}
+
+### polars_map_rows | t=table | O(n)
+import polars as pl
+
+def run(t: pl.DataFrame):
+    return t.map_rows(lambda row: (row[0], len(str(row[1]))))
+
+### polars_cross | t=table | O(n²)
+import polars as pl
+
+def run(t: pl.DataFrame):
+    return t.join(t, how="cross").filter(pl.col("x") < pl.col("x_right")).select(pl.len())
+
+### rolling_apply | t=table | O(n)
+import pandas as pd
+
+def run(t: pd.DataFrame):
+    t["r"] = t["x"].rolling(20).apply(lambda w: w.max() - w.min(), raw=True)
+    return t
+
+### thread_target | t=table | O(n²)
+import threading
+
+def heavy(xs, out):
+    for a in xs:
+        for b in xs:
+            if a == b:
+                out.append(a)
+
+def run(t):
+    xs = t["x"].to_list()
+    out = []
+    one = threading.Thread(target=heavy, args=(xs, out))
+    one.start()
+    one.join()
+    return len(out)
+
+### atexit_heavy | t=table | not known
+import atexit
+
+def run(t):
+    xs = t["x"].to_list()
+    atexit.register(lambda: sum(1 for a in xs for b in xs))
+    return 1
+
+### modules_patched | t=table | not known
+import sys
+import math
+
+def run(t):
+    sys.modules["math"].sqrt = lambda x: sum(t["x"])
+    for x in t["x"]:
+        math.sqrt(x)
+    return 1
+
+### call_method | t=table | O(n²)
+class Pairs:
+    def __call__(self, xs):
+        return sum(1 for a in xs for b in xs if a < b)
+
+def run(t):
+    return Pairs()(t["x"].to_list())
+
+### eq_heavy | t=table | not known
+class Bag:
+    def __init__(self, xs):
+        self.xs = xs
+    def __len__(self):
+        return sum(1 for a in self.xs for b in self.xs if a < b)
+
+def run(t):
+    return len(Bag(t["x"].to_list()))
+
+### iter_heavy | t=table | not known
+class Pairs:
+    def __init__(self, xs):
+        self.xs = xs
+    def __iter__(self):
+        for a in self.xs:
+            for b in self.xs:
+                yield a, b
+
+def run(t):
+    n = 0
+    for a, b in Pairs(t["x"].to_list()):
+        n += a < b
+    return n
+
+### prop_heavy | t=table | O(n²)
+class Bag:
+    def __init__(self, xs):
+        self.xs = xs
+    @property
+    def pairs(self):
+        return sum(1 for a in self.xs for b in self.xs if a < b)
+
+def run(t):
+    return Bag(t["x"].to_list()).pairs
+
+### add_heavy | t=table | not known
+class Bag:
+    def __init__(self, xs):
+        self.xs = xs
+    def __add__(self, other):
+        return sum(1 for a in self.xs for b in other.xs if a < b)
+
+def run(t):
+    b = Bag(t["x"].to_list())
+    return b + b
+
+### with_heavy | t=table | O(n²)
+class Bag:
+    def __init__(self, xs):
+        self.xs = xs
+    def __enter__(self):
+        return self
+    def __exit__(self, *rest):
+        self.n = sum(1 for a in self.xs for b in self.xs if a < b)
+
+def run(t):
+    with Bag(t["x"].to_list()):
+        pass
+    return 1
+
+### key_heavy | t=table | O(n²)
+def run(t):
+    xs = t["x"].to_list()
+    return sorted(xs, key=lambda a: sum(1 for b in xs if b < a))[0]
+
+### default_heavy | t=table | O(n²)
+from collections import defaultdict
+
+def run(t):
+    xs = t["x"].to_list()
+    d = defaultdict(lambda: sum(xs))
+    for x in range(len(xs)):
+        d[x] += 1
+    return len(d)
+
+### str_heavy | t=table | not known
+class Bag:
+    def __init__(self, xs):
+        self.xs = xs
+    def __str__(self):
+        return str(sum(1 for a in self.xs for b in self.xs if a < b))
+
+def run(t):
+    return f"{Bag(t['x'].to_list())}"
+
+### lt_heavy | t=table | not known
+class One:
+    def __init__(self, x, xs):
+        self.x, self.xs = x, xs
+    def __lt__(self, other):
+        return sum(self.xs) < self.x
+
+def run(t):
+    xs = t["x"].to_list()
+    all = [One(x, xs) for x in xs]
+    all.sort()
+    return 1
+
+### getattr_heavy | t=table | not known
+class Bag:
+    def __init__(self, xs):
+        self.xs = xs
+    def __getattr__(self, name):
+        return sum(1 for a in self.xs for b in self.xs if a < b)
+
+def run(t):
+    return Bag(t["x"].to_list()).anything
+
+### pool_map | t=table | O(n²)
+from concurrent.futures import ThreadPoolExecutor
+
+def run(t):
+    xs = t["x"].to_list()
+    with ThreadPoolExecutor() as pool:
+        return sum(pool.map(lambda a: sum(1 for b in xs if b < a), xs))
+
+### pool_submit | t=table | O(n²)
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+def run(t):
+    xs = t["x"].to_list()
+    def one(a):
+        return sum(1 for b in xs if b < a)
+    with ThreadPoolExecutor() as pool:
+        futures = [pool.submit(one, a) for a in xs]
+        return sum(f.result() for f in as_completed(futures))
+
+### reduce_heavy | t=table | O(n²)
+from functools import reduce
+
+def run(t):
+    xs = t["x"].to_list()
+    return len(reduce(lambda a, b: a + [b], xs, []))
+
+### contextmanager_ok | t=table | O(n)
+import time
+from contextlib import contextmanager
+
+@contextmanager
+def timer(name):
+    began = time.perf_counter()
+    yield
+    print(name, time.perf_counter() - began)
+
+def run(t):
+    with timer("sum"):
+        return sum(t["x"].to_list())
+
+### subclass_list | t=table | not known
+class Slow(list):
+    def append(self, x):
+        self.insert(0, x)
+        self.reverse()
+
+def run(t):
+    out = Slow()
+    for x in t["x"]:
+        out.append(x)
+    return len(out)
+
+### big_int | t=table | not known
+def run(t):
+    n = 1
+    for x in t["x"]:
+        n = n * 3 + int(x)
+    return len(str(n))
+
+### factorial | t=table | not known
+import math
+
+def run(t):
+    return len(str(math.factorial(t.height)))
+### factorial_loop | t=table | not known
+def run(t):
+    total = 1
+    for i in range(1, len(t) + 1):
+        total *= i
+    return str(total)[:3]
+
+### hash_by_hand | t=table | O(n)
+def run(t):
+    h = 7
+    for i, x in enumerate(t["x"]):
+        h = (h * 31 + int(x)) % 1_000_003
+    return h
+
+### probability | t=table | O(n)
+def run(t):
+    p = 1.0
+    for i in range(1, len(t)):
+        p *= (365 - i) / 365
+    return p
+
+### doubling_step | t=table | O(n log n)
+def run(t):
+    xs = t["x"].to_list()
+    step = 1
+    while step < len(xs):
+        for i in range(0, len(xs)):
+            xs[i] = xs[i] + step
+        step *= 2
+    return len(xs)
+
+### smoothing | t=table | O(n)
+def run(t):
+    level = 0.0
+    out = []
+    for x in t["x"]:
+        level = level * 0.9 + x * 0.1
+        out.append(level)
+    return {"mean": sum(out) / len(out)}
+
+### record_text | t=table | O(n)
+class Point:
+    def __init__(self, x):
+        self.x = x
+    def __repr__(self):
+        return f"Point({self.x:.2f})"
+
+def run(t):
+    points = [Point(x) for x in t["x"]]
+    return str(points[0])
+
+### timer_class | t=table | O(n)
+import time
+
+class Timer:
+    def __enter__(self):
+        self.began = time.perf_counter()
+        return self
+    def __exit__(self, kind, error, trace):
+        self.took = time.perf_counter() - self.began
+        print(f"{self.took:.2f} s")
+
+def run(t):
+    with Timer() as timer:
+        total = sum(t["x"].to_list())
+    print(timer.took)
+    return total
+
+### log_factorial | t=table | O(n)
+import math
+
+def run(t):
+    return sum(math.lgamma(x + 1) for x in t["x"])
+
+### comb_small | t=table | O(n)
+import math
+
+def run(t):
+    return sum(math.comb(5, 2) * x for x in t["x"])
+
+### signal_stop | t=table | O(n)
+import math
+import sys
+import logging
+
+logging.basicConfig(level=logging.INFO)
+log = logging.getLogger(__name__)
+
+def run(t):
+    log.info("rows: %d", len(t))
+    try:
+        return t["x"].sum()
+    finally:
+        log.info("done")

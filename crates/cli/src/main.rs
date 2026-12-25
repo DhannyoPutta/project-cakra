@@ -3,6 +3,7 @@ mod ask;
 mod clear;
 mod connect;
 mod diff;
+mod guess;
 mod heavy;
 mod mcp;
 mod preflight;

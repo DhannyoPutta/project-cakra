@@ -215,6 +215,7 @@ fn judge(
         parts,
         open: plan.open,
         learned: None,
+        by_code: None,
     };
 
     let is_whole = plan.fields.len() == columns.len();

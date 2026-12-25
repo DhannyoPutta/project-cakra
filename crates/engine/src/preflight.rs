@@ -8,7 +8,8 @@ use std::sync::atomic::AtomicBool;
 use crate::approval::Approved;
 use crate::choice::Answer;
 use crate::command::Type;
-use crate::complexity::{Amount, Grade, Load, Work, longest_chain};
+use crate::complexity::{Amount, Grade, Growth, Load, Work, longest_chain};
+use crate::guess::{Heavy, Untold};
 use crate::problem::{Problem, line_at};
 use crate::project::{Input, Kind, Node, Project};
 use crate::recipe::{Recipes, format_of, is_remote};
@@ -16,18 +17,24 @@ use crate::run::{Engine, Failure, JobInput, Source, Step};
 use crate::status::Standing;
 use crate::store::Store;
 
+mod coded;
 mod learned;
 mod remote;
 
 pub use learned::Lessons;
 use learned::Past;
-pub(crate) use learned::{weight, work};
+pub use learned::weight;
+pub(crate) use learned::work;
 
 /// Why nobody can say yet how heavy a step is.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Unknown {
-    /// The code of a Python step does not say how much it does.
+    /// Nobody read the code of a Python step, or it says nothing about all runs together.
     Python,
+    /// Its Python code does not tell, with the reason.
+    Untold(Untold),
+    /// Its code tells how the work grows, but nobody knows how much data it gets.
+    Unseen(Growth),
     /// Neither does a program.
     Program,
     /// It was known, and this heavy, until something about the step changed.
@@ -69,8 +76,15 @@ pub struct TooMuch<'a> {
 /// How much every step of a project has to do, from the start.
 pub struct Preflight<'a> {
     project: &'a Project,
-    /// Each step with its work, in run order.
+    /// Each step with its work, in run order. Nothing in it is a guess from Python code, so
+    /// this is what a wallet counts with. See `with_guesses`.
     pub steps: Vec<(&'a str, Result<Work, Unknown>)>,
+    /// What Python code says about its steps, in the place of what is in `steps`.
+    coded: BTreeMap<&'a str, Result<Work, Unknown>>,
+    /// The lines that make a step grow faster than its data.
+    pub heavy: BTreeMap<&'a str, Heavy>,
+    /// The data that goes into Python steps whose weight is not known.
+    pub goes_in: BTreeMap<&'a str, Work>,
     /// The steps that would not start.
     pub too_much: BTreeMap<&'a str, TooMuch<'a>>,
 }
@@ -110,8 +124,10 @@ pub fn look<'a>(
         before,
     };
     let mut pasts: BTreeMap<&str, Past> = BTreeMap::new();
-    // Those that the engine is asked about, and whose they are.
+    // Those that the engine is asked about, and whose they are. Then the tables that go
+    // into programs, by the name of the question.
     let mut asked: Vec<(&str, Step)> = Vec::new();
+    let mut tables: BTreeMap<String, Step> = BTreeMap::new();
     let mut unknown: BTreeMap<&str, Unknown> = BTreeMap::new();
     let (mut remote, too_much) = match approved {
         Some(_) => remote::look(project, stop),
@@ -127,9 +143,16 @@ pub fn look<'a>(
         match ways.collect::<Result<Vec<_>, _>>() {
             Ok(ways) => asked.extend(ways.into_iter().map(|step| (&node.name[..], step))),
             Err(reason) => {
-                let reason = match look.past(node, &unknown, reason) {
+                let is_python = reason == Unknown::Python;
+                let past = look.past(node, &unknown, reason);
+                if is_python {
+                    let inputs = node.inputs.iter();
+                    let questions = inputs.filter_map(|input| look.table(node, input, &unknown));
+                    tables.extend(questions.map(|step| (step.name.clone(), step)));
+                }
+                let reason = match past {
                     Ok((past, questions)) => {
-                        asked.extend(questions.into_iter().map(|step| (&node.name[..], step)));
+                        tables.extend(questions.into_iter().map(|step| (step.name.clone(), step)));
                         pasts.insert(&node.name, past);
                         // Its result is not there for others.
                         Unknown::Program
@@ -141,18 +164,19 @@ pub fn look<'a>(
         }
     }
 
-    let questions: Vec<Step> = asked.iter().map(|(_, step)| step.clone()).collect();
-    let answers = match questions.is_empty() {
+    let questions = asked.iter().map(|(_, step)| step);
+    let questions: Vec<Step> = questions.chain(tables.values()).cloned().collect();
+    let mut answers = match questions.is_empty() {
         true => Vec::new(),
         false => engine.weigh(&questions, stop),
     };
+    let rest = answers.split_off(asked.len().min(answers.len()));
+    let tables = tables.into_keys().zip(rest);
+    let tables: BTreeMap<String, Work> = tables
+        .filter_map(|(name, answer)| Some((name, answer.ok()?)))
+        .collect();
     let mut known: BTreeMap<&str, Work> = BTreeMap::new();
-    let mut tables: BTreeMap<&str, Vec<Result<Work, Failure>>> = BTreeMap::new();
     for ((name, step), answer) in asked.iter().zip(answers) {
-        if pasts.contains_key(name) {
-            tables.entry(name).or_default().push(answer);
-            continue;
-        }
         match answer {
             Ok(work) => {
                 let work = match project.runs_inside(name).is_empty() {
@@ -184,7 +208,6 @@ pub fn look<'a>(
             return (name, work);
         }
         if let Some(past) = pasts.get(name) {
-            let tables = tables.remove(name).unwrap_or_default();
             return (name, Ok(past.judge(&tables)));
         }
         let work = match (unknown.remove(name), known.remove(name)) {
@@ -194,9 +217,18 @@ pub fn look<'a>(
         };
         (name, work)
     });
+    let steps: Vec<_> = steps.collect();
+    let coded::Coded {
+        steps: coded,
+        heavy,
+        goes_in,
+    } = coded::read(&look, &steps, &tables);
     Preflight {
         project,
-        steps: steps.collect(),
+        steps,
+        coded,
+        heavy,
+        goes_in,
         too_much,
     }
 }
@@ -282,6 +314,40 @@ impl Look<'_> {
         }
     }
 
+    /// The question how large a table is that goes into a program. Nothing if it is no
+    /// table, or nobody can say it.
+    fn table(&self, node: &Node, input: &Input, unknown: &BTreeMap<&str, Unknown>) -> Option<Step> {
+        self.project.source(input).1.is_table().then_some(())?;
+        Some(Step {
+            name: question(node, input),
+            sql: "FROM input".to_owned(),
+            inputs: vec![JobInput {
+                name: "input".to_owned(),
+                source: self.source(input, unknown).ok()?,
+            }],
+        })
+    }
+
+    /// Whether anyone may look at a file or folder with data. The project folder is always
+    /// open.
+    fn may_look(&self, input: &Input, location: &str) -> Result<PathBuf, Unknown> {
+        let broken = |error: std::io::Error| Unknown::Broken(error.to_string());
+        let path = self.project.data_folder.join(location);
+        let is_given = self.project.given.contains(&input.node);
+        if !self.is_approved
+            && !is_given
+            && !self
+                .project
+                .scout
+                .outside(&path, &self.project.data_folder)
+                .map_err(broken)?
+                .is_empty()
+        {
+            return Err(Unknown::Outside);
+        }
+        std::path::absolute(path).map_err(broken)
+    }
+
     fn source(&self, input: &Input, unknown: &BTreeMap<&str, Unknown>) -> Result<Source, Unknown> {
         let broken = |error: std::io::Error| Unknown::Broken(error.to_string());
         if let Some(location) = self.project.data_location(input) {
@@ -292,20 +358,7 @@ impl Look<'_> {
                     (true, _) => Ok(Source::Parquet(location.to_owned())),
                 };
             }
-            let path = self.project.data_folder.join(location);
-            let is_given = self.project.given.contains(&input.node);
-            if !self.is_approved
-                && !is_given
-                && !self
-                    .project
-                    .scout
-                    .outside(&path, &self.project.data_folder)
-                    .map_err(broken)?
-                    .is_empty()
-            {
-                return Err(Unknown::Outside);
-            }
-            let path = std::path::absolute(path).map_err(broken)?;
+            let path = self.may_look(input, location)?;
             return Ok(file(&path, &format_of(location)));
         }
         if let Some((path, kind)) = self.saved(input).map_err(broken)? {
@@ -335,11 +388,38 @@ impl Look<'_> {
     }
 }
 
+/// The name of the question about one table. The spaces keep it apart from the names of
+/// steps. A step can read the same table twice, and an input can have several sources.
+fn question(node: &Node, input: &Input) -> String {
+    format!("{} {} {}", node.name, input.name, input.node)
+}
+
 fn file(path: &Path, format: &str) -> Source {
     let path = path.to_string_lossy().into_owned();
     match format {
         "csv" => Source::Csv(path),
         _ => Source::Parquet(path),
+    }
+}
+
+impl<'a> Preflight<'a> {
+    /// The same with what the code of Python steps says. That is for people and agents who
+    /// want to know what comes, and never for what a wallet takes: whoever wrote the code
+    /// could make it look light.
+    #[must_use]
+    pub fn with_guesses(&self) -> Self {
+        let steps = self.steps.iter().map(|(name, work)| {
+            let coded = self.coded.get(name).unwrap_or(work);
+            (*name, coded.clone())
+        });
+        Self {
+            project: self.project,
+            steps: steps.collect(),
+            coded: BTreeMap::new(),
+            heavy: self.heavy.clone(),
+            goes_in: self.goes_in.clone(),
+            too_much: self.too_much.clone(),
+        }
     }
 }
 
@@ -383,8 +463,13 @@ impl Preflight<'_> {
             Some((*name, work))
         });
         let known: Vec<_> = known.collect();
+        let grows = steps.iter().filter_map(|(_, work)| match work {
+            Err(Unknown::Unseen(growth)) => Some(*growth),
+            _ => None,
+        });
         Load {
             unknown: steps.len() - known.len(),
+            grows: grows.collect(),
             known,
             chain: longest_chain(&waits_for),
             external: remote.len() + databases.len(),

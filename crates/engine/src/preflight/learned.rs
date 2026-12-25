@@ -12,7 +12,7 @@ use crate::ledger::{Computer, Ended, Ledger, MadeOf, Measurement};
 use crate::measure::MOST_STARTING;
 use crate::project::{Input, Kind as NodeKind, Node};
 use crate::recipe::{self, Data, Key, Recipe};
-use crate::run::{Failure, JobInput, Step};
+use crate::run::Step;
 
 /// What learned grades come from.
 #[derive(Clone, Copy)]
@@ -61,6 +61,8 @@ struct Today {
     /// How many of the inputs are tables, and whether others are not.
     tables: usize,
     has_others: bool,
+    /// The questions about them, see `question`.
+    asked: Vec<String>,
     /// Which of the tables, in their order, are written out for it as another kind of file.
     written: Vec<bool>,
     /// In a step with `for_each`, only what concerns the files.
@@ -130,7 +132,7 @@ pub(crate) fn work(worked: Duration, per_gb: Duration) -> f64 {
 
 /// How heavy a run of a program turned out, like `Amount::weight`. For a step with
 /// `for_each`, all its files together.
-pub(crate) fn weight(measured: &[Measurement], is_python: bool) -> f64 {
+pub fn weight(measured: &[Measurement], is_python: bool) -> f64 {
     let ran = measured.iter().filter_map(|one| Ran::new(one, is_python));
     let amounts = ran.map(|ran| Amount {
         extra: ran.work,
@@ -235,20 +237,19 @@ impl Past {
             has_others: tables.len() < node.inputs.len(),
             written: tables.iter().map(|input| is_written(input)).collect(),
             files: None,
+            asked: Vec::new(),
         };
-        // One question for each, because a step can read the same table twice. The
-        // space keeps their names apart from those of real steps.
-        let questions = tables.into_iter().filter(|_| is_sure).filter_map(|input| {
-            Some(Step {
-                name: format!("{} {}", node.name, input.name),
-                sql: "FROM input".to_owned(),
-                inputs: vec![JobInput {
-                    name: "input".to_owned(),
-                    source: look.source(input, unknown).ok()?,
-                }],
-            })
-        });
-        let questions = questions.collect();
+        let questions: Vec<Step> = match is_sure {
+            true => tables
+                .into_iter()
+                .filter_map(|input| look.table(node, input, unknown))
+                .collect(),
+            false => Vec::new(),
+        };
+        let today = Today {
+            asked: questions.iter().map(|step| step.name.clone()).collect(),
+            ..today
+        };
         Ok((Self { done, over, today }, questions))
     }
 
@@ -317,6 +318,7 @@ impl Past {
             tables: 0,
             has_others: true,
             written: Vec::new(),
+            asked: Vec::new(),
             files: Some(Files {
                 is_scaled: !new.is_empty(),
                 is_far: new_bytes > 0.0 && is_far,
@@ -330,8 +332,9 @@ impl Past {
     }
 
     /// The work of today. `tables` has the answers of the engine.
-    pub fn judge(&self, tables: &[Result<Work, Failure>]) -> Work {
-        let tables: Vec<&Work> = tables.iter().flatten().collect();
+    pub fn judge(&self, answers: &BTreeMap<String, Work>) -> Work {
+        let asked = self.today.asked.iter();
+        let tables: Vec<&Work> = asked.filter_map(|name| answers.get(name)).collect();
         let is_complete = tables.len() == self.today.tables;
         let rows = tables.iter().fold(0.0, |rows, table| rows + table.rows);
         let times = |ran: &Ran| self.today.times(ran, is_complete.then_some(rows));
@@ -407,6 +410,7 @@ impl Past {
                 true => Learned::Scaled,
                 false => Learned::AsBefore,
             }),
+            by_code: None,
         }
     }
 }
@@ -496,7 +500,7 @@ fn grade_before(
 
 impl Look<'_> {
     /// The size of what an input is kept as, if it is there.
-    fn size(&self, input: &Input, data: &Data) -> Option<f64> {
+    pub(super) fn size(&self, input: &Input, data: &Data) -> Option<f64> {
         let bytes = match self.project.data_location(input) {
             Some(_) => data.found(&input.node).ok()?.look.as_ref()?.bytes(),
             None => {

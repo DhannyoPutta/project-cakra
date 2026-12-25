@@ -21,6 +21,7 @@ use serde_json::{Map as Object, Value, json};
 use super::answer::{Answer, Json, Map, said, text};
 use super::propose;
 use super::results::{self, for_room, no_room, why_not};
+use crate::guess;
 use crate::preflight::{grade, says_nothing};
 use crate::show::{self, number, size};
 use crate::status::{if_changes, if_says, short};
@@ -432,7 +433,7 @@ fn show(
         let node = node.ok_or_else(|| no_step(project, &name))?;
         return Ok(show_one(asking, project, found, node));
     }
-    let load = found.preflight.load();
+    let load = found.guessed.load();
     let steps = project.nodes.iter().filter(|node| !is_data(node));
     let steps = steps.map(|node| {
         let map = Map::new()
@@ -453,22 +454,34 @@ fn show(
 
 /// How heavy a step is and where it stands, or why nobody knows.
 fn about(map: Map, project: &Project, found: &Found<'_>, node: &Node) -> Map {
-    let steps = found.preflight.steps.iter();
+    let steps = found.guessed.steps.iter();
     let work = steps.clone().find(|(name, _)| *name == node.name);
     let map = match work.map(|(_, work)| work) {
         Some(Ok(work)) => {
             let at_least = if work.open.is_some() { "at least " } else { "" };
+            let about = if work.is_guess() { "about " } else { at_least };
             let amount = work.amount();
             map.with("grade", said(format!("{at_least}{}", amount.grade())))
                 .with(
                     "go_through",
-                    said(format!("{at_least}{}", size(amount.weight()))),
+                    said(format!("{about}{}", size(amount.weight()))),
                 )
                 .with("growth", growth(work.growth()))
-                .with_some("why", why_more(found, &node.name, work.open).map(said))
+                .with_some(
+                    "why",
+                    match work.is_guess() {
+                        true => Some(A_GUESS),
+                        false => why_more(found, &node.name, work.open),
+                    }
+                    .map(said),
+                )
         }
         Some(Err(unknown)) => {
             let map = map.with("grade", said("not known"));
+            let map = match unknown {
+                Unknown::Unseen(known) => map.with("growth", growth(Some(*known))),
+                _ => map,
+            };
             match found.mistakes.get(&node.name) {
                 Some(mistake) => map.with("problem", text(&mistake.message)),
                 None => map.with("why", why_unknown(unknown)),
@@ -476,6 +489,9 @@ fn about(map: Map, project: &Project, found: &Found<'_>, node: &Node) -> Map {
         }
         None => map,
     };
+    let heavy = found.guessed.heavy.get(&node.name[..]);
+    let heavy = heavy.map(|heavy| text(&guess::in_one_line(guess::cause(heavy), &heavy.places)));
+    let map = map.with_some("grows_because", heavy);
     let too_much = found.preflight.too_much.get(&node.name[..]);
     map.with_some("would_not_start", too_much.map(over_limit))
         .with("state", state(project, found, node))
@@ -689,12 +705,21 @@ fn compare(
     };
     let heaviest = price.as_ref().or(after.as_ref());
     let heaviest = heaviest.and_then(Load::heaviest);
-    let heaviest = heaviest.map(|(step, work)| (step, size(work.amount().weight())));
+    let heaviest = heaviest.map(|(step, work)| {
+        let about = if work.is_guess() { "about " } else { "" };
+        (step, format!("{about}{}", size(work.amount().weight())))
+    });
 
     let steps = found.preflight.steps.iter();
     let steps = steps.filter(|(name, _)| counts(name));
     let not_known = steps.filter_map(|(name, work)| {
+        let guessed = found.guessed.steps.iter().find(|(step, _)| step == name);
         let why = match work {
+            Err(_) if let Some((_, Err(unknown))) = guessed => why_unknown(unknown),
+            Err(_) if let Some((_, Ok(guess))) = guessed => {
+                let amount = size(guess.amount().weight());
+                said(format!("about {amount}: {A_GUESS}"))
+            }
             Err(unknown) => why_unknown(unknown),
             Ok(Work { open, .. }) => said(why_more(found, name, *open)?),
         };
@@ -949,9 +974,18 @@ fn state(project: &Project, found: &Found<'_>, node: &Node) -> Json {
     })
 }
 
+/// What an agent has to know about the weight of a step whose code was read.
+const A_GUESS: &str =
+    "a guess from its Python code, and a wallet pays for what the step really does";
+
 fn why_unknown(unknown: &Unknown) -> Json {
     said(match unknown {
         Unknown::Python => "it is Python, and its code does not tell",
+        Unknown::Untold(untold) => {
+            let why = format!("its Python code does not tell. {}", guess::why(untold));
+            return text(&guess::in_one_line(why, untold.place.as_slice()));
+        }
+        Unknown::Unseen(_) => "nobody knows yet how much data it gets",
         Unknown::Program => "it runs a program, which does not tell",
         Unknown::Changed(what, grade) => {
             let what = match what {

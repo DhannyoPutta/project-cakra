@@ -118,6 +118,9 @@ pub enum NoBranch {
 /// What weighing a project or a branch found out.
 pub struct Found<'a> {
     pub preflight: Preflight<'a>,
+    /// The same with what the code of Python steps says. To tell what to expect, and never
+    /// what a wallet takes.
+    pub guessed: Preflight<'a>,
     /// What a run would do now. Nothing if nobody may look that up yet.
     pub standings: Option<Vec<(String, Standing)>>,
     /// The tables that each SQL step reads and gives.
@@ -581,6 +584,7 @@ impl Asking {
             late.into_keys().collect()
         });
         Ok(Found {
+            guessed: preflight.with_guesses(),
             preflight,
             standings,
             tables,
@@ -631,6 +635,7 @@ impl Asking {
 
 impl Found<'_> {
     /// The weight of `targets` and everything they need, or of all steps without targets.
+    /// With guesses, so this is no price.
     /// Nothing if none of them is in this project.
     pub fn load_for(&self, project: &Project, targets: &[String]) -> Option<Load<'_>> {
         let mut nodes = project.nodes.iter();
@@ -638,7 +643,7 @@ impl Found<'_> {
             return None;
         }
         let needed = project.needed(targets);
-        Some(self.preflight.load_of(&|step| needed.contains(step)))
+        Some(self.guessed.load_of(&|step| needed.contains(step)))
     }
 
     /// The steps that a run of `targets` needs and that would start now. Without

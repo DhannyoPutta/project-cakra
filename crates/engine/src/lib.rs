@@ -29,6 +29,7 @@ mod for_each;
 mod gate;
 mod graph;
 pub mod guard;
+pub mod guess;
 mod hide;
 mod installed;
 pub mod ledger;
