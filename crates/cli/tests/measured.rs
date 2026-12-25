@@ -253,6 +253,55 @@ fn a_package_that_is_loaded_sees_nothing_of_us() {
     only_one(&demo, "x");
 }
 
+/// Tools that watch code, such as `slipcover`, put a finder before all others and ask those
+/// themselves. It can be there before ours or come after it, and is asked once either way.
+#[test]
+fn a_finder_that_asks_all_others_works_as_without_us() {
+    let code = "import sys
+asked = []
+class Asks:
+    def find_spec(self, name, path=None, target=None):
+        asked.append(name)
+        for one in sys.meta_path:
+            if one is not self and (spec := one.find_spec(name, path, target)):
+                return spec
+class Copied(Asks):
+    def __init__(self):
+        self.all = sys.meta_path.copy()
+    def find_spec(self, name, path=None, target=None):
+        asked.append(name)
+        found = (one.find_spec(name, path, target) for one in self.all)
+        return next((spec for spec in found if spec), None)
+sys.meta_path.insert(0, Asks())
+def run():
+    import first
+    assert asked.count('first') == 1, asked
+    sys.meta_path[:] = [one for one in sys.meta_path if type(one) is not Asks]
+    for finder in Asks, Copied:
+        asked.clear()
+        sys.meta_path.insert(0, finder())
+        import second
+        assert asked == ['second'], asked
+        del sys.modules['second'], sys.meta_path[0]
+    try:
+        import missing
+    except ModuleNotFoundError as error:
+        assert str(error) == \"No module named 'missing'\"
+    return 1
+";
+    let demo = Demo::new(
+        "[nodes.x]\ncode = \"x.py\"\nuses = [\"first.py\", \"second.py\"]\ngives = \"value\"\n",
+        &[
+            ("x.py", code),
+            ("first.py", ""),
+            ("second.py", ""),
+            ("pyproject.toml", include_str!("python/pyproject.toml")),
+            ("uv.lock", include_str!("python/uv.lock")),
+        ],
+    );
+    only_one(&demo, "x");
+}
+
 /// With many packages, Python takes a while to end. Whatever the step left running is
 /// its work all the same.
 #[test]

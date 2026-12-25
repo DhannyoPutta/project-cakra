@@ -93,14 +93,28 @@ class Loading:
     def __init__(self, note):
         self.note = note
         self.first = None
+        self.asking = set()
 
     def find_spec(self, name, path=None, target=None):
-        others = [one for one in sys.meta_path if one is not self]
-        specs = (one.find_spec(name, path, target) for one in others if hasattr(one, "find_spec"))
-        spec = next((spec for spec in specs if spec is not None), None)
+        # Another finder may ask all others too, and then has to get past this one.
+        asked = threading.get_ident(), name
+        if asked in self.asking:
+            return None
+        self.asking.add(asked)
+        try:
+            spec = self.ask(name, path, target)
+        finally:
+            self.asking.discard(asked)
         if type(spec) is ModuleSpec:
             spec.__class__ = watched(self)
         return spec
+
+    def ask(self, name, path, target):
+        # Those before this one were asked already.
+        places = [place for place, one in enumerate(sys.meta_path) if one is self]
+        others = sys.meta_path[places[0] + 1 :] if places else []
+        specs = (one.find_spec(name, path, target) for one in others if hasattr(one, "find_spec"))
+        return next((spec for spec in specs if spec is not None), None)
 
     def begin(self, spec):
         # What a package imports itself is part of loading it.
