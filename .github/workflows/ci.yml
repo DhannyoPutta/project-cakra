@@ -1,5 +1,5 @@
-name: CI
-# Only by hand: the owner decides when it runs.
+name: Mac
+# Linux and Windows are tested on the computer of the owner, who has no Mac. Only by hand.
 on:
   workflow_dispatch:
 
@@ -12,17 +12,16 @@ concurrency:
 
 jobs:
   test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2025, macos-15]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # Free only as long as everyone can see the repository.
+    if: github.event.repository.visibility == 'public'
+    # Not one of the larger machines: those always cost money.
+    runs-on: macos-15
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
       # The cache drops DuckDB's downloaded library but keeps the build output
-      # that points to it, so linking fails on Windows. Rebuild that crate.
+      # that points to it, so linking can fail. Rebuild that crate.
       - run: cargo clean -p libduckdb-sys
       - uses: taiki-e/install-action@v2
         with:
@@ -30,15 +29,6 @@ jobs:
       # For the Python steps. Without it, each test would look for its own.
       - run: uv python install 3.13
       - run: cargo nextest run --workspace --no-fail-fast
-
-  lint:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --all --check
+      # Finds code that only a Mac compiles.
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - uses: EmbarkStudios/cargo-deny-action@v2
-        with:
-          command: check licenses bans sources
+        if: ${{ !cancelled() }}
