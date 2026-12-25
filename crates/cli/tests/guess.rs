@@ -98,6 +98,18 @@ fn the_code_tells_how_heavy_a_step_is_before_it_ever_ran() {
 ";
     assert!(text.contains(why), "{text}");
 
+    // A shorter growth moves nothing.
+    demo.write(
+        "nodes/model.py",
+        "def run(reviews):\n    return {'model': reviews.sort('n')}\n",
+    );
+    let both = preflight(&demo, true);
+    let places = both.lines().filter(|line| line.ends_with(" guess"));
+    let places: Vec<usize> = places.map(|line| line.chars().count()).collect();
+    assert_eq!(places.len(), 2, "{both}");
+    assert_eq!(places[0], places[1], "{both}");
+    demo.write("nodes/model.py", MODEL);
+
     let text = preflight(&demo, false);
     assert!(text.contains('○') && !text.contains('●'), "{text}");
     assert!(text.contains(" guess\n"), "{text}");

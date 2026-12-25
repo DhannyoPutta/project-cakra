@@ -920,11 +920,13 @@ fn table(project: &Project, found: &Preflight<'_>, load: &Load<'_>) -> String {
                 text += &space;
             }
         }
+        // They stand below each other, however long the growth before them is.
+        let space = " ".repeat(widths[9] - row[9].chars().count() + 2);
         match work {
             Some(work) if work.learned.is_some() => {
-                text += &format!("  {}", TO.grey("learned"));
+                text += &format!("{space}{}", TO.grey("learned"));
             }
-            Some(work) if work.is_guess() => text += &format!("  {}", TO.yellow("guess")),
+            Some(work) if work.is_guess() => text += &format!("{space}{}", TO.yellow("guess")),
             _ => {}
         }
         text.push('\n');
