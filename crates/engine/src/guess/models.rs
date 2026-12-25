@@ -145,6 +145,7 @@ const LINEAR: &str = "stats.pearsonr stats.ttest_ind stats.ttest_rel stats.ttest
     stats.linregress stats.f_oneway stats.sem stats.gmean stats.hmean stats.bartlett \
     stats.normaltest stats.jarque_bera stats.tmean stats.tstd stats.norm.fit stats.entropy \
     stats.variation stats.moment stats.norm.cdf stats.norm.pdf stats.norm.ppf stats.norm.sf \
+    stats.t.cdf stats.t.ppf stats.t.sf stats.chi2.cdf stats.chi2.ppf stats.chi2.sf \
     signal.savgol_filter signal.lfilter signal.filtfilt signal.sosfilt signal.sosfiltfilt \
     signal.find_peaks signal.detrend signal.medfilt \
     integrate.trapezoid integrate.simpson integrate.cumulative_trapezoid \
@@ -174,6 +175,10 @@ const DRAWS: &str = "plot scatter hist hist2d hexbin fill_between fill_betweenx 
 const SHAPES: &str = "bar barh pie text annotate table add_patch set_xticks set_yticks \
     set_xticklabels set_yticklabels xticks yticks axvline axhline axvspan axhspan legend \
     set_ticks set_ticklabels set_xlim";
+
+/// What puts a limit, a line or a word at one place.
+const PLACES: &str = "xlim ylim set_xlim set_ylim set_ybound set_xbound title set_title suptitle \
+    xlabel ylabel set_xlabel set_ylabel axline set";
 
 /// These can compare all points with all others.
 const UNCLEAR: &str = "tripcolor tricontour tricontourf triplot plot_trisurf streamplot acorr xcorr \
@@ -797,7 +802,8 @@ impl Reader<'_> {
                     | Some(("integrate", "cumulative_trapezoid"))
                     | Some((
                         "stats",
-                        "zscore" | "norm.cdf" | "norm.pdf" | "norm.ppf" | "norm.sf",
+                        "zscore" | "norm.cdf" | "norm.pdf" | "norm.ppf" | "norm.sf" | "t.cdf"
+                        | "t.ppf" | "t.sf" | "chi2.cdf" | "chi2.ppf" | "chi2.sf",
                     )) => {
                         if shape.is_empty() {
                             Value::VALUE
@@ -865,8 +871,13 @@ impl Reader<'_> {
         }
         let fitting = self.fitting("drawing", name, given)?;
         let given = fitting.as_ref().unwrap_or(given);
+        let lists = [DRAWS, SHAPES, PLACES];
+        let is_known = fitting.is_some() || lists.iter().any(|list| has(list, name));
         let mut all = Size::default();
         for value in given.every().cloned().collect::<Vec<_>>() {
+            if !is_known && self.depends(&value, 0) && !self.is_large(&value) {
+                return self.stop_at_call(name);
+            }
             if let Value::Function(_) = value {
                 return self.stop_at_call(name);
             }

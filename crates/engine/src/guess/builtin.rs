@@ -1194,7 +1194,7 @@ impl Reader<'_> {
                     return self.call_on_text(&Size::one(), None, name, given);
                 }
                 for value in given.every().cloned().collect::<Vec<_>>() {
-                    if self.is_large(&value) || matches!(value, Value::Function(_)) {
+                    if self.depends(&value, 0) || matches!(value, Value::Function(_)) {
                         return self.stop_at_call(name);
                     }
                 }

@@ -72,7 +72,9 @@ const SMALL: &str = "time datetime uuid warnings calendar zoneinfo platform getp
     dateutil pytz logging.getLevelName logging.StreamHandler logging.FileHandler \
     logging.Formatter struct.pack struct.unpack struct.calcsize fnmatch.fnmatch \
     urllib.parse mimetypes contextlib.nullcontext contextlib.suppress shlex errno stat token \
-    keyword argparse configparser faulthandler";
+    keyword argparse configparser faulthandler \
+    datetime.timedelta datetime.date datetime.datetime datetime.datetime.fromtimestamp \
+    decimal.Decimal fractions.Fraction os.environ.get contextlib.nullcontext";
 
 /// These leave a function what it is when they are written above it.
 const KEEPS: &str = "functools.lru_cache functools.cache functools.cached_property \
@@ -210,10 +212,14 @@ impl Reader<'_> {
             "sklearn" | "scipy" | "seaborn" => false,
             _ => covers(SMALL, path),
         };
+        // A list has it by its own name, and not only the module that it is in. One number
+        // is no more work for these than another.
+        let is_named = is_free && (is_package(first) || has(SMALL, path));
         let has_large = given.every().cloned().collect::<Vec<_>>();
-        let has_large = has_large
-            .iter()
-            .any(|one| self.is_large(one) || self.has_function(one, 0));
+        let has_large = has_large.iter().any(|one| {
+            let is_number = is_named && matches!(one, Value::Number(_));
+            !is_number && self.depends(one, 0) || self.has_function(one, 0)
+        });
         match is_free && !has_large {
             true => {
                 self.work(200.0 * NS);

@@ -3178,10 +3178,10 @@ impl Reader<'_> {
 
     /// Nobody knows what it does. That does not matter for something small.
     pub fn call_unknown(&mut self, of: &Value, name: &str, given: &Given) -> Res<Value> {
-        let mut is_large = self.is_large(of);
+        let mut is_large = self.depends(of, 0);
         for value in given.every() {
             is_large |=
-                self.is_large(value) || value.is_function() && !matches!(value, Value::Known(_));
+                self.depends(value, 0) || value.is_function() && !matches!(value, Value::Known(_));
         }
         if is_large || super::calls::is_never_known(name) {
             return self.stop_at_call(name);

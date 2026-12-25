@@ -223,6 +223,29 @@ impl Reader<'_> {
         }
     }
 
+    /// Whether a function that nobody knows could work longer with more data because of
+    /// this: it is large, a number that grows with the data, or something for all rows.
+    pub fn depends(&mut self, value: &Value, depth: usize) -> bool {
+        self.steps += 1;
+        if depth > 4 || self.is_over() || self.is_large(value) {
+            return true;
+        }
+        let inside: Vec<Value> = match value {
+            Value::Number(number) => return self.symbols.is_large(&number.size),
+            Value::Expr(_) => return true,
+            Value::Tuple(all) => all.to_vec(),
+            Value::Cell(cell) => {
+                let cell = &self.cells[*cell];
+                let fixed = cell.fixed.iter().flatten();
+                let inside = fixed.chain(cell.fields.values()).chain(&cell.item);
+                inside.cloned().collect()
+            }
+            Value::Items(items) => vec![items.item.clone()],
+            _ => return false,
+        };
+        inside.iter().any(|one| self.depends(one, depth + 1))
+    }
+
     /// Whether it is written in the code, or at least does not change with the data.
     pub fn is_fixed(&mut self, value: &Value, depth: usize) -> bool {
         self.steps += 1;

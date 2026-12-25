@@ -5987,3 +5987,190 @@ def run(t: pd.DataFrame):
     out = pd.DataFrame(index=t.index)
     out["a"] = t["x"] * 2
     return out.sum()
+
+### u01 | t=table | not known
+import numpy as np
+def run(t):
+    return {"x": float(np.nonsense(len(t)))}
+
+### u02 | t=table | not known
+import polars as pl
+def run(t):
+    return t.select(pl.nonsense(pl.col("x")))
+
+### u03 | t=table | not known
+import polars as pl
+def run(t):
+    return t.select(pl.col("x").nonsense())
+
+### u04 | t=table | not known
+import random
+def run(t):
+    return {"x": random.nonsense(len(t))}
+
+### u05 | t=table | not known
+import pandas as pd
+def run(t: pd.DataFrame):
+    return {"x": pd.nonsense(len(t))}
+
+### u06 | t=table | not known
+import pyarrow as pa
+def run(t):
+    return {"x": pa.nonsense(t.height)}
+
+### u07 | t=table | not known
+import scipy.special
+def run(t):
+    return {"x": scipy.special.nonsense(len(t))}
+
+### u08 | t=table | not known
+from sklearn import metrics
+def run(t):
+    return {"x": metrics.nonsense(len(t))}
+
+### u09 | t=table | not known
+import seaborn as sns
+def run(t):
+    sns.nonsense(len(t))
+    return {"x": 1}
+
+### u10 | t=table | not known
+import matplotlib.pyplot as plt
+def run(t):
+    plt.nonsense(len(t))
+    return {"x": 1}
+
+### u11 | t=table | not known
+import math
+def run(t):
+    return {"x": math.nonsense(len(t))}
+
+### u12 | t=table | not known
+import collections
+def run(t):
+    return {"x": collections.nonsense(len(t))}
+
+### u13 | t=table | not known
+import itertools
+def run(t):
+    return {"x": itertools.nonsense(len(t))}
+
+### u14 | t=table | not known
+import functools
+def run(t):
+    return {"x": functools.nonsense(len(t))}
+
+### u15 | t=table | not known
+import re
+def run(t):
+    return {"x": re.nonsense(len(t))}
+
+### u16 | t=table | not known
+import heapq
+def run(t):
+    return {"x": heapq.nonsense(len(t))}
+
+### u17 | t=table | not known
+import statistics
+def run(t):
+    return {"x": statistics.nonsense(len(t))}
+
+### u18 | t=table | not known
+import os
+def run(t):
+    return {"x": os.nonsense(len(t))}
+
+### u19 | t=table | not known
+import json
+def run(t):
+    return {"x": json.nonsense(len(t))}
+
+### u20 | t=table | not known
+import joblib
+def run(t):
+    return {"x": joblib.nonsense(len(t))}
+
+### u21 | t=table | not known
+import numpy as np
+def run(t):
+    return {"x": float(np.random.nonsense(len(t)))}
+
+### u22 | t=table | not known
+import numpy as np
+def run(t):
+    return {"x": float(np.random.default_rng(1).nonsense(len(t)))}
+
+### u23 | t=table | not known
+import polars as pl
+def run(t):
+    return t.select(pl.col("x").str.nonsense())
+
+### u24 | t=table | not known
+import datetime
+def run(t):
+    return {"x": datetime.nonsense(len(t))}
+
+### u25 | t=table | not known
+import numpy as np
+def run(t):
+    return {"x": float(np.nonsense(size=(len(t), 3)))}
+
+### u26 | t=table | not known
+import numpy as np
+def run(t):
+    return {"x": float(np.nonsense(len(t) * 2 + 1))}
+
+### u27 | t=table | not known
+import numpy as np
+def run(t):
+    return {"x": float(np.linalg.nonsense(len(t)))}
+
+### u28 | t=table | not known
+import somepackage
+def run(t):
+    return {"x": somepackage.nonsense(len(t))}
+
+### u29 | t=table | not known
+import threading
+def run(t):
+    return {"x": threading.nonsense(len(t))}
+
+### u30 | t=table | not known
+from bisect import nonsense
+def run(t):
+    return {"x": nonsense(t.height)}
+
+### u31 | t=table | not known
+import polars as pl
+def run(t):
+    return t.with_columns(pl.when(pl.nonsense(pl.col("x"))).then(1).otherwise(2))
+
+### u32 | t=table | not known
+import time
+def run(t):
+    return {"x": time.nonsense(len(t))}
+
+### u33 | t=table | O(n)
+import numpy as np
+def run(t):
+    return {"x": float(np.nonsense(5)) + t["x"].sum()}
+
+### u34 | t=table | not known
+import decimal
+def run(t):
+    return {"x": decimal.Decimal(3).nonsense(len(t))}
+
+### u35 | t=table | O(n)
+import datetime, logging, math
+import matplotlib.pyplot as plt
+import numpy as np
+from scipy import stats
+def run(t):
+    n = len(t)
+    logging.info("%d rows", n)
+    end = datetime.date(2020, 1, 1) + datetime.timedelta(days=n)
+    fig, ax = plt.subplots()
+    ax.axhline(n / 2)
+    ax.set_xlim(0, n)
+    mean = t["x"].mean() / math.sqrt(n) + np.sqrt(n)
+    return {"x": stats.t.sf(mean, n - 1), "end": str(end)}

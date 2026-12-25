@@ -1247,6 +1247,7 @@ stats.entropy: a+ qk+ base~ axis~
 stats.iqr: a+ axis~ rng~ scale~ nan_policy~ interpolation~
 stats.trim_mean: a+ proportiontocut~ axis~
 stats.norm.cdf stats.norm.pdf stats.norm.ppf stats.norm.sf: a loc+ scale+
+stats.t.cdf stats.t.ppf stats.t.sf stats.chi2.cdf stats.chi2.ppf stats.chi2.sf: a df+ loc+ scale+
 stats.norm.fit: a+
 stats.boxcox: a lmbda=None
 stats.spearmanr: a b+ * nan_policy~ alternative~
