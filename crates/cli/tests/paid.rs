@@ -1250,13 +1250,57 @@ fn many_small_queries_that_were_weighed_wrong_pay_together() {
     let mut files = vec![("t.csv", &table[..])];
     files.extend(codes.iter().map(|(name, code)| (&name[..], &code[..])));
     let demo = Demo::new(&format!("[nodes.t]\ndata = \"t.csv\"\n{steps}"), &files);
-    // So that they do far more than the tenth that is given.
     needs_for_1_gb(&demo, Duration::from_millis(10));
-    let wallet = filled(&demo, 600_000_000_000, HOUR);
+    // Some computers are many times faster at this than others. In so large a wallet, all of
+    // it is given.
+    let wallet = filled(&demo, PLENTY, HOUR);
+    let first = paid(&demo, &wallet);
+    assert_eq!(done(&first).len(), 30);
+    assert_eq!(first.used, first.price.data);
+    let beyond = given(&demo);
+    wallet.close().expect("open");
+    fs::remove_dir_all(demo.folder.path().join(".cakrawala/results")).expect("delete");
+
+    // Now a tenth of the wallet is only a quarter of what they do.
+    let wallet = filled(&demo, beyond / 4 * 10, HOUR);
     let paid = paid(&demo, &wallet);
-    assert_eq!(done(&paid).len(), 30);
+    assert_eq!(done(&paid).len(), 30, "{:?}", paid.ended_by);
     let more = paid.used - paid.price.data;
-    assert!(more > 500_000_000, "{more} more than {:?}", paid.price);
+    let price = &paid.price;
+    assert!(
+        more > beyond / 4,
+        "{more} more than {price:?}, after {beyond}"
+    );
+}
+
+/// Each system has its own way to say how long a DuckDB worked while it runs. Afterwards it
+/// says that once more, in another way, and both have to be about the same.
+#[cfg(unix)]
+#[test]
+fn what_a_query_did_is_what_the_system_says_afterwards() {
+    let demo = Demo::new(
+        "[nodes.t]\ndata = \"t.csv\"\n[nodes.x]\ncode = \"x.sql\"\ninputs = [\"t\"]\n",
+        &[("t.csv", &table(300_000)), ("x.sql", &arithmetic())],
+    );
+    let per_gb = Duration::from_millis(100);
+    needs_for_1_gb(&demo, per_gb);
+    let wallet = filled(&demo, PLENTY, HOUR);
+    let asked = Asked::new(&demo, &wallet);
+    let mut before = Duration::ZERO;
+    let paid = asked.run_with(&KEEP_GOING, |event| {
+        // Weighing it is over then.
+        if matches!(event, Event::Started(_)) {
+            before = children();
+        }
+    });
+    let paid = paid.expect("enough");
+    assert_eq!(done(&paid), ["x"]);
+    let system = (children() - before).as_secs_f64();
+    let all = paid.used + given(&demo);
+    let counted = all as f64 / 1e9 * per_gb.as_secs_f64();
+    // Starting DuckDB is no work of the step.
+    let part = counted / system;
+    assert!((0.7..1.1).contains(&part), "{counted} s of {system} s");
 }
 
 /// DuckDB takes much longer to begin with each of these than it needs for them.
@@ -1896,7 +1940,6 @@ fn a_step_inside_several_queries_pays_for_each_of_them() {
 }
 
 /// What queries did beyond their price for nothing, in the last wallet.
-#[cfg(target_os = "linux")]
 fn given(demo: &Demo) -> u64 {
     let files = fs::read_dir(demo.home.path().join("wallets")).expect("a folder");
     let mut files = files.map(|file| file.expect("a file").path());
@@ -1908,7 +1951,7 @@ fn given(demo: &Demo) -> u64 {
 }
 
 /// How long the processors worked for everything that this process started and that is over.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 fn children() -> Duration {
     use nix::sys::resource::{UsageWho, getrusage};
     use nix::sys::time::TimeValLike;
