@@ -16,6 +16,11 @@ const BYTES: [f64; 3] = [1e9, 1e11, 1e13];
 const CHAIN: [f64; 3] = [20.0, 100.0, 1_000.0];
 const EXTERNAL: [f64; 3] = [10.0, 1_000.0, 100_000.0];
 
+/// DuckDB looks into a file each time it plans something that reads it: for the table, for
+/// the step and for saving, and twice more for a step around that. With several around each
+/// other it is more, which this leaves out.
+const PLANNED_AGAIN: f64 = 5.0 / 3.0;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Grade {
     Light,
@@ -155,6 +160,9 @@ pub enum Kind {
     Pairs,
     /// Taking a text file apart.
     TextFile,
+    /// What has to happen before the first row, such as finding out what is in a file. It
+    /// takes about as long for few rows as for many.
+    Begin,
     Sort,
     /// Finding equal values, for a `GROUP BY` or a join.
     Match,
@@ -162,6 +170,8 @@ pub enum Kind {
     Compute,
     /// Writing the result to disk. For a program, writing out the tables that it gets.
     Save,
+    /// Making the texts of a result smaller, only in a file of our own.
+    Shrink,
     /// Whatever a program did in its last run. Only how long it worked is known.
     Learned,
 }
@@ -237,10 +247,16 @@ impl Work {
         self.amount_at(1.0)
     }
 
-    /// The same for a step that runs inside another one. Its result is not saved.
+    /// The same for a step that runs inside another one. Its result is not saved, but DuckDB
+    /// looks at its files again when it plans the step around it.
     #[must_use]
-    pub(crate) fn without_saving(mut self) -> Self {
-        self.parts.retain(|part| part.kind != Kind::Save);
+    pub(crate) fn inside_another(mut self) -> Self {
+        self.parts
+            .retain(|part| !matches!(part.kind, Kind::Save | Kind::Shrink));
+        let begins = self.parts.iter_mut();
+        for part in begins.filter(|part| part.kind == Kind::Begin) {
+            part.amount = part.amount.times(PLANNED_AGAIN);
+        }
         self
     }
 
@@ -260,12 +276,14 @@ impl Work {
     }
 
     /// What the work consists of and which share each has, the largest first.
-    /// Reading a text file counts as going through it.
+    /// Reading a text file counts as going through it, and so does looking what is in a file.
+    /// Making texts smaller is a part of saving.
     pub fn shares(&self) -> Vec<(Kind, f64)> {
         let mut all: BTreeMap<Kind, Amount> = BTreeMap::new();
         for part in &self.parts {
             let kind = match part.kind {
-                Kind::TextFile => Kind::Through,
+                Kind::TextFile | Kind::Begin => Kind::Through,
+                Kind::Shrink => Kind::Save,
                 other => other,
             };
             let sum = all.entry(kind).or_default();
@@ -541,6 +559,25 @@ mod tests {
         ] {
             assert_eq!(Growth { power, log }.to_string(), expected);
         }
+    }
+
+    /// Beginning takes as long with more rows, and inside another step it is there more often.
+    #[test]
+    fn beginning_counts_but_does_not_grow() {
+        let begin = Part {
+            kind: Kind::Begin,
+            ..part(60e6, 0.0, 0, false)
+        };
+        let shrink = Part {
+            kind: Kind::Shrink,
+            ..part(40e6, 0.0, 1, false)
+        };
+        let step = work(vec![begin, part(100e6, 0.0, 1, false), shrink]);
+        assert_eq!(step.growth(), Some(ONCE));
+        assert_eq!(step.when_doubled(), Some(1.7));
+        assert_eq!(step.shares()[0], (Kind::Through, 0.8));
+        assert_eq!(step.shares()[1], (Kind::Save, 0.2));
+        assert_eq!(step.inside_another().amount().weight(), 200e6);
     }
 
     #[test]

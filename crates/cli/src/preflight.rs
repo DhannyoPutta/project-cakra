@@ -227,12 +227,12 @@ pub fn grade(axis: Axis) -> String {
 fn what(kind: complexity::Kind) -> &'static str {
     use complexity::Kind;
     match kind {
-        Kind::Through | Kind::TextFile => "reading",
+        Kind::Through | Kind::TextFile | Kind::Begin => "reading",
         Kind::Pairs => "comparing rows",
         Kind::Sort => "sorting",
         Kind::Match => "matching rows",
         Kind::Compute => "functions",
-        Kind::Save => "saving",
+        Kind::Save | Kind::Shrink => "saving",
         Kind::Learned => "learned",
     }
 }

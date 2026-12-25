@@ -10,6 +10,7 @@ mod crew;
 mod guess;
 mod inside;
 mod kind;
+mod letters;
 mod look;
 mod peek;
 mod plan;

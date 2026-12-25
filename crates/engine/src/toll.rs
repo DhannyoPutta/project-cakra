@@ -241,7 +241,7 @@ impl Toll<'_> {
                 Ok(work) => {
                     let work = match step.name == *query {
                         true => work,
-                        false => work.without_saving(),
+                        false => work.inside_another(),
                     };
                     weighed.weight = work.amount().weight();
                     amount = [amount, work.amount()].into_iter().sum();

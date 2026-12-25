@@ -249,7 +249,7 @@ fn more_data_from_a_program_pays_again() {
     // Enough for everything but the pairs, whose weight nobody knows before. The program
     // costs little, because it is as if this computer needed 100 s for 1 GB.
     demo.set_speed(Duration::from_secs(100));
-    fill(&demo, 3_000_000, MINUTES);
+    fill(&demo, 300_000_000, MINUTES);
     let run = client.call("run", json!({"branch": "a"})).value;
     assert_eq!(run["state"], "stopped", "{run}");
     assert!(run["why"].as_str().expect("why").contains("pairs"), "{run}");

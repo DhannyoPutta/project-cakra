@@ -2,13 +2,17 @@
 //!
 //! All numbers are bytes that would take as long to go through. They come from
 //! measuring DuckDB 2.0.1 with one thread (`spikes/05-sorting`), where going
-//! through a byte took 0.57 billionths of a second. They are rough on purpose,
-//! and the same on every computer.
+//! through a byte took 0.57 billionths of a second. Those for what comes before the
+//! first row, for texts and for windows come from small queries with one and six
+//! processors, which made little difference. They are rough on purpose, and the same
+//! on every computer.
 
 use serde_json::Value;
 
-use super::guess::{Field, Guess, arguments, column};
-use crate::complexity::Kind;
+use super::guess::{Field, Guess, SOME_NOISE, arguments, column};
+use super::look::{Column, Table};
+use super::plan::AT_ONCE;
+use crate::complexity::{Basis, Kind};
 
 /// Putting one row in order.
 const SORT: f64 = 150.0;
@@ -16,18 +20,90 @@ const SORT: f64 = 150.0;
 const MOVE: f64 = 4.0;
 /// Writing a result to disk and making it smaller, for each byte.
 pub(super) const SAVE: f64 = 8.0;
+/// Comes on top of that for a text, because DuckDB tries several ways to make them smaller:
+/// so much for each one, for each of its bytes, and for a byte that looks random.
+const SHRINK_TEXT: f64 = 300.0;
+const SHRINK_LETTER: f64 = 17.0;
+const SHRINK_NOISE: f64 = 60.0;
+/// For each text if the different ones fit into one block of our results, which has 16 kB
+/// with other things in it. Then each is written once.
+const SHRINK_KNOWN: f64 = 200.0;
+const ONE_BLOCK: f64 = 10_000.0;
+
+/// Opening a file that says what is in it, and for each of its columns.
+const OPEN: f64 = 16e6;
+const OPEN_COLUMN: f64 = 0.1e6;
+/// Opening a text file. DuckDB finds out what is in it from its first rows, three times.
+/// The numbers below are for all three.
+const OPEN_TEXT: f64 = 45e6;
+const FIRST_ROWS: f64 = 20_480.0;
+/// Looking for the type of one value, and for each byte of them.
+const TRY: f64 = 650.0;
+const TRY_BYTE: f64 = 10.0;
+/// It looks harder at the first rows that it takes at once, and still harder if there are
+/// no more. Then it also tries many ways to write a date.
+const TRY_FIRST: f64 = 1_200.0;
+const TRY_ALL: f64 = 3_500.0;
+const TRY_DATE: f64 = 45_000.0;
+/// Making the tables and threads for a join, a window or for sorting.
+pub(super) const BEGIN: f64 = 8e6;
 /// Taking a text file apart, for each byte.
 pub(super) const TEXT_FILE: f64 = 5.0;
 /// The first few rows are kept without sorting, if there are up to this many.
 const FEW: f64 = 10_000.0;
 /// One value of a window.
-pub(super) const WINDOW: f64 = 60.0;
+pub(super) const WINDOW: f64 = 230.0;
 /// The mean text, if nothing is known about it.
 const SOME_TEXT: f64 = 16.0;
 
 pub(super) fn width(fields: &[Field]) -> f64 {
     let widths = fields.iter().map(|field| field.stat.bytes.unwrap_or(8.0));
     widths.sum()
+}
+
+/// Everything before the first row of a table. A result that is not there yet has no file.
+pub(super) fn open(table: &Table) -> f64 {
+    let columns = table.columns.len() as f64;
+    let Some(bytes) = table.whole else {
+        return match table.basis {
+            Basis::Guessed => 0.0,
+            _ => OPEN + OPEN_COLUMN * columns,
+        };
+    };
+    let rows = table.rows.min(FIRST_ROWS);
+    let bytes = TRY_BYTE * bytes * rows / table.rows.max(1.0);
+    let values = if table.rows <= AT_ONCE {
+        let is_date = |column: &&Column| {
+            ["DATE", "TIME"]
+                .iter()
+                .any(|kind| column.kind.starts_with(kind))
+        };
+        let dates = table.columns.iter().filter(is_date).count() as f64;
+        rows * (TRY_DATE * dates + TRY_ALL * (columns - dates))
+    } else {
+        columns * (TRY * rows + TRY_FIRST * AT_ONCE)
+    };
+    OPEN_TEXT + bytes + values
+}
+
+/// Making the texts in one row of a result smaller, if it has so many rows.
+pub(super) fn shrink(columns: &[Column], rows: f64) -> f64 {
+    let texts = columns.iter().filter(|column| column.is_text());
+    let each = texts.map(|column| {
+        let width = column.width();
+        let stat = &column.stat;
+        let filled = 1.0 - stat.empty.unwrap_or(0.0);
+        let different = stat.distinct.unwrap_or(rows);
+        filled
+            * match different * width <= ONE_BLOCK && different < rows / 2.0 {
+                true => SHRINK_KNOWN,
+                false => {
+                    let noise = stat.noise.unwrap_or(SOME_NOISE);
+                    SHRINK_TEXT + width * (SHRINK_LETTER + SHRINK_NOISE * noise)
+                }
+            }
+    });
+    each.sum()
 }
 
 /// For each row that is sorted.

@@ -15,6 +15,7 @@ use duckdb::Connection;
 use serde::Deserialize;
 
 use super::kind;
+use super::letters;
 use super::worker::{self, Sources, name, no_pattern, quote};
 use crate::complexity::Basis;
 use crate::recipe::is_remote;
@@ -43,6 +44,9 @@ const SMALL: f64 = 1e6;
 const MOST_AT_ONCE: usize = 8;
 /// A file with more row groups times columns than this is not worth the time.
 const MOST_RANGES: usize = 200_000;
+/// So many texts, and so much of each, tell how random they look.
+const TEXTS: usize = 300;
+const LETTERS: usize = 100;
 /// How many values divide a sorted column into equal parts, minus one.
 const STEPS: usize = 32;
 
@@ -56,6 +60,8 @@ pub(super) struct Stat {
     pub points: Option<Arc<[f64]>>,
     /// The mean number of bytes, for texts and lists.
     pub bytes: Option<f64>,
+    /// How random texts look, see `letters::noise`.
+    pub noise: Option<f64>,
     /// Which part of the rows has none, from 0 to 1.
     pub empty: Option<f64>,
     /// Set for long lists and texts: how many rows have one of their own. In more rows
@@ -136,7 +142,7 @@ impl Column {
         }
     }
 
-    fn is_text(&self) -> bool {
+    pub fn is_text(&self) -> bool {
         matches!(&self.kind[..], "VARCHAR" | "BLOB" | "JSON")
     }
 }
@@ -864,6 +870,7 @@ struct Seen {
     filled: f64,
     different: f64,
     bytes: Option<f64>,
+    texts: Option<Vec<String>>,
     points: Option<Vec<f64>>,
     /// Different values in one piece, on average.
     piece: Option<f64>,
@@ -939,11 +946,13 @@ fn learn(
         }
         let bytes = seen.bytes.filter(|_| column.is_text());
         let points = from_ranges(&table.groups, place).or(seen.points.map(Arc::from));
+        let texts = seen.texts.as_deref();
         column.stat = Stat {
             long_in: column.stat.long_in,
             distinct: Some(distinct.max(1.0)),
             points,
             bytes: bytes.or(column.stat.bytes),
+            noise: texts.and_then(|texts| letters::noise(texts.iter().map(|text| &text[..]))),
             empty: Some(empty),
             looked: Some(Arc::new(Looked {
                 table: from.clone(),
@@ -1056,9 +1065,16 @@ fn ask(duckdb: &Connection, from: &str, place: usize, column: &Column) -> Result
             steps.join(", ")
         )
     });
-    let bytes = match column.is_text() {
-        true => format!("(SELECT avg(strlen({value}::VARCHAR)) FROM {from})"),
-        false => "NULL".to_owned(),
+    // The first ones, because the answer has to be the same each time.
+    let (bytes, texts) = match column.is_text() {
+        true => (
+            format!("(SELECT avg(strlen({value}::VARCHAR)) FROM {from})"),
+            format!(
+                "(SELECT list(v) FROM (SELECT left({value}::VARCHAR, {LETTERS}) AS v FROM {from}
+                                       WHERE {value} IS NOT NULL LIMIT {TEXTS}))"
+            ),
+        ),
+        false => ("NULL".to_owned(), "NULL".to_owned()),
     };
     let json: String = duckdb.query_row(
         &format!(
@@ -1069,6 +1085,7 @@ fn ask(duckdb: &Connection, from: &str, place: usize, column: &Column) -> Result
                  filled: coalesce(sum(n), 0)::DOUBLE,
                  different: (SELECT count(DISTINCT v) FROM one)::DOUBLE,
                  bytes: {bytes}::DOUBLE,
+                 texts: {texts}::VARCHAR[],
                  points: {points}::DOUBLE[],
                  piece: avg(different)::DOUBLE
              }})::VARCHAR FROM pieces"

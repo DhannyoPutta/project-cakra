@@ -188,6 +188,15 @@ fn judge(
         widest.0 = f64::max(widest.0, part.amount.bytes / each);
         widest.1 = f64::max(widest.1, part.amount.values / each);
         parts.push(part);
+        parts.push(Part {
+            kind: Kind::Begin,
+            amount: Amount {
+                extra: cost::open(table),
+                ..Amount::default()
+            },
+            growth: Growth::default(),
+            ..part
+        });
         if table.whole.is_some() {
             parts.push(Part {
                 kind: Kind::TextFile,
@@ -229,10 +238,14 @@ fn judge(
         }
     }
     let width: f64 = columns.iter().map(Column::width).sum();
-    work.parts.push(Part {
-        kind: Kind::Save,
+    let saving = [
+        (Kind::Save, width * cost::SAVE),
+        (Kind::Shrink, cost::shrink(&columns, plan.rows)),
+    ];
+    work.parts.extend(saving.map(|(kind, each)| Part {
+        kind,
         amount: Amount {
-            extra: (width * plan.rows * cost::SAVE).min(1e30),
+            extra: (each * plan.rows).min(1e30),
             ..Amount::default()
         },
         growth: Growth {
@@ -240,6 +253,6 @@ fn judge(
             log: false,
         },
         rows: plan.rows,
-    });
+    }));
     (work, Table::guessed(columns, plan.rows))
 }

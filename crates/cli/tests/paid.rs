@@ -827,11 +827,8 @@ fn a_query_pays_for_what_a_program_makes_again() {
     let large = paid(&demo, &wallet);
     assert_eq!(done(&large), ["first", "sorted"]);
     assert!(large.price.data < 2 * same.price.data, "{:?}", large.price);
-    assert!(
-        large.later.data > 1000 * same.price.data,
-        "{:?}",
-        large.later
-    );
+    // Sorting 100,000 rows counts as 15 MB, and beginning is paid already.
+    assert!(large.later.data > 15_000_000, "{:?}", large.later);
 }
 
 /// Cannot tell how heavy a query is that reads a result.
@@ -1618,7 +1615,7 @@ fn many_queries_do_not_pass_the_limit_together() {
     // From a computer on which they fit to one on which they do not.
     for short in [500, 200, 100, 50] {
         needs_for_1_gb(&demo, Duration::from_millis(short));
-        let wallet = filled(&demo, 1_000_000_000, HOUR);
+        let wallet = filled(&demo, 2_000_000_000, HOUR);
         let paid = pay(&demo, &wallet).expect("enough");
         let now = state(&wallet);
         assert!(now.data_used <= now.limits.data, "{short}: {now:?}");

@@ -157,7 +157,7 @@ pub fn look<'a>(
             Ok(work) => {
                 let work = match project.runs_inside(name).is_empty() {
                     true => work,
-                    false => work.without_saving(),
+                    false => work.inside_another(),
                 };
                 let weight = |work: &Work| work.amount().weight();
                 // Of several ways to run, the heaviest counts.

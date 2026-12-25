@@ -219,10 +219,10 @@ fn the_price_is_what_a_run_takes() {
         |_| {},
     );
     let taken = paid.expect("paid").price.data;
-    let shown = text(&found["price"]).strip_suffix(" kB").expect("kB");
+    let shown = text(&found["price"]).strip_suffix(" MB").expect("MB");
     let shown: f64 = shown.parse().expect("a number");
     assert!(
-        (shown - taken as f64 / 1000.0).abs() <= 0.5,
+        (shown - taken as f64 / 1e6).abs() <= 0.5,
         "{shown}: {taken}"
     );
 }

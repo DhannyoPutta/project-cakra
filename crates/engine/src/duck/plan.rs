@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::cost;
-use super::guess::{Field, Guess, Words, combined, find, is_less, thin, uses};
+use super::guess::{Field, Guess, Words, arguments, combined, find, is_less, thin, uses};
 use super::inside;
 use super::look::{Stat, Table};
 use crate::complexity::{Amount, Growth, Kind, Open, Part};
@@ -24,7 +24,7 @@ const LONG: f64 = 1_000.0;
 const LONG_BYTES: f64 = 8.0 * LONG;
 
 /// DuckDB works on this many rows at a time.
-const AT_ONCE: f64 = 2_048.0;
+pub(super) const AT_ONCE: f64 = 2_048.0;
 
 /// One operation, with those that it gets its rows from.
 #[derive(Deserialize)]
@@ -402,7 +402,13 @@ impl Reader<'_> {
         }
     }
 
+    /// What takes as long for few rows as for many.
+    fn begin(&mut self) {
+        self.extra(Kind::Begin, cost::BEGIN, 1.0, 0);
+    }
+
     fn sort(&mut self, rows: &Rows) {
+        self.begin();
         self.extra(Kind::Sort, cost::sort(&rows.fields), rows.count, rows.power);
     }
 
@@ -500,6 +506,7 @@ impl Reader<'_> {
                 rows
             }
             "HASH_JOIN" if children.len() == 2 => {
+                self.begin();
                 let conditions = operation.list("Conditions");
                 let both = both(&children);
                 let each = self.cost(&both, &conditions);
@@ -750,6 +757,7 @@ impl Reader<'_> {
                 name: item.to_owned(),
                 stat: Stat {
                     distinct: Some(stat.distinct.unwrap_or(count).min(count.max(1.0))),
+                    bytes: collected_bytes(&guess, item, count).or(stat.bytes),
                     is_even: true,
                     long_in: collected(item, child.count, count).or(stat.long_in),
                     ..stat
@@ -990,6 +998,14 @@ fn first_few(children: &[Rows]) -> Option<f64> {
 fn collected(item: &str, rows: f64, count: f64) -> Option<f64> {
     let is_long = inside::collects(item) && rows / count.max(1.0) > LONG;
     is_long.then_some(count)
+}
+
+/// How large such a list or text gets, also a short one.
+fn collected_bytes(guess: &Guess<'_>, item: &str, count: f64) -> Option<f64> {
+    let tree = inside::collects(item).then(|| guess.tree(item)).flatten()?;
+    let given = arguments(&tree).into_iter().next()?;
+    let each = guess.side(given).0.bytes.unwrap_or(8.0);
+    Some(each * guess.rows / count.max(1.0))
 }
 
 /// The same for an item that is made out of such a list. The name of a list can be gone

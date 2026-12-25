@@ -327,6 +327,70 @@ fn sorting_functions_and_saving_count_extra() {
     assert_eq!(extra("SELECT a FROM t", Kind::TextFile, &inputs), 5.0 * 8.0);
 }
 
+/// Work was measured on the computer of the owner: the processor time of a run without the
+/// time that DuckDB needs to start, turned into MB by how fast it goes through data. The
+/// weight does not depend on the computer that runs this test.
+#[test]
+fn small_queries_weigh_about_as_much_as_they_work() {
+    let folder = tempfile::tempdir().expect("folder");
+    let make = |name: &str, format: &str, columns: &str, count: usize, rows: usize| -> String {
+        let file = path(folder.path(), name);
+        let columns: Vec<String> = (0..count)
+            .map(|place| {
+                let column = columns.replace('@', &format!("hash(i * 1000 + {place})"));
+                format!("{column} AS c{place}")
+            })
+            .collect();
+        let columns = columns.join(", ");
+        duckdb(&format!(
+            "COPY (SELECT {columns} FROM range({rows}) _(i)) TO '{file}' (FORMAT {format})"
+        ));
+        file
+    };
+    let number = "(@ % 100000)::INT";
+    let time = "TIMESTAMP '2024-01-01' + to_seconds((@ % 10000000)::BIGINT)";
+    let csv = |name, columns, count, rows| Source::Csv(make(name, "csv", columns, count, rows));
+    let parquet = |name, columns| Source::Parquet(make(name, "parquet", columns, 1, 200_000));
+
+    let count = "SELECT count(*) AS n FROM t";
+    let all = "SELECT c0 FROM t";
+    for (what, sql, source, measured) in [
+        // DuckDB tries out what the columns are, each time it plans.
+        ("wide", count, csv("wide.csv", number, 80, 2_000), 490e6),
+        ("usual", count, csv("usual.csv", number, 20, 20_000), 230e6),
+        ("times", count, csv("times.csv", time, 7, 1_000), 180e6),
+        // It tries several ways to make texts smaller.
+        ("names", all, parquet("a", "'Customer ' || i"), 137e6),
+        ("codes", all, parquet("b", "md5(i::VARCHAR)"), 509e6),
+        ("digits", all, parquet("c", "@::VARCHAR"), 321e6),
+        (
+            "kinds",
+            all,
+            parquet("d", "['new', 'paid'][(@ % 2 + 1)::INT]"),
+            30e6,
+        ),
+        (
+            "md5",
+            "SELECT md5(c0::VARCHAR) AS c FROM t",
+            parquet("e", "i"),
+            490e6,
+        ),
+        (
+            "sha256",
+            "SELECT sha256(c0::VARCHAR) AS c FROM t",
+            parquet("f", "i"),
+            1_000e6,
+        ),
+    ] {
+        let weight = weigh_one(sql, &[("t", source)]).amount().weight();
+        let close = measured / 2.0..measured * 2.5;
+        assert!(
+            close.contains(&weight),
+            "{what}: {weight:e} for {measured:e}"
+        );
+    }
+}
+
 /// DuckDB can stop early, and calculates each side of `<` only once.
 #[test]
 fn functions_count_for_the_rows_they_see() {
@@ -510,6 +574,36 @@ fn only_what_is_saved_counts_as_saving() {
             .collect();
         assert_eq!(saves, [expected, true], "{save}");
     }
+}
+
+/// DuckDB plans a file twice more for a step around the one that reads it. Counting the rows
+/// of a wide one took 0.28 s by itself and 0.45 s from inside another step.
+#[test]
+fn a_step_inside_another_one_opens_its_files_more_often() {
+    let begins = |save: &str| -> f64 {
+        let demo = Demo::new(
+            &format!(
+                "[nodes.t]\ndata = \"t.csv\"\n\
+                 [nodes.first]\ncode = \"first.sql\"\ninputs = [\"t\"]\n{save}\
+                 [nodes.last]\ncode = \"last.sql\"\ninputs = [\"first\"]\n"
+            ),
+            &[
+                ("t.csv", "a\n1\n2\n"),
+                ("first.sql", "FROM t"),
+                ("last.sql", "SELECT a FROM first"),
+            ],
+        );
+        let project = project::load(demo.folder.path()).expect("a valid project");
+        let found = preflight::look(&project, None, false, None, &duck(), &KEEP_GOING);
+        let work = found.steps[0]
+            .1
+            .as_ref()
+            .unwrap_or_else(|_| panic!("first"));
+        let begins = work.parts.iter().filter(|part| part.kind == Kind::Begin);
+        begins.map(|part| part.amount.extra).sum()
+    };
+    let more = begins("") / begins("save = true\n");
+    assert!((1.4..1.9).contains(&more), "{more}");
 }
 
 /// 100,000 trips in ten parts, in the order of their time.
@@ -974,22 +1068,22 @@ fn it_shows_the_grade_the_growth_and_the_heaviest_step() {
         "demo\n\
          \n  Light [O(n²)]\n\
          \n  light                   medium  heavy   extreme\
-         \n  ──●─────────●───────────┼───────┼───────┼───────\
-         \n              ▲ similar\n\
+         \n  ──────────────────●●────┼───────┼───────┼───────\
+         \n                     ▲ similar\n\
          \n  where the work is\
-         \n  similar  ━━━━━━━━━━━━━━━━━━━━━━━━  100%  saving 92%\
-         \n  towns    ────────────────────────   <1%  reading 71%, saving 18%\n\
+         \n  similar  ━━━━━━━━━━━━━━━━────────   67%  reading 99%\
+         \n  towns    ━━━━━━━━────────────────   33%  reading 100%\n\
          \nEvery step: cakrawala preflight --all\n"
     );
     assert_eq!(
         ask(&demo, &["preflight", "--all"]),
         "demo\n\
          \n  Light [O(n²)]\n\
-         \n    step     weight  rows  columns  data   work    mostly   twice the data    growth\
-         \n  ▲ similar  light   100   1        51 kB  1.4 MB  saving   4 times the work  [O(n²)]\
-         \n    towns    light   100   1        500 B  4.9 kB  reading  2 times the work  [O(n)]\n\
+         \n    step     weight  rows  columns  data   work   mostly   twice the data  growth\
+         \n  ▲ similar  light   100   1        51 kB  93 MB  reading  the same work   [O(n²)]\
+         \n    towns    light   100   1        500 B  46 MB  reading  the same work   [O(n)]\n\
          \n  work: takes about as long as reading this much data.\n\
-         \n  work       light  1.4 MB, for 52 kB of data\
+         \n  work       light  138 MB, for 52 kB of data\
          \n  structure  light  2 steps, the longest chain is 1\
          \n  external   light  no web files or outside services\
          \n  money      light  nothing that costs money\n"
@@ -1052,7 +1146,7 @@ fn it_says_what_it_does_not_know() {
         "  ? far      It reads data from the web, which is not looked up yet.\n",
         "  ? later    It needs a result that is not there yet.\n",
         "\n  ✗ wrong  wrong.sql:1: Binder error: ",
-        "\n  ▲ fine, so far\n",
+        "  ▲ fine, so far\n",
     ] {
         assert!(text.contains(expected), "{expected:?} is not in:\n{text}");
     }

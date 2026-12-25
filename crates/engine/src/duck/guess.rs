@@ -21,6 +21,13 @@ const THIRD: f64 = 1.0 / 3.0;
 
 const DAY: f64 = 86_400.0;
 
+/// How random a text looks if nothing is known about it.
+pub(super) const SOME_NOISE: f64 = 0.5;
+/// How random a number or a date looks as a text.
+const DIGITS: f64 = 0.8;
+/// A name or a word that is taken out of a longer text has up to so many bytes.
+const PIECE: f64 = 16.0;
+
 /// One column of what comes out of an operation.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Field {
@@ -518,6 +525,7 @@ impl Guess<'_> {
             },
             "CONSTANT" => Stat {
                 bytes: text(tree).map(|text| text.len() as f64),
+                noise: Some(0.0),
                 ..of(1.0)
             },
             "CAST" => {
@@ -527,7 +535,9 @@ impl Guess<'_> {
                     "DATE" => in_steps(&inner, DAY),
                     "VARCHAR" => Stat {
                         points: None,
-                        bytes: None,
+                        // What is no text yet becomes one with its digits.
+                        bytes: inner.noise.and(inner.bytes),
+                        noise: inner.noise.or(Some(DIGITS)),
                         ..inner
                     },
                     _ => inner,
@@ -604,10 +614,25 @@ impl Guess<'_> {
                 in_steps(&first, 1.0)
             }
             ("round", None, Some(digits)) => in_steps(&first, 10_f64.powf(-digits)),
-            _ if name == "random" || name == "uuid" || name == "gen_random_uuid" => Stat {
+            _ if name == "random" => Stat {
                 distinct: Some(self.rows.max(1.0)),
                 ..Stat::default()
             },
+            _ if name == "uuid" || name == "gen_random_uuid" => Stat {
+                distinct: Some(self.rows.max(1.0)),
+                bytes: Some(36.0),
+                noise: Some(1.0),
+                ..Stat::default()
+            },
+            ("strftime", ..) => {
+                let format = arguments.get(1).and_then(|format| text(format));
+                let step = format.map_or(1.0, finest);
+                Stat {
+                    bytes: None,
+                    noise: Some(DIGITS),
+                    ..in_steps(&first, step)
+                }
+            }
             _ if arguments.is_empty() => Stat::default(),
             // Nearly every function gives the same for the same. Ones that give
             // true or false are not told apart, so this can be too much.
@@ -617,14 +642,21 @@ impl Guess<'_> {
                 let others = arguments.iter().skip(1);
                 let others = others.map(|one| self.stat(one, depth + 1));
                 let all: Vec<Stat> = std::iter::once(first).chain(others).collect();
-                Stat {
+                let noise = all[0].noise;
+                let (bytes, noise) = match written(name) {
+                    Written::Code(longer) => (Some(longer(bytes.unwrap_or(8.0))), Some(1.0)),
+                    Written::Piece => (bytes.map(|bytes| bytes.min(PIECE)), None),
+                    Written::Cut(place) => {
+                        let most = number(place).map_or(f64::INFINITY, |most| most.max(0.0));
+                        (bytes.map(|bytes| bytes.min(most)), noise)
+                    }
                     // Only a text gets longer when more is added to it.
-                    bytes: match name {
-                        "concat" | "concat_ws" | "||" => {
-                            Some(all.iter().filter_map(|one| one.bytes).sum())
-                        }
-                        _ => bytes,
-                    },
+                    Written::Together => together(&all),
+                    Written::Like => (bytes, noise),
+                };
+                Stat {
+                    bytes,
+                    noise,
                     ..self.of_several(&all)
                 }
             }
@@ -932,6 +964,74 @@ impl Kept {
     }
 }
 
+/// What a function makes of its first text.
+enum Written {
+    /// Something that looks random, and how long it is.
+    Code(fn(f64) -> f64),
+    /// A short piece of it.
+    Piece,
+    /// Its first or last letters. This argument says how many.
+    Cut(usize),
+    /// All of its texts, one after the other.
+    Together,
+    /// Something that looks like it.
+    Like,
+}
+
+fn written(name: &str) -> Written {
+    match name {
+        "md5" => Written::Code(|_| 32.0),
+        "sha1" => Written::Code(|_| 40.0),
+        "sha256" => Written::Code(|_| 64.0),
+        "base64" | "to_base64" => Written::Code(|bytes| bytes * 4.0 / 3.0),
+        "hex" | "to_hex" => Written::Code(|bytes| bytes * 2.0),
+        "->>" | "json_extract_string" | "json_value" | "regexp_extract" | "split_part" => {
+            Written::Piece
+        }
+        "left" | "right" => Written::Cut(1),
+        "substr" | "substring" => Written::Cut(2),
+        "concat" | "concat_ws" | "||" => Written::Together,
+        _ => Written::Like,
+    }
+}
+
+/// How long several texts are together, and how random that looks.
+fn together(all: &[Stat]) -> (Option<f64>, Option<f64>) {
+    let (mut known, mut bytes, mut random) = (0.0, 0.0, 0.0);
+    for one in all {
+        let own = one.bytes.unwrap_or(8.0);
+        known += one.bytes.unwrap_or(0.0);
+        bytes += own;
+        random += own * one.noise.unwrap_or(SOME_NOISE);
+    }
+    (Some(known), Some(random / f64::max(bytes, 1.0)))
+}
+
+/// The smallest step that a format for dates shows, in seconds.
+fn finest(format: &str) -> f64 {
+    let shows = |letters: &str| {
+        let mut parts = format.split('%').skip(1);
+        parts.any(|part| {
+            let letter = part.trim_start_matches('-').chars().next();
+            letter.is_some_and(|letter| letters.contains(letter))
+        })
+    };
+    let steps = [
+        ("SfgnscXT", "second"),
+        ("M", "minute"),
+        ("HI", "hour"),
+        ("djxaAuwD", "day"),
+        ("UWV", "week"),
+        ("mbB", "month"),
+        ("yYG", "year"),
+    ];
+    let mut shown = steps.iter().filter(|(letters, _)| shows(letters));
+    shown
+        .next()
+        .and_then(|(_, unit)| length(unit))
+        .unwrap_or(1.0)
+}
+
 /// The length of a unit of time in seconds, on average.
 fn length(unit: &str) -> Option<f64> {
     Some(match unit.trim_end_matches('s') {
@@ -1114,11 +1214,43 @@ mod tests {
             ("lower(kind)", 3.0),
             ("concat(kind, n)", 2_890.0),
             ("'x'", 1.0),
+            ("strftime(d, '%Y-%m')", 13.0),
+            ("strftime(d, 'on %-d.%-m.')", 366.0),
+            ("strftime(d, '%H:%M')", 10_000.0),
         ] {
             let guessed = guess.item(item).stat.distinct.expect(item);
             assert!(close(guessed, right), "{item}: {guessed}");
         }
         assert!(guess.item("something").stat.distinct.is_none());
+    }
+
+    /// Saving takes far longer for texts that look random.
+    #[test]
+    fn it_knows_how_long_and_how_random_a_new_text_is() {
+        let duckdb = super::super::worker::open().expect("open");
+        let mut fields = fields();
+        fields[2].stat.bytes = Some(100.0);
+        fields[2].stat.noise = Some(0.1);
+        let words = Words::new(&duckdb, "SELECT 1");
+        let guess = Guess {
+            words: &words,
+            fields: &fields,
+            rows: 1e4,
+        };
+        for (item, bytes, noise) in [
+            ("lower(kind)", 100.0, 0.1),
+            ("sha256(kind)", 64.0, 1.0),
+            ("\"left\"(kind, 5)", 5.0, 0.1),
+            ("substr(kind, 3, 7)", 7.0, 0.1),
+            ("(kind || md5(kind))", 132.0, 0.32),
+            ("CAST(kind AS VARCHAR)", 100.0, 0.1),
+            ("CAST(uuid() AS VARCHAR)", 36.0, 1.0),
+        ] {
+            let stat = guess.item(item).stat;
+            let (long, random) = (stat.bytes.expect(item), stat.noise.expect(item));
+            assert!(close(long, bytes), "{item}: {long}");
+            assert!(close(random, noise), "{item}: {random}");
+        }
     }
 
     #[test]
