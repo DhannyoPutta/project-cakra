@@ -290,8 +290,9 @@ fn a_piece_of_a_csv_file_is_the_same_text() {
     );
     let seen = demo.folder.path().join("seen");
     fs::create_dir(&seen).expect("create");
+    // On macOS, `wc` writes spaces before the number. As a sum, it has none.
     let step = format!(
-        "cat \"$1\" > \"{0}/$(ls {0} | wc -l)\"; echo ok\n",
+        "cat \"$1\" > \"{0}/$(($(ls {0} | wc -l)))\"; echo ok\n",
         seen.display()
     );
     demo.write("step.sh", &step);
