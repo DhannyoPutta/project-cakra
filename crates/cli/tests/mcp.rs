@@ -80,7 +80,7 @@ fn session(version: &'static str) {
     assert_eq!(read_by["read_by"], json!(["by_zone"]));
 
     let branch = client.done("start_branch", json!({"name": "faster"}));
-    let folder = demo.folder.path().join(".cakrawala/branches/faster");
+    let folder = demo.place().join(".cakrawala/branches/faster");
     assert_eq!(Path::new(text(&branch["folder"])), folder);
     assert_eq!(
         branch["files"],

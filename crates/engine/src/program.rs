@@ -189,24 +189,27 @@ fn look_outside(project: &Path, variable: &str) -> Option<OsString> {
 fn is_inside(project: &Path, path: &Path) -> bool {
     // On some disks, small and capital letters are the same.
     let small = |path: PathBuf| PathBuf::from(path.to_string_lossy().to_lowercase());
-    // One that is not there yet will be in the folder around it.
+    // One that is not there yet will be in the folder around it. `None` if nobody knows where
+    // it leads.
     let real = |path: &Path| {
-        let mut around = path.ancestors();
-        around.find_map(|there| {
+        for there in path.ancestors() {
             let rest = path.strip_prefix(there).ok()?;
-            let is_known = rest
-                .components()
-                .all(|part| matches!(part, Component::Normal(_)));
-            Some(match is_known {
-                true => there.canonicalize().ok()?.join(rest),
-                // Nobody knows where that leads.
-                false => project.to_owned(),
-            })
-        })
+            let mut parts = rest.components();
+            if !parts.all(|part| matches!(part, Component::Normal(_))) {
+                return None;
+            }
+            if let Ok(there) = there.canonicalize() {
+                return Some(there.join(rest));
+            }
+        }
+        Some(path.to_owned())
     };
-    let real = |path: &Path| real(path).unwrap_or_else(|| path.to_owned());
-    let project = small(real(project));
-    [path.to_owned(), real(path)]
+    // Then it could be in the project.
+    let Some(led) = real(path) else {
+        return true;
+    };
+    let project = small(real(project).unwrap_or_else(|| project.to_owned()));
+    [path.to_owned(), led]
         .into_iter()
         .any(|path| small(path).starts_with(&project))
 }
@@ -497,21 +500,35 @@ mod tests {
 
     #[test]
     fn a_folder_that_is_not_there_yet_can_be_in_the_project() {
-        let around = tempfile::tempdir().expect("folder");
-        let project = around.path().join("project");
-        std::fs::create_dir_all(around.path().join("other")).expect("create");
-        std::fs::create_dir(&project).expect("create");
-        let is_inside = |path: &str| is_inside(&project, &around.path().join(path));
-        for path in ["project/new/bin", "other/../project/new", "new/../project"] {
-            assert!(is_inside(path), "{path}");
-        }
-        for path in ["other", "other/new/bin", "new"] {
-            assert!(!is_inside(path), "{path}");
-        }
+        let folder = tempfile::tempdir().expect("folder");
+        let around = folder.path().join("around");
+        std::fs::create_dir_all(around.join("other")).expect("create");
+        std::fs::create_dir(around.join("project")).expect("create");
+        let check = |around: &Path, from: &Path| {
+            let project = around.join("project");
+            let is_inside = |path: &str| is_inside(&project, &from.join(path));
+            for path in ["project/new/bin", "other/../project/new", "new/../project"] {
+                assert!(is_inside(path), "{path} from {}", from.display());
+            }
+            for path in ["other", "other/new/bin", "new"] {
+                assert!(!is_inside(path), "{path} from {}", from.display());
+            }
+        };
+        check(&around, &around);
         #[cfg(unix)]
         {
-            std::os::unix::fs::symlink(&project, around.path().join("link")).expect("link");
-            assert!(is_inside("link/new/bin"));
+            use std::os::unix::fs::symlink;
+            // On macOS, everything in `/var` is behind a link like this.
+            let link = folder.path().join("link");
+            symlink(&around, &link).expect("link");
+            for (project, path) in [(&link, &link), (&link, &around), (&around, &link)] {
+                check(project, path);
+            }
+            symlink(around.join("project"), around.join("way")).expect("link");
+            assert!(is_inside(
+                &around.join("project"),
+                &around.join("way/new/bin")
+            ));
         }
     }
 

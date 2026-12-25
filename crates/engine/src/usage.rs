@@ -731,7 +731,6 @@ mod family {
     }
 
     /// What one process worked, with its children that it waited for.
-    #[expect(unsafe_code, reason = "Rust has no way to ask macOS for this")]
     fn worked(id: libc::pid_t) -> Option<Duration> {
         let found = ask(id)?;
         let parts = [
@@ -740,18 +739,20 @@ mod family {
             found.ri_child_user_time,
             found.ri_child_system_time,
         ];
-        // The times are in a unit that differs between processors.
-        #[expect(deprecated, reason = "the new place would be another dependency")]
+        let (times, by) = unit()?;
+        let nanos = parts.into_iter().map(u128::from).sum::<u128>() * times / by;
+        Some(Duration::from_nanos(u64::try_from(nanos).ok()?))
+    }
+
+    /// The times are in a unit that differs between processors. These two numbers make
+    /// nanoseconds of it: times the first, by the second.
+    #[expect(unsafe_code, reason = "Rust has no way to ask macOS for this")]
+    #[expect(deprecated, reason = "the new place would be another dependency")]
+    fn unit() -> Option<(u128, u128)> {
         let mut unit = libc::mach_timebase_info { numer: 0, denom: 0 };
         // SAFETY: macOS fills in `unit`, which lives longer than the call.
-        #[expect(deprecated, reason = "the new place would be another dependency")]
         let result = unsafe { libc::mach_timebase_info(&raw mut unit) };
-        if result != 0 || unit.denom == 0 {
-            return None;
-        }
-        let nanos = parts.into_iter().map(u128::from).sum::<u128>() * u128::from(unit.numer)
-            / u128::from(unit.denom);
-        Some(Duration::from_nanos(u64::try_from(nanos).ok()?))
+        (result == 0 && unit.denom != 0).then(|| (unit.numer.into(), unit.denom.into()))
     }
 
     /// What one process of ours worked so far.

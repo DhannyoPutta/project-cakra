@@ -1,6 +1,7 @@
 //! Finds out from the last words of a program whether it missed a file of the
 //! project that the step does not declare, and says what to add.
 
+use std::cmp::Reverse;
 use std::path::{Component, Path, PathBuf};
 
 use crate::approval::visible;
@@ -83,8 +84,11 @@ pub(crate) fn advice(
 /// of a branch starts in a copy, and the user knows its files only from the project.
 pub(crate) fn without(folder: &Path, printed: &str) -> String {
     let mut printed = printed.to_owned();
-    for folder in [Some(folder.to_owned()), folder.canonicalize().ok()] {
-        let folder = folder.unwrap_or_default().display().to_string();
+    let real = folder.canonicalize().unwrap_or_default();
+    let mut names = [folder, &real].map(|folder| folder.display().to_string());
+    // One can be the end of the other, and then a part of that would stay.
+    names.sort_by_key(|name| Reverse(name.len()));
+    for folder in names {
         // Windows itself can write this in front, and programs do not.
         let folder = folder.strip_prefix(r"\\?\").unwrap_or(&folder);
         if folder.is_empty() {
@@ -169,4 +173,26 @@ fn inside(project: &Path, text: &str) -> Option<String> {
     }
     let is_folder = project.join(&path).is_dir();
     Some(parts.join("/") + if is_folder { "/" } else { "" })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// On macOS, `/var` is a link to `/private/var`, so the short name is a part of the
+    /// complete one.
+    #[test]
+    fn both_names_of_a_folder_are_left_out() {
+        let around = tempfile::tempdir().expect("folder");
+        let around = around.path().canonicalize().expect("a folder");
+        let link = around.join("copy");
+        let inside = link.strip_prefix("/").expect("a complete path");
+        let real = around.join("private").join(inside);
+        std::fs::create_dir_all(&real).expect("create");
+        std::os::unix::fs::symlink(&real, &link).expect("link");
+        for folder in [&link, &real] {
+            let printed = format!("cat: {}/a.txt: No such file", folder.display());
+            assert_eq!(without(&link, &printed), "cat: a.txt: No such file");
+        }
+    }
 }
