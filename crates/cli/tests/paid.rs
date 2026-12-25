@@ -204,7 +204,7 @@ fn a_run_that_costs_too_much_is_refused_before_anything_starts() {
     };
     assert_eq!((asked, left), (needs, needs - 1));
     assert_eq!(heaviest.step, "sorted");
-    assert_eq!(heaviest.weight, shown(&demo, &["sorted"]));
+    assert_eq!(heaviest.price, shown(&demo, &["sorted"]));
     assert_eq!(heaviest.growth.expect("known").to_string(), "O(n log n)");
     assert_eq!((events, count(&demo, "results")), (0, 0));
     let now = state(&wallet);
@@ -1874,8 +1874,8 @@ fn a_python_step_cannot_write_itself_a_free_run() {
     let computer = Computer::this(demo.home.path()).expect("computer");
     let per_gb = computer.per_gb().expect("measured").as_secs_f64();
     let used = state(&wallet).data_used as f64;
-    // At most 20 seconds are free.
-    assert!(used >= 3.5e9 / per_gb, "{used} with {per_gb} s for 1 GB");
+    // Loading would keep 20 seconds of it out of the grade, and nothing out of the price.
+    assert!(used >= 23.5e9 / per_gb, "{used} with {per_gb} s for 1 GB");
 }
 
 #[test]

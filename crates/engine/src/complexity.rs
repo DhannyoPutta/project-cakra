@@ -211,6 +211,11 @@ pub struct Work {
     /// Set if this comes from the last run and not from the code. One run says
     /// nothing about how the work grows.
     pub learned: Option<Learned>,
+    /// What starting Python and loading packages took then, for all that a run would start
+    /// now, as the number of bytes that would take as long to go through. It says nothing
+    /// about the step, so it is not in `amount` and no grade has it. But a wallet pays for
+    /// it, see `price`.
+    pub loading: f64,
 }
 
 /// How the data of a step compares to that of the run it was learned from.
@@ -245,6 +250,15 @@ pub enum Open {
 impl Work {
     pub fn amount(&self) -> Amount {
         self.amount_at(1.0)
+    }
+
+    /// What a wallet pays for it: the amount, and loading.
+    pub fn price(&self) -> Amount {
+        let amount = self.amount();
+        Amount {
+            extra: amount.extra + self.loading,
+            ..amount
+        }
     }
 
     /// The same for a step that runs inside another one. Its result is not saved, but DuckDB
@@ -367,6 +381,16 @@ impl<'a> Load<'a> {
         self.known.iter().map(|(_, work)| work.amount()).sum()
     }
 
+    /// What a wallet pays for all of them. The grades come from `amount`.
+    pub fn price(&self) -> Amount {
+        self.known.iter().map(|(_, work)| work.price()).sum()
+    }
+
+    /// The part of that which is loading, in bytes.
+    pub fn loading(&self) -> f64 {
+        self.known.iter().map(|(_, work)| work.loading).sum()
+    }
+
     pub fn data(&self) -> Axis {
         Axis {
             grade: self.amount().grade(),
@@ -416,12 +440,21 @@ impl<'a> Load<'a> {
     }
 
     pub fn heaviest(&self) -> Option<(&'a str, &'a Work)> {
+        self.first_by(Work::amount)
+    }
+
+    /// The step that costs a wallet the most.
+    pub fn dearest(&self) -> Option<(&'a str, &'a Work)> {
+        self.first_by(Work::price)
+    }
+
+    fn first_by(&self, amount: fn(&Work) -> Amount) -> Option<(&'a str, &'a Work)> {
         // The first of several, because `max_by` would take the last.
         self.known
             .iter()
             .rev()
             .max_by(|(_, one), (_, other)| {
-                let (one, other) = (one.amount().weight(), other.amount().weight());
+                let (one, other) = (amount(one).weight(), amount(other).weight());
                 one.total_cmp(&other)
             })
             .copied()
@@ -596,6 +629,24 @@ mod tests {
         assert_eq!(load.growth(), None);
         // But the grade is all of it.
         assert!(load.overall().complete);
+    }
+
+    #[test]
+    fn loading_is_in_the_price_and_in_no_grade() {
+        let loads = Work {
+            loading: 3e9,
+            ..work(vec![part(1e6, 0.0, 0, false)])
+        };
+        let works = work(vec![part(5e8, 0.0, 1, false)]);
+        let load = Load {
+            known: vec![("loads", &loads), ("works", &works)],
+            ..Load::default()
+        };
+        assert_eq!(load.overall().grade, Grade::Light);
+        assert_eq!(load.amount().weight(), 501e6);
+        assert_eq!((load.price().weight(), load.loading()), (3.501e9, 3e9));
+        assert_eq!(load.heaviest().expect("a step").0, "works");
+        assert_eq!(load.dearest().expect("a step").0, "loads");
     }
 
     /// The numbers of the screens that the owner agreed to.

@@ -21,7 +21,7 @@ mod remote;
 
 pub use learned::Lessons;
 use learned::Past;
-pub(crate) use learned::{weight, work};
+pub(crate) use learned::{paid, weight, work};
 
 /// Why nobody can say yet how heavy a step is.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -394,6 +394,15 @@ impl Preflight<'_> {
     /// The score of what a run does now. As long as nobody knows the answer of a
     /// choice, the heavier one counts. With very many of those, all answers do.
     pub fn load_now(&self, standings: &[(String, Standing)]) -> Load<'_> {
+        self.now_by(standings, Work::amount)
+    }
+
+    /// The same for what a wallet pays: of an open choice, the answer that costs more.
+    pub fn price_now(&self, standings: &[(String, Standing)]) -> Load<'_> {
+        self.now_by(standings, Work::price)
+    }
+
+    fn now_by(&self, standings: &[(String, Standing)], amount: fn(&Work) -> Amount) -> Load<'_> {
         let all = Now::new(standings).runs;
         let needs = |step: &str| self.project.conditions.needs(step);
         let choices = all.iter().flat_map(|step| needs(step));
@@ -416,7 +425,7 @@ impl Preflight<'_> {
         let weight = |runs: &BTreeSet<&str>| {
             let steps = self.steps.iter().filter(|(name, _)| runs.contains(name));
             let known = steps.filter_map(|(_, work)| work.as_ref().ok());
-            known.map(Work::amount).sum::<Amount>().weight()
+            known.map(amount).sum::<Amount>().weight()
         };
         let heaviest = ways
             .map(|runs| (weight(&runs), runs))

@@ -46,6 +46,8 @@ pub(super) struct Past {
 struct Ran {
     /// The work, as bytes that would take as long to go through.
     work: f64,
+    /// The same for starting Python and loading packages, each time that it started.
+    loading: f64,
     /// In seconds.
     worked: f64,
     waited: f64,
@@ -88,6 +90,7 @@ impl Ran {
         let took = one.took.unwrap_or_default();
         Some(Self {
             work: work(worked, one.per_gb),
+            loading: work(all - worked, one.per_gb),
             worked: worked.as_secs_f64(),
             waited: took.saturating_sub(worked + MOMENT).as_secs_f64(),
             rows: one.rows_in.map(|rows| rows as f64),
@@ -100,6 +103,7 @@ impl Ran {
         let both = |one: Option<f64>, other: Option<f64>| Some(one? + other?);
         Self {
             work: self.work + other.work,
+            loading: self.loading + other.loading,
             worked: self.worked + other.worked,
             waited: self.waited + other.waited,
             rows: None,
@@ -128,8 +132,9 @@ pub(crate) fn work(worked: Duration, per_gb: Duration) -> f64 {
     worked.as_secs_f64() / per_gb.as_secs_f64().max(1e-6) * 1e9
 }
 
-/// How heavy a run of a program turned out, like `Amount::weight`. For a step with
-/// `for_each`, all its files together.
+/// How heavy a run of a program turned out, for its grade and for `try`. For a step with
+/// `for_each`, all its files together. Loading is not in it, and what loading was, the step
+/// says itself. So nothing that somebody pays may come from here, see `paid`.
 pub(crate) fn weight(measured: &[Measurement], is_python: bool) -> f64 {
     let ran = measured.iter().filter_map(|one| Ran::new(one, is_python));
     let amounts = ran.map(|ran| Amount {
@@ -137,6 +142,18 @@ pub(crate) fn weight(measured: &[Measurement], is_python: bool) -> f64 {
         ..ran.data()
     });
     amounts.map(Amount::weight).sum()
+}
+
+/// What a wallet pays for one run of a program: the data that it got, and all that the
+/// processors did for it, from its start until nothing of it was left. The step cannot
+/// change any of that.
+pub(crate) fn paid(one: &Measurement) -> f64 {
+    let all = one.processor.map(|all| Amount {
+        bytes: one.bytes_in.unwrap_or(0) as f64,
+        values: one.values_in.unwrap_or(0) as f64,
+        extra: work(all, one.per_gb),
+    });
+    all.map_or(0.0, Amount::weight)
 }
 
 /// The newest run that ended well, and a newer one that went over a limit.
@@ -215,7 +232,12 @@ impl Past {
             let recipe = recipe.ok_or(Unknown::Input)?;
             let files = for_each::files(look.project, data, before.store, node, command, recipe);
             let files = files.ok_or(Unknown::Input)?;
-            let past = Self::of_files(&files, known, is_python).ok_or(usual)?;
+            // As in the run, those with a saved result do not start.
+            let starts = |key: &Key| {
+                let saved = || before.store.get_as(key, &command.gives);
+                !command.reuse || !saved().is_ok_and(|saved| saved.is_some())
+            };
+            let past = Self::of_files(&files, known, is_python, &starts).ok_or(usual)?;
             return Ok((past, Vec::new()));
         }
 
@@ -253,8 +275,13 @@ impl Past {
     }
 
     /// Adds up what is known about the files of today. New ones count like the
-    /// others, by their size.
-    fn of_files(files: &[(Key, u64)], known: &[Measurement], is_python: bool) -> Option<Self> {
+    /// others, by their size. `starts` says whether a run would start the program for a file.
+    fn of_files(
+        files: &[(Key, u64)],
+        known: &[Measurement],
+        is_python: bool,
+        starts: &dyn Fn(&Key) -> bool,
+    ) -> Option<Self> {
         let mut by_file: BTreeMap<&str, Vec<&Measurement>> = BTreeMap::new();
         for one in known {
             let file = one.file.as_deref()?;
@@ -312,6 +339,16 @@ impl Past {
             (sum.worked, sum.waited) = (all.worked, all.waited);
         }
         sum.bytes = Some(total);
+        // A new file takes as long to load as any other, however large it is.
+        let usual = all.loading / like.len() as f64;
+        let starting = files
+            .iter()
+            .filter(|(key, _)| all.loading > 0.0 && starts(key));
+        let loading = starting.map(|(key, _)| {
+            let known = ran.get(&key.to_string()[..]);
+            known.map_or(usual, |(ran, _)| ran.loading)
+        });
+        sum.loading = loading.sum();
         let today = Today {
             bytes: sum.bytes,
             tables: 0,
@@ -407,6 +444,8 @@ impl Past {
                 true => Learned::Scaled,
                 false => Learned::AsBefore,
             }),
+            // It takes as long with any data.
+            loading: ran.loading,
         }
     }
 }
@@ -514,7 +553,7 @@ mod tests {
 
     /// Its note can be missing because the step deleted it.
     #[test]
-    fn a_python_step_that_fails_without_a_note_is_not_free() {
+    fn a_python_step_that_fails_without_a_note_still_has_a_grade() {
         let failed = |seconds| Measurement {
             file: None,
             ended: Ended::Failed,
@@ -532,5 +571,30 @@ mod tests {
         };
         assert!(weight(&[failed(19)], true) < 1.0);
         assert!((weight(&[failed(60)], true) - 40e9).abs() < 1.0);
+    }
+
+    /// The step says itself what loading was. That is for its grade only.
+    #[test]
+    fn what_is_paid_does_not_depend_on_what_the_step_says() {
+        let ran = |starting| Measurement {
+            file: None,
+            ended: Ended::Done,
+            rows_in: Some(10),
+            values_in: Some(20),
+            bytes_in: Some(3_000_000_000),
+            rows_out: None,
+            bytes_out: None,
+            took: None,
+            processor: Some(Duration::from_secs(8)),
+            starting,
+            memory: None,
+            expected: None,
+            per_gb: Duration::from_secs(2),
+        };
+        for starting in [None, Some(1), Some(8), Some(99)] {
+            let ran = ran(starting.map(Duration::from_secs));
+            assert_eq!(paid(&ran), 7e9, "{starting:?}");
+        }
+        assert_eq!(weight(&[ran(Some(Duration::from_secs(8)))], true), 3e9);
     }
 }

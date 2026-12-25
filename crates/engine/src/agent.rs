@@ -680,7 +680,7 @@ impl Found<'_> {
 
 /// What a run takes from the wallet, in bytes. The same number as `paid.rs` takes.
 pub fn price(load: &Load<'_>) -> u64 {
-    crate::paid::bytes(load.amount().weight())
+    crate::paid::bytes(load.price().weight())
 }
 
 /// Passes everything on, and keeps what weighing found out besides the weight.

@@ -108,6 +108,8 @@ pub enum Ending {
         /// Why the wallet ended it, if it did, and at which query.
         ended_by: Option<Refused>,
         ended_at: Option<String>,
+        /// Whether that is a Python step, which also pays for loading its packages.
+        at_python: bool,
         /// Whether someone asked for the end.
         was_stopped: bool,
     },
@@ -502,6 +504,12 @@ impl Work<'_> {
             ended_at,
             ..
         } = paid?;
+        let mut nodes = self.project.nodes.iter();
+        let at_python = nodes.any(|node| {
+            let is_python =
+                matches!(&node.kind, Kind::Command(command) if command.python.is_some());
+            is_python && ended_at.as_ref() == Some(&node.name)
+        });
         let was_stopped = ended_by.is_none() && stop.load(Ordering::Relaxed);
         let ended_by = ended_by.or_else(|| lock(&ended).clone().filter(|_| was_stopped));
         Ok(Ending::Ran {
@@ -509,6 +517,7 @@ impl Work<'_> {
             was_stopped: was_stopped && ended_by.is_none(),
             ended_by,
             ended_at,
+            at_python,
         })
     }
 }

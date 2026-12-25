@@ -11,6 +11,7 @@ use cakrawala_engine::agent::{
 use cakrawala_engine::choice::Said;
 use cakrawala_engine::flow::{End, NotRun};
 use cakrawala_engine::limits::{Over, SetBy, time_in_words};
+use cakrawala_engine::paid::Heaviest;
 use cakrawala_engine::progress::Progress;
 use cakrawala_engine::wallet::Refused;
 use console::strip_ansi_codes;
@@ -115,12 +116,16 @@ fn show(agent: &Agent, run: &Run) -> Answered {
             price,
             ended_by,
             ended_at,
+            at_python,
             ..
         }) => {
             map = map.with("price", said(size(*price as f64)));
             if let Some(refused) = ended_by {
                 map = map.with("why", said(why_ended(refused, ended_at.as_deref())));
-                todo = Some("stop and tell the user, because only the user can fill the wallet");
+                todo = Some(match (refused, at_python) {
+                    (Refused::DataUsedUp, true) => LOADED,
+                    _ => "stop and tell the user, because only the user can fill the wallet",
+                });
             }
         }
         _ => map = map.with("next", said("get_run with `wait`")),
@@ -145,6 +150,34 @@ fn show(agent: &Agent, run: &Run) -> Answered {
     match state == "failed" || todo.is_some() {
         true => Err(map),
         false => Ok(map),
+    }
+}
+
+/// Nobody can tell whether it was that or the work of the step.
+const LOADED: &str = "stop and tell the user, because only the user can fill the wallet. \
+    Starting Python and loading packages costs data too, so a query, or a step that loads fewer \
+    packages, can need less";
+
+/// What the part of a price is for that is in no `go_through`.
+pub(super) const LOADING: &str = "to start Python and load packages";
+
+/// Such as `by_zone, 2 GB, O(n)`: the step that costs the most.
+pub(super) fn dearest(step: &Heaviest) -> String {
+    let mut text = format!("{}, {}", step.step, size(step.price as f64));
+    if step.loading > 0 {
+        text += &format!(", {} of it {LOADING}", size(step.loading as f64));
+    }
+    text
+}
+
+/// What helps if a step costs more than there is.
+pub(super) fn cheaper(step: &Heaviest) -> String {
+    match step.mostly_loads() {
+        true => format!(
+            "load fewer packages in {0}, or do {0} in a query",
+            step.step
+        ),
+        false => format!("make {} lighter", step.step),
     }
 }
 
@@ -380,15 +413,11 @@ fn no_run(agent: &Agent, why: &NoRun) -> Map {
             left,
             heaviest,
         } => {
-            let step = heaviest.as_ref().map_or("it", |heaviest| &heaviest.step);
-            let about = heaviest.as_ref().map(|heaviest| {
+            let heaviest = heaviest.as_ref();
+            let todo = heaviest.map_or("make it lighter".to_owned(), cheaper);
+            let about = heaviest.map(|heaviest| {
                 let growth = heaviest.growth.map(|growth| format!(", {growth}"));
-                let weight = size(heaviest.weight as f64);
-                said(format!(
-                    "{}, {weight}{}",
-                    heaviest.step,
-                    growth.unwrap_or_default()
-                ))
+                said(dearest(heaviest) + &growth.unwrap_or_default())
             });
             refused("over the wallet")
                 .with("needs", said(size(*needs as f64)))
@@ -397,7 +426,7 @@ fn no_run(agent: &Agent, why: &NoRun) -> Map {
                 .with(
                     "do",
                     said(format!(
-                        "make {step} lighter, or run fewer `steps`. Only the user can fill the wallet"
+                        "{todo}, or run fewer `steps`. Only the user can fill the wallet"
                     )),
                 )
         }

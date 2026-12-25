@@ -41,7 +41,7 @@ pub struct Payer<'a> {
 /// What a run costs before it starts.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Price {
-    /// In bytes, as `Preflight::load_now` adds them up.
+    /// In bytes, as `Preflight::price_now` adds them up.
     pub data: u64,
     /// The steps that can need more than that. They pay for it on the way, see
     /// `extra.rs`.
@@ -87,10 +87,28 @@ pub enum Refusal {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Heaviest {
     pub step: String,
-    /// In bytes.
-    pub weight: u64,
+    /// What it costs, in bytes.
+    pub price: u64,
+    /// The part of that which is for starting Python and loading packages.
+    pub loading: u64,
     /// Nothing if nobody knows how it grows.
     pub growth: Option<Growth>,
+}
+
+impl Heaviest {
+    pub fn new(step: &str, work: &Work) -> Self {
+        Self {
+            step: step.to_owned(),
+            price: bytes(work.price().weight()),
+            loading: bytes(work.loading),
+            growth: work.growth(),
+        }
+    }
+
+    /// Then a lighter step would cost nearly the same.
+    pub fn mostly_loads(&self) -> bool {
+        self.loading > self.price / 2
+    }
 }
 
 /// How a paid run went.
@@ -272,13 +290,7 @@ impl<'a> Payer<'a> {
         );
         let ended_at = ended_at.filter(|_| is_data);
         let (outcome, message) = outcome(&report, ended_by.as_ref(), ended_at.as_deref());
-        let used = bill.used(
-            context.project,
-            context.data,
-            &started,
-            &report,
-            (&steps, &beside),
-        );
+        let used = bill.used(context.data, &started, &report, (&steps, &beside));
         let used = used.saturating_add(price.data);
         let wallet = self.wallet;
         let noted = wallet.finish_and_release(&id, outcome, &message, Some(used), settled);
@@ -340,13 +352,9 @@ impl<'a> Payer<'a> {
         let again = Again::find(project, &standings, &recipes, context.limits, ledger);
         again.without(&mut standings);
 
-        let load = found.load_now(&standings);
-        let weight = load.amount().weight();
-        let heaviest = load.heaviest().map(|(step, work)| Heaviest {
-            step: step.to_owned(),
-            weight: bytes(work.amount().weight()),
-            growth: work.growth(),
-        });
+        let load = found.price_now(&standings);
+        let weight = load.price().weight();
+        let heaviest = load.dearest().map(|(step, work)| Heaviest::new(step, work));
         let now = Now::new(&standings);
         let runs = || {
             let steps = found.steps.iter();
@@ -472,10 +480,10 @@ impl Bill<'_> {
         open(&self.found)
     }
 
-    /// The weight of each step, if anything is known of it. Of a program, only what it does
-    /// itself.
+    /// What the price has in it for each step, if anything is known of it. Of a program, only
+    /// what it does itself, with loading, because that is counted on the way too.
     fn known(&self) -> BTreeMap<String, f64> {
-        self.each(|work| work.amount().weight() - work.beside())
+        self.each(|work| work.price().weight() - work.beside())
     }
 
     /// See `Toll::beside`.
@@ -494,7 +502,6 @@ impl Bill<'_> {
     /// The data that the run used, as far as anyone knows. At least the price.
     fn used(
         &self,
-        project: &Project,
         data: &Data,
         started: &BTreeSet<String>,
         report: &Report,
@@ -509,19 +516,13 @@ impl Bill<'_> {
         // Then nobody counted what it did. Otherwise it is in `beyond`.
         let expected = match self.per_gb {
             Some(_) => 0.0,
-            None => self.found.load_of(&has_run).amount().weight(),
-        };
-        let is_python = |step: &str| {
-            let node = project.nodes.iter().find(|node| node.name == step);
-            node.is_some_and(
-                |node| matches!(&node.kind, Kind::Command(command) if command.python.is_some()),
-            )
+            None => self.found.load_of(&has_run).price().weight(),
         };
         let known = self.known();
         // Each step by itself. One that was lighter than expected does not pay
         // for another.
         let measured = report.measured.iter().map(|(step, measured)| {
-            let measured = preflight::weight(measured, is_python(step));
+            let measured: f64 = measured.iter().map(preflight::paid).sum();
             let known = known.get(step).copied().unwrap_or(0.0);
             (step, (measured - known).max(0.0))
         });

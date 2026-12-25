@@ -127,8 +127,9 @@ pub trait Counts: Sync {
     /// may go on, all of them are frozen, and whoever started them ends them.
     fn runs(&self, groups: &[u32], is_running: bool);
 
-    /// All that the programs of this step did so far, in bytes like `Amount::weight`.
-    fn did(&self, step: &str, weight: f64);
+    /// All that the programs of this step did so far, in bytes as `preflight::paid`
+    /// counts them, with loading.
+    fn did(&self, step: &str, paid: f64);
 }
 
 /// One piece of SQL and everything it may touch.
@@ -383,9 +384,8 @@ pub fn node(
     used: &Used,
 ) -> Result<Saved, Broken> {
     let budget = context.budget_of(node, None);
-    let is_python = matches!(&node.kind, Kind::Command(command) if command.python.is_some());
     let account = context.engine.counts();
-    let account = account.map(|counts| Account::new(counts, &node.name, is_python));
+    let account = account.map(|counts| Account::new(counts, &node.name));
     let budget = budget.counted_by(account);
     let run = Run::new(context, node, recipes, sharing, used, &budget)?;
     let problem = |failure: Failure| run.broken(failure);
@@ -1026,10 +1026,7 @@ impl<'a> Run<'a> {
                 inputs: &given.reads,
             }),
             usage: self.used.per_gb.map(|_| &usage),
-            so_far: self
-                .used
-                .per_gb
-                .map(|per_gb| SoFar::new(load, per_gb, began.as_deref())),
+            so_far: self.used.per_gb.map(|per_gb| SoFar::new(load, per_gb)),
         }
         .run(self.budget)
         .map_err(|failure| {

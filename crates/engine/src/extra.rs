@@ -56,7 +56,7 @@ pub(crate) struct Extra<'a> {
     pub run: &'a RunId,
     /// Ends the whole run. Returns the reason if nobody was faster.
     pub end: &'a (dyn Fn(Refused) -> Option<Refused> + Sync),
-    /// The weight of each step that the price has in it.
+    /// What the price has in it for each step, with loading.
     pub known: BTreeMap<String, f64>,
     /// How long this computer needs for 1 GB. If nobody knows, nothing is counted either.
     pub per_gb: Option<Duration>,
@@ -381,7 +381,7 @@ fn used_up(refused: Refused) -> Refused {
 }
 
 impl Counts for Extra<'_> {
-    fn did(&self, step: &str, weight: f64) {
+    fn did(&self, step: &str, paid: f64) {
         let known = self.known.get(step).copied().unwrap_or(0.0);
         self.take(step, false, |taken| {
             let drawn = match taken.drawn.get(step) {
@@ -392,7 +392,7 @@ impl Counts for Extra<'_> {
                     drawn
                 }
             };
-            let all = bytes((weight - drawn).max(0.0));
+            let all = bytes((paid - drawn).max(0.0));
             let before = taken.steps.get(step).copied().unwrap_or(0);
             add(&mut taken.steps, step, all.saturating_sub(before))
         });

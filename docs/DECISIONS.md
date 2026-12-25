@@ -513,7 +513,7 @@ Known limits:
 ### D26. A program gets its grade from its last run, or from a try (24 December 2026)
 Until now, Cakrawala learns the weight of a program by running it and does not read it from the code.
 
-- **Work is processor time**, turned into data by how fast this computer goes through 1 GB. Starting Python and what a file loads at its top do not count, up to 20 seconds.
+- **Work is processor time**, turned into data by how fast this computer goes through 1 GB. Starting Python and what a file loads at its top do not count for the grade, up to 20 seconds. A wallet pays for that all the same (D27).
 - **A grade is learned only for the same code, settings and packages on the same computer.** If one of them changed, the grade is "not known" again, and `preflight` says what it was.
 - With other data, the work is scaled along. From 3 times as much data on, and after a step that was stopped, it says "at least".
 - One run does not tell how work grows, so the growth stays unknown.
@@ -560,7 +560,7 @@ Four of the six growths that count as wrong were "growth unknown", which hides n
 Known limits:
 
 - A package that is loaded inside `run` counts as work, so such a step can look one grade too heavy.
-- Graphics cards are not seen. A step can change its own note about when its work began, which changes only its own grade.
+- Graphics cards are not seen. A step can change its own note about when its work began, which changes only its own grade and never what an agent pays.
 - `try` takes the first rows, which can be easier than the rest. O(n log n) looks like O(n), and a power is rounded up to the next quarter. Other work on the computer makes it less exact, and it says so when it notices. Of a step that mostly waits, or a table so small that there is only one run, it does not say how the work grows. It refuses `for_each`, SQL and inputs that are not tables.
 - A step that sends data somewhere does that during a try too. One with `allow = ["everything"]` can damage its input as in a run.
 
@@ -570,6 +570,7 @@ Known limits:
 - **A wallet holds an amount of data and of time.** Only the user fills it, in a terminal. The data of a run is taken before it starts, and its time while it runs. If nobody can say before how much a step needs, such as a new program or a recursive query, it pays on the way for what it does. When nothing is left, the whole run is stopped. Nothing comes back, also after a crash. Asking takes time too, so asking for ever comes to an end. A wallet ends after 24 hours.
 - **A run with such a step sets something aside first.** Between two looks at it, the step goes on, so what it can do in that time is taken before it starts: a quarter of what is left or less, but enough for one processor. If there is no room for that, the run does not start. The step gets only as many processors as that pays for, until the run ends. What was not needed comes back when the run ends, but not after a crash. This is so for every program, also for one whose weight was learned, because it can do more this time. So with little left, a program that uses all processors is slower than before. (24 December 2026)
 - **What Cakrawala does for a program is in its price too**: writing out the tables that it gets.
+- **Starting Python and loading packages costs data like all other work.** A wallet counts all processor time of a program, from its start until nothing of it is left, in the same way on the way and at the end. Nothing that a step writes itself changes that. Loading says nothing about a step, so it stays out of the grade. Once a step has run, its price has both, and agents see the part for loading as `loading`. With `for_each`, Python starts for each file, and only the files that a run would start are in that part. (Agreed 25 December 2026)
 - **A query pays for what it really does.** Its weight is an estimate, and that is its price at the start. What it does beyond that is given, once for a wallet and up to a tenth of its data, for all runs together. After that it pays on the way, like a program. So a query can cost more than `preflight` said, and the promise is: all work together is worth at most the wallet and a tenth. The first version gave the free part again with every run, see the second ten tries below. (Agreed 25 December 2026)
 - **What starting takes is not counted as data**, because nobody can use it for work of their own: about 0.35 seconds for a run, with 0.06 for each DuckDB. The time in the wallet holds it.
 - Wallets are kept in the user's own folder, next to the approvals.
@@ -585,7 +586,12 @@ Known limits:
 - A wallet that was filled by a version before this one has to be filled again.
 - With little left, only as many queries run at once as there are processors paid for, often one. A step that reads a database uses up its time limit while it waits for that.
 - The price of a run is taken for all of its steps at the start. If one step uses up the wallet, the others do not run, and their part does not come back.
-- Loading packages is free for a Python step, up to 20 seconds of processor time in each run. What the user's file does at its top counts as loading, and the step can also write its own note about it. So an agent can do work for nothing there, in a project that has Python packages. Only the time in the wallet holds that.
+- Before the first run of a Python step, and after each change of it, nobody knows what loading will cost. Agents are told in general that it costs data, and the step pays on the way.
+- A step says itself which part of its work was loading. If that is wrong, its grade is too low, and with more data its price too. Then it pays the rest on the way.
+- Loading a package for the first time takes longer, so a first run can cost much more than the next one, and its price is then too high for those after it. Nothing of that comes back.
+- Loading weighs a lot. On the computer of the owner, each run of a step that does almost nothing costs about 0.09 GB with no package, 0.8 GB with Polars, 2.8 GB with pandas and PyArrow, and 7.3 GB with Matplotlib, which makes its list of fonts again because a branch has no cache. So with a wallet of 1 GB, an agent can hardly run a step with a package.
+- Installing packages with `uv` is not counted as data. The time in the wallet holds it.
+- With `for_each`, the price has the work for all files in it, also for those that are done and do not run again. Only loading leaves those out.
 - Saving text that looks random, such as a column made with `md5` or `sha256`, takes 12 to 23 times as long as it weighs. Such a query pays on the way too, and `preflight` does not say so.
 - In a wallet of 1 GB, about 330 MB are set aside, so programs are stopped at about 0.7 GB, and the rest is of use only to queries.
 - With a wallet, only as many programs run at the same time as there are processors, in all steps together. More were tried, and then looking came too late: 100 programs did up to 9.6 GB of work for 1 GB. A program that waits for its turn uses up the time limit of its step and the time in the wallet. So programs that mostly wait, such as downloads, take longer than without a wallet.

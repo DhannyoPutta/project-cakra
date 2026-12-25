@@ -43,10 +43,10 @@ pub(crate) struct Budget<'a> {
 pub(crate) struct Account<'a> {
     counts: &'a dyn Counts,
     step: String,
-    is_python: bool,
     done: Mutex<Done>,
 }
 
+/// In bytes, as in `preflight::paid`.
 #[derive(Default)]
 struct Done {
     /// Of those that ended.
@@ -56,11 +56,10 @@ struct Done {
 }
 
 impl<'a> Account<'a> {
-    pub fn new(counts: &'a dyn Counts, step: &str, is_python: bool) -> Self {
+    pub fn new(counts: &'a dyn Counts, step: &str) -> Self {
         Self {
             counts,
             step: step.to_owned(),
-            is_python,
             done: Mutex::default(),
         }
     }
@@ -144,8 +143,7 @@ impl<'a> Budget<'a> {
     /// Counts a program that has ended, as it was measured then.
     pub fn has_done(&self, measured: &Measurement) {
         if let Some(account) = &self.account {
-            let weight = preflight::weight(std::slice::from_ref(measured), account.is_python);
-            account.change(|done| done.ended += weight);
+            account.change(|done| done.ended += preflight::paid(measured));
         }
     }
 
@@ -344,7 +342,7 @@ impl<'a> Budget<'a> {
         &'b self,
         family: &'b Family,
         folders: Vec<&'b Path>,
-        so_far: Option<&'b SoFar<'b>>,
+        so_far: Option<&'b SoFar>,
     ) -> Meter<'b> {
         let now = Instant::now();
         Meter {
@@ -379,7 +377,7 @@ pub(crate) struct Meter<'a> {
     number: usize,
     family: &'a Family,
     folders: Vec<(&'a Path, Scale)>,
-    so_far: Option<&'a SoFar<'a>>,
+    so_far: Option<&'a SoFar>,
     next_count: Instant,
     next_memory: Instant,
     next_disk: Instant,
@@ -411,12 +409,12 @@ impl Meter<'_> {
         if started < self.next_count {
             return;
         }
-        let weight = so_far.weight(self.family.worked_lately());
+        let paid = so_far.paid(self.family.worked_lately());
         // Longer looks may take half of the time, because what the program does until the
         // next one has to be in the wallet.
         let pause = LOOK_AT_WORK.max(started.elapsed());
         account.change(|done| {
-            done.running.insert(self.number, weight);
+            done.running.insert(self.number, paid);
         });
         // Paying can take a while on a busy disk. That is no reason to look less often.
         self.next_count = Instant::now() + pause;

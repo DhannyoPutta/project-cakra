@@ -23,8 +23,10 @@ use crate::usage::Usage;
 /// home of the step, because the sandbox lets it write there.
 pub(crate) const BEGAN: &str = "home/step.began";
 
-/// Starting and ending Python never counts for more than this. The rest is work of the
-/// step.
+/// Starting and ending Python, and loading packages, never counts for more than this. The
+/// rest is work of the step.
+///
+/// This is only for the grade, which loading says nothing about. A wallet pays for all of it.
 ///
 /// Known limit: up to here, a Python step can look lighter than it is, and with
 /// `for_each` that is so for every file. The step can write its own note, and what the
@@ -72,7 +74,8 @@ fn count(tables: impl Iterator<Item = Option<Tally>>) -> Option<Counted> {
 /// What one run of a program used.
 pub(crate) struct Spent {
     usage: Usage,
-    /// The processor time around the user's own function, before and after it.
+    /// The processor time around the user's own function, before and after it. The step can
+    /// change this, so only its grade may depend on it.
     starting: Option<Duration>,
 }
 
@@ -103,29 +106,19 @@ impl Spent {
 }
 
 /// What one run of a program did up to now, in the same way as at its end.
-pub(crate) struct SoFar<'a> {
+pub(crate) struct SoFar {
     load: Load,
     per_gb: Duration,
-    /// The note of a Python step.
-    began: Option<&'a Path>,
 }
 
-impl<'a> SoFar<'a> {
-    pub fn new(load: Load, per_gb: Duration, began: Option<&'a Path>) -> Self {
-        Self {
-            load,
-            per_gb,
-            began,
-        }
+impl SoFar {
+    pub fn new(load: Load, per_gb: Duration) -> Self {
+        Self { load, per_gb }
     }
 
-    /// Like `preflight::weight` at the end, and never more than that will be.
-    pub fn weight(&self, processor: Option<Duration>) -> f64 {
-        let note = self.began.and_then(read);
-        // Ending Python can still take as long as starting it.
-        let around = |note: Note| note.before.saturating_mul(2).min(MOST_STARTING);
-        let starting = processor.and_then(|all| Some(around(note?).min(all)));
-        let measured = Measurement {
+    /// Like `preflight::paid` at the end, and never more than that will be.
+    pub fn paid(&self, processor: Option<Duration>) -> f64 {
+        preflight::paid(&Measurement {
             file: None,
             ended: Ended::Stopped,
             rows_in: self.load.tables.map(|tables| tables.rows),
@@ -135,12 +128,11 @@ impl<'a> SoFar<'a> {
             bytes_out: None,
             took: None,
             processor,
-            starting,
+            starting: None,
             memory: None,
             expected: None,
             per_gb: self.per_gb,
-        };
-        preflight::weight(&[measured], self.began.is_some())
+        })
     }
 }
 
@@ -271,28 +263,15 @@ mod tests {
 
     /// Otherwise a step would pay more than it would have at its end.
     #[test]
-    fn what_is_counted_on_the_way_is_never_more_than_at_the_end() {
-        let folder = tempfile::tempdir().expect("folder");
-        let note = folder.path().join("began");
+    fn what_is_counted_on_the_way_grows_up_to_all_that_it_did() {
         let load = Load {
             tables: None,
             bytes: Some(5_000_000_000),
         };
-        let second = Duration::from_secs(1);
-        let so_far = |began, seconds| {
-            let all = Some(Duration::from_secs(seconds));
-            SoFar::new(load, second, began).weight(all) / 1e9
-        };
-        assert!((so_far(None, 3) - 8.0).abs() < 1e-6, "all of it is its own");
-        // It has not begun, and loading can take that long.
-        assert!((so_far(Some(&note), 3) - 5.0).abs() < 1e-6);
-        assert!((so_far(Some(&note), 23) - 8.0).abs() < 1e-6);
-        // Ending it can take as long as starting it did.
-        std::fs::write(&note, "2 0").expect("write");
-        assert!((so_far(Some(&note), 3) - 5.0).abs() < 1e-6);
-        assert!((so_far(Some(&note), 30) - 31.0).abs() < 1e-6);
-        std::fs::write(&note, "999999 0").expect("write");
-        assert!((so_far(Some(&note), 30) - 15.0).abs() < 1e-6);
+        let so_far = SoFar::new(load, Duration::from_secs(2));
+        let paid = [0, 3, 30].map(|seconds| so_far.paid(Some(Duration::from_secs(seconds))));
+        assert_eq!(paid, [5e9, 6.5e9, 20e9]);
+        assert_eq!(so_far.paid(None), 0.0);
     }
 
     /// The code of the step can write anything there.
@@ -320,7 +299,7 @@ mod tests {
 
     /// It can say that nearly everything was loading, on purpose or by mistake.
     #[test]
-    fn a_note_makes_no_more_than_20_seconds_free() {
+    fn a_note_takes_no_more_than_20_seconds_out_of_the_grade() {
         let folder = tempfile::tempdir().expect("folder");
         let note = folder.path().join("began");
         let usage = |seconds| Usage {

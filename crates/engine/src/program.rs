@@ -130,7 +130,7 @@ pub struct Program<'a> {
     /// Where to note what it used, also if it fails or is stopped.
     pub usage: Option<&'a OnceLock<Usage>>,
     /// Turns what it worked so far into a weight, for who counts that.
-    pub so_far: Option<SoFar<'a>>,
+    pub so_far: Option<SoFar>,
 }
 
 pub struct Watched<'a> {
