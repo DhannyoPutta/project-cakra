@@ -16,6 +16,7 @@ use serde::Deserialize;
 
 use super::kind;
 use super::letters;
+use super::texts;
 use super::worker::{self, Sources, name, no_pattern, quote};
 use crate::complexity::Basis;
 use crate::recipe::is_remote;
@@ -60,8 +61,10 @@ pub(super) struct Stat {
     pub points: Option<Arc<[f64]>>,
     /// The mean number of bytes, for texts and lists.
     pub bytes: Option<f64>,
-    /// How random texts look, see `letters::noise`.
+    /// How random texts look, see `letters::noise`. `None` if it is no text.
     pub noise: Option<f64>,
+    /// How many texts are in one list or struct.
+    pub texts: Option<f64>,
     /// Which part of the rows has none, from 0 to 1.
     pub empty: Option<f64>,
     /// Set for long lists and texts: how many rows have one of their own. In more rows
@@ -78,6 +81,9 @@ pub(super) struct Stat {
 #[derive(Debug)]
 pub(super) struct Looked {
     pub table: String,
+    /// Where these rows are from. All tables with the same have the same rows in the same
+    /// order, with other columns.
+    pub origin: String,
     pub column: String,
     /// The same value is found all over the table, and not only in one place.
     /// Then these values stand for all others.
@@ -145,6 +151,20 @@ impl Column {
     pub fn is_text(&self) -> bool {
         matches!(&self.kind[..], "VARCHAR" | "BLOB" | "JSON")
     }
+
+    /// How many texts are in one value. Of a list, nobody has counted them.
+    pub fn texts(&self) -> f64 {
+        const SOME_TEXT: f64 = 16.0;
+        let named = texts::texts_in(&self.kind);
+        let in_list = match self.kind.contains("[]") {
+            true => self.width() / SOME_TEXT,
+            false => 0.0,
+        };
+        match self.is_nested() && named > 0.0 {
+            true => self.stat.texts.unwrap_or(in_list).max(named),
+            false => named.min(1.0),
+        }
+    }
 }
 
 /// Rows of a Parquet file that can be skipped together.
@@ -175,13 +195,16 @@ pub(super) struct Table {
     /// The size of a file that has to be read whole, also for one column.
     pub whole: Option<f64>,
     pub groups: Vec<Group>,
+    /// Whether reading it opens a file. The result of a step inside another has none.
+    pub is_file: bool,
     place: Place,
 }
 
 impl Table {
     /// The result of a step that did not run.
-    pub fn guessed(columns: Vec<Column>, rows: f64) -> Self {
+    pub fn guessed(columns: Vec<Column>, rows: f64, is_file: bool) -> Self {
         Self {
+            is_file,
             columns,
             rows,
             basis: Basis::Guessed,
@@ -532,6 +555,7 @@ fn look_at_saved(duckdb: &Connection, path: &Path, from: &str) -> Result<Table, 
         basis: Basis::Counted,
         whole: None,
         groups: Vec::new(),
+        is_file: true,
         place: Place::Saved(from.to_owned(), bytes / rows.max(1.0)),
     })
 }
@@ -625,6 +649,7 @@ fn look_at_parquet(duckdb: &Connection, location: &str, from: &str) -> Result<Ta
         basis: Basis::Counted,
         whole: None,
         groups,
+        is_file: true,
         place: match is_remote(location) {
             true => Place::Nowhere,
             false => Place::Parquet(from.to_owned()),
@@ -789,6 +814,7 @@ fn look_at_text(
             basis: Basis::Counted,
             whole,
             groups: Vec::new(),
+            is_file: true,
             place,
         });
     };
@@ -818,6 +844,7 @@ fn look_at_text(
         basis: Basis::Sampled,
         whole,
         groups: Vec::new(),
+        is_file: true,
         place,
     })
 }
@@ -913,6 +940,10 @@ fn learn(
             (pick(from, "rowid", &pieces, &theirs), true)
         }
     };
+    let origin = match &table.place {
+        Place::Parquet(from) | Place::Saved(from, _) | Place::Pieces(from) => from.clone(),
+        Place::Nowhere => String::new(),
+    };
     let from = match is_ours {
         false => from,
         true => {
@@ -930,7 +961,7 @@ fn learn(
     let pieces = count(duckdb, &format!("(SELECT DISTINCT piece FROM {from})"))?;
     for place in wanted {
         let column = &mut table.columns[place];
-        let seen = ask(duckdb, &from, place, column);
+        let seen = ask(duckdb, &from, seen_rows, place, column);
         if seen.is_err() && is_late() {
             break;
         }
@@ -952,10 +983,12 @@ fn learn(
             distinct: Some(distinct.max(1.0)),
             points,
             bytes: bytes.or(column.stat.bytes),
+            texts: None,
             noise: texts.and_then(|texts| letters::noise(texts.iter().map(|text| &text[..]))),
             empty: Some(empty),
             looked: Some(Arc::new(Looked {
                 table: from.clone(),
+                origin: origin.clone(),
                 column: format!("c{place}"),
                 is_spread: pieces < 2.0
                     || seen.different < 0.5 * pieces * seen.piece.unwrap_or(0.0),
@@ -1054,7 +1087,14 @@ fn pick(from: &str, row: &str, pieces: &[(u64, u64)], columns: &str) -> String {
     )
 }
 
-fn ask(duckdb: &Connection, from: &str, place: usize, column: &Column) -> Result<Seen, Failure> {
+fn ask(
+    duckdb: &Connection,
+    from: &str,
+    rows: f64,
+    place: usize,
+    column: &Column,
+) -> Result<Seen, Failure> {
+    let step = rows as usize / TEXTS + 1;
     let value = format!("c{place}");
     let points = column.as_number(&value).map_or("NULL".to_owned(), |number| {
         let steps: Vec<String> = (0..=STEPS)
@@ -1065,13 +1105,13 @@ fn ask(duckdb: &Connection, from: &str, place: usize, column: &Column) -> Result
             steps.join(", ")
         )
     });
-    // The first ones, because the answer has to be the same each time.
+    // From everywhere, but the same ones each time, so that the answer is the same.
     let (bytes, texts) = match column.is_text() {
         true => (
             format!("(SELECT avg(strlen({value}::VARCHAR)) FROM {from})"),
             format!(
                 "(SELECT list(v) FROM (SELECT left({value}::VARCHAR, {LETTERS}) AS v FROM {from}
-                                       WHERE {value} IS NOT NULL LIMIT {TEXTS}))"
+                                       WHERE {value} IS NOT NULL AND rowid % {step} = 0))"
             ),
         ),
         false => ("NULL".to_owned(), "NULL".to_owned()),
@@ -1137,7 +1177,7 @@ mod tests {
             columns: columns(&duckdb, "t").expect("columns"),
             rows: 1000.0,
             place: Place::Saved("t".to_owned(), 16.0),
-            ..Table::guessed(Vec::new(), 0.0)
+            ..Table::guessed(Vec::new(), 0.0, true)
         };
         let source = Source::Saved(PathBuf::from("t"));
         let learned = Learned::default();

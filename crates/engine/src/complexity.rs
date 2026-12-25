@@ -1,6 +1,7 @@
 //! The complexity score (D6, D14): how heavy work is with today's data, and what
 //! happens when the data grows. Only calculates, and looks at nothing.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -15,11 +16,6 @@ const PER_VALUE: f64 = 10.0;
 const BYTES: [f64; 3] = [1e9, 1e11, 1e13];
 const CHAIN: [f64; 3] = [20.0, 100.0, 1_000.0];
 const EXTERNAL: [f64; 3] = [10.0, 1_000.0, 100_000.0];
-
-/// DuckDB looks into a file each time it plans something that reads it: for the table, for
-/// the step and for saving, and twice more for a step around that. With several around each
-/// other it is more, which this leaves out.
-const PLANNED_AGAIN: f64 = 5.0 / 3.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Grade {
@@ -131,6 +127,14 @@ impl Amount {
         Grade::new(self.weight(), BYTES)
     }
 
+    /// The same work on the same data so many times.
+    fn repeated(self, times: f64) -> Self {
+        Self {
+            extra: self.extra * times + self.through() * (times - 1.0),
+            ..self
+        }
+    }
+
     fn times(self, factor: f64) -> Self {
         Self {
             bytes: self.bytes * factor,
@@ -160,8 +164,10 @@ pub enum Kind {
     Pairs,
     /// Taking a text file apart.
     TextFile,
-    /// What has to happen before the first row, such as finding out what is in a file. It
-    /// takes about as long for few rows as for many.
+    /// Finding out what is in a file, each time that DuckDB plans something that reads it.
+    /// Like the next one, it takes about as long for few rows as for many.
+    Open,
+    /// Making the tables and threads for a join or for sorting.
     Begin,
     Sort,
     /// Finding equal values, for a `GROUP BY` or a join.
@@ -247,15 +253,17 @@ impl Work {
         self.amount_at(1.0)
     }
 
-    /// The same for a step that runs inside another one. Its result is not saved, but DuckDB
-    /// looks at its files again when it plans the step around it.
+    /// The same for a step that runs inside others. Its result is not saved, but they do its
+    /// work so many times, and look into its files `opens` times as often as it would alone.
     #[must_use]
-    pub(crate) fn inside_another(mut self) -> Self {
+    pub(crate) fn inside_others(mut self, copies: f64, opens: f64) -> Self {
         self.parts
             .retain(|part| !matches!(part.kind, Kind::Save | Kind::Shrink));
-        let begins = self.parts.iter_mut();
-        for part in begins.filter(|part| part.kind == Kind::Begin) {
-            part.amount = part.amount.times(PLANNED_AGAIN);
+        for part in &mut self.parts {
+            part.amount = part.amount.repeated(match part.kind {
+                Kind::Open => opens,
+                _ => copies,
+            });
         }
         self
     }
@@ -282,7 +290,7 @@ impl Work {
         let mut all: BTreeMap<Kind, Amount> = BTreeMap::new();
         for part in &self.parts {
             let kind = match part.kind {
-                Kind::TextFile | Kind::Begin => Kind::Through,
+                Kind::TextFile | Kind::Open | Kind::Begin => Kind::Through,
                 Kind::Shrink => Kind::Save,
                 other => other,
             };
@@ -354,7 +362,7 @@ pub struct Axis {
 #[derive(Debug, Clone, Default)]
 pub struct Load<'a> {
     /// The steps whose work is known.
-    pub known: Vec<(&'a str, &'a Work)>,
+    pub known: Vec<(&'a str, Cow<'a, Work>)>,
     pub unknown: usize,
     /// The number of steps on the longest chain.
     pub chain: usize,
@@ -415,7 +423,7 @@ impl<'a> Load<'a> {
         (self.unknown == 0).then(|| growths.into_iter().max().unwrap_or_default())
     }
 
-    pub fn heaviest(&self) -> Option<(&'a str, &'a Work)> {
+    pub fn heaviest(&self) -> Option<(&'a str, &Work)> {
         // The first of several, because `max_by` would take the last.
         self.known
             .iter()
@@ -424,20 +432,18 @@ impl<'a> Load<'a> {
                 let (one, other) = (one.amount().weight(), other.amount().weight());
                 one.total_cmp(&other)
             })
-            .copied()
+            .map(|(name, work)| (*name, &**work))
     }
 
     /// The step that grows fastest, and of several the heaviest.
-    pub fn fastest(&self) -> Option<(&'a str, &'a Work)> {
+    pub fn fastest(&self) -> Option<(&'a str, &Work)> {
         let fastest = self.known.iter().filter_map(|(_, work)| work.growth());
         let fastest = fastest.max()?;
-        let known = self.known.iter().copied();
+        let known = self.known.iter().rev();
         let same = known.filter(|(_, work)| work.growth() == Some(fastest));
-        Self {
-            known: same.collect(),
-            ..Self::default()
-        }
-        .heaviest()
+        let weight = |work: &Work| work.amount().weight();
+        let heaviest = same.max_by(|(_, one), (_, other)| weight(one).total_cmp(&weight(other)));
+        heaviest.map(|(name, work)| (*name, &**work))
     }
 
     /// Which part of all the work this is, from 0 to 1.
@@ -561,11 +567,11 @@ mod tests {
         }
     }
 
-    /// Beginning takes as long with more rows, and inside another step it is there more often.
+    /// Beginning takes as long with more rows, and inside other steps it is there more often.
     #[test]
     fn beginning_counts_but_does_not_grow() {
         let begin = Part {
-            kind: Kind::Begin,
+            kind: Kind::Open,
             ..part(60e6, 0.0, 0, false)
         };
         let shrink = Part {
@@ -577,7 +583,11 @@ mod tests {
         assert_eq!(step.when_doubled(), Some(1.7));
         assert_eq!(step.shares()[0], (Kind::Through, 0.8));
         assert_eq!(step.shares()[1], (Kind::Save, 0.2));
-        assert_eq!(step.inside_another().amount().weight(), 200e6);
+        // Three others do its work, and look into its files ten times.
+        let inside = step.inside_others(3.0, 10.0).amount();
+        assert_eq!(inside.weight(), 900e6);
+        // There is not more data because of that.
+        assert_eq!(inside.bytes, 160e6);
     }
 
     #[test]
@@ -590,7 +600,7 @@ mod tests {
         assert_eq!((learned.growth(), learned.when_doubled()), (None, None));
         assert_eq!(other.overtakes(&learned), None);
         let load = Load {
-            known: vec![("a", &learned), ("b", &other)],
+            known: vec![("a", Cow::Borrowed(&learned)), ("b", Cow::Borrowed(&other))],
             ..Load::default()
         };
         assert_eq!(load.growth(), None);
@@ -605,7 +615,11 @@ mod tests {
         let similar = work(vec![part(180e9, 18e9, 2, false)]);
         let quiet = work(vec![part(6e6, 6e5, 1, true)]);
         let load = Load {
-            known: vec![("busy", &busy), ("similar", &similar), ("quiet", &quiet)],
+            known: vec![
+                ("busy", Cow::Borrowed(&busy)),
+                ("similar", Cow::Borrowed(&similar)),
+                ("quiet", Cow::Borrowed(&quiet)),
+            ],
             chain: 1,
             ..Load::default()
         };
@@ -634,7 +648,7 @@ mod tests {
     fn what_is_not_known_is_never_called_light() {
         let known = work(vec![part(1e3, 0.0, 1, false)]);
         let mut load = Load {
-            known: vec![("a", &known)],
+            known: vec![("a", Cow::Borrowed(&known))],
             unknown: 1,
             ..Load::default()
         };
@@ -649,7 +663,7 @@ mod tests {
             ..known.clone()
         };
         let load = Load {
-            known: vec![("a", &endless), ("b", &known)],
+            known: vec![("a", Cow::Borrowed(&endless)), ("b", Cow::Borrowed(&known))],
             ..Load::default()
         };
         assert_eq!((load.growth(), endless.when_doubled()), (None, None));
@@ -679,7 +693,11 @@ mod tests {
                 .collect();
             let names: Vec<String> = (0..steps.len()).map(|step| step.to_string()).collect();
             let load = Load {
-                known: names.iter().map(|name| &name[..]).zip(&steps).collect(),
+                known: names
+                    .iter()
+                    .map(|name| &name[..])
+                    .zip(steps.iter().map(Cow::Borrowed))
+                    .collect(),
                 unknown: random.below(2),
                 chain: random.number(4) as usize,
                 external: random.number(6) as usize,

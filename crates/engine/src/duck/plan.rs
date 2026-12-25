@@ -7,9 +7,12 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::cost;
-use super::guess::{Field, Guess, Words, arguments, combined, find, is_less, thin, uses};
+use super::guess::{
+    Field, Guess, SOME_NOISE, Words, arguments, combined, find, is_less, thin, uses,
+};
 use super::inside;
 use super::look::{Stat, Table};
+use super::texts::Look;
 use crate::complexity::{Amount, Growth, Kind, Open, Part};
 
 /// The function behind our stand-ins for the tables of a query. The SQL of a
@@ -83,9 +86,19 @@ pub(super) struct Scan {
     /// It only looks up the other columns of rows that another scan has found.
     /// DuckDB does this for files where it can go straight to a row.
     looks_up: bool,
+    /// What the first rows are the first by. Only for a scan that looks them up.
+    first_by: Option<String>,
     /// It finds rows for a scan that looks them up.
     finds: bool,
 }
+
+/// A few rows of a Parquet file still need the whole page that they are in, and DuckDB
+/// writes one page for each column and part. Others write smaller ones, so in a larger part
+/// only so many rows count.
+const PAGE: f64 = 122_880.0;
+/// So many parts are begun at the same time before the first one has enough rows. It is as
+/// many as there are processors, and this is usual for a computer.
+const BEGUN: f64 = 8.0;
 
 /// Finds out what a query reads, from its plan over empty tables. `names` are
 /// those of the tables, with their columns.
@@ -169,6 +182,7 @@ fn find_scans(
                 let first_scan = Scan {
                     looks_up: true,
                     enough: limit,
+                    first_by: second.first_by(),
                     ..Scan::default()
                 };
                 find_scans(first, &first_scan, names, words, found);
@@ -190,9 +204,35 @@ impl Operation {
         let below = || self.children.iter().find_map(Self::first_limit);
         self.limit().or_else(below)
     }
+
+    /// The first column that the rows are sorted by.
+    fn first_by(&self) -> Option<String> {
+        let below = || self.children.iter().find_map(Self::first_by);
+        let order = self.list("Order By");
+        let first = order.first().and_then(|first| first.split(' ').next());
+        first.map(str::to_owned).or_else(below)
+    }
 }
 
 impl Scan {
+    /// How many bytes have to be unpacked to get to a few rows, besides those of the rows.
+    pub fn unpacked(&self, table: &Table, part: &Part) -> f64 {
+        let Some(enough) = self.enough.filter(|_| !table.groups.is_empty()) else {
+            return 0.0;
+        };
+        let parts = table.groups.len() as f64;
+        let in_part = (table.rows / parts).min(PAGE);
+        let begun = match (self.looks_up, &self.first_by) {
+            (false, _) => BEGUN,
+            (true, Some(by)) if !is_in_order(table, by) => enough,
+            // They are next to each other.
+            _ => (enough / in_part).ceil(),
+        };
+        let rows = (begun.min(parts) * in_part).min(table.rows);
+        let width = part.amount.bytes / part.rows.max(1.0);
+        (rows - part.rows).max(0.0) * width
+    }
+
     /// How much this goes through.
     pub fn part(&self, table: &Table, words: &Words<'_>) -> Option<Part> {
         let is_text = table.whole.is_some();
@@ -252,12 +292,36 @@ impl Scan {
     }
 }
 
+/// Whether a file is in the order of a column, so that the first or last few values are in
+/// the same part.
+fn is_in_order(table: &Table, column: &str) -> bool {
+    let name = column.rsplit('.').next().unwrap_or_default();
+    let name = name.trim_matches('"');
+    let mut columns = table.columns.iter();
+    let Some(place) = columns.position(|column| column.name.eq_ignore_ascii_case(name)) else {
+        return false;
+    };
+    let ranges = table.groups.iter().map(|group| group.ranges.get(&place));
+    let Some(ranges) = ranges.collect::<Option<Vec<_>>>() else {
+        return false;
+    };
+    let mut pairs = ranges.windows(2);
+    let is_up = pairs.clone().all(|pair| pair[0].1 <= pair[1].0);
+    is_up || pairs.all(|pair| pair[0].0 >= pair[1].1)
+}
+
 fn fields(table: &Table) -> Vec<Field> {
     let columns = table.columns.iter();
     let fields = columns.map(|column| Field {
         name: column.name.clone(),
         stat: Stat {
             bytes: Some(column.width()),
+            // Of large ones, nobody has looked at the letters.
+            noise: column
+                .stat
+                .noise
+                .or((column.texts() > 0.0).then_some(SOME_NOISE)),
+            texts: Some(column.texts()).filter(|texts| *texts > 0.0),
             long_in: (column.width() >= LONG_BYTES)
                 .then_some(table.rows)
                 .or(column.stat.long_in),
@@ -586,9 +650,12 @@ impl Reader<'_> {
                     let each = self.cost_of_aggregates(child, &items);
                     self.extra(Kind::Compute, each, child.count, power);
                 }
+                let nothing = Rows::default();
+                let guess = self.guess(children.first().unwrap_or(&nothing));
+                let fields = items.into_iter().map(|item| single(&guess, item, most));
                 Rows {
                     count: 1.0,
-                    fields: items.into_iter().map(|item| single(item, most)).collect(),
+                    fields: fields.collect(),
                     ..Rows::default()
                 }
             }
@@ -753,11 +820,14 @@ impl Reader<'_> {
             let inner = kept.iter().find_map(|name| item.strip_prefix(name));
             let inner = inner.map(|inner| guess.item(inner.trim_end_matches(')')).stat);
             let stat = inner.unwrap_or_default();
+            let stat = match collected_look(&guess, item, count) {
+                Some(look) => look.on(stat),
+                None => stat,
+            };
             Field {
                 name: item.to_owned(),
                 stat: Stat {
                     distinct: Some(stat.distinct.unwrap_or(count).min(count.max(1.0))),
-                    bytes: collected_bytes(&guess, item, count).or(stat.bytes),
                     is_even: true,
                     long_in: collected(item, child.count, count).or(stat.long_in),
                     ..stat
@@ -1000,12 +1070,17 @@ fn collected(item: &str, rows: f64, count: f64) -> Option<f64> {
     is_long.then_some(count)
 }
 
-/// How large such a list or text gets, also a short one.
-fn collected_bytes(guess: &Guess<'_>, item: &str, count: f64) -> Option<f64> {
+/// How large such a list or text gets, also a short one, and what it looks like.
+fn collected_look(guess: &Guess<'_>, item: &str, count: f64) -> Option<Look> {
     let tree = inside::collects(item).then(|| guess.tree(item)).flatten()?;
     let given = arguments(&tree).into_iter().next()?;
-    let each = guess.side(given).0.bytes.unwrap_or(8.0);
-    Some(each * guess.rows / count.max(1.0))
+    let each = Look::of(&guess.side(given).0);
+    let rows = guess.rows / count.max(1.0);
+    Some(Look {
+        bytes: Some(each.bytes.unwrap_or(8.0) * rows),
+        noise: each.noise,
+        texts: each.noise.map(|_| each.texts.unwrap_or(1.0) * rows),
+    })
 }
 
 /// The same for an item that is made out of such a list. The name of a list can be gone
@@ -1018,14 +1093,15 @@ fn long_in(guess: &Guess<'_>, item: &str) -> Option<f64> {
     inside::passes_on(&tree, &is_long).then_some(least)
 }
 
-fn single(item: &str, rows: f64) -> Field {
+fn single(guess: &Guess<'_>, item: &str, rows: f64) -> Field {
+    let look = collected_look(guess, item, 1.0).unwrap_or_default();
     Field {
         name: item.to_owned(),
-        stat: Stat {
+        stat: look.on(Stat {
             distinct: Some(1.0),
             long_in: collected(item, rows, 1.0),
             ..Stat::default()
-        },
+        }),
         is_new: true,
         is_text: false,
     }

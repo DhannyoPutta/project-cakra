@@ -2,7 +2,7 @@
 //! keeps, and how many different values something has.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -10,7 +10,9 @@ use duckdb::Connection;
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::letters;
 use super::look::{Looked, Stat};
+use super::texts::{self, Look, Written, either, together, written};
 use super::worker::quote;
 
 /// Which part of the rows a filter keeps if nothing is known about it. DuckDB
@@ -23,10 +25,17 @@ const DAY: f64 = 86_400.0;
 
 /// How random a text looks if nothing is known about it.
 pub(super) const SOME_NOISE: f64 = 0.5;
-/// How random a number or a date looks as a text.
+/// How random a number looks as a text, and how a date does.
 const DIGITS: f64 = 0.8;
-/// A name or a word that is taken out of a longer text has up to so many bytes.
-const PIECE: f64 = 16.0;
+const DATES: f64 = 0.2;
+/// What comes again and again within a text looks so many times less random.
+const AGAIN: f64 = 3.0;
+/// So many values of a table are enough to see what an expression makes of them, and so much
+/// of each.
+const TRIED: usize = 300;
+const LETTERS: usize = 100;
+/// More expressions than this in one query are not tried, because each takes a moment.
+const MOST_TRIED: usize = 100;
 
 /// One column of what comes out of an operation.
 #[derive(Debug, Clone, Default)]
@@ -48,6 +57,8 @@ pub(super) struct Words<'a> {
     /// What the names after `AS` stand for. The plan shows only the names.
     named: HashMap<String, Rc<Value>>,
     known: RefCell<HashMap<String, Option<Rc<Value>>>>,
+    /// What came out of expressions that were tried.
+    tried: RefCell<HashMap<String, Option<Look>>>,
 }
 
 /// What DuckDB's parser makes of a query. Nothing of it runs.
@@ -79,6 +90,7 @@ impl<'a> Words<'a> {
                 .map(|(name, tree)| (name, Rc::new(tree)))
                 .collect(),
             known: RefCell::default(),
+            tried: RefCell::default(),
         }
     }
 
@@ -230,8 +242,9 @@ fn text(tree: &Value) -> Option<&str> {
 fn span(points: &[f64]) -> f64 {
     match points.len() {
         0 | 1 => 0.0,
-        2 => points[1] - points[0],
-        many => (points[many - 2] - points[1]) * (many - 1) as f64 / (many - 3).max(1) as f64,
+        // Of so few, none can be left out.
+        few @ (2 | 3) => points[few - 1] - points[0],
+        many => (points[many - 2] - points[1]) * (many - 1) as f64 / (many - 3) as f64,
     }
 }
 
@@ -362,53 +375,77 @@ const TEXT_FUNCTIONS: &[&str] = &[
 ];
 const TEXT_SIGNS: &[&str] = &["~~", "!~~", "~~*", "!~~*", "^@"];
 
-impl Guess<'_> {
-    /// Which part of the texts that were looked at gets through a filter. The
-    /// filter is written again from its tree, and anything that is not known to
-    /// be quick and harmless ends this.
-    fn tried(&self, tree: &Value) -> Option<f64> {
-        let duckdb = self.words.looked?;
-        let mut place = None;
-        let filter = self.written(tree, &mut place)?;
-        let looked = self.fields[place?].stat.looked.as_deref()?;
-        let sql = format!(
-            "SELECT avg(coalesce({filter}, false)::INTEGER), count(*)::DOUBLE FROM {}",
-            looked.table
-        );
-        let answer = duckdb.query_row(&sql, [], |row| Ok((row.get(0)?, row.get(1)?)));
-        let (part, rows): (f64, f64) = answer.ok()?;
-        // None of them does not mean none at all.
-        Some(part.max(0.5 / rows.max(1.0)))
+/// More functions that some values can be given to, to see how long the answers are.
+const MORE_FUNCTIONS: &[&str] = &[
+    "left",
+    "right",
+    "substr",
+    "substring",
+    "array_extract",
+    "array_slice",
+    "split_part",
+    "regexp_extract",
+    "json_extract",
+    "json_extract_string",
+    "json_value",
+    "concat",
+    "concat_ws",
+    "nullif",
+    "ifnull",
+    "md5",
+    "sha1",
+    "sha256",
+];
+const MORE_SIGNS: &[&str] = &["->", "->>", "||", "+", "-", "*", "%"];
+/// They can make a text many times as long, so one of them is enough, with a short text.
+const LONGER: &[&str] = &["replace", "regexp_replace"];
+const SHORT: usize = 100;
+
+/// Writes an expression again that is safe to try on a few values.
+struct Writer<'a> {
+    fields: &'a [Field],
+    /// Where those values are from, and the tables with them.
+    origin: Option<&'a str>,
+    tables: BTreeSet<&'a str>,
+    column: Option<usize>,
+    /// Filters are about a single column. Otherwise there can be several.
+    is_filter: bool,
+    is_longer: bool,
+}
+
+impl Writer<'_> {
+    fn all(&mut self, trees: Vec<&Value>) -> Option<Vec<String>> {
+        trees.into_iter().map(|tree| self.write(tree)).collect()
     }
 
-    fn written(&self, tree: &Value, place: &mut Option<usize>) -> Option<String> {
+    fn write(&mut self, tree: &Value) -> Option<String> {
         let kind = tree["type"].as_str()?;
-        let mut all = |trees: Vec<&Value>| -> Option<Vec<String>> {
-            trees
-                .into_iter()
-                .map(|tree| self.written(tree, place))
-                .collect()
-        };
         match tree["class"].as_str()? {
             "COLUMN_REF" => {
                 let found = column(self.fields, tree)?;
-                if place.is_some_and(|other| other != found) {
+                if self.is_filter && self.column.is_some_and(|other| other != found) {
                     return None;
                 }
-                *place = Some(found);
-                Some(self.fields[found].stat.looked.as_ref()?.column.clone())
+                let looked = self.fields[found].stat.looked.as_ref()?;
+                if self.origin.is_some_and(|other| other != looked.origin) {
+                    return None;
+                }
+                (self.column, self.origin) = (Some(found), Some(looked.origin.as_str()));
+                self.tables.insert(&looked.table);
+                Some(looked.column.clone())
             }
             "CONSTANT" => {
                 let text = tree["literal"]["text"].as_str()?;
                 match tree["literal"]["kind"].as_str()? {
                     "STRING" => Some(quote(text)),
+                    "NULL_LITERAL" if !self.is_filter => Some("NULL".to_owned()),
                     _ => text.parse::<f64>().ok().map(|number| number.to_string()),
                 }
             }
             "CAST" => {
                 let kind = tree["type_expr"]["type_name"].as_str()?;
                 let is_plain = ["VARCHAR", "BIGINT", "INTEGER"].contains(&kind);
-                is_plain.then(|| self.written(&tree["child"], place))?
+                is_plain.then(|| self.write(&tree["child"]))?
             }
             "COMPARISON" => {
                 let sign = match kind {
@@ -420,30 +457,142 @@ impl Guess<'_> {
                     "COMPARE_GREATERTHANOREQUALTO" => ">=",
                     _ => return None,
                 };
-                let sides = all(vec![&tree["left"], &tree["right"]])?;
+                let sides = self.all(vec![&tree["left"], &tree["right"]])?;
                 Some(format!("({} {sign} {})", sides[0], sides[1]))
+            }
+            "CONJUNCTION" if !self.is_filter => {
+                let sign = match kind {
+                    "CONJUNCTION_AND" => " AND ",
+                    _ => " OR ",
+                };
+                let sides = self.all(children(tree).iter().collect())?;
+                Some(format!("({})", sides.join(sign)))
+            }
+            "CASE" if !self.is_filter => {
+                let mut text = "CASE".to_owned();
+                for check in tree["case_checks"].as_array()? {
+                    let both = self.all(vec![&check["when_expr"], &check["then_expr"]])?;
+                    text += &format!(" WHEN {} THEN {}", both[0], both[1]);
+                }
+                let last = self.all(vec![&tree["else_expr"]])?;
+                Some(format!("({text} ELSE {} END)", last[0]))
+            }
+            "OPERATOR" if kind == "OPERATOR_COALESCE" && !self.is_filter => {
+                let given = self.all(children(tree).iter().collect())?;
+                Some(format!("coalesce({})", given.join(", ")))
+            }
+            "OPERATOR" if ["ARRAY_EXTRACT", "ARRAY_SLICE"].contains(&kind) && !self.is_filter => {
+                let given = self.all(children(tree).iter().collect())?;
+                Some(format!("{}({})", kind.to_lowercase(), given.join(", ")))
+            }
+            "OPERATOR" if kind.contains("IS_NULL") || kind.contains("IS_NOT_NULL") => {
+                let one = self.all(children(tree).iter().collect())?;
+                let not = if kind.contains("NOT") { "NOT " } else { "" };
+                (!self.is_filter).then(|| format!("({} IS {not}NULL)", one[0]))
             }
             "OPERATOR" if kind == "COMPARE_IN" => {
                 let (one, values) = children(tree).split_first()?;
-                let one = all(vec![one])?;
-                let values = all(values.iter().collect())?;
+                let one = self.all(vec![one])?;
+                let values = self.all(values.iter().collect())?;
                 Some(format!("({} IN ({}))", one[0], values.join(", ")))
             }
             "FUNCTION" => {
                 let name = tree["function_name"].as_str()?;
-                let given = all(arguments(tree))?;
+                let given = arguments(tree);
+                if LONGER.contains(&name) {
+                    let is_short = given.get(2).and_then(|new| text(new))?.len() <= SHORT;
+                    if self.is_filter || self.is_longer || !is_short {
+                        return None;
+                    }
+                    self.is_longer = true;
+                }
+                let is_more = LONGER.contains(&name) || MORE_FUNCTIONS.contains(&name);
+                let given = self.all(given)?;
                 match &given[..] {
-                    [one, other] if TEXT_SIGNS.contains(&name) => {
+                    [one, other]
+                        if TEXT_SIGNS.contains(&name)
+                            || !self.is_filter && MORE_SIGNS.contains(&name) =>
+                    {
                         Some(format!("({one} {name} {other})"))
                     }
                     _ if TEXT_FUNCTIONS.contains(&name) => {
                         Some(format!("{name}({})", given.join(", ")))
+                    }
+                    _ if is_more && !self.is_filter => {
+                        Some(format!("\"{name}\"({})", given.join(", ")))
                     }
                     _ => None,
                 }
             }
             _ => None,
         }
+    }
+}
+
+impl Guess<'_> {
+    fn writer(&self, is_filter: bool) -> Writer<'_> {
+        Writer {
+            fields: self.fields,
+            origin: None,
+            tables: BTreeSet::new(),
+            column: None,
+            is_filter,
+            is_longer: false,
+        }
+    }
+
+    /// What an expression makes of some values that were looked at. This says more than any
+    /// rule about `split_part` or `CASE`, which can give a word or everything.
+    fn tried_on_some(&self, tree: &Value) -> Option<Look> {
+        let duckdb = self.words.looked?;
+        let mut writer = self.writer(false);
+        let expression = writer.write(tree)?;
+        let sql = format!(
+            "SELECT avg(coalesce(strlen(v), 0))::DOUBLE,
+                    to_json(list(left(v, {LETTERS})) FILTER (v IS NOT NULL))::VARCHAR
+             FROM (SELECT ({expression})::VARCHAR AS v FROM {all}
+                   WHERE {one}.rowid % ((SELECT count(*) FROM {one}) // {TRIED} + 1) = 0)",
+            all = Vec::from_iter(writer.tables.iter().copied()).join(" POSITIONAL JOIN "),
+            one = writer.tables.first()?
+        );
+        if let Some(known) = self.words.tried.borrow().get(&sql) {
+            return *known;
+        }
+        if self.words.tried.borrow().len() >= MOST_TRIED {
+            return None;
+        }
+        let answer = duckdb.query_row(&sql, [], |row| {
+            Ok((row.get::<_, Option<f64>>(0)?, row.get(1)?))
+        });
+        let look = answer.ok().and_then(|(bytes, texts): (_, Option<String>)| {
+            let texts: Vec<String> = serde_json::from_str(&texts.unwrap_or("[]".into())).ok()?;
+            let noise = letters::noise(texts.iter().map(|text| &text[..]));
+            Some(Look {
+                bytes: Some(bytes?),
+                // Too short to look like anything.
+                noise: noise.or(Some(0.0)),
+                texts: None,
+            })
+        });
+        self.words.tried.borrow_mut().insert(sql, look);
+        look
+    }
+
+    /// Which part of the texts that were looked at gets through a filter. The
+    /// filter is written again from its tree, and anything that is not known to
+    /// be quick and harmless ends this.
+    fn tried(&self, tree: &Value) -> Option<f64> {
+        let duckdb = self.words.looked?;
+        let mut writer = self.writer(true);
+        let filter = writer.write(tree)?;
+        let sql = format!(
+            "SELECT avg(coalesce({filter}, false)::INTEGER), count(*)::DOUBLE FROM {}",
+            writer.tables.first()?
+        );
+        let answer = duckdb.query_row(&sql, [], |row| Ok((row.get(0)?, row.get(1)?)));
+        let (part, rows): (f64, f64) = answer.ok()?;
+        // None of them does not mean none at all.
+        Some(part.max(0.5 / rows.max(1.0)))
     }
 
     /// What is known about one item of a plan, such as a name, `#1` or an
@@ -533,22 +682,46 @@ impl Guess<'_> {
                 let kind = tree["type_expr"]["type_name"].as_str().unwrap_or_default();
                 match kind.to_uppercase().as_str() {
                     "DATE" => in_steps(&inner, DAY),
-                    "VARCHAR" => Stat {
-                        points: None,
-                        // What is no text yet becomes one with its digits.
-                        bytes: inner.noise.and(inner.bytes),
-                        noise: inner.noise.or(Some(DIGITS)),
-                        ..inner
-                    },
+                    "VARCHAR" | "BLOB" | "JSON" => {
+                        let digits = Look {
+                            noise: Some(DIGITS),
+                            ..Look::default()
+                        };
+                        let look = match inner.noise {
+                            Some(_) => Look::of(&inner),
+                            None => self.tried_or(tree, digits),
+                        };
+                        look.on(Stat {
+                            points: None,
+                            ..inner
+                        })
+                    }
+                    // A text that becomes a number is no longer than others.
+                    kind if inner.noise.is_some()
+                        && !texts::holds_text(kind)
+                        && !["LIST", "STRUCT", "MAP"].contains(&kind) =>
+                    {
+                        Look::default().on(inner)
+                    }
                     _ => inner,
                 }
             }
+            "COLLATE" => self.stat(&tree["child"], depth + 1),
             "COMPARISON" | "CONJUNCTION" | "BETWEEN" => of(2.0),
-            "OPERATOR" if tree["type"] == "OPERATOR_COALESCE" => {
+            "OPERATOR" => {
                 let all = children(tree).iter().map(|one| self.stat(one, depth + 1));
-                self.of_several(&all.collect::<Vec<_>>())
+                let all: Vec<Stat> = all.collect();
+                let looks = all.iter().map(Look::of);
+                let look = match tree["type"].as_str().unwrap_or_default() {
+                    "OPERATOR_COALESCE" => self.tried_or(tree, either(looks)),
+                    "ARRAY_CONSTRUCTOR" => together(&looks.collect::<Vec<_>>()),
+                    "OPERATOR_NOT" | "COMPARE_IN" | "COMPARE_NOT_IN" => return of(2.0),
+                    kind if kind.ends_with("NULL") => return of(2.0),
+                    // Such as `text[1:9]`.
+                    _ => self.tried_or(tree, all.first().map(Look::of).unwrap_or_default()),
+                };
+                look.on(self.of_several(&all))
             }
-            "OPERATOR" => of(2.0),
             "CASE" => {
                 let checks = tree["case_checks"].as_array();
                 let answers = checks
@@ -556,12 +729,15 @@ impl Guess<'_> {
                     .flatten()
                     .map(|check| &check["then_expr"]);
                 let answers = answers.chain([&tree["else_expr"]]);
-                let answers = answers.map(|answer| self.stat(answer, depth + 1).distinct);
-                let sum = answers.sum::<Option<f64>>();
-                Stat {
+                let answers = answers.map(|answer| self.stat(answer, depth + 1));
+                let answers: Vec<Stat> = answers.collect();
+                let sum = answers.iter().map(|answer| answer.distinct);
+                let sum = sum.sum::<Option<f64>>();
+                let look = self.tried_or(tree, either(answers.iter().map(Look::of)));
+                look.on(Stat {
                     distinct: sum.map(|sum| sum.min(self.rows.max(1.0))),
                     ..Stat::default()
-                }
+                })
             }
             "FUNCTION" => self.function(tree, depth),
             _ => Stat::default(),
@@ -582,10 +758,15 @@ impl Guess<'_> {
             let unit = unit.unwrap_or_default().to_lowercase();
             let date = arguments.get(1).map(|one| self.stat(one, depth + 1));
             let date = date.unwrap_or_default();
-            return match (is_cut, length(&unit)) {
+            let found = match (is_cut, length(&unit)) {
                 (true, Some(length)) => in_steps(&date, length),
                 (true, None) => Stat::default(),
                 (false, _) => part_of_date(&unit, &date),
+            };
+            // Such as `epoch`, which can be different for each row.
+            return match found.distinct {
+                Some(_) => found,
+                None => self.of_several(&[first, date]),
             };
         }
         if arguments.len() == 1 {
@@ -594,7 +775,6 @@ impl Guess<'_> {
                 return part;
             }
         }
-        let bytes = first.bytes;
         match (name, number(0), number(1)) {
             ("+" | "-", None, Some(by)) => {
                 let by = if name == "-" { -by } else { by };
@@ -606,7 +786,8 @@ impl Guess<'_> {
             ("//", None, Some(by)) if by > 0.0 => {
                 moved(in_steps(&first, by), |value| (value / by).floor())
             }
-            ("%" | "mod", None, Some(by)) => Stat {
+            // What is left over of 0.3 is not a whole number.
+            ("%" | "mod", None, Some(by)) if is_whole(by) && first.is_whole() => Stat {
                 distinct: first.distinct.map(|all| all.min(by.abs().max(1.0))),
                 ..Stat::default()
             },
@@ -624,13 +805,26 @@ impl Guess<'_> {
                 noise: Some(1.0),
                 ..Stat::default()
             },
-            ("strftime", ..) => {
-                let format = arguments.get(1).and_then(|format| text(format));
-                let step = format.map_or(1.0, finest);
+            ("strftime", ..) if arguments.len() == 2 => {
+                let format = |place: usize| text(arguments[place]).filter(|it| it.contains('%'));
+                let other = self.stat(arguments[1], depth + 1);
+                // DuckDB takes them in either order.
+                let (format, date) = match (format(1), format(0)) {
+                    (Some(format), _) => (Some(format), Some(&first)),
+                    (None, Some(format)) => (Some(format), Some(&other)),
+                    (None, None) => (None, None),
+                };
+                let step = format.and_then(finest);
+                let stat = match date.zip(step) {
+                    Some((date, step)) => in_steps(date, step),
+                    None => self.of_several(&[first, other]),
+                };
                 Stat {
-                    bytes: None,
-                    noise: Some(DIGITS),
-                    ..in_steps(&first, step)
+                    // `%Y` gives four letters, and most others two.
+                    bytes: format.map(|format| (format.len() as f64 * 1.5).max(8.0)),
+                    noise: Some(DATES),
+                    points: None,
+                    ..stat
                 }
             }
             _ if arguments.is_empty() => Stat::default(),
@@ -642,31 +836,72 @@ impl Guess<'_> {
                 let others = arguments.iter().skip(1);
                 let others = others.map(|one| self.stat(one, depth + 1));
                 let all: Vec<Stat> = std::iter::once(first).chain(others).collect();
-                let noise = all[0].noise;
-                let (bytes, noise) = match written(name) {
-                    Written::Code(longer) => (Some(longer(bytes.unwrap_or(8.0))), Some(1.0)),
-                    Written::Piece => (bytes.map(|bytes| bytes.min(PIECE)), None),
-                    Written::Cut(place) => {
-                        let most = number(place).map_or(f64::INFINITY, |most| most.max(0.0));
-                        (bytes.map(|bytes| bytes.min(most)), noise)
-                    }
-                    // Only a text gets longer when more is added to it.
-                    Written::Together => together(&all),
-                    Written::Like => (bytes, noise),
-                };
-                Stat {
+                let looks: Vec<Look> = all.iter().map(Look::of).collect();
+                let like = looks[0];
+                let with = |bytes: Option<f64>, noise: Option<f64>| Look {
                     bytes,
                     noise,
-                    ..self.of_several(&all)
-                }
+                    texts: None,
+                };
+                let look = match written(name) {
+                    Written::Code(longer, noise) => {
+                        with(Some(longer(like.bytes.unwrap_or(8.0))), Some(noise))
+                    }
+                    Written::Piece => self.tried_or(tree, like),
+                    Written::Cut(place) => {
+                        let left = |bytes: f64| match number(place) {
+                            // All but the last few, or the ones before.
+                            Some(most) if most < 0.0 && place == 1 => (bytes + most).max(0.0),
+                            Some(most) => bytes.min(most.abs()),
+                            None => bytes,
+                        };
+                        with(like.bytes.map(left), like.noise)
+                    }
+                    Written::Repeated => {
+                        let times = arguments.get(1).and_then(|one| self.about(one, depth));
+                        let bytes = like.bytes.unwrap_or(8.0) * times.unwrap_or(1.0).max(0.0);
+                        with(Some(bytes), like.noise.map(|noise| noise / AGAIN))
+                    }
+                    Written::Filled => {
+                        let length = arguments.get(1).and_then(|one| self.about(one, depth));
+                        let noise = like.noise.map(|noise| noise / AGAIN);
+                        with(length.map(|all| all.max(0.0)).or(like.bytes), noise)
+                    }
+                    Written::Together => together(&looks),
+                    Written::Either(from) => {
+                        self.tried_or(tree, either(looks.into_iter().skip(from)))
+                    }
+                    Written::Words => like.words(),
+                    Written::Like if texts::gives_number(self.words.duckdb, name) => {
+                        Look::default()
+                    }
+                    Written::Like => like,
+                };
+                look.on(self.of_several(&all))
             }
         }
     }
 
+    /// What came out of trying it, if it gives a text and that worked.
+    fn tried_or(&self, tree: &Value, usual: Look) -> Look {
+        let tried = usual.noise.and_then(|_| self.tried_on_some(tree));
+        tried.unwrap_or(usual)
+    }
+
+    /// A number that is the same for all rows, or the middle of several.
+    fn about(&self, tree: &Value, depth: usize) -> Option<f64> {
+        self.constant(tree).or_else(|| {
+            let points = self.stat(tree, depth + 1).points?;
+            points.get(points.len() / 2).copied()
+        })
+    }
+
     /// Something made out of several others.
     fn of_several(&self, all: &[Stat]) -> Stat {
+        // What is always the same changes nothing.
+        let all = all.iter().map(|stat| stat.distinct);
         Stat {
-            distinct: combined(all.iter().map(|stat| stat.distinct), self.rows),
+            distinct: combined(all.filter(|one| *one != Some(1.0)), self.rows),
             ..Stat::default()
         }
     }
@@ -964,72 +1199,34 @@ impl Kept {
     }
 }
 
-/// What a function makes of its first text.
-enum Written {
-    /// Something that looks random, and how long it is.
-    Code(fn(f64) -> f64),
-    /// A short piece of it.
-    Piece,
-    /// Its first or last letters. This argument says how many.
-    Cut(usize),
-    /// All of its texts, one after the other.
-    Together,
-    /// Something that looks like it.
-    Like,
-}
-
-fn written(name: &str) -> Written {
-    match name {
-        "md5" => Written::Code(|_| 32.0),
-        "sha1" => Written::Code(|_| 40.0),
-        "sha256" => Written::Code(|_| 64.0),
-        "base64" | "to_base64" => Written::Code(|bytes| bytes * 4.0 / 3.0),
-        "hex" | "to_hex" => Written::Code(|bytes| bytes * 2.0),
-        "->>" | "json_extract_string" | "json_value" | "regexp_extract" | "split_part" => {
-            Written::Piece
-        }
-        "left" | "right" => Written::Cut(1),
-        "substr" | "substring" => Written::Cut(2),
-        "concat" | "concat_ws" | "||" => Written::Together,
-        _ => Written::Like,
+/// The smallest step that a format for dates shows, in seconds. `None` if there is anything
+/// in it that is not known.
+fn finest(format: &str) -> Option<f64> {
+    let mut least = f64::INFINITY;
+    let mut rest = format;
+    while let Some((_, after)) = rest.split_once('%') {
+        let after = after.strip_prefix('-').unwrap_or(after);
+        let letter = after.chars().next()?;
+        rest = &after[letter.len_utf8()..];
+        least = least.min(match letter {
+            'n' => 1e-9,
+            'f' => 1e-6,
+            'g' => 1e-3,
+            'S' | 'c' | 'X' | 'T' | 's' => 1.0,
+            'M' => 60.0,
+            'H' | 'I' | 'p' => 3_600.0,
+            'd' | 'j' | 'x' | 'a' | 'A' | 'u' | 'w' => DAY,
+            'U' | 'W' | 'V' => 7.0 * DAY,
+            'm' | 'b' | 'B' | 'h' => 30.44 * DAY,
+            'y' | 'Y' | 'G' => 365.25 * DAY,
+            _ => return None,
+        });
     }
+    least.is_finite().then_some(least)
 }
 
-/// How long several texts are together, and how random that looks.
-fn together(all: &[Stat]) -> (Option<f64>, Option<f64>) {
-    let (mut known, mut bytes, mut random) = (0.0, 0.0, 0.0);
-    for one in all {
-        let own = one.bytes.unwrap_or(8.0);
-        known += one.bytes.unwrap_or(0.0);
-        bytes += own;
-        random += own * one.noise.unwrap_or(SOME_NOISE);
-    }
-    (Some(known), Some(random / f64::max(bytes, 1.0)))
-}
-
-/// The smallest step that a format for dates shows, in seconds.
-fn finest(format: &str) -> f64 {
-    let shows = |letters: &str| {
-        let mut parts = format.split('%').skip(1);
-        parts.any(|part| {
-            let letter = part.trim_start_matches('-').chars().next();
-            letter.is_some_and(|letter| letters.contains(letter))
-        })
-    };
-    let steps = [
-        ("SfgnscXT", "second"),
-        ("M", "minute"),
-        ("HI", "hour"),
-        ("djxaAuwD", "day"),
-        ("UWV", "week"),
-        ("mbB", "month"),
-        ("yYG", "year"),
-    ];
-    let mut shown = steps.iter().filter(|(letters, _)| shows(letters));
-    shown
-        .next()
-        .and_then(|(_, unit)| length(unit))
-        .unwrap_or(1.0)
+fn is_whole(number: f64) -> bool {
+    number.fract() == 0.0
 }
 
 /// The length of a unit of time in seconds, on average.
@@ -1105,6 +1302,14 @@ fn moved(stat: Stat, change: impl Fn(f64) -> f64) -> Stat {
     }
 }
 
+impl Stat {
+    /// Whether nothing speaks against whole numbers.
+    fn is_whole(&self) -> bool {
+        let mut points = self.points.as_deref().unwrap_or_default().iter();
+        points.all(|point| is_whole(*point))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1129,12 +1334,14 @@ mod tests {
             is_text: false,
         };
         let year = 1_735_689_600.0;
+        let whole = (0..=32).map(|step| (999.0 * f64::from(step) / 32.0).round());
         let skew = (0..=32).map(|step| if step < 30 { 1.0 } else { f64::from(step) });
         vec![
-            field("n", 1_000.0, Some(evenly(0.0, 999.0)), 0.0),
+            field("n", 1_000.0, Some(whole.collect()), 0.0),
             field("d", 10_000.0, Some(evenly(year, year + 365.0 * DAY)), 0.0),
             field("kind", 3.0, None, 0.25),
             field("skew", 100.0, Some(skew.collect()), 0.0),
+            field("share", 5_000.0, Some(evenly(0.0, 0.9)), 0.0),
         ]
     }
 
@@ -1217,11 +1424,50 @@ mod tests {
             ("strftime(d, '%Y-%m')", 13.0),
             ("strftime(d, 'on %-d.%-m.')", 366.0),
             ("strftime(d, '%H:%M')", 10_000.0),
+            // DuckDB takes them in either order.
+            ("strftime('%Y-%m', d)", 13.0),
+            ("strftime('%c', d)", 10_000.0),
+            // Whatever is not known to make fewer does not.
+            ("strftime(d, kind)", 8_504.0),
+            ("strftime(d, '%Y %?')", 10_000.0),
+            ("strftime(d, 'on %%d')", 10_000.0),
+            ("date_part('epoch', d)", 10_000.0),
+            ("date_trunc('milliseconds', d)", 10_000.0),
+            ("array_slice(n, 1, 2)", 1_000.0),
+            ("n[1:2]", 1_000.0),
+            ("[n]", 1_000.0),
+            ("TRY(n)", 1_000.0),
+            ("(share % 1)", 5_000.0),
+            ("(n % 0.5)", 1_000.0),
         ] {
             let guessed = guess.item(item).stat.distinct.expect(item);
             assert!(close(guessed, right), "{item}: {guessed}");
         }
         assert!(guess.item("something").stat.distinct.is_none());
+    }
+
+    /// 10,000 rows in one second, so the parts of it make the difference.
+    #[test]
+    fn a_format_can_show_parts_of_a_second() {
+        let duckdb = super::super::worker::open().expect("open");
+        let mut fields = fields();
+        let second = [1_735_689_600.0, 1_735_689_600.5, 1_735_689_601.0];
+        fields[1].stat.points = Some(Arc::from(second));
+        let words = Words::new(&duckdb, "SELECT 1");
+        let guess = Guess {
+            words: &words,
+            fields: &fields,
+            rows: 1e4,
+        };
+        for (item, right) in [
+            ("strftime(d, '%S')", 2.0),
+            ("strftime(d, '%S.%g')", 1_001.0),
+            ("strftime('%S.%f', d)", 10_000.0),
+            ("strftime(d, '%n')", 10_000.0),
+        ] {
+            let guessed = guess.item(item).stat.distinct.expect(item);
+            assert!(close(guessed, right), "{item}: {guessed}");
+        }
     }
 
     /// Saving takes far longer for texts that look random.
@@ -1245,11 +1491,50 @@ mod tests {
             ("(kind || md5(kind))", 132.0, 0.32),
             ("CAST(kind AS VARCHAR)", 100.0, 0.1),
             ("CAST(uuid() AS VARCHAR)", 36.0, 1.0),
+            // All but the last five.
+            ("\"left\"(kind, -5)", 95.0, 0.1),
+            ("\"right\"(kind, -200)", 0.0, 0.1),
+            ("substr(kind, 9, -8)", 8.0, 0.1),
+            // Nobody knows how much of it, so it can be everything.
+            ("split_part(kind, '/', 2)", 100.0, 0.1),
+            ("(kind ->> 'name')", 100.0, 0.1),
+            ("COALESCE(kind, '')", 100.0, 0.1),
+            ("CASE WHEN n > 5 THEN sha256(kind) ELSE '' END", 64.0, 1.0),
+            ("if((n > 5), '', kind)", 100.0, 0.1),
+            ("struct_pack(a := kind, b := sha256(kind))", 164.0, 0.45),
+            ("list_value(kind, kind)", 200.0, 0.1),
+            ("repeat(kind, 7)", 700.0, 0.033),
+            ("rpad(kind, 900, 'x')", 900.0, 0.033),
         ] {
             let stat = guess.item(item).stat;
             let (long, random) = (stat.bytes.expect(item), stat.noise.expect(item));
             assert!(close(long, bytes), "{item}: {long}");
             assert!(close(random, noise), "{item}: {random}");
+        }
+    }
+
+    /// `length(body)` is no longer than any other number, however long `body` is.
+    #[test]
+    fn a_number_made_from_a_text_is_no_text() {
+        let duckdb = super::super::worker::open().expect("open");
+        let mut fields = fields();
+        fields[2].stat.bytes = Some(5_000.0);
+        fields[2].stat.noise = Some(0.1);
+        let words = Words::new(&duckdb, "SELECT 1");
+        let guess = Guess {
+            words: &words,
+            fields: &fields,
+            rows: 1e4,
+        };
+        for item in [
+            "length(kind)",
+            "CAST(length(kind) AS VARCHAR)",
+            "concat(instr(kind, 'a'), ' letters')",
+            "CAST(json_array_length(kind) AS VARCHAR)",
+            "CAST(CAST(kind AS INTEGER) AS VARCHAR)",
+        ] {
+            let bytes = guess.item(item).stat.bytes.unwrap_or(8.0);
+            assert!(bytes <= 20.0, "{item}: {bytes}");
         }
     }
 

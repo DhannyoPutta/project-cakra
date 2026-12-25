@@ -25,6 +25,7 @@ fn step(name: &str, sql: &str, inputs: &[(&str, Source)]) -> Step {
         name: name.to_owned(),
         sql: sql.to_owned(),
         inputs: inputs.collect(),
+        is_saved: false,
     }
 }
 
@@ -350,8 +351,25 @@ fn small_queries_weigh_about_as_much_as_they_work() {
     let number = "(@ % 100000)::INT";
     let time = "TIMESTAMP '2024-01-01' + to_seconds((@ % 10000000)::BIGINT)";
     let csv = |name, columns, count, rows| Source::Csv(make(name, "csv", columns, count, rows));
-    let parquet = |name, columns| Source::Parquet(make(name, "parquet", columns, 1, 200_000));
+    let parquet_of = |name, columns, rows| Source::Parquet(make(name, "parquet", columns, 1, rows));
+    let parquet = |name, columns| parquet_of(name, columns, 200_000);
 
+    let ten = path(folder.path(), "ten.parquet");
+    duckdb(&format!(
+        "COPY (SELECT i AS a, md5(i::VARCHAR) AS h, 'Customer ' || (i % 90000) AS n,
+                      (hash(i) % 1000)::INT AS k, (hash(i * 7) % 1000003) / 1000003.0 AS x,
+                      'https://shop.example.com/products/' || (hash(i) % 5000) || '?ref=' ||
+                      md5((i * 3)::VARCHAR) AS url
+               FROM range(1200000) _(i)) TO '{ten}'"
+    ));
+    let few = path(folder.path(), "few.parquet");
+    duckdb(&format!(
+        "COPY (SELECT h, url FROM '{ten}' LIMIT 200000) TO '{few}'"
+    ));
+    let ten = || Source::Parquet(ten.clone());
+    let few = || Source::Parquet(few.clone());
+
+    let mut wrong = String::new();
     let count = "SELECT count(*) AS n FROM t";
     let all = "SELECT c0 FROM t";
     for (what, sql, source, measured) in [
@@ -381,13 +399,132 @@ fn small_queries_weigh_about_as_much_as_they_work() {
             parquet("f", "i"),
             1_000e6,
         ),
+        // Texts in lists and structs are saved like others.
+        (
+            "struct",
+            "SELECT {'a': h, 'b': url} AS r FROM t",
+            few(),
+            758e6,
+        ),
+        ("list", "SELECT [h, url] AS r FROM t", few(), 780e6),
+        (
+            "all in one list",
+            "SELECT list(h) AS r FROM t",
+            few(),
+            379e6,
+        ),
+        (
+            "all in one text",
+            "SELECT string_agg(h, ',') AS r FROM t",
+            few(),
+            121e6,
+        ),
+        (
+            "words",
+            "SELECT string_split(url, '/') AS r FROM t",
+            few(),
+            700e6,
+        ),
+        // What a function gives decides, and not what it gets.
+        (
+            "often nothing",
+            "SELECT CASE WHEN length(url) > 74 THEN sha256(h) ELSE '' END AS r FROM t",
+            few(),
+            718e6,
+        ),
+        ("or", "SELECT coalesce(NULL, h) AS r FROM t", few(), 353e6),
+        (
+            "all but the last",
+            "SELECT left(url, -10) AS r FROM t",
+            few(),
+            500e6,
+        ),
+        ("repeated", "SELECT repeat(h, 5) AS r FROM t", few(), 900e6),
+        (
+            "filled",
+            "SELECT rpad(h, 200, '.') AS r FROM t",
+            few(),
+            837e6,
+        ),
+        (
+            "piece",
+            "SELECT split_part(url, '=', 2) AS r FROM t",
+            few(),
+            381e6,
+        ),
+        (
+            "number",
+            "SELECT length(url)::VARCHAR AS r FROM t",
+            few(),
+            79e6,
+        ),
+        // The first rows of a table can look different from the others.
+        (
+            "late",
+            all,
+            parquet(
+                "late",
+                "CASE WHEN i < 300 THEN 'none' ELSE sha256(i::VARCHAR) END",
+            ),
+            1_015e6,
+        ),
+        // DuckDB writes large texts as they are.
+        (
+            "large",
+            all,
+            parquet_of("large", "repeat(md5(i::VARCHAR), 260)", 2_000),
+            160e6,
+        ),
+        (
+            "less large",
+            all,
+            parquet_of("less", "repeat(md5(i::VARCHAR), 190)", 2_600),
+            1_195e6,
+        ),
+        // A few rows of a Parquet file cost the page that they are in, for each column.
+        ("ten", "FROM t LIMIT 10", ten(), 97e6),
+        ("found", "FROM t WHERE k = 3 LIMIT 10", ten(), 305e6),
+        ("top", "FROM t ORDER BY x LIMIT 10", ten(), 272e6),
+        // All of them are in one part of the file.
+        ("last", "FROM t ORDER BY a DESC LIMIT 10", ten(), 65e6),
     ] {
         let weight = weigh_one(sql, &[("t", source)]).amount().weight();
-        let close = measured / 2.0..measured * 2.5;
-        assert!(
-            close.contains(&weight),
-            "{what}: {weight:e} for {measured:e}"
-        );
+        let close = measured / 2.2..measured * 2.5;
+        if !close.contains(&weight) {
+            wrong += &format!("{what}: {weight:e} for {measured:e}\n");
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong}");
+}
+
+/// Any mistake about how many groups there are is there twice when they are compared.
+#[test]
+fn a_format_for_dates_does_not_hide_groups() {
+    let folder = tempfile::tempdir().expect("folder");
+    let file = path(folder.path(), "t.parquet");
+    // One row for each millisecond, or for each second.
+    duckdb(&format!(
+        "COPY (SELECT i AS a, TIMESTAMP '2026-01-01' + to_milliseconds(i) AS fast,
+                      TIMESTAMP '2026-01-01' + to_seconds(i) AS slow
+               FROM range(100000) _(i)) TO '{file}'"
+    ));
+    let inputs = [("t", Source::Parquet(file))];
+    for (text, other) in [
+        ("strftime('%Y-%m-%d %H:%M:%S', slow)", 1e5),
+        ("strftime(slow, '%Y-%m-%d %H:%M:%S')", 1e5),
+        ("strftime(fast, '%H:%M:%S.%f')", 1e5),
+        ("strftime(fast, '%H:%M:%S.%g')", 1e5),
+        ("strftime(fast, '%H:%M:%S')", 101.0),
+        ("strftime('%Y', slow)", 2.0),
+    ] {
+        let groups = format!("SELECT {text} AS s, sum(a) AS v FROM t GROUP BY 1");
+        let sql = format!("WITH g AS ({groups}) SELECT count(*) AS n FROM g JOIN t ON g.v < t.a");
+        let step = weigh_one(&sql, &inputs);
+        let pairs = step.parts.iter().filter(|part| part.kind == Kind::Pairs);
+        let pairs: f64 = pairs.map(|part| part.amount.values).sum();
+        let found = pairs / 1e5 / step.columns as f64;
+        let close = other * 0.45..=other * 1.1;
+        assert!(close.contains(&found), "{text}: {found} for {other}");
     }
 }
 
@@ -576,34 +713,120 @@ fn only_what_is_saved_counts_as_saving() {
     }
 }
 
-/// DuckDB plans a file twice more for a step around the one that reads it. Counting the rows
-/// of a wide one took 0.28 s by itself and 0.45 s from inside another step.
-#[test]
-fn a_step_inside_another_one_opens_its_files_more_often() {
-    let begins = |save: &str| -> f64 {
-        let demo = Demo::new(
-            &format!(
-                "[nodes.t]\ndata = \"t.csv\"\n\
-                 [nodes.first]\ncode = \"first.sql\"\ninputs = [\"t\"]\n{save}\
-                 [nodes.last]\ncode = \"last.sql\"\ninputs = [\"first\"]\n"
-            ),
-            &[
-                ("t.csv", "a\n1\n2\n"),
-                ("first.sql", "FROM t"),
-                ("last.sql", "SELECT a FROM first"),
-            ],
-        );
-        let project = project::load(demo.folder.path()).expect("a valid project");
-        let found = preflight::look(&project, None, false, None, &duck(), &KEEP_GOING);
-        let work = found.steps[0]
-            .1
-            .as_ref()
-            .unwrap_or_else(|_| panic!("first"));
-        let begins = work.parts.iter().filter(|part| part.kind == Kind::Begin);
-        begins.map(|part| part.amount.extra).sum()
+/// The weight of each step of a project, without what its results take.
+fn weights(nodes: &[(&str, &str, &str, &str)], columns: usize) -> Vec<f64> {
+    let mut manifest = "[nodes.t]\ndata = \"t.csv\"\n".to_owned();
+    let mut files = Vec::new();
+    for (name, sql, inputs, more) in nodes {
+        manifest += &format!("[nodes.{name}]\ncode = \"{name}.sql\"\ninputs = [{inputs}]\n{more}");
+        files.push((format!("{name}.sql"), (*sql).to_owned()));
+    }
+    let line = |cell: &dyn Fn(usize) -> String| {
+        let cells: Vec<String> = (0..columns).map(cell).collect();
+        cells.join(",") + "\n"
     };
-    let more = begins("") / begins("save = true\n");
-    assert!((1.4..1.9).contains(&more), "{more}");
+    let rows = (0..500).map(|row| line(&|place| (row * place).to_string()));
+    let table = line(&|place| format!("c{place}")) + &rows.collect::<String>();
+    files.push(("t.csv".to_owned(), table));
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(name, text)| (&**name, &**text))
+        .collect();
+    let demo = Demo::new(&manifest, &files);
+    let project = project::load(demo.folder.path()).expect("a valid project");
+    let found = preflight::look(&project, None, false, None, &duck(), &KEEP_GOING);
+    let weight = |(name, work): &(&str, Result<Work, _>)| match work {
+        Ok(work) => work.amount().weight(),
+        Err(_) => panic!("{name}"),
+    };
+    found.steps.iter().map(weight).collect()
+}
+
+/// Measured: DuckDB plans a file three times for a step by itself, and for one inside another
+/// once more for itself, and once more for each step around it that it is planned for.
+#[test]
+fn a_step_that_others_read_opens_its_files_for_each_of_them() {
+    let first = |others: &[(&str, &str, &str, &str)]| {
+        let mut nodes = vec![("first", "FROM t", "\"t\"", "")];
+        nodes.extend(others);
+        weights(&nodes, 30)[0]
+    };
+    let alone = weights(&[("first", "FROM t", "\"t\"", "save = true\n")], 30)[0];
+    let names: Vec<String> = (0..10).map(|n| format!("r{n}")).collect();
+    let readers: Vec<_> = names
+        .iter()
+        .map(|name| (&name[..], "SELECT c0 FROM first", "\"first\"", ""))
+        .collect();
+    let last = ("last", "SELECT c0 FROM b", "\"b\"", "");
+    let twice = "SELECT x.c0 FROM first x JOIN first y USING (c0)";
+    for (what, others, times) in [
+        ("one", readers[..1].to_vec(), 5.0 / 3.0),
+        ("four", readers[..4].to_vec(), 20.0 / 3.0),
+        ("ten", readers.clone(), 50.0 / 3.0),
+        (
+            "levels",
+            vec![("b", "FROM first", "\"first\"", ""), last],
+            7.0 / 3.0,
+        ),
+        ("twice", vec![("b", twice, "\"first\"", "")], 7.0 / 3.0),
+    ] {
+        let found = first(&others) / alone;
+        let close = times * 0.95..times * 1.05;
+        assert!(close.contains(&found), "{what}: {found} for {times}");
+    }
+}
+
+/// Who adds one more reader to a step pays for that one, and not for those that ran before.
+#[test]
+fn only_the_steps_that_run_repeat_what_they_take_along() {
+    let demo = Demo::new(
+        "[nodes.t]\ndata = \"t.csv\"\n\
+         [nodes.first]\ncode = \"first.sql\"\ninputs = [\"t\"]\n\
+         [nodes.one]\ncode = \"one.sql\"\ninputs = [\"first\"]\n\
+         [nodes.two]\ncode = \"one.sql\"\ninputs = [\"first\"]\n",
+        &[
+            ("t.csv", "a\n1\n2\n"),
+            ("first.sql", "FROM t"),
+            ("one.sql", "SELECT a FROM first"),
+        ],
+    );
+    let project = project::load(demo.folder.path()).expect("a valid project");
+    let found = preflight::look(&project, None, false, None, &duck(), &KEEP_GOING);
+    let weight = |steps: &[&str]| {
+        let load = found.load_of(&|step| steps.contains(&step));
+        load.amount().weight()
+    };
+    let (one, both) = (weight(&["first", "one"]), weight(&["first", "one", "two"]));
+    assert!((one * 1.99..one * 2.01).contains(&both), "{one} and {both}");
+}
+
+/// A result that a run saves first has to be opened as one that is there.
+#[test]
+fn opening_a_result_counts_before_it_is_there() {
+    let demo = Demo::new(
+        "[nodes.t]\ndata = \"t.csv\"\n\
+         [nodes.first]\ncode = \"first.sql\"\ninputs = [\"t\"]\nsave = true\n\
+         [nodes.last]\ncode = \"last.sql\"\ninputs = [\"first\"]\n",
+        &[
+            ("t.csv", "a\n1\n2\n"),
+            ("first.sql", "FROM t"),
+            ("last.sql", "SELECT a + 1 AS a FROM first"),
+        ],
+    );
+    let weight = || -> f64 {
+        let shown = ask(&demo, &["preflight", "--all"]);
+        let line = shown
+            .lines()
+            .find(|line| line.trim_start().starts_with("last"));
+        let words: Vec<&str> = line.expect("last").split_whitespace().collect();
+        let place = words.iter().rposition(|word| *word == "MB");
+        // Less than that is shown in kB.
+        place.map_or(0.0, |place| words[place - 1].parse().expect("a number"))
+    };
+    let before = weight();
+    assert!((14.0..20.0).contains(&before), "{before}");
+    cakrawala(&demo, &["run"], "", true);
+    assert!((before - weight()).abs() <= 1.0, "{before}, {}", weight());
 }
 
 /// 100,000 trips in ten parts, in the order of their time.

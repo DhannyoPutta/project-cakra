@@ -227,7 +227,7 @@ pub fn grade(axis: Axis) -> String {
 fn what(kind: complexity::Kind) -> &'static str {
     use complexity::Kind;
     match kind {
-        Kind::Through | Kind::TextFile | Kind::Begin => "reading",
+        Kind::Through | Kind::TextFile | Kind::Open | Kind::Begin => "reading",
         Kind::Pairs => "comparing rows",
         Kind::Sort => "sorting",
         Kind::Match => "matching rows",
@@ -880,6 +880,8 @@ fn axes(found: &Preflight<'_>, load: &Load<'_>) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::borrow::Cow;
+
     use cakrawala_engine::complexity::Part;
 
     use super::*;
@@ -910,7 +912,7 @@ mod tests {
                 ..Work::default()
             };
             let load = Load {
-                known: vec![("a", &work)],
+                known: vec![("a", Cow::Borrowed(&work))],
                 ..Load::default()
             };
             let text = weight_line(&load);
@@ -937,7 +939,10 @@ mod tests {
         let works: Vec<Work> = (1..=8).map(|n| work(f64::from(n) * 1e3)).collect();
         let names = ["a", "b", "c", "d", "e", "f", "g", "h"];
         let load = Load {
-            known: names.into_iter().zip(&works).collect(),
+            known: names
+                .into_iter()
+                .zip(works.iter().map(Cow::Borrowed))
+                .collect(),
             ..Load::default()
         };
         let text = where_the_work_is(&load);

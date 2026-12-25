@@ -1,5 +1,6 @@
 //! Decides which SQL steps run inside the query of a later step, so that a
-//! filter in the later one reduces what the first one reads.
+//! filter in the later one reduces what the first one reads. Also says how often
+//! their work is repeated by that.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -16,6 +17,84 @@ pub(crate) const MOST_NESTED: usize = 20;
 
 /// The steps that run inside others, and the ones they end up in.
 pub(crate) type Merged = BTreeMap<String, Vec<String>>;
+
+/// How often the work of a merged step is done in the query of a step that takes it along.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Repeats {
+    /// How often DuckDB goes through its data.
+    pub copies: f64,
+    /// How often DuckDB plans it, and looks into its files for that. See `repeats`.
+    pub plans: f64,
+}
+
+impl Repeats {
+    /// DuckDB plans the query of a step by itself once for each view of ours, one around
+    /// its input and one around its SQL, and once to save its result.
+    pub const ALONE: Self = Self {
+        copies: 1.0,
+        plans: 3.0,
+    };
+}
+
+/// For each merged step, the steps that take it along and how often each of them repeats it.
+///
+/// Every step has two views, and making a view plans everything below it again. So a step
+/// inside another is planned for its own two views, for the one that the other step reads it
+/// with, and then as often as the other step itself.
+pub(crate) fn repeats(
+    nodes: &[Node],
+    code: &BTreeMap<String, Code>,
+    merged: &Merged,
+) -> BTreeMap<String, Vec<(String, Repeats)>> {
+    let mut inside: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for (step, ends) in merged {
+        for end in ends {
+            inside.entry(end).or_default().insert(step);
+        }
+    }
+    let places: HashMap<&str, usize> = nodes
+        .iter()
+        .enumerate()
+        .map(|(place, node)| (&node.name[..], place))
+        .collect();
+    let mut all: BTreeMap<String, Vec<(String, Repeats)>> = BTreeMap::new();
+    for (end, steps) in inside {
+        let place = |name: &str| places.get(name).copied();
+        // The last step comes first, so all readers of a step are known before it.
+        let mut order: BTreeSet<usize> = steps.iter().filter_map(|name| place(name)).collect();
+        order.extend(place(end));
+        // How often each is there, and how often its SQL is planned.
+        let mut known: HashMap<&str, (f64, f64)> = HashMap::from([(end, (1.0, 1.0))]);
+        for place in order.into_iter().rev() {
+            let node = &nodes[place];
+            let Some((copies, plans)) = known.get(&node.name[..]).copied() else {
+                continue;
+            };
+            // Once for the view around its SQL.
+            let plans = plans + 1.0;
+            if node.name != end {
+                let repeats = Repeats {
+                    copies,
+                    plans: plans + 1.0,
+                };
+                let found = all.entry(node.name.clone()).or_default();
+                found.push((end.to_owned(), repeats));
+            }
+            let reads = code.get(&node.name).map(|code| &code.reads);
+            for input in &node.inputs {
+                if !steps.contains(&input.node[..]) {
+                    continue;
+                }
+                let times = reads.and_then(|reads| reads.get(&input.name));
+                let times = times.copied().unwrap_or(1) as f64;
+                let one = known.entry(&input.node).or_default();
+                one.0 += times * copies;
+                one.1 += 1.0 + times * plans;
+            }
+        }
+    }
+    all
+}
 
 /// What happens to one merged step.
 struct Place {

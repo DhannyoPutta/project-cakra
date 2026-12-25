@@ -682,6 +682,7 @@ mod tests {
             name: name.to_owned(),
             sql: String::new(),
             inputs: Vec::new(),
+            is_saved: false,
         });
         let all = stand_in(folder.path(), &script).weigh(&steps, &AtomicBool::new(false));
         let known: Vec<bool> = all.iter().map(Result::is_ok).collect();

@@ -1752,8 +1752,8 @@ fn a_step_whose_result_disappears_during_a_run_pays_once() {
     );
 }
 
-/// A step that runs inside several queries is in the price once, but each of them does its work
-/// again. The price of one of them is no reason to do the others for nothing.
+/// A step that runs inside several queries is in the price for each of them, because each does
+/// its work again. If that takes longer than the price says, they all pay for it.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_step_inside_several_queries_pays_for_each_of_them() {
@@ -1779,11 +1779,14 @@ fn a_step_inside_several_queries_pays_for_each_of_them() {
         assert_eq!(done(&paid).len(), 8, "{:?}", paid.report.ends);
         (paid, children() - before)
     };
-    // So that its price is what one of them does here.
     needs_for_1_gb(&demo, Duration::from_millis(500));
-    let price = shown(&demo, &["v", "x0"]) as f64 / 1e9;
-    let (_, all) = did(&filled(&demo, 1_000_000_000_000, HOUR));
+    let price = shown(&demo, &["v"]) as f64 / 1e9;
+    let (paid, all) = did(&filled(&demo, 1_000_000_000_000, HOUR));
+    assert!(paid.price.data as f64 >= price * 1e9, "{}", paid.price.data);
+    // One of them alone would weigh about 0.14 GB.
+    assert!(price > 0.5, "{price}");
     wallet_of(&demo).close().expect("open");
+    // So that they do far more than the price says.
     needs_for_1_gb(&demo, all.div_f64(8.0 * price));
 
     // Nothing is given any more after the first part of it.

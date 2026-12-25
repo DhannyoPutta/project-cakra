@@ -12,19 +12,21 @@ use serde_json::Value;
 use super::guess::{Field, Guess, SOME_NOISE, arguments, column};
 use super::look::{Column, Table};
 use super::plan::AT_ONCE;
-use crate::complexity::{Basis, Kind};
+use crate::complexity::Kind;
 
 /// Putting one row in order.
 const SORT: f64 = 150.0;
 /// Moving a row to its new place, for each of its bytes.
 const MOVE: f64 = 4.0;
 /// Writing a result to disk and making it smaller, for each byte.
-pub(super) const SAVE: f64 = 8.0;
+const SAVE: f64 = 8.0;
 /// Comes on top of that for a text, because DuckDB tries several ways to make them smaller:
 /// so much for each one, for each of its bytes, and for a byte that looks random.
 const SHRINK_TEXT: f64 = 300.0;
 const SHRINK_LETTER: f64 = 17.0;
 const SHRINK_NOISE: f64 = 60.0;
+/// If only one of them is longer, DuckDB writes all of them as they are.
+const LONGEST: f64 = 6_700.0;
 /// For each text if the different ones fit into one block of our results, which has 16 kB
 /// with other things in it. Then each is written once.
 const SHRINK_KNOWN: f64 = 200.0;
@@ -61,13 +63,13 @@ pub(super) fn width(fields: &[Field]) -> f64 {
     widths.sum()
 }
 
-/// Everything before the first row of a table. A result that is not there yet has no file.
+/// Everything before the first row of a table, if it is in a file or will be in one.
 pub(super) fn open(table: &Table) -> f64 {
     let columns = table.columns.len() as f64;
     let Some(bytes) = table.whole else {
-        return match table.basis {
-            Basis::Guessed => 0.0,
-            _ => OPEN + OPEN_COLUMN * columns,
+        return match table.is_file {
+            true => OPEN + OPEN_COLUMN * columns,
+            false => 0.0,
         };
     };
     let rows = table.rows.min(FIRST_ROWS);
@@ -86,20 +88,39 @@ pub(super) fn open(table: &Table) -> f64 {
     OPEN_TEXT + bytes + values
 }
 
+/// Whether a column has only a few different texts. Then each is written once, and a number
+/// for each row.
+fn is_known(column: &Column, rows: f64) -> bool {
+    let different = column.stat.distinct.unwrap_or(rows);
+    different * column.width() <= ONE_BLOCK && different < rows / 2.0
+}
+
+/// Writing one row of a result, if it has so many rows.
+pub(super) fn save(columns: &[Column], rows: f64) -> f64 {
+    let widths = columns.iter().map(|column| match column.texts() > 0.0 {
+        true if is_known(column, rows) => column.width().min(8.0),
+        _ => column.width(),
+    });
+    SAVE * widths.sum::<f64>()
+}
+
 /// Making the texts in one row of a result smaller, if it has so many rows.
 pub(super) fn shrink(columns: &[Column], rows: f64) -> f64 {
-    let texts = columns.iter().filter(|column| column.is_text());
+    let texts = columns.iter().filter(|column| column.texts() > 0.0);
     let each = texts.map(|column| {
         let width = column.width();
+        let texts = column.texts();
+        if width / texts > LONGEST {
+            return 0.0;
+        }
         let stat = &column.stat;
         let filled = 1.0 - stat.empty.unwrap_or(0.0);
-        let different = stat.distinct.unwrap_or(rows);
         filled
-            * match different * width <= ONE_BLOCK && different < rows / 2.0 {
-                true => SHRINK_KNOWN,
+            * match is_known(column, rows) {
+                true => SHRINK_KNOWN * texts,
                 false => {
                     let noise = stat.noise.unwrap_or(SOME_NOISE);
-                    SHRINK_TEXT + width * (SHRINK_LETTER + SHRINK_NOISE * noise)
+                    SHRINK_TEXT * texts + width * (SHRINK_LETTER + SHRINK_NOISE * noise)
                 }
             }
     });

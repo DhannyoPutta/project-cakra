@@ -114,7 +114,15 @@ pub(super) fn one(
     });
     let inputs: Vec<Input<'_>> = inputs.collect();
     let words = words.with(looker);
-    let (mut work, gives) = judge(&scans, &needed, &inputs, &stand, columns, &words);
+    let (mut work, gives) = judge(
+        &scans,
+        &needed,
+        &inputs,
+        &stand,
+        columns,
+        &words,
+        step.is_saved,
+    );
     if is_open_inside {
         work.open = work.open.or(Some(Open::Inside));
     }
@@ -173,6 +181,7 @@ fn judge(
     plan: &[plan::Operation],
     mut columns: Vec<Column>,
     words: &Words<'_>,
+    is_saved: bool,
 ) -> (Work, Table) {
     let mut parts = Vec::new();
     // How many rows of each input go in, and the widest row.
@@ -189,9 +198,9 @@ fn judge(
         widest.1 = f64::max(widest.1, part.amount.values / each);
         parts.push(part);
         parts.push(Part {
-            kind: Kind::Begin,
+            kind: Kind::Open,
             amount: Amount {
-                extra: cost::open(table),
+                extra: cost::open(table) + scan.unpacked(table, &part),
                 ..Amount::default()
             },
             growth: Growth::default(),
@@ -237,9 +246,8 @@ fn judge(
             column.settle();
         }
     }
-    let width: f64 = columns.iter().map(Column::width).sum();
     let saving = [
-        (Kind::Save, width * cost::SAVE),
+        (Kind::Save, cost::save(&columns, plan.rows)),
         (Kind::Shrink, cost::shrink(&columns, plan.rows)),
     ];
     work.parts.extend(saving.map(|(kind, each)| Part {
@@ -254,5 +262,5 @@ fn judge(
         },
         rows: plan.rows,
     }));
-    (work, Table::guessed(columns, plan.rows))
+    (work, Table::guessed(columns, plan.rows, is_saved))
 }

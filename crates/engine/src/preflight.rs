@@ -1,6 +1,7 @@
 //! Collects what the complexity score is worked out from, for a whole project.
 //! Runs nothing.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -8,7 +9,8 @@ use std::sync::atomic::AtomicBool;
 use crate::approval::Approved;
 use crate::choice::Answer;
 use crate::command::Type;
-use crate::complexity::{Amount, Grade, Load, Work, longest_chain};
+use crate::complexity::{Grade, Load, Work, longest_chain};
+use crate::merge::Repeats;
 use crate::problem::{Problem, line_at};
 use crate::project::{Input, Kind, Node, Project};
 use crate::recipe::{Recipes, format_of, is_remote};
@@ -69,8 +71,12 @@ pub struct TooMuch<'a> {
 /// How much every step of a project has to do, from the start.
 pub struct Preflight<'a> {
     project: &'a Project,
-    /// Each step with its work, in run order.
+    /// Each step with its work, in run order. That of a step inside others is what all of
+    /// them do of it together.
     pub steps: Vec<(&'a str, Result<Work, Unknown>)>,
+    /// The work of a step inside others as if it ran by itself, and how often each of them
+    /// repeats it.
+    inside: BTreeMap<String, (Work, Vec<(String, Repeats)>)>,
     /// The steps that would not start.
     pub too_much: BTreeMap<&'a str, TooMuch<'a>>,
 }
@@ -146,6 +152,8 @@ pub fn look<'a>(
         true => Vec::new(),
         false => engine.weigh(&questions, stop),
     };
+    let mut repeats = project.repeats();
+    let mut inside = BTreeMap::new();
     let mut known: BTreeMap<&str, Work> = BTreeMap::new();
     let mut tables: BTreeMap<&str, Vec<Result<Work, Failure>>> = BTreeMap::new();
     for ((name, step), answer) in asked.iter().zip(answers) {
@@ -155,9 +163,14 @@ pub fn look<'a>(
         }
         match answer {
             Ok(work) => {
-                let work = match project.runs_inside(name).is_empty() {
-                    true => work,
-                    false => work.inside_another(),
+                // Such a step has only one way to run.
+                let work = match repeats.remove(*name) {
+                    None => work,
+                    Some(ends) => {
+                        let all = repeated(&work, &ends, &|_| true);
+                        inside.insert((*name).to_owned(), (work, ends));
+                        all
+                    }
                 };
                 let weight = |work: &Work| work.amount().weight();
                 // Of several ways to run, the heaviest counts.
@@ -197,8 +210,23 @@ pub fn look<'a>(
     Preflight {
         project,
         steps: steps.collect(),
+        inside,
         too_much,
     }
+}
+
+/// The work of a step inside others, for those of them that count.
+pub(crate) fn repeated(
+    work: &Work,
+    ends: &[(String, Repeats)],
+    counts: &dyn Fn(&str) -> bool,
+) -> Work {
+    let counted = ends.iter().filter(|(end, _)| counts(end));
+    let (copies, plans) = counted.fold((0.0, 0.0), |(copies, plans), (_, one)| {
+        (copies + one.copies, plans + one.plans)
+    });
+    work.clone()
+        .inside_others(copies, plans / Repeats::ALONE.plans)
 }
 
 /// The message about a mistake, with the file and the line if they are known.
@@ -264,6 +292,7 @@ impl Look<'_> {
             name: node.name.clone(),
             sql: self.project.code[&node.name].text.clone(),
             inputs: inputs.collect::<Result<_, _>>()?,
+            is_saved: self.project.runs_inside(&node.name).is_empty(),
         })
     }
 
@@ -380,6 +409,13 @@ impl Preflight<'_> {
             .collect();
         let known = steps.iter().filter_map(|(name, work)| {
             let work = work.as_ref().ok()?;
+            let work = match self.inside.get(*name) {
+                // Only for those that take it along now.
+                Some((alone, ends)) if ends.iter().any(|(end, _)| counts(end)) => {
+                    Cow::Owned(repeated(alone, ends, counts))
+                }
+                _ => Cow::Borrowed(work),
+            };
             Some((*name, work))
         });
         let known: Vec<_> = known.collect();
@@ -414,9 +450,8 @@ impl Preflight<'_> {
             Now::of(standings.iter().filter(|(name, _)| needs(name).all(fits))).runs
         });
         let weight = |runs: &BTreeSet<&str>| {
-            let steps = self.steps.iter().filter(|(name, _)| runs.contains(name));
-            let known = steps.filter_map(|(_, work)| work.as_ref().ok());
-            known.map(Work::amount).sum::<Amount>().weight()
+            let load = self.load_of(&|step| runs.contains(step));
+            load.amount().weight()
         };
         let heaviest = ways
             .map(|runs| (weight(&runs), runs))

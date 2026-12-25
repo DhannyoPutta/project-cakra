@@ -246,6 +246,7 @@ impl Past {
                     name: "input".to_owned(),
                     source: look.source(input, unknown).ok()?,
                 }],
+                is_saved: false,
             })
         });
         let questions = questions.collect();
