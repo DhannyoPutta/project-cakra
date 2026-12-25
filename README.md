@@ -6,6 +6,8 @@
 
 Early work. Today it runs projects from the command line, with steps in SQL, in Python or as any other program, whatever language it is written in. SQL steps can also run in your own database. A step can also answer yes or no and decide which steps come next. Before anything runs, it grades how heavy the SQL steps are and how their work grows with the data. It learns how heavy Python and other programs are from their last run. There is no UI yet.
 
+**This is not a release.** The project file and the commands can still change, and the security tests are not finished. Do not run projects from people you do not trust.
+
 - [Blueprint](docs/BLUEPRINT.md): the vision
 - [Plan](docs/PLAN.md): changes to the blueprint, stack, order of work
 - [Decisions](docs/DECISIONS.md): what is open and what is settled

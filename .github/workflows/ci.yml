@@ -1,5 +1,5 @@
 name: CI
-# Only by hand, because each run costs money while the repository is private.
+# Only by hand: the owner decides when it runs.
 on:
   workflow_dispatch:
 
