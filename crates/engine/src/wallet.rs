@@ -607,7 +607,7 @@ impl Wallet {
 
     /// Ends it now. Every step that still runs stops when it asks for more time.
     pub fn close(&self) -> Result<(), Refused> {
-        self.change(|change, now| {
+        let closed = self.change(|change, now| {
             change
                 .execute(
                     "UPDATE wallets SET closed = 1 WHERE number = ?",
@@ -615,7 +615,17 @@ impl Wallet {
                 )
                 .map(|_| ())
                 .map_err(refused)
-        })
+        });
+        if closed != Err(Refused::Damaged) {
+            return closed;
+        }
+        // One of an older version is like that for us, but a server from then can still take
+        // from it. Without the file, nobody can.
+        let _alone = self.lock()?;
+        match self.read() {
+            Err(Refused::Damaged) => self.remove(),
+            _ => Err(Refused::Damaged),
+        }
     }
 
     /// Does something with the wallet that no other program can come between.
@@ -677,6 +687,19 @@ impl Wallet {
 
     /// Makes an empty file with the tables. The caller has it alone.
     fn start_over(&self) -> Result<Connection, Refused> {
+        self.remove()?;
+        let mut db = prepared(Connection::open(&self.file))?;
+        let change = db.transaction().map_err(refused)?;
+        change
+            .execute_batch(TABLES)
+            .and_then(|()| change.pragma_update(None, "user_version", VERSION))
+            .and_then(|()| change.commit())
+            .map_err(refused)?;
+        Ok(db)
+    }
+
+    /// The caller has it alone.
+    fn remove(&self) -> Result<(), Refused> {
         // SQLite would take what an older file left for a part of the new one.
         for end in ["-journal", "-wal", "-shm", ""] {
             let mut path = self.file.clone().into_os_string();
@@ -688,14 +711,7 @@ impl Wallet {
                 _ => {}
             }
         }
-        let mut db = prepared(Connection::open(&self.file))?;
-        let change = db.transaction().map_err(refused)?;
-        change
-            .execute_batch(TABLES)
-            .and_then(|()| change.pragma_update(None, "user_version", VERSION))
-            .and_then(|()| change.commit())
-            .map_err(refused)?;
-        Ok(db)
+        Ok(())
     }
 
     /// Everyone who uses the file holds this lock. Otherwise one could take from the
@@ -1086,6 +1102,29 @@ mod tests {
             assert!(given.is_ok(), "{given:?} for {price} with {needs}");
             wallet.close().expect("closed");
         }
+    }
+
+    /// A server that runs since before an update can still read a wallet that we cannot, so
+    /// closing it has to stop that server too.
+    #[test]
+    fn a_wallet_of_another_version_can_be_closed() {
+        let folder = tempfile::tempdir().expect("folder");
+        let wallet = Wallet::new(&folder.path().join("home"), folder.path()).expect("a project");
+        let limits = Limits {
+            data: 1000,
+            time: DAY,
+            ends: SystemTime::now() + DAY,
+        };
+        wallet.fill(&limits).expect("filled");
+        let db = Connection::open(&wallet.file).expect("open");
+        db.pragma_update(None, "user_version", VERSION - 1)
+            .expect("as if it was older");
+        drop(db);
+        assert_eq!(wallet.take(&WORK, 1), Err(Refused::Damaged));
+        assert_eq!(wallet.close(), Ok(()));
+        assert!(!wallet.file.exists());
+        assert_eq!(wallet.take(&WORK, 1), Err(Refused::Missing));
+        assert_eq!(wallet.close(), Err(Refused::Missing));
     }
 
     /// Nobody can cut the power in a test, so this looks at the setting. 3 is
