@@ -7,6 +7,7 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
+use cakrawala_engine::Problem;
 use cakrawala_engine::approval::visible;
 use cakrawala_engine::choice::Said;
 use cakrawala_engine::command::Type;
@@ -20,7 +21,6 @@ use cakrawala_engine::guard::Guard;
 use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::limits::{Over, SetBy, time_in_words};
 use cakrawala_engine::moved;
-use cakrawala_engine::preflight::Now;
 use cakrawala_engine::programs::Checked;
 use cakrawala_engine::project::{self, Given, Kind, Project, Replaced, command, quoted};
 use cakrawala_engine::run::Context;
@@ -28,7 +28,7 @@ use cakrawala_engine::settings;
 use cakrawala_engine::status;
 use cakrawala_engine::store::{Draft, Store};
 
-use crate::heavy::{self, Heavy};
+use crate::heavy::{self, Before, Heavy, Reply};
 use crate::preflight;
 use crate::progress::{self, Progress};
 use crate::proposal;
@@ -232,38 +232,34 @@ fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
     // How long the user thought about it.
     let mut asked = Duration::ZERO;
     if let Some(from) = settings.ask_from {
-        // Without a ledger that can be used, any step could have to run. The run itself
-        // says at the end that there is none.
+        // Without them, the run itself says at the end that the ledger cannot be used.
         let standings = status::all(&project, &data, store, &ledger).ok();
-        let now = match &standings {
-            Some(standings) => Now::new(standings),
-            None => Now::everything(&project),
+        let before = Before {
+            project: &project,
+            found: &found,
+            guessed: &guessed,
+            standings: standings.as_deref(),
         };
-        let (steps, rest) = heavy::find(&project, &guessed, &now, &plan, from);
-        let mut is_agreed = false;
-        if !steps.is_empty() && !STOP.load(Ordering::Relaxed) {
-            if !(pipe.is_none() && ask::can_answer()) {
-                heavy::hold(&mut plan, &steps, NotRun::NobodyHere);
-            } else {
-                // Before the question is there, because Ctrl-C can come as soon as it is.
-                ASKING.store(true, Ordering::SeqCst);
-                if STOP.load(Ordering::SeqCst) {
-                    std::process::exit(INTERRUPTED.into());
-                }
-                eprint!("{}", heavy::question(&steps, rest.as_deref()));
-                let since = Instant::now();
-                let is_yes = ask::yes();
-                ASKING.store(false, Ordering::SeqCst);
-                asked = since.elapsed();
-                is_agreed = is_yes;
-                if !is_yes {
-                    heavy::hold(&mut plan, &steps, NotRun::SaidNo);
-                }
+        let ask = |steps: &[Heavy], rest: Option<&str>| {
+            if STOP.load(Ordering::Relaxed) {
+                return Some(Reply::Stopped);
             }
-        }
-        let agreed = |step: &str| is_agreed && steps.iter().any(|heavy| heavy.step == step);
-        plan.asks_from(from, &found, &now, &agreed);
-        heavy = steps;
+            if !(pipe.is_none() && ask::can_answer()) {
+                return Some(Reply::Nobody);
+            }
+            // Before the question is there, because Ctrl-C can come as soon as it is.
+            ASKING.store(true, Ordering::SeqCst);
+            if STOP.load(Ordering::SeqCst) {
+                std::process::exit(INTERRUPTED.into());
+            }
+            eprint!("{}", heavy::question(steps, rest));
+            let since = Instant::now();
+            let is_yes = ask::yes();
+            ASKING.store(false, Ordering::SeqCst);
+            asked = since.elapsed();
+            Some(if is_yes { Reply::Yes } else { Reply::No })
+        };
+        heavy = heavy::decide(&before, &mut plan, from, ask).unwrap_or_default();
     }
     let context = Context {
         project: &Checked::of_project(&project)?,
@@ -368,10 +364,8 @@ fn failures(
             }
             _ => continue,
         };
-        // The step is named already.
-        let own = problem.message.strip_prefix(&format!("node `{step}`: "));
-        let message = own.map_or_else(|| problem.to_string(), str::to_owned);
-        text += &format!("{}: {}\n", To::Errors.red(step), plain(&message));
+        let message = message(step, problem);
+        text += &format!("{}: {message}\n", To::Errors.red(step));
         if store.open_log(step).is_ok_and(|log| log.is_some()) {
             let command = command(&format!("log {step}"), &options.folder);
             text += &format!("Everything it printed: {command}\n");
@@ -382,6 +376,12 @@ fn failures(
         text.push('\n');
     }
     text
+}
+
+/// Why a step failed, for a place that names the step already.
+pub fn message(step: &str, problem: &Problem) -> String {
+    let own = problem.message.strip_prefix(&format!("node `{step}`: "));
+    plain(&own.map_or_else(|| problem.to_string(), str::to_owned))
 }
 
 /// Such as "it was stopped after 10 min today at 14:02, and nothing changed since."

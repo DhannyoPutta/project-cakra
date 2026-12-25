@@ -15,8 +15,8 @@ use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::preflight::{self, Before, Lessons, Now, Preflight, TooMuch, Unknown, What};
 use cakrawala_engine::project::{Kind, Node, Project, command};
 use cakrawala_engine::proposal::Price;
-use cakrawala_engine::recipe::{self, Data};
-use cakrawala_engine::status;
+use cakrawala_engine::recipe::{self, Data, Recipes};
+use cakrawala_engine::status::{self, Standing};
 use cakrawala_engine::store::Store;
 use console::StyledObject;
 
@@ -44,7 +44,6 @@ pub fn preflight(folder: &Path, project: &Project, all: bool) -> Result<String, 
     let engine = engine()?;
     let never = AtomicBool::new(false);
     let store = Store::new(&project.folder);
-    let problem = |error| format!("could not use the saved results: {error}");
     let approved = ask::approval(project, false).ok();
     // Comparing with earlier runs reads all data, which can take long. Before
     // the first run it would say nothing. Not knowing about an approval is no
@@ -52,35 +51,68 @@ pub fn preflight(folder: &Path, project: &Project, all: bool) -> Result<String, 
     let may_use_web = asks_nobody(project).unwrap_or(false);
     let is_useful = store.has_results() && may_use_web;
     let Some(known) = approved.as_ref().filter(|_| is_useful) else {
-        let found = preflight::look(
-            project,
-            approved.as_ref(),
-            may_use_web,
-            None,
-            &engine,
-            &never,
-        );
-        return Ok(text(folder, project, &found.with_guesses(), None, all));
+        let found = without_comparing(project, approved.as_ref(), may_use_web, &engine, &never);
+        return Ok(text(folder, project, &found, None, all));
     };
-    let data = progress::look(project, &store, &engine, known, &never, None);
-    let recipes = recipe::recipes(project, &data, &store).map_err(problem)?;
-    let mut ledger = Ledger::open(&store).map_err(problem)?;
+    let compared = compared(project, known, &store, &engine, &never)?;
+    let Compared {
+        found, standings, ..
+    } = &compared;
+    let now = (Now::new(standings), found.load_now(standings));
+    Ok(text(folder, project, found, Some(&now), all))
+}
+
+/// How heavy everything is, without a look at earlier runs. That needs no approval, and
+/// then stays inside the project folder.
+pub fn without_comparing<'a>(
+    project: &'a Project,
+    approved: Option<&Approved>,
+    may_use_web: bool,
+    engine: &Duck,
+    stop: &AtomicBool,
+) -> Preflight<'a> {
+    preflight::look(project, approved, may_use_web, None, engine, stop).with_guesses()
+}
+
+/// What a comparison with earlier runs says.
+pub struct Compared<'a> {
+    /// With guesses.
+    pub found: Preflight<'a>,
+    pub standings: Vec<(String, Standing)>,
+    pub recipes: Recipes,
+}
+
+/// How heavy everything is and where it stands. Reads all data.
+pub fn compared<'a>(
+    project: &'a Project,
+    approved: &Approved,
+    store: &Store,
+    engine: &Duck,
+    stop: &AtomicBool,
+) -> Result<Compared<'a>, String> {
+    let problem = |error| format!("could not use the saved results: {error}");
+    let data = progress::look(project, store, engine, approved, stop, None);
+    let recipes = recipe::recipes(project, &data, store).map_err(problem)?;
+    let mut ledger = Ledger::open(store).map_err(problem)?;
     if let Some(computer) = ask::computer() {
         ledger = ledger.on(computer);
     }
     let before = Before {
         recipes: &recipes,
-        store: &store,
+        store,
         lessons: Some(Lessons {
             ledger: &ledger,
             data: &data,
         }),
     };
-    let found = preflight::look(project, Some(known), true, Some(before), &engine, &never);
+    let found = preflight::look(project, Some(approved), true, Some(before), engine, stop);
     let found = found.with_guesses();
-    let standings = status::all(project, &data, &store, &ledger).map_err(problem)?;
-    let now = (Now::new(&standings), found.load_now(&standings));
-    Ok(text(folder, project, &found, Some(&now), all))
+    let standings = status::all(project, &data, store, &ledger).map_err(problem)?;
+    Ok(Compared {
+        found,
+        standings,
+        recipes,
+    })
 }
 
 /// Whether comparing with earlier runs stays on this computer, or the user has
@@ -170,7 +202,7 @@ pub fn on_one_line(found: &Preflight<'_>) -> String {
 /// Such as **Heavy** `O(n²)`.
 fn headline(load: &Load<'_>, to: To) -> String {
     if says_nothing(load) {
-        return to.yellow("Not known yet").bold().to_string();
+        return to.yellow(NOT_KNOWN).bold().to_string();
     }
     format!("{} {}", big(load.overall(), to), tag(load.growth(), to))
 }
@@ -189,12 +221,24 @@ fn big(overall: Axis, to: To) -> String {
     format!("{at_least}{grade}")
 }
 
+/// The same without colours, such as `At least light`, for the board.
+pub fn headline_words(load: &Load<'_>) -> String {
+    if says_nothing(load) {
+        return NOT_KNOWN.to_owned();
+    }
+    let words = grade(load.overall());
+    let (first, rest) = words.split_at(1);
+    first.to_uppercase() + rest
+}
+
+const NOT_KNOWN: &str = "Not known yet";
+
 /// The same for a proposal, with or without its growth.
 pub fn grade_of(price: &Price, has_growth: bool, to: To) -> String {
     let (grade, complete) = (price.grade, price.complete);
     let is_known = |step: &Option<(f64, bool)>| step.is_some();
     if !complete && grade == Grade::Light && !price.steps.values().any(is_known) {
-        return to.yellow("Not known yet").bold().to_string();
+        return to.yellow(NOT_KNOWN).bold().to_string();
     }
     let grade = big(Axis { grade, complete }, to);
     match has_growth {
@@ -269,7 +313,8 @@ pub fn grade(axis: Axis) -> String {
     }
 }
 
-fn what(kind: complexity::Kind) -> &'static str {
+/// What a kind of work is called.
+pub fn what(kind: complexity::Kind) -> &'static str {
     use complexity::Kind;
     match kind {
         Kind::Through | Kind::TextFile | Kind::Open | Kind::Begin => "reading",
@@ -287,7 +332,7 @@ fn what(kind: complexity::Kind) -> &'static str {
 }
 
 /// Such as "73%". What is there but rounds to nothing is "<1%".
-fn percent(share: f64) -> String {
+pub fn percent(share: f64) -> String {
     match share * 100.0 {
         some if some > 0.0 && some < 0.5 => "<1%".to_owned(),
         some => format!("{some:.0}%"),
@@ -487,24 +532,36 @@ fn where_the_work_is(load: &Load<'_>) -> String {
     if !legend.is_empty() {
         text += &format!("\n{legend}");
     }
-    // Without the growth of all of them, nobody knows which is the fastest.
-    if is_complete
-        && load.growth().is_some()
-        && let Some((fastest, other)) = load.fastest()
-        && other.growth() > work.growth()
-    {
+    if let Some((fastest, more)) = fastest(load) {
         text += &format!("\n  {} {fastest}.", TO.yellow("Grows fastest:"));
-        if let Some(times) = other.overtakes(work) {
-            let times = match times < 1.05 {
-                true => "slightly".to_owned(),
-                false if times < 1000.0 => format!("{} times", short(times)),
-                false => format!("{} times", number(times)),
-            };
-            text += &format!(" It overtakes {heaviest} when the data is {times} larger.");
+        if let Some(more) = more {
+            text += &format!(" {more}");
         }
         text.push('\n');
     }
     text
+}
+
+/// The step that grows fastest, if that is not the heaviest one, and when it overtakes that.
+pub fn fastest<'a>(load: &Load<'a>) -> Option<(&'a str, Option<String>)> {
+    // Without the growth of all of them, nobody knows which one that is.
+    if !load.data().complete || load.growth().is_none() {
+        return None;
+    }
+    let (heaviest, work) = load.heaviest()?;
+    let (fastest, other) = load.fastest()?;
+    if other.growth() <= work.growth() {
+        return None;
+    }
+    let overtakes = other.overtakes(work).map(|times| {
+        let times = match times < 1.05 {
+            true => "slightly".to_owned(),
+            false if times < 1000.0 => format!("{} times", short(times)),
+            false => format!("{} times", number(times)),
+        };
+        format!("It overtakes {heaviest} when the data is {times} larger.")
+    });
+    Some((fastest, overtakes))
 }
 
 /// How much work a step was in its last run, such as `700 MB learned`, or what its Python
@@ -520,7 +577,7 @@ fn by_what(work: &Work) -> Option<String> {
 }
 
 /// With a sign if it was not measured, and the plan of a query does not say it either.
-fn go_through(work: &Work) -> String {
+pub fn go_through(work: &Work) -> String {
     let is_rough = work.is_guess() || work.learned == Some(Learned::Scaled);
     let about = if is_rough { "~" } else { "" };
     format!("{about}{}", size(work.amount().weight()))
@@ -635,66 +692,16 @@ fn unknown(found: &Preflight<'_>) -> String {
     let warnings = heavy.len();
     let mut lines = heavy;
     for (reason, names) in reasons {
-        let one = names.len() == 1;
-        let pick = |single: &str, many: &str| if one { single } else { many }.to_owned();
+        let why = why_unknown(reason, names.len() == 1);
         let why = match reason {
-            Unknown::Python => pick(
-                "It is Python, and its code does not tell.",
-                "They are Python, and their code does not tell.",
-            ),
-            Unknown::Untold(untold) => {
-                let start = pick("Its code does not tell.", "Their code does not tell.");
-                let end = if untold.place.is_some() { ":" } else { "." };
-                let why = format!("{start} {}{end}", guess::why(untold));
-                with_lines(why, untold.place.as_slice())
+            Unknown::Untold(untold) => with_lines(why, untold.place.as_slice()),
+            Unknown::Changed(_, grade) => {
+                let word = grade.to_string();
+                let start = why.strip_suffix(&format!(" {word}.")).unwrap_or(&why);
+                let grade = colour_of(*grade)(TO, word);
+                format!("{} {grade}{}", TO.grey(start), TO.grey("."))
             }
-            Unknown::Unseen(_) => pick(
-                "How much data it gets is not known yet.",
-                "How much data they get is not known yet.",
-            ),
-            Unknown::Program => pick(
-                "It runs a program, which does not tell.",
-                "They run programs, which do not tell.",
-            ),
-            Unknown::Changed(what, grade) => {
-                let what = match what {
-                    What::Code => "code",
-                    What::Settings => "settings",
-                    What::Packages => "packages",
-                    What::Several => "code, settings or packages",
-                };
-                let grade = colour_of(*grade)(TO, grade.to_string());
-                let (start, end) = (pick("Its", "Their"), pick("it was", "they were"));
-                let last = pick("its", "their");
-                format!(
-                    "{} {grade}{}",
-                    TO.grey(format!(
-                        "{start} {what} changed since {last} last run, when {end}"
-                    )),
-                    TO.grey(".")
-                )
-            }
-            Unknown::Web => pick(
-                "It reads data from the web, which is not looked up yet.",
-                "They read data from the web, which is not looked up yet.",
-            ),
-            Unknown::Outside => pick(
-                "It reads a file outside the project, which needs your approval first.",
-                "They read files outside the project, which needs your approval first.",
-            ),
-            Unknown::Database => pick(
-                "It asks a database, which needs your approval first.",
-                "They ask a database, which needs your approval first.",
-            ),
-            Unknown::Silent => pick(
-                "Its database does not say how much there is to read.",
-                "Their database does not say how much there is to read.",
-            ),
-            Unknown::Input => pick(
-                "It needs a result that is not there yet.",
-                "They need results that are not there yet.",
-            ),
-            Unknown::Broken(_) => continue,
+            _ => why,
         };
         lines.push((names.join(", "), why));
     }
@@ -714,21 +721,7 @@ fn unknown(found: &Preflight<'_>) -> String {
             work.is_ok_and(|work| work.open == Some(reason))
         });
         let names: Vec<&str> = known.map(|(name, _)| *name).collect();
-        let why = match reason {
-            Open::Rounds => "Nobody knows how many rounds a recursive query takes.",
-            Open::Database => "The database says what it reads, but not how much work that is.",
-            Open::Lists => "Nobody knows how many rows come out of its lists or functions.",
-            Open::Inside => "Nobody knows how much its functions do for a single row.",
-            Open::Larger => "It gets more than 3 times as much data as in its last run.",
-            Open::Uneven => {
-                "It has several inputs, and nobody knows how much each grew since its last run."
-            }
-            Open::Unseen => "How much data it gets this time is not known yet.",
-            Open::Waited => {
-                "Most of the time in its last run it did nothing, and its work does not show that."
-            }
-            Open::Limit => "It went over a limit in its last run, so it needs more than that.",
-        };
+        let why = why_open(reason);
         if !names.is_empty() {
             lines.push((names.join(", "), why.to_owned()));
         }
@@ -753,6 +746,82 @@ fn unknown(found: &Preflight<'_>) -> String {
         format!("  {} {names:<width$}  {why}{rest}\n", TO.yellow(sign))
     };
     lines.into_iter().enumerate().map(line).collect()
+}
+
+/// Why nobody can judge one step, or several of them. If that is about a line of code, the
+/// text ends in a colon.
+pub fn why_unknown(reason: &Unknown, one: bool) -> String {
+    let pick = |single: &str, many: &str| if one { single } else { many }.to_owned();
+    match reason {
+        Unknown::Python => pick(
+            "It is Python, and its code does not tell.",
+            "They are Python, and their code does not tell.",
+        ),
+        Unknown::Untold(untold) => {
+            let start = pick("Its code does not tell.", "Their code does not tell.");
+            let end = if untold.place.is_some() { ":" } else { "." };
+            format!("{start} {}{end}", guess::why(untold))
+        }
+        Unknown::Unseen(_) => pick(
+            "How much data it gets is not known yet.",
+            "How much data they get is not known yet.",
+        ),
+        Unknown::Program => pick(
+            "It runs a program, which does not tell.",
+            "They run programs, which do not tell.",
+        ),
+        Unknown::Changed(what, grade) => {
+            let what = match what {
+                What::Code => "code",
+                What::Settings => "settings",
+                What::Packages => "packages",
+                What::Several => "code, settings or packages",
+            };
+            let (start, end) = (pick("Its", "Their"), pick("it was", "they were"));
+            let last = pick("its", "their");
+            format!("{start} {what} changed since {last} last run, when {end} {grade}.")
+        }
+        Unknown::Web => pick(
+            "It reads data from the web, which is not looked up yet.",
+            "They read data from the web, which is not looked up yet.",
+        ),
+        Unknown::Outside => pick(
+            "It reads a file outside the project, which needs your approval first.",
+            "They read files outside the project, which needs your approval first.",
+        ),
+        Unknown::Database => pick(
+            "It asks a database, which needs your approval first.",
+            "They ask a database, which needs your approval first.",
+        ),
+        Unknown::Silent => pick(
+            "Its database does not say how much there is to read.",
+            "Their database does not say how much there is to read.",
+        ),
+        Unknown::Input => pick(
+            "It needs a result that is not there yet.",
+            "They need results that are not there yet.",
+        ),
+        Unknown::Broken(message) => plain(message),
+    }
+}
+
+/// Why the weight of a step is only a part of what it can be.
+pub fn why_open(reason: Open) -> &'static str {
+    match reason {
+        Open::Rounds => "Nobody knows how many rounds a recursive query takes.",
+        Open::Database => "The database says what it reads, but not how much work that is.",
+        Open::Lists => "Nobody knows how many rows come out of its lists or functions.",
+        Open::Inside => "Nobody knows how much its functions do for a single row.",
+        Open::Larger => "It gets more than 3 times as much data as in its last run.",
+        Open::Uneven => {
+            "It has several inputs, and nobody knows how much each grew since its last run."
+        }
+        Open::Unseen => "How much data it gets this time is not known yet.",
+        Open::Waited => {
+            "Most of the time in its last run it did nothing, and its work does not show that."
+        }
+        Open::Limit => "It went over a limit in its last run, so it needs more than that.",
+    }
 }
 
 /// A reason, and below it the lines of code that it is about.
@@ -850,13 +919,7 @@ fn table(project: &Project, found: &Preflight<'_>, load: &Load<'_>) -> String {
         [
             (*name).to_owned(),
             place(name).to_owned(),
-            match work.learned {
-                Some(_) => grade(Axis {
-                    grade: work.amount().grade(),
-                    complete: work.open.is_none(),
-                }),
-                None => work.amount().grade().to_string(),
-            },
+            grade_of_work(work),
             match (work.learned.is_some() || work.is_guess(), work.columns) {
                 // It gets no table, or the table is not there yet.
                 (true, 0) => "-".to_owned(),
@@ -872,11 +935,7 @@ fn table(project: &Project, found: &Preflight<'_>, load: &Load<'_>) -> String {
                 false => amount(work.amount()),
             },
             go_through(work),
-            match (work.learned, work.shares().first()) {
-                (Some(_), _) => what(complexity::Kind::Learned).to_owned(),
-                (None, Some((kind, _))) => what(*kind).to_owned(),
-                (None, None) => none(),
-            },
+            mostly(work).map_or_else(none, str::to_owned),
             doubled,
             growth.unwrap_or_else(|| "unknown".to_owned()),
         ]
@@ -894,10 +953,7 @@ fn table(project: &Project, found: &Preflight<'_>, load: &Load<'_>) -> String {
     let head = head.collect::<Vec<_>>().join("  ");
     let mut text = format!("    {}\n", TO.grey(head.trim_end()));
     for (row, (name, work)) in rows.iter().zip(&found.steps) {
-        let growth = match work {
-            Err(Unknown::Unseen(growth)) => Some(*growth),
-            work => work.as_ref().ok().and_then(Work::growth),
-        };
+        let growth = growth(work);
         let work = work.as_ref().ok();
         let weight: Colour = match work {
             Some(work) => colour_of(work.amount().grade()),
@@ -971,8 +1027,33 @@ fn table(project: &Project, found: &Preflight<'_>, load: &Load<'_>) -> String {
     text
 }
 
+/// Such as "at least heavy".
+pub fn grade_of_work(work: &Work) -> String {
+    grade(Axis {
+        grade: work.amount().grade(),
+        complete: work.learned.is_none() || work.open.is_none(),
+    })
+}
+
+/// What most of the work of a step is.
+pub fn mostly(work: &Work) -> Option<&'static str> {
+    match (work.learned, work.shares().first()) {
+        (Some(_), _) => Some(what(complexity::Kind::Learned)),
+        (None, Some((kind, _))) => Some(what(*kind)),
+        (None, None) => None,
+    }
+}
+
+/// The growth of a step. It can be known without its weight.
+pub fn growth(work: &Result<Work, Unknown>) -> Option<Growth> {
+    match work {
+        Err(Unknown::Unseen(growth)) => Some(*growth),
+        work => work.as_ref().ok().and_then(Work::growth),
+    }
+}
+
 /// What runs a step, for the column `in`.
-fn runs_in(node: &Node) -> &'static str {
+pub fn runs_in(node: &Node) -> &'static str {
     match &node.kind {
         Kind::Data(_) => "-",
         Kind::Sql { .. } => "sql",

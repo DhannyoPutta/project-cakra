@@ -111,23 +111,45 @@ fn answer_to(project: &Project, question: &Question, answer: bool) -> Result<App
         ));
     }
     match ask(&text(&project.name, question)) {
-        true => approvals()?
-            .allow(question)
-            .map_err(|error| format!("could not save your answer: {error}")),
+        true => allow(question),
         false => Err("Nothing was run.".to_owned()),
     }
+}
+
+/// Whether there is something to ask about a project.
+pub enum Asks {
+    /// It does nothing that needs a yes.
+    Nothing,
+    /// The user said yes to all of it.
+    Approved,
+    /// All that it wants to do, also what the user said yes to before.
+    This(Question),
+}
+
+pub fn asks(project: &Project) -> Result<Asks, String> {
+    let question = approvals()?.question(project, has_sandbox(project)?);
+    Ok(match question.map_err(|error| problem(&error))? {
+        None => Asks::Nothing,
+        Some(_) if is_approved(project)? => Asks::Approved,
+        Some(question) => Asks::This(question),
+    })
+}
+
+/// Remembers a yes to all that is in the question.
+pub fn allow(question: &Question) -> Result<Approved, String> {
+    approvals()?
+        .allow(question)
+        .map_err(|error| format!("could not save your answer: {error}"))
 }
 
 /// `cakrawala approve`.
 pub fn approve(folder: &Path, project: &Project) -> Result<String, String> {
     let name = visible(&project.name);
-    let question = approvals()?.question(project, has_sandbox(project)?);
-    let Some(question) = question.map_err(|error| problem(&error))? else {
-        return Ok(format!("{name} does nothing that needs your approval"));
+    let question = match asks(project)? {
+        Asks::Nothing => return Ok(format!("{name} does nothing that needs your approval")),
+        Asks::Approved => return Ok(format!("{name} is approved already")),
+        Asks::This(question) => question,
     };
-    if is_approved(project)? {
-        return Ok(format!("{name} is approved already"));
-    }
     if !can_answer() {
         return Err(format!(
             "`{}` has to run in a terminal, because only you can answer it",
@@ -137,9 +159,7 @@ pub fn approve(folder: &Path, project: &Project) -> Result<String, String> {
     if !ask(&text(&project.name, &question)) {
         return Err(format!("{name} is not approved"));
     }
-    approvals()?
-        .allow(&question)
-        .map_err(|error| format!("could not save your answer: {error}"))?;
+    allow(&question)?;
     Ok(format!("{name} is approved"))
 }
 
@@ -201,7 +221,8 @@ fn what(want: &Want) -> String {
     }
 }
 
-fn text(name: &str, question: &Question) -> String {
+/// What to read before the answer.
+pub fn text(name: &str, question: &Question) -> String {
     let mut text = format!("{} wants to do this on your computer:\n", visible(name));
     text += &wants(&question.wants, question.has_sandbox, false);
     text += "\n\nYou are asked again if it wants something new.";

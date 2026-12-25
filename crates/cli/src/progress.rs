@@ -226,24 +226,25 @@ impl<'a> Progress<'a> {
                     start("") + &format!("{word}    after {}{files}", seconds(*took))
                 }
                 End::NotRun(why) => {
-                    let why = match why {
-                        NotRun::SaidNo(grade) => format!("{grade}, and you said no"),
-                        NotRun::NobodyHere(grade) => {
-                            format!("{grade}, and nobody is here to say yes")
-                        }
-                        NotRun::FoundOut(grade, _) => {
-                            format!("{grade}, which nobody knew before")
-                        }
-                        NotRun::OverAgain { now, .. } => match now.set_by() {
-                            SetBy::User => "it would go over your limit again".to_owned(),
-                            SetBy::Computer => "it would need too much memory again".to_owned(),
-                            SetBy::Project => "it would go over its limit again".to_owned(),
-                        },
-                    };
-                    start("") + &format!("{}    {}", TO.yellow("not run"), TO.grey(why))
+                    let why = TO.grey(not_run(why));
+                    start("") + &format!("{}    {why}", TO.yellow("not run"))
                 }
             },
         }
+    }
+}
+
+/// Why a step did not start, although everything that it needs is there.
+pub fn not_run(why: &NotRun) -> String {
+    match why {
+        NotRun::SaidNo(grade) => format!("{grade}, and you said no"),
+        NotRun::NobodyHere(grade) => format!("{grade}, and nobody is here to say yes"),
+        NotRun::FoundOut(grade, _) => format!("{grade}, which nobody knew before"),
+        NotRun::OverAgain { now, .. } => match now.set_by() {
+            SetBy::User => "it would go over your limit again".to_owned(),
+            SetBy::Computer => "it would need too much memory again".to_owned(),
+            SetBy::Project => "it would go over its limit again".to_owned(),
+        },
     }
 }
 
@@ -265,12 +266,19 @@ fn running(seconds: u64, progress: &engine::Progress) -> String {
     if let Some(count) = &progress.count {
         return show::progress(count, TO);
     }
-    let more = match (&progress.printed, progress.read) {
-        (Some(line), _) => plain(&line.replace('\t', " ")),
-        (None, Some(bytes)) => format!("read all {}", size(bytes as f64)),
-        (None, None) => return format!("{seconds:>3} s"),
-    };
-    format!("{seconds:>3} s  {}", TO.grey(more))
+    match says(progress) {
+        Some(more) => format!("{seconds:>3} s  {}", TO.grey(more)),
+        None => format!("{seconds:>3} s"),
+    }
+}
+
+/// What a running step says if nothing can be counted: its last line, or that it has read
+/// all of its input.
+pub fn says(progress: &engine::Progress) -> Option<String> {
+    match (&progress.printed, progress.read) {
+        (Some(line), _) => Some(plain(&line.replace('\t', " "))),
+        (None, bytes) => Some(format!("read all {}", size(bytes? as f64))),
+    }
 }
 
 /// Looks at all data, and shows how far that is. Only what takes a while is

@@ -7,6 +7,7 @@ use cakrawala_engine::complexity::Grade;
 use cakrawala_engine::flow::{NotRun, Plan};
 use cakrawala_engine::preflight::{Now, Preflight};
 use cakrawala_engine::project::Project;
+use cakrawala_engine::status::Standing;
 
 use crate::guess;
 use crate::preflight::{coloured, grade_of_rest};
@@ -27,9 +28,62 @@ pub struct Heavy {
     needed_by: Vec<String>,
 }
 
+/// What someone answers to the question.
+pub enum Reply {
+    Yes,
+    No,
+    /// Nobody can answer here.
+    Nobody,
+    /// The run was stopped, so nothing starts any more.
+    Stopped,
+}
+
+/// What is known when a run is about to start.
+pub struct Before<'a> {
+    pub project: &'a Project,
+    pub found: &'a Preflight<'a>,
+    /// The same with guesses.
+    pub guessed: &'a Preflight<'a>,
+    /// Without a ledger that can be used, any step could have to run.
+    pub standings: Option<&'a [(String, Standing)]>,
+}
+
+/// Asks about the steps of this run from that grade on, and tells the plan what may start.
+/// Returns them, or nothing if `ask` gave no answer, and then nothing may run.
+pub fn decide(
+    before: &Before<'_>,
+    plan: &mut Plan<'_>,
+    from: Grade,
+    ask: impl FnOnce(&[Heavy], Option<&str>) -> Option<Reply>,
+) -> Option<Vec<Heavy>> {
+    let Before {
+        project,
+        found,
+        guessed,
+        standings,
+    } = *before;
+    let now = match standings {
+        Some(standings) => Now::new(standings),
+        None => Now::everything(project),
+    };
+    let (steps, rest) = find(project, guessed, &now, plan, from);
+    let mut is_agreed = false;
+    if !steps.is_empty() {
+        match ask(&steps, rest.as_deref())? {
+            Reply::Yes => is_agreed = true,
+            Reply::No => hold(plan, &steps, NotRun::SaidNo),
+            Reply::Nobody => hold(plan, &steps, NotRun::NobodyHere),
+            Reply::Stopped => {}
+        }
+    }
+    let agreed = |step: &str| is_agreed && steps.iter().any(|heavy| heavy.step == step);
+    plan.asks_from(from, found, &now, &agreed);
+    Some(steps)
+}
+
 /// The steps of this run from that grade on, and how heavy the others are together.
 /// Nothing for those if there are none. A step that nobody can judge is not among them.
-pub fn find(
+fn find(
     project: &Project,
     found: &Preflight<'_>,
     now: &Now<'_>,
@@ -74,8 +128,18 @@ pub fn find(
     (heavy, rest)
 }
 
-/// What to read before the answer.
+/// What to read before the answer, and the question at its end.
 pub fn question(heavy: &[Heavy], rest: Option<&str>) -> String {
+    let what = match heavy {
+        [one] => &one.step,
+        _ => "them",
+    };
+    let too = if rest.is_some() { " too" } else { "" };
+    format!("{}\nRun {what}{too}? [y/N] ", about(heavy, rest))
+}
+
+/// What to read before the answer.
+pub fn about(heavy: &[Heavy], rest: Option<&str>) -> String {
     let mut text = String::new();
     for Heavy {
         step,
@@ -109,16 +173,11 @@ pub fn question(heavy: &[Heavy], rest: Option<&str>) -> String {
     if let Some(rest) = rest {
         text += &format!("Everything else that has to run is {rest}.\n");
     }
-    let what = match heavy {
-        [one] => &one.step,
-        _ => "them",
-    };
-    let too = if rest.is_some() { " too" } else { "" };
-    format!("{text}\nRun {what}{too}? [y/N] ")
+    text
 }
 
 /// Tells the plan to leave them out.
-pub fn hold(plan: &mut Plan<'_>, heavy: &[Heavy], why: fn(Grade) -> NotRun) {
+fn hold(plan: &mut Plan<'_>, heavy: &[Heavy], why: fn(Grade) -> NotRun) {
     for Heavy { step, grade, .. } in heavy {
         plan.hold(step, why(*grade));
     }

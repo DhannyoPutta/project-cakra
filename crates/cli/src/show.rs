@@ -209,6 +209,14 @@ fn unit_of(bytes: f64) -> (f64, &'static str) {
 
 /// Such as ` 19 of 48 GB`, with a bar, the speed and the time that is left.
 pub fn progress(count: &Count, to: To) -> String {
+    let (done, rest) = counted(count);
+    let bar = to.bar(count.done / count.total, To::blue);
+    let line = format!("{done:<13}  {bar}  {rest}");
+    line.trim_end().to_owned()
+}
+
+/// The same without the bar: how much is done, and the speed and the time that is left.
+pub fn counted(count: &Count) -> (String, String) {
     let done = match count.of {
         Of::Things => {
             let is_whole = count.done.fract() == 0.0 && count.total.fract() == 0.0;
@@ -238,9 +246,7 @@ pub fn progress(count: &Count, to: To) -> String {
             left => format!("{} left", whole_seconds(left)),
         });
     let rest: Vec<String> = speed.into_iter().chain(left).collect();
-    let bar = to.bar(count.done / count.total, To::blue);
-    let line = format!("{done:<13}  {bar}  {}", rest.join(", "));
-    line.trim_end().to_owned()
+    (done, rest.join(", "))
 }
 
 /// Rounded down, because `48 of 48` has to mean all of it.

@@ -1,5 +1,6 @@
 //! `cakrawala status`, `why` and `log`.
 
+use std::fs::File;
 use std::io::{self, ErrorKind};
 use std::path::Path;
 use std::time::SystemTime;
@@ -33,47 +34,66 @@ pub fn status(project: &Project) -> Result<String, String> {
     let width = steps.clone().map(|(name, _)| name.len()).max().unwrap_or(0);
     let mut text = format!("{}\n", plain(&project.name));
     for (name, standing) in steps {
-        let start = format!("\n  {name:<width$}  ");
-        text += &start;
-        text += &match standing {
-            Standing::Data => String::new(),
-            Standing::Inside(steps) => TO
-                .grey(format!("runs inside {}", steps.join(", ")))
-                .to_string(),
-            Standing::UpToDate(run, answer) if let Some(reuse) = reuse(project, name) => {
-                let said = answer.map_or(String::new(), |answer| format!("said {answer}, "));
-                let kept = progress::kept(run.as_ref().map(ended), reuse);
-                let why = TO.grey(format!("{said}{kept}"));
-                format!("{}        {why}", TO.yellow("kept"))
+        let (word, more) = words(project, name, standing);
+        let line = match (word, &more[..]) {
+            ("", more) => TO.grey(more.to_owned()).to_string(),
+            ("skipped", more) => TO.grey(format!("{word:<10}  {more}")).to_string(),
+            (_, "") => coloured(word, word.to_owned()),
+            (_, more) => {
+                let more = match standing {
+                    Standing::UpToDate(..) => TO.grey(more).to_string(),
+                    _ => more.to_owned(),
+                };
+                let space = " ".repeat(12_usize.saturating_sub(word.len()));
+                format!("{}{space}{more}", coloured(word, word.to_owned()))
             }
-            Standing::UpToDate(run, answer) => {
-                let mut details = Vec::new();
-                details.extend(answer.map(|answer| format!("said {answer}")));
-                details.extend(
-                    run.as_ref()
-                        .map(|run| format!("{}, took {}", when(run.started), seconds(run.took))),
-                );
-                match &details[..] {
-                    [] => TO.green("up to date").to_string(),
-                    details => format!(
-                        "{}  {}",
-                        TO.green("up to date"),
-                        TO.grey(details.join(", "))
-                    ),
-                }
-            }
-            Standing::WouldRun(why) => format!("{}   {}", TO.blue("would run"), short(why)),
-            Standing::IfSaid(said, _) => format!("{}     {}", TO.yellow("may run"), if_says(said)),
-            Standing::LeftOut(Said { choice, answer }, _) => TO
-                .grey(format!("skipped     {choice} said {answer}"))
-                .to_string(),
-            Standing::MayRun(steps, _) => {
-                format!("{}     {}", TO.yellow("may run"), if_changes(steps))
-            }
-            Standing::Cannot(reason) => format!("{}  {}", TO.red("cannot run"), plain(reason)),
         };
+        text += &format!("\n  {name:<width$}  {line}");
     }
     Ok(text)
+}
+
+fn coloured(word: &str, text: String) -> String {
+    let colour = match word {
+        "up to date" => To::green,
+        "would run" => To::blue,
+        "cannot run" => To::red,
+        _ => To::yellow,
+    };
+    colour(TO, text).to_string()
+}
+
+/// Where a step stands, such as "would run", and what there is to say next to that. For
+/// the terminal and the board, so nothing here has a colour. The first is empty for a step
+/// inside others.
+pub fn words(project: &Project, name: &str, standing: &Standing) -> (&'static str, String) {
+    match standing {
+        Standing::Data => ("", String::new()),
+        Standing::Inside(steps) => ("", format!("runs inside {}", steps.join(", "))),
+        Standing::UpToDate(run, answer) => {
+            let said = answer.map(|answer| format!("said {answer}"));
+            let (word, rest) = match (reuse(project, name), run) {
+                (Some(reuse), run) => {
+                    let kept = progress::kept(run.as_ref().map(ended), reuse);
+                    ("kept", Some(kept))
+                }
+                (None, Some(run)) => {
+                    let ran = format!("{}, took {}", when(run.started), seconds(run.took));
+                    ("up to date", Some(ran))
+                }
+                (None, None) => ("up to date", None),
+            };
+            let more: Vec<String> = said.into_iter().chain(rest).collect();
+            (word, more.join(", "))
+        }
+        Standing::WouldRun(why) => ("would run", short(why)),
+        Standing::IfSaid(said, _) => ("may run", if_says(said)),
+        Standing::LeftOut(Said { choice, answer }, _) => {
+            ("skipped", format!("{choice} said {answer}"))
+        }
+        Standing::MayRun(steps, _) => ("may run", if_changes(steps)),
+        Standing::Cannot(reason) => ("cannot run", plain(reason)),
+    }
 }
 
 /// What a step that asks a database has in `reuse`.
@@ -144,7 +164,12 @@ pub fn why(project: &Project, name: &str) -> Result<String, String> {
     let nodes = look(project)?;
     let found = nodes.into_iter().find(|(found, _)| found == name);
     let standing = found.map_or(Standing::Data, |(_, standing)| standing);
-    Ok(match standing {
+    Ok(because(project, name, standing))
+}
+
+/// Why a step would run or not, in whole sentences.
+pub fn because(project: &Project, name: &str, standing: Standing) -> String {
+    match standing {
         Standing::Data => format!("{name} is data, so it does not run"),
         Standing::Inside(steps) => {
             let steps = steps.join(" and ");
@@ -185,7 +210,7 @@ pub fn why(project: &Project, name: &str) -> Result<String, String> {
                 same(&comparison)
             )
         }
-    })
+    }
 }
 
 /// Such as "today at 14:02".
@@ -290,57 +315,66 @@ fn unknown(project: &Project, name: &str) -> String {
 
 /// Prints what a step printed.
 pub fn log(folder: &Path, project: &Project, name: &str) -> Result<(), String> {
+    let mut last = last(folder, project, name)?.ok_or_else(|| format!("{name} has not run yet"))?;
+    println!("{}", TO.grey(&last.when));
+    let Some(log) = &mut last.log else {
+        println!("{}", last.instead);
+        return Ok(());
+    };
+    match show::print(log) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(format!(
+            "what {name} printed is not text; send it to a file with `> FILE`"
+        )),
+        Err(error) if error.kind() == ErrorKind::BrokenPipe => Ok(()),
+        Err(error) => Err(unreadable(name)(error)),
+    }
+}
+
+/// The last run of a step.
+pub struct Last {
+    /// Such as "today 14:02, took 2.4 s".
+    pub when: String,
+    /// What it printed.
+    pub log: Option<File>,
+    /// What to say if it printed nothing.
+    pub instead: String,
+}
+
+fn unreadable(name: &str) -> impl Fn(io::Error) -> String {
+    move |error| format!("could not read the log of {name}: {error}")
+}
+
+/// Nothing if the step never ran.
+pub fn last(folder: &Path, project: &Project, name: &str) -> Result<Option<Last>, String> {
     let node = project.nodes.iter().find(|node| node.name == name);
     let Some(node) = node.filter(|node| !matches!(node.kind, Kind::Data(_))) else {
         return Err(unknown(project, name));
     };
     let store = Store::new(folder);
-    let problem = |error: io::Error| format!("could not read the log of {name}: {error}");
-    let ledger = Ledger::open(&store).map_err(problem)?;
+    let problem = unreadable(name);
+    let ledger = Ledger::open(&store).map_err(&problem)?;
     let last = ledger
         .last_run(name)
         .map_err(io::Error::other)
-        .map_err(problem)?;
+        .map_err(&problem)?;
     let Some(run) = last else {
-        return Err(format!("{name} has not run yet"));
+        return Ok(None);
     };
     let ended = match run.outcome {
         Outcome::Done => "took",
         Outcome::Failed => "failed after",
         Outcome::Stopped | Outcome::Over(_) => "stopped after",
     };
-    println!(
-        "{}",
-        TO.grey(format!(
-            "{}, {ended} {}",
-            when(run.started),
-            seconds(run.took)
-        ))
-    );
-    let mut log = match store.open_log(name).map_err(problem)? {
-        Some(log) => log,
+    let instead = match (run.outcome, &node.kind) {
         // SQL prints nothing, but it can fail.
-        _ if matches!(run.outcome, Outcome::Failed | Outcome::Over(_)) => {
-            println!("{}", plain(&run.message));
-            return Ok(());
-        }
-        _ => {
-            println!(
-                "{}",
-                match node.kind {
-                    Kind::Sql { .. } | Kind::Remote(_) => "SQL prints nothing",
-                    _ => "It printed nothing",
-                }
-            );
-            return Ok(());
-        }
+        (Outcome::Failed | Outcome::Over(_), _) => plain(&run.message),
+        (_, Kind::Sql { .. } | Kind::Remote(_)) => "SQL prints nothing".to_owned(),
+        _ => "It printed nothing".to_owned(),
     };
-    match show::print(&mut log) {
-        Ok(true) => Ok(()),
-        Ok(false) => Err(format!(
-            "what {name} printed is not text; send it to a file with `> FILE`"
-        )),
-        Err(error) if error.kind() == ErrorKind::BrokenPipe => Ok(()),
-        Err(error) => Err(problem(error)),
-    }
+    Ok(Some(Last {
+        when: format!("{}, {ended} {}", when(run.started), seconds(run.took)),
+        log: store.open_log(name).map_err(&problem)?,
+        instead,
+    }))
 }
