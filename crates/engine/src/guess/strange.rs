@@ -477,3 +477,67 @@ fn all_steps_together_have_a_limit() {
         Some(Why::TooMuch)
     );
 }
+
+/// Each of these makes a list twice as long, or keeps a longer one, with every line. So a
+/// short file could fill the memory.
+#[test]
+fn lists_that_grow_with_each_line_have_a_limit() {
+    let lazy = "import polars as pl\ndef run(rows: pl.LazyFrame):\n    x = rows.sort('a')\n";
+    let texts = "import pandas as pd\ndef run(rows: pd.DataFrame):\n    \
+                 x = rows.assign(w=rows['a'].str.split(' '))\n";
+    let more = |line: &dyn Fn(usize) -> String, times: usize| -> String {
+        (0..times)
+            .map(|turn| format!("    {}\n", line(turn)))
+            .collect()
+    };
+    let twice = |line: &str| more(&|_| line.to_owned(), 19);
+    let cases = [
+        (
+            "namedtuple",
+            "from collections import namedtuple\nP = namedtuple('P', 'a b')\n\
+             def run(rows):\n    x = (1, 2)\n"
+                .to_owned()
+                + &twice("x = P(*x, *x)"),
+        ),
+        (
+            "own function",
+            "def two(*all):\n    return all\ndef run(rows):\n    x = (1, 2)\n".to_owned()
+                + &twice("x = two(*x, *x)"),
+        ),
+        ("concat", lazy.to_owned() + &twice("x = pl.concat((x, x))")),
+        (
+            "merge",
+            texts.to_owned() + &twice("x = pd.merge_asof(x, x, on='n')"),
+        ),
+        (
+            "kept tables",
+            lazy.to_owned() + &more(&|turn| format!("x{turn} = x = x.sort('a')"), 1_000),
+        ),
+        (
+            "kept columns",
+            texts.to_owned()
+                + &more(
+                    &|turn| format!("x{turn} = x = x.assign(c{turn}=x['a'].str.split(' '))"),
+                    1_000,
+                ),
+        ),
+    ];
+    for (name, code) in cases {
+        let code = code + "    return x\n";
+        let told = read(about(
+            code.as_bytes(),
+            vec![("rows".to_owned(), Takes::Table)],
+        ));
+        let why = told.err().map(|untold| untold.why);
+        assert_eq!(why, Some(Why::TooMuch), "{name}");
+    }
+    // Both ways of an `if` keep the same lists once.
+    let branches = texts.to_owned()
+        + &twice("if rows['n'].sum() > 5:\n        x = x.sort_values('a')")
+        + "    return x\n";
+    let told = read(about(
+        branches.as_bytes(),
+        vec![("rows".to_owned(), Takes::Table)],
+    ));
+    assert!(told.is_ok(), "{:?}", told.err());
+}

@@ -626,6 +626,7 @@ impl Reader<'_> {
                 Value::Frame(frame) => {
                     holds = holds.max(frame.holds);
                     if let Some(own) = &frame.waits {
+                        self.spend(own.len())?;
                         waits.get_or_insert_default().extend(own.iter().cloned());
                     }
                     (frame.rows.clone(), frame.columns.clone())
@@ -817,6 +818,8 @@ impl Reader<'_> {
                         ..Grouped::clone(one)
                     };
                     let done = self.aside(|reader| reader.call_on_groups(&eager, name, given))?;
+                    // All that waits is written down again for each table.
+                    self.spend(waits.len())?;
                     Ok(later(done.0, &waits, done.1))
                 }
                 None => self.call_on_groups(one, name, given),
@@ -835,6 +838,8 @@ impl Reader<'_> {
                         ..Frame::clone(one)
                     };
                     let done = self.aside(|reader| reader.call_on_frame(&eager, name, given))?;
+                    // All that waits is written down again for each table.
+                    self.spend(waits.len())?;
                     Ok(later(done.0, &waits, done.1))
                 }
                 None if name == "collect" => Ok(of.clone()),
@@ -928,6 +933,7 @@ impl Reader<'_> {
                 let mut count = 0.0;
                 let mut with = same();
                 for (new, value) in &given.named {
+                    self.spend(with.lists.len())?;
                     let value = match value.is_function() {
                         // `df.assign(total=lambda df: …)`
                         true => self.call(value, Given::of(table(with.clone())))?,
@@ -1521,6 +1527,7 @@ impl Reader<'_> {
         };
         self.charge(Kind::Match, &both_rows.scaled(40.0 * NS), of.name.clone());
         let is_semi = matches!(how, "semi" | "anti");
+        self.spend(of.lists.len() + other.lists.len())?;
         let made = Frame {
             rows,
             columns: match is_semi {
