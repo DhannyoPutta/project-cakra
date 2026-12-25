@@ -12,11 +12,13 @@ use std::thread;
 use crate::command::{Setting, Type};
 use crate::complexity::{Amount, Growth, Kind, Part};
 
+mod arguments;
 mod arrays;
 mod builtin;
 mod calls;
 mod files;
 mod models;
+mod often;
 mod size;
 #[cfg(test)]
 mod strange;

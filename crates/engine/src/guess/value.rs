@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
+use super::arguments::Line;
 use super::size::{Size, Symbol};
 use super::tree::{self, Function};
 
@@ -36,6 +37,8 @@ pub(super) enum Value {
     /// An expression of Polars.
     Expr(Rc<Expression>),
     Grouped(Rc<Grouped>),
+    /// A part of a dimension, as in `x[a:b, 0]`. All of it is `None`.
+    Slice(Rc<[Option<Value>; 3]>),
     /// Something of a known package, by its whole name.
     Known(Rc<str>),
     /// A function that belongs to a value.
@@ -92,8 +95,29 @@ pub(super) struct Frame {
     pub name: Name,
     /// The columns that it was grouped by, so each value is there once.
     pub is_grouped: bool,
+    /// Columns in which nothing is there twice, all of them together.
+    pub keys: Option<Keys>,
+    pub holds: Holds,
+    /// The columns that hold several things in each value.
+    pub lists: Rc<[Rc<str>]>,
+    /// Its index was made of a column in which something can be there twice.
+    pub is_loose: bool,
+    /// The line that adds one row after another to it.
+    pub grows_at: Option<(usize, usize)>,
     /// What there is to do for a lazy one.
     pub waits: Option<Rc<Vec<Charge>>>,
+}
+
+pub(super) type Keys = Rc<[Rc<str>]>;
+
+/// What one value of a column can be.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Holds {
+    Values,
+    /// Several things, such as the words of a text.
+    Lists,
+    /// As many as there are rows in a group. Nobody knows how many those are.
+    Groups,
 }
 
 #[derive(Clone)]
@@ -101,6 +125,8 @@ pub(super) struct Series {
     pub rows: Size,
     pub pandas: bool,
     pub name: Name,
+    pub keys: Option<Keys>,
+    pub holds: Holds,
     pub picks: Picks,
 }
 
@@ -121,14 +147,20 @@ pub(super) struct Expression {
     /// It gives one value for all rows.
     pub is_one: bool,
     pub picks: Picks,
+    /// The column that comes out, if that is known, and how many there are.
+    pub name: Name,
+    pub count: f64,
     /// Functions of the user, and whether they run for each row.
     pub calls: Vec<(Value, bool)>,
 }
 
+#[derive(Clone)]
 pub(super) struct Grouped {
     pub frame: Frame,
     pub groups: Symbol,
     pub members: Symbol,
+    /// What it was grouped by, if those are columns.
+    pub by: Option<Keys>,
     pub is_column: bool,
 }
 
@@ -200,6 +232,8 @@ pub(super) struct Cell {
     pub fields: BTreeMap<Rc<str>, Value>,
     /// How many loops were around it when it was made.
     pub born: usize,
+    /// It was made in a loop, so it stands for all that were made there.
+    pub is_many: bool,
     /// How many different keys there are, for a dict or set that was filled in a loop.
     pub groups: Option<Symbol>,
     /// Set if this one stands for many, each of which is in one of those groups.
@@ -230,6 +264,7 @@ impl Cell {
             fixed: None,
             fields: BTreeMap::new(),
             born,
+            is_many: false,
             groups: None,
             member_of: None,
             makes: None,
@@ -252,6 +287,8 @@ pub(super) struct Closure {
     pub owner: Option<Value>,
     /// The function that this one says it is, with `functools.wraps`.
     pub wraps: Option<Rc<Closure>>,
+    /// How many loops were around it when it was made.
+    pub born: usize,
 }
 
 pub(super) struct Class {
@@ -331,6 +368,10 @@ pub(super) struct Given {
     pub named: Vec<(Rc<str>, Value)>,
     /// Those of `*x`.
     pub rest: Option<Value>,
+    /// Those of `**x`, if nobody knows their names.
+    pub others: Option<Value>,
+    /// What the function takes, so that each can be found by its name or by its place.
+    pub line: Option<&'static Line>,
 }
 
 impl Given {
@@ -343,17 +384,66 @@ impl Given {
 
     pub fn named(&self, name: &str) -> Option<&Value> {
         let found = self.named.iter().find(|(one, _)| &**one == name);
-        found.map(|(_, value)| value)
+        let place = || self.line?.place(name);
+        found
+            .map(|(_, value)| value)
+            .or_else(|| self.all.get(place()?))
     }
 
     /// By its place, or by its name.
     pub fn get(&self, place: usize, name: &str) -> Option<&Value> {
-        self.all.get(place).or_else(|| self.named(name))
+        match self.line {
+            Some(line) => {
+                let is_it = |_: &&Value| line.name(place) == Some(name);
+                let own = self.named(name);
+                own.or_else(|| self.all.get(place).filter(is_it))
+            }
+            None => self.all.get(place).or_else(|| self.named(name)),
+        }
     }
 
     pub fn every(&self) -> impl Iterator<Item = &Value> {
         let named = self.named.iter().map(|(_, value)| value);
-        self.all.iter().chain(named).chain(&self.rest)
+        let all = self.all.iter().chain(named).chain(&self.rest);
+        all.chain(&self.others)
+    }
+
+    /// With those that come one after another in their places, however they were given.
+    pub fn placed(&self, line: &'static Line) -> Self {
+        let mut new = self.clone();
+        while let Some(name) = line.name(new.all.len())
+            && line.place(name).is_some()
+            && new.rest.is_none()
+            && let Some(at) = new.named.iter().position(|(one, _)| &**one == name)
+        {
+            new.all.push(new.named.remove(at).1);
+        }
+        new.line = Some(line);
+        new
+    }
+
+    /// Without the first ones, for a function that takes the others in the same way.
+    pub fn skip(&self, count: usize) -> Self {
+        let mut new = Self {
+            named: self.named.clone(),
+            rest: self.rest.clone(),
+            others: self.others.clone(),
+            ..Self::default()
+        };
+        for (place, value) in self.all.iter().enumerate().skip(count) {
+            match self.line.and_then(|line| line.name(place)) {
+                Some(name) => new.named.push((Rc::from(name), value.clone())),
+                None => new.all.push(value.clone()),
+            }
+        }
+        new
+    }
+
+    /// With another one before them, as `x.sum(axis=1)` is `sum(x, axis=1)`.
+    pub fn after(&self, first: Value) -> Self {
+        let mut new = self.skip(0);
+        new.all.insert(0, first);
+        new
     }
 
     pub fn text(&self, place: usize, name: &str) -> Option<&str> {
@@ -367,6 +457,21 @@ impl Given {
     /// The number, if it is known exactly.
     pub fn number(&self, place: usize, name: &str) -> Option<f64> {
         self.get(place, name)?.exact()
+    }
+}
+
+impl Expression {
+    /// A plain column.
+    pub const fn plain() -> Self {
+        Self {
+            each: 0.0,
+            sorts: false,
+            is_one: false,
+            picks: Picks::Part,
+            name: None,
+            count: 1.0,
+            calls: Vec::new(),
+        }
     }
 }
 

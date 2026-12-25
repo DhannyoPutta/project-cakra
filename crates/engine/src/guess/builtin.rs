@@ -8,7 +8,7 @@ use super::Why;
 use super::size::{Is as SymbolIs, SOME, Size};
 use super::tree::{Expr, Op};
 use super::value::{
-    Cell, Expression, Given, Is, Items, Name, Number, Picks, Scope, Series, TEXT, Value,
+    Cell, Expression, Given, Holds, Is, Items, Name, Number, Picks, Scope, Series, TEXT, Value,
 };
 use super::walk::{NS, Reader, Res, both};
 use crate::complexity::Kind;
@@ -92,6 +92,9 @@ impl Reader<'_> {
                 item: super::tables::column(frame),
                 name: frame.name.clone(),
             },
+            Value::Series(series) if series.holds == Holds::Groups => {
+                return self.stop(Why::Different);
+            }
             Value::Series(series) => Items {
                 size: Some(series.rows.clone()),
                 item: Value::VALUE,
@@ -371,9 +374,11 @@ impl Reader<'_> {
                 }
             }
         };
-        match step.as_ref().and_then(Value::exact) {
-            Some(step) if step != 0.0 => size.scaled(1.0 / step.abs()),
-            _ => size,
+        match step.as_ref().map(Value::exact) {
+            Some(Some(step)) if step != 0.0 => size.scaled(1.0 / step.abs()),
+            None => size,
+            Some(_) if matches!(step, Some(Value::None)) => size,
+            Some(_) => self.part_of(&size),
         }
     }
 
@@ -399,11 +404,8 @@ impl Reader<'_> {
             let part = |value: &Value| match value {
                 Value::Expr(one) => Expression::clone(one),
                 _ => Expression {
-                    each: 0.0,
-                    sorts: false,
                     is_one: true,
-                    picks: Picks::Part,
-                    calls: Vec::new(),
+                    ..Expression::plain()
                 },
             };
             return Ok(Value::Expr(Rc::new(both(&part(one), &part(other)))));
@@ -724,14 +726,21 @@ impl Reader<'_> {
             "zip" => {
                 let mut size: Option<Size> = None;
                 let (mut all, mut name) = (Vec::new(), None);
+                let mut counts = Vec::new();
                 for value in given.all.iter().chain(&given.rest) {
                     let items = self.iterate(value)?;
+                    // What `itertools.count()` counts goes as far as the others.
+                    let is_counter = items.size.is_none() && matches!(items.item, Value::Number(_));
+                    counts.push(is_counter);
                     size = match (size, items.size) {
                         (Some(a), Some(b)) => Some(self.smaller(&a, &b)),
                         (a, b) => a.or(b),
                     };
                     name = name.or(items.name);
                     all.push(items.item);
+                }
+                for (one, _) in all.iter_mut().zip(counts).filter(|(_, is_so)| *is_so) {
+                    *one = self.counter(size.as_ref());
                 }
                 let item = Value::Tuple(all.into());
                 Value::Items(Rc::new(Items { size, item, name }))
@@ -799,6 +808,11 @@ impl Reader<'_> {
             }
             "str" | "repr" | "format" | "ascii" | "bytes" | "bytearray" => match one {
                 Value::Text(..) => one.clone(),
+                Value::Number(number) if name.starts_with("byte") => {
+                    let size = self.symbols.amount(&number.size);
+                    self.charge(Kind::Loops, &size.scaled(0.1 * NS), None);
+                    Value::Text(size, None)
+                }
                 Value::Cell(_) | Value::Tuple(_) if self.is_large(one) => {
                     let size = self.volume(one).scaled(FEW);
                     self.charge(Kind::Loops, &size.scaled(5.0 * NS), None);
@@ -872,8 +886,18 @@ impl Reader<'_> {
                 _ => return self.stop(Why::Patched),
             },
             "delattr" => return self.stop(Why::Patched),
-            "super" => Value::VALUE,
-            _ => Value::VALUE,
+            "staticmethod" | "classmethod" | "property" => one.clone(),
+            "type" => match one {
+                Value::Cell(cell) => match self.cells[*cell].class.clone() {
+                    Some(class) => Value::Class(class),
+                    None => self.unknown_large("type"),
+                },
+                _ => self.unknown_large("type"),
+            },
+            "hash" | "hex" | "id" | "oct" | "ord" | "bin" | "chr" | "object" | "exit" | "quit"
+            | "SystemExit" | "KeyboardInterrupt" | "StopIteration" | "Exception"
+            | "BaseException" => Value::VALUE,
+            _ => return self.stop_at_call(name),
         })
     }
 
@@ -890,14 +914,10 @@ impl Reader<'_> {
             }
             return Ok(made);
         }
-        let Some((of, rest)) = given.all.split_first() else {
-            return Ok(Value::VALUE);
+        let Some(of) = given.all.first() else {
+            return self.stop_at_call(method);
         };
-        let given = Given {
-            all: rest.to_vec(),
-            named: given.named.clone(),
-            rest: given.rest.clone(),
-        };
+        let given = given.skip(1);
         if kind == "object" {
             return self.stop(Why::Patched);
         }
@@ -976,6 +996,16 @@ impl Reader<'_> {
         if let Some(key) = given.named("key").cloned()
             && !matches!(key, Value::None)
         {
+            if let Value::Object(object) = &key
+                && &*object.path == "functools.cmp_to_key"
+                && let Some(function) = object.parts.first()
+            {
+                // It compares two of them each time.
+                let mut pair = Given::of(item.clone());
+                pair.all.push(item.clone());
+                self.each_call(&size.with_log(), name, function, &pair)?;
+                return Ok(());
+            }
             self.each_call(size, name, &key, &Given::of(item.clone()))?;
         }
         Ok(())
@@ -1066,6 +1096,14 @@ impl Reader<'_> {
                 self.charge(Kind::Compute, &work.scaled(NS), None);
                 item
             }
+            // Whatever is added to it makes it longer, and is copied again each time.
+            _ if given
+                .named("start")
+                .is_some_and(|start| !matches!(start, Value::Number(_) | Value::Small(_)))
+                && self.symbols.is_large(&size) =>
+            {
+                return self.stop_at_call(name);
+            }
             _ => Value::VALUE,
         })
     }
@@ -1082,6 +1120,36 @@ impl Reader<'_> {
     // Methods
 
     pub fn call_method(&mut self, of: &Value, name: &str, given: &Given) -> Res<Value> {
+        let group = match of {
+            Value::Cell(cell) => match self.cells[*cell].is {
+                Is::List | Is::Tuple | Is::Deque => "list",
+                Is::Set => "set",
+                Is::Dict => "dict",
+                Is::Instance => return self.stop_at_call(name),
+            },
+            Value::Text(..) => "text",
+            Value::Tuple(_) => "tuple",
+            Value::Frame(_) | Value::Series(_) | Value::Expr(_) | Value::Grouped(_) => {
+                super::tables::group_of(of, name)
+            }
+            Value::Array(_) => "array",
+            Value::Path(_) | Value::File(_) => "file",
+            _ => return self.call_the_method(of, name, given),
+        };
+        let part = name.split_once('.').map(|(_, part)| part);
+        let part = part.filter(|_| super::arguments::find(group, name).is_none());
+        // Tables of PyArrow count as those of pandas.
+        let group = match super::arguments::find(group, part.unwrap_or(name)) {
+            None if group == "pandas.frame" => "pyarrow.frame",
+            _ => group,
+        };
+        match self.fitting(group, part.unwrap_or(name), given)? {
+            Some(given) => self.call_the_method(of, name, &given),
+            None => self.call_unknown(of, name, given),
+        }
+    }
+
+    fn call_the_method(&mut self, of: &Value, name: &str, given: &Given) -> Res<Value> {
         match of {
             Value::Cell(cell) => self.call_on_cell(*cell, name, given),
             Value::Text(size, text) => self.call_on_text(size, text.as_deref(), name, given),
@@ -1152,7 +1220,12 @@ impl Reader<'_> {
         given: &Given,
     ) -> Res<Value> {
         let is_large = self.symbols.is_large(size);
-        if is_large {
+        let has_start = given.named("start").is_some() || given.named("end").is_some();
+        if is_large && has_start && !name.ends_with("with") {
+            // From there to the next one, which can be near.
+            return self.stop_at_call(name);
+        }
+        if is_large && !name.ends_with("with") {
             self.charge(Kind::Loops, &size.scaled(2.0 * NS), None);
         } else {
             self.work(60.0 * NS);
@@ -1194,7 +1267,28 @@ impl Reader<'_> {
                     }
                     return Ok(list);
                 }
-                let is_lines = name == "splitlines" || given.text(0, "sep") == Some("\n");
+                let most = given.named("maxsplit").map(Value::exact);
+                if let (true, Some(most)) = (is_large, most) {
+                    let Some(most) = most.filter(|most| (0.0..100.0).contains(most)) else {
+                        return self.stop_at_call(name);
+                    };
+                    let rest = Value::Text(size.clone(), None);
+                    return Ok(self.list(Size::of(most + 1.0), rest, None));
+                }
+                let by = given.named("sep").filter(|by| !matches!(by, Value::None));
+                let by = by.map(|by| by.literal().unwrap_or("?").to_owned());
+                let is_usual = by.as_ref().is_none_or(|by| {
+                    matches!(&by[..], "\n" | " " | "," | ";" | "\t" | "\r\n" | ", ")
+                });
+                if is_large && !is_usual {
+                    let whole = self.symbols.amount(size);
+                    let groups = SymbolIs::Groups { whole, sure: None };
+                    let groups = self.symbols.add(groups);
+                    let part = self.symbols.add(SymbolIs::Members { groups });
+                    let part = Value::Text(Size::symbol(part), None);
+                    return Ok(self.list(Size::symbol(groups), part, None));
+                }
+                let is_lines = name == "splitlines" || by.is_some_and(|by| by.ends_with('\n'));
                 let each = if is_lines { super::files::LINE } else { 6.0 };
                 let count = match is_large {
                     true => size.scaled(1.0 / each),
@@ -1263,7 +1357,10 @@ impl Reader<'_> {
                 Value::None
             }
             "insert" if is_list => {
-                self.charge(Kind::Loops, &size.scaled(0.5 * NS), over);
+                let is_end = matches!(&first, Some(Value::Number(place)) if place.size == size);
+                if !is_end {
+                    self.charge(Kind::Loops, &size.scaled(0.5 * NS), over);
+                }
                 self.grow(cell, &Size::one());
                 let value = given.all.get(1).cloned().unwrap_or(Value::None);
                 self.put(cell, &value);
@@ -1291,7 +1388,10 @@ impl Reader<'_> {
                 Value::None
             }
             "reverse" | "rotate" if is_list => {
-                self.charge(Kind::Loops, &size.scaled(2.0 * NS), over);
+                let is_near = name == "rotate" && first.is_none_or(|by| by.exact().is_some());
+                if !is_near {
+                    self.charge(Kind::Loops, &size.scaled(2.0 * NS), over);
+                }
                 Value::None
             }
             "copy" => {
@@ -1337,7 +1437,10 @@ impl Reader<'_> {
                 Value::None
             }
             "update" | "subtract" => {
-                if let Some(first) = &first {
+                let is_counter = matches!(&self.cells[cell].makes, Some(Value::Known(path)) if &**path == "builtins.int");
+                if let Some(first) = first.as_ref().filter(|_| is_counter) {
+                    self.count_up(cell, first)?;
+                } else if let Some(first) = &first {
                     self.update(cell, first)?;
                     if self.cells[cell].makes.is_some() && self.cells[cell].item.is_none() {
                         // A `Counter` counts what it gets.
@@ -1427,7 +1530,8 @@ impl Reader<'_> {
             }
             "most_common" | "elements" | "total" => {
                 let key = self.cells[cell].key.clone().unwrap_or(Value::VALUE);
-                let few = first.and_then(|count| count.exact());
+                let few = first.filter(|count| !matches!(count, Value::None));
+                let few = few.map(|count| self.as_number(&count));
                 match (name, few) {
                     ("total", _) => {
                         self.charge(Kind::Loops, &size.scaled(10.0 * NS), over);
@@ -1436,11 +1540,7 @@ impl Reader<'_> {
                     ("most_common", Some(few)) => {
                         self.charge(Kind::Loops, &size.scaled(30.0 * NS), over);
                         let count = item(self);
-                        return Ok(self.list(
-                            Size::of(few),
-                            Value::Tuple([key, count].into()),
-                            None,
-                        ));
+                        return Ok(self.list(few, Value::Tuple([key, count].into()), None));
                     }
                     ("elements", _) => return self.stop_at_call(name),
                     _ => {}
@@ -1479,6 +1579,21 @@ impl Reader<'_> {
     }
 }
 
+/// `arange(9, step=3)` as `range` takes it.
+pub(super) fn stepped(given: &Given) -> Given {
+    let mut all = given.all.clone();
+    if let Some(step) = given.named("step") {
+        if all.len() == 1 {
+            all.insert(0, Value::exactly(0.0));
+        }
+        all.push(step.clone());
+    }
+    Given {
+        all,
+        ..Given::default()
+    }
+}
+
 /// A picture, or several of them.
 fn is_drawing(object: &super::value::Object) -> bool {
     object.path.starts_with("matplotlib")
@@ -1495,6 +1610,8 @@ pub(super) fn series(rows: Size, pandas: bool, name: Name) -> Value {
         rows,
         pandas,
         name,
+        keys: None,
+        holds: Holds::Values,
         picks: Picks::Part,
     }))
 }

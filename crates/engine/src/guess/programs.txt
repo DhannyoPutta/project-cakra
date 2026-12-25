@@ -210,7 +210,7 @@ def spread(g):
 def run(t: pd.DataFrame):
     return t.groupby("k").apply(spread).reset_index(name="spread")
 
-### pandas_merge | a=table, b=table | O(n)
+### pandas_merge | a=table, b=table | not known
 import pandas as pd
 
 def run(a: pd.DataFrame, b: pd.DataFrame):
@@ -587,7 +587,7 @@ def run(t):
         n += a > b
     return pl.DataFrame({"n": [n]})
 
-### pivot | t=table | O(n)
+### pivot | t=table | not known
 import pandas as pd
 
 def run(t: pd.DataFrame):
@@ -832,7 +832,7 @@ def run(t):
         pl.when(pl.col("x") > 1).then(pl.lit("a")).otherwise(pl.lit("b")).alias("kind"),
     ).filter(pl.col("share") > 0.1)
 
-### polars_join | a=table, b=table | O(n log n)
+### polars_join | a=table, b=table | not known
 import polars as pl
 
 def run(a, b):
@@ -1042,7 +1042,7 @@ def run(t, buckets: int = 10):
         parts[i % buckets].append(x)
     return pl.DataFrame({"m": [max(p) for p in parts if p]})
 
-### reduce_frames | a=table, b=table, c=table | O(n)
+### reduce_frames | a=table, b=table, c=table | not known
 from functools import reduce
 import pandas as pd
 
@@ -1935,7 +1935,7 @@ def run(t):
             out.append(0)
     return pl.DataFrame({"n": out})
 
-### lazy_chain | t=table, u=table | O(n)
+### lazy_chain | t=table, u=table | not known
 import polars as pl
 
 def run(t: pl.LazyFrame, u: pl.LazyFrame):
@@ -3579,3 +3579,459 @@ def run(edges):
                 seen.add(other)
                 queue.append(other)
     return pl.DataFrame({"node": list(seen)})
+
+### c_continue_return | rows=table | O(n)
+def run(rows):
+    best = 0
+    for r in rows.rows():
+        if r[0] < 5:
+            continue
+        return r
+    return None
+
+### c_price_break | rows=table | O(n)
+def run(rows):
+    for price in rows["x"].to_list():
+        if price > 100:
+            break
+    return None
+
+### c_first_ten | rows=table | O(n)
+def run(rows):
+    all = rows.rows()
+    out = []
+    for i, r in enumerate(all):
+        if i >= 10:
+            break
+        out.append(sum(x[0] for x in all))
+    return None
+
+### c_found_ten | rows=table | not known
+def run(rows):
+    all = rows.rows()
+    found = []
+    for r in all:
+        if r[0] in found:
+            continue
+        found.append(r[0])
+        if len(found) >= 10:
+            break
+        for q in all:
+            q[0]
+    return None
+
+### c_only_first | rows=table | O(n)
+def run(rows):
+    all = rows.rows()
+    for i in range(len(all)):
+        if i == 0:
+            total = sum(x[0] for x in all)
+        all[i][0] / total
+    return None
+
+### c_skip_later | rows=table | O(n)
+def run(rows):
+    all = rows.rows()
+    s = 0
+    for i in range(len(all)):
+        if i > 5:
+            continue
+        s += sum(x[0] for x in all)
+    return s
+
+### c_root | rows=table | O(n)
+def run(rows):
+    all = rows.rows()
+    n = len(all)
+    for d in range(2, n):
+        if d * d > n:
+            break
+    return None
+
+### c_while_two_ways | rows=table | not known
+def run(rows):
+    n = len(rows)
+    i = 0
+    while i < n:
+        i += 1
+        if i > 10:
+            break
+    return None
+
+### e_lazy | rows=table | O(n)
+def run(rows):
+    all = rows.rows()
+    total = None
+    for r in all:
+        if total is None:
+            total = sum(x[0] for x in all)
+        r[0] / total
+    return None
+
+### e_flag | rows=table | O(n)
+def run(rows):
+    all = rows.rows()
+    first = True
+    for r in all:
+        if first:
+            total = sorted(x[0] for x in all[:5]) + [y for y in all]
+            first = False
+    return None
+
+### e_dict_cache | rows=table | not known
+def run(rows):
+    all = rows.rows()
+    kept = {}
+    for r in all:
+        k = r[0]
+        if k not in kept:
+            kept[k] = sum(x[1] for x in all if x[0] == k)
+    return None
+
+### e_dict_cache_get | rows=table | not known
+def run(rows):
+    all = rows.rows()
+    kept = {}
+    for r in all:
+        v = kept.get(r[0])
+        if v is None:
+            v = sum(x[1] for x in all)
+            kept[r[0]] = v
+    return None
+
+### e_self_lazy | rows=table | O(n)
+class Stats:
+    def __init__(self, all):
+        self.all = all
+        self._total = None
+    @property
+    def total(self):
+        if self._total is None:
+            self._total = float(sum(x[0] for x in self.all))
+        return self._total
+def run(rows):
+    s = Stats(rows.rows())
+    return [r[0] / s.total for r in s.all]
+
+### e_self_lazy_back | rows=table | O(n)
+class Stats:
+    def __init__(self, all):
+        self.all = all
+        self._total = None
+    def total(self):
+        if self._total is not None:
+            return self._total
+        self._total = float(sum(x[0] for x in self.all))
+        return self._total
+def run(rows):
+    s = Stats(rows.rows())
+    return [r[0] / s.total() for r in s.all]
+
+### e_cached_property | rows=table | O(n)
+from functools import cached_property
+class Stats:
+    def __init__(self, all):
+        self.all = all
+    @cached_property
+    def total(self):
+        return sum(x[0] for x in self.all)
+def run(rows):
+    s = Stats(rows.rows())
+    return [r[0] / s.total for r in s.all]
+
+### e_cached_many | rows=table | not known
+from functools import cached_property
+class Stats:
+    def __init__(self, all):
+        self.all = all
+    @cached_property
+    def total(self):
+        return sum(x[0] for x in self.all)
+def run(rows):
+    all = rows.rows()
+    many = [Stats(all) for r in all]
+    return [s.total for s in many]
+
+### e_lru_none | rows=table | O(n)
+import functools
+DATA = []
+@functools.lru_cache(maxsize=None)
+def total():
+    return sum(x for x in DATA)
+def run(rows):
+    DATA.extend(rows["x"].to_list())
+    return [x / total() for x in DATA]
+
+### e_lru_key | rows=table | not known
+from functools import lru_cache
+def run(rows):
+    all = rows.rows()
+    @lru_cache
+    def count(k):
+        return sum(1 for x in all if x[0] == k)
+    return [count(r[0]) for r in all]
+
+### e_own_cache | rows=table | O(n²)
+def cache(f):
+    def inner(*a):
+        return f(*a)
+    return inner
+def run(rows):
+    all = rows.rows()
+    @cache
+    def count(k):
+        return sum(1 for x in all if x[0] == k)
+    return [count(r[0]) for r in all]
+
+### d_super | rows=table | O(n²)
+class Base:
+    def __init__(self, all):
+        self.all = all
+    def work(self):
+        return sum(1 for a in self.all for b in self.all if a > b)
+class Own(Base):
+    def __init__(self, all):
+        super().__init__(all)
+    def work(self):
+        x = super().work()
+        return x + 1
+def run(rows):
+    return Own(rows.rows()).work()
+
+### b_loc_new | rows=table | O(n²)
+import pandas as pd
+def run(rows):
+    out = pd.DataFrame(columns=["a", "b"])
+    for i, r in enumerate(rows.rows()):
+        out.loc[i] = [r[0], r[1]]
+    return out
+
+### b_loc_old | rows=table | O(n)
+def run(rows):
+    t = rows.to_pandas()
+    for i, r in t.iterrows():
+        t.at[i, "y"] = r["x"] * 2
+    return t
+
+### b_loc_other | rows=table, more=table | not known
+def run(rows, more):
+    t = rows.to_pandas()
+    for r in more.rows():
+        t.loc[r[0], "y"] = 1
+    return t
+### loc_range | rows=table | O(n²)
+import pandas as pd
+def run(rows):
+    out = pd.DataFrame(columns=["a", "b"])
+    for i in range(len(rows)):
+        out.loc[i] = [1, 2]
+    return out
+
+### loc_len | rows=table | O(n²)
+import pandas as pd
+def run(rows):
+    out = pd.DataFrame(columns=["a", "b"])
+    for i in range(len(rows)):
+        out.loc[len(out)] = [1, 2]
+    return out
+
+### loc_from_empty | rows=table | O(n²)
+import pandas as pd
+def run(rows):
+    out = pd.DataFrame()
+    for r in rows.rows():
+        out.loc[r[0], "x"] = 2
+    return out
+### a_thread_kwargs | rows=table | O(n²)
+import threading
+def pairs(all, step):
+    for a in all:
+        for b in all:
+            step.append(a == b)
+def run(rows):
+    all = rows.rows()
+    out = []
+    t = threading.Thread(target=pairs, kwargs={"all": all, "step": out})
+    t.start()
+    t.join()
+    return None
+
+### a_product_repeat | rows=table | O(n³)
+from itertools import product
+def run(rows):
+    xs = rows["x"].to_list()
+    return sum(1 for a, b, c in product(xs, repeat=3) if a < b < c)
+
+### a_product_unknown | rows=table | not known
+from itertools import product
+def run(rows, k=3):
+    xs = rows["x"].to_list()
+    return sum(1 for all in product(xs[:3], repeat=len(xs)) if all)
+
+### a_merge_cross | a=table, b=table | O(n²)
+import pandas as pd
+def run(a: pd.DataFrame, b: pd.DataFrame):
+    return pd.merge(a, b, "cross")
+
+### a_apply_args | t=table | O(n²)
+import pandas as pd
+def near(x, others):
+    return min(abs(x - y) for y in others)
+def run(t: pd.DataFrame):
+    t["near"] = t["x"].apply(near, args=(t["x"].tolist(),))
+    return t
+
+### a_apply_named | t=table | O(n²)
+import pandas as pd
+def near(x, others=()):
+    return sum(abs(x - y) for y in others)
+def run(t: pd.DataFrame):
+    return t["x"].apply(near, others=t["x"].tolist()).to_frame()
+
+### a_kfold_all | t=table | O(n²)
+import pandas as pd
+from sklearn.linear_model import LinearRegression
+from sklearn.model_selection import KFold, cross_val_score
+def run(t: pd.DataFrame):
+    X, y = t[["x"]], t["y"]
+    s = cross_val_score(LinearRegression(), X, y, cv=KFold(n_splits=len(X)))
+    return s.mean()
+
+### a_leave_one | t=table | not known
+import pandas as pd
+from sklearn.linear_model import LinearRegression
+from sklearn.model_selection import LeaveOneOut, cross_val_score
+def run(t: pd.DataFrame):
+    s = cross_val_score(LinearRegression(), t[["x"]], t["y"], cv=LeaveOneOut())
+    return s.mean()
+
+### a_kmeans_many | t=table | not known
+import pandas as pd
+from sklearn.cluster import KMeans
+def run(t: pd.DataFrame):
+    k = KMeans(n_clusters=len(t) // 50).fit(t[["x", "y"]])
+    return k.labels_
+
+### a_kmeans_few | t=table | O(n)
+import pandas as pd
+from sklearn.cluster import KMeans
+def run(t: pd.DataFrame):
+    k = KMeans(n_clusters=4, n_init=10, random_state=0).fit(t[["x", "y"]])
+    return k.labels_
+
+### a_svd | t=table | O(n)
+import numpy as np
+def run(t):
+    X = t.select("x", "y").to_numpy()
+    u, s, v = np.linalg.svd(X, False)
+    return s
+
+### a_svd_full | t=table | O(n²)
+import numpy as np
+def run(t):
+    X = t.select("x", "y").to_numpy()
+    u, s, v = np.linalg.svd(X)
+    return s
+
+### a_silhouette | t=table | O(n²)
+import pandas as pd
+from sklearn.metrics import silhouette_score
+def run(t: pd.DataFrame):
+    return silhouette_score(t[["x", "y"]], t["k"])
+
+### a_silhouette_some | t=table | O(n)
+import pandas as pd
+from sklearn.metrics import silhouette_score
+def run(t: pd.DataFrame):
+    return silhouette_score(t[["x", "y"]], t["k"], sample_size=500)
+
+### b_join_key | a=table, b=table | not known
+import polars as pl
+def run(a, b):
+    return a.join(b, on="kind")
+
+### b_join_small | a=table | O(n)
+import polars as pl
+def run(a):
+    names = pl.DataFrame({"kind": [1, 2, 3], "name": ["a", "b", "c"]})
+    return a.join(names, on="kind", how="left")
+
+### b_join_unique | a=table, b=table | O(n)
+import polars as pl
+def run(a, b):
+    return a.join(b.unique(subset="kind"), on="kind", how="left")
+
+### b_group_lists | t=table | not known
+import polars as pl
+def run(t):
+    g = t.group_by("k").agg(pl.col("x"))
+    out = []
+    for k, xs in g.rows():
+        out.append(sum(1 for a in xs for b in xs if a < b))
+    return pl.DataFrame({"n": out})
+
+### b_when_chain | t=table, m=table | not known
+import polars as pl
+def run(t, m):
+    e = pl.when(pl.lit(False)).then(None)
+    for a, b in m.rows():
+        e = e.when(pl.col("k") == a).then(pl.lit(b))
+    return t.with_columns(e.alias("z"))
+
+### b_split_sum | t=table | O(n)
+import pandas as pd
+def run(t: pd.DataFrame):
+    return t["name"].str.split(" ").str.len()
+
+### b_split_all | t=table | O(n²) | not told
+import pandas as pd
+def run(t: pd.DataFrame):
+    return t["name"].str.split(" ").sum()
+
+### b_pattern | t=table, w=table | not known
+import re
+def run(t, w):
+    p = re.compile("|".join(w["word"].to_list()))
+    return sum(1 for x in t["name"].to_list() if p.search(x))
+
+### b_replace_dict | t=table, m=table | not known
+import pandas as pd
+def run(t: pd.DataFrame, m: pd.DataFrame):
+    d = dict(zip(m["a"], m["b"]))
+    return t["k"].replace(d).to_frame()
+
+### e_slice_columns | t=table | O(n)
+import numpy as np
+def run(t):
+    X = t.select("x", "y").to_numpy()
+    out = np.zeros(len(X))
+    for i in range(20, len(X)):
+        out[i] = X[i - 20:i, :].mean()
+    return out
+
+### e_log | t=table | O(n log n)
+import numpy as np
+def run(t):
+    x = t["x"].to_numpy()
+    n = len(x)
+    for k in range(int(np.log2(n))):
+        x = np.maximum(x, np.roll(x, 2 ** k))
+    return x
+
+### e_sqrt | t=table | not known
+import numpy as np
+def run(t):
+    x = t["x"].to_numpy()
+    n = len(x)
+    return sum(float(x.sum()) for k in range(int(np.sqrt(n))))
+
+### f_pivot | t=table | not known
+import pandas as pd
+def run(t: pd.DataFrame):
+    p = t.pivot_table(index="user", columns="item", values="x", aggfunc="mean").fillna(0)
+    return p.corr()
+
+### f_crosstab | t=table | not known
+import pandas as pd
+def run(t: pd.DataFrame):
+    return pd.crosstab(t["user"], t["item"])

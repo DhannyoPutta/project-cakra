@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
+use super::often::{Ends, Limit};
 use super::size::{Is as SymbolIs, Range, SOME, Size, Symbol, Symbols};
 use super::tree::{
     self, Body, Comparison, Does, Each, Expr, File, Function, Is as E, Makes, Op, Statement,
@@ -52,8 +53,27 @@ enum Flow {
 
 pub(super) struct Loop {
     pub turns: Size,
+    /// How often the work in it happens, if that is less often.
+    pub often: Option<Size>,
+    /// What it counts with, from 0 up.
+    pub counter: Option<Symbol>,
+    /// How many of its lines give something to each name.
+    pub sets: HashMap<String, usize>,
     at: (usize, usize),
     name: Name,
+}
+
+impl Loop {
+    fn new(turns: Size, at: (usize, usize), name: Name) -> Self {
+        Self {
+            turns,
+            often: None,
+            counter: None,
+            sets: HashMap::new(),
+            at,
+            name,
+        }
+    }
 }
 
 /// A function that is being read.
@@ -62,7 +82,9 @@ pub(super) struct Running {
     returned: Option<Value>,
     /// What it gave with `yield`, and how many of those.
     items: Option<(Size, Value)>,
-    born: usize,
+    pub born: usize,
+    /// What `self` is, for a method.
+    owner: Option<Value>,
 }
 
 /// A function that calls itself, see `turns.rs`.
@@ -112,6 +134,22 @@ pub(super) struct Reader<'a> {
     pub has_tables: bool,
     /// Lists that get only what they do not have yet.
     guarded: Vec<usize>,
+    /// The loops that count less for now, with what they were before.
+    pub limits: Vec<(usize, Size, Option<Size>)>,
+    /// For what comes after an `if`, if it is worked out once.
+    rest_once: Option<Symbol>,
+    /// How many lines of all files give something to a field of this name.
+    pub fields: HashMap<String, usize>,
+    /// The names of each class, with the class that it takes others from.
+    classes: Vec<(Rc<Scope>, Bases)>,
+}
+
+/// What `super()` is in a class.
+#[derive(Clone)]
+enum Bases {
+    None,
+    One(Rc<Class>),
+    Many,
 }
 
 /// Reads the file of a step and its function `run`. Looks at no more than `most` pieces of
@@ -134,6 +172,10 @@ pub(super) fn read(about: &About, most: usize) -> (Result<Told, Untold>, usize) 
         active: Vec::new(),
         again: Vec::new(),
         guarded: Vec::new(),
+        limits: Vec::new(),
+        rest_once: None,
+        fields: HashMap::new(),
+        classes: Vec::new(),
         has_tables: false,
     };
     let told = reader.step().map_err(|untold| *untold);
@@ -179,6 +221,7 @@ impl Reader<'_> {
         })?;
         let file = Rc::new(file);
         self.files.push(file.clone());
+        super::often::fields(&file.body, &mut self.fields);
         let index = self.files.len() - 1;
         let scope = Scope::inside(None);
         let name = match index {
@@ -214,6 +257,7 @@ impl Reader<'_> {
                     self.running.truncate(inside.1);
                     self.active.truncate(inside.2);
                     self.again.truncate(inside.3);
+                    self.limits.clear();
                     self.loops.clear();
                     self.guarded.clear();
                     self.forget(statement, &scope);
@@ -531,7 +575,7 @@ impl Reader<'_> {
     }
 
     fn charge_as(&mut self, kind: Kind, size: &Size, over: Name, is_loop: bool) {
-        let all = self.symbols.times(size, &self.turns_since(0));
+        let all = self.symbols.times(size, &self.often(0));
         let size = self.symbols.amount(&all);
         self.steps += size.len() / 4;
         let grows = self
@@ -579,7 +623,7 @@ impl Reader<'_> {
 
     /// Counts work that was put aside.
     pub fn replay(&mut self, charges: &[Charge]) {
-        let turns = self.turns_since(0);
+        let turns = self.often(0);
         let grows = self
             .loops
             .iter()
@@ -800,7 +844,7 @@ impl Reader<'_> {
         }
         let turns = self.turns_since(self.cells[cell].born);
         let turns = self.symbols.amount(&turns);
-        let is_different = self.is_different(key);
+        let is_different = self.is_new(key, self.cells[cell].born);
         let is_growing = self.loops.len() > self.cells[cell].born;
         let groups = match self.cells[cell].groups {
             Some(groups) => groups,
@@ -911,12 +955,18 @@ impl Reader<'_> {
                 frame.rows = self.larger(&a.rows, &b.rows);
                 frame.columns = self.larger(&a.columns, &b.columns);
                 frame.is_grouped &= b.is_grouped;
+                frame.keys = a.keys.clone().filter(|_| a.keys == b.keys);
+                frame.holds = a.holds.max(b.holds);
+                frame.is_loose |= b.is_loose;
+                frame.lists = a.lists.iter().chain(b.lists.iter()).cloned().collect();
                 frame.name = a.name.clone().filter(|_| a.name == b.name);
                 Value::Frame(Rc::new(frame))
             }
             (Value::Series(a), Value::Series(b)) => {
                 let mut series = Series::clone(a);
                 series.rows = self.larger(&a.rows, &b.rows);
+                series.keys = a.keys.clone().filter(|_| a.keys == b.keys);
+                series.holds = a.holds.max(b.holds);
                 if b.picks == Picks::Same {
                     series.picks = Picks::Same;
                 }
@@ -1039,15 +1089,39 @@ impl Reader<'_> {
     // Statements
 
     fn body(&mut self, body: &Body, scope: &Rc<Scope>) -> Res<Flow> {
-        let guards = self.guarded.len();
+        let (guards, limits) = (self.guarded.len(), self.limits.len());
         let mut flow = Flow::Next;
-        for statement in body {
-            flow = self.statement(statement, scope)?;
+        let mut once = Vec::new();
+        for (place, statement) in body.iter().enumerate() {
+            flow = match &statement.does {
+                Does::If(tests, last) => {
+                    self.count()?;
+                    self.at.1 = statement.line;
+                    self.depth += 1;
+                    if self.depth > DEEPEST {
+                        return self.stop(Why::TooDeep);
+                    }
+                    self.rest_once = None;
+                    let flow = self.branches(tests, last, &body[place + 1..], scope)?;
+                    self.depth -= 1;
+                    if let (Some(symbol), [(test, _)]) = (self.rest_once.take(), &tests[..]) {
+                        once.push((symbol, test));
+                    }
+                    flow
+                }
+                _ => self.statement(statement, scope)?,
+            };
             if flow == Flow::Leaves {
                 break;
             }
         }
+        for (symbol, test) in once {
+            if self.is_there(test, false, scope)? {
+                self.was_once(symbol);
+            }
+        }
         self.guarded.truncate(guards);
+        self.unlimit(limits);
         Ok(flow)
     }
 
@@ -1092,9 +1166,17 @@ impl Reader<'_> {
             Does::Raise(value) => {
                 // Whatever is worked out for a message happens once.
                 if let Some(value) = value {
-                    let charges = self.charges.len();
+                    let (charges, at, depth) = (self.charges.len(), self.at, self.depth);
+                    let (loops, limits) = (self.loops.len(), self.limits.len());
+                    let (active, running) = (self.active.len(), self.running.len());
                     let _ = self.eval(value, scope);
                     self.charges.truncate(charges);
+                    // It can have ended in the middle of something.
+                    (self.at, self.depth) = (at, depth);
+                    self.unlimit(limits);
+                    self.loops.truncate(loops);
+                    self.active.truncate(active);
+                    self.running.truncate(running);
                 }
                 return Ok(Flow::Leaves);
             }
@@ -1134,7 +1216,7 @@ impl Reader<'_> {
                 self.repeat_while(one, scope)?;
                 return self.body(&one.after, scope).map(|_| Flow::Next);
             }
-            Does::If(tests, last) => return self.branches(tests, last, scope),
+            Does::If(tests, last) => return self.branches(tests, last, &[], scope),
             Does::With(items, body) => {
                 let mut entered = Vec::new();
                 for (item, name) in items {
@@ -1221,7 +1303,17 @@ impl Reader<'_> {
         }
     }
 
-    fn branches(&mut self, tests: &[(Expr, Body)], last: &Body, scope: &Rc<Scope>) -> Res<Flow> {
+    /// Reads `if` with its other ways. `rest` is what comes after it.
+    fn branches(
+        &mut self,
+        tests: &[(Expr, Body)],
+        last: &Body,
+        rest: &[Statement],
+        scope: &Rc<Scope>,
+    ) -> Res<Flow> {
+        // What only holds for the ways after a test, and for the rest if a way leaves.
+        let mut others: Vec<Limit> = Vec::new();
+        let mut is_rest = Vec::new();
         let mut after: Vec<HashMap<Rc<str>, Value>> = Vec::new();
         let mut is_open = true;
         let calls = self.calls();
@@ -1241,16 +1333,42 @@ impl Reader<'_> {
                 self.guarded.push(cell);
             }
             self.set_calls(&calls);
+            let limits = self.limits.len();
+            others.iter().for_each(|one| self.limit(one));
+            let (first, later) = self.first_turns(test, scope)?;
+            let after_it = if tests.len() == 1 && last.is_empty() {
+                rest
+            } else {
+                last
+            };
+            let (kept, kept_after) = match first.is_none() && later.is_none() {
+                true => self.kept(test, body, after_it, scope)?,
+                false => (None, None),
+            };
+            let once = kept.as_ref().and_then(|one| one.once);
+            first.iter().chain(&kept).for_each(|one| self.limit(one));
             let rarely = self.rarely(test, body, scope)?;
             if let Some(each) = rarely {
                 let (at, name) = (self.at, None);
                 let turns = Size::of(1.0 / each);
-                self.loops.push(Loop { turns, at, name });
+                self.loops.push(Loop::new(turns, at, name));
             }
             let flow = self.body(body, scope)?;
             if rarely.is_some() {
                 self.loops.pop();
                 self.settle();
+            }
+            if let Some(symbol) = once
+                && self.is_there(test, true, scope)?
+            {
+                self.was_once(symbol);
+            }
+            self.unlimit(limits);
+            let start = others.len();
+            others.extend(later);
+            others.extend(kept_after);
+            if flow == Flow::Leaves {
+                is_rest.extend(start..others.len());
             }
             most_calls = self.more_calls(&most_calls);
             self.guarded.truncate(guards);
@@ -1268,9 +1386,12 @@ impl Reader<'_> {
         }
         if is_open {
             self.set_calls(&calls);
+            let limits = self.limits.len();
+            others.iter().for_each(|one| self.limit(one));
             if self.body(last, scope)? == Flow::Next {
                 after.push(scope.names.borrow().clone());
             }
+            self.unlimit(limits);
             most_calls = self.more_calls(&most_calls);
         }
         self.set_calls(&most_calls);
@@ -1280,6 +1401,13 @@ impl Reader<'_> {
         *scope.names.borrow_mut() = names;
         for others in after {
             self.join_names(scope, &others);
+        }
+        // Until the end of the lines around it.
+        for place in is_rest {
+            if let Some(limit) = others.get(place) {
+                self.limit(limit);
+                self.rest_once = self.rest_once.or(limit.once);
+            }
         }
         Ok(Flow::Next)
     }
@@ -1349,6 +1477,7 @@ impl Reader<'_> {
     fn settle(&mut self) {
         let depth = self.loops.len();
         for cell in &mut self.cells {
+            cell.is_many |= cell.born > depth;
             cell.born = cell.born.min(depth);
         }
     }
@@ -1492,11 +1621,7 @@ impl Reader<'_> {
         }
         let turn = |reader: &mut Self| -> Res<()> {
             let turns = turns.clone();
-            reader.loops.push(Loop {
-                turns,
-                at,
-                name: name.clone(),
-            });
+            reader.loops.push(Loop::new(turns, at, name.clone()));
             reader.work(TURN);
             let done = does(reader);
             reader.loops.pop();
@@ -1632,6 +1757,17 @@ impl Reader<'_> {
         {
             return Ok(None);
         }
+        // `chain = pl.when(…).then(…)`, longer by one in each turn.
+        if let (Value::Expr(before), Value::Expr(after)) = (old, now)
+            && after.each > before.each
+        {
+            let Some(turns) = turns.number() else {
+                return self.stop(Why::Grows(name.chars().take(40).collect()));
+            };
+            let mut new = Expression::clone(after);
+            new.each = before.each + (after.each - before.each) * turns.max(1.0);
+            return Ok(Some(Value::Expr(Rc::new(new))));
+        }
         let (Some(before), Some(after)) = (self.size(old), self.size(now)) else {
             return Ok(None);
         };
@@ -1713,17 +1849,44 @@ impl Reader<'_> {
         }
         let items = self.iterate(over)?;
         let mut turns = items.size.clone();
-        match super::turns::ends(target, body) {
-            super::turns::Ends::AfterAll => {}
-            super::turns::Ends::AtOnce => turns = Some(Size::one()),
-            super::turns::Ends::After(most) => {
+        let mut item = items.item.clone();
+        // The checks here take these for the ones of Python.
+        let is_own = ["range", "enumerate", "len"]
+            .iter()
+            .any(|name| scope.find(name).is_some());
+        let (mut counters, all) = match is_own {
+            true => (Vec::new(), Vec::new()),
+            false => {
+                let all = super::turns::counters(target, written);
+                (super::turns::plain_counters(target, written), all)
+            }
+        };
+        if turns.is_none()
+            && let E::Name(name) = &target.is
+            && matches!(item, Value::Number(_))
+        {
+            counters.push(name);
+        }
+        match super::often::ends(&counters, &all, body) {
+            Ends::AfterAll => {}
+            Ends::AtOnce => turns = Some(Size::one()),
+            Ends::After(most) => {
                 let most = self.eval(most, scope)?;
-                let most = self.as_number(&most);
+                let most = self.as_number(&most).plus(&Size::one());
                 if !self.symbols.is_large(&most) || turns.is_none() {
-                    turns = Some(most);
+                    turns = Some(most.clone());
+                } else if turns
+                    .as_ref()
+                    .is_some_and(|turns| self.symbols.range(turns) != self.symbols.range(&most))
+                {
+                    turns = turns.map(|turns| self.part_of(&turns));
+                }
+                if items.size.is_none() && matches!(item, Value::Number(_)) {
+                    let symbol = self.symbols.add(SymbolIs::Counter { end: most });
+                    item = Value::number(Size::symbol(symbol));
                 }
             }
-            super::turns::Ends::Early => {
+            Ends::Early => {
                 turns = turns.map(|turns| self.part_of(&turns));
             }
         }
@@ -1746,8 +1909,28 @@ impl Reader<'_> {
             }
             _ => None,
         };
+        let counter = match &item {
+            _ if all.is_empty() && counters.is_empty() => None,
+            Value::Number(number) => Some(number),
+            Value::Tuple(all) => match all.first() {
+                Some(Value::Number(number)) => Some(number),
+                _ => None,
+            },
+            _ => None,
+        };
+        let mut terms = counter.into_iter().flat_map(|one| one.size.terms());
+        let counter = terms.find_map(|(term, _)| {
+            let symbol = term.only()?.0;
+            let is_so = matches!(self.symbols.get(symbol), Some(SymbolIs::Counter { .. }));
+            is_so.then_some(symbol)
+        });
+        let sets = super::often::sets(body, Some(target));
+        self.spend(sets.len() / 4)?;
         self.repeat(&turns, name, &names, scope, &mut |reader| {
-            reader.assign(target, items.item.clone(), scope)?;
+            if let Some(own) = reader.loops.last_mut() {
+                (own.counter, own.sets) = (counter, sets.clone());
+            }
+            reader.assign(target, item.clone(), scope)?;
             reader.body(body, scope).map(|_| ())
         })?;
         // It adds to what it goes over, and nobody knows when that ends.
@@ -1797,11 +1980,19 @@ impl Reader<'_> {
             self.at.1 = line;
             return self.stop(Why::Number);
         }
+        let is_one = counters.len() == 1;
+        let mut own = None;
         for (counter, end) in counters {
             let symbol = self.symbols.add(SymbolIs::Counter { end });
             scope.set(&counter, Value::number(Size::symbol(symbol)));
+            own = is_one.then_some(symbol);
         }
+        let sets = super::often::sets(&one.body, None);
+        self.spend(sets.len() / 4)?;
         self.repeat(&turns, name, &names, scope, &mut |reader| {
+            if let Some(last) = reader.loops.last_mut() {
+                (last.counter, last.sets) = (own, sets.clone());
+            }
             reader.at.1 = line;
             reader.eval(&one.test, scope)?;
             reader.body(&one.body, scope).map(|_| ())
@@ -1972,6 +2163,13 @@ impl Reader<'_> {
                 if !is_scalar {
                     self.charge(Kind::Compute, &each.scaled(5.0 * NS), frame.name.clone());
                 }
+                let holds = match &value {
+                    Value::Series(one) => one.holds,
+                    _ => super::value::Holds::Values,
+                };
+                if let Some(new) = super::tables::with_column(frame, key.literal(), holds) {
+                    return self.assign(written, new, scope);
+                }
             }
             Value::Method(method) if matches!(&method.0, Value::Frame(_)) => {
                 let (Value::Frame(frame), name) = (&method.0, &method.1) else {
@@ -1982,29 +2180,55 @@ impl Reader<'_> {
                     Value::Tuple(parts) => parts.first().cloned().unwrap_or(Value::None),
                     key => key.clone(),
                 };
+                let is_label = matches!(&**name, "loc" | "at");
+                let is_one = !matches!(
+                    row,
+                    Value::Series(_)
+                        | Value::None
+                        | Value::Slice(_)
+                        | Value::Array(_)
+                        | Value::Cell(_)
+                );
                 // `df.loc[len(df)] = row` copies everything to add one row.
-                let is_new = matches!(&at.is, E::Call(..)) && matches!(row, Value::Number(_));
-                if &**name == "loc" && is_new {
+                let is_end = matches!(&at.is, E::Call(..)) && matches!(row, Value::Number(_));
+                let is_often = self.symbols.is_large(&self.turns_since(0));
+                let is_empty = !self.symbols.is_large(&frame.rows);
+                let is_new = is_label
+                    && is_one
+                    && is_often
+                    && (is_end || is_empty || frame.grows_at == Some(self.at));
+                // A row that is there, because the loop goes over the same rows.
+                let is_there = self.loops.iter().any(|one| {
+                    one.name.is_some() && one.name == frame.name || one.turns == frame.rows
+                });
+                if is_label && is_one && is_often && !is_new && !is_there {
+                    return self.stop_at_call(name);
+                }
+                if is_new {
                     self.charge(Kind::Loops, &rows.scaled(20.0 * NS), frame.name.clone());
                     if let E::Of(target, _) = &written.is
                         && let E::Name(target) = &target.is
                     {
                         let mut new = super::value::Frame::clone(frame);
                         new.rows = rows.plus(&Size::one());
+                        new.grows_at = Some(self.at);
                         scope.set(target, Value::Frame(Rc::new(new)));
                     }
-                } else if matches!(row, Value::Series(_)) || matches!(row, Value::None) {
+                } else if !is_one || is_label && !is_often {
                     self.charge(Kind::Compute, &rows.scaled(10.0 * NS), frame.name.clone());
                 } else {
                     self.work(20_000.0 * NS);
                 }
             }
+            Value::Array(shape) if matches!(key, Value::Tuple(_)) => {
+                let part = self.array_item(&shape.clone(), at, key)?;
+                if let Value::Array(_) = part {
+                    let size = self.volume(&part);
+                    self.charge(Kind::Compute, &size.scaled(2.0 * NS), None);
+                }
+            }
             Value::Array(shape) => {
                 let count = match key {
-                    Value::Tuple(parts) => parts
-                        .iter()
-                        .filter(|one| !matches!(one, Value::Number(_) | Value::Small(_)))
-                        .count(),
                     Value::Number(_) | Value::Small(_) => 0,
                     _ => 1,
                 };
@@ -2259,7 +2483,16 @@ impl Reader<'_> {
         let mut parts = Vec::new();
         for one in all {
             parts.push(match &one.is {
-                E::Slice(_) => Value::None,
+                E::Slice([None, None, None]) => Value::None,
+                E::Slice(places) => {
+                    let mut own = [None, None, None];
+                    for (own, place) in own.iter_mut().zip(places) {
+                        if let Some(place) = place {
+                            *own = Some(self.eval(place, scope)?);
+                        }
+                    }
+                    Value::Slice(Rc::new(own))
+                }
                 _ => self.eval(one, scope)?,
             });
         }
@@ -2429,7 +2662,10 @@ impl Reader<'_> {
             reader.assign(&first.target, items.item.clone(), scope)?;
             for test in &first.tests {
                 reader.eval(test, scope)?;
-                if reader.asks_for_one(test, &targets(&first.target), scope) {
+                let counters = super::turns::counters(&first.target, &first.over);
+                if reader.asks_for_one(test, &targets(&first.target), scope)
+                    || super::often::is_about_counter(test, &counters)
+                {
                     picks = Picks::Same;
                 }
             }
@@ -2643,6 +2879,7 @@ impl Reader<'_> {
             defaults,
             owner: None,
             wraps: None,
+            born: self.loops.len(),
         })))
     }
 
@@ -2674,6 +2911,7 @@ impl Reader<'_> {
                         defaults: own.defaults.clone(),
                         owner: None,
                         wraps: Some(real.clone()),
+                        born: own.born,
                     }))
                 }
                 _ => {
@@ -2694,7 +2932,9 @@ impl Reader<'_> {
         let inside = Scope::inside(Some(scope.clone()));
         let mut is_strange = false;
         let mut is_record = false;
-        for base in &code.bases {
+        let mut bases = Bases::None;
+        // The first one wins if two have the same name.
+        for base in code.bases.iter().rev() {
             let base = self.eval(base, scope)?;
             match &base {
                 Value::Known(path) => match &path[..] {
@@ -2706,6 +2946,10 @@ impl Reader<'_> {
                     _ => is_strange = true,
                 },
                 Value::Class(base) => {
+                    bases = match bases {
+                        Bases::None => Bases::One(base.clone()),
+                        _ => Bases::Many,
+                    };
                     let names = base.scope.names.borrow().clone();
                     is_strange |= base.is_strange;
                     is_record |= base.is_record;
@@ -2727,6 +2971,7 @@ impl Reader<'_> {
                 _ => return self.stop(Why::Decorator(code.name.clone())),
             }
         }
+        self.classes.push((inside.clone(), bases));
         for statement in &code.body {
             self.statement(statement, &inside)?;
         }
@@ -2760,6 +3005,19 @@ impl Reader<'_> {
     fn called(&mut self, called: &Expr, given: &[tree::Argument], scope: &Rc<Scope>) -> Res<Value> {
         let line = self.at.1;
         self.work(CALL);
+        // `super().__init__()` and the like.
+        if let E::Of(of, name) = &called.is
+            && let E::Call(of, own) = &of.is
+            && matches!(&of.is, E::Name(name) if name == "super")
+            && scope.find("super").is_none()
+        {
+            let Some(method) = self.inherited(name, own.len(), scope)? else {
+                return Ok(Value::None);
+            };
+            let given = self.given(given, scope)?;
+            self.at.1 = line;
+            return self.call(&method, given);
+        }
         let function = match &called.is {
             E::Of(of, name) => {
                 let of = self.eval(of, scope)?;
@@ -2776,6 +3034,41 @@ impl Reader<'_> {
             }
             _ => self.eval(called, scope)?,
         };
+        let arguments = self.given(given, scope)?;
+        self.at.1 = line;
+        self.call(&function, arguments)
+    }
+
+    /// The method of the class that this one is made from. Nothing if Python has it.
+    fn inherited(&mut self, name: &str, count: usize, scope: &Rc<Scope>) -> Res<Option<Value>> {
+        let owner = self.running.last().and_then(|one| one.owner.clone());
+        let mut around = scope.around.clone();
+        while let (Some(owner), 0 | 2, Some(one)) = (&owner, count, around) {
+            let own = self
+                .classes
+                .iter()
+                .find(|(class, _)| Rc::ptr_eq(class, &one));
+            match own.map(|(_, bases)| bases.clone()) {
+                Some(Bases::One(base)) => {
+                    let found = base.scope.names.borrow().get(name).cloned();
+                    return match found {
+                        Some(found) if is_decorated(&found, &["staticmethod"]) => Ok(Some(found)),
+                        Some(found @ Value::Function(_)) if !base.is_record => {
+                            Ok(Some(owned(&found, owner)))
+                        }
+                        None if is_of_python(name) && !base.is_record => Ok(None),
+                        _ => self.stop_at_call(name),
+                    };
+                }
+                Some(Bases::None) if is_of_python(name) => return Ok(None),
+                Some(_) => break,
+                None => around = one.around.clone(),
+            }
+        }
+        self.stop_at_call(name)
+    }
+
+    fn given(&mut self, given: &[tree::Argument], scope: &Rc<Scope>) -> Res<Given> {
         let mut arguments = Given::default();
         for argument in given {
             let value = self.eval(&argument.value, scope)?;
@@ -2795,21 +3088,17 @@ impl Reader<'_> {
                     if let Value::Cell(cell) = &value {
                         let fields = self.cells[*cell].fields.clone();
                         arguments.named.extend(fields);
-                    } else if self.is_large(&value) {
-                        return self.stop(Why::Holds("this".to_owned()));
+                        let cell = &self.cells[*cell];
+                        if cell.key.is_some() || cell.item.is_some() {
+                            arguments.others = Some(value);
+                        }
+                    } else {
+                        arguments.others = Some(value);
                     }
                 }
             }
         }
-        self.at.1 = line;
-        // `super().__init__()` and the like.
-        if let E::Of(of, _) = &called.is
-            && let E::Call(of, _) = &of.is
-            && matches!(&of.is, E::Name(name) if name == "super")
-        {
-            return Ok(Value::None);
-        }
-        self.call(&function, arguments)
+        Ok(arguments)
     }
 
     pub fn call(&mut self, function: &Value, given: Given) -> Res<Value> {
@@ -2834,7 +3123,11 @@ impl Reader<'_> {
                 let mut all = first.clone();
                 all.all.extend(given.all);
                 all.named.extend(given.named);
+                if all.rest.is_some() && given.rest.is_some() {
+                    return self.stop_at_call("partial");
+                }
                 all.rest = given.rest.or(all.rest);
+                all.others = given.others.or(all.others);
                 self.call(function, all)
             }
             Value::Cell(cell) if self.cells[*cell].is == Is::Instance => {
@@ -2891,6 +3184,16 @@ impl Reader<'_> {
     fn call_own(&mut self, closure: &Rc<Closure>, given: Given) -> Res<Value> {
         let code = Rc::as_ptr(&closure.code);
         let is_again = self.active.contains(&code);
+        let limits = self.limits.len();
+        if let Some(limit) = self.remembered(closure, &given)? {
+            if is_again || super::turns::calls_itself(&closure.code) {
+                return self.stop(Why::Recursion);
+            }
+            self.limit(&limit);
+            let done = self.run(closure, given);
+            self.unlimit(limits);
+            return done;
+        }
         if !is_again && !super::turns::calls_itself(&closure.code) {
             return self.run(closure, given);
         }
@@ -2928,9 +3231,19 @@ impl Reader<'_> {
             Some(rest) => Some(self.iterate(rest)?),
             None => None,
         };
+        if let Some(others) = &given.others
+            && self.is_large(others)
+        {
+            return self.stop(Why::Holds("this".to_owned()));
+        }
         for parameter in parameters {
             let name = &parameter.name[..];
             let default = closure.defaults.get(name).cloned();
+            // It can be among those whose names nobody knows.
+            let default = match given.others {
+                Some(_) => default.map(weakened),
+                None => default,
+            };
             let value = named.remove(name).or_else(|| all.next());
             let value = value.or_else(|| rest.as_ref().map(|rest| rest.item.clone()));
             let value = value.or(default);
@@ -2962,6 +3275,7 @@ impl Reader<'_> {
         self.active.push(Rc::as_ptr(code));
         self.running.push(Running {
             born: self.loops.len(),
+            owner: closure.owner.clone(),
             ..Running::default()
         });
         let guarded = std::mem::take(&mut self.guarded);
@@ -3221,6 +3535,14 @@ fn is_decorated(function: &Value, names: &[&str]) -> bool {
     })
 }
 
+/// Methods that every class has. They do nothing that grows.
+fn is_of_python(name: &str) -> bool {
+    matches!(
+        name,
+        "__init__" | "__init_subclass__" | "__enter__" | "__exit__" | "__post_init__"
+    )
+}
+
 /// The same function with a `self`.
 fn owned(function: &Value, owner: &Value) -> Value {
     match function {
@@ -3231,6 +3553,7 @@ fn owned(function: &Value, owner: &Value) -> Value {
             defaults: closure.defaults.clone(),
             owner: Some(owner.clone()),
             wraps: None,
+            born: closure.born,
         })),
         other => other.clone(),
     }
@@ -3256,6 +3579,9 @@ pub(super) fn both(one: &Expression, other: &Expression) -> Expression {
     Expression {
         each: one.each + other.each + NS,
         sorts: one.sorts || other.sorts,
+        // The first one gives its name, if it is a column.
+        name: one.name.clone(),
+        count: one.count.max(other.count),
         is_one: one.is_one && other.is_one,
         picks: if is_same { Picks::Same } else { Picks::Part },
         calls: one.calls.iter().chain(&other.calls).cloned().collect(),
@@ -3304,7 +3630,7 @@ fn collect(statement: &Statement, names: &mut BTreeSet<String>) {
         // `df.loc[len(df)] = row` makes it larger.
         E::At(of, _)
             if let E::Of(of, name) = &of.is
-                && name == "loc" =>
+                && matches!(&name[..], "loc" | "at") =>
         {
             names.extend(targets(of));
         }

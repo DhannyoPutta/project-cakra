@@ -4,21 +4,11 @@
 use std::rc::Rc;
 
 use super::Why;
+use super::often::{Ends, ends, has_continue, leaves};
 use super::size::Size;
 use super::tree::{self, Body, Comparison, Does, Expr, Function, Is as E, Op, While};
 use super::value::{Closure, Given, Is, Name, Scope, Value};
 use super::walk::{Again, Measure, Reader, Res};
-
-/// How a `for` loop can end before it went over everything.
-pub(super) enum Ends<'a> {
-    AfterAll,
-    /// The first turn is the only one.
-    AtOnce,
-    /// After a number of turns that is written in the code.
-    After(&'a Expr),
-    /// When there is enough of something.
-    Early,
-}
 
 /// For `part = rows[start:start + 100]` in a loop that ends when `part` is empty: the
 /// same as going on as long as `start < len(rows)`.
@@ -98,10 +88,6 @@ fn pages(test: &Expr, body: &Body) -> Option<Expr> {
 /// goes over.
 type Turns = (Size, Vec<(String, Size)>, Name);
 
-fn leaves(does: &Does) -> bool {
-    matches!(does, Does::Break | Does::Return(_) | Does::Raise(_))
-}
-
 /// The test of `if test: break`, and the same for `return`.
 fn way_out(does: &Does) -> Option<&Expr> {
     match does {
@@ -110,61 +96,6 @@ fn way_out(does: &Does) -> Option<&Expr> {
             _ => None,
         },
         _ => None,
-    }
-}
-
-pub(super) fn ends<'a>(target: &Expr, body: &'a Body) -> Ends<'a> {
-    // Of `for i, row in enumerate(rows)`, or of `range`.
-    let counter = match &target.is {
-        E::Name(name) => Some(name),
-        E::Tuple(all) => match all.first().map(|one| &one.is) {
-            Some(E::Name(name)) => Some(name),
-            _ => None,
-        },
-        _ => None,
-    };
-    for statement in body {
-        if leaves(&statement.does) {
-            return Ends::AtOnce;
-        }
-        // What comes after this may never be reached.
-        if matches!(statement.does, Does::Continue) {
-            break;
-        }
-        let Some(test) = way_out(&statement.does) else {
-            continue;
-        };
-        let E::Compare(all, signs) = &test.is else {
-            continue;
-        };
-        let ([left, right], [sign]) = (&all[..], &signs[..]) else {
-            continue;
-        };
-        use Comparison as C;
-        let is_up = matches!(sign, C::Same | C::More | C::MoreOrSame);
-        match &left.is {
-            E::Name(name) if is_up && Some(name) == counter && is_written(right) => {
-                return Ends::After(right);
-            }
-            // Such as `if len(found) == 10: break`.
-            E::Call(called, _) if is_up && matches!(&called.is, E::Name(name) if name == "len") => {
-                return Ends::Early;
-            }
-            E::Name(_) if is_up && is_written(right) && matches!(right.is, E::Number(_)) => {
-                return Ends::Early;
-            }
-            _ => {}
-        }
-    }
-    Ends::AfterAll
-}
-
-/// Whether this is a number or a name, and not something that is worked out.
-fn is_written(expr: &Expr) -> bool {
-    match &expr.is {
-        E::Number(_) | E::Name(_) => true,
-        E::Binary(_, one, other) => is_written(one) && is_written(other),
-        _ => false,
     }
 }
 
@@ -263,7 +194,10 @@ fn always(body: &Body, steps: &dyn Fn(&Does) -> bool) -> bool {
         match &statement.does {
             Does::If(tests, last) => {
                 let mut bodies = tests.iter().map(|(_, body)| body).chain([last]);
-                let leaves = |body: &Body| body.last().is_some_and(|last| self::leaves(&last.does));
+                let leaves = |body: &Body| {
+                    body.last()
+                        .is_some_and(|last| super::often::leaves(&last.does))
+                };
                 if bodies.all(|body| leaves(body) || always(body, steps)) {
                     return true;
                 }
@@ -277,18 +211,6 @@ fn always(body: &Body, steps: &dyn Fn(&Does) -> bool) -> bool {
         }
     }
     false
-}
-
-fn has_continue(body: &[tree::Statement]) -> bool {
-    body.iter().any(|one| match &one.does {
-        Does::Continue => true,
-        Does::If(tests, last) => {
-            tests.iter().any(|(_, body)| has_continue(body)) || has_continue(last)
-        }
-        Does::With(_, body) => has_continue(body),
-        Does::Try(one) => has_continue(&one.body),
-        _ => false,
-    })
 }
 
 /// The names that a `for` loop counts with, as in `for i in range(n)`.
@@ -305,6 +227,14 @@ pub(super) fn counters<'a>(target: &'a Expr, over: &Expr) -> Vec<&'a str> {
                 _ => Vec::new(),
             })
         }
+        _ => Vec::new(),
+    }
+}
+
+/// Of these, those that start at 0 and go up one by one.
+pub(super) fn plain_counters<'a>(target: &'a Expr, over: &Expr) -> Vec<&'a str> {
+    match &over.is {
+        E::Call(_, given) if given.len() == 1 && given[0].stars == 0 => counters(target, over),
         _ => Vec::new(),
     }
 }
@@ -371,10 +301,12 @@ impl Reader<'_> {
             E::Number(number) => *number != 0.0,
             _ => false,
         };
+        let mut place = 0;
         let turns = match is_endless {
             true => {
                 let mut found = None;
-                for statement in &one.body {
+                for (at, statement) in one.body.iter().enumerate() {
+                    place = at;
                     if leaves(&statement.does) {
                         return Ok((Size::one(), Vec::new(), None));
                     }
@@ -397,10 +329,24 @@ impl Reader<'_> {
             }
             false => self.turns_until(&one.test, true, &one.body, scope)?,
         };
-        match turns {
-            Some(turns) => Ok(turns),
-            None => self.stop(Why::Turns),
+        let Some((turns, counters, name)) = turns else {
+            return self.stop(Why::Turns);
+        };
+        // Another way out than the one that the turns are counted by.
+        let names: Vec<&str> = counters.iter().map(|(name, _)| &name[..]).collect();
+        let others = match is_endless {
+            true => [&one.body[..place], &one.body[place + 1..]],
+            false => [&one.body[..], &[]],
+        };
+        let mut turns = turns;
+        for part in others {
+            turns = match ends(&[], &names, part) {
+                Ends::AfterAll => turns,
+                Ends::AtOnce => Size::one(),
+                Ends::After(_) | Ends::Early => self.part_of(&turns),
+            };
         }
+        Ok((turns, counters, name))
     }
 
     /// How often a loop turns that goes on as long as this is so, or until it is.
@@ -889,11 +835,13 @@ impl Reader<'_> {
         let (at, depth) = (self.at, self.depth);
         let (active, running) = (self.active.len(), self.running.len());
         let (loops, again) = (self.loops.len(), self.again.len());
+        let limits = self.limits.len();
         let done = self.divided(closure, given, measure, whole);
         if done.is_err() {
             (self.at, self.depth) = (at, depth);
             self.active.truncate(active);
             self.running.truncate(running);
+            self.unlimit(limits);
             self.loops.truncate(loops);
             self.again.truncate(again);
         }

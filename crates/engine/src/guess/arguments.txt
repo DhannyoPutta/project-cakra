@@ -1,0 +1,1320 @@
+What each known function can be given, in the order of its arguments. See arguments.rs.
+
+A word alone is an argument that the code of the guess looks at.
+  x~      It never changes how the work grows, so it is left out of the thinking. Not if
+          it is as large as the data, or a function of the user.
+  x#      The same, as long as the number in it stays the same when there is more data.
+  x+      Data that is gone through once. Not a function.
+  x=a|b   Left out with one of these values, or None. Nobody knows about the others.
+  *       What comes after this has to be named.
+  *x      Any number of arguments, and **x any number of named ones. After *x! that number
+          does not have to be known.
+Whatever is not here makes a call "not known", also the function itself.
+
+[python]
+abs bool float: x
+all any: iterable
+ascii bin chr hex id oct ord repr: x
+hash: x+
+bytes bytearray: source encoding~ errors~
+callable: x~
+complex: real imag~
+dict: x **x
+divmod: a b
+enumerate: iterable start~
+filter: function iterable
+format: value format_spec~
+frozenset set list tuple reversed iter: iterable
+getattr: object name default~
+hasattr: object name~
+int: x base~
+isinstance issubclass: object kind~
+len: object
+map: function *iterables * strict~
+max min: *values! * key default~
+next: iterator default~
+object: 
+open: file mode buffering~ encoding~ errors~ newline~ closefd~
+pow: base exp
+print: *values! * sep~ end~ file~ flush~
+range: *values
+round: number ndigits~
+setattr: object name value
+sorted: iterable * key reverse~
+str: object encoding~ errors~
+sum: iterable start
+type: object
+zip: *iterables! * strict~
+exit quit SystemExit KeyboardInterrupt StopIteration Exception BaseException: *x~!
+staticmethod classmethod property: function
+dict.fromkeys: iterable value
+
+[text]
+join: iterable
+split rsplit: sep maxsplit
+splitlines: keepends~
+partition rpartition: sep~
+encode decode: encoding~ errors~
+lower upper title capitalize casefold swapcase isalnum isalpha isascii isdecimal isdigit isidentifier islower isnumeric isprintable isspace istitle isupper hex: 
+strip lstrip rstrip: chars~
+replace: old~ new~ count~
+translate: table~
+center ljust rjust: width# fillchar~
+zfill: width#
+expandtabs: tabsize#
+removeprefix removesuffix: prefix~
+format: *x **x
+format_map: x
+startswith endswith: prefix~ start~ end~
+count: sub~
+find rfind index rindex: sub~ start end
+maketrans: *x~
+
+[list]
+append appendleft: x
+extend extendleft: iterable
+insert: index x
+pop: index
+popleft reverse copy clear: 
+remove: x~
+index: x~
+count: x~
+sort: * key reverse~
+rotate: n~
+
+[dict]
+copy clear keys values items: 
+update: other **x
+get pop setdefault: key default
+popitem: last~
+move_to_end: key~ last~
+most_common: n
+total: 
+subtract: other
+
+[set]
+add: x
+remove discard: x~
+pop copy clear: 
+union intersection difference: *others!
+symmetric_difference: other
+issubset issuperset isdisjoint difference_update intersection_update update: other
+
+[tuple]
+count index: x~
+
+[file]
+read: size#
+read_bytes readable writable seekable tell close flush fileno isatty getvalue getbuffer iterdir unlink rmdir stat is_file is_dir is_absolute as_posix as_uri resolve absolute expanduser: 
+exists: * follow_symlinks~
+readline readlines: 
+read_text: encoding~ errors~ newline~
+write writelines write_bytes: data
+write_text: data encoding~ errors~ newline~
+open: mode buffering~ encoding~ errors~ newline~
+glob rglob: pattern~
+walk: top_down~ on_error~ follow_symlinks~
+joinpath: *parts~!
+with_suffix with_name with_stem relative_to rename replace chmod match touch: x~ exist_ok~
+mkdir: mode~ parents~ exist_ok~
+truncate: size~
+seek: offset~ whence~
+
+[standard]
+time.sleep: seconds
+sys.getsizeof: x
+math.floor math.ceil math.trunc: x
+math.comb math.perm: n k
+math.factorial math.isqrt: n
+math.gcd math.lcm: *n!
+math.log: x base~
+math.log2 math.log10: x
+math.fsum math.dist math.sumprod: *x+
+math.prod: x+ start~
+random.shuffle: x
+random.sample: population k
+random.choices: population weights+ * cum_weights+ k
+random.choice: seq
+random.Random random.SystemRandom: seed~
+logging.getLogger: name~
+logging.debug logging.info logging.warning logging.error logging.critical logging.exception logging.log: *x+! * exc_info~ extra~ stacklevel~ stack_info~
+logging.basicConfig: **x~
+logging.addLevelName logging.captureWarnings logging.disable: *x~
+statistics.median statistics.median_low statistics.median_high: data
+statistics.quantiles: data * n# method~
+statistics.mode statistics.multimode: data
+statistics.mean statistics.fmean: data weights+
+statistics.geometric_mean: data
+statistics.harmonic_mean: data weights+
+statistics.stdev statistics.variance statistics.pstdev statistics.pvariance: data xbar~
+statistics.correlation statistics.covariance: x y+ method=linear
+copy.copy: x
+copy.deepcopy: x
+contextlib.closing contextlib.redirect_stdout contextlib.redirect_stderr: x
+dataclasses.field: * default~ default_factory init~ repr~ hash~ compare~ metadata~ kw_only~
+dataclasses.dataclass: * init~ repr~ eq~ order~ unsafe_hash~ frozen~ match_args~ kw_only~ slots~
+dataclasses.replace: obj **x
+dataclasses.asdict: obj
+operator.itemgetter operator.attrgetter: *x
+operator.add operator.iadd operator.concat operator.sub operator.mul operator.truediv operator.floordiv operator.mod operator.pow operator.and_ operator.or_ operator.xor operator.matmul: a b
+operator.getitem: a b
+operator.contains: a b
+types.SimpleNamespace: **x
+string.Formatter difflib.SequenceMatcher difflib.ndiff difflib.unified_diff: *x~ **x~
+difflib.get_close_matches: word~ possibilities n~ cutoff~
+tqdm.tqdm tqdm.auto.tqdm tqdm.notebook.tqdm: iterable desc~ total~ leave~ file~ ncols~ mininterval~ maxinterval~ miniters~ ascii~ disable~ unit~ unit_scale~ dynamic_ncols~ smoothing~ bar_format~ initial~ position~ postfix~ unit_divisor~ colour~ delay~
+tqdm.trange tqdm.auto.trange: *values * desc~ total~ leave~ file~ ncols~ disable~ unit~ position~ colour~
+requests.get requests.post requests.put requests.delete requests.request httpx.get httpx.post httpx.put: *x+! * params+ data+ json+ headers~ timeout~ auth~ cookies~ files+ allow_redirects~ follow_redirects~ verify~ stream~ proxies~ content+
+urllib.request.urlopen urllib.request.Request urllib.request.urlretrieve: *x+! * data+ timeout~ headers~ method~ context~
+hashlib.md5 hashlib.sha1 hashlib.sha224 hashlib.sha256 hashlib.sha384 hashlib.sha512 hashlib.blake2b hashlib.blake2s hashlib.sha3_256 hashlib.sha3_512: data+ * usedforsecurity~ digest_size~ key~ salt~
+hashlib.new: name~ data+ * usedforsecurity~
+hmac.new: key~ msg+ digestmod~
+hmac.compare_digest: a+ b+
+zlib.crc32 zlib.adler32 binascii.crc32: data+ value~
+html.escape: x+ quote~
+html.unescape: x+
+base64.b64encode base64.b64decode base64.urlsafe_b64encode base64.urlsafe_b64decode base64.b32encode base64.b32decode base64.b16encode base64.b16decode base64.standard_b64encode base64.standard_b64decode: x+ altchars~ validate~
+binascii.hexlify binascii.unhexlify: x+
+textwrap.dedent: x+
+textwrap.indent: x+ prefix~
+textwrap.fill textwrap.shorten: x+ width~ * placeholder~ initial_indent~ subsequent_indent~ break_long_words~ break_on_hyphens~
+codecs.encode codecs.decode: x+ encoding~ errors~
+gzip.compress bz2.compress zlib.compress: x+ level~ * mtime~ compresslevel~ wbits~
+gzip.decompress bz2.decompress zlib.decompress lzma.compress lzma.decompress: x+
+pickle.dumps: x+ protocol~
+pickle.dump: x+ file~ protocol~
+pprint.pprint pprint.pformat pprint.pp: x+ * indent~ width~ depth~ compact~ sort_dicts~ stream~ underscore_numbers~
+sys.stdout.write sys.stderr.write: x+
+
+[collections]
+defaultdict: factory data **x
+Counter: data **x
+OrderedDict: x **x
+deque: iterable maxlen
+namedtuple: name~ fields~ * rename~ defaults~ module~
+
+[itertools]
+count: start~ step~
+cycle: iterable
+repeat: x times
+chain: *iterables!
+chain.from_iterable: iterable
+islice: iterable *places
+product: *iterables * repeat
+combinations combinations_with_replacement permutations: iterable r
+groupby: iterable key
+accumulate: iterable func * initial
+takewhile dropwhile filterfalse starmap: function iterable
+zip_longest: *iterables! * fillvalue~
+tee: iterable n
+pairwise: iterable
+batched: iterable n * strict~
+compress: data selectors+
+
+[functools]
+partial: function *x! **x
+reduce: function iterable initial
+wraps: function assigned~ updated~
+lru_cache: maxsize typed~
+cache cmp_to_key: function
+
+[heapq]
+heapify: x
+heappush heappushpop heapreplace: heap item
+heappop: heap
+nlargest nsmallest: n iterable key
+
+[bisect]
+insort insort_left insort_right: a x lo~ hi~
+bisect bisect_left bisect_right: a x lo~ hi~ * key
+
+[re]
+compile: pattern flags~
+escape: pattern
+search match fullmatch findall finditer: pattern string flags~
+split: pattern string maxsplit~ flags~
+sub subn: pattern repl string count~ flags~
+
+[pattern]
+search match fullmatch findall finditer: string pos endpos
+split: string maxsplit~
+sub subn: repl string count~
+
+[together]
+ThreadPoolExecutor: max_workers~ thread_name_prefix~
+ProcessPoolExecutor: max_workers~ mp_context~ * max_tasks_per_child~
+Pool: processes~ * maxtasksperchild~
+ThreadPool: processes~
+Parallel: n_jobs~ backend~ return_as=list verbose~ timeout~ pre_dispatch~ batch_size~ temp_folder~ max_nbytes~ mmap_mode~ prefer~ require~
+delayed: function
+as_completed: fs timeout~
+wait: fs timeout~ return_when~
+run run_until_complete: x * debug~
+create_task ensure_future: x * name~
+wait_for: x timeout~
+gather: *x! * return_exceptions~
+sleep: delay~
+to_thread: function *x! **x
+Thread Process: group~ target name~ args kwargs * daemon~
+cpu_count current_thread get_ident active_count local freeze_support get_event_loop new_event_loop Lock RLock Event: 
+Semaphore BoundedSemaphore: value~
+set_start_method: method~ force~
+
+[pool]
+map: function *iterables * chunksize~ timeout~
+imap imap_unordered starmap: function iterable chunksize~
+submit: function *x! **x
+apply apply_async: function args kwds
+shutdown: wait~ * cancel_futures~
+close join terminate: 
+result get exception: timeout~
+done cancel ready: 
+wait: timeout~
+
+[files]
+pathlib.Path pathlib.PurePath pathlib.PosixPath: *parts!
+pathlib.Path.cwd pathlib.Path.home: 
+os.path.join: *parts!
+os.path.abspath os.path.realpath os.path.normpath os.fspath os.path.expanduser: x
+os.path.basename os.path.dirname os.path.splitext os.path.split: x~
+os.path.relpath: x~ start~
+os.listdir os.scandir: x
+os.walk: x topdown~ onerror~ followlinks~
+glob.glob glob.iglob: x * root_dir~ recursive~ include_hidden~
+shutil.copy shutil.copy2 shutil.copyfile: src dst~ * follow_symlinks~
+shutil.copytree shutil.move shutil.copyfileobj: src dst~
+tempfile.NamedTemporaryFile tempfile.TemporaryFile tempfile.SpooledTemporaryFile tempfile.TemporaryDirectory tempfile.mkdtemp tempfile.mkstemp tempfile.gettempdir: *x~ **x~
+gzip.open bz2.open lzma.open: file mode compresslevel~ encoding~ errors~ newline~
+io.open codecs.open: file mode encoding~ errors~ buffering~ newline~
+io.StringIO: x newline~
+io.BytesIO: x
+io.TextIOWrapper io.BufferedReader io.BufferedWriter: x encoding~ errors~ newline~ line_buffering~ write_through~ buffer_size~
+json.load: file * parse_float~ parse_int~ parse_constant~
+json.loads: x * parse_float~ parse_int~ parse_constant~
+json.dumps: x * skipkeys~ ensure_ascii~ check_circular~ allow_nan~ indent~ separators~ default sort_keys~
+json.dump: x file~ * skipkeys~ ensure_ascii~ check_circular~ allow_nan~ indent~ separators~ default sort_keys~
+csv.reader: x dialect~ * delimiter~ quotechar~ doublequote~ escapechar~ lineterminator~ quoting~ skipinitialspace~ strict~
+csv.DictReader: x fieldnames~ restkey~ restval~ dialect~ * delimiter~ quotechar~ doublequote~ escapechar~ lineterminator~ quoting~ skipinitialspace~ strict~
+csv.writer csv.DictWriter: x~ fieldnames~ restval~ extrasaction~ dialect~ * delimiter~ quotechar~ doublequote~ escapechar~ lineterminator~ quoting~ skipinitialspace~ strict~
+
+[pandas]
+DataFrame: data index columns dtype~ copy~
+Series: data index dtype~ name~ copy~
+Index: data dtype~ copy~ name~
+array: data dtype~ copy~
+Categorical: values categories~ ordered~ dtype~
+DatetimeIndex: data
+DataFrame.from_dict: data orient dtype~ columns
+DataFrame.from_records: data index~ exclude~ columns coerce_float~ nrows
+concat: objs * axis join~ ignore_index~ keys~ levels~ names~ verify_integrity~ sort~ copy~
+merge: left right how on left_on right_on left_index right_index sort=False suffixes~ copy~ indicator~ validate
+merge_asof: left right on~ left_on~ right_on~ left_index~ right_index~ by~ left_by~ right_by~ suffixes~ tolerance~ allow_exact_matches~ direction~
+to_datetime: x errors~ dayfirst~ yearfirst~ utc~ format~ exact~ unit~ origin~ cache~
+to_numeric: x errors~ downcast~
+to_timedelta: x unit~ errors~
+isna isnull notna notnull: x
+cut: x bins# right~ labels~ retbins=False precision~ include_lowest~ duplicates~ ordered~
+qcut: x q# labels~ retbins=False precision~ duplicates~
+unique: x
+factorize: x sort~ use_na_sentinel~
+melt: x id_vars~ value_vars~ var_name~ value_name~ ignore_index~
+get_dummies: data prefix~ prefix_sep~ dummy_na~ columns~ sparse~ drop_first~ dtype~
+crosstab: index+ columns+ values+ rownames~ colnames~ aggfunc~ margins~ margins_name~ dropna~ normalize~
+pivot_table: x values~ index~ columns~ aggfunc~ fill_value~ margins~ dropna~ margins_name~ observed~ sort~
+pivot: x * columns~ index~ values~
+date_range bdate_range: start~ end~ periods freq~ tz~ normalize~ name~ inclusive~
+period_range timedelta_range: start~ end~ periods freq~ name~
+json_normalize: data record_path=None meta~ meta_prefix~ record_prefix~ errors~ sep~
+read_csv read_table: file * sep~ delimiter~ header~ names~ index_col~ usecols~ dtype~ engine~ converters~ true_values~ false_values~ skipinitialspace~ skiprows~ nrows na_values~ keep_default_na~ na_filter~ skip_blank_lines~ parse_dates~ date_format~ dayfirst~ cache_dates~ chunksize compression~ thousands~ decimal~ lineterminator~ quotechar~ quoting~ doublequote~ escapechar~ comment~ encoding~ encoding_errors~ on_bad_lines~ low_memory~ memory_map~ float_precision~ storage_options~ dtype_backend~
+read_json: file * orient~ typ=frame dtype~ convert_axes~ convert_dates~ keep_default_dates~ precise_float~ date_unit~ encoding~ encoding_errors~ lines~ chunksize compression~ nrows dtype_backend~ engine~
+read_fwf: file * colspecs~ widths~ infer_nrows~ names~ header~ dtype~
+read_parquet: file engine~ columns~ storage_options~ dtype_backend~ filesystem~ filters~
+read_feather read_pickle: file columns~ use_threads~ compression~
+read_excel: file sheet_name~ * header~ names~ index_col~ usecols~ dtype~ engine~ skiprows~ nrows na_values~ parse_dates~
+
+[pandas.frame]
+apply: func axis raw~ result_type=reduce args **x
+map applymap: func na_action~
+pipe: func *x! **x
+agg aggregate transform: func axis=0|index **x
+assign: **x
+query: expr~ * engine~ parser~ inplace=False
+eval: expr~ * inplace~
+sort_values: by~ * axis=0|index ascending~ inplace~ kind~ na_position~ ignore_index~ key
+sort_index: * axis=0|index level~ ascending~ inplace~ kind~ na_position~ sort_remaining~ ignore_index~
+rank: axis=0|index method~ numeric_only~ na_option~ ascending~ pct~
+head tail: n
+sample: n frac replace~ weights~ random_state~ axis=0|index ignore_index~
+nlargest nsmallest: n columns~ keep~
+groupby: by level~ * as_index~ sort~ group_keys~ observed=True dropna~
+resample: rule~ closed~ label~ convention~ on~ level~ origin~ offset~ group_keys~
+rolling: window# min_periods~ center~ win_type~ on~ closed~ step~
+expanding: min_periods~
+ewm: com~ span~ halflife~ alpha~ min_periods~ adjust~ ignore_na~
+join: other on how lsuffix~ rsuffix~ sort=False validate
+merge: right how on left_on right_on left_index right_index sort=False suffixes~ copy~ indicator~ validate
+iterrows items: 
+itertuples: index~ name~
+to_dict: orient * into~ index~
+to_records: index~ column_dtypes~ index_dtypes~
+to_numpy: dtype~ copy~ na_value~
+pop get: item default~
+insert: loc~ column~ value+ allow_duplicates~
+melt: id_vars~ value_vars~ var_name~ value_name~ ignore_index~
+stack: level~ dropna~ sort~ future_stack~
+pivot: * columns~ index~ values~
+pivot_table: values~ index~ columns~ aggfunc~ fill_value~ margins~ dropna~ margins_name~ observed~ sort~
+unstack: level~ fill_value~ sort~
+explode: column~ ignore_index~
+value_counts: subset~ normalize~ sort~ ascending~ dropna~
+drop_duplicates: subset * keep~ inplace=False ignore_index~
+duplicated: subset~ keep~
+corr: method=pearson min_periods~ numeric_only~
+cov: min_periods~ ddof~ numeric_only~
+describe: percentiles~ include~ exclude~
+transpose: 
+sum mean min max std var median prod product any all skew kurt kurtosis sem: axis * skipna~ numeric_only~ min_count~ ddof~ bool_only~
+count nunique: axis numeric_only~ dropna~
+idxmax idxmin: axis skipna~ numeric_only~
+quantile: q# axis=0|index numeric_only~ interpolation~ method~
+mode: axis=0|index numeric_only~ dropna~
+drop: labels~ * axis~ index~ columns~ level~ inplace~ errors~
+dropna: * axis=0|index how~ thresh~ subset~ inplace~ ignore_index~
+rename: mapper * index columns axis~ copy~ inplace~ level~ errors~
+fillna: value+ * axis~ inplace~ limit~
+ffill bfill: * axis~ inplace~ limit~ limit_area~
+interpolate: method=linear|time|index|values|pad|nearest|ffill|bfill * axis~ limit~ inplace~ limit_direction~ limit_area~
+astype: dtype~ copy~ errors~
+reset_index: level~ * drop~ inplace~ col_level~ col_fill~ allow_duplicates~ names~ name~
+set_index: keys+ * drop~ append~ inplace~ verify_integrity~
+copy: deep~
+replace: to_replace~ value~ * inplace~ regex~
+round: decimals~
+abs isna notna isnull notnull: 
+clip: lower+ upper+ * axis~ inplace~
+shift: periods~ freq~ axis~ fill_value~
+diff: periods~ axis~
+pct_change: periods~ fill_method~ freq~
+cumsum cumprod cummax cummin: axis~ skipna~ numeric_only~
+isin: values+
+where mask: cond+ other+ * inplace~ axis~
+select_dtypes: include~ exclude~
+infer_objects: copy~
+convert_dtypes: infer_objects~ convert_string~ convert_integer~ convert_boolean~ convert_floating~ dtype_backend~
+add sub mul div truediv floordiv mod pow radd rsub rmul rdiv: other axis level~ fill_value~
+eq lt le gt ge ne: other axis level~
+set_axis: labels+ * axis~ copy~
+add_prefix add_suffix: x~ axis~
+droplevel: level~ axis~
+swaplevel: i~ j~ axis~
+rename_axis: mapper~ * index~ columns~ axis~ copy~ inplace~
+truncate: before~ after~ axis~ copy~
+tz_localize tz_convert: tz~ axis~ level~ copy~ ambiguous~ nonexistent~
+to_csv: path~ sep~ na_rep~ float_format~ columns~ header~ index~ index_label~ mode~ encoding~ compression~ quoting~ quotechar~ lineterminator~ chunksize~ date_format~ doublequote~ escapechar~ decimal~ errors~ storage_options~
+to_parquet: path~ * engine~ compression~ index~ partition_cols=None storage_options~ filesystem~
+to_json: path~ * orient~ date_format~ double_precision~ force_ascii~ date_unit~ lines~ compression~ index~ indent~ storage_options~ mode~
+to_excel: path~ * sheet_name~ na_rep~ float_format~ columns~ header~ index~ index_label~ startrow~ startcol~ engine~ merge_cells~ freeze_panes~
+to_feather to_pickle: path~ * compression~ protocol~
+to_string to_html to_markdown to_latex: path~ * index~ columns~ header~ na_rep~ float_format~ justify~ max_rows~ max_cols~ line_width~ border~ classes~ escape~ mode~ tablefmt~ floatfmt~
+info: verbose~ buf~ max_cols~ memory_usage~ show_counts~
+memory_usage: index~ deep~
+equals: other+
+plot plot.line plot.bar plot.barh plot.hist plot.scatter plot.area plot.box plot.pie: *x~ **x~
+hist boxplot: column~ * ax~ bins# figsize~ grid~ xrot~ yrot~ layout~ sharex~ sharey~ rot~ fontsize~
+
+[pandas.series]
+apply: func args * **x
+map: func na_action~
+pipe: func *x! **x
+agg aggregate: func axis=0|index
+transform: func axis=0|index
+to_list tolist items iteritems isna notna isnull notnull abs unique: 
+to_dict: * into~
+to_numpy: dtype~ copy~ na_value~
+value_counts: normalize~ sort~ ascending~ bins# dropna~
+groupby: by level~ * as_index~ sort~ group_keys~ observed=True dropna~
+resample: rule~ closed~ label~ convention~ on~ level~ origin~ offset~ group_keys~
+rolling: window# min_periods~ center~ win_type~ on~ closed~ step~
+expanding: min_periods~
+ewm: com~ span~ halflife~ alpha~ min_periods~ adjust~ ignore_na~
+to_frame: name~
+reset_index: level~ * drop~ name~ inplace~ allow_duplicates~
+explode: ignore_index~
+corr: other+ method=pearson min_periods~
+cov: other+ min_periods~ ddof~
+dot: other+
+equals: other+
+get: key~ default~
+searchsorted: value~ side~
+item: 
+describe: percentiles~ include~ exclude~
+quantile: q# interpolation~
+head tail: n
+sample: n frac replace~ weights~ random_state~ axis~ ignore_index~
+nlargest nsmallest: n keep~
+sort_values: * axis~ ascending~ inplace~ kind~ na_position~ ignore_index~ key
+sort_index: * axis~ level~ ascending~ inplace~ kind~ na_position~ sort_remaining~ ignore_index~
+rank: axis~ method~ numeric_only~ na_option~ ascending~ pct~
+argsort: axis~ kind~ order~ stable~
+mode: dropna~
+sum mean min max std var median prod product any all skew kurt kurtosis sem: axis~ * skipna~ numeric_only~ min_count~ ddof~ bool_only~
+count: 
+nunique: dropna~
+idxmax idxmin argmax argmin: axis~ skipna~
+autocorr: lag~
+drop_duplicates: * keep~ inplace=False ignore_index~
+duplicated: keep~
+dropna: * axis~ inplace~ how~ ignore_index~
+fillna: value+ * axis~ inplace~ limit~
+ffill bfill: * axis~ inplace~ limit~ limit_area~
+interpolate: method=linear|time|index|values|pad|nearest|ffill|bfill * axis~ limit~ inplace~ limit_direction~ limit_area~
+astype: dtype~ copy~ errors~
+copy: deep~
+replace: to_replace~ value~ * inplace~ regex~
+round: decimals~
+clip: lower+ upper+ * axis~ inplace~
+shift: periods~ freq~ axis~ fill_value~
+diff: periods~
+pct_change: periods~ fill_method~ freq~
+cumsum cumprod cummax cummin: axis~ skipna~
+isin: values+
+between: left+ right+ inclusive~
+where mask: cond+ other+ * inplace~ axis~
+add sub mul div truediv floordiv mod pow radd rsub rmul rdiv eq lt le gt ge ne: other+ level~ fill_value~ axis~
+rename: index~ * axis~ copy~ inplace~
+set_axis: labels+ * axis~ copy~
+droplevel: level~ axis~
+rename_axis: mapper~ * index~ axis~ copy~ inplace~
+infer_objects: copy~
+convert_dtypes: infer_objects~ convert_string~ convert_integer~ convert_boolean~ convert_floating~ dtype_backend~
+factorize: sort~ use_na_sentinel~
+to_period to_timestamp: freq~ how~ copy~
+tz_localize tz_convert: tz~ axis~ level~ copy~ ambiguous~ nonexistent~
+to_csv: path~ sep~ na_rep~ float_format~ columns~ header~ index~ index_label~ mode~ encoding~ compression~ lineterminator~ date_format~ decimal~
+to_json: path~ * orient~ date_format~ double_precision~ force_ascii~ lines~ compression~ index~ indent~
+to_string to_markdown: path~ * index~ header~ na_rep~ float_format~ length~ dtype~ name~ max_rows~ min_rows~
+memory_usage: index~ deep~
+plot plot.line plot.bar plot.barh plot.hist plot.area plot.box plot.pie: *x~ **x~
+hist: * by=None ax~ bins# figsize~ grid~
+
+[pandas.groups]
+agg aggregate: func *x! **x
+apply: func *x! **x
+transform filter: func dropna~
+get_group: name~
+size count nunique ngroup cumcount: dropna~ ascending~
+sum mean min max first last prod: numeric_only~ min_count~ skipna~ engine~ engine_kwargs~
+median: numeric_only~ skipna~
+std var sem: ddof~ engine~ engine_kwargs~ numeric_only~ skipna~
+any all idxmax idxmin skew: skipna~ numeric_only~
+quantile: q# interpolation~ numeric_only~
+head tail: n
+sample: n frac replace~ weights~ random_state~
+nth: n~
+describe: percentiles~ include~ exclude~
+rank: method~ ascending~ na_option~ pct~
+nlargest nsmallest: n# keep~
+value_counts: subset~ normalize~ sort~ ascending~ dropna~
+ohlc: 
+rolling: window# min_periods~ center~ win_type~ on~ closed~
+expanding: min_periods~
+ewm: com~ span~ halflife~ alpha~ min_periods~ adjust~ ignore_na~
+cumsum cumprod cummax cummin: numeric_only~ skipna~
+shift: periods~ freq~ fill_value~
+diff: periods~
+pct_change: periods~ fill_method~ freq~
+ffill bfill: limit~
+
+[pandas.window]
+sum mean min max std var sem count skew kurt: ddof~ numeric_only~ engine~ engine_kwargs~
+median: numeric_only~ engine~ engine_kwargs~
+quantile: q# interpolation~ numeric_only~
+rank: method~ ascending~ pct~ numeric_only~
+corr cov: other+ pairwise~ ddof~ numeric_only~
+apply: func raw~ engine~ engine_kwargs~
+agg aggregate: func
+
+[pandas.str]
+capitalize casefold lower upper title swapcase len isalnum isalpha isascii isdecimal isdigit islower isnumeric isspace istitle isupper: 
+strip lstrip rstrip: to_strip~
+cat: others+ sep~ na_rep~ join~
+center ljust rjust: width# fillchar~
+pad: width# side~ fillchar~
+zfill: width#
+contains match fullmatch: pat~ case~ flags~ na~ regex~
+count: pat~ flags~
+startswith endswith: pat~ na~
+extract: pat~ flags~ expand~
+findall: pat~ flags~
+find index rfind rindex: sub~ start~ end~
+get: i~
+normalize: form~
+partition rpartition: sep~ expand~
+removeprefix removesuffix: x~
+replace: pat~ repl~ n~ case~ flags~ regex~
+split rsplit: pat~ * n~ expand~ regex~
+slice: start~ stop~ step~
+slice_replace: start~ stop~ repl~
+translate: table~
+
+[pandas.dt]
+ceil floor round: freq~ ambiguous~ nonexistent~
+day_name month_name: locale~
+isocalendar normalize total_seconds: 
+strftime: date_format~
+to_period: freq~
+tz_convert: tz~
+tz_localize: tz~ ambiguous~ nonexistent~
+
+[pandas.cat]
+add_categories remove_categories: x~
+as_ordered as_unordered remove_unused_categories: 
+rename_categories: x~
+reorder_categories set_categories: x~ ordered~ rename~
+
+[polars]
+col lit: *x! * dtype~ allow_object~
+all: *x! * ignore_nulls~
+exclude nth: *x! * strict~
+element len: 
+concat_str: *x! * separator~ ignore_nulls~
+concat_list format max_horizontal min_horizontal any_horizontal all_horizontal cum_sum_horizontal: *x!
+struct: *x! * schema~ eager=False **x
+when: *x! **x
+coalesce: *x! * eager=False
+sum_horizontal mean_horizontal: *x! * ignore_nulls~
+date: year month day
+datetime: *x * time_unit~ time_zone~ ambiguous~
+duration: **x
+time: *x
+from_epoch: column time_unit~
+arctan2: y x
+int_range arange: *x * step~ dtype~ eager
+date_range datetime_range: start end interval~ * closed~ time_unit~ time_zone~ eager
+corr: a b * method=pearson propagate_nans~ eager=False
+cov: a b * ddof~ eager=False
+cum_count: *x * reverse~
+cum_sum first last count sum mean min max median n_unique approx_n_unique: *x
+std var: column ddof~
+quantile: column quantile~ interpolation~
+head tail: column n#
+ones zeros: n dtype~ * eager
+repeat: value n * dtype~ eager
+DataFrame LazyFrame: data schema * schema_overrides~ strict~ orient~ infer_schema_length~ nan_to_null~
+Series: name values dtype~ * strict~ nan_to_null~
+from_dict from_dicts from_records from_numpy from_arrow: data schema * schema_overrides~ strict~ orient~ infer_schema_length~ rechunk~
+from_pandas: data * schema_overrides~ rechunk~ nan_to_null~ include_index~
+concat: items * how rechunk~ parallel~ strict~
+collect_all: lazy_frames * engine~
+read_csv scan_csv: file * columns~ has_header~ separator~ comment_prefix~ quote_char~ skip_rows~ skip_lines~ schema~ schema_overrides~ null_values~ missing_utf8_is_empty_string~ ignore_errors~ infer_schema~ infer_schema_length~ n_rows encoding~ low_memory~ rechunk~ skip_rows_after_header~ row_index_name~ row_index_offset~ try_parse_dates~ eol_char~ new_columns~ raise_if_empty~ truncate_ragged_lines~ decimal_comma~ glob~ storage_options~ n_threads~ batch_size~ use_pyarrow~
+read_json: file * schema~ schema_overrides~ infer_schema_length~
+read_ndjson scan_ndjson: file * schema~ schema_overrides~ infer_schema_length~ batch_size~ n_rows low_memory~ row_index_name~ row_index_offset~ ignore_errors~
+read_parquet scan_parquet read_ipc scan_ipc: file * columns~ n_rows row_index_name~ row_index_offset~ parallel~ use_statistics~ hive_partitioning~ glob~ schema~ low_memory~ rechunk~ cache~ storage_options~ use_pyarrow~ memory_map~ missing_columns~ extra_columns~
+read_excel: file * sheet_id~ sheet_name~ table_name~ engine~ has_header~ columns~ schema_overrides~ infer_schema_length~
+
+[polars.frame]
+select with_columns select_seq with_columns_seq: *x! **x
+filter remove: *x! **x
+sort: *x! * descending~ nulls_last~ multithreaded~ maintain_order~
+head tail limit fetch: n
+slice: offset~ length
+sample: n * fraction with_replacement~ shuffle~ seed~
+top_k bottom_k: k * by~ reverse~
+group_by: *x! * maintain_order~ **x
+group_by_dynamic: index_column * every~ period~ offset~ include_boundaries~ closed~ label~ group_by start_by~
+partition_by: *x! * maintain_order~ include_key~ as_dict=False
+join: other on how * left_on right_on suffix~ validate nulls_equal~ coalesce~ maintain_order~ allow_parallel~ force_parallel~ build_side~
+join_asof: other * left_on~ right_on~ on~ by_left~ by_right~ by~ strategy~ suffix~ tolerance~ allow_parallel~ force_parallel~ coalesce~ allow_exact_matches~ check_sortedness~
+vstack extend: other * in_place~
+hstack: columns+ * in_place~
+iter_rows: * named~ buffer_size~
+rows: * named~
+to_dicts: 
+to_dict: * as_series
+iter_columns get_columns lazy clone cache reverse interpolate null_count sum max min mean median product count first last rechunk collect_schema is_empty is_duplicated is_unique: 
+iter_slices: n_rows
+get_column: name~ * default~
+to_series: index~
+drop_in_place: name~
+get_column_index: name~
+row: index~ * by_predicate~ named~
+map_rows: function return_dtype~ * inference_size~
+map_batches: function * predicate_pushdown~ projection_pushdown~ slice_pushdown~ schema~ validate_output_schema~ streamable~
+pipe: function *x! **x
+to_numpy: * order~ writable~ allow_copy~
+to_arrow: * compat_level~
+to_struct: name~
+to_pandas: * use_pyarrow_extension_array~
+unpivot: on~ * index~ variable_name~ value_name~
+pivot: on~ on_columns~ * index~ values~ aggregate_function~ maintain_order~ sort_columns~ separator~
+explode: *x~! * empty_as_null~ keep_nulls~
+to_dummies: columns~ * separator~ drop_first~ drop_nulls~
+transpose: * include_header~ header_name~ column_names~
+corr: * label~
+describe: percentiles~ * interpolation~
+item: row~ column~
+unique: subset * keep~ maintain_order~
+n_unique: subset~
+std var: ddof~
+quantile: quantile~ interpolation~
+drop: *x~! * strict~
+drop_nulls drop_nans: subset~
+rename: mapping * strict~
+cast: dtypes~ * strict~
+fill_null: value+ strategy~ limit~ * matches_supertype~
+fill_nan: value~
+shift: n~ * fill_value~
+with_row_index with_row_count: name~ offset~
+gather_every: n# offset~
+insert_column: index~ column+
+set_sorted: *x~ * descending~ nulls_last~
+shrink_to_fit: * in_place~
+estimated_size: unit~
+equals: other+ * null_equal~
+n_chunks: strategy~
+glimpse: * max_items_per_column~ max_colname_length~ return_type~ return_as_string~
+explain: * format~ optimized~ engine~ optimizations~
+show_graph: * optimized~ show~ output_path~
+collect: * engine~ background=False optimizations~ streaming~
+profile: * engine~ optimizations~
+write_csv write_ndjson write_json write_ipc write_ipc_stream write_parquet write_avro write_excel write_clipboard sink_csv sink_ndjson sink_ipc sink_parquet: *x~ **x~
+
+[polars.series]
+to_list to_frame to_array: name~
+to_numpy: * writable~ allow_copy~
+to_arrow: * compat_level~
+to_pandas: * use_pyarrow_extension_array~
+map_elements: function return_dtype~ * skip_nulls~
+filter: predicate
+value_counts: * sort~ parallel~ name~ normalize~
+append extend: other
+explode: * empty_as_null~ keep_nulls~
+dot: other+
+equals: other+ * check_dtypes~ check_names~ null_equal~
+search_sorted: element~ side~ * descending~
+item: index~
+describe: percentiles~ interpolation~
+quantile: quantile~ interpolation~
+rolling_max rolling_min rolling_mean rolling_sum rolling_std rolling_var rolling_median: window_size# weights~ * min_samples~ center~ ddof~
+rolling_quantile: quantile~ interpolation~ window_size# weights~ * min_samples~ center~
+head tail limit: n
+top_k bottom_k: k
+slice: offset~ length
+sample: n * fraction with_replacement~ shuffle~ seed~
+sort arg_sort: * descending~ nulls_last~ multithreaded~ in_place~
+rank: method~ * descending~ seed~
+mode: * maintain_order~
+qcut: quantiles# * labels~ left_closed~ allow_duplicates~ include_breaks~
+cut: breaks# * labels~ left_closed~ include_breaks~
+unique: * maintain_order~
+drop_nulls drop_nans: 
+sum mean min max median product count len n_unique approx_n_unique null_count arg_max arg_min nan_max nan_min has_nulls: 
+first last any all is_empty: * ignore_nulls~
+std var: ddof~
+skew: * bias~
+kurtosis: * fisher~ bias~
+entropy: base~ * normalize~
+abs sqrt cbrt exp log10 log1p sin cos tan arcsin arccos arctan sinh cosh tanh sign floor ceil degrees radians reverse is_null is_not_null is_nan is_not_nan is_finite is_infinite is_duplicated is_unique is_first_distinct is_last_distinct not_ rle_id peak_max peak_min to_physical clone shrink_dtype: 
+log: base~
+round: decimals~ mode~
+truncate: decimals~
+clip: lower_bound+ upper_bound+
+shift: n~ * fill_value~
+diff: n~ null_behavior~
+pct_change: n~
+cum_sum cum_prod cum_max cum_min cum_count: * reverse~
+fill_null: value+ strategy~ limit~
+fill_nan: value~
+forward_fill backward_fill: limit~
+interpolate: method~
+is_in: other+ * nulls_equal~
+is_between: lower_bound+ upper_bound+ closed~
+is_close: other+ * abs_tol~ rel_tol~ nans_equal~
+eq ne lt le gt ge: other+
+pow: exponent+
+cast: dtype~ * strict~ wrap_numerical~
+alias rename: name~
+replace: old+ new+
+replace_strict: old+ new+ * default~ return_dtype~
+hash: seed~
+gather_every: n# offset~
+ewm_mean ewm_std ewm_var: * com~ span~ half_life~ alpha~ adjust~ bias~ min_samples~ ignore_nulls~
+set_sorted: * descending~
+rechunk shrink_to_fit: * in_place~
+estimated_size: unit~
+n_chunks: 
+
+[polars.groups]
+agg: *x! **x
+map_groups: function
+sum mean min max median n_unique all: 
+first last: * ignore_nulls~
+count: 
+len: name~
+quantile: quantile~ interpolation~
+head tail: n
+
+[polars.expr]
+then otherwise: x
+when: *x! **x
+over: *x! * order_by descending~ nulls_last~ mapping_strategy=group_to_rows
+alias: name~
+map_elements: function return_dtype~ * skip_nulls~ pass_name~ strategy~
+map_batches: function return_dtype~ * is_elementwise~ returns_scalar~
+pipe: function *x! **x
+filter: *x! **x
+unique mode: * maintain_order~
+value_counts: * sort~ parallel~ name~ normalize~
+n_unique median approx_n_unique sum mean min max product count len null_count arg_max arg_min nan_max nan_min has_nulls bitwise_and bitwise_or bitwise_xor: 
+quantile: quantile~ interpolation~
+first last any all is_empty: * ignore_nulls~
+item: * allow_empty~
+implode: * maintain_order~
+std var: ddof~
+skew: * bias~
+kurtosis: * fisher~ bias~
+entropy: base~ * normalize~
+max_by min_by: by
+dot: other
+sort arg_sort: * descending~ nulls_last~
+sort_by: *x! * descending~ nulls_last~ multithreaded~ maintain_order~
+top_k bottom_k: k~
+rank: method~ * descending~ seed~
+qcut: quantiles# * labels~ left_closed~ allow_duplicates~ include_breaks~
+cut: breaks# * labels~ left_closed~ include_breaks~
+rolling_max rolling_min rolling_mean rolling_sum rolling_std rolling_var rolling_median: window_size# weights~ * min_samples~ center~ ddof~
+rolling_quantile: quantile~ interpolation~ window_size# weights~ * min_samples~ center~
+rolling_map: function window_size# weights~ * min_samples~ center~
+explode: * empty_as_null~ keep_nulls~
+get: index~ * null_on_oob~
+gather: indices * null_on_oob~
+gather_every: n# offset~
+slice: offset~ length~
+head tail limit: n~
+append: other * upcast~
+search_sorted: element~ side~ * descending~
+is_close: other * abs_tol~ rel_tol~ nans_equal~
+rle rle_id abs sqrt cbrt exp log10 log1p sin cos tan arcsin arccos arctan sinh cosh tanh sign floor ceil degrees radians reverse is_null is_not_null is_nan is_not_nan is_finite is_infinite is_duplicated is_unique is_first_distinct is_last_distinct not_ neg peak_max peak_min to_physical drop_nulls drop_nans: 
+log: base~
+round: decimals~ mode~
+truncate: decimals~
+clip: lower_bound upper_bound
+shift: n~ * fill_value~
+diff: n~ null_behavior~
+pct_change: n~
+cum_sum cum_prod cum_max cum_min cum_count: * reverse~
+fill_null: value strategy~ limit~
+fill_nan: value
+forward_fill backward_fill: limit~
+interpolate: method~
+is_in: other * nulls_equal~
+is_between: lower_bound upper_bound closed~
+eq ne lt le gt ge add sub mul truediv floordiv mod xor: other
+pow: exponent
+and_ or_: *x!
+cast: dtype~ * strict~ wrap_numerical~
+replace: old+ new+
+replace_strict: old+ new+ * default return_dtype~
+hash: seed~
+repeat_by: by#
+sample: n~ * fraction~ with_replacement~ shuffle~ seed~
+ewm_mean ewm_std ewm_var: * com~ span~ half_life~ alpha~ adjust~ bias~ min_samples~ ignore_nulls~
+set_sorted: * descending~ nulls_last~
+
+[polars.str]
+contains: pattern~ * literal~ strict~
+contains_any: patterns~ * ascii_case_insensitive~
+count_matches: pattern~ * literal~
+decode: encoding~ * strict~
+encode: encoding~
+starts_with ends_with strip_prefix strip_suffix: x~
+extract: pattern~ group_index~
+extract_all: pattern~
+extract_groups: pattern~
+find: pattern~ * literal~ strict~
+head tail: n~
+join concat: delimiter~ * ignore_nulls~
+json_decode: dtype~ infer_schema_length~
+json_path_match: json_path~
+len_bytes len_chars reverse to_lowercase to_uppercase to_titlecase escape_regex: 
+normalize: form~
+pad_end pad_start: length# fill_char~
+zfill: length#
+replace: pattern~ value~ * literal~ n~
+replace_all: pattern~ value~ * literal~
+replace_many: patterns~ replace_with~ * ascii_case_insensitive~ leftmost~
+slice: offset~ length~
+split: by~ * inclusive~ literal~ strict~
+split_exact splitn: by~ n~ * inclusive~
+strip_chars strip_chars_start strip_chars_end: characters~
+strptime: dtype~ format~ * strict~ exact~ cache~ ambiguous~
+to_date to_time to_datetime: format~ * time_unit~ time_zone~ strict~ exact~ cache~ ambiguous~
+to_decimal: * scale~
+to_integer: * base~ dtype~ strict~
+
+[polars.dt]
+century date day days_in_month hour is_leap_year iso_year microsecond millennium millisecond minute month month_end month_start nanosecond ordinal_day quarter time week weekday year base_utc_offset dst_offset: 
+second total_days total_hours total_microseconds total_milliseconds total_minutes total_nanoseconds total_seconds: * fractional~
+add_business_days: n~ * week_mask~ holidays~ roll~
+cast_time_unit epoch timestamp: time_unit~
+combine: time~ time_unit~
+convert_time_zone: time_zone~
+replace_time_zone: time_zone~ * ambiguous~ non_existent~
+offset_by: by~
+truncate round: every~
+strftime to_string: format~
+
+[polars.cat]
+len_bytes len_chars get_categories: 
+slice: offset~ length~
+starts_with ends_with: x~
+
+[polars.list]
+all any: * ignore_nulls~
+arg_max arg_min first last len max mean median min n_unique reverse sum drop_nulls: 
+contains count_matches: x~ * nulls_equal~
+get: index~ * null_on_oob~
+gather: indices~ * null_on_oob~
+gather_every: n~ offset~
+head tail: n~
+slice: offset~ length~
+shift: n~
+diff: n~ null_behavior~
+join: separator~ * ignore_nulls~
+sort: * descending~ nulls_last~
+unique: * maintain_order~
+std var: ddof~
+eval: expr * parallel~
+explode: * empty_as_null~ keep_nulls~
+
+[polars.struct]
+field: *x~!
+unnest json_encode: 
+rename_fields: names~
+
+[polars.arr]
+arg_max arg_min first last len max mean median min n_unique reverse sum to_list: 
+get: index~ * null_on_oob~
+contains: x~ * nulls_equal~
+
+[polars.name]
+keep to_lowercase to_uppercase: 
+prefix suffix: x~
+
+[pyarrow]
+table: data schema~
+Table.from_pydict Table.from_pylist Table.from_pandas: data schema~ preserve_index~
+Table.from_arrays: data names~ schema~
+array chunked_array: data type~
+parquet.read_table csv.read_csv feather.read_table: file * columns~ use_threads~ memory_map~ filters~
+parquet.write_table csv.write_csv feather.write_feather: data path~ * compression~ row_group_size~
+concat_tables: tables
+
+[pyarrow.frame]
+select drop drop_columns rename_columns: names~
+column: i~
+slice: offset~ length
+sort_by: sorting~
+to_pandas: * use_threads~ split_blocks~ self_destruct~
+to_pylist to_pydict combine_chunks: 
+to_batches: max_chunksize~
+append_column: field~ column+
+set_column add_column: i~ field~ column+
+
+[numpy]
+abs absolute arccos arccosh arcsin arcsinh arctan arctanh cbrt ceil conj cos cosh deg2rad degrees exp exp2 expm1 fabs floor invert isfinite isinf isnan log log10 log1p log2 logical_not negative positive rad2deg radians reciprocal rint sign signbit sin sinh sqrt square tan tanh trunc isnat conjugate: a * where+ dtype~ casting~
+add arctan2 copysign divide equal float_power floor_divide fmax fmin fmod greater greater_equal heaviside hypot less less_equal logaddexp logical_and logical_or logical_xor maximum minimum mod multiply not_equal power remainder subtract true_divide bitwise_and bitwise_or bitwise_xor: a b * where+ dtype~ casting~
+isclose: a b rtol~ atol~ equal_nan~
+around round: a decimals~
+clip: a b c * min+ max+
+real imag sinc fix fliplr flipud: a
+angle: a deg~
+flip: a axis~
+diff: a n# axis~ prepend+ append+
+cumsum cumprod nancumsum: a axis~ dtype~
+gradient: a *x+ * axis~ edge_order~
+nan_to_num: a copy~ nan~ posinf~ neginf~
+roll: a shift~ axis~
+tril triu: a k~
+unwrap: a discont~ axis~ * period~
+copy: a order~
+array asarray asanyarray: a dtype~ order~ * copy~ subok~ ndmin~
+ascontiguousarray: a dtype~
+astype: a dtype~ * copy~
+zeros_like ones_like empty_like: a dtype~ order~ subok~ shape=None
+full_like: a fill~ dtype~ order~ subok~ shape=None
+polyval: a x
+datetime64 timedelta64: a unit~
+float64 float32 float16 int64 int32 int16 int8 uint8 uint16 uint32 uint64 intp bool_ str_: a
+select: a b default~
+where: a b c
+sum prod nansum nanprod mean nanmean: a axis dtype~ * keepdims where+ initial~
+std var nanstd nanvar: a axis dtype~ * ddof~ keepdims where+ mean~ correction~
+min max amin amax nanmin nanmax: a axis * keepdims where+ initial~
+any all: a axis * keepdims where+
+argmax argmin nanargmax nanargmin count_nonzero: a axis * keepdims
+ptp: a axis * keepdims
+median nanmedian: a axis * overwrite_input~ keepdims
+percentile quantile nanpercentile nanquantile: a q# axis * overwrite_input~ method~ keepdims
+average: a axis weights+ returned=False * keepdims
+trapezoid trapz: a x+ dx~
+linalg.norm: a ord=1|inf|fro axis keepdims
+trace: a offset~
+zeros ones empty: shape dtype~ order~
+full: shape fill~ dtype~ order~
+eye: N M k~ dtype~
+identity: n dtype~
+arange: *x * step dtype~
+linspace geomspace: start~ stop~ num endpoint~ retstep=False dtype~
+logspace: start~ stop~ num endpoint~ base~ dtype~
+fromiter: a dtype~ count~
+stack: a axis
+meshgrid: *x * copy~ sparse=False indexing~
+nonzero argwhere flatnonzero: a
+sort argsort: a axis kind~ order~ * stable~ descending~
+lexsort: keys
+partition argpartition: a kth~ axis~ kind~
+unique: a return_index return_inverse return_counts axis=None * equal_nan~
+isin: a b assume_unique~ invert~ * kind~
+intersect1d: a b assume_unique~ return_indices=False
+union1d: a b
+setdiff1d setxor1d: a b assume_unique~
+searchsorted: a v side~
+digitize: a bins right~
+interp: a xp fp+ left~ right~
+dot matmul: a b
+inner vdot: a b
+outer: a b
+concatenate: a axis * dtype~
+vstack hstack column_stack row_stack: a * dtype~
+append: a values axis
+insert: a obj~ values axis=None
+tile: a reps
+repeat: a repeats axis
+delete: a obj+ axis~
+split array_split: a parts axis=0
+reshape: a *shape * order~
+ravel flatten: a order~
+transpose: a axes
+swapaxes: a axis1 axis2
+squeeze: a axis~
+atleast_1d atleast_2d: a
+expand_dims: a axis
+histogram: a bins range~ density~ weights+
+histogram2d: a y+ bins# range~ density~ weights+
+bincount: a weights+ minlength~
+fill_diagonal: a val~
+putmask: a mask+ values+
+copyto: a src+
+polyfit: a y+ deg# rcond~
+polynomial.polyfit: a y+ deg#
+poly1d polynomial.Polynomial: a
+convolve correlate: a v mode~
+corrcoef: a y rowvar * dtype~
+cov: a y rowvar bias~ ddof~ * fweights+ aweights+
+apply_along_axis: function axis arr
+vectorize: function otypes~
+nditer ndenumerate: a
+ndindex: *shape
+triu_indices tril_indices: n k~
+allclose: a b+ rtol~ atol~ equal_nan~
+array_equal: a b+ equal_nan~
+loadtxt: a dtype~ comments~ delimiter~ * skiprows~ usecols~ unpack~ ndmin~ encoding~ quotechar~
+genfromtxt: a dtype~ comments~ delimiter~ skip_header~ skip_footer~ * usecols~ names~ encoding~ filling_values~ missing_values~
+load: a mmap_mode~ allow_pickle~
+fromfile: a dtype~ * sep~
+save: a arr+ allow_pickle~
+savetxt: a x+ fmt~ delimiter~ newline~ header~ footer~ comments~ encoding~
+savez savez_compressed: a *x+ **x+
+tolist: a
+fill: a value~
+item: a *x~
+view: a dtype~
+take: a indices axis=0
+nbytes: a
+add.at subtract.at multiply.at maximum.at minimum.at: a indices+ b+
+add.reduce maximum.reduce minimum.reduce logical_and.reduce logical_or.reduce multiply.reduce: a axis dtype~ * keepdims
+add.accumulate maximum.accumulate minimum.accumulate: a axis~ dtype~
+subtract.outer add.outer multiply.outer equal.outer less.outer greater.outer: a b
+fft.fft fft.ifft fft.rfft fft.irfft: a * norm~
+fft.fftfreq fft.rfftfreq: n d~
+fft.fftshift fft.ifftshift: a
+linalg.inv linalg.det linalg.slogdet linalg.eig linalg.eigvals: a
+linalg.cholesky: a * upper~
+linalg.matrix_power: a n#
+linalg.pinv: a rcond~ hermitian~ * rtol~
+linalg.matrix_rank: a tol~ hermitian~ * rtol~
+linalg.solve: a b
+linalg.lstsq: a b rcond~
+linalg.eigh linalg.eigvalsh: a UPLO~
+linalg.qr: a mode=reduced
+linalg.svd: a full_matrices compute_uv hermitian~
+linalg.cond: a p=2
+
+[numpy.random]
+default_rng RandomState seed: seed~
+rand randn: *shape
+random random_sample: size dtype~
+standard_normal standard_exponential: size dtype~
+permutation permuted shuffle: x axis~
+choice: a size replace p+ axis~ shuffle~
+integers randint: low~ high~ size dtype~ endpoint~
+normal uniform gamma beta lognormal laplace gumbel binomial logistic: a~ b~ size
+exponential poisson geometric chisquare pareto weibull zipf: a~ size
+triangular: a~ b~ c~ size
+
+[array]
+sum prod mean std var min max any all argmax argmin ptp: axis dtype~ * keepdims ddof~ where+ initial~
+cumsum cumprod: axis~ dtype~
+sort argsort: axis kind~ order~
+partition argpartition: kth~ axis~
+astype: dtype~ order~ casting~ subok~ copy~
+copy flatten ravel: order~
+reshape: *shape * order~
+transpose: *axes
+swapaxes: axis1 axis2
+squeeze: axis~
+round: decimals~
+clip: b c * min+ max+
+dot: b
+repeat: repeats axis
+searchsorted: v side~
+take: indices axis=0
+fill: value~
+item: *x~
+tolist conj conjugate nonzero tobytes: 
+trace: offset~
+save tofile dump: file~ sep~ format~
+view: dtype~
+setflags: write~
+
+[scipy.linalg]
+inv det cholesky pinv eigvals: a * lower~ overwrite_a~ check_finite~
+eig: a * overwrite_a~ check_finite~
+solve: a b * lower~ overwrite_a~ overwrite_b~ check_finite~ assume_a~ transposed~
+lstsq: a b * cond~ overwrite_a~ overwrite_b~ check_finite~ lapack_driver~
+eigh eigvalsh: a * lower~ overwrite_a~ check_finite~
+svd: a full_matrices compute_uv overwrite_a~ check_finite~
+norm: a ord=1|inf|fro axis keepdims
+
+[sklearn]
+LinearRegression: * fit_intercept~ copy_X~ tol~ n_jobs~ positive~
+Ridge RidgeClassifier: alpha~ * fit_intercept~ copy_X~ max_iter# tol~ class_weight~ solver~ positive~ random_state~
+RidgeCV: alphas~ * fit_intercept~ scoring~ cv=None gcv_mode~ store_cv_results~ alpha_per_target~
+BayesianRidge: * max_iter# tol~ alpha_1~ alpha_2~ lambda_1~ lambda_2~ compute_score~ fit_intercept~ copy_X~ verbose~
+LinearDiscriminantAnalysis: solver~ shrinkage~ priors~ n_components# store_covariance~ tol~
+QuadraticDiscriminantAnalysis: * solver~ shrinkage~ priors~ reg_param~ store_covariance~ tol~
+TruncatedSVD: n_components# * algorithm~ n_iter# n_oversamples# random_state~ tol~
+PCA: n_components# * copy~ whiten~ svd_solver~ tol~ iterated_power~ random_state~
+IncrementalPCA: n_components# * whiten~ copy~ batch_size#
+FactorAnalysis: n_components# * tol~ copy~ max_iter# noise_variance_init~ svd_method~ iterated_power~ rotation~ random_state~
+Lasso ElasticNet: alpha~ * l1_ratio~ fit_intercept~ precompute~ copy_X~ max_iter tol~ warm_start~ positive~ random_state~ selection~
+LogisticRegression: penalty~ * alpha~ C~ l1_ratio~ dual~ tol~ fit_intercept~ intercept_scaling~ class_weight~ random_state~ solver~ max_iter verbose~ warm_start~ n_jobs~ multi_class~
+SGDClassifier SGDRegressor Perceptron PassiveAggressiveClassifier: loss~ * penalty~ alpha~ l1_ratio~ fit_intercept~ max_iter tol~ shuffle~ verbose~ epsilon~ n_jobs~ random_state~ learning_rate~ eta0~ power_t~ early_stopping~ validation_fraction~ n_iter_no_change~ class_weight~ warm_start~ average~ C~
+LinearSVC LinearSVR: penalty~ loss~ * epsilon~ dual~ tol~ C~ multi_class~ fit_intercept~ intercept_scaling~ class_weight~ verbose~ random_state~ max_iter
+HuberRegressor: * epsilon~ max_iter alpha~ warm_start~ fit_intercept~ tol~
+PoissonRegressor GammaRegressor TweedieRegressor: * power~ alpha~ l1_ratio~ fit_intercept~ link~ solver~ max_iter tol~ warm_start~ verbose~
+FastICA: n_components# * algorithm~ whiten~ max_iter tol~ random_state~ whiten_solver~
+KMeans BisectingKMeans: n_clusters# * init~ n_init# max_iter tol~ verbose~ random_state~ copy_x~ algorithm~ bisecting_strategy~
+MiniBatchKMeans: n_clusters# * init~ max_iter batch_size~ verbose~ compute_labels~ random_state~ tol~ max_no_improvement~ init_size~ n_init# reassignment_ratio~
+GaussianMixture BayesianGaussianMixture: n_components# * covariance_type~ tol~ reg_covar~ max_iter n_init# init_params~ random_state~ warm_start~ verbose~
+NMF: n_components# * init~ solver~ beta_loss~ tol~ max_iter random_state~ alpha_W~ alpha_H~ l1_ratio~ verbose~ shuffle~
+LatentDirichletAllocation: n_components# * doc_topic_prior~ topic_word_prior~ learning_method~ learning_decay~ learning_offset~ max_iter batch_size~ evaluate_every~ n_jobs~ verbose~ random_state~
+MLPClassifier MLPRegressor: hidden_layer_sizes# activation~ * loss~ solver~ alpha~ batch_size~ learning_rate~ learning_rate_init~ power_t~ max_iter shuffle~ random_state~ tol~ verbose~ warm_start~ momentum~ early_stopping~ validation_fraction~ beta_1~ beta_2~ epsilon~ n_iter_no_change~
+GaussianNB: * priors~ var_smoothing~
+MultinomialNB BernoulliNB ComplementNB CategoricalNB: * alpha~ force_alpha~ binarize~ fit_prior~ class_prior~ norm~ min_categories~
+StandardScaler: * copy~ with_mean~ with_std~
+MinMaxScaler: feature_range~ * copy~ clip~
+MaxAbsScaler: * copy~
+Normalizer: norm~ * copy~
+Binarizer: * threshold~ copy~
+SimpleImputer: * missing_values~ strategy=mean|median|most_frequent|constant fill_value~ copy~ add_indicator~ keep_empty_features~
+LabelBinarizer: * neg_label~ pos_label~ sparse_output=True
+PolynomialFeatures: degree# * interaction_only~ include_bias~ order~
+VarianceThreshold: threshold~
+DummyClassifier DummyRegressor: * strategy~ random_state~ constant~ quantile~
+MissingIndicator: * missing_values~ features~
+SelectKBest: score_func=f_classif|f_regression|chi2 * k~
+SelectPercentile: score_func=f_classif|f_regression|chi2 * percentile~
+LabelEncoder: 
+OrdinalEncoder: * categories~ dtype~ handle_unknown~ unknown_value~ encoded_missing_value~ min_frequency~ max_categories~
+OneHotEncoder: * categories~ drop~ sparse_output=True dtype~ handle_unknown~ min_frequency~ max_categories~
+TargetEncoder: categories~ target_type~ smooth~ cv# shuffle~ random_state~
+RobustScaler: * with_centering~ with_scaling~ quantile_range~ copy~ unit_variance~
+QuantileTransformer: * n_quantiles# output_distribution~ ignore_implicit_zeros~ subsample~ random_state~ copy~
+PowerTransformer: method~ * standardize~ copy~
+KBinsDiscretizer: n_bins# * encode=onehot|ordinal strategy=uniform|quantile dtype~ subsample~ random_state~
+IsotonicRegression: * y_min~ y_max~ increasing~ out_of_bounds~
+TfidfVectorizer CountVectorizer HashingVectorizer: * encoding~ decode_error~ strip_accents~ lowercase~ analyzer~ stop_words~ token_pattern~ ngram_range~ max_df~ min_df~ max_features~ vocabulary~ binary~ dtype~ norm~ use_idf~ smooth_idf~ sublinear_tf~ n_features# alternate_sign~ tokenizer=None preprocessor=None
+TfidfTransformer: * norm~ use_idf~ smooth_idf~ sublinear_tf~
+FeatureHasher: n_features# * input_type~ dtype~ alternate_sign~
+DictVectorizer: * dtype~ separator~ sparse=True sort~
+DecisionTreeClassifier ExtraTreeClassifier: * criterion~ splitter~ max_depth# min_samples_split~ min_samples_leaf~ min_weight_fraction_leaf~ max_features~ random_state~ max_leaf_nodes# min_impurity_decrease~ class_weight~ ccp_alpha~
+DecisionTreeRegressor ExtraTreeRegressor: * criterion=squared_error|friedman_mse|poisson splitter~ max_depth# min_samples_split~ min_samples_leaf~ min_weight_fraction_leaf~ max_features~ random_state~ max_leaf_nodes# min_impurity_decrease~ ccp_alpha~
+RandomForestClassifier ExtraTreesClassifier: n_estimators * criterion~ max_depth# min_samples_split~ min_samples_leaf~ min_weight_fraction_leaf~ max_features~ max_leaf_nodes# min_impurity_decrease~ bootstrap~ oob_score~ n_jobs~ random_state~ verbose~ warm_start~ class_weight~ ccp_alpha~ max_samples=None
+RandomForestRegressor ExtraTreesRegressor: n_estimators * criterion=squared_error|friedman_mse|poisson max_depth# min_samples_split~ min_samples_leaf~ min_weight_fraction_leaf~ max_features~ max_leaf_nodes# min_impurity_decrease~ bootstrap~ oob_score~ n_jobs~ random_state~ verbose~ warm_start~ ccp_alpha~ max_samples=None
+GradientBoostingClassifier GradientBoostingRegressor: * loss~ learning_rate~ n_estimators subsample~ criterion=squared_error|friedman_mse min_samples_split~ min_samples_leaf~ min_weight_fraction_leaf~ max_depth# min_impurity_decrease~ random_state~ max_features~ alpha~ verbose~ max_leaf_nodes# warm_start~ validation_fraction~ n_iter_no_change~ tol~ ccp_alpha~
+AdaBoostClassifier AdaBoostRegressor: estimator=None * n_estimators learning_rate~ loss~ random_state~
+HistGradientBoostingClassifier HistGradientBoostingRegressor: loss~ * quantile~ learning_rate~ max_iter max_leaf_nodes# max_depth# min_samples_leaf~ l2_regularization~ max_features~ max_bins# categorical_features~ warm_start~ early_stopping~ scoring~ validation_fraction~ n_iter_no_change~ tol~ verbose~ random_state~ class_weight~
+IsolationForest: * n_estimators max_samples=auto contamination~ max_features~ bootstrap~ n_jobs~ random_state~ verbose~ warm_start~
+AgglomerativeClustering FeatureAgglomeration: n_clusters# * metric~ linkage~ distance_threshold~ compute_distances~
+GaussianProcessRegressor GaussianProcessClassifier: kernel~ * alpha~ optimizer~ n_restarts_optimizer# normalize_y~ copy_X_train~ random_state~
+KernelRidge: alpha~ * kernel~ gamma~ degree~ coef0~
+Pipeline: steps * verbose~
+FeatureUnion: steps * n_jobs~ verbose~
+make_pipeline make_union: *steps * verbose~ n_jobs~
+ColumnTransformer: steps * remainder=drop|passthrough sparse_threshold~ n_jobs~ verbose~ verbose_feature_names_out~
+make_column_transformer: *steps * remainder=drop|passthrough sparse_threshold~ n_jobs~ verbose~ verbose_feature_names_out~
+VotingClassifier VotingRegressor: steps * voting~ weights~ n_jobs~ verbose~
+GridSearchCV: estimator param_grid * scoring~ n_jobs~ refit~ cv verbose~ pre_dispatch~ error_score~ return_train_score~
+RandomizedSearchCV: estimator param_distributions * n_iter scoring~ n_jobs~ refit~ cv verbose~ random_state~ error_score~ return_train_score~
+CalibratedClassifierCV: estimator * method~ cv n_jobs~ ensemble~
+MultiOutputRegressor: estimator * n_jobs~
+TransformedTargetRegressor: regressor * func~ inverse_func~ check_inverse~
+BaggingClassifier BaggingRegressor: estimator n_estimators * max_samples=None max_features~ bootstrap~ bootstrap_features~ oob_score~ n_jobs~ random_state~ verbose~
+train_test_split: *arrays * test_size train_size random_state~ shuffle~ stratify+
+KFold StratifiedKFold GroupKFold: n_splits * shuffle~ random_state~
+TimeSeriesSplit: n_splits * max_train_size~ gap~
+ShuffleSplit StratifiedShuffleSplit: n_splits * test_size=None random_state~
+cross_val_score cross_validate: estimator X y * groups+ scoring~ cv n_jobs~ verbose~ error_score~ return_train_score~ return_estimator~
+cross_val_predict: estimator X y * groups+ cv n_jobs~ verbose~ method~
+silhouette_score: X labels+ * metric~ sample_size random_state~
+silhouette_samples: X labels+ * metric~
+scale robust_scale: X * axis~ with_mean~ with_std~ with_centering~ with_scaling~ quantile_range~ copy~ unit_variance~
+minmax_scale: X feature_range~ * axis~ copy~
+normalize: X norm~ * axis~ copy~
+resample: *arrays * replace~ n_samples random_state~ stratify+
+shuffle: *arrays * random_state~ n_samples
+clone: x
+set_config config_context make_scorer: *x~ **x~
+make_classification make_regression make_blobs make_moons: n_samples n_features# * n_informative~ n_redundant~ n_classes~ noise~ random_state~ centers# cluster_std~ shuffle~ n_clusters_per_class~ weights~ class_sep~ flip_y~ bias~ center_box~
+load_iris load_digits load_wine load_diabetes load_breast_cancer: * return_X_y~ as_frame~
+pairwise_distances: X Y metric~ * n_jobs~
+cosine_similarity linear_kernel: X Y dense_output~
+euclidean_distances: X Y * squared~
+manhattan_distances cosine_distances haversine_distances: X Y
+rbf_kernel: X Y gamma~
+polynomial_kernel: X Y degree~ gamma~ coef0~
+sigmoid_kernel: X Y gamma~ coef0~
+pairwise_kernels: X Y metric~ * n_jobs~
+accuracy_score zero_one_loss: a+ b+ * normalize~ sample_weight+
+mean_squared_error mean_absolute_error root_mean_squared_error mean_absolute_percentage_error mean_squared_log_error median_absolute_error: a+ b+ * sample_weight+ multioutput~ squared~
+r2_score explained_variance_score: a+ b+ * sample_weight+ multioutput~ force_finite~
+confusion_matrix: a+ b+ * labels~ sample_weight+ normalize~
+f1_score precision_score recall_score jaccard_score fbeta_score precision_recall_fscore_support: a+ b+ * beta~ labels~ pos_label~ average~ warn_for~ sample_weight+ zero_division~
+log_loss: a+ b+ * normalize~ sample_weight+ labels~
+classification_report: a+ b+ * labels~ target_names~ sample_weight+ digits~ output_dict~ zero_division~
+balanced_accuracy_score: a+ b+ * sample_weight+ adjusted~
+max_error homogeneity_score adjusted_rand_score calinski_harabasz_score davies_bouldin_score: a+ b+
+normalized_mutual_info_score: a+ b+ * average_method~
+matthews_corrcoef hamming_loss: a+ b+ * sample_weight+
+cohen_kappa_score: a+ b+ * labels~ weights~ sample_weight+
+brier_score_loss: a+ b+ * sample_weight+ pos_label~
+mean_pinball_loss: a+ b+ * sample_weight+ alpha~ multioutput~
+roc_auc_score: a b+ * average~ sample_weight+ max_fpr~ multi_class~ labels~
+roc_curve precision_recall_curve: a b+ * pos_label~ sample_weight+ drop_intermediate~
+auc: a b+
+average_precision_score: a b+ * average~ pos_label~ sample_weight+
+top_k_accuracy_score: a b+ * k~ normalize~ sample_weight+ labels~
+
+[model]
+fit partial_fit: X y+ sample_weight+ * classes~
+predict transform predict_proba predict_log_proba decision_function score_samples inverse_transform: X
+fit_transform fit_predict: X y+
+score: X y+ sample_weight+
+get_params get_feature_names_out: *x~ **x~
+set_output: * transform~
+
+[folds]
+split: X y+ groups+
+get_n_splits: *x~
+
+[scipy]
+stats.pearsonr: x+ y+ * alternative~ axis~
+stats.ttest_ind: a+ b+ * axis~ equal_var~ nan_policy~ alternative~
+stats.ttest_rel: a+ b+ axis~ nan_policy~ alternative~
+stats.ttest_1samp: a+ popmean+ axis~ nan_policy~ alternative~
+stats.zscore: a axis~ ddof~ nan_policy~
+stats.describe: a+ axis~ ddof~ bias~ nan_policy~
+stats.skew stats.kurtosis stats.sem stats.variation stats.gmean stats.hmean stats.tmean stats.tstd: a+ axis~ * bias~ fisher~ ddof~ nan_policy~ limits~ weights+
+stats.moment: a+ order~ axis~ nan_policy~
+stats.chi2_contingency: a+ correction~ lambda_~
+stats.chisquare: a+ f_exp+ ddof~ axis~
+stats.linregress: x+ y+ alternative~
+stats.f_oneway stats.bartlett: *x+ * axis~
+stats.normaltest stats.jarque_bera: a+ axis~ nan_policy~
+stats.entropy: a+ qk+ base~ axis~
+stats.iqr: a+ axis~ rng~ scale~ nan_policy~ interpolation~
+stats.trim_mean: a+ proportiontocut~ axis~
+stats.norm.cdf stats.norm.pdf stats.norm.ppf stats.norm.sf: a loc+ scale+
+stats.norm.fit: a+
+stats.boxcox: a lmbda=None
+stats.spearmanr: a b+ * nan_policy~ alternative~
+stats.kendalltau: a b+ * nan_policy~ method=auto|asymptotic variant~ alternative~
+stats.rankdata: a method~ * nan_policy~
+stats.mannwhitneyu: a b+ use_continuity~ alternative~ axis~ method=auto|asymptotic
+stats.wilcoxon: a b+ zero_method~ correction~ alternative~ method=auto|asymptotic|approx
+stats.kruskal stats.friedmanchisquare: *a+ * nan_policy~
+stats.levene: *a+ * center~ proportiontocut~
+stats.ks_2samp: a b+ alternative~ method=auto|asymp
+stats.kstest: a cdf~ args~ * alternative~
+stats.shapiro: a
+stats.anderson: a dist~
+stats.median_abs_deviation: a+ axis~ * scale~ nan_policy~
+stats.wasserstein_distance stats.energy_distance: a b+
+signal.savgol_filter: a window_length# polyorder# deriv~ delta~ mode~ cval~
+signal.lfilter signal.filtfilt: b# a# x
+signal.sosfilt signal.sosfiltfilt: sos# x
+signal.find_peaks: a height~ threshold~ distance# prominence=None width=None
+signal.detrend: a axis~ type~
+signal.medfilt: a kernel_size#
+signal.butter signal.cheby1 signal.firwin: *x~ **x~
+signal.welch: a fs~ window~ nperseg# noverlap#
+signal.fftconvolve: a in2 mode~
+integrate.trapezoid integrate.simpson: a x+ dx~
+integrate.cumulative_trapezoid: a x+ dx~ * initial~
+ndimage.gaussian_filter ndimage.gaussian_filter1d: a sigma# * mode~ cval~ truncate~ axis~
+ndimage.uniform_filter ndimage.uniform_filter1d ndimage.median_filter: a size# * mode~ cval~ axis~
+ndimage.convolve: a weights# * mode~ cval~
+special.expit special.logit special.erf special.gammaln special.softmax: a * axis~
+special.logsumexp: a+ axis~ b+
+cluster.vq.whiten: a
+spatial.distance.cdist: a b metric~
+spatial.distance.pdist: a metric~
+spatial.distance.euclidean spatial.distance.cosine spatial.distance.cityblock spatial.distance.correlation spatial.distance.jaccard spatial.distance.hamming spatial.distance.sqeuclidean spatial.distance.chebyshev: u+ v+ w+
+cluster.hierarchy.linkage: a method~ metric~ optimal_ordering=False
+cluster.hierarchy.fcluster: a t~ criterion~
+spatial.cKDTree spatial.KDTree: a leafsize~
+optimize.curve_fit: f x y+ p0~ sigma+ absolute_sigma~ * bounds~ maxfev# method~
+optimize.minimize: f x0 args method~ * bounds~ tol~ options~ constraints~
+optimize.minimize_scalar: f * bracket~ bounds~ args method~ tol~ options~
+optimize.least_squares: f x0 * bounds~ method~ ftol~ xtol~ gtol~ loss~ max_nfev# args
+optimize.brentq: f a~ b~ args * xtol~ rtol~ maxiter#
+optimize.root_scalar: f args * method~ bracket~ x0~ x1~ xtol~ rtol~ maxiter#
+integrate.quad: f a~ b~ args * epsabs~ epsrel~ limit#
+interpolate.interp1d: a y+ kind~ * bounds_error~ fill_value~ copy~ assume_sorted~
+interpolate.CubicSpline interpolate.PchipInterpolator interpolate.Akima1DInterpolator: a y+ * bc_type~ extrapolate~
+interpolate.make_interp_spline: a y+ k#
+interpolate.function: a
+
+[tree]
+query: x k# eps~ p~ distance_upper_bound~ workers~
+
+[seaborn]
+lineplot scatterplot histplot barplot boxplot violinplot kdeplot countplot stripplot pointplot ecdfplot rugplot boxenplot heatmap relplot displot pairplot: *x+ * data+ x+ y+ hue+ size+ style+ weights+ order~ hue_order~ palette~ color~ ax~ bins# binwidth~ kde~ stat~ fill~ element~ multiple~ errorbar~ ci~ estimator~ linewidth~ alpha~ marker~ markers~ legend~ annot~ fmt~ cmap~ vmin~ vmax~ center~ square~ cbar~ row+ col+ height~ aspect~ vars~ orient~ dodge~ width~ inner~ jitter~ log_scale~ label~ s~ edgecolor~ linestyle~ linestyles~ common_norm~ cumulative~ discrete~ gap~ saturation~ native_scale~ xticklabels~ yticklabels~ linewidths~ linecolor~ mask~ robust~ corner~ diag_kind~ plot_kws~ facet_kws~ sizes~ dashes~ showfliers~ capsize~ err_kws~ cut~ thresh~ levels# bw_adjust~ clip~ col_wrap~ kind=line|scatter|hist|kde|ecdf|reg
+regplot residplot: * data+ x+ y+ order# ci~ color~ ax~ scatter~ fit_reg~ label~ marker~ scatter_kws~ line_kws~ lowess=False robust=False logistic=False
+catplot: * data+ x+ y+ hue+ row+ col+ kind=strip|box|boxen|violin|bar|count|point height~ aspect~ order~ hue_order~ palette~ color~ errorbar~ estimator~ sharex~ sharey~ col_wrap~ legend~
+jointplot: * data+ x+ y+ hue+ kind=scatter|hist|hex|kde|reg height~ ratio~ palette~ color~ alpha~
+lmplot: * data+ x+ y+ hue+ col+ row+ palette~ height~ aspect~ order# ci~ lowess=False robust=False logistic=False
+set_theme set_style set_palette set_context despine color_palette set axes_style: *x~ **x~
+
+[drawing]
+hist: *x * bins# range~ density~ cumulative~ label~ color~ alpha~ histtype~ log~ weights edgecolor~ orientation~ rwidth~ stacked~ align~ linewidth~ **x~
+hist2d hexbin: *x * bins# gridsize# cmap~ C mincnt~ range~ **x~
+contour contourf: *x * levels# cmap~ colors~ alpha~ linewidths~ extend~
+violinplot: *x * points# showmeans~ showmedians~ showextrema~ widths~ positions~
+subplots: nrows# ncols# * figsize# sharex~ sharey~ squeeze~ dpi# constrained_layout~ layout~ gridspec_kw~ subplot_kw~ tight_layout~ width_ratios~ height_ratios~
+subplot add_subplot: *x# * projection~ sharex~ sharey~ polar~ title~
+figure: num~ figsize# dpi# * facecolor~ edgecolor~ frameon~ layout~ constrained_layout~ tight_layout~ clear~
+set_size_inches: w# h# * forward~
+savefig: fname~ * dpi# bbox_inches~ transparent~ format~ facecolor~ edgecolor~ pad_inches~ metadata~

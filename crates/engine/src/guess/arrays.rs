@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use super::Why;
-use super::builtin::{FEW, has};
+use super::builtin::{FEW, has, stepped};
 use super::calls::method;
 use super::size::{SOME, Size};
 use super::tree::{Expr, Is as E, Op};
@@ -17,20 +17,20 @@ type Shape = Vec<Size>;
 /// They give something for each value.
 const EACH: &str = "abs absolute add angle around arccos arccosh arcsin arcsinh arctan arctan2 \
     arctanh cbrt ceil clip conj copy copysign cos cosh cumprod cumsum deg2rad degrees diff divide \
-    divmod equal exp exp2 expm1 fabs fix flip fliplr flipud float_power floor floor_divide fmax \
+    equal exp exp2 expm1 fabs fix flip fliplr flipud float_power floor floor_divide fmax \
     fmin fmod gradient greater greater_equal heaviside hypot invert isclose isfinite isinf isnan \
     less less_equal log log10 log1p log2 logaddexp logical_and logical_not logical_or \
     logical_xor maximum minimum mod multiply nan_to_num nancumsum negative not_equal positive \
-    power rad2deg radians real reciprocal remainder rint roll rot90 round sign sin sinc sinh sqrt \
+    power rad2deg radians real reciprocal remainder rint roll round sign sin sinc sinh sqrt \
     square subtract tan tanh true_divide trunc unwrap imag bitwise_and bitwise_or bitwise_xor \
     asarray array asanyarray ascontiguousarray zeros_like ones_like empty_like full_like astype \
-    triu tril fill ma.masked_invalid byteswap view newbyteorder array_like polyval \
-    logistic isnat signbit datetime64 timedelta64 float64 float32 int64 int32 int16 int8 uint8 \
-    uint16 uint32 uint64 bool_ intp float16 str_ require conjugate select piecewise";
+    triu tril fill view polyval \
+    isnat signbit datetime64 timedelta64 float64 float32 int64 int32 int16 int8 uint8 \
+    uint16 uint32 uint64 bool_ intp float16 str_ conjugate select ";
 
-const ONE: &str = "sum mean std var min max amin amax prod product any all argmax argmin ptp \
+const ONE: &str = "sum mean std var min max amin amax prod any all argmax argmin ptp \
     count_nonzero nansum nanmean nanstd nanvar nanmin nanmax nanprod nanargmax nanargmin average \
-    median nanmedian percentile quantile nanpercentile nanquantile trapezoid trapz item norm \
+    median nanmedian percentile quantile nanpercentile nanquantile trapezoid trapz item \
     linalg.norm trace";
 
 const SMALL: &str = "errstate seterr geterr set_printoptions printoptions get_printoptions iinfo \
@@ -38,7 +38,55 @@ const SMALL: &str = "errstate seterr geterr set_printoptions printoptions get_pr
     random.default_rng show_config testing.assert_allclose array_repr array_str \
     get_include random.SeedSequence";
 
+/// Settings and types, which do no work.
+pub(super) fn is_setting(name: &str) -> bool {
+    has(SMALL, name)
+}
+
+/// A number that goes through these stays about as large as it was.
+const SAME: &str = "abs absolute fabs ceil floor rint round around trunc fix positive int64 int32 \
+    int16 int8 uint8 uint16 uint32 uint64 intp float64 float32 float16 asarray array asanyarray \
+    negative real";
+
+/// The lists above, with the groups of `arguments.txt` that their names are in.
+#[cfg(test)]
+pub(super) const LISTS: &[(&str, &str)] = &[
+    ("numpy array", EACH),
+    ("numpy array", ONE),
+    ("numpy array python", SAME),
+];
+
 impl Reader<'_> {
+    /// Puts the values along the last dimension in order, or along another one.
+    fn sort_along(&mut self, shape: &[Size], axis: Option<&Value>, each: f64) -> Res<()> {
+        let all = self.all_in(shape);
+        let along = match axis {
+            None => shape.last().cloned(),
+            Some(Value::None) => Some(all.clone()),
+            Some(axis) => match self.dimension(shape.len(), axis) {
+                Some(place) => shape.get(place).cloned(),
+                None => return self.stop_at_call("axis"),
+            },
+        };
+        let work = match along {
+            Some(along) => self.symbols.times(&all, &along.log_of()),
+            None => all,
+        };
+        self.charge(Kind::Sort, &work.scaled(each * NS), None);
+        Ok(())
+    }
+
+    /// The place of a dimension, also counted from the end.
+    fn dimension(&self, count: usize, axis: &Value) -> Option<usize> {
+        let axis = axis.exact()?;
+        let place = if axis < 0.0 {
+            count as f64 + axis
+        } else {
+            axis
+        };
+        (place >= 0.0 && place < count as f64).then_some(place as usize)
+    }
+
     /// What a value is as an array. Nothing for a single one.
     pub fn shape_of(&mut self, value: &Value) -> Option<Shape> {
         self.steps += 1;
@@ -119,6 +167,14 @@ impl Reader<'_> {
         }
         let (a, b) = (self.shape_of(&one), self.shape_of(&other));
         let (a, b) = (a.unwrap_or_default(), b.unwrap_or_default());
+        // pandas looks for a column for each value of the other one then.
+        if let (Value::Frame(one), Value::Series(many)) | (Value::Series(many), Value::Frame(one)) =
+            (&one, &other)
+            && one.pandas
+            && self.symbols.is_large(&many.rows)
+        {
+            return self.stop_at_call("this");
+        }
         let shape = self.broadcast(&a, &b);
         let all = self.all_in(&shape);
         let is_pandas = |value: &Value| match value {
@@ -197,37 +253,41 @@ impl Reader<'_> {
     }
 
     /// Without one dimension, or without all of them.
-    fn reduced(&mut self, shape: &[Size], given: &Given, place: usize) -> Value {
-        let axis = given.get(place, "axis").cloned();
-        let axis = match axis.as_ref().and_then(Value::exact) {
-            Some(axis) if axis < 0.0 => shape.len().checked_sub(axis.abs() as usize),
-            Some(axis) => Some(axis as usize),
-            None => return Value::VALUE,
+    fn reduced(&mut self, shape: &[Size], given: &Given) -> Res<Value> {
+        let keeps = match given.named("keepdims") {
+            None | Some(Value::Bool(Some(false))) => false,
+            Some(Value::Bool(Some(true))) => true,
+            Some(_) => return self.stop_at_call("keepdims"),
         };
-        let mut shape = shape.to_vec();
-        match axis {
-            Some(axis) if axis < shape.len() => {
-                if given.is_true("keepdims") {
-                    shape[axis] = Size::one();
-                } else {
-                    shape.remove(axis);
-                }
-                array(shape)
+        let axes = match given.named("axis") {
+            None | Some(Value::None) if keeps => {
+                return Ok(array(shape.iter().map(|_| Size::one()).collect()));
             }
-            _ => Value::VALUE,
+            None | Some(Value::None) => return Ok(Value::VALUE),
+            Some(Value::Tuple(all)) => all.to_vec(),
+            Some(axis) => vec![axis.clone()],
+        };
+        let mut places = Vec::new();
+        for axis in &axes {
+            match self.dimension(shape.len(), axis) {
+                Some(place) => places.push(place),
+                None => return self.stop_at_call("axis"),
+            }
         }
+        let left = shape.iter().enumerate().filter_map(|(place, one)| {
+            match (places.contains(&place), keeps) {
+                (true, true) => Some(Size::one()),
+                (true, false) => None,
+                (false, _) => Some(one.clone()),
+            }
+        });
+        Ok(array(left.collect()))
     }
 
     pub fn call_numpy(&mut self, name: &str, given: &Given) -> Res<Value> {
         self.work(1_000.0 * NS);
-        let first = given
-            .all
-            .first()
-            .cloned()
-            .or_else(|| given.named("a").cloned());
-        let first = first.unwrap_or(Value::None);
+        let first = given.all.first().cloned().unwrap_or(Value::None);
         let first = self.finished(first)?;
-        let name = name.strip_prefix("char.").map_or(name, |_| "abs");
         if let Some(name) = name.strip_prefix("random.") {
             return self.call_random(name, given);
         }
@@ -256,12 +316,17 @@ impl Reader<'_> {
             }
             "eye" | "identity" => {
                 let size = self.as_number(&first);
-                let all = self.symbols.times(&size, &size);
+                let other = given.named("M").filter(|one| !matches!(one, Value::None));
+                let other = match other.cloned() {
+                    Some(other) => self.as_number(&other),
+                    None => size.clone(),
+                };
+                let all = self.symbols.times(&size, &other);
                 self.charge(Kind::Compute, &all.scaled(NS), None);
-                array(vec![size.clone(), size])
+                array(vec![size, other])
             }
             "arange" => {
-                let range = self.call_builtin("range", given)?;
+                let range = self.call_builtin("range", &stepped(given))?;
                 let size = self.size(&range).unwrap_or_else(Size::one);
                 self.charge(Kind::Compute, &size.scaled(NS), None);
                 array(vec![size])
@@ -275,7 +340,7 @@ impl Reader<'_> {
                 self.charge(Kind::Compute, &count.scaled(2.0 * NS), None);
                 array(vec![count])
             }
-            "fromiter" | "array" | "asarray" | "asanyarray" | "stack"
+            "fromiter" | "array" | "asarray" | "asanyarray"
                 if matches!(first, Value::Cell(_) | Value::Items(_) | Value::Tuple(_)) =>
             {
                 let each = if matches!(first, Value::Tuple(_)) {
@@ -319,9 +384,12 @@ impl Reader<'_> {
                     _ => array(vec![part]),
                 }
             }
-            "sort" | "argsort" | "msort" => {
-                self.sort(&all, 5.0, None);
-                array(own)
+            "sort" | "argsort" => {
+                self.sort_along(&own, given.named("axis"), 5.0)?;
+                match given.named("axis") {
+                    Some(Value::None) => array(vec![all]),
+                    _ => array(own),
+                }
             }
             "lexsort" => {
                 self.sort(&all, 10.0, None);
@@ -334,21 +402,18 @@ impl Reader<'_> {
             "unique" => {
                 self.sort(&all, 5.0, None);
                 let part = array(vec![self.part_of(&all)]);
-                let more = given
-                    .named
-                    .iter()
-                    .filter(|(name, _)| name.starts_with("return"));
-                match more.count() {
+                let more = ["return_index", "return_inverse", "return_counts"];
+                match more.iter().filter(|name| given.is_true(name)).count() {
                     0 => part,
                     more => Value::Tuple((0..=more).map(|_| part.clone()).collect()),
                 }
             }
-            "isin" | "in1d" | "intersect1d" | "union1d" | "setdiff1d" | "setxor1d" => {
+            "isin" | "intersect1d" | "union1d" | "setdiff1d" | "setxor1d" => {
                 let other = given.all.get(1).cloned().unwrap_or(Value::None);
                 let other = self.volume(&other);
                 self.sort(&all.plus(&other), 8.0, None);
                 match name {
-                    "isin" | "in1d" => array(own),
+                    "isin" => array(own),
                     "union1d" => array(vec![all.plus(&other)]),
                     _ => array(vec![all.scaled(SOME)]),
                 }
@@ -375,6 +440,7 @@ impl Reader<'_> {
                 self.charge(Kind::Compute, &all.scaled(3.0 * NS), None);
                 array(shape)
             }
+            "inner" | "vdot" if own.len() > 1 => return self.stop_at_call(name),
             "dot" | "matmul" | "inner" | "vdot" => {
                 let other = given.all.get(1).cloned().unwrap_or(Value::None);
                 match other {
@@ -392,13 +458,47 @@ impl Reader<'_> {
                 self.charge(Kind::Compute, &work.scaled(1.5 * NS), None);
                 array(vec![all, other])
             }
-            "concatenate" | "vstack" | "hstack" | "stack" | "column_stack" | "append" | "r_"
-            | "dstack" | "row_stack" | "insert" => self.join_arrays(name, &first, given)?,
-            "tile" | "repeat" => {
-                let times = self.as_number(&given.all.get(1).cloned().unwrap_or(Value::None));
-                let all = self.symbols.times(&all, &times);
+            "concatenate" | "vstack" | "hstack" | "stack" | "column_stack" | "append"
+            | "row_stack" | "insert" => self.join_arrays(name, &first, given)?,
+            "tile" => {
+                let times = given.named("reps").cloned().unwrap_or(Value::None);
+                let mut times = self.written_shape(&times)?;
+                let mut own = own;
+                while own.len() < times.len() {
+                    own.insert(0, Size::one());
+                }
+                while times.len() < own.len() {
+                    times.insert(0, Size::one());
+                }
+                let shape = own.iter().zip(&times);
+                let shape: Shape = shape
+                    .map(|(one, times)| self.symbols.times(one, times))
+                    .collect();
+                let all = self.all_in(&shape);
                 self.charge(Kind::Compute, &all.scaled(2.0 * NS), None);
-                array(vec![all])
+                array(shape)
+            }
+            "repeat" => {
+                let times = given.named("repeats").cloned().unwrap_or(Value::None);
+                if !matches!(times, Value::Number(_)) {
+                    return self.stop(Why::Number);
+                }
+                let times = self.as_number(&times);
+                let mut own = own;
+                let place = match given.named("axis") {
+                    None | Some(Value::None) => {
+                        own = vec![all];
+                        Some(0)
+                    }
+                    Some(axis) => self.dimension(own.len(), axis),
+                };
+                let Some(place) = place else {
+                    return self.stop_at_call("axis");
+                };
+                own[place] = self.symbols.times(&own[place], &times);
+                let all = self.all_in(&own);
+                self.charge(Kind::Compute, &all.scaled(2.0 * NS), None);
+                array(own)
             }
             "delete" => {
                 self.charge(Kind::Compute, &all.scaled(2.0 * NS), None);
@@ -407,6 +507,9 @@ impl Reader<'_> {
             "split" | "array_split" => {
                 let count = self.as_number(&given.all.get(1).cloned().unwrap_or(Value::None));
                 let mut part = own;
+                if part.is_empty() {
+                    return self.stop_at_call(name);
+                }
                 let Some(size) = part.first().and_then(|first| first.over(&count)) else {
                     return self.stop(Why::Number);
                 };
@@ -424,9 +527,31 @@ impl Reader<'_> {
                 self.charge(Kind::Compute, &all.scaled(0.5 * NS), None);
                 array(vec![all])
             }
-            "transpose" | "swapaxes" => {
+            "transpose" => {
+                let axes = match &given.all[1..] {
+                    [] | [Value::None] => (0..own.len())
+                        .rev()
+                        .map(|place| Value::exactly(place as f64))
+                        .collect(),
+                    [Value::Tuple(axes)] => axes.to_vec(),
+                    axes => axes.to_vec(),
+                };
+                let mut shape = Vec::new();
+                for axis in &axes {
+                    match self.dimension(own.len(), axis) {
+                        Some(place) => shape.push(own[place].clone()),
+                        None => return self.stop_at_call("axis"),
+                    }
+                }
+                array(shape)
+            }
+            "swapaxes" => {
+                let place = |name| self.dimension(own.len(), given.named(name)?);
+                let (Some(one), Some(other)) = (place("axis1"), place("axis2")) else {
+                    return self.stop_at_call("axis");
+                };
                 let mut own = own;
-                own.reverse();
+                own.swap(one, other);
                 array(own)
             }
             "squeeze" => array(
@@ -437,16 +562,33 @@ impl Reader<'_> {
             "atleast_1d" | "atleast_2d" => array(own),
             "expand_dims" => {
                 let mut own = own;
-                let place = given.number(1, "axis").unwrap_or(0.0).max(0.0) as usize;
-                own.insert(place.min(own.len()), Size::one());
+                let axis = given.named("axis").cloned().unwrap_or(Value::None);
+                let Some(place) = self.dimension(own.len() + 1, &axis) else {
+                    return self.stop_at_call("axis");
+                };
+                own.insert(place, Size::one());
                 array(own)
             }
             "histogram" | "histogram2d" | "bincount" => {
                 self.charge(Kind::Compute, &all.scaled(20.0 * NS), None);
                 let part = match name {
                     // As long as the largest number in it.
-                    "bincount" => array(vec![self.part_of(&all)]),
-                    _ => array(vec![Size::of(FEW)]),
+                    "bincount" => array(vec![self.any(Why::Number)]),
+                    _ => match given.named("bins").cloned() {
+                        None => array(vec![Size::of(FEW)]),
+                        Some(Value::Number(bins)) => array(vec![bins.size]),
+                        // As many as fit to the data.
+                        Some(Value::Text(..)) => array(vec![self.part_of(&all)]),
+                        Some(bins) => match self.shape_of(&bins) {
+                            Some(shape) if shape.len() == 1 && name == "histogram" => {
+                                let log = shape[0].log_of();
+                                let work = self.symbols.times(&all, &log);
+                                self.charge(Kind::Compute, &work.scaled(3.0 * NS), None);
+                                array(shape)
+                            }
+                            _ => array(vec![Size::of(FEW)]),
+                        },
+                    },
                 };
                 match name {
                     "bincount" => part,
@@ -455,7 +597,7 @@ impl Reader<'_> {
                 }
             }
             // They change what they get.
-            "fill_diagonal" | "putmask" | "copyto" | "place" => {
+            "fill_diagonal" | "putmask" | "copyto" => {
                 self.charge(Kind::Compute, &all.scaled(NS), None);
                 Value::None
             }
@@ -490,7 +632,9 @@ impl Reader<'_> {
             "apply_along_axis" => {
                 let of = given.all.get(2).cloned().unwrap_or(Value::None);
                 let shape = self.shape_of(&of).unwrap_or_default();
-                let axis = given.number(1, "axis").unwrap_or(0.0).abs() as usize;
+                let axis = given.named("axis");
+                let axis = axis.and_then(|axis| self.dimension(shape.len(), axis));
+                let axis = axis.unwrap_or(9);
                 let (Some(along), 2) = (shape.get(axis).cloned(), shape.len()) else {
                     return self.stop_at_call(name);
                 };
@@ -541,48 +685,64 @@ impl Reader<'_> {
             }
             // `np.add.at(counts, places, 1)`
             _ if name.ends_with(".at") => {
-                self.through(
-                    &Given {
-                        all: given.all[1..].to_vec(),
-                        ..Given::default()
-                    },
-                    10.0,
-                    Kind::Compute,
-                );
+                self.through(&given.skip(1), 10.0, Kind::Compute);
                 Value::None
             }
             "add.reduce" | "maximum.reduce" | "minimum.reduce" | "logical_and.reduce"
             | "logical_or.reduce" | "multiply.reduce" => {
                 self.charge(Kind::Compute, &all.scaled(NS), None);
-                self.reduced(&own, given, 1)
+                // It goes along the first dimension if nobody says otherwise.
+                match given.named("axis") {
+                    None => array(own.get(1..).unwrap_or_default().to_vec()),
+                    Some(_) => self.reduced(&own, given)?,
+                }
             }
             "add.accumulate" | "maximum.accumulate" | "minimum.accumulate" => {
                 self.charge(Kind::Compute, &all.scaled(NS), None);
                 array(own)
             }
+            "fft.fftfreq" | "fft.rfftfreq" => {
+                let count = self.as_number(&first);
+                self.charge(Kind::Compute, &count.scaled(2.0 * NS), None);
+                array(vec![count])
+            }
+            "fft.fftshift" | "fft.ifftshift" => {
+                self.charge(Kind::Compute, &all.scaled(2.0 * NS), None);
+                array(own)
+            }
             _ if name.starts_with("fft.") => {
-                self.sort(&all, 3.0, None);
+                self.sort_along(&own, None, 3.0)?;
                 array(own)
             }
             _ if name.starts_with("linalg.") && name != "linalg.norm" => {
                 self.call_linear(name, &own, given)?
             }
-            _ if has(SMALL, name) => match name {
-                "random.default_rng" => Value::known("numpy.random"),
-                _ => Value::VALUE,
-            },
+            // The largest one stretches a vector the most, which takes more than one look.
+            "linalg.norm"
+                if own.len() > 1
+                    && given.named("axis").is_none()
+                    && given.named("ord").is_some_and(|ord| {
+                        !matches!(ord, Value::None) && ord.literal() != Some("fro")
+                    }) =>
+            {
+                return self.stop_at_call(name);
+            }
             _ if has(ONE, name) => {
                 let is_sort = name.contains("median")
                     || name.contains("quantile")
                     || name.contains("percentile");
                 let each = if is_sort { 15.0 } else { 1.0 };
                 self.charge(Kind::Compute, &all.scaled(each * NS), None);
-                let place = if is_sort && !name.contains("median") {
-                    2
-                } else {
-                    1
+                self.reduced(&own, given)?
+            }
+            "maximum" | "minimum"
+                if own.is_empty() && matches!(given.all.get(1), Some(Value::Number(_))) =>
+            {
+                let pair = Given {
+                    all: given.all.iter().take(2).cloned().collect(),
+                    ..Given::default()
                 };
-                self.reduced(&own, given, place)
+                self.call_builtin(&name[..3], &pair)?
             }
             _ if has(EACH, name) => {
                 let mut shape = shape;
@@ -594,7 +754,14 @@ impl Reader<'_> {
                 let Some(shape) = shape else {
                     // Of a single value.
                     return Ok(match first {
-                        Value::Number(number) => Value::number(number.size),
+                        Value::Number(_) if has(SAME, name) => {
+                            self.call_builtin("float", &Given::of(first))?
+                        }
+                        Value::Number(number) if name.starts_with("log") => {
+                            let size = self.symbols.amount(&number.size);
+                            Value::number(size.log_of())
+                        }
+                        Value::Number(_) => Value::number(self.any(Why::Number)),
                         Value::Expr(_) => first,
                         _ => Value::VALUE,
                     });
@@ -640,7 +807,17 @@ impl Reader<'_> {
     }
 
     fn join_arrays(&mut self, name: &str, first: &Value, given: &Given) -> Res<Value> {
-        let axis = given.number(9, "axis");
+        let axis = match given.named("axis") {
+            None | Some(Value::None) => None,
+            Some(axis) => match axis.exact() {
+                Some(axis) => Some(axis),
+                None => return self.stop_at_call("axis"),
+            },
+        };
+        if axis.is_some_and(|axis| !matches!(axis, 0.0 | 1.0 | -1.0)) {
+            return self.stop_at_call("axis");
+        }
+        let is_last = axis.is_some_and(|axis| axis.abs() == 1.0);
         let mut parts: Vec<(Size, Value)> = Vec::new();
         match first {
             Value::Tuple(all) if name != "append" => {
@@ -651,30 +828,36 @@ impl Reader<'_> {
                 parts.extend(fixed.into_iter().map(|one| (Size::one(), one)));
             }
             _ if name == "append" || name == "insert" => {
-                parts.extend(
-                    given
-                        .all
-                        .iter()
-                        .take(3)
-                        .map(|one| (Size::one(), one.clone())),
-                );
+                let more = given.named("values").cloned().unwrap_or(Value::None);
+                parts.extend([first.clone(), more].map(|one| (Size::one(), one)));
+                // Without an axis, all of it becomes one long list.
+                if axis.is_none() {
+                    for (_, one) in &mut parts {
+                        let size = self.volume(one);
+                        *one = array(vec![size]);
+                    }
+                }
             }
             other => {
                 let (count, item, _) = self.all_of(other)?;
                 parts.push((count, item));
             }
         }
-        let is_side = matches!(name, "column_stack") || name == "hstack" || axis == Some(1.0);
         let is_new = name == "stack";
+        let is_side = matches!(name, "column_stack" | "hstack") || is_last && !is_new;
         let (mut along, mut across) = (Size::default(), Vec::new());
         let mut count_of = Size::default();
         for (count, one) in &parts {
             let shape = self.shape_of(one).unwrap_or_default();
             let shape = match name {
-                "vstack" if shape.len() == 1 => vec![Size::one(), shape[0].clone()],
+                "vstack" | "row_stack" if shape.len() == 1 => vec![Size::one(), shape[0].clone()],
                 "column_stack" if shape.len() == 1 => vec![shape[0].clone(), Size::one()],
                 _ => shape,
             };
+            // `axis=-1` of something with three dimensions.
+            if is_last && shape.len() > 2 {
+                return self.stop_at_call("axis");
+            }
             let is_side = is_side && shape.len() > 1;
             let place = usize::from(is_side);
             let own = shape.get(place).cloned().unwrap_or_else(Size::one);
@@ -692,7 +875,7 @@ impl Reader<'_> {
         }
         along = self.symbols.amount(&along);
         let mut shape = across;
-        let place = usize::from(is_side && !shape.is_empty());
+        let place = usize::from((is_side || is_new && is_last) && !shape.is_empty());
         shape.insert(place.min(shape.len()), along);
         let all = self.all_in(&shape);
         self.charge(Kind::Compute, &all.scaled(1.5 * NS), None);
@@ -715,6 +898,12 @@ impl Reader<'_> {
             .times(&all, if is_full { &large } else { &small });
         self.charge(Kind::Compute, &work.scaled(2.0 * NS), None);
         let other = given.all.get(1).cloned();
+        if let ("linalg.solve" | "linalg.lstsq", Some(other)) = (name, &other) {
+            // Each column of the other side is worked out by itself.
+            let size = self.volume(other);
+            let work = self.symbols.times(&size, &small);
+            self.charge(Kind::Compute, &work.scaled(2.0 * NS), None);
+        }
         Ok(match name {
             "linalg.inv" | "linalg.cholesky" | "linalg.matrix_power" => array(vec![a, b]),
             "linalg.pinv" => array(vec![b, a]),
@@ -782,7 +971,14 @@ impl Reader<'_> {
                     _ => 2,
                 };
                 if name == "choice" {
-                    self.through(&Given::of(first), 1.0, Kind::Compute);
+                    let all = match &first {
+                        // All of them are put in another order first.
+                        Value::Number(number) if given.named("replace").is_some() => {
+                            self.symbols.amount(&number.size)
+                        }
+                        first => self.volume(first),
+                    };
+                    self.charge(Kind::Compute, &all.scaled(10.0 * NS), None);
                 }
                 let size = given.get(place, "size").cloned().unwrap_or(Value::None);
                 self.written_shape(&size)?
@@ -802,26 +998,13 @@ impl Reader<'_> {
     }
 
     pub fn call_on_array(&mut self, shape: &Rc<[Size]>, name: &str, given: &Given) -> Res<Value> {
-        let mut all = vec![Value::Array(shape.clone())];
-        if name
-            .split('.')
-            .next()
-            .is_some_and(|name| name == "flat" || name == "at")
-        {
-            return self.stop_at_call(name);
-        }
-        all.extend(given.all.iter().cloned());
-        let given = Given {
-            all,
-            named: given.named.clone(),
-            rest: given.rest.clone(),
-        };
+        let given = given.after(Value::Array(shape.clone()));
         if matches!(
             name,
-            "save" | "tofile" | "dump" | "tobytes" | "setflags" | "take" | "itemset"
+            "save" | "tofile" | "dump" | "tobytes" | "setflags" | "take"
         ) {
             self.through(&Given::of(given.all[0].clone()), 2.0, Kind::Compute);
-            return Ok(match (name, given.all.get(1)) {
+            return Ok(match (name, given.named("indices")) {
                 ("take", Some(places)) => {
                     let mut own = shape.to_vec();
                     own[0] = self.size(&places.clone()).unwrap_or_else(Size::one);
@@ -830,9 +1013,6 @@ impl Reader<'_> {
                 ("tobytes", _) => Value::Text(self.all_in(shape).scaled(8.0), None),
                 _ => Value::None,
             });
-        }
-        if matches!(name, "toarray" | "todense" | "tocsr" | "tocsc" | "tocoo") {
-            return self.stop_at_call(name);
         }
         self.call_numpy(name, &given)
     }
@@ -876,6 +1056,7 @@ impl Reader<'_> {
             match key {
                 // A slice. How long it is does not matter, as long as it is not longer.
                 Value::None => new.push(size.clone()),
+                Value::Slice(parts) => new.push(self.length(size, parts)),
                 Value::Number(_) | Value::Small(_) | Value::Unset => {}
                 Value::Known(_) => new.push(size.clone()),
                 Value::Unknown(_) if self.is_large(key) => return self.stop_at_call("this"),
