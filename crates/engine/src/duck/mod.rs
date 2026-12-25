@@ -15,6 +15,7 @@ mod look;
 mod peek;
 mod plan;
 mod sample;
+mod scope;
 mod size;
 mod texts;
 mod weigh;

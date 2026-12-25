@@ -89,7 +89,14 @@ pub(super) fn one(
     let stand = empty.and_then(|empty| Ok((empty, plan_of(duckdb, &stand, &step.sql)?)));
     plans(false);
     let ((_, empty), (columns, stand)) = stand?;
-    let words = Words::new(duckdb, &step.sql);
+    let there = step.inputs.iter().zip(&tables).map(|(input, table)| {
+        let names = table
+            .columns
+            .iter()
+            .map(|column| column.name.to_lowercase());
+        (input.name.to_lowercase(), names.collect())
+    });
+    let words = Words::new(duckdb, &step.sql, &there.collect());
     // What nobody can read can have anything in it.
     let is_open_inside = guess::tree(duckdb, &step.sql).is_none_or(|tree| inside::is_open(&tree));
 

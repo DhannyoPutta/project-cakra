@@ -322,3 +322,43 @@ fn texts_that_grow_do_not_fill_the_memory() {
         assert!(peak < 1_000, "{peak} MB");
     }
 }
+
+/// The plan of DuckDB shows only the name. Taking it for the wrong one of two things made
+/// these look light.
+#[test]
+fn a_name_for_two_things_does_not_look_light() {
+    let (_folder, inputs) = tables();
+    let queries = [
+        "WITH ids AS (SELECT DISTINCT a FROM t), short AS (SELECT a % 10 AS a FROM ids)
+         SELECT x.a, y.a AS b FROM short x, short y",
+        "WITH u AS (SELECT a, count(*) AS n FROM t GROUP BY a), v AS (SELECT a % 3 AS a, n FROM u)
+         SELECT x.n, y.n AS m FROM v x JOIN v y ON x.a = y.a",
+        "WITH u AS (SELECT a, h FROM t QUALIFY row_number() OVER (PARTITION BY a ORDER BY h) = 1),
+              v AS (SELECT a % 3 AS a, h FROM u)
+         SELECT count(*) AS n FROM v x JOIN v y ON x.a = y.a AND x.h > y.h",
+        // It groups by the column, and not by what gets its name.
+        "WITH u AS (SELECT a % 10 AS a, count(*) AS n FROM t GROUP BY a)
+         SELECT count(*) AS m FROM u x, u y WHERE x.n + y.n < 0",
+        // The other way round: `k` is one of a few, and `h AS k` is not.
+        "WITH u AS MATERIALIZED (SELECT a // 400000 AS few, h FROM t),
+              v AS (SELECT few, h FROM u ORDER BY h LIMIT 1000000),
+              w AS (SELECT h AS few FROM v LIMIT 5)
+         SELECT count(*) AS n FROM v x JOIN v y ON x.few = y.few WHERE x.h NOT IN (SELECT few FROM w)",
+        "WITH u AS (SELECT DISTINCT a, h FROM t), v AS (SELECT * REPLACE (a % 10 AS a) FROM u)
+         SELECT count(*) AS n FROM v x JOIN v y ON x.a = y.a AND x.h > y.h",
+        "WITH u AS (SELECT DISTINCT a % 10 AS few, a FROM t), v(h, a) AS (SELECT a, few FROM u)
+         SELECT count(*) AS n FROM v x JOIN v y ON x.a = y.a AND x.h > y.h",
+        "WITH u AS (SELECT DISTINCT a, a AS h FROM t), v AS (SELECT COLUMNS(*) % 10 FROM u)
+         SELECT count(*) AS n FROM v x JOIN v y ON x.a = y.a AND x.h > y.h",
+        "WITH u AS (SELECT a % 7 AS a, h FROM t), v AS (SELECT a % 3 AS a, h FROM t)
+         SELECT count(*) AS n FROM u x JOIN v y ON x.a = y.a AND x.h > y.h",
+    ];
+    let mut wrong = String::new();
+    for (sql, (work, _)) in queries.iter().zip(weighed(&queries, &inputs)) {
+        let grade = work.amount().grade();
+        if grade < Grade::Heavy && work.open.is_none() {
+            writeln!(wrong, "{grade:?}: {sql}").expect("text");
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong}");
+}
