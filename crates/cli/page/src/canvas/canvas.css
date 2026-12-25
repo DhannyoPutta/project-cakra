@@ -99,6 +99,18 @@
   stroke: var(--colours-main);
 }
 
+.wires text {
+  fill: var(--colours-soft);
+  font-family: var(--fonts-code);
+  font-size: var(--fonts-small);
+  text-anchor: middle;
+  /* A rim in the colour of the board, so that no wire runs through the word. */
+  stroke: var(--colours-panel);
+  stroke-width: var(--shapes-lineRim);
+  stroke-linejoin: round;
+  paint-order: stroke;
+}
+
 .levels path {
   stroke: var(--colours-main);
   stroke-width: var(--shapes-line);
@@ -237,6 +249,14 @@
   text-align: center;
 }
 
+.look img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--shapes-roundWell);
+  object-fit: contain;
+}
+
 .foot {
   position: absolute;
   left: 1px;
@@ -250,22 +270,22 @@
   line-height: 26px;
 }
 
-.tone-light {
-  color: var(--colours-light);
+/* Over the glass. */
+.corner {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  gap: 6px;
 }
 
-.tone-medium {
-  color: var(--colours-medium);
-}
-
-.tone-heavy {
-  color: var(--colours-heavy);
-}
-
-.tone-extreme {
-  color: var(--colours-extreme);
-}
-
-.tone-note {
-  color: var(--colours-note);
+.corner button {
+  padding: 3px 9px;
+  border: var(--shapes-line) solid var(--colours-tagEdge);
+  border-radius: var(--shapes-roundButton);
+  background: var(--colours-panel);
+  color: inherit;
+  font: inherit;
+  font-size: var(--fonts-point);
+  cursor: pointer;
 }

@@ -23,6 +23,15 @@ export const theme = {
     heavy: "#e8794c",
     extreme: "#e5554f",
     note: "#e0b93f",
+    // Behind pages that a step made, which mostly expect white.
+    paper: "#ffffff",
+    tag: "#262626",
+    tagEdge: "#5a5a5a",
+    // The line of weights, from light to extreme.
+    scaleLight: "#212121",
+    scaleMedium: "#2a2a2a",
+    scaleHeavy: "#343434",
+    scaleExtreme: "#404040",
   },
   fonts: {
     text: "system-ui, sans-serif",
@@ -32,7 +41,12 @@ export const theme = {
     point: "12.5px",
     small: "12px",
     look: "20px",
+    grade: "26px",
+    title: "16px",
+    tag: "11.5px",
+    tagLarge: "15px",
     strong: "600",
+    plain: "400",
   },
   shapes: {
     round: "6px",
@@ -41,9 +55,15 @@ export const theme = {
     line: "1px",
     lineChosen: "2px",
     lineWire: "2px",
+    /** Around a word on a wire. */
+    lineRim: "5px",
     focus: "2px",
     dash: "5 4",
+    roundButton: "6px",
+    roundTag: "3px",
   },
+  // In the middle of a wire, pointing where the data goes.
+  arrow: { length: 6, width: 10 },
   // Drawn in a square of 14, only with relative (small) letters, because a card puts the
   // start in front. `solid` is filled, `line` is cut out of it.
   icons: {

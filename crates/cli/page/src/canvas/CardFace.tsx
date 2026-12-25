@@ -6,7 +6,7 @@
 
 import { memo } from "../react.ts";
 import { theme } from "../theme.ts";
-import { heightOf, isLong, sizeOf, type Card, type Port } from "./cards.ts";
+import { heightOf, heightOfLook, isLong, sizeOf, type Card, type Port } from "./cards.ts";
 
 type Props = {
   card: Card;
@@ -59,8 +59,18 @@ export const CardFace = memo(function CardFace({ card, x, y, isChosen, isHeld }:
           <Point key={side + port.name} port={port} x={at} y={heightOf(index)} />
         ))}
       </svg>
-      {look !== null && <span className={`look ${cut("head", look, look.length)}`}>{look}</span>}
-      <span className={`foot ${cut("kind", foot)}`}>{foot}</span>
+      {look && "value" in look && (
+        <span className={`look ${cut("head", look.value, look.value.length)}`}>{look.value}</span>
+      )}
+      {look && "picture" in look && (
+        <span className="look picture" style={{ height: heightOfLook(look) - 6 }}>
+          {look.picture !== null && <img src={look.picture} alt="" draggable={false} />}
+        </span>
+      )}
+      <span className={`foot ${cut("kind", foot.text, 2)}`}>
+        {foot.mark && <span className={`tone-${foot.tone}`}>{foot.mark} </span>}
+        <span className={foot.mark || !foot.tone ? "" : `tone-${foot.tone}`}>{foot.text}</span>
+      </span>
     </button>
   );
 });

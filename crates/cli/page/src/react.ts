@@ -4,7 +4,9 @@
 import { StrictMode, createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 
-export { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+export {
+  memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
+} from "react";
 export type {
   CSSProperties,
   FocusEvent as Focused,

@@ -38,8 +38,11 @@ const HELPERS = `Object.assign(window, {
       .map((point) => point.getBoundingClientRect());
     return Math.max(...[...document.querySelectorAll(".wires path")].flatMap((path) => {
       const toWindow = path.getScreenCTM();
-      return [0, path.getTotalLength()].map((length) => {
-        const { x, y } = path.getPointAtLength(length).matrixTransform(toWindow);
+      // Without the arrow, which comes after the wire.
+      const wire = path.cloneNode();
+      wire.setAttribute("d", path.getAttribute("d").split("M").slice(0, 2).join("M"));
+      return [0, wire.getTotalLength()].map((length) => {
+        const { x, y } = wire.getPointAtLength(length).matrixTransform(toWindow);
         return Math.min(...points.map((point) => near(point, x, y)));
       });
     }));

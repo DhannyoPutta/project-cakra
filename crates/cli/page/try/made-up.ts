@@ -52,7 +52,7 @@ export function madeUp(count: number): {
       const result = pick(from.results);
       const input = `${result.name}_${n}`;
       inputs.push({ name: input, shape: result.shape });
-      wires.push({ from: from.name, result: result.name, to: name, input });
+      wires.push({ from: from.name, result: result.name, to: name, input, label: null });
     }
     const isData = inputs.length === 0;
     const card: Card = {
@@ -61,8 +61,8 @@ export function madeUp(count: number): {
       grade: isData ? null : pick(GRADES),
       inputs,
       results: isData ? PORTS.slice(0, 1) : PORTS.slice(0, 1 + random(3)),
-      look: !isData && random(5) === 0 ? String(random(100)) : null,
-      foot: `${random(9000)} rows`,
+      look: !isData && random(5) === 0 ? { value: String(random(100)) } : null,
+      foot: { mark: "✓", tone: "light", text: `${random(9000)} rows` },
     };
     const { width, height } = sizeOf(card);
     places.set(name, { x, y });

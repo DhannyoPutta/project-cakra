@@ -234,12 +234,17 @@ export function Canvas({ cards, wires, places, onPlace, chosen, onChoose }: Prop
     window.addEventListener("keydown", cancel, true);
   };
 
+  /** Larger or smaller around the middle, or back to the real size. */
+  const zoomBy = (factor: number | null) => {
+    const { width, height } = sizeOfFrame();
+    const middle = { x: width / 2, y: height / 2 };
+    setView((view) => zoomed(view, factor ?? 1 / view.zoom, middle));
+  };
+
   const press = (event: Pressed) => {
     setUsesPointer(false);
     // Ctrl and plus belongs to the browser.
     if (event.ctrlKey || event.metaKey || event.altKey) return;
-    const { width, height } = sizeOfFrame();
-    const middle = { x: width / 2, y: height / 2 };
     const direction = ARROWS[event.key];
     const name = nameAt(event.target);
     const box = name === null ? undefined : boxes.get(name);
@@ -247,17 +252,17 @@ export function Canvas({ cards, wires, places, onPlace, chosen, onChoose }: Prop
       const at = step(box, direction, event.shiftKey ? FAR : 1, othersOf(name));
       onPlace(name, at);
       say(whereTo(name, at));
-      setView((view) => revealing(view, { ...box, ...at }, { width, height }));
+      setView((view) => revealing(view, { ...box, ...at }, sizeOfFrame()));
     } else if (direction) {
       const x = { left: PER_KEY, right: -PER_KEY, up: 0, down: 0 }[direction];
       const y = { left: 0, right: 0, up: PER_KEY, down: -PER_KEY }[direction];
       setView((view) => moved(view, { x, y }));
     } else if (event.key === "+" || event.key === "=") {
-      setView((view) => zoomed(view, ZOOM_PER_KEY, middle));
+      zoomBy(ZOOM_PER_KEY);
     } else if (event.key === "-") {
-      setView((view) => zoomed(view, 1 / ZOOM_PER_KEY, middle));
+      zoomBy(1 / ZOOM_PER_KEY);
     } else if (event.key === "0") {
-      setView((view) => zoomed(view, 1 / view.zoom, middle));
+      zoomBy(null);
     } else if (event.key === "f" || event.key === "F") {
       seeAll();
     } else {
@@ -374,6 +379,12 @@ export function Canvas({ cards, wires, places, onPlace, chosen, onChoose }: Prop
         // Or the browser takes the focus away again, or scrolls with the middle button.
         onMouseDown={(event) => event.preventDefault()}
       />
+      <div className="corner">
+        <button type="button" aria-label="Smaller" onClick={() => zoomBy(1 / ZOOM_PER_KEY)}>−</button>
+        <button type="button" onClick={() => zoomBy(null)}>100%</button>
+        <button type="button" aria-label="Larger" onClick={() => zoomBy(ZOOM_PER_KEY)}>+</button>
+        <button type="button" onClick={seeAll}>See all</button>
+      </div>
       <p className="unseen" role="status">
         {said}
       </p>
