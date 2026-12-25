@@ -2,7 +2,7 @@
 //! keeps, and how many different values something has.
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -10,16 +10,19 @@ use duckdb::Connection;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::letters;
-use super::look::{Looked, Stat};
+use super::look::Stat;
+use super::sample::{self, Sample, Tried};
 use super::texts::{self, Look, Written, either, together, written};
 use super::worker::quote;
 
 /// Which part of the rows a filter keeps if nothing is known about it. DuckDB
 /// takes the same.
-const SOME: f64 = 0.2;
+pub(super) const SOME: f64 = 0.2;
 /// The same for `<` and `>`.
 const THIRD: f64 = 1.0 / 3.0;
+
+/// So many rows that got through a filter are no chance.
+const ENOUGH: f64 = 10.0;
 
 const DAY: f64 = 86_400.0;
 
@@ -28,15 +31,12 @@ pub(super) const SOME_NOISE: f64 = 0.5;
 /// How random a number looks as a text, and how a date does.
 const DIGITS: f64 = 0.8;
 const DATES: f64 = 0.2;
+/// Blanks are quicker to write than other letters, by this much.
+const BLANK: f64 = 0.5;
+/// A name in a JSON text, with the signs around it.
+const JSON_NAME: f64 = 10.0;
 /// What comes again and again within a text looks so many times less random.
 const AGAIN: f64 = 3.0;
-/// So many values of a table are enough to see what an expression makes of them, and so much
-/// of each.
-const TRIED: usize = 300;
-const LETTERS: usize = 100;
-/// More expressions than this in one query are not tried, because each takes a moment.
-const MOST_TRIED: usize = 100;
-
 /// One column of what comes out of an operation.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Field {
@@ -47,18 +47,37 @@ pub(super) struct Field {
     pub is_new: bool,
     /// Whether it is a text for sure.
     pub is_text: bool,
+    /// It came out of a join, so other columns can come before those of its table.
+    pub is_joined: bool,
+    /// It counts the rows of each group, and these are the places of what they have in
+    /// common.
+    pub counts: Option<Vec<usize>>,
+    /// The sets of columns of which no two rows have the same, and that it is in.
+    pub once: Vec<Once>,
+}
+
+/// One column of such a set.
+#[derive(Debug, Clone)]
+pub(super) struct Once {
+    pub set: usize,
+    pub member: usize,
+    /// How many columns the set has.
+    pub of: usize,
 }
 
 /// Turns the texts of a plan into trees, with DuckDB's own parser.
 pub(super) struct Words<'a> {
     duckdb: &'a Connection,
-    /// Has some of the texts that filters are about.
-    looked: Option<&'a Connection>,
+    /// Has some rows of the files to try things on.
+    pub looked: Option<&'a Connection>,
     /// What the names after `AS` stand for. The plan shows only the names.
     named: HashMap<String, Rc<Value>>,
+    /// The names of its tables, in small letters.
+    tables: HashSet<String>,
     known: RefCell<HashMap<String, Option<Rc<Value>>>>,
-    /// What came out of expressions that were tried.
-    tried: RefCell<HashMap<String, Option<Look>>>,
+    pub tried: Tried,
+    /// The longest `generate_series` of the query, if all have fixed ends. The plan says 1.
+    pub series: Option<f64>,
 }
 
 /// What DuckDB's parser makes of a query. Nothing of it runs.
@@ -79,9 +98,14 @@ pub(super) fn tree(duckdb: &Connection, sql: &str) -> Option<Value> {
 impl<'a> Words<'a> {
     pub fn new(duckdb: &'a Connection, sql: &str) -> Self {
         let mut named = HashMap::new();
+        let mut series = Vec::new();
+        let mut tables = HashSet::new();
         if let Some(mut tree) = tree(duckdb, sql) {
             find_names(&mut tree, &mut named);
+            find_series(duckdb, &tree, &mut series);
+            find_tables(&tree, &mut tables);
         }
+        let series: Option<Vec<f64>> = series.into_iter().collect();
         Self {
             duckdb,
             looked: None,
@@ -89,12 +113,14 @@ impl<'a> Words<'a> {
                 .into_iter()
                 .map(|(name, tree)| (name, Rc::new(tree)))
                 .collect(),
+            tables,
             known: RefCell::default(),
-            tried: RefCell::default(),
+            tried: Tried::default(),
+            series: series.and_then(|all| all.into_iter().reduce(f64::max)),
         }
     }
 
-    /// The same, with the DuckDB that has texts to try filters on.
+    /// The same, with the DuckDB that has rows to try expressions on.
     pub fn with(self, looked: &'a Connection) -> Self {
         Self {
             looked: Some(looked),
@@ -116,6 +142,15 @@ impl<'a> Words<'a> {
         found
     }
 
+    /// The expression behind a name that was given to one. `None` if it is a column.
+    pub fn stands_for(&self, tree: &Value) -> Option<Rc<Value>> {
+        let [name] = parts(tree)[..] else {
+            return None;
+        };
+        let named = self.named.get(name).filter(|tree| !tree.is_null());
+        named.cloned()
+    }
+
     /// Seconds, for the text of a date or a time.
     fn seconds(&self, text: &str, kind: &str) -> Option<f64> {
         let sql = format!("SELECT epoch(TRY_CAST({} AS {kind}))::DOUBLE", quote(text));
@@ -123,7 +158,69 @@ impl<'a> Words<'a> {
     }
 }
 
-/// Collects every `… AS name`. If a name is there twice, it says nothing.
+fn find_tables(value: &Value, found: &mut HashSet<String>) {
+    match value {
+        Value::Array(items) => items.iter().for_each(|item| find_tables(item, found)),
+        Value::Object(object) => {
+            object.values().for_each(|part| find_tables(part, found));
+            if matches!(value["type"].as_str(), Some("BASE_TABLE" | "SUBQUERY")) {
+                let names = [&value["table_name"], &value["alias"]];
+                let names = names.into_iter().filter_map(Value::as_str);
+                found.extend(names.map(str::to_lowercase));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// How many values each `generate_series(from, to, step)` of days or times gives.
+fn find_series(duckdb: &Connection, value: &Value, found: &mut Vec<Option<f64>>) {
+    match value {
+        Value::Array(items) => items
+            .iter()
+            .for_each(|item| find_series(duckdb, item, found)),
+        Value::Object(object) => {
+            object
+                .values()
+                .for_each(|part| find_series(duckdb, part, found));
+            if value["function_name"] == "generate_series" {
+                let given = arguments(value).into_iter().map(sample::constant);
+                let given: Option<Vec<String>> = given.collect();
+                let count = given.filter(|given| given.len() == 3).and_then(|given| {
+                    let sql = format!(
+                        "SELECT TRY((epoch({}::TIMESTAMP) - epoch({}::TIMESTAMP)) / epoch({}))::DOUBLE",
+                        given[1], given[0], given[2]
+                    );
+                    let steps: Option<f64> = duckdb.query_row(&sql, [], |row| row.get(0)).ok()?;
+                    steps.filter(|steps| steps.is_finite())
+                });
+                found.push(count.map(|steps| steps.floor().max(0.0) + 1.0));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Whether two trees are the same but for their place in the query.
+fn is_same(one: &Value, other: &Value) -> bool {
+    match (one, other) {
+        (Value::Array(one), Value::Array(other)) => {
+            let mut both = one.iter().zip(other);
+            one.len() == other.len() && both.all(|(one, other)| is_same(one, other))
+        }
+        (Value::Object(one), Value::Object(other)) => {
+            let mut parts = one.iter();
+            one.len() == other.len()
+                && parts.all(|(name, part)| {
+                    let other = other.get(name);
+                    name == "query_location" || other.is_some_and(|other| is_same(part, other))
+                })
+        }
+        _ => one == other,
+    }
+}
+
+/// Collects every `… AS name`. If a name is there for two things, it says nothing.
 fn find_names(value: &mut Value, named: &mut HashMap<String, Value>) {
     match value {
         Value::Array(items) => items.iter_mut().for_each(|item| find_names(item, named)),
@@ -138,8 +235,11 @@ fn find_names(value: &mut Value, named: &mut HashMap<String, Value>) {
                 return;
             }
             let alias = alias.clone();
-            let is_known = named.contains_key(&alias);
-            let tree = if is_known { Value::Null } else { value.clone() };
+            let is_other = |known: &Value| !is_same(known, value);
+            let tree = match named.get(&alias).is_some_and(is_other) {
+                true => Value::Null,
+                false => value.clone(),
+            };
             named.insert(alias, tree);
         }
         _ => {}
@@ -154,7 +254,15 @@ fn places_as_names(text: &str) -> String {
     let mut quote = None;
     let mut rest = text;
     while let Some(next) = rest.chars().next() {
+        let is_part = |byte: &u8| byte.is_ascii_digit() || *byte == b'.';
         let digits = match (next, quote) {
+            ('#', None) if rest[1..].starts_with('[') => {
+                let inside = rest[2..].bytes().take_while(is_part).count();
+                match rest[2 + inside..].starts_with(']') {
+                    true => inside + 2,
+                    false => 0,
+                }
+            }
             ('#', None) => rest[1..].bytes().take_while(u8::is_ascii_digit).count(),
             _ => 0,
         };
@@ -175,8 +283,14 @@ fn places_as_names(text: &str) -> String {
     result
 }
 
-/// Finds a column by its name, or by its place such as `#1`.
+/// Finds a column by its name, or by its place such as `#1`. DuckDB also writes `#[7.1]`,
+/// the second column of its table number 7.
 pub(super) fn find(fields: &[Field], name: &str) -> Option<usize> {
+    if let Some(inside) = name.strip_prefix("#[").and_then(|it| it.strip_suffix(']')) {
+        let place: usize = inside.split_once('.')?.1.parse().ok()?;
+        let is_one = !fields.iter().any(|field| field.is_joined);
+        return (is_one && place < fields.len()).then_some(place);
+    }
     if let Some(place) = name.strip_prefix('#')
         && let Ok(place) = place.parse::<usize>()
     {
@@ -206,6 +320,23 @@ pub(super) fn column(fields: &[Field], tree: &Value) -> Option<usize> {
     whole.or_else(|| parts.iter().find_map(|part| find(fields, part)))
 }
 
+/// The same, but only if there is no doubt that it is all of this column. After a join, both
+/// sides can have one with the same name.
+pub(super) fn column_exactly(fields: &[Field], tree: &Value) -> Option<usize> {
+    let place = column(fields, tree)?;
+    let parts = parts(tree);
+    let last = parts.last()?;
+    if last.starts_with('#') {
+        return Some(place);
+    }
+    let name = &fields[place].name;
+    let same = fields
+        .iter()
+        .filter(|it| it.name.eq_ignore_ascii_case(name));
+    let is_whole = name.eq_ignore_ascii_case(last) || name.eq_ignore_ascii_case(&parts.join("."));
+    (is_whole && same.count() == 1).then_some(place)
+}
+
 /// Every column that an expression uses.
 pub(super) fn uses(tree: &Value, tell: &mut dyn FnMut(&[&str])) {
     match tree {
@@ -225,11 +356,11 @@ pub(super) fn arguments(tree: &Value) -> Vec<&Value> {
     })
 }
 
-fn children(tree: &Value) -> &[Value] {
+pub(super) fn children(tree: &Value) -> &[Value] {
     tree["children"].as_array().map_or(&[], Vec::as_slice)
 }
 
-fn text(tree: &Value) -> Option<&str> {
+pub(super) fn text(tree: &Value) -> Option<&str> {
     match &tree["class"] {
         class if class == "CONSTANT" => tree["literal"]["text"].as_str(),
         class if class == "CAST" => text(&tree["child"]),
@@ -292,6 +423,10 @@ pub(super) fn thin(fields: &[Field], rows: f64, kept: f64) -> Vec<Field> {
     let mut fields = fields.to_vec();
     for field in &mut fields {
         field.stat.distinct = field.stat.distinct.map(|all| left(all, rows, kept));
+        // All rows with the most common value can be among those that stay.
+        let rarer = rows / kept.max(1.0);
+        let common = &mut field.stat.common;
+        *common = common.map(|part| (part * rarer.max(1.0)).min(1.0));
     }
     fields
 }
@@ -314,10 +449,25 @@ pub(super) type Bounds = HashMap<usize, (f64, f64)>;
 pub(super) struct Kept {
     /// Which part of the rows it keeps.
     pub part: f64,
+    /// It keeps no more than this, as far as the data tells.
+    pub most: f64,
+    /// Whether it can keep far fewer, or none at all.
+    pub can_be_none: bool,
     /// What it says about the values of columns.
     pub bounds: Bounds,
     /// How many values it names, for columns.
     picked: HashMap<usize, f64>,
+    /// The rows that are left of a sample.
+    left: Option<(Arc<str>, Option<Sample>)>,
+    /// One in how many rows is left by those filters that were not tried.
+    loose: f64,
+}
+
+/// A part of the rows, and whether that comes from the data.
+#[derive(Clone, Copy)]
+struct Share {
+    part: f64,
+    is_sure: bool,
 }
 
 pub(super) struct Guess<'a> {
@@ -326,292 +476,123 @@ pub(super) struct Guess<'a> {
     pub rows: f64,
 }
 
-impl Words<'_> {
-    /// Which part of all pairs have the same value in two columns, by counting
-    /// how often the ones that were looked at meet. `None` if they cannot tell.
-    pub fn meet(&self, one: &Stat, other: &Stat) -> Option<f64> {
-        /// With fewer, it is chance.
-        const ENOUGH: f64 = 30.0;
-        if one.is_even || other.is_even {
-            return None;
-        }
-        let (left, right) = (one.looked.as_ref()?, other.looked.as_ref()?);
-        if !left.is_spread && !right.is_spread {
-            return None;
-        }
-        let count = |looked: &Looked| {
-            let Looked { table, column, .. } = looked;
-            format!("SELECT {column} AS v, count(*)::DOUBLE AS n FROM {table} GROUP BY ALL")
-        };
-        let sql = format!(
-            "WITH a AS ({}), b AS ({})
-             SELECT (SELECT coalesce(sum(a.n * b.n), 0) FROM a JOIN b ON a.v = b.v),
-                    (SELECT sum(n) FROM a) * (SELECT sum(n) FROM b)",
-            count(left),
-            count(right)
-        );
-        let answer = self
-            .looked?
-            .query_row(&sql, [], |row| Ok((row.get(0)?, row.get(1)?)));
-        let (met, all): (f64, f64) = answer.ok()?;
-        (met >= ENOUGH).then(|| met / all)
-    }
-}
-
-/// Functions that a filter on texts can be made of. They are quick and only give
-/// an answer.
-const TEXT_FUNCTIONS: &[&str] = &[
-    "lower",
-    "upper",
-    "trim",
-    "length",
-    "strlen",
-    "contains",
-    "prefix",
-    "suffix",
-    "starts_with",
-    "ends_with",
-    "regexp_matches",
-];
-const TEXT_SIGNS: &[&str] = &["~~", "!~~", "~~*", "!~~*", "^@"];
-
-/// More functions that some values can be given to, to see how long the answers are.
-const MORE_FUNCTIONS: &[&str] = &[
-    "left",
-    "right",
-    "substr",
-    "substring",
-    "array_extract",
-    "array_slice",
-    "split_part",
-    "regexp_extract",
-    "json_extract",
-    "json_extract_string",
-    "json_value",
-    "concat",
-    "concat_ws",
-    "nullif",
-    "ifnull",
-    "md5",
-    "sha1",
-    "sha256",
-];
-const MORE_SIGNS: &[&str] = &["->", "->>", "||", "+", "-", "*", "%"];
-/// They can make a text many times as long, so one of them is enough, with a short text.
-const LONGER: &[&str] = &["replace", "regexp_replace"];
-const SHORT: usize = 100;
-
-/// Writes an expression again that is safe to try on a few values.
-struct Writer<'a> {
-    fields: &'a [Field],
-    /// Where those values are from, and the tables with them.
-    origin: Option<&'a str>,
-    tables: BTreeSet<&'a str>,
-    column: Option<usize>,
-    /// Filters are about a single column. Otherwise there can be several.
-    is_filter: bool,
-    is_longer: bool,
-}
-
-impl Writer<'_> {
-    fn all(&mut self, trees: Vec<&Value>) -> Option<Vec<String>> {
-        trees.into_iter().map(|tree| self.write(tree)).collect()
-    }
-
-    fn write(&mut self, tree: &Value) -> Option<String> {
-        let kind = tree["type"].as_str()?;
-        match tree["class"].as_str()? {
-            "COLUMN_REF" => {
-                let found = column(self.fields, tree)?;
-                if self.is_filter && self.column.is_some_and(|other| other != found) {
-                    return None;
-                }
-                let looked = self.fields[found].stat.looked.as_ref()?;
-                if self.origin.is_some_and(|other| other != looked.origin) {
-                    return None;
-                }
-                (self.column, self.origin) = (Some(found), Some(looked.origin.as_str()));
-                self.tables.insert(&looked.table);
-                Some(looked.column.clone())
-            }
-            "CONSTANT" => {
-                let text = tree["literal"]["text"].as_str()?;
-                match tree["literal"]["kind"].as_str()? {
-                    "STRING" => Some(quote(text)),
-                    "NULL_LITERAL" if !self.is_filter => Some("NULL".to_owned()),
-                    _ => text.parse::<f64>().ok().map(|number| number.to_string()),
-                }
-            }
-            "CAST" => {
-                let kind = tree["type_expr"]["type_name"].as_str()?;
-                let is_plain = ["VARCHAR", "BIGINT", "INTEGER"].contains(&kind);
-                is_plain.then(|| self.write(&tree["child"]))?
-            }
-            "COMPARISON" => {
-                let sign = match kind {
-                    "COMPARE_EQUAL" => "=",
-                    "COMPARE_NOTEQUAL" => "<>",
-                    "COMPARE_LESSTHAN" => "<",
-                    "COMPARE_GREATERTHAN" => ">",
-                    "COMPARE_LESSTHANOREQUALTO" => "<=",
-                    "COMPARE_GREATERTHANOREQUALTO" => ">=",
-                    _ => return None,
-                };
-                let sides = self.all(vec![&tree["left"], &tree["right"]])?;
-                Some(format!("({} {sign} {})", sides[0], sides[1]))
-            }
-            "CONJUNCTION" if !self.is_filter => {
-                let sign = match kind {
-                    "CONJUNCTION_AND" => " AND ",
-                    _ => " OR ",
-                };
-                let sides = self.all(children(tree).iter().collect())?;
-                Some(format!("({})", sides.join(sign)))
-            }
-            "CASE" if !self.is_filter => {
-                let mut text = "CASE".to_owned();
-                for check in tree["case_checks"].as_array()? {
-                    let both = self.all(vec![&check["when_expr"], &check["then_expr"]])?;
-                    text += &format!(" WHEN {} THEN {}", both[0], both[1]);
-                }
-                let last = self.all(vec![&tree["else_expr"]])?;
-                Some(format!("({text} ELSE {} END)", last[0]))
-            }
-            "OPERATOR" if kind == "OPERATOR_COALESCE" && !self.is_filter => {
-                let given = self.all(children(tree).iter().collect())?;
-                Some(format!("coalesce({})", given.join(", ")))
-            }
-            "OPERATOR" if ["ARRAY_EXTRACT", "ARRAY_SLICE"].contains(&kind) && !self.is_filter => {
-                let given = self.all(children(tree).iter().collect())?;
-                Some(format!("{}({})", kind.to_lowercase(), given.join(", ")))
-            }
-            "OPERATOR" if kind.contains("IS_NULL") || kind.contains("IS_NOT_NULL") => {
-                let one = self.all(children(tree).iter().collect())?;
-                let not = if kind.contains("NOT") { "NOT " } else { "" };
-                (!self.is_filter).then(|| format!("({} IS {not}NULL)", one[0]))
-            }
-            "OPERATOR" if kind == "COMPARE_IN" => {
-                let (one, values) = children(tree).split_first()?;
-                let one = self.all(vec![one])?;
-                let values = self.all(values.iter().collect())?;
-                Some(format!("({} IN ({}))", one[0], values.join(", ")))
-            }
-            "FUNCTION" => {
-                let name = tree["function_name"].as_str()?;
-                let given = arguments(tree);
-                if LONGER.contains(&name) {
-                    let is_short = given.get(2).and_then(|new| text(new))?.len() <= SHORT;
-                    if self.is_filter || self.is_longer || !is_short {
-                        return None;
-                    }
-                    self.is_longer = true;
-                }
-                let is_more = LONGER.contains(&name) || MORE_FUNCTIONS.contains(&name);
-                let given = self.all(given)?;
-                match &given[..] {
-                    [one, other]
-                        if TEXT_SIGNS.contains(&name)
-                            || !self.is_filter && MORE_SIGNS.contains(&name) =>
-                    {
-                        Some(format!("({one} {name} {other})"))
-                    }
-                    _ if TEXT_FUNCTIONS.contains(&name) => {
-                        Some(format!("{name}({})", given.join(", ")))
-                    }
-                    _ if is_more && !self.is_filter => {
-                        Some(format!("\"{name}\"({})", given.join(", ")))
-                    }
-                    _ => None,
-                }
-            }
-            _ => None,
-        }
-    }
-}
-
 impl Guess<'_> {
-    fn writer(&self, is_filter: bool) -> Writer<'_> {
-        Writer {
-            fields: self.fields,
-            origin: None,
-            tables: BTreeSet::new(),
-            column: None,
-            is_filter,
-            is_longer: false,
-        }
-    }
-
-    /// What an expression makes of some values that were looked at. This says more than any
-    /// rule about `split_part` or `CASE`, which can give a word or everything.
-    fn tried_on_some(&self, tree: &Value) -> Option<Look> {
-        let duckdb = self.words.looked?;
-        let mut writer = self.writer(false);
-        let expression = writer.write(tree)?;
-        let sql = format!(
-            "SELECT avg(coalesce(strlen(v), 0))::DOUBLE,
-                    to_json(list(left(v, {LETTERS})) FILTER (v IS NOT NULL))::VARCHAR
-             FROM (SELECT ({expression})::VARCHAR AS v FROM {all}
-                   WHERE {one}.rowid % ((SELECT count(*) FROM {one}) // {TRIED} + 1) = 0)",
-            all = Vec::from_iter(writer.tables.iter().copied()).join(" POSITIONAL JOIN "),
-            one = writer.tables.first()?
-        );
-        if let Some(known) = self.words.tried.borrow().get(&sql) {
-            return *known;
-        }
-        if self.words.tried.borrow().len() >= MOST_TRIED {
-            return None;
-        }
-        let answer = duckdb.query_row(&sql, [], |row| {
-            Ok((row.get::<_, Option<f64>>(0)?, row.get(1)?))
-        });
-        let look = answer.ok().and_then(|(bytes, texts): (_, Option<String>)| {
-            let texts: Vec<String> = serde_json::from_str(&texts.unwrap_or("[]".into())).ok()?;
-            let noise = letters::noise(texts.iter().map(|text| &text[..]));
-            Some(Look {
-                bytes: Some(bytes?),
-                // Too short to look like anything.
-                noise: noise.or(Some(0.0)),
-                texts: None,
-            })
-        });
-        self.words.tried.borrow_mut().insert(sql, look);
-        look
-    }
-
-    /// Which part of the texts that were looked at gets through a filter. The
-    /// filter is written again from its tree, and anything that is not known to
-    /// be quick and harmless ends this.
-    fn tried(&self, tree: &Value) -> Option<f64> {
-        let duckdb = self.words.looked?;
-        let mut writer = self.writer(true);
-        let filter = writer.write(tree)?;
-        let sql = format!(
-            "SELECT avg(coalesce({filter}, false)::INTEGER), count(*)::DOUBLE FROM {}",
-            writer.tables.first()?
-        );
-        let answer = duckdb.query_row(&sql, [], |row| Ok((row.get(0)?, row.get(1)?)));
-        let (part, rows): (f64, f64) = answer.ok()?;
-        // None of them does not mean none at all.
-        Some(part.max(0.5 / rows.max(1.0)))
-    }
-
     /// What is known about one item of a plan, such as a name, `#1` or an
     /// expression.
     pub fn item(&self, item: &str) -> Field {
         let Some(tree) = self.tree(item) else {
-            let found = find(self.fields, item).map(|place| self.fields[place].clone());
+            let found = find(self.fields, item).map(|place| Field {
+                stat: self.stat_of(place, item.starts_with('#')),
+                is_joined: false,
+                counts: None,
+                once: match self.is_only_one(place) || item.starts_with('#') {
+                    true => self.fields[place].once.clone(),
+                    false => Vec::new(),
+                },
+                ..self.fields[place].clone()
+            });
             return found.unwrap_or_else(|| Field {
                 name: item.to_owned(),
                 is_new: true,
                 ..Field::default()
             });
         };
+        let stat = match self.window(&tree) {
+            Some(place) => self.fields[place].stat.clone(),
+            None => self.expression(&tree),
+        };
         Field {
             name: item.to_owned(),
-            stat: self.stat(&tree, 0),
+            stat,
             is_new: true,
-            is_text: false,
+            ..Field::default()
         }
+    }
+
+    fn is_only_one(&self, place: usize) -> bool {
+        let name = &self.fields[place].name;
+        let mut same = self.fields.iter();
+        same.all(|other| {
+            std::ptr::eq(other, &self.fields[place]) || !other.name.eq_ignore_ascii_case(name)
+        })
+    }
+
+    /// What is known about a column. If a join has several with this name, it can be any of
+    /// them.
+    fn stat_of(&self, place: usize, is_place: bool) -> Stat {
+        let found = &self.fields[place];
+        let is_it = |other: &&Field| other.name.eq_ignore_ascii_case(&found.name);
+        let same: Vec<&Field> = self.fields.iter().filter(is_it).collect();
+        if is_place || same.len() < 2 {
+            return found.stat.clone();
+        }
+        let all = same.iter().map(|field| field.stat.distinct);
+        let known: Option<Vec<f64>> = all.collect();
+        let common = same.iter().map(|field| field.stat.common);
+        let common: Option<Vec<f64>> = common.collect();
+        Stat {
+            distinct: known.map(|all| all.into_iter().fold(1.0, f64::max)),
+            common: common.map(|all| all.into_iter().fold(0.0, f64::max)),
+            sample: None,
+            ..found.stat.clone()
+        }
+    }
+
+    /// The column that a reference means for sure. DuckDB can still show a window by its
+    /// text where the condition already has its new name.
+    pub fn exactly(&self, tree: &Value) -> Option<usize> {
+        if column(self.fields, tree).is_some() {
+            return column_exactly(self.fields, tree);
+        }
+        self.window(&*self.words.stands_for(tree)?)
+    }
+
+    /// The place of a window that has an own name in the query.
+    fn window(&self, named: &Value) -> Option<usize> {
+        let name = named["function_name"].as_str()?;
+        let is_window = named["class"] == "WINDOW";
+        let start = format!("{name}(");
+        let is_it =
+            |field: &Field| field.name.starts_with(&start) && field.name.contains(" OVER (");
+        let mut places = (0..self.fields.len()).filter(|place| is_it(&self.fields[*place]));
+        let place = places.next().filter(|_| is_window)?;
+        places.next().is_none().then_some(place)
+    }
+
+    /// What is known about an expression by rules, with the rows to try it on.
+    pub fn expression(&self, tree: &Value) -> Stat {
+        if column(self.fields, tree).is_none()
+            && let Some(place) = self.exactly(tree)
+        {
+            return self.fields[place].stat.clone();
+        }
+        if let Some(place) = column(self.fields, tree) {
+            return match column_exactly(self.fields, tree) {
+                Some(_) => self.fields[place].stat.clone(),
+                // One of several, or a part of it.
+                None => Stat {
+                    common: None,
+                    sample: None,
+                    ..self.fields[place].stat.clone()
+                },
+            };
+        }
+        let is_single = self.constant(tree).is_some() || text(tree).is_some();
+        Stat {
+            sample: self.sampled(tree),
+            common: is_single.then_some(1.0),
+            ..self.stat(tree, 0)
+        }
+    }
+
+    /// The same after looking at what comes out of it, for some rows.
+    pub fn settled(&self, stat: &Stat) -> Stat {
+        self.words.settled(stat, self.rows)
+    }
+
+    fn sampled(&self, tree: &Value) -> Option<Arc<Sample>> {
+        self.words.looked?;
+        sample::write(self.words, self.fields, tree).map(Arc::new)
     }
 
     /// The expression behind an item. `None` if it is a column that is there.
@@ -628,7 +609,7 @@ impl Guess<'_> {
 
     /// What is known about an expression, and which column it is if it is one.
     pub fn side(&self, tree: &Value) -> (Stat, Option<usize>) {
-        (self.stat(tree, 0), column(self.fields, tree))
+        (self.expression(tree), column(self.fields, tree))
     }
 
     /// The only column that an expression uses, such as `d` in `d + 5`.
@@ -645,7 +626,7 @@ impl Guess<'_> {
             .then_some(first)
     }
 
-    fn stat(&self, tree: &Value, depth: usize) -> Stat {
+    pub fn stat(&self, tree: &Value, depth: usize) -> Stat {
         // Names can stand for each other.
         if depth > 100 {
             return Stat::default();
@@ -661,6 +642,7 @@ impl Guess<'_> {
             return Stat {
                 points: Some(Arc::from([value, value])),
                 empty: Some(0.0),
+                is_whole: is_whole(value),
                 ..of(1.0)
             };
         }
@@ -668,6 +650,11 @@ impl Guess<'_> {
             "COLUMN_REF" => match parts(tree)[..] {
                 [name] => match self.words.named.get(name) {
                     Some(named) => self.stat(named, depth + 1),
+                    // The name of a table means all of it.
+                    None if self.words.tables.contains(&name.to_lowercase()) => {
+                        let looks = self.fields.iter().map(|field| Look::of(&field.stat));
+                        together(&looks.collect::<Vec<_>>()).on(Stat::default())
+                    }
                     None => Stat::default(),
                 },
                 _ => Stat::default(),
@@ -693,6 +680,7 @@ impl Guess<'_> {
                         };
                         look.on(Stat {
                             points: None,
+                            is_whole: false,
                             ..inner
                         })
                     }
@@ -787,8 +775,18 @@ impl Guess<'_> {
                 moved(in_steps(&first, by), |value| (value / by).floor())
             }
             // What is left over of 0.3 is not a whole number.
-            ("%" | "mod", None, Some(by)) if is_whole(by) && first.is_whole() => Stat {
-                distinct: first.distinct.map(|all| all.min(by.abs().max(1.0))),
+            ("%" | "mod", None, Some(by)) if is_whole(by) && first.is_whole => Stat {
+                distinct: first.distinct.map(|all| {
+                    let points = first.points.as_deref().unwrap_or(&[]);
+                    // What is left over of numbers below zero is below zero too.
+                    let signs = if points.first() >= Some(&0.0) {
+                        1.0
+                    } else {
+                        2.0
+                    };
+                    all.min(signs * by.abs().max(1.0))
+                }),
+                is_whole: true,
                 ..Stat::default()
             },
             ("floor" | "ceil" | "ceiling", ..) | ("round", _, None) if arguments.len() == 1 => {
@@ -841,7 +839,7 @@ impl Guess<'_> {
                 let with = |bytes: Option<f64>, noise: Option<f64>| Look {
                     bytes,
                     noise,
-                    texts: None,
+                    ..Look::default()
                 };
                 let look = match written(name) {
                     Written::Code(longer, noise) => {
@@ -862,19 +860,41 @@ impl Guess<'_> {
                         let bytes = like.bytes.unwrap_or(8.0) * times.unwrap_or(1.0).max(0.0);
                         with(Some(bytes), like.noise.map(|noise| noise / AGAIN))
                     }
-                    Written::Filled => {
-                        let length = arguments.get(1).and_then(|one| self.about(one, depth));
-                        let noise = like.noise.map(|noise| noise / AGAIN);
-                        with(length.map(|all| all.max(0.0)).or(like.bytes), noise)
+                    Written::Filled(place, usual) => {
+                        let length = arguments.get(place).and_then(|one| self.about(one, depth));
+                        let noise = like.noise.unwrap_or(0.0) / AGAIN;
+                        with(Some(length.unwrap_or(usual).max(0.0)), Some(noise))
                     }
-                    Written::Together => together(&looks),
+                    Written::Resized => {
+                        let count = arguments.get(1).and_then(|one| self.about(one, depth));
+                        let new = looks.get(2).copied().unwrap_or_default();
+                        new.again(count.unwrap_or(1.0).max(1.0))
+                    }
+                    Written::Counted => {
+                        let ends = arguments.iter().map(|one| self.about(one, depth));
+                        let count = match ends.collect::<Option<Vec<f64>>>().as_deref() {
+                            Some([to]) => *to,
+                            Some([from, to]) => to - from,
+                            Some([from, to, step]) if *step != 0.0 => (to - from) / step,
+                            _ => 1.0,
+                        };
+                        with(Some(8.0 * count.max(1.0)), None)
+                    }
+                    Written::Together => {
+                        let all = together(&looks);
+                        let filled = match name {
+                            "format" | "printf" => text(arguments[0]).and_then(texts::filled),
+                            // With the names of its parts.
+                            "to_json" => Some(JSON_NAME / BLANK * self.names_in(arguments[0])),
+                            _ => None,
+                        };
+                        all.and_blank(BLANK * filled.unwrap_or(0.0))
+                    }
                     Written::Either(from) => {
                         self.tried_or(tree, either(looks.into_iter().skip(from)))
                     }
                     Written::Words => like.words(),
-                    Written::Like if texts::gives_number(self.words.duckdb, name) => {
-                        Look::default()
-                    }
+                    Written::Like if self.is_number(tree) => Look::default(),
                     Written::Like => like,
                 };
                 look.on(self.of_several(&all))
@@ -882,10 +902,35 @@ impl Guess<'_> {
         }
     }
 
+    /// Whether a function gives no text, however long what it gets is.
+    pub fn is_number(&self, tree: &Value) -> bool {
+        let name = tree["function_name"].as_str().unwrap_or_default();
+        texts::gives_number(self.words.duckdb, name)
+    }
+
+    /// How many names a row or struct has.
+    fn names_in(&self, tree: &Value) -> f64 {
+        match (tree["class"].as_str(), column(self.fields, tree)) {
+            (Some("COLUMN_REF"), None) => self.fields.len() as f64,
+            (Some("FUNCTION"), _) => arguments(tree).len() as f64,
+            _ => 0.0,
+        }
+    }
+
     /// What came out of trying it, if it gives a text and that worked.
     fn tried_or(&self, tree: &Value, usual: Look) -> Look {
-        let tried = usual.noise.and_then(|_| self.tried_on_some(tree));
-        tried.unwrap_or(usual)
+        let sample = usual.noise.and_then(|_| self.sampled(tree));
+        let tried = sample.and_then(|sample| self.words.look_of(&sample));
+        let Some(tried) = tried else {
+            return usual;
+        };
+        // If most of a long text is still there, it is still long.
+        let is_as_long = tried.bytes.zip(usual.bytes);
+        let is_as_long = is_as_long.is_some_and(|(now, before)| now > before / 2.0);
+        Look {
+            huge: usual.huge.filter(|_| is_as_long),
+            ..tried
+        }
     }
 
     /// A number that is the same for all rows, or the middle of several.
@@ -956,16 +1001,45 @@ impl Guess<'_> {
     }
 
     /// What several filters keep that all have to be true.
+    ///
+    /// How often they are true together shows on a sample. Without one, only the strictest
+    /// of them counts, because the others can be true for just the same rows. What nobody
+    /// can judge counts once, however many there are.
     pub fn filter<'t>(&self, texts: impl Iterator<Item = &'t str>) -> Kept {
-        let mut kept = Kept {
-            part: 1.0,
-            bounds: HashMap::new(),
-            picked: HashMap::new(),
-        };
+        let mut kept = Kept::all();
+        let mut filters = Vec::new();
+        let mut is_known = true;
         for text in texts {
             match self.words.read(text) {
-                Some(tree) => self.also(&tree, &mut kept),
-                None => kept.part *= SOME,
+                Some(tree) => flatten(&tree, &mut filters),
+                None => is_known = false,
+            }
+        }
+        let written = filters.iter().map(|tree| self.sampled(tree).ok_or(tree));
+        let written: Vec<Result<Arc<Sample>, &Value>> = written.collect();
+        let mut samples: Vec<Sample> = Vec::new();
+        let mut places = vec![None; filters.len()];
+        for (place, sample) in written.iter().enumerate() {
+            let Ok(sample) = sample else { continue };
+            if samples
+                .first()
+                .is_none_or(|it| it.rows_of == sample.rows_of)
+            {
+                places[place] = Some(samples.len());
+                samples.push(Sample::clone(sample));
+            }
+        }
+        let hits = self.words.hits(&samples);
+        let mut shares: Vec<Share> = Vec::new();
+        for (tree, place) in filters.iter().zip(&places) {
+            // How many of the rows it was tried on, if it was.
+            let tried = hits.as_ref().zip(*place);
+            let tried = tried.map(|(hits, place)| (hits.each[place], hits.rows));
+            if let Some(share) = self.also(tree, &mut kept, tried) {
+                shares.push(share);
+                if tried.is_none() {
+                    kept.loose /= share.part.clamp(1e-9, 1.0);
+                }
             }
         }
         for (place, (low, high)) in &kept.bounds {
@@ -973,36 +1047,67 @@ impl Guess<'_> {
                 continue;
             }
             let stat = &self.fields[*place].stat;
-            kept.part *= match &stat.points {
+            shares.push(match &stat.points {
                 Some(points) => {
                     let part = below(points, *high, true) - below(points, *low, false);
-                    // One of the values, at least.
-                    part.max(1.0 / self.rows.max(1.0))
+                    Share {
+                        // One of the values, at least.
+                        part: part.max(1.0 / self.rows.max(1.0)),
+                        is_sure: stat.common.is_some(),
+                    }
                 }
-                None if low.is_finite() && high.is_finite() => THIRD * THIRD,
-                None => THIRD,
-            };
+                None => Share {
+                    part: match low.is_finite() && high.is_finite() {
+                        true => THIRD * THIRD,
+                        false => THIRD,
+                    },
+                    is_sure: false,
+                },
+            });
         }
+
+        let sure = || shares.iter().filter(|share| share.is_sure);
+        let strictest = sure().map(|share| share.part).fold(1.0, f64::min);
+        let product: f64 = sure().map(|share| share.part).product();
+        let is_all_tried = is_known && places.iter().all(Option::is_some);
+        let together = match &hits {
+            _ if sure().count() < 2 => strictest,
+            Some(hits) if hits.all >= ENOUGH || samples.iter().all(|it| it.is_spread) => {
+                let found = f64::max(hits.all, 1.0) / hits.rows;
+                let is_enough = is_all_tried && hits.all >= ENOUGH;
+                match is_enough && samples.iter().all(|it| it.is_spread) {
+                    true => found,
+                    false => product.max(found.min(strictest)),
+                }
+            }
+            _ => strictest,
+        };
+        let unsure = || shares.iter().filter(|share| !share.is_sure);
+        let guessed = unsure().map(|share| share.part).fold(1.0, f64::min);
+        let is_unsure = !is_known || unsure().next().is_some();
+        kept.most = together;
+        kept.part = together * if is_known { guessed } else { guessed.min(SOME) };
+        kept.can_be_none = is_unsure || hits.as_ref().is_some_and(|hits| hits.all < 1.0);
+        kept.left = samples.first().map(|sample| {
+            let left = hits.filter(|hits| hits.all >= 1.0).map(|hits| hits.kept);
+            (Arc::clone(&sample.rows_of), left)
+        });
         kept
     }
 
-    /// Adds one more filter.
-    fn also(&self, tree: &Value, kept: &mut Kept) {
+    /// Adds one more filter. Gives how much it keeps, unless it is about a column that others
+    /// can be about too. `tried` says for how many of so many rows it was true.
+    fn also(&self, tree: &Value, kept: &mut Kept, tried: Option<(f64, f64)>) -> Option<Share> {
         let kind = tree["type"].as_str().unwrap_or_default();
+        let seen = tried.map(|(hits, rows)| hits.max(0.5) / rows.max(1.0));
         match kind {
-            "CONJUNCTION_AND" => {
-                for child in children(tree) {
-                    self.also(child, kept);
-                }
-                return;
-            }
             "COMPARE_BETWEEN" => {
                 let (low, high) = (self.constant(&tree["lower"]), self.constant(&tree["upper"]));
                 if let (Some(place), Some(low), Some(high)) =
                     (column(self.fields, &tree["input"]), low, high)
                 {
                     kept.within(place, low, high);
-                    return;
+                    return None;
                 }
             }
             "COMPARE_IN" => {
@@ -1014,9 +1119,8 @@ impl Guess<'_> {
                         Some(numbers) => numbers.iter().map(|n| self.equal(place, Some(*n))).sum(),
                         None => values.len() as f64 * self.equal(place, None),
                     };
-                    let part = self.tried(tree).unwrap_or(part);
-                    kept.pick(place, values.len() as f64, part, numbers.as_deref());
-                    return;
+                    let is_new = kept.pick(place, values.len() as f64, numbers.as_deref());
+                    return is_new.then(|| self.share_of(place, part, tried));
                 }
             }
             _ if kind.starts_with("COMPARE_") => {
@@ -1033,10 +1137,10 @@ impl Guess<'_> {
                     let value = self.constant(value);
                     if kind == "COMPARE_EQUAL" {
                         let numbers = value.map(|value| [value]);
-                        let usual = || self.equal(place, value);
-                        let part = self.tried(tree).unwrap_or_else(usual);
-                        kept.pick(place, 1.0, part, numbers.as_ref().map(<[f64; 1]>::as_slice));
-                        return;
+                        let part = self.equal(place, value);
+                        let numbers = numbers.as_ref().map(<[f64; 1]>::as_slice);
+                        let is_new = kept.pick(place, 1.0, numbers);
+                        return is_new.then(|| self.share_of(place, part, tried));
                     }
                     if let Some(value) = value {
                         let is_less = kind.starts_with("COMPARE_LESS");
@@ -1045,14 +1149,38 @@ impl Guess<'_> {
                                 true => kept.within(place, f64::NEG_INFINITY, value),
                                 false => kept.within(place, value, f64::INFINITY),
                             }
-                            return;
+                            return None;
                         }
                     }
                 }
             }
             _ => {}
         }
-        kept.part *= self.part(tree);
+        Some(match seen {
+            Some(part) => Share {
+                part,
+                is_sure: true,
+            },
+            // A rule about something that nobody looked at.
+            None => Share {
+                part: self.part(tree).clamp(SOME, 1.0),
+                is_sure: false,
+            },
+        })
+    }
+
+    /// How much of a column has one of some values. The sample knows more about common ones.
+    fn share_of(&self, place: usize, part: f64, tried: Option<(f64, f64)>) -> Share {
+        let stat = &self.fields[place].stat;
+        Share {
+            part: match tried {
+                Some((hits, rows)) if hits >= ENOUGH => hits / rows,
+                // It can be missing among them by chance.
+                Some((hits, rows)) => part.max(hits / rows.max(1.0)).min(1.0),
+                None => part,
+            },
+            is_sure: stat.common.is_some(),
+        }
     }
 
     /// Whether the plan needs no row to know it.
@@ -1084,20 +1212,13 @@ impl Guess<'_> {
     fn part(&self, tree: &Value) -> f64 {
         let kind = tree["type"].as_str().unwrap_or_default();
         let alone = |tree: &Value| {
-            let mut kept = Kept {
-                part: 1.0,
-                bounds: HashMap::new(),
-                picked: HashMap::new(),
-            };
-            self.also(tree, &mut kept);
-            self.close(kept)
+            let mut kept = Kept::all();
+            let share = self.also(tree, &mut kept, None);
+            share.map_or(1.0, |share| share.part) * self.close(&kept)
         };
         let empty = |tree: &Value| self.stat(tree, 0).empty.unwrap_or(SOME);
-        if let Some(part) = self.tried(tree) {
-            return part;
-        }
         match kind {
-            "CONJUNCTION_AND" => alone(tree),
+            "CONJUNCTION_AND" => children(tree).iter().map(alone).fold(1.0, f64::min),
             "CONJUNCTION_OR" => {
                 let parts = children(tree).iter().map(alone);
                 1.0 - parts.map(|part| 1.0 - part).product::<f64>()
@@ -1139,7 +1260,7 @@ impl Guess<'_> {
     }
 
     /// The part that is kept, with what is asked of single columns.
-    fn close(&self, kept: Kept) -> f64 {
+    fn close(&self, kept: &Kept) -> f64 {
         let bounds = kept.bounds.iter();
         let open = bounds.filter(|(place, _)| !kept.picked.contains_key(place));
         let parts = open.map(
@@ -1148,7 +1269,7 @@ impl Guess<'_> {
                 None => THIRD,
             },
         );
-        (kept.part * parts.product::<f64>()).clamp(0.0, 1.0)
+        parts.product::<f64>().clamp(0.0, 1.0)
     }
 
     /// The columns behind a filter.
@@ -1174,28 +1295,93 @@ impl Guess<'_> {
         for (place, values) in &kept.picked {
             let stat = &mut fields[*place].stat;
             stat.distinct = Some(stat.distinct.map_or(*values, |all| all.min(*values)));
+            if *values <= 1.0 {
+                stat.common = Some(1.0);
+            }
         }
+        // Whatever is tried later is tried on the rows that are left.
+        if let Some((from, left)) = &kept.left {
+            for field in &mut fields {
+                let sample = field.stat.sample.as_deref();
+                let Some(sample) = sample.filter(|it| it.rows_of == *from) else {
+                    continue;
+                };
+                let left = left.as_ref().and_then(|left| sample.after(left));
+                field.stat.sample = left.map(Arc::new);
+            }
+        }
+        if kept.loose > 1.0 {
+            for field in &mut fields {
+                let sample = field.stat.sample.as_ref();
+                field.stat.sample = sample.map(|it| Arc::new(it.loosely(kept.loose)));
+            }
+        }
+        self.after_counting(kept, &mut fields, rows);
         fields
     }
 }
 
+impl Guess<'_> {
+    /// `row_number() OVER (PARTITION BY a) = 1` leaves each `a` once.
+    fn after_counting(&self, kept: &Kept, fields: &mut [Field], rows: f64) {
+        for (place, (_, high)) in &kept.bounds {
+            let Some(keys) = &self.fields[*place].counts else {
+                continue;
+            };
+            if !(1.0..=1e3).contains(high) {
+                continue;
+            }
+            let stats: Vec<Stat> = keys.iter().map(|key| fields[*key].stat.clone()).collect();
+            for (key, sample) in keys.iter().zip(sample::grouped(&stats)) {
+                let stat = &mut fields[*key].stat;
+                stat.sample = sample.map(|it| match *high > 1.0 {
+                    true => Arc::new(it.loosely(*high)),
+                    false => it,
+                });
+                if keys.len() == 1 {
+                    stat.common = Some((high / rows.max(1.0) * high).min(1.0));
+                }
+            }
+        }
+    }
+}
+
+/// `a AND b AND c` as three filters.
+fn flatten(tree: &Value, all: &mut Vec<Value>) {
+    match tree["type"] == "CONJUNCTION_AND" {
+        true => children(tree).iter().for_each(|one| flatten(one, all)),
+        false => all.push(tree.clone()),
+    }
+}
+
 impl Kept {
+    fn all() -> Self {
+        Self {
+            part: 1.0,
+            most: 1.0,
+            can_be_none: false,
+            bounds: HashMap::new(),
+            picked: HashMap::new(),
+            left: None,
+            loose: 1.0,
+        }
+    }
+
     fn within(&mut self, place: usize, low: f64, high: f64) {
         let old = self.bounds.get(&place).copied();
         let (from, to) = old.unwrap_or((f64::NEG_INFINITY, f64::INFINITY));
         self.bounds.insert(place, (from.max(low), to.min(high)));
     }
 
-    /// Only these values stay.
-    fn pick(&mut self, place: usize, values: f64, part: f64, numbers: Option<&[f64]>) {
-        if self.picked.insert(place, values).is_none() {
-            self.part *= part.min(1.0);
-        }
+    /// Only these values stay. Gives whether it is the first filter that says so.
+    fn pick(&mut self, place: usize, values: f64, numbers: Option<&[f64]>) -> bool {
+        let is_new = self.picked.insert(place, values).is_none();
         if let Some(numbers) = numbers {
             let low = numbers.iter().copied().fold(f64::INFINITY, f64::min);
             let high = numbers.iter().copied().fold(f64::NEG_INFINITY, f64::max);
             self.within(place, low, high);
         }
+        is_new
     }
 }
 
@@ -1285,6 +1471,8 @@ fn in_steps(stat: &Stat, step: f64) -> Stat {
     Stat {
         distinct,
         looked: None,
+        // Several values become one.
+        common: None,
         ..stat.clone()
     }
 }
@@ -1299,14 +1487,6 @@ fn moved(stat: Stat, change: impl Fn(f64) -> f64) -> Stat {
         // Those are the values from before.
         looked: None,
         ..stat
-    }
-}
-
-impl Stat {
-    /// Whether nothing speaks against whole numbers.
-    fn is_whole(&self) -> bool {
-        let mut points = self.points.as_deref().unwrap_or_default().iter();
-        points.all(|point| is_whole(*point))
     }
 }
 
@@ -1328,10 +1508,11 @@ mod tests {
                 distinct: Some(distinct),
                 points,
                 empty: Some(empty),
+                common: Some(1.0 / distinct),
+                is_whole: name == "n",
                 ..Stat::default()
             },
-            is_new: false,
-            is_text: false,
+            ..Field::default()
         };
         let year = 1_735_689_600.0;
         let whole = (0..=32).map(|step| (999.0 * f64::from(step) / 32.0).round());
@@ -1383,7 +1564,14 @@ mod tests {
                 "d < (CAST('2025-01-01' AS DATE) + '3 months'::INTERVAL)",
                 0.25,
             ),
-            ("hour(d) = 5", 0.042),
+            // Nobody looked at what comes out, so this counts as little as any guess.
+            ("hour(d) = 5", SOME),
+            (
+                "(hash(n) > 5) AND (hash(d) > 5) AND (hash(kind) > 5)",
+                THIRD,
+            ),
+            // They can be true for the same rows.
+            ("(n < 100) AND (d < '2025-02-06'::DATE)", 0.1),
         ] {
             let kept = guess.filter([filter].into_iter());
             assert!(close(kept.part, right), "{filter}: {}", kept.part);

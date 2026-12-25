@@ -8,14 +8,15 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, PoisonError, mpsc};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 use duckdb::Connection;
 use serde::Deserialize;
 
+use super::cost;
 use super::kind;
 use super::letters;
+use super::sample::{self, Sample};
 use super::texts;
 use super::worker::{self, Sources, name, no_pattern, quote};
 use crate::complexity::Basis;
@@ -30,6 +31,11 @@ const PIECES: u64 = 32;
 const PIECE_BYTES: u64 = 64 * 1024;
 /// The size of one piece of any other data. Fewer rows if they are large.
 const PIECE_ROWS: u64 = 2048;
+/// How much to keep of the values that were looked at, to try expressions on them, and at
+/// least so many rows. All files together have to fit into the memory of this DuckDB, or
+/// what is known would depend on which comes last.
+const KEPT: f64 = 8e6;
+const KEPT_ROWS: f64 = 8_192.0;
 /// Each part of a Parquet file that is looked into has to be fetched, so not
 /// all of them are.
 const PARTS: u64 = 8;
@@ -56,6 +62,11 @@ const STEPS: usize = 32;
 pub(super) struct Stat {
     /// How many different ones there are.
     pub distinct: Option<f64>,
+    /// Which part of the rows has the most common value, at most. `None` if nobody has
+    /// looked at these values. Then all of them can be the same.
+    pub common: Option<f64>,
+    /// Whether they are whole numbers, by their type.
+    pub is_whole: bool,
     /// Some of them in order, with as many rows between each two. The first is
     /// the smallest and the last the largest. Dates count as seconds.
     pub points: Option<Arc<[f64]>>,
@@ -63,6 +74,8 @@ pub(super) struct Stat {
     pub bytes: Option<f64>,
     /// How random texts look, see `letters::noise`. `None` if it is no text.
     pub noise: Option<f64>,
+    /// Which part of the texts is longer than `cost::LONGEST`.
+    pub huge: Option<f64>,
     /// How many texts are in one list or struct.
     pub texts: Option<f64>,
     /// Which part of the rows has none, from 0 to 1.
@@ -70,17 +83,19 @@ pub(super) struct Stat {
     /// Set for long lists and texts: how many rows have one of their own. In more rows
     /// than that, the same ones are there again and again.
     pub long_in: Option<f64>,
-    /// Where some of the values are.
+    /// Where some of the values of a column in a file are.
     pub looked: Option<Arc<Looked>>,
-    /// Each value is there about as often as the others, such as after a
-    /// `GROUP BY`, and no longer as often as in `looked`.
-    pub is_even: bool,
+    /// The rows to try things with these values on.
+    pub sample: Option<Arc<Sample>>,
 }
 
 /// Some values of a column, in a table of the DuckDB that looks at files.
 #[derive(Debug)]
 pub(super) struct Looked {
     pub table: String,
+    /// The column there with the number of each row.
+    pub number: &'static str,
+    pub rows: f64,
     /// Where these rows are from. All tables with the same have the same rows in the same
     /// order, with other columns.
     pub origin: String,
@@ -88,6 +103,10 @@ pub(super) struct Looked {
     /// The same value is found all over the table, and not only in one place.
     /// Then these values stand for all others.
     pub is_spread: bool,
+    /// Which part of the rows has a longer text than `sample::LONGEST`, and how many times
+    /// longer all texts are than the others, on average.
+    pub lost: f64,
+    pub longer: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -191,6 +210,8 @@ enum Place {
 pub(super) struct Table {
     pub columns: Vec<Column>,
     pub rows: f64,
+    /// There are not more than this, as far as the data tells, if `rows` is a guess.
+    pub most: f64,
     pub basis: Basis,
     /// The size of a file that has to be read whole, also for one column.
     pub whole: Option<f64>,
@@ -207,6 +228,7 @@ impl Table {
             is_file,
             columns,
             rows,
+            most: rows,
             basis: Basis::Guessed,
             whole: None,
             groups: Vec::new(),
@@ -325,16 +347,15 @@ struct Lesson {
 }
 
 impl Learned {
-    /// The table with what the values of these columns are like, as far as that
-    /// can be found out until the time is over. What other steps found out about
-    /// other columns is left out, because it depends on who came first.
+    /// The table with what the values of these columns are like. What other steps found out
+    /// about other columns is left out, because it depends on who came first. Nothing here
+    /// looks at the time either, or a busy computer would get other answers.
     pub fn get(
         &self,
         duckdb: &Connection,
         source: &Source,
         table: &Arc<Table>,
         columns: &[usize],
-        until: Instant,
     ) -> Arc<Table> {
         if columns.is_empty() || matches!(table.place, Place::Nowhere) {
             return Arc::clone(table);
@@ -345,34 +366,34 @@ impl Learned {
             let lesson = tables.entry(name.clone()).or_default();
             let missing = columns.iter().filter(|one| !lesson.known.contains_key(one));
             let missing: Vec<usize> = missing.copied().collect();
-            let left = until.saturating_duration_since(Instant::now());
-            if missing.is_empty() || left.is_zero() {
+            if missing.is_empty() {
                 let mut table = Table::clone(table);
                 for place in columns {
                     if let Some(stat) = lesson.known.get(place) {
                         table.columns[*place].stat = stat.clone();
                     }
                 }
+                sample::attach(&mut table);
                 return Arc::new(table);
             }
             // Others can be looked at while a thread is busy with some of them.
             let missing = missing.into_iter();
             let missing: Vec<usize> = missing.filter(|it| !lesson.busy.contains(it)).collect();
             if missing.is_empty() {
-                let waited = self.changed.wait_timeout(tables, left);
-                tables = waited.unwrap_or_else(PoisonError::into_inner).0;
+                let waited = self.changed.wait(tables);
+                tables = waited.unwrap_or_else(PoisonError::into_inner);
                 continue;
             }
             lesson.busy.extend(&missing);
             let look = self.looks.fetch_add(1, Ordering::Relaxed);
             drop(tables);
             let mut learned = Table::clone(table);
-            let done = learn_until(duckdb, &mut learned, &missing, look, until);
+            learn_all(duckdb, &mut learned, &missing, look);
             tables = self.tables.lock().unwrap_or_else(PoisonError::into_inner);
             let lesson = tables.entry(name.clone()).or_default();
-            for place in done {
-                let stat = learned.columns[place].stat.clone();
-                lesson.known.insert(place, stat);
+            for place in &missing {
+                let stat = learned.columns[*place].stat.clone();
+                lesson.known.insert(*place, stat);
             }
             lesson.busy.retain(|place| !missing.contains(place));
             self.changed.notify_all();
@@ -380,44 +401,15 @@ impl Learned {
     }
 }
 
-/// Returns the columns that it got to.
-fn learn_until(
-    duckdb: &Connection,
-    table: &mut Table,
-    columns: &[usize],
-    look: usize,
-    until: Instant,
-) -> Vec<usize> {
-    let handle = duckdb.interrupt_handle();
-    let (done, waits) = mpsc::channel::<()>();
-    std::thread::scope(|scope| {
-        scope.spawn(move || {
-            let mut wait = until.saturating_duration_since(Instant::now());
-            // Again and again, because a query can start just after one.
-            while waits.recv_timeout(wait) == Err(mpsc::RecvTimeoutError::Timeout) {
-                handle.interrupt();
-                wait = Duration::from_millis(50);
-            }
-        });
-        let is_late = || Instant::now() >= until;
-        let looked = format!("\"looked {look}\"");
-        let known = learn(duckdb, table, columns, &looked, until);
-        let known = known.unwrap_or_else(|_| {
-            // One that cannot be read says nothing about the others.
-            let mut known = Vec::new();
-            for place in columns {
-                let looked = format!("\"looked {look} {place}\"");
-                let found = learn(duckdb, table, &[*place], &looked, until);
-                // A failure would happen again, unless the time was over.
-                if found.is_ok_and(|found| !found.is_empty()) || !is_late() {
-                    known.push(*place);
-                }
-            }
-            known
-        });
-        drop(done);
-        known
-    })
+fn learn_all(duckdb: &Connection, table: &mut Table, columns: &[usize], look: usize) {
+    let looked = format!("looked {look}");
+    if learn(duckdb, table, columns, &looked).is_err() {
+        // One that cannot be read says nothing about the others.
+        for place in columns {
+            let looked = format!("looked {look} {place}");
+            let _ = learn(duckdb, table, &[*place], &looked);
+        }
+    }
 }
 
 fn problem(error: io::Error) -> Failure {
@@ -552,6 +544,7 @@ fn look_at_saved(duckdb: &Connection, path: &Path, from: &str) -> Result<Table, 
     Ok(Table {
         columns,
         rows,
+        most: rows,
         basis: Basis::Counted,
         whole: None,
         groups: Vec::new(),
@@ -646,6 +639,7 @@ fn look_at_parquet(duckdb: &Connection, location: &str, from: &str) -> Result<Ta
     Ok(Table {
         columns,
         rows,
+        most: rows,
         basis: Basis::Counted,
         whole: None,
         groups,
@@ -811,6 +805,7 @@ fn look_at_text(
         return Ok(Table {
             columns,
             rows,
+            most: rows,
             basis: Basis::Counted,
             whole,
             groups: Vec::new(),
@@ -841,6 +836,7 @@ fn look_at_text(
     Ok(Table {
         columns,
         rows: pieces.rows,
+        most: pieces.rows,
         basis: Basis::Sampled,
         whole,
         groups: Vec::new(),
@@ -876,13 +872,12 @@ fn look_at_web_text(web: &Connection, address: &str, size: f64) -> Result<Table,
     let mut table = look_at_text(&duckdb, &path, &from, None, 0)?;
     if text.len() as f64 + 1.0 < size {
         table.rows = (table.rows * size / text.len() as f64).round();
+        table.most = table.rows;
         table.basis = Basis::Sampled;
     }
     table.whole = Some(size);
     let all: Vec<usize> = (0..table.columns.len()).collect();
-    // So few lines take no time.
-    let until = Instant::now() + Duration::from_secs(3);
-    learn(&duckdb, &mut table, &all, "looked", until)?;
+    learn(&duckdb, &mut table, &all, "looked")?;
     table.place = Place::Nowhere;
     for column in &mut table.columns {
         // They are gone with this DuckDB.
@@ -891,120 +886,231 @@ fn look_at_web_text(web: &Connection, address: &str, size: f64) -> Result<Table,
     Ok(table)
 }
 
-/// What one query says about a column.
-#[derive(Deserialize)]
-struct Seen {
-    filled: f64,
-    different: f64,
+/// What one query says about some values.
+#[derive(Debug, Deserialize)]
+pub(super) struct Seen {
+    pub rows: f64,
+    pub filled: f64,
+    pub different: f64,
+    /// How often the most common one is there, and in how many pieces.
+    top: f64,
+    spread: f64,
     bytes: Option<f64>,
+    /// How many texts are longer than `sample::LONGEST`, and the mean of the others.
+    long: f64,
+    short: Option<f64>,
+    /// How many are longer than `cost::LONGEST`.
+    huge: f64,
     texts: Option<Vec<String>>,
-    points: Option<Vec<f64>>,
+    pub points: Option<Vec<f64>>,
+    pub pieces: f64,
     /// Different values in one piece, on average.
-    piece: Option<f64>,
+    pub piece: Option<f64>,
+    /// How many pairs of rows have the same value, and how many of them are in one piece.
+    pairs: f64,
+    near: f64,
 }
 
-/// Looks at some rows, and keeps them in a table called `looked`. Returns the
-/// columns that it got to in time.
+impl Seen {
+    /// See `Looked::is_spread`.
+    pub fn is_spread(&self) -> bool {
+        /// So many pairs are no chance.
+        const ENOUGH: f64 = 30.0;
+        // If each row has any value, this part of the pairs is in one piece.
+        let is_near = self.near * self.pieces > 4.0 * self.pairs;
+        self.pieces < 2.0
+            || self.different < 0.5 * self.pieces * self.piece.unwrap_or(0.0)
+            || (self.pairs >= ENOUGH && !is_near)
+    }
+
+    /// `Stat::common`, if there are so many different values in all `rows`.
+    pub fn common(&self, distinct: f64, rows: f64) -> f64 {
+        /// A value in fewer pieces than this can be there because its neighbours have the
+        /// same, and not because it is common.
+        const FEW_PIECES: f64 = 4.0;
+        let distinct = distinct.max(1.0);
+        if self.rows >= rows {
+            return (self.top / self.rows.max(1.0)).max(1.0 / distinct).min(1.0);
+        }
+        let each = self.filled / distinct;
+        let is_common =
+            self.top > 5.0 + 4.0 * each && (self.is_spread() || self.spread >= FEW_PIECES);
+        // If all are different in very few rows, that says little.
+        let times = if self.top <= 1.0 { 1.0 } else { 4.0 };
+        let least = f64::max(times / distinct, 9.0 / self.filled.powi(2).max(1.0));
+        match is_common || self.different <= 1.0 {
+            true => (self.top / self.rows.max(1.0)).max(1.0 / distinct),
+            false => least,
+        }
+        .min(1.0)
+    }
+}
+
+/// Finds out how many texts of the large columns are longer than others that fit into a
+/// block of a result. Only their lengths count, and in a few places.
+fn learn_lengths(duckdb: &Connection, table: &mut Table, columns: &[usize]) {
+    const PLACES: u64 = 4;
+    const ROWS: u64 = 512;
+    let is_long = |place: &usize| {
+        let column = &table.columns[*place];
+        column.is_text() && column.width() > LARGE_VALUE && column.width() <= cost::LONGEST
+    };
+    let wanted: Vec<usize> = columns.iter().copied().filter(is_long).collect();
+    let starts = match table.groups.len() as u64 {
+        0 | 1 => (0..PLACES)
+            .map(|n| n * (table.rows as u64 / PLACES))
+            .collect(),
+        parts => {
+            let all = table.groups.iter().scan(0, |start, group| {
+                *start += group.rows as u64;
+                Some(*start - group.rows as u64)
+            });
+            let all: Vec<u64> = all.collect();
+            let some = (0..PLACES.min(parts)).map(|n| n * (parts - 1) / (PLACES.min(parts) - 1));
+            some.map(|part| all[part as usize]).collect::<Vec<_>>()
+        }
+    };
+    let pieces: Vec<(u64, u64)> = starts.into_iter().map(|start| (start, ROWS)).collect();
+    for place in wanted {
+        let theirs = name(&table.columns[place].name);
+        let from = match &table.place {
+            Place::Nowhere => return,
+            Place::Pieces(from) => format!("SELECT 0, c{place} FROM {from}"),
+            Place::Parquet(from) => {
+                let from = format!("{}, file_row_number = true)", from.trim_end_matches(')'));
+                pick(&from, "file_row_number", &pieces, &theirs)
+            }
+            Place::Saved(from, _) => pick(from, "rowid", &pieces, &theirs),
+        };
+        let sql = format!(
+            "SELECT count(*) FILTER (strlen(v::VARCHAR) > {}) / count(*) FROM ({from}) AS _(piece, v)",
+            cost::LONGEST
+        );
+        let part: Option<f64> = duckdb.query_row(&sql, [], |row| row.get(0)).ok().flatten();
+        table.columns[place].stat.huge = part;
+    }
+}
+
+/// Looks at some rows, and keeps them in a table called `looked`.
 fn learn(
     duckdb: &Connection,
     table: &mut Table,
     columns: &[usize],
     looked: &str,
-    until: Instant,
-) -> Result<Vec<usize>, Failure> {
-    let is_late = || Instant::now() >= until;
+) -> Result<(), Failure> {
+    learn_lengths(duckdb, table, columns);
     // All of the large ones are different, more or less.
-    let is_large = |place: &usize| table.columns[*place].width() > LARGE_VALUE;
-    let (mut known, wanted): (Vec<usize>, Vec<usize>) =
-        columns.iter().partition(|one| is_large(one));
+    let is_small = |place: &usize| table.columns[*place].width() <= LARGE_VALUE;
+    let wanted: Vec<usize> = columns.iter().copied().filter(is_small).collect();
     if wanted.is_empty() {
-        return Ok(known);
+        return Ok(());
     }
     let names = wanted.iter().map(|place| format!("c{place}"));
     let names = names.collect::<Vec<_>>().join(", ");
     let theirs = wanted.iter().map(|place| name(&table.columns[*place].name));
     let theirs = theirs.collect::<Vec<_>>().join(", ");
-    let (from, is_ours) = match &table.place {
-        Place::Nowhere => return Ok(columns.to_vec()),
-        Place::Pieces(pieces) => (pieces.clone(), false),
+    let widths = table.columns.iter().map(Column::width);
+    let each: f64 = widths.filter(|width| *width <= LARGE_VALUE).sum();
+    let (rows_of, origin) = match &table.place {
+        Place::Nowhere => return Ok(()),
+        Place::Pieces(pieces) => (None, pieces.clone()),
         Place::Parquet(from) => {
-            let from = format!("{}, file_row_number = true)", from.trim_end_matches(')'));
+            let numbered = format!("{}, file_row_number = true)", from.trim_end_matches(')'));
             // The same rows for all columns, whichever are wanted.
-            let widths = table.columns.iter().map(Column::width);
-            let each = widths.filter(|width| *width <= LARGE_VALUE).sum();
             let pieces = pieces(&table.groups, table.rows, rows_in_piece(each));
-            (pick(&from, "file_row_number", &pieces, &theirs), true)
+            let rows = pick(&numbered, "file_row_number", &pieces, &theirs);
+            (Some(rows), from.clone())
         }
         Place::Saved(from, each) => {
             let pieces = pieces(&[], table.rows, rows_in_piece(*each));
-            (pick(from, "rowid", &pieces, &theirs), true)
+            (Some(pick(from, "rowid", &pieces, &theirs)), from.clone())
         }
     };
-    let origin = match &table.place {
-        Place::Parquet(from) | Place::Saved(from, _) | Place::Pieces(from) => from.clone(),
-        Place::Nowhere => String::new(),
-    };
-    let from = match is_ours {
-        false => from,
-        true => {
+    let is_ours = rows_of.is_some();
+    let (all, kept) = match rows_of {
+        None => (origin.clone(), origin.clone()),
+        Some(rows) => {
+            let all = format!("\"all {looked}\"");
             duckdb.execute_batch(&format!(
-                "CREATE TABLE {looked} AS SELECT * FROM ({from}) AS _(piece, {names})"
+                "CREATE TABLE {all} AS SELECT * FROM ({rows}) AS _(piece, {names})"
             ))?;
-            looked.to_owned()
+            (all, format!("\"{looked}\""))
         }
     };
-    let seen_rows = count(duckdb, &from)?;
-    if seen_rows < 1.0 {
-        // Then these rows say nothing about the others.
-        return Ok(columns.to_vec());
-    }
-    let pieces = count(duckdb, &format!("(SELECT DISTINCT piece FROM {from})"))?;
-    for place in wanted {
+    let seen_rows = count(duckdb, &all)?;
+    // Without any, these rows say nothing about the others.
+    for place in wanted.iter().copied().filter(|_| seen_rows >= 1.0) {
         let column = &mut table.columns[place];
-        let seen = ask(duckdb, &from, seen_rows, place, column);
-        if seen.is_err() && is_late() {
-            break;
-        }
-        known.push(place);
         // The other columns can still work.
-        let Ok(seen) = seen else { continue };
+        let Ok(seen) = ask(duckdb, &all, &format!("c{place}"), column) else {
+            continue;
+        };
         let empty = 1.0 - seen.filled / seen_rows;
         let rows = table.rows * (1.0 - empty);
-        let mut distinct = distinct(rows, seen.filled, seen.different, seen.piece, pieces);
+        let mut distinct = distinct(rows, seen.filled, seen.different, seen.piece, seen.pieces);
         if let (true, Some([low, .., high])) = (column.is_whole_number(), seen.points.as_deref()) {
             // The pieces can miss the smallest and the largest.
             distinct = distinct.min((high - low + 1.0) * 1.05);
         }
+        let distinct = distinct.max(1.0);
         let bytes = seen.bytes.filter(|_| column.is_text());
-        let points = from_ranges(&table.groups, place).or(seen.points.map(Arc::from));
+        let points = from_ranges(&table.groups, place).or(seen.points.as_deref().map(Arc::from));
         let texts = seen.texts.as_deref();
         column.stat = Stat {
             long_in: column.stat.long_in,
-            distinct: Some(distinct.max(1.0)),
+            distinct: Some(distinct),
+            common: Some(seen.common(distinct, table.rows)),
+            is_whole: column.is_whole_number(),
             points,
             bytes: bytes.or(column.stat.bytes),
             texts: None,
+            huge: column.is_text().then_some(seen.huge / seen_rows),
             noise: texts.and_then(|texts| letters::noise(texts.iter().map(|text| &text[..]))),
             empty: Some(empty),
             looked: Some(Arc::new(Looked {
-                table: from.clone(),
+                table: kept.clone(),
+                number: if is_ours { "nr" } else { "rowid" },
+                rows: seen_rows,
                 origin: origin.clone(),
                 column: format!("c{place}"),
-                is_spread: pieces < 2.0
-                    || seen.different < 0.5 * pieces * seen.piece.unwrap_or(0.0),
+                is_spread: seen.is_spread(),
+                lost: seen.long / seen_rows,
+                longer: match (seen.bytes, seen.short) {
+                    (Some(all), Some(short)) => (all / short.max(1.0)).max(1.0),
+                    _ => 1.0,
+                },
             })),
-            is_even: false,
+            sample: None,
         };
     }
-    Ok(known)
+    if is_ours {
+        let rows = (KEPT / each.max(1.0)).max(KEPT_ROWS);
+        // Not each second one, or all could be even.
+        let every = (seen_rows / rows).ceil().max(1.0);
+        duckdb.execute_batch(&format!(
+            "CREATE TABLE {kept} AS
+             SELECT rowid AS nr, piece, {names} FROM {all} WHERE hash(rowid, 1) % {every} = 0;
+             DROP TABLE {all};"
+        ))?;
+        let kept_rows = count(duckdb, &kept)?;
+        for place in wanted {
+            let looked = table.columns[place].stat.looked.as_mut();
+            if let Some(looked) = looked.and_then(Arc::get_mut) {
+                looked.rows = kept_rows;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// If the rows of a file are in the order of a column, the ranges of its parts
 /// say more than some of its values.
 fn from_ranges(groups: &[Group], column: usize) -> Option<Arc<[f64]>> {
-    /// Each part counts as this many values, with the same distance.
+    /// The parts count as at least so many values, with the same distance.
     const INSIDE: usize = 9;
-    if groups.len() < 4 {
+    const VALUES: usize = 1_000;
+    let inside = INSIDE.max(VALUES / groups.len().max(1));
+    if groups.len() < 2 {
         return None;
     }
     let mut values = Vec::new();
@@ -1012,15 +1118,18 @@ fn from_ranges(groups: &[Group], column: usize) -> Option<Arc<[f64]>> {
     for group in groups {
         let (low, high) = group.ranges.get(&column)?;
         widths += high - low;
-        for step in 0..INSIDE {
-            let value = low + (high - low) * step as f64 / (INSIDE - 1) as f64;
-            values.push((value, group.rows / INSIDE as f64));
+        for step in 0..inside {
+            let value = low + (high - low) * step as f64 / (inside - 1) as f64;
+            values.push((value, group.rows / inside as f64));
         }
     }
     values.sort_by(|one, other| one.0.total_cmp(&other.0));
     let (first, last) = (values.first()?.0, values.last()?.0);
+    // Of two or three, none may begin before the one before it ends.
+    let ranges = groups.iter().map(|group| group.ranges[&column]);
+    let mut pairs = ranges.clone().zip(ranges.skip(1));
     let is_in_order = widths < (last - first) * groups.len() as f64 / 4.0;
-    if !is_in_order {
+    if !is_in_order && !pairs.all(|(one, next)| one.1 <= next.0) {
         return None;
     }
     let all: f64 = values.iter().map(|(_, rows)| rows).sum();
@@ -1087,16 +1196,15 @@ fn pick(from: &str, row: &str, pieces: &[(u64, u64)], columns: &str) -> String {
     )
 }
 
-fn ask(
+/// What the values of a column or an expression in `from` are like. `from` also has the
+/// piece that a row is from.
+pub(super) fn ask(
     duckdb: &Connection,
     from: &str,
-    rows: f64,
-    place: usize,
+    value: &str,
     column: &Column,
 ) -> Result<Seen, Failure> {
-    let step = rows as usize / TEXTS + 1;
-    let value = format!("c{place}");
-    let points = column.as_number(&value).map_or("NULL".to_owned(), |number| {
+    let points = column.as_number(value).map_or("NULL".to_owned(), |number| {
         let steps: Vec<String> = (0..=STEPS)
             .map(|step| (step as f64 / STEPS as f64).to_string())
             .collect();
@@ -1106,29 +1214,52 @@ fn ask(
         )
     });
     // From everywhere, but the same ones each time, so that the answer is the same.
-    let (bytes, texts) = match column.is_text() {
-        true => (
-            format!("(SELECT avg(strlen({value}::VARCHAR)) FROM {from})"),
-            format!(
-                "(SELECT list(v) FROM (SELECT left({value}::VARCHAR, {LETTERS}) AS v FROM {from}
-                                       WHERE {value} IS NOT NULL AND rowid % {step} = 0))"
-            ),
-        ),
-        false => ("NULL".to_owned(), "NULL".to_owned()),
+    let (bytes, long, huge, short, texts) = match column.is_text() {
+        true => {
+            let longest = sample::LONGEST;
+            let size = format!("strlen({value}::VARCHAR)");
+            let of = |what: &str| format!("(SELECT {what} FROM {from})");
+            (
+                of(&format!("avg({size})")),
+                of(&format!("count(*) FILTER ({size} > {longest})")),
+                of(&format!("count(*) FILTER ({size} > {})", cost::LONGEST)),
+                of(&format!("avg({size}) FILTER ({size} <= {longest})")),
+                format!(
+                    "(SELECT list(v) FROM (SELECT left({value}::VARCHAR, {LETTERS}) AS v,
+                                                  row_number() OVER () AS place,
+                                                  count(*) OVER () AS rows
+                                           FROM {from})
+                      WHERE v IS NOT NULL AND (place - 1) % (rows // {TEXTS} + 1) = 0)"
+                ),
+            )
+        }
+        false => ["NULL", "0", "0", "NULL", "NULL"].map(str::to_owned).into(),
     };
+    // Whether two values are the same shows in their hash, which is shorter than a text.
     let json: String = duckdb.query_row(
         &format!(
-            "WITH one AS (SELECT {value} AS v, piece, count(*) AS n
-                          FROM {from} WHERE {value} IS NOT NULL GROUP BY ALL),
-                  pieces AS (SELECT count(*) AS different, sum(n) AS n FROM one GROUP BY piece)
+            "WITH one AS MATERIALIZED (
+                      SELECT hash({value}) AS v, piece, count(*) AS n
+                      FROM {from} WHERE {value} IS NOT NULL GROUP BY ALL),
+                  pieces AS (SELECT count(*) AS different FROM one GROUP BY piece),
+                  each AS (SELECT sum(n) AS n, count(*) AS pieces, sum(n * (n - 1) / 2) AS near FROM one GROUP BY v)
              SELECT to_json({{
-                 filled: coalesce(sum(n), 0)::DOUBLE,
-                 different: (SELECT count(DISTINCT v) FROM one)::DOUBLE,
+                 rows: (SELECT count(*) FROM {from})::DOUBLE,
+                 filled: (SELECT coalesce(sum(n), 0) FROM one)::DOUBLE,
+                 different: count(*)::DOUBLE,
+                 top: coalesce(max(n), 0)::DOUBLE,
+                 spread: coalesce(arg_max(pieces, (n, pieces)), 0)::DOUBLE,
                  bytes: {bytes}::DOUBLE,
+                 long: {long}::DOUBLE,
+                 huge: {huge}::DOUBLE,
+                 short: {short}::DOUBLE,
                  texts: {texts}::VARCHAR[],
                  points: {points}::DOUBLE[],
-                 piece: avg(different)::DOUBLE
-             }})::VARCHAR FROM pieces"
+                 pieces: (SELECT count(DISTINCT piece) FROM {from})::DOUBLE,
+                 piece: (SELECT avg(different) FROM pieces)::DOUBLE,
+                 pairs: coalesce(sum(n::DOUBLE * (n - 1) / 2), 0)::DOUBLE,
+                 near: coalesce(sum(near), 0)::DOUBLE
+             }})::VARCHAR FROM each"
         ),
         [],
         |row| row.get(0),
@@ -1138,7 +1269,7 @@ fn ask(
 
 /// How many different values all rows have, when `seen` of them have `found`
 /// and one piece has `piece` on average.
-fn distinct(rows: f64, seen: f64, found: f64, piece: Option<f64>, pieces: f64) -> f64 {
+pub(super) fn distinct(rows: f64, seen: f64, found: f64, piece: Option<f64>, pieces: f64) -> f64 {
     if seen >= rows || found <= 1.0 {
         return found;
     }
@@ -1188,9 +1319,7 @@ mod tests {
         let lessons = HashMap::from([(name_of(&source), busy)]);
         *learned.tables.lock().expect("lock") = lessons;
 
-        let until = Instant::now() + Duration::from_secs(5);
-        let table = learned.get(&duckdb, &source, &Arc::new(table), &[1], until);
-        assert!(Instant::now() < until);
+        let table = learned.get(&duckdb, &source, &Arc::new(table), &[1]);
         assert_eq!(table.columns[1].stat.distinct, Some(7.0));
     }
 

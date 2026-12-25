@@ -12,6 +12,15 @@ use super::look::Stat;
 /// The mean length of a word, with what is between two of them.
 const WORD: f64 = 6.0;
 
+/// How long a text is if nothing is known about it.
+const SOME_BYTES: f64 = 16.0;
+
+/// What a text takes in a list if it was there before, because then only a number is
+/// written for it.
+const KNOWN: f64 = 16.0;
+/// Numbers that are the same or grow evenly are written this much shorter.
+const SAME: f64 = 0.6;
+
 pub(super) enum Written {
     /// Always as long, or so many times as long as before, and how random that looks.
     Code(fn(f64) -> f64, f64),
@@ -21,8 +30,12 @@ pub(super) enum Written {
     Cut(usize),
     /// The whole text so many times.
     Repeated,
-    /// Made as long as the second argument says.
-    Filled,
+    /// Made as long as this argument says, or as this number if there is none.
+    Filled(usize, f64),
+    /// A list made as long as the second argument says, with the third one for what is new.
+    Resized,
+    /// All whole numbers from the first argument to the second.
+    Counted,
     /// All of them, from this argument on, one after the other.
     Together,
     /// One of them, from this argument on.
@@ -63,10 +76,13 @@ pub(super) fn written(name: &str) -> Written {
         "left" | "right" => Written::Cut(1),
         "substr" | "substring" => Written::Cut(2),
         "repeat" => Written::Repeated,
-        "lpad" | "rpad" => Written::Filled,
+        "lpad" | "rpad" => Written::Filled(1, SOME_BYTES),
+        "bar" => Written::Filled(3, 80.0),
+        "list_resize" | "array_resize" => Written::Resized,
+        "range" | "generate_series" => Written::Counted,
         "concat" | "concat_ws" | "||" | "format" | "printf" | "struct_pack" | "row"
-        | "list_value" | "map" | "json_object" | "json_array" | "struct_insert" | "list_concat"
-        | "list_append" | "list_prepend" => Written::Together,
+        | "list_value" | "map" | "json_object" | "json_array" | "to_json" | "struct_insert"
+        | "list_concat" | "list_append" | "list_prepend" => Written::Together,
         "ifnull" | "greatest" | "least" | "coalesce" => Written::Either(0),
         "if" => Written::Either(1),
         "string_split"
@@ -88,6 +104,8 @@ pub(super) struct Look {
     pub bytes: Option<f64>,
     pub noise: Option<f64>,
     pub texts: Option<f64>,
+    /// See `Stat::huge`.
+    pub huge: Option<f64>,
 }
 
 impl Look {
@@ -96,6 +114,7 @@ impl Look {
             bytes: stat.bytes,
             noise: stat.noise,
             texts: stat.texts,
+            huge: stat.huge,
         }
     }
 
@@ -104,13 +123,52 @@ impl Look {
             bytes: self.bytes,
             noise: self.noise,
             texts: self.texts,
+            huge: self.huge,
             ..stat
+        }
+    }
+
+    /// So many of them in a list, or one after the other.
+    pub fn together(self, count: f64) -> Self {
+        Self {
+            bytes: Some(self.bytes.unwrap_or(8.0) * count),
+            noise: self.noise,
+            texts: self.noise.map(|_| self.texts.unwrap_or(1.0) * count),
+            huge: None,
+        }
+    }
+
+    /// A list of so many that are the same or have been there before.
+    pub fn again(self, count: f64) -> Self {
+        match self.noise {
+            Some(_) => Self {
+                bytes: Some(KNOWN * count),
+                noise: Some(0.0),
+                texts: Some(count),
+                huge: None,
+            },
+            None => Self {
+                bytes: Some(SAME * self.bytes.unwrap_or(8.0) * count),
+                ..Self::default()
+            },
+        }
+    }
+
+    /// With so many bytes more that do not look random at all.
+    pub fn and_blank(self, more: f64) -> Self {
+        let bytes = self.bytes.unwrap_or(0.0);
+        let part = bytes / (bytes + more).max(1.0);
+        Self {
+            bytes: Some(bytes + more),
+            noise: self.noise.map(|noise| noise * part),
+            ..self
         }
     }
 
     pub fn words(self) -> Self {
         Self {
             texts: self.bytes.map(|bytes| bytes / WORD + 1.0),
+            huge: None,
             ..self
         }
     }
@@ -132,7 +190,16 @@ pub(super) fn together(all: &[Look]) -> Look {
         bytes: Some(bytes),
         noise: Some(random / f64::max(bytes, 1.0)),
         texts: Some(texts),
+        huge: all.iter().filter_map(|one| one.huge).reduce(f64::max),
     }
+}
+
+/// How many letters `{:>500}` and `%500s` make at least. `None` if nothing in it says so.
+pub(super) fn filled(format: &str) -> Option<f64> {
+    let numbers = format.split(|letter: char| !letter.is_ascii_digit());
+    let all = numbers.filter_map(|digits| digits.parse::<f64>().ok());
+    let sum: f64 = all.sum();
+    (sum > 0.0 && format.contains(['%', '{'])).then_some(sum)
 }
 
 /// Nobody knows how often which one comes out, so the longest text counts.

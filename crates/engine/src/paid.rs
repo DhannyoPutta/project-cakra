@@ -497,9 +497,19 @@ impl Bill<'_> {
 
     fn each(&self, weight: impl Fn(&Work) -> f64) -> BTreeMap<String, f64> {
         let steps = self.found.steps.iter();
-        let known = steps.filter_map(|(name, work)| Some((name, work.as_ref().ok()?)));
-        known
-            .map(|(name, work)| ((*name).to_owned(), weight(work)))
+        let known = steps.filter_map(|(name, work)| Some((*name, work.as_ref().ok()?)));
+        let mut all: BTreeMap<&str, f64> = known.map(|(name, work)| (name, weight(work))).collect();
+        // As much as the price has: a step inside of queries that are up to date does nothing
+        // for them.
+        let priced = self.found.load_of(&|step| self.runs.contains(step));
+        all.extend(
+            priced
+                .known
+                .iter()
+                .map(|(name, work)| (*name, weight(work))),
+        );
+        let all = all.into_iter();
+        all.map(|(name, weight)| (name.to_owned(), weight))
             .collect()
     }
 

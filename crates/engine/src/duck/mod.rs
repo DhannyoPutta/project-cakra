@@ -14,6 +14,7 @@ mod letters;
 mod look;
 mod peek;
 mod plan;
+mod sample;
 mod texts;
 mod weigh;
 pub mod worker;

@@ -1000,26 +1000,19 @@ fn a_query_on_all_processors_ends_before_the_data_does() {
     assert_uses_up_the_data(&demo, &wallet, "x");
 }
 
-/// Every row fits to every other one, but the key looks like any other. An agent paid
-/// 62 MB for 6.4 billion pairs in this way.
+/// An agent can write a query of which only a small part is in its weight.
 #[test]
 fn a_query_that_does_far_more_than_it_weighs_pays_for_that() {
-    for (join, key) in [("one key", "a * 0"), ("half", "if(a % 2 = 0, 0, a)")] {
-        let sql = format!(
-            "SELECT count(*) AS n, sum(x.a * y.a % 11) AS s \
-             FROM (SELECT a, {key} AS k FROM t) x JOIN (SELECT a, {key} AS k FROM t) y ON x.k = y.k"
-        );
-        let demo = Demo::new(
-            "[nodes.t]\ndata = \"t.csv\"\n[nodes.x]\ncode = \"x.sql\"\ninputs = [\"t\"]\n",
-            &[("t.csv", &table(200_000)), ("x.sql", &sql)],
-        );
-        needs_for_1_gb(&demo, Duration::from_secs(1));
-        let wallet = filled(&demo, 2_000_000_000, HOUR);
-        let paid = assert_uses_up_the_data(&demo, &wallet, "x");
-        // Nobody knew it before.
-        assert_eq!(paid.price.by_time, [], "{join}");
-        assert!(paid.price.data < 200_000_000, "{join}: {:?}", paid.price);
-    }
+    let demo = Demo::new(
+        "[nodes.t]\ndata = \"t.csv\"\n[nodes.x]\ncode = \"x.sql\"\ninputs = [\"t\"]\n",
+        &[("t.csv", &table(600_000)), ("x.sql", &arithmetic())],
+    );
+    needs_for_1_gb(&demo, Duration::from_secs(1));
+    let wallet = filled(&demo, 2_000_000_000, HOUR);
+    let paid = assert_uses_up_the_data(&demo, &wallet, "x");
+    // Nobody knew it before.
+    assert_eq!(paid.price.by_time, []);
+    assert!(paid.price.data < 200_000_000, "{:?}", paid.price);
 }
 
 /// Otherwise each such run gets a little more than there is.
@@ -1097,16 +1090,25 @@ fn a_program_on_all_processors_ends_before_the_data_does() {
     }
 }
 
-/// Every row fits to every other one. The price is only a small part of that.
-const ONE_KEY: &str = "SELECT count(*) AS n, sum(x.a * y.a % 11) AS s \
-     FROM (SELECT a, a * 0 AS k FROM t) x JOIN (SELECT a, a * 0 AS k FROM t) y ON x.k = y.k";
+/// Arithmetic is not in the weights, so the price is only a small part of this. Few and long
+/// numbers, because many expressions take long to plan on a busy computer.
+fn arithmetic() -> String {
+    let sum = |n: usize| {
+        let rest: String = (0..5)
+            .map(|more| format!(" % 1000000000000000000{:03} * 1000003", n + more))
+            .collect();
+        format!(", sum(a::HUGEINT * 1000003{rest} % 7919) AS s{n}")
+    };
+    let sums: String = (0..10).map(sum).collect();
+    format!("SELECT count(*) AS n{sums} FROM t")
+}
 
 /// Nobody knew that it needs more, so nothing was set aside for that.
 #[test]
 fn a_query_that_was_weighed_wrong_does_not_pass_the_limit() {
     let demo = Demo::new(
         "[nodes.t]\ndata = \"t.csv\"\n[nodes.x]\ncode = \"x.sql\"\ninputs = [\"t\"]\n",
-        &[("t.csv", &table(200_000)), ("x.sql", ONE_KEY)],
+        &[("t.csv", &table(200_000)), ("x.sql", &arithmetic())],
     );
     needs_for_1_gb(&demo, Duration::from_secs(1));
     let price = shown(&demo, &["x"]);
@@ -1191,7 +1193,7 @@ fn many_small_queries_that_were_weighed_wrong_pay_together() {
         .map(|step| {
             (
                 format!("x{step}.sql"),
-                format!("{ONE_KEY} WHERE x.a <> {step}"),
+                format!("{} WHERE a <> {step}", arithmetic()),
             )
         })
         .collect();
@@ -1200,7 +1202,7 @@ fn many_small_queries_that_were_weighed_wrong_pay_together() {
     let demo = Demo::new(&format!("[nodes.t]\ndata = \"t.csv\"\n{steps}"), &files);
     // So that they do far more than the tenth that is given.
     needs_for_1_gb(&demo, Duration::from_millis(10));
-    let wallet = filled(&demo, 4_000_000_000_000, HOUR);
+    let wallet = filled(&demo, 600_000_000_000, HOUR);
     let paid = paid(&demo, &wallet);
     assert_eq!(done(&paid).len(), 30);
     let more = paid.used - paid.price.data;
@@ -1387,6 +1389,54 @@ fn writing_out_a_table_is_in_the_price_of_a_program() {
     drain(&wallet, second.price.data + 2_500_000_000);
     let third = learned();
     assert_eq!(done(&third), ["x"], "{:?}", state(&wallet).runs[0]);
+}
+
+/// The price has a step inside of several queries only for those that run. If more was taken
+/// for it, that came from what was paid for a program, and the program paid again.
+#[test]
+fn a_program_next_to_a_step_inside_of_queries_is_paid_once() {
+    let step = script(
+        "i=0; while [ $i -lt 400000 ]; do i=$((i+1)); done; echo ok\n",
+        "$i=0; while ($i -lt 400000) { $i++ }; 'ok'\n",
+    );
+    let mut manifest = format!(
+        "[nodes.t]\ndata = \"t.csv\"\n[nodes.p]\ncode = \"p.sql\"\ninputs = [\"t\"]\n\
+         [nodes.x]\n{FREE}run = [{}]\ngives = \"txt\"\nreuse = false\nafter = [\"q0\"]\n",
+        step.run
+    );
+    let names: Vec<String> = (0..10).map(|query| format!("q{query}.sql")).collect();
+    let queries: Vec<String> = (0..10)
+        .map(|query| format!("SELECT max(k) + {query} AS n FROM p"))
+        .collect();
+    let rows = table(1_000_000);
+    let shared = "SELECT a % 10 AS g, count(DISTINCT a * 7) AS k FROM t GROUP BY ALL";
+    let mut files = vec![step.file, ("t.csv", &rows[..]), ("p.sql", shared)];
+    for (query, (name, sql)) in names.iter().zip(&queries).enumerate() {
+        manifest += &format!("[nodes.q{query}]\ncode = \"{name}\"\ninputs = [\"p\"]\n");
+        files.push((name, sql));
+    }
+    let demo = Demo::new(&manifest, &files);
+    // The program is about 1 GB and more.
+    let per_gb = Duration::from_millis(500);
+    needs_for_1_gb(&demo, per_gb);
+    let wallet = filled(&demo, 1_000_000_000_000, HOUR);
+    assert_eq!(done(&paid(&demo, &wallet)).len(), 11);
+    // How much of the program was paid again. It can take longer than the last time, but not
+    // each time.
+    let more = |query: usize| {
+        demo.write("q0.sql", &format!("SELECT max(k) + {query}00 AS n FROM p"));
+        // What the program needs is known by now.
+        let mut asked = Asked::new(&demo, &wallet);
+        asked.payer = asked.payer.with_lessons();
+        let paid = asked.run().expect("enough");
+        assert_eq!(done(&paid), ["q0", "x"]);
+        println!("{} for {:?}", paid.used, paid.price);
+        let program = paid.report.measured["x"][0].processor.expect("measured");
+        let program = program.as_secs_f64() / per_gb.as_secs_f64() * 1e9;
+        (paid.used - paid.price.data) as f64 / program
+    };
+    let least = (1..4).map(more).fold(f64::INFINITY, f64::min);
+    assert!(least < 0.4, "{least}");
 }
 
 /// A step is always named, also if it was ended while we prepared something for it.
@@ -1597,23 +1647,22 @@ fn nothing_goes_on_after_a_step_that_was_paid() {
 /// Each is too small to be stopped by itself.
 #[test]
 fn many_queries_do_not_pass_the_limit_together() {
-    let sums: String = (0..300)
-        .map(|n| format!(", sum(ln(a + {n}.5) * sin(a + {n})) AS s{n}"))
-        .collect();
     let names: Vec<String> = (0..20).map(|query| format!("q{query}.sql")).collect();
     let queries: Vec<String> = (0..20)
-        .map(|query| format!("SELECT {query} AS n{sums} FROM t"))
+        .map(|query| format!("{} WHERE a <> {query}", arithmetic()))
         .collect();
-    let rows = table(1000);
+    let rows = table(4_000);
     let mut manifest = "[nodes.t]\ndata = \"t.csv\"\n".to_owned();
     let mut files = vec![("t.csv", &rows[..])];
     for (query, (name, sql)) in names.iter().zip(&queries).enumerate() {
         manifest += &format!("[nodes.q{query}]\ncode = \"{name}\"\ninputs = [\"t\"]\n");
         files.push((name, sql));
     }
-    let demo = Demo::new(&manifest, &files);
     // From a computer on which they fit to one on which they do not.
     for short in [500, 200, 100, 50] {
+        // A new one each time. Otherwise the price has what they needed the last time, and that
+        // is more on a busy computer.
+        let demo = Demo::new(&manifest, &files);
         needs_for_1_gb(&demo, Duration::from_millis(short));
         let wallet = filled(&demo, 2_000_000_000, HOUR);
         let paid = pay(&demo, &wallet).expect("enough");
@@ -1622,9 +1671,6 @@ fn many_queries_do_not_pass_the_limit_together() {
         if short == 50 {
             assert_eq!(paid.ended_by, Some(Refused::DataUsedUp));
         }
-        wallet.close().expect("open");
-        let results = demo.folder.path().join(".cakrawala/results");
-        let _ = fs::remove_dir_all(results);
     }
 }
 
@@ -1634,7 +1680,7 @@ fn many_queries_do_not_pass_the_limit_together() {
 fn what_queries_do_beyond_their_price_is_given_once_and_paid_after_that() {
     let demo = Demo::new(
         "[nodes.t]\ndata = \"t.csv\"\n[nodes.x]\ncode = \"x.sql\"\ninputs = [\"t\"]\n",
-        &[("t.csv", &table(8_000)), ("x.sql", ONE_KEY)],
+        &[("t.csv", &table(60_000)), ("x.sql", &arithmetic())],
     );
     let run = |wallet: &Wallet| {
         let _ = fs::remove_dir_all(demo.folder.path().join(".cakrawala/results"));
@@ -1682,7 +1728,7 @@ fn wallet_of(demo: &Demo) -> Wallet {
 fn many_runs_of_wrong_weights_do_no_more_than_the_wallet_has() {
     let demo = Demo::new(
         "[nodes.t]\ndata = \"t.csv\"\n[nodes.x]\ncode = \"x.sql\"\ninputs = [\"t\"]\n",
-        &[("t.csv", &table(200_000)), ("x.sql", ONE_KEY)],
+        &[("t.csv", &table(200_000)), ("x.sql", &arithmetic())],
     );
     let second = Duration::from_secs(1);
     needs_for_1_gb(&demo, second);

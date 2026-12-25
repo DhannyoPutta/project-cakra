@@ -9,7 +9,6 @@
 
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use duckdb::Connection;
 
@@ -25,9 +24,9 @@ use crate::run::{Failure, Step};
 /// What the values are like is found out for this many columns of a table.
 const MOST_COLUMNS: usize = 100;
 
-/// How much of the time for a step may go into looking at values. What is not
-/// known by then makes the estimate rougher, but there is one.
-const LOOK: Duration = Duration::from_secs(4);
+/// If a guess can hide so many times as much work, and that would be another grade, nobody
+/// can tell how much there is. A guess that is wrong by less than that changes little.
+const HIDDEN: f64 = 10.0;
 
 /// Connections to a DuckDB that makes plans and cannot reach any file.
 pub(super) fn planners(threads: usize) -> Result<Vec<Connection>, Failure> {
@@ -44,7 +43,8 @@ pub(super) fn planners(threads: usize) -> Result<Vec<Connection>, Failure> {
     Ok(planners)
 }
 
-/// What one step does, and what comes out.
+/// What one step does, and what comes out. Tells `plans` when DuckDB starts and stops
+/// making plans.
 pub(super) fn one(
     duckdb: &Connection,
     looker: &Connection,
@@ -52,6 +52,7 @@ pub(super) fn one(
     index: usize,
     inputs: Vec<Known>,
     learned: &Learned,
+    plans: &dyn Fn(bool),
 ) -> Result<(Weighed, Table), Failure> {
     let mut tables = inputs.into_iter().collect::<Result<Vec<_>, _>>()?;
     let empty = format!("\"empty {index}\"");
@@ -83,8 +84,11 @@ pub(super) fn one(
     }
     duckdb.execute_batch(&text)?;
 
-    let (_, empty) = plan_of(duckdb, &empty, &step.sql)?;
-    let (columns, stand) = plan_of(duckdb, &stand, &step.sql)?;
+    plans(true);
+    let empty = plan_of(duckdb, &empty, &step.sql);
+    let stand = empty.and_then(|empty| Ok((empty, plan_of(duckdb, &stand, &step.sql)?)));
+    plans(false);
+    let ((_, empty), (columns, stand)) = stand?;
     let words = Words::new(duckdb, &step.sql);
     // What nobody can read can have anything in it.
     let is_open_inside = guess::tree(duckdb, &step.sql).is_none_or(|tree| inside::is_open(&tree));
@@ -96,14 +100,13 @@ pub(super) fn one(
     for scan in &scans {
         needed[scan.table].extend(&scan.columns);
     }
-    let until = Instant::now() + LOOK;
     for (table, input) in tables.iter_mut().zip(&step.inputs) {
         // A file can be there under several names.
         let same = step.inputs.iter().zip(&needed);
         let same = same.filter(|(other, _)| other.source == input.source);
         let columns: BTreeSet<usize> = same.flat_map(|(_, needed)| needed).copied().collect();
         let columns: Vec<usize> = columns.into_iter().take(MOST_COLUMNS).collect();
-        *table = learned.get(looker, &input.source, table, &columns, until);
+        *table = learned.get(looker, &input.source, table, &columns);
     }
 
     let inputs = tables.iter().zip(stand_ins).zip(&needed);
@@ -219,6 +222,7 @@ fn judge(
     }
     let plan = plan::follow(plan, inputs, words, widest);
     parts.extend(plan.parts);
+    let mut hidden = plan.hidden;
 
     let largest = (0..inputs.len()).max_by(|one, other| rows[*one].total_cmp(&rows[*other]));
     let used = inputs.iter().zip(needed).zip(&rows);
@@ -250,6 +254,7 @@ fn judge(
         (Kind::Save, cost::save(&columns, plan.rows)),
         (Kind::Shrink, cost::shrink(&columns, plan.rows)),
     ];
+    hidden += saving.iter().map(|(_, each)| each * plan.rows).sum::<f64>() * (plan.times - 1.0);
     work.parts.extend(saving.map(|(kind, each)| Part {
         kind,
         amount: Amount {
@@ -262,5 +267,15 @@ fn judge(
         },
         rows: plan.rows,
     }));
-    (work, Table::guessed(columns, plan.rows, is_saved))
+    let known = work.amount();
+    let all = Amount {
+        extra: known.extra + hidden,
+        ..known
+    };
+    if all.grade() > known.grade() && all.weight() > HIDDEN * known.weight() {
+        work.open = work.open.or(Some(Open::Lists));
+    }
+    let mut table = Table::guessed(columns, plan.rows, is_saved);
+    table.most = plan.rows * plan.times;
+    (work, table)
 }
