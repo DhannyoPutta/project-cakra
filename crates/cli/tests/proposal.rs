@@ -405,6 +405,31 @@ fn a_disk_where_every_file_can_be_started_says_nothing_about_that() {
     assert!(screen.contains("\n  nodes/a.sql\n  + SELECT"), "{screen}");
 }
 
+/// Like `agent`, for a branch in which the program `mail` gets other data. Without a sandbox,
+/// it could take that out of the project, so the user is asked before it runs.
+#[cfg(unix)]
+fn agent_with_mail(demo: &Demo, files: &[(&str, &str)]) -> Client {
+    if common::guard().has_sandbox().expect("known") {
+        return agent(demo, files);
+    }
+    let mut client = Client::start(demo, NEWEST);
+    client.done("start_branch", json!({"name": "faster"}));
+    for (path, text) in files {
+        write(&mut client, path, text);
+    }
+    let run = json!({"branch": "faster", "wait": 60});
+    let refused = client.refused("run", run.clone());
+    assert_eq!(refused["refused"], "needs the user", "{refused}");
+    let why = "mail is a program that is connected in another way";
+    mentions(&refused["why"], why);
+    let mut allow = command(demo, &["approve", "--branch", "faster"], false);
+    let (code, screen, asked) = common::answering(&mut allow, &[("[y/N]", "y\n")]);
+    assert_eq!((code, asked), (Some(0), 1), "{screen}");
+    let run = client.done("run", run);
+    assert_eq!(run["state"], "done", "{run}");
+    client
+}
+
 /// `by_zone` and `dearest` change, and `mail` is a text about the first one.
 #[cfg(unix)]
 fn with_mail(demo: &Demo) -> Client {
@@ -416,7 +441,7 @@ fn with_mail(demo: &Demo) -> Client {
     let ended = cakrawala(demo, &["run"], "", false);
     assert_eq!(ended.code, Some(0), "{}", ended.errors);
     let files = [("nodes/by_zone.sql", OTHER), ("nodes/dearest.sql", TOP)];
-    agent(demo, &files)
+    agent_with_mail(demo, &files)
 }
 
 /// The agent gets no line of it, because each one can have values.
@@ -451,7 +476,7 @@ fn spaces_at_the_end_of_a_line_are_said() {
     common::approve(&demo);
     let ended = cakrawala(&demo, &["run"], "", false);
     assert_eq!(ended.code, Some(0), "{}", ended.errors);
-    let mut client = agent(
+    let mut client = agent_with_mail(
         &demo,
         &[(
             "nodes/dearest.sql",
