@@ -1427,7 +1427,7 @@ fn a_proposal_that_was_taken_only_in_part_is_said() {
     };
     // As the system writes it: with `\` on Windows.
     let before: PathBuf = [".cakrawala", "before", "faster-2"].iter().collect();
-    let before = demo.folder.path().join(before);
+    let before = demo.place().join(before);
     for (state, changed, open, more) in [
         (
             (OTHER, DEAREST, false),
@@ -1493,7 +1493,7 @@ fn a_change_that_the_user_undoes_was_not_taken() {
 
 /// Such as `Taking faster did not get to its end: a changed, but not b.`
 fn warning(demo: &Demo, name: &str, changed: &str, open: &str) -> String {
-    let before = demo.folder.path().join(".cakrawala");
+    let before = demo.place().join(".cakrawala");
     let before = before.join("before").join(format!("{name}-2"));
     format!(
         "! Taking {name} did not get to its end: {changed} changed, but not {open}.\n  \

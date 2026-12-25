@@ -145,6 +145,17 @@ impl Demo {
         demo
     }
 
+    /// Its folder as the program says it. The program asks the system where it was started,
+    /// and that has no links in it. On macOS, all temporary folders are behind one.
+    pub fn place(&self) -> PathBuf {
+        let folder = self.folder.path();
+        match cfg!(unix) {
+            true => folder.canonicalize().expect("a folder"),
+            // It would be written in another way there.
+            false => folder.to_owned(),
+        }
+    }
+
     pub fn write(&self, path: &str, content: &str) {
         let path = self.folder.path().join(path);
         std::fs::create_dir_all(path.parent().expect("parent")).expect("create");
