@@ -733,7 +733,7 @@ Agreed with the owner before step 3 was built. The first screen was agreed from 
 - **The files are the only truth.** The board reads and writes the same `cakrawala.toml`, `.sql` and `.py` files as any editor, and follows what changes outside. If both changed the same file, it shows both versions and never overwrites one silently. Of its own, it keeps only where the cards are.
 - **Light SQL runs by itself.** Grades change while you type. A light SQL step on local files runs without a click. Everything heavier waits for one, and so does every Python step, program and database. A switch turns this off.
 - **Nothing runs before the yes of D10**, not even light SQL. For your own project, that yes can be a click on the board. For the branch of an agent and for a wallet, it stays in the terminal. Known limit: an agent that controls your browser could click it, as one with a terminal can already type it.
-- **`cakrawala board` opens the board in your browser.** It listens on this computer only, and each session has a secret key. A desktop app comes after step 3.
+- **`cakrawala board` opens the board in your browser.** It listens on this computer only, and each session has a secret key. There is no app with a browser of its own (D34).
 - **Closing the tab stops nothing.** A run goes on until it is done, or until `cakrawala board` ends.
 - **The screen:** the grade is at the top, the cards are in the middle, and the clicked card is below with its result, code, output and why it would run. The button at the top runs everything that is out of date, the one of a card runs that step and what it needs.
 - **A card shows its result only if it is a picture or a single value.** Of a table it shows the number of rows.
@@ -746,3 +746,13 @@ Nobody here has a Mac, and nothing was tested on one since 23 December. For publ
 - `just check-mac BRANCH` starts all tests on `macos-15`, for a branch that is on GitHub. Nothing starts by itself, not even with a push. It is done before bigger steps.
 - If the repository is not public, the job is skipped, because Macs cost the most then. The larger machines cost money even for public repositories, so they are not used.
 - Linux and Windows stay on the computer of the owner, which is faster and tests the systems that are really used. Linux on ARM is not tested.
+
+### D34. The board is a web page, with cards and wires of our own (26 December 2026)
+Asked by the owner before the page was built: is a web page right, or a native app?
+
+- **It stays a web page in TypeScript, in the browser that the user has.** Browsers already work the same on every system, and views and interactive charts are easiest there. Where Chrome or Edge is installed, `cakrawala board` can open it in a window of its own, without tabs.
+- **No Electron**, which the blueprint planned, and no Tauri, whose web view differs from system to system.
+- **The logic of the board knows nothing of the web server**, so a native app can use it later. GPUI was looked at for that. It is all Rust and needs no server, but it is still changing (version 0.3), interactive charts would open outside, and drawing would depend on the graphics driver of each computer.
+- **Not in WebAssembly.** The heavy work is done by the engine, outside the browser.
+- **The canvas, the cards and the wires are our own code, without XYFlow.** They are what people will want to change most (D19), so they should not have the limits of a package. The page has only two larger packages: React, which updates it when something changes, and CodeMirror for the code. Our parts use them only through a module of our own, so that each can be replaced. Not Next, because it brings a server, and ours is the program itself.
+- The price for this: moving, zooming, snapping, drawing wires, and use with a keyboard and a touchpad are ours to build and to test in each browser.

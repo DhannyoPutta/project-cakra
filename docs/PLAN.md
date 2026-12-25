@@ -96,12 +96,11 @@ Versions checked 22 December 2026.
 | Ledger | `rusqlite` | 0.44 | 1 |
 | Python nodes | `uv`, Polars | 0.13, 2.2 | 1 |
 | Agents | `rmcp` | 3.17 | 2 |
-| Board | React, XYFlow, Vite, TypeScript, CodeMirror 6 | 19.3, 13.1, 8.4, 7.1, 6 | 3 |
+| Board | TypeScript, React, Vite, CodeMirror 6. Canvas, cards and wires are our own (D34) | 7.1, 19.3, 8.4, 6 | 3 |
 | Rust to TypeScript types | `ts-rs` | 12.0 | 3 |
 | 2D map | `regl-scatterplot` | 1.16 | 4 |
 | Pooling | `iroh` | 1.7 | 5 |
 | Image store | `lance` | 15.0 | 5 |
-| Desktop app | Electron | 45 | after 3 |
 
 A dependency is added at its step, not before. DataFusion was the serious alternative to DuckDB: pure Rust with easier access to query plans. DuckDB stays because users know its SQL and it covers more formats.
 
