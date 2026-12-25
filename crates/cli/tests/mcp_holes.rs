@@ -12,7 +12,9 @@ use cakrawala_engine::approval::Approvals;
 use cakrawala_engine::branch::Branch;
 use cakrawala_engine::project;
 use cakrawala_engine::wallet::Work;
-use common::agent::{Client, FAST, NEWEST, fill, mentions, step as step_of, taxi, text, wallet};
+use common::agent::{
+    Client, FAST, NEWEST, bytes, fill, mentions, step as step_of, taxi, text, wallet,
+};
 use common::{Demo, FREE, approve, assert_no_process, cakrawala, read, script};
 use serde_json::{Value, json};
 
@@ -25,16 +27,6 @@ fn write(client: &mut Client, path: &str, text: &str) {
 fn add(demo: &Demo, nodes: &str) {
     let manifest = read(&demo.folder.path().join("cakrawala.toml"));
     demo.write("cakrawala.toml", &(manifest + nodes));
-}
-
-/// About how many bytes, such as `23.2 MB`.
-fn bytes(shown: &Value) -> f64 {
-    let (number, unit) = text(shown).split_once(' ').expect("a unit");
-    let unit = ["B", "kB", "MB", "GB", "TB"]
-        .iter()
-        .position(|known| *known == unit);
-    let number: f64 = number.parse().expect("a number");
-    number * 1000_f64.powi(unit.expect("a unit") as i32)
 }
 
 #[test]

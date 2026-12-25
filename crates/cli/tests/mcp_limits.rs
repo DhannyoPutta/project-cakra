@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use cakrawala_engine::ledger::Outcome;
 use cakrawala_engine::wallet::Ended;
-use common::agent::{Client, FAST, NEWEST, fill, mentions, step, taxi, wallet};
+use common::agent::{Client, FAST, NEWEST, costs_what_it_said, fill, mentions, step, taxi, wallet};
 use common::{Demo, ENDLESS, FREE, approve, assert_no_process, read};
 use serde_json::json;
 
@@ -119,9 +119,8 @@ fn the_other_steps_of_the_run_go_on() {
 
     let weighed = client.done("preflight", json!({"branch": "a"}));
     assert_eq!(weighed["would_run"], json!(["other"]), "{weighed}");
-    assert_ne!(weighed["price"], "0 B");
     let run = client.refused("run", all);
-    assert_eq!(run["price"], weighed["price"]);
+    costs_what_it_said(&run, &weighed);
     for (name, state) in [
         ("by_zone", "not run"),
         ("report", "skipped"),
