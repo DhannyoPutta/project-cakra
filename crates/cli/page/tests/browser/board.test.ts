@@ -55,6 +55,10 @@ for (const { name, start } of browsers) {
     // The run was not started by the page, and it still shows.
     await runAll(served.address);
     await until(browser, `document.querySelector('[data-card="total"] .foot').textContent.startsWith("✓")`);
+    // Cards grow when their values come, and the board still shows all of them.
+    const below = `Math.max(...[...document.querySelectorAll("[data-card]")].map((card) =>
+      card.getBoundingClientRect().bottom)) - document.querySelector(".canvas").getBoundingClientRect().bottom`;
+    await until(browser, `${below} < 0`, "all cards are in view");
     assert.equal(await text(browser, `[data-card="nothing"] .foot`), "skipped");
     assert.equal(await text(browser, `[data-card="many"] .look`), "yes");
     // The value is read after the run, so it can come a moment later.

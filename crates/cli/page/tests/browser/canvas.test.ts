@@ -107,6 +107,7 @@ for (const { name, start } of browsers) {
     const card = find(after, first!.name);
     assert.deepEqual([card.x, card.y], [first!.x + 40, first!.y - 60]);
     assert(!after.landing && !card.chosen, "a drag is not a click");
+    assert.deepEqual(after.view, during.view, "the board stays where it is after a drag");
     assert((await browser.js<number>("ends()")) < 1);
   });
 

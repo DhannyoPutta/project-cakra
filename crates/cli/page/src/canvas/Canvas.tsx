@@ -122,9 +122,24 @@ export function Canvas({ cards, wires, places, onPlace, chosen, onChoose }: Prop
     latest.current = { drag, held, onPlace };
   });
 
-  const seeAll = () => setView(showingAll([...boxes.values()], sizeOfFrame()));
-  // Only at the start. Later, the view belongs to the user.
-  useLayoutEffect(seeAll, []);
+  /** Until the user moves something, the board keeps showing all of it, also when cards grow. */
+  const showsAll = useRef(true);
+  const seeAll = () => {
+    showsAll.current = true;
+    setView(showingAll([...boxes.values()], sizeOfFrame()));
+  };
+  const look = (change: (view: View) => View) => {
+    showsAll.current = false;
+    setView(change);
+  };
+  useLayoutEffect(() => {
+    const again = () => showsAll.current && seeAll();
+    again();
+    // Also when the window gets another size.
+    const watch = new ResizeObserver(again);
+    watch.observe(frame.current!);
+    return () => watch.disconnect();
+  }, [boxes]);
 
   // React listens to the wheel without being allowed to stop the page from moving.
   useEffect(() => {
@@ -137,7 +152,7 @@ export function Canvas({ cards, wires, places, onPlace, chosen, onChoose }: Prop
       const { wheelDeltaY } = event as WheelEvent & { wheelDeltaY?: number };
       const all = { deltaMode, deltaX, deltaY, wheelDeltaY, ctrlKey, metaKey, shiftKey };
       const at = inFrame(event);
-      setView((view) => turned(view, all, at));
+      look((view) => turned(view, all, at));
     };
     element.addEventListener("wheel", turn, { passive: false });
     return () => {
@@ -162,7 +177,7 @@ export function Canvas({ cards, wires, places, onPlace, chosen, onChoose }: Prop
         const pull = (from: number, at: number, space: number) =>
           at < Math.min(NEAR_EDGE, from) ? far : at > Math.max(space - NEAR_EDGE, from) ? -far : 0;
         const by = { x: pull(start.x, pointer.x, width), y: pull(start.y, pointer.y, height) };
-        if (by.x !== 0 || by.y !== 0) setView((view) => moved(view, by));
+        if (by.x !== 0 || by.y !== 0) look((view) => moved(view, by));
       }
       next = requestAnimationFrame(follow);
     });
@@ -188,13 +203,15 @@ export function Canvas({ cards, wires, places, onPlace, chosen, onChoose }: Prop
       if (!isDrag) {
         if (Math.hypot(pointer.x - start.x, pointer.y - start.y) < UNSTEADY) return;
         isDrag = true;
+        // From now on, nothing but the user moves the board.
+        showsAll.current = false;
         if (!takesCard) setMoving(true);
       }
       if (takesCard) {
         setHeld({ name, grip, start, pointer });
       } else {
         const by = { x: pointer.x - before.x, y: pointer.y - before.y };
-        setView((view) => moved(view, by));
+        look((view) => moved(view, by));
       }
       before = pointer;
     };
@@ -238,7 +255,7 @@ export function Canvas({ cards, wires, places, onPlace, chosen, onChoose }: Prop
   const zoomBy = (factor: number | null) => {
     const { width, height } = sizeOfFrame();
     const middle = { x: width / 2, y: height / 2 };
-    setView((view) => zoomed(view, factor ?? 1 / view.zoom, middle));
+    look((view) => zoomed(view, factor ?? 1 / view.zoom, middle));
   };
 
   const press = (event: Pressed) => {
@@ -252,11 +269,11 @@ export function Canvas({ cards, wires, places, onPlace, chosen, onChoose }: Prop
       const at = step(box, direction, event.shiftKey ? FAR : 1, othersOf(name));
       onPlace(name, at);
       say(whereTo(name, at));
-      setView((view) => revealing(view, { ...box, ...at }, sizeOfFrame()));
+      look((view) => revealing(view, { ...box, ...at }, sizeOfFrame()));
     } else if (direction) {
       const x = { left: PER_KEY, right: -PER_KEY, up: 0, down: 0 }[direction];
       const y = { left: 0, right: 0, up: PER_KEY, down: -PER_KEY }[direction];
-      setView((view) => moved(view, { x, y }));
+      look((view) => moved(view, { x, y }));
     } else if (event.key === "+" || event.key === "=") {
       zoomBy(ZOOM_PER_KEY);
     } else if (event.key === "-") {
