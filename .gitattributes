@@ -1,1 +1,3 @@
 * text=auto eol=lf
+# Built from crates/cli/page/src.
+/crates/cli/page/dist/* linguist-generated -diff

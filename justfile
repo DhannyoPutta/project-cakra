@@ -21,8 +21,42 @@ test:
     cargo nextest run --workspace
 
 # Everything that has to pass before a push.
-check: lint test
+check: lint check-page test
     cargo deny check licenses bans sources
+
+# Build the page of the board again, after a change to its source. Needs Node 24.
+page: page-tools
+    cd crates/cli/page && npm run --silent build
+
+# Test the page without a browser, and that the built page belongs to its source.
+check-page: page-tools
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd crates/cli/page
+    npm run --silent check
+    npm run --silent test
+    fresh=$(mktemp -d)
+    trap 'rm -rf "$fresh"' EXIT
+    npx vite build --outDir "$fresh" --emptyOutDir --logLevel error
+    if ! diff -rq dist "$fresh"; then
+        echo "the built page is older than its source. Run \`just page\` and commit what changes" >&2
+        exit 1
+    fi
+
+# Test the page with a real mouse and keyboard in Chrome, and in Firefox if FIREFOX names it.
+check-browsers: page-tools
+    cd crates/cli/page && npm run --silent test:browser
+
+[private]
+page-tools:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd crates/cli/page
+    # Only when the list of packages changed.
+    if ! cmp -s package-lock.json node_modules/.installed; then
+        npm ci --silent
+        cp package-lock.json node_modules/.installed
+    fi
 
 # Run all tests on Windows, from WSL. Needs a folder `cakra-win` with Rust in the local app data.
 check-windows:
