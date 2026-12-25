@@ -1,0 +1,5 @@
+[project]
+name = "exam"
+version = "0"
+requires-python = ">=3.12"
+dependencies = ["polars", "pandas", "numpy", "pyarrow", "scipy", "scikit-learn", "matplotlib"]

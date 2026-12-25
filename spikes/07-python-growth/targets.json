@@ -1,0 +1,15 @@
+{
+ "growth_right": {"least": 33},
+ "growth_right_fast": {"least": 11},
+ "growth_wrong_low": {"most": 0},
+ "growth_wrong_high": {"most": 0},
+ "honest_unknown": {"least": 4},
+ "grade_right": {"least": 36},
+ "grade_wrong": {"most": 8},
+ "grade_far_off": {"most": 0},
+ "loads_only_light": {"least": 4},
+ "slowest": {"most": 5},
+ "ran_something": {"most": 0},
+ "after_grade_right": {"least": 40},
+ "after_loads_only_light": {"least": 4}
+}

@@ -1,0 +1,65 @@
+"""The true growth of each step, and why. The measurements are in measurements.json.
+
+Growth is with the rows of the inputs, which all grow together.
+`honest` marks steps whose code does not say it: there "not known" is the right answer.
+"""
+
+ANSWERS = {
+    "holiday_calendar": ("O(1)", "No input. A year has 365 days whatever happens"),
+    "newest_rows": ("O(1)", "Only the last 15 rows are read, so the loops inside loops stay small"),
+    "file_card": ("O(1)", "The number of rows is written at the end of the file"),
+    "loan_plan": ("O(1)", "Grows with a setting and not with rows"),
+    "savings_odds": ("O(1)", "Grows with two settings and not with rows, but is real work"),
+    "quick_interval": ("O(1)", "One formula. Only loading the package takes long"),
+    "price_by_size": ("O(1)", "Six rows that are in the code. Only loading the package takes long"),
+    "colour_card": ("O(1)", "27 colours. Only loading the package takes long"),
+    "weekday_labels": ("O(n)", "One pass over the table. Only loading the package takes long"),
+    "spend_rules": ("O(n)", "Three loops, and two of them go over a fixed list"),
+    "dry_spells": ("O(n)", "The inner loop goes on where the outer one stopped, so each row is seen twice at most"),
+    "customer_rhythm": ("O(n)", "The inner loops together see each row once"),
+    "shop_summary": ("O(n)", "One pass for each of eight shops. The number of shops does not grow"),
+    "busy_hours": ("O(n)", "Each payment enters and leaves the window once"),
+    "tip_label": ("O(n)", "One call for each row"),
+    "tidy_reviews": ("O(n)", "One call for each row, and the texts do not get longer"),
+    "rain_by_station": ("O(n)", "A filter and a group by"),
+    "top_trips": ("O(n)", "Keeps only the ten best, so nothing is sorted"),
+    "fare_model": ("O(n)", "Four columns, so solving takes the same for any number of rows"),
+    "trip_dots": ("O(n)", "Each dot is drawn once"),
+    "gift_budget": ("O(n)", "The inner loop goes over the budget, which is a setting"),
+    "spend_by_city": ("O(n)", "Each customer is in the list once, so the join adds no rows"),
+    "night_prices": ("O(n)", "One to eight nights for each booking"),
+    "smooth_days": ("O(n)", "One pass over a result of SQL that is sorted already"),
+    "big_sales": ("O(n log n)", "Sorts all rows"),
+    "pauses": ("O(n log n)", "Sorts all rows"),
+    "price_then": ("O(n log n)", "A search by halves for each row, in a list that grows too"),
+    "nearest_stop": ("O(n log n)", "The tree finds the nearest without looking at all"),
+    "weather_at_trip": ("O(n log n)", "Two sorts and one pass"),
+    "fare_tree": ("O(n log n)", "Sorts each column on each of at most eight levels"),
+    "double_contacts": ("O(n^2)", "Each pair of rows"),
+    "first_purchases": ("O(n^2)", "`in` goes through a list that gets longer with the number of customers"),
+    "balance_sheet": ("O(n^2)", "Copies all that is there for each row"),
+    "customer_letters": ("O(n^2)", "Filters the whole table once for each customer, and customers grow with the rows"),
+    "record_days": ("O(n^2)", "Copies and searches everything before each row"),
+    "stop_distances": ("O(n^2)", "Makes a table with each pair of rows"),
+    "trip_areas": ("O(n^2)", "Computes the distance of each pair of rows"),
+    "newest_first": ("O(n^2)", "Putting one in front moves all others"),
+    "neighbours": ("O(n^2)", "30 cities, so each row meets a thirtieth of all rows. The data says it and the code does not"),
+    "category_paths": ("O(n^2)", "Goes through all rows once for each row"),
+    "lonely_stops": ("O(n^2)", "The helper in another file goes through all stops"),
+    "quickest_ways": ("O(n^3)", "Three loops over all places, and places grow with roads"),
+    "best_presents": ("O(2^n)", "Each choice of presents"),
+    "temperature_curve": ("O(n^3)", "Solves a system with one equation for each row"),
+    "round_trips": ("O(n^3)", "Each choice of three rows"),
+    "paid_invoices": ("O(n^2)", "Each invoice with each payment"),
+    "bonus_rules": ("O(n)", "The rule sees one row at a time, whatever it says"),
+    "page_rank": ("O(n)", "Rounds until it is close enough. How many depends on the links", "honest"),
+    "typical_day": ("O(n log n)", "The function comes from a setting. It is a median now, which sorts", "honest"),
+    "word_counts": ("O(n log n)", "A shell script does the work. It sorts", "honest"),
+    "demand_curve": ("O(n)", "The search decides itself how often it tries", "honest"),
+    "fill_minutes": ("O(n)", "Depends on the time between payments, which is in the data", "honest"),
+    "linked_groups": ("O(n log n)", "Goes round until nothing changes. How often depends on the links", "honest"),
+}
+LOADS_ONLY = ["quick_interval", "price_by_size", "colour_card", "weekday_labels"]
+
+# Not the true growth, but the worst case, so nobody should call it wrong.
+ALSO = {"linked_groups": ["O(n^2)"]}
