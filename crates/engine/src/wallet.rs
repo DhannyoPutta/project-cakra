@@ -102,6 +102,17 @@ pub(crate) struct Room {
     pub spare: u64,
 }
 
+impl Room {
+    fn one(self) -> u64 {
+        self.one.max(1)
+    }
+
+    /// What has to be there for one processor.
+    fn least(self) -> u64 {
+        self.one().saturating_add(self.spare)
+    }
+}
+
 /// See `Wallet::hold`.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Held {
@@ -251,18 +262,37 @@ impl Current {
         })
     }
 
+    /// The data of a run that begins, with what is set aside for it. If that is not there,
+    /// the refusal says all that has to be there, so that filling it up helps.
+    fn price_and_room(
+        &self,
+        data: u64,
+        room: Option<Room>,
+    ) -> Result<(i64, Option<Held>), Refused> {
+        let price = self.price(data).map_err(|refused| match (refused, room) {
+            (Refused::NoData { needs, left }, Some(room)) => Refused::NoData {
+                needs: needs.saturating_add(room.least()),
+                left,
+            },
+            (refused, _) => refused,
+        })?;
+        let held = room.map(|room| self.room(room, price)).transpose()?;
+        let all = price.saturating_add_unsigned(held.map_or(0, |held| held.data));
+        Ok((all, held))
+    }
+
     /// What to set aside when this much was taken, see `Wallet::hold`.
     fn room(&self, room: Room, taken: i64) -> Result<Held, Refused> {
         let left = self.data_left().saturating_sub(taken).unsigned_abs();
-        let one = room.one.max(1);
+        let one = room.one();
         let processors = u64::try_from(room.processors).unwrap_or(u64::MAX).max(1);
         let count = (left / PART_OF_LEFT / one).clamp(1, processors);
         let most = (self.data.unsigned_abs() / PART_OF_ALL).max(1);
         let held = one.saturating_mul(count).min(most);
-        let needs = held.saturating_add(room.spare.min(most));
-        if needs > left {
+        if held.saturating_add(room.spare.min(most)) > left {
+            // Not what a small wallet gets by with, because a larger one sets more aside.
             return Err(Refused::NoRoom {
-                needs: needs.saturating_add(taken.unsigned_abs()),
+                needs: room.least().saturating_add(taken.unsigned_abs()),
                 left: self.data_left().unsigned_abs(),
             });
         }
@@ -393,10 +423,7 @@ impl Wallet {
 
     /// Whether `take_and_hold` would give this much now, and why not.
     pub(crate) fn would_give(&self, data: u64, room: Option<Room>) -> Result<(), Refused> {
-        self.change(|_, now| {
-            let price = now.price(data)?;
-            room.map_or(Ok(()), |room| now.room(room, price).map(|_| ()))
-        })
+        self.change(|_, now| now.price_and_room(data, room).map(|_| ()))
     }
 
     /// Takes the data for a run, before it starts. All of it or nothing.
@@ -415,13 +442,8 @@ impl Wallet {
             now.must_be_open()?;
             let answer = match now.time_left() {
                 0 => Err(Refused::NoTime),
-                _ => now.price(data),
+                _ => now.price_and_room(data, room),
             };
-            let answer = answer.and_then(|price| {
-                let held = room.map(|room| now.room(room, price)).transpose()?;
-                let all = price.saturating_add_unsigned(held.map_or(0, |held| held.data));
-                Ok((all, held))
-            });
             let run = RunId(binding::random());
             let ended = answer.is_err().then_some(word(Ended::Refused));
             change
@@ -438,7 +460,9 @@ impl Wallet {
                         work.on_sample,
                         match &answer {
                             Ok((all, _)) => *all,
-                            Err(Refused::NoRoom { needs, .. }) => as_stored(*needs),
+                            Err(Refused::NoData { needs, .. } | Refused::NoRoom { needs, .. }) => {
+                                as_stored(*needs)
+                            }
                             Err(_) => as_stored(data),
                         },
                         ended,
@@ -1024,6 +1048,44 @@ mod tests {
         let (needs, left) = (92, 90);
         assert_eq!(refused, Some(Refused::NoRoom { needs, left }));
         assert_eq!(wallet.state().expect("a wallet").runs[0].data, needs);
+    }
+
+    /// Whoever fills the wallet with what a refusal says is not refused again.
+    #[test]
+    fn a_refusal_says_all_that_is_needed() {
+        let folder = tempfile::tempdir().expect("folder");
+        let wallet = Wallet::new(&folder.path().join("home"), folder.path()).expect("a project");
+        let fill = |data| {
+            let ends = SystemTime::now() + DAY;
+            wallet
+                .fill(&Limits {
+                    data,
+                    time: DAY,
+                    ends,
+                })
+                .expect("filled");
+        };
+        let room = Room {
+            one: 50,
+            processors: 4,
+            spare: 30,
+        };
+        // The price alone is too much, or only the room, in a small wallet or a larger one.
+        for (price, there) in [(10, 5), (10, 20), (1000, 900), (1000, 1010)] {
+            fill(there);
+            let refused = wallet.take_and_hold(&WORK, price, Some(room)).err();
+            let Some(Refused::NoData { needs, .. } | Refused::NoRoom { needs, .. }) = refused
+            else {
+                panic!("{refused:?} for {price} with {there}");
+            };
+            assert_eq!(needs, price + 80);
+            assert_eq!(wallet.state().expect("a wallet").runs[0].data, needs);
+            assert_eq!(wallet.would_give(price, Some(room)).err(), refused);
+            fill(needs);
+            let given = wallet.take_and_hold(&WORK, price, Some(room));
+            assert!(given.is_ok(), "{given:?} for {price} with {needs}");
+            wallet.close().expect("closed");
+        }
     }
 
     /// Nobody can cut the power in a test, so this looks at the setting. 3 is

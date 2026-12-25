@@ -212,7 +212,7 @@ fn a_run_that_costs_too_much_is_refused_before_anything_starts() {
     else {
         panic!("{refused:?}");
     };
-    assert_eq!((asked, left), (needs, needs - 1));
+    assert_eq!((asked, left), (needs + ROOM, needs - 1));
     assert_eq!(heaviest.step, "sorted");
     assert_eq!(heaviest.weight, shown(&demo, &["sorted"]));
     assert_eq!(heaviest.growth.expect("known").to_string(), "O(n log n)");
@@ -647,7 +647,7 @@ fn a_query_that_waited_for_its_input_pays_before_it_starts() {
     let Refusal::TooMuch { needs: again, .. } = refused else {
         panic!("{refused:?}");
     };
-    assert_eq!(needs, again);
+    assert_eq!(needs + ROOM, again);
 }
 
 /// The input is there when a run of `first` alone comes before, and then all of it
