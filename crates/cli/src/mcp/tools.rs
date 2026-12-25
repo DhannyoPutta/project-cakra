@@ -695,12 +695,16 @@ fn compare(
         asking.fits(agent::price(price), is_known)
     });
     let no_room = match (&fits, unsure.or(any)) {
-        (Some(Err(Refused::NoRoom { needs, .. })), Some((step, _))) => {
+        (
+            Some(Err(Refused::NoRoom { needs, .. } | Refused::NoData { needs, .. })),
+            Some((step, _)),
+        ) => {
             let why = no_room(step, unsure.is_none());
-            Some(format!("{}: {why}", size(*needs as f64)))
+            Some(format!("{}: {why}", show::needed(*needs)))
         }
         _ => None,
     };
+    let is_only_room = matches!(&fits, Some(Err(Refused::NoRoom { .. })));
     let fits = fits.map(|fits| fits.is_ok());
     let too_much = found.preflight.too_much.iter();
     let too_much: Vec<_> = too_much.filter(|(name, _)| counts(name)).collect();
@@ -756,7 +760,7 @@ fn compare(
             format!("make {step} read less, because only the user can change that limit")
         }
         _ if !over_again.is_empty() => "see what helps in would_not_start".to_owned(),
-        _ if no_room.is_some() => for_room(unsure.is_none()).to_owned(),
+        _ if is_only_room => for_room(unsure.is_none()).to_owned(),
         (Some(step), Some(false)) if step.mostly().is_some() => {
             format!("{}. Only the user can fill the wallet", cheaper(step))
         }

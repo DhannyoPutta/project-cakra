@@ -12,7 +12,7 @@ use cakrawala_engine::project::{Project, command};
 use cakrawala_engine::wallet::{Ended, Limits, PastRun, Refused, Standing, State, Wallet};
 use console::{Alignment, measure_text_width, pad_str};
 
-use crate::show::{To, count, plain, short, size, when};
+use crate::show::{To, count, needed, plain, short, size, when};
 use crate::{ask, show, with};
 
 const TO: To = To::Output;
@@ -187,7 +187,7 @@ fn cells(run: &PastRun) -> [String; 7] {
         Some(Ended::Refused) => {
             let needs = match run.data {
                 0 => String::new(),
-                _ => format!("it needs {data}"),
+                needs => format!("it needs {}", needed(needs)),
             };
             // It took nothing, so this is where the numbers are for the others.
             (start("refused"), String::new(), String::new(), needs)

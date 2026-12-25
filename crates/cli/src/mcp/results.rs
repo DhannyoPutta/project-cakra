@@ -23,7 +23,7 @@ use super::tools::{
     Answered, Arguments, MOST_WAIT, NOTE, ask_user, is_data, left_text, needs, no_name, no_wallet,
     one_problem, open, own_project, problem, problems, rows_are_off, without_values,
 };
-use crate::show::{self, number, seconds, size};
+use crate::show::{self, needed, number, seconds, size};
 
 /// How long to wait for the end after asking for it.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -245,7 +245,7 @@ fn why_ended(refused: &Refused, at: Option<&str>) -> String {
         Refused::NoData { needs, left } => format!(
             "too little data was left for {}: it needs {}, and {} were there",
             at.unwrap_or("a step"),
-            size(*needs as f64),
+            needed(*needs),
             size(*left as f64)
         ),
         Refused::NoRoom { left, .. } => format!(
@@ -455,7 +455,7 @@ fn no_run(agent: &Agent, why: &NoRun) -> Map {
                 let growth = growth.unwrap_or_default();
                 said(format!("{}, {weight}{growth}", heaviest.step))
             });
-            let needs = with_dearest(size(*needs as f64), heaviest, dearest);
+            let needs = with_dearest(needed(*needs), heaviest, dearest);
             let starting = dearest.map(|step| (step.starting, format!("for {}", step.step)));
             let starting = starting.as_ref();
             refused("over the wallet")
@@ -477,7 +477,7 @@ fn no_run(agent: &Agent, why: &NoRun) -> Map {
             step,
             is_known,
         } => refused("over the wallet")
-            .with("needs", said(size(*needs as f64)))
+            .with("needs", said(needed(*needs)))
             .with("left", said(size(*left as f64)))
             .with("why", said(no_room(step, *is_known)))
             .with("do", said(for_room(*is_known))),

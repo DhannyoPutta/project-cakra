@@ -221,6 +221,10 @@ fn a_wallet_that_is_too_small_for_loading_says_what_helps() {
         is_next_price(bytes(&refused["needs"]) - ROOM, before, GB),
         "{refused} after {before}"
     );
+    let room = text(&weighed["needs_room"]);
+    let (room, why) = room.split_once(": ").expect("a size and why");
+    assert_eq!(bytes(&json!(room)), bytes(&refused["needs"]), "{weighed}");
+    assert!(why.contains("has to be left when it starts"), "{why}");
     for answer in [&weighed, &refused] {
         mentions(&answer["loading"], "to start Python and load any packages");
         mentions(&answer["do"], "load fewer packages in x if it loads any");
