@@ -686,7 +686,8 @@ Known limits:
 
 - **The code is read, never started.** The guess says how the work grows with the rows of the inputs, and roughly how heavy it is. `preflight` marks it with the word `guess`, as it marks `learned`.
 - **If the code does not tell, it says "not known" and names the line.** A wrong guess that looks sure is worse than none.
-- **The first run replaces the weight with what was measured** (D26). The growth still comes from the code, because one run cannot show it. If the measured grade is another one, `run` says so once.
+- **The first run replaces the weight with what was measured** (D26). The growth still comes from the code, because one run cannot show it. If the data is no longer the same as in that run, the measured weight is scaled with this growth: twice the rows are four times the work at O(n²). If the growth is not known, it is scaled along with the data. A price for a wallet never goes down because of what the code says. If the measured grade is another one, `run` says so once.
+- **Every argument of a known function has to be known too.** `guess/arguments.txt` lists them. Any other argument makes the growth "not known". What only the data decides never counts as small, such as how often a key comes back or when a `break` happens. Known limits: joins on keys that may come back, the width of a pivot, functions that call themselves and keep results, queues and `singledispatch` are "not known".
 - **A wallet does not trust a guess.** It counts what the step really does. Otherwise an agent could write code that looks light and is not.
 - **`run` asks before a step whose guess is extreme**, as it does for SQL (D25). Where nobody can answer, the step is left out unless `--allow` permits it.
 - **`preflight --all` has a column `in`**: `sql`, `python`, `program` or `database`. The short screen has none.
