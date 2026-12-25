@@ -277,3 +277,48 @@ fn one_very_long_text_does_not_stop_the_weighing() {
     let weight = all[0].0.amount().weight() / 28_441e6;
     assert!((0.4..=2.5).contains(&weight), "{weight} times the work");
 }
+
+/// A stranger can write a short query that makes texts of any length. Weighing must not make
+/// them before anybody allowed that query, and it may not look light either.
+#[test]
+fn texts_that_grow_do_not_fill_the_memory() {
+    let folder = tempfile::tempdir().expect("folder");
+    let items = folder.path().join("items.parquet");
+    let items = items.to_string_lossy().into_owned();
+    let duckdb = duckdb::Connection::open_in_memory().expect("open");
+    let made = duckdb.execute_batch(&format!(
+        "COPY (SELECT i AS id, repeat('a', 20) AS x, repeat('[', 300) || i || repeat(']', 300) AS deep
+               FROM range(3000) _(i)) TO '{items}'"
+    ));
+    made.expect("a table");
+    let hex = |times: usize| format!("{}x{}", "hex(".repeat(times), ")".repeat(times));
+    let copies = "a".repeat(100);
+    let hex14 = format!("SELECT count(*) AS n FROM t WHERE {} LIKE '%b%'", hex(14));
+    let hex16 = format!("SELECT count(*) AS n FROM t WHERE {} LIKE '%b%'", hex(16));
+    let twice = format!(
+        "WITH y AS MATERIALIZED (SELECT id, replace(x, 'a', '{copies}') AS y FROM t)
+         SELECT count(*) AS n FROM y WHERE replace(y, 'a', '{copies}') LIKE '%b%'"
+    );
+    let date = format!(
+        "SELECT count(*) AS n FROM t WHERE strftime(DATE '2020-01-01' + id::INT, '{}') LIKE '%b%'",
+        "%c".repeat(3000)
+    );
+    // Each of the 300 lists again, with all that are in it.
+    let deep = "SELECT count(*) AS n FROM t WHERE json_extract(deep, '$..*')::VARCHAR LIKE '%b%'";
+    let queries = [&hex14[..], &hex16, &twice, &date, deep];
+    for (sql, (work, _)) in queries
+        .iter()
+        .zip(weighed(&queries, &[("t", Source::Parquet(items))]))
+    {
+        let is_light = work.amount().grade() < Grade::Heavy && work.open.is_none();
+        assert!(!is_light, "light: {sql:.80}");
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use nix::sys::resource::{UsageWho, getrusage};
+        // Of the largest process that this one waited for, in kB.
+        let children = getrusage(UsageWho::RUSAGE_CHILDREN).expect("usage");
+        let peak = children.max_rss() / 1000;
+        assert!(peak < 1_000, "{peak} MB");
+    }
+}

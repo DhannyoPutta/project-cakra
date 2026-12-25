@@ -17,6 +17,7 @@ use super::cost;
 use super::kind;
 use super::letters;
 use super::sample::{self, Sample};
+use super::size::Size;
 use super::texts;
 use super::worker::{self, Sources, name, no_pattern, quote};
 use crate::complexity::Basis;
@@ -107,6 +108,8 @@ pub(super) struct Looked {
     /// longer all texts are than the others, on average.
     pub lost: f64,
     pub longer: f64,
+    /// How many bytes the longest of the others has.
+    pub longest: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -896,9 +899,11 @@ pub(super) struct Seen {
     top: f64,
     spread: f64,
     bytes: Option<f64>,
-    /// How many texts are longer than `sample::LONGEST`, and the mean of the others.
+    /// How many texts and lists are longer than `sample::LONGEST`, the mean of the other
+    /// texts, and the longest of the others.
     long: f64,
     short: Option<f64>,
+    longest: Option<f64>,
     /// How many are longer than `cost::LONGEST`.
     huge: f64,
     texts: Option<Vec<String>>,
@@ -1079,6 +1084,7 @@ fn learn(
                     (Some(all), Some(short)) => (all / short.max(1.0)).max(1.0),
                     _ => 1.0,
                 },
+                longest: seen.longest.unwrap_or(Size::SMALL.most),
             })),
             sample: None,
         };
@@ -1214,26 +1220,31 @@ pub(super) fn ask(
         )
     });
     // From everywhere, but the same ones each time, so that the answer is the same.
-    let (bytes, long, huge, short, texts) = match column.is_text() {
-        true => {
-            let longest = sample::LONGEST;
-            let size = format!("strlen({value}::VARCHAR)");
-            let of = |what: &str| format!("(SELECT {what} FROM {from})");
-            (
-                of(&format!("avg({size})")),
-                of(&format!("count(*) FILTER ({size} > {longest})")),
-                of(&format!("count(*) FILTER ({size} > {})", cost::LONGEST)),
-                of(&format!("avg({size}) FILTER ({size} <= {longest})")),
-                format!(
-                    "(SELECT list(v) FROM (SELECT left({value}::VARCHAR, {LETTERS}) AS v,
+    let size = format!("strlen({value}::VARCHAR)");
+    let of = |what: &str| format!("(SELECT {what} FROM {from})");
+    let most = sample::LONGEST;
+    // The value of an enum can be any text, and a list can be long without one.
+    let (long, longest) = match column.as_number(value) {
+        Some(_) => ("0".to_owned(), "NULL".to_owned()),
+        None => (
+            of(&format!("count(*) FILTER ({size} > {most})")),
+            of(&format!("max({size}) FILTER ({size} <= {most})")),
+        ),
+    };
+    let (bytes, huge, short, texts) = match column.is_text() {
+        true => (
+            of(&format!("avg({size})")),
+            of(&format!("count(*) FILTER ({size} > {})", cost::LONGEST)),
+            of(&format!("avg({size}) FILTER ({size} <= {most})")),
+            format!(
+                "(SELECT list(v) FROM (SELECT left({value}::VARCHAR, {LETTERS}) AS v,
                                                   row_number() OVER () AS place,
                                                   count(*) OVER () AS rows
                                            FROM {from})
                       WHERE v IS NOT NULL AND (place - 1) % (rows // {TEXTS} + 1) = 0)"
-                ),
-            )
-        }
-        false => ["NULL", "0", "0", "NULL", "NULL"].map(str::to_owned).into(),
+            ),
+        ),
+        false => ["NULL", "0", "NULL", "NULL"].map(str::to_owned).into(),
     };
     // Whether two values are the same shows in their hash, which is shorter than a text.
     let json: String = duckdb.query_row(
@@ -1253,6 +1264,7 @@ pub(super) fn ask(
                  long: {long}::DOUBLE,
                  huge: {huge}::DOUBLE,
                  short: {short}::DOUBLE,
+                 longest: {longest}::DOUBLE,
                  texts: {texts}::VARCHAR[],
                  points: {points}::DOUBLE[],
                  pieces: (SELECT count(DISTINCT piece) FROM {from})::DOUBLE,

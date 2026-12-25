@@ -32,13 +32,16 @@ const LONGEST: Duration = Duration::from_secs(120);
 
 /// Gets the answer for each step, with its position.
 pub(super) type Tell<'a> = &'a (dyn Fn(usize, Result<Weighed, Failure>) + Sync);
+pub(super) type Begin<'a> = &'a (dyn Fn(usize) + Sync);
 
 /// Answers for each step, in any order. They come in run order, and an input
 /// can be the result of an earlier one, which is then an estimate too.
 ///
 /// With `one_by_one`, the first step without an answer is the one that ended
 /// this process.
-pub(super) fn weigh(steps: &[Step], one_by_one: bool, tell: Tell<'_>) {
+///
+/// `begin` gets the position of each step when a thread starts with it.
+pub(super) fn weigh(steps: &[Step], one_by_one: bool, begin: Begin<'_>, tell: Tell<'_>) {
     let cores = thread::available_parallelism().map_or(1, usize::from);
     let threads = match one_by_one {
         true => 1,
@@ -46,7 +49,7 @@ pub(super) fn weigh(steps: &[Step], one_by_one: bool, tell: Tell<'_>) {
     };
     match start(steps, threads) {
         Ok((duckdbs, files)) => {
-            let crew = Crew::new(steps, one_by_one, files.here, tell);
+            let crew = Crew::new(steps, one_by_one, files.here, begin, tell);
             crew.work(duckdbs, files.on_web);
         }
         Err(failure) => {
@@ -111,6 +114,7 @@ struct Crew<'a> {
     state: Mutex<State>,
     changed: Condvar,
     learned: Learned,
+    begin: Begin<'a>,
     tell: Tell<'a>,
 }
 
@@ -119,6 +123,7 @@ impl<'a> Crew<'a> {
         steps: &'a [Step],
         one_by_one: bool,
         files: BTreeMap<String, File>,
+        begin: Begin<'a>,
         tell: Tell<'a>,
     ) -> Self {
         let need = |step: usize, source: &Source| match source {
@@ -145,6 +150,7 @@ impl<'a> Crew<'a> {
             }),
             changed: Condvar::new(),
             learned: Learned::default(),
+            begin,
             tell,
         }
     }
@@ -225,6 +231,7 @@ impl<'a> Crew<'a> {
                     plan: None,
                 };
                 state.running.insert(step, since);
+                (self.begin)(step);
                 return Some(Task::Step(step, inputs));
             }
             if self.one_by_one {
