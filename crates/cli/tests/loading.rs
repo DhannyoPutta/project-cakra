@@ -81,6 +81,8 @@ fn is_light(grade: &Value) -> bool {
 
 /// The most that rounding for an answer changes: 0.05 of 1 to 10, and less of anything else.
 const ROUNDED: f64 = 0.051;
+/// What has to be there for a program besides its price: what one processor does in 250 ms.
+const ROOM: f64 = 0.25 * GB;
 
 /// Whether an answer can say this for so many bytes.
 fn is_about(shown: f64, bytes: f64) -> bool {
@@ -216,7 +218,7 @@ fn a_wallet_that_is_too_small_for_loading_says_what_helps() {
     let refused = run(&mut client);
     assert_eq!(refused["refused"], "over the wallet");
     assert!(
-        is_next_price(bytes(&refused["needs"]), before, GB),
+        is_next_price(bytes(&refused["needs"]) - ROOM, before, GB),
         "{refused} after {before}"
     );
     for answer in [&weighed, &refused] {
