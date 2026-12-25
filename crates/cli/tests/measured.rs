@@ -131,6 +131,41 @@ fn starting_python_is_known_apart() {
     );
 }
 
+/// A thread of the step goes on while something else is loaded.
+#[test]
+fn work_in_a_thread_during_an_import_is_work() {
+    let demo = Demo::new(
+        "[nodes.x]\ncode = \"x.py\"\nuses = [\"slow.py\"]\ngives = \"value\"\n",
+        &[
+            (
+                "x.py",
+                "import threading, time\n\
+                 def work():\n\
+                 \x20   end = time.thread_time() + 1.5\n\
+                 \x20   while time.thread_time() < end: pass\n\
+                 def run():\n\
+                 \x20   one = threading.Thread(target=work)\n\
+                 \x20   one.start()\n\
+                 \x20   import slow\n\
+                 \x20   one.join()\n\
+                 \x20   return 1\n",
+            ),
+            (
+                "slow.py",
+                "import time\n\
+                 end = time.thread_time() + 1\n\
+                 while time.thread_time() < end: pass\n",
+            ),
+            ("pyproject.toml", include_str!("python/pyproject.toml")),
+            ("uv.lock", include_str!("python/uv.lock")),
+        ],
+    );
+    let found = only_one(&demo, "x");
+    let own = seconds(found.processor) - seconds(found.starting);
+    // The thread alone. Counted wrongly, one second or so would be missing.
+    assert!((1.4..2.3).contains(&own), "{found:?}");
+}
+
 /// Many people import a package only where they need it.
 #[test]
 fn loading_inside_the_function_is_known_apart() {
@@ -178,6 +213,44 @@ fn loading_inside_the_function_is_known_apart() {
         took >= 0.4 && took + 1.5 < 2.0 * seconds(found.processor),
         "{found:?}"
     );
+}
+
+/// Packages can look at who imports them, and a warning names the line that does.
+#[test]
+fn a_package_that_is_loaded_sees_nothing_of_us() {
+    let looks = "import sys, warnings\n\
+         files, frame = [], sys._getframe(1)\n\
+         while frame.f_code.co_filename.startswith('<frozen importlib'): frame = frame.f_back\n\
+         caller = frame.f_globals['__name__'] + ' ' + str(frame.f_lineno)\n\
+         frame = sys._getframe(1)\n\
+         while frame.f_globals['__name__'] != 'x':\n\
+         \x20   files.append(frame.f_code.co_filename)\n\
+         \x20   frame = frame.f_back\n\
+         warnings.warn('old', DeprecationWarning, stacklevel=2)\n";
+    let demo = Demo::new(
+        "[nodes.x]\ncode = \"x.py\"\nuses = [\"looks.py\"]\ngives = \"value\"\n",
+        &[
+            (
+                "x.py",
+                "import builtins, sys, warnings\n\
+                 def run():\n\
+                 \x20   with warnings.catch_warnings(record=True) as all:\n\
+                 \x20       warnings.simplefilter('always')\n\
+                 \x20       import looks\n\
+                 \x20   ours = [file for file in looks.files if 'importlib' not in file]\n\
+                 \x20   line = all[0].filename.replace('\\\\', '/').split('/')[-1] + ':' + str(all[0].lineno)\n\
+                 \x20   is_new = type(builtins.__import__).__name__ != 'builtin_function_or_method'\n\
+                 \x20   spec = type(looks.__spec__).__qualname__\n\
+                 \x20   found = f'{looks.caller} {line} {ours} {is_new} {spec}'\n\
+                 \x20   assert found == 'x 5 x.py:5 [] False ModuleSpec', found\n\
+                 \x20   return 1\n",
+            ),
+            ("looks.py", looks),
+            ("pyproject.toml", include_str!("python/pyproject.toml")),
+            ("uv.lock", include_str!("python/uv.lock")),
+        ],
+    );
+    only_one(&demo, "x");
 }
 
 /// With many packages, Python takes a while to end. Whatever the step left running is

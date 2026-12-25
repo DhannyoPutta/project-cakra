@@ -3,7 +3,6 @@ step, with the path of a job file as its only argument.
 
 The user's file never imports this one, so it works without Cakrawala too."""
 
-import builtins
 import importlib
 import importlib.machinery
 import importlib.util
@@ -17,6 +16,7 @@ import time
 import traceback
 from datetime import date
 from decimal import Decimal
+from importlib.machinery import ModuleSpec
 from pathlib import Path
 
 
@@ -81,36 +81,67 @@ class Note:
             pass
 
     def count_loading(self):
-        """What the function imports itself counts as loading too, with all threads,
-        because packages such as SciPy start some of their own."""
-        load, loading = builtins.__import__, threading.Lock()
-
-        def timed(name, globals=None, locals=None, fromlist=(), level=0):
-            if is_loaded(name, fromlist, level) or not loading.acquire(blocking=False):
-                return load(name, globals, locals, fromlist, level)
-            try:
-                worked, waited = processor_time(), time.perf_counter()
-                try:
-                    return load(name, globals, locals, fromlist, level)
-                finally:
-                    worked = processor_time() - worked
-                    self.before += worked
-                    self.at += time.perf_counter() - waited
-                    if worked > 0.01:
-                        self.write()
-            finally:
-                loading.release()
-
-        builtins.__import__ = timed
+        """What the function loads itself counts as loading too. Python asks here only for
+        what is not loaded yet, so importing the same again costs nothing."""
+        sys.meta_path.insert(0, Loading(self))
 
 
-def is_loaded(name, parts, level):
-    """Whether importing this is only a look at what is there already."""
-    if level or name not in sys.modules:
-        return False
-    # Asking the module itself could load the part.
-    there = getattr(sys.modules[name], "__dict__", {})
-    return all(part in there for part in parts or ())
+class Loading:
+    """Finds modules like the others do, and sees when one is loaded. Nothing of this runs
+    between a package and who imports it: packages look at that, and warnings name it."""
+
+    def __init__(self, note):
+        self.note = note
+        self.first = None
+
+    def find_spec(self, name, path=None, target=None):
+        others = [one for one in sys.meta_path if one is not self]
+        specs = (one.find_spec(name, path, target) for one in others if hasattr(one, "find_spec"))
+        spec = next((spec for spec in specs if spec is not None), None)
+        if type(spec) is ModuleSpec:
+            spec.__class__ = watched(self)
+        return spec
+
+    def begin(self, spec):
+        # What a package imports itself is part of loading it.
+        if self.first is None:
+            self.first = spec
+            self.is_alone = threading.active_count() == 1
+            self.worked, self.waited = self.time(), time.perf_counter()
+
+    def end(self, spec):
+        if self.first is not spec:
+            return
+        worked = max(self.time() - self.worked, 0)
+        self.first = None
+        self.note.before += worked
+        self.note.at += time.perf_counter() - self.waited
+        if worked > 0.01:
+            self.note.write()
+
+    def time(self):
+        """With all threads, because packages such as SciPy start some of their own. Unless
+        the step has threads already, which can be busy with its work."""
+        return processor_time() if self.is_alone else time.thread_time()
+
+
+def watched(loading):
+    """The class of a spec that says when Python begins and ends loading its module. That
+    is where Python notes `_initializing`. If it ever stops doing so, nothing is counted."""
+
+    class Watched(ModuleSpec):
+        def __setattr__(self, name, value):
+            super().__setattr__(name, value)
+            if name == "_initializing":
+                if value:
+                    loading.begin(self)
+                else:
+                    self.__class__ = ModuleSpec
+                    loading.end(self)
+
+    Watched.__name__ = Watched.__qualname__ = "ModuleSpec"
+    Watched.__module__ = ModuleSpec.__module__
+    return Watched
 
 
 def processor_time():
