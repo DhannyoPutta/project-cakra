@@ -1682,11 +1682,19 @@ impl Reader<'_> {
                 .iter()
                 .map(|cell| (cell.item.clone(), cell.key.clone(), cell.fields.clone()))
                 .collect();
+            let groups: Vec<_> = self.cells.iter().map(|cell| cell.groups).collect();
             let count = cells.len();
             for (index, old) in cells.iter().cloned().enumerate() {
                 let (item, key, fields) = items[index].clone();
                 let later = later[index].clone();
+                // What is in it still belongs to these, which are empty again.
+                let groups = old.groups.or(groups[index]);
+                if let (None, Some(groups)) = (old.groups, groups) {
+                    let (whole, sure) = (Size::default(), None);
+                    self.symbols.set(groups, SymbolIs::Groups { whole, sure });
+                }
                 self.cells[index] = Cell {
+                    groups,
                     item,
                     key,
                     fields,

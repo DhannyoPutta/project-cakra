@@ -647,6 +647,15 @@ impl Reader<'_> {
             };
             return self.kept_under(&test, body, rest, scope);
         }
+        // `if i % 100 == 0 and model is None`
+        if let E::All(all) = &test.is {
+            for one in all {
+                if let (Some(limit), _) = self.kept_under(one, body, &[], scope)? {
+                    return Ok((Some(limit), None));
+                }
+            }
+            return Ok((None, None));
+        }
         self.kept_under(test, body, rest, scope)
     }
 

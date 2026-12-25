@@ -5149,3 +5149,841 @@ def run(t: pd.DataFrame):
     low = PCA(n_components=2, random_state=1).fit_transform(X)
     t["cluster"] = KMeans(n_clusters=5, n_init=3, random_state=1).fit_predict(low)
     return t
+
+### m001 | t=table | O(n²) | not told
+import pandas as pd
+def run(t: pd.DataFrame):
+    return t["x"].rolling(len(t), min_periods=1).apply(lambda w: w.sum(), raw=True).to_frame()
+
+### m002 | t=table | O(n) | not told
+import pandas as pd
+def run(t: pd.DataFrame):
+    return t["x"].rolling(len(t), min_periods=1).mean().to_frame()
+
+### m003 | t=table | O(n)
+import pandas as pd
+def run(t: pd.DataFrame):
+    return t.sample(n=100, random_state=1).merge(t.sample(n=50, random_state=2), how="cross")
+
+### m004 | t=table | O(n²)
+import numpy as np
+def run(t):
+    x = t["x"].to_numpy()
+    return float(np.convolve(x, np.ones(len(x) // 2), mode="valid").max())
+
+### m005 | t=table | O(n)
+import numpy as np
+def run(t):
+    x = t["x"].to_numpy()
+    return float(np.convolve(x, np.ones(5) / 5, "same").max())
+
+### m006 | t=table | O(n²)
+from itertools import permutations
+def run(t):
+    xs = t["x"].to_list()
+    return max(a - b for a, b in permutations(xs, r=2))
+
+### m007 | t=table | O(n)
+from itertools import permutations, product
+def run(t):
+    n = sum(1 for _ in permutations("abcd"))
+    return n * sum(1 for x, s in product(t["x"].to_list(), (1, -1)) if x * s > 0)
+
+### m008 | t=table | O(n²)
+def run(t):
+    xs = t["x"].to_list()
+    return [sorted(xs, key=lambda y: abs(y - x))[0] for x in xs[:20]] + [min(xs, key=lambda y: abs(y - x)) for x in xs]
+
+### m009 | t=table | O(n log n)
+def run(t):
+    xs = t["x"].to_list()
+    return [sorted(xs, key=lambda y: abs(y - x))[0] for x in xs[:1]][:1] and [xs.index(xs[0])]
+
+### m010 | t=table | O(n²)
+class Base:
+    def score(self, rows):
+        return sum(self.one(r, rows) for r in rows)
+    def one(self, r, rows):
+        return 0
+class Slow(Base):
+    def one(self, r, rows):
+        return sum(o["x"] > r["x"] for o in rows)
+def run(t):
+    return Slow().score(t.to_dicts())
+
+### m011 | t=table | O(n)
+class Base:
+    def score(self, rows):
+        return sum(self.one(r) for r in rows)
+class Fast(Base):
+    def one(self, r):
+        return r["x"] * 2
+def run(t):
+    return Fast().score(t.to_dicts())
+
+### m012 | t=table | O(n²) | not told
+class Bag:
+    def __init__(self):
+        self.items = []
+    def __contains__(self, x):
+        return x in self.items
+    def add(self, x):
+        if x not in self:
+            self.items.append(x)
+def run(t):
+    bag = Bag()
+    for i, x in enumerate(t["x"].to_list()):
+        bag.add(i)
+    return len(bag.items)
+
+### m013 | t=table | not known
+def run(t):
+    groups = {}
+    for r in t.iter_rows(named=True):
+        groups.setdefault(r["k"], []).append(r["x"])
+    best = 0
+    for k, xs in groups.items():
+        for i, a in enumerate(xs):
+            for b in xs[i + 1:]:
+                best = max(best, abs(a - b))
+    return best
+
+### m014 | t=table | O(n)
+def run(t):
+    groups = {}
+    for r in t.iter_rows(named=True):
+        groups.setdefault(r["k"], []).append(r["x"])
+    return {k: (min(xs), max(xs)) for k, xs in groups.items()}
+
+### m015 | t=table | not known
+def run(t):
+    xs = t["x"].to_list()
+    keys = set(t["k"].to_list())
+    return {k: sum(x for x, j in zip(xs, t["k"].to_list()) if j == k) for k in keys}
+
+### m016 | t=table | O(n)
+import polars as pl
+def run(t):
+    out = []
+    for part in t.partition_by("k", maintain_order=True):
+        out.append(part.select(pl.col("x").sum()))
+    return pl.concat(out, how="vertical")
+
+### m017 | t=table | O(n²)
+import polars as pl
+def run(t):
+    out = pl.DataFrame()
+    for start in range(0, t.height, 100):
+        out = pl.concat([out, t.slice(start, 100).select("x")], rechunk=True)
+    return out
+
+### m018 | t=table, u=table | not known
+import polars as pl
+def run(t, u):
+    return t.join_where(u, pl.col("a") > pl.col("b"))
+
+### m019 | t=table, u=table | O(n)
+import polars as pl
+def run(t, u):
+    return t.join(u, on="id", how="semi")
+
+### m020 | t=table | not known
+import polars as pl
+def run(t):
+    return t.join(t, on="shop", suffix="_other").filter(pl.col("id") != pl.col("id_other")).group_by("id").len()
+
+### m021 | t=table | O(n) | not told
+import pandas as pd
+from sklearn.neighbors import NearestNeighbors
+def run(t: pd.DataFrame):
+    few = t.sample(200, random_state=0)
+    nn = NearestNeighbors(n_neighbors=3, algorithm="brute").fit(few[["x", "y"]])
+    d, i = nn.kneighbors(t[["x", "y"]])
+    return pd.DataFrame({"d": d.mean(axis=1)})
+
+### m022 | t=table | O(n²) | not told
+import pandas as pd
+from sklearn.neighbors import NearestNeighbors
+def run(t: pd.DataFrame):
+    nn = NearestNeighbors(n_neighbors=3, algorithm="brute").fit(t[["x", "y"]])
+    d, i = nn.kneighbors()
+    return pd.DataFrame({"d": d.mean(axis=1)})
+
+### m023 | t=table | O(n) | not told
+import pandas as pd
+from sklearn.model_selection import cross_validate, ShuffleSplit
+from sklearn.linear_model import SGDClassifier
+def run(t: pd.DataFrame):
+    r = cross_validate(SGDClassifier(max_iter=5, tol=None), t[["a"]], t["y"], cv=ShuffleSplit(10, test_size=0.2), scoring=["f1", "accuracy"], return_train_score=True)
+    return pd.DataFrame({"f1": r["test_f1"]})
+
+### m024 | t=table | O(n) | not told
+import pandas as pd
+from sklearn.metrics import confusion_matrix, classification_report
+def run(t: pd.DataFrame):
+    m = confusion_matrix(t["y"], t["p"], labels=[0, 1], normalize="true")
+    return pd.DataFrame(m)
+
+### m025 | t=table | O(n² log n)
+import pandas as pd
+from sklearn.ensemble import RandomForestRegressor
+def run(t: pd.DataFrame):
+    m = RandomForestRegressor(n_estimators=len(t) // 10).fit(t[["a"]], t["y"])
+    return pd.DataFrame({"p": m.predict(t[["a"]])})
+
+### m026 | t=table | O(n)
+import re
+def run(t):
+    text = "\n".join(t["text"].to_list())
+    return len(re.sub(r"\s+", " ", text, flags=re.M | re.S))
+
+### m027 | t=table | O(n²)
+def run(t):
+    text = "\n".join(t["text"].to_list())
+    out = 0
+    for i in range(len(text)):
+        if text[i:].startswith("a"):
+            out += 1
+    return out
+
+### m028 | t=table | O(n)
+def run(t):
+    text = "\n".join(t["text"].to_list())
+    return sum(1 for i in range(len(text)) if text.startswith("ab", i))
+
+### m029 | t=table | not known
+def run(t):
+    text = "\n".join(t["text"].to_list())
+    at, n = text.find("error"), 0
+    while at != -1:
+        n += 1
+        at = text.find("error", at + 1)
+    return n
+
+### m030 | t=table | O(n)
+from collections import OrderedDict
+def run(t):
+    kept = OrderedDict()
+    for r in t.iter_rows(named=True):
+        kept[r["k"]] = r
+        kept.move_to_end(r["k"])
+        if len(kept) > 100:
+            kept.popitem(last=False)
+    return len(kept)
+
+### m031 | t=table | O(n²)
+def run(t):
+    q = []
+    for r in t.iter_rows():
+        q.insert(0, r)
+    return len(q)
+
+### m032 | t=table | O(n)
+def run(t):
+    best = None
+    for r in t.iter_rows(named=True):
+        if best is None or r["x"] > best["x"]:
+            best = r
+    return best["x"]
+
+### m033 | t=table | O(n)
+def run(t):
+    xs = t["x"].to_list()
+    model = None
+    out = []
+    for i, x in enumerate(xs):
+        if i % 1000 == 0 and model is None:
+            model = sum(xs) / len(xs)
+        out.append(x - model)
+    return max(out)
+
+### m034 | t=table | O(n²)
+def run(t):
+    xs = t["x"].to_list()
+    out = []
+    for i, x in enumerate(xs):
+        if i % 1000 == 0:
+            model = sum(xs) / len(xs)
+        out.append(x - model)
+    return max(out)
+
+### m035 | t=table | O(n)
+def run(t):
+    xs = t["x"].to_list()
+    step = max(1, len(xs) // 10)
+    out = []
+    for i in range(0, len(xs), step):
+        out.append(sum(xs[i:]))
+    return out
+
+### m036 | t=table | O(n)
+def run(t):
+    xs = t["x"].to_list()
+    return sum(sum(xs) for _ in range(min(len(xs), 5)))
+
+### m037 | t=table | O(n log n)
+def run(t):
+    xs = t["x"].to_list()
+    k, total = len(xs), 0
+    while k > 0:
+        total += sum(xs)
+        k //= 2
+    return total
+
+### m038 | t=table | O(n) | not told
+def run(t):
+    xs = t["x"].to_list()
+    total = 0
+    while len(xs) > 1:
+        total += sum(xs)
+        xs = xs[: len(xs) // 2]
+    return total
+
+### m039 | t=table | O(n²) | not told
+def run(t):
+    xs = t["x"].to_list()
+    total = 0
+    while len(xs) > 1:
+        total += sum(xs)
+        xs = xs[1:]
+    return total
+
+### m040 | t=table | not known
+def run(t):
+    xs = t["x"].to_list()
+    total = 0
+    while sum(xs) > 100:
+        total += 1
+        xs = [x / 2 for x in xs]
+    return total
+
+### m041 | t=table | O(n)
+import pandas as pd
+def run(t: pd.DataFrame):
+    for i in range(3):
+        t.loc[t["x"] > i, "level"] = i
+    t.loc["total"] = t.sum(numeric_only=True)
+    return t
+
+### m042 | t=table | O(n)
+import pandas as pd
+def run(t: pd.DataFrame):
+    out = t.copy(deep=True)
+    for i in range(len(t)):
+        out.iloc[i, 0] = t.iat[i, 1] * 2
+    return out
+
+### m043 | t=table | O(n²)
+import pandas as pd
+def run(t: pd.DataFrame):
+    t = t.set_index("user")
+    return pd.DataFrame({"n": [len(t.loc[[u]]) for u in t.index]})
+
+### m044 | t=table | O(n)
+import pandas as pd
+def run(t: pd.DataFrame):
+    return t.groupby("k")["x"].transform(lambda s: (s - s.mean()) / s.std()).to_frame()
+
+### m045 | t=table | not known
+import pandas as pd
+def run(t: pd.DataFrame):
+    return t.groupby("k")["x"].apply(lambda s: sum(a < b for a in s for b in s)).reset_index()
+
+### m046 | t=table | O(n log n)
+import pandas as pd
+def run(t: pd.DataFrame):
+    return t.groupby("k", group_keys=False)[["x", "y"]].apply(lambda g: g.sort_values("x").head(3))
+
+### m047 | t=table | O(n)
+import pandas as pd
+def run(t: pd.DataFrame):
+    chunks = [t[i:i + 1000] for i in range(0, t.shape[0], 1000)]
+    return pd.concat(chunks, axis=0, copy=False)
+
+### m048 | t=table | O(n²)
+import numpy as np
+def run(t):
+    x = t["x"].to_numpy()
+    return float(np.subtract.outer(x, x).max())
+
+### m049 | t=table | O(n²)
+import numpy as np
+def run(t):
+    x = t["x"].to_numpy()
+    a, b = np.meshgrid(x, x, indexing="ij")
+    return float((a * b).sum())
+
+### m050 | t=table | O(n) | not told
+import numpy as np
+def run(t):
+    X = t.select("a", "b").to_numpy()
+    return np.einsum("ij,ij->i", X, X).tolist()
+
+### m051 | t=table | O(n²) | not told
+import numpy as np
+def run(t):
+    X = t.select("a", "b").to_numpy()
+    return float(np.einsum("ik,jk->ij", X, X).sum())
+
+### m052 | t=table | O(n²)
+import numpy as np
+def run(t):
+    x = t["x"].to_numpy()
+    idx = np.array([np.abs(x - v).argmin() for v in x])
+    return idx.tolist()
+
+### m053 | t=table | O(n)
+import numpy as np
+def run(t):
+    x = t["x"].to_numpy()
+    grid = np.linspace(x.min(), x.max(), 50)
+    return [float((x < g).mean()) for g in grid]
+
+### m054 | t=table | O(n²)
+import numpy as np
+def run(t):
+    x = t["x"].to_numpy()
+    grid = np.linspace(x.min(), x.max(), num=len(x))
+    return [float((x < g).mean()) for g in grid]
+
+### m055 | t=table | O(n)
+import numpy as np
+def run(t):
+    f = np.vectorize(lambda v: v + 1 if v > 0 else 0, otypes=[float])
+    return f(t["x"].to_numpy()).tolist()
+
+### m056 | t=table | O(n)
+from scipy.optimize import curve_fit
+import numpy as np
+def run(t):
+    def f(x, a, b):
+        return a * x + b
+    p, cov = curve_fit(f, t["x"].to_numpy(), t["y"].to_numpy(), p0=[1, 1], maxfev=500)
+    return p.tolist()
+
+### m057 | t=table | O(n) | not told
+import threading, queue
+def run(t):
+    q = queue.Queue()
+    def work():
+        while True:
+            item = q.get()
+            if item is None:
+                break
+    w = threading.Thread(target=work, daemon=True)
+    w.start()
+    for r in t.rows():
+        q.put(r)
+    q.put(None)
+    w.join()
+    return "ok"
+
+### m058 | t=table | O(n²)
+import asyncio
+async def one(x, xs):
+    return sum(x > y for y in xs)
+async def all_of(xs):
+    return await asyncio.gather(*(one(x, xs) for x in xs))
+def run(t):
+    return max(asyncio.run(all_of(t["x"].to_list())))
+
+### m059 | t=table | O(n) | not told
+from functools import singledispatch
+@singledispatch
+def show(x):
+    return str(x)
+@show.register
+def _(x: float):
+    return f"{x:.2f}"
+def run(t):
+    return [show(x) for x in t["x"].to_list()]
+
+### m060 | t=table | O(n)
+def run(t):
+    total = 0
+    for a, b in zip(t["x"].to_list(), t["x"].to_list()[1:]):
+        total += abs(a - b) if a and b else 0
+    else:
+        total += 1
+    return total
+
+### k01 | t=table | O(n²)
+def run(t):
+    xs = t["x"].to_list()
+    out = 0
+    for i in range(len(xs)):
+        total = None
+        for j in range(3):
+            if total is None:
+                total = sum(xs)
+            out += total
+    return out
+
+### k02 | t=table | O(n²)
+def run(t):
+    xs = t["x"].to_list()
+    out = 0
+    for x in xs:
+        first = True
+        for y in (1, 2, 3):
+            if first:
+                out += sum(xs)
+                first = False
+    return out
+
+### k03 | t=table | O(n²)
+def run(t):
+    xs = t["x"].to_list()
+    out = 0
+    for x in xs:
+        for i in range(10):
+            if i == 0:
+                out += sum(xs)
+    return out
+
+### k04 | t=table | O(n²)
+class Lazy:
+    def __init__(self, xs):
+        self.xs = xs
+        self._total = None
+    def push(self, x):
+        self._total = None
+    def total(self):
+        if self._total is None:
+            self._total = sum(self.xs)
+        return self._total
+def run(t):
+    z = Lazy(t["x"].to_list())
+    out = 0
+    for x in z.xs:
+        z.push(x)
+        out += z.total()
+    return out
+
+### k05 | t=table | O(n²)
+class Lazy:
+    def __init__(self, xs):
+        self.xs = xs
+        self._total = None
+    def total(self):
+        if self._total is None:
+            self._total = sum(self.xs)
+        return self._total
+def run(t):
+    xs = t["x"].to_list()
+    return max(Lazy(xs).total() - x for x in xs)
+
+### k06 | t=table | O(n²)
+def run(t):
+    xs = t["x"].to_list()
+    out = 0
+    kept = {}
+    for i, x in enumerate(xs):
+        if i not in kept:
+            kept[i] = sum(xs)
+        out += kept[i]
+    return out
+
+### k07 | t=table | O(n²)
+def run(t):
+    xs = t["x"].to_list()
+    out = 0
+    for x in xs:
+        kept = {}
+        if "total" not in kept:
+            kept["total"] = sum(xs)
+        out += kept["total"]
+    return out
+
+### k08 | t=table | O(n) | not told
+def run(t):
+    xs = t["x"].to_list()
+    out = 0
+    kept = {}
+    for x in xs:
+        if "total" not in kept:
+            kept["total"] = sum(xs)
+        out += kept["total"]
+    return out
+
+### k09 | t=table | O(n²)
+def run(t):
+    xs = t["x"].to_list()
+    out = 0
+    for i, x in enumerate(xs):
+        if i < 5 or x > 3:
+            out += sum(xs)
+    return out
+
+### k10 | t=table | O(n²)
+def run(t):
+    xs = t["x"].to_list()
+    out = 0
+    for i in range(len(xs)):
+        if i > 5:
+            out += sum(xs)
+            continue
+        out += 1
+    return out
+
+### k11 | t=table | O(n²)
+def run(t):
+    xs = t["x"].to_list()
+    n = len(xs)
+    out = 0
+    for i in range(n):
+        if i < n // 2:
+            continue
+        out += sum(xs)
+    return out
+
+### k12 | t=table | O(n²)
+def run(t):
+    xs = t["x"].to_list()
+    out = 0
+    for i in range(len(xs)):
+        i = 0
+        if i == 0:
+            out += sum(xs)
+    return out
+
+### k13 | t=table | O(n²)
+def run(t):
+    xs = t["x"].to_list()
+    out = 0
+    for x in xs:
+        for y in xs:
+            if y > x:
+                break
+            out += 1
+    return out
+
+### k14 | t=table | O(n²) | not told
+def run(t):
+    xs = t["x"].to_list()
+    out = 0
+    for x in xs:
+        for i, y in enumerate(xs):
+            if y == x:
+                continue
+            if i >= 10 and y > 3:
+                break
+            out += 1
+    return out
+
+### k15 | t=table | O(n²) | not told
+def run(t):
+    xs = t["x"].to_list()
+    out = 0
+    for x in xs:
+        for i in range(5, len(xs)):
+            if i == 3:
+                break
+            out += 1
+    return out
+
+### k16 | t=table | O(n²)
+class A:
+    def __init__(self, xs, **more):
+        self.xs = xs
+        self.more = more
+    def work(self):
+        return sum(self.one(x) for x in self.xs)
+    def one(self, x):
+        return x
+class B(A):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+    def one(self, x):
+        return super().one(x) + max(self.xs)
+def run(t):
+    return B(t["x"].to_list(), name="b").work()
+
+### k17 | t=table | O(n²)
+from dataclasses import dataclass
+@dataclass
+class Two:
+    a: int
+    xs: list
+    def work(self):
+        return sum(x + sum(self.xs) for x in self.xs)
+def run(t):
+    return Two(1, t["x"].to_list()).work()
+
+### k18 | t=table | O(n²) | not told
+from typing import NamedTuple
+class Two(NamedTuple):
+    name: str
+    xs: list
+def run(t):
+    two = Two("a", t["x"].to_list())
+    return sum(len([y for y in two.xs if y > x]) for x in two[1])
+
+### k19 | t=table | O(n²)
+from functools import lru_cache
+@lru_cache(maxsize=None)
+def above(i, xs):
+    return sum(x > i for x in xs)
+def run(t):
+    xs = tuple(t["x"].to_list())
+    return max(above(i, xs) for i in range(len(xs)))
+
+### k20 | t=table | O(n²)
+from functools import cached_property
+class One:
+    def __init__(self, xs):
+        self.xs = xs
+    @cached_property
+    def total(self):
+        return sum(self.xs)
+def run(t):
+    xs = t["x"].to_list()
+    out = 0
+    for x in xs:
+        one = One(xs)
+        out += one.total + one.total
+    return out
+
+### k21 | t=table | O(n²)
+def run(t):
+    xs = t["x"].to_list()
+    out = []
+    i = 0
+    while True:
+        if i >= len(xs):
+            break
+        out.append(sum(xs[:i]))
+        i += 1
+    return max(out)
+
+### k22 | t=table | O(n²)
+def run(t):
+    xs = t["x"].to_list()
+    out = 0
+    for x in xs:
+        i = 0
+        while i < len(xs):
+            if xs[i] == x:
+                out += 1
+            i += 1
+    return out
+
+### k23 | t=table | O(n²) | not told
+def run(t):
+    xs = t["x"].to_list()
+    out = 0
+    for x in xs:
+        while True:
+            try:
+                out += sum(xs)
+                break
+            except ValueError:
+                continue
+    return out
+
+### k24 | t=table | O(n²)
+def run(t):
+    xs = t["x"].to_list()
+    out = []
+    for x in xs:
+        for y in xs:
+            if x == y:
+                out.append(y)
+                break
+        else:
+            out.append(None)
+    return len(out)
+
+### k25 | t=table | O(n²)
+import pandas as pd
+def run(t: pd.DataFrame):
+    out = pd.DataFrame({"a": [], "b": []})
+    for i in range(len(t)):
+        out.loc[i, "a"] = t["x"].iloc[i]
+    return out
+
+### k26 | t=table | O(n)
+import pandas as pd
+def run(t: pd.DataFrame):
+    out = pd.DataFrame(index=t.index, columns=["a"])
+    for i in t.index:
+        out.at[i, "a"] = i
+    return out
+
+### k27 | t=table | O(n²)
+def run(t):
+    xs = t["x"].to_list()
+    lo, hi, out = 0, len(xs), 0
+    for x in xs:
+        lo, hi = 0, len(xs)
+        while lo < hi:
+            out += 1
+            lo += 1
+    return out
+
+### k28 | t=table | O(n²)
+def run(t):
+    xs = t["x"].to_list()
+    out = 0
+    done = False
+    for x in xs:
+        if not done:
+            out += sum(xs)
+        done = x is None
+    return out
+
+### k29 | t=table | O(n²)
+GLOBAL = None
+def total(xs):
+    global GLOBAL
+    if GLOBAL is None:
+        out = sum(xs)
+    else:
+        out = GLOBAL
+    return out
+def run(t):
+    xs = t["x"].to_list()
+    return max(total(xs) - x for x in xs)
+
+### k30 | t=table | O(n²)
+def run(t):
+    xs = t["x"].to_list()
+    seen = set()
+    out = 0
+    for x in xs:
+        if x in seen:
+            continue
+        out += sum(xs)
+    return out
+
+### k31 | t=table | O(n²) | not told
+import numpy as np
+def run(t):
+    x = t["x"].to_numpy()
+    out = np.zeros((len(x), len(x)))
+    np.multiply.outer(x, x, out=out)
+    return float(out[0].sum())
+
+### k32 | t=table | O(n²) | not told
+def run(t):
+    xs = t["x"].to_list()
+    out = None
+    for x in xs:
+        if not out:
+            out = sum(xs) * 0
+    return out
+
+### k33 | t=table | O(n)
+import pandas as pd
+def run(t: pd.DataFrame):
+    out = pd.DataFrame(0.0, index=range(len(t)), columns=["a", "b"])
+    for i in range(len(t)):
+        out.loc[i, "a"] = t["x"].iat[i]
+    return out
+
+### k34 | t=table | O(n)
+import pandas as pd
+def run(t: pd.DataFrame):
+    out = pd.DataFrame(index=t.index)
+    out["a"] = t["x"] * 2
+    return out.sum()

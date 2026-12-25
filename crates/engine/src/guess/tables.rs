@@ -518,6 +518,15 @@ impl Reader<'_> {
         };
         let few = Size::of(5.0);
         let (rows, own, each) = match data {
+            // Only names of rows, or one value for all of them.
+            Value::None | Value::Number(_) | Value::Small(_)
+                if let Some(index) = given.named("index").cloned() =>
+            {
+                let Some(rows) = self.size(&index) else {
+                    return self.stop_at_call("DataFrame");
+                };
+                (rows, few, 5.0)
+            }
             Value::None => (Size::default(), few, 0.0),
             Value::Frame(frame) => return Ok(Frame::clone(frame)),
             Value::Array(shape) => {
