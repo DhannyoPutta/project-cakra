@@ -28,7 +28,7 @@ pub(crate) const BEGAN: &str = "home/step.began";
 ///
 /// Known limit: up to here, a Python step can look lighter than it is, and with
 /// `for_each` that is so for every file. The step can write its own note, and what the
-/// user's file does at its top counts as loading, because nobody can tell that from
+/// user's files do at their top counts as loading, because nobody can tell that from
 /// importing packages.
 pub(crate) const MOST_STARTING: Duration = Duration::from_secs(20);
 
@@ -119,7 +119,8 @@ impl<'a> SoFar<'a> {
         }
     }
 
-    /// Like `preflight::weight` at the end, and never more than that will be.
+    /// Like `preflight::weight` at the end, and never more than that will be, except while
+    /// the function itself loads a package: the note hears of that afterwards.
     pub fn weight(&self, processor: Option<Duration>) -> f64 {
         let note = self.began.and_then(read);
         // Ending Python can still take as long as starting it.

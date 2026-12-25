@@ -131,6 +131,55 @@ fn starting_python_is_known_apart() {
     );
 }
 
+/// Many people import a package only where they need it.
+#[test]
+fn loading_inside_the_function_is_known_apart() {
+    let slow = "import time\n\
+         end = time.process_time() + 1\n\
+         while time.process_time() < end: pass\n";
+    // SciPy does this for its sums.
+    let threads = "import threading, time\n\
+         def work():\n\
+         \x20   end = time.thread_time() + 1\n\
+         \x20   while time.thread_time() < end: pass\n\
+         one = threading.Thread(target=work)\n\
+         one.start()\n\
+         one.join()\n";
+    let demo = Demo::new(
+        "[nodes.x]\ncode = \"x.py\"\nuses = [\"slow.py\", \"other\"]\ngives = \"value\"\n",
+        &[
+            (
+                "x.py",
+                "import time\n\
+                 def run():\n\
+                 \x20   import slow\n\
+                 \x20   for _ in range(1000): import slow\n\
+                 \x20   from other import part\n\
+                 \x20   end = time.process_time() + 0.5\n\
+                 \x20   while time.process_time() < end: pass\n\
+                 \x20   try: import missing\n\
+                 \x20   except ImportError: return 1\n",
+            ),
+            ("slow.py", slow),
+            ("other/__init__.py", ""),
+            ("other/part.py", threads),
+            ("pyproject.toml", include_str!("python/pyproject.toml")),
+            ("uv.lock", include_str!("python/uv.lock")),
+        ],
+    );
+    let found = only_one(&demo, "x");
+    assert!(seconds(found.starting) >= 2.0, "{found:?}");
+    // With one of the two it would be 1.5 or more.
+    let own = seconds(found.processor) - seconds(found.starting);
+    assert!((0.4..1.4).contains(&own), "{found:?}");
+    // Otherwise it would look like waiting. A busy computer takes longer for all of it.
+    let took = seconds(found.took);
+    assert!(
+        took >= 0.4 && took + 1.5 < 2.0 * seconds(found.processor),
+        "{found:?}"
+    );
+}
+
 /// With many packages, Python takes a while to end. Whatever the step left running is
 /// its work all the same.
 #[test]

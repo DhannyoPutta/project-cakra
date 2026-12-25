@@ -3,6 +3,7 @@ step, with the path of a job file as its only argument.
 
 The user's file never imports this one, so it works without Cakrawala too."""
 
+import builtins
 import importlib
 import importlib.machinery
 import importlib.util
@@ -11,6 +12,7 @@ import json
 import os
 import shutil
 import sys
+import threading
 import time
 import traceback
 from datetime import date
@@ -47,29 +49,75 @@ def main(job):
     check_files(project, job)
 
     arguments, paths = fill(run, job)
-    began = note(job)
+    note = Note(job)
+    note.write()
+    note.count_loading()
     returned = run(**arguments)
     save(returned, {name: to for name, to in job["gives"].items() if name not in paths})
-    note(job, began)
+    note.write(processor_time())
     # Again, because a function can import files too.
     check_files(project, job)
 
 
-def note(job, before=None):
+class Note:
     """Starting and ending Python and importing packages is not the work of the step,
-    so this notes the time before and after it. Returns the note."""
+    so this notes the time before and after it."""
+
+    def __init__(self, job):
+        # A step works the same if nobody measures it.
+        self.path = Path(job["began"]) if "began" in job else None
+        self.before = processor_time()
+        self.at = time.time()
+
+    def write(self, after=""):
+        if not self.path:
+            return
+        # Somebody may read it at any moment, so the new one takes its place at once.
+        new = self.path.with_suffix(".new")
+        try:
+            new.write_text(f"{self.before} {self.at} {after}", encoding="utf-8")
+            os.replace(new, self.path)
+        except OSError:
+            pass
+
+    def count_loading(self):
+        """What the function imports itself counts as loading too, with all threads,
+        because packages such as SciPy start some of their own."""
+        load, loading = builtins.__import__, threading.Lock()
+
+        def timed(name, globals=None, locals=None, fromlist=(), level=0):
+            if is_loaded(name, fromlist, level) or not loading.acquire(blocking=False):
+                return load(name, globals, locals, fromlist, level)
+            try:
+                worked, waited = processor_time(), time.perf_counter()
+                try:
+                    return load(name, globals, locals, fromlist, level)
+                finally:
+                    worked = processor_time() - worked
+                    self.before += worked
+                    self.at += time.perf_counter() - waited
+                    if worked > 0.01:
+                        self.write()
+            finally:
+                loading.release()
+
+        builtins.__import__ = timed
+
+
+def is_loaded(name, parts, level):
+    """Whether importing this is only a look at what is there already."""
+    if level or name not in sys.modules:
+        return False
+    # Asking the module itself could load the part.
+    there = getattr(sys.modules[name], "__dict__", {})
+    return all(part in there for part in parts or ())
+
+
+def processor_time():
     # Some packages start other programs, as matplotlib does to list the fonts. On
     # Windows, the time of those is not known here.
     others = os.times()
-    worked = time.process_time() + others.children_user + others.children_system
-    text = f"{before} {worked}" if before else f"{worked} {time.time()}"
-    # A step works the same if nobody measures it.
-    if "began" in job:
-        try:
-            Path(job["began"]).write_text(text, encoding="utf-8")
-        except OSError:
-            pass
-    return text
+    return time.process_time() + others.children_user + others.children_system
 
 
 def ignore_compiled(project):
