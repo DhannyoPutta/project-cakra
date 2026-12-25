@@ -438,7 +438,8 @@ impl Wallet {
                         work.on_sample,
                         match &answer {
                             Ok((all, _)) => *all,
-                            Err(_) => i64::try_from(data).unwrap_or(i64::MAX),
+                            Err(Refused::NoRoom { needs, .. }) => as_stored(*needs),
+                            Err(_) => as_stored(data),
                         },
                         ended,
                     ],
@@ -481,7 +482,7 @@ impl Wallet {
     pub(crate) fn hold(&self, run: &RunId, room: Room) -> Result<(Held, u64), Refused> {
         self.take_somehow(run, |now| {
             let held = now.room(room, 0)?;
-            let data = i64::try_from(held.data).unwrap_or(i64::MAX);
+            let data = as_stored(held.data);
             Ok((data, held))
         })
     }
@@ -566,7 +567,7 @@ impl Wallet {
         self.change(|change, _| {
             let run = running(change, run)?;
             let paid = run.taken.saturating_sub_unsigned(held).max(0);
-            let used = data.map_or(0, |data| i64::try_from(data).unwrap_or(i64::MAX));
+            let used = data.map_or(0, as_stored);
             let used = used.max(paid);
             let more = used - run.taken;
             add(change, "data_used", run.wallet, run.wallet_used, more)?;
@@ -803,6 +804,10 @@ fn running(change: &Transaction<'_>, run: &RunId) -> Result<Running, Refused> {
     found.ok_or(Refused::UnknownRun)
 }
 
+fn as_stored(data: u64) -> i64 {
+    i64::try_from(data).unwrap_or(i64::MAX)
+}
+
 /// Adds to what is used. `column` is one of ours.
 fn add(
     change: &Transaction<'_>,
@@ -997,6 +1002,28 @@ mod tests {
         let paid = wallet.finish_and_release(&run, Outcome::Done, "", Some(50), held);
         assert_eq!(paid, Ok(20 + 60));
         assert_eq!(wallet.state().expect("a wallet").data_used, 20 + 60);
+    }
+
+    /// Otherwise the list says that a run needed 80 while 90 were left.
+    #[test]
+    fn a_refused_run_is_listed_with_all_that_it_needed() {
+        let folder = tempfile::tempdir().expect("folder");
+        let wallet = Wallet::new(&folder.path().join("home"), folder.path()).expect("a project");
+        let limits = Limits {
+            data: 90,
+            time: DAY,
+            ends: SystemTime::now() + DAY,
+        };
+        wallet.fill(&limits).expect("filled");
+        let room = Room {
+            one: 5,
+            processors: 1,
+            spare: 7,
+        };
+        let refused = wallet.take_and_hold(&WORK, 80, Some(room)).err();
+        let (needs, left) = (92, 90);
+        assert_eq!(refused, Some(Refused::NoRoom { needs, left }));
+        assert_eq!(wallet.state().expect("a wallet").runs[0].data, needs);
     }
 
     /// Nobody can cut the power in a test, so this looks at the setting. 3 is
