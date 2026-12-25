@@ -439,6 +439,10 @@ Known limits:
 
 Known limits of this: estimating takes about half as much time again. Arithmetic counts nothing. `repeat` and `list_sort` on long values can weigh four times too much. Date columns of CSV files with fewer than 2,048 rows can weigh three times too much or half of what they should. A long text that is rare in a large table is missed. Texts that are written into themselves fewer than 200 times can weigh too little.
 
+**A stranger's query is weighed before anyone allowed it, so weighing has limits of its own.** An expression is not tried on real rows if it could make more than 70,000 bytes for one row. A process that the system had to kill is not asked for the same steps again. On Linux, the system also refuses more than 4 GB to the process that weighs. Everything for one step ends after 10 seconds.
+
+Known limits of this: there is no hard limit for memory on macOS and Windows. A query at such a limit can say "takes too long" alone and "at least" next to others. `hex` counts the same for short and long texts, so several of them on long texts weigh too little. The rows that a tried filter leaves are looked for again by later tries, and only the 10 seconds stop that.
+
 ### D24. How a project uses a database (24 December 2026)
 Settles the format for D9, before step 2.3 is built. The owner agreed to all three choices. Adds to format 1 (D7), so existing projects stay valid. Example: [`examples/targets`](../examples/targets/cakrawala.toml).
 
