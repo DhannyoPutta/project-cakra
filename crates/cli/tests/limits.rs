@@ -162,6 +162,11 @@ fn endless_demo(limits: &str) -> Demo {
     demo
 }
 
+/// The same text if midnight came between the run and the question about it.
+fn on_the_day(text: &str) -> String {
+    text.replace(" yesterday at ", " today at ")
+}
+
 #[test]
 fn it_does_not_go_over_the_same_limit_twice() {
     let demo = endless_demo("");
@@ -198,7 +203,8 @@ fn it_does_not_go_over_the_same_limit_twice() {
             state, "not run it would go over your limit again",
             "{errors}"
         );
-        assert!(errors.contains(&format!("\n{step}: it was stopped after 1 s today at ")));
+        let message = format!("\n{step}: it was stopped after 1 s today at ");
+        assert!(on_the_day(&errors).contains(&message), "{errors}");
     }
     assert!(
         errors.contains(&format!(", and nothing changed since.\n{more}")),
@@ -218,7 +224,7 @@ fn it_does_not_go_over_the_same_limit_twice() {
     assert!(status.contains("went over a limit last time"), "{status}");
     let why = cakrawala(&demo, &["why", "q"], "", true).output;
     assert!(
-        why.starts_with("q has no result, because it went over a limit today at "),
+        on_the_day(&why).starts_with("q has no result, because it went over a limit today at "),
         "{why}"
     );
 }
