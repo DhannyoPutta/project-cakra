@@ -186,17 +186,18 @@ fn it_asks_like_a_run() {
 #[cfg(unix)]
 #[test]
 fn it_finds_that_a_step_compares_every_row_with_every_other() {
+    // Twice, so that 16,000 rows take long enough to be the last ones that it tries.
     let pairs = "my @a = <STDIN>; my $n = 0;\n\
-                 for my $x (@a) { for my $y (@a) { $n++ if $x == $y } }\nprint \"n\\n$n\\n\";\n";
+                 for (1, 2) { for my $x (@a) { for my $y (@a) { $n++ if $x == $y } } }\nprint \"n\\n$n\\n\";\n";
     let demo = Demo::new(
         "[nodes.t]\ndata = \"t.csv\"\n\
          [nodes.pairs]\nrun = [\"perl\", \"pairs.pl\"]\nuses = [\"pairs.pl\"]\ninputs = [\"t\"]\n\
          gives = \"csv\"\n",
-        &[("t.csv", &table(300_000)), ("pairs.pl", pairs)],
+        &[("t.csv", &table(210_000)), ("pairs.pl", pairs)],
     );
     let ended = attempt(&demo, "pairs");
     assert_eq!(ended.code, Some(0), "{}", ended.errors);
-    let last = "All 300,000 rows: heavy [O(n²)]  learned from this try\n";
+    let last = "All 210,000 rows: heavy [O(n²)]  learned from this try\n";
     assert!(ended.output.ends_with(last), "{}", ended.output);
 }
 
