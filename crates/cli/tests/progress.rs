@@ -17,8 +17,12 @@ mod common;
 use common::{Demo, KEEP_GOING, Script, approved, cakrawala, duck, guard, lines, script};
 
 /// Reading this takes longer than nothing is shown, also when all of it is in memory. It takes no
-/// room on the disk.
-const LARGE: u64 = 4_000_000_000;
+/// room on the disk. The Macs of GitHub read only about 55 MB of it in a second.
+const LARGE: u64 = if cfg!(target_os = "macos") {
+    2_000_000_000
+} else {
+    4_000_000_000
+};
 
 /// Runs the project and returns what was said about the step `x`.
 fn heard(demo: &Demo) -> Vec<Progress> {
@@ -289,7 +293,8 @@ fn a_terminal_shows_how_far_reading_the_data_is() {
     let screen = terminal(&demo);
     let plain = console::strip_ansi_codes(&screen);
     assert!(plain.contains(" reading big.csv  "), "{plain}");
-    assert!(plain.contains(" of 4 GB "), "{plain}");
+    let all = format!(" of {} GB ", LARGE / 1_000_000_000);
+    assert!(plain.contains(&all), "{plain}");
     // The line is gone, and the title is there again.
     assert!(screen.contains("\r\u{1b}[K\u{1b}[2Ademo"), "{plain}");
 }
