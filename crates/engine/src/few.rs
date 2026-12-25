@@ -36,7 +36,8 @@ impl Few {
         Self { first, count }
     }
 
-    /// The places that these have among so many.
+    /// The places that these have among so many. macOS has no use for that.
+    #[cfg(any(target_os = "linux", windows, test))]
     fn places(self, all: usize) -> impl Iterator<Item = usize> {
         let count = self.count.clamp(1, all.max(1));
         (0..count).map(move |place| (self.first % all.max(1) + place) % all.max(1))
@@ -53,10 +54,7 @@ pub(crate) fn start<C>(
     let Some(few) = few else {
         return start();
     };
-    let before = system::before(few);
-    let started = start();
-    system::after(before);
-    let started = started?;
+    let started = system::with(few, start)?;
     if let Some(child) = child(&started) {
         system::limit(few, child);
     }
@@ -73,8 +71,17 @@ mod system {
 
     use super::Few;
 
-    /// What this thread had before, if that was changed.
-    pub fn before(few: Few) -> Option<CpuSet> {
+    pub fn with<T>(few: Few, start: impl FnOnce() -> T) -> T {
+        let before = change(few);
+        let started = start();
+        if let Some(before) = before {
+            let _ = sched_setaffinity(Pid::from_raw(0), &before);
+        }
+        started
+    }
+
+    /// Returns what this thread had before, if that was changed.
+    fn change(few: Few) -> Option<CpuSet> {
         let us = Pid::from_raw(0);
         let ours = sched_getaffinity(us).ok()?;
         let is_ours = |place: &usize| ours.is_set(*place).unwrap_or(false);
@@ -85,12 +92,6 @@ mod system {
         }
         sched_setaffinity(us, &wanted).ok()?;
         Some(ours)
-    }
-
-    pub fn after(before: Option<CpuSet>) {
-        if let Some(before) = before {
-            let _ = sched_setaffinity(Pid::from_raw(0), &before);
-        }
     }
 
     pub fn limit(_: Few, _: &Child) {}
@@ -106,9 +107,9 @@ mod system {
 
     use super::Few;
 
-    pub fn before(_: Few) {}
-
-    pub fn after((): ()) {}
+    pub fn with<T>(_: Few, start: impl FnOnce() -> T) -> T {
+        start()
+    }
 
     #[expect(unsafe_code, reason = "Rust has no way to ask Windows for this")]
     pub fn limit(few: Few, child: &Child) {
@@ -138,9 +139,9 @@ mod system {
 
     use super::Few;
 
-    pub fn before(_: Few) {}
-
-    pub fn after((): ()) {}
+    pub fn with<T>(_: Few, start: impl FnOnce() -> T) -> T {
+        start()
+    }
 
     pub fn limit(_: Few, _: &Child) {}
 }
