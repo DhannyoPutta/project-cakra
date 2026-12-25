@@ -1839,49 +1839,39 @@ fn many_runs_of_wrong_weights_do_no_more_than_the_wallet_has() {
     // Long, so that what starting takes is little next to it.
     let gb = Duration::from_secs(8);
     needs_for_1_gb(&demo, gb);
-    let took = |run: &dyn Fn()| {
-        let one = || {
-            let before = children();
-            run();
-            children() - before
-        };
-        // The shortest of them, so that a busy computer hides nothing.
-        (0..4).map(|_| one()).min().expect("some")
-    };
-    // Looking at the data and weighing, which is free, for a run that does not start.
-    let empty = filled(&demo, 1_000_000_000, HOUR);
-    drain(&empty, 0);
-    let weighs = || took(&|| assert!(pay(&demo, &empty).is_err()));
-    let weighing = weighs();
-    // And what a run starts that does nearly nothing.
-    demo.write("x.sql", "SELECT 1 AS a FROM t LIMIT 1");
-    let light = weighs();
-    empty.close().expect("open");
-    let large = filled(&demo, PLENTY, HOUR);
-    let starting = took(&|| {
+    // From the start of the step, because looking at the data and weighing are free.
+    let run = |wallet: &Wallet| {
         let _ = fs::remove_dir_all(demo.folder.path().join(".cakrawala/results"));
-        assert_eq!(done(&paid(&demo, &large)), ["x"]);
-    });
-    let starting = starting.saturating_sub(light);
+        let mut before = None;
+        let paid = Asked::new(&demo, wallet).run_with(&KEEP_GOING, |event| {
+            if matches!(event, Event::Started(_)) {
+                before = Some(children());
+            }
+        });
+        paid.ok().map(|_| children() - before.expect("it started"))
+    };
+    // Starting is free too, so this is for a step that does nearly nothing.
+    demo.write("x.sql", "SELECT 1 AS a FROM t LIMIT 1");
+    let large = filled(&demo, PLENTY, HOUR);
+    let starting = (0..4).map(|_| run(&large).expect("enough")).min();
+    let starting = starting.expect("some");
     large.close().expect("open");
 
     demo.write("x.sql", &arithmetic());
     let wallet = filled(&demo, 1_000_000_000, HOUR);
-    let before = children();
-    let mut runs = 0;
-    while runs < 12 && pay(&demo, &wallet).is_ok() {
-        let _ = fs::remove_dir_all(demo.folder.path().join(".cakrawala/results"));
-        runs += 1;
-    }
-    let all = children() - before;
-    let did = all.saturating_sub(weighing * (runs + 1) + starting * runs);
-    println!("{runs} runs did {did:?}, besides {weighing:?} and {starting:?} for each");
+    let each: Vec<_> = std::iter::from_fn(|| run(&wallet)).take(12).collect();
+    let runs = each.len();
+    let did: Duration = each.iter().map(|all| all.saturating_sub(starting)).sum();
+    println!("{runs} runs did {did:?}, besides {starting:?} for each");
     // It is the wallet that ended them.
     assert!((1..12).contains(&runs), "{runs}");
     assert!(did > gb / 2, "{did:?} in {runs} runs");
     assert!(did <= gb, "{did:?} in {runs} runs");
     let now = state(&wallet);
     assert!(now.data_used <= now.limits.data, "{now:?}");
+    let said = gb.mul_f64(now.data_used as f64 / 1e9);
+    let part = did.as_secs_f64() / said.as_secs_f64();
+    assert!((0.9..1.05).contains(&part), "{did:?} of {said:?}");
 }
 
 /// Nobody paid for it at the start, so it pays for what it does, and only that.
