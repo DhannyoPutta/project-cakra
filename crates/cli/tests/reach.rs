@@ -72,33 +72,28 @@ impl Place {
         command
     }
 
-    /// What `x` gave, or the reason why it did not.
+    /// What the last step gave, or the reason why it did not.
     fn run(&self) -> Result<String, String> {
         self.ended(&mut self.command())
     }
 
     fn ended(&self, command: &mut Command) -> Result<String, String> {
-        let folder = self.demo.folder.path().join(".cakrawala/keys");
-        let keys = || -> Vec<fs::DirEntry> {
-            let keys = fs::read_dir(&folder).into_iter().flatten();
-            keys.flatten().collect()
-        };
-        let before: Vec<_> = keys().iter().map(fs::DirEntry::path).collect();
         let done = command.output().expect("start");
         if !done.status.success() {
             return Err(String::from_utf8(done.stderr).expect("text"));
         }
-        // The clock can jump back, so the time only counts if nothing is new.
-        let (new, old): (Vec<_>, Vec<_>) = keys()
-            .into_iter()
-            .partition(|key| !before.contains(&key.path()));
-        let keys = if new.is_empty() { old } else { new }.into_iter();
-        let times = keys.map(|key| (key.metadata().expect("time").modified().expect("time"), key));
-        let (_, newest) = times.max_by_key(|(time, _)| *time).expect("a result");
+        // What ran last. The newest file can be of another step, because the clock can jump back.
+        let folder = self.demo.folder.path().join(".cakrawala");
+        let ledger = rusqlite::Connection::open(folder.join("ledger.db")).expect("a ledger");
+        let find = "SELECT key FROM runs ORDER BY id DESC LIMIT 1";
+        let key: String = ledger
+            .query_row(find, [], |row| row.get(0))
+            .expect("something ran");
+        let key = folder.join("keys").join(format!("{key}.json"));
         let entry: serde_json::Value =
-            serde_json::from_slice(&fs::read(newest.path()).expect("read")).expect("an entry");
+            serde_json::from_slice(&fs::read(key).expect("read")).expect("an entry");
         let hash = entry["results"]["output"]["hash"].as_str().expect("a hash");
-        let results = fs::read_dir(self.demo.folder.path().join(".cakrawala/results"));
+        let results = fs::read_dir(folder.join("results"));
         let mut results = results.expect("folder").flatten();
         let result = results.find(|file| file.file_name().to_string_lossy().starts_with(hash));
         Ok(read(&result.expect("the result").path()))
