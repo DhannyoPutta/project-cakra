@@ -45,6 +45,7 @@ pub(super) fn read<'a>(
     tables: &BTreeMap<String, Work>,
 ) -> Coded<'a> {
     let mut coded = Coded::default();
+    let mut left = guess::MOST_TOGETHER;
     // What comes out of the steps that were read so far.
     let mut results: BTreeMap<(&str, &str), Size> = BTreeMap::new();
     for (name, known) in steps {
@@ -66,7 +67,10 @@ pub(super) fn read<'a>(
         let today = Together::of(&sizes, &names, command);
 
         let told = match code(look, &python.code) {
-            Some(code) => guess::read(about(look, node, command, &python.code, &names, code)),
+            Some(code) => {
+                let about = about(look, node, command, &python.code, &names, code);
+                guess::read(about, &mut left)
+            }
             None => continue,
         };
         let told = match told {

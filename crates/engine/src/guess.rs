@@ -7,9 +7,7 @@
 //! that looks sure and is wrong is worse than none.
 
 use std::collections::BTreeMap;
-use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
 
 use crate::command::{Setting, Type};
 use crate::complexity::{Amount, Growth, Kind, Part};
@@ -20,6 +18,8 @@ mod calls;
 mod files;
 mod models;
 mod size;
+#[cfg(test)]
+mod strange;
 mod tables;
 #[cfg(test)]
 mod tests;
@@ -38,9 +38,11 @@ pub(crate) const PER_LINE: f64 = files::LINE;
 /// The tree of a file can be as deep as `tree::DEEPEST`, and each level takes up to 9 kB
 /// in the development build. The interpreter gets the rest.
 const STACK: usize = 256 * 1024 * 1024;
-/// Everything that is counted has a limit of its own, so this is only a net. The same file
-/// gives the same answer on every computer.
-const NET: Duration = Duration::from_secs(20);
+/// So many pieces of code are looked at for one step, more than any real one needs. This
+/// counts, and looks at no clock, so that every computer gives the same answer.
+const MOST: usize = 200_000;
+/// The same for all steps of a project together.
+pub(crate) const MOST_TOGETHER: usize = 10 * MOST;
 /// The most of a line of code that is shown.
 const MOST_SHOWN: usize = 80;
 
@@ -198,18 +200,21 @@ impl Told {
     }
 }
 
-/// Reads the code of a step. Never crashes, however strange the file is.
-pub(crate) fn read(about: About) -> Result<Told, Untold> {
-    let nothing = |why| Untold { why, place: None };
-    let (send, receive) = mpsc::channel();
-    let reader = thread::Builder::new().stack_size(STACK).spawn(move || {
-        // Everything of the tree is gone before this ends. Taking it apart needs the
-        // stack too.
-        let _ = send.send(walk::read(&about));
-    });
-    if reader.is_err() {
-        return Err(nothing(Why::TooMuch));
-    }
-    let told = receive.recv_timeout(NET);
-    told.unwrap_or_else(|_| Err(nothing(Why::TooMuch)))
+/// Reads the code of a step. Never crashes, however strange the file is. `left` is how much
+/// may still be looked at for all steps together, and gets less.
+pub(crate) fn read(about: About, left: &mut usize) -> Result<Told, Untold> {
+    let too_much = Untold {
+        why: Why::TooMuch,
+        place: None,
+    };
+    let most = MOST.min(*left);
+    // Everything of the tree is gone before this ends. Taking it apart needs the stack too.
+    let reader = thread::Builder::new()
+        .stack_size(STACK)
+        .spawn(move || walk::read(&about, most));
+    let Some((told, looked_at)) = reader.ok().and_then(|reader| reader.join().ok()) else {
+        return Err(too_much);
+    };
+    *left = left.saturating_sub(looked_at);
+    told
 }

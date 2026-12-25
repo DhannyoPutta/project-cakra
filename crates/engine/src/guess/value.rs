@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use super::size::{Size, Symbol};
 use super::tree::{self, Function};
@@ -214,6 +214,12 @@ pub(super) struct Cell {
 }
 
 impl Cell {
+    /// How many pieces a copy of it has.
+    pub fn pieces(&self) -> usize {
+        let fixed = self.fixed.as_ref().map_or(0, Vec::len);
+        1 + self.fields.len() + fixed + self.size.len() / 4
+    }
+
     pub fn new(is: Is, size: Size, item: Option<Value>, born: usize) -> Self {
         Self {
             is,
@@ -265,13 +271,32 @@ pub(super) struct Scope {
     pub outer: RefCell<Vec<Rc<str>>>,
 }
 
+thread_local! {
+    /// Every scope that was made. A function knows the names around it, and those know the
+    /// function, so nothing of that would ever be freed by itself.
+    static SCOPES: RefCell<Vec<Weak<Scope>>> = const { RefCell::new(Vec::new()) };
+}
+
 impl Scope {
     pub fn inside(around: Option<Rc<Self>>) -> Rc<Self> {
-        Rc::new(Self {
+        let scope = Rc::new(Self {
             names: RefCell::default(),
             around,
             outer: RefCell::default(),
-        })
+        });
+        SCOPES.with_borrow_mut(|all| all.push(Rc::downgrade(&scope)));
+        scope
+    }
+
+    /// Frees what all scopes of this thread hold.
+    pub fn end() {
+        let all = SCOPES.take();
+        for scope in &all {
+            // They can hold the last of another scope, so nothing may be borrowed then.
+            let names = scope.upgrade().map(|scope| scope.names.take());
+            drop(names);
+        }
+        debug_assert!(all.iter().all(|scope| scope.strong_count() == 0));
     }
 
     pub fn find(&self, name: &str) -> Option<Value> {

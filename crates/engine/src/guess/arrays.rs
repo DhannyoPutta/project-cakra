@@ -41,6 +41,10 @@ const SMALL: &str = "errstate seterr geterr set_printoptions printoptions get_pr
 impl Reader<'_> {
     /// What a value is as an array. Nothing for a single one.
     pub fn shape_of(&mut self, value: &Value) -> Option<Shape> {
+        self.steps += 1;
+        if self.is_over() {
+            return None;
+        }
         Some(match value {
             Value::Array(shape) => shape.to_vec(),
             Value::Series(one) => vec![one.rows.clone()],

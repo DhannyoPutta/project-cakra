@@ -567,6 +567,7 @@ impl Reader<'_> {
 
     /// Another list or dict with the same things in it.
     pub fn copy(&mut self, cell: usize) -> Value {
+        self.steps += self.cells[cell].pieces() / 4;
         let born = self.loops.len();
         let size = self.cells[cell].later.clone();
         let size = size.unwrap_or_else(|| self.cells[cell].size.clone());
@@ -1174,12 +1175,21 @@ impl Reader<'_> {
             "split" | "rsplit" | "splitlines" => {
                 if let Some(text) = text {
                     let by = given.text(0, "sep");
-                    let parts: Vec<Value> = match by {
-                        Some(by) if !by.is_empty() => text.split(by).map(literal).collect(),
-                        _ => text.split_whitespace().map(literal).collect(),
+                    let parts = || -> Box<dyn Iterator<Item = &str>> {
+                        match by {
+                            _ if name == "splitlines" => Box::new(text.lines()),
+                            Some(by) if !by.is_empty() => Box::new(text.split(by)),
+                            _ => Box::new(text.split_whitespace()),
+                        }
                     };
-                    let list = self.list(Size::of(parts.len() as f64), Value::text(), None);
-                    if let Value::Cell(cell) = list {
+                    // A long text would be kept again in each of its parts.
+                    self.steps += text.len() / 100;
+                    let count = parts().count();
+                    let list = self.list(Size::of(count as f64), Value::text(), None);
+                    if let Value::Cell(cell) = list
+                        && count <= 50
+                    {
+                        let parts: Vec<Value> = parts().map(literal).collect();
                         self.cells[cell].fixed = Some(parts);
                     }
                     return Ok(list);

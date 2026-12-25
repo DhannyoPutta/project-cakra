@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{About, Own, Takes, Told, Untold, Why, read};
+use super::{About, MOST_TOGETHER, Own, Takes, Told, Untold, Why};
 use crate::command::Type;
 
 /// A program as it stands in `programs.txt`: its name, its inputs, what is expected.
@@ -40,7 +40,7 @@ fn programs(text: &str) -> Vec<Program<'_>> {
     all.collect()
 }
 
-fn about(code: &[u8], inputs: Vec<(String, Takes)>) -> About {
+pub(super) fn about(code: &[u8], inputs: Vec<(String, Takes)>) -> About {
     let text = String::from_utf8_lossy(code);
     let writes =
         |name: &str| text.contains(&format!(", {name})")) || text.contains(&format!(", {name}:"));
@@ -66,7 +66,11 @@ fn about(code: &[u8], inputs: Vec<(String, Takes)>) -> About {
     }
 }
 
-fn growth(told: &Result<Told, Untold>) -> String {
+pub(super) fn read(about: About) -> Result<Told, Untold> {
+    super::read(about, &mut MOST_TOGETHER.clone())
+}
+
+pub(super) fn growth(told: &Result<Told, Untold>) -> String {
     match told {
         Ok(told) => told.growth.to_string(),
         Err(_) => "not known".to_owned(),
@@ -170,113 +174,4 @@ fn files_of_the_project_are_read_too() {
     let why = |code: &str| with_files(code, long).err().map(|untold| untold.why);
     assert_eq!(why(&format!("import a, b, c, d\n{simple}")), None);
     assert_eq!(why(&format!("import a, b, c, d, e\n{simple}")), import("e"));
-}
-
-/// Such files come from strangers. Each has to end soon, and without a crash.
-#[test]
-fn strange_files_are_not_known() {
-    let deep = |open: &str, inside: &str, close: &str| {
-        let times = 100_000;
-        let (open, close) = (open.repeat(times), close.repeat(times));
-        format!("def run(rows):\n    x = {open}{inside}{close}\n    return rows\n")
-    };
-    let nested = |line: &str, times: usize| {
-        let lines = (0..times).map(|depth| format!("{}{line}\n", " ".repeat(depth)));
-        let last = format!("{}pass\n", " ".repeat(times));
-        lines.collect::<String>() + &last
-    };
-    let twice = "    x = (x, x)\n".repeat(300);
-    let functions: String = (1..60)
-        .map(|n| format!("def f{n}(x):\n    f{}(x)\n    f{}(x)\n", n - 1, n - 1))
-        .collect();
-    let all: Vec<(&str, Vec<u8>)> = vec![
-        ("round", deep("(", "1", ")").into()),
-        ("square", deep("[", "1", "]").into()),
-        ("curly", deep("{", "1", "}").into()),
-        ("mixed", deep("([{", "1", "}])").into()),
-        ("open", deep("(", "", "").into()),
-        ("open square", deep("[", "", "").into()),
-        ("minus", deep("-", "1", "").into()),
-        ("not", deep("not ", "1", "").into()),
-        ("tilde", deep("~", "1", "").into()),
-        ("plus", deep("1+", "1", "").into()),
-        ("power", deep("2**", "1", "").into()),
-        ("and", deep("a and ", "1", "").into()),
-        ("lambda", deep("lambda:", "1", "").into()),
-        ("if", deep("1 if 1 else ", "1", "").into()),
-        ("calls", deep("f(", "1", ")").into()),
-        ("dots", deep("", "a", ".a").into()),
-        ("texts", deep("f'{", "1", "}'").into()),
-        ("await", deep("await ", "1", "").into()),
-        ("star", deep("*", "1", "").into()),
-        ("compare", deep("1<", "1", "").into()),
-        (
-            "annotated",
-            format!(
-                "def run(rows: {}int{}): pass",
-                "list[".repeat(100_000),
-                "]".repeat(100_000)
-            )
-            .into(),
-        ),
-        ("blocks", nested("if 1:", 700).into()),
-        ("functions", nested("def f():", 700).into()),
-        ("classes", nested("class A:", 700).into()),
-        (
-            "elif",
-            format!("if 1: pass\n{}", "elif 1: pass\n".repeat(30_000)).into(),
-        ),
-        (
-            "match",
-            format!(
-                "match x:\n case {}1{}: pass",
-                "[".repeat(50_000),
-                "]".repeat(50_000)
-            )
-            .into(),
-        ),
-        ("huge", " ".repeat(50_000_000).into()),
-        ("no text", b"def run(rows):\n    x = '\xff\xfe'\n".to_vec()),
-        (
-            "wide text",
-            "def run(rows): pass"
-                .encode_utf16()
-                .flat_map(u16::to_le_bytes)
-                .collect(),
-        ),
-        ("zeros", vec![0; 100_000]),
-        ("no python", b"SELECT * FROM rows".to_vec()),
-        ("old python", b"def run(rows):\n    print 'x'\n".to_vec()),
-        ("empty", Vec::new()),
-        ("no run", b"def ran(rows): pass".to_vec()),
-        ("not a function", b"run = 5".to_vec()),
-        ("too few", b"def run(): return 1".to_vec()),
-        (
-            "twice",
-            format!("def run(rows):\n    x = rows\n{twice}    return x\n").into(),
-        ),
-        (
-            "tree of calls",
-            format!("def f0(x): pass\n{functions}def run(rows):\n    f59(rows)\n").into(),
-        ),
-        (
-            "endless",
-            b"def run(rows):\n    while True:\n        rows = rows\n".to_vec(),
-        ),
-    ];
-    // Whoever asks can have a small stack.
-    let small = std::thread::Builder::new().stack_size(256 * 1024);
-    let reader = small.spawn(move || {
-        for (name, code) in all {
-            let since = std::time::Instant::now();
-            let told = read(about(&code, vec![("rows".to_owned(), Takes::Table)]));
-            let took = since.elapsed();
-            // They are harmless, so an answer would be right as well.
-            let is_harmless =
-                matches!(name, "elif" | "twice" | "dots" | "plus" | "and" | "compare");
-            assert!(told.is_err() || is_harmless, "{name}");
-            assert!(took.as_secs() < 5, "{name} took {took:?}");
-        }
-    });
-    reader.expect("a thread").join().expect("no crash");
 }

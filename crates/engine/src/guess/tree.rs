@@ -310,56 +310,87 @@ fn other_encoding(text: &str) -> Option<usize> {
     None
 }
 
-/// Counts how deep the tree can get. Everything between two commas can be nested, so it
-/// counts as if it were.
+/// What was opened and is not closed yet: a bracket, or the line itself.
+struct Open {
+    /// What closes it.
+    end: TokenKind,
+    /// The words in it that can have something nested behind a comma too, such as `lambda`.
+    words: usize,
+    /// All other pieces since the last comma.
+    pieces: usize,
+}
+
+/// Counts how deep the tree can get. Every piece can be nested in the one before, so each
+/// counts as if it were. A comma only takes back what cannot go on behind it. Brackets
+/// that do not fit are no Python, and nobody knows what the parser would make of them.
 fn check_depth(text: &str, lines: &Lines) -> Result<(), (Why, Option<usize>)> {
     use TokenKind as T;
     let mut lexer = lexer::lex(text, Mode::Module);
+    let open = |end| Open {
+        end,
+        words: 0,
+        pieces: 0,
+    };
     let mut blocks = 0_usize;
-    // For each open bracket, the pieces since the last comma, and all of them together.
-    let mut open = vec![0_usize];
-    let mut sum = 0;
+    let mut all = vec![open(T::Newline)];
+    // Of all that are open, together.
+    let mut sum = 0_usize;
     loop {
         let kind = lexer.next_token();
-        let add = match kind {
-            T::EndOfFile => return Ok(()),
-            T::Comment | T::NonLogicalNewline => continue,
-            T::Indent => {
-                blocks += 1;
-                0
-            }
-            T::Dedent => {
-                blocks = blocks.saturating_sub(1);
-                0
+        let ends = match kind {
+            T::Lpar => Some(T::Rpar),
+            T::Lsqb => Some(T::Rsqb),
+            T::Lbrace => Some(T::Rbrace),
+            T::FStringStart => Some(T::FStringEnd),
+            T::TStringStart => Some(T::TStringEnd),
+            _ => None,
+        };
+        let line = || Some(lines.of(lexer.current_range().start()));
+        let Some(last) = all.last_mut() else {
+            return Err((Why::NotPython, line()));
+        };
+        match kind {
+            T::EndOfFile if last.end == T::Newline => return Ok(()),
+            T::Unknown | T::EndOfFile => return Err((Why::NotPython, line())),
+            T::Comment | T::NonLogicalNewline => {}
+            T::Indent => blocks += 1,
+            T::Dedent => blocks = blocks.saturating_sub(1),
+            T::Newline | T::Semi if last.end != T::Newline => {
+                return Err((Why::NotPython, line()));
             }
             T::Newline => {
-                open = vec![0];
+                *last = open(T::Newline);
                 sum = 0;
-                0
             }
             T::Comma | T::Semi => {
-                sum -= open.last().copied().unwrap_or(0);
-                open.pop();
-                open.push(0);
-                0
+                sum -= last.pieces;
+                last.pieces = 0;
             }
-            T::Lpar | T::Lsqb | T::Lbrace | T::FStringStart | T::TStringStart => {
-                open.push(0);
-                1
+            T::Rpar | T::Rsqb | T::Rbrace | T::FStringEnd | T::TStringEnd => {
+                if last.end != kind {
+                    return Err((Why::NotPython, line()));
+                }
+                sum -= last.words + last.pieces;
+                all.pop();
             }
-            T::Rpar | T::Rsqb | T::Rbrace | T::FStringEnd | T::TStringEnd if open.len() > 1 => {
-                sum -= open.pop().unwrap_or(0);
-                1
+            _ => {
+                let is_word = kind.is_keyword()
+                    && !matches!(
+                        kind,
+                        T::Not | T::And | T::Or | T::In | T::Is | T::None | T::True | T::False
+                    );
+                match is_word {
+                    true => last.words += 1,
+                    false => last.pieces += 1,
+                }
+                sum += 1;
+                if let Some(end) = ends {
+                    all.push(open(end));
+                }
             }
-            _ => 1,
-        };
-        if let Some(last) = open.last_mut() {
-            *last += add;
-            sum += add;
         }
         if sum > DEEPEST || blocks > MOST_BLOCKS {
-            let line = lines.of(lexer.current_range().start());
-            return Err((Why::TooDeep, Some(line)));
+            return Err((Why::TooDeep, line()));
         }
     }
 }

@@ -2,7 +2,7 @@
 //! notes the work of each line. A loop is read once, and what is in it counts as often as
 //! the loop turns.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use super::size::{Is as SymbolIs, Range, SOME, Size, Symbol, Symbols};
@@ -17,11 +17,14 @@ use super::{About, Cause, Heavy, MOST_SHOWN, Own, Place, Takes, Told, Untold, Wh
 use crate::command::Type;
 use crate::complexity::{Growth, Kind};
 
-/// So many pieces of code are looked at, counting those in loops and functions again each
-/// time. It takes less than a second, and more than any real step needs.
-const MOST_STEPS: usize = 200_000;
+/// So many bytes of a file are as much work as one piece of code.
+const BYTES: usize = 16;
 /// How deep functions and expressions can be inside each other here.
 const DEEPEST: usize = 1_500;
+/// So many values can be inside each other.
+const MOST_NESTED: usize = 50;
+/// Names that belong to each other with dots, as in `a.b.c`, are not longer than this.
+const LONGEST_NAME: usize = 300;
 /// More files of the project than this are not followed.
 const MOST_FILES: usize = 50;
 /// The same with more bytes in all of them together.
@@ -94,7 +97,11 @@ pub(super) struct Reader<'a> {
     pub cells: Vec<Cell>,
     pub charges: Vec<Charge>,
     pub loops: Vec<Loop>,
-    steps: usize,
+    /// How many pieces of code were looked at, and how many may be, counting those in loops
+    /// and functions again each time. This also keeps the memory small, because all that
+    /// is kept was counted before.
+    pub steps: usize,
+    most: usize,
     pub depth: usize,
     /// The file and the line that is being read.
     pub at: (usize, usize),
@@ -107,18 +114,20 @@ pub(super) struct Reader<'a> {
     guarded: Vec<usize>,
 }
 
-/// Reads the file of a step and its function `run`.
-pub(super) fn read(about: &About) -> Result<Told, Untold> {
+/// Reads the file of a step and its function `run`. Looks at no more than `most` pieces of
+/// code, and says how many those were.
+pub(super) fn read(about: &About, most: usize) -> (Result<Told, Untold>, usize) {
     let mut reader = Reader {
         about,
         files: Vec::new(),
         bytes: 0,
         modules: HashMap::new(),
-        symbols: Symbols::default(),
+        symbols: Symbols::new(most),
         cells: Vec::new(),
         charges: Vec::new(),
         loops: Vec::new(),
         steps: 0,
+        most,
         depth: 0,
         at: (0, 0),
         running: Vec::new(),
@@ -127,7 +136,11 @@ pub(super) fn read(about: &About) -> Result<Told, Untold> {
         guarded: Vec::new(),
         has_tables: false,
     };
-    reader.step().map_err(|untold| *untold)
+    let told = reader.step().map_err(|untold| *untold);
+    let looked_at = reader.looked_at().min(most);
+    drop(reader);
+    Scope::end();
+    (told, looked_at)
 }
 
 impl Reader<'_> {
@@ -154,6 +167,7 @@ impl Reader<'_> {
 
     /// Reads a file of the project, and keeps the names in it.
     fn file(&mut self, path: &str, code: &[u8]) -> Res<Rc<Scope>> {
+        self.spend(code.len() / BYTES)?;
         let file = tree::read(path, code).map_err(|(why, line)| {
             let place = line.map(|line| Place {
                 file: path.to_owned(),
@@ -479,14 +493,28 @@ impl Reader<'_> {
     }
 
     pub fn count(&mut self) -> Res<()> {
-        self.steps += 1;
-        match self.steps > MOST_STEPS {
+        self.spend(1)
+    }
+
+    /// Looks at so many pieces, or stops if that is too much.
+    pub fn spend(&mut self, pieces: usize) -> Res<()> {
+        self.steps = self.steps.saturating_add(pieces);
+        match self.is_over() {
             true => Err(Box::new(Untold {
                 why: Why::TooMuch,
                 place: None,
             })),
             false => Ok(()),
         }
+    }
+
+    fn looked_at(&self) -> usize {
+        self.steps.saturating_add(self.symbols.looked.get())
+    }
+
+    /// For what cannot stop itself. Whoever counts next stops everything.
+    pub fn is_over(&self) -> bool {
+        self.looked_at() > self.most
     }
 
     // Sizes and work
@@ -505,6 +533,7 @@ impl Reader<'_> {
     fn charge_as(&mut self, kind: Kind, size: &Size, over: Name, is_loop: bool) {
         let all = self.symbols.times(size, &self.turns_since(0));
         let size = self.symbols.amount(&all);
+        self.steps += size.len() / 4;
         let grows = self
             .loops
             .iter()
@@ -600,7 +629,7 @@ impl Reader<'_> {
 
     fn volume_within(&mut self, value: &Value, depth: usize) -> Size {
         self.steps += 1;
-        if self.steps > MOST_STEPS {
+        if self.is_over() {
             return Size::one();
         }
         let own = match value {
@@ -841,7 +870,11 @@ impl Reader<'_> {
     pub fn join(&mut self, one: &Value, other: &Value) -> Value {
         self.steps += 1;
         // Whoever counts next stops everything.
-        if self.steps > MOST_STEPS || self.depth > DEEPEST {
+        if self.is_over() {
+            return Value::VALUE;
+        }
+        if self.depth > DEEPEST {
+            self.steps = usize::MAX;
             return Value::VALUE;
         }
         match (one, other) {
@@ -935,7 +968,7 @@ impl Reader<'_> {
     /// Whether nothing about it can grow.
     pub fn is_plain(&mut self, value: &Value) -> bool {
         self.steps += 1;
-        if self.steps > MOST_STEPS {
+        if self.is_over() {
             return false;
         }
         match value {
@@ -1176,6 +1209,7 @@ impl Reader<'_> {
 
     /// After two ways, a name can be what it was after either.
     fn join_names(&mut self, scope: &Scope, others: &HashMap<Rc<str>, Value>) {
+        self.steps += others.len() / 4;
         let own = scope.names.borrow().clone();
         for (name, other) in others {
             let Some(own) = own.get(name) else {
@@ -1193,6 +1227,7 @@ impl Reader<'_> {
         let calls = self.calls();
         let mut most_calls = calls.clone();
         for (test, body) in tests {
+            self.spend(scope.names.borrow().len() / 4)?;
             self.at.1 = test.line;
             let value = self.eval(test, scope)?;
             let truth = self.truth(&value);
@@ -1364,6 +1399,7 @@ impl Reader<'_> {
         let mut after = Vec::new();
         let mut is_open = true;
         for case in cases {
+            self.spend(1 + scope.names.borrow().len() / 4)?;
             if let Some(expected) = &case.value {
                 let expected = self.eval(expected, scope)?;
                 match (value.literal(), expected.literal()) {
@@ -1438,8 +1474,8 @@ impl Reader<'_> {
         };
         let before = find(scope);
         // To copy them takes a while too, when there are many.
-        self.steps += self.cells.len() / 20;
-        self.count()?;
+        let pieces: usize = self.cells.iter().map(Cell::pieces).sum();
+        self.spend(pieces / 4)?;
         let (cells, charges) = (self.cells.clone(), self.charges.len());
         let (reads, grows) = (
             self.cells
@@ -1777,6 +1813,9 @@ impl Reader<'_> {
     pub fn assign(&mut self, target: &Expr, value: Value, scope: &Rc<Scope>) -> Res<()> {
         match &target.is {
             E::Name(name) => {
+                if self.is_nested(&value, &mut HashSet::new(), 0) {
+                    return self.stop(Why::TooDeep);
+                }
                 // A list that this loop fills starts again.
                 if let (Value::Cell(new), Some(Value::Cell(old))) = (&value, scope.find(name))
                     && *new != old
@@ -1855,6 +1894,32 @@ impl Reader<'_> {
             _ => {}
         }
         Ok(())
+    }
+
+    /// Whether it has more things inside each other than anyone writes, as after `x = (x,)`
+    /// in many lines.
+    fn is_nested(&mut self, value: &Value, seen: &mut HashSet<*const ()>, depth: usize) -> bool {
+        let (place, inside): (*const (), Vec<&Value>) = match value {
+            Value::Tuple(all) => (Rc::as_ptr(all).cast(), all.iter().collect()),
+            Value::Items(items) => (Rc::as_ptr(items).cast(), vec![&items.item]),
+            Value::Either(both) => (Rc::as_ptr(both).cast(), vec![&both.0, &both.1]),
+            Value::Object(object) => (Rc::as_ptr(object).cast(), object.parts.iter().collect()),
+            Value::Method(method) => (Rc::as_ptr(method).cast(), vec![&method.0]),
+            Value::Partial(partial) => {
+                let all = std::iter::once(&partial.0).chain(partial.1.every());
+                (Rc::as_ptr(partial).cast(), all.collect())
+            }
+            _ => return false,
+        };
+        if depth > MOST_NESTED {
+            return true;
+        }
+        self.steps += 1;
+        let is_new = seen.insert(place) && !self.is_over();
+        is_new
+            && inside
+                .into_iter()
+                .any(|one| self.is_nested(one, seen, depth + 1))
     }
 
     pub fn set_field(&mut self, of: &Value, name: &str, value: Value) -> Res<()> {
@@ -2975,6 +3040,16 @@ impl Reader<'_> {
 
     /// `x.name`
     pub fn attribute(&mut self, of: &Value, name: &str) -> Res<Value> {
+        if let Value::Known(first) = of
+            && first.len() + name.len() > LONGEST_NAME
+        {
+            return self.stop(Why::TooDeep);
+        }
+        if let Value::Method(method) = of
+            && method.1.len() + name.len() > LONGEST_NAME
+        {
+            return self.stop(Why::TooDeep);
+        }
         Ok(match of {
             Value::Known(path) => {
                 let path = format!("{path}.{name}");

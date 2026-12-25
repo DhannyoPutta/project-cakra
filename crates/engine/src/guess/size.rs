@@ -2,7 +2,8 @@
 //! input. Also for what nobody can tell exactly, such as the number of different values in
 //! a column, which is somewhere between 1 and `n`.
 
-use std::collections::BTreeMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashMap};
 
 use super::{Place, Why};
 use crate::complexity::Growth;
@@ -93,6 +94,11 @@ impl Size {
             1 => self.0.get(&Term::default()).copied(),
             _ => None,
         }
+    }
+
+    /// How many products it has.
+    pub fn len(&self) -> usize {
+        self.0.len()
     }
 
     pub fn terms(&self) -> impl Iterator<Item = (&Term, f64)> {
@@ -211,21 +217,44 @@ impl Term {
 
 /// What everything depends on.
 #[derive(Default)]
-pub(super) struct Symbols(Vec<Is>);
+pub(super) struct Symbols {
+    all: Vec<Is>,
+    /// How far each symbol can grow, as long as nothing changes.
+    ranges: RefCell<HashMap<Symbol, Range>>,
+    /// How many products were looked at so far, and how many may be. After that, nobody
+    /// knows how anything grows.
+    pub looked: Cell<usize>,
+    most: usize,
+}
 
 impl Symbols {
+    pub fn new(most: usize) -> Self {
+        Self {
+            most,
+            ..Self::default()
+        }
+    }
+
+    /// So many products are looked at. Whether that is still allowed.
+    fn look(&self, count: usize) -> bool {
+        self.looked.set(self.looked.get().saturating_add(count));
+        self.looked.get() <= self.most
+    }
+
     pub fn add(&mut self, is: Is) -> Symbol {
-        self.0.push(is);
-        Symbol::try_from(self.0.len() - 1).unwrap_or(Symbol::MAX)
+        self.look(1);
+        self.all.push(is);
+        Symbol::try_from(self.all.len() - 1).unwrap_or(Symbol::MAX)
     }
 
     pub fn get(&self, symbol: Symbol) -> Option<&Is> {
-        self.0.get(symbol as usize)
+        self.all.get(symbol as usize)
     }
 
     /// More was put into the groups.
     pub fn grow(&mut self, groups: Symbol, by: &Size) {
-        if let Some(Is::Groups { whole, .. }) = self.0.get_mut(groups as usize) {
+        self.ranges.get_mut().clear();
+        if let Some(Is::Groups { whole, .. }) = self.all.get_mut(groups as usize) {
             *whole = whole.plus(by);
         }
     }
@@ -239,13 +268,15 @@ impl Symbols {
 
     /// There are really that many groups, because each key is another one.
     pub fn be_sure(&mut self, groups: Symbol, count: &Size) {
-        if let Some(Is::Groups { sure, .. }) = self.0.get_mut(groups as usize) {
+        self.ranges.get_mut().clear();
+        if let Some(Is::Groups { sure, .. }) = self.all.get_mut(groups as usize) {
             *sure = Some(count.clone());
         }
     }
 
     pub fn set(&mut self, symbol: Symbol, is: Is) {
-        if let Some(old) = self.0.get_mut(symbol as usize) {
+        self.ranges.get_mut().clear();
+        if let Some(old) = self.all.get_mut(symbol as usize) {
             *old = is;
         }
     }
@@ -271,6 +302,9 @@ impl Symbols {
 
     /// All groups together are the whole, however many there are.
     fn add_product(&self, all: &mut Size, term: Term, times: f64, depth: usize) {
+        if !self.look(1 + term.symbols.len() / 4) {
+            return;
+        }
         for (symbol, _) in &term.symbols {
             if let Some(Is::Members { groups }) = self.get(*symbol)
                 && term.power(*groups) > 0
@@ -290,6 +324,7 @@ impl Symbols {
     pub fn settled(&self, size: &Size) -> Size {
         let mut size = size.clone();
         for _ in 0..50 {
+            self.look(1 + size.0.len() / 8);
             let counters = size.0.keys().flat_map(|term| &term.symbols);
             let last = counters.map(|(symbol, _)| *symbol);
             let last = last.filter(|symbol| matches!(self.get(*symbol), Some(Is::Counter { .. })));
@@ -364,32 +399,37 @@ impl Symbols {
             most: Some((0, false)),
         };
         for (term, _) in size.terms() {
+            if !self.look(1 + term.symbols.len() / 4) {
+                all.most = None;
+                return all;
+            }
             let (mut least, mut most) = (0_u32, Some(0_u32));
             for (symbol, power) in &term.symbols {
                 let power = u32::from(*power);
                 match self.get(*symbol) {
                     Some(Is::Rows(_)) => {
-                        least += power;
-                        most = most.map(|most| most + power);
+                        least = least.saturating_add(power);
+                        most = most.map(|most| most.saturating_add(power));
                     }
                     Some(Is::Columns(_)) => {}
                     Some(Is::Groups {
                         sure: Some(sure), ..
                     }) => {
-                        let range = self.end_of(sure, depth);
-                        least += power * range.least.0;
-                        most = self.up_to(sure, power, most, depth);
+                        let range = self.end_of(*symbol, sure, depth);
+                        least = least.saturating_add(power.saturating_mul(range.least.0));
+                        most = up_to(range, power, most);
                     }
                     Some(Is::Groups { whole, .. }) => {
-                        most = self.up_to(whole, power, most, depth);
+                        most = up_to(self.end_of(*symbol, whole, depth), power, most);
                     }
                     Some(Is::Members { groups }) => {
-                        most = self.up_to(&self.whole(*groups), power, most, depth);
+                        let range = self.end_of(*symbol, &self.whole(*groups), depth);
+                        most = up_to(range, power, most);
                     }
                     Some(Is::Counter { end }) => {
-                        let range = self.end_of(end, depth);
-                        least += power * range.least.0;
-                        most = most.zip(range.most).map(|(most, end)| most + power * end.0);
+                        let range = self.end_of(*symbol, end, depth);
+                        least = least.saturating_add(power.saturating_mul(range.least.0));
+                        most = up_to(range, power, most);
                     }
                     Some(Is::Any(..)) | None => most = None,
                 }
@@ -408,19 +448,20 @@ impl Symbols {
         term.symbols.is_empty() || symbols.any(|is| !matches!(is, Some(Is::Groups { .. })))
     }
 
-    fn end_of(&self, whole: &Size, depth: usize) -> Range {
-        match depth < 20 {
+    /// The range of what a symbol goes up to.
+    fn end_of(&self, symbol: Symbol, whole: &Size, depth: usize) -> Range {
+        if let Some(known) = self.ranges.borrow().get(&symbol) {
+            return *known;
+        }
+        let range = match depth < 20 {
             true => self.range_within(whole, depth + 1),
             false => Range {
                 least: (0, false),
                 most: None,
             },
-        }
-    }
-
-    fn up_to(&self, whole: &Size, power: u32, most: Option<u32>, depth: usize) -> Option<u32> {
-        let end = self.end_of(whole, depth).most?;
-        Some(most? + power * end.0)
+        };
+        self.ranges.borrow_mut().insert(symbol, range);
+        range
     }
 
     /// Whether it can be as large as an input.
@@ -462,44 +503,40 @@ impl Symbols {
     /// The number for today, if everything in it is known. `of` has the rows and columns
     /// of each input.
     pub fn today(&self, size: &Size, of: &[(Option<f64>, f64)]) -> Option<f64> {
+        self.sum_today(size, of, &mut HashMap::new(), 0)
+    }
+
+    fn sum_today(
+        &self,
+        size: &Size,
+        of: &[(Option<f64>, f64)],
+        known: &mut HashMap<Symbol, Option<f64>>,
+        depth: usize,
+    ) -> Option<f64> {
         let terms = size.0.iter();
-        let numbers = terms.map(|(term, times)| Some(times * self.today_of(term, of, 0)?));
+        let numbers =
+            terms.map(|(term, times)| Some(times * self.today_of(term, of, known, depth)?));
         numbers.sum()
     }
 
-    fn today_of(&self, term: &Term, of: &[(Option<f64>, f64)], depth: usize) -> Option<f64> {
-        if depth > 20 {
-            return None;
-        }
-        let today = |size: &Size| {
-            let numbers = size.0.iter();
-            let numbers =
-                numbers.map(|(term, times)| Some(times * self.today_of(term, of, depth + 1)?));
-            numbers.sum::<Option<f64>>()
-        };
+    fn today_of(
+        &self,
+        term: &Term,
+        of: &[(Option<f64>, f64)],
+        known: &mut HashMap<Symbol, Option<f64>>,
+        depth: usize,
+    ) -> Option<f64> {
         let mut all = 1.0_f64;
         for (symbol, power) in &term.symbols {
-            let one = match self.get(*symbol)? {
-                Is::Rows(input) => of.get(*input)?.0?,
-                Is::Columns(input) => of.get(*input)?.1,
-                // Nobody knows how many there are. This is the middle, in a way.
-                Is::Groups {
-                    sure: Some(sure), ..
-                } => today(sure)?,
-                Is::Groups { whole, .. } => today(whole)?.max(1.0).sqrt(),
-                Is::Members { groups } => {
-                    let whole = today(&self.whole(*groups))?.max(1.0);
-                    match self.get(*groups)? {
-                        Is::Groups {
-                            sure: Some(sure), ..
-                        } => whole / today(sure)?.max(1.0),
-                        _ => whole.sqrt(),
-                    }
+            let one = match known.get(symbol) {
+                Some(one) => *one,
+                None => {
+                    let one = self.symbol_today(*symbol, of, known, depth);
+                    known.insert(*symbol, one);
+                    one
                 }
-                Is::Counter { end } => today(end)? * 0.5,
-                Is::Any(..) => 10.0,
             };
-            all *= one.max(0.0).powi(i32::from(*power));
+            all *= one?.max(0.0).powi(i32::from(*power));
         }
         if term.log {
             // Whatever is in it, all of them grow with the rows.
@@ -508,4 +545,41 @@ impl Symbols {
         }
         Some(all)
     }
+
+    fn symbol_today(
+        &self,
+        symbol: Symbol,
+        of: &[(Option<f64>, f64)],
+        known: &mut HashMap<Symbol, Option<f64>>,
+        depth: usize,
+    ) -> Option<f64> {
+        if depth > 20 {
+            return None;
+        }
+        let mut today = |size: &Size| self.sum_today(size, of, known, depth + 1);
+        Some(match self.get(symbol)? {
+            Is::Rows(input) => of.get(*input)?.0?,
+            Is::Columns(input) => of.get(*input)?.1,
+            // Nobody knows how many there are. This is the middle, in a way.
+            Is::Groups {
+                sure: Some(sure), ..
+            } => today(sure)?,
+            Is::Groups { whole, .. } => today(whole)?.max(1.0).sqrt(),
+            Is::Members { groups } => {
+                let whole = today(&self.whole(*groups))?.max(1.0);
+                match self.get(*groups)? {
+                    Is::Groups {
+                        sure: Some(sure), ..
+                    } => whole / today(sure)?.max(1.0),
+                    _ => whole.sqrt(),
+                }
+            }
+            Is::Counter { end } => today(end)? * 0.5,
+            Is::Any(..) => 10.0,
+        })
+    }
+}
+
+fn up_to(end: Range, power: u32, most: Option<u32>) -> Option<u32> {
+    Some(most?.saturating_add(power.saturating_mul(end.most?.0)))
 }
