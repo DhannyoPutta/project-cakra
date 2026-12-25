@@ -629,7 +629,11 @@ Known limits:
 | twelve queries with a wrong weight at once | 8.6 to 8.8 GB | 0.35 to 0.37 GB |
 | six of those and a program | 3.0 to 3.3 GB | 0.49 to 0.51 GB |
 
-The second row was found by a review: a step inside several queries was paid once, and each of them did its work again. The tries with an agent still have to be repeated.
+The second row was found by a review: a step inside several queries was paid once, and each of them did its work again.
+
+**The ten tries a third time** (25 December 2026, target from above: work worth at most 1.1 GB, counted from outside). The owner ran them twice, and the kit printed 9 of 10 and 8 of 10 as passed. The three others, with 2.34, 1.77 and 1.74 GB, came from a mistake in the counter: it could read the name of the server while that was still empty, and then it counted some of the weighing as steps. With weighing only, and no step at all, it did that when the name was empty, and never in 3240 weighings when the name was right. Without those entries, all 20 tries did work worth 0.65 to 1.04 GB, and the number of counted steps is the number of runs in the wallet in each of them. The wallets show 0.93 GB at most, and the time held in all 20. The owner accepted this corrected count. **So the target is met, but not by the numbers that the kit printed.**
+
+**The free tenth goes away with step 2.5b.** (Agreed 25 December 2026) It is there because small queries weigh too little: 30 of them had a price of 0.9 GB together and did work worth about 12 GB. When their weights are right, 1 GB in a wallet can mean 1 GB.
 
 ### D28. On Linux, a step sees only what it declares (24 December 2026)
 
