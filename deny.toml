@@ -11,6 +11,7 @@ allow = [
     "Unicode-3.0",
     "Zlib",
 ]
+exceptions = [{ allow = ["Unicode-DFS-2016"], crate = "ruff_unicode_names2" }]
 private = { ignore = true }
 
 [bans]
