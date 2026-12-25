@@ -295,8 +295,8 @@ fn the_advice_keeps_what_you_typed() {
     assert!(errors.contains(&advice), "{errors}");
 }
 
-/// The step inside is read five times, and its work is done as often. Each time alone is less
-/// than what the user is asked about.
+/// The step inside is read eight times, and its work is done as often. Each time alone is much
+/// less than what the user is asked about: the same step weighs three times more on a Mac.
 #[test]
 fn a_query_that_repeats_a_step_inside_it_counts_all_of_that() {
     let read = "SELECT max(h) AS h FROM big";
@@ -311,10 +311,10 @@ fn a_query_that_repeats_a_step_inside_it_counts_all_of_that() {
             (
                 "big.sql",
                 "SELECT max(hash(a.range, b.range, c.n)) AS h
-                 FROM range(10000) a, range(3000) b, (SELECT count(*) AS n FROM n) c",
+                 FROM range(10000) a, range(700) b, (SELECT count(*) AS n FROM n) c",
             ),
             ("once.sql", read),
-            ("often.sql", &[read; 5].join(" UNION ALL ")),
+            ("often.sql", &[read; 8].join(" UNION ALL ")),
         ],
     );
     demo.set("ask_from = \"medium\"\n");
