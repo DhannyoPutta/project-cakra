@@ -49,6 +49,7 @@ use crate::recipe::{self, Data, is_remote};
 use crate::run::{Engine, Failure, Job, Source, Step};
 use crate::scout::Scout;
 use crate::settings::Settings;
+use crate::shown;
 use crate::status::{self, Standing};
 use crate::store::Store;
 use crate::wallet::{Refused, RunId, Standing as WalletStanding, Wallet, Work};
@@ -625,20 +626,7 @@ impl Asking {
 
     /// The code of a step, if it has any in the project.
     pub fn code(&self, project: &Project, node: &Node) -> Option<String> {
-        let path = hidden::code(&node.kind)?;
-        // Nobody asked the user whether an agent may see what is out there.
-        let scout = &project.scout;
-        let full = project.folder.join(path);
-        let hidden = scout.hidden(&project.folder, path).ok()?;
-        let outside = scout.outside(&full, &project.folder).ok()?;
-        if !hidden.is_empty() || !outside.is_empty() {
-            return None;
-        }
-        match &node.kind {
-            Kind::Sql { .. } => Some(project.code.get(&node.name)?.text.clone()),
-            Kind::Remote(_) => Some(project.remote_code.get(&node.name)?.text.clone()),
-            _ => fs::read_to_string(full).ok(),
-        }
+        shown::code(project, node)
     }
 }
 

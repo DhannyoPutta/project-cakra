@@ -107,6 +107,14 @@ pub struct Held {
     _still: File,
 }
 
+/// Whether this folder is in a branch. What an agent wrote there is no project of the
+/// user, so a yes to it has to come from `cakrawala approve --branch`.
+pub fn is_inside_one(folder: &Path) -> io::Result<bool> {
+    let folder = folder.canonicalize()?;
+    let mut places = folder.ancestors();
+    Ok(places.any(|place| place.ends_with(Path::new(ROOT).join(BRANCHES))))
+}
+
 impl Branch {
     /// Copies the files that the project names. `data` and `store` are those of the
     /// project, which needs its logins already. What is up to date there is up to

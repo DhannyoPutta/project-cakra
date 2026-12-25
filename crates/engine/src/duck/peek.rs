@@ -1,10 +1,13 @@
-//! Reads the first rows of a table, each value as a short text. The rest of the table is
-//! not read, so this is no work that a wallet has to pay data for.
+//! Reads some rows of a table, each value as a short text. An agent gets the first ones, so
+//! the rest of the table is not read, and that is no work that a wallet has to pay data for.
 
 use serde::{Deserialize, Serialize};
 
 use super::worker::{Sources, check_saved, columns, name, open, quote};
 use crate::run::{Failure, Source};
+
+/// Counting the rows of a text file reads all of it, so larger ones are not counted.
+const QUICK_TO_COUNT: u64 = 16 * 1024 * 1024;
 
 /// More columns than anybody reads, and few enough that a file cannot make this slow.
 const MOST_COLUMNS: usize = 100;
@@ -15,12 +18,16 @@ pub struct Wanted {
     pub source: Source,
     /// Without any, the first ones.
     pub columns: Vec<String>,
+    /// How many rows come before the first one.
+    pub skip: usize,
     pub rows: usize,
+    /// Whether to count the rows of a small text file too.
+    pub counts: bool,
     /// How many characters of each value. One more comes, if there are more.
     pub characters: usize,
 }
 
-/// The start of a table.
+/// The start of a table, or a later part.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Start {
     /// The name and the type of each column.
@@ -66,22 +73,30 @@ pub(super) fn peek(wanted: &Wanted) -> Result<Start, Failure> {
         })
         .collect();
     let sql = format!(
-        "SELECT {} {from} LIMIT {}",
+        "SELECT {} {from} LIMIT {} OFFSET {}",
         values.join(", "),
-        wanted.rows + 1
+        wanted.rows + 1,
+        wanted.skip
     );
     let mut statement = duckdb.prepare(&sql)?;
     let rows = statement.query_map([], |row| (0..picked.len()).map(|at| row.get(at)).collect())?;
     let mut rows = rows.collect::<Result<Vec<Vec<Option<String>>>, _>>()?;
     let has_more = rows.len() > wanted.rows;
     rows.truncate(wanted.rows);
-    let all_rows = match &wanted.source {
-        // Both write down how many there are, and others would have to be read.
-        Source::Saved(_) | Source::Parquet(_) => {
+    let is_counted = match &wanted.source {
+        // Both write down how many there are, and others have to be read.
+        Source::Saved(_) | Source::Parquet(_) => true,
+        Source::Csv(path) if wanted.counts => {
+            std::fs::metadata(path).is_ok_and(|file| file.len() <= QUICK_TO_COUNT)
+        }
+        _ => false,
+    };
+    let all_rows = match is_counted {
+        true => {
             let count = format!("SELECT count(*) {from}");
             Some(duckdb.query_row(&count, [], |row| row.get(0))?)
         }
-        _ => None,
+        false => None,
     };
     let more_columns = match wanted.columns.is_empty() {
         true => all.len() - picked.len(),

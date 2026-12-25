@@ -244,7 +244,7 @@ impl Duck {
         }
     }
 
-    /// Reads the first rows of a table, and nothing else.
+    /// Reads some rows of a table, and nothing else.
     pub fn peek(&self, wanted: Wanted, stop: &AtomicBool) -> Result<Start, Failure> {
         let mut result = None;
         let ended = self.ask(&Request::Peek(wanted), stop, &mut |_, reply| {

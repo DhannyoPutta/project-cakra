@@ -1,0 +1,95 @@
+//! Where to find what a screen or an agent shows of a project: the rows of a data file or
+//! of a saved result, and the code of a step. Whether somebody may see it is decided
+//! elsewhere.
+
+use std::fs::File;
+use std::io::{self, Read};
+use std::path::Path;
+
+use crate::export;
+use crate::project::{Kind, Node, Project};
+use crate::recipe::{Recipes, format_of, is_remote};
+use crate::run::{Source, recipe_of};
+use crate::store::{Saved, SavedResult, Store};
+
+/// The longest code, in bytes. Nobody writes more by hand.
+const LONGEST_CODE: u64 = 4 * 1024 * 1024;
+
+/// What a step gave, if that still fits to the files as they were for `recipes`.
+pub fn saved(
+    project: &Project,
+    store: &Store,
+    recipes: &Recipes,
+    step: &str,
+) -> io::Result<Option<Saved>> {
+    let (Ok(recipe), Some(gives)) = (recipe_of(recipes, step), project.outputs.get(step)) else {
+        return Ok(None);
+    };
+    store.get_as(&recipe.key(), gives)
+}
+
+/// How the engine reads a saved result, if it is a table.
+pub fn table_in(result: &SavedResult) -> Result<Source, String> {
+    match result.kind.is_table() {
+        true => export::source(result).map_err(|error| error.to_string()),
+        false => Err(format!("this result is {}", result.kind.describe())),
+    }
+}
+
+/// How the engine reads the data at this place, if it is a table on this computer.
+pub fn table_at(project: &Project, location: &str) -> Result<Source, String> {
+    if is_remote(location) {
+        // Some servers only send the whole file, and nobody would have paid for that.
+        return Err("this data is on the web, so only a run reads it".to_owned());
+    }
+    let path = std::path::absolute(project.data_folder.join(location));
+    let path = path.map_err(|error| error.to_string())?;
+    let text = || path.to_string_lossy().into_owned();
+    match (path.is_file(), &format_of(location)[..]) {
+        (false, _) => Err("this data is no table".to_owned()),
+        (true, "csv") => Ok(Source::Csv(text())),
+        (true, "parquet") => Ok(Source::Parquet(text())),
+        (true, _) => Err("this is no table".to_owned()),
+    }
+}
+
+/// The file with the code of a step, unless it is a program that is not Python.
+pub fn code_file(kind: &Kind) -> Option<&str> {
+    match kind {
+        Kind::Sql { path, .. } => Some(path),
+        Kind::Remote(remote) => Some(&remote.path),
+        Kind::Command(command) => command.python.as_ref().map(|python| &python.code[..]),
+        Kind::Data(_) => None,
+    }
+}
+
+/// The code of a step. Nothing if it has none in the project, or if it is hidden.
+pub fn code(project: &Project, node: &Node) -> Option<String> {
+    let path = code_file(&node.kind)?;
+    // Nobody asked the user about what is out there.
+    let scout = &project.scout;
+    let full = project.folder.join(path);
+    let hidden = scout.hidden(&project.folder, path).ok()?;
+    let outside = scout.outside(&full, &project.folder).ok()?;
+    if !hidden.is_empty() || !outside.is_empty() {
+        return None;
+    }
+    match &node.kind {
+        Kind::Sql { .. } => Some(project.code.get(&node.name)?.text.clone()),
+        Kind::Remote(_) => Some(project.remote_code.get(&node.name)?.text.clone()),
+        _ => read(&full).ok().flatten(),
+    }
+}
+
+/// Nothing if it is too long, or something else than a file, which could never end.
+fn read(path: &Path) -> io::Result<Option<String>> {
+    let found = path.metadata()?;
+    if !found.is_file() || found.len() > LONGEST_CODE {
+        return Ok(None);
+    }
+    let mut text = String::new();
+    File::open(path)?
+        .take(LONGEST_CODE)
+        .read_to_string(&mut text)?;
+    Ok(Some(text))
+}

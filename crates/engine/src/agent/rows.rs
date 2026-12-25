@@ -1,16 +1,13 @@
 //! What an agent may see of the data itself: the first rows of a table. If the user
 //! turned that off, this also takes values out of what our own answers say.
 
-use std::path::PathBuf;
-
 use super::{Access, Asking, Need, in_use};
 use crate::branch::Branch;
-use crate::command::Type;
 use crate::duck::{Start, Wanted};
 use crate::project::{Kind, Project};
-use crate::recipe::{self, Data, format_of, is_remote};
-use crate::run::{Source, recipe_of};
-use crate::store::Store;
+use crate::recipe::{self, Data};
+use crate::shown;
+use crate::store::{SavedResult, Store};
 
 /// The user agreed to this many.
 const MOST: usize = 20;
@@ -117,19 +114,18 @@ impl Asking {
         let _in_use = in_use(&store).map_err(NoRows::Because)?;
         let source = match &found.kind {
             Kind::Data(_) if output.is_some() => return Err(NoRows::NoNode),
-            Kind::Data(location) => data(project, location)?,
+            Kind::Data(location) => shown::table_at(project, location).map_err(NoRows::Because)?,
             _ => {
-                let (path, kind) = self.result(project, &store, &access, node, output)?;
-                match kind {
-                    Type::File(ending) => table(&path, &ending)?,
-                    _ => Source::Saved(path),
-                }
+                let result = self.result(project, &store, &access, node, output)?;
+                shown::table_in(&result).map_err(NoRows::Because)?
             }
         };
         let wanted = Wanted {
             source,
             columns: columns.to_vec(),
+            skip: 0,
             rows: MOST,
+            counts: false,
             characters: LONGEST,
         };
         let start = agent.engine.peek(wanted, &self.stop);
@@ -144,7 +140,7 @@ impl Asking {
         access: &Access,
         node: &str,
         output: Option<&str>,
-    ) -> Result<(PathBuf, Type), NoRows> {
+    ) -> Result<SavedResult, NoRows> {
         let gives = &project.outputs[node];
         let mut tables = gives.iter().filter(|(_, kind)| kind.is_table());
         let output = match (output, tables.next(), tables.next()) {
@@ -175,36 +171,9 @@ impl Asking {
         let problem = |error: std::io::Error| NoRows::Because(error.to_string());
         let data = Data::look(project, store, &self.agent.engine, approved, &self.stop);
         let recipes = recipe::recipes(project, &data, store).map_err(problem)?;
-        let recipe = recipe_of(&recipes, node).map_err(|_| NoRows::NoResult)?;
-        let saved = store.get_as(&recipe.key(), gives).map_err(problem)?;
+        let saved = shown::saved(project, store, &recipes, node).map_err(problem)?;
         let result = saved.and_then(|mut saved| saved.results.remove(&output));
-        let result = result.ok_or(NoRows::NoResult)?;
-        let path = std::path::absolute(&result.path).map_err(problem)?;
-        Ok((path, result.kind))
-    }
-}
-
-fn data(project: &Project, location: &str) -> Result<Source, NoRows> {
-    if is_remote(location) {
-        // Some servers only send the whole file, and nobody would have paid for that.
-        return Err(NoRows::Because(
-            "this data is on the web, so only a run reads it".to_owned(),
-        ));
-    }
-    let path = std::path::absolute(project.data_folder.join(location));
-    let path = path.map_err(|error| NoRows::Because(error.to_string()))?;
-    match path.is_file() {
-        true => table(&path, &format_of(location)),
-        false => Err(NoRows::Because("this data is no table".to_owned())),
-    }
-}
-
-fn table(path: &std::path::Path, format: &str) -> Result<Source, NoRows> {
-    let path = path.to_string_lossy().into_owned();
-    match format {
-        "csv" => Ok(Source::Csv(path)),
-        "parquet" => Ok(Source::Parquet(path)),
-        _ => Err(NoRows::Because("this is no table".to_owned())),
+        result.ok_or(NoRows::NoResult)
     }
 }
 

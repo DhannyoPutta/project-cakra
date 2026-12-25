@@ -93,6 +93,12 @@ impl Want {
 }
 
 impl Question {
+    /// Another one as soon as anything in the question is different, so that a yes counts
+    /// only for what was shown.
+    pub fn id(&self) -> String {
+        blake3::hash(format!("{self:?}").as_bytes()).to_string()
+    }
+
     pub fn runs_programs(&self) -> bool {
         self.wants.iter().any(|want| want.kind == Way::Program)
     }
