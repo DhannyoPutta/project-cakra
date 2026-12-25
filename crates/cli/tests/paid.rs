@@ -1713,6 +1713,62 @@ fn many_runs_of_wrong_weights_do_no_more_than_the_wallet_has() {
     assert!(now.data_used <= now.limits.data, "{now:?}");
 }
 
+/// A step that runs inside several queries is in the price once, but each of them does its work
+/// again. The price of one of them is no reason to do the others for nothing.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_step_inside_several_queries_pays_for_each_of_them() {
+    let mut manifest = "[nodes.t]\ndata = \"t.csv\"\n\
+                        [nodes.v]\ncode = \"v.sql\"\ninputs = [\"t\"]\n"
+        .to_owned();
+    let names: Vec<String> = (0..8).map(|query| format!("x{query}.sql")).collect();
+    let queries: Vec<String> = (0..8)
+        .map(|query| format!("SELECT max(k) + {query} AS n FROM v"))
+        .collect();
+    let rows = table(300_000);
+    let heavy = "SELECT a % 10 AS g, count(DISTINCT a * 7) AS k FROM t GROUP BY ALL";
+    let mut files = vec![("t.csv", &rows[..]), ("v.sql", heavy)];
+    for (query, (name, sql)) in names.iter().zip(&queries).enumerate() {
+        manifest += &format!("[nodes.x{query}]\ncode = \"{name}\"\ninputs = [\"v\"]\n");
+        files.push((name, sql));
+    }
+    let demo = Demo::new(&manifest, &files);
+    let did = |wallet: &Wallet| {
+        let _ = fs::remove_dir_all(demo.folder.path().join(".cakrawala/results"));
+        let before = children();
+        let paid = paid(&demo, wallet);
+        assert_eq!(done(&paid).len(), 8, "{:?}", paid.report.ends);
+        (paid, children() - before)
+    };
+    // So that its price is what one of them does here.
+    needs_for_1_gb(&demo, Duration::from_millis(500));
+    let price = shown(&demo, &["v", "x0"]) as f64 / 1e9;
+    let (_, all) = did(&filled(&demo, 1_000_000_000_000, HOUR));
+    wallet_of(&demo).close().expect("open");
+    needs_for_1_gb(&demo, all.div_f64(8.0 * price));
+
+    // Nothing is given any more after the first part of it.
+    let wallet = filled(&demo, 1_000_000_000_000, HOUR);
+    drain(&wallet, 500_000_000_000);
+    let (paid, _) = did(&wallet);
+    let given = given(&demo);
+    let used = paid.used + given;
+    println!("{used} with {given} given, for {}", paid.price.data);
+    assert!(used > 2 * paid.price.data, "{used} for {}", paid.price.data);
+}
+
+/// What queries did beyond their price for nothing, in the last wallet.
+#[cfg(target_os = "linux")]
+fn given(demo: &Demo) -> u64 {
+    let files = fs::read_dir(demo.home.path().join("wallets")).expect("a folder");
+    let mut files = files.map(|file| file.expect("a file").path());
+    let file = files.find(|file| file.extension().is_some_and(|end| end == "db"));
+    let db = rusqlite::Connection::open(file.expect("a wallet")).expect("a file");
+    let find = "SELECT given FROM wallets ORDER BY number DESC LIMIT 1";
+    let given: i64 = db.query_row(find, [], |row| row.get(0)).expect("known");
+    given.unsigned_abs()
+}
+
 /// How long the processors worked for everything that this process started and that is over.
 #[cfg(target_os = "linux")]
 fn children() -> Duration {

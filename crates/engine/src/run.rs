@@ -100,8 +100,17 @@ pub trait Engine: Sync {
 pub struct Counting<'a> {
     /// How many processors the jobs may have together. `None` are all.
     pub few: Option<Few>,
-    /// Hears which jobs ran, by their place, and how long the processors worked for them.
-    pub worked: &'a (dyn Fn(&[usize], Duration) + Sync),
+    /// Hears which jobs ran, by their place, and what was done for them.
+    pub worked: &'a (dyn Fn(&[usize], Worked) + Sync),
+}
+
+/// What the processors did for jobs since the last time that somebody looked.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Worked {
+    pub more: Duration,
+    /// How long closing the engine and clearing its memory will take, if it had to end now.
+    /// That comes in any case, so it has to be left in the wallet.
+    pub closing: Duration,
 }
 
 /// Hears what a program does while it does it.

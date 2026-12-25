@@ -10,10 +10,22 @@ use std::time::{Duration, Instant};
 
 use crate::turn::Clock;
 
+use family::memory_of;
 pub(crate) use family::{Family, worked_by};
 
+/// What the system needs to close a DuckDB that has done nothing, and to clear 1 GB of its
+/// memory. 3 to 10 ms and 0.15 s were measured.
+const CLOSING: Duration = Duration::from_millis(8);
+const CLEARING: f64 = 0.15;
+
+/// How long it will take the processors to close this DuckDB of ours, about.
+pub(crate) fn closing(child: &Child) -> Duration {
+    let memory = memory_of(child).unwrap_or(0) as f64 / 1e9;
+    CLOSING + Duration::from_secs_f64(memory * CLEARING)
+}
+
 /// What one process of ours worked until it was gone, with clearing its memory. Waits for that,
-/// and can be asked before somebody asks how it ended.
+/// but not on macOS. Has to be asked before somebody asks how it ended.
 pub(crate) fn worked_in_all(child: &mut Child) -> Option<Duration> {
     #[cfg(target_os = "linux")]
     {
@@ -179,7 +191,7 @@ mod family {
 
     use nix::sys::signal::{Signal, kill};
     use nix::time::clock_getcpuclockid;
-    use nix::unistd::Pid;
+    use nix::unistd::{Pid, SysconfVar, sysconf};
     use process_wrap::std::ChildWrapper;
 
     use super::LOOK_AT_WORK;
@@ -517,6 +529,19 @@ mod family {
         })
     }
 
+    /// The memory of one process of ours, quickly, and without files that it only reads.
+    pub fn memory_of(child: &Child) -> Option<u64> {
+        let page = sysconf(SysconfVar::PAGE_SIZE).ok()??;
+        let text = fs::read_to_string(format!("/proc/{}/statm", child.id())).ok()?;
+        let mut pages = text
+            .split_whitespace()
+            .skip(1)
+            .map(|word| word.parse().ok());
+        let (all, of_files): (u64, u64) = (pages.next()??, pages.next()??);
+        let own = all.saturating_sub(of_files);
+        own.checked_mul(u64::try_from(page).ok()?)
+    }
+
     fn process(id: u32) -> Option<Process> {
         let text = fs::read_to_string(format!("/proc/{id}/stat")).ok()?;
         // The name of a program can contain anything, also brackets.
@@ -734,6 +759,10 @@ mod family {
         worked(child.id().cast_signed())
     }
 
+    pub fn memory_of(child: &Child) -> Option<u64> {
+        footprint(child.id().cast_signed())
+    }
+
     /// Also answers for one that has ended, until somebody asks how it ended.
     #[expect(unsafe_code, reason = "Rust has no way to ask macOS for this")]
     fn ask(id: libc::pid_t) -> Option<libc::rusage_info_v1> {
@@ -888,6 +917,11 @@ mod family {
         let all = units(times[2]).checked_add(units(times[3]))?;
         (went_well != 0).then_some(Duration::from_nanos(all.checked_mul(100)?))
     }
+
+    /// Not known here.
+    pub fn memory_of(_: &Child) -> Option<u64> {
+        None
+    }
 }
 
 /// Nothing is known about other systems, so a limit for memory is refused there.
@@ -947,6 +981,10 @@ mod family {
     }
 
     pub fn worked_by(_: &Child) -> Option<Duration> {
+        None
+    }
+
+    pub fn memory_of(_: &Child) -> Option<u64> {
         None
     }
 }

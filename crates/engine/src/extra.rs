@@ -10,6 +10,7 @@
 //! small wallet sets less aside. And macOS cannot give a program fewer processors.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -29,6 +30,9 @@ const BLIND: Duration = Duration::from_millis(250);
 /// The same for DuckDB, which is one process and quick to look at. Has the time to clear its
 /// memory in it, too.
 const BLIND_FOR_DUCKDB: Duration = Duration::from_millis(40);
+
+/// How often a query looks whether it can start.
+const TURN: Duration = Duration::from_millis(2);
 
 /// How small a piece may be, as a part of what is set aside. Each has to wait for the disk.
 const PIECES: u64 = 8;
@@ -73,6 +77,13 @@ pub(crate) struct Beyond {
     given: u64,
     /// What queries with a known weight did in all of that.
     known: u64,
+    /// What is left of the price for steps that begin. All of them together never get more than
+    /// the wallet took, although their weights can add up to more.
+    credit: f64,
+    /// What each step got of that when it began.
+    drawn: BTreeMap<String, f64>,
+    /// What closing every DuckDB that runs now will take, see `Worked::closing`.
+    closing: Owed,
     /// What the wallet is asked for right now, and what they did since then.
     paying: Owed,
     owed: Owed,
@@ -86,6 +97,8 @@ pub(crate) struct Beyond {
     groups: BTreeSet<u32>,
     /// How many programs run now, or are about to start.
     programs: usize,
+    /// How many DuckDBs run queries now.
+    duckdbs: usize,
     /// What is set aside, the processors that this pays for, and whether it is only enough for
     /// queries with a known weight.
     held: Option<(Held, Few, bool)>,
@@ -94,13 +107,20 @@ pub(crate) struct Beyond {
 }
 
 impl Beyond {
-    /// `left` is what is there besides that.
-    pub fn new(held: Option<(Held, bool)>, left: Left) -> Self {
+    /// `left` is what is there besides that, and `price` what the wallet took for the steps.
+    pub fn new(held: Option<(Held, bool)>, left: Left, price: f64) -> Self {
         Self {
+            credit: price,
             held: held.map(|(held, is_known)| (held, Few::next(held.processors), is_known)),
             left,
             ..Self::default()
         }
+    }
+
+    fn draw(&mut self, weight: f64) -> f64 {
+        let weight = weight.min(self.credit).max(0.0);
+        self.credit -= weight;
+        weight
     }
 
     pub fn held(&self) -> Held {
@@ -116,9 +136,50 @@ impl Beyond {
     }
 }
 
+/// The place of one DuckDB, until it is dropped.
+pub(crate) struct Place<'a>(&'a Mutex<Beyond>);
+
+impl Drop for Place<'_> {
+    fn drop(&mut self) {
+        let mut taken = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        taken.duckdbs = taken.duckdbs.saturating_sub(1);
+    }
+}
+
 impl Extra<'_> {
     fn lock(&self) -> MutexGuard<'_, Beyond> {
         self.taken.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The wallet took this much more for steps that begin later.
+    pub fn adds(&self, price: u64) {
+        self.lock().credit += price as f64;
+    }
+
+    /// What is paid already for something of this weight.
+    pub fn draw(&self, weight: f64) -> f64 {
+        self.lock().draw(weight)
+    }
+
+    /// The same for a step, which gets it only once.
+    pub fn draw_once(&self, step: &str, weight: f64) -> f64 {
+        let mut taken = self.lock();
+        if taken.drawn.contains_key(step) {
+            return 0.0;
+        }
+        let drawn = taken.draw(weight);
+        taken.drawn.insert(step.to_owned(), drawn);
+        drawn
+    }
+
+    /// Closing the DuckDB of queries will take this much, and no longer what it was `before`.
+    pub fn closes(&self, is_known: bool, before: u64, now: u64) {
+        let closing = &mut self.lock().closing;
+        let closing = match is_known {
+            true => &mut closing.known,
+            false => &mut closing.data,
+        };
+        *closing = closing.saturating_sub(before).saturating_add(now);
     }
 
     /// The query did this much more beyond its price.
@@ -179,6 +240,22 @@ impl Extra<'_> {
             Some((_, few, _)) => Some(few),
             None => Some(Few::next(1)),
         }
+    }
+
+    /// Waits until one more DuckDB can start, or until the run ends. More than there are
+    /// processors for them do not get more done, and starting and closing each takes work.
+    pub fn wait_for_place(&self, stop: &AtomicBool) -> Option<Place<'_>> {
+        while !stop.load(Ordering::Relaxed) {
+            let mut taken = self.lock();
+            let most = taken.held.map_or(few::all(), |(held, ..)| held.processors);
+            if taken.duckdbs < most {
+                taken.duckdbs += 1;
+                return Some(Place(&self.taken));
+            }
+            drop(taken);
+            std::thread::sleep(TURN);
+        }
+        None
     }
 
     /// Pays whenever there is something to pay, until `Closes`. On a thread of its own,
@@ -264,6 +341,7 @@ impl Extra<'_> {
         taken.owed.add(more);
         let mut all = taken.owed;
         all.add(taken.paying);
+        all.add(taken.closing);
         if !all.fits(taken.left) {
             return self.end_for(&mut taken, step, Refused::DataUsedUp);
         }
@@ -302,8 +380,16 @@ fn used_up(refused: Refused) -> Refused {
 impl Counts for Extra<'_> {
     fn did(&self, step: &str, weight: f64) {
         let known = self.known.get(step).copied().unwrap_or(0.0);
-        let all = bytes((weight - known).max(0.0));
         self.take(step, false, |taken| {
+            let drawn = match taken.drawn.get(step) {
+                Some(drawn) => *drawn,
+                None => {
+                    let drawn = taken.draw(known);
+                    taken.drawn.insert(step.to_owned(), drawn);
+                    drawn
+                }
+            };
+            let all = bytes((weight - drawn).max(0.0));
             let before = taken.steps.get(step).copied().unwrap_or(0);
             add(&mut taken.steps, step, all.saturating_sub(before))
         });
@@ -341,5 +427,21 @@ impl Counts for Extra<'_> {
     fn few(&self, step: &str) -> Option<Few> {
         self.hold(step, false);
         self.few_now()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The price is the worse of all bytes and all values, so it can be less than the weights
+    /// of the steps together.
+    #[test]
+    fn steps_never_get_more_than_was_paid() {
+        let mut taken = Beyond::new(None, Left::default(), 13.0);
+        assert_eq!(
+            [10.0, 10.0, 10.0].map(|weight| taken.draw(weight)),
+            [10.0, 3.0, 0.0]
+        );
     }
 }

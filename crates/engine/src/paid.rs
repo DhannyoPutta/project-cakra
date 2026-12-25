@@ -186,7 +186,11 @@ impl<'a> Payer<'a> {
             end: &end,
             known: bill.known(),
             per_gb: bill.per_gb,
-            taken: Mutex::new(Beyond::new(held.map(|held| (held, is_known)), left)),
+            taken: Mutex::new(Beyond::new(
+                held.map(|held| (held, is_known)),
+                left,
+                bill.price.data as f64,
+            )),
             paying: Mutex::default(),
             wake: Mutex::new(Some(wake)),
         };

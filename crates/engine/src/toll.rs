@@ -14,7 +14,7 @@ use crate::extra::Extra;
 use crate::paid::{ByTime, Price, bytes};
 use crate::preflight::{self, Unknown};
 use crate::project::Project;
-use crate::run::{Counting, Counts, Engine, Failure, Job, Step};
+use crate::run::{Counting, Counts, Engine, Failure, Job, Step, Worked};
 use crate::wallet::{Refused, RunId, Wallet};
 
 /// Stands between a paid run and its engine. A run without a wallet has none.
@@ -79,15 +79,16 @@ struct Weighed {
 }
 
 impl Toll<'_> {
-    /// What was paid for a job when it starts, with the steps inside it.
+    /// What was paid for a job when it starts, with the steps inside it. Those can be inside
+    /// others too, and were paid only once.
     fn known(&self, job: &Job) -> Weighed {
-        let taken = self.lock();
         let inside = job.steps.iter().map(|step| &step.name);
         let mut all = Weighed::default();
         if let (None, Some(step)) = (&job.step, &job.helps) {
             let mut beside = self.beside.lock().unwrap_or_else(PoisonError::into_inner);
+            let weight = beside.remove(step).unwrap_or(0.0);
             return Weighed {
-                weight: beside.remove(step).unwrap_or(0.0),
+                weight: self.extra.draw(weight),
                 is_open: self.open.contains(step),
             };
         }
@@ -96,8 +97,9 @@ impl Toll<'_> {
                 weight: self.extra.known.get(step).copied().unwrap_or(0.0),
                 is_open: self.open.contains(step),
             };
-            let one = taken.steps.get(step).copied().unwrap_or_else(before);
-            all.weight += one.weight;
+            let one = self.lock().steps.get(step).copied();
+            let one = one.unwrap_or_else(before);
+            all.weight += self.extra.draw_once(step, one.weight);
             all.is_open |= one.is_open;
         }
         all
@@ -105,7 +107,7 @@ impl Toll<'_> {
 
     /// Runs jobs that have paid. If the weight of one is open or wrong, it pays on the way
     /// for what it does beyond that. One DuckDB does not tell which of its jobs worked, so
-    /// those that run at the same time as an open one count with it.
+    /// those that start together with an open one count with it.
     fn go(
         &self,
         jobs: &[Job],
@@ -134,25 +136,31 @@ impl Toll<'_> {
         let few = self
             .extra
             .few_for_query(name(open.unwrap_or(0)), open.is_none());
-        let Some(few) = few else {
+        let place = few.and_then(|few| Some((few, self.extra.wait_for_place(stop)?)));
+        let Some((few, _place)) = place else {
             return (0..jobs.len()).for_each(|job| done(job, Err(Failure::stopped())));
         };
         let paid: f64 = known.iter().map(|one| one.weight).sum();
-        let sure = known.iter().filter(|one| !one.is_open);
-        self.sure().paid += sure.map(|one| one.weight).sum::<f64>();
-        let did = Mutex::new(0.0);
-        let worked = |running: &[usize], more: Duration| {
-            let more = preflight::work(more, per_gb);
-            if let Some(open) = running.iter().find(|job| known[**job].is_open) {
-                let mut did = did.lock().unwrap_or_else(PoisonError::into_inner);
-                let before = f64::max(*did - paid, 0.0);
-                *did += more;
-                let more = f64::max(*did - paid, 0.0) - before;
-                drop(did);
-                owes(*open, more);
-            } else if let Some(one) = running.first() {
-                let more = self.sure().did(more);
-                owes(*one, more);
+        let of_these = Mutex::new(Sure::default());
+        let all = match open {
+            Some(_) => &of_these,
+            None => &self.sure,
+        };
+        let lock = || all.lock().unwrap_or_else(PoisonError::into_inner);
+        lock().paid += paid;
+        // A job that starts again does so in another DuckDB.
+        let closing = Mutex::new(0);
+        let closes = |now: u64| {
+            let mut before = closing.lock().unwrap_or_else(PoisonError::into_inner);
+            self.extra.closes(open.is_none(), *before, now);
+            *before = now;
+        };
+        let worked = |running: &[usize], worked: Worked| {
+            closes(bytes(preflight::work(worked.closing, per_gb)));
+            let more = lock().did(preflight::work(worked.more, per_gb));
+            let mut open = running.iter().filter(|job| known[**job].is_open);
+            if let Some(job) = open.next().or(running.first()) {
+                owes(*job, more);
             }
         };
         let counting = Counting {
@@ -160,10 +168,7 @@ impl Toll<'_> {
             worked: &worked,
         };
         self.engine.run_and_count(jobs, stop, &counting, done);
-    }
-
-    fn sure(&self) -> MutexGuard<'_, Sure> {
-        self.sure.lock().unwrap_or_else(PoisonError::into_inner)
+        closes(0);
     }
 
     fn lock(&self) -> MutexGuard<'_, Taken> {
@@ -239,6 +244,7 @@ impl Toll<'_> {
             return Err(Failure::stopped());
         }
         taken.steps.extend(names);
+        self.extra.adds(data);
         taken.price.data = taken.price.data.saturating_add(data);
         taken.price.by_time.extend(by_time);
         Ok(())

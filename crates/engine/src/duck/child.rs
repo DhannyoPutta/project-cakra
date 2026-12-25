@@ -20,8 +20,8 @@ use crate::disk::Scale;
 use crate::few::{self, Few};
 use crate::limits::{Limit, Over};
 use crate::minder;
-use crate::run::{Counting, Engine, Failure, Job, Step, Why};
-use crate::usage::{LOOK_AT_DISK, LOOK_AT_WORK, worked_by, worked_in_all};
+use crate::run::{Counting, Engine, Failure, Job, Step, Why, Worked};
+use crate::usage::{LOOK_AT_DISK, LOOK_AT_WORK, closing, worked_by, worked_in_all};
 
 /// The only environment variables a worker gets, so passwords and tokens that
 /// happen to be set stay out of it.
@@ -226,7 +226,7 @@ impl Duck {
                 false => match forget(job) {
                     Ok(()) => {
                         // There, it is the first one.
-                        let own = |_: &[usize], more: Duration| {
+                        let own = |_: &[usize], more: Worked| {
                             if let Some(counting) = counting {
                                 (counting.worked)(&[index], more);
                             }
@@ -455,7 +455,7 @@ impl<'a> Running<'a> {
 /// Tells how much a worker did since it began with its first job. Starting DuckDB is no
 /// work of a step.
 struct Clock<'a> {
-    worked: &'a (dyn Fn(&[usize], Duration) + Sync),
+    worked: &'a (dyn Fn(&[usize], Worked) + Sync),
     /// How long it had worked when that was told.
     told: Option<Duration>,
     next: Instant,
@@ -473,11 +473,13 @@ impl Clock<'_> {
         self.told = Some(all);
         let pause = after(started, LOOK_AT_WORK).saturating_duration_since(started);
         let running = running.places();
-        if !more.is_zero() && !running.is_empty() {
-            (self.worked)(&running, more);
-        }
+        // Between two jobs and after the last one, it still does something for that one.
         if !running.is_empty() {
             self.last = running;
+        }
+        if !self.last.is_empty() {
+            let closing = closing(child);
+            (self.worked)(&self.last, Worked { more, closing });
         }
         // Paying can take a while on a busy disk. That is no reason to look less often.
         self.next = Instant::now() + pause;
@@ -487,12 +489,13 @@ impl Clock<'_> {
     /// that is as much as a small query.
     fn end(self, child: &mut Child) {
         let all = worked_in_all(child);
-        if let (Some(all), Some(told)) = (all, self.told)
-            && !self.last.is_empty()
-            && all > told
-        {
-            (self.worked)(&self.last, all - told);
+        if self.last.is_empty() {
+            return;
         }
+        let told = self.told.unwrap_or_default();
+        let more = all.map_or(Duration::ZERO, |all| all.saturating_sub(told));
+        let closing = Duration::ZERO;
+        (self.worked)(&self.last, Worked { more, closing });
     }
 
     fn look_in_time(&mut self, child: &Child, running: &Running<'_>) {
@@ -564,6 +567,9 @@ fn talk(
                     // First, because whoever hears it deletes the files. Others in
                     // this process get another one.
                     child.kill()?;
+                    if let Some(clock) = clock.take() {
+                        clock.end(child);
+                    }
                     child.wait()?;
                 }
                 for (job, over) in over {
