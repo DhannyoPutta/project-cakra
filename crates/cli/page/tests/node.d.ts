@@ -1,0 +1,44 @@
+// The few parts of Node that the tests use, so that they need no package for its types.
+declare module "node:test" {
+  type Body = () => unknown;
+  export function test(name: string, body: Body): void;
+  export function before(body: Body): void;
+  export function after(body: Body): void;
+}
+declare module "node:assert/strict" {
+  const assert: {
+    (value: unknown, message?: string): asserts value;
+    equal(actual: unknown, expected: unknown, message?: string): void;
+    deepEqual(actual: unknown, expected: unknown, message?: string): void;
+  };
+  export default assert;
+}
+declare module "node:child_process" {
+  export type ChildProcess = {
+    stderr: { on(event: "data", heard: (part: unknown) => void): void } | null;
+    on(event: "error" | "exit", heard: (why: never) => void): void;
+    kill(): void;
+  };
+  export function spawn(program: string, words: string[], options: object): ChildProcess;
+}
+declare module "node:fs" {
+  export function mkdtempSync(start: string): string;
+  export function readdirSync(folder: string, options: { recursive: true }): string[];
+  export function readFileSync(file: string, as: "utf8"): string;
+  export function rmSync(path: string, options: object): void;
+  export function writeFileSync(file: string, content: unknown): void;
+}
+declare module "node:os" {
+  export function tmpdir(): string;
+}
+declare module "node:path" {
+  export function join(...parts: string[]): string;
+}
+declare module "node:process" {
+  const process: { env: Record<string, string | undefined> };
+  export default process;
+}
+declare const Buffer: { from(text: string, as: "base64"): unknown };
+interface ImportMeta {
+  dirname: string;
+}
