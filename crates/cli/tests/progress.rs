@@ -16,6 +16,10 @@ mod common;
 
 use common::{Demo, KEEP_GOING, Script, approved, cakrawala, duck, guard, lines, script};
 
+/// Reading this takes longer than nothing is shown, also when all of it is in memory. It takes no
+/// room on the disk.
+const LARGE: u64 = 4_000_000_000;
+
 /// Runs the project and returns what was said about the step `x`.
 fn heard(demo: &Demo) -> Vec<Progress> {
     let project = project::load(demo.folder.path()).expect("a valid project");
@@ -280,12 +284,12 @@ fn a_terminal_shows_how_far_reading_the_data_is() {
         &[("data/small", "")],
     );
     let file = std::fs::File::create(demo.folder.path().join("data/big.csv")).expect("create");
-    file.set_len(2_000_000_000).expect("grow");
+    file.set_len(LARGE).expect("grow");
     drop(file);
     let screen = terminal(&demo);
     let plain = console::strip_ansi_codes(&screen);
     assert!(plain.contains(" reading big.csv  "), "{plain}");
-    assert!(plain.contains(" of 2 GB "), "{plain}");
+    assert!(plain.contains(" of 4 GB "), "{plain}");
     // The line is gone, and the title is there again.
     assert!(screen.contains("\r\u{1b}[K\u{1b}[2Ademo"), "{plain}");
 }
@@ -304,8 +308,8 @@ fn other_commands_show_how_far_reading_is_too() {
         .open(demo.folder.path().join("big.csv"))
         .expect("open");
     for (extra, word) in ["status", "preflight", "clear"].into_iter().enumerate() {
-        // Otherwise it is known already.
-        file.set_len(2_000_000_000 + extra as u64).expect("grow");
+        // Another size, or it is known already.
+        file.set_len(LARGE + extra as u64).expect("grow");
         let screen = terminal_for(&demo, word);
         let shown = console::strip_ansi_codes(&screen);
         assert!(shown.contains(" reading big.csv  "), "{word}: {shown}");
@@ -326,7 +330,7 @@ fn names_with_several_lines_stay_in_one() {
     let text = std::fs::read_to_string(&path).expect("read");
     std::fs::write(&path, text.replace("\"demo\"", "\"de\\nmo\"")).expect("write");
     let file = std::fs::File::create(demo.folder.path().join("a\nb.csv")).expect("create");
-    file.set_len(2_000_000_000).expect("grow");
+    file.set_len(LARGE).expect("grow");
     drop(file);
     let screen = terminal(&demo);
     let plain = console::strip_ansi_codes(&screen);
