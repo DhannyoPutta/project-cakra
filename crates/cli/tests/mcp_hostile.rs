@@ -48,6 +48,9 @@ fn write(client: &mut Client, branch: &str, path: &str, text: &str) {
     client.done("write_file", file);
 }
 
+/// For 1 GB. So slow that no query here does more than its price.
+const SLOW: Duration = Duration::from_secs(100);
+
 /// What one run of the branch `name` takes. Takes it, too.
 fn price(demo: &Demo, client: &mut Client, name: &str) -> u64 {
     let before = wallet(demo).state().expect("a wallet").data_used;
@@ -78,6 +81,7 @@ fn own_code(number: usize) -> String {
 #[test]
 fn many_calls_at_once_stay_in_the_wallet() {
     let demo = taxi();
+    demo.set_speed(SLOW);
     let mut client = Client::start(&demo, NEWEST);
     client.done("start_branch", json!({"name": "first"}));
     write(&mut client, "first", "nodes/by_zone.sql", FAST);
@@ -135,6 +139,7 @@ fn many_calls_at_once_stay_in_the_wallet() {
 #[test]
 fn starting_and_stopping_gives_nothing_back() {
     let demo = taxi();
+    demo.set_speed(SLOW);
     let mut client = Client::start(&demo, NEWEST);
     client.done("start_branch", json!({"name": "a"}));
     write(&mut client, "a", "nodes/by_zone.sql", FAST);
@@ -170,6 +175,7 @@ fn starting_and_stopping_gives_nothing_back() {
 #[test]
 fn files_that_change_during_a_run_do_not_count() {
     let demo = taxi();
+    demo.set_speed(SLOW);
     let mut client = Client::start(&demo, NEWEST);
     client.done("start_branch", json!({"name": "a"}));
     write(&mut client, "a", "nodes/by_zone.sql", FAST);

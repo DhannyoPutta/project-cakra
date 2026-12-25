@@ -21,7 +21,7 @@ const GB: u64 = 1_000_000_000;
 const MINUTE: Duration = Duration::from_secs(60);
 
 /// Of the file, see `VERSION` in the engine.
-const NEWEST: i64 = 2;
+const NEWEST: i64 = 3;
 
 const WORK: Work<'_> = Work {
     branch: "faster",

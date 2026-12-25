@@ -20,7 +20,7 @@ use crate::minder;
 use crate::paid::bytes;
 use crate::preflight;
 use crate::run::Counts;
-use crate::wallet::{Held, Left, Owed, Refused, Room, RunId, Settled, Wallet};
+use crate::wallet::{Held, Refused, Room, RunId, Wallet};
 
 /// How long a step can work before a look at it ends it: until the look, until the wallet
 /// has answered, and until the step is gone. With programs on a busy computer, 90 to 200 ms
@@ -31,6 +31,11 @@ const BLIND: Duration = Duration::from_millis(250);
 /// memory in it, too.
 const BLIND_FOR_DUCKDB: Duration = Duration::from_millis(40);
 
+/// How much longer than its price says a query with a known weight can take and still end well
+/// with little left. Of 120 ordinary queries on a busy computer, 12 took longer, by 15 MB or
+/// less. This is about 40 MB there.
+const LITTLE_MORE: Duration = Duration::from_millis(40);
+
 /// How often a query looks whether it can start.
 const TURN: Duration = Duration::from_millis(2);
 
@@ -40,14 +45,15 @@ const PIECES: u64 = 8;
 /// What a step can do before we can end it. `per_gb` is how long a processor needs for 1 GB.
 /// Queries with a known weight need less, because they pay on the way only for what is beyond.
 pub(crate) fn room(per_gb: Duration, is_known: bool) -> Room {
-    let blind = match is_known {
-        true => BLIND_FOR_DUCKDB,
-        false => BLIND,
+    let (blind, spare) = match is_known {
+        true => (BLIND_FOR_DUCKDB, LITTLE_MORE),
+        false => (BLIND, Duration::ZERO),
     };
+    let work = |time| bytes(preflight::work(time, per_gb));
     Room {
-        one: bytes(preflight::work(blind, per_gb)),
+        one: work(blind),
         processors: few::all(),
-        is_known,
+        spare: work(spare),
     }
 }
 
@@ -72,27 +78,24 @@ pub(crate) struct Beyond {
     /// How much more each step did than was known. Also has the last piece, for which
     /// too little was left.
     pub steps: BTreeMap<String, u64>,
-    /// All data that the wallet gave for that, and what it gave for nothing.
+    /// All data that the wallet gave for that.
     pub paid: u64,
-    given: u64,
-    /// What queries with a known weight did in all of that.
-    known: u64,
     /// What is left of the price for steps that begin. All of them together never get more than
     /// the wallet took, although their weights can add up to more.
     credit: f64,
     /// What each step got of that when it began.
     drawn: BTreeMap<String, f64>,
     /// What closing every DuckDB that runs now will take, see `Worked::closing`.
-    closing: Owed,
+    closing: u64,
     /// What the wallet is asked for right now, and what they did since then.
-    paying: Owed,
-    owed: Owed,
+    paying: u64,
+    owed: u64,
     /// The step that did the last of it.
     last: String,
     /// The same for what we did for a program ourselves, such as writing out its tables.
     pub beside: BTreeMap<String, u64>,
     /// What was left in the wallet when we asked it the last time.
-    left: Left,
+    left: u64,
     /// The groups of the programs that run now.
     groups: BTreeSet<u32>,
     /// How many programs run now, or are about to start.
@@ -108,7 +111,7 @@ pub(crate) struct Beyond {
 
 impl Beyond {
     /// `left` is what is there besides that, and `price` what the wallet took for the steps.
-    pub fn new(held: Option<(Held, bool)>, left: Left, price: f64) -> Self {
+    pub fn new(held: Option<(Held, bool)>, left: u64, price: f64) -> Self {
         Self {
             credit: price,
             held: held.map(|(held, is_known)| (held, Few::next(held.processors), is_known)),
@@ -125,14 +128,6 @@ impl Beyond {
 
     pub fn held(&self) -> Held {
         self.held.map_or(Held::default(), |(held, ..)| held)
-    }
-
-    pub fn settled(&self) -> Settled {
-        Settled {
-            held: self.held(),
-            known: self.known,
-            given: self.given,
-        }
     }
 }
 
@@ -174,27 +169,19 @@ impl Extra<'_> {
 
     /// Closing the DuckDBs of queries will take this much, and no longer what it was `before`.
     /// Only what no price pays for.
-    pub fn closes(&self, is_known: bool, before: u64, now: u64) {
+    pub fn closes(&self, before: u64, now: u64) {
         let closing = &mut self.lock().closing;
-        let closing = match is_known {
-            true => &mut closing.known,
-            false => &mut closing.data,
-        };
         *closing = closing.saturating_sub(before).saturating_add(now);
     }
 
     /// The query did this much more beyond its price.
-    pub fn owes_more(&self, step: &str, more: f64, is_known: bool) {
-        self.take(step, is_known, |taken| {
-            add(&mut taken.steps, step, bytes(more))
-        });
+    pub fn owes_more(&self, step: &str, more: f64) {
+        self.take(step, |taken| add(&mut taken.steps, step, bytes(more)));
     }
 
     /// We did this much more for the step, before or after its program.
-    pub fn owes_beside(&self, step: &str, more: f64, is_known: bool) {
-        self.take(step, is_known, |taken| {
-            add(&mut taken.beside, step, bytes(more))
-        });
+    pub fn owes_beside(&self, step: &str, more: f64) {
+        self.take(step, |taken| add(&mut taken.beside, step, bytes(more)));
     }
 
     /// Sets something aside before a step starts, if that is not done yet. If there is no room
@@ -215,7 +202,6 @@ impl Extra<'_> {
                 let before = taken.held();
                 let all = Held {
                     data: held.data.saturating_add(before.data),
-                    given: held.given.saturating_add(before.given),
                     ..held
                 };
                 taken.held = Some((all, Few::next(held.processors), is_known));
@@ -287,7 +273,7 @@ impl Extra<'_> {
         let _alone = self.paying.lock().unwrap_or_else(PoisonError::into_inner);
         let (owed, step) = {
             let mut taken = self.lock();
-            if taken.owed.all() == 0 || taken.refused.is_some() {
+            if taken.owed == 0 || taken.refused.is_some() {
                 return;
             }
             taken.paying = std::mem::take(&mut taken.owed);
@@ -295,15 +281,14 @@ impl Extra<'_> {
         };
         let answer = self.wallet.settle(self.run, owed);
         let mut taken = self.lock();
-        taken.paying = Owed::default();
+        taken.paying = 0;
         match answer {
-            Ok((left, given)) => {
-                taken.paid = taken.paid.saturating_add(owed.all() - given);
-                taken.given = taken.given.saturating_add(given);
+            Ok(left) => {
+                taken.paid = taken.paid.saturating_add(owed);
                 taken.left = left;
             }
             Err(refused) => {
-                taken.owed.add(owed);
+                taken.owed = taken.owed.saturating_add(owed);
                 self.end_for(&mut taken, &step, used_up(refused));
             }
         }
@@ -320,37 +305,22 @@ impl Extra<'_> {
 
     /// `note` writes down what the step did, and says how much of that is new. Never waits
     /// for the disk, because the step goes on in the meantime.
-    fn take(&self, step: &str, is_known: bool, note: impl FnOnce(&mut Beyond) -> u64) {
+    fn take(&self, step: &str, note: impl FnOnce(&mut Beyond) -> u64) {
         let mut taken = self.lock();
         let more = note(&mut taken);
-        let more = match is_known {
-            true => Owed {
-                data: 0,
-                known: more,
-            },
-            false => Owed {
-                data: more,
-                known: 0,
-            },
-        };
-        taken.known = taken.known.saturating_add(more.known);
         // After a refusal, the end of the run takes the rest.
-        if taken.refused.is_some() || (more.all() == 0 && taken.closing.all() == 0) {
+        if taken.refused.is_some() || (more == 0 && taken.closing == 0) {
             return;
         }
-        if more.all() > 0 {
+        if more > 0 {
             step.clone_into(&mut taken.last);
         }
-        taken.owed.add(more);
-        let mut all = taken.owed;
-        all.add(taken.paying);
-        all.add(taken.closing);
-        if !all.fits(taken.left) {
+        taken.owed = taken.owed.saturating_add(more);
+        let all = taken.owed.saturating_add(taken.paying);
+        if all.saturating_add(taken.closing) > taken.left {
             return self.end_for(&mut taken, step, Refused::DataUsedUp);
         }
-        let is_paying = taken.paying.all() > 0;
-        let held = taken.held();
-        if taken.owed.all() >= (held.data + held.given) / PIECES && !is_paying {
+        if taken.owed >= taken.held().data / PIECES && taken.paying == 0 {
             drop(taken);
             self.wake();
         }
@@ -383,7 +353,7 @@ fn used_up(refused: Refused) -> Refused {
 impl Counts for Extra<'_> {
     fn did(&self, step: &str, paid: f64) {
         let known = self.known.get(step).copied().unwrap_or(0.0);
-        self.take(step, false, |taken| {
+        self.take(step, |taken| {
             let drawn = match taken.drawn.get(step) {
                 Some(drawn) => *drawn,
                 None => {
@@ -441,7 +411,7 @@ mod tests {
     /// of the steps together.
     #[test]
     fn steps_never_get_more_than_was_paid() {
-        let mut taken = Beyond::new(None, Left::default(), 13.0);
+        let mut taken = Beyond::new(None, 0, 13.0);
         assert_eq!(
             [10.0, 10.0, 10.0].map(|weight| taken.draw(weight)),
             [10.0, 3.0, 0.0]

@@ -144,12 +144,9 @@ impl Toll<'_> {
             let Job { step, helps, .. } = &jobs[job];
             step.as_ref().or(helps.as_ref()).map_or("", String::as_str)
         };
-        let owes = |job: usize, more: f64| {
-            let is_known = !known[job].is_open;
-            match jobs[job].step {
-                Some(_) => self.extra.owes_more(name(job), more, is_known),
-                None => self.extra.owes_beside(name(job), more, is_known),
-            }
+        let owes = |job: usize, more: f64| match jobs[job].step {
+            Some(_) => self.extra.owes_more(name(job), more),
+            None => self.extra.owes_beside(name(job), more),
         };
         let open = known.iter().position(|one| one.is_open);
         let few = self
@@ -177,7 +174,7 @@ impl Toll<'_> {
             let now = preflight::work(worked.closing, per_gb);
             all.closing += now - *closing;
             *closing = now;
-            self.extra.closes(open.is_none(), before, all.closing());
+            self.extra.closes(before, all.closing());
             more
         };
         let _closed = Finally(|| {
