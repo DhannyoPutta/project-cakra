@@ -346,8 +346,12 @@ fn how_far(progress: &Progress) -> Option<Json> {
 }
 
 /// Why something has to be left in the wallet that is no price.
-pub(super) fn no_room(step: &str) -> String {
-    format!("nobody can be sure how much {step} needs, so this much has to be left when it starts")
+pub(super) fn no_room(step: &str, is_known: bool) -> String {
+    let why = match is_known {
+        true => format!("{step} pays for what it really does, which can be more than its price"),
+        false => format!("nobody can be sure how much {step} needs"),
+    };
+    format!("{why}, so this much has to be left when it starts")
 }
 
 pub(super) const NO_ROOM: &str = "do it in a query whose weight `preflight` knows, or run fewer `steps`. A program \
@@ -389,11 +393,22 @@ fn no_run(agent: &Agent, why: &NoRun) -> Map {
                     )),
                 )
         }
-        NoRun::NoRoom { needs, left, step } => refused("over the wallet")
+        NoRun::NoRoom {
+            needs,
+            left,
+            step,
+            is_known,
+        } => refused("over the wallet")
             .with("needs", said(size(*needs as f64)))
             .with("left", said(size(*left as f64)))
-            .with("why", said(no_room(step)))
-            .with("do", said(NO_ROOM)),
+            .with("why", said(no_room(step, *is_known)))
+            .with(
+                "do",
+                said(match is_known {
+                    true => "run fewer `steps`. Only the user can fill the wallet",
+                    false => NO_ROOM,
+                }),
+            ),
         NoRun::Unpaid(refused) => no_wallet(agent, refused).parts,
         NoRun::Mistakes(all) => problems(all),
         NoRun::NoStep(name, steps) => no_name(name, steps.iter().map(|step| &step[..])),

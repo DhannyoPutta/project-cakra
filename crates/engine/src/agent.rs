@@ -394,17 +394,17 @@ impl Asking {
         self.agent.left()
     }
 
-    /// Whether a run would start now that takes this much data, and otherwise why not. If
-    /// nobody can weigh all of it, some has to be set aside, see `Wallet::hold`. `None` if
-    /// nobody can tell.
-    pub fn fits(&self, price: u64, is_open: bool) -> Option<Result<(), Refused>> {
+    /// Whether a run would start now that takes this much data, and otherwise why not. Some
+    /// has to be set aside, see `Wallet::hold`. `is_known` says whether the weight of all steps
+    /// is known, or nothing if none would run. `None` if nobody can tell.
+    pub fn fits(&self, price: u64, is_known: Option<bool>) -> Option<Result<(), Refused>> {
         let wallet = &self.agent.wallet;
-        let room = match is_open {
-            true => {
+        let room = match is_known {
+            Some(is_known) => {
                 let per_gb = wallet.computer().and_then(|computer| computer.per_gb());
-                Some(crate::extra::room(per_gb.ok()?))
+                Some(crate::extra::room(per_gb.ok()?, is_known))
             }
-            false => None,
+            None => None,
         };
         match wallet.would_give(price, room) {
             Err(refused @ (Refused::NoData { .. } | Refused::NoRoom { .. })) => Some(Err(refused)),

@@ -19,24 +19,31 @@ use crate::minder;
 use crate::paid::bytes;
 use crate::preflight;
 use crate::run::Counts;
-use crate::wallet::{Held, Refused, Room, RunId, Wallet};
+use crate::wallet::{Held, Left, Owed, Refused, Room, RunId, Settled, Wallet};
 
 /// How long a step can work before a look at it ends it: until the look, until the wallet
 /// has answered, and until the step is gone. With programs on a busy computer, 90 to 200 ms
 /// were measured.
 const BLIND: Duration = Duration::from_millis(250);
 
-/// The same for DuckDB, which is one process and quick to look at. On all processors.
-const ONE_LOOK: Duration = Duration::from_millis(25);
+/// The same for DuckDB, which is one process and quick to look at. Has the time to clear its
+/// memory in it, too.
+const BLIND_FOR_DUCKDB: Duration = Duration::from_millis(40);
 
 /// How small a piece may be, as a part of what is set aside. Each has to wait for the disk.
 const PIECES: u64 = 8;
 
 /// What a step can do before we can end it. `per_gb` is how long a processor needs for 1 GB.
-pub(crate) fn room(per_gb: Duration) -> Room {
+/// Queries with a known weight need less, because they pay on the way only for what is beyond.
+pub(crate) fn room(per_gb: Duration, is_known: bool) -> Room {
+    let blind = match is_known {
+        true => BLIND_FOR_DUCKDB,
+        false => BLIND,
+    };
     Room {
-        one: bytes(preflight::work(BLIND, per_gb)),
+        one: bytes(preflight::work(blind, per_gb)),
         processors: few::all(),
+        is_known,
     }
 }
 
@@ -47,8 +54,8 @@ pub(crate) struct Extra<'a> {
     pub end: &'a (dyn Fn(Refused) -> Option<Refused> + Sync),
     /// The weight of each step that the price has in it.
     pub known: BTreeMap<String, f64>,
-    /// Nothing if nobody knows how fast this computer is. Then nothing is counted either.
-    pub room: Option<Room>,
+    /// How long this computer needs for 1 GB. If nobody knows, nothing is counted either.
+    pub per_gb: Option<Duration>,
     pub taken: Mutex<Beyond>,
     /// Only one pays at a time.
     pub paying: Mutex<()>,
@@ -61,49 +68,52 @@ pub(crate) struct Beyond {
     /// How much more each step did than was known. Also has the last piece, for which
     /// too little was left.
     pub steps: BTreeMap<String, u64>,
-    /// All that the wallet gave for that.
+    /// All data that the wallet gave for that, and what it gave for nothing.
     pub paid: u64,
+    given: u64,
+    /// What queries with a known weight did in all of that.
+    known: u64,
     /// What the wallet is asked for right now, and what they did since then.
-    paying: u64,
-    owed: u64,
+    paying: Owed,
+    owed: Owed,
     /// The step that did the last of it.
     last: String,
     /// The same for what we did for a program ourselves, such as writing out its tables.
     pub beside: BTreeMap<String, u64>,
     /// What was left in the wallet when we asked it the last time.
-    left: u64,
-    /// A step that will soon do more than anyone knew, so that something has to be set
-    /// aside. The thread in `pay_all` asks for it, and only once.
-    wants: Option<String>,
+    left: Left,
     /// The groups of the programs that run now.
     groups: BTreeSet<u32>,
     /// How many programs run now, or are about to start.
     programs: usize,
-    has_asked: bool,
-    /// What is set aside, and the processors that this pays for.
-    held: Option<(Held, Few)>,
+    /// What is set aside, the processors that this pays for, and whether it is only enough for
+    /// queries with a known weight.
+    held: Option<(Held, Few, bool)>,
     /// The step that ended the run.
     pub refused: Option<(String, Refused)>,
 }
 
 impl Beyond {
     /// `left` is what is there besides that.
-    pub fn new(held: Option<Held>, left: u64) -> Self {
+    pub fn new(held: Option<(Held, bool)>, left: Left) -> Self {
         Self {
-            held: held.map(with_few),
+            held: held.map(|(held, is_known)| (held, Few::next(held.processors), is_known)),
             left,
             ..Self::default()
         }
     }
 
-    /// In bytes.
-    pub fn held(&self) -> u64 {
-        self.held.map_or(0, |(held, _)| held.data)
+    pub fn held(&self) -> Held {
+        self.held.map_or(Held::default(), |(held, ..)| held)
     }
-}
 
-fn with_few(held: Held) -> (Held, Few) {
-    (held, Few::next(held.processors))
+    pub fn settled(&self) -> Settled {
+        Settled {
+            held: self.held(),
+            known: self.known,
+            given: self.given,
+        }
+    }
 }
 
 impl Extra<'_> {
@@ -112,28 +122,41 @@ impl Extra<'_> {
     }
 
     /// The query did this much more beyond its price.
-    pub fn owes_more(&self, step: &str, more: f64) {
-        self.take(step, |taken| add(&mut taken.steps, step, bytes(more)));
+    pub fn owes_more(&self, step: &str, more: f64, is_known: bool) {
+        self.take(step, is_known, |taken| {
+            add(&mut taken.steps, step, bytes(more))
+        });
     }
 
     /// We did this much more for the step, before or after its program.
-    pub fn owes_beside(&self, step: &str, more: f64) {
-        self.take(step, |taken| add(&mut taken.beside, step, bytes(more)));
+    pub fn owes_beside(&self, step: &str, more: f64, is_known: bool) {
+        self.take(step, is_known, |taken| {
+            add(&mut taken.beside, step, bytes(more))
+        });
     }
 
-    /// Sets something aside before a step starts that can do more than anyone knows, if that
-    /// is not done yet. If there is no room for that, the run ends. Says whether it goes on.
-    pub fn hold(&self, step: &str) -> bool {
-        let Some(room) = self.room else {
+    /// Sets something aside before a step starts, if that is not done yet. If there is no room
+    /// for that, the run ends. Says whether it goes on.
+    fn hold(&self, step: &str, is_known: bool) -> bool {
+        let Some(per_gb) = self.per_gb else {
             return true;
         };
         let mut taken = self.lock();
-        if taken.held.is_some() || taken.refused.is_some() {
+        let is_enough = taken
+            .held
+            .is_some_and(|(_, _, only_known)| is_known || !only_known);
+        if is_enough || taken.refused.is_some() {
             return taken.refused.is_none();
         }
-        match self.wallet.hold(self.run, room) {
+        match self.wallet.hold(self.run, room(per_gb, is_known)) {
             Ok((held, left)) => {
-                taken.held = Some(with_few(held));
+                let before = taken.held();
+                let all = Held {
+                    data: held.data.saturating_add(before.data),
+                    given: held.given.saturating_add(before.given),
+                    ..held
+                };
+                taken.held = Some((all, Few::next(held.processors), is_known));
                 taken.left = left;
                 true
             }
@@ -144,74 +167,24 @@ impl Extra<'_> {
         }
     }
 
-    /// The same for a query that runs already and will soon do more than anyone knew. Does
-    /// not wait for the answer, and goes on without it: see `must_fit`.
-    pub fn hold_soon(&self, step: &str) {
-        let mut taken = self.lock();
-        if self.room.is_none() || taken.held.is_some() || taken.has_asked {
-            return;
+    /// The processors for a query, where `None` are all, or nothing if the run ends here.
+    pub fn few_for_query(&self, step: &str, is_known: bool) -> Option<Option<Few>> {
+        self.hold(step, is_known).then(|| self.few_now())
+    }
+
+    fn few_now(&self) -> Option<Few> {
+        self.per_gb?;
+        match self.lock().held {
+            Some((held, ..)) if held.processors >= few::all() => None,
+            Some((_, few, _)) => Some(few),
+            None => Some(Few::next(1)),
         }
-        taken.has_asked = true;
-        taken.wants = Some(step.to_owned());
-        drop(taken);
-        self.wake();
-    }
-
-    fn hold_now(&self) {
-        let step = self.lock().wants.take();
-        let (Some(room), Some(step)) = (self.room, step) else {
-            return;
-        };
-        let answer = self.wallet.hold(self.run, room);
-        let mut taken = self.lock();
-        match answer {
-            Ok((held, left)) => {
-                match &mut taken.held {
-                    // Someone else was faster. All of it comes back at the end.
-                    Some((before, _)) => before.data = before.data.saturating_add(held.data),
-                    none => *none = Some(with_few(held)),
-                }
-                taken.left = left;
-            }
-            // Then it has to stay within that.
-            Err(Refused::NoRoom { left, .. }) => taken.left = left,
-            Err(refused) => self.end_for(&mut taken, &step, refused),
-        }
-    }
-
-    /// Ends the run if less than this is left, with what is set aside. For what a query did
-    /// beyond its price that is not owed yet.
-    pub fn must_fit(&self, step: &str, more: f64) {
-        let mut taken = self.lock();
-        let all = taken.owed.saturating_add(taken.paying);
-        let most = taken.left.saturating_add(taken.held());
-        if all.saturating_add(bytes(more)) > most {
-            self.end_for(&mut taken, step, Refused::DataUsedUp);
-        }
-    }
-
-    /// What a query on all processors can do in this time.
-    fn all_in(&self, time: Duration) -> f64 {
-        let part = time.as_secs_f64() / BLIND.as_secs_f64();
-        let all = |room: Room| room.one as f64 * room.processors as f64;
-        self.room.map_or(0.0, all) * part
-    }
-
-    /// What it can do until a look at it ends it.
-    pub fn in_one_look(&self) -> f64 {
-        self.all_in(ONE_LOOK)
-    }
-
-    /// What it can do until something is set aside.
-    pub fn until_held(&self) -> f64 {
-        self.all_in(4 * ONE_LOOK)
     }
 
     /// Pays whenever there is something to pay, until `Closes`. On a thread of its own,
     /// because the disk can be busy, and whoever looks at a step cannot wait for that.
     pub fn pay_all(&self, wake: Receiver<()>) {
         for () in wake {
-            self.hold_now();
             self.settle();
         }
     }
@@ -236,22 +209,23 @@ impl Extra<'_> {
         let _alone = self.paying.lock().unwrap_or_else(PoisonError::into_inner);
         let (owed, step) = {
             let mut taken = self.lock();
-            if taken.owed == 0 || taken.refused.is_some() {
+            if taken.owed.all() == 0 || taken.refused.is_some() {
                 return;
             }
             taken.paying = std::mem::take(&mut taken.owed);
             (taken.paying, taken.last.clone())
         };
-        let answer = self.wallet.take_on_the_way(self.run, owed);
+        let answer = self.wallet.settle(self.run, owed);
         let mut taken = self.lock();
-        taken.paying = 0;
+        taken.paying = Owed::default();
         match answer {
-            Ok(left) => {
-                taken.paid = taken.paid.saturating_add(owed);
+            Ok((left, given)) => {
+                taken.paid = taken.paid.saturating_add(owed.all() - given);
+                taken.given = taken.given.saturating_add(given);
                 taken.left = left;
             }
             Err(refused) => {
-                taken.owed = taken.owed.saturating_add(owed);
+                taken.owed.add(owed);
                 self.end_for(&mut taken, &step, used_up(refused));
             }
         }
@@ -268,20 +242,34 @@ impl Extra<'_> {
 
     /// `note` writes down what the step did, and says how much of that is new. Never waits
     /// for the disk, because the step goes on in the meantime.
-    fn take(&self, step: &str, note: impl FnOnce(&mut Beyond) -> u64) {
+    fn take(&self, step: &str, is_known: bool, note: impl FnOnce(&mut Beyond) -> u64) {
         let mut taken = self.lock();
         let more = note(&mut taken);
+        let more = match is_known {
+            true => Owed {
+                data: 0,
+                known: more,
+            },
+            false => Owed {
+                data: more,
+                known: 0,
+            },
+        };
+        taken.known = taken.known.saturating_add(more.known);
         // After a refusal, the end of the run takes the rest.
-        if more == 0 || taken.refused.is_some() {
+        if more.all() == 0 || taken.refused.is_some() {
             return;
         }
         step.clone_into(&mut taken.last);
-        taken.owed = taken.owed.saturating_add(more);
-        if taken.owed.saturating_add(taken.paying) > taken.left {
+        taken.owed.add(more);
+        let mut all = taken.owed;
+        all.add(taken.paying);
+        if !all.fits(taken.left) {
             return self.end_for(&mut taken, step, Refused::DataUsedUp);
         }
-        let is_paying = taken.paying > 0;
-        if taken.owed >= taken.held() / PIECES && !is_paying {
+        let is_paying = taken.paying.all() > 0;
+        let held = taken.held();
+        if taken.owed.all() >= (held.data + held.given) / PIECES && !is_paying {
             drop(taken);
             self.wake();
         }
@@ -315,7 +303,7 @@ impl Counts for Extra<'_> {
     fn did(&self, step: &str, weight: f64) {
         let known = self.known.get(step).copied().unwrap_or(0.0);
         let all = bytes((weight - known).max(0.0));
-        self.take(step, |taken| {
+        self.take(step, false, |taken| {
             let before = taken.steps.get(step).copied().unwrap_or(0);
             add(&mut taken.steps, step, all.saturating_sub(before))
         });
@@ -351,12 +339,7 @@ impl Counts for Extra<'_> {
 
     /// Without room for that, the run ends here.
     fn few(&self, step: &str) -> Option<Few> {
-        let room = self.room?;
-        self.hold(step);
-        match self.lock().held {
-            Some((held, _)) if held.processors >= room.processors => None,
-            Some((_, few)) => Some(few),
-            None => Some(Few::next(1)),
-        }
+        self.hold(step, false);
+        self.few_now()
     }
 }

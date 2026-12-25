@@ -20,6 +20,9 @@ use common::Demo;
 const GB: u64 = 1_000_000_000;
 const MINUTE: Duration = Duration::from_secs(60);
 
+/// Of the file, see `VERSION` in the engine.
+const NEWEST: i64 = 2;
+
 const WORK: Work<'_> = Work {
     branch: "faster",
     steps: "by_zone",
@@ -497,11 +500,11 @@ fn a_wallet_that_is_missing_or_damaged_refuses() {
         let set = db.pragma_update(None, "user_version", version);
         set.expect("set the version");
     };
-    set_version(2);
+    set_version(NEWEST + 1);
     assert_eq!(wallet.take(&WORK, 0), Err(Refused::Newer));
     assert_eq!(wallet.fill(&limits(20, MINUTE)), Err(Refused::Newer));
     // That one still belongs to this project.
-    set_version(1);
+    set_version(NEWEST);
     assert_eq!(state(&wallet).data_used, 20);
 
     fs::remove_file(&file).expect("delete");
@@ -566,7 +569,7 @@ fn an_approval_keeps_the_code_of_a_newer_wallet() {
         set.expect("set");
     };
 
-    set_version(2);
+    set_version(NEWEST + 1);
     let Err(refused) = approve() else {
         panic!("it gave the project another code");
     };
@@ -574,9 +577,9 @@ fn an_approval_keeps_the_code_of_a_newer_wallet() {
     assert_eq!(fs::read(&id).expect("a code"), code);
 
     // An approval that knows the code is enough to go on.
-    set_version(1);
+    set_version(NEWEST);
     approve().expect("written");
-    set_version(2);
+    set_version(NEWEST + 1);
     approve().expect("written");
     assert_eq!(fs::read(&id).expect("a code"), code);
 }

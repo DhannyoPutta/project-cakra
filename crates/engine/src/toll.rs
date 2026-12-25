@@ -1,8 +1,8 @@
 //! What the queries of a paid run pay after its start. Nobody knew the weight of some
 //! when the run was paid, because an input was not there yet. Each of those is weighed
 //! when its inputs are there, and pays before it starts. What a query with an open
-//! weight does beyond it is counted while it runs, see `extra.rs`. The same is so for one
-//! that does far more than it weighs, see `Sure`.
+//! weight does beyond it is counted while it runs, see `extra.rs`. The same is so for all
+//! others, because weights are rough and can be wrong, see `Sure`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,23 +16,6 @@ use crate::preflight::{self, Unknown};
 use crate::project::Project;
 use crate::run::{Counting, Counts, Engine, Failure, Job, Step};
 use crate::wallet::{Refused, RunId, Wallet};
-
-/// Weights are rough. Of 33 ordinary queries on 12 processors, nearly all took up to six
-/// times as long as their weight says. So queries keep their price up to this many times
-/// their weight, all of a run together. What goes further was weighed wrong, for example a
-/// join in which every row has the same key, and pays from there on.
-const ROUGH: f64 = 6.0;
-/// What DuckDB does before it begins with a query, for example to find out how a text file
-/// is written. In bytes that would take as long, because it also takes longer on a slow
-/// computer. This much is free too, once for the run and then for each query. With other
-/// programs on all processors, small queries needed up to 700e6 beyond their weight.
-const FREE: (f64, f64) = (800e6, 200e6);
-
-/// How much is never taken, for a run and for each query. Small queries need up to this much
-/// on a busy computer, mostly to start.
-const START: (f64, f64) = (200e6, 200e6);
-// Otherwise a run would pay on the way for what is never taken.
-const _: () = assert!(START.0 <= FREE.0 && START.1 <= FREE.1);
 
 /// Stands between a paid run and its engine. A run without a wallet has none.
 pub(crate) struct Toll<'a> {
@@ -56,10 +39,10 @@ pub(crate) struct Toll<'a> {
     pub beside: Mutex<BTreeMap<String, f64>>,
 }
 
-/// The queries of a run of which the whole weight was known, all together.
+/// The queries of a run of which the whole weight was known, all together. One that needs less
+/// than its price pays for another in this way.
 #[derive(Default)]
 pub(crate) struct Sure {
-    count: f64,
     paid: f64,
     /// What they did, in bytes like `Amount::weight`.
     did: f64,
@@ -68,17 +51,13 @@ pub(crate) struct Sure {
 }
 
 impl Sure {
-    /// What they did beyond their price that is not owed. That is no reason to end a run,
-    /// but it is taken at the end, as far as there is something left. Otherwise many small
-    /// runs could do any amount of work for nothing.
-    pub fn rest(&self) -> f64 {
-        let most = START.0 + START.1 * self.count + ROUGH * self.paid;
-        (self.did - self.owed - most).max(0.0)
-    }
-
-    /// How much they may do for their price.
-    fn most(&self) -> f64 {
-        FREE.0 + FREE.1 * self.count + ROUGH * self.paid
+    /// Returns what they owe for that.
+    fn did(&mut self, more: f64) -> f64 {
+        self.did += more;
+        let owed = self.owed.max(self.did - self.paid);
+        let more = owed - self.owed;
+        self.owed = owed;
+        more
     }
 }
 
@@ -144,24 +123,23 @@ impl Toll<'_> {
             let Job { step, helps, .. } = &jobs[job];
             step.as_ref().or(helps.as_ref()).map_or("", String::as_str)
         };
-        let owes = |job: usize, more: f64| match jobs[job].step {
-            Some(_) => self.extra.owes_more(name(job), more),
-            None => self.extra.owes_beside(name(job), more),
+        let owes = |job: usize, more: f64| {
+            let is_known = !known[job].is_open;
+            match jobs[job].step {
+                Some(_) => self.extra.owes_more(name(job), more, is_known),
+                None => self.extra.owes_beside(name(job), more, is_known),
+            }
         };
         let open = known.iter().position(|one| one.is_open);
-        // It can also have been up to date when the run was paid.
-        if let Some(open) = open
-            && !self.extra.hold(name(open))
-        {
+        let few = self
+            .extra
+            .few_for_query(name(open.unwrap_or(0)), open.is_none());
+        let Some(few) = few else {
             return (0..jobs.len()).for_each(|job| done(job, Err(Failure::stopped())));
-        }
+        };
         let paid: f64 = known.iter().map(|one| one.weight).sum();
         let sure = known.iter().filter(|one| !one.is_open);
-        {
-            let mut all = self.sure();
-            all.count += jobs.len() as f64;
-            all.paid += sure.map(|one| one.weight).sum::<f64>();
-        }
+        self.sure().paid += sure.map(|one| one.weight).sum::<f64>();
         let did = Mutex::new(0.0);
         let worked = |running: &[usize], more: Duration| {
             let more = preflight::work(more, per_gb);
@@ -173,13 +151,10 @@ impl Toll<'_> {
                 drop(did);
                 owes(*open, more);
             } else if let Some(one) = running.first() {
-                let more = self.sure_did(name(*one), more);
-                if more > 0.0 {
-                    owes(*one, more);
-                }
+                let more = self.sure().did(more);
+                owes(*one, more);
             }
         };
-        let few = open.and_then(|open| self.extra.few(name(open)));
         let counting = Counting {
             few,
             worked: &worked,
@@ -189,28 +164,6 @@ impl Toll<'_> {
 
     fn sure(&self) -> MutexGuard<'_, Sure> {
         self.sure.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Returns what it owes for that. A run pays from what is set aside a little later than
-    /// from `most` on, because without that it has to end there, and goes on until it does.
-    fn sure_did(&self, step: &str, more: f64) -> f64 {
-        let mut sure = self.sure();
-        sure.did += more;
-        let most = sure.most();
-        let beyond = sure.did - most;
-        let look = self.extra.in_one_look();
-        let owed = sure.owed.max(beyond - look);
-        let more = owed - sure.owed;
-        sure.owed = owed;
-        let is_near = sure.did > f64::max(most / 2.0, most - self.extra.until_held());
-        drop(sure);
-        if is_near {
-            self.extra.hold_soon(step);
-        }
-        if beyond > 0.0 {
-            self.extra.must_fit(step, more + beyond.min(look));
-        }
-        more
     }
 
     fn lock(&self) -> MutexGuard<'_, Taken> {
@@ -332,17 +285,16 @@ impl Engine for Toll<'_> {
 mod tests {
     use super::*;
 
-    /// As much as 12 small ones did at most when 12 programs and the disk were busy.
     #[test]
-    fn ordinary_queries_pay_their_price_on_a_busy_computer() {
+    fn queries_owe_what_they_did_beyond_their_price_and_only_once() {
         let mut all = Sure {
-            count: 12.0,
-            paid: 26e6,
-            did: 12.0 * 200e6,
-            owed: 0.0,
+            paid: 100.0,
+            ..Sure::default()
         };
-        assert_eq!(bytes(all.rest()), 0);
-        all.did *= 2.0;
-        assert!(all.rest() > 1e9);
+        let owed = [60.0, 60.0, 30.0].map(|more| all.did(more));
+        assert_eq!(owed, [0.0, 20.0, 30.0]);
+        // Another one that needs less than its price.
+        all.paid += 40.0;
+        assert_eq!(all.did(10.0), 0.0);
     }
 }

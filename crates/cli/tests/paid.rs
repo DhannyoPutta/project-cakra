@@ -191,7 +191,7 @@ fn two_steps() -> Demo {
 fn a_run_that_costs_too_much_is_refused_before_anything_starts() {
     let demo = two_steps();
     let needs = shown(&demo, &["counted", "sorted"]);
-    let wallet = filled(&demo, needs - 1, HOUR);
+    let wallet = nearly_empty(&demo, needs - 1);
     let mut events = 0;
     let refused = Asked::new(&demo, &wallet).run_with(&KEEP_GOING, |_| events += 1);
     let Err(Refusal::TooMuch {
@@ -208,16 +208,16 @@ fn a_run_that_costs_too_much_is_refused_before_anything_starts() {
     assert_eq!(heaviest.growth.expect("known").to_string(), "O(n log n)");
     assert_eq!((events, count(&demo, "results")), (0, 0));
     let now = state(&wallet);
-    assert_eq!((now.data_used, now.time_used), (0, Duration::ZERO));
+    assert_eq!((left_in(&now), now.time_used), (needs - 1, Duration::ZERO));
     assert_eq!(now.runs[0].ended, Some(Ended::Refused));
 
     // Exactly enough is enough.
-    fill(&wallet, needs, HOUR);
+    fill(&wallet, now.limits.data + 1, HOUR);
     let paid = paid(&demo, &wallet);
     assert_eq!(done(&paid), ["counted", "sorted"]);
     assert_eq!(paid.price.data, needs);
     let now = state(&wallet);
-    assert_eq!(now.data_used, needs);
+    assert_eq!(left_in(&now), 0);
     assert_eq!(now.runs[0].steps, "counted, sorted");
     assert_eq!(now.runs[0].ended, Some(Ended::Run(Outcome::Done)));
 }
@@ -265,11 +265,11 @@ fn of_a_choice_that_is_open_the_heavier_answer_counts() {
             ],
         );
         let price = shown(&demo, &["ask", "heavy"]);
-        let wallet = filled(&demo, price, HOUR);
+        let wallet = nearly_empty(&demo, price);
         let paid = paid(&demo, &wallet);
         assert_eq!(done(&paid), ["ask", runs]);
         // Also if it turns out to be the lighter one: nothing comes back.
-        assert_eq!((paid.price.data, state(&wallet).data_used), (price, price));
+        assert_eq!((paid.price.data, left_in(&state(&wallet))), (price, 0));
     }
 }
 
@@ -1201,8 +1201,9 @@ fn many_small_queries_that_were_weighed_wrong_pay_together() {
     let mut files = vec![("t.csv", &table[..])];
     files.extend(codes.iter().map(|(name, code)| (&name[..], &code[..])));
     let demo = Demo::new(&format!("[nodes.t]\ndata = \"t.csv\"\n{steps}"), &files);
-    needs_for_1_gb(&demo, Duration::from_millis(500));
-    let wallet = filled(&demo, 1_000_000_000_000, HOUR);
+    // So that they do far more than the tenth that is given.
+    needs_for_1_gb(&demo, Duration::from_millis(10));
+    let wallet = filled(&demo, 4_000_000_000_000, HOUR);
     let paid = paid(&demo, &wallet);
     assert_eq!(done(&paid).len(), 30);
     let more = paid.used - paid.price.data;
@@ -1254,8 +1255,8 @@ fn many_short_programs_end_when_they_did_more_than_is_left() {
     assert!(is_stopped(&paid, "x"), "{:?}", paid.report.ends);
 }
 
-/// Weights are rough, so a query may take somewhat longer than its weight says. That is
-/// only about those that do far more, and about those of which nobody knows the whole.
+/// Weights are rough, so a query may take somewhat longer than its weight says. A tenth of
+/// the wallet is there for that.
 #[test]
 fn a_query_with_a_complete_price_keeps_it() {
     let rows = table(300_000);
@@ -1268,13 +1269,26 @@ fn a_query_with_a_complete_price_keeps_it() {
         ],
     );
     needs_for_1_gb(&demo, Duration::from_secs(1));
-    let wallet = filled(&demo, shown(&demo, &["x"]), HOUR);
+    let wallet = filled(&demo, 20_000_000_000, HOUR);
+    drain(&wallet, shown(&demo, &["x"]));
     let paid = paid(&demo, &wallet);
     assert_eq!(done(&paid), ["x"]);
     assert_eq!(
         (paid.used, state(&wallet).data_used),
-        (paid.price.data, paid.price.data)
+        (paid.price.data, 20_000_000_000)
     );
+}
+
+/// With exactly this much left. It was so large that a tenth of it is enough for all that small
+/// queries do beyond their price, mostly to begin.
+fn nearly_empty(demo: &Demo, left: u64) -> Wallet {
+    let wallet = filled(demo, 1_000_000_000_000, HOUR);
+    drain(&wallet, left);
+    wallet
+}
+
+fn left_in(state: &State) -> u64 {
+    state.limits.data - state.data_used
 }
 
 /// Leaves exactly this much in the wallet.
@@ -1617,48 +1631,96 @@ fn many_queries_do_not_pass_the_limit_together() {
     }
 }
 
-/// Each run may do a little more than its price without being stopped. Many of them could do
-/// any amount of work for nothing in that way.
+/// Weights are rough, so queries get a tenth of the wallet for what they do beyond their price.
+/// Once, and not again with each run, because an agent can start any number of them.
 #[test]
-fn what_a_run_did_beyond_its_price_is_taken_at_the_end() {
+fn what_queries_do_beyond_their_price_is_given_once_and_paid_after_that() {
     let demo = Demo::new(
         "[nodes.t]\ndata = \"t.csv\"\n[nodes.x]\ncode = \"x.sql\"\ninputs = [\"t\"]\n",
         &[("t.csv", &table(8_000)), ("x.sql", ONE_KEY)],
     );
-    let run = |all: u64, left: Option<u64>| {
-        let results = demo.folder.path().join(".cakrawala/results");
-        let _ = fs::remove_dir_all(results);
-        let wallet = filled(&demo, all, HOUR);
-        if let Some(left) = left {
-            drain(&wallet, left);
-        }
-        let paid = paid(&demo, &wallet);
+    let run = |wallet: &Wallet| {
+        let _ = fs::remove_dir_all(demo.folder.path().join(".cakrawala/results"));
+        let paid = paid(&demo, wallet);
         assert_eq!(done(&paid), ["x"]);
-        let now = state(&wallet);
-        assert_eq!(now.runs[0].data, paid.used);
-        assert!(now.data_used <= now.limits.data, "{now:?}");
-        wallet.close().expect("open");
-        paid
+        assert_eq!(state(wallet).runs[0].data, paid.used);
+        paid.used
     };
-    // How long this computer needs for it. The first 400 MB are never taken.
-    let short = Duration::from_millis(50);
-    needs_for_1_gb(&demo, short);
-    let took = short.mul_f64(run(PLENTY, None).used as f64 / 1e9 + 0.4);
-    // As if that was 700 MB, which is more than the price and too little to stop it.
-    needs_for_1_gb(&demo, took.div_f64(0.7));
     let price = shown(&demo, &["x"]);
-    let paid = run(PLENTY, None);
-    assert!(paid.used > price + 100_000_000, "{} for {price}", paid.used);
-    // With less left, it takes only that.
-    assert_eq!(run(PLENTY, Some(price)).used, price);
-    assert_eq!(run(PLENTY, Some(price + 1000)).used, price + 1000);
-    // One run cannot lose a small wallet in this way.
-    let all = 1_000_000_000;
-    let used = run(all, None).used;
-    assert!(
-        (price..=price + all / 10).contains(&used),
-        "{used} for {price}"
+    // How long this computer needs for it.
+    let short = Duration::from_millis(10);
+    needs_for_1_gb(&demo, short);
+    let all = 200_000_000_000;
+    let used = run(&filled(&demo, all, HOUR)) - price + all / 10;
+    let took = short.mul_f64(used as f64 / 1e9);
+    wallet_of(&demo).close().expect("open");
+
+    // As if that was 700 MB.
+    needs_for_1_gb(&demo, took.div_f64(0.7));
+    let wallet = filled(&demo, 10_000_000_000, HOUR);
+    assert_eq!(run(&wallet), price);
+    let more: u64 = (0..4).map(|_| run(&wallet) - price).sum();
+    // 3.5 GB in all without the 1 GB that is given. Another program can slow it down.
+    assert!((1_200_000_000..5_000_000_000).contains(&more), "{more}");
+    assert_eq!(state(&wallet).data_used, 5 * price + more);
+
+    // Nothing is given any more, so its price alone is not enough.
+    drain(&wallet, price);
+    let refused = pay(&demo, &wallet).err();
+    assert_eq!(refused, None, "it is up to date");
+    let _ = fs::remove_dir_all(demo.folder.path().join(".cakrawala/results"));
+    let refused = pay(&demo, &wallet).expect_err("nothing is left for more");
+    let is_right = matches!(&refused, Refusal::NoRoom { step, is_known: true, .. } if step == "x");
+    assert!(is_right, "{refused:?}");
+}
+
+fn wallet_of(demo: &Demo) -> Wallet {
+    Wallet::new(demo.home.path(), demo.folder.path()).expect("a project")
+}
+
+/// All that the queries of an agent do is at most a tenth more than the wallet, however many
+/// runs it starts. Counted here, and not taken from what the wallet says.
+#[cfg(target_os = "linux")]
+#[test]
+fn many_runs_of_wrong_weights_do_no_more_than_the_wallet_has() {
+    let demo = Demo::new(
+        "[nodes.t]\ndata = \"t.csv\"\n[nodes.x]\ncode = \"x.sql\"\ninputs = [\"t\"]\n",
+        &[("t.csv", &table(200_000)), ("x.sql", ONE_KEY)],
     );
+    let second = Duration::from_secs(1);
+    needs_for_1_gb(&demo, second);
+    let wallet = filled(&demo, 1_000_000_000, HOUR);
+    // What starting DuckDB and looking at the data takes, for each run.
+    let start = {
+        let before = children();
+        drain(&filled(&demo, 1_000_000_000, HOUR), 0);
+        for _ in 0..4 {
+            assert!(pay(&demo, &wallet).is_err());
+        }
+        (children() - before) / 4
+    };
+    wallet.close().expect("open");
+    let wallet = filled(&demo, 1_000_000_000, HOUR);
+    let before = children();
+    let mut runs = 0;
+    while runs < 12 && pay(&demo, &wallet).is_ok() {
+        runs += 1;
+    }
+    let did = (children() - before).saturating_sub(start * 2 * (runs + 1));
+    println!("{runs} runs did {did:?}, and one start takes {start:?}");
+    assert!(did <= second.mul_f64(1.1), "{did:?} in {runs} runs");
+    let now = state(&wallet);
+    assert!(now.data_used <= now.limits.data, "{now:?}");
+}
+
+/// How long the processors worked for everything that this process started and that is over.
+#[cfg(target_os = "linux")]
+fn children() -> Duration {
+    use nix::sys::resource::{UsageWho, getrusage};
+    use nix::sys::time::TimeValLike;
+    let used = getrusage(UsageWho::RUSAGE_CHILDREN).expect("known");
+    let time = used.user_time() + used.system_time();
+    Duration::from_micros(time.num_microseconds().unsigned_abs())
 }
 
 /// Only the wallet takes processors from a program for good. Cakrawala can also have fewer
@@ -1839,11 +1901,11 @@ fn ten_runs_at_once_never_get_more_data_than_there_is() {
         demo.write(&format!("x{step}.sql"), &sql);
     }
     let price = shown(&demo, &["x0"]);
-    let wallet = filled(&demo, 3 * price + price / 2, HOUR);
+    let wallet = nearly_empty(&demo, 3 * price + price / 2);
     let ran = ran_at_once(&demo, AT_ONCE);
     assert_eq!(ran.len(), 3, "{ran:?}");
     assert!(ran.iter().all(|(asked, _)| *asked == price), "{ran:?}");
-    assert_eq!(state(&wallet).data_used, 3 * price);
+    assert_eq!(left_in(&state(&wallet)), price / 2);
     assert_eq!(count(&demo, "results"), 3);
 }
 

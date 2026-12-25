@@ -66,9 +66,15 @@ pub enum Refusal {
         left: u64,
         heaviest: Option<Heaviest>,
     },
-    /// Nobody can be sure what a step needs that would run, see `Wallet::hold`. `needs` has the data
-    /// that is known in it.
-    NoRoom { needs: u64, left: u64, step: String },
+    /// A step can need more than anyone knows, so some has to be left when it starts, see
+    /// `Wallet::hold`. `needs` has the data that is known in it.
+    NoRoom {
+        needs: u64,
+        left: u64,
+        step: String,
+        /// It is a query whose weight is known. It pays for what it really does.
+        is_known: bool,
+    },
     /// For another reason than too little data.
     Wallet(Refused),
     /// The user stopped it before it began.
@@ -159,8 +165,8 @@ impl<'a> Payer<'a> {
             steps: &bill.steps,
             on_sample: false,
         };
-        let room = bill.per_gb.map(room);
-        let needs_room = room.filter(|_| bill.unsure.is_some());
+        let is_known = bill.unsure.is_none();
+        let needs_room = bill.per_gb.map(|per_gb| room(per_gb, is_known));
         let taken = self
             .wallet
             .take_and_hold(&work, bill.price.data, needs_room);
@@ -179,8 +185,8 @@ impl<'a> Payer<'a> {
             run: &id,
             end: &end,
             known: bill.known(),
-            room,
-            taken: Mutex::new(Beyond::new(held, left)),
+            per_gb: bill.per_gb,
+            taken: Mutex::new(Beyond::new(held.map(|held| (held, is_known)), left)),
             paying: Mutex::default(),
             wake: Mutex::new(Some(wake)),
         };
@@ -240,13 +246,11 @@ impl<'a> Payer<'a> {
         });
 
         let is_complete = report.ends.values().all(End::is_good);
-        let sure = toll.sure.into_inner();
-        let rest = bytes(sure.unwrap_or_else(PoisonError::into_inner).rest());
         let taken = toll.paid.into_inner();
         let Taken { price, refused, .. } = taken.unwrap_or_else(PoisonError::into_inner);
         let beyond = extra.taken.into_inner();
         let beyond = beyond.unwrap_or_else(PoisonError::into_inner);
-        let held = beyond.held();
+        let settled = beyond.settled();
         let Beyond {
             steps,
             beside,
@@ -273,13 +277,15 @@ impl<'a> Payer<'a> {
         );
         let used = used.saturating_add(price.data);
         let wallet = self.wallet;
-        let noted = wallet.finish_and_release(&id, outcome, &message, Some(used), (held, rest));
+        let noted = wallet.finish_and_release(&id, outcome, &message, Some(used), settled);
         let (used, not_noted) = match noted {
             Ok(used) => (used, None),
             // The end did not take anything any more.
             Err(refused) => {
                 let taken = bill.price.data.saturating_add(price.data);
-                let taken = taken.saturating_add(on_the_way).saturating_add(held);
+                let taken = taken
+                    .saturating_add(on_the_way)
+                    .saturating_add(settled.held.data);
                 (taken, Some(refused))
             }
         };
@@ -355,20 +361,15 @@ impl<'a> Payer<'a> {
         };
         let late = late(project, &found, &now);
         let is_program = |node: &Node| matches!(node.kind, Kind::Command(_));
-        let mut nodes = project.nodes.iter().filter(|node| plan.has(&node.name));
-        let has_programs = nodes.any(is_program);
         let mut nodes = project.nodes.iter();
         // What a program did the last time is no promise.
         let program = nodes.find(|node| now.runs.contains(&node.name[..]) && is_program(node));
         let unknown = price.by_time.first().map(|(step, _)| step.clone());
         let unsure = unknown.or_else(|| program.map(|node| node.name.clone()));
-        let is_open = has_programs || !late.is_empty() || !open(&found).is_empty();
+        let first = runs().next().map(|(name, _)| (*name).to_owned());
         let computer = ledger.computer().filter(|_| !now.runs.is_empty());
-        let per_gb = match computer.map(Computer::per_gb) {
-            // Without it, a run would measure nothing and not say so.
-            Some(Err(error)) if is_open => return Err(error),
-            per_gb => per_gb.and_then(Result::ok),
-        };
+        // Without it, a run would measure nothing and not say so.
+        let per_gb = computer.map(Computer::per_gb).transpose()?;
         Ok(Bill {
             price,
             weight,
@@ -377,6 +378,7 @@ impl<'a> Payer<'a> {
             late,
             per_gb,
             unsure,
+            first,
             found,
         })
     }
@@ -403,6 +405,8 @@ struct Bill<'p> {
     per_gb: Option<Duration>,
     /// A step that can do more than anyone knows, so that something has to be set aside.
     unsure: Option<String>,
+    /// Any step that runs.
+    first: Option<String>,
     found: Preflight<'p>,
 }
 
@@ -446,8 +450,13 @@ impl Bill<'_> {
                 heaviest: self.heaviest.clone(),
             },
             Refused::NoRoom { needs, left } => {
-                let step = self.unsure.clone().unwrap_or_default();
-                Refusal::NoRoom { needs, left, step }
+                let step = self.unsure.as_ref().or(self.first.as_ref());
+                Refusal::NoRoom {
+                    needs,
+                    left,
+                    step: step.cloned().unwrap_or_default(),
+                    is_known: self.unsure.is_none(),
+                }
             }
             other => Refusal::Wallet(other),
         }

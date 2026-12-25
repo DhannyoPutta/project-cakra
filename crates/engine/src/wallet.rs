@@ -23,7 +23,7 @@ use crate::ledger::{Computer, Outcome};
 const FOLDER: &str = "wallets";
 
 /// Raise this when `TABLES` changes.
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
 
 /// Data is in bytes, time in microseconds, and moments in milliseconds since 1970.
 /// The last wallet is the one that counts.
@@ -37,6 +37,7 @@ const TABLES: &str = "
         closed INTEGER NOT NULL CHECK (closed IN (0, 1)),
         data INTEGER NOT NULL CHECK (data >= 0),
         data_used INTEGER NOT NULL CHECK (data_used >= 0),
+        given INTEGER NOT NULL CHECK (given >= 0),  -- see `PART_GIVEN`
         time INTEGER NOT NULL CHECK (time >= 0),
         time_used INTEGER NOT NULL CHECK (time_used >= 0)
     ) STRICT;
@@ -70,9 +71,9 @@ const LONGEST: usize = 200;
 /// How long to wait for others that use the wallet. Long, because each of them
 /// waits for the disk, and a step stops if this is over.
 const PATIENCE: Duration = Duration::from_secs(60);
-/// A run loses at most this part of the wallet for what it did beyond its price without being
-/// stopped. Nobody told it before, and it can also be so because the computer was busy.
-const MOST_REST: i64 = 10;
+/// Queries may do this part of the wallet beyond their price for nothing, all of them together
+/// and only once. Weights are rough, and nobody told what is beyond them. After that they pay.
+const PART_GIVEN: i64 = 10;
 /// Short, because one that asks again and again leaves only small gaps.
 const PAUSE: Duration = Duration::from_millis(1);
 
@@ -100,14 +101,64 @@ pub(crate) struct Room {
     pub one: u64,
     /// How many processors there are.
     pub processors: usize,
+    /// For queries with a known weight, which may use what is given, see `PART_GIVEN`.
+    pub is_known: bool,
 }
 
 /// See `Wallet::hold`.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Held {
     pub data: u64,
-    /// How many processors it pays for.
+    /// The part of it that comes from what is given.
+    pub given: u64,
+    /// How many processors both pay for.
     pub processors: usize,
+}
+
+/// What is there for a run, besides what is set aside.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Left {
+    pub data: u64,
+    /// See `PART_GIVEN`.
+    pub given: u64,
+}
+
+/// What a run did beyond its price, for its end.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Settled {
+    pub held: Held,
+    /// All that queries with a known weight did.
+    pub known: u64,
+    /// How much of that was given already.
+    pub given: u64,
+}
+
+/// What a run did beyond its price, in bytes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Owed {
+    pub data: u64,
+    /// By queries with a known weight.
+    pub known: u64,
+}
+
+impl Owed {
+    pub fn add(&mut self, other: Self) {
+        self.data = self.data.saturating_add(other.data);
+        self.known = self.known.saturating_add(other.known);
+    }
+
+    pub fn all(self) -> u64 {
+        self.data.saturating_add(self.known)
+    }
+
+    /// How much data it takes, if this much is given.
+    fn price(self, given: u64) -> u64 {
+        self.data.saturating_add(self.known.saturating_sub(given))
+    }
+
+    pub fn fits(self, left: Left) -> bool {
+        self.price(left.given) <= left.data
+    }
 }
 
 /// What a run is for. Only for the user to read.
@@ -215,6 +266,7 @@ struct Current {
     is_closed: bool,
     data: i64,
     data_used: i64,
+    given: i64,
     time: i64,
     time_used: i64,
 }
@@ -251,24 +303,50 @@ impl Current {
         })
     }
 
+    /// What queries may still do beyond their price for nothing.
+    fn given_left(&self) -> u64 {
+        given_left(self.data, self.given)
+    }
+
     /// What to set aside when this much was taken, see `Wallet::hold`.
     fn room(&self, room: Room, taken: i64) -> Result<Held, Refused> {
         let left = self.data_left().saturating_sub(taken).unsigned_abs();
+        let given = match room.is_known {
+            true => self.given_left(),
+            false => 0,
+        };
+        let all = left.saturating_add(given);
         let one = room.one.max(1);
         let processors = u64::try_from(room.processors).unwrap_or(u64::MAX).max(1);
-        let count = (left / PART_OF_LEFT / one).clamp(1, processors);
+        let count = (all / PART_OF_LEFT / one).clamp(1, processors);
         let most = self.data.unsigned_abs() / PART_OF_ALL;
-        let data = one.saturating_mul(count).min(most.max(1));
-        if data > left {
+        let held = one.saturating_mul(count).min(most.max(1));
+        if held > all {
             return Err(Refused::NoRoom {
-                needs: data.saturating_add(taken.unsigned_abs()),
+                needs: (held - given).saturating_add(taken.unsigned_abs()),
                 left: self.data_left().unsigned_abs(),
             });
         }
+        // First from what is given, because other runs may need the data for their price.
+        let given = held.min(given);
         Ok(Held {
-            data,
+            data: held - given,
+            given,
             processors: usize::try_from(count).unwrap_or(room.processors),
         })
+    }
+
+    fn use_up(&self, change: &Transaction<'_>, data: i64, given: u64) -> Result<(), Refused> {
+        let given = i64::try_from(given).unwrap_or(i64::MAX);
+        add(change, "data_used", self.number, self.data_used, data)?;
+        add(change, "given", self.number, self.given, given)
+    }
+
+    fn left_after(&self, data: i64, given: u64) -> Left {
+        Left {
+            data: self.data_left().saturating_sub(data).max(0).unsigned_abs(),
+            given: self.given_left().saturating_sub(given),
+        }
     }
 
     fn time_left(&self) -> i64 {
@@ -342,8 +420,8 @@ impl Wallet {
             ),
             None => change.execute(
                 "INSERT INTO wallets
-                     (code, opened, ends, seen, closed, data, data_used, time, time_used)
-                 VALUES (?, ?, ?, ?, 0, ?, 0, ?, 0)",
+                     (code, opened, ends, seen, closed, data, data_used, given, time, time_used)
+                 VALUES (?, ?, ?, ?, 0, ?, 0, 0, ?, 0)",
                 params![code, now, ends, now, data, time],
             ),
         }
@@ -403,7 +481,7 @@ impl Wallet {
         work: &Work<'_>,
         data: u64,
         room: Option<Room>,
-    ) -> Result<(RunId, Option<Held>, u64), Refused> {
+    ) -> Result<(RunId, Option<Held>, Left), Refused> {
         self.change(|change, now| {
             now.must_be_open()?;
             let answer = match now.time_left() {
@@ -449,23 +527,24 @@ impl Wallet {
                 )
                 .map_err(refused)?;
             let (all, held) = answer?;
-            add(change, "data_used", now.number, now.data_used, all)?;
-            let left = now.data_left().saturating_sub(all).unsigned_abs();
-            Ok((run, held, left))
+            let given = held.map_or(0, |held| held.given);
+            now.use_up(change, all, given)?;
+            Ok((run, held, now.left_after(all, given)))
         })
     }
 
     /// Takes more data for a run that goes on, if something in it could not be
     /// weighed before. All of it or nothing.
     pub fn take_more(&self, run: &RunId, data: u64) -> Result<(), Refused> {
-        self.take_on_the_way(run, data).map(|_| ())
+        self.settle(run, Owed { data, known: 0 }).map(|_| ())
     }
 
-    /// The same. Returns what is left after that.
-    pub(crate) fn take_on_the_way(&self, run: &RunId, data: u64) -> Result<u64, Refused> {
+    /// The same for what a run did beyond its price. Also says how much of that was given.
+    pub(crate) fn settle(&self, run: &RunId, owed: Owed) -> Result<(Left, u64), Refused> {
         self.take_somehow(run, |now| {
-            let price = now.price(data)?;
-            Ok((price, now.data_left().saturating_sub(price).unsigned_abs()))
+            let given = owed.known.min(now.given_left());
+            let price = now.price(owed.price(given))?;
+            Ok((price, given, (now.left_after(price, given), given)))
         })
     }
 
@@ -475,19 +554,19 @@ impl Wallet {
     ///
     /// With little left, it gets only few processors, so that this is little too. Also says
     /// what is left after that.
-    pub(crate) fn hold(&self, run: &RunId, room: Room) -> Result<(Held, u64), Refused> {
+    pub(crate) fn hold(&self, run: &RunId, room: Room) -> Result<(Held, Left), Refused> {
         self.take_somehow(run, |now| {
             let held = now.room(room, 0)?;
             let data = i64::try_from(held.data).unwrap_or(i64::MAX);
-            let left = now.data_left().saturating_sub(data).unsigned_abs();
-            Ok((data, (held, left)))
+            Ok((data, held.given, (held, now.left_after(data, held.given))))
         })
     }
 
+    /// `price` says how much data that is, how much is given, and what to answer.
     fn take_somehow<T>(
         &self,
         run: &RunId,
-        price: impl FnOnce(&Current) -> Result<(i64, T), Refused>,
+        price: impl FnOnce(&Current) -> Result<(i64, u64, T), Refused>,
     ) -> Result<T, Refused> {
         self.change(|change, now| {
             now.must_be_open()?;
@@ -495,15 +574,15 @@ impl Wallet {
             if wallet != now.number {
                 return Err(Refused::Closed);
             }
-            let (price, given) = price(now)?;
-            add(change, "data_used", now.number, now.data_used, price)?;
+            let (price, given, answer) = price(now)?;
+            now.use_up(change, price, given)?;
             change
                 .execute(
                     "UPDATE runs SET data = min(data, ?1 - ?2) + ?2 WHERE number = ?3",
                     params![i64::MAX, price, number],
                 )
                 .map_err(refused)?;
-            Ok(given)
+            Ok(answer)
         })
     }
 
@@ -546,43 +625,46 @@ impl Wallet {
         message: &str,
         data: Option<u64>,
     ) -> Result<(), Refused> {
-        let nothing = (0, 0);
+        let nothing = Settled::default();
         self.finish_and_release(run, outcome, message, data, nothing)
             .map(|_| ())
     }
 
-    /// The same, for a run that has set `held` aside. Also takes `rest`, as far as there is
-    /// something left. Returns what the run took in the end.
+    /// The same, for a run that did something beyond its price. All of that is in `data`.
+    /// Returns what the run took in the end.
     pub(crate) fn finish_and_release(
         &self,
         run: &RunId,
         outcome: Outcome,
         message: &str,
         data: Option<u64>,
-        (held, rest): (u64, u64),
+        beyond: Settled,
     ) -> Result<u64, Refused> {
-        self.change(|change, now| {
-            let Running {
-                number,
-                wallet,
-                wallet_used,
-                taken,
-            } = running(change, run)?;
+        let Settled { held, known, given } = beyond;
+        self.change(|change, _| {
+            let run = running(change, run)?;
+            let paid = run.taken.saturating_sub_unsigned(held.data).max(0);
             let used = data.map_or(0, |data| i64::try_from(data).unwrap_or(i64::MAX));
-            let used = used.max(taken.saturating_sub_unsigned(held).max(0));
-            // Only from the wallet that it was paid from.
-            let left = match wallet == now.number {
-                true => now.data_left().saturating_add(taken).saturating_sub(used),
-                false => 0,
-            };
-            let most = left.max(0).min(now.data / MOST_REST);
-            let rest = i64::try_from(rest).unwrap_or(i64::MAX).min(most);
-            let used = used.saturating_add(rest);
-            add(change, "data_used", wallet, wallet_used, used - taken)?;
+            let used = used.max(paid.saturating_add_unsigned(given));
+            // While something was set aside, it could not be given.
+            let before = held.given.saturating_add(given);
+            let there = given_left(run.data, run.given).saturating_add(before);
+            let given = known.min(there).min(used.unsigned_abs());
+            let used = used.saturating_sub_unsigned(given);
+            let more = i64::try_from(given).unwrap_or(i64::MAX);
+            let more = more.saturating_sub_unsigned(before);
+            add(
+                change,
+                "data_used",
+                run.wallet,
+                run.wallet_used,
+                used - run.taken,
+            )?;
+            add(change, "given", run.wallet, run.given, more)?;
             change
                 .execute(
                     "UPDATE runs SET data = ?, ended = ?, message = ? WHERE number = ?",
-                    params![used, word(Ended::Run(outcome)), cut(message), number],
+                    params![used, word(Ended::Run(outcome)), cut(message), run.number],
                 )
                 .map(|_| used.unsigned_abs())
                 .map_err(refused)
@@ -769,7 +851,7 @@ fn schema(db: &Connection) -> rusqlite::Result<String> {
 }
 
 fn current(change: &Transaction<'_>) -> rusqlite::Result<Current> {
-    let find = "SELECT number, code, ends, seen, closed, data, data_used, time, time_used
+    let find = "SELECT number, code, ends, seen, closed, data, data_used, given, time, time_used
                 FROM wallets ORDER BY number DESC LIMIT 1";
     change.query_row(find, [], |row| {
         Ok(Current {
@@ -780,8 +862,9 @@ fn current(change: &Transaction<'_>) -> rusqlite::Result<Current> {
             is_closed: row.get(4)?,
             data: amount(row, 5)?,
             data_used: amount(row, 6)?,
-            time: amount(row, 7)?,
-            time_used: amount(row, 8)?,
+            given: amount(row, 7)?,
+            time: amount(row, 8)?,
+            time_used: amount(row, 9)?,
         })
     })
 }
@@ -789,27 +872,39 @@ fn current(change: &Transaction<'_>) -> rusqlite::Result<Current> {
 /// A run that has not ended.
 struct Running {
     number: i64,
-    /// The wallet that it took from, and all data that was used from there.
+    /// The wallet that it took from, with all that was there and that was used.
     wallet: i64,
+    data: i64,
     wallet_used: i64,
+    given: i64,
     /// The data that it took.
     taken: i64,
 }
 
 fn running(change: &Transaction<'_>, run: &RunId) -> Result<Running, Refused> {
-    let find = "SELECT runs.number, wallet, data_used, runs.data
+    let find = "SELECT runs.number, wallet, wallets.data, data_used, given, runs.data
                 FROM runs JOIN wallets ON wallets.number = wallet
                 WHERE id = ? AND ended IS NULL";
     let found = change.query_row(find, [&run.0], |row| {
         Ok(Running {
             number: row.get(0)?,
             wallet: row.get(1)?,
-            wallet_used: amount(row, 2)?,
-            taken: amount(row, 3)?,
+            data: amount(row, 2)?,
+            wallet_used: amount(row, 3)?,
+            given: amount(row, 4)?,
+            taken: amount(row, 5)?,
         })
     });
     let found = found.optional().map_err(refused)?;
     found.ok_or(Refused::UnknownRun)
+}
+
+/// See `PART_GIVEN`.
+fn given_left(data: i64, given: i64) -> u64 {
+    (data / PART_GIVEN)
+        .saturating_sub(given)
+        .max(0)
+        .unsigned_abs()
 }
 
 /// Adds to what is used. `column` is one of ours.

@@ -665,13 +665,16 @@ fn compare(
         nodes.any(|node| node.name == name && matches!(node.kind, Kind::Command(_)))
     };
     let open = all.clone().find(|(_, work)| !is_known(work));
+    let any = all.clone().next();
     let unsure = open.or_else(|| all.clone().find(|(name, _)| is_program(name)));
-    let fits = price
-        .as_ref()
-        .and_then(|price| asking.fits(agent::price(price), unsure.is_some()));
-    let no_room = match (&fits, unsure) {
+    let fits = price.as_ref().and_then(|price| {
+        let is_known = any.map(|_| unsure.is_none());
+        asking.fits(agent::price(price), is_known)
+    });
+    let no_room = match (&fits, unsure.or(any)) {
         (Some(Err(Refused::NoRoom { needs, .. })), Some((step, _))) => {
-            Some(format!("{}: {}", size(*needs as f64), no_room(step)))
+            let why = no_room(step, unsure.is_none());
+            Some(format!("{}: {why}", size(*needs as f64)))
         }
         _ => None,
     };

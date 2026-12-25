@@ -25,7 +25,7 @@ duckdb.workspace = true
 rusqlite.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]
-nix = { workspace = true, features = ["signal", "term"] }
+nix = { workspace = true, features = ["resource", "signal", "term"] }
 
 [features]
 bundled = ["cakrawala-engine/bundled"]

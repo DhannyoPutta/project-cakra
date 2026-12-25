@@ -127,6 +127,7 @@ pub enum NoRun {
         needs: u64,
         left: u64,
         step: String,
+        is_known: bool,
     },
     /// The wallet gives nothing.
     Unpaid(Refused),
@@ -149,7 +150,17 @@ impl From<Refusal> for NoRun {
                 left,
                 heaviest,
             },
-            Refusal::NoRoom { needs, left, step } => Self::NoRoom { needs, left, step },
+            Refusal::NoRoom {
+                needs,
+                left,
+                step,
+                is_known,
+            } => Self::NoRoom {
+                needs,
+                left,
+                step,
+                is_known,
+            },
             Refusal::Wallet(refused) => Self::Unpaid(refused),
             Refusal::Stopped => Self::Stopped,
             Refusal::Unclear(reason) => Self::Because(reason),

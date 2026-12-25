@@ -33,7 +33,7 @@ use std::time::Duration;
 use cakrawala_engine::branch::Branch;
 use cakrawala_engine::ledger::Outcome;
 use cakrawala_engine::wallet::Ended;
-use common::agent::{Client, FAST, NEWEST, fill, taxi, wallet};
+use common::agent::{Client, FAST, NEWEST, fill, leave, taxi, wallet};
 use common::{Demo, FREE, approve, assert_no_process, cakrawala, read, script};
 use serde_json::{Value, json};
 
@@ -93,7 +93,7 @@ fn many_calls_at_once_stay_in_the_wallet() {
         );
     }
     // Enough for two of them, and not for three.
-    fill(&demo, one * 5 / 2, MINUTES);
+    leave(&demo, one * 3 / 2, MINUTES);
     let mut second = Client::start(&demo, NEWEST);
     for _ in 0..4 {
         let mut calls = Vec::new();
@@ -139,7 +139,7 @@ fn starting_and_stopping_gives_nothing_back() {
     client.done("start_branch", json!({"name": "a"}));
     write(&mut client, "a", "nodes/by_zone.sql", FAST);
     let one = price(&demo, &mut client, "a");
-    fill(&demo, one * 7 / 2, MINUTES);
+    leave(&demo, one * 5 / 2, MINUTES);
     let mut refused = 0;
     for round in 0..12 {
         write(&mut client, "a", "nodes/by_zone.sql", &own_code(round));
@@ -174,7 +174,7 @@ fn files_that_change_during_a_run_do_not_count() {
     client.done("start_branch", json!({"name": "a"}));
     write(&mut client, "a", "nodes/by_zone.sql", FAST);
     let one = price(&demo, &mut client, "a");
-    fill(&demo, one * 30, Duration::from_secs(60));
+    leave(&demo, one * 30, Duration::from_secs(60));
     let branch = Branch::open(demo.folder.path(), "a").expect("a branch");
     let place = branch.folder().join("nodes/by_zone.sql");
     let heavy = "SELECT a.zone, count(*) AS pairs FROM long_trips a, long_trips b, long_trips c\n\
