@@ -237,6 +237,53 @@ fn a_small_run_and_then_much_more_data_needs_a_yes_too() {
     assert_eq!(state, "not run extreme, and nobody is here to say yes");
 }
 
+/// Goes over each row of one table for each row of the other.
+const ACROSS: &str = "def run(small, big):
+    numbers = big['n'].to_list()
+    same = 0
+    for a in small['n'].to_list():
+        for b in numbers:
+            same += a == b
+    return same
+";
+
+/// One of two tables is much larger now, and next to the other one that hardly shows.
+#[test]
+fn a_small_table_that_grows_next_to_a_large_one_needs_a_yes() {
+    let demo = Demo::new(
+        "[nodes.small]\ndata = \"small.csv\"\n[nodes.big]\ndata = \"big.csv\"\n\
+         [nodes.across]\ncode = \"across.py\"\ninputs = [\"small\", \"big\"]\ngives = \"value\"\n",
+        &[],
+    );
+    let table = |file: &str, rows: usize| {
+        let lines: String = (0..rows).map(|row| format!("{row}\n")).collect();
+        demo.write(file, &format!("n\n{lines}"));
+    };
+    demo.write("across.py", ACROSS);
+    demo.write("pyproject.toml", PROJECT);
+    demo.write("uv.lock", LOCK);
+    table("small.csv", 10);
+    table("big.csv", 1_000_000);
+    let ended = cakrawala(&demo, &["run"], "", true);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    let text = preflight(&demo, true);
+    assert!(!row(&text, "across").contains(" extreme "), "{text}");
+
+    // In the second case there are not even more rows than before.
+    for (small, big) in [(300_000, 1_000_000), (500_000, 500_010)] {
+        table("small.csv", small);
+        table("big.csv", big);
+        let text = preflight(&demo, true);
+        let across = row(&text, "across");
+        assert!(across.contains(" at least extreme "), "{text}");
+        assert!(across.ends_with("[O(n²)] learned"), "{text}");
+        let ended = cakrawala(&demo, &["run"], "", true);
+        assert_eq!(ended.code, Some(1), "{}", ended.errors);
+        let state = &lines(&ended.errors)["across"];
+        assert_eq!(state, "not run extreme, and nobody is here to say yes");
+    }
+}
+
 /// Its code looks as if it went through much, and then it stops at once.
 const SHORT: &str = "import polars as pl
 

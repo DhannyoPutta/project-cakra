@@ -1014,6 +1014,9 @@ fn why_open(open: Open) -> &'static str {
         Open::Inside => "a function in it can do any amount of work for one row",
         Open::Database => "its database only says how much it reads",
         Open::Larger => "it has much more data now than in its last run",
+        Open::Uneven => {
+            "it has several inputs, and nobody knows how much each grew since its last run"
+        }
         Open::Unseen => "nobody knows yet how much data it gets",
         Open::Waited => "it mostly waited in its last run, and nobody saw for what",
         Open::Limit => "it went over a limit in its last run",

@@ -704,6 +704,7 @@ fn unknown(found: &Preflight<'_>) -> String {
         Open::Inside,
         Open::Database,
         Open::Larger,
+        Open::Uneven,
         Open::Unseen,
         Open::Waited,
         Open::Limit,
@@ -719,6 +720,9 @@ fn unknown(found: &Preflight<'_>) -> String {
             Open::Lists => "Nobody knows how many rows come out of its lists or functions.",
             Open::Inside => "Nobody knows how much its functions do for a single row.",
             Open::Larger => "It gets more than 3 times as much data as in its last run.",
+            Open::Uneven => {
+                "It has several inputs, and nobody knows how much each grew since its last run."
+            }
             Open::Unseen => "How much data it gets this time is not known yet.",
             Open::Waited => {
                 "Most of the time in its last run it did nothing, and its work does not show that."

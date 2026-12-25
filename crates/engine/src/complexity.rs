@@ -254,6 +254,9 @@ pub enum Open {
     Database,
     /// It has much more data now than in the run it was learned from.
     Larger,
+    /// It has several inputs, and nobody knows how much each of them grew since the run it
+    /// was learned from.
+    Uneven,
     /// It was learned, but nobody knows yet how much data it gets now.
     Unseen,
     /// It mostly waited, and nobody saw for what.
@@ -372,6 +375,30 @@ impl Work {
             }],
         });
         self.parts = all.collect();
+        self
+    }
+
+    /// Measured work of a step with several inputs that are not as they were. Only their
+    /// sum is known of that run, and a small one that is much larger now hardly shows in it.
+    /// So it is at least what the code says about the data of today, which is `guessed`.
+    #[must_use]
+    pub(crate) fn at_least(mut self, guessed: f64) -> Self {
+        self.open = self.open.or(Some(Open::Uneven));
+        let learned = self.parts.iter().filter(|part| part.kind == Kind::Learned);
+        let own: f64 = learned.map(|part| part.amount.weight()).sum();
+        if guessed <= own || !guessed.is_finite() {
+            return self;
+        }
+        let more = Part {
+            kind: Kind::Learned,
+            amount: Amount {
+                extra: guessed - own,
+                ..Amount::default()
+            },
+            growth: self.by_code.unwrap_or_default(),
+            rows: self.rows,
+        };
+        self.parts.push(more);
         self
     }
 

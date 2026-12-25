@@ -411,8 +411,13 @@ impl Past {
                 false => Learned::AsBefore,
             }),
             by_code: None,
+            // With as many rows as then, there can still be more in one table and fewer in
+            // another.
             since: times
-                .filter(|times| self.today.files.is_none() && *times != 1.0)
+                .filter(|times| {
+                    let is_other = self.today.bytes.is_some() && self.today.bytes != ran.bytes;
+                    self.today.files.is_none() && (*times != 1.0 || is_other)
+                })
                 .map(|times| Since {
                     times,
                     counted: scale(times),

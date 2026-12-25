@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 
 use super::{Look, Unknown, question};
 use crate::command::{Command, Type};
-use crate::complexity::{Amount, Basis, Growth, Kind, PER_VALUE, Part, Work};
+use crate::complexity::{Amount, Basis, Growth, Kind, Learned, PER_VALUE, Part, Work};
 use crate::files::{self, Belongs};
 use crate::guess::{self, About, Heavy, Own, Takes, Today, Told};
 use crate::project::{Input, Kind as NodeKind, Node};
@@ -106,7 +106,18 @@ pub(super) fn read<'a>(
         }
         let parts = today.parts(&told);
         let work = match known {
-            Ok(work) => Ok(work.clone().growing(growth, parts.as_deref())),
+            Ok(work) => {
+                let is_other = work.since.is_some() || work.learned == Some(Learned::Scaled);
+                let known = work.clone().growing(growth, parts.as_deref());
+                let has_several = sizes.iter().filter(|size| !size.is_value).count() > 1;
+                Ok(match is_other && has_several && growth > Growth::ONCE {
+                    true => {
+                        let parts = parts.iter().flatten();
+                        known.at_least(parts.map(|part| part.amount.weight()).sum())
+                    }
+                    false => known,
+                })
+            }
             Err(_) => match (parts, today.through) {
                 (Some(parts), Some(_)) => Ok(today.work(parts, Some(growth))),
                 _ => {
