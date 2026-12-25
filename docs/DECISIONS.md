@@ -727,3 +727,10 @@ Agreed with the owner before step 3 was built. The first screen was agreed from 
 - **A card shows its result only if it is a picture or a single value.** Of a table it shows the number of rows.
 - **A view shows a result and is not a step**, so changing a colour runs nothing again. Views have files of their own in `views/`, and are not in `cakrawala.toml`. Their format is agreed after OpenUI and json-render were tried on the same screen (D19). A picture that other steps need stays a step.
 - **No chat on the board.** Your own agent works through the MCP server (D27), and what it proposes shows on the board. So the board needs no key and no paid service.
+
+### D33. GitHub tests only the Mac (25 December 2026)
+Nobody here has a Mac, and nothing was tested on one since 23 December. For public repositories, GitHub's standard machines cost nothing, also those with macOS.
+
+- `just check-mac BRANCH` starts all tests on `macos-15`, for a branch that is on GitHub. Nothing starts by itself, not even with a push. It is done before bigger steps.
+- If the repository is not public, the job is skipped, because Macs cost the most then. The larger machines cost money even for public repositories, so they are not used.
+- Linux and Windows stay on the computer of the owner, which is faster and tests the systems that are really used. Linux on ARM is not tested.
