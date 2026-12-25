@@ -380,13 +380,14 @@ fn a_run_gives_the_same_as_the_command_line() {
 
     board.run(&json!({}));
     // The page hears that it runs, and what is there afterwards, without asking.
-    let mut names = Vec::new();
+    let mut heard_that_it_runs = false;
     let last = changes.find(|(name, data)| {
-        names.push(name.clone());
+        // Both kinds say it. A quick run may only be in the first, which has everything.
+        heard_that_it_runs |= data["run"].is_object();
         name == "state" && data["run"].is_null() && data["last_run"].is_object()
     });
     let (_, last) = last.expect("the state after the run");
-    assert!(names.contains(&"run".to_owned()), "{names:?}");
+    assert!(heard_that_it_runs);
     assert_eq!(step(&last, "many")["standing"]["is"], "up_to_date");
 
     let state = board.until("complete", |state| step(state, "many")["rows"].is_number());
