@@ -5,11 +5,27 @@
 //! Every system has its own way to say what a program and all that it started
 //! use, so each has a `Family` here.
 
+use std::process::Child;
 use std::time::{Duration, Instant};
 
 use crate::turn::Clock;
 
 pub(crate) use family::{Family, worked_by};
+
+/// What one process of ours worked until it was gone, with clearing its memory. Waits for that,
+/// and can be asked before somebody asks how it ended.
+pub(crate) fn worked_in_all(child: &mut Child) -> Option<Duration> {
+    #[cfg(target_os = "linux")]
+    {
+        use nix::sys::wait::{Id, WaitPidFlag, waitid};
+        let id = Id::Pid(nix::unistd::Pid::from_raw(child.id().cast_signed()));
+        waitid(id, WaitPidFlag::WEXITED | WaitPidFlag::WNOWAIT).ok()?;
+    }
+    // Windows still knows it after that.
+    #[cfg(windows)]
+    child.wait().ok()?;
+    worked_by(child)
+}
 
 /// How often to look. Between two looks, a step can go further than its limit.
 pub(crate) const LOOK_AT_DISK: Duration = Duration::from_millis(250);
@@ -162,6 +178,7 @@ mod family {
     use nix::libc;
 
     use nix::sys::signal::{Signal, kill};
+    use nix::time::clock_getcpuclockid;
     use nix::unistd::Pid;
     use process_wrap::std::ChildWrapper;
 
@@ -488,12 +505,16 @@ mod family {
         text.split_whitespace().nth(1)?.parse().ok()
     }
 
-    /// What one process of ours worked so far, in steps of 10 ms. Also answers for one
-    /// that has ended, until somebody asks how.
+    /// What one process of ours worked so far. Also answers for one that has ended, until
+    /// somebody asks how.
     pub fn worked_by(child: &Child) -> Option<Duration> {
-        Some(Duration::from_millis(
-            process(child.id())?.worked * 1000 / TICKS,
-        ))
+        let id = Pid::from_raw(child.id().cast_signed());
+        let exactly = clock_getcpuclockid(id).and_then(|clock| clock.now());
+        exactly.map(Duration::from).ok().or_else(|| {
+            // In steps of 10 ms.
+            let ticks = process(child.id())?.worked;
+            Some(Duration::from_millis(ticks * 1000 / TICKS))
+        })
     }
 
     fn process(id: u32) -> Option<Process> {

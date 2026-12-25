@@ -21,7 +21,7 @@ use crate::few::{self, Few};
 use crate::limits::{Limit, Over};
 use crate::minder;
 use crate::run::{Counting, Engine, Failure, Job, Step, Why};
-use crate::usage::{LOOK_AT_DISK, LOOK_AT_WORK, worked_by};
+use crate::usage::{LOOK_AT_DISK, LOOK_AT_WORK, worked_by, worked_in_all};
 
 /// The only environment variables a worker gets, so passwords and tokens that
 /// happen to be set stay out of it.
@@ -459,6 +459,8 @@ struct Clock<'a> {
     /// How long it had worked when that was told.
     told: Option<Duration>,
     next: Instant,
+    /// The last jobs that ran.
+    last: Vec<usize>,
 }
 
 impl Clock<'_> {
@@ -474,8 +476,23 @@ impl Clock<'_> {
         if !more.is_zero() && !running.is_empty() {
             (self.worked)(&running, more);
         }
+        if !running.is_empty() {
+            self.last = running;
+        }
         // Paying can take a while on a busy disk. That is no reason to look less often.
         self.next = Instant::now() + pause;
+    }
+
+    /// Closing DuckDB and clearing its memory is work for the last jobs. After a large one,
+    /// that is as much as a small query.
+    fn end(self, child: &mut Child) {
+        let all = worked_in_all(child);
+        if let (Some(all), Some(told)) = (all, self.told)
+            && !self.last.is_empty()
+            && all > told
+        {
+            (self.worked)(&self.last, all - told);
+        }
     }
 
     fn look_in_time(&mut self, child: &Child, running: &Running<'_>) {
@@ -519,6 +536,7 @@ fn talk(
         worked: counting.worked,
         told: None,
         next: Instant::now(),
+        last: Vec::new(),
     });
     loop {
         match answers.recv_timeout(PAUSE) {
@@ -537,11 +555,9 @@ fn talk(
                 if let Some(clock) = &mut clock {
                     clock.look_in_time(child, &running);
                 }
-                // First, because looking at the disk can take a while. The system then works to
-                // clear its memory, which is no work of a step.
+                // First, because looking at the disk can take a while.
                 if stop.load(Ordering::Relaxed) {
                     child.kill()?;
-                    clock = None;
                 }
                 let over = running.over();
                 if !over.is_empty() {
@@ -559,6 +575,9 @@ fn talk(
             // The worker closed its output, so it has ended or is about to.
             Err(RecvTimeoutError::Disconnected) => break,
         }
+    }
+    if let Some(clock) = clock {
+        clock.end(child);
     }
     let status = child.wait()?;
     Ok((status, errors.join().unwrap_or_default()))
