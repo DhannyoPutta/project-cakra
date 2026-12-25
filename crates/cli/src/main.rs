@@ -1,5 +1,6 @@
 mod approve;
 mod ask;
+mod board;
 mod clear;
 mod connect;
 mod diff;
@@ -96,6 +97,8 @@ enum Command {
         #[arg(default_value = ".")]
         folder: PathBuf,
     },
+    /// Open the project in your browser, to look at it and run it
+    Board(board::Options),
     /// Check a project for mistakes and show its nodes in run order
     Check {
         /// The folder that contains cakrawala.toml
@@ -156,6 +159,7 @@ enum Command {
 fn main() -> ExitCode {
     let healthy = match Cli::parse().command {
         Command::Run(options) => return run::main(&options),
+        Command::Board(options) => return board::main(&options),
         Command::Preflight { folder, all } => with(&folder, |project| {
             preflight::preflight(&folder, project, all).map(|text| println!("{text}"))
         }),

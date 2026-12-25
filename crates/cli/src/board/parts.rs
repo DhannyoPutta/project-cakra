@@ -1,0 +1,432 @@
+//! Reads one part of a step for the board: rows, text, a file, the code, what it printed and
+//! why it would run. Never more at once than a screen can use, however large it is.
+
+use std::collections::{BTreeMap, HashMap};
+use std::fs::File;
+use std::io::{self, Read, Seek, SeekFrom};
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
+
+use axum::http::StatusCode;
+use cakrawala_engine::approval::{Way, visible};
+use cakrawala_engine::command::Type;
+use cakrawala_engine::duck::{Duck, Start, Wanted};
+use cakrawala_engine::project::{Kind, Node, Project, quoted};
+use cakrawala_engine::run::Source;
+use cakrawala_engine::shown;
+use cakrawala_engine::store::{SavedResult, Store};
+use console::strip_ansi_codes;
+use serde_json::{Value, json};
+
+use super::calls::No;
+use super::session::{Session, conflict, lock};
+use super::state::{Seen, shows};
+use crate::show::{harmless, plain};
+use crate::status;
+
+/// How many rows come at once.
+const ROWS: usize = 100;
+const MOST_ROWS: usize = 1000;
+
+/// The longest value in a table, in characters.
+const LONGEST_VALUE: usize = 200;
+
+/// The longest text, in bytes. Of what a step printed, the end comes, because the reason
+/// for a failure is there.
+const LONGEST_TEXT: u64 = 256 * 1024;
+
+/// The longest value on a card.
+const ON_A_CARD: usize = 60;
+
+pub fn no_step(step: &str) -> No {
+    let message = format!("there is no step `{}`", visible(step));
+    No(StatusCode::NOT_FOUND, "no_step", message)
+}
+
+fn no_result(message: impl Into<String>) -> No {
+    No(StatusCode::NOT_FOUND, "no_result", message.into())
+}
+
+fn trouble(message: impl Into<String>) -> No {
+    conflict("trouble", plain(&message.into()))
+}
+
+/// The step as it was seen last.
+fn find(session: &Session, step: &str) -> Result<Arc<Seen>, No> {
+    let seen = session.seen().filter(|seen| node(seen, step).is_some());
+    seen.ok_or_else(|| no_step(step))
+}
+
+fn node<'a>(seen: &'a Seen, step: &str) -> Option<(&'a Project, &'a Node)> {
+    let project = seen.project.as_ref()?;
+    let node = project.nodes.iter().find(|node| node.name == step)?;
+    Some((project, node))
+}
+
+/// The result with this name, or the only one of its kind.
+fn result(
+    session: &Session,
+    step: &str,
+    name: Option<&str>,
+    fits: impl Fn(&Type) -> bool,
+) -> Result<SavedResult, No> {
+    let seen = find(session, step)?;
+    let gives = node(&seen, step).map(|(project, node)| &project.outputs[&node.name]);
+    let gives = gives.into_iter().flatten();
+    let mut names = gives.filter(|(own, kind)| match name {
+        Some(name) => *own == name,
+        None => fits(kind),
+    });
+    let which = match (names.next(), names.next()) {
+        (Some((only, _)), None) => only,
+        (None, _) => return Err(no_result("this step has no such result")),
+        (Some(_), Some(_)) => {
+            let message = "this step has several results; name one".to_owned();
+            return Err(No(StatusCode::BAD_REQUEST, "which_one", message));
+        }
+    };
+    let found = session.results(step).remove(which);
+    found.ok_or_else(|| no_result("this step has no result yet that fits to its files"))
+}
+
+pub fn rows(
+    session: &Session,
+    step: &str,
+    name: Option<&str>,
+    from: usize,
+    most: Option<usize>,
+) -> Result<Value, No> {
+    let seen = find(session, step)?;
+    let store = Store::new(&session.folder);
+    // Nothing may be deleted while it is read. Data is not ours.
+    let _in_use = (!session.results(step).is_empty()).then(|| store.in_use());
+    let source = match node(&seen, step) {
+        Some((project, node)) if let Kind::Data(location) = &node.kind => {
+            // What is in the question leads out of the project or is hidden.
+            let mut wants = seen.question.iter().flat_map(|question| &question.wants);
+            if wants.any(|want| want.node == step && want.kind != Way::Program) {
+                return Err(conflict("asks_first", "the project needs your yes first"));
+            }
+            shown::table_at(project, location).map_err(no_result)?
+        }
+        _ => {
+            let result = result(session, step, name, Type::is_table)?;
+            shown::table_in(&result).map_err(no_result)?
+        }
+    };
+    let wanted = Wanted {
+        source,
+        columns: Vec::new(),
+        skip: from,
+        rows: most.unwrap_or(ROWS).clamp(1, MOST_ROWS),
+        counts: true,
+        characters: LONGEST_VALUE,
+    };
+    let start = session.engine.peek(wanted, &session.is_over);
+    let start = start.map_err(|failure| trouble(failure.message))?;
+    let columns = start.columns.iter();
+    let columns = columns.map(|(name, kind)| json!({ "name": name, "type": kind }));
+    let rows = start.rows.into_iter().map(|row| {
+        let cells = row.into_iter();
+        let cells = cells.map(|cell| cell.map(|cell| cut(&cell, LONGEST_VALUE)));
+        cells.collect::<Vec<_>>()
+    });
+    Ok(json!({
+        "columns": columns.collect::<Vec<_>>(),
+        "more_columns": start.more_columns,
+        "from": from,
+        "rows": rows.collect::<Vec<_>>(),
+        "has_more": start.has_more,
+        "all_rows": start.all_rows,
+    }))
+}
+
+/// The first characters, with a sign if there are more.
+fn cut(text: &str, most: usize) -> String {
+    match text.char_indices().nth(most) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_owned(),
+    }
+}
+
+/// One end of a file as text. Also says whether there is more.
+fn read_part(file: &mut File, is_end: bool) -> io::Result<Option<(String, bool)>> {
+    let length = file.metadata()?.len();
+    if is_end {
+        file.seek(SeekFrom::Start(length.saturating_sub(LONGEST_TEXT)))?;
+    }
+    let mut bytes = Vec::new();
+    file.take(LONGEST_TEXT).read_to_end(&mut bytes)?;
+    if bytes.contains(&0) {
+        return Ok(None);
+    }
+    // A character can be cut in two at the end.
+    let text = String::from_utf8_lossy(&bytes);
+    Ok(Some((shown_text(&text), length > LONGEST_TEXT)))
+}
+
+/// Without colours, and with anything that nobody can see written out.
+fn shown_text(text: &str) -> String {
+    strip_ansi_codes(&harmless(text)).into_owned()
+}
+
+pub fn text(session: &Session, step: &str, name: Option<&str>) -> Result<Value, No> {
+    let result = result(session, step, name, |kind| shows(kind) == "text")?;
+    if result.kind == Type::Folder {
+        return Err(no_result("this result is a folder"));
+    }
+    let read = File::open(&result.path).and_then(|mut file| read_part(&mut file, false));
+    let read = read.map_err(|error| trouble(error.to_string()))?;
+    let Some((mut text, has_more)) = read else {
+        let message = "this result is not text".to_owned();
+        return Err(No(StatusCode::UNSUPPORTED_MEDIA_TYPE, "not_text", message));
+    };
+    if matches!(result.kind, Type::Value | Type::Choice) {
+        text.truncate(text.trim_end().len());
+    }
+    Ok(json!({ "text": text, "has_more": has_more }))
+}
+
+/// A result as a file.
+pub struct Found {
+    pub path: PathBuf,
+    pub kind: Type,
+}
+
+pub fn file(session: &Session, step: &str, name: Option<&str>) -> Result<Found, No> {
+    let is_file = |kind: &Type| matches!(shows(kind), "picture" | "page" | "file");
+    let SavedResult { path, kind, .. } = result(session, step, name, is_file)?;
+    // A table of ours is no file that others can read.
+    match kind {
+        Type::Folder | Type::Table => Err(no_result("this result is no file")),
+        kind => Ok(Found { path, kind }),
+    }
+}
+
+pub fn code(session: &Session, step: &str) -> Result<Value, No> {
+    let seen = find(session, step)?;
+    let (project, node) = node(&seen, step).ok_or_else(|| no_step(step))?;
+    if let Kind::Data(_) = node.kind {
+        return Err(no_result("this is data and has no code"));
+    }
+    let program = match &node.kind {
+        Kind::Command(command) if command.python.is_none() => {
+            let words: Vec<String> = command.run.iter().map(|word| quoted(word)).collect();
+            Some(words.join(" "))
+        }
+        _ => None,
+    };
+    let text = program.or_else(|| shown::code(project, node));
+    let text = text.ok_or_else(|| {
+        no_result("its code is not shown, because it is hidden, outside the project or not text")
+    })?;
+    Ok(json!({ "file": shown::code_file(&node.kind).map(visible), "text": shown_text(&text) }))
+}
+
+/// `text` is nothing if there is nothing to read, and `instead` says why.
+pub fn log(session: &Session, step: &str) -> Result<Value, No> {
+    let seen = find(session, step)?;
+    let (project, _) = node(&seen, step).ok_or_else(|| no_step(step))?;
+    let last = status::last(&session.folder, project, step).map_err(no_result)?;
+    let Some(last) = last else {
+        let instead = "It has not run yet";
+        return Ok(json!({ "when": null, "text": null, "has_more": false, "instead": instead }));
+    };
+    let read = last
+        .log
+        .map(|mut log| read_part(&mut log, true))
+        .transpose();
+    let read = read.map_err(|error| trouble(error.to_string()))?;
+    let (text, has_more, instead) = match read {
+        Some(Some((text, has_more))) => (Some(text), has_more, None),
+        Some(None) => (None, false, Some("What it printed is not text".to_owned())),
+        None => (None, false, Some(last.instead)),
+    };
+    Ok(json!({ "when": last.when, "text": text, "has_more": has_more, "instead": instead }))
+}
+
+pub fn why(session: &Session, step: &str) -> Result<Value, No> {
+    let seen = find(session, step)?;
+    let (project, _) = node(&seen, step).ok_or_else(|| no_step(step))?;
+    let Some(standings) = &seen.standings else {
+        return Err(conflict("asks_first", "the project needs your yes first"));
+    };
+    let standing = standings.iter().find(|(name, _)| name == step);
+    let standing = standing.map(|(_, standing)| standing.clone());
+    let standing = standing.ok_or_else(|| no_step(step))?;
+    Ok(json!({ "text": status::because(project, step, standing) }))
+}
+
+/// What a card shows of files that were looked at before. A result never changes, so its
+/// place says which one it is. Data has its size and time too.
+pub type Glances = HashMap<String, Value>;
+
+/// Which file it is.
+fn id_of_data(source: &Source) -> Option<String> {
+    let (Source::Csv(path) | Source::Parquet(path)) = source else {
+        return None;
+    };
+    let file = std::fs::metadata(path).ok()?;
+    let changed = file.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+    Some(format!("{path} {} {changed:?}", file.len()))
+}
+
+/// The data nodes that may be looked at.
+fn data(seen: &Seen) -> impl Iterator<Item = (&str, Source)> {
+    let nodes = seen.project.iter();
+    let nodes = nodes.flat_map(|project| project.nodes.iter().map(move |node| (project, node)));
+    nodes.filter_map(|(project, node)| {
+        let Kind::Data(location) = &node.kind else {
+            return None;
+        };
+        let mut wants = seen.question.iter().flat_map(|question| &question.wants);
+        let is_asked = wants.any(|want| want.node == node.name && want.kind != Way::Program);
+        let source = shown::table_at(project, location).ok()?;
+        (!is_asked).then_some((&node.name[..], source))
+    })
+}
+
+/// Those of all steps, as far as they are known already.
+pub fn known_glances(seen: &Seen, known: &Glances) -> HashMap<String, Value> {
+    let of_data = data(seen).filter_map(|(name, source)| {
+        let glance = known.get(&id_of_data(&source)?)?;
+        Some((name.to_owned(), together([glance])))
+    });
+    let of_steps = seen.results.iter().filter_map(|(name, results)| {
+        let glances = results.iter();
+        let glances = glances.filter(|(_, result)| has_glance(&result.kind));
+        let glances = glances.map(|(name, result)| known.get(&id(name, result)));
+        let glances = glances.collect::<Option<Vec<_>>>()?;
+        Some((name.clone(), together(glances)))
+    });
+    of_data.chain(of_steps).collect()
+}
+
+/// Two results with the same content share a file.
+fn id(name: &str, result: &SavedResult) -> String {
+    format!("{name} {}", result.path.to_string_lossy())
+}
+
+fn has_glance(kind: &Type) -> bool {
+    matches!(shows(kind), "rows" | "picture") || matches!(kind, Type::Value | Type::Choice)
+}
+
+/// Looks at what is not known yet. Returns whether there was anything.
+pub fn glance_at_all(
+    seen: &Seen,
+    engine: &Duck,
+    known: &Mutex<Glances>,
+    stop: &AtomicBool,
+) -> bool {
+    let mut is_new = false;
+    for (_, source) in data(seen) {
+        let Some(id) = id_of_data(&source) else {
+            continue;
+        };
+        // Not held while DuckDB works.
+        let is_known = lock(known).contains_key(&id);
+        if !is_known {
+            let glance = table("output", source, engine, stop);
+            lock(known).insert(id, glance);
+            is_new = true;
+        }
+    }
+    for results in seen.results.values() {
+        let mut shown = results
+            .iter()
+            .filter(|(_, result)| has_glance(&result.kind));
+        if !shown.all(|(name, result)| lock(known).contains_key(&id(name, result))) {
+            glance(results, engine, known, stop);
+            is_new = true;
+        }
+    }
+    is_new
+}
+
+/// What a card shows of a step: the number of rows, a single value, or that there is a
+/// picture.
+pub fn glance(
+    results: &BTreeMap<String, SavedResult>,
+    engine: &Duck,
+    known: &Mutex<Glances>,
+    stop: &AtomicBool,
+) -> Value {
+    let mut glances = Vec::new();
+    for (name, result) in results
+        .iter()
+        .filter(|(_, result)| has_glance(&result.kind))
+    {
+        let id = id(name, result);
+        let before = lock(known).get(&id).cloned();
+        let glance = before.unwrap_or_else(|| {
+            let glance = look_at(name, result, engine, stop);
+            lock(known).insert(id, glance.clone());
+            glance
+        });
+        glances.push(glance);
+    }
+    together(&glances)
+}
+
+fn together<'a>(glances: impl IntoIterator<Item = &'a Value>) -> Value {
+    let mut rows = Value::Null;
+    let mut looks = Vec::new();
+    for glance in glances {
+        if rows.is_null() {
+            rows = glance["rows"].clone();
+        }
+        looks.extend(glance.get("look").cloned());
+    }
+    json!({ "rows": rows, "looks": looks })
+}
+
+fn look_at(name: &str, result: &SavedResult, engine: &Duck, stop: &AtomicBool) -> Value {
+    match &result.kind {
+        Type::Value | Type::Choice => {
+            let text = File::open(&result.path).and_then(|file| {
+                let mut text = Vec::new();
+                file.take(1024).read_to_end(&mut text).map(|_| text)
+            });
+            let text = String::from_utf8_lossy(&text.unwrap_or_default()).into_owned();
+            let value = cut(shown_text(&text).trim_end(), ON_A_CARD);
+            json!({ "look": { "result": name, "value": value } })
+        }
+        Type::File(ending) if shows(&result.kind) == "picture" => {
+            json!({ "look": { "result": name, "picture": ending } })
+        }
+        _ => match shown::table_in(result) {
+            Ok(source) => table(name, source, engine, stop),
+            Err(_) => json!({}),
+        },
+    }
+}
+
+/// A table with one row and one column is a single value.
+fn table(name: &str, source: Source, engine: &Duck, stop: &AtomicBool) -> Value {
+    let wanted = Wanted {
+        source,
+        columns: Vec::new(),
+        skip: 0,
+        rows: 1,
+        counts: true,
+        characters: ON_A_CARD,
+    };
+    let Ok(start) = engine.peek(wanted, stop) else {
+        return json!({});
+    };
+    let Start {
+        columns,
+        rows,
+        all_rows,
+        ..
+    } = start;
+    match (all_rows, &columns[..], rows.first().map(Vec::as_slice)) {
+        (Some(1), [_], Some([value])) => json!({
+            "rows": 1,
+            "look": { "result": name, "value": value.as_ref().map(|value| cut(value, ON_A_CARD)) },
+        }),
+        _ => json!({ "rows": all_rows }),
+    }
+}

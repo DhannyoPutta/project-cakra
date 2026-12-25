@@ -3,6 +3,7 @@
 #![allow(dead_code)]
 
 pub mod agent;
+pub mod board;
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};

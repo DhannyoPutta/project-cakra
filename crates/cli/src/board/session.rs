@@ -1,0 +1,572 @@
+//! What the board remembers while it is open: the last look at the project, and the one run
+//! that can go on. A run has a thread of its own, so it needs no page that watches.
+
+use std::collections::{BTreeMap, HashMap};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use axum::http::StatusCode;
+use cakrawala_engine::computer;
+use cakrawala_engine::duck::Duck;
+use cakrawala_engine::flow::{self, End, Event, Plan};
+use cakrawala_engine::guard::Guard;
+use cakrawala_engine::ledger::Ledger;
+use cakrawala_engine::programs::Checked;
+use cakrawala_engine::project::{self, Kind, Project};
+use cakrawala_engine::recipe::{self, Data};
+use cakrawala_engine::run::Context;
+use cakrawala_engine::shown;
+use cakrawala_engine::status;
+use cakrawala_engine::store::{SavedResult, Store};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use tokio::sync::{oneshot, watch};
+
+use super::calls::No;
+use super::parts::{self, Glances};
+use super::state::{self, Live, Seen};
+use crate::ask::{self, Asks};
+use crate::heavy::{self, Before, Heavy, Reply};
+use crate::show::plain;
+use crate::{connect, engine, own_program, preflight, progress, use_logins};
+
+/// How long to wait for the end of a run before we leave. What still works then ends with
+/// us.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+pub struct Session {
+    pub folder: PathBuf,
+    pub engine: Duck,
+    now: Mutex<Now>,
+    /// Says that something changed, but not what.
+    news: watch::Sender<()>,
+    /// Held while someone looks, so that an older look never replaces a newer one.
+    looking: Mutex<()>,
+    glances: Mutex<Glances>,
+    /// Whether the program ends. Then nothing new starts.
+    pub is_over: AtomicBool,
+}
+
+/// Goes up with each change.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Moment {
+    pub state: u64,
+    pub run: u64,
+}
+
+type Results = BTreeMap<String, SavedResult>;
+
+#[derive(Default)]
+struct Now {
+    moment: Moment,
+    seen: Option<Arc<Seen>>,
+    /// The results of the steps that ended since that look.
+    fresh: BTreeMap<String, Results>,
+    /// What a card shows of each result, by the name of the step.
+    glances: HashMap<String, Value>,
+    run: Option<Going>,
+    last: Last,
+}
+
+/// What came out of the last run, as far as a look does not say it.
+#[derive(Default)]
+struct Last {
+    summary: Value,
+    /// The steps that did not end well.
+    steps: BTreeMap<String, Value>,
+    /// The question about heavy steps, if it was not answered.
+    asks: Value,
+}
+
+struct Going {
+    step: Option<String>,
+    began: Instant,
+    stop: Arc<AtomicBool>,
+    /// In run order. Empty until it is clear what runs.
+    steps: Vec<(String, Live)>,
+}
+
+/// What to run: everything that is out of date, or one step and what it needs.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Order {
+    step: Option<String>,
+    heavy: Option<Said>,
+}
+
+/// The answer to the question about heavy steps, which has this id.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Said {
+    id: String,
+    allow: bool,
+}
+
+pub enum Began {
+    Started,
+    /// Nothing ran, because this has to be answered first.
+    Asks(Value),
+    Not(No),
+}
+
+/// Tells the one who asked for the run how it began. Only the first time counts.
+struct Teller(Option<oneshot::Sender<Began>>);
+
+impl Teller {
+    fn tell(&mut self, began: Began) {
+        if let Some(teller) = self.0.take() {
+            // Whoever asked can have gone. The run goes on.
+            let _ = teller.send(began);
+        }
+    }
+}
+
+pub fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
+    what.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub fn conflict(error: &'static str, message: impl Into<String>) -> No {
+    No(StatusCode::CONFLICT, error, message.into())
+}
+
+impl Session {
+    pub fn new(folder: &Path) -> Result<Self, String> {
+        // Complete, because the texts for the user have it in them.
+        let folder = std::path::absolute(folder).map_err(|error| error.to_string())?;
+        Ok(Self {
+            folder,
+            engine: engine()?,
+            now: Mutex::default(),
+            news: watch::Sender::new(()),
+            looking: Mutex::default(),
+            glances: Mutex::default(),
+            is_over: AtomicBool::new(false),
+        })
+    }
+
+    pub fn listen(&self) -> watch::Receiver<()> {
+        self.news.subscribe()
+    }
+
+    pub fn moment(&self) -> Moment {
+        lock(&self.now).moment
+    }
+
+    /// The last look at the project. Nothing before the first one is done.
+    pub fn seen(&self) -> Option<Arc<Seen>> {
+        lock(&self.now).seen.clone()
+    }
+
+    /// The results of a step that fit to the project as it was seen.
+    pub fn results(&self, step: &str) -> Results {
+        let now = lock(&self.now);
+        let seen = || now.seen.as_ref()?.results.get(step);
+        let results = now.fresh.get(step).or_else(seen);
+        results.cloned().unwrap_or_default()
+    }
+
+    /// Changes something and says so. `is_state` is false for progress alone.
+    fn change(&self, is_state: bool, change: impl FnOnce(&mut Now)) {
+        let mut now = lock(&self.now);
+        change(&mut now);
+        match is_state {
+            true => now.moment.state += 1,
+            false => now.moment.run += 1,
+        }
+        drop(now);
+        self.news.send_replace(());
+    }
+
+    /// Everything the page needs.
+    pub fn state(&self) -> Option<Value> {
+        let now = lock(&self.now);
+        let mut state = now.seen.as_ref()?.shape.clone();
+        let steps = state["steps"].as_array_mut();
+        for step in steps.into_iter().flatten() {
+            let name = step["name"].as_str().unwrap_or_default().to_owned();
+            if let Some(fresh) = now.fresh.get(&name) {
+                for result in step["results"].as_array_mut().into_iter().flatten() {
+                    let own = result["name"].as_str().unwrap_or_default();
+                    result["is_there"] = fresh.contains_key(own).into();
+                }
+            }
+            let live = now.run.as_ref().map(|run| run.steps.iter());
+            let live = live.into_iter().flatten().find(|(step, _)| *step == name);
+            if let Some((_, live)) = live {
+                step["standing"] = live.standing();
+            } else if let Some(standing) = now.last.steps.get(&name) {
+                step["standing"] = standing.clone();
+            }
+            if let Some(Value::Object(glance)) = now.glances.get(&name) {
+                for (field, value) in glance {
+                    step[field] = value.clone();
+                }
+            }
+        }
+        state["run"] = now.run.as_ref().map_or(Value::Null, Going::shown);
+        state["last_run"] = now.last.summary.clone();
+        state["asks"] = now.last.asks.clone();
+        Some(state)
+    }
+
+    /// Only what changes while a run goes on.
+    pub fn run_now(&self) -> Option<Value> {
+        let now = lock(&self.now);
+        let run = now.run.as_ref()?;
+        let steps = run.steps.iter();
+        let steps: Map<String, Value> = steps
+            .map(|(name, live)| (name.clone(), live.standing()))
+            .collect();
+        Some(json!({ "run": run.shown(), "steps": steps }))
+    }
+
+    /// Looks at the project as it is now.
+    pub fn look(&self) {
+        self.look_after(|now| now.last = Last::default());
+    }
+
+    fn look_after(&self, change: impl FnOnce(&mut Now)) {
+        let _alone = lock(&self.looking);
+        let seen = Arc::new(Seen::new(&self.folder, &self.engine, &self.is_over));
+        let known = |glances: &Glances| parts::known_glances(&seen, glances);
+        let glances = known(&lock(&self.glances));
+        self.change(true, |now| {
+            now.seen = Some(Arc::clone(&seen));
+            now.fresh.clear();
+            now.glances = glances;
+            change(now);
+        });
+        // This starts DuckDB for each table, so nobody waits for it.
+        let is_new = parts::glance_at_all(&seen, &self.engine, &self.glances, &self.is_over);
+        if is_new {
+            let glances = known(&lock(&self.glances));
+            self.change(true, |now| {
+                for (step, glance) in glances {
+                    now.glances.entry(step).or_insert(glance);
+                }
+            });
+        }
+    }
+
+    /// Says yes for the user, if this is the question that is open now.
+    pub fn allow(&self, id: &str) -> Result<(), No> {
+        let trouble = |message: String| conflict("trouble", plain(&message));
+        let mut project = project::load(&self.folder).map_err(|_| {
+            self.look();
+            conflict("mistakes", "the project has mistakes")
+        })?;
+        use_logins(&mut project);
+        let answer = match ask::asks(&project).map_err(trouble)? {
+            Asks::Nothing | Asks::Approved => Ok(()),
+            // The very same question is saved, so nothing can get in between.
+            Asks::This(question) if question.id() == id => {
+                ask::allow(&question).map(|_| ()).map_err(trouble)
+            }
+            Asks::This(_) => Err(conflict(
+                "question_changed",
+                "the project wants something else now; read the question again",
+            )),
+        };
+        self.look();
+        answer
+    }
+
+    /// Ends the run, if there is one.
+    pub fn stop(&self) -> bool {
+        let now = lock(&self.now);
+        let run = now.run.as_ref();
+        run.is_some_and(|run| {
+            run.stop.store(true, Ordering::SeqCst);
+            true
+        })
+    }
+
+    /// Ends everything, and lets nothing start any more.
+    pub fn leave(&self) {
+        self.is_over.store(true, Ordering::SeqCst);
+        self.stop();
+        let until = Instant::now() + PATIENCE;
+        while lock(&self.now).run.is_some() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Starts a run. There is only one at a time.
+    pub fn run(self: &Arc<Self>, order: Order) -> Result<oneshot::Receiver<Began>, No> {
+        let stop = Arc::new(AtomicBool::new(false));
+        {
+            let mut now = lock(&self.now);
+            // Looked at while `now` is held, so `leave` sees each run that got this far.
+            if self.is_over.load(Ordering::SeqCst) {
+                return Err(conflict("over", "the board is about to end"));
+            }
+            if now.run.is_some() {
+                return Err(conflict("busy", "a run goes on already"));
+            }
+            now.run = Some(Going {
+                step: order.step.clone(),
+                began: Instant::now(),
+                stop: Arc::clone(&stop),
+                steps: Vec::new(),
+            });
+        }
+        self.change(true, |_| {});
+        let (teller, began) = oneshot::channel();
+        let session = Arc::clone(self);
+        thread::spawn(move || {
+            let mut teller = Teller(Some(teller));
+            let run = AssertUnwindSafe(|| session.go(&order, &stop, &mut teller));
+            let ended = catch_unwind(run).unwrap_or_else(|_| {
+                let message = "Cakrawala itself made a mistake here".to_owned();
+                Err(Began::Not(No(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "mistake",
+                    message,
+                )))
+            });
+            let (last, not) = match ended {
+                Ok(last) => (last, None),
+                Err(Began::Asks(asks)) => {
+                    let last = Last {
+                        asks: asks.clone(),
+                        ..Last::default()
+                    };
+                    (last, Some(Began::Asks(asks)))
+                }
+                Err(other) => (Last::default(), Some(other)),
+            };
+            if session.is_over.load(Ordering::SeqCst) {
+                session.change(true, |now| now.run = None);
+            } else {
+                let end = AssertUnwindSafe(|| {
+                    session.look_after(|now| {
+                        now.run = None;
+                        now.last = last;
+                    });
+                });
+                if catch_unwind(end).is_err() {
+                    session.change(true, |now| now.run = None);
+                }
+            }
+            // After the look, so the page finds a new question or mistake in the state.
+            if let Some(not) = not {
+                teller.tell(not);
+            }
+        });
+        Ok(began)
+    }
+
+    /// The same steps as `cakrawala run`. What differs is who is told and who is asked.
+    fn go(&self, order: &Order, stop: &AtomicBool, teller: &mut Teller) -> Result<Last, Began> {
+        let not = |error: &'static str| {
+            move |message: String| Began::Not(conflict(error, plain(&message)))
+        };
+        let trouble = not("trouble");
+        let store_problem =
+            |error: std::io::Error| trouble(format!("could not use the saved results: {error}"));
+        let load = || {
+            let loaded = project::load(&self.folder);
+            loaded.map_err(|_| not("mistakes")("the project has mistakes".to_owned()))
+        };
+        let is_allowed = |project: &Project| match ask::asks(project).map_err(trouble)? {
+            Asks::This(_) => {
+                let message = "the project needs your yes first".to_owned();
+                Err(not("asks_first")(message))
+            }
+            Asks::Nothing | Asks::Approved => Ok(()),
+        };
+        // Before anything is written into the project. This is looked at again below, with
+        // the project that runs.
+        if self.seen().is_some_and(|seen| seen.question.is_some()) {
+            let mut project = load()?;
+            use_logins(&mut project);
+            is_allowed(&project)?;
+        }
+        let store = Store::new(&self.folder);
+        // Until the end. Nothing may be deleted while it is needed.
+        let in_use = store.in_use().map_err(store_problem)?.ok_or_else(|| {
+            trouble("this project is being changed right now; try again in a moment".to_owned())
+        })?;
+        let settings = ask::settings().map_err(trouble)?;
+        let mut project = load()?;
+        let targets: Vec<String> = order.step.iter().cloned().collect();
+        for target in &targets {
+            let mut nodes = project.nodes.iter();
+            if !nodes.any(|node| node.name == *target && !matches!(node.kind, Kind::Data(_))) {
+                return Err(Began::Not(parts::no_step(target)));
+            }
+            project.keep(target);
+        }
+        use_logins(&mut project);
+        let missing = project.missing_logins(&targets);
+        if !missing.is_empty() {
+            let missing = missing.into_iter().map(|(name, brand, steps, missing)| {
+                let text = connect::missing(&self.folder, &steps, name, brand, missing);
+                console::strip_ansi_codes(&text).into_owned()
+            });
+            let missing: Vec<String> = missing.collect();
+            return Err(not("needs_login")(missing.join("\n\n")));
+        }
+        is_allowed(&project)?;
+        let approved = ask::approval(&project, false).map_err(trouble)?;
+
+        let home = ask::home().map_err(trouble)?;
+        let guard = Guard::new(own_program().map_err(trouble)?).with_caches(&home);
+        let mut ledger = Ledger::open(&store).map_err(store_problem)?;
+        if let Some(computer) = ask::computer() {
+            ledger = ledger.on(computer);
+        }
+        let data = progress::look(&project, &store, &self.engine, &approved, stop, None);
+        let found = preflight::before_a_run(
+            &project,
+            &approved,
+            &data,
+            &store,
+            &ledger,
+            &self.engine,
+            stop,
+        );
+        let found = found.map_err(store_problem)?;
+        let guessed = found.with_guesses();
+        let mut plan = Plan::new(&project, &data, &targets);
+        if let Some(from) = settings.ask_from {
+            let standings = status::all(&project, &data, &store, &ledger).ok();
+            let before = Before {
+                project: &project,
+                found: &found,
+                guessed: &guessed,
+                standings: standings.as_deref(),
+            };
+            let mut open = Value::Null;
+            let ask = |steps: &[Heavy], rest: Option<&str>| {
+                if stop.load(Ordering::Relaxed) {
+                    return Some(Reply::Stopped);
+                }
+                let asks = state::asks(order.step.as_deref(), steps, rest);
+                match &order.heavy {
+                    Some(said) if asks["id"] == said.id[..] => {
+                        Some(if said.allow { Reply::Yes } else { Reply::No })
+                    }
+                    _ => {
+                        open = asks;
+                        None
+                    }
+                }
+            };
+            if heavy::decide(&before, &mut plan, from, ask).is_none() {
+                return Err(Began::Asks(open));
+            }
+        }
+
+        let context = Context {
+            project: &Checked::of_project(&project).map_err(trouble)?,
+            data: &data,
+            store: &store,
+            engine: &self.engine,
+            stop,
+            limits: settings.limits(computer::limits(&self.folder)),
+            guard: &guard,
+        };
+        let steps = plan.steps().map(|step| {
+            let waits = plan.waits_for(step).into_iter().map(str::to_owned);
+            (step.to_owned(), Live::Waiting(waits.collect()))
+        });
+        let steps: Vec<_> = steps.collect();
+        self.change(true, |now| {
+            if let Some(run) = &mut now.run {
+                run.steps = steps;
+            }
+            now.last = Last::default();
+        });
+        teller.tell(Began::Started);
+        let clock = Instant::now();
+        let report = thread::scope(|scope| {
+            let (ended, names) = mpsc::channel();
+            scope.spawn(|| self.show_results(&project, &data, &store, names));
+            // `ended` is dropped with this, and then the other thread ends too.
+            flow::run(&context, &plan, &mut ledger, move |event| {
+                if let Event::Ended(name, end, _) = &event
+                    && end.is_good()
+                {
+                    let _ = ended.send((*name).to_owned());
+                }
+                self.hear(&event);
+            })
+        });
+
+        let steps: Vec<&str> = plan.steps().collect();
+        let is_good = |step: &&str| report.ends.get(*step).is_some_and(End::is_good);
+        let bad = report
+            .ends
+            .iter()
+            .filter_map(|(step, end)| Some((step.clone(), state::ended_badly(step, end)?)));
+        // The work is done, so a file that cannot be deleted now is no failure.
+        let _ = store.sweep(in_use);
+        Ok(Last {
+            summary: json!({
+                "step": order.step,
+                "words": progress::summary(&report.ends, &steps, clock.elapsed()),
+                "is_good": steps.iter().all(is_good),
+                "was_stopped": stop.load(Ordering::Relaxed),
+                "notice": report.not_recorded,
+            }),
+            steps: bad.collect(),
+            asks: Value::Null,
+        })
+    }
+
+    fn hear(&self, event: &Event<'_>) {
+        let (name, is_state) = match event {
+            Event::Started(name) | Event::Ended(name, ..) => (*name, true),
+            Event::Moved(name, _) => (*name, false),
+            Event::Tick => return,
+        };
+        self.change(is_state, |now| {
+            let steps = now.run.iter_mut().flat_map(|run| &mut run.steps);
+            for (step, live) in steps {
+                match step == name {
+                    true => live.hear(event),
+                    false => live.hear_of_another(event),
+                }
+            }
+        });
+    }
+
+    /// Finds the results of steps that ended, while others still run.
+    fn show_results(&self, project: &Project, data: &Data, store: &Store, ended: Receiver<String>) {
+        while let Ok(first) = ended.recv() {
+            let steps: Vec<String> = [first].into_iter().chain(ended.try_iter()).collect();
+            let Ok(recipes) = recipe::recipes(project, data, store) else {
+                continue;
+            };
+            for step in steps {
+                let Ok(Some(saved)) = shown::saved(project, store, &recipes, &step) else {
+                    continue;
+                };
+                let results = saved.results;
+                let glance = parts::glance(&results, &self.engine, &self.glances, &self.is_over);
+                self.change(true, |now| {
+                    now.fresh.insert(step.clone(), results);
+                    now.glances.insert(step, glance);
+                });
+            }
+        }
+    }
+}
+
+impl Going {
+    fn shown(&self) -> Value {
+        json!({
+            "step": self.step,
+            "seconds": self.began.elapsed().as_secs_f64(),
+            "is_stopping": self.stop.load(Ordering::Relaxed),
+            // Before that, it looks at the data and weighs.
+            "has_started": !self.steps.is_empty(),
+        })
+    }
+}

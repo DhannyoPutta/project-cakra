@@ -1,0 +1,772 @@
+//! `cakrawala board`: the server behind the board, and what it says and does.
+
+use serde_json::{Value, json};
+
+mod common;
+
+#[cfg(unix)]
+use common::assert_no_process;
+use common::board::{Board, step};
+use common::{Demo, ENDLESS, FREE, cakrawala, endless};
+
+/// Numbers that need no package, so nothing comes from the internet.
+const PYPROJECT: &str = "[project]\nname = \"p\"\nversion = \"0\"\nrequires-python = \">=3.10\"\n";
+const LOCK: &str = "version = 1\nrevision = 3\nrequires-python = \">=3.10\"\n\n\
+    [[package]]\nname = \"p\"\nversion = \"0\"\nsource = { virtual = \".\" }\n";
+
+/// Like the café: SQL adds up the days, and Python says something about them.
+fn cafe() -> Demo {
+    let demo = Demo::new(
+        "[nodes.sales]\ndata = \"data/sales.csv\"\n\
+         [nodes.daily]\ncode = \"nodes/daily.sql\"\ninputs = [\"sales\"]\nsave = true\n\
+         [nodes.busiest]\ncode = \"nodes/busiest.py\"\ngives = { day = \"value\", page = \"html\", drawing = \"svg\" }\n\
+         [nodes.many]\ncode = \"nodes/many.sql\"\ninputs = [\"daily\"]\n",
+        &[
+            (
+                "data/sales.csv",
+                "date,cups\n2026-12-01,3\n2026-12-01,4\n2026-12-02,5\n",
+            ),
+            (
+                "nodes/daily.sql",
+                "SELECT date, sum(cups) AS cups FROM sales GROUP BY date ORDER BY date",
+            ),
+            (
+                "nodes/busiest.py",
+                "def run(page, drawing):\n\
+                 \x20   print('looked at 2 days')\n\
+                 \x20   page.write_text('<script>steal()</script>')\n\
+                 \x20   drawing.write_text('<svg xmlns=\"http://www.w3.org/2000/svg\"/>')\n\
+                 \x20   return 'Monday'\n",
+            ),
+            (
+                "nodes/many.sql",
+                "SELECT i, cups FROM daily, range(250) AS _(i) ORDER BY i, cups",
+            ),
+        ],
+    );
+    demo.write("pyproject.toml", PYPROJECT);
+    demo.write("uv.lock", LOCK);
+    demo
+}
+
+/// Only SQL, so there is nothing to ask.
+fn only_sql(nodes: &str, files: &[(&str, &str)]) -> Demo {
+    Demo::new(nodes, files)
+}
+
+fn small() -> Demo {
+    only_sql(
+        "[nodes.a]\ncode = \"a.sql\"\n",
+        &[("a.sql", "SELECT 1 AS n")],
+    )
+}
+
+#[test]
+fn nobody_gets_in_without_the_key_or_from_elsewhere() {
+    let demo = small();
+    let board = Board::start(&demo, false);
+    let (host, key) = (&board.host[..], &board.key[..]);
+    let port = host.split(':').nth(1).expect("a port");
+    assert!(host.starts_with("127.0.0.1:"), "{host}");
+    assert!(key.len() >= 43, "{key}");
+
+    let own = format!("http://{host}");
+    let named = format!("localhost:{port}");
+    let other = if key.ends_with('0') { '1' } else { '0' };
+    let wrong = format!("{}{other}", &key[..key.len() - 1]);
+    let path = "GET /api/state";
+    for (why, status, start, headers) in [
+        (
+            "fine",
+            200,
+            path,
+            vec![("Host", host), ("Cakrawala-Key", key)],
+        ),
+        (
+            "from the board itself",
+            200,
+            path,
+            vec![("Host", host), ("Cakrawala-Key", key), ("Origin", &own)],
+        ),
+        ("no key", 401, path, vec![("Host", host)]),
+        (
+            "a wrong key",
+            401,
+            path,
+            vec![("Host", host), ("Cakrawala-Key", &wrong)],
+        ),
+        (
+            "two keys",
+            401,
+            path,
+            vec![
+                ("Host", host),
+                ("Cakrawala-Key", &wrong),
+                ("Cakrawala-Key", key),
+            ],
+        ),
+        (
+            "a rebound name",
+            403,
+            path,
+            vec![("Host", "evil.example"), ("Cakrawala-Key", key)],
+        ),
+        (
+            "another name of this computer",
+            403,
+            path,
+            vec![("Host", &named), ("Cakrawala-Key", key)],
+        ),
+        (
+            "two hosts",
+            403,
+            path,
+            vec![
+                ("Host", host),
+                ("Host", "evil.example"),
+                ("Cakrawala-Key", key),
+            ],
+        ),
+        (
+            "another page",
+            403,
+            path,
+            vec![
+                ("Host", host),
+                ("Cakrawala-Key", key),
+                ("Origin", "https://evil.example"),
+            ],
+        ),
+        (
+            "a page without rights",
+            403,
+            path,
+            vec![("Host", host), ("Cakrawala-Key", key), ("Origin", "null")],
+        ),
+        (
+            "a question of a browser before a call",
+            403,
+            "OPTIONS /api/run",
+            vec![("Host", host), ("Origin", "https://evil.example")],
+        ),
+        ("the page itself", 200, "GET /", vec![("Host", host)]),
+        (
+            "the page by a rebound name",
+            403,
+            "GET /",
+            vec![("Host", "evil.example")],
+        ),
+        (
+            "a call that is not there",
+            401,
+            "GET /api/nothing",
+            vec![("Host", host)],
+        ),
+    ] {
+        let reply = board.raw(start, &headers, "");
+        assert_eq!(reply.status, status, "{why}: {}", reply.text());
+        assert!(
+            !reply.head.contains("access-control"),
+            "{why}: {}",
+            reply.head
+        );
+        assert!(!reply.text().contains(key), "{why}");
+        assert_eq!(
+            reply.header("x-content-type-options"),
+            Some("nosniff"),
+            "{why}"
+        );
+        assert_eq!(
+            reply.header("referrer-policy"),
+            Some("no-referrer"),
+            "{why}"
+        );
+        let policy = reply.header("content-security-policy").expect(why);
+        assert!(policy.contains("default-src 'none'"), "{why}: {policy}");
+        assert!(policy.contains("frame-ancestors 'none'"), "{why}: {policy}");
+        assert!(!policy.contains("unsafe"), "{why}: {policy}");
+    }
+    for start in [
+        format!("GET /api/state?key={key}"),
+        format!("GET /api/state/{key}"),
+    ] {
+        let reply = board.raw(&start, &[("Host", host)], "");
+        assert_eq!(reply.status, 401, "{start}");
+    }
+
+    let long = format!("{{\"step\":\"{}\"}}", "a".repeat(200_000));
+    let headers = [("Host", host), ("Cakrawala-Key", key)];
+    let reply = board.raw("POST /api/run", &headers, &long);
+    assert_eq!(reply.status, 413);
+}
+
+/// Without what differs from time to time.
+fn grades(demo: &Demo) -> String {
+    let ended = cakrawala(demo, &["preflight", "--all"], "", false);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    ended.output
+}
+
+/// The grade, work and growth of each step on the board are those of `preflight --all`.
+fn assert_same_grades(demo: &Demo, state: &Value) {
+    let text = grades(demo);
+    let mut lines = text.lines();
+    let first = lines.nth(2).expect("the grade").trim();
+    let overall = &state["overall"];
+    let grade = overall["words"].as_str().expect("words");
+    let growth = overall["growth"].as_str().unwrap_or("growth unknown");
+    assert_eq!(first, format!("{grade} [{growth}]"), "{text}");
+    let head = lines.nth(1).expect("the head");
+    let place = |name: &str| {
+        let place = head.find(name).expect(name);
+        head[..place].chars().count()
+    };
+    let steps = state["steps"].as_array().expect("steps");
+    for step in steps.iter().filter(|step| step["kind"] != "data") {
+        let name = step["name"].as_str().expect("a name");
+        let row = text.lines().find(|line| {
+            let line = line.trim_start_matches([' ', '▲']);
+            line.split(' ').next() == Some(name)
+        });
+        let row = row.unwrap_or_else(|| panic!("no {name}: {text}"));
+        let cell = |column: &str| {
+            let rest: String = row.chars().skip(place(column)).collect();
+            rest.split("  ")
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_owned()
+        };
+        let weight = &step["weight"];
+        let shown = |field: &str| weight[field].as_str().unwrap_or("-").to_owned();
+        assert_eq!(
+            cell("weight"),
+            weight["words"].as_str().unwrap_or("not known"),
+            "{text}\n{step:#}"
+        );
+        assert_eq!(cell("work"), shown("work"), "{text}\n{step:#}");
+        assert_eq!(cell("mostly"), shown("mostly"), "{text}\n{step:#}");
+        let growth = step["growth"].as_str().unwrap_or("unknown");
+        assert_eq!(cell("growth"), format!("[{growth}]"), "{text}\n{step:#}");
+    }
+}
+
+/// What `status` says about each step, in one line without colours.
+fn assert_same_standings(demo: &Demo, state: &Value) {
+    let ended = cakrawala(demo, &["status"], "", false);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    for line in ended.output.lines().skip(2) {
+        let (name, rest) = line.trim().split_once(' ').expect("a name");
+        let standing = &step(state, name)["standing"];
+        let word = standing["word"].as_str().expect("a word");
+        let more = standing["more"].as_str().expect("more");
+        let shown = format!("{word} {more}");
+        let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(words(&shown), words(rest), "{}", ended.output);
+    }
+}
+
+#[test]
+fn before_the_yes_it_says_what_it_can_and_nothing_runs() {
+    let demo = cafe();
+    let board = Board::start(&demo, false);
+    let state = board.state();
+    assert_eq!(state["name"], "demo");
+    let check = cakrawala(&demo, &["check"], "", false).output;
+    let names = check
+        .lines()
+        .skip(2)
+        .filter_map(|line| line.split_whitespace().next());
+    assert_eq!(state["order"], json!(names.collect::<Vec<_>>()));
+    let text = state["question"]["text"].as_str().expect("a question");
+    assert!(
+        text.starts_with("demo wants to do this on your computer:\n"),
+        "{text}"
+    );
+    assert!(text.contains("busiest  run nodes/busiest.py"), "{text}");
+    assert!(!text.contains('\u{1b}'), "{text:?}");
+    assert_same_grades(&demo, &state);
+    for name in ["daily", "busiest", "many"] {
+        assert_eq!(step(&state, name)["standing"]["is"], "asks_first");
+    }
+    assert_eq!(state["overall"]["would_run"], 3);
+
+    let refused = board.post("/api/run", &json!({}));
+    assert_eq!(refused.status, 409);
+    assert_eq!(refused.json()["error"], "asks_first");
+    assert!(!demo.home.path().join("environments").exists());
+
+    // Its own data can be seen, because the question is not about it.
+    let rows = board.get("/api/steps/sales/rows").json();
+    assert_eq!(rows["rows"][0], json!(["2026-12-01", "3"]));
+    assert!(!demo.folder.path().join(".cakrawala").exists());
+}
+
+#[test]
+fn a_yes_counts_only_for_the_question_that_was_shown() {
+    let demo = cafe();
+    let board = Board::start(&demo, false);
+    let old = board.state()["question"]["id"].clone();
+    let allow = |id: &Value| board.post("/api/allow", &json!({ "id": id }));
+    assert_eq!(allow(&json!("something else")).status, 409);
+
+    // Now it also wants the network.
+    let file = demo.folder.path().join("cakrawala.toml");
+    let text = std::fs::read_to_string(&file).expect("read");
+    let more = text.replace(
+        "code = \"nodes/busiest.py\"\n",
+        "code = \"nodes/busiest.py\"\nallow = [\"network\"]\n",
+    );
+    assert_ne!(text, more);
+    std::fs::write(&file, more).expect("write");
+    let refused = allow(&old);
+    assert_eq!(refused.status, 409, "{}", refused.text());
+    assert_eq!(refused.json()["error"], "question_changed");
+    let status = cakrawala(&demo, &["status"], "", false);
+    assert_eq!(status.code, Some(1), "it is approved: {}", status.output);
+
+    // The state has the new question already.
+    let state = board.state();
+    let new = &state["question"]["id"];
+    assert_ne!(*new, old);
+    let text = state["question"]["text"].as_str().expect("text");
+    assert!(text.contains("use the network"), "{text}");
+    let allowed = allow(new);
+    assert_eq!(allowed.status, 200, "{}", allowed.text());
+    let state = board.state();
+    assert_eq!(state["question"], Value::Null);
+    assert_eq!(step(&state, "busiest")["standing"]["is"], "would_run");
+    assert_same_standings(&demo, &state);
+}
+
+#[test]
+fn a_run_gives_the_same_as_the_command_line() {
+    let demo = cafe();
+    let board = Board::start(&demo, true);
+    let state = board.state();
+    assert_eq!(state["overall"]["would_run"], 3);
+    assert_same_standings(&demo, &state);
+    assert_same_grades(&demo, &state);
+    let mut changes = board.changes();
+    let first = changes.next().expect("an event");
+    assert_eq!(first.0, "state");
+
+    board.run(&json!({}));
+    // The page hears that it runs, and what is there afterwards, without asking.
+    let mut names = Vec::new();
+    let last = changes.find(|(name, data)| {
+        names.push(name.clone());
+        name == "state" && data["run"].is_null() && data["last_run"].is_object()
+    });
+    let (_, last) = last.expect("the state after the run");
+    assert!(names.contains(&"run".to_owned()), "{names:?}");
+    assert_eq!(step(&last, "many")["standing"]["is"], "up_to_date");
+
+    let state = board.until("complete", |state| step(state, "many")["rows"].is_number());
+    assert_eq!(state["overall"]["would_run"], 0);
+    assert_eq!(state["last_run"]["is_good"], true);
+    assert_same_standings(&demo, &state);
+    assert_same_grades(&demo, &state);
+    assert_eq!(step(&state, "sales")["rows"], 3);
+    assert_eq!(step(&state, "daily")["rows"], 2);
+    assert_eq!(step(&state, "many")["rows"], 500);
+    let looks = json!([
+        { "result": "day", "value": "Monday" },
+        { "result": "drawing", "picture": "svg" },
+    ]);
+    assert_eq!(step(&state, "busiest")["looks"], looks);
+
+    // Nothing is left to do for the command line.
+    let ended = cakrawala(&demo, &["run"], "", false);
+    let errors = &ended.errors;
+    assert!(errors.contains("3 steps unchanged"), "{errors}");
+    let ended = cakrawala(&demo, &["run", "--out", "many"], "", false);
+    let expected: Vec<&str> = ended.output.lines().skip(1).collect();
+    let mut found: Vec<String> = Vec::new();
+    loop {
+        let path = format!("/api/steps/many/rows?from={}&most=200", found.len());
+        let page = board.get(&path).json();
+        assert_eq!(page["all_rows"], 500);
+        assert_eq!(page["columns"][0]["name"], "i");
+        for row in page["rows"].as_array().expect("rows") {
+            let cells = row.as_array().expect("cells").iter();
+            let cells: Vec<&str> = cells.map(|cell| cell.as_str().expect("text")).collect();
+            found.push(cells.join(","));
+        }
+        if page["has_more"] == false {
+            break;
+        }
+    }
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn the_parts_of_a_step_can_be_read() {
+    let demo = cafe();
+    let board = Board::start(&demo, true);
+    let why = |name: &str| {
+        let ended = cakrawala(&demo, &["why", name], "", false);
+        let shown = board.get(&format!("/api/steps/{name}/why")).json();
+        assert_eq!(shown["text"], ended.output.trim_end());
+    };
+    why("busiest");
+    assert_eq!(
+        board.get("/api/steps/busiest/log").json()["text"],
+        Value::Null
+    );
+    board.run(&json!({ "step": "busiest" }));
+    why("busiest");
+    why("daily");
+    let state = board.state();
+    assert_eq!(step(&state, "daily")["standing"]["is"], "would_run");
+
+    let code = board.get("/api/steps/busiest/code").json();
+    assert_eq!(code["file"], "nodes/busiest.py");
+    assert!(
+        code["text"]
+            .as_str()
+            .expect("text")
+            .contains("return 'Monday'")
+    );
+    let log = board.get("/api/steps/busiest/log").json();
+    assert_eq!(log["text"], "looked at 2 days\n");
+    let value = board.get("/api/steps/busiest/text?result=day").json();
+    assert_eq!(value["text"], "Monday");
+    assert_eq!(board.get("/api/steps/nobody/code").status, 404);
+    assert_eq!(
+        board.get("/api/steps/busiest/text?result=nothing").status,
+        404
+    );
+    // It has not run yet.
+    assert_eq!(board.get("/api/steps/daily/rows").status, 404);
+}
+
+/// A result can be written by a stranger, so it gets no rights at all.
+#[test]
+fn a_page_as_a_result_is_locked_in() {
+    let demo = cafe();
+    let board = Board::start(&demo, true);
+    board.run(&json!({ "step": "busiest" }));
+    let assert_locked = |reply: &common::board::Reply| {
+        assert_eq!(reply.status, 200, "{}", reply.text());
+        let policy = reply.header("content-security-policy").expect("a policy");
+        assert!(policy.starts_with("sandbox;"), "{policy}");
+        assert!(policy.contains("default-src 'none'"), "{policy}");
+        assert!(
+            !policy.contains("allow-") && !policy.contains("http"),
+            "{policy}"
+        );
+        assert_eq!(reply.header("x-content-type-options"), Some("nosniff"));
+        assert!(!reply.head.contains("access-control"));
+    };
+    let page = board.get("/api/steps/busiest/file?result=page");
+    assert_locked(&page);
+    assert_eq!(page.text(), "<script>steal()</script>");
+    let drawing = board.get("/api/steps/busiest/file?result=drawing");
+    assert_locked(&drawing);
+    assert_eq!(drawing.header("content-type"), Some("image/svg+xml"));
+
+    // A frame cannot send the key, so it gets an address that works once.
+    let ticket = board.post("/api/steps/busiest/page?result=page", &json!({}));
+    let path = ticket.json()["path"].as_str().expect("a path").to_owned();
+    assert!(!path.contains(&board.key));
+    let start = format!("GET {path}");
+    let elsewhere = board.raw(&start, &[("Host", "evil.example")], "");
+    assert_eq!(elsewhere.status, 403);
+    let shown = board.raw(&start, &[("Host", &board.host)], "");
+    assert_locked(&shown);
+    assert_eq!(
+        shown.header("content-type"),
+        Some("text/html; charset=utf-8")
+    );
+    assert_eq!(shown.text(), "<script>steal()</script>");
+    let again = board.raw(&start, &[("Host", &board.host)], "");
+    assert_eq!(again.status, 404);
+}
+
+#[test]
+fn mistakes_in_the_project_come_by_line() {
+    let demo = small();
+    let board = Board::start(&demo, false);
+    let good = std::fs::read_to_string(demo.folder.path().join("cakrawala.toml")).expect("read");
+    demo.write("cakrawala.toml", &good.replace("a.sql", "b.sql"));
+    let state = board.post("/api/look", &json!({})).json();
+    let check = cakrawala(&demo, &["check"], "", false);
+    let mistake = &state["mistakes"][0];
+    let line = format!(
+        "{}:{}: {}",
+        mistake["file"].as_str().expect("a file"),
+        mistake["line"],
+        mistake["message"].as_str().expect("a message")
+    );
+    assert!(check.errors.starts_with(&line), "{line}\n{}", check.errors);
+    assert_eq!(state["steps"], Value::Null);
+    let refused = board.post("/api/run", &json!({}));
+    assert_eq!(refused.json()["error"], "mistakes");
+
+    demo.write("cakrawala.toml", &good);
+    let state = board.post("/api/look", &json!({})).json();
+    assert_eq!(state["mistakes"], Value::Null);
+    assert_eq!(step(&state, "a")["standing"]["is"], "would_run");
+}
+
+#[test]
+fn a_failed_step_says_why_and_what_needs_it_is_skipped() {
+    let demo = only_sql(
+        "[nodes.bad]\ncode = \"bad.sql\"\nsave = true\n[nodes.next]\ncode = \"next.sql\"\ninputs = [\"bad\"]\n",
+        &[
+            (
+                "bad.sql",
+                "SELECT CAST('x' || range AS INTEGER) AS n FROM range(3)",
+            ),
+            ("next.sql", "SELECT n FROM bad"),
+        ],
+    );
+    let board = Board::start(&demo, false);
+    let state = board.run(&json!({}));
+    assert_eq!(state["last_run"]["is_good"], false);
+    let bad = &step(&state, "bad")["standing"];
+    assert_eq!(bad["is"], "failed");
+    let message = bad["message"].as_str().expect("a message");
+    assert!(message.contains("x0"), "{message}");
+    let next = &step(&state, "next")["standing"];
+    assert_eq!(
+        (&next["is"], &next["more"]),
+        (&json!("skipped"), &json!("needs bad"))
+    );
+}
+
+/// Its question comes before anything runs, and an old answer does not count for it.
+#[test]
+fn an_extreme_step_is_asked_about_first() {
+    let demo = Demo::new(
+        "[nodes.daily]\ncode = \"daily.sql\"\n\
+         [nodes.pairs]\ncode = \"pairs.sql\"\nsave = true\n\
+         [nodes.report]\ncode = \"report.sql\"\ninputs = [\"pairs\"]\n",
+        &[
+            ("daily.sql", "SELECT 1 AS day"),
+            ("pairs.sql", ENDLESS),
+            ("report.sql", "SELECT n + 1 AS n FROM pairs"),
+        ],
+    );
+    let board = Board::start(&demo, false);
+    let first = board.post("/api/run", &json!({})).json();
+    assert_eq!(first["started"], false);
+    let asks = &first["asks"];
+    assert_eq!(asks["steps"], json!(["pairs"]));
+    let text = asks["text"].as_str().expect("a text");
+    assert!(text.starts_with("pairs is extreme: "), "{text}");
+    assert!(text.contains("report needs it."), "{text}");
+    let state = board.state();
+    assert_eq!(state["asks"], *asks);
+    assert_eq!(step(&state, "daily")["standing"]["is"], "would_run");
+
+    let old = json!({ "heavy": { "id": "old", "allow": true } });
+    assert_eq!(board.post("/api/run", &old).json()["asks"], *asks);
+
+    // With a no, the rest runs, as in the terminal.
+    let state = board.run(&json!({ "heavy": { "id": asks["id"], "allow": false } }));
+    assert_eq!(state["asks"], Value::Null);
+    assert_eq!(step(&state, "daily")["standing"]["is"], "up_to_date");
+    let pairs = &step(&state, "pairs")["standing"];
+    assert_eq!(
+        (&pairs["is"], &pairs["more"]),
+        (&json!("not_run"), &json!("extreme, and you said no"))
+    );
+    assert_eq!(step(&state, "report")["standing"]["is"], "skipped");
+
+    // With a yes, it starts.
+    let asks = board.post("/api/run", &json!({ "step": "pairs" })).json()["asks"].clone();
+    let yes = json!({ "step": "pairs", "heavy": { "id": asks["id"], "allow": true } });
+    assert_eq!(
+        board.post("/api/run", &yes).json(),
+        json!({ "started": true })
+    );
+    board.until("running", |state| {
+        step(state, "pairs")["standing"]["is"] == "running"
+    });
+    assert_eq!(board.post("/api/stop", &json!({})).status, 200);
+    let state = board.until("stopped", |state| state["run"].is_null());
+    assert_eq!(state["last_run"]["was_stopped"], true);
+    assert_eq!(
+        step(&state, "pairs")["standing"]["more"],
+        "was stopped last time"
+    );
+}
+
+/// A program that goes on for ever, with another one that it started.
+fn endless_program() -> Demo {
+    let step = endless();
+    let nodes = format!("[nodes.a]\n{FREE}run = [{}]\ngives = \"txt\"\n", step.run);
+    Demo::new(&nodes, &[step.file])
+}
+
+fn start_endless(demo: &Demo) -> Board {
+    let board = Board::start(demo, true);
+    let started = board.post("/api/run", &json!({}));
+    assert_eq!(started.status, 200, "{}", started.text());
+    let beats = demo.folder.path().join("beats");
+    board.until("beating", |_| beats.exists());
+    board
+}
+
+#[test]
+fn a_second_run_is_refused_and_stop_ends_the_programs() {
+    let demo = endless_program();
+    let board = start_endless(&demo);
+    let state = board.state();
+    assert_eq!(state["run"]["has_started"], true);
+    assert_eq!(step(&state, "a")["standing"]["is"], "running");
+    let second = board.post("/api/run", &json!({}));
+    assert_eq!(
+        (second.status, &second.json()["error"]),
+        (409, &json!("busy"))
+    );
+
+    // A page that is closed stops nothing.
+    let mut changes = board.changes();
+    assert!(changes.next().is_some());
+    drop(changes);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(step(&board.state(), "a")["standing"]["is"], "running");
+
+    assert_eq!(board.post("/api/stop", &json!({})).status, 200);
+    let state = board.until("stopped", |state| state["run"].is_null());
+    assert_eq!(step(&state, "a")["standing"]["is"], "would_run");
+    assert_nothing_beats(&demo);
+    assert_eq!(board.post("/api/stop", &json!({})).status, 409);
+}
+
+/// The server itself works in that folder too, so this looks at what the program writes.
+fn assert_nothing_beats(demo: &Demo) {
+    let size = || {
+        demo.folder
+            .path()
+            .join("beats")
+            .metadata()
+            .map_or(0, |beats| beats.len())
+    };
+    let before = size();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(size(), before, "it still runs");
+}
+
+#[cfg(unix)]
+#[test]
+fn ending_the_program_leaves_nothing_behind() {
+    let demo = endless_program();
+    assert_eq!(start_endless(&demo).interrupt(), Some(0));
+    assert_no_process(demo.folder.path());
+
+    // Also if it cannot do anything itself any more.
+    std::fs::remove_file(demo.folder.path().join("beats")).expect("delete");
+    drop(start_endless(&demo));
+    assert_no_process(demo.folder.path());
+}
+
+/// A yes for what an agent wrote needs a terminal.
+#[test]
+fn a_branch_has_no_board() {
+    let demo = small();
+    for file in ["cakrawala.toml", "a.sql"] {
+        let text = std::fs::read_to_string(demo.folder.path().join(file)).expect("read");
+        demo.write(&format!(".cakrawala/branches/b/{file}"), &text);
+    }
+    let ended = cakrawala(
+        &demo,
+        &["board", "--no-open", ".cakrawala/branches/b"],
+        "",
+        false,
+    );
+    assert_eq!(ended.code, Some(1), "{}", ended.output);
+    assert!(
+        ended.errors.contains("a branch of an agent"),
+        "{}",
+        ended.errors
+    );
+}
+
+/// Nobody gets to see what a stranger's project points at before the yes.
+#[cfg(unix)]
+#[test]
+fn what_is_outside_or_hidden_stays_closed_before_the_yes() {
+    let outside = tempfile::tempdir().expect("folder");
+    std::fs::write(outside.path().join("own.csv"), "a\nsecret\n").expect("write");
+    let demo = Demo::new(
+        "[nodes.link]\ndata = \"link.csv\"\n[nodes.dot]\ndata = \".dot.csv\"\n\
+         [nodes.x]\ncode = \"x.sql\"\ninputs = [\"link\", \"dot\"]\n",
+        &[
+            (".dot.csv", "a\nsecret\n"),
+            ("x.sql", "SELECT * FROM link UNION ALL FROM dot"),
+        ],
+    );
+    let link = demo.folder.path().join("link.csv");
+    std::os::unix::fs::symlink(outside.path().join("own.csv"), link).expect("link");
+    let board = Board::start(&demo, false);
+    for name in ["link", "dot"] {
+        let reply = board.get(&format!("/api/steps/{name}/rows"));
+        assert_eq!(reply.status, 409, "{name}: {}", reply.text());
+    }
+    assert!(!board.state().to_string().contains("secret"));
+}
+
+/// The page can show each result as soon as it is there, and names only what is missing.
+#[test]
+fn while_others_run_the_finished_steps_are_there() {
+    let program = endless();
+    let nodes = format!(
+        "[nodes.first]\ncode = \"first.sql\"\nsave = true\n\
+         [nodes.slow]\n{FREE}run = [{}]\ngives = \"csv\"\n\
+         [nodes.last]\ncode = \"last.sql\"\ninputs = [\"first\", \"slow\"]\n",
+        program.run
+    );
+    let files = [
+        program.file,
+        ("first.sql", "SELECT 7 AS n"),
+        ("last.sql", "SELECT n FROM first, slow"),
+    ];
+    let demo = Demo::new(&nodes, &files);
+    let board = Board::start(&demo, true);
+    assert_eq!(board.post("/api/run", &json!({})).status, 200);
+    let state = board.until("there", |state| !step_looks(state, "first").is_empty());
+    assert_eq!(step(&state, "slow")["standing"]["is"], "running");
+    let first = step(&state, "first");
+    assert_eq!(first["results"][0]["is_there"], true);
+    assert_eq!(
+        first["looks"],
+        json!([{ "result": "output", "value": "7" }])
+    );
+    let rows = board.get("/api/steps/first/rows").json();
+    assert_eq!(rows["rows"], json!([["7"]]));
+    let last = &step(&state, "last")["standing"];
+    assert_eq!(
+        (&last["is"], &last["more"]),
+        (&json!("waiting"), &json!("slow"))
+    );
+}
+
+fn step_looks<'a>(state: &'a Value, name: &str) -> &'a [Value] {
+    step(state, name)["looks"]
+        .as_array()
+        .map_or(&[], Vec::as_slice)
+}
+
+#[test]
+fn every_field_is_always_there() {
+    let demo = cafe();
+    let board = Board::start(&demo, false);
+    let fields = |value: &Value| -> Vec<String> {
+        value
+            .as_object()
+            .expect("an object")
+            .keys()
+            .cloned()
+            .collect()
+    };
+    let state = board.state();
+    assert_eq!(fields(step(&state, "sales")), fields(step(&state, "daily")));
+    demo.write("nodes/daily.sql", "SELEC");
+    let broken = board.post("/api/look", &json!({})).json();
+    assert!(broken["mistakes"][0]["line"].is_number(), "{broken}");
+    assert_eq!(fields(&broken), fields(&state));
+}
