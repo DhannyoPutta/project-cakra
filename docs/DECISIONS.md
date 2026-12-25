@@ -681,3 +681,14 @@ Known limits:
 - Branches and proposals made by a version before this one have to be started again.
 - Fractions inside lists and structs have to be exactly the same, and a 0 differs from 0.00000000000000001. The order inside a `MAP` counts.
 - An example of what differs shows only the first 1,000 characters of a long text. The comparison itself reads all of it.
+
+### D30. Before its first run, a Python step gets a guess from its code (25 December 2026)
+
+- **The code is read, never started.** The guess says how the work grows with the rows of the inputs, and roughly how heavy it is. `preflight` marks it with the word `guess`, as it marks `learned`.
+- **If the code does not tell, it says "not known" and names the line.** A wrong guess that looks sure is worse than none.
+- **The first run replaces the weight with what was measured** (D26). The growth still comes from the code, because one run cannot show it. If the measured grade is another one, `run` says so once.
+- **A wallet does not trust a guess.** It counts what the step really does. Otherwise an agent could write code that looks light and is not.
+- **`run` asks before a step whose guess is extreme**, as it does for SQL (D25). Where nobody can answer, the step is left out unless `--allow` permits it.
+- **`preflight --all` has a column `in`**: `sql`, `python`, `program` or `database`. The short screen has none.
+- **Loading packages costs an agent data, like all other work.** It is free until the limit of a wallet becomes a hard one, which is the last part of step 2.5b.
+- **`ruff_python_parser` reads the code**, fixed to one version and used in one file only, because its makers call it an internal part of Ruff and may change it at any time. It is written in Rust, has the MIT licence, and adds about 1.8 MB. Python's own reader was not chosen, because Python may not be installed before the first run and `preflight` downloads nothing. `rustpython-parser` is no longer kept up to date, and `tree-sitter-python` brings C code.
