@@ -2298,33 +2298,15 @@ mod in_a_terminal {
 
     #[test]
     fn a_file_that_changed_while_the_question_was_open_stays() {
-        use std::time::Duration;
         let demo = demo();
         let mut client = agent(&demo, &[("nodes/by_zone.sql", OTHER)]);
         propose(&mut client);
-        let file = demo.folder.path().join("nodes/by_zone.sql");
         let mine = "SELECT zone FROM long_trips\n";
-        let changing = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_secs(2));
-            fs::write(file, mine).expect("write");
-        });
-        // The shell answers late, so that the file changes between question and answer.
-        let program = command(&demo, &["proposal", "faster"], false);
-        let mut shell = std::process::Command::new("bash");
-        shell
-            .arg("-c")
-            .arg("(sleep 4; echo y) | script -qec \"$0 proposal faster\" /dev/null >&2");
-        shell
-            .arg(program.get_program())
-            .current_dir(demo.folder.path());
-        for (name, value) in program.get_envs() {
-            match value {
-                Some(value) => shell.env(name, value),
-                None => shell.env_remove(name),
-            };
-        }
-        let (_, screen, _) = answering(&mut shell, &[]);
-        changing.join().expect("changed");
+        let mut command = command(&demo, &["proposal", "faster"], false);
+        let yes = [("Take it? [y/N]", "y\n")];
+        let mut change = |_| demo.write("nodes/by_zone.sql", mine);
+        let (_, screen, asked) = common::answering_with(&mut command, &yes, &mut change);
+        assert_eq!(asked, 1, "{screen}");
         assert!(screen.contains("nothing was changed"), "{screen}");
         assert_eq!(in_project(&demo, "nodes/by_zone.sql"), mine);
     }
