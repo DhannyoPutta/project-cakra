@@ -277,3 +277,110 @@ fn one_very_long_text_does_not_stop_the_weighing() {
     let weight = all[0].0.amount().weight() / 28_441e6;
     assert!((0.4..=2.5).contains(&weight), "{weight} times the work");
 }
+
+/// A stranger can write a short query that makes texts of any length. Weighing must not make
+/// them before anybody allowed that query, and it may not look light either.
+#[test]
+fn texts_that_grow_do_not_fill_the_memory() {
+    let folder = tempfile::tempdir().expect("folder");
+    let items = folder.path().join("items.parquet");
+    let items = items.to_string_lossy().into_owned();
+    let duckdb = duckdb::Connection::open_in_memory().expect("open");
+    let made = duckdb.execute_batch(&format!(
+        "COPY (SELECT i AS id, repeat('a', 20) AS x, repeat('[', 300) || i || repeat(']', 300) AS deep
+               FROM range(3000) _(i)) TO '{items}'"
+    ));
+    made.expect("a table");
+    let hex = |times: usize| format!("{}x{}", "hex(".repeat(times), ")".repeat(times));
+    let copies = "a".repeat(100);
+    let hex14 = format!("SELECT count(*) AS n FROM t WHERE {} LIKE '%b%'", hex(14));
+    let hex16 = format!("SELECT count(*) AS n FROM t WHERE {} LIKE '%b%'", hex(16));
+    let twice = format!(
+        "WITH y AS MATERIALIZED (SELECT id, replace(x, 'a', '{copies}') AS y FROM t)
+         SELECT count(*) AS n FROM y WHERE replace(y, 'a', '{copies}') LIKE '%b%'"
+    );
+    let date = format!(
+        "SELECT count(*) AS n FROM t WHERE strftime(DATE '2020-01-01' + id::INT, '{}') LIKE '%b%'",
+        "%c".repeat(3000)
+    );
+    // Each of the 300 lists again, with all that are in it.
+    let deep = "SELECT count(*) AS n FROM t WHERE json_extract(deep, '$..*')::VARCHAR LIKE '%b%'";
+    let queries = [&hex14[..], &hex16, &twice, &date, deep];
+    for (sql, (work, _)) in queries
+        .iter()
+        .zip(weighed(&queries, &[("t", Source::Parquet(items))]))
+    {
+        let is_light = work.amount().grade() < Grade::Heavy && work.open.is_none();
+        assert!(!is_light, "light: {sql:.80}");
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use nix::sys::resource::{UsageWho, getrusage};
+        // Of the largest process that this one waited for, in kB.
+        let children = getrusage(UsageWho::RUSAGE_CHILDREN).expect("usage");
+        let peak = children.max_rss() / 1000;
+        assert!(peak < 1_000, "{peak} MB");
+    }
+}
+
+/// The plan of DuckDB shows only the name. Taking it for the wrong one of two things made
+/// these look light.
+#[test]
+fn a_name_for_two_things_does_not_look_light() {
+    let (_folder, inputs) = tables();
+    let queries = [
+        "WITH ids AS (SELECT DISTINCT a FROM t), short AS (SELECT a % 10 AS a FROM ids)
+         SELECT x.a, y.a AS b FROM short x, short y",
+        "WITH u AS (SELECT a, count(*) AS n FROM t GROUP BY a), v AS (SELECT a % 3 AS a, n FROM u)
+         SELECT x.n, y.n AS m FROM v x JOIN v y ON x.a = y.a",
+        "WITH u AS (SELECT a, h FROM t QUALIFY row_number() OVER (PARTITION BY a ORDER BY h) = 1),
+              v AS (SELECT a % 3 AS a, h FROM u)
+         SELECT count(*) AS n FROM v x JOIN v y ON x.a = y.a AND x.h > y.h",
+        // It groups by the column, and not by what gets its name.
+        "WITH u AS (SELECT a % 10 AS a, count(*) AS n FROM t GROUP BY a)
+         SELECT count(*) AS m FROM u x, u y WHERE x.n + y.n < 0",
+        // The other way round: `k` is one of a few, and `h AS k` is not.
+        "WITH u AS MATERIALIZED (SELECT a // 400000 AS few, h FROM t),
+              v AS (SELECT few, h FROM u ORDER BY h LIMIT 1000000),
+              w AS (SELECT h AS few FROM v LIMIT 5)
+         SELECT count(*) AS n FROM v x JOIN v y ON x.few = y.few WHERE x.h NOT IN (SELECT few FROM w)",
+        "WITH u AS (SELECT DISTINCT a, h FROM t), v AS (SELECT * REPLACE (a % 10 AS a) FROM u)
+         SELECT count(*) AS n FROM v x JOIN v y ON x.a = y.a AND x.h > y.h",
+        "WITH u AS (SELECT DISTINCT a % 10 AS few, a FROM t), v(h, a) AS (SELECT a, few FROM u)
+         SELECT count(*) AS n FROM v x JOIN v y ON x.a = y.a AND x.h > y.h",
+        "WITH u AS (SELECT DISTINCT a, a AS h FROM t), v AS (SELECT COLUMNS(*) % 10 FROM u)
+         SELECT count(*) AS n FROM v x JOIN v y ON x.a = y.a AND x.h > y.h",
+        "WITH u AS (SELECT a % 7 AS a, h FROM t), v AS (SELECT a % 3 AS a, h FROM t)
+         SELECT count(*) AS n FROM u x JOIN v y ON x.a = y.a AND x.h > y.h",
+    ];
+    let mut wrong = String::new();
+    for (sql, (work, _)) in queries.iter().zip(weighed(&queries, &inputs)) {
+        let grade = work.amount().grade();
+        if grade < Grade::Heavy && work.open.is_none() {
+            writeln!(wrong, "{grade:?}: {sql}").expect("text");
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong}");
+}
+
+/// Each step gets 10 seconds in all, and not only for the plan. The same few texts are in
+/// every column here, and each was looked up again and again.
+#[test]
+fn a_query_over_many_columns_is_weighed_in_time() {
+    let folder = tempfile::tempdir().expect("folder");
+    let wide = folder.path().join("wide.parquet");
+    let wide = wide.to_string_lossy().into_owned();
+    let columns = |each: &dyn Fn(usize) -> String| Vec::from_iter((0..150).map(each)).join(", ");
+    let duckdb = duckdb::Connection::open_in_memory().expect("open");
+    let made = duckdb.execute_batch(&format!(
+        "COPY (SELECT {}, {} FROM range(20000) _(i)) TO '{wide}'",
+        columns(&|n| format!("(hash(i, {n}) % 1000)::INT AS i{n}")),
+        columns(&|n| format!("'t' || hash(i, {n}) % {} AS s{n}", 50 + 50 * n)),
+    ));
+    made.expect("a table");
+    let sql = format!(
+        "SELECT {} FROM t",
+        columns(&|n| format!("coalesce(nullif(replace(s{n}, 't', ''), ''), 'none') AS s{n}"))
+    );
+    weighed(&[&sql], &[("t", Source::Parquet(wide))]);
+}
