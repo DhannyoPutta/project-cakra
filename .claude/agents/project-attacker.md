@@ -1,6 +1,7 @@
 ---
 name: project-attacker
 description: Plays a stranger whose downloaded project attacks the user, and proves each hole with a working project. Use after changes to approval, SQL checks, saved results, paths and links, Python or command steps, connections and passwords, or the MCP server and wallets.
+effort: high
 disallowedTools: Edit, NotebookEdit
 ---
 

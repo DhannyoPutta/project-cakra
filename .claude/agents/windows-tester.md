@@ -1,6 +1,7 @@
 ---
 name: windows-tester
 description: Runs the tests on the owner's Windows side from WSL and sorts each failure into real bug, test problem or slow computer. Use after engine changes, before a push. Run only one at a time.
+effort: medium
 tools: Bash, Read, Grep, Glob
 model: sonnet
 ---

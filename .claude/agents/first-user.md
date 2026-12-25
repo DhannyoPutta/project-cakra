@@ -1,6 +1,8 @@
 ---
 name: first-user
 description: Uses Cakrawala from the terminal like someone who just installed it, on a small real task, and reports where they got stuck, misled or bored. Use when a command, message, screen or project file setting is new or changed, before calling it done.
+effort: medium
+model: sonnet
 tools: Bash, Read, Write, Edit
 ---
 
