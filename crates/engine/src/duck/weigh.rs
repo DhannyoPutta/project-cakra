@@ -43,8 +43,7 @@ pub(super) fn planners(threads: usize) -> Result<Vec<Connection>, Failure> {
     Ok(planners)
 }
 
-/// What one step does, and what comes out. Tells `plans` when DuckDB starts and stops
-/// making plans.
+/// What one step does, and what comes out.
 pub(super) fn one(
     duckdb: &Connection,
     looker: &Connection,
@@ -52,7 +51,6 @@ pub(super) fn one(
     index: usize,
     inputs: Vec<Known>,
     learned: &Learned,
-    plans: &dyn Fn(bool),
 ) -> Result<(Weighed, Table), Failure> {
     let mut tables = inputs.into_iter().collect::<Result<Vec<_>, _>>()?;
     let empty = format!("\"empty {index}\"");
@@ -84,10 +82,8 @@ pub(super) fn one(
     }
     duckdb.execute_batch(&text)?;
 
-    plans(true);
     let empty = plan_of(duckdb, &empty, &step.sql);
     let stand = empty.and_then(|empty| Ok((empty, plan_of(duckdb, &stand, &step.sql)?)));
-    plans(false);
     let ((_, empty), (columns, stand)) = stand?;
     let there = step.inputs.iter().zip(&tables).map(|(input, table)| {
         let names = table
