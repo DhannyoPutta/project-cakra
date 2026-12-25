@@ -294,3 +294,36 @@ fn the_advice_keeps_what_you_typed() {
     let advice = format!("{start} --allow extreme --limit memory=4GB --limit time=1min\n");
     assert!(errors.contains(&advice), "{errors}");
 }
+
+/// The step inside is read five times, and its work is done as often. Each time alone is less
+/// than what the user is asked about.
+#[test]
+fn a_query_that_repeats_a_step_inside_it_counts_all_of_that() {
+    let read = "SELECT max(h) AS h FROM big";
+    let demo = Demo::new(
+        &format!(
+            "[nodes.n]\n{FREE}run = [\"hostname\"]\ngives = \"csv\"\n\
+             [nodes.big]\ncode = \"big.sql\"\ninputs = [\"n\"]\n\
+             [nodes.once]\ncode = \"once.sql\"\ninputs = [\"big\"]\n\
+             [nodes.often]\ncode = \"often.sql\"\ninputs = [\"big\"]\n"
+        ),
+        &[
+            (
+                "big.sql",
+                "SELECT max(hash(a.range, b.range, c.n)) AS h
+                 FROM range(10000) a, range(3000) b, (SELECT count(*) AS n FROM n) c",
+            ),
+            ("once.sql", read),
+            ("often.sql", &[read; 5].join(" UNION ALL ")),
+        ],
+    );
+    demo.set("ask_from = \"medium\"\n");
+    let ended = cakrawala(&demo, &["run"], "", true);
+    let states = lines(&ended.errors);
+    assert!(states["once"].starts_with("done"), "{}", ended.errors);
+    assert_eq!(
+        states["often"], "not run medium, which nobody knew before",
+        "{}",
+        ended.errors
+    );
+}
