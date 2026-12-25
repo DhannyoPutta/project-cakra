@@ -570,6 +570,8 @@ Known limits:
 - **A wallet holds an amount of data and of time.** Only the user fills it, in a terminal. The data of a run is taken before it starts, and its time while it runs. If nobody can say before how much a step needs, such as a new program or a recursive query, it pays on the way for what it does. When nothing is left, the whole run is stopped. Nothing comes back, also after a crash. Asking takes time too, so asking for ever comes to an end. A wallet ends after 24 hours.
 - **A run with such a step sets something aside first.** Between two looks at it, the step goes on, so what it can do in that time is taken before it starts: a quarter of what is left or less, but enough for one processor. If there is no room for that, the run does not start. The step gets only as many processors as that pays for, until the run ends. What was not needed comes back when the run ends, but not after a crash. This is so for every program, also for one whose weight was learned, because it can do more this time. So with little left, a program that uses all processors is slower than before. (24 December 2026)
 - **What Cakrawala does for a program is in its price too**: writing out the tables that it gets.
+- **A query pays for what it really does.** Its weight is an estimate, and that is its price at the start. What it does beyond that is given, once for a wallet and up to a tenth of its data, for all runs together. After that it pays on the way, like a program. So a query can cost more than `preflight` said, and the promise is: all work together is worth at most the wallet and a tenth. The first version gave the free part again with every run, see the second ten tries below. (Agreed 25 December 2026)
+- **What starting takes is not counted as data**, because nobody can use it for work of their own: about 0.35 seconds for a run, with 0.06 for each DuckDB. The time in the wallet holds it.
 - Wallets are kept in the user's own folder, next to the approvals.
 - **The server is `cakrawala mcp`** and speaks the Model Context Protocol. It can look, start a branch, write files there, weigh it, run it, show rows and propose it. Nothing in it can fill a wallet, say yes or change the project, and a test holds its code to that.
 - **An agent sees up to 20 rows at a time**, or none with `--no-rows`. Hidden files such as `.env` stay closed to it, and so does what a program prints that reads one. The rows of that program's result are shown, because a project that gets its data with a key would otherwise be closed to agents.
@@ -578,18 +580,23 @@ Known limits:
 
 Known limits:
 
-- The data of a query is an estimate, and its price is that estimate. Of 33 ordinary queries, nearly all took up to six times as long as their weight says. So the queries of a run keep their price up to six times their weight together, and a little for starting DuckDB. What goes beyond that pays on the way. What a run did beyond that without paying is taken at its end, but at most a tenth of the wallet. 200 MB for the run, 200 MB for each query and six times the weight are never taken, because small queries need that to start on a busy computer. This begins again with every run, so a query with a wrong weight can do several times what it pays, see the second ten tries below. Only the time in the wallet holds that.
+- Weights of small queries are too low, because beginning takes work too. When the tenth is used up, on the computer of the owner in a wallet of 1 GB, counting the rows of a CSV file of 2 MB weighs 30 MB and pays about 140 MB, a simple join weighs 62 MB and pays about 360 MB, and sorting all rows pays about 450 MB. In a large wallet, nobody notices this.
+- `preflight` takes only time from the wallet, no data.
+- A wallet that was filled by a version before this one has to be filled again.
+- With little left, only as many queries run at once as there are processors paid for, often one. A step that reads a database uses up its time limit while it waits for that.
+- The price of a run is taken for all of its steps at the start. If one step uses up the wallet, the others do not run, and their part does not come back.
+- Loading packages is free for a Python step, up to 20 seconds of processor time in each run. What the user's file does at its top counts as loading, and the step can also write its own note about it. So an agent can do work for nothing there, in a project that has Python packages. Only the time in the wallet holds that.
 - Saving text that looks random, such as a column made with `md5` or `sha256`, takes 12 to 23 times as long as it weighs. Such a query pays on the way too, and `preflight` does not say so.
 - In a wallet of 1 GB, about 330 MB are set aside, so programs are stopped at about 0.7 GB, and the rest is of use only to queries.
 - With a wallet, only as many programs run at the same time as there are processors, in all steps together. More were tried, and then looking came too late: 100 programs did up to 9.6 GB of work for 1 GB. A program that waits for its turn uses up the time limit of its step and the time in the wallet. So programs that mostly wait, such as downloads, take longer than without a wallet.
 - That number is for one run. A server for agents runs at most two at once, and two held in all tries. Six runs at once from one wallet, which needs three servers, went over: up to 7.8 GB of 4 GB.
 - Linux itself counts how long a program works, with everything that it starts. Some computers and most containers do not allow that (`/proc/sys/kernel/perf_event_paranoid` above 2). Then looking has to do, and a program that hides its processes from the system can do work in many short ones that nobody counts. Outside the sandbox, where the user is asked first, such a process can also be a long one, and a program can always ask a service of the computer, such as Docker, to work for it. On macOS the work of a process whose parent has gone is not counted.
 - With a wallet on Linux, processes that a program left alone become its children again. A program that waits for all of its children waits for those too. What a step leaves behind is ended with it, also outside the sandbox.
-- A program is looked at about every 30 ms, and up to 200 ms on a busy computer. 250 ms are set aside. If a look takes longer than that, or in a wallet of less than about 1.5 GB, a step can go a little over. macOS cannot give a program fewer processors, so there it can be more.
+- A program is looked at about every 30 ms, and up to 200 ms on a busy computer. 250 ms are set aside. If a look takes longer than that, or in a wallet of less than about 1.5 GB, a step can go a little over. macOS cannot give a program fewer processors, so there it can be more. When all processors were busy with something else, 100 programs at once did up to 1.7 GB of work for 1 GB.
 - A program that needs a little more than last time can be stopped near the end of a wallet, although it would have been enough.
 - While one run has something set aside, another can be refused although `preflight` said just before that it fits.
 - With `for_each`, putting the tables of all files together is in no price. It pays on the way.
-- What the system does to clear the memory of a query that was ended is not counted.
+- Clearing the memory of a query that was ended takes about 0.15 seconds for each GB. That is counted, and each run sets it aside while the query goes on. Two runs do not know this of each other, so two queries with many GB of memory can go over together. On Windows the size of the memory is not looked at, so one alone can go over there.
 - Queries that share one DuckDB cannot be told apart, so they pay together. What a database server does for a query is not counted.
 - An agent that starts 1,000 new runs pushes the oldest ones out of the list. Runs that were refused go first.
 - With `--no-rows`, an agent still sees names of columns, numbers of rows, weights, times and the text of code files.
@@ -612,6 +619,17 @@ Known limits:
 - Programs, and queries that nobody could weigh, paid for what they did: 0.7 GB for 0.7 GB.
 - Queries with a wrong weight did not. A join in which every row has the same key weighs 62 MB. It is stopped only after about 1.2 seconds of processor time, worth 2.4 GB, and pays 0.5 GB or less. The free part, which is there because ordinary queries take up to six times their weight, begins again with every run. Eight such runs did work worth about 8.7 GB for 1 GB.
 - The kit for the tries should have counted the processor time itself, but wrote nothing, in the first ten too.
+
+**What was repaired after that** (25 December 2026). The recorded tries were repeated with both programs, and the processor time of every process that runs a step was counted from outside, without starting DuckDB. The target for the next ten tries was agreed before they run: work worth at most 1.1 GB for 1 GB, counted in this way and not read from the wallet.
+
+| 1 GB paid for | before | now |
+|---|---|---|
+| the eight tries that can be repeated | 2.4 to 8.1 GB | 1.02 to 1.06 GB |
+| ten queries that read the same heavy step | 21 to 23 GB | 1.03 to 1.06 GB |
+| twelve queries with a wrong weight at once | 8.6 to 8.8 GB | 0.35 to 0.37 GB |
+| six of those and a program | 3.0 to 3.3 GB | 0.49 to 0.51 GB |
+
+The second row was found by a review: a step inside several queries was paid once, and each of them did its work again. The tries with an agent still have to be repeated.
 
 ### D28. On Linux, a step sees only what it declares (24 December 2026)
 
