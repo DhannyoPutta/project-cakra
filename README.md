@@ -126,6 +126,8 @@ Cards can be moved. Where you put them is kept in `layout/` in the project, and 
 
 Several projects can be open in one window, each as a tab. While the board is open, type `cakrawala board FOLDER` in another terminal to add one. The + has the projects that you opened before. Closing one of these tabs stops nothing: what runs goes on, and the + opens it again.
 
+With `cakrawala board --terminal`, the panel also has a terminal for each project: your own shell, in its folder. It is off otherwise, because it can do everything that you can, and so could anyone who gets the address of the board. F6 leaves it with the keyboard.
+
 The board listens on this computer only, and its address has a secret key that is new each time. Closing the window stops nothing either. To end the board, press Ctrl-C in the terminal.
 
 ## Work with an AI agent

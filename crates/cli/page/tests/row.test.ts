@@ -8,6 +8,7 @@ const row = (tabs: number[], at: number, times: number): Row => ({
   tabs: tabs.map((at) => ({ at, name: `p${at}`, folder: `/p${at}`, is: null })),
   wanted: { at, times },
   panel: { side: "bottom", is_hidden: false, height: 280, width: 420 },
+  has_terminal: false,
 });
 
 test("the page starts where it was, or at the project that was opened last", () => {

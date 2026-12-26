@@ -76,6 +76,30 @@ export const theme = {
     roundButton: "6px",
     roundTag: "3px",
   },
+  // What programs in the terminal call by these names. Those with a meaning look the same as
+  // on the cards.
+  terminal: {
+    background: "#181818",
+    foreground: "#d2d2d2",
+    cursor: "#d2d2d2",
+    selectionBackground: "#3987e566",
+    black: "#262626",
+    red: "#e5554f",
+    green: "#4fae62",
+    yellow: "#e0b93f",
+    blue: "#5b9dec",
+    magenta: "#b98ae0",
+    cyan: "#55b8b8",
+    white: "#d2d2d2",
+    brightBlack: "#8a8a8a",
+    brightRed: "#f07a75",
+    brightGreen: "#72c783",
+    brightYellow: "#eccb66",
+    brightBlue: "#82b5f2",
+    brightMagenta: "#cda8eb",
+    brightCyan: "#7dd0d0",
+    brightWhite: "#ffffff",
+  },
   // In the middle of a wire, pointing where the data goes.
   arrow: { length: 6, width: 10 },
   // Drawn in a square of 14, only with relative (small) letters, because a card puts the

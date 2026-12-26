@@ -7,11 +7,14 @@ import { memo, useId, useRef, useState, type Pressed, type ReactNode } from "../
 import { useServer } from "../at.ts";
 import { count, gradeOf, type Step } from "../state.ts";
 import { Tag } from "../Tag.tsx";
+import { TerminalBody, type Terminal } from "../terminal/Terminal.tsx";
 import type { Bar } from "./Dock.tsx";
 import { Results } from "./Results.tsx";
 
 const TABS = ["Result", "Code", "Output", "Why"] as const;
-type Tab = (typeof TABS)[number];
+type OfStep = (typeof TABS)[number];
+/** The last one belongs to the project and not to the step. */
+type Tab = OfStep | "Terminal";
 
 /** A step, and how often the project was looked at when it was like this. */
 export type Seen = Step & { times: number };
@@ -19,12 +22,19 @@ export type Seen = Step & { times: number };
 /** Runs the step that is open. Nothing if there is nothing to run. */
 export type RunThis = { words: string; isOff: boolean; start: () => void } | null;
 
-export function Panel({ step, runThis, bar }: { step: Seen; runThis: RunThis; bar: Bar }) {
+type Props = { step: Seen; runThis: RunThis; bar: Bar; terminal: Terminal };
+
+export function Panel({ step, runThis, bar, terminal }: Props) {
   const isData = step.kind === "data";
-  const tabs: readonly Tab[] = isData ? ["Result"] : TABS;
+  const tabs: readonly Tab[] = [...(isData ? ["Result" as const] : TABS), "Terminal"];
   // If it failed, the reason is what one looks for.
-  const [picked, setTab] = useState<Tab | null>(null);
-  const tab = picked ?? (step.standing.is === "failed" ? "Output" : "Result");
+  const [picked, pick] = useState<OfStep | null>(null);
+  const ofStep = picked ?? (step.standing.is === "failed" ? "Output" : "Result");
+  const tab: Tab = terminal.isOpen ? "Terminal" : ofStep;
+  const setTab = (tab: Tab) => {
+    terminal.setOpen(tab === "Terminal");
+    if (tab !== "Terminal") pick(tab);
+  };
   const id = useId();
   const list = useRef<HTMLDivElement>(null);
   const goOn = (event: Pressed) => {
@@ -32,8 +42,10 @@ export function Panel({ step, runThis, bar }: { step: Seen; runThis: RunThis; ba
     if (by === undefined) return;
     const next = (tabs.indexOf(tab) + by + tabs.length) % tabs.length;
     setTab(tabs[next]!);
-    list.current!.querySelectorAll<HTMLElement>("[role=tab]")[next]!.focus();
+    focusOn(next);
   };
+  const focusOn = (tab: number) =>
+    list.current!.querySelectorAll<HTMLElement>("[role=tab]")[tab]!.focus();
   return (
     <section className="panel step" aria-label={step.name}>
       <header onPointerDown={bar.onPointerDown} onClick={bar.onClick}>
@@ -43,6 +55,7 @@ export function Panel({ step, runThis, bar }: { step: Seen; runThis: RunThis; ba
             {tabs.map((name) => (
               <button
                 key={name}
+                className={name === "Terminal" ? "apart" : undefined}
                 type="button"
                 role="tab"
                 id={`${id}-${name}`}
@@ -63,14 +76,17 @@ export function Panel({ step, runThis, bar }: { step: Seen; runThis: RunThis; ba
       </header>
       {!bar.isHidden && (
         <div
-          className="body"
+          key={tab === "Terminal" ? "terminal" : "step"}
+          className={tab === "Terminal" ? "body terminal" : "body"}
           role="tabpanel"
           id={`${id}-body`}
           aria-labelledby={`${id}-${tab}`}
           // So that the arrow keys can scroll it.
-          tabIndex={0}
+          tabIndex={tab === "Terminal" ? -1 : 0}
         >
-          <Body tab={tab} step={step} runThis={runThis} />
+          {tab === "Terminal"
+            ? <TerminalBody terminal={terminal} onLeave={() => focusOn(tabs.length - 1)} />
+            : <Body tab={tab} step={step} runThis={runThis} />}
         </div>
       )}
     </section>
@@ -78,7 +94,7 @@ export function Panel({ step, runThis, bar }: { step: Seen; runThis: RunThis; ba
 }
 
 /** Not again for every size that the panel has while its edge is dragged. */
-const Body = memo(function Body({ tab, step, runThis }: { tab: Tab; step: Seen; runThis: RunThis }) {
+const Body = memo(function Body({ tab, step, runThis }: { tab: OfStep; step: Seen; runThis: RunThis }) {
   switch (tab) {
     case "Result":
       return <Results step={step} runThis={runThis} />;

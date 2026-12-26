@@ -19,6 +19,8 @@ export type Row = {
   wanted: { at: number; times: number };
   /** Where the user left the panel. */
   panel: Place;
+  /** Whether the board was started with terminals. */
+  has_terminal: boolean;
 };
 
 const has = ({ tabs }: Row, at: number | null) => tabs.some((tab) => tab.at === at);

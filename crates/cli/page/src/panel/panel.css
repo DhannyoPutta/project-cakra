@@ -94,6 +94,21 @@
   cursor: pointer;
 }
 
+/* It is about the whole project. */
+.tabs .apart {
+  position: relative;
+  margin-left: 17px;
+}
+
+.tabs .apart::before {
+  content: "";
+  position: absolute;
+  top: 11px;
+  bottom: 11px;
+  left: -17px;
+  border-left: var(--shapes-line) solid var(--colours-edge);
+}
+
 .tabs button[aria-selected="true"] {
   border-color: var(--colours-main);
   color: var(--colours-text);

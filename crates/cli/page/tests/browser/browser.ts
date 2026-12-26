@@ -129,9 +129,11 @@ async function chrome(): Promise<Browser> {
     async key(name, shift = false) {
       const codes: Record<string, number> = {
         Tab: 9, Enter: 13, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40,
-        Shift: 16,
+        Shift: 16, F6: 117,
       };
-      const windowsVirtualKeyCode = codes[name] ?? name.toUpperCase().charCodeAt(0);
+      // The numbers of other signs are those of keys such as the arrows.
+      const isPlain = /^[\p{L}\d ]$/u.test(name);
+      const windowsVirtualKeyCode = codes[name] ?? (isPlain ? name.toUpperCase().charCodeAt(0) : 190);
       const text = name === "Enter" ? "\r" : name.length === 1 ? name : undefined;
       const event = { key: name, windowsVirtualKeyCode, modifiers: shift ? 8 : 0 };
       const type = text === undefined ? "rawKeyDown" : "keyDown";
@@ -160,6 +162,7 @@ async function firefox(program: string): Promise<Browser> {
     return line.ask("input.performActions", { context, actions: [source] });
   };
   const keys: Record<string, string> = {
+    F6: "\uE036",
     Tab: "\uE004", Enter: "\uE007", Escape: "\uE00C", ArrowLeft: "\uE012", ArrowUp: "\uE013",
     ArrowRight: "\uE014", ArrowDown: "\uE015", Shift: "\uE008",
   };

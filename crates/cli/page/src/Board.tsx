@@ -17,6 +17,7 @@ import { cardOf, firstOf, runWords, wiresOf, withElsewhere, withRun, type State,
 import { Summary } from "./Summary.tsx";
 import { tabOf, type Row } from "./tabs/row.ts";
 import { bodyId, tabId, TabRow } from "./tabs/TabRow.tsx";
+import { useTerminal } from "./terminal/Terminal.tsx";
 
 /** Where a new load of the page begins. Only this window of the browser knows it. */
 const LAST = "at";
@@ -93,7 +94,7 @@ function Tabs({ row, at, states, onChoose }: TabsProps) {
           data-first={index === 0 || undefined}
         >
           {states.has(tab.at)
-            ? <Project at={tab.at} state={states.get(tab.at)!} dock={dock} />
+            ? <Project at={tab.at} state={states.get(tab.at)!} dock={dock} hasTerminal={row.has_terminal} />
             : <p className="panel soft">Looking at the project…</p>}
         </div>
       ))}
@@ -104,16 +105,18 @@ function Tabs({ row, at, states, onChoose }: TabsProps) {
   );
 }
 
-function Project({ at, state, dock }: { at: number; state: State; dock: Docked }) {
+type ProjectProps = { at: number; state: State; dock: Docked; hasTerminal: boolean };
+
+function Project({ at, ...rest }: ProjectProps) {
   const server = useMemo(() => serverAt(at), [at]);
   return (
     <Here value={server}>
-      <Whole state={state} dock={dock} />
+      <Whole {...rest} />
     </Here>
   );
 }
 
-function Whole({ state, dock }: { state: State; dock: Docked }) {
+function Whole({ state, dock, hasTerminal }: Omit<ProjectProps, "at">) {
   const runs = useRuns(state);
   // Whoever saves half a sentence in an editor should not lose the board for that moment.
   const good = useRef<State | null>(null);
@@ -126,7 +129,14 @@ function Whole({ state, dock }: { state: State; dock: Docked }) {
       </Summary>
       {state.mistakes && <Mistakes state={state} hasCards={shown !== null} />}
       {shown && (
-        <Flow state={shown} steps={shown.steps!} runs={runs} isOld={state.steps === null} dock={dock} />
+        <Flow
+          state={shown}
+          steps={shown.steps!}
+          runs={runs}
+          isOld={state.steps === null}
+          dock={dock}
+          hasTerminal={hasTerminal}
+        />
       )}
     </>
   );
@@ -155,9 +165,10 @@ type FlowProps = {
   /** Whether the project has mistakes since then. */
   isOld: boolean;
   dock: Docked;
+  hasTerminal: boolean;
 };
 
-function Flow({ state, steps, runs, isOld, dock }: FlowProps) {
+function Flow({ state, steps, runs, isOld, dock, hasTerminal }: FlowProps) {
   const byName = useMemo(() => new Map(steps.map((step) => [step.name, step])), [steps]);
   const pictures = usePictures(steps);
   const same = useSame();
@@ -176,6 +187,8 @@ function Flow({ state, steps, runs, isOld, dock }: FlowProps) {
   const runThis = words === null
     ? null
     : { words, isOff: runs.isSending, start: () => runs.start({ step: step!.name }) };
+  // Here and not in the panel, which is a new one for each card.
+  const terminal = useTerminal(hasTerminal);
   const seen = step && { ...step, times: state.looks };
   return (
     <>
@@ -202,6 +215,7 @@ function Flow({ state, steps, runs, isOld, dock }: FlowProps) {
               onChoose={(name) => {
                 // Going somewhere else is no answer, so nothing runs.
                 if (runs.open) runs.close();
+                terminal.setOpen(false);
                 choose(name);
               }}
             />
@@ -211,7 +225,7 @@ function Flow({ state, steps, runs, isOld, dock }: FlowProps) {
           runs.open ? (
             <Question open={runs.open} runs={runs} />
           ) : (
-            seen && <Panel key={seen.name} step={seen} runThis={runThis} bar={bar} />
+            seen && <Panel key={seen.name} step={seen} runThis={runThis} bar={bar} terminal={terminal} />
           )
         }
       />

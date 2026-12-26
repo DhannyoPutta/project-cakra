@@ -1,0 +1,19 @@
+.step > div.body.terminal {
+  display: flex;
+  flex-direction: column;
+  padding: 10px 4px 4px 14px;
+  overflow: hidden;
+}
+
+.terminal .off {
+  max-width: 64ch;
+}
+
+.room-of-screen {
+  flex: 1;
+  min-height: 0;
+}
+
+.screen {
+  height: 100%;
+}

@@ -1,5 +1,5 @@
 //! A shell on Windows. Rust cannot start a program in a console without a window, so this
-//! asks Windows directly. It is the only part of the board with `unsafe` in it (D37).
+//! asks Windows directly. It is the only part of the board with `unsafe` in it (D38).
 
 #![expect(unsafe_code, reason = "Rust has no way to ask Windows for this")]
 

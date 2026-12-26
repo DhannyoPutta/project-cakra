@@ -143,8 +143,9 @@ impl Terminal {
         }
     }
 
-    /// Starts a shell, if none is there. If there is one, it only gets this size.
-    pub fn open(self: &Arc<Self>, size: Size) -> Result<(), No> {
+    /// Starts a shell, if none is there, and says whether it did. If there is one, it only gets
+    /// this size.
+    pub fn open(self: &Arc<Self>, size: Size) -> Result<bool, No> {
         let size = size.checked()?;
         let folder = self.folder.as_ref().ok_or_else(off)?;
         let mut now = lock(&self.now);
@@ -152,7 +153,7 @@ impl Terminal {
             return Err(conflict("over", "the board is about to end"));
         }
         if let Some(shell) = now.shell.as_ref().filter(|shell| shell.is_alive()) {
-            return shell.resize(size);
+            return shell.resize(size).map(|()| false);
         }
         let started = system::start(folder, size);
         let (screen, output, input) = started.map_err(|error| {
@@ -191,7 +192,7 @@ impl Terminal {
             terminal.news.send_replace(());
         });
         self.news.send_replace(());
-        Ok(())
+        Ok(true)
     }
 
     fn read(&self, shell: &Shell, mut output: impl Read) {
@@ -361,7 +362,7 @@ mod tests {
             rows: 24,
         };
         for no in [
-            terminal.open(size),
+            terminal.open(size).map(drop),
             terminal.type_in("x"),
             terminal.resize(size),
             terminal.listen().map(drop),

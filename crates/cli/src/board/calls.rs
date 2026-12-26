@@ -382,9 +382,8 @@ async fn light(here: Here, given: Result<Json<Light>, JsonRejection>) -> Answer 
 /// Starts the shell of the project, or goes on with the one that is there.
 async fn open_terminal(here: Here, given: Result<Json<Size>, JsonRejection>) -> Answer {
     let size = body(given)?;
-    here.work(move |session| session.terminal.open(size))
-        .await?;
-    Ok(Json(json!({ "open": true })))
+    let open = move |session: &Arc<Session>| session.terminal.open(size);
+    Ok(Json(json!({ "is_new": here.work(open).await? })))
 }
 
 #[derive(Deserialize)]

@@ -7,7 +7,9 @@ import { join } from "node:path";
 import { defineConfig, type Plugin } from "vite";
 
 /** What is packed into the page. Its licence asks that this text goes along with it. */
-const PACKED = ["react", "react-dom", "scheduler"];
+const PACKED = [
+  "react", "react-dom", "scheduler", "@xterm/xterm", "@xterm/addon-fit", "@xterm/addon-webgl",
+];
 
 function licences(): string {
   const byText = new Map<string, string[]>();

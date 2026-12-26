@@ -127,12 +127,14 @@ export type Served = {
   close: () => void;
 };
 
-/** `runsLight` is whether light SQL runs by itself, as it does for a new user. */
+/** `runsLight` is whether light SQL runs by itself, as it does for a new user. BOARD_TERMINAL
+ * can name a board with a terminal that is served already. */
 export async function serveProject(
   name: keyof typeof PROJECTS,
   runsLight = false,
+  hasTerminal = false,
 ): Promise<Served> {
-  const served = process.env[`BOARD_${name}`];
+  const served = process.env[hasTerminal ? "BOARD_TERMINAL" : `BOARD_${name}`];
   if (served) return { address: served, folder: null, change: null, runInTerminal: null, openAlso: null, close: () => {} };
   const files = { ...PROJECTS[name] };
   const root = join(import.meta.dirname, "../../../../..");
@@ -145,8 +147,11 @@ export async function serveProject(
   if (!runsLight) writeFileSync(manifest, "[project");
 
   const words = ["run", "-q", "-p", "cakrawala", "--", "board", "--no-open", folder];
-  const env = { ...process.env, CAKRAWALA_HOME: join(place, "home") };
-  const program = spawn("cargo", words, { cwd: root, env });
+  const env: Record<string, string | undefined> = { ...process.env, CAKRAWALA_HOME: join(place, "home") };
+  // A shell without settings of whoever runs the tests.
+  if (hasTerminal) env["SHELL"] = "/bin/sh";
+  const extra = hasTerminal ? ["--terminal"] : [];
+  const program = spawn("cargo", [...words, ...extra], { cwd: root, env });
   let said = "";
   let isOver = false;
   program.stdout!.on("data", (part) => (said += String(part)));

@@ -5,6 +5,7 @@ import { cleanPage } from "./clean.ts";
 import type { Place } from "./panel/dock.ts";
 import type { RunNow, State } from "./state.ts";
 import type { Row } from "./tabs/row.ts";
+import type { Said, Size, Spot } from "./terminal/shell.ts";
 
 const key = new URLSearchParams(location.hash.slice(1)).get("key") ?? "";
 
@@ -65,6 +66,10 @@ export type Server = {
   fetchFile(step: string, result: string, signal: AbortSignal): Promise<Blob>;
   /** An address that shows a page once, in a frame without any rights. */
   openPage(step: string, result: string, signal: AbortSignal): Promise<string>;
+  /** Starts the shell of the project, or goes on with the one that is there. */
+  openShell(size: Size): Promise<{ is_new: boolean }>;
+  /** What the shell says from there on, until the signal. */
+  hearShell(from: Spot | null, signal: AbortSignal): AsyncGenerator<Said>;
 };
 
 /** What can be asked about the project of one tab. */
@@ -85,6 +90,12 @@ export function serverAt(at: number): Server {
       const headers = { "Content-Type": "text/plain; charset=utf-8" };
       const answer = await ask("/api/page", { method: "POST", headers, body: cleanPage(page), signal });
       return (await answer.json()).path;
+    },
+    openShell: (size) => post(`${start}/terminal`, size),
+    hearShell: async function* (from, signal) {
+      const query = from ? `?shell=${from.shell}&from=${from.from}` : "";
+      const answer = await ask(`${start}/terminal${query}`, { signal });
+      for await (const { data } of events(answer.body!)) yield JSON.parse(data);
     },
   };
 }

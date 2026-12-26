@@ -21,9 +21,11 @@ fn of(at: u64) -> String {
     format!("/api/at/{at}/terminal")
 }
 
-fn open(board: &Board, at: u64) {
+/// Gives whether the shell is a new one.
+fn open(board: &Board, at: u64) -> bool {
     let reply = board.post(&of(at), &json!({ "columns": 100, "rows": 30 }));
     assert_eq!(reply.status, 200, "{}", reply.text());
+    reply.json()["is_new"].as_bool().expect("yes or no")
 }
 
 /// Types a line and presses Enter.
@@ -128,7 +130,7 @@ fn it_is_a_shell_in_the_folder_of_the_project() {
     let odd = board.post(&of(1), &json!({ "columns": 0, "rows": 24 }));
     assert_eq!(odd.status, 400);
 
-    open(&board, 1);
+    assert!(open(&board, 1));
     enter(&board, 1, "echo \"in$(echo side) é\"");
     // As bytes, each of them one character.
     until(&board, &of(1), "inside \u{c3}\u{a9}");
@@ -152,7 +154,7 @@ fn it_is_a_shell_in_the_folder_of_the_project() {
     until(&board, &place, "cakrawala 0.");
 
     // Opening it again gives the same one.
-    open(&board, 1);
+    assert!(!open(&board, 1));
     enter(&board, 1, "exit");
     let (_, end) = until(&board, &place, "");
     assert_eq!(end["shell"], last["shell"]);

@@ -839,3 +839,17 @@ The recording was agreed and built on 26 December 2026. Showing it comes later, 
 - **When:** as the first step of a run starts. A run in which nothing had to run leaves nothing. Runs of agents in their branches are not recorded, because a branch goes away.
 - **Deleting it:** `cakrawala clear --history` shows how much it is and asks. `clear` alone keeps it, but still deletes old results, which are then missing in the history. Part 3.7 settles what stays.
 - **Known limits:** a password that somebody typed into code or into the project file is kept until the history is deleted. What is code shows only in its name, so data in a file such as `dump.sql` is kept too, if a step names it in `uses` and no node says that it is data. A file that is saved in the moment between checking it and starting the first step can be recorded in its newer version.
+
+### D38. A terminal on the board (27 December 2026)
+Asked for by the owner, who chose a real terminal over one with only our own commands, and agreed to the packages.
+
+- **It is a shell of the user in the folder of the project**, in the panel, next to the tabs of the step. Each project has its own.
+- **It is off unless the board is started with `cakrawala board --terminal`.** Without it, whoever gets hold of the address of the board can only run what the user allowed. With it, they can do everything that the user can. That includes what otherwise needs a terminal, such as the yes for a branch of an agent (D32).
+- **The checks at the door are the same as for everything else on the board:** the key, the name of the computer and where a page is from. The rules for what the page may load and run are unchanged. xterm.js adds styles in a way that these rules forbid, so the page puts the same text where a script may put it.
+- **What is shown cannot act.** Links that a program prints do nothing, and no program can read or fill the clipboard.
+- **The shell belongs to the board and not to the page.** It goes on when the page or the tab is closed, and a page that comes later gets the last 512 kB of what it said. That is only in memory.
+- **The end of the board ends everything in it**, also what runs in the background. Known limits: what was started with `setsid` or in `tmux` stays, as in every terminal. If the board is killed or crashes on Linux or macOS, only the shell hears of it. bash and zsh then end their programs, very small shells do not. On Windows the system ends all of it.
+- **Packages:** `@xterm/xterm`, `@xterm/addon-fit` and `@xterm/addon-webgl` draw it, `pty-process` starts it on Linux and macOS. All have the MIT licence. The page grows from 95 to 211 kB, compressed.
+- **An exception to the rule against `unsafe`:** Rust cannot start a program in a console without a window on Windows. `crates/cli/src/board/terminal/windows.rs` asks Windows directly. It is one small file, and is read separately from the rest.
+- **The shell** is the one in `SHELL` on Linux and macOS, and Windows PowerShell on Windows, by its complete path, so that no file in a project can take its place.
+- **Known limits:** some keys belong to the browser, such as Ctrl-W. F6 leaves the terminal, because Tab is a key that shells need. It was not tried with a screen reader.
