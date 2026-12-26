@@ -204,9 +204,9 @@ fn what(want: &Want) -> String {
 fn text(name: &str, question: &Question) -> String {
     let mut text = format!("{} wants to do this on your computer:\n", visible(name));
     text += &wants(&question.wants, question.has_sandbox, false);
-    if explains_its_own(question) {
+    if let Some(lines) = its_own(question) {
         text.push('\n');
-        for line in ITS_OWN {
+        for line in lines {
             text += &format!("\n  {}", To::Errors.grey(line));
         }
     }
@@ -222,19 +222,23 @@ fn text(name: &str, question: &Question) -> String {
     text
 }
 
-/// What "sees only its own files" means.
-const ITS_OWN: [&str; 2] = [
-    "Its own files: the inputs, code and results of the step, and what it names in `uses`.",
-    "Not your other files, and not the network.",
-];
-
-/// Whether some line says "sees only its own files" and `ITS_OWN` is true of all of those. A
-/// program that is no Python step can also read each file of the project that its arguments
-/// name.
-fn explains_its_own(question: &Question) -> bool {
+/// What "sees only its own files" means, if some line says that. A program that is no Python
+/// step can also read each file of the project that its arguments name.
+fn its_own(question: &Question) -> Option<[&'static str; 2]> {
     let is_own = |want: &&Want| want.kind == Way::Program && want.asks.is_empty();
     let mut own = question.wants.iter().filter(is_own).peekable();
-    question.has_sandbox && own.peek().is_some() && own.all(|want| want.arguments.is_empty())
+    if !question.has_sandbox || own.peek().is_none() {
+        return None;
+    }
+    let files = match own.all(|want| want.arguments.is_empty()) {
+        true => {
+            "Its own files: the inputs, code and results of the step, and what it names in `uses`."
+        }
+        false => {
+            "Its own files: the inputs, code and results of the step, and what it names in `run` or `uses`."
+        }
+    };
+    Some([files, "Not your other files, and not the network."])
 }
 
 /// Each of them in a line that begins with a line break.
@@ -393,6 +397,9 @@ mod tests {
              \x20 clean  run a program, once for each file in data/sales/  sees only its own files\n\
              \x20        `python3` `nodes/clean.py` `{sales}` `{least}` `{rows}` `{report}`\n\
              \x20        {least} is `25000`\n\
+             \n\
+             \x20 Its own files: the inputs, code and results of the step, and what it names in `run` or `uses`.\n\
+             \x20 Not your other files, and not the network.\n\
              \n\
              A yes counts from now on, also when this code changes.\n\
              You are asked again if it wants something new."

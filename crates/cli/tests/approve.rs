@@ -55,6 +55,7 @@ fn it_lists_what_each_step_may_do() {
         "  weather   run a program       and use the network, also other programs here\n",
         "  guests    run a program       use the graphics card, read ~/none\n",
         "  key       run a program       and read .env, a hidden file, which can hold passwords\n",
+        "\n  Its own files: the inputs, code and results of the step, and what it names in `run` or `uses`.\n  Not your other files, and not the network.\n",
         "\nYou are asked again if it wants something new.\n\nAllow it? [y/N]",
     ] {
         contains(&shown, line);
