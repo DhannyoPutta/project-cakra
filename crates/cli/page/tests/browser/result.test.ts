@@ -33,6 +33,21 @@ ${hints(address)}
 <h1>Cups</h1>
 <table><tr><td>é 42</td></tr></table>
 <img src="${address}/a" alt="far"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="here">
+<img srcset="data:image/gif;base64,R0lGODlhAQABAAAAACw= 1x, ${address}/a 2x" alt="two">
+<img src='data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>' alt="drawn">
+<img src='data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"><link xmlns="http://www.w3.org/1999/xhtml" rel="preconnect" href="${address}"/></svg>' alt="hint">
+<p title='<link rel="preconnect" href="${address}">' <link rel="preconnect">text</p>
+<style><!-- h1 { color: rgb(4, 5, 6) } p::after { content: '<link rel="preconnect" href="${address}">' } --></style>
+<style>/* <b */ @media (100px<width) { h1 { margin-left: 7px } }</style>
+<div style="width: 30px; background: url('data:image/svg+xml,<svg/>')" title="p<alpha">box</div>
+<pre>
+
+
+
+
+
+
+late</pre>
 <a href="${address}/a" ping="${address}/a">far</a><a href="#here">here</a>
 <iframe src="${address}/a"></iframe><object data="${address}/a"></object><embed src="${address}/a">
 <video src="${address}/a" autoplay></video>
@@ -87,11 +102,11 @@ for (const { name, start } of browsers) {
     assert.equal(calls, 0);
     const sent = await browser.js<string | null>("window.sent ?? null");
     assert(sent !== null, "the page was never cleaned");
-    for (const here of ["<h1>Cups</h1>", "é 42", "rgb(1, 2, 3)", "data:image/gif", 'href="#here"', "<circle"]) {
+    for (const here of ["<h1>Cups</h1>", "é 42", "rgb(1, 2, 3)", "data:image/gif", 'href="#here"', "<circle", "<pre>late", "content: '\\3c link", "(100px< width)", "url('data:image/svg+xml,\\3c svg/", "alpha\">box", "svg+xml,%3Csvg"]) {
       assert(sent.includes(here), `${here}: ${sent}`);
     }
-    for (const gone of ["<link", "<meta", "<iframe", "<object", "<embed", "<video", "<script", "<image", "<math", "onclick", "ping"]) {
-      assert(!sent.replaceAll("&lt;", "").includes(gone), `${gone}: ${sent}`);
+    for (const gone of ["<link", "<meta", "<iframe", "<object", "<embed", "<video", "<script", "<image", "<math", "onclick", "ping", "srcset"]) {
+      assert(!sent.replaceAll("&lt;", "<").includes(gone), `${gone}: ${sent}`);
     }
     // The same hints in an ordinary page are followed, so it would have been seen.
     await browser.js(`(document.head.append(document.createRange().createContextualFragment(${JSON.stringify(hints(address))})), 1)`);

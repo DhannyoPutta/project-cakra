@@ -520,7 +520,8 @@ fn a_page_as_a_result_is_locked_in() {
     assert_eq!(shown.text(), clean);
     let again = board.raw(&start, &[("Host", &board.host)], "");
     assert_eq!(again.status, 404);
-    let stranger = board.raw("POST /api/page", &[("Host", &board.host)], &clean);
+    // Short, because Windows drops the answer to a long one that was not read to its end.
+    let stranger = board.raw("POST /api/page", &[("Host", &board.host)], "<p>");
     assert_eq!(stranger.status, 401);
 }
 
@@ -975,16 +976,15 @@ fn without_a_look_at_the_yes_no_data_is_shown() {
         std::fs::remove_file(&file).expect("delete");
         std::fs::create_dir(&file).expect("in its place");
     }
-    let board = Board::start(&demo, false);
     let ours = demo.folder.path().join(".cakrawala");
     if ours.exists() {
         std::fs::remove_dir_all(&ours).expect("delete");
     }
+    let board = Board::start(&demo, false);
     let state = board.state();
     assert!(state["trouble"].is_string(), "{state:#}");
     let reply = board.get("/api/steps/dot/rows");
     assert_eq!(reply.status, 409, "{}", reply.text());
-    // The cards are filled a moment later.
     // There is no question that a yes could answer.
     for part in ["log", "why"] {
         let reply = board.get(&format!("/api/steps/x/{part}"));
@@ -993,6 +993,7 @@ fn without_a_look_at_the_yes_no_data_is_shown() {
     }
     assert_eq!(board.post("/api/run", &json!({ "step": "x" })).status, 409);
     assert!(!ours.exists());
+    // The cards are filled a moment later.
     std::thread::sleep(A_WHILE);
     assert!(!board.state().to_string().contains("secret"));
 }
@@ -1364,7 +1365,6 @@ fn the_browser_gets_the_key_from_a_file_that_only_the_user_can_read() {
         assert!(since.elapsed() < common::board::LONG, "it is still there");
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-}
     drop(board);
 
     // Or when the board ends and no browser ever came.
@@ -1377,6 +1377,7 @@ fn the_browser_gets_the_key_from_a_file_that_only_the_user_can_read() {
     }
     assert_eq!(board.interrupt(), Some(0));
     assert_eq!(files(), 0);
+}
 
 /// When the board is over, another program can get its place. The page has to notice that.
 #[test]

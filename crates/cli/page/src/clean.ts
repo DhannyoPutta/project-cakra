@@ -20,9 +20,27 @@ const KNOWN = new Map([
   ["http://www.w3.org/2000/svg", setOf(DRAWING)],
 ]);
 
-/** All of these can hold an address. */
+/** All of these can hold an address, some of them several. */
 const ADDRESSES = setOf(`action archive attributionsrc background cite classid codebase data formaction
   href imagesrcset longdesc manifest ping poster profile src srcdoc srcset usemap`);
+
+/** An attribute can have almost any name, also one like the start of an element. */
+const NAME = /^[a-z][a-z0-9:._-]*$/i;
+
+/** A browser that reads ahead could take this for the start of an element, wherever it is. */
+const START = /<(?=[a-z/!?])/gi;
+
+/** The parts of styles in which an escape stands for the sign: texts and comments. Outside of
+    them, older pages have the signs of a comment in HTML around their styles. */
+const IN_STYLES = /"(?:\\[^]|[^"\\\n])*"|'(?:\\[^]|[^'\\\n])*'|\/\*[^]*?\*\/|<!--|-->|<(?=[a-z/!?])/gi;
+
+/** Means the same, and nobody can take a part of it for an element. */
+function cleanStyles(text: string): string {
+  return text.replace(IN_STYLES, (part) => {
+    if (part === "<") return "< ";
+    return part === "<!--" || part === "-->" ? "" : part.replaceAll("<", "\\3c ");
+  });
+}
 
 /** What is written can be read in another way than it was meant, so it is cleaned until it stays. */
 export function cleanPage(text: string): string {
@@ -49,9 +67,23 @@ function cleanIn(element: Element): void {
       node.remove();
     }
   }
-  for (const { name, localName, value } of [...element.attributes]) {
-    const isHere = value.startsWith("#") || (element.localName === "img" && value.startsWith("data:image/"));
-    const isAddress = ADDRESSES.has(localName.toLowerCase());
-    if (localName.toLowerCase().startsWith("on") || (isAddress && !isHere)) element.removeAttribute(name);
+  const kind = element.localName.toLowerCase();
+  if (kind === "style") element.textContent = cleanStyles(element.textContent ?? "");
+  // Each reading drops one empty line there.
+  if (kind === "pre" && element.firstChild instanceof Text) {
+    element.firstChild.data = element.firstChild.data.replace(/^\n+/, "");
+  }
+  for (const attribute of [...element.attributes]) {
+    const { name, value } = attribute;
+    const what = attribute.localName.toLowerCase();
+    const isPicture = kind === "img" && what === "src" && value.startsWith("data:image/");
+    const isHere = isPicture || (what === "href" && value.startsWith("#"));
+    if (!NAME.test(name) || what.startsWith("on") || (ADDRESSES.has(what) && !isHere)) {
+      element.removeAttributeNode(attribute);
+    } else if (isPicture) {
+      attribute.value = value.replaceAll("<", "%3C");
+    } else {
+      attribute.value = what === "style" ? cleanStyles(value) : value.replace(START, "< ");
+    }
   }
 }
