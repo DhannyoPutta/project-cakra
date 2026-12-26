@@ -362,6 +362,7 @@ fn load_from(
     let mut outputs = Outputs::new();
     // Nobody can tell whether these are files or folders.
     let mut missing = BTreeSet::new();
+    let mut pythons: Vec<(&str, &Python)> = Vec::new();
     let stopped = |error: std::io::Error| vec![Problem::new(FILE, None, error.to_string())];
     for node in &manifest.nodes {
         // Each of them can need a look through a whole folder.
@@ -386,7 +387,7 @@ fn load_from(
                 check_command_files(folder, node, command, &mut problems);
                 if let Some(python) = &command.python {
                     check_code_file(folder, node, &python.code, &scout, &mut problems);
-                    check_packages(folder, node, python, &scout, &mut problems);
+                    pythons.push((&node.name[..], python));
                 }
                 (command.outputs(), None)
             }
@@ -427,6 +428,7 @@ fn load_from(
     }
 
     scout.go_on().map_err(stopped)?;
+    check_packages(folder, &pythons, &scout, &mut problems);
     if project.is_some() {
         complete(&mut manifest.nodes, data_folder, &mut problems);
     }
@@ -805,18 +807,40 @@ fn check_code_file(
     None
 }
 
-/// Whether the packages of a Python step are written down.
+/// Such as "`chart` and `forecast`", or the first ones and how many more there are.
+fn steps_in_words(steps: &[(&str, &Python)]) -> String {
+    const MOST: usize = 3;
+    let mut names: Vec<String> = steps.iter().map(|(name, _)| format!("`{name}`")).collect();
+    names.sort();
+    match names.len().saturating_sub(MOST) {
+        0 => {}
+        more => {
+            names.truncate(MOST);
+            let end = if more == 1 { "" } else { "s" };
+            names.push(format!("{more} more step{end}"));
+        }
+    }
+    let last = names.pop().unwrap_or_default();
+    match names.is_empty() {
+        true => last,
+        false => format!("{} and {last}", names.join(", ")),
+    }
+}
+
+/// Whether the packages of the Python steps are written down. A file that is missing is
+/// one problem, however many steps need it.
 fn check_packages(
     folder: &Path,
-    node: &Node,
-    python: &Python,
+    pythons: &[(&str, &Python)],
     scout: &Scout,
     problems: &mut Vec<Problem>,
 ) {
     let mut report = |file: &str, message: String| {
         problems.push(Problem::new(file, None, message));
     };
-    let name = &node.name;
+    if pythons.is_empty() {
+        return;
+    }
     if is_link_outside(folder, PROJECT_FILE, scout) {
         report(PROJECT_FILE, format!("this {LINK_OUTSIDE}"));
         return;
@@ -825,7 +849,8 @@ fn check_packages(
         report(
             PROJECT_FILE,
             format!(
-                "node `{name}` is Python, so the project needs this file with its packages: run `uv init --bare` and then for example `uv add polars`"
+                "is missing. It lists the packages for {}: run `uv init --bare` and then for example `uv add polars`",
+                steps_in_words(pythons)
             ),
         );
         return;
@@ -834,14 +859,18 @@ fn check_packages(
         report(
             LOCK_FILE,
             format!(
-                "node `{name}` needs this file with the exact versions of its packages: run `uv lock`"
+                "is missing. It has the exact package versions for {}: run `uv lock`",
+                steps_in_words(pythons)
             ),
         );
     }
-    if let Some(group) = &python.packages {
-        let found = text.parse::<toml_edit::DocumentMut>();
+    let found = text.parse::<toml_edit::DocumentMut>();
+    for (name, python) in pythons {
+        let Some(group) = &python.packages else {
+            continue;
+        };
         // A file with mistakes in it is reported by uv.
-        let known = found.map_or(true, |found| {
+        let known = found.as_ref().map_or(true, |found| {
             let groups = found.get("dependency-groups");
             let groups = groups.and_then(|groups| groups.as_table_like());
             groups.is_some_and(|groups| groups.iter().any(|(name, _)| same_group(name, group)))

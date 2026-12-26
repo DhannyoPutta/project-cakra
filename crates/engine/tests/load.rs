@@ -711,6 +711,38 @@ fn python_that_gets_every_column_is_a_warning() {
 }
 
 #[test]
+fn a_missing_file_for_several_python_steps_is_one_problem() {
+    let steps = |names: &[&str]| {
+        let step = |name: &&str| format!("[nodes.{name}]\ncode = \"a.py\"\n");
+        names.iter().map(step).collect::<String>()
+    };
+    let code = ("a.py", "def run(): pass\n");
+    let packages = ("pyproject.toml", "[project]\nname = \"x\"\n");
+    let two = steps(&["forecast", "chart"]);
+    assert_eq!(
+        problems(&two, &[code]),
+        [
+            "pyproject.toml: is missing. It lists the packages for `chart` and `forecast`: run `uv init --bare` and then for example `uv add polars`"
+        ]
+    );
+    for (steps, expected) in [
+        (two, "`chart` and `forecast`"),
+        (steps(&["c", "b", "a"]), "`a`, `b` and `c`"),
+        (
+            steps(&["e", "d", "c", "b", "a"]),
+            "`a`, `b`, `c` and 2 more steps",
+        ),
+    ] {
+        assert_eq!(
+            problems(&steps, &[code, packages]),
+            [format!(
+                "uv.lock: is missing. It has the exact package versions for {expected}: run `uv lock`"
+            )]
+        );
+    }
+}
+
+#[test]
 fn a_python_step_needs_its_packages_written_down() {
     let step = "[nodes.a]\ncode = \"a.py\"\npackages = \"charts\"\n";
     let code = ("a.py", "def run(): pass\n");
@@ -719,14 +751,12 @@ fn a_python_step_needs_its_packages_written_down() {
     assert_eq!(
         problems(step, &[code]),
         [
-            "pyproject.toml: node `a` is Python, so the project needs this file with its packages: run `uv init --bare` and then for example `uv add polars`"
+            "pyproject.toml: is missing. It lists the packages for `a`: run `uv init --bare` and then for example `uv add polars`"
         ]
     );
     assert_eq!(
         problems(step, &[code, ("pyproject.toml", packages)]),
-        [
-            "uv.lock: node `a` needs this file with the exact versions of its packages: run `uv lock`"
-        ]
+        ["uv.lock: is missing. It has the exact package versions for `a`: run `uv lock`"]
     );
     assert_eq!(
         problems(
