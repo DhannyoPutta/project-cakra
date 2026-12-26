@@ -490,6 +490,8 @@ fn wishes(outputs: &[String], project: &Project) -> Result<Vec<Wish>, Refused> {
     let mut wishes = Vec::new();
     for text in outputs {
         let (source, file) = split(text, "out")?;
+        // As in most programs. The file with that name is `./-`.
+        let file = file.filter(|file| file.as_os_str() != "-");
         let (name, output) = match source.split_once('.') {
             Some((name, output)) => (name, Some(output)),
             None => (source, None),
