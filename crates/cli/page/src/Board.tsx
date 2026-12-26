@@ -97,7 +97,7 @@ function Flow({ state, steps, runs, isOld }: FlowProps) {
   const placing = usePlaces(state, cards, wires);
   const [chosen, choose] = useState<string | null>(null);
   const step = byName.get(chosen ?? "") ?? byName.get(firstOf(state) ?? "");
-  const words = step && state.run === null && !isOld ? runWords(state, step.name) : null;
+  const words = step && (state.run === null || state.run.is_light) && !isOld ? runWords(state, step.name) : null;
   const runThis = words === null
     ? null
     : { words, isOff: runs.isSending, start: () => runs.start({ step: step!.name }) };

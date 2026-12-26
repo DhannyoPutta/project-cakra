@@ -1,6 +1,7 @@
 // Running, stopping and the questions before it, in real browsers on the real program.
 
 import assert from "node:assert/strict";
+import process from "node:process";
 import { after, before, test } from "node:test";
 import { browsers, nap, type Browser } from "./browser.ts";
 import { click, text, until } from "./hands.ts";
@@ -166,6 +167,41 @@ gives = "txt"
       await until(browser, `document.querySelector(".ask pre")`);
       assert((await text(browser, ".ask pre")).includes("more.sh"));
       assert(!(await text(browser, ".ask")).includes("did not count"), "nobody said yes before");
+    } finally {
+      served.close();
+    }
+  });
+
+  test(`${name}: light SQL runs by itself, until the switch is off`, async () => {
+    if (process.env.BOARD_SMALL) return;
+    const served = await serveProject("SMALL", true);
+    try {
+      await browser.open("about:blank", 1440, 900);
+      await browser.open(served.address, 1440, 900);
+      // Nobody clicked on anything.
+      await stands(browser, "total", "✓");
+      const value = (card: string) => `document.querySelector('[data-card="${card}"] .look')?.textContent`;
+      await until(browser, `${value("total")} === "1345"`);
+      served.change!("total.sql", () => "select sum(cups) * 2 as cups from numbered\n");
+      await until(browser, `${value("total")} === "2690"`);
+
+      // With the keyboard.
+      const box = `document.querySelector(".side input")`;
+      assert.equal(await browser.js(`${box}.labels[0].textContent`), "Run light SQL by itself");
+      await browser.js(`${box}.focus() ?? 1`);
+      await browser.key(" ");
+      await until(browser, `!${box}.checked`);
+      served.change!("total.sql", () => "select sum(cups) * 3 as cups from numbered\n");
+      await until(browser, `${button("Run 1 step")}`);
+      await nap(1500);
+      assert(await browser.js(`Boolean(${button("Run 1 step")})`));
+      // Loading the page again changes nothing.
+      await browser.open("about:blank", 1440, 900);
+      await browser.open(served.address, 1440, 900);
+      await until(browser, `${box}?.checked === false`);
+      await click(browser, ".side input");
+      await until(browser, `${value("total")} === "4035"`);
+      assert.equal(await browser.js(`${box}.checked`), true);
     } finally {
       served.close();
     }

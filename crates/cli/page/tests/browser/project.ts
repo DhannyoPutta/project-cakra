@@ -110,7 +110,11 @@ export type Served = {
   close: () => void;
 };
 
-export async function serveProject(name: keyof typeof PROJECTS): Promise<Served> {
+/** `runsLight` is whether light SQL runs by itself, as it does for a new user. */
+export async function serveProject(
+  name: keyof typeof PROJECTS,
+  runsLight = false,
+): Promise<Served> {
   const served = process.env[`BOARD_${name}`];
   if (served) return { address: served, folder: null, change: null, close: () => {} };
   const files = { ...PROJECTS[name] };
@@ -119,6 +123,9 @@ export async function serveProject(name: keyof typeof PROJECTS): Promise<Served>
   const folder = join(place, name.toLowerCase());
   mkdirSync(folder);
   for (const [name, text] of Object.entries(files)) writeFileSync(join(folder, name), text);
+  const manifest = join(folder, "cakrawala.toml");
+  // Nothing can run until the switch is off.
+  if (!runsLight) writeFileSync(manifest, "[project");
 
   const words = ["run", "-q", "-p", "cakrawala", "--", "board", "--no-open", folder];
   const env = { ...process.env, CAKRAWALA_HOME: join(place, "home") };
@@ -141,24 +148,46 @@ export async function serveProject(name: keyof typeof PROJECTS): Promise<Served>
   // The program may have to be built first.
   for (let tries = 0; tries < 6000 && !isOver; tries += 1) {
     const address = /http:\S+#key=\w+/.exec(said)?.[0];
-    if (address) return { address, folder, change, close };
+    if (address) {
+      if (!runsLight) {
+        await turnLight(address, false);
+        writeFileSync(manifest, files["cakrawala.toml"]!);
+        await untilState(address, ({ mistakes }) => mistakes === null);
+      }
+      return { address, folder, change, close };
+    }
     await nap(100);
   }
   close();
   throw new Error(`the board did not start: ${said}`);
 }
 
-/** Runs everything, and waits until it is over. */
-export async function runAll(address: string): Promise<void> {
+function asker(address: string) {
   const [start, key] = address.split("/#key=") as [string, string];
   const headers = { "Cakrawala-Key": key, "Content-Type": "application/json" };
-  const began = await fetch(`${start}/api/run`, { method: "POST", headers, body: "{}" });
-  if (!began.ok) throw new Error(await began.text());
-  for (let tries = 0; tries < 300; tries += 1) {
-    const { run, steps } = await (await fetch(`${start}/api/state`, { headers })).json();
-    const total = steps.find(({ name }: { name: string }) => name === "total");
-    if (run === null && total.standing.ran_at) return;
+  return async (path: string, body?: object) => {
+    const options = body ? { method: "POST", body: JSON.stringify(body) } : {};
+    const answer = await fetch(`${start}${path}`, { ...options, headers });
+    if (!answer.ok) throw new Error(await answer.text());
+    return answer.json();
+  };
+}
+
+export const turnLight = (address: string, on: boolean) => asker(address)("/api/light", { on });
+
+async function untilState(address: string, isSo: (state: any) => boolean): Promise<void> {
+  const ask = asker(address);
+  for (let tries = 0; !isSo(await ask("/api/state")); tries += 1) {
+    if (tries > 300) throw new Error("the project was never like that");
     await nap(100);
   }
-  throw new Error("the run did not end");
+}
+
+/** Runs everything, and waits until it is over. */
+export async function runAll(address: string): Promise<void> {
+  await asker(address)("/api/run", {});
+  await untilState(address, ({ run, steps }) => {
+    const total = steps.find(({ name }: { name: string }) => name === "total");
+    return run === null && total.standing.ran_at;
+  });
 }

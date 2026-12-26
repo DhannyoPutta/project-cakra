@@ -25,6 +25,8 @@ export type Runs = {
   allow: () => void;
   /** The answer to the question about heavy steps: with them, or only the rest. */
   answer: (withThem: boolean) => void;
+  /** Whether light SQL runs by itself from now on. */
+  turnLight: (isOn: boolean) => void;
   /** Closes what is open. Nothing runs. */
   close: () => void;
 };
@@ -131,6 +133,11 @@ export function useRuns(state: State): Runs {
       void send(async () => {
         if (asks) await go({ step: asks.step }, { id: asks.id, allow: withThem });
       }),
+    turnLight: (isOn) => {
+      post("/api/light", { on: isOn }).catch((error) => {
+        setTrouble(error instanceof Refusal ? error.message : "`cakrawala board` does not answer.");
+      });
+    },
     close: () => {
       // It may be starting right now.
       if (isSending) return;

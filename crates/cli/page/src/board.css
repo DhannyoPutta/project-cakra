@@ -94,6 +94,21 @@
   justify-items: end;
 }
 
+.side label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  cursor: pointer;
+}
+
+.side input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--colours-main);
+  cursor: inherit;
+}
+
 .buttons {
   display: flex;
   flex-wrap: wrap;

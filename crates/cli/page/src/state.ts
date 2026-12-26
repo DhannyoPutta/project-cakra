@@ -67,6 +67,8 @@ export type Overall = {
 
 export type Run = {
   step: string | null;
+  /** It is light SQL that nobody clicked for. It is soon over, and a click does not wait for it. */
+  is_light: boolean;
   seconds: number;
   is_stopping: boolean;
   /** Before that, it looks at the data and weighs. */
@@ -95,6 +97,8 @@ export type State = {
   overall: Overall | null;
   /** What the project asks before its first run. */
   question: { id: string; text: string } | null;
+  /** Whether light SQL runs by itself, and why nobody could find out. */
+  light: { is_on: boolean; trouble: string | null };
   asks: Asks | null;
   run: Run | null;
   last_run: { words: string; is_good: boolean; was_stopped: boolean; notice: string | null } | null;
@@ -134,7 +138,7 @@ const OPEN: ReadonlySet<Standing["is"]> = new Set([
 
 /** What the button at the top says, and whether it can be used. */
 export function runAllWords({ overall, run, steps }: State): { words: string; isOff: boolean } {
-  if (run) return { words: "Running", isOff: true };
+  if (run && !run.is_light) return { words: "Running", isOff: true };
   const many = overall?.would_run ?? 0;
   if (many > 0) return { words: `Run ${count(many, "step")}`, isOff: false };
   const cannot = steps?.some(({ standing }) => standing.is === "cannot_run");

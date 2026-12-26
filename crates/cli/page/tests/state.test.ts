@@ -149,13 +149,17 @@ test("the button at the top never says that all is well when it is not", () => {
   // Such as without the login of a database.
   state.steps![1]!.standing = { is: "cannot_run", word: "cannot run", more: "no login" };
   assert.deepEqual(runAllWords(state), { words: "Cannot run", isOff: true });
-  state.run = { step: null, seconds: 1, is_stopping: false, has_started: true };
+  state.run = { step: null, is_light: false, seconds: 1, is_stopping: false, has_started: true };
   assert.deepEqual(runAllWords(state), { words: "Running", isOff: true });
+  // Nobody has to wait for what runs by itself.
+  state.run.is_light = true;
+  state.overall!.would_run = 2;
+  assert.deepEqual(runAllWords(state), { words: "Run 2 steps", isOff: false });
 });
 
 test("progress changes only the steps that run", () => {
   const state = cafeState();
-  const run = { step: null, seconds: 1, is_stopping: false, has_started: true };
+  const run = { step: null, is_light: false, seconds: 1, is_stopping: false, has_started: true };
   const progress = { part: 0.459, done: "1 GB", more: "of 2.2 GB" };
   const standing: Standing = { is: "running", word: "running", more: "", seconds: 1.5, progress };
   const next = withRun(state, { run, steps: { daily: standing } });

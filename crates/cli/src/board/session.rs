@@ -837,4 +837,35 @@ mod tests {
         assert_eq!(now.glances["before"], json!({ "rows": 2 }));
         assert_eq!(now.glances["during"], json!({ "rows": 1 }));
     }
+
+    /// Otherwise a click would be refused just because someone saved a file.
+    #[test]
+    fn a_click_waits_for_light_sql_and_then_comes_first() {
+        let folder = tempfile::tempdir().expect("folder");
+        let session = Arc::new(Session::new(folder.path()).expect("a session"));
+        let going = |is_light| Going {
+            step: None,
+            is_light,
+            began: Instant::now(),
+            stop: Arc::default(),
+            steps: Vec::new(),
+        };
+        lock(&session.now).run = Some(going(false));
+        assert!(
+            session.run(Order::default()).is_err(),
+            "one of the user goes on"
+        );
+
+        lock(&session.now).run = Some(going(true));
+        let other = Arc::clone(&session);
+        let click = thread::spawn(move || other.run(Order::default()).is_ok());
+        while lock(&session.now).waiting == 0 {
+            thread::yield_now();
+        }
+        thread::sleep(Duration::from_millis(100));
+        assert!(!click.is_finished());
+        lock(&session.now).run = None;
+        assert!(click.join().expect("no panic"));
+        assert_eq!(lock(&session.now).waiting, 0);
+    }
 }
