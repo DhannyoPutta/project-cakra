@@ -2,12 +2,13 @@
 //! file again and again, because the messages that systems send about changes do not come for
 //! every disk: not for the ones of Windows under WSL, and not for shared folders.
 //!
-//! Nothing is read here, and nothing ever runs because of it.
+//! Nothing is read here. All that can run because of it is light SQL.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -71,14 +72,15 @@ struct Follower {
 
 impl Follower {
     /// Asks once, and looks at the project if something is new. Gives how long to wait.
-    fn step(&mut self, session: &Session) -> Duration {
+    fn step(&mut self, session: &Arc<Session>) -> Duration {
         let clock = Instant::now();
         let now = Look::new(session);
         let pause = (clock.elapsed() * SHARE).clamp(PAUSE, LONGEST_PAUSE);
         let Some((mut looked, before)) = self.known.take() else {
             // From before the first look. What changes while it goes on is then seen.
-            self.known = Some((now.clone(), now));
+            self.known = Some((now.clone(), now.clone()));
             session.look();
+            session.run_light(&now.files);
             return pause;
         };
         // A file that still changes is left alone, or a long download would be read all the
@@ -98,6 +100,7 @@ impl Follower {
         } else if has_new_places {
             looked.places.clone_from(&now.places);
         }
+        let is_still = looked.files == now.files;
         // Before the look, so that one that ends in a mistake is not tried again and again.
         self.known = Some((looked, now.clone()));
         if looks {
@@ -105,12 +108,15 @@ impl Follower {
         } else if has_new_places {
             session.read_places();
         }
+        if is_still {
+            session.run_light(&now.files);
+        }
         pause
     }
 }
 
 /// Looks at the project once, and then after each change, until the program ends.
-pub fn follow(session: &Session) {
+pub fn follow(session: &Arc<Session>) {
     let mut follower = Follower::default();
     go_on(session, || follower.step(session));
 }

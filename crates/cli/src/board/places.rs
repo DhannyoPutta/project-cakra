@@ -218,7 +218,7 @@ pub fn write(project: &Path, changes: &BTreeMap<String, Option<Place>>) -> Resul
 }
 
 /// Nobody ever sees half of the text.
-fn replace(folder: &Path, path: &Path, text: &str) -> io::Result<()> {
+pub fn replace(folder: &Path, path: &Path, text: &str) -> io::Result<()> {
     let mut draft = tempfile::Builder::new();
     #[cfg(unix)]
     {

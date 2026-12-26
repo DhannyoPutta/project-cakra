@@ -103,6 +103,7 @@ pub fn all(session: Arc<Session>, door: Door) -> Router {
         .route("/api/allow", post(allow))
         .route("/api/run", post(run))
         .route("/api/stop", post(stop))
+        .route("/api/light", post(light))
         .route("/api/places", post(places))
         .route("/api/steps/{step}/rows", get(rows))
         .route("/api/steps/{step}/text", get(text))
@@ -232,7 +233,9 @@ async fn allow(State(board): Shared, given: Result<Json<Allow>, JsonRejection>) 
 
 /// Answers when it is clear whether the run starts.
 async fn run(State(board): Shared, given: Result<Json<Order>, JsonRejection>) -> Answer {
-    let began = board.session.run(body(given)?)?;
+    let order = body(given)?;
+    // It can have to wait for what runs by itself.
+    let began = board.work(move |session| session.run(order)).await?;
     let gone = || {
         Began::Not(No(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -256,6 +259,22 @@ async fn stop(State(board): Shared) -> Answer {
             "nothing runs".to_owned(),
         )),
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Light {
+    on: bool,
+}
+
+/// Whether light SQL runs by itself.
+async fn light(State(board): Shared, given: Result<Json<Light>, JsonRejection>) -> Answer {
+    let Light { on } = body(given)?;
+    let turn = move |session: &Arc<Session>| {
+        session.turn_light(on)?;
+        Ok(Json(json!({ "on": on })))
+    };
+    board.work(turn).await
 }
 
 #[derive(Deserialize)]

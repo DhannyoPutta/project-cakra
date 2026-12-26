@@ -1023,3 +1023,140 @@ fn a_yes_in_a_terminal_shows_too() {
         state["question"].is_null() && state["trouble"].is_null()
     });
 }
+
+fn is_done(state: &Value, name: &str) -> bool {
+    step(state, name)["standing"]["is"] == "up_to_date"
+}
+
+/// Everything around one light step that must not run by itself.
+#[test]
+fn only_light_sql_runs_by_itself() {
+    let program = endless();
+    let nodes = format!(
+        "[nodes.sales]\ndata = \"sales.csv\"\n\
+         [nodes.total]\ncode = \"total.sql\"\ninputs = [\"sales\"]\nsave = true\n\
+         [nodes.half]\ncode = \"half.sql\"\ninputs = [\"total\"]\n\
+         [nodes.heavy]\ncode = \"heavy.sql\"\nsave = true\n\
+         [nodes.behind]\ncode = \"behind.sql\"\ninputs = [\"heavy\"]\n\
+         [nodes.program]\n{FREE}run = [{}]\ngives = \"csv\"\n\
+         [nodes.last]\ncode = \"last.sql\"\ninputs = [\"program\", \"total\"]\n",
+        program.run
+    );
+    let files = [
+        program.file,
+        ("sales.csv", "n\n1\n2\n"),
+        ("total.sql", "SELECT sum(n) AS n FROM sales"),
+        ("half.sql", "SELECT n / 2 AS n FROM total"),
+        ("heavy.sql", ENDLESS),
+        ("behind.sql", "SELECT * FROM heavy"),
+        ("last.sql", "SELECT total.n FROM program, total"),
+    ];
+    let demo = Demo::new(&nodes, &files);
+    let board = Board::start_as_it_is(&demo, false);
+    // Not before the yes.
+    board.until("a question", |state| !state["question"].is_null());
+    std::thread::sleep(A_WHILE);
+    let state = board.state();
+    assert!(
+        state["run"].is_null() && !is_done(&state, "total"),
+        "{state:#}"
+    );
+    assert!(!demo.folder.path().join(".cakrawala").exists());
+
+    let id = state["question"]["id"].clone();
+    assert_eq!(board.post("/api/allow", &json!({ "id": id })).status, 200);
+    until_seen(&board, "light", |state| {
+        is_done(state, "total") && is_done(state, "half") && state["run"].is_null()
+    });
+    // And then nothing more.
+    std::thread::sleep(A_WHILE);
+    let state = board.state();
+    assert!(
+        state["run"].is_null() && state["asks"].is_null(),
+        "{state:#}"
+    );
+    for name in ["heavy", "behind", "program", "last"] {
+        let standing = &step(&state, name)["standing"]["is"];
+        assert!(
+            *standing == "would_run" || *standing == "inside",
+            "{name}: {standing}"
+        );
+    }
+
+    // A change is enough.
+    demo.write("total.sql", "SELECT sum(n) * 10 AS n FROM sales");
+    until_seen(&board, "the new value", |state| {
+        step_looks(state, "half") == [json!({ "result": "output", "value": "15.0" })]
+    });
+}
+
+#[test]
+fn what_fails_by_itself_is_tried_once_and_a_run_of_the_user_keeps_its_words() {
+    let demo = only_sql(
+        "[nodes.a]\ncode = \"a.sql\"\nsave = true\n[nodes.b]\ncode = \"b.sql\"\nsave = true\n",
+        &[("a.sql", "SELECT 1 AS n"), ("b.sql", "SELECT 2 AS n")],
+    );
+    let board = Board::start_as_it_is(&demo, false);
+    until_seen(&board, "both", |state| {
+        is_done(state, "a") && is_done(state, "b")
+    });
+    // Only when it runs does it turn out that this is no number.
+    demo.write(
+        "a.sql",
+        "SELECT CAST(concat('x', 1) AS INTEGER) AS n FROM range(3)",
+    );
+    let state = until_seen(&board, "a failure", |state| {
+        step(state, "a")["standing"]["is"] == "failed" && state["run"].is_null()
+    });
+    let message = step(&state, "a")["standing"]["message"].as_str();
+    assert!(message.is_some_and(|text| text.contains("x1")), "{state:#}");
+    let looks = state["looks"].clone();
+    std::thread::sleep(A_WHILE);
+    assert_eq!(board.state()["looks"], looks);
+    demo.write("a.sql", "SELECT 3 AS n");
+    until_seen(&board, "repaired", |state| is_done(state, "a"));
+}
+
+#[test]
+fn the_switch_is_remembered_outside_of_the_project() {
+    let demo = small();
+    let board = Board::start_as_it_is(&demo, false);
+    assert_eq!(
+        board.until("on", |state| is_done(state, "a"))["light"]["is_on"],
+        true
+    );
+    assert_eq!(
+        board.post("/api/light", &json!({ "on": false })).status,
+        200
+    );
+    demo.write("a.sql", "SELECT 2 AS n");
+    let is_open = |state: &Value| step(state, "a")["standing"]["is"] == "would_run";
+    until_seen(&board, "new code", is_open);
+    std::thread::sleep(A_WHILE);
+    assert!(is_open(&board.state()));
+    drop(board);
+
+    // Also after a new start, and nothing of it is in the project.
+    let board = Board::start_as_it_is(&demo, false);
+    board.until("seen", is_open);
+    std::thread::sleep(A_WHILE);
+    let state = board.state();
+    assert!(
+        is_open(&state) && state["light"]["is_on"] == false,
+        "{state:#}"
+    );
+    assert!(!demo.folder.path().join("board").exists());
+    assert_eq!(board.post("/api/light", &json!({ "on": true })).status, 200);
+    until_seen(&board, "on again", |state| is_done(state, "a"));
+    drop(board);
+
+    // Nobody knows what the user wanted, so it is off.
+    std::fs::write(Board::switch(&demo), "light_sql = maybe").expect("write");
+    demo.write("a.sql", "SELECT 3 AS n");
+    let board = Board::start_as_it_is(&demo, false);
+    board.until("seen", is_open);
+    std::thread::sleep(A_WHILE);
+    let state = board.state();
+    assert!(is_open(&state), "{state:#}");
+    assert!(state["light"]["trouble"].is_string(), "{state:#}");
+}

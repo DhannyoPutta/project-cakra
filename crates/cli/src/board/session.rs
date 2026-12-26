@@ -11,9 +11,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
+use cakrawala_engine::complexity::Grade;
 use cakrawala_engine::computer;
 use cakrawala_engine::duck::Duck;
-use cakrawala_engine::flow::{self, End, Event, Plan};
+use cakrawala_engine::flow::{self, End, Event, NotRun, Plan};
 use cakrawala_engine::guard::Guard;
 use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::programs::Checked;
@@ -29,6 +30,7 @@ use tokio::sync::{oneshot, watch};
 
 use super::calls::No;
 use super::follow::{self, Signs};
+use super::light::{self, Switch};
 use super::parts::{self, Glances};
 use super::places::{self, Place, Places};
 use super::state::{self, Live, Seen};
@@ -79,7 +81,26 @@ struct Now {
     /// What a card shows of each result, by the name of the step.
     glances: HashMap<String, Value>,
     run: Option<Going>,
+    /// How many clicks wait until what runs by itself is over.
+    waiting: usize,
     last: Last,
+    light: Switch,
+    tried: Tried,
+}
+
+/// What ran by itself last, so that the same is not tried again and again.
+#[derive(Default)]
+struct Tried {
+    files: Signs,
+    steps: BTreeSet<String>,
+}
+
+/// Why something runs.
+enum Cause {
+    /// Somebody wants it.
+    Click(Order),
+    /// It is light SQL.
+    Light,
 }
 
 /// What came out of the last run, as far as a look does not say it.
@@ -116,6 +137,7 @@ impl Now {
 
 struct Going {
     step: Option<String>,
+    is_light: bool,
     began: Instant,
     stop: Arc<AtomicBool>,
     /// In run order. Empty until it is clear what runs.
@@ -169,10 +191,14 @@ impl Session {
     pub fn new(folder: &Path) -> Result<Self, String> {
         // Complete, because the texts for the user have it in them.
         let folder = std::path::absolute(folder).map_err(|error| error.to_string())?;
+        let now = Now {
+            light: Switch::read(&folder),
+            ..Now::default()
+        };
         Ok(Self {
             folder,
             engine: engine()?,
-            now: Mutex::default(),
+            now: Mutex::new(now),
             news: watch::Sender::new(()),
             looking: Mutex::default(),
             placing: Mutex::default(),
@@ -246,6 +272,8 @@ impl Session {
         state["looks"] = now.looks.into();
         state["places"] = json!(now.places.known);
         state["placed"] = now.placed.into();
+        let trouble = now.light.trouble.as_ref().map(plain);
+        state["light"] = json!({ "is_on": now.light.is_on, "trouble": trouble });
         let problems = now.places.problems.iter().map(
             |(file, problem)| json!({ "file": file, "line": null, "message": plain(problem) }),
         );
@@ -413,9 +441,65 @@ impl Session {
         }
     }
 
-    /// Starts a run. There is only one at a time.
+    /// Whether light SQL runs by itself from now on. Remembers that for this project.
+    pub fn turn_light(&self, is_on: bool) -> Result<(), No> {
+        let light = Switch::write(&self.folder, is_on);
+        let light = light.map_err(|message| conflict("trouble", plain(&message)))?;
+        self.change(true, |now| {
+            now.light = light;
+            now.tried = Tried::default();
+        });
+        Ok(())
+    }
+
+    /// Runs light SQL that is out of date. `files` are those of the last look.
+    pub fn run_light(self: &Arc<Self>, files: &Signs) {
+        {
+            let mut now = lock(&self.now);
+            let Some(seen) = now.seen.clone() else {
+                return;
+            };
+            // A run would close a question that is open.
+            let may_run = now.light.is_on
+                && seen.is_trusted
+                && now.run.is_none()
+                && now.waiting == 0
+                && now.last.asks.is_null();
+            let is_same = now.tried.files == *files;
+            if !may_run
+                || seen.light.is_empty()
+                || is_same && seen.light.is_subset(&now.tried.steps)
+            {
+                return;
+            }
+            if !is_same {
+                now.tried = Tried {
+                    files: files.clone(),
+                    steps: BTreeSet::new(),
+                };
+            }
+            now.tried.steps.extend(seen.light.iter().cloned());
+        }
+        // If someone was faster, their run does it.
+        let _ = self.start(Cause::Light);
+    }
+
+    /// Starts a run for someone. There is only one at a time, but what runs by itself is soon
+    /// over and in nobody's way.
     pub fn run(self: &Arc<Self>, order: Order) -> Result<oneshot::Receiver<Began>, No> {
+        lock(&self.now).waiting += 1;
+        let is_light = || lock(&self.now).run.as_ref().is_some_and(|run| run.is_light);
+        while is_light() {
+            thread::sleep(Duration::from_millis(20));
+        }
+        let began = self.start(Cause::Click(order));
+        lock(&self.now).waiting -= 1;
+        began
+    }
+
+    fn start(self: &Arc<Self>, cause: Cause) -> Result<oneshot::Receiver<Began>, No> {
         let stop = Arc::new(AtomicBool::new(false));
+        let is_light = matches!(cause, Cause::Light);
         {
             let mut now = lock(&self.now);
             // Looked at while `now` is held, so `leave` sees each run that got this far.
@@ -425,8 +509,15 @@ impl Session {
             if now.run.is_some() {
                 return Err(conflict("busy", "a run goes on already"));
             }
+            if !is_light {
+                now.tried = Tried::default();
+            }
             now.run = Some(Going {
-                step: order.step.clone(),
+                step: match &cause {
+                    Cause::Click(order) => order.step.clone(),
+                    Cause::Light => None,
+                },
+                is_light,
                 began: Instant::now(),
                 stop: Arc::clone(&stop),
                 steps: Vec::new(),
@@ -439,7 +530,7 @@ impl Session {
             let mut teller = Teller(Some(teller));
             // Before it reads any of them. What changes later is new to it.
             let files = follow::files(&session);
-            let run = AssertUnwindSafe(|| session.go(&order, &stop, &mut teller));
+            let run = AssertUnwindSafe(|| session.go(&cause, &stop, &mut teller));
             let ended = catch_unwind(run).unwrap_or_else(|_| {
                 let message = "Cakrawala itself made a mistake here".to_owned();
                 Err(Began::Not(No(
@@ -469,7 +560,13 @@ impl Session {
                 let end = AssertUnwindSafe(|| {
                     session.look_after(|now| {
                         now.run = None;
-                        now.last = last;
+                        // What someone wanted to know stays.
+                        if is_light {
+                            now.last.steps.append(&mut last.steps);
+                            now.last.about = last.about;
+                        } else {
+                            now.last = last;
+                        }
                     });
                 });
                 if catch_unwind(end).is_err() {
@@ -485,7 +582,12 @@ impl Session {
     }
 
     /// The same steps as `cakrawala run`. What differs is who is told and who is asked.
-    fn go(&self, order: &Order, stop: &AtomicBool, teller: &mut Teller) -> Result<Last, Began> {
+    fn go(&self, cause: &Cause, stop: &AtomicBool, teller: &mut Teller) -> Result<Last, Began> {
+        let by_itself = Order::default();
+        let (order, is_light) = match cause {
+            Cause::Click(order) => (order, false),
+            Cause::Light => (&by_itself, true),
+        };
         let not = |error: &'static str| {
             move |message: String| Began::Not(conflict(error, plain(&message)))
         };
@@ -557,8 +659,22 @@ impl Session {
         let found = found.map_err(store_problem)?;
         let guessed = found.with_guesses();
         let mut plan = Plan::new(&project, &data, &targets);
-        if let Some(from) = settings.ask_from {
-            let standings = status::all(&project, &data, &store, &ledger).ok();
+        let standings = status::all(&project, &data, &store, &ledger).ok();
+        if is_light {
+            // Of the project as it is now, and not as it was seen.
+            let standings = standings.as_deref().unwrap_or_default();
+            let light = light::steps(&project, &guessed, standings);
+            let others = plan.steps().filter(|step| !light.contains(step));
+            for step in others.collect::<Vec<_>>() {
+                plan.hold(step, NotRun::NobodyHere(Grade::Light));
+            }
+        }
+        // By itself, nothing starts that turns out to be heavier.
+        let ask_from = match is_light {
+            true => Some(Grade::Medium),
+            false => settings.ask_from,
+        };
+        if let Some(from) = ask_from {
             let before = Before {
                 project: &project,
                 found: &found,
@@ -569,6 +685,9 @@ impl Session {
             let ask = |steps: &[Heavy], rest: Option<&str>| {
                 if stop.load(Ordering::Relaxed) {
                     return Some(Reply::Stopped);
+                }
+                if is_light {
+                    return Some(Reply::Nobody);
                 }
                 let asks = state::asks(order.step.as_deref(), steps, rest);
                 match &order.heavy {
@@ -604,7 +723,9 @@ impl Session {
             if let Some(run) = &mut now.run {
                 run.steps = steps;
             }
-            now.last = Last::default();
+            if !is_light {
+                now.last = Last::default();
+            }
         });
         teller.tell(Began::Started);
         let clock = Instant::now();
@@ -627,6 +748,8 @@ impl Session {
         let bad = report
             .ends
             .iter()
+            // The others wait for a click, as before.
+            .filter(|(_, end)| !is_light || matches!(end, End::Failed(..) | End::Over(..)))
             .filter_map(|(step, end)| Some((step.clone(), state::ended_badly(step, end)?)));
         // The work is done, so a file that cannot be deleted now is no failure.
         let _ = store.sweep(in_use);
@@ -687,6 +810,7 @@ impl Going {
         json!({
             "step": self.step,
             "seconds": self.began.elapsed().as_secs_f64(),
+            "is_light": self.is_light,
             "is_stopping": self.stop.load(Ordering::Relaxed),
             // Before that, it looks at the data and weighs.
             "has_started": !self.steps.is_empty(),

@@ -1,7 +1,7 @@
 //! One look at the project, and what of it goes to the page as JSON. The words come from
 //! the files of the commands, so that the board says the same as the terminal.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::time::{Instant, SystemTime};
@@ -23,6 +23,7 @@ use cakrawala_engine::store::{SavedResult, Store};
 use console::strip_ansi_codes;
 use serde_json::{Value, json};
 
+use super::light;
 use crate::ask::{self, Asks};
 use crate::heavy::{self, Heavy};
 use crate::preflight::{self, Compared};
@@ -42,6 +43,8 @@ pub struct Seen {
     pub standings: Option<Vec<(String, Standing)>>,
     /// What each step gave, as far as it still fits.
     pub results: BTreeMap<String, BTreeMap<String, SavedResult>>,
+    /// The steps that may run without a click.
+    pub light: BTreeSet<String>,
     pub question: Option<Question>,
     /// Whether it asks for nothing that the user has not allowed.
     pub is_trusted: bool,
@@ -55,6 +58,7 @@ impl Seen {
             project: None,
             standings: None,
             results: BTreeMap::new(),
+            light: BTreeSet::new(),
             question: None,
             is_trusted,
         }
@@ -82,6 +86,7 @@ impl Seen {
             project: None,
             standings: None,
             results: BTreeMap::new(),
+            light: BTreeSet::new(),
             question: None,
             is_trusted: false,
         };
@@ -137,6 +142,13 @@ impl Seen {
                 shape(&project, &found, None, &seen)
             }
         };
+        if let Some(Compared {
+            found, standings, ..
+        }) = &compared
+        {
+            let light = light::steps(&project, found, standings).into_iter();
+            seen.light = light.map(str::to_owned).collect();
+        }
         seen.standings = compared.map(|compared| compared.standings);
         seen.shape = shape;
         seen.shape["trouble"] = json!(trouble.map(|message| plain(&message)));

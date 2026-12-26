@@ -370,7 +370,7 @@ pub(crate) fn without_data(
     of_node(project, node, data, store, &known.collect(), &|_| true)
 }
 
-pub(crate) fn is_remote(location: &str) -> bool {
+pub fn is_remote(location: &str) -> bool {
     location.contains("://")
 }
 

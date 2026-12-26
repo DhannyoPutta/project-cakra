@@ -2,9 +2,11 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
+use std::path::PathBuf;
 use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
+use cakrawala_engine::approval::Approvals;
 use serde_json::{Value, json};
 
 use super::{Demo, command};
@@ -43,8 +45,23 @@ impl Reply {
 }
 
 impl Board {
-    /// `approved` is whether the user said yes before.
+    /// `approved` is whether the user said yes before. Nothing runs by itself.
     pub fn start(demo: &Demo, approved: bool) -> Self {
+        let place = Self::switch(demo);
+        std::fs::create_dir_all(place.parent().expect("a folder")).expect("create");
+        std::fs::write(place, "light_sql = false\n").expect("write");
+        Self::start_as_it_is(demo, approved)
+    }
+
+    /// Where the user's own folder says whether light SQL runs by itself.
+    pub fn switch(demo: &Demo) -> PathBuf {
+        let approvals = Approvals::new(demo.home.path());
+        let place = approvals.place(demo.folder.path()).expect("a place");
+        let name = place.file_name().expect("a name").to_str().expect("text");
+        demo.home.path().join("board").join(format!("{name}.toml"))
+    }
+
+    pub fn start_as_it_is(demo: &Demo, approved: bool) -> Self {
         let mut command = command(demo, &["board", "--no-open"], approved);
         let mut child = command.stderr(Stdio::inherit()).spawn().expect("start");
         let mut lines = BufReader::new(child.stdout.take().expect("output")).lines();

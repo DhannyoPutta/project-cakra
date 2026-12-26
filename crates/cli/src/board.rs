@@ -6,6 +6,7 @@ mod browser;
 mod calls;
 mod door;
 mod follow;
+mod light;
 mod parts;
 mod places;
 mod session;
