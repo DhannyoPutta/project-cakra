@@ -107,5 +107,8 @@ for (const { name, start } of browsers) {
     await open(browser);
     const over = "document.documentElement.scrollHeight - innerHeight";
     assert.equal(await browser.js(over), 0);
+    // The words on top use all the room next to the button.
+    const width = `getComputedStyle(document.querySelector(".say")).maxWidth`;
+    assert.equal(await browser.js(width), "none");
   });
 }

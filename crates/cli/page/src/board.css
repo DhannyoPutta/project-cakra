@@ -60,9 +60,10 @@
 }
 
 .panel .say {
-  max-width: 120ch;
   margin-top: 3px;
   font-size: var(--fonts-calm);
+  /* If it needs a second line, not for one word alone. */
+  text-wrap: pretty;
 }
 
 .overall {
