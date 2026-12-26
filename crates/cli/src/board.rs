@@ -57,9 +57,13 @@ pub fn main(options: &Options) -> ExitCode {
     }
 }
 
+/// Boards that start and end at the same moment can miss each other a few times.
+const TRIES: usize = 10;
+
 fn serve(folder: &Path, opens: bool) -> Result<(), String> {
     let problem = |error: std::io::Error| format!("could not start the board: {error}");
     let home = ask::home().ok();
+    let mut tries = 0;
     let mailbox = loop {
         // Without the user's own folder or a lock there, each board is alone.
         let taken = home
@@ -70,8 +74,12 @@ fn serve(folder: &Path, opens: bool) -> Result<(), String> {
             .flatten();
         match (taken, &home) {
             (Some(None), Some(home)) => {
-                if let Some(said) = mailbox::ask(home, folder)? {
+                if let Some(said) = mailbox::ask(home, folder, opens)? {
                     return tell(folder, said);
+                }
+                tries += 1;
+                if tries == TRIES {
+                    return Err("could not reach the board that is open. End it with Ctrl-C in its terminal and try again".to_owned());
                 }
             }
             (taken, _) => break taken.flatten(),
@@ -103,8 +111,8 @@ fn serve(folder: &Path, opens: bool) -> Result<(), String> {
             let tabs = Arc::clone(&tabs);
             thread::spawn(move || {
                 let is_over = || tabs.is_over();
-                mailbox.serve(is_over, |folder| {
-                    take_in(&tabs, folder, opens.then_some(&address[..]))
+                mailbox.serve(is_over, |folder, may_open| {
+                    take_in(&tabs, folder, (opens && may_open).then_some(&address[..]))
                 });
             });
         }

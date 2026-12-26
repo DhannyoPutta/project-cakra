@@ -1439,6 +1439,87 @@ fn a_closed_project_opens_again_from_the_list() {
     );
 }
 
+/// Otherwise the file that the browser is about to open would be gone.
+#[cfg(unix)]
+#[test]
+fn a_second_terminal_leaves_a_browser_alone_that_is_about_to_come() {
+    let demo = small();
+    let other = beside(&demo, "other", ONE, &[("a.sql", "SELECT 2 AS n")]);
+    let (fake, said) = fake_browsers();
+    let board = Board::start_with(&demo, &["board"], fake.path());
+    let since = std::time::Instant::now();
+    let starts = || {
+        let said = std::fs::read_to_string(&said).unwrap_or_default();
+        said.lines().count()
+    };
+    while starts() == 0 {
+        assert!(since.elapsed() < common::board::LONG, "no browser");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let files = || {
+        let files = std::fs::read_dir(demo.home.path().join("open")).expect("a folder");
+        let names: Vec<_> = files
+            .map(|file| file.expect("a file").file_name())
+            .collect();
+        names
+    };
+    let before = files();
+    assert_eq!(before.len(), 1);
+    let path = other.to_str().expect("text");
+    let ended = cakrawala(&demo, &["board", path], "", false);
+    assert!(
+        ended.output.contains("is open in your browser"),
+        "{}",
+        ended.output
+    );
+    assert_eq!((files(), starts()), (before, 1));
+    drop(board);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_second_terminal_that_wants_no_browser_gets_none() {
+    let demo = small();
+    let other = beside(&demo, "other", ONE, &[("a.sql", "SELECT 2 AS n")]);
+    let (fake, said) = fake_browsers();
+    let board = Board::start_with(&demo, &["board"], fake.path());
+    // The page came and went.
+    board.state();
+    drop(board.changes().next());
+    let since = std::time::Instant::now();
+    while std::fs::read_dir(demo.home.path().join("open")).is_ok_and(|files| files.count() > 0) {
+        assert!(since.elapsed() < common::board::LONG, "it is still there");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let before = std::fs::read_to_string(&said).expect("one start");
+    let path = other.to_str().expect("text");
+    let ended = cakrawala(&demo, &["board", "--no-open", path], "", false);
+    assert!(
+        ended.output.contains("Its address is in the terminal"),
+        "{}",
+        ended.output
+    );
+    assert_eq!(std::fs::read_to_string(&said).expect("the same"), before);
+}
+
+/// Programs that only write down with what they were started, in place of all that could
+/// open a browser.
+#[cfg(unix)]
+fn fake_browsers() -> (tempfile::TempDir, std::path::PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fake = tempfile::tempdir().expect("folder");
+    let said = fake.path().join("said");
+    // Under WSL, the last one opens the browser of Windows.
+    for name in ["xdg-open", "open", "rundll32.exe"] {
+        let file = fake.path().join(name);
+        let script = format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n", said.display());
+        std::fs::write(&file, script).expect("write");
+        std::fs::set_permissions(&file, PermissionsExt::from_mode(0o755)).expect("allow");
+    }
+    (fake, said)
+}
+
 #[cfg(unix)]
 #[test]
 fn closing_a_tab_stops_nothing_and_ctrl_c_ends_all() {
@@ -1626,15 +1707,7 @@ fn the_browser_gets_the_key_from_a_file_that_only_the_user_can_read() {
     use std::os::unix::fs::PermissionsExt;
 
     let demo = small();
-    let fake = tempfile::tempdir().expect("folder");
-    let said = fake.path().join("said");
-    // Under WSL, the first one opens the browser of Windows.
-    for name in ["xdg-open", "open", "rundll32.exe"] {
-        let file = fake.path().join(name);
-        let script = format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n", said.display());
-        std::fs::write(&file, script).expect("write");
-        std::fs::set_permissions(&file, PermissionsExt::from_mode(0o755)).expect("allow");
-    }
+    let (fake, said) = fake_browsers();
     let board = Board::start_with(&demo, &["board"], fake.path());
     let since = std::time::Instant::now();
     let words = loop {

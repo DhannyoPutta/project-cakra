@@ -9,7 +9,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::door::secret;
 use crate::ask;
@@ -17,23 +17,32 @@ use crate::ask;
 /// One that is still there after this time was never opened.
 const OLD: Duration = Duration::from_secs(10 * 60);
 
-/// The file that the browser was sent to, until it was there.
-static OPENED: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// A browser that has to start first can take that long on a busy computer.
+const SOON: Duration = Duration::from_secs(30);
 
-/// Whether something was started that opens the address.
+/// The file that the browser was sent to and when, until it was there.
+static OPENED: Mutex<Option<(PathBuf, Instant)>> = Mutex::new(None);
+
+/// Whether something was started that opens the address, now or a moment ago.
 pub fn open(address: &str) -> bool {
     let Some(folder) = folder() else {
         return false;
     };
-    // One that nobody opened. The board has only one key.
-    forget();
     let file = {
         // Until it is noted, or the end of the board could miss it.
         let mut opened = OPENED.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((file, since)) = opened.take() {
+            if since.elapsed() < SOON && file.exists() {
+                *opened = Some((file, since));
+                return true;
+            }
+            // Nobody opened it. The board has only one key.
+            let _ = fs::remove_file(file);
+        }
         let Ok(file) = write(&folder, address) else {
             return false;
         };
-        opened.insert(file).clone()
+        opened.insert((file, Instant::now())).0.clone()
     };
     let is_started = start(&file);
     if !is_started {
@@ -45,7 +54,7 @@ pub fn open(address: &str) -> bool {
 /// The key is in the file, so it goes away when the page is there, or when the board ends.
 pub fn forget() {
     let mut opened = OPENED.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(file) = opened.take() {
+    if let Some((file, _)) = opened.take() {
         let _ = fs::remove_file(file);
     }
 }
