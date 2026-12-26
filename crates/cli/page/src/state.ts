@@ -2,6 +2,7 @@
 // becomes cards and wires. Knows nothing of the page.
 
 import type { Card, Foot, Look, Shape, Tone, Wire } from "./canvas/cards.ts";
+import type { Place as CardPlace } from "./canvas/layout.ts";
 
 export type Grade = "light" | "medium" | "heavy" | "extreme";
 
@@ -98,6 +99,12 @@ export type State = {
   run: Run | null;
   last_run: { words: string; is_good: boolean; was_stopped: boolean; notice: string | null } | null;
   steps: Step[] | null;
+  /** The cards that were moved by hand. */
+  places: { [card: string]: CardPlace };
+  /** How often the page moved cards. */
+  placed: number;
+  /** How often the project was looked at. What is shown of a step can be different then. */
+  looks: number;
   wires:
     | { from: string; result: string | null; to: string; input: string | null; answer: string | null }[]
     | null;

@@ -1,0 +1,111 @@
+// Where the cards are, and what the user did about it. A card moves at once, and the server
+// is told afterwards. It keeps the places in small files of the project.
+
+import type { Card, Wire } from "./canvas/cards.ts";
+import type { Point } from "./canvas/grid.ts";
+import {
+  isOnGrid, layoutOf, placing, snapping, type Changes, type Place, type Saved,
+} from "./canvas/layout.ts";
+import { tidy } from "./canvas/tidy.ts";
+import { useEffect, useMemo, useRef, useState } from "./react.ts";
+import { post } from "./server.ts";
+import type { State } from "./state.ts";
+
+export type Placing = {
+  places: ReadonlyMap<string, Point>;
+  put: (name: string, at: Point) => void;
+  isSnapping: boolean;
+  snap: (isSnapping: boolean) => void;
+  /** Whether tidying was the last thing, so that it can be taken back. */
+  isTidied: boolean;
+  tidy: () => void;
+  /** Why the places could not be saved. */
+  trouble: string | null;
+};
+
+const changed = (saved: Saved, changes: Changes): Saved => {
+  const next = new Map(saved);
+  for (const [name, place] of changes) {
+    if (place) next.set(name, place);
+    else next.delete(name);
+  }
+  return next;
+};
+
+const textOf = (saved: Saved) => JSON.stringify([...saved].sort(([a], [b]) => (a < b ? -1 : 1)));
+
+export function usePlaces(state: State, cards: Card[], wires: Wire[]): Placing {
+  // The state is new with every message, and mostly says the same about this.
+  const text = textOf(new Map(Object.entries(state.places)));
+  const theirs = useMemo<Saved>(() => new Map(JSON.parse(text)), [text]);
+  /** What is not known to be saved yet. */
+  const [mine, setMine] = useState<Saved | null>(null);
+  const [trouble, setTrouble] = useState<string | null>(null);
+  const saved = mine ?? theirs;
+  const tidied = useMemo(() => tidy(cards, wires), [cards, wires]);
+  const layout = useMemo(() => layoutOf(cards, wires, tidied, saved), [cards, wires, tidied, saved]);
+  // It is not saved. A card between the lines says enough.
+  const [wantsSnap, setWantsSnap] = useState<boolean | null>(null);
+  const isSnapping = wantsSnap ?? isOnGrid(saved);
+  /** What was there before tidying. */
+  const [before, setBefore] = useState<Saved | null>(null);
+
+  const waiting = useRef(new Map<string, Place | null>());
+  const isSending = useRef(false);
+  /** The first state that has all of it. */
+  const known = useRef(0);
+  const [sent, setSent] = useState(0);
+  const send = async () => {
+    if (isSending.current) return;
+    isSending.current = true;
+    try {
+      while (waiting.current.size > 0) {
+        const cards = Object.fromEntries(waiting.current);
+        waiting.current = new Map();
+        known.current = (await post<{ placed: number }>("/api/places", { cards })).placed;
+      }
+      setTrouble(null);
+    } catch (error) {
+      waiting.current = new Map();
+      setMine(null);
+      setTrouble(error instanceof Error ? error.message : String(error));
+    } finally {
+      isSending.current = false;
+      setSent((times) => times + 1);
+    }
+  };
+  const change = (changes: Changes) => {
+    if (changes.size === 0) return;
+    setMine(changed(saved, changes));
+    for (const [name, place] of changes) waiting.current.set(name, place);
+    void send();
+  };
+
+  // An older state can still be on its way. It would make the cards jump back for a moment.
+  useEffect(() => {
+    if (!isSending.current && state.placed >= known.current) setMine(null);
+  }, [state.placed, sent]);
+
+  return {
+    places: layout.places,
+    put: (name, at) => {
+      setBefore(null);
+      change(placing(layout, name, at));
+    },
+    isSnapping,
+    snap: (isSnapping) => {
+      setWantsSnap(isSnapping);
+      if (!isSnapping) return;
+      setBefore(null);
+      change(snapping(layout));
+    },
+    isTidied: before !== null,
+    tidy: () => {
+      setBefore(before === null && saved.size > 0 ? saved : null);
+      // Also those with a file that nobody can read.
+      const all = cards.map(({ name }): [string, Place | null] => [name, before?.get(name) ?? null]);
+      change(new Map(all));
+    },
+    trouble,
+  };
+}

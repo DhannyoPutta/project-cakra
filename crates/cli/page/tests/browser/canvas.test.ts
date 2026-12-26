@@ -91,6 +91,27 @@ for (const { name, start } of browsers) {
   });
   after(() => browser.close());
 
+  test(`${name}: a card lands where it was let go, however quick that was`, async () => {
+    await open(browser, 6);
+    const before = await look(browser);
+    const { name: card, x } = before.cards[0]!;
+    const at = await grip(browser, card);
+    // All in one go, so that nothing is drawn in between.
+    await browser.js(`(() => {
+      const glass = document.querySelector(".glass");
+      const send = (kind, x, y, to = window) => to.dispatchEvent(new PointerEvent(kind,
+        { bubbles: true, isPrimary: true, button: 0, buttons: kind === "pointerup" ? 0 : 1, clientX: x, clientY: y }));
+      send("pointerdown", ${at.x}, ${at.y}, glass);
+      send("pointermove", ${at.x} - 100, ${at.y});
+      send("pointermove", ${at.x} - 300, ${at.y});
+      send("pointerup", ${at.x} - 400, ${at.y});
+      return 1;
+    })()`);
+    const after = await look(browser);
+    const should = Math.round((x - 400 / before.view.zoom) / 20) * 20;
+    assert.equal(find(after, card).x, should);
+  });
+
   test(`${name}: a dragged card shows where it lands, and lands there`, async () => {
     await open(browser, 6);
     const [first] = (await look(browser)).cards;

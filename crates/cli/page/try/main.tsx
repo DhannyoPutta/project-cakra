@@ -15,6 +15,7 @@ const flow = madeUp(cards);
 function Try() {
   const [places, setPlaces] = useState(flow.places);
   const [chosen, choose] = useState<string | null>(null);
+  const [isSnapping, setSnapping] = useState(true);
   return (
     <Canvas
       cards={flow.cards}
@@ -23,6 +24,10 @@ function Try() {
       onPlace={(name, at) => setPlaces((places) => new Map(places).set(name, at))}
       chosen={chosen}
       onChoose={choose}
+      isSnapping={isSnapping}
+      onSnap={setSnapping}
+      tidyWords="Tidy up"
+      onTidy={() => setPlaces(flow.places)}
     />
   );
 }

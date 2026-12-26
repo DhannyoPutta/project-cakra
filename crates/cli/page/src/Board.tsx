@@ -1,12 +1,11 @@
 // The whole page: the grade on top, the cards in the middle, and the chosen card below.
 
 import "./board.css";
-import { sizeOf, type Card, type Wire } from "./canvas/cards.ts";
+import type { Card, Wire } from "./canvas/cards.ts";
 import { Canvas } from "./canvas/Canvas.tsx";
-import { freePlace, type Box, type Point } from "./canvas/grid.ts";
-import { tidy } from "./canvas/tidy.ts";
 import { useEffect, useMemo, useRef, useState } from "./react.ts";
 import { Panel } from "./panel/Panel.tsx";
+import { usePlaces } from "./places.ts";
 import { Question } from "./Question.tsx";
 import { RunButton } from "./RunButton.tsx";
 import { useRuns, type Runs } from "./runs.ts";
@@ -43,16 +42,24 @@ export function Board() {
 
 function Project({ state }: { state: State }) {
   const runs = useRuns(state);
+  // Whoever saves half a sentence in an editor should not lose the board for that moment.
+  const good = useRef<State | null>(null);
+  if (state.steps) good.current = state;
+  const shown = good.current;
   return (
     <>
-      <Summary state={state}>{state.steps && <RunButton state={state} runs={runs} />}</Summary>
-      {state.mistakes && <Mistakes state={state} />}
-      {state.steps && <Flow state={state} steps={state.steps} runs={runs} />}
+      <Summary state={state}>
+        {(state.steps || state.run) && <RunButton state={state} runs={runs} />}
+      </Summary>
+      {state.mistakes && <Mistakes state={state} hasCards={shown !== null} />}
+      {shown && (
+        <Flow state={shown} steps={shown.steps!} runs={runs} isOld={state.steps === null} />
+      )}
     </>
   );
 }
 
-function Mistakes({ state }: { state: State }) {
+function Mistakes({ state, hasCards }: { state: State; hasCards: boolean }) {
   return (
     <section className="panel mistakes">
       <h2 className="tone-extreme">The project has mistakes</h2>
@@ -63,35 +70,53 @@ function Mistakes({ state }: { state: State }) {
           </li>
         ))}
       </ul>
+      {hasCards && <p className="soft">The cards show the project as it was before.</p>}
     </section>
   );
 }
 
-function Flow({ state, steps, runs }: { state: State; steps: Step[]; runs: Runs }) {
+type FlowProps = {
+  state: State;
+  steps: Step[];
+  runs: Runs;
+  /** Whether the project has mistakes since then. */
+  isOld: boolean;
+};
+
+function Flow({ state, steps, runs, isOld }: FlowProps) {
   const byName = useMemo(() => new Map(steps.map((step) => [step.name, step])), [steps]);
   const pictures = usePictures(steps);
   const same = useSame();
-  const cards = same(
+  const cards = same.cards(
     steps.map((step) =>
       cardOf(step, byName, (name, result) => pictures.get(keyOf(name, result)) ?? null),
     ),
   );
-  const wires = useMemo(() => wiresOf(state), [state]);
-  const [places, setPlace] = usePlaces(cards, wires);
+  const wires = same.wires(wiresOf(state));
+  const placing = usePlaces(state, cards, wires);
   const [chosen, choose] = useState<string | null>(null);
   const step = byName.get(chosen ?? "") ?? byName.get(firstOf(state) ?? "");
-  const words = step && state.run === null ? runWords(state, step.name) : null;
+  const words = step && state.run === null && !isOld ? runWords(state, step.name) : null;
   const runThis = words === null
     ? null
     : { words, isOff: runs.isSending, start: () => runs.start({ step: step!.name }) };
   return (
     <>
-      <div className="middle">
+      {placing.trouble && (
+        <p className="panel tone-note" role="alert">
+          The places of the cards could not be saved: {placing.trouble}
+        </p>
+      )}
+      <div className="middle" data-old={isOld || undefined}>
         <Canvas
           cards={cards}
           wires={wires}
-          places={places}
-          onPlace={setPlace}
+          places={placing.places}
+          onPlace={placing.put}
+          isSnapping={placing.isSnapping}
+          onSnap={placing.snap}
+          tidyWords={placing.isTidied ? "Put back" : "Tidy up"}
+          onTidy={placing.tidy}
           chosen={step?.name ?? null}
           onChoose={(name) => {
             // Going somewhere else is no answer, so nothing runs.
@@ -103,52 +128,26 @@ function Flow({ state, steps, runs }: { state: State; steps: Step[]; runs: Runs 
       {runs.open ? (
         <Question open={runs.open} runs={runs} />
       ) : (
-        step && <Panel key={step.name} step={step} runThis={runThis} />
+        step && <Panel key={step.name} step={{ ...step, times: state.looks }} runThis={runThis} />
       )}
     </>
   );
 }
 
-/** Keeps every card that did not change, so that only the others are drawn again. */
+/** Keeps every card and wire that did not change, so that only the others are drawn again. */
 function useSame() {
-  const before = useRef(new Map<string, { text: string; card: Card }>());
-  const list = useRef<Card[]>([]);
-  return (cards: Card[]): Card[] => {
-    const now = new Map(
-      cards.map((card) => {
-        const text = JSON.stringify(card);
-        const old = before.current.get(card.name);
-        return [card.name, old?.text === text ? old : { text, card }];
-      }),
-    );
-    before.current = now;
-    const next = cards.map(({ name }) => now.get(name)!.card);
-    const isSame =
-      next.length === list.current.length && next.every((card, i) => card === list.current[i]);
-    if (!isSame) list.current = next;
-    return list.current;
+  const cards = useRef<Card[]>([]);
+  const wires = useRef<Wire[]>([]);
+  return {
+    cards: (next: Card[]) => (cards.current = sameOf(cards.current, next)),
+    wires: (next: Wire[]) => (wires.current = sameOf(wires.current, next)),
   };
 }
 
-/** Where the cards are. Tidy, until the user moves one. */
-function usePlaces(cards: Card[], wires: Wire[]) {
-  const [moved, setMoved] = useState<ReadonlyMap<string, Point> | null>(null);
-  const tidied = useMemo(() => tidy(cards, wires), [cards, wires]);
-  const places = useMemo(() => {
-    if (moved === null) return tidied;
-    const all = new Map<string, Point>();
-    const taken: Box[] = [];
-    for (const card of cards) {
-      const size = sizeOf(card);
-      const known = moved.get(card.name);
-      const at: Point = known ?? freePlace({ ...tidied.get(card.name)!, ...size }, taken);
-      taken.push({ ...at, ...size });
-      all.set(card.name, at);
-    }
-    return all;
-  }, [moved, tidied, cards]);
-  const setPlace = (name: string, at: Point) => setMoved(new Map(places).set(name, at));
-  return [places, setPlace] as const;
+function sameOf<T>(before: T[], next: T[]): T[] {
+  const known = new Map(before.map((one) => [JSON.stringify(one), one]));
+  const all = next.map((one) => known.get(JSON.stringify(one)) ?? one);
+  return all.length === before.length && all.every((one, i) => one === before[i]) ? before : all;
 }
 
 const keyOf = (step: string, result: string) => JSON.stringify([step, result]);

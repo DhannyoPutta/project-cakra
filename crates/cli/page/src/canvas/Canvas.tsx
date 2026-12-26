@@ -13,9 +13,10 @@ import {
   type Clicked, type CSSProperties, type Focused, type Pointed, type Pressed,
 } from "../react.ts";
 import { CardFace } from "./CardFace.tsx";
-import { sizeOf, type Card, type Wire } from "./cards.ts";
+import { endsOf, sizeOf, type Card, type Wire } from "./cards.ts";
+import { detourOf, type Detour } from "./detour.ts";
 import {
-  freePlace, isInside, levelWith, snap, SQUARE, step, type Box, type Direction, type Point,
+  isInside, levelWith, nearestPlace, snap, SQUARE, step, type Box, type Direction, type Point,
 } from "./grid.ts";
 import { moved, revealing, showingAll, toBoard, zoomed, type View } from "./view.ts";
 import { turned } from "./wheel.ts";
@@ -29,6 +30,12 @@ type Props = {
   onPlace: (name: string, at: Point) => void;
   chosen: string | null;
   onChoose: (name: string) => void;
+  /** Whether cards land on the lines of the grid. */
+  isSnapping: boolean;
+  onSnap: (isSnapping: boolean) => void;
+  /** Puts all cards in order, or takes that back. */
+  tidyWords: string;
+  onTidy: () => void;
 };
 
 /** A card that is being dragged. */
@@ -67,9 +74,14 @@ const ARROWS: Record<string, Direction> = {
 /** How long the board stands still before it is drawn sharp again, in milliseconds. */
 const STILL = 150;
 
+/** How high the strip with the buttons is. */
+const BUTTONS = 34;
+
 const NOWHERE = { x: 0, y: 0 };
 
-export function Canvas({ cards, wires, places, onPlace, chosen, onChoose }: Props) {
+export function Canvas({
+  cards, wires, places, onPlace, chosen, onChoose, isSnapping, onSnap, tidyWords, onTidy,
+}: Props) {
   const frame = useRef<HTMLDivElement>(null);
   const glass = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>({ x: 0, y: 0, zoom: 1 });
@@ -91,6 +103,17 @@ export function Canvas({ cards, wires, places, onPlace, chosen, onChoose }: Prop
     return new Map(cards.map(box));
   }, [cards, places]);
 
+  const detours = useMemo(() => {
+    const found = new Map<Wire, Detour>();
+    for (const wire of wires) {
+      const ends = endsOf(wire, byName, (name) => boxes.get(name)!);
+      const others = [...boxes].filter(([name]) => name !== wire.from && name !== wire.to);
+      const detour = ends && detourOf(...ends, others.map(([, box]) => box));
+      if (detour) found.set(wire, detour);
+    }
+    return found;
+  }, [wires, byName, boxes]);
+
   const othersOf = (name: string) =>
     [...boxes].filter(([other]) => other !== name).map(([, box]) => box);
   const inFrame = (event: { clientX: number; clientY: number }): Point => {
@@ -107,26 +130,32 @@ export function Canvas({ cards, wires, places, onPlace, chosen, onChoose }: Prop
     return { width, height };
   };
 
+  /** Without the strip at the bottom where the buttons are. */
+  const sizeAbove = () => {
+    const { width, height } = sizeOfFrame();
+    return { width, height: Math.max(height - BUTTONS, height / 2) };
+  };
+
   // The card follows the pointer. The board can move under it at the same time.
   const heldBox = held && boxes.get(held.name);
-  let drag: { box: Box; landing: Box; others: Box[] } | null = null;
-  if (held && heldBox) {
-    const at = toBoard(view, held.pointer);
-    const box = { ...heldBox, x: at.x - held.grip.x, y: at.y - held.grip.y };
-    const others = othersOf(held.name);
-    drag = { box, landing: { ...box, ...freePlace(box, others) }, others };
-  }
+  const dragTo = (box: Box, name: string, grip: Point, pointer: Point) => {
+    const at = toBoard(view, pointer);
+    const moved = { ...box, x: at.x - grip.x, y: at.y - grip.y };
+    const others = othersOf(name);
+    return { box: moved, landing: { ...moved, ...nearestPlace(moved, others, isSnapping) }, others };
+  };
+  const drag = held && heldBox ? dragTo(heldBox, held.name, held.grip, held.pointer) : null;
   // The end of a drag comes from the browser, which needs what was drawn last.
-  const latest = useRef({ drag, held, onPlace });
+  const latest = useRef({ dragTo, held, onPlace });
   useLayoutEffect(() => {
-    latest.current = { drag, held, onPlace };
+    latest.current = { dragTo, held, onPlace };
   });
 
   /** Until the user moves something, the board keeps showing all of it, also when cards grow. */
   const showsAll = useRef(true);
   const seeAll = () => {
     showsAll.current = true;
-    setView(showingAll([...boxes.values()], sizeOfFrame()));
+    setView(showingAll([...boxes.values()], sizeAbove()));
   };
   const look = (change: (view: View) => View) => {
     showsAll.current = false;
@@ -215,11 +244,13 @@ export function Canvas({ cards, wires, places, onPlace, chosen, onChoose }: Prop
       }
       before = pointer;
     };
-    const drop = () => {
-      const { drag, onPlace } = latest.current;
-      if (takesCard && drag) {
-        onPlace(name, { x: drag.landing.x, y: drag.landing.y });
-        say(whereTo(name, drag.landing));
+    const drop = (event: PointerEvent) => {
+      const { dragTo, onPlace } = latest.current;
+      if (takesCard && isDrag) {
+        // Where the pointer is now. What was drawn last can be a moment older.
+        const { x, y } = dragTo(box, name, grip, inFrame(event)).landing;
+        onPlace(name, { x, y });
+        say(whereTo(name, { x, y }));
       } else if (takesCard && !isDrag) {
         onChoose(name);
       }
@@ -266,10 +297,10 @@ export function Canvas({ cards, wires, places, onPlace, chosen, onChoose }: Prop
     const name = nameAt(event.target);
     const box = name === null ? undefined : boxes.get(name);
     if (direction && name !== null && box) {
-      const at = step(box, direction, event.shiftKey ? FAR : 1, othersOf(name));
+      const at = step(box, direction, event.shiftKey ? FAR : 1, othersOf(name), isSnapping);
       onPlace(name, at);
       say(whereTo(name, at));
-      look((view) => revealing(view, { ...box, ...at }, sizeOfFrame()));
+      look((view) => revealing(view, { ...box, ...at }, sizeAbove()));
     } else if (direction) {
       const x = { left: PER_KEY, right: -PER_KEY, up: 0, down: 0 }[direction];
       const y = { left: 0, right: 0, up: PER_KEY, down: -PER_KEY }[direction];
@@ -293,7 +324,7 @@ export function Canvas({ cards, wires, places, onPlace, chosen, onChoose }: Prop
     const box = name === null ? undefined : boxes.get(name);
     // After a click, nothing should move away under the pointer.
     if (!box || letGo.current) return;
-    setView((view) => revealing(view, box, sizeOfFrame()));
+    setView((view) => revealing(view, box, sizeAbove()));
   };
 
   /** From Enter, and from programs that read the screen. */
@@ -327,6 +358,7 @@ export function Canvas({ cards, wires, places, onPlace, chosen, onChoose }: Prop
           wires={wires}
           cards={byName}
           placeOf={placeOf}
+          detours={detours}
           chosen={chosen}
           held={held && held.name}
         />
@@ -397,6 +429,19 @@ export function Canvas({ cards, wires, places, onPlace, chosen, onChoose }: Prop
         onMouseDown={(event) => event.preventDefault()}
       />
       <div className="corner">
+        <button
+          type="button"
+          onClick={() => {
+            onTidy();
+            // Cards that go somewhere else now are shown too.
+            seeAll();
+          }}
+        >
+          {tidyWords}
+        </button>
+        <button type="button" aria-pressed={isSnapping} onClick={() => onSnap(!isSnapping)}>
+          Snap: {isSnapping ? "on" : "off"}
+        </button>
         <button type="button" aria-label="Smaller" onClick={() => zoomBy(1 / ZOOM_PER_KEY)}>−</button>
         <button type="button" onClick={() => zoomBy(null)}>100%</button>
         <button type="button" aria-label="Larger" onClick={() => zoomBy(ZOOM_PER_KEY)}>+</button>

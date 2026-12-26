@@ -3,12 +3,12 @@
 import { useFile, useLoad } from "../load.ts";
 import { fetchFile, openPage, read } from "../server.ts";
 import { large, type Result, type Step } from "../state.ts";
-import { Note, sentence, versionOf, type RunThis } from "./Panel.tsx";
+import { Note, sentence, versionOf, type RunThis, type Seen } from "./Panel.tsx";
 import { Table } from "./Table.tsx";
 
-type Props = { step: Step; result: Result };
+type Props = { step: Seen; result: Result };
 
-export function Results({ step, runThis }: { step: Step; runThis: RunThis }) {
+export function Results({ step, runThis }: { step: Seen; runThis: RunThis }) {
   const there = step.results.filter(({ is_there }) => is_there);
   if (there.length === 0) {
     return (

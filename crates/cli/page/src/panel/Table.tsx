@@ -2,9 +2,9 @@
 
 import { useEffect, useRef, useState } from "../react.ts";
 import { read } from "../server.ts";
-import { count, type Result, type Step } from "../state.ts";
+import { count, type Result } from "../state.ts";
 import { kindOf } from "./kinds.ts";
-import { Note, sentence, versionOf } from "./Panel.tsx";
+import { Note, sentence, versionOf, type Seen } from "./Panel.tsx";
 
 type Rows = {
   columns: { name: string; type: string }[];
@@ -16,7 +16,7 @@ type Rows = {
 /** So many pixels before the end, the next rows are fetched. */
 const EARLY = 300;
 
-export function Table({ step, result }: { step: Step; result: Result }) {
+export function Table({ step, result }: { step: Seen; result: Result }) {
   const [table, setTable] = useState<Rows | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const loading = useRef<AbortController | null>(null);

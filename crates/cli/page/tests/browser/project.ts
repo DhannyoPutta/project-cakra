@@ -6,7 +6,7 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import process from "node:process";
 import { nap } from "./browser.ts";
 
@@ -103,6 +103,8 @@ const PROJECTS = { SMALL, ASKING, HEAVY };
 
 export type Served = {
   address: string;
+  /** Where the project is. Nothing for one that is served elsewhere. */
+  folder: string | null;
   /** Changes a file of the project. Not possible for one that is served elsewhere. */
   change: ((file: string, how: (text: string) => string) => void) | null;
   close: () => void;
@@ -110,7 +112,7 @@ export type Served = {
 
 export async function serveProject(name: keyof typeof PROJECTS): Promise<Served> {
   const served = process.env[`BOARD_${name}`];
-  if (served) return { address: served, change: null, close: () => {} };
+  if (served) return { address: served, folder: null, change: null, close: () => {} };
   const files = { ...PROJECTS[name] };
   const root = join(import.meta.dirname, "../../../../..");
   const place = mkdtempSync(join(tmpdir(), "cakrawala-board-"));
@@ -128,7 +130,8 @@ export async function serveProject(name: keyof typeof PROJECTS): Promise<Served>
   program.on("error", (why) => (said += String(why)));
   program.on("exit", () => (isOver = true));
   const change = (file: string, how: (text: string) => string) => {
-    files[file] = how(files[file]!);
+    files[file] = how(files[file] ?? "");
+    mkdirSync(dirname(join(folder, file)), { recursive: true });
     writeFileSync(join(folder, file), files[file]);
   };
   const close = () => {
@@ -138,7 +141,7 @@ export async function serveProject(name: keyof typeof PROJECTS): Promise<Served>
   // The program may have to be built first.
   for (let tries = 0; tries < 6000 && !isOver; tries += 1) {
     const address = /http:\S+#key=\w+/.exec(said)?.[0];
-    if (address) return { address, change, close };
+    if (address) return { address, folder, change, close };
     await nap(100);
   }
   close();

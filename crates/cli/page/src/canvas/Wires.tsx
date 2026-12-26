@@ -4,38 +4,40 @@
 import { memo } from "../react.ts";
 import { theme } from "../theme.ts";
 import { drawn } from "./CardFace.tsx";
-import { inputPoint, middleOf, resultPoint, wayOf, type Card, type Wire } from "./cards.ts";
+import { endsOf, middleOf, wayOf, type Card, type Wire } from "./cards.ts";
+import { pointsOf, type Detour } from "./detour.ts";
 import type { Point } from "./grid.ts";
 
 type Props = {
   wires: readonly Wire[];
   cards: ReadonlyMap<string, Card>;
   placeOf: (name: string) => Point;
+  /** The wires that go around other cards. One that is being moved goes straight. */
+  detours: ReadonlyMap<Wire, Detour>;
   chosen: string | null;
   held: string | null;
 };
 
-export function Wires({ wires, cards, placeOf, chosen, held }: Props) {
-  const ends = ({ from, result, to, input }: Wire) => {
-    const [start, end] = [cards.get(from), cards.get(to)];
-    if (!start || !end) return null;
-    return [resultPoint(start, placeOf(from), result), inputPoint(end, placeOf(to), input)] as const;
+export function Wires({ wires, cards, placeOf, detours, chosen, held }: Props) {
+  const moves = ({ from, to }: Wire) => held !== null && (from === held || to === held);
+  const points = (wire: Wire) => {
+    const ends = endsOf(wire, cards, placeOf);
+    return ends && pointsOf(...ends, moves(wire) ? null : (detours.get(wire) ?? null));
   };
   const way = (wire: Wire) => {
-    const found = ends(wire);
+    const found = points(wire);
     if (!found) return [];
     const isOn = wire.from === chosen || wire.to === chosen;
-    return [<Way key={keyOf(wire)} way={wayOf(...found, theme.arrow)} isOn={isOn} />];
+    return [<Way key={keyOf(wire)} way={wayOf(found, theme.arrow)} isOn={isOn} />];
   };
   const word = (wire: Wire) => {
-    const found = wire.label !== null && ends(wire);
+    const found = wire.label !== null && points(wire);
     if (!found) return [];
-    const { x, y } = middleOf(...found);
+    const { x, y } = middleOf(found);
     return [<Word key={`word ${keyOf(wire)}`} x={x} y={y - ABOVE} text={wire.label!} />];
   };
   // The words come last, so that no wire is drawn over them.
   const draw = (wires: Wire[]) => [...wires.flatMap(way), ...wires.flatMap(word)];
-  const moves = ({ from, to }: Wire) => held !== null && (from === held || to === held);
   return (
     <>
       <svg className="wires" aria-hidden="true">

@@ -7,7 +7,7 @@ What `cakrawala board` shows in the browser. The server behind it is in [`../src
 - `src/server.ts` is the only file that talks to the program. `src/state.ts` turns what it says into cards and wires.
 - `src/runs.ts` starts, stops and allows, and knows which question is open. `src/Question.tsx` shows it. A yes counts only for the text that was on the screen, and the server checks that again.
 - `src/panel/` is the lower part, with the result, the code, the output and why.
-- `src/canvas/` is the board. `grid.ts`, `view.ts`, `wheel.ts`, `cards.ts` and `tidy.ts` only calculate and know nothing of the page.
+- `src/canvas/` is the board. `grid.ts`, `view.ts`, `wheel.ts`, `cards.ts`, `tidy.ts`, `layout.ts` (cards moved by hand) and `detour.ts` (wires around cards) only calculate and know nothing of the page.
 - `dist/` is the finished page, as one file, and the rule for which script and styles it may use. It is committed, and the program contains it. After a change run `just page`. `just check` says if that was forgotten.
 - `try/` is a page with made-up cards, only for trying and testing.
 

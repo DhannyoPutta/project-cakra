@@ -295,11 +295,17 @@
   position: absolute;
   right: 12px;
   bottom: 12px;
+  left: 12px;
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
+  justify-content: end;
+  /* Only the buttons take the mouse. */
+  pointer-events: none;
 }
 
 .corner button {
+  pointer-events: auto;
   padding: 3px 9px;
   border: var(--shapes-line) solid var(--colours-tagEdge);
   border-radius: var(--shapes-roundButton);

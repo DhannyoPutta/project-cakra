@@ -131,20 +131,42 @@ export function resultPoint(card: Card, at: Point, result: string | null): Point
   return { x: at.x + sizeOf(card).width, y: at.y + below };
 }
 
+/** Where a wire starts and ends. Nothing if one of its cards is not there. */
+export function endsOf(
+  { from, result, to, input }: Wire,
+  cards: ReadonlyMap<string, Card>,
+  placeOf: (name: string) => Point,
+): [Point, Point] | null {
+  const [start, end] = [cards.get(from), cards.get(to)];
+  if (!start || !end) return null;
+  return [resultPoint(start, placeOf(from), result), inputPoint(end, placeOf(to), input)];
+}
+
 /** How far a wire goes straight on before it bends. */
 const BEND = 30;
+
+/** The same for this wire. One that goes back makes a wider turn, or it would hide behind the
+ * cards. */
+export const bendOf = (from: Point, to: Point): number =>
+  BEND + Math.min(120, Math.max(0, from.x - to.x) / 4);
 
 /** How large the arrow in the middle of a wire is. */
 export type ArrowSize = { length: number; width: number };
 
-/** The way of a wire with an arrow in its middle, for the `d` of a path. */
-export function wayOf(from: Point, to: Point, { length, width }: ArrowSize): string {
-  // A wire that goes back makes a wider turn, or it would hide behind the cards.
-  const back = Math.max(0, from.x - to.x);
-  const bend = BEND + Math.min(120, back / 4);
-  const middle = middleOf(from, to);
+/** The way of a wire through these points, with an arrow in its middle, for the `d` of a
+ * path. */
+export function wayOf(points: readonly Point[], { length, width }: ArrowSize): string {
+  const ways = points.slice(1).map((to, i) => {
+    const from = points[i]!;
+    const bend = bendOf(from, to);
+    return `C${from.x + bend} ${from.y} ${to.x - bend} ${to.y} ${to.x} ${to.y}`;
+  });
+  const [from, to] = middlePart(points);
+  const middle = middleOf(points);
   // Where the wire goes in its middle: `along` it and, for the two sides, across.
-  const way = { x: to.x - from.x - bend, y: to.y - from.y };
+  const way = { x: to.x - from.x - bendOf(from, to), y: to.y - from.y };
+  // A level stretch goes to the right, however short it is.
+  if (points.length > 2) way.x = 1;
   const far = Math.hypot(way.x, way.y) || 1;
   const along = { x: way.x / far, y: way.y / far };
   const point = (forward: number, aside: number) => {
@@ -152,16 +174,22 @@ export function wayOf(from: Point, to: Point, { length, width }: ArrowSize): str
     const y = middle.y + forward * along.y + aside * along.x;
     return `${round(x)} ${round(y)}`;
   };
+  const start = points[0]!;
   return (
-    `M${from.x} ${from.y}C${from.x + bend} ${from.y} ${to.x - bend} ${to.y} ${to.x} ${to.y}` +
+    `M${start.x} ${start.y}${ways.join("")}` +
     `M${point(-length / 2, -width / 2)}L${point(length / 2, 0)}L${point(-length / 2, width / 2)}`
   );
 }
 
-/** Both halves of a wire are the same, so its middle is in the middle of its ends. */
-export const middleOf = (from: Point, to: Point): Point => ({
-  x: (from.x + to.x) / 2,
-  y: (from.y + to.y) / 2,
-});
+const middlePart = (points: readonly Point[]): [Point, Point] => {
+  const middle = Math.floor(points.length / 2);
+  return [points[middle - 1]!, points[middle]!];
+};
+
+/** Both halves of a part are the same, so its middle is in the middle of its ends. */
+export const middleOf = (points: readonly Point[]): Point => {
+  const [from, to] = middlePart(points);
+  return { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
+};
 
 const round = (value: number) => Math.round(value * 100) / 100 + 0;

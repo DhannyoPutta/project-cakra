@@ -23,7 +23,8 @@ declare module "node:child_process" {
   export function spawn(program: string, words: string[], options: object): ChildProcess;
 }
 declare module "node:fs" {
-  export function mkdirSync(path: string): void;
+  export function existsSync(path: string): boolean;
+  export function mkdirSync(path: string, options?: { recursive: true }): void;
   export function mkdtempSync(start: string): string;
   export function readdirSync(folder: string, options: { recursive: true }): string[];
   export function readFileSync(file: string, as: "utf8"): string;
@@ -34,6 +35,7 @@ declare module "node:os" {
   export function tmpdir(): string;
 }
 declare module "node:path" {
+  export function dirname(path: string): string;
   export function join(...parts: string[]): string;
 }
 declare module "node:process" {

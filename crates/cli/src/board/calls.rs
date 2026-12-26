@@ -267,8 +267,8 @@ struct Moved {
 async fn places(State(board): Shared, given: Result<Json<Moved>, JsonRejection>) -> Answer {
     let Moved { cards } = body(given)?;
     let place = move |session: &Arc<Session>| {
-        session.place(&cards)?;
-        Ok(Json(json!({ "placed": true })))
+        let placed = session.place(&cards)?;
+        Ok(Json(json!({ "placed": placed })))
     };
     board.work(place).await
 }

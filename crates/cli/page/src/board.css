@@ -186,6 +186,11 @@
   min-height: 0;
 }
 
+/* What it shows is not what the project says now. */
+.middle[data-old] .world {
+  opacity: 0.55;
+}
+
 /* It takes the height that is there, and no more. */
 .middle > .canvas {
   height: 100%;

@@ -71,6 +71,8 @@ struct Now {
     /// How often someone looked. The page then asks again for the parts that it shows.
     looks: u64,
     places: Places,
+    /// How often the page moved cards. It then knows which state has what it did.
+    placed: u64,
     /// The results of the steps that ended since that look.
     fresh: BTreeMap<String, Results>,
     /// What a card shows of each result, by the name of the step.
@@ -220,6 +222,7 @@ impl Session {
         state["asks"] = now.last.asks.clone();
         state["looks"] = now.looks.into();
         state["places"] = json!(now.places.known);
+        state["placed"] = now.placed.into();
         let problems = now.places.problems.iter().map(
             |(file, problem)| json!({ "file": file, "line": null, "message": plain(problem) }),
         );
@@ -282,17 +285,14 @@ impl Session {
     pub fn read_places(&self) {
         if let Some(seen) = self.seen() {
             let _alone = lock(&self.placing);
-            self.read_places_of(&seen);
+            let places = places::read(&self.folder, seen.cards());
+            self.change(true, |now| now.places = places);
         }
     }
 
-    fn read_places_of(&self, seen: &Seen) {
-        let places = places::read(&self.folder, seen.cards());
-        self.change(true, |now| now.places = places);
-    }
-
-    /// Writes where cards are. Nothing for a card means that it follows the wires again.
-    pub fn place(&self, changes: &BTreeMap<String, Option<Place>>) -> Result<(), No> {
+    /// Writes where cards are. Nothing for a card means that it follows the wires again. Gives
+    /// what `placed` is in every state that has it.
+    pub fn place(&self, changes: &BTreeMap<String, Option<Place>>) -> Result<u64, No> {
         let seen = self.seen().filter(|seen| seen.project.is_some());
         let seen = seen.ok_or_else(|| conflict("mistakes", "the project has mistakes"))?;
         if let Some(name) = changes
@@ -304,8 +304,15 @@ impl Session {
         let _alone = lock(&self.placing);
         let written = places::write(&self.folder, changes);
         // Also if only some of them could be written.
-        self.read_places_of(&seen);
-        written.map_err(|message| conflict("trouble", plain(&message)))
+        let places = places::read(&self.folder, seen.cards());
+        let mut placed = 0;
+        self.change(true, |now| {
+            now.places = places;
+            now.placed += 1;
+            placed = now.placed;
+        });
+        written.map_err(|message| conflict("trouble", plain(&message)))?;
+        Ok(placed)
     }
 
     /// Says yes for the user, if this is the question that is open now.

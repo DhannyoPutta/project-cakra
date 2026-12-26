@@ -100,7 +100,7 @@
    "unknown": null,
    "weight": {
     "by": "plan",
-    "bytes": 57725410.0,
+    "bytes": 57725410,
     "grade": "light",
     "mostly": "reading",
     "part": 0.20685882226380994,
@@ -262,7 +262,7 @@
    "unknown": null,
    "weight": {
     "by": "plan",
-    "bytes": 16200214.0,
+    "bytes": 16200214,
     "grade": "light",
     "mostly": "reading",
     "part": 0.05805341509851009,
@@ -316,5 +316,8 @@
    "result": "cups",
    "to": "shopping"
   }
- ]
+ ],
+ "places": {},
+ "looks": 1,
+ "placed": 0
 }

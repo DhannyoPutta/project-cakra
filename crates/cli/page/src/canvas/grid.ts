@@ -67,6 +67,15 @@ export function freePlace(box: Box, others: readonly Box[]): Point {
   return best;
 }
 
+/** Exactly where the box is, if it may stand between the lines and nothing is too close. */
+export function nearestPlace(box: Box, others: readonly Box[], isSnapping: boolean): Point {
+  // Places are saved in hundredths of a square, so a touch too close is close enough.
+  const { x, y, width, height } = box;
+  const inner = { x: x + 0.2, y: y + 0.2, width: width - 0.4, height: height - 0.4 };
+  if (isSnapping || others.some((other) => areTooClose(inner, other))) return freePlace(box, others);
+  return { x: box.x, y: box.y };
+}
+
 export type Direction = "left" | "right" | "up" | "down";
 
 const WAYS: Record<Direction, Point> = {
@@ -82,9 +91,10 @@ export function step(
   direction: Direction,
   squares: number,
   others: readonly Box[],
+  isSnapping = true,
 ): Point {
   const way = WAYS[direction];
-  let { x, y } = snap(box);
+  let { x, y } = isSnapping ? snap(box) : box;
   let left = squares;
   do {
     x += way.x * SQUARE;

@@ -12,10 +12,13 @@ import { Results } from "./Results.tsx";
 const TABS = ["Result", "Code", "Output", "Why"] as const;
 type Tab = (typeof TABS)[number];
 
+/** A step, and how often the project was looked at when it was like this. */
+export type Seen = Step & { times: number };
+
 /** Runs the step that is open. Nothing if there is nothing to run. */
 export type RunThis = { words: string; isOff: boolean; start: () => void } | null;
 
-export function Panel({ step, runThis }: { step: Step; runThis: RunThis }) {
+export function Panel({ step, runThis }: { step: Seen; runThis: RunThis }) {
   const isData = step.kind === "data";
   const tabs: readonly Tab[] = isData ? ["Result"] : TABS;
   // If it failed, the reason is what one looks for.
@@ -86,12 +89,12 @@ function About({ step }: { step: Step }) {
 
 /** Changes whenever something about the step did, and then its parts are read again. Not with
  * its progress, or a step that runs would be read all the time. */
-export const versionOf = ({ name, standing: { is, more, message, ran_at }, results }: Step) =>
-  JSON.stringify([name, is, is === "running" ? "" : more, message, ran_at, results]);
+export const versionOf = ({ name, times, standing: { is, more, message, ran_at }, results }: Seen) =>
+  JSON.stringify([name, times, is, is === "running" ? "" : more, message, ran_at, results]);
 
 export const Note = ({ children }: { children: ReactNode }) => <p className="soft">{children}</p>;
 
-function Code({ step }: { step: Step }) {
+function Code({ step }: { step: Seen }) {
   type Read = { file: string | null; text: string };
   const { value, problem } = useLoad(`code ${versionOf(step)}`, (signal) =>
     read<Read>(step.name, "code", {}, signal),
@@ -106,7 +109,7 @@ function Code({ step }: { step: Step }) {
   );
 }
 
-function Output({ step }: { step: Step }) {
+function Output({ step }: { step: Seen }) {
   type Read = { when: string | null; text: string | null; has_more: boolean; instead: string | null };
   const { value, problem } = useLoad(`log ${versionOf(step)}`, (signal) =>
     read<Read>(step.name, "log", {}, signal),
@@ -132,7 +135,7 @@ const isSaid = (text: string, message = ""): boolean => {
   return plain(text) !== "" && plain(message).includes(plain(text));
 };
 
-function Why({ step }: { step: Step }) {
+function Why({ step }: { step: Seen }) {
   const { value, problem } = useLoad(`why ${versionOf(step)}`, (signal) =>
     read<{ text: string }>(step.name, "why", {}, signal),
   );
