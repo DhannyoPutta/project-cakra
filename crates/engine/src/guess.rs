@@ -132,12 +132,24 @@ pub enum Cause {
     Inside(String),
     /// One call does all of it.
     Call(String),
+    /// Two tables are joined so that every row meets every other. With the rows of both
+    /// today, if they are known.
+    Pairs(Option<(u64, u64)>),
+    /// A loop goes over all of that so many times, however much data there is.
+    Again(String, u64),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Heavy {
     pub cause: Cause,
     pub places: Vec<Place>,
+}
+
+/// A loop that goes over an input more than once, and the code says how often.
+pub(crate) struct Repeat {
+    heavy: Heavy,
+    /// The work that would be saved if it did so only once.
+    more: Size,
 }
 
 /// What a step gets for one of its inputs.
@@ -189,8 +201,12 @@ pub(crate) struct Told {
     /// How many rows or lines each result has.
     gives: BTreeMap<String, Size>,
     pub growth: Growth,
-    /// Only if it grows faster than its data.
-    pub heavy: Option<Heavy>,
+    /// Only if it grows faster than its data. Without what depends on the data of today.
+    heavy: Option<Heavy>,
+    /// The rows of two tables that are paired, if that is why.
+    pairs: Option<(Size, Size)>,
+    /// Only if it does not grow so fast.
+    repeats: Vec<Repeat>,
 }
 
 impl Told {
@@ -216,6 +232,28 @@ impl Told {
             rows,
         };
         Some(parts.into_iter().map(part).collect())
+    }
+
+    /// What makes it grow faster than its data, if it does.
+    pub fn heavy(&self, today: &[Today]) -> Option<Heavy> {
+        let mut heavy = self.heavy.clone()?;
+        if let (Cause::Pairs(rows), Some((one, other))) = (&mut heavy.cause, &self.pairs) {
+            let of: Vec<_> = today.iter().map(|one| (one.rows, one.columns)).collect();
+            let count = |size| Some(self.symbols.today(size, &of)?.round() as u64);
+            *rows = count(one).zip(count(other));
+        }
+        Some(heavy)
+    }
+
+    /// The loop that makes the most work by going over an input again and again, and how
+    /// much of it, in bytes.
+    pub fn repeats(&self, today: &[Today]) -> Option<(&Heavy, f64)> {
+        let of: Vec<_> = today.iter().map(|one| (one.rows, one.columns)).collect();
+        let all = self.repeats.iter().filter_map(|one| {
+            let more = self.symbols.today(&one.more, &of)?;
+            Some((&one.heavy, more))
+        });
+        all.max_by(|(_, one), (_, other)| one.total_cmp(other))
     }
 
     /// The rows of a result today, if that can be said.

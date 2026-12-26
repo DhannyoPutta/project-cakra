@@ -139,6 +139,181 @@ fn a_parameter_with_the_wrong_name_says_which_one_was_meant() {
     assert!(text.contains(why), "{text}");
 }
 
+/// The lines about a step in `preflight`, without its name.
+fn about(text: &str, step: &str) -> Option<String> {
+    let start = text.find(&format!("  ! {step}  "))?;
+    let mut lines = text[start..].lines();
+    let first = lines.next()?.trim();
+    let first = first.split_once(step)?.1.trim();
+    let rest = lines.take_while(|line| line.starts_with("     "));
+    let all: Vec<&str> = [first].into_iter().chain(rest.map(str::trim)).collect();
+    Some(all.join("\n"))
+}
+
+/// A loop with a number in the code does not grow with the data, but it can still be what
+/// makes a step heavy.
+#[test]
+fn a_loop_that_goes_over_an_input_very_often_is_named() {
+    let start = "import polars as pl\n\ndef run(reviews: pl.DataFrame):\n    total = 0\n";
+    let end = "    return {'NAME': pl.DataFrame({'total': [total]})}\n";
+    let code = |name: &str, lines: &str| format!("{start}{lines}{}", end.replace("NAME", name));
+    let sum = "        total += reviews['n'].sum()\n";
+    let rows = "    rows = reviews['n'].to_list()\n";
+    let steps = [
+        ("often", format!("    for turn in range(100_000):\n{sum}")),
+        (
+            "inside",
+            format!(
+                "{rows}    for a in range(100):\n        for b in range(20):\n            for n in rows:\n                total += n * a\n"
+            ),
+        ),
+        (
+            "until",
+            format!("    turn = 0\n    while turn < 100_000:\n{sum}        turn += 1\n"),
+        ),
+        // It stays light.
+        ("rarely", format!("    for turn in range(3):\n{sum}")),
+        // It goes over nothing from outside.
+        (
+            "alone",
+            "    for turn in range(300_000_000):\n        total += turn\n".to_owned(),
+        ),
+        (
+            "sometimes",
+            format!("    for turn in range(1_000_000):\n        if turn % 10 == 0:\n    {sum}"),
+        ),
+        // Nobody knows how often these do it.
+        (
+            "maybe",
+            format!("    for turn in range(100_000):\n        if total < turn:\n    {sum}"),
+        ),
+        (
+            "skips",
+            format!(
+                "    for turn in range(100_000):\n        if turn > 0:\n            continue\n{sum}"
+            ),
+        ),
+        // Only the first turn does something.
+        (
+            "once",
+            format!("    for turn in range(100_000):\n        if turn == 0:\n    {sum}"),
+        ),
+    ];
+    let steps = steps.map(|(name, lines)| (name, code(name, &lines)));
+    let steps: Vec<(&str, &str)> = steps
+        .iter()
+        .map(|(name, code)| (*name, &code[..]))
+        .collect();
+    let demo = demo(20_000, &steps);
+    let text = preflight(&demo, true);
+    let line = |step| about(&text, step);
+    assert_eq!(
+        line("often").as_deref(),
+        Some(
+            "A loop goes over all of reviews 100,000 times:\n\
+             nodes/often.py:5  for turn in range(100_000):"
+        ),
+        "{text}"
+    );
+    assert_eq!(
+        line("inside").as_deref(),
+        Some(
+            "A loop goes over all of reviews 2,000 times:\n\
+             nodes/inside.py:6  for a in range(100):\n\
+             nodes/inside.py:7      for b in range(20):"
+        ),
+        "{text}"
+    );
+    assert_eq!(
+        line("until").as_deref(),
+        Some(
+            "A loop goes over all of reviews 100,000 times:\n\
+             nodes/until.py:6  while turn < 100_000:"
+        ),
+        "{text}"
+    );
+    let sometimes = line("sometimes").expect("a line");
+    assert!(
+        sometimes.contains("goes over all of reviews 100,000 times:"),
+        "{text}"
+    );
+    for step in ["rarely", "alone", "once", "maybe", "skips"] {
+        assert_eq!(line(step), None, "{text}");
+    }
+    assert!(
+        row(&text, "alone").starts_with("alone python medium"),
+        "{text}"
+    );
+}
+
+/// What comes out of a cross join can be far more than what goes in.
+#[test]
+fn a_cross_join_says_that_it_pairs_everything() {
+    let polars = "def run(reviews):\n    both = reviews.join(reviews, how=\"cross\")\n    \
+                  return {'eager': both.sort('n').filter(both['n'] > 1)}\n";
+    let lazy = "import polars as pl\ndef run(reviews: pl.LazyFrame):\n    \
+                both = reviews.join(reviews, how='cross')\n    return {'lazy': both.collect()}\n";
+    let pandas = "import pandas as pd\ndef run(reviews: pd.DataFrame):\n    \
+                  both = reviews.merge(reviews, how='cross')\n    return {'old': both}\n";
+    let demo = demo(
+        42,
+        &[
+            ("eager", polars),
+            ("lazy", lazy),
+            ("old", pandas),
+            ("alike", PAIRS),
+        ],
+    );
+    let text = preflight(&demo, true);
+    for (step, at) in [
+        (
+            "eager",
+            "nodes/eager.py:2  both = reviews.join(reviews, how=\"cross\")",
+        ),
+        (
+            "lazy",
+            "nodes/lazy.py:3  both = reviews.join(reviews, how='cross')",
+        ),
+        (
+            "old",
+            "nodes/old.py:3  both = reviews.merge(reviews, how='cross')",
+        ),
+    ] {
+        let expected = format!(
+            "It pairs every row with every row (~42 × ~42), which can fill the memory:\n{at}"
+        );
+        assert_eq!(about(&text, step), Some(expected), "{text}");
+    }
+    let alike = about(&text, "alike").expect("a line");
+    assert!(
+        alike.starts_with("A loop inside a loop goes over"),
+        "{text}"
+    );
+}
+
+/// Nobody knows how many rows a program gives.
+#[test]
+fn a_cross_join_of_unknown_rows_has_no_numbers() {
+    let demo = demo(3, &[]);
+    let path = demo.folder.path().join("cakrawala.toml");
+    let nodes = "[nodes.words]\nrun = [\"echo\", \"{reviews}\"]\ninputs = [\"reviews\"]\ngives = \"csv\"\n\
+                 [nodes.wide]\ncode = \"nodes/wide.py\"\ninputs = [\"words\"]\n";
+    demo.write("cakrawala.toml", &(common::read(&path) + nodes));
+    demo.write(
+        "nodes/wide.py",
+        "def run(words):\n    return words.join(words, how='cross')\n",
+    );
+    let text = preflight(&demo, true);
+    assert_eq!(
+        about(&text, "wide").as_deref(),
+        Some(
+            "It pairs every row with every row, which can fill the memory:\n\
+             nodes/wide.py:2  return words.join(words, how='cross')"
+        ),
+        "{text}"
+    );
+}
+
 #[test]
 fn every_kind_of_step_says_what_runs_it() {
     let demo = demo(10, &[("alike", PAIRS)]);

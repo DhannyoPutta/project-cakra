@@ -12,6 +12,7 @@ use cakrawala_engine::agent::{self, Agent, Asking, Found, Left, Need, NoBranch};
 use cakrawala_engine::branch::{Branch, Text};
 use cakrawala_engine::complexity::{Basis, Growth, Load, Open, Work};
 use cakrawala_engine::duck::Shape;
+use cakrawala_engine::guess::Cause;
 use cakrawala_engine::paid::{Dearest, Heaviest};
 use cakrawala_engine::preflight::{TooMuch, Unknown, What};
 use cakrawala_engine::project::{Kind, Node, Project, command};
@@ -496,8 +497,18 @@ fn about(map: Map, project: &Project, found: &Found<'_>, node: &Node) -> Map {
         None => map,
     };
     let heavy = found.guessed.heavy.get(&node.name[..]);
-    let heavy = heavy.map(|heavy| text(&guess::in_one_line(guess::cause(heavy), &heavy.places)));
-    let map = map.with_some("grows_because", heavy);
+    let map = match heavy {
+        Some(heavy) => {
+            let why = text(&guess::in_one_line(guess::cause(heavy), &heavy.places));
+            // Such a loop makes it heavy, but it does not grow faster because of that.
+            let name = match heavy.cause {
+                Cause::Again(..) => "heavy_because",
+                _ => "grows_because",
+            };
+            map.with(name, why)
+        }
+        None => map,
+    };
     let too_much = found.preflight.too_much.get(&node.name[..]);
     map.with_some("would_not_start", too_much.map(over_limit))
         .with("state", state(project, found, node))

@@ -203,6 +203,12 @@ pub(super) struct Charge {
     /// What it goes over, or the name of what does it.
     pub over: Name,
     pub is_loop: bool,
+    /// The loops around those, as far as the code says how often they turn: where they
+    /// are, and how often all of them together do this.
+    pub again: Vec<(usize, usize)>,
+    pub times: f64,
+    /// The rows of the two tables, if it pairs all of them.
+    pub pairs: Option<(Size, Size)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

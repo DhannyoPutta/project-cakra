@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 
 use super::{Look, Unknown, question};
 use crate::command::{Command, Type};
-use crate::complexity::{Amount, Basis, Growth, Kind, Learned, PER_VALUE, Part, Work};
+use crate::complexity::{Amount, Basis, Grade, Growth, Kind, Learned, PER_VALUE, Part, Work};
 use crate::files::{self, Belongs};
 use crate::guess::{self, About, Heavy, Own, Takes, Today, Told, Untold};
 use crate::project::{Input, Kind as NodeKind, Node, Project};
@@ -102,6 +102,7 @@ pub(super) fn read<'a>(
             results.insert((name, result), size);
         }
         let parts = today.parts(&told);
+        let guessed = parts.clone().map(|parts| today.work(parts, Some(growth)));
         let work = match known {
             Ok(work) => {
                 let is_other = work.since.is_some() || work.learned == Some(Learned::Scaled);
@@ -125,12 +126,27 @@ pub(super) fn read<'a>(
                 }
             },
         };
+        let heavy = told.heavy(&today.each).or_else(|| {
+            let (heavy, more) = told.repeats(&today.each)?;
+            let part = more * today.runs? / guessed?.amount().weight();
+            makes_heavy(work.as_ref().ok()?, part).then(|| heavy.clone())
+        });
         coded.steps.insert(name, work);
-        if let Some(heavy) = told.heavy {
+        if let Some(heavy) = heavy {
             coded.heavy.insert(name, heavy);
         }
     }
     coded
+}
+
+/// Whether a step is medium or heavier, and would be lighter without this part of its work.
+fn makes_heavy(work: &Work, part: f64) -> bool {
+    let rest = Amount {
+        extra: work.amount().weight() * (1.0 - part.clamp(0.0, 1.0)),
+        ..Amount::default()
+    };
+    let grade = work.amount().grade();
+    grade >= Grade::Medium && rest.grade() < grade
 }
 
 /// See `preflight::mistakes`.

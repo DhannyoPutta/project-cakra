@@ -14,7 +14,7 @@ use super::value::{
     Cell, Charge, Class, Closure, Content, Expression, Given, Is, Items, Name, Number, Picks,
     Scope, Series, Small, TEXT, Unknown, Value,
 };
-use super::{About, Cause, Heavy, MOST_SHOWN, Own, Place, Takes, Told, Untold, Why};
+use super::{About, Cause, Heavy, MOST_SHOWN, Own, Place, Repeat, Takes, Told, Untold, Why};
 use crate::command::Type;
 use crate::complexity::{Growth, Kind};
 use crate::similar::similar;
@@ -60,6 +60,8 @@ pub(super) struct Loop {
     pub counter: Option<Symbol>,
     /// How many of its lines give something to each name.
     pub sets: HashMap<String, usize>,
+    /// It is a loop of the user, and the code says exactly how often it turns.
+    pub is_known: bool,
     at: (usize, usize),
     name: Name,
 }
@@ -71,10 +73,19 @@ impl Loop {
             often: None,
             counter: None,
             sets: HashMap::new(),
+            is_known: false,
             at,
             name,
         }
     }
+}
+
+/// The loops around a piece of work.
+struct Around {
+    /// See the fields of `Charge` with these names.
+    loops: Vec<(usize, usize)>,
+    again: Vec<(usize, usize)>,
+    times: f64,
 }
 
 /// A function that is being read.
@@ -139,6 +150,9 @@ pub(super) struct Reader<'a> {
     pub limits: Vec<(usize, Size, Option<Size>)>,
     /// For what comes after an `if`, if it is worked out once.
     rest_once: Option<Symbol>,
+    /// For each `if` around the line that is being read, how many loops are around that.
+    /// Nobody knows how often those get to the line.
+    unsure: Vec<usize>,
     /// How many lines of all files give something to a field of this name.
     pub fields: HashMap<String, usize>,
     /// The names of each class, with the class that it takes others from.
@@ -175,6 +189,7 @@ pub(super) fn read(about: &About, most: usize) -> (Result<Told, Untold>, usize) 
         guarded: Vec::new(),
         limits: Vec::new(),
         rest_once: None,
+        unsure: Vec::new(),
         fields: HashMap::new(),
         classes: Vec::new(),
         has_tables: false,
@@ -251,6 +266,7 @@ impl Reader<'_> {
                     self.active.truncate(inside.2);
                     self.again.truncate(inside.3);
                     self.limits.clear();
+                    self.unsure.clear();
                     self.loops.clear();
                     self.guarded.clear();
                     self.forget(statement, &scope);
@@ -471,14 +487,63 @@ impl Reader<'_> {
         }
         let (power, log) = range.least;
         let growth = Growth { power, log };
-        let heavy = self.heavy(growth);
+        let (heavy, pairs) = match self.cross_join(growth) {
+            Some((heavy, pairs)) => (Some(heavy), Some(pairs)),
+            None => (self.heavy(growth), None),
+        };
+        let repeats = match heavy {
+            Some(_) => Vec::new(),
+            None => self.repeats(),
+        };
         Ok(Told {
             symbols: std::mem::take(&mut self.symbols),
             costs: costs.into_iter().collect(),
             gives,
             growth,
             heavy,
+            pairs,
+            repeats,
         })
+    }
+
+    /// The line that pairs all rows of two tables, if nothing grows faster than that, with
+    /// the rows of both. What is then done with all those pairs is only heavy because of it.
+    fn cross_join(&self, growth: Growth) -> Option<(Heavy, (Size, Size))> {
+        if growth.power < 2 {
+            return None;
+        }
+        let power = |charge: &Charge| self.symbols.range(&charge.size).least.0;
+        let mut all = self.charges.iter().filter(|charge| charge.loops.is_empty());
+        let join = all.find(|charge| charge.pairs.is_some() && power(charge) == growth.power)?;
+        let heavy = Heavy {
+            cause: Cause::Pairs(None),
+            places: vec![self.place(join.at)],
+        };
+        Some((heavy, join.pairs.clone()?))
+    }
+
+    /// The loops that go over an input more often than once, and the code says how often.
+    fn repeats(&self) -> Vec<Repeat> {
+        // What the loops do more than once, and the largest part that goes over an input.
+        type Found<'a> = (Size, Option<(f64, &'a Charge)>);
+        let mut all: BTreeMap<&[(usize, usize)], Found<'_>> = BTreeMap::new();
+        let today = [(Some(1e4), 5.0); 64];
+        for charge in self.charges.iter().filter(|one| !one.again.is_empty()) {
+            let (more, largest) = all.entry(&charge.again).or_default();
+            *more = more.plus(&charge.size.scaled(1.0 - 1.0 / charge.times));
+            let size = self.symbols.today(&charge.size, &today).unwrap_or(0.0);
+            if self.symbols.is_large(&charge.size) && largest.is_none_or(|(old, _)| size > old) {
+                *largest = Some((size, charge));
+            }
+        }
+        let all = all.into_iter().filter_map(|(places, (more, largest))| {
+            let (_, charge) = largest?;
+            let cause = Cause::Again(over(&charge.over), charge.times.round() as u64);
+            let places = places.iter().map(|at| self.place(*at)).collect();
+            let heavy = Heavy { cause, places };
+            Some(Repeat { heavy, more })
+        });
+        all.collect()
     }
 
     /// The lines that make it grow so fast.
@@ -503,15 +568,12 @@ impl Reader<'_> {
                 .then(by_size)
         })?;
         let mut lines = worst.loops.clone();
-        let name = |name: &Name| {
-            name.as_ref()
-                .map_or("the rows".to_owned(), |name| name.to_string())
-        };
+        let name = over(&worst.over);
         let cause = match lines.len() {
-            0 => Cause::Call(name(&worst.over)),
-            1 => Cause::Inside(name(&worst.over)),
-            _ if worst.is_loop => Cause::Loops(name(&worst.over)),
-            _ => Cause::Inside(name(&worst.over)),
+            0 => Cause::Call(name),
+            1 => Cause::Inside(name),
+            _ if worst.is_loop => Cause::Loops(name),
+            _ => Cause::Inside(name),
         };
         if !worst.is_loop {
             lines.push(worst.at);
@@ -586,21 +648,58 @@ impl Reader<'_> {
         self.charge_as(kind, size, over, false);
     }
 
+    fn around(&self) -> Around {
+        let mut around = Around {
+            loops: Vec::new(),
+            again: Vec::new(),
+            times: 1.0,
+        };
+        let unsure = self.unsure.iter().copied().max().unwrap_or(0);
+        for (place, one) in self.loops.iter().enumerate() {
+            if self.symbols.is_large(&one.turns) {
+                around.loops.push(one.at);
+                continue;
+            }
+            // What is inside of a loop that grows goes over nothing as a whole.
+            let often = one.often.as_ref().unwrap_or(&one.turns).number();
+            let (true, true, Some(often)) = (around.loops.is_empty(), place >= unsure, often)
+            else {
+                continue;
+            };
+            if one.is_known && often >= 2.0 {
+                around.again.push(one.at);
+                around.times *= often;
+            } else if often > 0.0 && often < 1.0 {
+                // Only every so many turns.
+                around.times *= often;
+            }
+        }
+        if around.times < 2.0 {
+            around.again.clear();
+        }
+        if around.again.is_empty() {
+            around.times = 1.0;
+        }
+        around
+    }
+
     fn charge_as(&mut self, kind: Kind, size: &Size, over: Name, is_loop: bool) {
         let all = self.symbols.times(size, &self.often(0));
         let size = self.symbols.amount(&all);
         self.steps += size.len() / 4;
-        let grows = self
-            .loops
-            .iter()
-            .filter(|one| self.symbols.is_large(&one.turns));
-        let loops: Vec<_> = grows.map(|one| one.at).collect();
+        let Around {
+            loops,
+            again,
+            times,
+        } = self.around();
         if let Some(last) = self.charges.last_mut()
             && last.kind == kind
             && last.at == self.at
             && last.is_loop == is_loop
             && last.over == over
             && last.loops == loops
+            && last.again == again
+            && last.times.total_cmp(&times).is_eq()
         {
             last.size = last.size.plus(&size);
             return;
@@ -612,6 +711,9 @@ impl Reader<'_> {
             loops,
             over,
             is_loop,
+            again,
+            times,
+            pairs: None,
         });
     }
 
@@ -636,20 +738,22 @@ impl Reader<'_> {
     /// Counts work that was put aside.
     pub fn replay(&mut self, charges: &[Charge]) {
         let turns = self.often(0);
-        let grows = self
-            .loops
-            .iter()
-            .filter(|one| self.symbols.is_large(&one.turns));
-        let around: Vec<_> = grows.map(|one| one.at).collect();
+        let around = self.around();
         for charge in charges {
             let size = self.symbols.times(&charge.size, &turns);
             let size = self.symbols.amount(&size);
-            let loops = around.iter().chain(&charge.loops).copied().collect();
-            self.charges.push(Charge {
+            let mut one = Charge {
                 size,
-                loops,
+                loops: [&around.loops[..], &charge.loops].concat(),
                 ..charge.clone()
-            });
+            };
+            if around.loops.is_empty() {
+                one.again = [&around.again[..], &charge.again].concat();
+                one.times = around.times * charge.times;
+            } else {
+                (one.again, one.times) = (around.again.clone(), around.times);
+            }
+            self.charges.push(one);
         }
     }
 
@@ -1371,11 +1475,15 @@ impl Reader<'_> {
                 let (at, name) = (self.at, None);
                 let turns = Size::of(1.0 / each);
                 self.loops.push(Loop::new(turns, at, name));
+            } else if truth.is_none() {
+                self.unsure.push(self.loops.len());
             }
             let flow = self.body(body, scope)?;
             if rarely.is_some() {
                 self.loops.pop();
                 self.settle();
+            } else if truth.is_none() {
+                self.unsure.pop();
             }
             if let Some(symbol) = once
                 && self.is_there(test, true, scope)?
@@ -1407,9 +1515,11 @@ impl Reader<'_> {
             self.set_calls(&calls);
             let limits = self.limits.len();
             others.iter().for_each(|one| self.limit(one));
+            self.unsure.push(self.loops.len());
             if self.body(last, scope)? == Flow::Next {
                 after.push(scope.names.borrow().clone());
             }
+            self.unsure.pop();
             self.unlimit(limits);
             most_calls = self.more_calls(&most_calls);
         }
@@ -1566,9 +1676,11 @@ impl Reader<'_> {
             if let Some(guard) = &case.guard {
                 self.eval(guard, scope)?;
             }
+            self.unsure.push(self.loops.len());
             if self.body(&case.body, scope)? == Flow::Next {
                 after.push(scope.names.borrow().clone());
             }
+            self.unsure.pop();
             *scope.names.borrow_mut() = before.clone();
             is_open &= !case.is_any;
         }
@@ -1953,9 +2065,12 @@ impl Reader<'_> {
         });
         let sets = super::often::sets(body, Some(target));
         self.spend(sets.len() / 4)?;
+        let is_known =
+            !super::often::has_continue(body) && self.says_how_often(over, written, scope);
         self.repeat(&turns, name, &names, scope, &mut |reader| {
             if let Some(own) = reader.loops.last_mut() {
                 (own.counter, own.sets) = (counter, sets.clone());
+                own.is_known = is_known;
             }
             reader.assign(target, item.clone(), scope)?;
             reader.body(body, scope).map(|_| ())
@@ -1964,6 +2079,28 @@ impl Reader<'_> {
         match list {
             Some((cell, size)) if self.cells[cell].size != size => self.stop(Why::Turns),
             _ => Ok(()),
+        }
+    }
+
+    /// Whether the code says exactly how many things a loop goes over, as in `range(10)`,
+    /// also inside of `enumerate`, `tqdm` and the like.
+    fn says_how_often(&self, over: &Value, written: &Expr, scope: &Scope) -> bool {
+        match (&written.is, over) {
+            (_, Value::Tuple(_)) => true,
+            (_, Value::Cell(cell)) if self.cells[*cell].fixed.is_some() => true,
+            (E::Call(called, given), _) => {
+                let (E::Name(name) | E::Of(_, name)) = &called.is else {
+                    return false;
+                };
+                match (&name[..], given.first()) {
+                    ("range" | "trange", _) => given.iter().all(|one| is_exact(&one.value, scope)),
+                    ("enumerate" | "tqdm" | "reversed" | "list", Some(first)) => {
+                        self.says_how_often(&Value::None, &first.value, scope)
+                    }
+                    _ => false,
+                }
+            }
+            _ => false,
         }
     }
 
@@ -1986,6 +2123,8 @@ impl Reader<'_> {
 
     fn repeat_while(&mut self, one: &tree::While, scope: &Rc<Scope>) -> Res<()> {
         let line = self.at.1;
+        let is_known = !super::often::has_continue(&one.body)
+            && matches!(&one.test.is, E::Compare(all, _) if all.iter().all(|one| is_exact(one, scope)));
         let turns = self.turns_of(one, scope)?;
         self.at.1 = line;
         let mut names = assigned(&one.body);
@@ -2019,6 +2158,7 @@ impl Reader<'_> {
         self.repeat(&turns, name, &names, scope, &mut |reader| {
             if let Some(last) = reader.loops.last_mut() {
                 (last.counter, last.sets) = (own, sets.clone());
+                last.is_known = is_known;
             }
             reader.at.1 = line;
             reader.eval(&one.test, scope)?;
@@ -2686,7 +2826,11 @@ impl Reader<'_> {
         }
         let mut inner = Size::one();
         let mut picks = Picks::Part;
+        let is_known = first.tests.is_empty() && self.says_how_often(&over, &first.over, scope);
         self.repeat(&turns, written, &names, scope, &mut |reader| {
+            if let Some(own) = reader.loops.last_mut() {
+                own.is_known = is_known;
+            }
             reader.assign(&first.target, items.item.clone(), scope)?;
             for test in &first.tests {
                 reader.eval(test, scope)?;
@@ -3561,6 +3705,25 @@ impl Reader<'_> {
             scope.set(new.as_ref().unwrap_or(name), one);
         }
         Ok(())
+    }
+}
+
+/// What something goes over, for the user.
+fn over(name: &Name) -> String {
+    let name = name.as_ref();
+    name.map_or("the rows".to_owned(), |name| name.to_string())
+}
+
+/// Whether this is a number that the code says exactly.
+fn is_exact(expr: &Expr, scope: &Scope) -> bool {
+    match &expr.is {
+        E::Number(_) => true,
+        E::Name(name) => scope
+            .find(name)
+            .is_some_and(|value| value.exact().is_some()),
+        E::Binary(_, one, other) => is_exact(one, scope) && is_exact(other, scope),
+        E::Minus(one) => is_exact(one, scope),
+        _ => false,
     }
 }
 

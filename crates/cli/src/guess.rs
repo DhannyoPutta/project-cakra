@@ -5,6 +5,8 @@ use cakrawala_engine::approval::visible;
 use cakrawala_engine::guess::{Cause, Untold, Why};
 pub use cakrawala_engine::guess::{Heavy, Place};
 
+use crate::show::number;
+
 /// Longer names than this lose their end.
 const LONGEST: usize = 40;
 
@@ -73,6 +75,17 @@ pub fn cause(heavy: &Heavy) -> String {
             name(over)
         ),
         Cause::Call(over) => format!("One call does more than go over {} once", name(over)),
+        Cause::Pairs(rows) => {
+            let rows = rows.map(|(one, other)| (number(one as f64), number(other as f64)));
+            let rows = rows.map(|(one, other)| format!(" (~{one} × ~{other})"));
+            let rows = rows.unwrap_or_default();
+            format!("It pairs every row with every row{rows}, which can fill the memory")
+        }
+        Cause::Again(over, times) => format!(
+            "A loop goes over all of {} {} times",
+            name(over),
+            number(*times as f64)
+        ),
     }
 }
 

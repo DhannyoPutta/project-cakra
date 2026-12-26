@@ -276,7 +276,8 @@ fn files_of_the_project_are_read_too() {
         "O(n²)"
     );
     let told = with_files(&format!("from helpers import pairs\n{call}"), files);
-    let heavy = told.ok().and_then(|told| told.heavy).expect("the lines");
+    let heavy = told.ok().and_then(|told| told.heavy(&[]));
+    let heavy = heavy.expect("the lines");
     assert_eq!(
         (&heavy.places[0].file[..], heavy.places[0].line),
         ("helpers.py", 2)
