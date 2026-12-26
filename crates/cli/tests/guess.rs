@@ -246,6 +246,170 @@ fn a_loop_that_goes_over_an_input_very_often_is_named() {
     );
 }
 
+/// Which of these pieces of code get the line about a loop that goes over all of an input.
+fn named(pieces: &[(&str, &str)]) -> Vec<String> {
+    let code = pieces.iter().map(|(name, lines)| {
+        format!(
+            "import polars as pl\n\ndef run(reviews: pl.DataFrame):\n    total = 0\n{lines}    \
+             return {{'{name}': pl.DataFrame({{'total': [total]}})}}\n"
+        )
+    });
+    let code: Vec<String> = code.collect();
+    let steps = pieces.iter().zip(&code);
+    let steps: Vec<(&str, &str)> = steps.map(|((name, _), code)| (*name, &code[..])).collect();
+    let text = preflight(&demo(20_000, &steps), true);
+    let mut named = Vec::new();
+    for (step, _) in pieces {
+        // Something else would be wrong with the code.
+        let is_read = row(&text, step).ends_with(" guess");
+        assert!(is_read, "{step}: {text}");
+        if about(&text, step).is_some_and(|line| line.contains("goes over all of reviews")) {
+            named.push((*step).to_owned());
+        }
+    }
+    named
+}
+
+/// A loop that can end before its last turn goes over the data nobody knows how often.
+#[test]
+fn a_loop_that_can_end_early_has_no_number() {
+    let none = named(&[
+        (
+            "retry",
+            "    for attempt in range(100_000):
+        try:
+            total = reviews['n'].sum()
+            break
+        except Exception:
+            total = 1
+",
+        ),
+        (
+            "settles",
+            "    for turn in range(100_000):
+        new = reviews['n'].sum()
+        err = abs(new - total)
+        total = new
+        if err < 1e-6:
+            break
+",
+        ),
+        (
+            "inner",
+            "    for turn in range(1000):
+        for again in range(100):
+            total += reviews['n'].sum()
+            if total > 5:
+                break
+",
+        ),
+        (
+            "outer",
+            "    for turn in range(1000):
+        for again in range(100):
+            total += reviews['n'].sum()
+        if total > 5:
+            break
+",
+        ),
+        (
+            "returns",
+            "    for turn in range(100_000):
+        total += reviews['n'].sum()
+        if total > 5:
+            return {'returns': reviews}
+",
+        ),
+        (
+            "raises",
+            "    for turn in range(100_000):
+        total += reviews['n'].sum()
+        if total > 5:
+            raise ValueError(total)
+",
+        ),
+        (
+            "helper",
+            "    def add(rows):
+        found = rows['n'].sum()
+        if found > 5:
+            raise ValueError(found)
+        return found
+    for turn in range(100_000):
+        total += add(reviews)
+",
+        ),
+        (
+            "while_",
+            "    turn = 0
+    while turn < 100_000:
+        total += reviews['n'].sum()
+        turn += 1
+        if total > 5:
+            break
+",
+        ),
+        (
+            "gives",
+            "    def parts():
+        for turn in range(100_000):
+            yield reviews['n'].sum()
+    for part in parts():
+        total += part
+        if total > 5:
+            break
+",
+        ),
+        (
+            "between",
+            "    names = [name for name in reviews.columns if name != 'n']
+    for turn in range(100_000):
+        for name in names:
+            total += reviews['n'].sum()
+",
+        ),
+    ]);
+    assert_eq!(none, Vec::<String>::new());
+
+    let all = [
+        // It is only left once it is done.
+        (
+            "after",
+            "    for turn in range(100_000):
+        total += reviews['n'].sum()
+    if total > 5:
+        return {'after': reviews}
+",
+        ),
+        (
+            "before",
+            "    if len(reviews) == 0:
+        raise ValueError('empty')
+    for turn in range(100_000):
+        total += reviews['n'].sum()
+",
+        ),
+        (
+            "other",
+            "    for turn in range(100_000):
+        total += reviews['n'].sum()
+        for one in range(3):
+            if one > total:
+                break
+",
+        ),
+        (
+            "function",
+            "    def add(rows):
+        return rows['n'].sum()
+    for turn in range(100_000):
+        total += add(reviews)
+",
+        ),
+    ];
+    assert_eq!(named(&all), all.map(|(name, _)| name));
+}
+
 /// What comes out of a cross join can be far more than what goes in.
 #[test]
 fn a_cross_join_says_that_it_pairs_everything() {

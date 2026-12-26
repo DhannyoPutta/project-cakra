@@ -52,6 +52,16 @@ enum Flow {
     Leaves,
 }
 
+/// How much a `break`, `return` or `raise` can end that was read. The later ones end more.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Out {
+    #[default]
+    Nothing,
+    Loop,
+    Function,
+    Step,
+}
+
 pub(super) struct Loop {
     pub turns: Size,
     /// How often the work in it happens, if that is less often.
@@ -62,6 +72,8 @@ pub(super) struct Loop {
     pub sets: HashMap<String, usize>,
     /// It is a loop of the user, and the code says exactly how often it turns.
     pub is_known: bool,
+    /// It is no loop, but an `if` that is only so every so many turns.
+    is_rare: bool,
     at: (usize, usize),
     name: Name,
 }
@@ -74,6 +86,7 @@ impl Loop {
             counter: None,
             sets: HashMap::new(),
             is_known: false,
+            is_rare: false,
             at,
             name,
         }
@@ -153,6 +166,8 @@ pub(super) struct Reader<'a> {
     /// For each `if` around the line that is being read, how many loops are around that.
     /// Nobody knows how often those get to the line.
     unsure: Vec<usize>,
+    /// What the lines that were read can end before all of it is done.
+    ends: Out,
     /// How many lines of all files give something to a field of this name.
     pub fields: HashMap<String, usize>,
     /// The names of each class, with the class that it takes others from.
@@ -190,6 +205,7 @@ pub(super) fn read(about: &About, most: usize) -> (Result<Told, Untold>, usize) 
         limits: Vec::new(),
         rest_once: None,
         unsure: Vec::new(),
+        ends: Out::Nothing,
         fields: HashMap::new(),
         classes: Vec::new(),
         has_tables: false,
@@ -246,7 +262,7 @@ impl Reader<'_> {
         );
         scope.set("__file__", Value::Path(None));
         let before = (self.at, std::mem::take(&mut self.loops));
-        let charges = self.charges.len();
+        let (charges, ends) = (self.charges.len(), self.ends);
         self.at = (index, 0);
         self.running.push(Running::default());
         let inside = (
@@ -277,6 +293,7 @@ impl Reader<'_> {
         self.running.pop();
         self.charges.truncate(charges);
         (self.at, self.loops) = before;
+        self.ends = ends;
         Ok(scope)
     }
 
@@ -655,24 +672,30 @@ impl Reader<'_> {
             times: 1.0,
         };
         let unsure = self.unsure.iter().copied().max().unwrap_or(0);
+        let mut is_sure = true;
         for (place, one) in self.loops.iter().enumerate() {
             if self.symbols.is_large(&one.turns) {
                 around.loops.push(one.at);
                 continue;
             }
             // What is inside of a loop that grows goes over nothing as a whole.
-            let often = one.often.as_ref().unwrap_or(&one.turns).number();
-            let (true, true, Some(often)) = (around.loops.is_empty(), place >= unsure, often)
-            else {
+            if !around.loops.is_empty() {
                 continue;
-            };
-            if one.is_known && often >= 2.0 {
-                around.again.push(one.at);
-                around.times *= often;
-            } else if often > 0.0 && often < 1.0 {
-                // Only every so many turns.
-                around.times *= often;
             }
+            match one.often.as_ref().unwrap_or(&one.turns).number() {
+                Some(_) if (one.is_known || one.is_rare) && place < unsure => {}
+                Some(often) if one.is_known || one.is_rare => {
+                    if often >= 2.0 {
+                        around.again.push(one.at);
+                    }
+                    around.times *= often;
+                }
+                // Nobody knows how often this one turns, so all of them together neither.
+                _ => is_sure = false,
+            }
+        }
+        if !is_sure {
+            around.again.clear();
         }
         if around.times < 2.0 {
             around.again.clear();
@@ -681,6 +704,22 @@ impl Reader<'_> {
             around.times = 1.0;
         }
         around
+    }
+
+    /// Nobody knows how often the work happens that was found since then.
+    fn forget_how_often(&mut self, start: usize) {
+        for charge in self.charges.iter_mut().skip(start) {
+            charge.again.clear();
+            charge.times = 1.0;
+        }
+    }
+
+    /// At the end of a loop or a function: what ends only that matters no more.
+    fn ends_inside(&mut self, own: Out, before: Out) {
+        if self.ends <= own {
+            self.ends = Out::Nothing;
+        }
+        self.ends = self.ends.max(before);
     }
 
     fn charge_as(&mut self, kind: Kind, size: &Size, over: Name, is_loop: bool) {
@@ -1284,6 +1323,7 @@ impl Reader<'_> {
                 if let Some(running) = self.running.last_mut() {
                     running.returned = Some(value);
                 }
+                self.ends = self.ends.max(Out::Function);
                 return Ok(Flow::Leaves);
             }
             Does::Raise(value) => {
@@ -1301,9 +1341,14 @@ impl Reader<'_> {
                     self.active.truncate(active);
                     self.running.truncate(running);
                 }
+                self.ends = Out::Step;
                 return Ok(Flow::Leaves);
             }
-            Does::Break | Does::Continue => return Ok(Flow::Leaves),
+            Does::Break => {
+                self.ends = self.ends.max(Out::Loop);
+                return Ok(Flow::Leaves);
+            }
+            Does::Continue => return Ok(Flow::Leaves),
             Does::Delete(all) => {
                 for one in all {
                     if let E::At(of, at) = &one.is {
@@ -1474,7 +1519,10 @@ impl Reader<'_> {
             if let Some(each) = rarely {
                 let (at, name) = (self.at, None);
                 let turns = Size::of(1.0 / each);
-                self.loops.push(Loop::new(turns, at, name));
+                self.loops.push(Loop {
+                    is_rare: true,
+                    ..Loop::new(turns, at, name)
+                });
             } else if truth.is_none() {
                 self.unsure.push(self.loops.len());
             }
@@ -1752,11 +1800,16 @@ impl Reader<'_> {
         }
         let turn = |reader: &mut Self| -> Res<()> {
             let turns = turns.clone();
+            let (start, before) = (reader.charges.len(), std::mem::take(&mut reader.ends));
             reader.loops.push(Loop::new(turns, at, name.clone()));
             reader.work(TURN);
             let done = does(reader);
             reader.loops.pop();
             reader.settle();
+            if reader.ends > Out::Nothing {
+                reader.forget_how_often(start);
+            }
+            reader.ends_inside(Out::Loop, before);
             done
         };
         let mut turn = turn;
@@ -2682,6 +2735,8 @@ impl Reader<'_> {
         if let Some(running) = self.running.last_mut() {
             running.items = Some(new);
         }
+        // Whoever takes these can stop at any of them.
+        self.ends = self.ends.max(Out::Function);
     }
 
     fn name(&mut self, name: &str, scope: &Rc<Scope>) -> Res<Value> {
@@ -3464,7 +3519,9 @@ impl Reader<'_> {
             ..Running::default()
         });
         let guarded = std::mem::take(&mut self.guarded);
+        let before = std::mem::take(&mut self.ends);
         let done = self.body(&code.body, &scope);
+        self.ends_inside(Out::Function, before);
         self.guarded = guarded;
         let running = self.running.pop().unwrap_or_default();
         self.active.pop();
