@@ -88,7 +88,7 @@ test("what is not known says so, and an input with two sources is one point", ()
   chart.weight = null;
   chart.inputs.push({ ...chart.inputs[0]!, from: "sales" });
   const card = find(state, "chart");
-  assert.deepEqual(card.grade, { word: "Not known", tone: "note" });
+  assert.deepEqual(card.grade, { word: "Unknown", tone: "note" });
   assert.equal(card.inputs.length, 3);
 });
 
@@ -184,7 +184,7 @@ test("kinds of columns in plain words", () => {
 });
 
 test("an empty panel says that Python waits for a click", () => {
-  assert.equal(noResultYet({ kind: "python" }), "No result yet. Python steps wait for your click.");
+  assert.equal(noResultYet({ kind: "python" }), "No result yet. Python steps start only when you click Run.");
   assert.equal(noResultYet({ kind: "sql" }), "No result yet.");
 });
 

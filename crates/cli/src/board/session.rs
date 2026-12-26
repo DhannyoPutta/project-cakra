@@ -478,7 +478,7 @@ impl Session {
             }
             Asks::This(_) => Err(conflict(
                 "question_changed",
-                "the project wants something else now; read the question again",
+                "The project changed and now asks for something else. Please read it again.",
             )),
         };
         self.look();
@@ -595,7 +595,7 @@ impl Session {
                 return Err(conflict("over", "the board is about to end"));
             }
             if now.run.is_some() {
-                return Err(conflict("busy", "a run goes on already"));
+                return Err(conflict("busy", "A run is already in progress."));
             }
             if !is_light {
                 now.tried = Tried::default();
@@ -621,7 +621,8 @@ impl Session {
             let files = follow::files(&session);
             let run = AssertUnwindSafe(|| session.go(&cause, &stop, &mut teller));
             let ended = catch_unwind(run).unwrap_or_else(|_| {
-                let message = "Cakrawala itself made a mistake here".to_owned();
+                let message =
+                    "Something went wrong in Cakrawala. This is a bug on our side.".to_owned();
                 Err(Began::Not(No(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "mistake",
@@ -701,7 +702,7 @@ impl Session {
         };
         let is_allowed = |project: &Project| match ask::asks(project).map_err(trouble)? {
             Asks::This(_) => {
-                let message = "the project needs your yes first".to_owned();
+                let message = "Allow this project first.".to_owned();
                 Err(not("asks_first")(message))
             }
             Asks::Nothing | Asks::Approved => Ok(()),
@@ -719,14 +720,16 @@ impl Session {
             let advice = if is_light {
                 ""
             } else {
-                "; try again in a moment"
+                " Try again in a moment."
             };
-            trouble(format!("this project is being changed right now{advice}"))
+            trouble(format!(
+                "Another Cakrawala command is changing this project.{advice}"
+            ))
         })?;
         // The same step twice at the same time would only cost more.
         if store.is_running() {
             return Err(not("busy")(
-                "A run is already in progress in a terminal".to_owned(),
+                "A run is already in progress in a terminal.".to_owned(),
             ));
         }
         let _runs = store.runs().map_err(store_problem)?;
@@ -875,7 +878,7 @@ impl Session {
                 "is_good": steps.iter().all(is_good),
                 "was_stopped": stop.load(Ordering::Relaxed),
                 "notice": report.not_recorded.as_ref().map(|reason| {
-                    format!("The ledger could not be written, so Why knows less: {}", plain(reason))
+                    format!("This run could not be recorded, so the Why tab may be incomplete: {}", plain(reason))
                 }),
             }),
             steps: bad.collect(),

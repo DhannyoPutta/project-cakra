@@ -80,7 +80,7 @@ function About({ step }: { step: Step }) {
   const said = weight && by[weight.by];
   return (
     <p className="soft">
-      {weight ? `${weight.work} of work` : <span className="tone-note">weight not known</span>}{" "}
+      {weight ? `${weight.work} of work` : <span className="tone-note">weight unknown</span>}{" "}
       {growth && <Tag>{growth}</Tag>}{" "}
       {said && <span className={weight.by === "guess" ? "tone-note" : ""}>{said}</span>}
     </p>
@@ -149,7 +149,7 @@ function Why({ step }: { step: Seen }) {
       {/* That one is in Result. */}
       {unknown && !mistake && (
         <p>
-          <span className="tone-note">Its weight is not known.</span> {unknown.why}
+          <span className="tone-note">Its weight is unknown.</span> {unknown.why}
         </p>
       )}
       {slow && (

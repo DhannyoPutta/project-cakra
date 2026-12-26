@@ -90,7 +90,7 @@ export async function follow(hear: (news: News) => void, signal: AbortSignal): P
     } catch (error) {
       if (signal.aborted) return;
       if (error instanceof Refusal) {
-        hear({ lost: `${error.message}.` });
+        hear({ lost: error.message.endsWith(".") ? error.message : `${error.message}.` });
         // Another try gives the same answer.
         if (error.error === "no_key" || error.error === "stranger") return;
       } else {

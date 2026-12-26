@@ -287,6 +287,6 @@ mod tests {
         assert_eq!(times, 2);
         let state = session.state().expect("nobody waits for ever");
         let trouble = state["trouble"].as_str().expect("a text");
-        assert!(trouble.contains("Cakrawala itself"), "{trouble}");
+        assert!(trouble.contains("a bug on our side"), "{trouble}");
     }
 }

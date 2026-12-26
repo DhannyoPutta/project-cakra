@@ -134,7 +134,8 @@ impl Board {
         let session = Arc::clone(&self.session);
         let done = tokio::task::spawn_blocking(move || work(&session)).await;
         done.unwrap_or_else(|_| {
-            let message = "Cakrawala itself made a mistake here".to_owned();
+            let message =
+                "Something went wrong in Cakrawala. This is a bug on our side.".to_owned();
             Err(No(StatusCode::INTERNAL_SERVER_ERROR, "mistake", message))
         })
     }
@@ -246,7 +247,7 @@ async fn run(State(board): Shared, given: Result<Json<Order>, JsonRejection>) ->
         Began::Not(No(
             StatusCode::INTERNAL_SERVER_ERROR,
             "mistake",
-            "Cakrawala itself made a mistake here".to_owned(),
+            "Something went wrong in Cakrawala. This is a bug on our side.".to_owned(),
         ))
     };
     match began.await.unwrap_or_else(|_| gone()) {
@@ -389,7 +390,7 @@ async fn open(State(board): Shared, Path(code): Path<String>) -> Result<Response
         let place = tickets.iter().position(fits);
         place.map(|place| tickets.remove(place).page)
     };
-    let gone = "this was opened already; click the result again".to_owned();
+    let gone = "This page can be opened only once. Click the result again.".to_owned();
     let page = page.ok_or(No(StatusCode::NOT_FOUND, "no_result", gone))?;
     let mut answer = Html(page).into_response();
     let policy = HeaderValue::from_static(OF_A_RESULT);

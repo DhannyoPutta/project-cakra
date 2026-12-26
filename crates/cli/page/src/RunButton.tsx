@@ -81,7 +81,7 @@ function useIsLong(run: State["run"]): boolean {
 }
 
 function sayOf(run: State["run"], last: State["last_run"]): string {
-  if (run?.is_light) return "Light SQL runs by itself.";
-  if (run) return run.has_started ? "" : "Looking at the data first.";
+  if (run?.is_light) return "Running light SQL.";
+  if (run) return run.has_started ? "" : "Checking the data first.";
   return last?.words ?? "";
 }

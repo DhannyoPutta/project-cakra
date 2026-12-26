@@ -226,7 +226,7 @@ fn not_compared(seen: &Seen) -> No {
 }
 
 fn asks_first() -> No {
-    conflict("asks_first", "the project needs your yes first")
+    conflict("asks_first", "Allow this project first.")
 }
 
 pub fn code(session: &Session, step: &str) -> Result<Value, No> {

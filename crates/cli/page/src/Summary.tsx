@@ -63,7 +63,7 @@ function Words({ overall, steps }: { overall: Overall; steps: Step[] }) {
         </>
       )}
       {fastest?.more && <>{large(fastest.more)} </>}
-      {unknown.length === 0 && open === null && "Every step is known."}
+      {unknown.length === 0 && open === null && "Every step has a grade."}
       {unknown.length === 0 && open !== null && (
         <>
           <b className="code">{open.name}</b>: {open.why}
@@ -71,7 +71,7 @@ function Words({ overall, steps }: { overall: Overall; steps: Step[] }) {
       )}
       {unknown.length > 0 && (
         <>
-          <span className="tone-note">Not known:</span>{" "}
+          <span className="tone-note">Unknown:</span>{" "}
           <b className="code">{unknown.join(", ")}</b>. {unknown.length === 1 && why}
         </>
       )}

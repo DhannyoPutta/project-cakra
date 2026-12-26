@@ -114,7 +114,7 @@ export function useRuns(state: State): Runs {
       post("/api/stop", {}).catch((error) => {
         // It ended by itself just now.
         if (error instanceof Refusal && error.error === "no_run") return;
-        setTrouble("It could not be stopped. End `cakrawala board` in the terminal to stop it.");
+        setTrouble("Could not stop the run. Press Ctrl-C in the terminal where you started the board.");
       });
     },
     allow: () =>

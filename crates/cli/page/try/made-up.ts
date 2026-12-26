@@ -12,7 +12,7 @@ const GRADES: { word: string; tone: Tone }[] = [
   { word: "Medium", tone: "medium" },
   { word: "Heavy", tone: "heavy" },
   { word: "Extreme", tone: "extreme" },
-  { word: "Not known", tone: "note" },
+  { word: "Unknown", tone: "note" },
 ];
 const PORTS: Port[] = [
   { name: "output", shape: "table" },

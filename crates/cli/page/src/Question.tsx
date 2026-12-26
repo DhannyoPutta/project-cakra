@@ -34,7 +34,7 @@ export function Question({ open, runs }: { open: Open; runs: Runs }) {
       onKeyDown={onKeyDown}
     >
       {open.is === "first" && open.hasChanged && (
-        <p className="tone-note">It wants something else now, so your yes did not count.</p>
+        <p className="tone-note">The project changed and now asks for something else, so your yes did not count.</p>
       )}
       <pre className="body" tabIndex={0}>
         {open.is === "heavy" ? open.asks.text : open.text}

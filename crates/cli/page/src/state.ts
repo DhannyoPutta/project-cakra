@@ -124,7 +124,7 @@ export type State = {
 
 /** Light SQL may be there soon by itself, so whoever waits for Python has to know better. */
 export function noResultYet({ kind }: Pick<Step, "kind">): string {
-  return kind === "python" ? "No result yet. Python steps wait for your click." : "No result yet.";
+  return kind === "python" ? "No result yet. Python steps start only when you click Run." : "No result yet.";
 }
 
 /** The first step that can be heavier than what is known of it, and why. */
@@ -232,7 +232,7 @@ export function gradeOf(
 ): { word: string; tone: Tone } | null {
   if (kind === "data") return null;
   if (mistake) return { word: "Mistake", tone: "extreme" };
-  if (weight === null) return { word: "Not known", tone: "note" };
+  if (weight === null) return { word: "Unknown", tone: "note" };
   const word = large(weight.words);
   return { word: name === heaviest ? `${HEAVIEST} ${word}` : word, tone: weight.grade };
 }

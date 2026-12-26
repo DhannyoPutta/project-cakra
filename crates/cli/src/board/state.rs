@@ -30,8 +30,8 @@ use crate::preflight::{self, Compared};
 use crate::show::{self, plain, seconds, size};
 use crate::{guess, progress, run, status, use_logins};
 
-const BROKEN: &str = "Cakrawala itself made a mistake while it looked at the project. \
-    The terminal says more";
+const BROKEN: &str = "Something went wrong in Cakrawala. This is a bug on our side. \
+    The terminal says more.";
 
 /// One look at the project.
 pub struct Seen {

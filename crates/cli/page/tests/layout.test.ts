@@ -143,7 +143,11 @@ test("after tidying, no wire runs behind a card", () => {
     assert.equal(behind(lay(madeUp(count), new Map()))[0], 0, `${count} cards`);
   }
   // Known limit: a wire goes around on one level only, which is not always enough.
-  assert(behind(lay(madeUp(200), new Map()))[0] <= 3);
+  // How often depends on the widths of the cards, so on every word on them (0 to 7 of these).
+  for (const count of [120, 200, 230]) {
+    const [found, all] = behind(lay(madeUp(count), new Map()));
+    assert(found / all < 0.03, `${found} of ${all} wires, ${count} cards`);
+  }
 });
 
 /** A project with a yes/no choice, as in the tests in browsers. */

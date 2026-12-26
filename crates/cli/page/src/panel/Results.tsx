@@ -80,7 +80,7 @@ function whyNothing(step: Step): string {
     case "up_to_date":
       return "It is done. The result appears here.";
     case "stopped":
-      return "It was stopped, so there is no result.";
+      return "Stopped before it finished, so there is no result.";
     case "cannot_run":
       return `It cannot run: ${sentence(standing.more)}`;
     case "not_run":

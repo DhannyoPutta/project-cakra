@@ -1213,7 +1213,7 @@ fn light_sql_that_could_not_start_says_why_and_starts_later() {
 
     let alone = demo.store.alone().expect("lock").expect("free");
     demo.write("a.sql", "SELECT 10 AS n");
-    until_seen(&board, "someone else", waits("being changed right now"));
+    until_seen(&board, "someone else", waits("is changing this project"));
     drop(alone);
     until_seen(&board, "free again", goes_on);
 
