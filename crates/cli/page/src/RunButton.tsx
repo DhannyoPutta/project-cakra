@@ -47,9 +47,11 @@ export function RunButton({ state, runs }: { state: State; runs: Runs }) {
           checked={state.light.is_on}
           onChange={(event) => runs.turnLight(event.currentTarget.checked)}
         />
-        Run light SQL by itself
+        Run light SQL automatically
       </label>
-      {state.light.trouble && <p className="tone-note small">{state.light.trouble}</p>}
+      {state.light.trouble && (
+        <p className="tone-note small" title={state.light.hint ?? undefined}>{state.light.trouble}</p>
+      )}
       <p className="soft small" role="status">
         {runs.said ?? sayOf(seen, last_run)}
       </p>

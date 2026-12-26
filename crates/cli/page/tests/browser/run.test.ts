@@ -187,7 +187,7 @@ gives = "txt"
 
       // With the keyboard.
       const box = `document.querySelector(".side input")`;
-      assert.equal(await browser.js(`${box}.labels[0].textContent`), "Run light SQL by itself");
+      assert.equal(await browser.js(`${box}.labels[0].textContent`), "Run light SQL automatically");
       await browser.js(`${box}.focus() ?? 1`);
       await browser.key(" ");
       await until(browser, `!${box}.checked`);

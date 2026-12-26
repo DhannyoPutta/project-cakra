@@ -118,7 +118,7 @@ cakrawala board examples/cafe
 
 This opens the project in your browser. Each step is a card with its grade, and a wire goes from a step to the ones that need its result. Click a card to see its result, code, output and why it would run. The button at the top right runs everything that is out of date.
 
-Keep using your own editor. After you save a file, the board shows the change by itself. Light SQL on files of your computer runs again right away, without a click. Python, programs, databases and all that is heavier wait for one. The switch "Run light SQL by itself" turns that off, and is remembered for each project.
+Keep using your own editor. After you save a file, the board shows the change by itself. Light SQL on files of your computer runs again right away, without a click. Python, programs, databases and all that is heavier wait for one. The switch "Run light SQL automatically" turns that off, and is remembered for each project.
 
 Cards can be moved. Where you put them is kept in `layout/` in the project, and "Tidy up" forgets it again.
 

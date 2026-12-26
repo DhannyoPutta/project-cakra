@@ -91,10 +91,23 @@ struct Now {
     last: Last,
     light: Switch,
     /// Why light SQL waits, or what was wrong with its last run.
-    light_trouble: Option<String>,
+    light_trouble: Option<Trouble>,
     tried: Tried,
     /// The records after a run that nobody asked for yet.
     records: Option<Signs>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Trouble {
+    text: String,
+    /// How to change that, for whoever asks.
+    hint: Option<String>,
+}
+
+impl From<String> for Trouble {
+    fn from(text: String) -> Self {
+        Self { text, hint: None }
+    }
 }
 
 /// What ran by itself last, so that the same is not tried again and again.
@@ -155,7 +168,7 @@ impl Now {
         self.last.steps.extend(light.steps);
         self.last.about = light.about;
         let notice = light.summary["notice"].as_str();
-        self.light_trouble = notice.map(str::to_owned);
+        self.light_trouble = notice.map(|notice| notice.to_owned().into());
     }
 }
 
@@ -297,9 +310,13 @@ impl Session {
         state["looks"] = now.looks.into();
         state["places"] = json!(now.places.known);
         state["placed"] = now.placed.into();
-        let trouble = now.light.trouble.as_ref().or(now.light_trouble.as_ref());
-        let trouble = trouble.map(plain);
-        state["light"] = json!({ "is_on": now.light.is_on, "trouble": trouble });
+        let unread = now.light.trouble.clone().map(Trouble::from);
+        let trouble = unread.as_ref().or(now.light_trouble.as_ref());
+        state["light"] = json!({
+            "is_on": now.light.is_on,
+            "trouble": trouble.map(|trouble| plain(&trouble.text)),
+            "hint": trouble.and_then(|trouble| trouble.hint.as_ref()).map(plain),
+        });
         let problems = now.places.problems.iter().map(
             |(file, problem)| json!({ "file": file, "line": null, "message": plain(problem) }),
         );
@@ -520,15 +537,15 @@ impl Session {
         match may_start_by_itself() {
             // If someone was faster, their run does it.
             Ok(()) => drop(self.start(Cause::Light)),
-            Err(why) => self.wait_with_light(why, |_| {}),
+            Err(trouble) => self.wait_with_light(trouble, |_| {}),
         }
     }
 
     /// Says why light SQL does not start, and lets it try again later.
-    fn wait_with_light(&self, why: String, change: impl FnOnce(&mut Now)) {
+    fn wait_with_light(&self, trouble: Trouble, change: impl FnOnce(&mut Now)) {
         self.change(true, |now| {
             change(now);
-            now.light_trouble = Some(format!("Light SQL waits: {why}"));
+            now.light_trouble = Some(trouble);
             now.tried.again = Some(Instant::now() + LATER);
         });
     }
@@ -592,7 +609,8 @@ impl Session {
             let ended = match ended {
                 // Nothing ran, so there is nothing new to look at.
                 Err(Began::Not(No(_, error, why))) if is_light && error != "mistake" => {
-                    return session.wait_with_light(why, |now| now.run = None);
+                    let trouble = format!("Paused: {why}").into();
+                    return session.wait_with_light(trouble, |now| now.run = None);
                 }
                 ended => ended,
             };
@@ -881,13 +899,18 @@ impl Session {
 }
 
 /// Whoever wants to be asked about light steps is asked. Nobody can answer here.
-fn may_start_by_itself() -> Result<(), String> {
-    match ask::settings()?.ask_from {
-        Some(Grade::Light) => {
-            Err("you want to be asked about it (`ask_from` in settings.toml), so click Run".into())
-        }
-        _ => Ok(()),
+fn may_start_by_itself() -> Result<(), Trouble> {
+    let settings = ask::settings().map_err(|why| format!("Paused: {why}"))?;
+    if settings.ask_from != Some(Grade::Light) {
+        return Ok(());
     }
+    let place = ask::home().map(|home| home.join("settings.toml").display().to_string());
+    Err(Trouble {
+        text: "Paused: your settings ask before every step.".to_owned(),
+        hint: place
+            .ok()
+            .map(|place| format!("To change this, edit `ask_from` in {place}")),
+    })
 }
 
 impl Going {
@@ -943,7 +966,8 @@ mod tests {
         });
         assert_eq!(now.last.steps.keys().collect::<Vec<_>>(), ["new", "other"]);
         assert_eq!(now.last.summary["words"], "2 failed");
-        assert_eq!(now.light_trouble.as_deref(), Some("The ledger is full"));
+        let trouble = Trouble::from("The ledger is full".to_owned());
+        assert_eq!(now.light_trouble, Some(trouble));
         // The next one could be written.
         now.add_light(Last::default());
         assert_eq!(now.light_trouble, None);

@@ -1230,8 +1230,15 @@ fn light_sql_waits_for_a_click_if_the_user_wants_to_be_asked_about_light_steps()
     let state = until_seen(&board, "why it waits", |state| {
         state["light"]["trouble"].is_string()
     });
-    let trouble = state["light"]["trouble"].as_str().unwrap_or_default();
-    assert!(trouble.contains("ask_from"), "{trouble}");
+    assert_eq!(
+        state["light"]["trouble"],
+        "Paused: your settings ask before every step."
+    );
+    let hint = state["light"]["hint"].as_str().unwrap_or_default();
+    assert!(
+        hint.contains("`ask_from`") && hint.contains("settings.toml"),
+        "{hint}"
+    );
     std::thread::sleep(A_WHILE);
     let state = board.state();
     assert!(!is_done(&state, "a") && state["run"].is_null(), "{state:#}");

@@ -9,7 +9,7 @@
   "words": "4 steps done in 27.3 s"
  },
  "mistakes": null,
- "light": { "is_on": true, "trouble": null },
+ "light": { "is_on": true, "trouble": null, "hint": null },
  "name": "cafe",
  "order": [
   "sales",
