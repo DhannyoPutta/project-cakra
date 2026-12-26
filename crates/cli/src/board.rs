@@ -72,7 +72,7 @@ fn serve(folder: &Path, opens: bool) -> Result<(), String> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await;
         let listener = listener.map_err(problem)?;
         let port = listener.local_addr().map_err(problem)?.port();
-        let (door, key) = Door::new(port)?;
+        let (mut door, key) = Door::new(port)?;
         // Browsers do not send what is after the `#`, so it gets into no log.
         let address = format!("http://127.0.0.1:{port}/#key={key}");
         show::say(&format!(
@@ -80,8 +80,11 @@ fn serve(folder: &Path, opens: bool) -> Result<(), String> {
         ));
         let followed = Arc::clone(&session);
         thread::spawn(move || follow::follow(&followed));
-        if opens && !browser::open(&address) {
-            show::say("No browser could be opened. Open the address yourself.");
+        if opens {
+            match browser::open(&address) {
+                Some(file) => door.delete_when_open(file),
+                None => show::say("No browser could be opened. Open the address yourself."),
+            }
         }
         let calls = calls::all(session, door);
         axum::serve(listener, calls).await.map_err(problem)

@@ -48,5 +48,7 @@ test("each package is used in one place only", () => {
 });
 
 test("nothing from a project is ever read as HTML", () => {
-  assert.deepEqual(find(/dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML|document\.write/, ""), []);
+  assert.deepEqual(find(/dangerouslySetInnerHTML|innerHTML|insertAdjacentHTML|document\.write/, ""), []);
+  // A page that is a result is taken apart here, in a document that shows and loads nothing.
+  assert.deepEqual(find(/outerHTML|DOMParser/, "clean.ts"), []);
 });

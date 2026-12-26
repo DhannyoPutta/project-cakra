@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use axum::http::StatusCode;
-use cakrawala_engine::approval::visible;
+use cakrawala_engine::approval::{is_unseen, visible};
 use cakrawala_engine::command::Type;
 use cakrawala_engine::duck::{Duck, Start, Wanted};
 use cakrawala_engine::project::{Kind, Node, Project, quoted};
@@ -105,7 +105,7 @@ pub fn rows(
     let source = match node(&seen, step) {
         Some((project, node)) if let Kind::Data(location) = &node.kind => {
             if !seen.may_show(step) {
-                return Err(conflict("asks_first", "the project needs your yes first"));
+                return Err(asks_first());
             }
             shown::table_at(project, location).map_err(no_result)?
         }
@@ -165,9 +165,19 @@ fn read_part(file: &mut File, is_end: bool) -> io::Result<Option<(String, bool)>
     Ok(Some((shown_text(&text), length > LONGEST_TEXT)))
 }
 
-/// Without colours, and with anything that nobody can see written out.
+/// Without colours, and with anything that nobody can see written out. Code is read here
+/// before the yes, so it has to be what it looks like.
 fn shown_text(text: &str) -> String {
-    strip_ansi_codes(&harmless(text)).into_owned()
+    let harmless = harmless(text);
+    let mut shown = String::new();
+    for c in strip_ansi_codes(&harmless).chars() {
+        match c {
+            '\n' | '\t' => shown.push(c),
+            c if is_unseen(c) => shown.extend(c.escape_unicode()),
+            c => shown.push(c),
+        }
+    }
+    shown
 }
 
 pub fn text(session: &Session, step: &str, name: Option<&str>) -> Result<Value, No> {
@@ -203,6 +213,10 @@ pub fn file(session: &Session, step: &str, name: Option<&str>) -> Result<Found, 
     }
 }
 
+fn asks_first() -> No {
+    conflict("asks_first", "the project needs your yes first")
+}
+
 pub fn code(session: &Session, step: &str) -> Result<Value, No> {
     let seen = find(session, step)?;
     let (project, node) = node(&seen, step).ok_or_else(|| no_step(step))?;
@@ -227,6 +241,10 @@ pub fn code(session: &Session, step: &str) -> Result<Value, No> {
 pub fn log(session: &Session, step: &str) -> Result<Value, No> {
     let seen = find(session, step)?;
     let (project, _) = node(&seen, step).ok_or_else(|| no_step(step))?;
+    // What is in the folder of results then can be from anybody.
+    if seen.standings.is_none() {
+        return Err(asks_first());
+    }
     let last = status::last(&session.folder, project, step).map_err(no_result)?;
     let Some(last) = last else {
         let instead = "It has not run yet";
@@ -248,9 +266,7 @@ pub fn log(session: &Session, step: &str) -> Result<Value, No> {
 pub fn why(session: &Session, step: &str) -> Result<Value, No> {
     let seen = find(session, step)?;
     let (project, _) = node(&seen, step).ok_or_else(|| no_step(step))?;
-    let Some(standings) = &seen.standings else {
-        return Err(conflict("asks_first", "the project needs your yes first"));
-    };
+    let standings = seen.standings.as_ref().ok_or_else(asks_first)?;
     let standing = standings.iter().find(|(name, _)| name == step);
     let standing = standing.map(|(_, standing)| standing.clone());
     let standing = standing.ok_or_else(|| no_step(step))?;

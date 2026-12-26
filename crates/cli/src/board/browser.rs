@@ -1,24 +1,102 @@
 //! Opens the browser of the user.
+//!
+//! Everybody on a computer can read the words that a program was started with, and a step
+//! in its sandbox can too. So the browser does not get the address with the key that way,
+//! but the path of a small file that leads there, which only the user can read.
 
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
-/// Whether something was started that opens the address.
-pub fn open(address: &str) -> bool {
-    // Windows opens an address without a shell this way, also from WSL, where the browser
-    // of the user is usually the one of Windows.
+use super::door::secret;
+use crate::ask;
+
+/// One that is still there after this time was never opened.
+const OLD: Duration = Duration::from_secs(10 * 60);
+
+/// Whether something was started that opens the address, and the file for it. That is
+/// deleted as soon as the page is there.
+pub fn open(address: &str) -> Option<PathBuf> {
+    let file = write(&folder()?, address).ok()?;
+    if start(&file) {
+        return Some(file);
+    }
+    let _ = fs::remove_file(file);
+    None
+}
+
+fn folder() -> Option<PathBuf> {
+    if cfg!(target_os = "linux")
+        && !is_wsl()
+        && let Some(folder) = said_by("xdg-settings", &["get", "default-web-browser"])
+            .and_then(|browser| of_a_snap(&browser, &std::env::home_dir()?))
+    {
+        return Some(folder);
+    }
+    Some(ask::home().ok()?.join("open"))
+}
+
+/// A browser that is a snap, as on Ubuntu, sees no hidden folder of the user. It has one of
+/// its own. `browser` is such as `firefox_firefox.desktop`.
+fn of_a_snap(browser: &str, home: &Path) -> Option<PathBuf> {
+    let (snap, _) = browser.split_once('_')?;
+    let is_name = |c: char| c.is_ascii_alphanumeric() || c == '-';
+    let folder = home.join("snap").join(snap).join("common");
+    (!snap.is_empty() && snap.chars().all(is_name) && folder.is_dir()).then_some(folder)
+}
+
+fn write(folder: &Path, address: &str) -> io::Result<PathBuf> {
+    const START: &str = "cakrawala-";
+    let mut all = fs::DirBuilder::new();
+    let mut new = fs::OpenOptions::new();
+    new.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+        all.mode(0o700);
+        new.mode(0o600);
+    }
+    all.recursive(true).create(folder)?;
+    for file in fs::read_dir(folder)?.flatten() {
+        let is_ours = file.file_name().to_string_lossy().starts_with(START);
+        let changed = file.metadata().and_then(|found| found.modified());
+        let age = changed.ok().and_then(|changed| changed.elapsed().ok());
+        if is_ours && age.is_some_and(|age| age > OLD) {
+            let _ = fs::remove_file(file.path());
+        }
+    }
+    let name = secret().map_err(io::Error::other)?;
+    let file = folder.join(format!("{START}{}.html", &name[..16]));
+    let page = format!(
+        "<!doctype html><meta charset=\"utf-8\"><title>Cakrawala</title>\n\
+         <meta http-equiv=\"refresh\" content=\"0;url={address}\">\n\
+         <a href=\"{address}\">Open the board</a>\n"
+    );
+    new.open(&file)?.write_all(page.as_bytes())?;
+    Ok(file)
+}
+
+fn start(file: &Path) -> bool {
+    // Windows opens a file without a shell this way, also from WSL, where the browser of the
+    // user is usually the one of Windows.
     const ON_WINDOWS: (&str, &[&str]) = ("rundll32.exe", &["url.dll,FileProtocolHandler"]);
-    let ways: &[(&str, &[&str])] = if cfg!(windows) {
-        &[ON_WINDOWS]
+    let own = file.to_owned();
+    let mut ways: Vec<((&str, &[&str]), PathBuf)> = Vec::new();
+    if cfg!(windows) {
+        ways.push((ON_WINDOWS, own));
     } else if cfg!(target_os = "macos") {
-        &[("open", &[])]
-    } else if is_wsl() {
-        &[ON_WINDOWS, ("xdg-open", &[])]
+        ways.push((("open", &[]), own));
     } else {
-        &[("xdg-open", &[])]
-    };
-    ways.iter().any(|(program, words)| {
+        let there = file.to_str().filter(|_| is_wsl());
+        let there = there.and_then(|file| said_by("wslpath", &["-w", file]));
+        ways.extend(there.map(|there| (ON_WINDOWS, there.into())));
+        ways.push((("xdg-open", &[]), own));
+    }
+    ways.into_iter().any(|((program, words), file)| {
         let mut command = Command::new(program);
-        command.args(*words).arg(address);
+        command.args(words).arg(file);
         command.stdin(Stdio::null());
         command.stdout(Stdio::null()).stderr(Stdio::null());
         let Ok(mut child) = command.spawn() else {
@@ -30,7 +108,56 @@ pub fn open(address: &str) -> bool {
     })
 }
 
+/// The one line that a small program prints.
+fn said_by(program: &str, words: &[&str]) -> Option<String> {
+    let mut command = Command::new(program);
+    let ended = command.args(words).stdin(Stdio::null()).output().ok()?;
+    let said = String::from_utf8(ended.stdout).ok()?;
+    let said = said.trim();
+    (ended.status.success() && !said.is_empty()).then(|| said.to_owned())
+}
+
 fn is_wsl() -> bool {
-    let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease");
+    let kernel = fs::read_to_string("/proc/sys/kernel/osrelease");
     kernel.is_ok_and(|kernel| kernel.to_lowercase().contains("microsoft"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_browser_that_is_a_snap_gets_the_file_where_it_can_read_it() {
+        let home = tempfile::tempdir().expect("folder");
+        let own = home.path().join("snap/firefox/common");
+        fs::create_dir_all(&own).expect("create");
+        let of = |browser| of_a_snap(browser, home.path());
+        assert_eq!(of("firefox_firefox.desktop"), Some(own));
+        for other in [
+            "firefox.desktop",
+            "chromium_chromium.desktop",
+            "../firefox_x",
+            "_x",
+            "",
+        ] {
+            assert_eq!(of(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_file_that_nobody_opened_goes_away_with_the_next_one() {
+        let folder = tempfile::tempdir().expect("folder");
+        let first = write(folder.path(), "http://127.0.0.1:1/#key=a").expect("write");
+        let other = folder.path().join("other.html");
+        fs::write(&other, "").expect("write");
+        let second = write(folder.path(), "http://127.0.0.1:1/#key=b").expect("write");
+        assert!(first.exists() && second.exists());
+        let old = std::time::SystemTime::now() - OLD * 2;
+        for file in [&first, &other] {
+            let file = fs::File::options().write(true).open(file).expect("open");
+            file.set_modified(old).expect("change");
+        }
+        write(folder.path(), "http://127.0.0.1:1/#key=c").expect("write");
+        assert!(!first.exists() && second.exists() && other.exists());
+    }
 }

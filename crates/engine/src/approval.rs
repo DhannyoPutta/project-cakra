@@ -513,13 +513,7 @@ fn with_spaces(text: &str, most: usize) -> String {
         }
         let is_written_out = match c {
             ' ' => spaces > most,
-            '\'' | '"' | '\\' => false,
-            // Unlike a space, these can hide the rest of a line.
-            c if c.is_whitespace() => true,
-            // Rust takes these for signs that people can see, but nothing is there.
-            '\u{2800}' | '\u{1d159}' => true,
-            c if is_accent(c) => false,
-            c => c.escape_debug().len() > 1,
+            c => is_unseen(c),
         };
         if is_written_out || (c == 'u' && rest.peek() == Some(&'{')) {
             shown.extend(std::iter::repeat_n('\\', slashes));
@@ -534,6 +528,20 @@ fn with_spaces(text: &str, most: usize) -> String {
         slashes = if c == '\\' { slashes + 1 } else { 0 };
     }
     shown
+}
+
+/// Whether nobody can see this character, or it changes how others are read. A space can be
+/// seen by what is around it.
+pub fn is_unseen(c: char) -> bool {
+    match c {
+        ' ' | '\'' | '"' | '\\' => false,
+        // Unlike a space, these can hide the rest of a line.
+        c if c.is_whitespace() => true,
+        // Rust takes these for signs that people can see, but nothing is there.
+        '\u{2800}' | '\u{1d159}' => true,
+        c if is_accent(c) => false,
+        c => c.escape_debug().len() > 1,
+    }
 }
 
 /// Accents and vowel signs, which many languages write as characters of their

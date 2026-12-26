@@ -62,7 +62,20 @@ impl Board {
     }
 
     pub fn start_as_it_is(demo: &Demo, approved: bool) -> Self {
-        let mut command = command(demo, &["board", "--no-open"], approved);
+        Self::begin(command(demo, &["board", "--no-open"], approved))
+    }
+
+    /// These words, and programs from this folder first.
+    #[cfg(unix)]
+    pub fn start_with(demo: &Demo, words: &[&str], programs: &std::path::Path) -> Self {
+        let mut command = command(demo, words, false);
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let paths = std::iter::once(programs.to_owned()).chain(std::env::split_paths(&path));
+        command.env("PATH", std::env::join_paths(paths).expect("a path"));
+        Self::begin(command)
+    }
+
+    fn begin(mut command: std::process::Command) -> Self {
         let mut child = command.stderr(Stdio::inherit()).spawn().expect("start");
         let mut lines = BufReader::new(child.stdout.take().expect("output")).lines();
         let address = lines.find_map(|line| {

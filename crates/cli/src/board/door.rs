@@ -7,9 +7,12 @@
 //! - It needs the key in a header, except for the page itself and for results that were
 //!   opened with a ticket.
 //!
-//! No answer allows other pages to read it.
+//! No answer allows other pages to read it. Each answer to someone with the key has a proof
+//! that only we know. When the board is over, another program can get its address, and the
+//! page then sees that it is not us.
 
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
@@ -19,6 +22,7 @@ use axum::response::{IntoResponse, Response};
 use super::calls::refusal;
 
 pub const KEY: &str = "cakrawala-key";
+const PROOF: HeaderName = HeaderName::from_static("cakrawala-proof");
 
 /// Where results are that a frame shows. A frame cannot send a header, so what comes after
 /// this is a ticket that works once.
@@ -29,8 +33,9 @@ pub const RESULTS: &str = "/result/";
 pub const OF_THE_BOARD: &str = "default-src 'none'; img-src 'self' blob:; font-src 'self'; connect-src 'self'; frame-src 'self'; \
      base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-/// For a result, which a stranger could have written: no scripts, no network, and no part
-/// in the board. It can only show what is in it.
+/// For a result, which a stranger could have written: no scripts, nothing from the network,
+/// and no part in the board. It can only show what is in it. Browsers still follow hints to
+/// connect somewhere, so the page takes those out before (`clean.ts`).
 pub const OF_A_RESULT: &str = "sandbox; default-src 'none'; img-src data:; font-src data:; \
      style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
 
@@ -39,6 +44,10 @@ pub struct Door {
     origin: String,
     /// Comparing two of these takes the same time for every wrong key.
     key: blake3::Hash,
+    /// The page never sends it back, so nobody can learn it by asking.
+    proof: HeaderValue,
+    /// The file that brought the browser here.
+    opened_by: Mutex<Option<PathBuf>>,
 }
 
 impl Door {
@@ -50,8 +59,30 @@ impl Door {
             origin: format!("http://{host}"),
             host,
             key: blake3::hash(key.as_bytes()),
+            proof: HeaderValue::from_str(&secret()?).map_err(|error| error.to_string())?,
+            opened_by: Mutex::default(),
         };
         Ok((door, key))
+    }
+
+    /// The key is in this file, so it goes away as soon as someone has the key.
+    pub fn delete_when_open(&mut self, file: PathBuf) {
+        self.opened_by = Mutex::new(Some(file));
+    }
+
+    /// Whether this request has the key. It was not refused, so it did not lack it.
+    fn has_key(request: &Request) -> bool {
+        request.headers().contains_key(KEY) && needs_key(request.uri().path())
+    }
+
+    fn is_open(&self) {
+        let mut file = self
+            .opened_by
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(file) = file.take() {
+            let _ = std::fs::remove_file(file);
+        }
     }
 
     fn refuses(&self, request: &Request) -> Option<Response> {
@@ -67,8 +98,7 @@ impl Door {
             let why = "only the board itself may ask";
             return Some(refusal(StatusCode::FORBIDDEN, "wrong_origin", why));
         }
-        let path = request.uri().path();
-        if path == "/" || path.starts_with(RESULTS) {
+        if !needs_key(request.uri().path()) {
             return None;
         }
         let key = only(headers, &HeaderName::from_static(KEY));
@@ -78,6 +108,10 @@ impl Door {
         }
         None
     }
+}
+
+fn needs_key(path: &str) -> bool {
+    path != "/" && !path.starts_with(RESULTS)
 }
 
 /// The value of a header. Nothing if it is there twice, because then nobody can say which
@@ -99,6 +133,12 @@ pub fn secret() -> Result<String, String> {
 pub async fn guard(State(door): State<Arc<Door>>, request: Request, next: Next) -> Response {
     let mut answer = match door.refuses(&request) {
         Some(refusal) => refusal,
+        None if Door::has_key(&request) => {
+            door.is_open();
+            let mut answer = next.run(request).await.into_response();
+            answer.headers_mut().insert(PROOF, door.proof.clone());
+            answer
+        }
         None => next.run(request).await.into_response(),
     };
     let headers = answer.headers_mut();

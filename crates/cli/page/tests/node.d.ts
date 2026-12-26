@@ -32,6 +32,20 @@ declare module "node:fs" {
   export function rmSync(path: string, options: object): void;
   export function writeFileSync(file: string, content: unknown): void;
 }
+declare module "node:net" {
+  type Line = { on(event: "error", heard: () => void): void; end(): void };
+  type Server = {
+    listen(port: number, host: string, done: () => void): void;
+    address(): { port: number };
+    close(): void;
+  };
+  export function createServer(heard: (line: Line) => void): Server;
+}
+declare module "node:http" {
+  type Answer = { writeHead(status: number, headers: object): void; end(text: string): void };
+  type Server = { listen(port: number, host: string, done: () => void): void; close(): void };
+  export function createServer(heard: (question: unknown, answer: Answer) => void): Server;
+}
 declare module "node:os" {
   export function tmpdir(): string;
 }

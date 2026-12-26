@@ -1,9 +1,14 @@
 // Talks to `cakrawala board`. Everything needs the key, which comes with the address, after
 // the `#`, so that it gets into no log.
 
+import { cleanPage } from "./clean.ts";
 import type { RunNow, State } from "./state.ts";
 
 const key = new URLSearchParams(location.hash.slice(1)).get("key") ?? "";
+
+/** What only our server knows. When it is over, another program can get its address. */
+let proof: string | null = null;
+let isStranger = false;
 
 /** An answer that is a no, with a sentence for the user. */
 export class Refusal extends Error {
@@ -16,9 +21,15 @@ export class Refusal extends Error {
 }
 
 async function ask(path: string, options: RequestInit = {}): Promise<Response> {
-  const answer = await fetch(path, {
+  const answer = isStranger ? null : await fetch(path, {
     ...options, headers: { ...options.headers, "Cakrawala-Key": key },
   });
+  const shown = answer?.headers.get("Cakrawala-Proof") ?? null;
+  if (answer?.ok) proof ??= shown;
+  if (!answer || shown !== proof) {
+    isStranger = true;
+    throw new Refusal("stranger", "This board has ended. Start `cakrawala board` again, and use the new address");
+  }
   if (answer.ok) return answer;
   const no = await answer.json().catch(() => ({}));
   throw new Refusal(no.error ?? "trouble", no.message ?? `the board answered ${answer.status}`);
@@ -52,9 +63,11 @@ export async function fetchFile(step: string, result: string, signal: AbortSigna
   return (await ask(pathOf(step, "file", { result }), { signal })).blob();
 }
 
-/** An address that shows a result once, in a frame without any rights. */
+/** An address that shows a page once, in a frame without any rights. */
 export async function openPage(step: string, result: string, signal: AbortSignal): Promise<string> {
-  const answer = await ask(pathOf(step, "page", { result }), { method: "POST", signal });
+  const page = await (await ask(pathOf(step, "file", { result }), { signal })).text();
+  const headers = { "Content-Type": "text/plain; charset=utf-8" };
+  const answer = await ask("/api/page", { method: "POST", headers, body: cleanPage(page), signal });
   return (await answer.json()).path;
 }
 
@@ -78,8 +91,8 @@ export async function follow(hear: (news: News) => void, signal: AbortSignal): P
       if (signal.aborted) return;
       if (error instanceof Refusal) {
         hear({ lost: `${error.message}.` });
-        // Another try with the same key gives the same answer.
-        if (error.error === "no_key") return;
+        // Another try gives the same answer.
+        if (error.error === "no_key" || error.error === "stranger") return;
       } else {
         hear({ lost: "`cakrawala board` does not answer. It may have ended; then start it again." });
       }

@@ -99,7 +99,20 @@ inputs = ["pairs"]
   "report.sql": "select n + 1 as n from pairs\n",
 };
 
-const PROJECTS = { SMALL, ASKING, HEAVY };
+/** Has a page as a result. It needs bash. */
+const PAGE: Files = {
+  "cakrawala.toml": `[project]
+name = "page"
+format = 1
+
+[nodes.report]
+run = ["bash", "report.sh"]
+gives = "html"
+`,
+  "report.sh": "cat <<'END'\n<p>nothing</p>\nEND\n",
+};
+
+const PROJECTS = { SMALL, ASKING, HEAVY, PAGE };
 
 export type Served = {
   address: string;
@@ -181,6 +194,15 @@ async function untilState(address: string, isSo: (state: any) => boolean): Promi
     if (tries > 300) throw new Error("the project was never like that");
     await nap(100);
   }
+}
+
+/** Says yes to what the project asks, runs everything, and waits until it is over. */
+export async function allowAndRun(address: string): Promise<void> {
+  const ask = asker(address);
+  await untilState(address, ({ question }) => question !== null);
+  await ask("/api/allow", { id: (await ask("/api/state")).question.id });
+  await ask("/api/run", {});
+  await untilState(address, ({ run, steps }) => run === null && steps.every(({ standing }: any) => standing.ran_at));
 }
 
 /** Runs everything, and waits until it is over. */

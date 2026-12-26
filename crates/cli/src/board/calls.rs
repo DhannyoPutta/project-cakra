@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use axum::body::{Body, Bytes};
-use axum::extract::rejection::{JsonRejection, QueryRejection};
+use axum::extract::rejection::{JsonRejection, QueryRejection, StringRejection};
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -30,6 +30,9 @@ use super::session::{Began, Moment, Order, Session};
 /// The longest question, in bytes. All of them are short.
 const LONGEST: usize = 64 * 1024;
 
+/// The longest result that is shown as a page.
+const LONGEST_PAGE: usize = 32 * 1024 * 1024;
+
 /// How many parts are read at the same time. Each can start DuckDB.
 const AT_ONCE: usize = 4;
 
@@ -40,7 +43,7 @@ const PAUSE: Duration = Duration::from_millis(100);
 const VALID: Duration = Duration::from_secs(60);
 
 /// More than anybody opens in that time.
-const MOST_TICKETS: usize = 64;
+const MOST_TICKETS: usize = 16;
 
 /// How much of a file to send at once.
 const PIECE: usize = 64 * 1024;
@@ -56,11 +59,11 @@ struct Board {
     tickets: Mutex<Vec<Ticket>>,
 }
 
-/// Opens one result once, without the key.
+/// Shows one page once, without the key.
 struct Ticket {
     code: String,
     until: Instant,
-    file: parts::Found,
+    page: String,
 }
 
 type Shared = State<Arc<Board>>;
@@ -105,10 +108,13 @@ pub fn all(session: Arc<Session>, door: Door) -> Router {
         .route("/api/stop", post(stop))
         .route("/api/light", post(light))
         .route("/api/places", post(places))
+        .route(
+            "/api/page",
+            post(page).layer(DefaultBodyLimit::max(LONGEST_PAGE)),
+        )
         .route("/api/steps/{step}/rows", get(rows))
         .route("/api/steps/{step}/text", get(text))
         .route("/api/steps/{step}/file", get(file))
-        .route("/api/steps/{step}/page", post(page))
         .route("/api/steps/{step}/code", get(code))
         .route("/api/steps/{step}/log", get(log))
         .route("/api/steps/{step}/why", get(why))
@@ -357,15 +363,10 @@ async fn file(
     send(board.read(find).await?).await
 }
 
-/// A place to open a result in a frame.
-async fn page(
-    State(board): Shared,
-    Path(step): Path<String>,
-    given: Result<Query<Which>, QueryRejection>,
-) -> Answer {
-    let Which { result } = query(given)?;
-    let find = move |session: &Session| parts::file(session, &step, result.as_deref());
-    let file = board.read(find).await?;
+/// A place where a frame finds this page. It is a result from which the board took out what
+/// browsers would follow to the network (`clean.ts`).
+async fn page(State(board): Shared, given: Result<String, StringRejection>) -> Answer {
+    let page = given.map_err(|error| No(error.status(), "bad_question", error.body_text()))?;
     let mistake = |message| No(StatusCode::INTERNAL_SERVER_ERROR, "mistake", message);
     let code = door::secret().map_err(mistake)?;
     let path = format!("{RESULTS}{code}");
@@ -376,20 +377,26 @@ async fn page(
         tickets.remove(0);
     }
     let until = now + VALID;
-    tickets.push(Ticket { code, until, file });
+    tickets.push(Ticket { code, until, page });
     Ok(Json(json!({ "path": path })))
 }
 
 async fn open(State(board): Shared, Path(code): Path<String>) -> Result<Response, No> {
-    let file = {
+    let page = {
         let mut tickets = board.tickets.lock().unwrap_or_else(PoisonError::into_inner);
         let now = Instant::now();
         let fits = |ticket: &Ticket| ticket.code == code && ticket.until > now;
         let place = tickets.iter().position(fits);
-        place.map(|place| tickets.remove(place).file)
+        place.map(|place| tickets.remove(place).page)
     };
     let gone = "this was opened already; click the result again".to_owned();
-    send(file.ok_or(No(StatusCode::NOT_FOUND, "no_result", gone))?).await
+    let page = page.ok_or(No(StatusCode::NOT_FOUND, "no_result", gone))?;
+    let mut answer = Html(page).into_response();
+    let policy = HeaderValue::from_static(OF_A_RESULT);
+    answer
+        .headers_mut()
+        .insert(header::CONTENT_SECURITY_POLICY, policy);
+    Ok(answer)
 }
 
 /// Sends a result as it is, and takes all rights from it.

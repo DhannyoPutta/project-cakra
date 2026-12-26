@@ -501,8 +501,11 @@ fn a_page_as_a_result_is_locked_in() {
     assert_locked(&drawing);
     assert_eq!(drawing.header("content-type"), Some("image/svg+xml"));
 
-    // A frame cannot send the key, so it gets an address that works once.
-    let ticket = board.post("/api/steps/busiest/page?result=page", &json!({}));
+    // The page of the board takes out what could reach the network, and hands in the rest. A
+    // frame cannot send the key, so it gets an address that works once.
+    let headers = [("Host", &board.host[..]), ("Cakrawala-Key", &board.key)];
+    let clean = format!("<p>clean</p>{}", " ".repeat(200_000));
+    let ticket = board.raw("POST /api/page", &headers, &clean);
     let path = ticket.json()["path"].as_str().expect("a path").to_owned();
     assert!(!path.contains(&board.key));
     let start = format!("GET {path}");
@@ -514,9 +517,11 @@ fn a_page_as_a_result_is_locked_in() {
         shown.header("content-type"),
         Some("text/html; charset=utf-8")
     );
-    assert_eq!(shown.text(), "<script>steal()</script>");
+    assert_eq!(shown.text(), clean);
     let again = board.raw(&start, &[("Host", &board.host)], "");
     assert_eq!(again.status, 404);
+    let stranger = board.raw("POST /api/page", &[("Host", &board.host)], &clean);
+    assert_eq!(stranger.status, 401);
 }
 
 #[test]
@@ -1288,4 +1293,99 @@ fn quick_clicks_on_the_switch_leave_the_same_on_the_page_and_in_the_file() {
         let is_on = &board.state()["light"]["is_on"];
         assert_eq!(kept, format!("light_sql = {is_on}\n"));
     }
+}
+
+/// Everybody on this computer can read the words that a program was started with, also a
+/// step in its sandbox. The key would give them the whole board.
+#[cfg(unix)]
+#[test]
+fn the_browser_gets_the_key_from_a_file_that_only_the_user_can_read() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let demo = small();
+    let fake = tempfile::tempdir().expect("folder");
+    let said = fake.path().join("said");
+    // Under WSL, the first one opens the browser of Windows.
+    for name in ["xdg-open", "open", "rundll32.exe"] {
+        let file = fake.path().join(name);
+        let script = format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n", said.display());
+        std::fs::write(&file, script).expect("write");
+        std::fs::set_permissions(&file, PermissionsExt::from_mode(0o755)).expect("allow");
+    }
+    let board = Board::start_with(&demo, &["board"], fake.path());
+    let since = std::time::Instant::now();
+    let words = loop {
+        let words = std::fs::read_to_string(&said).unwrap_or_default();
+        if words.ends_with('\n') {
+            break words;
+        }
+        assert!(since.elapsed() < common::board::LONG, "no browser");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    assert!(!words.contains(&board.key), "{words}");
+    let place = demo.home.path().join("open");
+    let mode = |path: &std::path::Path| {
+        let found = std::fs::metadata(path).expect("there");
+        found.permissions().mode() & 0o777
+    };
+    assert_eq!(mode(&place), 0o700);
+    let files: Vec<_> = std::fs::read_dir(&place).expect("a folder").collect();
+    assert_eq!(files.len(), 1);
+    let file = files[0].as_ref().expect("a file").path();
+    let name = file.file_name().expect("a name").to_str().expect("text");
+    assert!(words.contains(name), "{words}");
+    assert_eq!(mode(&file), 0o600);
+    let page = std::fs::read_to_string(&file).expect("read");
+    assert!(page.contains(&format!("http://{}/#key={}", board.host, board.key)));
+
+    // It has done its work when the page asks for the first time.
+    board.state();
+    let since = std::time::Instant::now();
+    while file.exists() {
+        assert!(since.elapsed() < common::board::LONG, "it is still there");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// When the board is over, another program can get its place. The page has to notice that.
+#[test]
+fn each_answer_shows_that_it_is_from_the_same_board() {
+    let demo = small();
+    let board = Board::start(&demo, false);
+    let proof = |reply: &common::board::Reply| {
+        let proof = reply.header("cakrawala-proof").map(str::to_owned);
+        proof.filter(|proof| proof.len() >= 43 && *proof != board.key)
+    };
+    let first = proof(&board.get("/api/state")).expect("a proof");
+    assert_eq!(proof(&board.get("/api/nothing")), Some(first.clone()));
+    assert_eq!(proof(&board.post("/api/look", &json!({}))), Some(first));
+    // Whoever has no key could show it to the page.
+    for start in ["GET /", "GET /api/state", "GET /result/x"] {
+        let reply = board.raw(start, &[("Host", &board.host)], "");
+        assert_eq!(reply.header("cakrawala-proof"), None, "{start}");
+    }
+}
+
+/// A project can come with a folder of results in which it wrote what it likes.
+#[test]
+fn before_the_yes_nothing_is_made_or_read_for_the_output() {
+    let demo = cafe();
+    let board = Board::start(&demo, false);
+    let reply = board.get("/api/steps/busiest/log");
+    assert_eq!(reply.status, 409, "{}", reply.text());
+    assert_eq!(reply.json()["error"], "asks_first");
+    assert!(!demo.folder.path().join(".cakrawala").exists());
+}
+
+/// Someone reads the code before the yes, so it has to be what it looks like.
+#[test]
+fn signs_that_nobody_sees_are_written_out_in_code() {
+    let code = "SELECT 1 AS n -- \u{202e}drawkcab\u{2066} no\u{200b}thing\u{a0}\n\t, 'é ü 日本 \\u{41}' AS b\n";
+    let demo = only_sql("[nodes.a]\ncode = \"a.sql\"\n", &[("a.sql", code)]);
+    let board = Board::start(&demo, false);
+    let shown = board.get("/api/steps/a/code").json()["text"].clone();
+    assert_eq!(
+        shown,
+        "SELECT 1 AS n -- \\u{202e}drawkcab\\u{2066} no\\u{200b}thing\\u{a0}\n\t, 'é ü 日本 \\u{41}' AS b\n"
+    );
 }
