@@ -96,6 +96,8 @@ pub(super) struct Loop {
     pub is_known: bool,
     /// It is no loop, but an `if` that is only so every so many turns.
     is_rare: bool,
+    /// See the field of `Charge` with this name.
+    is_over_pairs: bool,
     at: (usize, usize),
     name: Name,
 }
@@ -109,6 +111,7 @@ impl Loop {
             sets: HashMap::new(),
             is_known: false,
             is_rare: false,
+            is_over_pairs: false,
             at,
             name,
         }
@@ -564,15 +567,30 @@ impl Reader<'_> {
         })
     }
 
-    /// The line that pairs all rows of two tables, if nothing grows faster than that, with
-    /// the rows of both. What is then done with all those pairs is only heavy because of it.
+    /// The line that pairs all rows of two tables, if that is what makes it grow so fast,
+    /// with the rows of both. What is then done with all those pairs is only heavy because
+    /// of it.
     fn cross_join(&self, growth: Growth) -> Option<(Heavy, (Size, Size))> {
         if growth.power < 2 {
             return None;
         }
-        let power = |charge: &Charge| self.symbols.range(&charge.size).least.0;
-        let mut all = self.charges.iter().filter(|charge| charge.loops.is_empty());
-        let join = all.find(|charge| charge.pairs.is_some() && power(charge) == growth.power)?;
+        let (place, worst) = self.worst(self.charges.iter())?;
+        // Comparing all rows and training pair things themselves.
+        let is_own = matches!(worst.kind, Kind::Pairs | Kind::Fit);
+        if worst.pairs.is_none() && (is_own || !worst.is_over_pairs) {
+            return None;
+        }
+        let power = |size: &Size| self.symbols.range(size).least.0;
+        let pairs = self.charges[..=place].iter().filter(|charge| {
+            // Not one that only gets the pairs of another one.
+            let is_first = |(one, other): &(Size, Size)| {
+                power(one) < growth.power && power(other) < growth.power
+            };
+            charge.loops.is_empty()
+                && charge.pairs.as_ref().is_some_and(is_first)
+                && power(&charge.size) == growth.power
+        });
+        let (_, join) = self.worst(pairs)?;
         let heavy = Heavy {
             cause: Cause::Pairs(None),
             places: vec![self.place(join.at)],
@@ -604,27 +622,31 @@ impl Reader<'_> {
         all.collect()
     }
 
-    /// The lines that make it grow so fast.
-    fn heavy(&self, growth: Growth) -> Option<Heavy> {
-        if growth.power < 2 {
-            return None;
-        }
+    /// The one that grows the most, and of those the largest, with its place among these.
+    fn worst<'b>(&self, all: impl Iterator<Item = &'b Charge>) -> Option<(usize, &'b Charge)> {
         let today = [(Some(1e4), 5.0); 64];
-        let of = |charge: &&Charge| {
+        let of = |charge: &Charge| {
             let range = self.symbols.range(&charge.size);
             let size = self.symbols.today(&charge.size, &today).unwrap_or(0.0);
             // What happens after `run` has no line, and only takes as long as what made it.
             (range.least, (charge.at.1 > 0, size))
         };
-        let all = self.charges.iter();
-        let worst = all.max_by(|one, other| {
+        all.enumerate().max_by(|(_, one), (_, other)| {
             let (one, other) = (of(one), of(other));
             let by_size = one.1.1.total_cmp(&other.1.1);
             one.0
                 .cmp(&other.0)
                 .then(one.1.0.cmp(&other.1.0))
                 .then(by_size)
-        })?;
+        })
+    }
+
+    /// The lines that make it grow so fast.
+    fn heavy(&self, growth: Growth) -> Option<Heavy> {
+        if growth.power < 2 {
+            return None;
+        }
+        let (_, worst) = self.worst(self.charges.iter())?;
         let mut lines = worst.loops.clone();
         let name = over(&worst.over);
         let cause = match lines.len() {
@@ -747,6 +769,11 @@ impl Reader<'_> {
         around
     }
 
+    /// Whether it grows at least with the square of the data.
+    fn is_squared(&self, size: &Size) -> bool {
+        self.symbols.range(size).least.0 >= 2
+    }
+
     /// Nobody knows how often the work happens that was found since then.
     fn forget_how_often(&mut self, start: usize) {
         for charge in self.charges.iter_mut().skip(start) {
@@ -765,6 +792,8 @@ impl Reader<'_> {
 
     fn charge_as(&mut self, kind: Kind, size: &Size, over: Name, is_loop: bool) {
         let all = self.symbols.times(size, &self.often(0));
+        let is_over_pairs = over.is_none() && self.is_squared(size)
+            || self.loops.iter().any(|one| one.is_over_pairs);
         let size = self.symbols.amount(&all);
         self.steps += size.len() / 4;
         let Around {
@@ -776,6 +805,7 @@ impl Reader<'_> {
             && last.kind == kind
             && last.at == self.at
             && last.is_loop == is_loop
+            && last.is_over_pairs == is_over_pairs
             && last.over == over
             && last.loops == loops
             && last.again == again
@@ -794,6 +824,7 @@ impl Reader<'_> {
             again,
             times,
             pairs: None,
+            is_over_pairs,
         });
     }
 
@@ -2161,10 +2192,11 @@ impl Reader<'_> {
         self.spend(sets.len() / 4)?;
         let is_known =
             !super::often::has_continue(body) && self.says_how_often(over, written, scope);
+        let is_over_pairs = items.name.is_none() && self.is_squared(&turns);
         self.repeat(&turns, name, &names, scope, &mut |reader| {
             if let Some(own) = reader.loops.last_mut() {
                 (own.counter, own.sets) = (counter, sets.clone());
-                own.is_known = is_known;
+                (own.is_known, own.is_over_pairs) = (is_known, is_over_pairs);
             }
             reader.assign(target, item.clone(), scope)?;
             reader.body(body, scope).map(|_| ())
@@ -2923,9 +2955,10 @@ impl Reader<'_> {
         let mut inner = Size::one();
         let mut picks = Picks::Part;
         let is_known = first.tests.is_empty() && self.says_how_often(&over, &first.over, scope);
+        let is_over_pairs = items.name.is_none() && self.is_squared(&turns);
         self.repeat(&turns, written, &names, scope, &mut |reader| {
             if let Some(own) = reader.loops.last_mut() {
-                own.is_known = is_known;
+                (own.is_known, own.is_over_pairs) = (is_known, is_over_pairs);
             }
             reader.assign(&first.target, items.item.clone(), scope)?;
             for test in &first.tests {

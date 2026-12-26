@@ -455,6 +455,78 @@ fn a_cross_join_says_that_it_pairs_everything() {
     );
 }
 
+/// A cross join is not to blame if something else does nearly all of the work.
+#[test]
+fn the_largest_of_a_cross_join_and_loops_is_named() {
+    let start = "import itertools\nimport numpy as np\nimport polars as pl\n\
+                 from scipy.spatial.distance import cdist\n\n\
+                 def run(reviews: pl.DataFrame):\n    total = 0\n    rows = reviews['n'].to_list()\n    \
+                 both = reviews.join(reviews, how='cross')\n";
+    let loops = "    for x in rows:\n        for y in rows:\n            for k in range(100):\n                \
+                 total += x * y\n";
+    let steps = [
+        ("loops", loops.to_owned()),
+        // The loops come first.
+        ("before", String::new()),
+        (
+            "products",
+            "    for x, y in itertools.product(rows, rows):\n        for k in range(100):\n            \
+             total += x * y\n"
+                .to_owned(),
+        ),
+        (
+            "distances",
+            "    n = reviews['n'].to_numpy().reshape(-1, 1)\n    for k in range(100):\n        \
+             total += cdist(n, n).sum()\n"
+                .to_owned(),
+        ),
+        // These are only heavy because of the join.
+        ("sorted", "    total = both.sort('n').height\n".to_owned()),
+        (
+            "later",
+            "    for x in both['n'].to_list():\n        total += x * x\n".to_owned(),
+        ),
+        (
+            "again",
+            "    few = pl.DataFrame({'k': [1, 2, 3]})\n    \
+             total = both.join(few, how='cross').height\n"
+                .to_owned(),
+        ),
+        // The second join makes more columns.
+        (
+            "wider",
+            "    wide = reviews.with_columns(a=1, b=2, c=3, d=4)\n    \
+             total = wide.join(wide, how='cross').height\n"
+                .to_owned(),
+        ),
+    ];
+    let steps = steps.map(|(name, lines)| {
+        let end = format!("    return {{'{name}': pl.DataFrame({{'total': [total]}})}}\n");
+        let start = match name {
+            "before" => start.replace("    both =", &format!("{loops}    both =")),
+            _ => start.to_owned(),
+        };
+        (name, format!("{start}{lines}{end}"))
+    });
+    let steps: Vec<(&str, &str)> = steps
+        .iter()
+        .map(|(name, code)| (*name, &code[..]))
+        .collect();
+    let text = preflight(&demo(20_000, &steps), true);
+    let first = |step| {
+        let line = about(&text, step).unwrap_or_else(|| panic!("{step}: {text}"));
+        line.lines().take(2).collect::<Vec<_>>().join("\n")
+    };
+    for step in ["loops", "before", "products", "distances"] {
+        assert!(!first(step).contains("pairs every row"), "{step}: {text}");
+    }
+    for (step, line) in [("sorted", 9), ("later", 9), ("again", 9), ("wider", 11)] {
+        let first = first(step);
+        assert!(first.contains("pairs every row"), "{step}: {text}");
+        assert!(first.contains(&format!(".py:{line} ")), "{step}: {text}");
+    }
+}
+
 /// Nobody knows how many rows a program gives.
 #[test]
 fn a_cross_join_of_unknown_rows_has_no_numbers() {
