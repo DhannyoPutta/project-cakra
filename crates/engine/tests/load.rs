@@ -1658,3 +1658,20 @@ fn a_link_is_refused_before_our_folders_are_made() {
         assert!(error.contains("is a link to another place"), "{error}");
     }
 }
+
+#[test]
+fn the_name_of_a_project_needs_no_whole_project() {
+    let folder = tempfile::tempdir().expect("folder");
+    let file = folder.path().join("cakrawala.toml");
+    let name = || cakrawala_engine::project::name(folder.path());
+    assert_eq!(name(), None);
+    for (text, wanted) in [
+        ("[project]\nname = \"Sales\"\n[nodes.x]\n", Some("Sales")),
+        ("[project]\nname = 3\n", None),
+        ("[project", None),
+        ("", None),
+    ] {
+        std::fs::write(&file, text).expect("write");
+        assert_eq!(name().as_deref(), wanted, "{text}");
+    }
+}

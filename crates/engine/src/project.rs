@@ -322,6 +322,26 @@ pub(crate) fn load_branch(
     load_from(folder, Some(project), &Replaced::new(), Brand::read, scout)
 }
 
+/// What the project file calls the project, for a list of projects that nobody has opened yet.
+/// Nothing if it cannot be read, or if it is not a plain file of a normal size inside the
+/// project: a list is no reason to follow a stranger's link.
+pub fn name(folder: &Path) -> Option<String> {
+    const LONGEST: u64 = 1024 * 1024;
+    if is_link_outside(folder, FILE, &Scout::default()) {
+        return None;
+    }
+    let file = folder.join(FILE);
+    // Before it is opened, because to open a pipe can take for ever.
+    let found = std::fs::metadata(&file).ok()?;
+    if !found.is_file() || found.len() > LONGEST {
+        return None;
+    }
+    let text = std::fs::read_to_string(&file).ok()?;
+    let file = text.parse::<toml_edit::DocumentMut>().ok()?;
+    let name = file.get("project")?.get("name")?.as_str()?;
+    Some(name.to_owned())
+}
+
 /// `project` is where the data is, if that is another folder.
 fn load_from(
     folder: &Path,
