@@ -10,7 +10,7 @@ import { Question } from "./Question.tsx";
 import { RunButton } from "./RunButton.tsx";
 import { useRuns, type Runs } from "./runs.ts";
 import { fetchFile, follow } from "./server.ts";
-import { cardOf, firstOf, runWords, wiresOf, withRun, type State, type Step } from "./state.ts";
+import { cardOf, firstOf, runWords, wiresOf, withElsewhere, withRun, type State, type Step } from "./state.ts";
 import { Summary } from "./Summary.tsx";
 
 export function Board() {
@@ -44,7 +44,7 @@ function Project({ state }: { state: State }) {
   const runs = useRuns(state);
   // Whoever saves half a sentence in an editor should not lose the board for that moment.
   const good = useRef<State | null>(null);
-  if (state.steps) good.current = state;
+  if (state.steps) good.current = withElsewhere(state);
   const shown = good.current;
   return (
     <>
@@ -97,7 +97,8 @@ function Flow({ state, steps, runs, isOld }: FlowProps) {
   const placing = usePlaces(state, cards, wires);
   const [chosen, choose] = useState<string | null>(null);
   const step = byName.get(chosen ?? "") ?? byName.get(firstOf(state) ?? "");
-  const words = step && (state.run === null || state.run.is_light) && !isOld ? runWords(state, step.name) : null;
+  const isFree = !isOld && !state.is_running_elsewhere && (state.run === null || state.run.is_light);
+  const words = step && isFree ? runWords(state, step.name) : null;
   const runThis = words === null
     ? null
     : { words, isOff: runs.isSending, start: () => runs.start({ step: step!.name }) };
@@ -159,10 +160,10 @@ function usePictures(steps: Step[]): ReadonlyMap<string, string> {
   const known = useRef(new Map<string, { version: string; stop: AbortController }>());
   useEffect(() => {
     const wanted = new Map<string, { step: string; result: string; version: string }>();
-    for (const { name, looks, standing } of steps) {
+    for (const { name, looks, old, standing } of steps) {
       for (const { result, picture } of looks) {
         if (picture === undefined) continue;
-        wanted.set(keyOf(name, result), { step: name, result, version: `${standing.ran_at}` });
+        wanted.set(keyOf(name, result), { step: name, result, version: `${standing.ran_at} ${old}` });
       }
     }
     const set = (key: string, address: string | null) =>

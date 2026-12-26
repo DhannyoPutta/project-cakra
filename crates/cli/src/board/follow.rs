@@ -81,6 +81,7 @@ impl Follower {
             looked.records = records;
         }
         let now = Look::new(session);
+        session.look_elsewhere();
         let pause = (clock.elapsed() * SHARE).clamp(PAUSE, LONGEST_PAUSE);
         let Some((mut looked, before)) = self.known.take() else {
             // From before the first look. What changes while it goes on is then seen.

@@ -86,6 +86,8 @@ struct Now {
     /// What a card shows of each result, by the name of the step.
     glances: HashMap<String, Value>,
     run: Option<Going>,
+    /// Whether steps run in another program, such as `cakrawala run` in a terminal.
+    is_elsewhere: bool,
     /// How many clicks wait until what runs by itself is over.
     waiting: usize,
     last: Last,
@@ -258,10 +260,14 @@ impl Session {
         lock(&self.now).seen.clone()
     }
 
-    /// The results of a step that fit to the project as it was seen.
+    /// The results of a step that fit to the project as it was seen, or else those of an
+    /// earlier run. The state says which.
     pub fn results(&self, step: &str) -> Results {
         let now = lock(&self.now);
-        let seen = || now.seen.as_ref()?.results.get(step);
+        let seen = || {
+            let seen = now.seen.as_ref()?;
+            seen.results.get(step).or_else(|| seen.older.get(step))
+        };
         let results = now.fresh.get(step).or_else(seen);
         results.cloned().unwrap_or_default()
     }
@@ -286,9 +292,11 @@ impl Session {
         for step in steps.into_iter().flatten() {
             let name = step["name"].as_str().unwrap_or_default().to_owned();
             if let Some(fresh) = now.fresh.get(&name) {
+                step["old"] = Value::Null;
                 for result in step["results"].as_array_mut().into_iter().flatten() {
                     let own = result["name"].as_str().unwrap_or_default();
                     result["is_there"] = fresh.contains_key(own).into();
+                    result["is_old"] = false.into();
                 }
             }
             let live = now.run.as_ref().map(|run| run.steps.iter());
@@ -305,6 +313,7 @@ impl Session {
             }
         }
         state["run"] = now.run.as_ref().map_or(Value::Null, Going::shown);
+        state["is_running_elsewhere"] = (now.is_elsewhere && now.run.is_none()).into();
         state["last_run"] = now.last.summary.clone();
         state["asks"] = now.last.asks.clone();
         state["looks"] = now.looks.into();
@@ -359,6 +368,18 @@ impl Session {
 
     pub fn is_running(&self) -> bool {
         lock(&self.now).run.is_some()
+    }
+
+    /// Finds out whether another program runs steps of the project.
+    pub fn look_elsewhere(&self) {
+        // Our own runs hold the same lock.
+        if self.is_running() {
+            return;
+        }
+        let is_elsewhere = Store::new(&self.folder).is_running();
+        if !self.is_running() && lock(&self.now).is_elsewhere != is_elsewhere {
+            self.change(true, |now| now.is_elsewhere = is_elsewhere);
+        }
     }
 
     /// Says that a look ended in a mistake of ours, so that nobody waits for it.
@@ -507,6 +528,7 @@ impl Session {
         let may_run = now.light.is_on
             && seen.is_trusted
             && now.run.is_none()
+            && !now.is_elsewhere
             && now.waiting == 0
             && now.last.asks.is_null();
         if !may_run {
@@ -701,6 +723,13 @@ impl Session {
             };
             trouble(format!("this project is being changed right now{advice}"))
         })?;
+        // The same step twice at the same time would only cost more.
+        if store.is_running() {
+            return Err(not("busy")(
+                "A run is already in progress in a terminal".to_owned(),
+            ));
+        }
+        let _runs = store.runs().map_err(store_problem)?;
         let settings = ask::settings().map_err(trouble)?;
         let mut project = load()?;
         let targets: Vec<String> = order.step.iter().cloned().collect();

@@ -65,10 +65,19 @@ export const CardFace = memo(function CardFace({ card, x, y, isChosen, isHeld }:
         ))}
       </svg>
       {look && "value" in look && (
-        <span className={`look ${cut("head", look.value, look.value.length)}`}>{look.value}</span>
+        <span
+          className={`look ${cut("head", look.value, look.value.length)}`}
+          data-old={look.isOld || undefined}
+        >
+          {look.value}
+        </span>
       )}
       {look && "picture" in look && (
-        <span className="look picture" style={{ height: heightOfLook(look) - 6 }}>
+        <span
+          className="look picture"
+          data-old={look.isOld || undefined}
+          style={{ height: heightOfLook(look) - 6 }}
+        >
           {look.picture !== null && <img src={look.picture} alt="" draggable={false} />}
         </span>
       )}

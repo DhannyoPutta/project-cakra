@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "./react.ts";
 import type { Runs } from "./runs.ts";
-import { runAllWords, type State } from "./state.ts";
+import { needsYes, runAllWords, type State } from "./state.ts";
 
 export function RunButton({ state, runs }: { state: State; runs: Runs }) {
   const { run, last_run } = state;
@@ -52,13 +52,18 @@ export function RunButton({ state, runs }: { state: State; runs: Runs }) {
       {state.light.trouble && (
         <p className="tone-note small" title={state.light.hint ?? undefined}>{state.light.trouble}</p>
       )}
+      {!state.light.trouble && needsYes(state) && (
+        <p className="tone-note small">Paused: allow this project first.</p>
+      )}
       <p className="soft small" role="status">
-        {runs.said ?? sayOf(seen, last_run)}
+        {state.is_running_elsewhere ? ELSEWHERE : (runs.said ?? sayOf(seen, last_run))}
       </p>
       {!run && last_run?.notice && <p className="tone-note small">{last_run.notice}</p>}
     </div>
   );
 }
+
+const ELSEWHERE = "A run is in progress in a terminal. Stop it there with Ctrl-C.";
 
 /** After so many milliseconds, one wants to know what goes on and how to stop it. */
 const LONG = 2000;

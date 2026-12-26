@@ -85,6 +85,11 @@
   white-space: pre-line;
 }
 
+.old {
+  margin-top: 14px;
+  opacity: 0.6;
+}
+
 .result h3 span {
   font-weight: var(--fonts-plain);
 }

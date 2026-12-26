@@ -120,6 +120,8 @@ export type Served = {
   folder: string | null;
   /** Changes a file of the project. Not possible for one that is served elsewhere. */
   change: ((file: string, how: (text: string) => string) => void) | null;
+  /** Starts `cakrawala run`, as in a terminal. Gives what stops it. */
+  runInTerminal: (() => () => void) | null;
   close: () => void;
 };
 
@@ -129,7 +131,7 @@ export async function serveProject(
   runsLight = false,
 ): Promise<Served> {
   const served = process.env[`BOARD_${name}`];
-  if (served) return { address: served, folder: null, change: null, close: () => {} };
+  if (served) return { address: served, folder: null, change: null, runInTerminal: null, close: () => {} };
   const files = { ...PROJECTS[name] };
   const root = join(import.meta.dirname, "../../../../..");
   const place = mkdtempSync(join(tmpdir(), "cakrawala-board-"));
@@ -154,6 +156,12 @@ export async function serveProject(
     mkdirSync(dirname(join(folder, file)), { recursive: true });
     writeFileSync(join(folder, file), files[file]);
   };
+  const runInTerminal = () => {
+    const words = ["run", "-q", "-p", "cakrawala", "--", "run", folder];
+    // Alone in its group, because cargo does not pass on that it has to stop.
+    const run = spawn("cargo", words, { cwd: root, env, detached: true });
+    return () => void process.kill(-run.pid!, "SIGINT");
+  };
   const close = () => {
     program.kill();
     rmSync(place, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
@@ -167,7 +175,7 @@ export async function serveProject(
         writeFileSync(manifest, files["cakrawala.toml"]!);
         await untilState(address, ({ mistakes }) => mistakes === null);
       }
-      return { address, folder, change, close };
+      return { address, folder, change, runInTerminal, close };
     }
     await nap(100);
   }

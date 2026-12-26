@@ -7,6 +7,7 @@ mod calls;
 mod door;
 mod follow;
 mod light;
+mod mistake;
 mod parts;
 mod places;
 mod session;

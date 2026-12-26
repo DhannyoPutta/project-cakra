@@ -13,7 +13,7 @@ use cakrawala_engine::command::Type;
 use cakrawala_engine::complexity::Work;
 use cakrawala_engine::duck::Duck;
 use cakrawala_engine::flow::{End, Event};
-use cakrawala_engine::ledger::Run;
+use cakrawala_engine::ledger::{Ledger, Run};
 use cakrawala_engine::preflight::{Preflight, Unknown};
 use cakrawala_engine::progress::Progress;
 use cakrawala_engine::project::{self, Kind, Node, Project};
@@ -23,7 +23,7 @@ use cakrawala_engine::store::{SavedResult, Store};
 use console::strip_ansi_codes;
 use serde_json::{Value, json};
 
-use super::light;
+use super::{light, mistake};
 use crate::ask::{self, Asks};
 use crate::heavy::{self, Heavy};
 use crate::preflight::{self, Compared};
@@ -43,6 +43,8 @@ pub struct Seen {
     pub standings: Option<Vec<(String, Standing)>>,
     /// What each step gave, as far as it still fits.
     pub results: BTreeMap<String, BTreeMap<String, SavedResult>>,
+    /// For the others, what they gave in an earlier run.
+    pub older: BTreeMap<String, BTreeMap<String, SavedResult>>,
     /// The steps that may run without a click.
     pub light: BTreeSet<String>,
     pub question: Option<Question>,
@@ -58,6 +60,7 @@ impl Seen {
             project: None,
             standings: None,
             results: BTreeMap::new(),
+            older: BTreeMap::new(),
             light: BTreeSet::new(),
             question: None,
             is_trusted,
@@ -86,6 +89,7 @@ impl Seen {
             project: None,
             standings: None,
             results: BTreeMap::new(),
+            older: BTreeMap::new(),
             light: BTreeSet::new(),
             question: None,
             is_trusted: false,
@@ -132,6 +136,7 @@ impl Seen {
                         seen.results.insert(step.clone(), saved.results);
                     }
                 }
+                seen.older = older(&project, &store, standings, &seen.results);
                 shape(&project, found, Some(standings), &seen)
             }
             None => {
@@ -156,10 +161,53 @@ impl Seen {
         seen
     }
 
+    /// By the name of the step.
+    pub fn all_results(&self) -> impl Iterator<Item = (&String, &BTreeMap<String, SavedResult>)> {
+        self.results.iter().chain(&self.older)
+    }
+
     /// The names of all cards. None if the project has mistakes.
     pub fn cards(&self) -> impl Iterator<Item = &str> {
         let nodes = self.project.iter().flat_map(|project| &project.nodes);
         nodes.map(|node| &node.name[..])
+    }
+}
+
+/// What the steps gave earlier that have no result now. Nothing if that cannot be read,
+/// because nobody has to know it.
+fn older(
+    project: &Project,
+    store: &Store,
+    standings: &[(String, Standing)],
+    results: &BTreeMap<String, BTreeMap<String, SavedResult>>,
+) -> BTreeMap<String, BTreeMap<String, SavedResult>> {
+    let without = standings
+        .iter()
+        .filter(|(step, standing)| !results.contains_key(step) && why_old(standing).is_some());
+    let mut without = without.peekable();
+    if without.peek().is_none() {
+        return BTreeMap::new();
+    }
+    let Ok(ledger) = Ledger::open(store) else {
+        return BTreeMap::new();
+    };
+    let earlier = without.filter_map(|(step, _)| {
+        let saved = shown::earlier(project, store, &ledger, step).ok()??;
+        Some((step.clone(), saved.results))
+    });
+    earlier.collect()
+}
+
+/// Why an earlier result of a step is not the one that it would give now. For the page.
+fn why_old(standing: &Standing) -> Option<&'static str> {
+    match standing {
+        Standing::Data | Standing::Inside(_) | Standing::UpToDate(..) | Standing::LeftOut(..) => {
+            None
+        }
+        // It runs again although nothing about it is different.
+        Standing::WouldRun(Why::EveryTime | Why::Asks | Why::TooOld(_)) => Some("earlier"),
+        Standing::WouldRun(_) | Standing::Cannot(_) => Some("changed"),
+        Standing::MayRun(..) | Standing::IfSaid(..) => Some("maybe"),
     }
 }
 
@@ -307,8 +355,8 @@ fn step(
         let (result, kind) = project.source(input);
         json!({ "name": input.name, "from": input.node, "result": result, "type": word(kind) })
     });
-    let is_there = |result: &str| {
-        let results = seen.results.get(name);
+    let is_there = |all: &BTreeMap<String, BTreeMap<String, SavedResult>>, result: &str| {
+        let results = all.get(name);
         results.is_some_and(|results| results.contains_key(result))
     };
     let gives = project.outputs[name].iter().map(|(result, kind)| {
@@ -316,7 +364,8 @@ fn step(
             "name": result,
             "type": word(kind),
             "shows": shows(kind),
-            "is_there": matches!(node.kind, Kind::Data(_)) || is_there(result),
+            "is_there": matches!(node.kind, Kind::Data(_)) || is_there(&seen.results, result),
+            "is_old": is_there(&seen.older, result),
         })
     });
     let file = match &node.kind {
@@ -333,11 +382,13 @@ fn step(
         "file": file.map(visible),
         "inputs": inputs.collect::<Vec<_>>(),
         "results": gives.collect::<Vec<_>>(),
+        "old": standing.filter(|_| seen.older.contains_key(name)).and_then(why_old),
         "rows": null,
         "looks": [],
         "weight": null,
         "growth": null,
         "unknown": null,
+        "mistake": null,
         "slow": null,
         "trouble": null,
         "standing": standing.map_or_else(
@@ -348,6 +399,11 @@ fn step(
     let work = found.steps.iter().find(|(found, _)| *found == name);
     if let Some((_, work)) = work {
         weigh(&mut step, name, work, found);
+        if let (Kind::Sql { .. }, Err(Unknown::Broken(message))) = (&node.kind, work)
+            && let Some(short) = mistake::short(message)
+        {
+            step["mistake"] = json!({ "short": plain(&short), "message": plain(message) });
+        }
     }
     step
 }

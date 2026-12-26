@@ -9,7 +9,7 @@ export type Grade = "light" | "medium" | "heavy" | "extreme";
 export type Standing = {
   is:
     | "data" | "asks_first" | "unknown" | "inside" | "up_to_date" | "would_run" | "may_run"
-    | "waiting" | "running" | "failed" | "stopped" | "skipped" | "not_run" | "cannot_run";
+    | "waiting" | "running" | "elsewhere" | "failed" | "stopped" | "skipped" | "not_run" | "cannot_run";
   word: string;
   more: string;
   message?: string;
@@ -24,6 +24,8 @@ export type Result = {
   type: string;
   shows: "rows" | "text" | "picture" | "page" | "file" | "nothing";
   is_there: boolean;
+  /** Whether there is only one from an earlier run. */
+  is_old: boolean;
 };
 
 export type Place = { at: string; code: string };
@@ -35,6 +37,8 @@ export type Step = {
   file: string | null;
   inputs: { name: string; from: string; result: string; type: string }[];
   results: Result[];
+  /** Why the results are not what it would give now, if they are from an earlier run. */
+  old: "changed" | "earlier" | "maybe" | null;
   rows: number | null;
   looks: { result: string; value?: string | null; picture?: string }[];
   weight: {
@@ -47,6 +51,8 @@ export type Step = {
   } | null;
   growth: string | null;
   unknown: { why: string; place: Place | null } | null;
+  /** What is wrong with its SQL. */
+  mistake: { short: string; message: string } | null;
   slow: { why: string; places: Place[] } | null;
   trouble: string | null;
   standing: Standing;
@@ -101,6 +107,8 @@ export type State = {
   light: { is_on: boolean; trouble: string | null; hint: string | null };
   asks: Asks | null;
   run: Run | null;
+  /** Whether another program runs steps of the project, such as one in a terminal. */
+  is_running_elsewhere: boolean;
   last_run: { words: string; is_good: boolean; was_stopped: boolean; notice: string | null } | null;
   steps: Step[] | null;
   /** The cards that were moved by hand. */
@@ -125,6 +133,35 @@ export function openOf(steps: Step[]): { name: string; why: string } | null {
   return open ? { name: open.name, why: open.unknown!.why } : null;
 }
 
+/** Another program does not tell what it runs. It can be only what is out of date and has all
+ * that it needs. */
+export function withElsewhere(state: State): State {
+  if (!state.is_running_elsewhere || !state.steps) return state;
+  const is = new Map(state.steps.map(({ name, standing }) => [name, standing.is]));
+  const isMissing = (name: string): boolean => {
+    // SQL that runs inside another step has no result of its own.
+    const inner = is.get(name) === "inside" ? sourcesOf(state, name) : [];
+    return inner.some(isMissing) || !DONE.has(is.get(name)!);
+  };
+  return {
+    ...state,
+    steps: state.steps.map((step) =>
+      step.standing.is === "would_run" && !sourcesOf(state, step.name).some(isMissing)
+        ? { ...step, standing: { is: "elsewhere", word: "may be running", more: "" } }
+        : step,
+    ),
+  };
+}
+
+const DONE: ReadonlySet<Standing["is"]> = new Set(["data", "inside", "up_to_date"]);
+
+const sourcesOf = ({ wires }: State, name: string): string[] =>
+  (wires ?? []).filter(({ to }) => to === name).map(({ from }) => from);
+
+/** Whether light SQL waits for the yes of the user, which nobody would guess. */
+export const needsYes = ({ question, light, steps }: State): boolean =>
+  question !== null && light.is_on && (steps ?? []).some(({ kind }) => kind === "sql");
+
 /** What stands on top. A project with mistakes may have no name to read. */
 export function titleOf({ name, folder }: State): string {
   return name ?? folder.split(/[/\\]/).filter(Boolean).at(-1) ?? folder;
@@ -148,8 +185,9 @@ const OPEN: ReadonlySet<Standing["is"]> = new Set([
 ]);
 
 /** What the button at the top says, and whether it can be used. */
-export function runAllWords({ overall, run, steps }: State): { words: string; isOff: boolean } {
-  if (run && !run.is_light) return { words: "Running", isOff: true };
+export function runAllWords(state: State): { words: string; isOff: boolean } {
+  const { overall, run, steps, is_running_elsewhere } = state;
+  if (is_running_elsewhere || (run && !run.is_light)) return { words: "Running", isOff: true };
   const many = overall?.would_run ?? 0;
   if (many > 0) return { words: `Run ${count(many, "step")}`, isOff: false };
   const cannot = steps?.some(({ standing }) => standing.is === "cannot_run");
@@ -189,10 +227,11 @@ function shapeOf(steps: ReadonlyMap<string, Step>, from: string, result: string)
 export const HEAVIEST = "▲";
 
 export function gradeOf(
-  { name, kind, weight }: Step,
+  { name, kind, weight, mistake }: Step,
   heaviest: string | null = null,
 ): { word: string; tone: Tone } | null {
   if (kind === "data") return null;
+  if (mistake) return { word: "Mistake", tone: "extreme" };
   if (weight === null) return { word: "Not known", tone: "note" };
   const word = large(weight.words);
   return { word: name === heaviest ? `${HEAVIEST} ${word}` : word, tone: weight.grade };
@@ -200,15 +239,18 @@ export function gradeOf(
 
 /** The step that is open at first: what failed, or else the heaviest, which the summary names. */
 export function firstOf({ steps, overall }: State): string | null {
-  const failed = steps?.find(({ standing: { is } }) => is === "failed" || is === "cannot_run");
+  const failed = steps?.find(
+    ({ mistake, standing: { is } }) => mistake || is === "failed" || is === "cannot_run",
+  );
   return failed?.name ?? overall?.heaviest?.step ?? steps?.[0]?.name ?? null;
 }
 
 const NEW = "not run yet";
 
 /** The last line of a card: how it stands, in a few words. */
-export function footOf({ standing, rows, results }: Step): Foot {
+export function footOf({ standing, rows, results, mistake }: Step): Foot {
   const plain = (text: string): Foot => ({ mark: "", tone: null, text });
+  if (mistake) return { mark: "", tone: "extreme", text: mistake.short };
   switch (standing.is) {
     case "data":
       return plain(rows === null ? "data" : count(rows, "row"));
@@ -232,6 +274,8 @@ export function footOf({ standing, rows, results }: Step): Foot {
       const text = progress ? `${Math.floor(100 * progress.part)}%` : short;
       return { mark: "", tone: "medium", text, seconds: seconds ?? 0 };
     }
+    case "elsewhere":
+      return { mark: "", tone: "medium", text: standing.word };
     case "failed":
     case "cannot_run":
       // One that failed earlier "would run", and `more` says what happened.
@@ -252,12 +296,13 @@ export function footOf({ standing, rows, results }: Step): Foot {
 function lookOf(step: Step, pictures: Pictures): Look | null {
   // The place for it is there before the first run, so that the card does not grow later.
   const picture = step.results.find(({ shows }) => shows === "picture");
-  if (picture) return { picture: pictures(step.name, picture.name) };
+  const isOld = step.old !== null;
+  if (picture) return { picture: pictures(step.name, picture.name), isOld };
   // A step with a table and a value shows the rows of the table instead.
   if (step.results.length !== 1) return null;
   const [look] = step.looks;
-  if (look?.value !== undefined) return { value: look.value ?? "empty" };
-  return step.results[0]!.type === "value" ? { value: "" } : null;
+  if (look?.value !== undefined) return { value: look.value ?? "empty", isOld };
+  return step.results[0]!.type === "value" ? { value: "", isOld } : null;
 }
 
 export function cardOf(

@@ -10,38 +10,54 @@ type Props = { step: Seen; result: Result };
 
 export function Results({ step, runThis }: { step: Seen; runThis: RunThis }) {
   const there = step.results.filter(({ is_there }) => is_there);
-  if (there.length === 0) {
-    return (
-      <>
-        <Note>{whyNothing(step)}</Note>
-        {runThis && (
-          <button
-            type="button"
-            className="go"
-            disabled={runThis.isOff}
-            onClick={(event) => {
-              // The button goes away when it runs.
-              event.currentTarget.closest<HTMLElement>(".body")!.focus();
-              runThis.start();
-            }}
-          >
-            {runThis.words}
-          </button>
-        )}
-      </>
-    );
-  }
-  const isOnly = step.results.length === 1;
+  if (there.length > 0) return <All step={step} results={there} />;
+  const old = step.results.filter(({ is_old }) => is_old);
+  const { is } = step.standing;
+  // What goes on now matters more than how old the result is.
+  const isQuiet = step.mistake === null && (is === "would_run" || is === "may_run");
   return (
     <>
-      {there.map((result) => (
-        <div key={result.name} className="result">
-          {!isOnly && result.shows !== "text" && <h3 className="code">{result.name}</h3>}
-          <Shown step={step} result={result} />
+      {step.mistake && <pre className="tone-extreme">{step.mistake.message}</pre>}
+      {!step.mistake && !(isQuiet && step.old) && <Note>{whyNothing(step)}</Note>}
+      {step.old && (
+        <p className="soft">
+          <span className="tone-note">{step.old === "maybe" ? "May be out of date." : "Out of date."}</span>{" "}
+          {step.old === "changed"
+            ? "This result is from before your last change."
+            : "This result is from an earlier run."}
+        </p>
+      )}
+      {runThis && !step.mistake && (
+        <button
+          type="button"
+          className="go"
+          disabled={runThis.isOff}
+          onClick={(event) => {
+            // The button goes away when it runs.
+            event.currentTarget.closest<HTMLElement>(".body")!.focus();
+            runThis.start();
+          }}
+        >
+          {runThis.words}
+        </button>
+      )}
+      {old.length > 0 && (
+        <div className="old">
+          <All step={step} results={old} />
         </div>
-      ))}
+      )}
     </>
   );
+}
+
+function All({ step, results }: { step: Seen; results: Result[] }) {
+  const isOnly = step.results.length === 1;
+  return results.map((result) => (
+    <div key={result.name} className="result">
+      {!isOnly && result.shows !== "text" && <h3 className="code">{result.name}</h3>}
+      <Shown step={step} result={result} />
+    </div>
+  ));
 }
 
 function whyNothing(step: Step): string {
@@ -57,6 +73,8 @@ function whyNothing(step: Step): string {
         : standing.more;
       return `${large(standing.word)}.${far.trim() && ` ${sentence(large(far))}`} The result appears here.`;
     }
+    case "elsewhere":
+      return "It may be running in a terminal. The result appears here.";
     case "waiting":
       return "It runs in a moment. The result appears here.";
     case "up_to_date":

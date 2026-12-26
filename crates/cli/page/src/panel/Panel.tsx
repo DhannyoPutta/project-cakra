@@ -139,14 +139,15 @@ function Why({ step }: { step: Seen }) {
   const { value, problem } = useLoad(`why ${versionOf(step)}`, (signal) =>
     read<{ text: string }>(step.name, "why", {}, signal),
   );
-  const { unknown, slow, trouble } = step;
+  const { unknown, slow, trouble, mistake } = step;
   const places = [...(slow?.places ?? []), ...(unknown?.place ? [unknown.place] : [])];
   return (
     <>
       {value && <p className="why">{sentence(value.text)}</p>}
       {problem && <Note>{sentence(problem)}</Note>}
       {trouble && <p className="tone-extreme">{sentence(trouble)}</p>}
-      {unknown && (
+      {/* That one is in Result. */}
+      {unknown && !mistake && (
         <p>
           <span className="tone-note">Its weight is not known.</span> {unknown.why}
         </p>

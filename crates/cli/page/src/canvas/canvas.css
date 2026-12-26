@@ -261,6 +261,10 @@
   text-align: center;
 }
 
+.look[data-old] {
+  opacity: 0.5;
+}
+
 .look img {
   display: block;
   width: 100%;

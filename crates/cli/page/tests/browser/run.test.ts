@@ -245,6 +245,56 @@ gives = "svg"
     }
   });
 
+  test(`${name}: what is old, wrong, paused or runs elsewhere is said`, async () => {
+    const served = await serveProject("ASKING", true);
+    try {
+      // It needs its files and a terminal.
+      if (!served.change || !served.runInTerminal) return;
+      await open(browser, served);
+      const side = (words: string) => `document.querySelector(".side").textContent.includes(${JSON.stringify(words)})`;
+      const body = (words: string) => `document.querySelector(".body")?.textContent.includes(${JSON.stringify(words)})`;
+      // Light SQL would run, but the programs next to it need a yes first.
+      await until(browser, side("Paused: allow this project first."));
+      await press(browser, "Run 3 steps");
+      await press(browser, "Allow");
+      await stands(browser, "last", "✓");
+      assert.equal(await browser.js(side("Paused")), false);
+
+      // A result from before a change stays, and says so.
+      await click(browser, `[data-card="last"]`);
+      await until(browser, body("slow"));
+      served.change("last.sh", () => "echo changed; cat $1\n");
+      await until(browser, body("Out of date. This result is from before your last change."));
+      await until(browser, `document.querySelector(".body .old")?.textContent.includes("slow")`);
+
+      // The same step is not started twice.
+      served.change("slow.sh", () => "sleep 60\n");
+      await until(browser, `${button("Run 2 steps")}`);
+      const stop = served.runInTerminal();
+      try {
+        await stands(browser, "slow", "may be running");
+        await stands(browser, "last", "last.sh");
+        assert.equal(await browser.js(`${button("Running")}.ariaDisabled`), "true");
+        assert(await browser.js(side("A run is in progress in a terminal. Stop it there with Ctrl-C.")));
+        assert.equal(await browser.js(`${button("Run last and what it needs")} === undefined`), true);
+      } finally {
+        stop();
+      }
+      await stands(browser, "slow", "was stopped");
+      await until(browser, `${button("Run 2 steps")}`);
+
+      // A mistake in SQL stands on its card, and all of it in the panel.
+      served.change("quick.sql", () => "select nn from range(3)\n");
+      await stands(browser, "quick", "no column called nn");
+      assert.equal(await text(browser, `[data-card="quick"] .grade`), "Mistake");
+      await click(browser, `[data-card="quick"]`);
+      await until(browser, body("quick.sql:1"));
+      assert.equal(await browser.js(`document.querySelector('[data-card="quick"]').dataset.failed`), "true");
+    } finally {
+      served.close();
+    }
+  });
+
   test(`${name}: a very heavy step is asked about, and can be stopped`, async () => {
     const served = await serveProject("HEAVY");
     try {

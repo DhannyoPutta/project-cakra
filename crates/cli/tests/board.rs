@@ -1421,3 +1421,114 @@ fn signs_that_nobody_sees_are_written_out_in_code() {
         "SELECT 1 AS n -- \\u{202e}drawkcab\\u{2066} no\\u{200b}thing\\u{a0}\n\t, 'é ü 日本 \\u{41}' AS b\n"
     );
 }
+
+/// Two runs of the same step at the same time would only cost more.
+#[test]
+fn a_run_in_a_terminal_is_seen_while_it_goes_on() {
+    let demo = endless_program();
+    let board = Board::start(&demo, true);
+    assert_eq!(board.state()["is_running_elsewhere"], false);
+    let mut run = common::command(&demo, &["run"], false);
+    let mut run = run
+        .stderr(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .expect("start");
+    until_seen(&board, "a run elsewhere", |state| {
+        state["is_running_elsewhere"] == true && state["run"].is_null()
+    });
+    let refused = board.post("/api/run", &json!({}));
+    assert_eq!(refused.status, 409, "{}", refused.text());
+    assert_eq!(refused.json()["error"], "busy");
+    assert!(refused.text().contains("in a terminal"));
+    run.kill().expect("kill");
+    run.wait().expect("wait");
+    until_seen(&board, "its end", |state| {
+        state["is_running_elsewhere"] == false
+    });
+    // Its own run is no other one.
+    assert_eq!(board.post("/api/run", &json!({})).status, 200);
+    std::thread::sleep(A_WHILE);
+    let state = board.state();
+    assert!(!state["run"].is_null());
+    assert_eq!(state["is_running_elsewhere"], false);
+}
+
+#[test]
+fn an_earlier_result_stays_until_there_is_a_new_one() {
+    let nodes = "[nodes.a]\ncode = \"a.sql\"\nsave = true\n\
+                 [nodes.b]\ncode = \"b.sql\"\ninputs = [\"a\"]\n";
+    let files = [
+        ("a.sql", "SELECT 1 AS n"),
+        ("b.sql", "SELECT n + 10 AS n FROM a"),
+    ];
+    let demo = only_sql(nodes, &files);
+    let board = Board::start(&demo, false);
+    let result = |state: &Value, name: &str| {
+        let step = step(state, name);
+        let result = &step["results"][0];
+        (
+            step["old"].clone(),
+            result["is_there"].clone(),
+            result["is_old"].clone(),
+        )
+    };
+    let state = board.state();
+    assert_eq!(
+        result(&state, "a"),
+        (Value::Null, json!(false), json!(false))
+    );
+    assert_eq!(board.get("/api/steps/a/rows").status, 404);
+    let state = board.run(&json!({}));
+    assert_eq!(
+        result(&state, "a"),
+        (Value::Null, json!(true), json!(false))
+    );
+
+    demo.write("a.sql", "SELECT 2 AS n");
+    let state = until_seen(&board, "new code", |state| {
+        step(state, "a")["old"] == "changed"
+    });
+    assert_eq!(
+        result(&state, "a"),
+        (json!("changed"), json!(false), json!(true))
+    );
+    // It reads the other one.
+    assert_eq!(
+        result(&state, "b"),
+        (json!("changed"), json!(false), json!(true))
+    );
+    let rows = |name: &str| board.get(&format!("/api/steps/{name}/rows")).json()["rows"].clone();
+    assert_eq!(rows("a"), json!([["1"]]));
+    assert_eq!(rows("b"), json!([["11"]]));
+    until_seen(&board, "its value on the card", |state| {
+        step(state, "a")["looks"][0]["value"] == "1"
+    });
+
+    let state = board.run(&json!({}));
+    assert_eq!(
+        result(&state, "a"),
+        (Value::Null, json!(true), json!(false))
+    );
+    assert_eq!((rows("a"), rows("b")), (json!([["2"]]), json!([["12"]])));
+}
+
+#[test]
+fn a_mistake_in_sql_is_said_in_a_few_words() {
+    let files = [("a.sql", "SELECT pric FROM d"), ("d.csv", "price\n1\n")];
+    let nodes = "[nodes.d]\ndata = \"d.csv\"\n[nodes.a]\ncode = \"a.sql\"\ninputs = [\"d\"]\n";
+    let demo = only_sql(nodes, &files);
+    let board = Board::start(&demo, false);
+    let state = board.state();
+    let mistake = &step(&state, "a")["mistake"];
+    assert_eq!(mistake["short"], "no column called pric");
+    let message = mistake["message"].as_str().expect("a text");
+    assert!(
+        message.contains("a.sql:1") && message.contains("\"price\""),
+        "{message}"
+    );
+    demo.write("a.sql", "SELECT price FROM d");
+    until_seen(&board, "good code", |state| {
+        step(state, "a")["mistake"].is_null()
+    });
+}

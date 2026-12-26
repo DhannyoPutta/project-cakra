@@ -63,7 +63,7 @@ export function madeUp(count: number): {
       work: isData ? null : { text: `${1 + random(900)} MB`, isGuess: random(3) === 0 },
       inputs,
       results: isData ? PORTS.slice(0, 1) : PORTS.slice(0, 1 + random(3)),
-      look: !isData && random(5) === 0 ? { value: String(random(100)) } : null,
+      look: !isData && random(5) === 0 ? { value: String(random(100)), isOld: false } : null,
       foot: { mark: "✓", tone: "light", text: `${random(9000)} rows` },
     };
     const { width, height } = sizeOf(card);

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { hasRoom, sizeOf } from "../src/canvas/cards.ts";
 import { kindOf } from "../src/panel/kinds.ts";
-import { firstOf, runAllWords, titleOf, noResultYet, openOf, runWords, withRun, type Standing, type State } from "../src/state.ts";
+import { firstOf, runAllWords, titleOf, noResultYet, needsYes, openOf, runWords, withElsewhere, withRun, type Standing, type State } from "../src/state.ts";
 import { cafe, cafeState } from "./cafe.ts";
 
 const find = (state: State, name: string) =>
@@ -40,7 +40,7 @@ test("the café as cards", () => {
   assert.equal(forecast!.look, null);
   assert.deepEqual(chart!.inputs.map(({ shape }) => shape), ["table", "table", "value"]);
   assert.equal(chart!.foot.text, "picture");
-  assert.deepEqual(shopping!.look, { value: "15.0" });
+  assert.deepEqual(shopping!.look, { value: "15.0", isOld: false });
 });
 
 test("each card says how heavy its step is, how it grows and how much work it is", () => {
@@ -198,4 +198,43 @@ test("a step that can be heavier than what is known of it is named", () => {
   // Nothing at all is known of this one, and that is said elsewhere.
   step.weight = null;
   assert.equal(openOf(steps), null);
+});
+
+test("while another program runs, only what can run now may be running", () => {
+  const state = { ...cafeState(), is_running_elsewhere: true };
+  const all = (is: Standing["is"], ...names: string[]) => {
+    for (const step of state.steps!) {
+      if (names.includes(step.name)) step.standing = { is, word: "would run", more: "has not run yet" };
+    }
+  };
+  const running = () => withElsewhere(state).steps!.filter(({ standing }) => standing.is === "elsewhere").map(({ name }) => name);
+  assert.deepEqual(running(), [], "everything is up to date");
+  all("would_run", "daily", "forecast", "chart", "shopping");
+  assert.deepEqual(running(), ["daily"]);
+  all("up_to_date", "daily");
+  assert.deepEqual(running(), ["forecast"]);
+  // SQL inside another step never has a result that one could wait for.
+  all("inside", "daily");
+  assert.deepEqual(running(), ["forecast"]);
+  assert.deepEqual(runAllWords(state), { words: "Running", isOff: true });
+  assert.equal(withElsewhere({ ...state, is_running_elsewhere: false }).steps, state.steps);
+});
+
+test("light SQL that waits for a yes says so, if there is any", () => {
+  const state = cafeState();
+  assert.equal(needsYes(state), false);
+  state.question = { id: "1", text: "?" };
+  assert.equal(needsYes(state), true);
+  assert.equal(needsYes({ ...state, light: { ...state.light, is_on: false } }), false);
+  assert.equal(needsYes({ ...state, steps: state.steps!.filter(({ kind }) => kind !== "sql") }), false);
+});
+
+test("a mistake in SQL is what one sees first", () => {
+  const state = cafeState();
+  const step = state.steps!.find(({ name }) => name === "shopping")!;
+  step.mistake = { short: "no column called pric", message: "all of it" };
+  const card = cafe(state).cards.find(({ name }) => name === "shopping")!;
+  assert.deepEqual(card.grade, { word: "Mistake", tone: "extreme" });
+  assert.deepEqual(card.foot, { mark: "", tone: "extreme", text: "no column called pric" });
+  assert.equal(firstOf(state), "shopping");
 });

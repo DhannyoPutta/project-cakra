@@ -27,8 +27,9 @@ export type Card = {
   foot: Foot;
 };
 
-/** What a card shows of its result: a single value, or a picture once it is there. */
-export type Look = { value: string } | { picture: string | null };
+/** What a card shows of its result: a single value, or a picture once it is there. One from an
+ * earlier run is dim. */
+export type Look = ({ value: string } | { picture: string | null }) & { isOld: boolean };
 
 /** How a card stands, with a sign and its colour. */
 export type Foot = {

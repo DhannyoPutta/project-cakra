@@ -1,6 +1,7 @@
 {
  "asks": null,
  "folder": "/home/me/cafe",
+ "is_running_elsewhere": false,
  "last_run": {
   "is_good": true,
   "notice": null,
@@ -8,8 +9,13 @@
   "was_stopped": false,
   "words": "4 steps done in 27.3 s"
  },
+ "light": {
+  "hint": null,
+  "is_on": true,
+  "trouble": null
+ },
+ "looks": 1,
  "mistakes": null,
- "light": { "is_on": true, "trouble": null, "hint": null },
  "name": "cafe",
  "order": [
   "sales",
@@ -37,6 +43,8 @@
   "words": "Light",
   "would_run": 0
  },
+ "placed": 0,
+ "places": {},
  "question": null,
  "run": null,
  "steps": [
@@ -46,9 +54,12 @@
    "inputs": [],
    "kind": "data",
    "looks": [],
+   "mistake": null,
    "name": "sales",
+   "old": null,
    "results": [
     {
+     "is_old": false,
      "is_there": true,
      "name": "output",
      "shows": "rows",
@@ -79,9 +90,12 @@
    ],
    "kind": "sql",
    "looks": [],
+   "mistake": null,
    "name": "daily",
+   "old": null,
    "results": [
     {
+     "is_old": false,
      "is_there": true,
      "name": "output",
      "shows": "rows",
@@ -127,15 +141,19 @@
      "value": "2026-12-19"
     }
    ],
+   "mistake": null,
    "name": "forecast",
+   "old": null,
    "results": [
     {
+     "is_old": false,
      "is_there": true,
      "name": "busiest",
      "shows": "text",
      "type": "value"
     },
     {
+     "is_old": false,
      "is_there": true,
      "name": "cups",
      "shows": "rows",
@@ -193,9 +211,12 @@
      "result": "picture"
     }
    ],
+   "mistake": null,
    "name": "chart",
+   "old": null,
    "results": [
     {
+     "is_old": false,
      "is_there": true,
      "name": "picture",
      "shows": "picture",
@@ -241,9 +262,12 @@
      "value": "15.0"
     }
    ],
+   "mistake": null,
    "name": "shopping",
+   "old": null,
    "results": [
     {
+     "is_old": false,
      "is_there": true,
      "name": "output",
      "shows": "rows",
@@ -317,8 +341,5 @@
    "result": "cups",
    "to": "shopping"
   }
- ],
- "places": {},
- "looks": 1,
- "placed": 0
+ ]
 }

@@ -20,6 +20,7 @@ declare module "node:child_process" {
     stderr: { on(event: "data", heard: (part: unknown) => void): void } | null;
     on(event: "error" | "exit", heard: (why: never) => void): void;
     kill(): void;
+    pid?: number;
   };
   export function spawn(program: string, words: string[], options: object): ChildProcess;
 }
@@ -54,7 +55,10 @@ declare module "node:path" {
   export function join(...parts: string[]): string;
 }
 declare module "node:process" {
-  const process: { env: Record<string, string | undefined> };
+  const process: {
+    env: Record<string, string | undefined>;
+    kill(pid: number, signal: string): boolean;
+  };
   export default process;
 }
 declare const Buffer: { from(text: string, as: "base64"): unknown };

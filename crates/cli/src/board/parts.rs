@@ -88,7 +88,7 @@ fn result(
         }
     };
     let found = session.results(step).remove(which);
-    found.ok_or_else(|| no_result("this step has no result yet that fits to its files"))
+    found.ok_or_else(|| no_result("this step has no result yet"))
 }
 
 pub fn rows(
@@ -322,7 +322,7 @@ pub fn known_glances(seen: &Seen, known: &Glances) -> HashMap<String, Value> {
         let glance = known.get(&id_of_data(&source)?)?;
         Some((name.to_owned(), together([glance])))
     });
-    let of_steps = seen.results.iter().filter_map(|(name, results)| {
+    let of_steps = seen.all_results().filter_map(|(name, results)| {
         let glances = results.iter();
         let glances = glances.filter(|(_, result)| has_glance(&result.kind));
         let glances = glances.map(|(name, result)| known.get(&id(name, result)));
@@ -361,7 +361,7 @@ pub fn glance_at_all(
             is_new = true;
         }
     }
-    for results in seen.results.values() {
+    for (_, results) in seen.all_results() {
         let mut shown = results
             .iter()
             .filter(|(_, result)| has_glance(&result.kind));
