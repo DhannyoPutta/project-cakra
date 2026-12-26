@@ -11,7 +11,7 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::store::Store;
 
-const FILE: &str = "ledger.db";
+pub const FILE: &str = "ledger.db";
 
 /// What a run says about a ledger that only a newer Cakrawala understands.
 const NEWER: &str = "`.cakrawala/ledger.db` was written by a newer Cakrawala. \

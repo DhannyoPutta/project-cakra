@@ -312,7 +312,8 @@ fn has_glance(kind: &Type) -> bool {
     matches!(shows(kind), "rows" | "picture") || matches!(kind, Type::Value | Type::Choice)
 }
 
-/// Looks at what is not known yet. Returns whether there was anything.
+/// Looks at what is not known yet. Returns whether there was anything. What could not be read
+/// stays unknown, so the next look tries again.
 pub fn glance_at_all(
     seen: &Seen,
     engine: &Duck,
@@ -326,8 +327,7 @@ pub fn glance_at_all(
         };
         // Not held while DuckDB works.
         let is_known = lock(known).contains_key(&id);
-        if !is_known {
-            let glance = table("output", source, engine, stop);
+        if !is_known && let Some(glance) = table("output", source, engine, stop) {
             lock(known).insert(id, glance);
             is_new = true;
         }
@@ -359,12 +359,12 @@ pub fn glance(
     {
         let id = id(name, result);
         let before = lock(known).get(&id).cloned();
-        let glance = before.unwrap_or_else(|| {
-            let glance = look_at(name, result, engine, stop);
+        let glance = before.or_else(|| {
+            let glance = look_at(name, result, engine, stop)?;
             lock(known).insert(id, glance.clone());
-            glance
+            Some(glance)
         });
-        glances.push(glance);
+        glances.extend(glance);
     }
     together(&glances)
 }
@@ -381,29 +381,27 @@ fn together<'a>(glances: impl IntoIterator<Item = &'a Value>) -> Value {
     json!({ "rows": rows, "looks": looks })
 }
 
-fn look_at(name: &str, result: &SavedResult, engine: &Duck, stop: &AtomicBool) -> Value {
-    match &result.kind {
+/// Nothing if it could not be read.
+fn look_at(name: &str, result: &SavedResult, engine: &Duck, stop: &AtomicBool) -> Option<Value> {
+    Some(match &result.kind {
         Type::Value | Type::Choice => {
             let text = File::open(&result.path).and_then(|file| {
                 let mut text = Vec::new();
                 file.take(1024).read_to_end(&mut text).map(|_| text)
             });
-            let text = String::from_utf8_lossy(&text.unwrap_or_default()).into_owned();
+            let text = String::from_utf8_lossy(&text.ok()?).into_owned();
             let value = cut(shown_text(&text).trim_end(), ON_A_CARD);
             json!({ "look": { "result": name, "value": value } })
         }
         Type::File(ending) if shows(&result.kind) == "picture" => {
             json!({ "look": { "result": name, "picture": ending } })
         }
-        _ => match shown::table_in(result) {
-            Ok(source) => table(name, source, engine, stop),
-            Err(_) => json!({}),
-        },
-    }
+        _ => return table(name, shown::table_in(result).ok()?, engine, stop),
+    })
 }
 
-/// A table with one row and one column is a single value.
-fn table(name: &str, source: Source, engine: &Duck, stop: &AtomicBool) -> Value {
+/// A table with one row and one column is a single value. Nothing if it could not be read.
+fn table(name: &str, source: Source, engine: &Duck, stop: &AtomicBool) -> Option<Value> {
     let wanted = Wanted {
         source,
         columns: Vec::new(),
@@ -412,20 +410,41 @@ fn table(name: &str, source: Source, engine: &Duck, stop: &AtomicBool) -> Value 
         counts: true,
         characters: ON_A_CARD,
     };
-    let Ok(start) = engine.peek(wanted, stop) else {
-        return json!({});
-    };
     let Start {
         columns,
         rows,
         all_rows,
         ..
-    } = start;
-    match (all_rows, &columns[..], rows.first().map(Vec::as_slice)) {
-        (Some(1), [_], Some([value])) => json!({
-            "rows": 1,
-            "look": { "result": name, "value": value.as_ref().map(|value| cut(value, ON_A_CARD)) },
-        }),
-        _ => json!({ "rows": all_rows }),
+    } = engine.peek(wanted, stop).ok()?;
+    Some(
+        match (all_rows, &columns[..], rows.first().map(Vec::as_slice)) {
+            (Some(1), [_], Some([value])) => json!({
+                "rows": 1,
+                "look": { "result": name, "value": value.as_ref().map(|value| cut(value, ON_A_CARD)) },
+            }),
+            _ => json!({ "rows": all_rows }),
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// DuckDB can fail for a moment, for example when a heavy step needs all the memory.
+    #[test]
+    fn a_card_that_could_not_be_filled_is_tried_again() {
+        let folder = tempfile::tempdir().expect("folder");
+        let project = "[project]\nname = \"p\"\nformat = 1\n[nodes.a]\ndata = \"a.csv\"\n";
+        std::fs::write(folder.path().join("cakrawala.toml"), project).expect("write");
+        std::fs::write(folder.path().join("a.csv"), "n\n1\n2\n").expect("write");
+        // There is no such program, so nothing can be read.
+        let engine = Duck::new(folder.path().join("nothing"));
+        let stop = AtomicBool::new(false);
+        let seen = Seen::new(folder.path(), &engine, &stop);
+        assert_eq!(data(&seen).count(), 1);
+        let known = Mutex::default();
+        assert!(!glance_at_all(&seen, &engine, &known, &stop));
+        assert!(lock(&known).is_empty());
     }
 }

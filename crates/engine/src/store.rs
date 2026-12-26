@@ -269,6 +269,11 @@ impl Store {
         keys.is_ok_and(|mut keys| keys.next().is_some())
     }
 
+    /// What changes on the disk with each run and with each result that is deleted.
+    pub fn records(&self) -> [PathBuf; 2] {
+        [self.own.join(crate::ledger::FILE), self.own.join("keys")]
+    }
+
     /// The saved results for this key. If one is missing or damaged, none of
     /// them count.
     pub fn get(&self, key: &Key) -> io::Result<Option<Saved>> {

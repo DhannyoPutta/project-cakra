@@ -972,3 +972,54 @@ fn without_a_look_at_the_yes_no_data_is_shown() {
     std::thread::sleep(A_WHILE);
     assert!(!board.state().to_string().contains("secret"));
 }
+
+/// The board notices a saved file a moment later. A run that began in between knew it already.
+#[test]
+fn what_a_run_said_stays_when_the_board_notices_a_file_that_it_had() {
+    let demo = only_sql(
+        "[nodes.pairs]\ncode = \"pairs.sql\"\nsave = true\n",
+        &[("pairs.sql", ENDLESS)],
+    );
+    let board = Board::start(&demo, false);
+    board.state();
+    demo.write("pairs.sql", &format!("{ENDLESS} -- once more"));
+    let asks = board.post("/api/run", &json!({})).json()["asks"].clone();
+    assert_eq!(asks["steps"], json!(["pairs"]));
+    std::thread::sleep(A_WHILE);
+    assert_eq!(board.state()["asks"], asks);
+
+    // What was said about older files is gone.
+    demo.write("pairs.sql", "SELECT 1 AS n");
+    until_seen(&board, "new code", |state| state["asks"].is_null());
+}
+
+#[test]
+fn what_happens_in_a_terminal_shows_too() {
+    let demo = small();
+    let board = Board::start(&demo, false);
+    let is = |is: &'static str| move |state: &Value| step(state, "a")["standing"]["is"] == is;
+    board.until("seen", is("would_run"));
+    let ran = cakrawala(&demo, &["run"], "", false);
+    assert_eq!(ran.code, Some(0), "{}", ran.errors);
+    until_seen(&board, "a run", is("up_to_date"));
+
+    // A run of its own was looked at already.
+    demo.write("a.sql", "SELECT 2 AS n");
+    until_seen(&board, "new code", is("would_run"));
+    let state = board.run(&json!({}));
+    std::thread::sleep(A_WHILE);
+    let later = board.state();
+    assert_eq!(later["looks"], state["looks"]);
+    assert_eq!(later["last_run"], state["last_run"]);
+}
+
+#[test]
+fn a_yes_in_a_terminal_shows_too() {
+    let demo = cafe();
+    let board = Board::start(&demo, false);
+    board.until("a question", |state| !state["question"].is_null());
+    common::approve(&demo);
+    until_seen(&board, "a yes", |state| {
+        state["question"].is_null() && state["trouble"].is_null()
+    });
+}

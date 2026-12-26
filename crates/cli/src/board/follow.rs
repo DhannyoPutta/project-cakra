@@ -6,15 +6,18 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use cakrawala_engine::project;
+use cakrawala_engine::store::Store;
 
 use super::places;
 use super::session::Session;
+use crate::ask;
 
 /// How long to wait before asking again.
 const PAUSE: Duration = Duration::from_millis(400);
@@ -25,6 +28,9 @@ const SHARE: u32 = 100;
 /// Also a project with very many files is looked at in this time.
 const LONGEST_PAUSE: Duration = Duration::from_secs(10);
 
+/// After a mistake of ours. The terminal gets a message each time.
+const AFTER_A_MISTAKE: Duration = Duration::from_secs(5);
+
 /// So many files of a folder are asked about. In a larger one, a change of another file is
 /// only seen with the next look.
 const MOST: usize = 5_000;
@@ -34,61 +40,143 @@ const NOT_CONTENT: &[&str] = &["__pycache__", ".cakrawala"];
 
 /// How long a file is and when it was changed. Nothing if it is not there.
 type Sign = Option<(u64, SystemTime)>;
-type Signs = BTreeMap<PathBuf, Sign>;
+pub type Signs = BTreeMap<PathBuf, Sign>;
+
+/// How everything was at one moment.
+#[derive(Clone)]
+struct Look {
+    files: Signs,
+    places: Signs,
+    records: Signs,
+}
+
+impl Look {
+    fn new(session: &Session) -> Self {
+        let mut places = Signs::new();
+        let layout = session.folder.join(places::FOLDER);
+        ask_about(&mut places, layout, session, session.is_trusted());
+        Self {
+            files: files(session),
+            places,
+            records: records(session),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Follower {
+    /// How it was at the last look at the project, and when it was last asked.
+    known: Option<(Look, Look)>,
+}
+
+impl Follower {
+    /// Asks once, and looks at the project if something is new. Gives how long to wait.
+    fn step(&mut self, session: &Session) -> Duration {
+        let clock = Instant::now();
+        let now = Look::new(session);
+        let pause = (clock.elapsed() * SHARE).clamp(PAUSE, LONGEST_PAUSE);
+        let Some((mut looked, before)) = self.known.take() else {
+            // From before the first look. What changes while it goes on is then seen.
+            self.known = Some((now.clone(), now));
+            session.look();
+            return pause;
+        };
+        // A file that still changes is left alone, or a long download would be read all the
+        // time.
+        let has_new_files = has_changed(&looked.files, &before.files, &now.files);
+        let has_new_places = has_changed(&looked.places, &before.places, &now.places);
+        // Our own runs change them all the time, and look by themselves.
+        let mut has_new_records =
+            !session.is_running() && has_changed(&looked.records, &before.records, &now.records);
+        if has_new_records && session.knows(&now.records) {
+            looked.records.clone_from(&now.records);
+            has_new_records = false;
+        }
+        let looks = has_new_files || has_new_records;
+        if looks {
+            looked = now.clone();
+        } else if has_new_places {
+            looked.places.clone_from(&now.places);
+        }
+        // Before the look, so that one that ends in a mistake is not tried again and again.
+        self.known = Some((looked, now.clone()));
+        if looks {
+            session.look_at_change(&now.files, &now.records);
+        } else if has_new_places {
+            session.read_places();
+        }
+        pause
+    }
+}
 
 /// Looks at the project once, and then after each change, until the program ends.
 pub fn follow(session: &Session) {
-    let layout = session.folder.join(places::FOLDER);
-    // Before the first look. What changes while it goes on is then seen.
-    let mut looked = signs(session, false);
-    session.look();
-    let mut before = looked.clone();
-    let mut pause = PAUSE;
+    let mut follower = Follower::default();
+    go_on(session, || follower.step(session));
+}
+
+/// Also after a mistake of ours, or the board would stay as it is without a word.
+fn go_on(session: &Session, mut step: impl FnMut() -> Duration) {
     while !session.is_over.load(Ordering::SeqCst) {
-        thread::sleep(pause);
-        let clock = Instant::now();
-        let now = signs(session, session.is_trusted());
-        pause = (clock.elapsed() * SHARE).clamp(PAUSE, LONGEST_PAUSE);
-        // A file that still changes is left alone, or a long download would be read all the
-        // time.
-        let changed = changed(&looked, &before, &now);
-        if changed.iter().any(|path| !path.starts_with(&layout)) {
-            looked.clone_from(&now);
-            session.look();
-        } else if !changed.is_empty() {
-            looked.clone_from(&now);
-            session.read_places();
-        }
-        before = now;
+        let pause = catch_unwind(AssertUnwindSafe(&mut step));
+        thread::sleep(pause.unwrap_or_else(|_| {
+            session.say_broken();
+            AFTER_A_MISTAKE
+        }));
     }
 }
 
 /// What is not as it was at the last look, and did not change since the last time.
-fn changed<'a>(looked: &'a Signs, before: &Signs, now: &'a Signs) -> Vec<&'a Path> {
-    let new = now.iter().filter(|(path, sign)| {
-        let is_still = before.get(*path) == Some(sign);
-        is_still && looked.get(*path) != Some(sign)
+fn has_changed(looked: &Signs, before: &Signs, now: &Signs) -> bool {
+    let is_new = now.iter().any(|(path, sign)| {
+        let is_still = before.get(path) == Some(sign);
+        is_still && looked.get(path) != Some(sign)
     });
-    let gone = looked.keys().filter(|path| !now.contains_key(*path));
-    new.map(|(path, _)| path)
-        .chain(gone)
-        .map(PathBuf::as_path)
-        .collect()
+    is_new || looked.keys().any(|path| !now.contains_key(path))
+}
+
+/// The files that the project names.
+pub fn files(session: &Session) -> Signs {
+    let is_trusted = session.is_trusted();
+    let mut signs = Signs::new();
+    for file in project::files(&session.folder) {
+        ask_about(&mut signs, file, session, is_trusted);
+    }
+    signs
+}
+
+/// What changes with a run, a yes or a login, also in a terminal. The records of runs are in
+/// the project, so a link there is never followed (D10).
+pub fn records(session: &Session) -> Signs {
+    let mut signs = Signs::new();
+    let approved = ask::approvals().map(|approvals| approvals.place(&session.folder));
+    if let Ok(Ok(approved)) = approved {
+        let found = fs::metadata(&approved).ok();
+        signs.insert(approved, sign(found.as_ref()));
+    }
+    if let Ok(logins) = ask::logins() {
+        let found = fs::metadata(logins.file()).ok();
+        signs.insert(logins.file().to_owned(), sign(found.as_ref()));
+    }
+    for path in Store::new(&session.folder).records() {
+        if is_inside(&path, &session.folder) {
+            let found = fs::symlink_metadata(&path).ok();
+            signs.insert(path, sign(found.as_ref()));
+        }
+    }
+    signs
+}
+
+fn sign(found: Option<&fs::Metadata>) -> Sign {
+    found.and_then(|found| Some((found.len(), found.modified().ok()?)))
 }
 
 /// `is_trusted` is whether the user said yes to the project. Before that, it could use a link
 /// to make us ask about something outside of it (D10).
-fn signs(session: &Session, is_trusted: bool) -> Signs {
-    let mut signs = Signs::new();
-    let mut files = project::files(&session.folder);
-    files.push(session.folder.join(places::FOLDER));
-    for file in files {
-        if !is_trusted && !is_inside(&file, &session.folder) {
-            continue;
-        }
-        add(&mut signs, file, is_trusted);
+fn ask_about(signs: &mut Signs, file: PathBuf, session: &Session, is_trusted: bool) {
+    if is_trusted || is_inside(&file, &session.folder) {
+        add(signs, file, is_trusted);
     }
-    signs
 }
 
 fn is_inside(file: &Path, folder: &Path) -> bool {
@@ -118,7 +206,7 @@ fn add(signs: &mut Signs, file: PathBuf, follows_links: bool) {
     while let Some(path) = open.pop() {
         let found = ask(&path).ok();
         let is_folder = found.as_ref().is_some_and(fs::Metadata::is_dir);
-        let sign = found.and_then(|found| Some((found.len(), found.modified().ok()?)));
+        let sign = sign(found.as_ref());
         if is_folder && signs.len() < most {
             let room = most.saturating_sub(signs.len() + open.len());
             let entries = fs::read_dir(&path).into_iter().flatten().flatten();
@@ -136,5 +224,29 @@ fn add(signs: &mut Signs, file: PathBuf, follows_links: bool) {
         } else {
             signs.insert(path, sign);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mistake_of_ours_is_said_and_following_goes_on() {
+        let folder = tempfile::tempdir().expect("folder");
+        let session = Session::new(folder.path()).expect("a session");
+        let mut times = 0;
+        go_on(&session, || {
+            times += 1;
+            if times > 1 {
+                session.is_over.store(true, Ordering::SeqCst);
+                return Duration::ZERO;
+            }
+            panic!("on purpose");
+        });
+        assert_eq!(times, 2);
+        let state = session.state().expect("nobody waits for ever");
+        let trouble = state["trouble"].as_str().expect("a text");
+        assert!(trouble.contains("Cakrawala itself"), "{trouble}");
     }
 }

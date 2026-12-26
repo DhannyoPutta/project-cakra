@@ -29,6 +29,9 @@ use crate::preflight::{self, Compared};
 use crate::show::{self, plain, seconds, size};
 use crate::{guess, progress, run, status, use_logins};
 
+const BROKEN: &str = "Cakrawala itself made a mistake while it looked at the project. \
+    The terminal says more";
+
 /// One look at the project.
 pub struct Seen {
     /// The part of the state that only another look changes.
@@ -45,6 +48,22 @@ pub struct Seen {
 }
 
 impl Seen {
+    /// Instead of a look that ended in a mistake of ours.
+    pub fn broken(folder: &Path, is_trusted: bool) -> Self {
+        Self {
+            shape: without_steps(folder, &[], Some(BROKEN)),
+            project: None,
+            standings: None,
+            results: BTreeMap::new(),
+            question: None,
+            is_trusted,
+        }
+    }
+
+    pub fn is_broken(&self) -> bool {
+        self.shape["trouble"] == BROKEN
+    }
+
     /// Whether data may be shown. What is in the question leads out of the project or is
     /// hidden. If nobody could find out what there is to ask, nothing is shown.
     pub fn may_show(&self, data: &str) -> bool {
@@ -69,18 +88,7 @@ impl Seen {
         let mut project = match project::load(folder) {
             Ok(project) => project,
             Err(problems) => {
-                seen.shape = json!({
-                    "name": null,
-                    "folder": visible(&folder.to_string_lossy()),
-                    "mistakes": mistakes(&problems),
-                    "warnings": [],
-                    "trouble": null,
-                    "question": null,
-                    "overall": null,
-                    "order": null,
-                    "steps": null,
-                    "wires": null,
-                });
+                seen.shape = without_steps(folder, &problems, None);
                 return seen;
             }
         };
@@ -179,6 +187,22 @@ fn shape(
         "order": project.nodes.iter().map(|node| &node.name).collect::<Vec<_>>(),
         "steps": steps.collect::<Vec<_>>(),
         "wires": wires(project),
+    })
+}
+
+/// The same fields for a project that nobody can show.
+fn without_steps(folder: &Path, problems: &[Problem], trouble: Option<&str>) -> Value {
+    json!({
+        "name": null,
+        "folder": visible(&folder.to_string_lossy()),
+        "mistakes": (!problems.is_empty()).then(|| mistakes(problems)),
+        "warnings": [],
+        "trouble": trouble,
+        "question": null,
+        "overall": null,
+        "order": null,
+        "steps": null,
+        "wires": null,
     })
 }
 

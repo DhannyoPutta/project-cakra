@@ -18,6 +18,7 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
 pub use computer::Computer;
 pub use measured::{Ended, MadeOf, Measurement};
+pub(crate) use open::FILE;
 
 use crate::limits::Over;
 use crate::recipe::{Recipe, Recipes};

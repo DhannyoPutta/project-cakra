@@ -265,7 +265,8 @@ impl Approvals {
         fs::write(place, lines.join("\n"))
     }
 
-    fn place(&self, project_folder: &Path) -> io::Result<PathBuf> {
+    /// The file with the answers for a project. It is there after the first yes.
+    pub fn place(&self, project_folder: &Path) -> io::Result<PathBuf> {
         let name = binding::place(project_folder)?;
         Ok(self.home.join("approved").join(name))
     }

@@ -1,7 +1,7 @@
 //! What the board remembers while it is open: the last look at the project, and the one run
 //! that can go on. A run has a thread of its own, so it needs no page that watches.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,6 +28,7 @@ use serde_json::{Map, Value, json};
 use tokio::sync::{oneshot, watch};
 
 use super::calls::No;
+use super::follow::{self, Signs};
 use super::parts::{self, Glances};
 use super::places::{self, Place, Places};
 use super::state::{self, Live, Seen};
@@ -89,6 +90,28 @@ struct Last {
     steps: BTreeMap<String, Value>,
     /// The question about heavy steps, if it was not answered.
     asks: Value,
+    about: About,
+}
+
+/// What a run worked with, and what the disk said after it. As long as both are the same,
+/// what the run said still counts.
+#[derive(Default, PartialEq, Eq)]
+struct About {
+    files: Signs,
+    records: Signs,
+}
+
+impl Now {
+    /// Takes over what a look found. `older` are the steps that had ended when it began. It
+    /// can have missed the others.
+    fn take(&mut self, mut glances: HashMap<String, Value>, older: &BTreeSet<String>) {
+        self.fresh.retain(|step, _| !older.contains(step));
+        for step in self.fresh.keys() {
+            glances.extend(self.glances.remove_entry(step));
+        }
+        self.glances = glances;
+        self.looks += 1;
+    }
 }
 
 struct Going {
@@ -248,8 +271,42 @@ impl Session {
         self.look_after(|now| now.last = Last::default());
     }
 
+    /// The same after something changed on the disk. A run may have known that already.
+    pub fn look_at_change(&self, files: &Signs, records: &Signs) {
+        self.look_after(|now| {
+            let about = &now.last.about;
+            if about.files != *files || about.records != *records {
+                now.last = Last::default();
+            }
+        });
+    }
+
+    /// Whether the last run ended with these records, so that there is nothing new in them.
+    pub fn knows(&self, records: &Signs) -> bool {
+        lock(&self.now).last.about.records == *records
+    }
+
+    pub fn is_running(&self) -> bool {
+        lock(&self.now).run.is_some()
+    }
+
+    /// Says that a look ended in a mistake of ours, so that nobody waits for it.
+    pub fn say_broken(&self) {
+        let before = self.seen();
+        if before.as_ref().is_some_and(|seen| seen.is_broken()) {
+            return;
+        }
+        let is_trusted = before.is_some_and(|seen| seen.is_trusted);
+        let seen = Arc::new(Seen::broken(&self.folder, is_trusted));
+        self.change(true, |now| {
+            now.looks += 1;
+            now.seen = Some(seen);
+        });
+    }
+
     fn look_after(&self, change: impl FnOnce(&mut Now)) {
         let _alone = lock(&self.looking);
+        let older: BTreeSet<String> = lock(&self.now).fresh.keys().cloned().collect();
         let seen = Arc::new(Seen::new(&self.folder, &self.engine, &self.is_over));
         let known = |glances: &Glances| parts::known_glances(&seen, glances);
         let glances = known(&lock(&self.glances));
@@ -257,10 +314,8 @@ impl Session {
         let places = places::read(&self.folder, seen.cards());
         self.change(true, |now| {
             now.places = places;
-            now.looks += 1;
             now.seen = Some(Arc::clone(&seen));
-            now.fresh.clear();
-            now.glances = glances;
+            now.take(glances, &older);
             change(now);
         });
         drop(placing);
@@ -382,6 +437,8 @@ impl Session {
         let session = Arc::clone(self);
         thread::spawn(move || {
             let mut teller = Teller(Some(teller));
+            // Before it reads any of them. What changes later is new to it.
+            let files = follow::files(&session);
             let run = AssertUnwindSafe(|| session.go(&order, &stop, &mut teller));
             let ended = catch_unwind(run).unwrap_or_else(|_| {
                 let message = "Cakrawala itself made a mistake here".to_owned();
@@ -391,7 +448,7 @@ impl Session {
                     message,
                 )))
             });
-            let (last, not) = match ended {
+            let (mut last, not) = match ended {
                 Ok(last) => (last, None),
                 Err(Began::Asks(asks)) => {
                     let last = Last {
@@ -401,6 +458,10 @@ impl Session {
                     (last, Some(Began::Asks(asks)))
                 }
                 Err(other) => (Last::default(), Some(other)),
+            };
+            last.about = About {
+                files,
+                records: follow::records(&session),
             };
             if session.is_over.load(Ordering::SeqCst) {
                 session.change(true, |now| now.run = None);
@@ -578,7 +639,7 @@ impl Session {
                 "notice": report.not_recorded,
             }),
             steps: bad.collect(),
-            asks: Value::Null,
+            ..Last::default()
         })
     }
 
@@ -630,5 +691,26 @@ impl Going {
             // Before that, it looks at the data and weighs.
             "has_started": !self.steps.is_empty(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A look takes seconds, and a step can end in the middle of it.
+    #[test]
+    fn a_step_that_ended_during_a_look_keeps_its_result() {
+        let mut now = Now::default();
+        for step in ["before", "during"] {
+            now.fresh.insert(step.to_owned(), Results::new());
+            now.glances.insert(step.to_owned(), json!({ "rows": 1 }));
+        }
+        let older = BTreeSet::from(["before".to_owned()]);
+        let found = HashMap::from([("before".to_owned(), json!({ "rows": 2 }))]);
+        now.take(found, &older);
+        assert_eq!(now.fresh.keys().collect::<Vec<_>>(), ["during"]);
+        assert_eq!(now.glances["before"], json!({ "rows": 2 }));
+        assert_eq!(now.glances["during"], json!({ "rows": 1 }));
     }
 }
