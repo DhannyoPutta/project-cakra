@@ -154,6 +154,8 @@ export function cardOf(step: Step, steps: ReadonlyMap<string, Step>, pictures: P
     name: step.name,
     kind: step.kind === "data" ? (step.file ?? "data") : step.kind,
     grade: gradeOf(step),
+    growth: step.growth,
+    work: step.weight && { text: step.weight.work, isGuess: step.weight.by === "guess" },
     inputs: [...inputs].map(([name, shape]) => ({ name, shape })),
     results: step.results.map(({ name }) => ({ name, shape: shapeOf(steps, step.name, name) })),
     look: lookOf(step, pictures),

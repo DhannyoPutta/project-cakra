@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { inputPoint, resultPoint, sizeOf, wayOf, type Card } from "../src/canvas/cards.ts";
+import { hasRoom, inputPoint, resultPoint, sizeOf, wayOf, type Card } from "../src/canvas/cards.ts";
 import { SQUARE } from "../src/canvas/grid.ts";
 
 const table = (name: string) => ({ name, shape: "table" as const });
 const card: Card = {
   name: "forecast", kind: "python", grade: { word: "Light", tone: "light" },
+  growth: "O(n)", work: { text: "14 MB", isGuess: false },
   inputs: [table("daily")], results: [table("cups"), { name: "busiest", shape: "value" }],
   look: null, foot: { mark: "", tone: null, text: "" },
 };
@@ -15,6 +16,18 @@ test("a card is a whole number of squares, however long its names are", () => {
     const { width, height } = sizeOf({ ...card, name: "x".repeat(length) });
     assert(width % SQUARE === 0 && height % SQUARE === 0);
     assert(width >= 120 && width <= 260);
+  }
+});
+
+test("the amount of work has room in the last line, or gives way to how the step stands", () => {
+  for (const text of ["58 MB", "~228 MB", "1.5 TB"]) {
+    const one = { ...card, name: "a", inputs: [], results: [], work: { text, isGuess: false } };
+    assert(hasRoom({ ...one, foot: { mark: "", tone: null, text: "not run yet" } }), text);
+    assert(hasRoom({ ...one, foot: { mark: "✓", tone: null, text: "42 rows" } }), text);
+    assert(!hasRoom({ ...one, foot: { mark: "✗", tone: null, text: "failed a very long time ago" } }));
+    // How it stands changes while it runs, and the card must not jump then.
+    const long = { ...one, foot: { mark: "✗", tone: null, text: "failed a very long time ago" } };
+    assert.deepEqual(sizeOf(long), sizeOf(one));
   }
 });
 

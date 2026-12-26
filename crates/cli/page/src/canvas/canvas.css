@@ -194,9 +194,17 @@
   top: 27px;
   left: 11px;
   right: 11px;
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
   color: var(--colours-soft);
   font-size: var(--fonts-small);
   line-height: 16px;
+}
+
+.card .growth {
+  color: var(--colours-text);
+  font-family: var(--fonts-code);
 }
 
 /* Its middle is on a grid line, and so is the connection point. */
@@ -259,6 +267,9 @@
 
 .foot {
   position: absolute;
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
   left: 1px;
   right: 1px;
   bottom: 0;

@@ -6,7 +6,7 @@
 
 import { memo } from "../react.ts";
 import { theme } from "../theme.ts";
-import { heightOf, heightOfLook, isLong, sizeOf, type Card, type Port } from "./cards.ts";
+import { hasRoom, heightOf, heightOfLook, isLong, sizeOf, type Card, type Port } from "./cards.ts";
 
 type Props = {
   card: Card;
@@ -22,7 +22,7 @@ const HALF = 7;
 export const CardFace = memo(function CardFace({ card, x, y, isChosen, isHeld }: Props) {
   drawn.cards += 1;
   const { width, height } = sizeOf(card);
-  const { name, kind, grade, inputs, results, look, foot } = card;
+  const { name, kind, grade, growth, work, inputs, results, look, foot } = card;
   const cut = (line: keyof typeof isLong, text: string, more = 0) =>
     isLong[line](text.length + more, width) ? "cut" : "";
   const ports = [
@@ -48,7 +48,10 @@ export const CardFace = memo(function CardFace({ card, x, y, isChosen, isHeld }:
         </span>
         {grade && <span className={`grade tone-${grade.tone}`}>{grade.word}</span>}
       </span>
-      <span className={`kind ${cut("kind", kind)}`}>{kind}</span>
+      <span className="kind">
+        <span className={cut("kind", kind, growth ? growth.length + 2 : 0)}>{kind}</span>
+        {growth && <span className="growth">{growth}</span>}
+      </span>
       {ports.map(({ port, side }, index) => (
         <span key={side + port.name} className={`port ${side}`} style={{ top: heightOf(index) }}>
           <span className={cut("point", port.name)}>{port.name}</span>
@@ -67,9 +70,14 @@ export const CardFace = memo(function CardFace({ card, x, y, isChosen, isHeld }:
           {look.picture !== null && <img src={look.picture} alt="" draggable={false} />}
         </span>
       )}
-      <span className={`foot ${cut("kind", foot.text, 2)}`}>
-        {foot.mark && <span className={`tone-${foot.tone}`}>{foot.mark} </span>}
-        <span className={foot.mark || !foot.tone ? "" : `tone-${foot.tone}`}>{foot.text}</span>
+      <span className="foot">
+        <span className={cut("kind", foot.text, 2)}>
+          {foot.mark && <span className={`tone-${foot.tone}`}>{foot.mark} </span>}
+          <span className={foot.mark || !foot.tone ? "" : `tone-${foot.tone}`}>{foot.text}</span>
+        </span>
+        {work && hasRoom(card) && (
+          <span className={work.isGuess ? "tone-note" : ""}>{work.text}</span>
+        )}
       </span>
     </button>
   );

@@ -59,6 +59,8 @@ export function madeUp(count: number): {
       name,
       kind: isData ? "data/orders.csv" : pick(["sql", "python"]),
       grade: isData ? null : pick(GRADES),
+      growth: isData ? null : pick(["O(n)", "O(n log n)"]),
+      work: isData ? null : { text: `${1 + random(900)} MB`, isGuess: random(3) === 0 },
       inputs,
       results: isData ? PORTS.slice(0, 1) : PORTS.slice(0, 1 + random(3)),
       look: !isData && random(5) === 0 ? { value: String(random(100)) } : null,

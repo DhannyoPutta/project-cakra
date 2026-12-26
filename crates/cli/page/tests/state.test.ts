@@ -28,6 +28,19 @@ test("the café as cards", () => {
   assert.deepEqual(shopping!.look, { value: "15.0" });
 });
 
+test("each card says how heavy its step is, how it grows and how much work it is", () => {
+  const state = cafeState();
+  const labels = (name: string) => {
+    const { grade, growth, work } = find(state, name);
+    return [grade?.word, growth, work?.text, work?.isGuess];
+  };
+  assert.deepEqual(labels("daily"), ["Light", "O(n log n)", "58 MB", false]);
+  assert.deepEqual(labels("sales"), [undefined, null, undefined, undefined]);
+  const chart = state.steps!.find(({ name }) => name === "chart")!;
+  chart.weight = { ...chart.weight!, by: "guess", work: "~228 MB" };
+  assert.deepEqual(labels("chart"), ["Light", "O(n)", "~228 MB", true]);
+});
+
 test("a card with a picture is as large before the first run", () => {
   const state = cafeState();
   const after = sizeOf(find(state, "chart"));

@@ -17,6 +17,10 @@ export type Card = {
   kind: string;
   /** How heavy it is. Data has none. */
   grade: { word: string; tone: Tone } | null;
+  /** How its work grows with the data, such as O(n). */
+  growth: string | null;
+  /** How much it has to go through. */
+  work: { text: string; isGuess: boolean } | null;
   inputs: readonly Port[];
   results: readonly Port[];
   look: Look | null;
@@ -52,7 +56,13 @@ const NARROWEST_PICTURE = 9 * SQUARE;
 const OF_HEAD = 7.5;
 const OF_KIND = 6.5;
 const OF_POINT = 7.6;
+const OF_GROWTH = 7.3;
+/** Between two texts in one line. */
+const BETWEEN = 8;
 const SIDES = 22;
+
+/** The room that is always there in the last line for how the step stands, in characters. */
+const STANDS = "not run yet".length;
 
 /** Whether a line may be longer than there is room for. */
 export const isLong = {
@@ -66,7 +76,8 @@ export function sizeOf(card: Card): Size {
   const points = [...card.inputs, ...card.results];
   const longest = Math.max(
     head * OF_HEAD,
-    card.kind.length * OF_KIND,
+    card.kind.length * OF_KIND + (card.growth ? card.growth.length * OF_GROWTH + BETWEEN : 0),
+    (card.work ? STANDS + card.work.text.length : 0) * OF_KIND + BETWEEN,
     ...points.map((point) => point.name.length * OF_POINT),
   );
   const isPicture = card.look !== null && "picture" in card.look;
@@ -75,6 +86,13 @@ export function sizeOf(card: Card): Size {
     width: Math.min(WIDEST, Math.max(isPicture ? NARROWEST_PICTURE : NARROWEST, wide)),
     height: FIRST_POINT + points.length * SQUARE + heightOfLook(card.look) + BELOW_POINTS,
   };
+}
+
+/** Whether the last line has room for the work too. If not, how the step stands matters more. */
+export function hasRoom(card: Card): boolean {
+  const { foot, work } = card;
+  const characters = foot.text.length + (foot.mark ? 2 : 0) + (work?.text.length ?? 0);
+  return work !== null && characters * OF_KIND + BETWEEN <= sizeOf(card).width - SIDES;
 }
 
 export const heightOfLook = (look: Look | null): number =>
