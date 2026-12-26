@@ -1,6 +1,8 @@
 // The terminal in the panel, with a real shell.
 
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import process from "node:process";
 import { after, before, test } from "node:test";
 import { browsers, nap, type Browser } from "./browser.ts";
@@ -103,6 +105,140 @@ for (const { name, start } of browsers) {
       await browser.key("p");
       await nap(200);
       assert.equal(await browser.js(`document.querySelector(".room").dataset.hidden === undefined`), true);
+    } finally {
+      served.close();
+    }
+  });
+
+  test(`${name}: a program that asks the terminal gets one answer, and only at once`, async () => {
+    if (IS_ELSEWHERE) return;
+    const served = await serveProject("SMALL", false, true);
+    try {
+      await open(browser, served);
+      await openTerminal(browser);
+      // Where the cursor is. The answer ends with R, and `read` takes it as if it was typed.
+      const write = (name: string, text: string) => writeFileSync(join(served.folder!, name), text);
+      write("where.sh", `printf '\\033[6n'; IFS= read -rs -d R -t 5 got; echo "it is \${#got}"\n`);
+      await enter(browser, "bash where.sh");
+      await until(browser, `${lines}.some((line) => /^it is [5-9]$/.test(line))`);
+      // The colour of the text can be set by a program, so an answer with it could be a command.
+      write("colours", "\x1b]10;rgb:aaaa/bbbb/cccc\x07\x1b]10;?\x07\x1b]4;1;?\x07coloured\n");
+      await enter(browser, "cat colours");
+      await until(browser, says("coloured"));
+      await nap(300);
+      assert.equal(await browser.js(`${lines}.some((line) => /rgb:/.test(line))`), false);
+
+      // Much later than the first piece of what a new page gets.
+      write("many.sh", `seq -f 'line %.0f of many' 9000; printf '\\033[6n'; IFS= read -rs -d R -t 5 got; echo last\n`);
+      const since = Date.now();
+      await enter(browser, "bash many.sh");
+      await until(browser, says("last"));
+      assert(Date.now() - since < 3000, `${Date.now() - since} ms`);
+      await open(browser, served);
+      await openTerminal(browser);
+      await until(browser, says("last"));
+      await nap(300);
+      await enter(browser, `echo "cl$(echo ean)"`);
+      await until(browser, says("clean"));
+      const typed = await browser.js<string>(`${lines}.find((line) => line.includes('echo "cl'))`);
+      assert(/[$#%>] echo "cl/.test(typed), typed);
+
+      // Asked while the panel shows something else.
+      write("later.sh", `sleep 1; printf '\\033[6n'; echo while\n`);
+      await enter(browser, "bash later.sh");
+      await click(browser, tab("Code"));
+      await nap(1500);
+      await openTerminal(browser);
+      await until(browser, says("while"));
+      await nap(300);
+      await enter(browser, `echo "sti$(echo ll)"`);
+      await until(browser, says("still"));
+      const after = await browser.js<string>(`${lines}.find((line) => line.includes('echo "sti'))`);
+      assert(/[$#%>] echo "sti/.test(after), after);
+    } finally {
+      served.close();
+    }
+  });
+
+  test(`${name}: Ctrl-C copies what is chosen, and the next one stops the program`, async () => {
+    if (IS_ELSEWHERE) return;
+    const served = await serveProject("SMALL", false, true);
+    try {
+      await open(browser, served);
+      await openTerminal(browser);
+      await enter(browser, `echo "choo$(echo se)"; sleep 60`);
+      await until(browser, says("choose"));
+      await browser.js(`(globalThis.copied = [], document.addEventListener("copy", (event) => copied.push(event.clipboardData.getData("text/plain"))), 1)`);
+      const { x, y } = await browser.js<{ x: number; y: number }>(
+        `(({ x, y }) => ({ x: x + 1, y: y + 6 }))([...${shown(".xterm-rows")}.children].find((row) => row.textContent.trimEnd() === "choose").getBoundingClientRect())`,
+      );
+      await browser.mouse("move", x, y);
+      await browser.mouse("down", x, y);
+      await browser.mouse("move", x + 100, y);
+      await browser.mouse("up", x + 100, y);
+      await until(browser, `${shown(".xterm-selection")}.children.length > 0`);
+      await browser.control("c");
+      await until(browser, `${shown(".xterm-selection")}.children.length === 0`);
+      assert.deepEqual(await browser.js("copied"), ["choose"]);
+      await browser.control("c");
+      await enter(browser, `echo "ba$(echo ck)"`);
+      await until(browser, says("back"));
+    } finally {
+      served.close();
+    }
+  });
+
+  test(`${name}: a message goes away, and nobody listens in a hidden window`, async () => {
+    if (IS_ELSEWHERE) return;
+    const served = await serveProject("SMALL", false, true);
+    try {
+      await open(browser, served);
+      await openTerminal(browser);
+      const note = shown(".terminal .tone-note");
+      // As if another window had started a new shell in the meantime.
+      await browser.js(`(globalThis.real = fetch, globalThis.fetch = (path, options) =>
+        real(path, path.endsWith("/keys") ? { ...options, body: JSON.stringify({ shell: 9, text: "x" }) } : options), 1)`);
+      await browser.key("x");
+      await until(browser, note);
+      await browser.js("(globalThis.fetch = real, 1)");
+      await enter(browser, "clear");
+      await until(browser, `!${note}`);
+
+      const turn = (state: string) => browser.js(
+        `(Object.defineProperty(document, "visibilityState", { value: "${state}", configurable: true }), document.dispatchEvent(new Event("visibilitychange")), 1)`,
+      );
+      await enter(browser, `sleep 1; echo "hid$(echo den)"`);
+      await turn("hidden");
+      await nap(1500);
+      assert.equal(await browser.js(says("hidden")), false);
+      await turn("visible");
+      await until(browser, says("hidden"));
+    } finally {
+      served.close();
+    }
+  });
+
+  test(`${name}: the keyboard stays where it is when another step shows`, async () => {
+    if (IS_ELSEWHERE) return;
+    const served = await serveProject("SMALL", false, true);
+    try {
+      await open(browser, served);
+      await openTerminal(browser);
+      const isInside = `document.activeElement.matches(".xterm-helper-textarea")`;
+      const title = `${shown(".step h2")}.textContent`;
+      const before = await browser.js<string>(title);
+      await until(browser, isInside);
+      // The panel shows the step that fails.
+      served.change!("total.sql", () => "SELECT error('no') AS n FROM numbered");
+      served.runInTerminal!();
+      await until(browser, `${title} === "total" && ${shown(".xterm")}`);
+      await until(browser, isInside);
+      await click(browser, ".step h2");
+      await browser.js("(document.activeElement.blur(), 1)");
+      served.change!("total.sql", () => "SELECT count(*) AS n FROM numbered");
+      await until(browser, `${title} === ${JSON.stringify(before)} && ${shown(".xterm")}`);
+      await nap(200);
+      assert.equal(await browser.js(isInside), false);
     } finally {
       served.close();
     }

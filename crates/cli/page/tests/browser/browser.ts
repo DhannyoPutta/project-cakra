@@ -18,6 +18,8 @@ export type Browser = {
   mouse(kind: "down" | "up" | "move", x: number, y: number, button?: Button): Promise<void>;
   wheel(x: number, y: number, by: { x?: number; y?: number; ctrl?: boolean }): Promise<void>;
   key(name: string, shift?: boolean): Promise<void>;
+  /** A letter with Ctrl. */
+  control(letter: string): Promise<void>;
   picture(file: string): Promise<void>;
   close(): Promise<void>;
 };
@@ -140,6 +142,12 @@ async function chrome(): Promise<Browser> {
       await line.ask("Input.dispatchKeyEvent", { type, text, ...event });
       await line.ask("Input.dispatchKeyEvent", { type: "keyUp", ...event });
     },
+    async control(letter) {
+      const event = { key: letter, code: `Key${letter.toUpperCase()}`, modifiers: 2, windowsVirtualKeyCode: letter.toUpperCase().charCodeAt(0) };
+      const commands = letter === "c" ? ["copy"] : [];
+      await line.ask("Input.dispatchKeyEvent", { type: "rawKeyDown", commands, ...event });
+      await line.ask("Input.dispatchKeyEvent", { type: "keyUp", ...event });
+    },
     async picture(file) {
       const { data } = await line.ask("Page.captureScreenshot", { format: "png" });
       writeFileSync(file, Buffer.from(String(data), "base64"));
@@ -201,6 +209,11 @@ async function firefox(program: string): Promise<Browser> {
       const shifted = "\uE008";
       const all = [{ type: "keyDown", value: shifted }, ...press, { type: "keyUp", value: shifted }];
       await act("key", "keys", shift ? all : press);
+    },
+    async control(letter) {
+      const value = "\uE009";
+      const press = [{ type: "keyDown", value: letter }, { type: "keyUp", value: letter }];
+      await act("key", "keys", [{ type: "keyDown", value }, ...press, { type: "keyUp", value }]);
     },
     async picture(file) {
       const { data } = await line.ask("browsingContext.captureScreenshot", { context });

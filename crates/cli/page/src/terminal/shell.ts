@@ -10,9 +10,28 @@ export type Said = Spot & {
   text: string;
   /** Whether what was there before has to go. */
   is_start: boolean;
+  /** Whether a page heard it before, or it is old. Then nobody answers what programs ask. */
+  is_past: boolean;
   /** Whether the shell has ended, and this was the last of it. */
   is_over: boolean;
 };
+
+/** What Ctrl-C and Ctrl-V mean. Where the browser copies and pastes with these keys, as on
+ * Windows and Linux, they do that in most terminals too. On a Mac they belong to the program. */
+export function handOf(
+  event: { key: string; code: string; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; metaKey: boolean },
+  isMac: boolean,
+): "copy" | "paste" | null {
+  if (isMac || !event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return null;
+  // Where the letters are is different in some countries, and some have others altogether.
+  const letter = /^[a-z]$/i.test(event.key) ? event.key.toLowerCase() : event.code.slice(3).toLowerCase();
+  return letter === "c" ? "copy" : letter === "v" ? "paste" : null;
+}
+
+/** Whether this is what a terminal says when a program asks it something, and not a key. Both
+ * come the same way. */
+export const isAnswer = (text: string): boolean =>
+  /^\x1b(?:[P\]]|\[[?>=]?[\d;]*(?:[Rcn]|\$y)|\[\?\d+u)/.test(text);
 
 export const bytesOf = (text: string): Uint8Array =>
   Uint8Array.from(text, (one) => one.charCodeAt(0));

@@ -28,9 +28,13 @@ fn open(board: &Board, at: u64) -> bool {
     reply.json()["is_new"].as_bool().expect("yes or no")
 }
 
-/// Types a line and presses Enter.
+/// Types a line and presses Enter, in the first shell of a project.
 fn enter(board: &Board, at: u64, line: &str) {
-    let text = json!({ "text": format!("{line}\r") });
+    enter_in(board, at, 1, line);
+}
+
+fn enter_in(board: &Board, at: u64, shell: u32, line: &str) {
+    let text = json!({ "shell": shell, "text": format!("{line}\r") });
     let reply = board.post(&format!("{}/keys", of(at)), &text);
     assert_eq!(reply.status, 200, "{}", reply.text());
 }
@@ -55,10 +59,11 @@ fn until(board: &Board, path: &str, words: &str) -> (String, Value) {
         if said["is_start"] == true {
             all.clear();
         }
-        all += said["text"].as_str().expect("a text");
+        let text = said["text"].as_str().expect("a text");
+        all += text;
         let is_there = match words {
             "" => said["is_over"] == true,
-            words => all.contains(words),
+            words => is_new_in(&all, text, words),
         };
         if is_there {
             return (all, said);
@@ -66,6 +71,21 @@ fn until(board: &Board, path: &str, words: &str) -> (String, Value) {
         assert!(since.elapsed() < LONG, "never {words}: {all}");
     }
     panic!("never {words:?} at {path}: {all:?}");
+}
+
+fn size_of(shell: u32, columns: u16, rows: u16) -> Value {
+    json!({ "shell": shell, "columns": columns, "rows": rows })
+}
+
+/// One letter for the first shell.
+fn x() -> Value {
+    json!({ "shell": 1, "text": "x" })
+}
+
+/// Looks only where it can be new. All of it each time takes too long after a flood.
+fn is_new_in(all: &str, text: &str, words: &str) -> bool {
+    let from = all.len().saturating_sub(text.len() + words.len());
+    all[all.ceil_char_boundary(from)..].contains(words)
 }
 
 #[test]
@@ -77,8 +97,8 @@ fn without_the_switch_there_is_no_terminal() {
     for reply in [
         board.get(&of(1)),
         board.post(&of(1), &size),
-        board.post(&format!("{}/size", of(1)), &size),
-        board.post(&format!("{}/keys", of(1)), &json!({ "text": "x" })),
+        board.post(&format!("{}/size", of(1)), &size_of(1, 80, 24)),
+        board.post(&format!("{}/keys", of(1)), &x()),
     ] {
         assert_eq!((reply.status, &reply.json()["error"]), (409, &json!("off")));
     }
@@ -90,9 +110,10 @@ fn only_the_page_of_the_board_reaches_it() {
     let board = Board::start_with_terminal(&demo);
     let (host, key) = (&board.host[..], &board.key[..]);
     let size = r#"{"columns":80,"rows":24}"#;
-    let keys = r#"{"text":"echo > made_by_a_stranger\r"}"#;
+    let new_size = r#"{"shell":1,"columns":80,"rows":24}"#;
+    let keys = r#"{"shell":1,"text":"echo > made_by_a_stranger\r"}"#;
     open(&board, 1);
-    for (path, body) in [("", size), ("/size", size), ("/keys", keys)] {
+    for (path, body) in [("", size), ("/size", new_size), ("/keys", keys)] {
         let start = format!("POST {}{path}", of(1));
         for (status, headers) in [
             (401, vec![("Host", host)]),
@@ -122,7 +143,7 @@ fn it_is_a_shell_in_the_folder_of_the_project() {
     let demo = small();
     let board = Board::start_with_terminal(&demo);
     assert_eq!(board.tabs()["has_terminal"], true);
-    let early = board.post(&format!("{}/keys", of(1)), &json!({ "text": "x" }));
+    let early = board.post(&format!("{}/keys", of(1)), &x());
     assert_eq!(
         (early.status, &early.json()["error"]),
         (409, &json!("ended"))
@@ -159,7 +180,15 @@ fn it_is_a_shell_in_the_folder_of_the_project() {
     let (_, end) = until(&board, &place, "");
     assert_eq!(end["shell"], last["shell"]);
     open(&board, 1);
-    enter(&board, 1, "echo \"an$(echo other)\"");
+    // What was meant for the first one does not reach the second one.
+    let late = board.post(&format!("{}/keys", of(1)), &x());
+    assert_eq!(
+        (late.status, &late.json()["error"]),
+        (409, &json!("another"))
+    );
+    let late = board.post(&format!("{}/size", of(1)), &size_of(1, 50, 20));
+    assert_eq!(late.status, 409);
+    enter_in(&board, 1, 2, "echo \"an$(echo other)\"");
     let (all, next) = until(&board, &place, "another");
     assert_eq!(next["shell"], 2);
     assert!(!all.contains("inside"), "{all}");
@@ -173,7 +202,7 @@ fn programs_know_the_size_of_the_terminal() {
     open(&board, 1);
     enter(&board, 1, "stty size");
     until(&board, &of(1), "30 100");
-    let size = json!({ "columns": 71, "rows": 13 });
+    let size = size_of(1, 71, 13);
     assert_eq!(board.post(&format!("{}/size", of(1)), &size).status, 200);
     enter(&board, 1, "stty size; echo $TERM");
     until(&board, &of(1), "13 71\r\nxterm-256color");
@@ -324,12 +353,74 @@ fn ctrl_c_stops_the_program_and_not_the_shell() {
     enter(&board, 1, line);
     until(&board, &of(1), "begun");
     std::thread::sleep(Duration::from_millis(500));
-    let keys = json!({ "text": "\u{3}" });
+    let keys = json!({ "shell": 1, "text": "\u{3}" });
     let reply = board.post(&format!("{}/keys", of(1)), &keys);
     assert_eq!(reply.status, 200);
     std::thread::sleep(Duration::from_millis(500));
     enter(&board, 1, "echo \"st$(echo ill)\"");
     until(&board, &of(1), "still");
+}
+
+/// Programs ask the terminal things, such as where the cursor is, and a page answers. The
+/// shell takes a second or a late answer for something typed.
+#[test]
+fn only_one_page_hears_something_as_new_and_only_when_it_is_said() {
+    let demo = small();
+    let board = Board::start_with_terminal(&demo);
+    // How often the words were heard, as new and as old. Without gaps in between.
+    let heard = |stream: &mut dyn Iterator<Item = (String, Value)>, words: &str| {
+        let (mut new, mut old) = (String::new(), String::new());
+        while !new.contains(words) && !old.contains(words) {
+            let (_, said) = stream.next().expect("more");
+            let text = said["text"].as_str().expect("a text");
+            match said["is_past"].as_bool().expect("yes or no") {
+                true => old += text,
+                false => new += text,
+            }
+        }
+        (new.matches(words).count(), old.matches(words).count())
+    };
+    open(&board, 1);
+    // What a new shell says before the page is there is new to it.
+    std::thread::sleep(Duration::from_millis(500));
+    let mut first = board.events(&of(1));
+    let (_, said) = first.next().expect("a start");
+    assert_eq!(
+        (&said["is_start"], &said["is_past"]),
+        (&json!(true), &json!(false))
+    );
+    let mut second = board.events(&of(1));
+    let (_, said) = second.next().expect("a start");
+    assert_eq!(
+        (&said["is_start"], &said["is_past"]),
+        (&json!(true), &json!(true))
+    );
+
+    enter(&board, 1, "echo \"to$(echo gether)\"");
+    let (one, other) = (
+        heard(&mut first, "together"),
+        heard(&mut second, "together"),
+    );
+    assert_eq!(
+        (one.0 + other.0, one.1 + other.1),
+        (1, 1),
+        "{one:?} {other:?}"
+    );
+
+    // Said while nobody listens, and more than one piece.
+    drop((first, second));
+    std::thread::sleep(Duration::from_millis(500));
+    let line = if cfg!(windows) {
+        "1..9000 | % { \"line $_ of many\" }; echo \"al$(echo one)\""
+    } else {
+        "seq -f 'line %.0f of many' 9000; echo \"al$(echo one)\""
+    };
+    enter(&board, 1, line);
+    std::thread::sleep(Duration::from_secs(if cfg!(windows) { 6 } else { 2 }));
+    let mut third = board.events(&of(1));
+    assert_eq!(heard(&mut third, "alone"), (0, 1));
+    enter(&board, 1, "echo \"n$(echo ow)\"");
+    assert_eq!(heard(&mut third, "now"), (1, 0));
 }
 
 /// A page that reads slowly must not stop the program, and has to see the end.
@@ -350,12 +441,15 @@ fn a_flood_reaches_the_end() {
     std::thread::sleep(Duration::from_millis(300));
     let mut text = String::new();
     let since = Instant::now();
-    while !text.contains("\nall") {
+    let mut is_there = false;
+    while !is_there {
         let (_, said) = slow.next().expect("more");
         if said["is_start"] == true {
             text.clear();
         }
-        text += said["text"].as_str().expect("a text");
+        let new = said["text"].as_str().expect("a text");
+        text += new;
+        is_there = is_new_in(&text, new, "\nall");
         assert!(since.elapsed() < LONG, "never the end");
     }
 }

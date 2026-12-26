@@ -10,6 +10,7 @@ mod unix;
 mod windows;
 
 use std::collections::VecDeque;
+use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
@@ -56,6 +57,15 @@ impl Size {
     }
 }
 
+/// A size for the shell with this number.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewSize {
+    shell: u32,
+    columns: u16,
+    rows: u16,
+}
+
 pub struct Terminal {
     /// Nothing if the board was started without terminals.
     folder: Option<PathBuf>,
@@ -71,6 +81,8 @@ struct Now {
     count: u32,
     /// Then none starts any more.
     is_over: bool,
+    /// How many pages listen.
+    pages: u32,
 }
 
 struct Shell {
@@ -86,6 +98,12 @@ struct Said {
     bytes: VecDeque<u8>,
     /// How many there ever were.
     count: u64,
+    /// How many of them were told to a page as new, or are too old for that. Programs ask the
+    /// terminal things, and a page answers what is new. The shell would take a second or a
+    /// late answer for something typed.
+    told: u64,
+    /// Whether a page ever listened. The one that started the shell comes a moment later.
+    was_heard: bool,
     is_over: bool,
 }
 
@@ -104,14 +122,49 @@ impl Said {
     }
 
     /// What was said after the first `from` bytes. If that is not there any more, everything
-    /// that is there, and then the second one is true.
-    fn after(&self, from: Option<u64>, most: usize) -> (Vec<u8>, bool) {
+    /// that is there.
+    fn after(&mut self, from: Option<u64>, most: usize) -> Piece {
+        self.was_heard = true;
         let first = self.count - self.bytes.len() as u64;
-        let from = from.filter(|from| (first..=self.count).contains(from));
-        let skipped = usize::try_from(from.unwrap_or(first) - first).unwrap_or_default();
-        let bytes = self.bytes.iter().skip(skipped).take(most);
-        (bytes.copied().collect(), from.is_none())
+        let place = from.filter(|from| (first..=self.count).contains(from));
+        let from = place.unwrap_or(first);
+        let is_past = from < self.told;
+        // Nothing is half old and half new.
+        let most = match is_past {
+            true => usize::try_from(self.told - from).map_or(most, |old| old.min(most)),
+            false => most,
+        };
+        let skipped = usize::try_from(from - first).unwrap_or_default();
+        let bytes: Vec<u8> = self
+            .bytes
+            .iter()
+            .skip(skipped)
+            .take(most)
+            .copied()
+            .collect();
+        self.told = self.told.max(from + bytes.len() as u64);
+        Piece {
+            from,
+            bytes,
+            is_start: place.is_none(),
+            is_past,
+        }
     }
+
+    /// So nobody can answer in time.
+    fn nobody_listens(&mut self) {
+        if self.was_heard {
+            self.told = self.count;
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Piece {
+    from: u64,
+    bytes: Vec<u8>,
+    is_start: bool,
+    is_past: bool,
 }
 
 /// How far a page is.
@@ -129,6 +182,9 @@ pub struct Heard {
     pub bytes: Vec<u8>,
     /// Whether it has to forget what it shows.
     pub is_start: bool,
+    /// Whether it was told to a page before, or is old. Then nobody answers what programs ask
+    /// in it.
+    pub is_past: bool,
     /// Whether the shell has ended and this was the last of it.
     pub is_over: bool,
 }
@@ -143,9 +199,9 @@ impl Terminal {
         }
     }
 
-    /// Starts a shell, if none is there, and says whether it did. If there is one, it only gets
-    /// this size.
-    pub fn open(self: &Arc<Self>, size: Size) -> Result<bool, No> {
+    /// Starts a shell, if none is there, and says which one is there now and whether it is new.
+    /// If there is one, it only gets this size.
+    pub fn open(self: &Arc<Self>, size: Size) -> Result<(u32, bool), No> {
         let size = size.checked()?;
         let folder = self.folder.as_ref().ok_or_else(off)?;
         let mut now = lock(&self.now);
@@ -153,7 +209,7 @@ impl Terminal {
             return Err(conflict("over", "the board is about to end"));
         }
         if let Some(shell) = now.shell.as_ref().filter(|shell| shell.is_alive()) {
-            return shell.resize(size).map(|()| false);
+            return shell.resize(size).map(|()| (shell.number, false));
         }
         let started = system::start(folder, size);
         let (screen, output, input) = started.map_err(|error| {
@@ -161,9 +217,10 @@ impl Terminal {
             conflict("trouble", plain(&message))
         })?;
         now.count += 1;
+        let number = now.count;
         let (keys, typed) = sync_channel::<Vec<u8>>(WAITING);
         let shell = Arc::new(Shell {
-            number: now.count,
+            number,
             said: Mutex::default(),
             keys,
             screen,
@@ -192,7 +249,7 @@ impl Terminal {
             terminal.news.send_replace(());
         });
         self.news.send_replace(());
-        Ok(true)
+        Ok((number, true))
     }
 
     fn read(&self, shell: &Shell, mut output: impl Read) {
@@ -200,7 +257,14 @@ impl Terminal {
         loop {
             match output.read(&mut piece) {
                 Ok(0) => return,
-                Ok(length) => lock(&shell.said).add(&piece[..length], KEPT),
+                Ok(length) => {
+                    let has_page = lock(&self.now).pages > 0;
+                    let mut said = lock(&shell.said);
+                    said.add(&piece[..length], KEPT);
+                    if !has_page {
+                        said.nobody_listens();
+                    }
+                }
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                 // On Linux, the end is an error.
                 Err(_) => return,
@@ -209,9 +273,9 @@ impl Terminal {
         }
     }
 
-    /// What someone typed.
-    pub fn type_in(&self, text: &str) -> Result<(), No> {
-        let shell = self.shell()?;
+    /// What someone typed for the shell with this number.
+    pub fn type_in(&self, number: u32, text: &str) -> Result<(), No> {
+        let shell = self.shell(number)?;
         shell
             .keys
             .try_send(text.as_bytes().to_vec())
@@ -224,37 +288,57 @@ impl Terminal {
             })
     }
 
-    pub fn resize(&self, size: Size) -> Result<(), No> {
-        self.shell()?.resize(size.checked()?)
+    pub fn resize(&self, size: NewSize) -> Result<(), No> {
+        let NewSize {
+            shell,
+            columns,
+            rows,
+        } = size;
+        self.shell(shell)?.resize(Size { columns, rows }.checked()?)
     }
 
-    /// The one that is there and has not ended.
-    fn shell(&self) -> Result<Arc<Shell>, No> {
+    /// The one with this number, if it has not ended. Another page can have started a new one,
+    /// and what was typed for the old one could mean something else there.
+    fn shell(&self, number: u32) -> Result<Arc<Shell>, No> {
         if self.folder.is_none() {
             return Err(off());
         }
         let shell = lock(&self.now).shell.clone();
-        shell.filter(|shell| shell.is_alive()).ok_or_else(ended)
-    }
-
-    pub fn listen(&self) -> Result<watch::Receiver<()>, No> {
-        match self.folder {
-            Some(_) => Ok(self.news.subscribe()),
-            None => Err(off()),
+        let shell = shell.filter(|shell| shell.is_alive()).ok_or_else(ended)?;
+        match shell.number == number {
+            true => Ok(shell),
+            false => Err(conflict(
+                "another",
+                "A new shell was started here in the meantime, so this was not typed.",
+            )),
         }
     }
 
+    /// For a page that is at `place`.
+    pub fn listen(self: &Arc<Self>, place: Option<Place>) -> Result<Page, No> {
+        if self.folder.is_none() {
+            return Err(off());
+        }
+        lock(&self.now).pages += 1;
+        Ok(Page {
+            terminal: Arc::clone(self),
+            news: self.news.subscribe(),
+            place,
+            knows_end: false,
+        })
+    }
+
     /// What a page that is at `place` has not heard yet, if there is something.
-    pub fn after(&self, place: Option<Place>, knows_end: bool) -> Option<Heard> {
+    fn after(&self, place: Option<Place>, knows_end: bool) -> Option<Heard> {
         let shell = lock(&self.now).shell.clone()?;
         let place = place.filter(|place| place.shell == shell.number);
-        let said = lock(&shell.said);
-        let (bytes, is_start) = said.after(place.map(|place| place.from), PIECE);
-        let first = said.count - said.bytes.len() as u64;
-        let from = match place {
-            Some(place) if !is_start => place.from,
-            _ => first,
-        };
+        let mut said = lock(&shell.said);
+        let Piece {
+            from,
+            bytes,
+            is_start,
+            is_past,
+        } = said.after(place.map(|place| place.from), PIECE);
         let from = from + bytes.len() as u64;
         let is_over = said.is_over && from == said.count;
         let is_news = is_start || !bytes.is_empty() || is_over && !knows_end;
@@ -265,6 +349,7 @@ impl Terminal {
             },
             bytes,
             is_start,
+            is_past,
             is_over,
         })
     }
@@ -286,6 +371,42 @@ impl Terminal {
         };
         if let Some(shell) = shell {
             shell.screen.end();
+        }
+    }
+}
+
+/// Someone who listens.
+pub struct Page {
+    terminal: Arc<Terminal>,
+    news: watch::Receiver<()>,
+    place: Option<Place>,
+    knows_end: bool,
+}
+
+impl Page {
+    /// Waits for something that it has not heard yet.
+    pub async fn next(&mut self) -> Option<Heard> {
+        loop {
+            // From here on, more of it is noticed.
+            self.news.borrow_and_update();
+            if let Some(heard) = self.terminal.after(self.place, self.knows_end) {
+                self.place = Some(heard.place);
+                self.knows_end = heard.is_over;
+                return Some(heard);
+            }
+            self.news.changed().await.ok()?;
+        }
+    }
+}
+
+impl Drop for Page {
+    fn drop(&mut self) {
+        let mut now = lock(&self.terminal.now);
+        now.pages -= 1;
+        if now.pages == 0
+            && let Some(shell) = &now.shell
+        {
+            lock(&shell.said).nobody_listens();
         }
     }
 }
@@ -313,11 +434,16 @@ fn ended() -> No {
 
 /// Folders with programs, and last the one with this program, so that `cakrawala` can be
 /// typed also if it is not installed.
-fn searched() -> Option<std::ffi::OsString> {
+fn searched() -> Option<OsString> {
     let own = std::env::current_exe().ok()?;
-    let before = std::env::var_os("PATH").unwrap_or_default();
-    let own: &Path = own.parent()?;
-    std::env::join_paths(std::env::split_paths(&before).chain([own.to_owned()])).ok()
+    with(std::env::var_os("PATH"), own.parent()?)
+}
+
+fn with(before: Option<OsString>, own: &Path) -> Option<OsString> {
+    // An empty text would mean the folder where the shell is, so that of the project.
+    let before = before.filter(|before| !before.is_empty());
+    let before = before.iter().flat_map(std::env::split_paths);
+    std::env::join_paths(before.chain([own.to_owned()])).ok()
 }
 
 #[cfg(test)]
@@ -330,12 +456,12 @@ mod tests {
         for number in 0..100 {
             said.add(format!("line {number}\n").as_bytes(), 40);
         }
-        let (bytes, is_start) = said.after(None, 1000);
+        let piece = said.after(None, 1000);
         assert_eq!(
-            String::from_utf8(bytes).expect("text"),
+            String::from_utf8(piece.bytes).expect("text"),
             "line 95\nline 96\nline 97\nline 98\nline 99\n"
         );
-        assert!(is_start);
+        assert!(piece.is_start);
         // One very long line has no better place.
         said.add(&[b'x'; 100], 40);
         assert_eq!(said.bytes.len(), 40);
@@ -345,13 +471,48 @@ mod tests {
     fn a_page_goes_on_where_it_was_or_starts_again() {
         let mut said = Said::default();
         said.add(b"one\ntwo\n", 100);
-        assert_eq!(said.after(Some(4), 100), (b"two\n".to_vec(), false));
-        assert_eq!(said.after(Some(4), 2), (b"tw".to_vec(), false));
-        assert_eq!(said.after(Some(8), 100), (Vec::new(), false));
+        let after = |said: &mut Said, from, most| {
+            let piece = said.after(Some(from), most);
+            (piece.bytes, piece.is_start)
+        };
+        assert_eq!(after(&mut said, 4, 100), (b"two\n".to_vec(), false));
+        assert_eq!(after(&mut said, 4, 2), (b"tw".to_vec(), false));
+        assert_eq!(after(&mut said, 8, 100), (Vec::new(), false));
         // More than there ever was, or not there any more.
-        assert_eq!(said.after(Some(9), 100), (b"one\ntwo\n".to_vec(), true));
+        assert_eq!(after(&mut said, 9, 100), (b"one\ntwo\n".to_vec(), true));
         said.add(b"three\n", 8);
-        assert_eq!(said.after(Some(4), 100), (b"three\n".to_vec(), true));
+        assert_eq!(after(&mut said, 4, 100), (b"three\n".to_vec(), true));
+    }
+
+    #[test]
+    fn each_byte_is_new_once() {
+        let mut said = Said::default();
+        let after = |said: &mut Said, from| {
+            let piece = said.after(from, 4);
+            (piece.from, piece.bytes, piece.is_past)
+        };
+        said.add(b"abcdef", 100);
+        // The page that started it is not there yet.
+        said.nobody_listens();
+        assert_eq!(after(&mut said, None), (0, b"abcd".to_vec(), false));
+        // Another page.
+        assert_eq!(after(&mut said, None), (0, b"abcd".to_vec(), true));
+        assert_eq!(after(&mut said, Some(3)), (3, b"d".to_vec(), true));
+        assert_eq!(after(&mut said, Some(4)), (4, b"ef".to_vec(), false));
+        assert_eq!(after(&mut said, Some(4)), (4, b"ef".to_vec(), true));
+        said.add(b"gh", 100);
+        said.nobody_listens();
+        assert_eq!(after(&mut said, Some(6)), (6, b"gh".to_vec(), true));
+    }
+
+    #[test]
+    fn without_a_path_the_project_is_not_searched() {
+        let own = Path::new("own");
+        for before in [None, Some(OsString::new())] {
+            assert_eq!(with(before, own), Some("own".into()));
+        }
+        let both = std::env::join_paths(["first", "own"]).expect("a path");
+        assert_eq!(with(Some("first".into()), own), Some(both));
     }
 
     #[test]
@@ -363,9 +524,13 @@ mod tests {
         };
         for no in [
             terminal.open(size).map(drop),
-            terminal.type_in("x"),
-            terminal.resize(size),
-            terminal.listen().map(drop),
+            terminal.type_in(1, "x"),
+            terminal.resize(NewSize {
+                shell: 1,
+                columns: 80,
+                rows: 24,
+            }),
+            terminal.listen(None).map(drop),
         ] {
             assert_eq!(no.expect_err("a no").1, "off");
         }

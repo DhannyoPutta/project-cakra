@@ -6,7 +6,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import { theme } from "../theme.ts";
-import type { Size } from "./shell.ts";
+import { handOf, isAnswer, type Size } from "./shell.ts";
 
 export type Screen = ReturnType<typeof draw>;
 
@@ -17,8 +17,17 @@ type Hands = {
   leave: () => void;
 };
 
+/** Programs can ask for these colours, and set them before. So a text that someone only looks
+ * at could decide what the answer is, and the shell takes that for something typed. */
+const COLOURS = [4, 10, 11, 12];
+
+const IS_MAC = /^Mac/.test(navigator.platform);
+
 /** So many lines can be scrolled back. */
 const LINES = 5000;
+
+/** So many bytes may wait to be drawn. More would make Ctrl-C seem slow. */
+const FLOOD = 128 * 1024;
 
 export function draw({ type, leave }: Hands) {
   const place = document.createElement("div");
@@ -37,20 +46,24 @@ export function draw({ type, leave }: Hands) {
   const styles = mirror(place);
   let webgl: WebglAddon | null = null;
   let isQuiet = false;
+  let waiting = 0;
   terminal.onData((text) => {
-    if (!isQuiet) type(text);
+    // Someone can type while old text is drawn, and that has to arrive.
+    if (!(isQuiet && isAnswer(text))) type(text);
   });
+  for (const colour of COLOURS)
+    terminal.parser.registerOscHandler(colour, (words) => words.split(";").includes("?"));
+  // Then the next Ctrl-C is for the program again.
+  place.addEventListener("copy", () => terminal.clearSelection());
   terminal.attachCustomKeyEventHandler((event) => {
     if (event.key === "F6") {
       if (event.type === "keydown") leave();
       event.preventDefault();
       return false;
     }
-    const isPlain = event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey;
-    // As in other terminals on Windows and Linux: with something chosen, this copies it. The
-    // browser does both of them itself when the terminal leaves the key alone.
-    if (isPlain && event.code === "KeyC" && terminal.hasSelection()) return false;
-    return !(isPlain && event.code === "KeyV");
+    // The browser does both of them itself when the terminal leaves the key alone.
+    const hand = handOf(event, IS_MAC);
+    return !(hand === "paste" || (hand === "copy" && terminal.hasSelection()));
   });
   return {
     place,
@@ -79,18 +92,24 @@ export function draw({ type, leave }: Hands) {
       fit.fit();
       return { columns: Math.min(terminal.cols, 1000), rows: Math.min(terminal.rows, 1000) };
     },
-    /** Ends when it is drawn, so that a flood waits. Programs ask the terminal things, such as
-     * where the cursor is. What was asked before this page was there was answered then, so
-     * `isPast` keeps the answers back. The shell would take them for something typed. */
+    /** Ends at once, or in a flood when this is drawn. Programs ask the terminal things, such as
+     * where the cursor is. What `isPast` was answered then, or it is too late for it, so the
+     * answers are kept back. The shell would take them for something typed. */
     write(bytes: Uint8Array, isStart: boolean, isPast: boolean): Promise<void> {
-      if (isStart) terminal.reset();
-      isQuiet = isPast;
-      return new Promise((done) =>
+      // Others may still wait to be drawn, so this has its turn after them.
+      terminal.write("", () => {
+        if (isStart) terminal.reset();
+        isQuiet = isPast;
+      });
+      waiting += bytes.length;
+      return new Promise((done) => {
         terminal.write(bytes, () => {
+          waiting -= bytes.length;
           isQuiet = false;
           done();
-        }),
-      );
+        });
+        if (waiting < FLOOD) done();
+      });
     },
     /** Something from the board and not from the shell. */
     say(words: string) {

@@ -29,7 +29,7 @@ use super::parts;
 use super::places::Place;
 use super::session::{Began, Moment, Order, Session};
 use super::tabs::Tabs;
-use super::terminal::{Heard as Said, Place as Spot, Size};
+use super::terminal::{Heard as Said, NewSize, Place as Spot, Size};
 
 /// The longest question, in bytes. All of them are short.
 const LONGEST: usize = 64 * 1024;
@@ -383,21 +383,24 @@ async fn light(here: Here, given: Result<Json<Light>, JsonRejection>) -> Answer 
 async fn open_terminal(here: Here, given: Result<Json<Size>, JsonRejection>) -> Answer {
     let size = body(given)?;
     let open = move |session: &Arc<Session>| session.terminal.open(size);
-    Ok(Json(json!({ "is_new": here.work(open).await? })))
+    let (shell, is_new) = here.work(open).await?;
+    Ok(Json(json!({ "shell": shell, "is_new": is_new })))
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Keys {
+    shell: u32,
     text: String,
 }
 
 async fn type_in_terminal(here: Here, given: Result<Json<Keys>, JsonRejection>) -> Answer {
-    here.session.terminal.type_in(&body(given)?.text)?;
+    let Keys { shell, text } = body(given)?;
+    here.session.terminal.type_in(shell, &text)?;
     Ok(Json(json!({ "typed": true })))
 }
 
-async fn resize_terminal(here: Here, given: Result<Json<Size>, JsonRejection>) -> Answer {
+async fn resize_terminal(here: Here, given: Result<Json<NewSize>, JsonRejection>) -> Answer {
     here.session.terminal.resize(body(given)?)?;
     Ok(Json(json!({ "resized": true })))
 }
@@ -408,47 +411,36 @@ struct Since {
     from: Option<u64>,
 }
 
-/// What the shell says, from where the page is, each time with the place after it. A page that is slow misses what is not kept any more, and then
-/// starts again.
+/// What the shell says, from where the page is, each time with the place after it. A page that
+/// is slow misses what is not kept any more, and then starts again.
 async fn terminal(
     here: Here,
     given: Result<Query<Since>, QueryRejection>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, No> {
     let Since { shell, from } = query(given)?;
     let place = shell.zip(from).map(|(shell, from)| Spot { shell, from });
-    let terminal = Arc::clone(&here.session.terminal);
-    let listens = terminal.listen()?;
-    let start = (terminal, listens, place, false);
-    let events = stream::unfold(
-        start,
-        |(terminal, mut listens, place, knows_end)| async move {
-            loop {
-                // From here on, more of it is noticed.
-                listens.borrow_and_update();
-                let Some(said) = terminal.after(place, knows_end) else {
-                    listens.changed().await.ok()?;
-                    continue;
-                };
-                let Said {
-                    place,
-                    bytes,
-                    is_start,
-                    is_over,
-                } = said;
-                // Each byte as one character, because a piece can end inside of a letter.
-                let text: String = bytes.into_iter().map(char::from).collect();
-                let data = json!({
-                    "shell": place.shell,
-                    "from": place.from,
-                    "text": text,
-                    "is_start": is_start,
-                    "is_over": is_over,
-                });
-                let event = Event::default().event("said").data(data.to_string());
-                return Some((Ok(event), (terminal, listens, Some(place), is_over)));
-            }
-        },
-    );
+    let page = here.session.terminal.listen(place)?;
+    let events = stream::unfold(page, |mut page| async move {
+        let Said {
+            place,
+            bytes,
+            is_start,
+            is_past,
+            is_over,
+        } = page.next().await?;
+        // Each byte as one character, because a piece can end inside of a letter.
+        let text: String = bytes.into_iter().map(char::from).collect();
+        let data = json!({
+            "shell": place.shell,
+            "from": place.from,
+            "text": text,
+            "is_start": is_start,
+            "is_past": is_past,
+            "is_over": is_over,
+        });
+        let event = Event::default().event("said").data(data.to_string());
+        Some((Ok(event), page))
+    });
     Ok(Sse::new(events).keep_alive(KeepAlive::default()))
 }
 

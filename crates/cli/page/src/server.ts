@@ -67,7 +67,7 @@ export type Server = {
   /** An address that shows a page once, in a frame without any rights. */
   openPage(step: string, result: string, signal: AbortSignal): Promise<string>;
   /** Starts the shell of the project, or goes on with the one that is there. */
-  openShell(size: Size): Promise<{ is_new: boolean }>;
+  openShell(size: Size): Promise<{ shell: number }>;
   /** What the shell says from there on, until the signal. */
   hearShell(from: Spot | null, signal: AbortSignal): AsyncGenerator<Said>;
 };
