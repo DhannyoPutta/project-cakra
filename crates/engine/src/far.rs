@@ -10,8 +10,8 @@ use crate::project::is_on_another_computer;
 /// The end of a sentence about such a link.
 pub(crate) const LINK: &str = "is a link to another computer, which is not supported";
 
-/// As many links in a row as Linux follows.
-const MOST_LINKS: usize = 40;
+/// As many links in a row as Windows follows. Nobody knows where more of them lead.
+const MOST_LINKS: usize = 63;
 
 /// Whether `path` leads to another computer by a link in it. `folder` is the user's own, so
 /// that part is not looked at. Other systems than Windows have no such links.
@@ -23,6 +23,18 @@ pub(crate) fn is_link(folder: &Path, path: &Path) -> bool {
         })
         .is_none()
     }
+}
+
+/// Every link to another computer right in this folder of ours. It comes with a project, so a
+/// stranger can have put them there.
+pub(crate) fn links_in(folder: &Path) -> Vec<PathBuf> {
+    if !cfg!(windows) || fs::symlink_metadata(folder).is_ok_and(|found| found.is_symlink()) {
+        return Vec::new();
+    }
+    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+    let links = entries.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_symlink()));
+    let links = links.map(|entry| entry.path());
+    links.filter(|link| is_link(folder, link)).collect()
 }
 
 /// Where this leads, or nothing if it is another computer. Reads each link before anything
@@ -44,10 +56,8 @@ fn follow(
             // A complete path replaces the one before.
             part => real.push(part),
         }
-        if *links > 0
-            && let Some(to) = read(&real)
-        {
-            *links -= 1;
+        if let Some(to) = read(&real) {
+            *links = links.checked_sub(1)?;
             if is_far(&to) {
                 return None;
             }
@@ -58,13 +68,17 @@ fn follow(
     Some(real)
 }
 
-/// Windows writes complete paths of its own disks also as `\\?\C:\x` or `\\?\Volume{ID}\x`,
-/// and those of others as `\\?\UNC\server\share`.
+/// Windows writes complete paths of its own disks also as `\\?\C:\x` or `\\?\Volume{ID}\x`.
+/// Everything else that begins like that can lead away, such as `\\?\UNC\server\share`.
 fn is_far(target: &Path) -> bool {
     let target = target.to_string_lossy().replace('\\', "/");
     let own = ["//?/", "//./", "/??/"];
     match own.iter().find_map(|start| target.strip_prefix(start)) {
-        Some(rest) => rest.to_ascii_uppercase().starts_with("UNC/"),
+        Some(rest) => {
+            let is_disk =
+                rest.starts_with(|c: char| c.is_ascii_alphabetic()) && rest[1..].starts_with(':');
+            !is_disk && !rest.to_ascii_lowercase().starts_with("volume{")
+        }
         None => is_on_another_computer(&target),
     }
 }
@@ -80,10 +94,12 @@ mod tests {
             ("/p/slashes", "//server/share"),
             ("/p/long", "\\\\?\\UNC\\server\\share"),
             ("/p/kernel", "\\??\\UNC\\server\\share"),
+            ("/p/device", "\\\\?\\GLOBALROOT\\Device\\Mup\\server\\share"),
             ("/p/two", "far"),
             ("/p/up", "sub/../two"),
             ("/p/here", "data/x.csv"),
             ("/p/disk", "\\\\?\\C:\\data"),
+            ("/p/volume", "\\\\?\\Volume{1-2}\\data"),
             ("/p/round", "round"),
             ("/q/other", "/p/far"),
         ];
@@ -104,6 +120,8 @@ mod tests {
             "slashes/x",
             "long",
             "kernel",
+            "device",
+            "round",
             "two",
             "up/x",
             "../q/other",
@@ -111,7 +129,7 @@ mod tests {
         ] {
             assert!(is_link(path), "{path}");
         }
-        for path in ["here", "disk", "round", "nothing", "./data", "../q/x"] {
+        for path in ["here", "disk", "volume", "nothing", "./data", "../q/x"] {
             assert!(!is_link(path), "{path}");
         }
     }

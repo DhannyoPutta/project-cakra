@@ -398,8 +398,7 @@ impl Store {
     pub fn packages(&self, id: &str) -> io::Result<PathBuf> {
         let folder = std::path::absolute(self.root.join("python"))?;
         create_private(&self.root)?;
-        fs::create_dir_all(&folder)?;
-        refuse_link(&folder)?;
+        make_folder(&folder)?;
         let packages = folder.join(id);
         for path in [&packages, &packages.with_extension("lock")] {
             if_exists(refuse_link(path))?;
@@ -417,9 +416,7 @@ impl Store {
         }
         let folder = self.own.join("python");
         refuse_link(&self.own)?;
-        if if_exists(refuse_link(&folder))?.is_none() {
-            fs::create_dir_all(&folder)?;
-        }
+        make_folder(&folder)?;
         match File::create_new(folder.join(id)) {
             Err(error) if error.kind() != io::ErrorKind::AlreadyExists => Err(error),
             _ => Ok(()),
@@ -460,8 +457,7 @@ impl Store {
         self.prepare()?;
         let path = self.root.join(name);
         if let Some(around) = path.parent() {
-            fs::create_dir_all(around)?;
-            refuse_link(around)?;
+            make_folder(around)?;
         }
         for number in 1.. {
             let path = match number {
@@ -648,9 +644,7 @@ impl Store {
     fn prepare(&self) -> io::Result<()> {
         create_private(&self.root)?;
         for folder in ["drafts", "keys", "logs", "looks", "results"] {
-            let folder = self.root.join(folder);
-            fs::create_dir_all(&folder)?;
-            refuse_link(&folder)?;
+            make_folder(&self.root.join(folder))?;
         }
         if self.own != self.root {
             for folder in ["", "keys", "logs"] {
@@ -804,6 +798,7 @@ fn key_path(place: &Path, key: &Key) -> PathBuf {
 /// Results can come from files that only this user may read, so nobody else may
 /// look inside. On Windows the folder follows the rules of the project folder.
 pub(crate) fn create_private(folder: &Path) -> io::Result<()> {
+    if_exists(refuse_link(folder))?;
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
@@ -856,6 +851,15 @@ pub(crate) fn refuse_link(folder: &Path) -> io::Result<()> {
             "{} is a link to another place. Delete it, and a real folder is made instead",
             folder.display()
         )));
+    }
+    Ok(())
+}
+
+/// Makes one of our folders, if it is not there. Looks for a link first, because making it
+/// would already ask what is behind the link.
+fn make_folder(folder: &Path) -> io::Result<()> {
+    if if_exists(refuse_link(folder))?.is_none() {
+        fs::create_dir_all(folder)?;
     }
     Ok(())
 }

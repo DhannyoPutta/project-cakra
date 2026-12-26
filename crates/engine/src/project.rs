@@ -14,7 +14,7 @@ use crate::graph;
 use crate::manifest::{self, FILE};
 use crate::merge::{self, Merged, Repeats};
 use crate::problem::{Problem, line_at};
-use crate::python::{LOCK_FILE, PROJECT_FILE, same_group};
+use crate::python::{FOR_PYTHON, LOCK_FILE, PROJECT_FILE, same_group};
 use crate::recipe;
 use crate::remote;
 use crate::scout::Scout;
@@ -530,15 +530,24 @@ fn named_by(node: &Node) -> Vec<String> {
     named
 }
 
-/// Each file that is a link to another computer. The folder with our results counts too.
+/// Each file that is a link to another computer. The folder with our results counts too, and
+/// what we would read in there without a question.
 fn far_links(
     folder: &Path,
     data_folder: &Path,
     nodes: &[Node],
     replaced: &Replaced,
 ) -> Vec<Problem> {
-    let own = [PROJECT_FILE, LOCK_FILE, ROOT];
-    let own = own.map(|name| (folder, None, name.to_owned()));
+    let own = FOR_PYTHON.iter().chain([&ROOT]);
+    let own = own.map(|name| (folder, None, (*name).to_owned()));
+    let root = data_folder.join(ROOT);
+    let ours = ["", "keys", "looks"].map(|name| root.join(name));
+    let ours = ours.iter().flat_map(|place| far::links_in(place));
+    let ours = ours.map(|link| {
+        let name = link.strip_prefix(data_folder).unwrap_or(&link);
+        let name = name.display().to_string().replace('\\', "/");
+        Problem::new(FILE, None, format!("`{name}` {}", far::LINK))
+    });
     // What the user names with `--in` is not the project's.
     let nodes = nodes
         .iter()
@@ -552,11 +561,16 @@ fn far_links(
             .into_iter()
             .map(move |path| (folder, Some(node.line), path))
     });
-    own.into_iter()
+    let mut problems: Vec<Problem> = own
         .chain(named)
         .filter(|(folder, _, path)| far::is_link(folder, Path::new(path)))
         .map(|(_, line, path)| Problem::new(FILE, line, format!("`{path}` {}", far::LINK)))
-        .collect()
+        .collect();
+    // Only then can anyone look into the folder.
+    if problems.is_empty() {
+        problems.extend(ours);
+    }
+    problems
 }
 
 /// What the project file says about one data node. Works even if the data is

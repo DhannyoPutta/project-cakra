@@ -1580,13 +1580,23 @@ fn a_link_to_another_computer_is_refused_and_not_followed() {
         return;
     }
     load_folder(folder.path()).expect("other files do not count");
-    for (name, is_folder) in [("d.csv", false), ("a.sql", false), (".cakrawala", true)] {
+    for (name, is_folder) in [
+        ("d.csv", false),
+        ("a.sql", false),
+        ("uv.toml", false),
+        (".cakrawala", true),
+        (".cakrawala/keys", true),
+        (".cakrawala/keys/x.json", false),
+    ] {
         let folder = make();
+        if let Some((around, _)) = name.rsplit_once('/') {
+            fs::create_dir_all(folder.path().join(around)).expect("create");
+        }
         let place = folder.path().join(name);
         let _ = fs::remove_file(&place);
         match is_folder {
             true => symlink_dir(far, &place),
-            false => symlink_file(format!("{far}\\{name}"), &place),
+            false => symlink_file(format!("{far}\\x"), &place),
         }
         .expect("link");
         let clock = std::time::Instant::now();
