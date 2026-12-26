@@ -42,6 +42,27 @@ const stands = (browser: Browser, card: string, how: string) =>
     `${card}: ${how}`,
   );
 
+const CHOICE = `[project]
+name = "asking"
+format = 1
+
+[nodes.ask]
+code = "ask.sql"
+gives = "choice"
+
+[nodes.one]
+code = "one.sql"
+after = ["ask.yes"]
+
+[nodes.two]
+code = "two.sql"
+after = ["ask.no"]
+
+[nodes.pick]
+code = "pick.sql"
+inputs = { t = ["one", "two"] }
+`;
+
 for (const { name, start } of browsers) {
   let browser: Browser;
   before(async () => {
@@ -280,8 +301,9 @@ gives = "svg"
       } finally {
         stop();
       }
-      await stands(browser, "slow", "was stopped");
+      // It can stop so early that nothing had started.
       await until(browser, `${button("Run 2 steps")}`);
+      await until(browser, `!document.querySelector('[data-card="slow"]').textContent.includes("may be")`);
 
       // A mistake in SQL stands on its card, and all of it in the panel.
       served.change("quick.sql", () => "select nn from range(3)\n");
@@ -290,6 +312,19 @@ gives = "svg"
       await click(browser, `[data-card="quick"]`);
       await until(browser, body("quick.sql:1"));
       assert.equal(await browser.js(`document.querySelector('[data-card="quick"]').dataset.failed`), "true");
+
+      // It is there too if the step has a result, because only the other way is wrong.
+      served.change("ask.sql", () => "select true as yes\n");
+      served.change("one.sql", () => "select 1 as n\n");
+      served.change("two.sql", () => "select 2 as m\n");
+      served.change("pick.sql", () => "select n from t\n");
+      served.change("cakrawala.toml", () => CHOICE);
+      await until(browser, `document.querySelector('[data-card="pick"]')`);
+      await click(browser, `[data-card="pick"]`);
+      served.runInTerminal();
+      await stands(browser, "pick", "no column called n");
+      await until(browser, `document.querySelector(".body table")`);
+      assert(await browser.js(body("pick.sql:1")));
     } finally {
       served.close();
     }

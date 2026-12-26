@@ -10,14 +10,18 @@ type Props = { step: Seen; result: Result };
 
 export function Results({ step, runThis }: { step: Seen; runThis: RunThis }) {
   const there = step.results.filter(({ is_there }) => is_there);
-  if (there.length > 0) return <All step={step} results={there} />;
+  const mistake = step.mistake && <pre className="tone-extreme">{step.mistake.message}</pre>;
+  if (there.length > 0) {
+    // Only one of several ways can be wrong.
+    return <>{mistake}<All step={step} results={there} /></>;
+  }
   const old = step.results.filter(({ is_old }) => is_old);
   const { is } = step.standing;
   // What goes on now matters more than how old the result is.
   const isQuiet = step.mistake === null && (is === "would_run" || is === "may_run");
   return (
     <>
-      {step.mistake && <pre className="tone-extreme">{step.mistake.message}</pre>}
+      {mistake}
       {!step.mistake && !(isQuiet && step.old) && <Note>{whyNothing(step)}</Note>}
       {step.old && (
         <p className="soft">

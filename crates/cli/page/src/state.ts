@@ -143,10 +143,22 @@ export function withElsewhere(state: State): State {
     const inner = is.get(name) === "inside" ? sourcesOf(state, name) : [];
     return inner.some(isMissing) || !DONE.has(is.get(name)!);
   };
+  // Of several that can give the same input, those that were left out give nothing.
+  const lacksOne = (name: string): boolean => {
+    const wires = (state.wires ?? []).filter(({ to }) => to === name);
+    const isGiven = (input: string) => {
+      const from = wires.filter((wire) => wire.input === input).map(({ from }) => from);
+      const left = from.filter((source) => is.get(source) !== "skipped");
+      return left.length > 0 && !left.some(isMissing);
+    };
+    return wires.some(({ from, input }) => (input === null ? isMissing(from) : !isGiven(input)));
+  };
+  // What failed is tried again.
+  const canRun = (step: Step) => step.standing.is === "would_run" || step.standing.is === "failed";
   return {
     ...state,
     steps: state.steps.map((step) =>
-      step.standing.is === "would_run" && !sourcesOf(state, step.name).some(isMissing)
+      canRun(step) && !lacksOne(step.name)
         ? { ...step, standing: { is: "elsewhere", word: "may be running", more: "" } }
         : step,
     ),

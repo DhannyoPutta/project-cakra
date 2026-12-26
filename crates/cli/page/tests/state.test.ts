@@ -216,6 +216,17 @@ test("while another program runs, only what can run now may be running", () => {
   // SQL inside another step never has a result that one could wait for.
   all("inside", "daily");
   assert.deepEqual(running(), ["forecast"]);
+  // It tries again what failed before.
+  all("failed", "forecast");
+  assert.deepEqual(running(), ["forecast"]);
+  // Of two that can give an input, one is enough if the other was left out.
+  all("up_to_date", "forecast", "chart");
+  state.wires!.push({ from: "chart", to: "shopping", input: "forecast", result: "output", answer: null });
+  assert.deepEqual(running(), ["shopping"]);
+  all("skipped", "chart");
+  assert.deepEqual(running(), ["shopping"]);
+  all("would_run", "chart");
+  assert.deepEqual(running(), ["chart"]);
   assert.deepEqual(runAllWords(state), { words: "Running", isOff: true });
   assert.equal(withElsewhere({ ...state, is_running_elsewhere: false }).steps, state.steps);
 });

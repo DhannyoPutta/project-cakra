@@ -1,1 +1,1 @@
-script-src 'sha256-7T7H6JBTta6jZ2E9SPj0R6c7ty1I+QCQr21XScOZvzc='; style-src 'sha256-+jXw0xeo+rW0mRELFd5HyZhwNxtLO3BsRdGbZEshgqM='
+script-src 'sha256-wmKmz1x2LWIWQqzcx/9ikXCr5dRbxOWT3YJqyDYV9G0='; style-src 'sha256-+jXw0xeo+rW0mRELFd5HyZhwNxtLO3BsRdGbZEshgqM='
