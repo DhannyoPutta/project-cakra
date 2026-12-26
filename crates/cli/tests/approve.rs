@@ -77,6 +77,64 @@ fn it_lists_what_each_step_may_do() {
     assert!(!shown.contains("weather"), "{shown}");
 }
 
+const ITS_OWN: &str = "Its own files: ";
+const COUNTS: &str = "A yes counts from now on, also when this code changes.\n";
+
+/// What the question says about the steps has to be true of each of them.
+#[test]
+fn it_explains_only_what_is_in_the_question() {
+    let nodes = |plain: &str, free: &str| {
+        format!(
+            "[nodes.plain]\ncode = \"plain.py\"\ngives = \"txt\"\n{plain}\n\
+             [nodes.free]\ncode = \"free.py\"\ngives = \"txt\"\n{free}\n"
+        )
+    };
+    let project = |nodes: &str| format!("[project]\nname = \"demo\"\nformat = 1\n{nodes}");
+    let code = "def run():\n    return 'ok'\n";
+    let packages = "[project]\nname = \"demo\"\nversion = \"0\"\nrequires-python = \">=3.10\"\n";
+    let demo = Demo::new(
+        &nodes("", "allow = [\"network\"]"),
+        &[
+            ("plain.py", code),
+            ("free.py", code),
+            (".env", "x"),
+            ("a.sql", "FROM t"),
+            ("pyproject.toml", packages),
+            ("uv.lock", "version = 1\nrequires-python = \">=3.10\"\n"),
+        ],
+    );
+    let (shown, _) = screen(&demo, &["approve"], "n\n");
+    contains(&shown, ITS_OWN);
+    contains(&shown, COUNTS);
+
+    // Every step here sees more than its own files.
+    let more = nodes("uses = [\".env\"]", "allow = [\"everything\"]");
+    demo.write("cakrawala.toml", &project(&more));
+    let (shown, _) = screen(&demo, &["approve"], "y\n");
+    assert!(!shown.contains(ITS_OWN), "{shown}");
+    contains(&shown, COUNTS);
+    // And the yes really counts for other code.
+    demo.write("plain.py", "def run():\n    return 'other'\n");
+    demo.write("free.py", "def run():\n    return 'other'\n");
+    asks_nothing(&demo, &["approve"]);
+
+    // Only the file is new, so there is no code that the sentence could mean.
+    let outside = tempfile::tempdir().expect("folder");
+    let file = outside.path().join("t.csv");
+    fs::write(&file, "a\n1\n").expect("write");
+    let data = format!(
+        "[nodes.t]\ndata = \"{}\"\n[nodes.a]\ncode = \"a.sql\"\ninputs = [\"t\"]\n",
+        file.display()
+    );
+    demo.write("cakrawala.toml", &project(&(more + &data)));
+    let (shown, _) = screen(&demo, &["run"], "n\n");
+    assert!(!shown.contains("plain.py"), "{shown}");
+    contains(&shown, "You are asked again if it wants something new.");
+    for line in [ITS_OWN, "A yes counts"] {
+        assert!(!shown.contains(line), "{shown}");
+    }
+}
+
 /// An uploader and the query before it. The branch is `faster`.
 fn uploader() -> (Demo, Branch) {
     let step = script(
