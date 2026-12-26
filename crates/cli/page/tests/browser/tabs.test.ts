@@ -122,6 +122,30 @@ for (const { name, start } of browsers) {
     }
   });
 
+  test(`${name}: after a question in any tab, the keyboard is in the panel of that tab`, async () => {
+    const served = await serveProject("SMALL");
+    if (!served.openAlso) return;
+    try {
+      await open(served.address);
+      await click(browser, `[data-card="numbered"]`);
+      await served.openAlso("other", {
+        "cakrawala.toml": `[project]\nname = "Other"\nformat = 1\n\n[nodes.first]\nrun = ["bash", "first.sh"]\ngives = "txt"\n`,
+        "first.sh": "echo first\n",
+      });
+      await until(browser, `${on} === "Other" && ${shown(`[data-card="first"]`)}`);
+      await click(browser, `.project:not([hidden]) [data-card="first"]`);
+      const runs = `[...document.querySelectorAll(".project:not([hidden]) .step button")].find((button) => button.textContent === "Run first")`;
+      await until(browser, runs);
+      await browser.js(`(${runs}.focus(), ${runs}.click(), 1)`);
+      await until(browser, shown(".ask pre"));
+      await browser.key("Escape");
+      await until(browser, `${shown(".ask")} === null`);
+      assert.equal(await browser.js(`document.activeElement === ${shown(".step .body")}`), true);
+    } finally {
+      served.close();
+    }
+  });
+
   test(`${name}: many projects at once still get their answers`, async () => {
     const served = await serveProject("SMALL");
     if (!served.openAlso) return;

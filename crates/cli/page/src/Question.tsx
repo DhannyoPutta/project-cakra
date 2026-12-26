@@ -13,11 +13,13 @@ export function Question({ open, runs }: { open: Open; runs: Runs }) {
     // If the focus was in the panel, that is gone by now, and the focus is on nothing.
     const before = isOnNothing() ? null : document.activeElement;
     place.current!.focus();
+    // The other tabs are in the page too.
+    const project = place.current!.closest<HTMLElement>(".project")!;
     return () => {
       // Back to where one was, unless one went somewhere else.
-      if (!isOnNothing()) return;
+      if (!isOnNothing() || project.hidden) return;
       // A hidden panel has only its row.
-      const panel = document.querySelector(".step .body") ?? document.querySelector(".dock .hide");
+      const panel = project.querySelector(".step .body") ?? project.querySelector(".dock .hide");
       const next = before?.isConnected ? before : panel;
       if (next instanceof HTMLElement) next.focus();
     };
