@@ -17,6 +17,7 @@ use super::value::{
 use super::{About, Cause, Heavy, MOST_SHOWN, Own, Place, Takes, Told, Untold, Why};
 use crate::command::Type;
 use crate::complexity::{Growth, Kind};
+use crate::similar::similar;
 
 /// So many bytes of a file are as much work as one piece of code.
 const BYTES: usize = 16;
@@ -194,10 +195,7 @@ impl Reader<'_> {
         }
         let scope = self.file(&self.about.path, &self.about.code)?;
         let Some(run) = scope.find("run") else {
-            return Err(Box::new(Untold {
-                why: Why::NoRun,
-                place: None,
-            }));
+            return self.stop(Why::NoRun);
         };
         self.charges.clear();
         let given = self.arguments(&run)?;
@@ -286,21 +284,16 @@ impl Reader<'_> {
     fn arguments(&mut self, run: &Value) -> Res<Given> {
         let mut given = Given::default();
         let Value::Function(closure) = run else {
-            return self.stop(Why::NoRun);
+            // It can be anything that can be called.
+            return self.stop(Why::Holds("run".to_owned()));
         };
         let mut asked = closure.clone();
         while let Some(real) = asked.wraps.clone() {
             asked = real;
         }
+        self.agrees(&asked)?;
         let scope = asked.scope.clone();
         let about = self.about;
-        let has = |input: &str| {
-            let mut parameters = asked.code.parameters.iter();
-            parameters.any(|parameter| parameter.name == input)
-        };
-        if !about.inputs.iter().all(|(input, _)| has(input)) {
-            return self.stop(Why::NoRun);
-        }
         for parameter in &asked.code.parameters {
             let name = &parameter.name[..];
             let input = about.inputs.iter().position(|(input, _)| input == name);
@@ -319,11 +312,39 @@ impl Reader<'_> {
             } else if parameter.default.is_some() {
                 continue;
             } else {
-                return self.stop(Why::NoRun);
+                return self.stop(Why::Takes(name.to_owned(), None));
             };
             given.named.push((Rc::from(name), value));
         }
         Ok(given)
+    }
+
+    /// Whether `run` takes all inputs, and nothing that the step does not get. If not,
+    /// `step.py` stops for the same reason. It also refuses a setting that `run` does not
+    /// take, which nobody says here.
+    fn agrees(&self, run: &Closure) -> Res<()> {
+        let about = self.about;
+        let parameters = &run.code.parameters;
+        let stop = |why, line| {
+            let place = Some(self.place((run.file, line)));
+            Err(Box::new(Untold { why, place }))
+        };
+        let inputs = about.inputs.iter().map(|(input, _)| input);
+        let given = inputs.chain(about.settings.keys());
+        let given: Vec<&String> = given.chain(about.gives.keys()).collect();
+        for one in parameters {
+            if one.default.is_none() && !given.contains(&&one.name) {
+                let is_left = |name: &&&String| parameters.iter().all(|one| one.name != ***name);
+                let left = given.iter().filter(is_left).map(|name| &name[..]);
+                let meant = similar(&one.name, left).map(str::to_owned);
+                return stop(Why::Takes(one.name.clone(), meant), one.line);
+            }
+        }
+        let takes = |input: &str| parameters.iter().any(|one| one.name == input);
+        match about.inputs.iter().find(|(input, _)| !takes(input)) {
+            Some((input, _)) => stop(Why::Leaves(input.clone()), run.code.line),
+            None => Ok(()),
+        }
     }
 
     /// The whole name of the type of a parameter, such as `polars.LazyFrame`.

@@ -91,6 +91,35 @@ fn python_that_cannot_be_read_is_a_note_below_the_list() {
     assert_eq!(check(demo.folder.path()).1, "");
 }
 
+#[test]
+fn a_function_run_that_does_not_fit_is_a_note_too() {
+    for (code, note) in [
+        (
+            "def run(dayly):\n    return dayly\n",
+            "`run` takes `dayly`, which this step does not get. Did you mean `daily`?\n\
+             \x20           nodes/forecast.py:1  def run(dayly):",
+        ),
+        (
+            "def run(sales):\n    return sales\n",
+            "`run` takes `sales`, which this step does not get.\n\
+             \x20           nodes/forecast.py:1  def run(sales):",
+        ),
+        (
+            "\ndef run():\n    return 1\n",
+            "`run` does not take `daily`, which this step gives it.\n\
+             \x20           nodes/forecast.py:2  def run():",
+        ),
+        (
+            "def main(daily):\n    return daily\n",
+            "It needs a function called `run`.\n            nodes/forecast.py",
+        ),
+    ] {
+        let demo = forecast(code);
+        let (_, warned) = check(demo.folder.path());
+        assert_eq!(warned, format!("\n! forecast  {note}\n"));
+    }
+}
+
 /// Whoever made the project wrote the line, and one letter of the reason.
 #[test]
 fn a_note_brings_nothing_harmful_to_the_terminal() {

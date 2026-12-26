@@ -11,6 +11,7 @@ use std::thread;
 
 use crate::command::{Setting, Type};
 use crate::complexity::{Amount, Growth, Kind, Part};
+use crate::similar::did_you_mean;
 
 mod arguments;
 mod arrays;
@@ -73,8 +74,13 @@ pub enum Why {
     Made,
     /// It changes what a package does.
     Patched,
-    /// There is no function `run`, or it does not take what the step gives it.
+    /// There is no function `run`.
     NoRun,
+    /// `run` has a parameter with the first name, which the step does not get. The second
+    /// is what was probably meant.
+    Takes(String, Option<String>),
+    /// No parameter of `run` takes the input with that name.
+    Leaves(String),
     /// With the reason of the parser.
     NotPython(String),
     NotText,
@@ -87,7 +93,16 @@ pub enum Why {
 impl Why {
     /// Whether the step cannot work like this, as far as anybody can see from here.
     pub fn is_mistake(&self) -> bool {
-        matches!(self, Self::NotPython(_))
+        let is_about_run = matches!(self, Self::NoRun | Self::Takes(..) | Self::Leaves(_));
+        is_about_run || matches!(self, Self::NotPython(_))
+    }
+
+    /// Such as "Did you mean `daily`?"
+    pub fn suggestion(&self) -> Option<String> {
+        match self {
+            Self::Takes(_, meant) => meant.as_deref().map(did_you_mean),
+            _ => None,
+        }
     }
 }
 

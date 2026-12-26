@@ -546,14 +546,23 @@ fn what_python_code_says_is_a_guess_for_an_agent_too() {
     client.leave();
 
     // It reads the line in the file, if it may see that.
-    demo.write("nodes/model.py", "def run(trips)\n    return trips\n");
-    let mut client = Client::start(&demo, NEWEST);
-    let model = client.done("look", json!({"step": "model"}));
-    assert_eq!(
-        model["why"],
-        "This does not look like valid Python: expected `:`, found newline (nodes/model.py:1)"
-    );
-    client.leave();
+    for (code, why) in [
+        (
+            "def run(trips)\n    return trips\n",
+            "This does not look like valid Python: expected `:`, found newline (nodes/model.py:1)",
+        ),
+        (
+            "def run(trip):\n    return trip\n",
+            "`run` takes `trip`, which this step does not get. Did you mean `trips`? (nodes/model.py:1)",
+        ),
+        ("", "It needs a function called `run`. (nodes/model.py)"),
+    ] {
+        demo.write("nodes/model.py", code);
+        let mut client = Client::start(&demo, NEWEST);
+        let model = client.done("look", json!({"step": "model"}));
+        assert_eq!(model["why"], why);
+        client.leave();
+    }
 }
 
 /// Otherwise `uv` would ask servers for them that nobody agreed to.

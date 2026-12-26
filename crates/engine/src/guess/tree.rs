@@ -102,6 +102,7 @@ pub(super) struct Function {
 
 pub(super) struct Parameter {
     pub name: String,
+    pub line: usize,
     pub kind: Option<Expr>,
     pub default: Option<Expr>,
 }
@@ -619,6 +620,7 @@ impl Lines {
     fn function(&self, parameters: &ast::Parameters, body: Body) -> Function {
         let one = |one: &ast::ParameterWithDefault| Parameter {
             name: one.parameter.name.to_string(),
+            line: self.line(one),
             kind: self.maybe(one.parameter.annotation.as_deref()),
             default: self.maybe(one.default.as_deref()),
         };

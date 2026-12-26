@@ -24,7 +24,8 @@ fn name(name: &str) -> String {
     }
 }
 
-/// Such as "We do not know how much fit does", without a full stop.
+/// Such as "We do not know how much fit does", without a full stop. Only a mistake is a
+/// whole sentence.
 pub fn why(untold: &Untold) -> String {
     match &untold.why {
         Why::Call(called) => format!("We do not know how much {} does", name(called)),
@@ -40,7 +41,15 @@ pub fn why(untold: &Untold) -> String {
         Why::Decorator(it) => format!("We do not know what the decorator {} does", name(it)),
         Why::Made => "It makes new code while it runs".to_owned(),
         Why::Patched => "It changes how something else works".to_owned(),
-        Why::NoRun => "It has no function run that takes what the step gives it".to_owned(),
+        Why::NoRun => "It needs a function called `run`.".to_owned(),
+        Why::Takes(it, _) => {
+            let it = name(it);
+            format!("`run` takes `{it}`, which this step does not get.")
+        }
+        Why::Leaves(it) => {
+            let it = name(it);
+            format!("`run` does not take `{it}`, which this step gives it.")
+        }
         Why::NotPython(reason) => {
             let reason = visible(reason);
             format!("This does not look like valid Python: {reason}")
@@ -70,7 +79,10 @@ pub fn cause(heavy: &Heavy) -> String {
 /// Why the code of a step does not tell, in one sentence and without the lines themselves,
 /// as in `in_one_line`.
 pub fn untold(untold: &Untold) -> String {
-    let what = why(untold);
+    let mut what = why(untold);
+    if let Some(suggestion) = untold.why.suggestion() {
+        what = format!("{what} {}", visible(&suggestion));
+    }
     match (untold.why.is_mistake(), &untold.place) {
         (true, Some(place)) => format!("{what} ({})", at(place)),
         (true, None) => what,
@@ -109,7 +121,8 @@ pub fn lines(places: &[Place]) -> Vec<(String, String)> {
         let at = at(place);
         let more = (place.indent - first).min(DEEPEST);
         let space = " ".repeat(widest - at.chars().count() + 2 + more);
-        (at, format!("{space}{}", visible(&place.code)))
+        let code = format!("{space}{}", visible(&place.code));
+        (at, code.trim_end().to_owned())
     };
     places.iter().map(line).collect()
 }

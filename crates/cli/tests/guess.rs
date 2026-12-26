@@ -129,6 +129,17 @@ fn a_file_with_a_mistake_says_what_is_wrong() {
 }
 
 #[test]
+fn a_parameter_with_the_wrong_name_says_which_one_was_meant() {
+    let code = "def run(review):\n    return review\n";
+    let text = preflight(&demo(10, &[("bad", code)]), true);
+    let why = "
+  ? bad  `run` takes `review`, which this step does not get. Did you mean `reviews`?
+         nodes/bad.py:1  def run(review):
+";
+    assert!(text.contains(why), "{text}");
+}
+
+#[test]
 fn every_kind_of_step_says_what_runs_it() {
     let demo = demo(10, &[("alike", PAIRS)]);
     let mut toml =

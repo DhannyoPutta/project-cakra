@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::{About, MOST_TOGETHER, Own, Takes, Told, Untold, Why};
-use crate::command::Type;
+use crate::command::{Setting, Type};
 
 /// A program as it stands in `programs.txt`: its name, its inputs, what is expected.
 struct Program<'a> {
@@ -178,6 +178,77 @@ fn a_file_that_is_no_python_says_why_and_where() {
         let place = untold.place.expect("a line");
         assert_eq!(untold.why, Why::NotPython(reason.to_owned()), "{code}");
         assert_eq!((place.line, &place.code[..]), (line, shown));
+    }
+}
+
+/// What `step.py` refuses when the step starts is known before.
+#[test]
+fn a_function_run_that_does_not_fit_says_what_is_wrong() {
+    let mistake = |code: &str| {
+        let inputs = ["daily", "zones"].map(|name| (name.to_owned(), Takes::Table));
+        let mut about = about(code.as_bytes(), inputs.into());
+        about.settings = BTreeMap::from([(
+            "days".to_owned(),
+            Setting {
+                kind: "integer",
+                text: "7".to_owned(),
+            },
+        )]);
+        let untold = read(about).err()?;
+        let line = untold.place.map(|place| (place.line, place.code));
+        Some((untold.why, line))
+    };
+    let takes =
+        |name: &str, meant: Option<&str>| Why::Takes(name.to_owned(), meant.map(str::to_owned));
+    let at = |line, code: &str| Some((line, code.to_owned()));
+    for (code, why, place) in [
+        (
+            "\ndef run(dayly, zones, days):\n    return zones\n",
+            takes("dayly", Some("daily")),
+            at(2, "def run(dayly, zones, days):"),
+        ),
+        (
+            "def run(\n    daily,\n    zones,\n    dais: int,\n):\n    return daily\n",
+            takes("dais", Some("days")),
+            at(4, "dais: int,"),
+        ),
+        // It has that one already.
+        (
+            "def run(dayly, daily, zones):\n    return daily\n",
+            takes("dayly", None),
+            at(1, "def run(dayly, daily, zones):"),
+        ),
+        (
+            "import os\ndef run(daily, days, places=None):\n    return daily\n",
+            Why::Leaves("zones".to_owned()),
+            at(2, "def run(daily, days, places=None):"),
+        ),
+        // Cakrawala names each of them, so these get nothing.
+        (
+            "def run(daily, days, **rest):\n    return daily\n",
+            Why::Leaves("zones".to_owned()),
+            at(1, "def run(daily, days, **rest):"),
+        ),
+        (
+            "def rum(daily, zones):\n    return daily\n",
+            Why::NoRun,
+            at(0, ""),
+        ),
+    ] {
+        assert_eq!(mistake(code), Some((why, place)), "{code}");
+    }
+    assert_eq!(
+        mistake("def run(daily, zones, days):\n    return daily\n"),
+        None
+    );
+    // Something that can be called, only not by us.
+    for code in [
+        "from functools import partial\nfrom mystery import run\n",
+        "from mystery import thing\nrun = thing(1)\n",
+        "if __name__ == 'x':\n    def run(a): pass\nelse:\n    run = 1\n",
+    ] {
+        let why = mistake(code).expect("not told").0;
+        assert_eq!(why, Why::Holds("run".to_owned()), "{code}");
     }
 }
 

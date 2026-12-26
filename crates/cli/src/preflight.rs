@@ -643,9 +643,7 @@ fn unknown(found: &Preflight<'_>) -> String {
                 "It is Python, and its code does not tell.",
                 "They are Python, and their code does not tell.",
             ),
-            Unknown::Untold(untold) if untold.why.is_mistake() => {
-                with_lines(guess::why(untold), untold.place.as_slice(), TO)
-            }
+            Unknown::Untold(untold) if untold.why.is_mistake() => mistake(untold, TO),
             Unknown::Untold(untold) => {
                 let start = pick("Its code does not tell.", "Their code does not tell.");
                 let end = if untold.place.is_some() { ":" } else { "." };
@@ -766,8 +764,16 @@ fn with_lines(reason: String, places: &[guess::Place], to: To) -> String {
     format!("{reason}{}", lines.collect::<String>())
 }
 
-/// What is probably wrong with Python steps, for below the list of `check`. Nothing if
-/// nothing is.
+/// What is probably wrong with a Python step, and the line that says so.
+fn mistake(untold: &Untold, to: To) -> String {
+    let mut why = guess::why(untold);
+    if let Some(suggestion) = untold.why.suggestion() {
+        why += &format!(" {}", to.yellow(plain(&suggestion)));
+    }
+    with_lines(why, untold.place.as_slice(), to)
+}
+
+/// All of those, for below the list of `check`. Nothing if there are none.
 pub fn mistakes(project: &Project) -> String {
     let to = To::Errors;
     // Several steps can use the same file.
@@ -779,7 +785,7 @@ pub fn mistakes(project: &Project) -> String {
         }
     }
     let found = found.into_iter().map(|(steps, untold)| {
-        let why = with_lines(guess::why(&untold), untold.place.as_slice(), to);
+        let why = mistake(&untold, to);
         (steps.join(", "), why)
     });
     let found: Vec<(String, String)> = found.collect();
