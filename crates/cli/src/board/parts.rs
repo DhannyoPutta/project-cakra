@@ -165,12 +165,16 @@ fn read_part(file: &mut File, is_end: bool) -> io::Result<Option<(String, bool)>
     Ok(Some((shown_text(&text), length > LONGEST_TEXT)))
 }
 
-/// Without colours, and with anything that nobody can see written out. Code is read here
-/// before the yes, so it has to be what it looks like.
+/// Without colours and without what a terminal would obey.
 fn shown_text(text: &str) -> String {
-    let harmless = harmless(text);
+    strip_ansi_codes(&harmless(text)).into_owned()
+}
+
+/// Also with anything that nobody can see written out. Code is read here before the yes, so
+/// it has to be what it looks like.
+fn shown_code(text: &str) -> String {
     let mut shown = String::new();
-    for c in strip_ansi_codes(&harmless).chars() {
+    for c in shown_text(text).chars() {
         match c {
             '\n' | '\t' => shown.push(c),
             c if is_unseen(c) => shown.extend(c.escape_unicode()),
@@ -213,6 +217,14 @@ pub fn file(session: &Session, step: &str, name: Option<&str>) -> Result<Found, 
     }
 }
 
+/// Why nothing is known about earlier runs.
+fn not_compared(seen: &Seen) -> No {
+    if seen.question.is_some() {
+        return asks_first();
+    }
+    trouble("the earlier results could not be read".to_owned())
+}
+
 fn asks_first() -> No {
     conflict("asks_first", "the project needs your yes first")
 }
@@ -234,7 +246,7 @@ pub fn code(session: &Session, step: &str) -> Result<Value, No> {
     let text = text.ok_or_else(|| {
         no_result("its code is not shown, because it is hidden, outside the project or not text")
     })?;
-    Ok(json!({ "file": shown::code_file(&node.kind).map(visible), "text": shown_text(&text) }))
+    Ok(json!({ "file": shown::code_file(&node.kind).map(visible), "text": shown_code(&text) }))
 }
 
 /// `text` is nothing if there is nothing to read, and `instead` says why.
@@ -243,7 +255,7 @@ pub fn log(session: &Session, step: &str) -> Result<Value, No> {
     let (project, _) = node(&seen, step).ok_or_else(|| no_step(step))?;
     // What is in the folder of results then can be from anybody.
     if seen.standings.is_none() {
-        return Err(asks_first());
+        return Err(not_compared(&seen));
     }
     let last = status::last(&session.folder, project, step).map_err(no_result)?;
     let Some(last) = last else {
@@ -266,7 +278,8 @@ pub fn log(session: &Session, step: &str) -> Result<Value, No> {
 pub fn why(session: &Session, step: &str) -> Result<Value, No> {
     let seen = find(session, step)?;
     let (project, _) = node(&seen, step).ok_or_else(|| no_step(step))?;
-    let standings = seen.standings.as_ref().ok_or_else(asks_first)?;
+    let standings = seen.standings.as_ref();
+    let standings = standings.ok_or_else(|| not_compared(&seen))?;
     let standing = standings.iter().find(|(name, _)| name == step);
     let standing = standing.map(|(_, standing)| standing.clone());
     let standing = standing.ok_or_else(|| no_step(step))?;
@@ -446,6 +459,15 @@ fn table(name: &str, source: Source, engine: &Duck, stop: &AtomicBool) -> Option
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Some signs that nobody sees belong to what one does see, such as a family in an emoji.
+    #[test]
+    fn a_result_keeps_its_signs_and_only_code_has_them_written_out() {
+        let text = "\u{1b}[31m1\u{a0}000\u{1b}[0m \u{1f468}\u{200d}\u{1f469}\n";
+        assert_eq!(shown_text(text), "1\u{a0}000 \u{1f468}\u{200d}\u{1f469}\n");
+        let code = shown_code(text);
+        assert_eq!(code, "1\\u{a0}000 \u{1f468}\\u{200d}\u{1f469}\n");
+    }
 
     /// DuckDB can fail for a moment, for example when a heavy step needs all the memory.
     #[test]

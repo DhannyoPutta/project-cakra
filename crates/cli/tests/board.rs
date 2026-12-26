@@ -976,11 +976,23 @@ fn without_a_look_at_the_yes_no_data_is_shown() {
         std::fs::create_dir(&file).expect("in its place");
     }
     let board = Board::start(&demo, false);
+    let ours = demo.folder.path().join(".cakrawala");
+    if ours.exists() {
+        std::fs::remove_dir_all(&ours).expect("delete");
+    }
     let state = board.state();
     assert!(state["trouble"].is_string(), "{state:#}");
     let reply = board.get("/api/steps/dot/rows");
     assert_eq!(reply.status, 409, "{}", reply.text());
     // The cards are filled a moment later.
+    // There is no question that a yes could answer.
+    for part in ["log", "why"] {
+        let reply = board.get(&format!("/api/steps/x/{part}"));
+        assert_eq!(reply.status, 409, "{part}: {}", reply.text());
+        assert_eq!(reply.json()["error"], "trouble", "{part}");
+    }
+    assert_eq!(board.post("/api/run", &json!({ "step": "x" })).status, 409);
+    assert!(!ours.exists());
     std::thread::sleep(A_WHILE);
     assert!(!board.state().to_string().contains("secret"));
 }
@@ -1353,18 +1365,6 @@ fn the_browser_gets_the_key_from_a_file_that_only_the_user_can_read() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
-
-/// When the board is over, another program can get its place. The page has to notice that.
-#[test]
-fn each_answer_shows_that_it_is_from_the_same_board() {
-    let demo = small();
-    let board = Board::start(&demo, false);
-    let proof = |reply: &common::board::Reply| {
-        let proof = reply.header("cakrawala-proof").map(str::to_owned);
-        proof.filter(|proof| proof.len() >= 43 && *proof != board.key)
-    };
-    let first = proof(&board.get("/api/state")).expect("a proof");
-    assert_eq!(proof(&board.get("/api/nothing")), Some(first.clone()));
     drop(board);
 
     // Or when the board ends and no browser ever came.
@@ -1377,6 +1377,18 @@ fn each_answer_shows_that_it_is_from_the_same_board() {
     }
     assert_eq!(board.interrupt(), Some(0));
     assert_eq!(files(), 0);
+
+/// When the board is over, another program can get its place. The page has to notice that.
+#[test]
+fn each_answer_shows_that_it_is_from_the_same_board() {
+    let demo = small();
+    let board = Board::start(&demo, false);
+    let proof = |reply: &common::board::Reply| {
+        let proof = reply.header("cakrawala-proof").map(str::to_owned);
+        proof.filter(|proof| proof.len() >= 43 && *proof != board.key)
+    };
+    let first = proof(&board.get("/api/state")).expect("a proof");
+    assert_eq!(proof(&board.get("/api/nothing")), Some(first.clone()));
     assert_eq!(proof(&board.post("/api/look", &json!({}))), Some(first));
     // Whoever has no key could show it to the page.
     for start in ["GET /", "GET /api/state", "GET /result/x"] {

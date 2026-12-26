@@ -686,7 +686,7 @@ impl Session {
         };
         // Before anything is written into the project. This is looked at again below, with
         // the project that runs.
-        if self.seen().is_some_and(|seen| seen.question.is_some()) {
+        if !self.is_trusted() {
             let mut project = load()?;
             use_logins(&mut project);
             is_allowed(&project)?;
