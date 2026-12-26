@@ -320,7 +320,7 @@ The owner agreed to the screens, the names `--in` and `--out`, and the setting `
 | `cakrawala log <node>` | Prints everything the last run of a step printed |
 | `cakrawala approve` | Asks the question of D10 without running |
 | `cakrawala connect <name>` | Sets up a database that a project needs, once per computer (D24) |
-| `cakrawala clear` | Deletes results and packages the project does not use any more, after asking, and lists what it keeps: packages, branches and old versions of files. With `--caches`, also what its steps keep for their next run (D28) |
+| `cakrawala clear` | Deletes results and packages the project does not use any more, after asking, and lists what it keeps: packages, branches, old versions of files and what the project was in earlier runs. With `--caches`, also what its steps keep for their next run (D28). With `--history`, also what the project was in earlier runs (D37) |
 
 **`--in` and `--out` make a project work in a pipe:** `cat may.csv | cakrawala run --in trips --out by_zone | sort`.
 
@@ -753,6 +753,13 @@ Added on 26 December 2026, when light SQL was built:
 - **A project with only SQL on its own files needs no yes** (D10), so its light SQL runs as soon as the board is open. The security review by reading found nothing that this reaches and `cakrawala run` would ask about. It is the same SQL, with the same checks.
 - Known limit: a project folder that is moved or renamed starts with the switch on.
 
+Added on 26 December 2026, after the owner saw four small improvements as a drawing:
+- **A run in a terminal shows on the board**, and the board starts nothing next to it. Whoever runs steps holds `.cakrawala/running.lock`. Known limit: runs of an agent do not hold it yet.
+- **The result from before a change stays**, dimmed and with the words "Out of date", until there is a new one. A card shows it dimmed too.
+- **A project that waits for the yes says so** next to the switch, because light SQL waits then as well.
+- **A mistake in SQL is on the card in a few words.** The panel has all that DuckDB said.
+- **The texts say what happened and then what one can do**, in everyday words.
+
 Added on 26 December 2026, on how safe the board is:
 - **An independent reader went through the server before it came into `main`.** It was reading only, twice, and no attack was tried. A person tries that before the first public release. The owner chose this order.
 - **The browser gets the key from a small file** that only the user can read, not from the words it is started with, because other programs can read those. The file is deleted when the page is there or the board ends.
@@ -813,3 +820,10 @@ What exists: each result is saved under a fingerprint of all that made it. After
 - **Space:** there is a limit, and what is cheap to make again goes first. We know what each result cost, and other tools do not. A run that the user marks stays. `clear` says how much of the history it would take, and asks.
 - **It does not replace Git.** Git has the versions that somebody chose to keep. The history has the runs, also those that nobody committed. Results stay out of Git.
 - **Known limits:** if data was changed since then, an old result can be shown but not made again. Runs from before the recording are not in it.
+
+The recording was agreed and built on 26 December 2026. Showing it comes later, in part 3.7.
+- **The format:** `.cakrawala/history/files/HASH` is a text, each one once. `.cakrawala/history/projects/HASH.json` is `{"format": 1, "files": {"PATH": "HASH"}}`, once for each different project. The ledger has the hash of the project next to each run, and an older Cakrawala then does not open that ledger any more.
+- **What is in it:** the project file, the code that it names, and where the cards are. Never data, nothing hidden, and nothing behind a link that leads out of the project. Files over 4 MB and what does not look like code by its name are not in it either. `left_out` names them, so that nobody thinks an old version is complete.
+- **When:** as the first step of a run starts. A run in which nothing had to run leaves nothing. Runs of agents in their branches are not recorded, because a branch goes away.
+- **Deleting it:** `cakrawala clear --history` shows how much it is and asks. `clear` alone keeps it, but still deletes old results, which are then missing in the history. Part 3.7 settles what stays.
+- **Known limits:** a password that somebody typed into code or into the project file is kept until the history is deleted. A file that is saved in the moment between checking it and starting the first step can be recorded in its newer version.
