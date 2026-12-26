@@ -4,7 +4,7 @@
 
 **Think of Linux pipes, but with a UI.** Small steps that each do one job, connected so that the output of one feeds the next. It is meant to be more than a step-by-step notebook or a canvas for simple analytics.
 
-Early work. Today it runs projects from the command line, with steps in SQL, in Python or as any other program, whatever language it is written in. SQL steps can also run in your own database. A step can also answer yes or no and decide which steps come next. Before anything runs, it grades how heavy the SQL steps are and how their work grows with the data. It learns how heavy Python and other programs are from their last run. There is no UI yet.
+Early work. Today it runs projects from the command line, with steps in SQL, in Python or as any other program, whatever language it is written in. SQL steps can also run in your own database. A step can also answer yes or no and decide which steps come next. Before anything runs, it grades how heavy the SQL steps are and how their work grows with the data. It learns how heavy Python and other programs are from their last run. `cakrawala board` shows a project in your browser and runs it there. You still write the code in your own editor.
 
 **This is not a release.** The project file and the commands can still change, and the security tests are not finished. Do not run projects from people you do not trust.
 
@@ -109,6 +109,20 @@ cakrawala run
 ```
 
 `cakrawala help` lists the other commands.
+
+## The board
+
+```sh
+cakrawala board examples/cafe
+```
+
+This opens the project in your browser. Each step is a card with its grade, and a wire goes from a step to the ones that need its result. Click a card to see its result, code, output and why it would run. The button at the top right runs everything that is out of date.
+
+Keep using your own editor. After you save a file, the board shows the change by itself. Light SQL on files of your computer runs again right away, without a click. Python, programs, databases and all that is heavier wait for one. The switch "Run light SQL by itself" turns that off, and is remembered for each project.
+
+Cards can be moved. Where you put them is kept in `layout/` in the project, and "Tidy up" forgets it again.
+
+The board listens on this computer only, and its address has a secret key that is new each time. Closing the tab stops nothing. To end the board, press Ctrl-C in the terminal.
 
 ## Work with an AI agent
 
