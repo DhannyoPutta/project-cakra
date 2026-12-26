@@ -215,6 +215,7 @@ export function Canvas({
 
   const takeHold = (event: Pointed) => {
     if (letGo.current || !event.isPrimary || event.button > 1) return;
+    const { pointerId } = event;
     const start = inFrame(event);
     const name = cardAt(start);
     const box = name === null ? undefined : boxes.get(name);
@@ -225,7 +226,10 @@ export function Canvas({
     let before = start;
     let isDrag = false;
 
+    // Another finger is not the one that holds it.
+    const isOther = (event: PointerEvent) => event.pointerId !== pointerId;
     const move = (event: PointerEvent) => {
+      if (isOther(event)) return;
       // It was released where this page could not hear it.
       if (event.buttons === 0) return end();
       const pointer = inFrame(event);
@@ -245,6 +249,7 @@ export function Canvas({
       before = pointer;
     };
     const drop = (event: PointerEvent) => {
+      if (isOther(event)) return;
       const { dragTo, onPlace } = latest.current;
       if (takesCard && isDrag) {
         // Where the pointer is now. What was drawn last can be a moment older.
@@ -261,13 +266,16 @@ export function Canvas({
       event.stopPropagation();
       end();
     };
+    const lose = (event: PointerEvent) => {
+      if (!isOther(event)) end();
+    };
     const end = () => {
       letGo.current = null;
       setHeld(null);
       setMoving(false);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", drop);
-      window.removeEventListener("pointercancel", end);
+      window.removeEventListener("pointercancel", lose);
       window.removeEventListener("keydown", cancel, true);
     };
     letGo.current = end;
@@ -278,7 +286,7 @@ export function Canvas({
     (button ?? frame.current!).focus({ preventScroll: true });
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", drop);
-    window.addEventListener("pointercancel", end);
+    window.addEventListener("pointercancel", lose);
     window.addEventListener("keydown", cancel, true);
   };
 

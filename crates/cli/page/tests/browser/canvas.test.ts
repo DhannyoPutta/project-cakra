@@ -112,6 +112,27 @@ for (const { name, start } of browsers) {
     assert.equal(find(after, card).x, should);
   });
 
+  test(`${name}: a second finger does not move the card that the first one holds`, async () => {
+    await open(browser, 6);
+    const before = await look(browser);
+    const { name: card, x } = before.cards[0]!;
+    const at = await grip(browser, card);
+    await browser.js(`(() => {
+      const send = (kind, pointerId, x, to = window) => to.dispatchEvent(new PointerEvent(kind,
+        { bubbles: true, pointerId, isPrimary: pointerId === 1, button: 0,
+          buttons: kind === "pointerup" ? 0 : 1, clientX: x, clientY: ${at.y} }));
+      send("pointerdown", 1, ${at.x}, document.querySelector(".glass"));
+      send("pointermove", 1, ${at.x} - 200);
+      send("pointermove", 2, ${at.x} + 300);
+      send("pointerup", 2, ${at.x} + 300);
+      send("pointercancel", 2, ${at.x} + 300);
+      send("pointerup", 1, ${at.x} - 400);
+      return 1;
+    })()`);
+    const should = Math.round((x - 400 / before.view.zoom) / 20) * 20;
+    assert.equal(find(await look(browser), card).x, should);
+  });
+
   test(`${name}: a dragged card shows where it lands, and lands there`, async () => {
     await open(browser, 6);
     const [first] = (await look(browser)).cards;

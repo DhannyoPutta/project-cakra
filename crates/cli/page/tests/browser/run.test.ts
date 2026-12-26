@@ -139,6 +139,76 @@ for (const { name, start } of browsers) {
     }
   });
 
+  test(`${name}: a click on Run is not lost when the project just began to need a yes`, async () => {
+    const served = await serveProject("HEAVY");
+    try {
+      // Nobody can change the files of one that is served elsewhere.
+      if (!served.change) return;
+      await open(browser, served);
+      // The answer to the click is there before the page hears of the question.
+      await browser.js(`(() => {
+        const { prototype } = ReadableStreamDefaultReader;
+        const read = prototype.read;
+        prototype.read = async function () {
+          const part = await read.call(this);
+          await new Promise((done) => setTimeout(done, 700));
+          return part;
+        };
+        return 1;
+      })()`);
+      served.change("more.sh", () => "echo more\n");
+      served.change("cakrawala.toml", (text) => `${text}
+[nodes.more]
+run = ["bash", "more.sh"]
+gives = "txt"
+`);
+      await press(browser, "Run 3 steps");
+      await until(browser, `document.querySelector(".ask pre")`);
+      assert((await text(browser, ".ask pre")).includes("more.sh"));
+      assert(!(await text(browser, ".ask")).includes("did not count"), "nobody said yes before");
+    } finally {
+      served.close();
+    }
+  });
+
+  test(`${name}: a picture that did not come is asked for again`, async () => {
+    const served = await serveProject("ASKING");
+    try {
+      if (!served.change) return;
+      await open(browser, served);
+      await browser.js(`(() => {
+        const ask = window.fetch;
+        window.failed = 0;
+        window.fetch = (path, options) => {
+          if (!String(path).includes("/draw/file") || window.isWhole) return ask(path, options);
+          window.failed += 1;
+          return Promise.reject(new TypeError("the connection broke"));
+        };
+        return 1;
+      })()`);
+      served.change("draw.sh", () => `echo '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>'\n`);
+      served.change("cakrawala.toml", (text) => `${text}
+[nodes.draw]
+run = ["bash", "draw.sh"]
+gives = "svg"
+`);
+      await until(browser, `document.querySelector('[data-card="draw"]')`);
+      await click(browser, `[data-card="draw"]`);
+      await press(browser, "Run draw");
+      await press(browser, "Allow");
+      await stands(browser, "draw", "✓");
+      // For the card and for the panel.
+      await until(browser, "window.failed > 1");
+      await nap(300);
+      await browser.js("window.isWhole = true");
+      // Anything new about the project is a reason to try again.
+      served.change("quick.sql", () => "select 2 as n\n");
+      await until(browser, `document.querySelector('[data-card="draw"] img')`);
+    } finally {
+      served.close();
+    }
+  });
+
   test(`${name}: a very heavy step is asked about, and can be stopped`, async () => {
     const served = await serveProject("HEAVY");
     try {

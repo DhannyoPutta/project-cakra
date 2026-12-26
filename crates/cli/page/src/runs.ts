@@ -1,7 +1,7 @@
 // What the user can start, stop and allow, and which question is open. Only the server
 // decides whether something may run. This never says yes by itself.
 
-import { useEffect, useState } from "./react.ts";
+import { useEffect, useRef, useState } from "./react.ts";
 import { post, Refusal } from "./server.ts";
 import type { Asks, State } from "./state.ts";
 
@@ -41,16 +41,19 @@ export function useRuns(state: State): Runs {
   const [said, say] = useState<string | null>(null);
   const [isSending, setSending] = useState(false);
 
-  // Somebody said yes in the terminal in the meantime.
-  const isAnswered = question === null && !isSending;
+  // Somebody said yes in the terminal in the meantime. A question that was never there can
+  // still be on its way.
+  const before = useRef(question);
   useEffect(() => {
-    if (isAnswered) setWanted(null);
-  }, [isAnswered]);
+    if (before.current !== null && question === null) setWanted(null);
+    before.current = question;
+  }, [question]);
 
   useEffect(() => {
     if (!wanted || !question || question.id === shown?.id) return;
     setShown(question);
-    setChanged(true);
+    // The first one that is shown is no other one.
+    setChanged(shown !== null);
   }, [wanted, question]);
 
   /** Sends one thing at a time, and says what went wrong. */

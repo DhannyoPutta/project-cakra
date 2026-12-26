@@ -189,8 +189,12 @@ function usePictures(steps: Step[]): ReadonlyMap<string, string> {
       known.current.set(key, { version, stop });
       fetchFile(step, result, stop.signal).then(
         (file) => stop.signal.aborted || set(key, URL.createObjectURL(file)),
-        // The panel says what is wrong with it.
-        () => stop.signal.aborted || set(key, null),
+        () => {
+          if (stop.signal.aborted) return;
+          // The panel says what is wrong with it. The next state is a reason to try again.
+          known.current.delete(key);
+          set(key, null);
+        },
       );
     }
   }, [steps]);
