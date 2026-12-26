@@ -15,7 +15,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
@@ -24,6 +24,7 @@ use crate::files;
 use crate::manifest::FILE;
 use crate::project::{Kind, Node, Project};
 use crate::proposal::side;
+use crate::recipe::is_remote;
 use crate::store::{Store, if_exists};
 
 /// Where the user put the cards of the board, one file for each.
@@ -50,6 +51,8 @@ struct Kept {
 
 struct Reader<'a> {
     project: &'a Project,
+    /// Where the data nodes lead.
+    data: Vec<PathBuf>,
     texts: BTreeMap<String, Vec<u8>>,
     left_out: BTreeSet<String>,
     bytes: u64,
@@ -57,8 +60,15 @@ struct Reader<'a> {
 
 /// Keeps the project as it is now, and returns under which name.
 pub(crate) fn keep(project: &Project, store: &Store) -> io::Result<String> {
+    let data = project.nodes.iter().filter_map(|node| match &node.kind {
+        Kind::Data(location) if !is_remote(location) => {
+            project.data_folder.join(location).canonicalize().ok()
+        }
+        _ => None,
+    });
     let mut reader = Reader {
         project,
+        data: data.collect(),
         texts: BTreeMap::new(),
         left_out: BTreeSet::new(),
         bytes: 0,
@@ -138,7 +148,8 @@ impl Reader<'_> {
         if self.texts.contains_key(&name) {
             return Ok(());
         }
-        let is_kept = (is_code_for_sure || is_code(&name)) && !self.leads_away(&name, path)?;
+        let is_kept =
+            (is_code_for_sure || self.seems_code(&name, path)?) && !self.leads_away(&name, path)?;
         let size = fs::metadata(path)?.len();
         if !is_kept || size > LARGEST || self.bytes + size > MOST_BYTES {
             self.left_out.insert(name);
@@ -147,6 +158,16 @@ impl Reader<'_> {
         self.bytes += size;
         self.texts.insert(name, fs::read(path)?);
         Ok(())
+    }
+
+    /// By its name, also of what is behind a link. What a data node names is none.
+    fn seems_code(&self, name: &str, path: &Path) -> io::Result<bool> {
+        let real = path.canonicalize()?;
+        let is_real_code = real
+            .to_str()
+            .is_some_and(|real| is_code(&files::with_slashes(real)));
+        let is_data = self.data.iter().any(|data| real.starts_with(data));
+        Ok(is_code(name) && is_real_code && !is_data)
     }
 
     /// Whether this is hidden or outside the project, also through a link. Says nothing about

@@ -269,6 +269,11 @@ impl Leftovers {
 
     /// Deletes what is also in `agreed`, which is what the user saw.
     pub fn delete(&self, agreed: &Self) -> io::Result<()> {
+        // A run can have ended while the user read, and its version needs some of the same
+        // texts.
+        let has_new = !self.versions.paths.is_subset(&agreed.versions.paths);
+        let none = Pile::default();
+        let texts = if has_new { &none } else { &self.texts };
         // The records first. Without one, nobody looks for its result.
         for (pile, agreed) in [
             (&self.records, &agreed.records),
@@ -279,7 +284,7 @@ impl Leftovers {
             (&self.used_caches, &agreed.used_caches),
             // Before the texts, so that none is left without them.
             (&self.versions, &agreed.versions),
-            (&self.texts, &agreed.texts),
+            (texts, &agreed.texts),
         ] {
             for path in pile.paths.intersection(&agreed.paths) {
                 remove(path)?;

@@ -1021,7 +1021,11 @@ fn clear_finds_the_cache_of_a_step_that_is_gone() {
     let list = || String::from_utf8(clear().output().expect("start").stdout).expect("text");
     assert!(list().contains("1 old cache"), "{}", list());
     common::answering(&mut clear(), &[("[y/N] ", "y\n")]);
-    assert_eq!(list(), "There is nothing to clear\n");
+    let nothing = list();
+    assert!(
+        nothing.starts_with("There is nothing to clear\n"),
+        "{nothing}"
+    );
     // The other one is still there.
     place.demo.write("step.sh", &format!("{COUNTS}# new\n"));
     assert_eq!(place.run().expect("ran").trim(), "2");

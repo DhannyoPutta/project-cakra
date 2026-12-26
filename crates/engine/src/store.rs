@@ -1026,6 +1026,22 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_lock_that_is_a_link_is_not_followed() {
+        let folder = tempfile::tempdir().expect("folder");
+        let store = Store::new(folder.path());
+        drop(store.runs().expect("lock"));
+        let lock = store.root.join(RUNNING);
+        let other = folder.path().join("other");
+        fs::rename(&lock, &other).expect("move");
+        let held = File::open(&other).expect("open");
+        held.lock().expect("lock");
+        std::os::unix::fs::symlink(&other, &lock).expect("link");
+        assert!(!store.is_running());
+        assert!(store.runs().is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn other_users_cannot_look_inside() {
         use std::os::unix::fs::PermissionsExt;
         let folder = tempfile::tempdir().expect("folder");

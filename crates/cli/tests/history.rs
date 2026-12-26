@@ -104,8 +104,8 @@ fn data_and_what_is_hidden_or_outside_is_not_kept() {
     use std::os::unix::fs::symlink;
     let demo = Demo::new(
         &format!(
-            "[nodes.x]\n{FREE}run = [\"bash\", \"x.sh\"]\ngives = \"csv\"\n\
-             uses = [\"lib\", \".env\", \"places.csv\", \"away.py\", \"secret.py\"]\n"
+            "[nodes.start]\ndata = \"start.js\"\n[nodes.x]\n{FREE}run = [\"bash\", \"x.sh\"]\ngives = \"csv\"\n\
+             uses = [\"lib\", \".env\", \"places.csv\", \"away.py\", \"secret.py\", \"start.js\"]\n"
         ),
         &[
             ("x.sh", "echo a; echo 1"),
@@ -115,6 +115,8 @@ fn data_and_what_is_hidden_or_outside_is_not_kept() {
             ("lib/model.bin", "SECRET"),
             (".env", "SECRET"),
             ("places.csv", "SECRET\n"),
+            // This ends like code, but another node says that it is data.
+            ("start.js", "SECRET"),
         ],
     );
     let outside = tempfile::tempdir().expect("folder");
@@ -129,6 +131,7 @@ fn data_and_what_is_hidden_or_outside_is_not_kept() {
         demo.folder.path().join("lib/linked.py"),
     )
     .expect("link");
+    symlink("../places.csv", demo.folder.path().join("lib/renamed.py")).expect("link");
     symlink(".env", demo.folder.path().join("secret.py")).expect("link");
     run(&demo);
     let version = versions(&demo).remove(0).expect("kept");
@@ -145,8 +148,10 @@ fn data_and_what_is_hidden_or_outside_is_not_kept() {
             "lib/.token",
             "lib/linked.py",
             "lib/model.bin",
+            "lib/renamed.py",
             "places.csv",
-            "secret.py"
+            "secret.py",
+            "start.js"
         ])
     );
     for file in list(&demo, "files") {
@@ -249,4 +254,23 @@ fn a_version_never_loses_its_texts() {
     fs::remove_file(list(&demo, "projects").remove(0)).expect("delete");
     let shown = cakrawala(&demo, &["clear", "--history"], "", true).output;
     assert!(shown.contains("\n  2 unfinished texts  "), "{shown}");
+}
+
+/// The user has not seen that one, so it stays, with all that it needs.
+#[cfg(unix)]
+#[test]
+fn a_run_during_the_question_keeps_all_of_its_version() {
+    let demo = small();
+    run(&demo);
+    let mut again = |_| {
+        demo.write("nodes/x.sql", "SELECT a + 1 AS a FROM start");
+        run(&demo);
+    };
+    let mut clear = common::command(&demo, &["clear", "--history"], true);
+    let answers = [("Delete them? [y/N] ", "y\n")];
+    let (code, screen, _) = common::answering_with(&mut clear, &answers, &mut again);
+    assert_eq!(code, Some(0), "{screen}");
+    let versions = versions(&demo);
+    assert_eq!(list(&demo, "projects").len(), 1);
+    read(&demo, versions[1].as_deref().expect("kept"));
 }
