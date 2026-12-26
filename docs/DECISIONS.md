@@ -745,6 +745,14 @@ Agreed with the owner before step 3 was built. The first screen was agreed from 
 - **A view shows a result and is not a step**, so changing a colour runs nothing again. Views have files of their own in `views/`, and are not in `cakrawala.toml`. Their format is agreed after OpenUI and json-render were tried on the same screen (D19). A picture that other steps need stays a step.
 - **No chat on the board.** Your own agent works through the MCP server (D27), and what it proposes shows on the board. So the board needs no key and no paid service.
 
+Added on 26 December 2026, when light SQL was built:
+- **What runs by itself** is SQL in DuckDB whose weight is known to be light, on files of this computer, if everything before it is up to date or runs with it. A guess is not enough. What failed or was stopped waits for a change or a click.
+- **It never asks and never surprises.** It weighs again right before it runs, and what turns out to be medium or more is left alone. With `ask_from = "light"` in `settings.toml`, nothing runs by itself.
+- **A click always wins.** It waits for the light run that goes on, which is soon over, and then comes first.
+- **The switch is remembered for each project in the user's own folder**, in `board/`, and not in the project, so a project cannot turn it on. It is on at first. If its file cannot be read, it is off, and the board says why.
+- **A project with only SQL on its own files needs no yes** (D10), so its light SQL runs as soon as the board is open. The security review by reading found nothing that this reaches and `cakrawala run` would ask about. It is the same SQL, with the same checks.
+- Known limit: a project folder that is moved or renamed starts with the switch on.
+
 ### D33. GitHub tests only the Mac (25 December 2026)
 Nobody here has a Mac, and nothing was tested on one since 23 December. For public repositories, GitHub's standard machines cost nothing, also those with macOS.
 
