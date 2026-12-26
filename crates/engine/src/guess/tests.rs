@@ -241,14 +241,46 @@ fn a_function_run_that_does_not_fit_says_what_is_wrong() {
         mistake("def run(daily, zones, days):\n    return daily\n"),
         None
     );
-    // Something that can be called, only not by us.
+    // These work, or can work. Nothing says that they do not.
     for code in [
         "from functools import partial\nfrom mystery import run\n",
         "from mystery import thing\nrun = thing(1)\n",
         "if __name__ == 'x':\n    def run(a): pass\nelse:\n    run = 1\n",
+        // Python passes the first of these itself.
+        "class Forecast:\n    def run(self, daily, zones, days):\n        return daily\n\
+         run = Forecast().run\n",
+        "class Forecast:\n    @classmethod\n    def run(cls, daily, zones, days):\n        \
+         return daily\nrun = Forecast.run\n",
+        // Others that Python says other parameters for than those of the function.
+        "class Forecast:\n    @staticmethod\n    def run(rows, zones):\n        return rows\n\
+         run = Forecast.run\n",
+        "from functools import partial\ndef make(rows, daily, zones, days): return daily\n\
+         run = partial(make, 1)\n",
+        "class Forecast:\n    def __call__(self, daily, zones, days):\n        return daily\n\
+         run = Forecast()\n",
+        "from functools import wraps\ndef first(does):\n    @wraps(does)\n    def inner(*all, **named):\n        \
+         return does(1, *all, **named)\n    inner.__signature__ = 1\n    return inner\n\
+         @first\ndef run(rows, daily, zones, days): return daily\n",
+        "import functools\ndef same(does):\n    def inner(*all, **named):\n        \
+         return does(*all, **named)\n    return functools.update_wrapper(inner, does)\n\
+         @same\ndef run(daily, zones, days): return daily\n",
+        "def same(does):\n    def inner(*all, **named):\n        return does(*all, **named)\n    \
+         inner.__wrapped__ = does\n    return inner\n\
+         @same\ndef run(daily, zones, days): return daily\n",
+        "def run(*all): return all[0]\ndef real(daily, zones, days): return daily\n\
+         run.__wrapped__ = real\n",
+        "import contextlib\n@contextlib.contextmanager\ndef run(rows): yield rows\n",
+        // The name can come from anywhere.
+        "from mystery import *\n",
+        "globals()['run'] = print\n",
+        "exec('def run(daily, zones, days): return daily')\n",
+        "def __getattr__(name): return print\n",
     ] {
-        let why = mistake(code).expect("not told").0;
-        assert_eq!(why, Why::Holds("run".to_owned()), "{code}");
+        let why = mistake(code).map(|(why, _)| why);
+        assert!(
+            !why.as_ref().is_some_and(Why::is_mistake),
+            "{why:?}: {code}"
+        );
     }
 }
 

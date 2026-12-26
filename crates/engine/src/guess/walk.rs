@@ -44,6 +44,28 @@ const TURN: f64 = 15.0 * NS;
 pub(super) type Stop = Box<Untold>;
 pub(super) type Res<T> = Result<T, Stop>;
 
+/// With these, a file can have a function that no line of it defines.
+const MAKES_NAMES: &[&str] = &[
+    "global run",
+    "globals(",
+    "locals(",
+    "vars(",
+    "exec(",
+    "setattr",
+    "__getattr__",
+    "__dict__",
+    "sys.modules",
+];
+/// With these, a function can say that it takes something else than what is written.
+const CHANGES_PARAMETERS: &[&str] = &[
+    "__signature__",
+    "__wrapped__",
+    "update_wrapper",
+    "defaults__",
+    "__code__",
+    "setattr",
+];
+
 /// Whether what comes after a statement is reached.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Flow {
@@ -226,7 +248,10 @@ impl Reader<'_> {
         }
         let scope = self.file(&self.about.path, &self.about.code)?;
         let Some(run) = scope.find("run") else {
-            return self.stop(Why::NoRun);
+            return self.stop(match self.files[0].mentions(MAKES_NAMES) {
+                true => Why::Holds("run".to_owned()),
+                false => Why::NoRun,
+            });
         };
         self.charges.clear();
         let given = self.arguments(&run)?;
@@ -324,7 +349,12 @@ impl Reader<'_> {
         while let Some(real) = asked.wraps.clone() {
             asked = real;
         }
-        self.agrees(&asked)?;
+        if let Err(untold) = self.agrees(&asked) {
+            return match self.is_as_written(closure) {
+                true => Err(untold),
+                false => self.stop(Why::Holds("run".to_owned())),
+            };
+        }
         let scope = asked.scope.clone();
         let about = self.about;
         for parameter in &asked.code.parameters {
@@ -350,6 +380,17 @@ impl Reader<'_> {
             given.named.push((Rc::from(name), value));
         }
         Ok(given)
+    }
+
+    /// Whether this is a function as it is written in a file. Python can say other parameters
+    /// for a method, for what a decorator or another function made, and for one that was
+    /// changed.
+    fn is_as_written(&self, run: &Closure) -> bool {
+        run.owner.is_none()
+            && run.wraps.is_none()
+            && run.scope.around.is_none()
+            && run.code.decorators.is_empty()
+            && !self.files[run.file].mentions(CHANGES_PARAMETERS)
     }
 
     /// Whether `run` takes all inputs, and nothing that the step does not get. If not,
@@ -3744,6 +3785,10 @@ impl Reader<'_> {
                 let Value::Module(from) = &value else {
                     // Nobody sees which names it brings, and they can be those of
                     // Python itself.
+                    if scope.find("run").is_none() {
+                        let run = self.unknown_large("run");
+                        scope.set("run", run);
+                    }
                     return self.stop(Why::Import(module.to_owned() + ".*"));
                 };
                 let names = from.names.borrow().clone();

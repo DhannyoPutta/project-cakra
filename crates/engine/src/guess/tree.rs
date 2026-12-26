@@ -246,6 +246,11 @@ pub(super) struct File {
 }
 
 impl File {
+    pub fn mentions(&self, words: &[&str]) -> bool {
+        let mut lines = self.lines.iter();
+        lines.any(|line| words.iter().any(|word| line.contains(word)))
+    }
+
     /// Only its lines, for a file that has no tree.
     pub fn without_tree(path: &str, bytes: &[u8]) -> Self {
         let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
