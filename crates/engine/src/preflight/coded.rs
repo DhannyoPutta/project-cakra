@@ -68,7 +68,8 @@ pub(super) fn read<'a>(
             .collect();
         let today = Together::of(&sizes, &names, command);
 
-        let Some(about) = about(look.project, node, command, &python.code, &names) else {
+        let Some(about) = about(look.project, node, command, &python.code, &names, all_bytes)
+        else {
             continue;
         };
         let told = guess::read(about, &mut left);
@@ -161,7 +162,8 @@ pub(super) fn mistakes(project: &Project) -> Vec<(&str, Untold)> {
             continue;
         };
         let names: Vec<&str> = node.sources().into_keys().collect();
-        let Some(about) = about(project, node, command, &python.code, &names) else {
+        // No mistake depends on how much there is in a folder.
+        let Some(about) = about(project, node, command, &python.code, &names, file_bytes) else {
             continue;
         };
         if let Err(untold) = guess::read(about, &mut left)
@@ -408,6 +410,7 @@ fn about(
     command: &Command,
     path: &str,
     names: &[&str],
+    bytes: fn(&Place, &str) -> Option<u64>,
 ) -> Option<About> {
     let place = Place {
         folder: project.folder.clone(),
@@ -427,9 +430,8 @@ fn about(
         }
     };
     let uses = command.uses.iter().filter_map(|path| {
-        let full = place.open(path)?;
-        let look = files::look(&full, Belongs::ToUser).ok()?;
-        Some((path.clone(), look.bytes()))
+        let bytes = bytes(&place, path)?;
+        Some((path.clone(), bytes))
     });
     Some(About {
         path: path.to_owned(),
@@ -446,6 +448,19 @@ fn about(
             Box::new(move |from, module| place.module(&path, from, module))
         },
     })
+}
+
+/// The size of a file, or of everything in a folder. That can be a lot of files.
+fn all_bytes(place: &Place, path: &str) -> Option<u64> {
+    let look = files::look(&place.open(path)?, Belongs::ToUser).ok()?;
+    Some(look.bytes())
+}
+
+/// Only the size of a file. Already asking whether a folder has links that lead outside goes
+/// through all of it.
+fn file_bytes(place: &Place, path: &str) -> Option<u64> {
+    let is_folder = place.folder.join(path).is_dir();
+    (!is_folder).then(|| all_bytes(place, path))?
 }
 
 /// The folder of the project, and how to look around in it.
@@ -512,6 +527,33 @@ impl Place {
         match self.folder.join(&path).is_dir() {
             true if !path.is_empty() => Own::File(path, None),
             _ => Own::No,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `check` reads the code too, and has no use for these sizes.
+    #[test]
+    fn only_an_estimate_looks_into_the_folders_that_a_step_uses() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let write = |name: &str, text: &str| {
+            std::fs::write(folder.path().join(name), text).expect("write");
+        };
+        std::fs::create_dir(folder.path().join("words")).expect("a folder");
+        write("words/a.txt", &"a word\n".repeat(20_000));
+        write("list.txt", "a\nb\n");
+        let place = Place {
+            folder: folder.path().to_owned(),
+            scout: Scout::default(),
+        };
+        assert_eq!(all_bytes(&place, "words"), Some(140_000));
+        assert_eq!(file_bytes(&place, "words"), None);
+        for bytes in [all_bytes, file_bytes] {
+            assert_eq!(bytes(&place, "list.txt"), Some(4));
+            assert_eq!(bytes(&place, "nothing"), None);
         }
     }
 }
