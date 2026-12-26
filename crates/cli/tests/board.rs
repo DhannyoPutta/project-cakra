@@ -1439,6 +1439,24 @@ fn a_closed_project_opens_again_from_the_list() {
     );
 }
 
+/// Who presses Run and closes the tab at once has not seen the question yet.
+#[test]
+fn a_question_waits_until_its_tab_is_open_again() {
+    let demo = only_sql(
+        "[nodes.pairs]\ncode = \"pairs.sql\"\n",
+        &[("pairs.sql", ENDLESS)],
+    );
+    let board = Board::start(&demo, false);
+    let asks = board.post("/api/at/1/run", &json!({})).json()["asks"].clone();
+    assert!(asks["id"].is_string(), "{asks}");
+    board.post("/api/close", &json!({ "at": 1 }));
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    let known = board.get("/api/known").json();
+    let opened = board.post("/api/open", &json!({ "id": known[0]["id"] }));
+    assert_eq!(opened.json()["at"], 1);
+    assert_eq!(board.state()["asks"], asks);
+}
+
 /// Otherwise the file that the browser is about to open would be gone.
 #[cfg(unix)]
 #[test]

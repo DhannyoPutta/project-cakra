@@ -53,7 +53,7 @@ pub struct Session {
     /// Says that something changed, but not what.
     news: watch::Sender<()>,
     /// Whether its tab is closed. Then nothing starts by itself.
-    pub is_quiet: AtomicBool,
+    is_quiet: AtomicBool,
     /// Held while someone looks, so that an older look never replaces a newer one.
     looking: Mutex<()>,
     /// The same for the places of the cards.
@@ -157,7 +157,26 @@ struct Last {
     good: Vec<String>,
     /// The question about heavy steps, if it was not answered.
     asks: Value,
+    /// Whether the summary says why nothing started, and the tab was closed at that time.
+    is_untold: bool,
     about: About,
+}
+
+impl Last {
+    /// For whoever closed the tab before it was clear that nothing starts.
+    fn not_started(step: Option<&str>, why: &str) -> Self {
+        Self {
+            summary: json!({
+                "step": step,
+                "words": format!("It did not start: {why}"),
+                "is_good": false,
+                "was_stopped": false,
+                "notice": null,
+            }),
+            is_untold: true,
+            ..Self::default()
+        }
+    }
 }
 
 /// What a run worked with, and what the disk said after it. As long as both are the same,
@@ -585,10 +604,23 @@ impl Session {
         })
     }
 
-    /// Ends this session if nothing runs. Then nothing can start any more.
+    /// Its tab is closed. What runs goes on.
+    pub fn close(&self) {
+        self.is_quiet.store(true, Ordering::SeqCst);
+    }
+
+    pub fn open_again(&self) {
+        let mut now = lock(&self.now);
+        now.last.is_untold = false;
+        self.is_quiet.store(false, Ordering::SeqCst);
+    }
+
+    /// Ends this session if nothing runs, and if there is nothing that the user has to know
+    /// when the tab is open again. Then nothing can start any more.
     pub fn end_if_idle(&self) -> bool {
         let now = lock(&self.now);
-        let is_idle = now.run.is_none();
+        let is_idle =
+            now.run.is_none() && now.waiting == 0 && now.last.asks.is_null() && !now.last.is_untold;
         if is_idle {
             self.is_over.store(true, Ordering::SeqCst);
         }
@@ -672,6 +704,9 @@ impl Session {
             if self.is_over.load(Ordering::SeqCst) {
                 return Err(conflict("over", "the board is about to end"));
             }
+            if is_light && self.is_quiet.load(Ordering::SeqCst) {
+                return Err(conflict("closed", "its tab is closed"));
+            }
             if now.run.is_some() {
                 return Err(conflict("busy", "A run is already in progress."));
             }
@@ -726,6 +761,13 @@ impl Session {
                 }
                 Err(other) => (Last::default(), Some(other)),
             };
+            // While `now` is held, so that it is either told or said when the tab is back.
+            let reason = match (&not, &cause) {
+                (Some(Began::Not(No(_, _, why))), Cause::Click(order)) => {
+                    Some(Last::not_started(order.step.as_deref(), why))
+                }
+                _ => None,
+            };
             // Then the look below knows more about these steps.
             if is_light && follow::files(&session) != files {
                 last.steps.clear();
@@ -746,6 +788,14 @@ impl Session {
                             now.add_light(last);
                         } else {
                             now.last = last;
+                        }
+                        if let Some(reason) = reason
+                            && session.is_quiet.load(Ordering::SeqCst)
+                        {
+                            now.last = Last {
+                                about: std::mem::take(&mut now.last.about),
+                                ..reason
+                            };
                         }
                     });
                 });
@@ -1111,5 +1161,38 @@ mod tests {
         lock(&session.now).run = None;
         assert!(click.join().expect("no panic"));
         assert_eq!(lock(&session.now).waiting, 0);
+    }
+
+    /// Its tab is closed, so nobody hears why. The words wait until it is open again.
+    #[test]
+    fn a_run_that_did_not_start_says_why_when_the_tab_is_open_again() {
+        let folder = tempfile::tempdir().expect("folder");
+        std::fs::write(folder.path().join("cakrawala.toml"), "[project").expect("write");
+        let session =
+            Arc::new(Session::new(folder.path(), watch::Sender::new(())).expect("a session"));
+        session.close();
+        let began = session.run(Order::default()).ok().expect("it tries");
+        assert!(matches!(began.blocking_recv(), Ok(Began::Not(_))));
+        assert!(!session.end_if_idle());
+        session.open_again();
+        let summary = lock(&session.now).last.summary.clone();
+        assert_eq!(
+            summary["words"],
+            "It did not start: the project has mistakes"
+        );
+        assert_eq!(summary["is_good"], false);
+        assert!(session.end_if_idle());
+    }
+
+    #[test]
+    fn nothing_starts_by_itself_in_a_closed_tab() {
+        let folder = tempfile::tempdir().expect("folder");
+        let session =
+            Arc::new(Session::new(folder.path(), watch::Sender::new(())).expect("a session"));
+        session.close();
+        assert!(session.start(Cause::Light).is_err());
+        // Someone waits for their turn.
+        lock(&session.now).waiting = 1;
+        assert!(!session.end_if_idle());
     }
 }

@@ -118,7 +118,7 @@ impl Tabs {
         };
         let tab = open.tabs.iter_mut().find(is_it)?;
         tab.is_shown = true;
-        tab.session.is_quiet.store(false, Ordering::SeqCst);
+        tab.session.open_again();
         let at = tab.at;
         open.wanted = (at, open.wanted.1 + 1);
         drop(open);
@@ -126,14 +126,15 @@ impl Tabs {
         Some(at)
     }
 
-    /// Closes a tab. What runs goes on, and nothing new starts by itself.
+    /// Closes a tab. What runs goes on, and nothing new starts by itself. Its session stays as
+    /// long as there is something to do or to tell.
     pub fn close(self: &Arc<Self>, at: u32) -> Result<(), No> {
         let session = {
             let mut open = lock(&self.open);
             let tab = open.tabs.iter_mut().find(|tab| tab.at == at);
             let tab = tab.filter(|tab| tab.is_shown).ok_or_else(closed)?;
             tab.is_shown = false;
-            tab.session.is_quiet.store(true, Ordering::SeqCst);
+            tab.session.close();
             Arc::clone(&tab.session)
         };
         self.news.send_replace(());
