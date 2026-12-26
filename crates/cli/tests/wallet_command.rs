@@ -266,6 +266,8 @@ fn a_wallet_that_cannot_be_read_can_be_replaced_or_removed() {
 #[test]
 fn the_help_says_how_to_open_one_and_for_how_long() {
     let help = cakrawala(&without_wallet(), &["wallet", "--help"], "", false).output;
+    // Windows shows the whole name of the file.
+    let help = help.replace("cakrawala.exe", "cakrawala");
     let start = "Say how much an AI agent may run in a project, and see what it did with that\n\
                  \n\
                  Without options, it shows the wallet. To open one for 24 hours, give both:\n\
