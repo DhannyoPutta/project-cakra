@@ -827,6 +827,23 @@ fn steps_in_words(steps: &[(&str, &Python)]) -> String {
     }
 }
 
+/// What is in a file. Nothing if it does not exist, and otherwise why it cannot be read.
+fn text_of(path: &Path) -> Result<Option<String>, String> {
+    let found = match std::fs::metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        found => found.map_err(|error| error.to_string())?,
+    };
+    // Opening something else could wait for ever.
+    if !found.is_file() {
+        return Err("it is not a file".to_owned());
+    }
+    let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
+    match String::from_utf8(bytes) {
+        Ok(text) => Ok(Some(text)),
+        Err(_) => Err("it is not UTF-8 text".to_owned()),
+    }
+}
+
 /// Whether the packages of the Python steps are written down. A file that is missing is
 /// one problem, however many steps need it.
 fn check_packages(
@@ -845,24 +862,29 @@ fn check_packages(
         report(PROJECT_FILE, format!("this {LINK_OUTSIDE}"));
         return;
     }
-    let Ok(text) = std::fs::read_to_string(folder.join(PROJECT_FILE)) else {
-        report(
-            PROJECT_FILE,
-            format!(
-                "is missing. It lists the packages for {}: run `uv init --bare` and then for example `uv add polars`",
-                steps_in_words(pythons)
-            ),
-        );
-        return;
+    let missing = |what: &str, run: &str| {
+        let steps = steps_in_words(pythons);
+        format!("is missing. It {what} for {steps}: run {run}")
     };
-    if !folder.join(LOCK_FILE).is_file() {
-        report(
-            LOCK_FILE,
-            format!(
-                "is missing. It has the exact package versions for {}: run `uv lock`",
-                steps_in_words(pythons)
-            ),
-        );
+    let text = match text_of(&folder.join(PROJECT_FILE)) {
+        Ok(Some(text)) => text,
+        Ok(None) => {
+            let run = "`uv init --bare` and then for example `uv add polars`";
+            report(PROJECT_FILE, missing("lists the packages", run));
+            return;
+        }
+        Err(why) => {
+            report(PROJECT_FILE, format!("cannot be read: {why}"));
+            return;
+        }
+    };
+    match text_of(&folder.join(LOCK_FILE)) {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            let message = missing("has the exact package versions", "`uv lock`");
+            report(LOCK_FILE, message);
+        }
+        Err(why) => report(LOCK_FILE, format!("cannot be read: {why}")),
     }
     let found = text.parse::<toml_edit::DocumentMut>();
     for (name, python) in pythons {

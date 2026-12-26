@@ -742,6 +742,57 @@ fn a_missing_file_for_several_python_steps_is_one_problem() {
     }
 }
 
+/// Making a new one would not help then, or would lose what is in it.
+#[test]
+fn a_file_with_packages_that_cannot_be_read_is_not_missing() {
+    let load = |prepare: &dyn Fn(&Path)| {
+        let folder = tempfile::tempdir().expect("a folder");
+        let write = |name: &str, text: &str| {
+            std::fs::write(folder.path().join(name), text).expect("write");
+        };
+        write(
+            "cakrawala.toml",
+            &format!("{HEADER}[nodes.a]\ncode = \"a.py\"\n"),
+        );
+        write("a.py", "def run(): pass\n");
+        write("pyproject.toml", "[project]\nname = \"x\"\n");
+        write("uv.lock", "");
+        prepare(folder.path());
+        match project::load(folder.path()) {
+            Ok(_) => Vec::new(),
+            Err(problems) => problems.iter().map(ToString::to_string).collect(),
+        }
+    };
+    assert_eq!(load(&|_| ()), Vec::<String>::new());
+    for name in ["pyproject.toml", "uv.lock"] {
+        let not_text = load(&|folder| {
+            std::fs::write(folder.join(name), b"name = \"caf\xe9\"\n").expect("write");
+        });
+        let expected = format!("{name}: cannot be read: it is not UTF-8 text");
+        assert_eq!(not_text, [expected]);
+        let is_folder = load(&|folder| {
+            std::fs::remove_file(folder.join(name)).expect("remove");
+            std::fs::create_dir(folder.join(name)).expect("a folder");
+        });
+        let expected = format!("{name}: cannot be read: it is not a file");
+        assert_eq!(is_folder, [expected]);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let is_closed = load(&|folder| {
+                let nobody = std::fs::Permissions::from_mode(0o000);
+                std::fs::set_permissions(folder.join(name), nobody).expect("close it");
+            });
+            // Root can read everything.
+            if let Some(problem) = is_closed.first() {
+                let start = format!("{name}: cannot be read: ");
+                assert!(problem.starts_with(&start), "{problem}");
+                assert!(!problem.contains("uv "), "{problem}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_python_step_needs_its_packages_written_down() {
     let step = "[nodes.a]\ncode = \"a.py\"\npackages = \"charts\"\n";
