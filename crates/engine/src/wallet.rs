@@ -349,7 +349,7 @@ impl Wallet {
         // Also for the code of the project. If two could settle it at the same time,
         // each would open a wallet that the other makes useless.
         let _alone = self.lock()?;
-        let known = match self.read() {
+        let known = match self.read_all() {
             Ok(current) => Some(current.code),
             Err(Refused::Missing | Refused::Damaged) => None,
             // For a newer one, the project keeps its code.
@@ -391,10 +391,6 @@ impl Wallet {
     /// What is in it, also if it is closed or has ended.
     pub fn state(&self) -> Result<State, Refused> {
         self.change(|change, now| {
-            let find = "SELECT started, branch, steps, on_sample, data, time, ended, message
-                        FROM runs WHERE wallet = ? ORDER BY number DESC";
-            let mut runs = change.prepare(find).map_err(refused)?;
-            let runs = runs.query_map([now.number], past_run).map_err(refused)?;
             Ok(State {
                 standing: now.standing(),
                 limits: Limits {
@@ -404,7 +400,7 @@ impl Wallet {
                 },
                 data_used: now.data_used.unsigned_abs(),
                 time_used: micros(now.time_used),
-                runs: runs.collect::<Result<_, _>>().map_err(refused)?,
+                runs: past_runs(change, now.number)?,
             })
         })
     }
@@ -613,8 +609,9 @@ impl Wallet {
                     "UPDATE wallets SET closed = 1 WHERE number = ?",
                     [now.number],
                 )
-                .map(|_| ())
-                .map_err(refused)
+                .map_err(refused)?;
+            // One whose runs cannot be read stays damaged when it is closed.
+            past_runs(change, now.number).map(|_| ())
         });
         if closed != Err(Refused::Damaged) {
             return closed;
@@ -622,7 +619,7 @@ impl Wallet {
         // One of an older version is like that for us, but a server from then can still take
         // from it. Without the file, nobody can.
         let _alone = self.lock()?;
-        match self.read() {
+        match self.read_all() {
             Err(Refused::Damaged) => self.remove(),
             _ => Err(Refused::Damaged),
         }
@@ -683,6 +680,15 @@ impl Wallet {
     fn read(&self) -> Result<Current, Refused> {
         let mut db = self.connect()?;
         current(&begin(&mut db)?).map_err(refused)
+    }
+
+    /// The same, if its runs can be read too. Otherwise nobody can look at it.
+    fn read_all(&self) -> Result<Current, Refused> {
+        let mut db = self.connect()?;
+        let change = begin(&mut db)?;
+        let current = current(&change).map_err(refused)?;
+        past_runs(&change, current.number)?;
+        Ok(current)
     }
 
     /// Makes an empty file with the tables. The caller has it alone.
@@ -860,6 +866,15 @@ fn add(
     let update = format!("UPDATE wallets SET {column} = ? WHERE number = ?");
     let done = change.execute(&update, [used, wallet]).map(|_| ());
     done.map_err(refused)
+}
+
+/// All runs of a wallet, the newest first.
+fn past_runs(change: &Transaction<'_>, wallet: i64) -> Result<Vec<PastRun>, Refused> {
+    let find = "SELECT started, branch, steps, on_sample, data, time, ended, message
+                FROM runs WHERE wallet = ? ORDER BY number DESC";
+    let mut runs = change.prepare(find).map_err(refused)?;
+    let runs = runs.query_map([wallet], past_run).map_err(refused)?;
+    runs.collect::<Result<_, _>>().map_err(refused)
 }
 
 fn past_run(row: &Row<'_>) -> rusqlite::Result<PastRun> {
