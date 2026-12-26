@@ -2,12 +2,16 @@
 
 use std::fmt;
 
+use crate::similar::did_you_mean;
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Problem {
     /// Path relative to the project folder, always with `/`.
     pub file: String,
     pub line: Option<usize>,
     pub message: String,
+    /// The name that was probably meant, if this is about a wrong one.
+    pub meant: Option<String>,
 }
 
 impl Problem {
@@ -16,15 +20,25 @@ impl Problem {
             file: file.to_owned(),
             line: line.into(),
             message: message.into(),
+            meant: None,
         }
+    }
+
+    /// Such as "Did you mean `trips`?", which comes after the message.
+    pub fn suggestion(&self) -> Option<String> {
+        self.meant.as_deref().map(did_you_mean)
     }
 }
 
 impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.line {
-            Some(line) => write!(f, "{}:{line}: {}", self.file, self.message),
-            None => write!(f, "{}: {}", self.file, self.message),
+            Some(line) => write!(f, "{}:{line}: {}", self.file, self.message)?,
+            None => write!(f, "{}: {}", self.file, self.message)?,
+        }
+        match self.suggestion() {
+            Some(suggestion) => write!(f, " {suggestion}"),
+            None => Ok(()),
         }
     }
 }

@@ -459,9 +459,22 @@ pub fn no_project(folder: &Path) -> bool {
     true
 }
 
+/// What is wrong, and then what was probably meant.
+pub fn suggesting(wrong: &impl Display, suggestion: Option<String>) -> String {
+    let wrong = plain(wrong);
+    match suggestion {
+        Some(suggestion) => format!("{wrong} {}", To::Errors.yellow(plain(&suggestion))),
+        None => wrong,
+    }
+}
+
 pub fn problems(problems: &[Problem]) {
     for problem in problems {
-        eprintln!("{}", plain(problem));
+        let without = Problem {
+            meant: None,
+            ..problem.clone()
+        };
+        eprintln!("{}", suggesting(&without, problem.suggestion()));
     }
     eprintln!("\n{}", count(problems.len(), "problem"));
 }

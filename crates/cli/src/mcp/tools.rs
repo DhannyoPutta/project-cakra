@@ -861,7 +861,13 @@ pub(super) fn one_problem(problem: &Problem) -> Map {
     Map::new()
         .with("file", text(&problem.file))
         .with_some("line", problem.line)
-        .with("problem", text(&problem.message))
+        .with(
+            "problem",
+            text(&match problem.suggestion() {
+                Some(suggestion) => format!("{} {suggestion}", problem.message),
+                None => problem.message.clone(),
+            }),
+        )
 }
 
 /// Which columns there are, because a wrong one is the most common mistake.

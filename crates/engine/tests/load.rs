@@ -170,6 +170,36 @@ fn sql_that_reads_an_undeclared_table_names_both_places() {
 }
 
 #[test]
+fn a_misspelled_input_is_one_problem() {
+    let read = |inputs: &str, sql: &str| {
+        let nodes = format!(
+            "[nodes.trips]\ndata = \"t.csv\"\n[nodes.zones]\ndata = \"t.csv\"\n\
+             [nodes.clean]\ncode = \"clean.sql\"\ninputs = [{inputs}]\n"
+        );
+        problems(&nodes, &[("t.csv", "a\n1\n"), ("clean.sql", sql)])
+    };
+    assert_eq!(
+        read("\"trips\"", "SELECT *\nFROM trip"),
+        ["clean.sql:2: reads `trip`, which is not an input of `clean`. Did you mean `trips`?"]
+    );
+    // Nothing is missing, so the name is a table that nobody listed.
+    assert_eq!(
+        read("\"trips\"", "FROM trips, trip"),
+        [
+            "clean.sql:1: reads `trip`, which is not in the inputs of node `clean` (cakrawala.toml:8)"
+        ]
+    );
+    assert_eq!(
+        read("\"trips\", \"zones\"", "FROM trip, places"),
+        [
+            "cakrawala.toml:10: node `clean` lists the input `zones`, but clean.sql never reads it",
+            "clean.sql:1: reads `places`, which is not in the inputs of node `clean` (cakrawala.toml:8)",
+            "clean.sql:1: reads `trip`, which is not an input of `clean`. Did you mean `trips`?",
+        ]
+    );
+}
+
+#[test]
 fn an_input_the_sql_never_reads_is_a_problem() {
     let found = problems(
         "[nodes.trips]\ndata = \"t.csv\"\n[nodes.clean]\ncode = \"clean.sql\"\ninputs = [\n  \"trips\",\n]\n",

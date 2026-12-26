@@ -17,6 +17,7 @@ use crate::python::{LOCK_FILE, PROJECT_FILE, same_group};
 use crate::recipe;
 use crate::remote;
 use crate::scout::Scout;
+use crate::similar::similar;
 use crate::sql;
 use crate::store::{self, ROOT};
 
@@ -898,23 +899,37 @@ fn check_sql(
         .map(|input| input.name.as_str())
         .collect();
     let mut used = BTreeMap::new();
+    let mut unknown = Vec::new();
     for table in &reads.tables {
         let times = used.entry(table.name.clone()).or_insert(0);
         *times += 1;
         if *times == 1 && !declared.contains(table.name.as_str()) {
-            problems.push(Problem::new(
-                path,
-                line(table.offset),
-                format!(
-                    "reads `{}`, which is not in the inputs of node `{}` ({FILE}:{})",
-                    table.name, node.name, node.line
-                ),
-            ));
+            unknown.push(table);
         }
     }
     let mut reported = HashSet::new();
+    for table in unknown {
+        let unread = declared.iter().filter(|name| !used.contains_key(**name));
+        let meant = similar(&table.name, unread.copied());
+        let message = match meant {
+            Some(_) => format!(
+                "reads `{}`, which is not an input of `{}`.",
+                table.name, node.name
+            ),
+            None => format!(
+                "reads `{}`, which is not in the inputs of node `{}` ({FILE}:{})",
+                table.name, node.name, node.line
+            ),
+        };
+        // One mistake is one problem, so nothing is said about the input itself.
+        reported.extend(meant);
+        problems.push(Problem {
+            meant: meant.map(str::to_owned),
+            ..Problem::new(path, line(table.offset), message)
+        });
+    }
     for input in &node.inputs {
-        if !used.contains_key(&input.name) && reported.insert(&input.name) {
+        if !used.contains_key(&input.name) && reported.insert(&input.name[..]) {
             problems.push(Problem::new(
                 FILE,
                 input.line,

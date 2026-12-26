@@ -25,6 +25,7 @@ use cakrawala_engine::programs::Checked;
 use cakrawala_engine::project::{self, Given, Kind, Project, Replaced, command, quoted};
 use cakrawala_engine::run::Context;
 use cakrawala_engine::settings;
+use cakrawala_engine::similar::{did_you_mean, similar};
 use cakrawala_engine::status;
 use cakrawala_engine::store::{Draft, Store};
 
@@ -180,7 +181,14 @@ fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
             return Ok(ExitCode::FAILURE);
         }
     };
-    let wishes = wishes(&options.outputs, &project)?;
+    let wishes = match wishes(&options.outputs, &project) {
+        Ok(wishes) => wishes,
+        Err(Refused { message, meant }) => {
+            let suggestion = meant.as_deref().map(did_you_mean);
+            eprintln!("{}", show::suggesting(&message, suggestion));
+            return Ok(ExitCode::FAILURE);
+        }
+    };
     let targets: Vec<String> = wishes.iter().map(|wish| wish.node.clone()).collect();
     for target in &targets {
         project.keep(target);
@@ -463,8 +471,22 @@ impl Pipe {
     }
 }
 
+/// Why an `--out` cannot be done.
+struct Refused {
+    message: String,
+    /// The step that was probably meant.
+    meant: Option<String>,
+}
+
+impl From<String> for Refused {
+    fn from(message: String) -> Self {
+        let meant = None;
+        Self { message, meant }
+    }
+}
+
 /// Checks every `--out` before anything runs.
-fn wishes(outputs: &[String], project: &Project) -> Result<Vec<Wish>, String> {
+fn wishes(outputs: &[String], project: &Project) -> Result<Vec<Wish>, Refused> {
     let mut wishes = Vec::new();
     for text in outputs {
         let (source, file) = split(text, "out")?;
@@ -472,10 +494,15 @@ fn wishes(outputs: &[String], project: &Project) -> Result<Vec<Wish>, String> {
             Some((name, output)) => (name, Some(output)),
             None => (source, None),
         };
-        let node = project.nodes.iter().find(|node| node.name == name);
-        let is_step = node.is_some_and(|node| !matches!(node.kind, Kind::Data(_)));
-        if !is_step {
-            return Err(format!("`--out {source}`: there is no step `{name}`"));
+        let steps = project.nodes.iter();
+        let steps = steps.filter(|node| !matches!(node.kind, Kind::Data(_)));
+        if !steps.clone().any(|node| node.name == name) {
+            let meant = similar(name, steps.map(|node| &node.name[..]));
+            let end = if meant.is_some() { "." } else { "" };
+            return Err(Refused {
+                message: format!("`--out {source}`: there is no step `{name}`{end}"),
+                meant: meant.map(str::to_owned),
+            });
         }
         let gives = &project.outputs[name];
         let found = match output {
@@ -488,7 +515,8 @@ fn wishes(outputs: &[String], project: &Project) -> Result<Vec<Wish>, String> {
                 .keys()
                 .map(|output| format!("`{name}.{output}`"))
                 .collect();
-            return Err(format!("`--out {source}`: write {}", choices.join(" or ")));
+            let message = format!("`--out {source}`: write {}", choices.join(" or "));
+            return Err(message.into());
         };
         let wish = Wish {
             node: name.to_owned(),
@@ -502,10 +530,8 @@ fn wishes(outputs: &[String], project: &Project) -> Result<Vec<Wish>, String> {
                 .and_then(|()| keep_data(project, file))
                 .map_err(|message| format!("`--out {text}`: {message}"))?;
         } else if wishes.iter().any(|wish: &Wish| wish.file.is_none()) {
-            return Err(
-                "only one `--out` can go through the pipe; write the others to a file, such as `--out x=x.csv`"
-                    .to_owned(),
-            );
+            let message = "only one `--out` can go through the pipe; write the others to a file, such as `--out x=x.csv`";
+            return Err(message.to_owned().into());
         }
         wishes.push(wish);
     }

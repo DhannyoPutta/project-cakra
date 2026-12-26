@@ -151,6 +151,10 @@ fn a_wrong_in_or_out_is_reported_before_anything_runs() {
             "`--out nope`: there is no step `nope`",
         ),
         (
+            &["--out", "by_zon=x.csv"],
+            "`--out by_zon`: there is no step `by_zon`. Did you mean `by_zone`?",
+        ),
+        (
             &["--out", "by_zone.x"],
             "`--out by_zone.x`: write `by_zone.output`",
         ),

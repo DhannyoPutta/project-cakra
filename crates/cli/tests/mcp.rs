@@ -286,6 +286,11 @@ fn a_mistake_comes_with_its_line_and_what_to_do() {
         (&syntax["file"], &syntax["line"]),
         (&json!("nodes/by_zone.sql"), &json!(2))
     );
+    let name = problem("nodes/by_zone.sql", "SELECT 1 AS zone\nFROM long_trip\n");
+    assert_eq!(
+        name["problem"],
+        "reads `long_trip`, which is not an input of `by_zone`. Did you mean `long_trips`?"
+    );
     let manifest = problem("cakrawala.toml", "[project]\nname = \n");
     assert_eq!(
         (&manifest["file"], &manifest["line"]),
