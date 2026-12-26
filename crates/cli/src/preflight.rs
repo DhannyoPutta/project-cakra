@@ -1019,28 +1019,40 @@ fn runs_in(node: &Node) -> &'static str {
     }
 }
 
+/// How much work there is, and what goes through all steps together. That is not the size
+/// of the files, because each step counts what it gets.
+fn about_the_work(load: &Load<'_>) -> String {
+    let total = load.amount();
+    let has_guess = load.known.iter().any(|(_, work)| work.is_guess());
+    let about = if has_guess { "~" } else { "" };
+    let go = match total.is_about_values() {
+        true => "go",
+        false => "goes",
+    };
+    let steps = match load.known.len() + load.unknown {
+        1 => "the step",
+        _ => "the steps",
+    };
+    let unknown = match load.unknown {
+        0 => String::new(),
+        1 => ", and 1 step is not known".to_owned(),
+        many => format!(", and {many} steps are not known"),
+    };
+    format!(
+        "like reading {about}{}. {about}{} {go} through {steps}{unknown}",
+        size(total.weight()),
+        amount(total)
+    )
+}
+
 /// The four parts of the grade. The overall grade is the worst of them.
 fn axes(found: &Preflight<'_>, load: &Load<'_>) -> String {
     let all = found.steps.len();
-    let total = load.amount();
-    let has_guess = load.known.iter().any(|(_, work)| work.is_guess());
-    let mut data = format!(
-        "{}{}, for {}{}",
-        if has_guess { "~" } else { "" },
-        size(total.weight()),
-        amount(total),
-        if total.is_about_values() {
-            ""
-        } else {
-            " of data"
-        }
-    );
     let nothing = says_nothing(load);
-    if nothing {
-        data = count(load.unknown, "step");
-    } else if load.unknown > 0 {
-        data = format!("{data}, and {} not known", count(load.unknown, "step"));
-    }
+    let data = match nothing {
+        true => count(load.unknown, "step"),
+        false => about_the_work(load),
+    };
     // Nobody sees what a program does by itself.
     let known = match found.has_programs() {
         true => ", as far as known",
@@ -1073,7 +1085,8 @@ fn axes(found: &Preflight<'_>, load: &Load<'_>) -> String {
         let plain = cell(name, axis);
         let space = " ".repeat(width - plain.len());
         if nothing && name == "work" {
-            return format!("  {name:<9}  {}{space}  {why}", TO.yellow(plain));
+            let name = TO.grey(format!("{name:<9}"));
+            return format!("  {name}  {}{space}  {why}", TO.yellow(plain));
         }
         let text = colour_of(axis.grade)(TO, axis.grade.to_string());
         let at_least = match axis.complete {
@@ -1083,7 +1096,7 @@ fn axes(found: &Preflight<'_>, load: &Load<'_>) -> String {
         let name = format!("{name:<9}");
         let (name, text) = match axis.grade == worst && worst > Grade::Light {
             true => (TO.bold(name).to_string(), text.bold()),
-            false => (name, text),
+            false => (TO.grey(name).to_string(), text),
         };
         format!("  {name}  {at_least}{text}{space}  {why}")
     });
@@ -1163,5 +1176,71 @@ mod tests {
         let expected = ["where the work is", "h", "g", "f", "e", "d", "3 more"];
         assert_eq!(lines, expected, "{text}");
         assert!(text.trim_end().ends_with("17%"), "{text}");
+    }
+
+    #[test]
+    fn the_line_about_the_work_says_what_each_number_is() {
+        let work = |bytes, values, extra, is_guess: bool| Work {
+            parts: vec![Part {
+                kind: Default::default(),
+                amount: Amount {
+                    bytes,
+                    values,
+                    extra,
+                },
+                growth: Default::default(),
+                rows: 1.0,
+            }],
+            by_code: is_guess.then(Growth::default),
+            ..Work::default()
+        };
+        let sizes = work(2.7e3, 0.0, 58e6, false);
+        let values = work(1e3, 2e9, 0.0, false);
+        let guess = work(2.7e3, 0.0, 58e6, true);
+        for (work, known, unknown, expected) in [
+            (
+                &sizes,
+                1,
+                3,
+                "like reading 58 MB. 2.7 kB goes through the steps, and 3 steps are not known",
+            ),
+            (
+                &sizes,
+                1,
+                1,
+                "like reading 58 MB. 2.7 kB goes through the steps, and 1 step is not known",
+            ),
+            (
+                &sizes,
+                1,
+                0,
+                "like reading 58 MB. 2.7 kB goes through the step",
+            ),
+            (
+                &sizes,
+                2,
+                0,
+                "like reading 116 MB. 5.4 kB goes through the steps",
+            ),
+            (
+                &values,
+                2,
+                0,
+                "like reading 40 GB. 4 billion values go through the steps",
+            ),
+            (
+                &guess,
+                2,
+                0,
+                "like reading ~116 MB. ~5.4 kB goes through the steps",
+            ),
+        ] {
+            let load = Load {
+                known: vec![("a", Cow::Borrowed(work)); known],
+                unknown,
+                ..Load::default()
+            };
+            assert_eq!(about_the_work(&load), expected);
+        }
     }
 }

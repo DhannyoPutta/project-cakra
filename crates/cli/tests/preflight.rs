@@ -1309,7 +1309,7 @@ fn it_shows_the_grade_the_growth_and_the_heaviest_step() {
          \n  ▲ similar  sql  light   100   1        51 kB  93 MB  reading  the same work   [O(n²)]\
          \n    towns    sql  light   100   1        500 B  46 MB  reading  the same work   [O(n)]\n\
          \n  work: takes about as long as reading this much data.\n\
-         \n  work       light  138 MB, for 52 kB of data\
+         \n  work       light  like reading 138 MB. 52 kB goes through the steps\
          \n  structure  light  2 steps, the longest chain is 1\
          \n  external   light  no web files or outside services\
          \n  money      light  nothing that costs money\n"
