@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { hasRoom, inputPoint, resultPoint, sizeOf, wayOf, type Card } from "../src/canvas/cards.ts";
+import { clockOf, hasRoom, inputPoint, resultPoint, sizeOf, wayOf, type Card } from "../src/canvas/cards.ts";
 import { SQUARE } from "../src/canvas/grid.ts";
 
 const table = (name: string) => ({ name, shape: "table" as const });
@@ -29,6 +29,13 @@ test("the amount of work has room in the last line, or gives way to how the step
     const long = { ...one, foot: { mark: "✗", tone: null, text: "failed a very long time ago" } };
     assert.deepEqual(sizeOf(long), sizeOf(one));
   }
+});
+
+test("how long it runs, in the words of the terminal", () => {
+  assert.deepEqual(
+    [0, 1.24, 59.94, 59.96, 60, 125, 3600, 7384].map(clockOf),
+    ["0.0 s", "1.2 s", "59.9 s", "1 min 0 s", "1 min 0 s", "2 min 5 s", "1 h 0 min", "2 h 3 min"],
+  );
 });
 
 test("connection points lie on grid lines, inputs before results", () => {

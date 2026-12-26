@@ -3,42 +3,20 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { browsers, nap, type Browser } from "./browser.ts";
+import { click, tab, text, until } from "./hands.ts";
 import { HOSTILE, ROWS, runAll, serveProject, type Served } from "./project.ts";
 
 let served: Served;
 before(async () => {
-  served = await serveProject();
+  served = await serveProject("SMALL");
 });
 after(() => served?.close());
-
-/** Asks the page until it says yes. */
-async function until(browser: Browser, code: string, what = code) {
-  for (let tries = 0; !(await browser.js(`Boolean(${code})`)); tries += 1) {
-    assert(tries < 100, `never: ${what}`);
-    await nap(50);
-  }
-}
 
 const open = async (browser: Browser) => {
   await browser.open("about:blank", 1440, 900);
   await browser.open(served.address, 1440, 900);
   await until(browser, `document.querySelectorAll("[data-card]").length === 5`);
 };
-
-const text = (browser: Browser, where: string) =>
-  browser.js<string>(`document.querySelector(${JSON.stringify(where)})?.textContent ?? ""`);
-
-async function click(browser: Browser, where: string) {
-  const { x, y } = await browser.js<{ x: number; y: number }>(
-    `(({ x, y, width }) => ({ x: x + width / 2, y: y + 12 }))(
-      document.querySelector(${JSON.stringify(where)}).getBoundingClientRect())`,
-  );
-  await browser.mouse("move", x, y);
-  await browser.mouse("down", x, y);
-  await browser.mouse("up", x, y);
-}
-
-const tab = (name: string) => `[role="tab"][id$="${name}"]`;
 
 for (const { name, start } of browsers) {
   let browser: Browser;
@@ -89,7 +67,7 @@ for (const { name, start } of browsers) {
     const at = `document.querySelector(".body").scrollTop`;
     const before = await browser.js<number>(at);
     assert(before > 0);
-    served.change();
+    served.change?.("numbered.sql", (text) => `${text}-- once more\n`);
     await runAll(served.address);
     await nap(1000);
     assert.equal(await browser.js("window.fewest"), ROWS);

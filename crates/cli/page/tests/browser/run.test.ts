@@ -1,0 +1,144 @@
+// Running, stopping and the questions before it, in real browsers on the real program.
+
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { browsers, nap, type Browser } from "./browser.ts";
+import { click, text, until } from "./hands.ts";
+import { serveProject, type Served } from "./project.ts";
+
+/** The button with these words. */
+const button = (words: string) =>
+  `[...document.querySelectorAll("button")].find((one) => one.textContent === "${words}")`;
+const buttons = (browser: Browser, where: string) =>
+  browser.js<string[]>(
+    `[...document.querySelectorAll("${where} button")].map((one) => one.textContent)`,
+  );
+const foot = (card: string) => `[data-card="${card}"] .foot > span`;
+
+/** Clicks on a button with the mouse, once it is there. */
+async function press(browser: Browser, words: string) {
+  await until(browser, `${button(words)} && !${button(words)}.matches(":disabled, [aria-disabled=true]")`, words);
+  await browser.js(`(document.querySelector("[data-press]")?.removeAttribute("data-press"),
+    ${button(words)}.dataset.press = 1)`);
+  await click(browser, "[data-press]");
+}
+
+async function open(browser: Browser, served: Served) {
+  await browser.open("about:blank", 1440, 900);
+  await browser.open(served.address, 1440, 900);
+  try {
+    await until(browser, `document.querySelectorAll("[data-card]").length === 3`);
+  } catch (error) {
+    const seen = await browser.js<string>("location.href + document.body.innerText.slice(0, 300)");
+    throw new Error(`the project does not show: ${seen}`, { cause: error });
+  }
+}
+
+const stands = (browser: Browser, card: string, how: string) =>
+  until(
+    browser,
+    `document.querySelector(${JSON.stringify(foot(card))})?.textContent.startsWith("${how}")`,
+    `${card}: ${how}`,
+  );
+
+for (const { name, start } of browsers) {
+  let browser: Browser;
+  before(async () => {
+    browser = await start();
+  });
+  after(() => browser.close());
+
+  test(`${name}: nothing runs before the yes, and then it runs`, async () => {
+    const served = await serveProject("ASKING");
+    try {
+      await open(browser, served);
+      await press(browser, "Run 3 steps");
+      await until(browser, `document.querySelector(".ask pre")`);
+      assert((await text(browser, ".ask pre")).includes("slow.sh"));
+      assert.deepEqual(await buttons(browser, ".ask"), ["Allow", "Do not allow"]);
+
+      // Enter by accident is no yes. Escape is a no, and one is back where one was.
+      await browser.key("Enter");
+      await nap(300);
+      assert(await browser.js(`document.querySelector(".ask") !== null`));
+      await browser.key("Escape");
+      await until(browser, `document.querySelector(".ask") === null`);
+      assert.equal(await text(browser, `[role="status"]`), "Nothing ran.");
+      assert.equal(await browser.js("document.activeElement.textContent"), "Run 3 steps");
+      await stands(browser, "quick", "not run yet");
+
+      // From the panel of a card. What it needs runs too, and the rest does not.
+      await click(browser, `[data-card="last"]`);
+      await press(browser, "Run last and what it needs");
+      await until(browser, `document.querySelector(".ask pre")`);
+      if (served.change) {
+        const network = (text: string) =>
+          text.replace(`run = ["bash", "slow.sh"]`, `run = ["bash", "slow.sh"]\nallow = ["network"]`);
+        served.change("cakrawala.toml", network);
+        await press(browser, "Allow");
+        // That yes was for another question.
+        await until(browser, `document.querySelector(".ask").textContent.includes("did not count")`);
+        // The second half of a double click must not say yes to what nobody has read.
+        await click(browser, ".ask .go");
+        assert((await text(browser, ".ask pre")).includes("use the network"));
+        await nap(700);
+        await stands(browser, "slow", "not run yet");
+      }
+      await press(browser, "Allow");
+      // The program counts, so there is a percentage.
+      await until(browser, `/\\d+% \\d+\\.\\d s/.test(document.querySelector('${foot("slow")}').textContent)`);
+      assert.equal(await browser.js(`${button("Running")}.ariaDisabled`), "true");
+      // Whoever uses the keyboard is still in the panel.
+      assert.equal(await browser.js(`document.activeElement.className`), "body");
+      await stands(browser, "last", "needs slow");
+
+      // Closing the page stops nothing, and another one shows it.
+      await open(browser, served);
+      assert((await text(browser, foot("slow"))).includes("%"));
+      await stands(browser, "last", "✓");
+      await stands(browser, "slow", "✓");
+      await until(browser, `${button("Run 1 step")}`);
+      await stands(browser, "quick", "not run yet");
+      await press(browser, "Run 1 step");
+      await until(browser, `${button("Up to date")}?.ariaDisabled === "true"`);
+      await stands(browser, "quick", "✓");
+    } finally {
+      served.close();
+    }
+  });
+
+  test(`${name}: a very heavy step is asked about, and can be stopped`, async () => {
+    const served = await serveProject("HEAVY");
+    try {
+      await open(browser, served);
+      await press(browser, "Run 3 steps");
+      const all = ["Run only the rest", "Run pairs too", "Run nothing"];
+      await until(browser, `document.querySelectorAll(".ask button").length === 3`);
+      assert.deepEqual(await buttons(browser, ".ask"), all);
+      assert((await text(browser, ".ask pre")).startsWith("pairs is extreme"));
+      await press(browser, "Run nothing");
+      await until(browser, `document.querySelector(".ask") === null`);
+      await stands(browser, "daily", "not run yet");
+
+      // Asked again, it asks again.
+      await press(browser, "Run 3 steps");
+      await press(browser, "Run only the rest");
+      await stands(browser, "daily", "✓");
+      await stands(browser, "pairs", "not run");
+      await stands(browser, "report", "skipped");
+
+      await click(browser, `[data-card="pairs"]`);
+      await press(browser, "Run pairs");
+      await until(browser, `document.querySelectorAll(".ask button").length === 2`);
+      assert.deepEqual(await buttons(browser, ".ask"), ["Run nothing", "Run pairs"]);
+      await press(browser, "Run pairs");
+      await stands(browser, "pairs", "⠋");
+      await press(browser, "Stop");
+      await stands(browser, "pairs", "was stopped");
+      assert.equal(await browser.js(`${button("Stop")} === undefined`), true);
+      assert.equal(await browser.js("document.activeElement.textContent"), "Run 2 steps");
+    } finally {
+      served.close();
+    }
+  });
+}

@@ -7,8 +7,11 @@ import { freePlace, type Box, type Point } from "./canvas/grid.ts";
 import { tidy } from "./canvas/tidy.ts";
 import { useEffect, useMemo, useRef, useState } from "./react.ts";
 import { Panel } from "./panel/Panel.tsx";
+import { Question } from "./Question.tsx";
+import { RunButton } from "./RunButton.tsx";
+import { useRuns, type Runs } from "./runs.ts";
 import { fetchFile, follow } from "./server.ts";
-import { cardOf, firstOf, wiresOf, type State, type Step } from "./state.ts";
+import { cardOf, firstOf, runWords, wiresOf, withRun, type State, type Step } from "./state.ts";
 import { Summary } from "./Summary.tsx";
 
 export function Board() {
@@ -19,7 +22,8 @@ export function Board() {
     void follow((news) => {
       if ("lost" in news) return setLost(news.lost);
       setLost(null);
-      setState(news.state);
+      if ("state" in news) setState(news.state);
+      else setState((state) => state && withRun(state, news.run));
     }, stop.signal);
     return () => stop.abort();
   }, []);
@@ -31,11 +35,20 @@ export function Board() {
           {lost}
         </p>
       )}
-      {state && <Summary state={state} />}
-      {state?.mistakes && <Mistakes state={state} />}
-      {state?.steps && <Flow state={state} steps={state.steps} />}
+      {state && <Project state={state} />}
       {!state && !lost && <p className="soft">Looking at the project…</p>}
     </main>
+  );
+}
+
+function Project({ state }: { state: State }) {
+  const runs = useRuns(state);
+  return (
+    <>
+      <Summary state={state}>{state.steps && <RunButton state={state} runs={runs} />}</Summary>
+      {state.mistakes && <Mistakes state={state} />}
+      {state.steps && <Flow state={state} steps={state.steps} runs={runs} />}
+    </>
   );
 }
 
@@ -54,7 +67,7 @@ function Mistakes({ state }: { state: State }) {
   );
 }
 
-function Flow({ state, steps }: { state: State; steps: Step[] }) {
+function Flow({ state, steps, runs }: { state: State; steps: Step[]; runs: Runs }) {
   const byName = useMemo(() => new Map(steps.map((step) => [step.name, step])), [steps]);
   const pictures = usePictures(steps);
   const same = useSame();
@@ -67,6 +80,10 @@ function Flow({ state, steps }: { state: State; steps: Step[] }) {
   const [places, setPlace] = usePlaces(cards, wires);
   const [chosen, choose] = useState<string | null>(null);
   const step = byName.get(chosen ?? "") ?? byName.get(firstOf(state) ?? "");
+  const words = step && state.run === null ? runWords(state, step.name) : null;
+  const runThis = words === null
+    ? null
+    : { words, isOff: runs.isSending, start: () => runs.start({ step: step!.name }) };
   return (
     <>
       <div className="middle">
@@ -76,10 +93,18 @@ function Flow({ state, steps }: { state: State; steps: Step[] }) {
           places={places}
           onPlace={setPlace}
           chosen={step?.name ?? null}
-          onChoose={choose}
+          onChoose={(name) => {
+            // Going somewhere else is no answer, so nothing runs.
+            if (runs.open) runs.close();
+            choose(name);
+          }}
         />
       </div>
-      {step && <Panel key={step.name} step={step} />}
+      {runs.open ? (
+        <Question open={runs.open} runs={runs} />
+      ) : (
+        step && <Panel key={step.name} step={step} runThis={runThis} />
+      )}
     </>
   );
 }

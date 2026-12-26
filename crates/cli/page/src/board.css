@@ -68,6 +68,56 @@
   color: var(--colours-text);
 }
 
+.top {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.side {
+  display: grid;
+  flex: none;
+  gap: 8px;
+  justify-items: end;
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.go,
+.plain {
+  border-radius: var(--shapes-roundButton);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.go {
+  padding: 8px 18px;
+  border: 0;
+  background: var(--colours-main);
+  color: var(--colours-onMain);
+  font-weight: var(--fonts-strong);
+}
+
+.plain {
+  padding: 7px 14px;
+  border: var(--shapes-line) solid var(--colours-tagEdge);
+  background: none;
+  color: inherit;
+}
+
+:is(.go, .plain):is(:disabled, [aria-disabled="true"]) {
+  border-color: transparent;
+  background: var(--colours-off);
+  color: var(--colours-soft);
+  cursor: default;
+}
+
 .scale {
   margin-top: 14px;
   color: var(--colours-soft);

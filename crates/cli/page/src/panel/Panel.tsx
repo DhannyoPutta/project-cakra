@@ -12,11 +12,15 @@ import { Results } from "./Results.tsx";
 const TABS = ["Result", "Code", "Output", "Why"] as const;
 type Tab = (typeof TABS)[number];
 
-export function Panel({ step }: { step: Step }) {
+/** Runs the step that is open. Nothing if there is nothing to run. */
+export type RunThis = { words: string; isOff: boolean; start: () => void } | null;
+
+export function Panel({ step, runThis }: { step: Step; runThis: RunThis }) {
   const isData = step.kind === "data";
   const tabs: readonly Tab[] = isData ? ["Result"] : TABS;
   // If it failed, the reason is what one looks for.
-  const [tab, setTab] = useState<Tab>(step.standing.is === "failed" ? "Output" : "Result");
+  const [picked, setTab] = useState<Tab | null>(null);
+  const tab = picked ?? (step.standing.is === "failed" ? "Output" : "Result");
   const id = useId();
   const list = useRef<HTMLDivElement>(null);
   const goOn = (event: Pressed) => {
@@ -56,7 +60,7 @@ export function Panel({ step }: { step: Step }) {
         // So that the arrow keys can scroll it.
         tabIndex={0}
       >
-        {tab === "Result" && <Results step={step} />}
+        {tab === "Result" && <Results step={step} runThis={runThis} />}
         {tab === "Code" && <Code step={step} />}
         {tab === "Output" && <Output step={step} />}
         {tab === "Why" && <Why step={step} />}
@@ -80,9 +84,10 @@ function About({ step }: { step: Step }) {
   );
 }
 
-/** Changes whenever something about the step did, and then its parts are read again. */
-export const versionOf = ({ name, standing, results }: Step) =>
-  JSON.stringify([name, standing, results]);
+/** Changes whenever something about the step did, and then its parts are read again. Not with
+ * its progress, or a step that runs would be read all the time. */
+export const versionOf = ({ name, standing: { is, more, message, ran_at }, results }: Step) =>
+  JSON.stringify([name, is, is === "running" ? "" : more, message, ran_at, results]);
 
 export const Note = ({ children }: { children: ReactNode }) => <p className="soft">{children}</p>;
 
@@ -115,10 +120,17 @@ function Output({ step }: { step: Step }) {
       {when && <p className="soft small">{when}</p>}
       {is === "failed" && message && <pre className="tone-extreme">{message}</pre>}
       {has_more && <Note>Only the end of it:</Note>}
-      {text === null ? <Note>{sentence(instead ?? "")}</Note> : <pre>{text}</pre>}
+      {text === null && <Note>{sentence(instead ?? "")}</Note>}
+      {text !== null && !isSaid(text, message) && <pre>{text}</pre>}
     </>
   );
 }
+
+/** Whether the message at the top has all of it already. */
+const isSaid = (text: string, message = ""): boolean => {
+  const plain = (text: string) => text.replace(/\s+/g, " ").trim();
+  return plain(text) !== "" && plain(message).includes(plain(text));
+};
 
 function Why({ step }: { step: Step }) {
   const { value, problem } = useLoad(`why ${versionOf(step)}`, (signal) =>

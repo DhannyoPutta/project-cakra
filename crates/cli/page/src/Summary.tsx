@@ -1,5 +1,6 @@
 // The top of the page: how heavy the project is, and why (D14).
 
+import type { ReactNode } from "./react.ts";
 import { large, type Overall, type State, type Step } from "./state.ts";
 import { Tag } from "./Tag.tsx";
 
@@ -13,13 +14,19 @@ const placeOf = (bytes: number) => {
   return (100 * (Math.min(MOST, Math.max(LEAST, power)) - LEAST)) / (MOST - LEAST);
 };
 
-export function Summary({ state }: { state: State }) {
+/** `children` stand at the right of the grade. */
+export function Summary({ state, children }: { state: State; children?: ReactNode }) {
   const { overall, steps, folder, warnings, trouble } = state;
   return (
     <section className="panel" aria-label="The whole project">
-      <p className="soft code small">{folder}</p>
-      {overall && <Headline overall={overall} />}
-      {overall && steps && <Words overall={overall} steps={steps} />}
+      <div className="top">
+        <div>
+          <p className="soft code small">{folder}</p>
+          {overall && <Headline overall={overall} />}
+          {overall && steps && <Words overall={overall} steps={steps} />}
+        </div>
+        {children}
+      </div>
       {trouble && <p className="tone-extreme">{trouble}</p>}
       {warnings.map(({ file, line, message }, index) => (
         <p key={index} className="small">

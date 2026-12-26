@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { sizeOf } from "../src/canvas/cards.ts";
+import { hasRoom, sizeOf } from "../src/canvas/cards.ts";
 import { kindOf } from "../src/panel/kinds.ts";
-import { firstOf, type Standing, type State } from "../src/state.ts";
+import { firstOf, runAllWords, runWords, withRun, type Standing, type State } from "../src/state.ts";
 import { cafe, cafeState } from "./cafe.ts";
 
 const find = (state: State, name: string) =>
@@ -91,12 +91,67 @@ test("a step that failed earlier does not only say that it would run", () => {
   assert.equal(find(state, "daily").foot.text, "failed last time");
 });
 
+test("a new step has the same words before and after the first yes", () => {
+  const state = cafeState();
+  const daily = state.steps!.find(({ name }) => name === "daily")!;
+  daily.standing = { is: "asks_first", word: "", more: "" };
+  const before = find(state, "daily").foot;
+  daily.standing = { is: "would_run", word: "would run", more: "has not run yet" };
+  assert.deepEqual(find(state, "daily").foot, before);
+  // So short that the amount of work has room next to it.
+  assert(hasRoom(find(state, "daily")));
+});
+
 test("the board opens with what failed, or else with the heaviest", () => {
   const state = cafeState();
   assert.equal(firstOf(state), "chart");
   state.steps!.find(({ name }) => name === "forecast")!.standing.is = "failed";
   assert.equal(firstOf(state), "forecast");
   assert.equal(firstOf({ ...state, steps: [], overall: null }), null);
+});
+
+test("the button of a step says what it runs", () => {
+  const state = cafeState();
+  const stand = (name: string, is: Standing["is"]) => {
+    state.steps!.find((step) => step.name === name)!.standing = { is, word: "", more: "" };
+  };
+  assert.equal(runWords(state, "chart"), null);
+  assert.equal(runWords(state, "sales"), null);
+  stand("chart", "would_run");
+  assert.equal(runWords(state, "chart"), "Run chart");
+  // `daily` comes before `forecast`, which is fine itself.
+  stand("daily", "failed");
+  assert.equal(runWords(state, "chart"), "Run chart and what it needs");
+  assert.equal(runWords(state, "daily"), "Run daily");
+});
+
+test("the button at the top never says that all is well when it is not", () => {
+  const state = cafeState();
+  assert.deepEqual(runAllWords(state), { words: "Up to date", isOff: true });
+  state.overall!.would_run = 1;
+  assert.deepEqual(runAllWords(state), { words: "Run 1 step", isOff: false });
+  state.overall!.would_run = 0;
+  // Such as without the login of a database.
+  state.steps![1]!.standing = { is: "cannot_run", word: "cannot run", more: "no login" };
+  assert.deepEqual(runAllWords(state), { words: "Cannot run", isOff: true });
+  state.run = { step: null, seconds: 1, is_stopping: false, has_started: true };
+  assert.deepEqual(runAllWords(state), { words: "Running", isOff: true });
+});
+
+test("progress changes only the steps that run", () => {
+  const state = cafeState();
+  const run = { step: null, seconds: 1, is_stopping: false, has_started: true };
+  const progress = { part: 0.459, done: "1 GB", more: "of 2.2 GB" };
+  const standing: Standing = { is: "running", word: "running", more: "", seconds: 1.5, progress };
+  const next = withRun(state, { run, steps: { daily: standing } });
+  assert.equal(next.run, run);
+  assert.equal(next.steps![3], state.steps![3]);
+  assert.deepEqual(find(next, "daily").foot, { mark: "", tone: "medium", text: "45%", seconds: 1.5 });
+  delete standing.progress;
+  standing.word = "getting Python packages";
+  assert.equal(find(next, "daily").foot.text, "packages");
+  standing.word = "running";
+  assert.equal(find(next, "daily").foot.text, "running");
 });
 
 test("kinds of columns in plain words", () => {

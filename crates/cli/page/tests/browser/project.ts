@@ -1,7 +1,7 @@
-// A small project on the real board, started from the source of the program. It needs only
-// SQL. Its texts try to be HTML, because a project can come from a stranger.
+// Small projects on the real board, started from the source of the program.
 //
-// BOARD can name one that is served already, for browsers on another system.
+// BOARD_SMALL, BOARD_ASKING and BOARD_HEAVY can name ones that are served already, for
+// browsers on another system.
 
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -14,7 +14,10 @@ import { nap } from "./browser.ts";
 export const HOSTILE = `<img src="x" onerror="window.isHtml = 1"><from-project>bold</from-project>`;
 export const ROWS = 450;
 
-const FILES = {
+type Files = Record<string, string>;
+
+/** Needs only SQL. Its texts try to be HTML, because a project can come from a stranger. */
+const SMALL: Files = {
   "cakrawala.toml": `[project]
 name = "<b>small</b>"
 format = 1
@@ -50,21 +53,70 @@ select day, cups, '${HOSTILE}' as "<i>text</i>" from sales order by day\n`,
   "nothing.sql": "select 'nothing' as word from numbered limit 1\n",
 };
 
+/** Has programs, so it asks before its first run. They need bash. */
+const ASKING: Files = {
+  "cakrawala.toml": `[project]
+name = "asking"
+format = 1
+
+[nodes.quick]
+code = "quick.sql"
+
+[nodes.slow]
+run = ["bash", "slow.sh"]
+gives = "txt"
+
+[nodes.last]
+run = ["bash", "last.sh", "{slow}"]
+inputs = ["slow"]
+gives = "txt"
+`,
+  "quick.sql": "select 1 as n\n",
+  "slow.sh": "for i in 1 2 3 4 5 6 7 8; do echo $i/8 >&2; sleep 0.3; done\necho slow\n",
+  "last.sh": "cat $1\n",
+};
+
+/** Has a step that would never end. */
+const HEAVY: Files = {
+  "cakrawala.toml": `[project]
+name = "heavy"
+format = 1
+
+[nodes.daily]
+code = "daily.sql"
+
+[nodes.pairs]
+code = "pairs.sql"
+save = true
+
+[nodes.report]
+code = "report.sql"
+inputs = ["pairs"]
+`,
+  "daily.sql": "select 1 as day\n",
+  "pairs.sql":
+    "select count(*) as n from range(10000000) a, range(10000000) b where hash(a, b) = 1\n",
+  "report.sql": "select n + 1 as n from pairs\n",
+};
+
+const PROJECTS = { SMALL, ASKING, HEAVY };
+
 export type Served = {
   address: string;
-  /** Changes the step `numbered`, so that it has to run again and gives the same. */
-  change: () => void;
+  /** Changes a file of the project. Not possible for one that is served elsewhere. */
+  change: ((file: string, how: (text: string) => string) => void) | null;
   close: () => void;
 };
 
-export async function serveProject(): Promise<Served> {
-  const { BOARD } = process.env;
-  if (BOARD) return { address: BOARD, change: () => {}, close: () => {} };
+export async function serveProject(name: keyof typeof PROJECTS): Promise<Served> {
+  const served = process.env[`BOARD_${name}`];
+  if (served) return { address: served, change: null, close: () => {} };
+  const files = { ...PROJECTS[name] };
   const root = join(import.meta.dirname, "../../../../..");
   const place = mkdtempSync(join(tmpdir(), "cakrawala-board-"));
-  const folder = join(place, "small");
+  const folder = join(place, name.toLowerCase());
   mkdirSync(folder);
-  for (const [name, text] of Object.entries(FILES)) writeFileSync(join(folder, name), text);
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(folder, name), text);
 
   const words = ["run", "-q", "-p", "cakrawala", "--", "board", "--no-open", folder];
   const env = { ...process.env, CAKRAWALA_HOME: join(place, "home") };
@@ -75,10 +127,9 @@ export async function serveProject(): Promise<Served> {
   program.stderr!.on("data", (part) => (said += String(part)));
   program.on("error", (why) => (said += String(why)));
   program.on("exit", () => (isOver = true));
-  let changes = 0;
-  const change = () => {
-    const text = `${FILES["numbered.sql"]}-- change ${(changes += 1)}\n`;
-    writeFileSync(join(folder, "numbered.sql"), text);
+  const change = (file: string, how: (text: string) => string) => {
+    files[file] = how(files[file]!);
+    writeFileSync(join(folder, file), files[file]);
   };
   const close = () => {
     program.kill();

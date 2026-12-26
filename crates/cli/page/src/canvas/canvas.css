@@ -137,6 +137,10 @@
   text-align: left;
 }
 
+.card[data-failed] {
+  box-shadow: inset 0 0 0 var(--shapes-lineChosen) var(--colours-extreme);
+}
+
 .card[aria-pressed="true"] {
   box-shadow: inset 0 0 0 var(--shapes-lineChosen) var(--colours-main);
 }
@@ -279,6 +283,11 @@
   color: var(--colours-soft);
   font-size: var(--fonts-small);
   line-height: 26px;
+}
+
+/* Every number as wide as the others, so that the text does not shake. */
+.time {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Over the glass. */

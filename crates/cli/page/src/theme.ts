@@ -17,6 +17,10 @@ export const theme = {
     wire: "#6a6a6a",
     // Data, and what is chosen.
     main: "#3987e5",
+    // Text on it.
+    onMain: "#0c1420",
+    // A button that cannot be used now.
+    off: "#333333",
     // These have a meaning, the same on every screen.
     light: "#4fae62",
     medium: "#5b9dec",

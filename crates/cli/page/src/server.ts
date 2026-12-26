@@ -1,7 +1,7 @@
 // Talks to `cakrawala board`. Everything needs the key, which comes with the address, after
 // the `#`, so that it gets into no log.
 
-import type { State } from "./state.ts";
+import type { RunNow, State } from "./state.ts";
 
 const key = new URLSearchParams(location.hash.slice(1)).get("key") ?? "";
 
@@ -16,10 +16,18 @@ export class Refusal extends Error {
 }
 
 async function ask(path: string, options: RequestInit = {}): Promise<Response> {
-  const answer = await fetch(path, { ...options, headers: { "Cakrawala-Key": key } });
+  const answer = await fetch(path, {
+    ...options, headers: { ...options.headers, "Cakrawala-Key": key },
+  });
   if (answer.ok) return answer;
   const no = await answer.json().catch(() => ({}));
   throw new Refusal(no.error ?? "trouble", no.message ?? `the board answered ${answer.status}`);
+}
+
+/** Asks for something to be done. */
+export async function post<T>(path: string, body: object): Promise<T> {
+  const headers = { "Content-Type": "application/json" };
+  return (await ask(path, { method: "POST", headers, body: JSON.stringify(body) })).json();
 }
 
 /** One part of a step, such as its rows. */
@@ -50,7 +58,8 @@ export async function openPage(step: string, result: string, signal: AbortSignal
   return (await answer.json()).path;
 }
 
-export type News = { state: State } | { lost: string };
+/** `run` is only what changes while a run goes on. */
+export type News = { state: State } | { run: RunNow } | { lost: string };
 
 /** How long to wait before trying again, in milliseconds. */
 const AGAIN = 1000;
@@ -62,6 +71,7 @@ export async function follow(hear: (news: News) => void, signal: AbortSignal): P
       const answer = await ask("/api/changes", { signal });
       for await (const { name, data } of events(answer.body!)) {
         if (name === "state") hear({ state: JSON.parse(data) });
+        if (name === "run") hear({ run: JSON.parse(data) });
       }
       throw new Error("the stream ended");
     } catch (error) {

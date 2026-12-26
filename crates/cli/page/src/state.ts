@@ -14,6 +14,8 @@ export type Standing = {
   message?: string;
   ran_at?: number;
   seconds?: number;
+  /** How far it is, from 0 to 1. Only while it runs, and only if that can be known. */
+  progress?: { part: number; done: string; more: string } | null;
 };
 
 export type Result = {
@@ -58,7 +60,29 @@ export type Overall = {
   heaviest: { step: string; work: string; mostly: string | null } | null;
   fastest: { step: string; growth: string | null; more: string | null } | null;
   unknown: string[];
+  /** How many steps run when everything runs. */
+  would_run: number;
 };
+
+export type Run = {
+  step: string | null;
+  seconds: number;
+  is_stopping: boolean;
+  /** Before that, it looks at the data and weighs. */
+  has_started: boolean;
+};
+
+/** The question about heavy steps. */
+export type Asks = {
+  id: string;
+  step: string | null;
+  steps: string[];
+  text: string;
+  /** Whether something is left to run without them. */
+  has_rest: boolean;
+};
+
+export type RunNow = { run: Run; steps: Record<string, Standing> };
 
 export type State = {
   name: string | null;
@@ -68,11 +92,57 @@ export type State = {
   warnings: Mistake[];
   trouble: string | null;
   overall: Overall | null;
+  /** What the project asks before its first run. */
+  question: { id: string; text: string } | null;
+  asks: Asks | null;
+  run: Run | null;
+  last_run: { words: string; is_good: boolean; was_stopped: boolean; notice: string | null } | null;
   steps: Step[] | null;
   wires:
     | { from: string; result: string | null; to: string; input: string | null; answer: string | null }[]
     | null;
 };
+
+/** The state with what is new about its run. */
+export function withRun(state: State, { run, steps }: RunNow): State {
+  return {
+    ...state,
+    run,
+    steps: state.steps && state.steps.map((step) => {
+      const standing = steps[step.name];
+      return standing ? { ...step, standing } : step;
+    }),
+  };
+}
+
+const OPEN: ReadonlySet<Standing["is"]> = new Set([
+  "asks_first", "would_run", "may_run", "failed", "stopped", "skipped", "not_run", "unknown",
+  "waiting",
+]);
+
+/** What the button at the top says, and whether it can be used. */
+export function runAllWords({ overall, run, steps }: State): { words: string; isOff: boolean } {
+  if (run) return { words: "Running", isOff: true };
+  const many = overall?.would_run ?? 0;
+  if (many > 0) return { words: `Run ${count(many, "step")}`, isOff: false };
+  const cannot = steps?.some(({ standing }) => standing.is === "cannot_run");
+  return { words: cannot ? "Cannot run" : "Up to date", isOff: true };
+}
+
+/** What the button of a step says. Nothing if there is nothing to run. */
+export function runWords({ steps, wires }: State, name: string): string | null {
+  const isOpen = new Set(
+    steps?.filter(({ standing }) => OPEN.has(standing.is)).map((step) => step.name),
+  );
+  if (!isOpen.has(name)) return null;
+  const needs = new Set([name]);
+  // A set also goes through what is added on the way.
+  for (const step of needs) {
+    for (const { from, to } of wires ?? []) if (to === step) needs.add(from);
+  }
+  needs.delete(name);
+  return `Run ${name}${[...needs].some((step) => isOpen.has(step)) ? " and what it needs" : ""}`;
+}
 
 export const count = (many: number, what: string) =>
   `${many.toLocaleString("en")} ${what}${many === 1 ? "" : "s"}`;
@@ -100,6 +170,8 @@ export function firstOf({ steps, overall }: State): string | null {
   return failed?.name ?? overall?.heaviest?.step ?? steps?.[0]?.name ?? null;
 }
 
+const NEW = "not run yet";
+
 /** The last line of a card: how it stands, in a few words. */
 export function footOf({ standing, rows, results }: Step): Foot {
   const plain = (text: string): Foot => ({ mark: "", tone: null, text });
@@ -107,7 +179,9 @@ export function footOf({ standing, rows, results }: Step): Foot {
     case "data":
       return plain(rows === null ? "data" : count(rows, "row"));
     case "asks_first":
-      return plain("not run yet");
+      return plain(NEW);
+    case "would_run":
+      return plain(standing.more === "has not run yet" ? NEW : standing.more || standing.word);
     case "waiting":
       return plain(standing.more ? `needs ${standing.more}` : "next");
     case "up_to_date": {
@@ -116,6 +190,13 @@ export function footOf({ standing, rows, results }: Step): Foot {
         ? count(rows, "row")
         : results.some(({ shows }) => shows === "picture") ? "picture" : what || standing.word;
       return { mark: "✓", tone: "light", text };
+    }
+    case "running": {
+      const { progress, seconds, word } = standing;
+      // The panel has room for all of it.
+      const short = word === "getting Python packages" ? "packages" : word;
+      const text = progress ? `${Math.floor(100 * progress.part)}%` : short;
+      return { mark: "", tone: "medium", text, seconds: seconds ?? 0 };
     }
     case "failed":
     case "cannot_run":

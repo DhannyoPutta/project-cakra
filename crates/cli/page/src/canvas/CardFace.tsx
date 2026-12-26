@@ -6,6 +6,7 @@
 
 import { memo } from "../react.ts";
 import { theme } from "../theme.ts";
+import { Clock } from "./Clock.tsx";
 import { hasRoom, heightOf, heightOfLook, isLong, sizeOf, type Card, type Port } from "./cards.ts";
 
 type Props = {
@@ -35,6 +36,7 @@ export const CardFace = memo(function CardFace({ card, x, y, isChosen, isHeld }:
       className="card"
       data-card={name}
       data-held={isHeld || undefined}
+      data-failed={foot.tone === "extreme" || undefined}
       aria-pressed={isChosen}
       style={
         isHeld
@@ -73,7 +75,13 @@ export const CardFace = memo(function CardFace({ card, x, y, isChosen, isHeld }:
       <span className="foot">
         <span className={cut("kind", foot.text, 2)}>
           {foot.mark && <span className={`tone-${foot.tone}`}>{foot.mark} </span>}
-          <span className={foot.mark || !foot.tone ? "" : `tone-${foot.tone}`}>{foot.text}</span>
+          <span className={foot.mark || !foot.tone ? "" : `tone-${foot.tone}`}>
+            {foot.seconds === undefined ? (
+              foot.text
+            ) : (
+              <Clock seconds={foot.seconds} text={foot.text} />
+            )}
+          </span>
         </span>
         {work && hasRoom(card) && (
           <span className={work.isGuess ? "tone-note" : ""}>{work.text}</span>

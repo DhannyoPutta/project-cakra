@@ -5,6 +5,7 @@ What `cakrawala board` shows in the browser. The server behind it is in [`../src
 - `src/theme.ts` has every colour, font, shape and icon. Nothing else may, and a test checks that.
 - `src/react.ts` is the only file that knows React.
 - `src/server.ts` is the only file that talks to the program. `src/state.ts` turns what it says into cards and wires.
+- `src/runs.ts` starts, stops and allows, and knows which question is open. `src/Question.tsx` shows it. A yes counts only for the text that was on the screen, and the server checks that again.
 - `src/panel/` is the lower part, with the result, the code, the output and why.
 - `src/canvas/` is the board. `grid.ts`, `view.ts`, `wheel.ts`, `cards.ts` and `tidy.ts` only calculate and know nothing of the page.
 - `dist/` is the finished page, as one file, and the rule for which script and styles it may use. It is committed, and the program contains it. After a change run `just page`. `just check` says if that was forgotten.
@@ -20,7 +21,7 @@ Needs Node 24 or later. First `npm ci`, then:
 | `npm run test:browser` | Tests with a real mouse, wheel and keyboard in Chrome, and in Firefox if `FIREFOX` names it. `CHROME` can name another browser, such as Edge |
 | `npm run speed` | Measures how evenly 200 cards move |
 
-`PAGE` names a page of `try/` that is served already, and `BOARD` a board of the small test project, for a browser on another system.
+`PAGE` names a page of `try/` that is served already, and `BOARD_SMALL`, `BOARD_ASKING` and `BOARD_HEAVY` boards of the test projects (`tests/browser/project.ts`), for a browser on another system.
 
 Texts from a project are always shown as text and never as HTML.
 

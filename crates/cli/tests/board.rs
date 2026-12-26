@@ -582,6 +582,7 @@ fn an_extreme_step_is_asked_about_first() {
     assert_eq!(first["started"], false);
     let asks = &first["asks"];
     assert_eq!(asks["steps"], json!(["pairs"]));
+    assert_eq!(asks["has_rest"], true);
     let text = asks["text"].as_str().expect("a text");
     assert!(text.starts_with("pairs is extreme: "), "{text}");
     assert!(text.contains("report needs it."), "{text}");
@@ -605,6 +606,8 @@ fn an_extreme_step_is_asked_about_first() {
 
     // With a yes, it starts.
     let asks = board.post("/api/run", &json!({ "step": "pairs" })).json()["asks"].clone();
+    // Alone, there is nothing that could run without it.
+    assert_eq!(asks["has_rest"], false);
     let yes = json!({ "step": "pairs", "heavy": { "id": asks["id"], "allow": true } });
     assert_eq!(
         board.post("/api/run", &yes).json(),

@@ -507,7 +507,12 @@ pub fn asks(step: Option<&str>, steps: &[Heavy], rest: Option<&str>) -> Value {
     let text = heavy::about(steps, rest);
     let text = strip_ansi_codes(&text).into_owned();
     let names: Vec<&str> = steps.iter().map(|heavy| &heavy.step[..]).collect();
-    let mut asks = json!({ "step": step, "steps": names, "text": text.trim_end() });
+    let mut asks = json!({
+        "step": step,
+        "steps": names,
+        "text": text.trim_end(),
+        "has_rest": rest.is_some(),
+    });
     asks["id"] = json!(blake3::hash(asks.to_string().as_bytes()).to_string());
     asks
 }

@@ -1,5 +1,21 @@
+/* Always as high, or the board would move when a question comes. */
 .step {
+  display: flex;
   flex: none;
+  flex-direction: column;
+  height: 349px;
+}
+
+.ask {
+  gap: 14px;
+}
+
+.ask pre.body {
+  margin: 0;
+}
+
+.body .go {
+  margin-top: 12px;
 }
 
 .step header {
@@ -46,7 +62,8 @@
 }
 
 .body {
-  height: 236px;
+  flex: 1;
+  min-height: 0;
   overflow: auto;
 }
 

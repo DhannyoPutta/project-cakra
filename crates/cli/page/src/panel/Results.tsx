@@ -2,15 +2,35 @@
 
 import { useFile, useLoad } from "../load.ts";
 import { fetchFile, openPage, read } from "../server.ts";
-import type { Result, Step } from "../state.ts";
-import { Note, sentence, versionOf } from "./Panel.tsx";
+import { large, type Result, type Step } from "../state.ts";
+import { Note, sentence, versionOf, type RunThis } from "./Panel.tsx";
 import { Table } from "./Table.tsx";
 
 type Props = { step: Step; result: Result };
 
-export function Results({ step }: { step: Step }) {
+export function Results({ step, runThis }: { step: Step; runThis: RunThis }) {
   const there = step.results.filter(({ is_there }) => is_there);
-  if (there.length === 0) return <Note>{whyNothing(step)}</Note>;
+  if (there.length === 0) {
+    return (
+      <>
+        <Note>{whyNothing(step)}</Note>
+        {runThis && (
+          <button
+            type="button"
+            className="go"
+            disabled={runThis.isOff}
+            onClick={(event) => {
+              // The button goes away when it runs.
+              event.currentTarget.closest<HTMLElement>(".body")!.focus();
+              runThis.start();
+            }}
+          >
+            {runThis.words}
+          </button>
+        )}
+      </>
+    );
+  }
   const isOnly = step.results.length === 1;
   return (
     <>
@@ -28,6 +48,24 @@ function whyNothing({ standing }: Step): string {
   switch (standing.is) {
     case "failed":
       return "It failed, so there is no result. See Output.";
+    case "running": {
+      const { progress } = standing;
+      // Without a count, `more` can be the last line that it printed.
+      const far = progress
+        ? [progress.done, progress.more.trim()].filter(Boolean).join(", ")
+        : standing.more;
+      return `${large(standing.word)}.${far.trim() && ` ${sentence(large(far))}`} The result appears here.`;
+    }
+    case "waiting":
+      return "It runs in a moment. The result appears here.";
+    case "up_to_date":
+      return "It is done. The result appears here.";
+    case "stopped":
+      return "It was stopped, so there is no result.";
+    case "cannot_run":
+      return `It cannot run: ${sentence(standing.more)}`;
+    case "not_run":
+      return `It did not run: ${sentence(standing.more)}`;
     case "skipped":
       return `It was skipped, so there is no result: ${sentence(standing.more)}`;
     case "inside":

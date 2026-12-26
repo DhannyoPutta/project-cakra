@@ -31,7 +31,13 @@ export type Card = {
 export type Look = { value: string } | { picture: string | null };
 
 /** How a card stands, with a sign and its colour. */
-export type Foot = { mark: string; tone: Tone | null; text: string };
+export type Foot = {
+  mark: string;
+  tone: Tone | null;
+  text: string;
+  /** Since when it runs. The card then counts on by itself. */
+  seconds?: number;
+};
 
 export type Wire = {
   from: string;
@@ -91,8 +97,19 @@ export function sizeOf(card: Card): Size {
 /** Whether the last line has room for the work too. If not, how the step stands matters more. */
 export function hasRoom(card: Card): boolean {
   const { foot, work } = card;
-  const characters = foot.text.length + (foot.mark ? 2 : 0) + (work?.text.length ?? 0);
+  // While it runs, a sign and the time are next to it.
+  const more = foot.seconds !== undefined ? "⠋  59.9 s".length : foot.mark ? 2 : 0;
+  const characters = foot.text.length + more + (work?.text.length ?? 0);
   return work !== null && characters * OF_KIND + BETWEEN <= sizeOf(card).width - SIDES;
+}
+
+/** How long something took or runs, in the words of the terminal. */
+export function clockOf(seconds: number): string {
+  // Rounded first, so that this never says 60.0 s.
+  if (seconds < 59.95) return `${seconds.toFixed(1)} s`;
+  const whole = Math.max(60, Math.floor(seconds));
+  if (whole < 3600) return `${Math.floor(whole / 60)} min ${whole % 60} s`;
+  return `${Math.floor(whole / 3600)} h ${Math.floor((whole % 3600) / 60)} min`;
 }
 
 export const heightOfLook = (look: Look | null): number =>
