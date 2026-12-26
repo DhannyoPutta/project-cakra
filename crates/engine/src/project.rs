@@ -1236,7 +1236,7 @@ mod tests {
             [nodes.far]\ndata = \"//server/c.csv\"\n\
             [nodes.q]\ncode = \"nodes/q.sql\"\ninputs = [\"nobody\"]\n\
             [nodes.p]\ncode = \"nodes/p.py\"\nuses = [\"lib\"]\ngives = \"value\"\n\
-            [nodes.s]\nrun = [\"bash\", \"s.sh\", \"../x\", \"{a}\"]\ninputs = [\"a\"]\n";
+            [nodes.s]\nrun = [\"bash\", \"s.sh\", \"../x\", \"{a}\"]\ninputs = [\"a\"]\ngives = \"csv\"\n";
         std::fs::write(folder.path().join(FILE), text).expect("write");
         assert!(load(folder.path()).is_err());
         let files = files(folder.path());
