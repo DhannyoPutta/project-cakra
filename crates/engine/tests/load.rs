@@ -1552,3 +1552,47 @@ fn mistakes_in_limits_say_what_to_write() {
         ]
     );
 }
+
+/// Windows contacts the other computer as soon as anyone looks behind such a link, and that
+/// is before the user said yes to anything.
+#[cfg(windows)]
+#[test]
+fn a_link_to_another_computer_is_refused_and_not_followed() {
+    use std::os::windows::fs::{symlink_dir, symlink_file};
+
+    // Nothing has this name, and asking for it would take seconds.
+    let far = r"\\cakrawala.invalid\share";
+    let nodes = "[nodes.d]\ndata = \"d.csv\"\n[nodes.a]\ncode = \"a.sql\"\ninputs = [\"d\"]\n";
+    let make = || {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        fs::write(
+            folder.path().join("cakrawala.toml"),
+            format!("{HEADER}{nodes}"),
+        )
+        .expect("write");
+        fs::write(folder.path().join("a.sql"), "SELECT * FROM d").expect("write");
+        fs::write(folder.path().join("d.csv"), "n\n1\n").expect("write");
+        folder
+    };
+    let folder = make();
+    if let Err(error) = symlink_file(far, folder.path().join("probe")) {
+        eprintln!("not tested, because links cannot be made here: {error}");
+        return;
+    }
+    load_folder(folder.path()).expect("other files do not count");
+    for (name, is_folder) in [("d.csv", false), ("a.sql", false), (".cakrawala", true)] {
+        let folder = make();
+        let place = folder.path().join(name);
+        let _ = fs::remove_file(&place);
+        match is_folder {
+            true => symlink_dir(far, &place),
+            false => symlink_file(format!("{far}\\{name}"), &place),
+        }
+        .expect("link");
+        let clock = std::time::Instant::now();
+        let problems = load_folder(folder.path()).expect_err(name).join("\n");
+        let expected = format!("`{name}` is a link to another computer, which is not supported");
+        assert!(problems.contains(&expected), "{problems}");
+        assert!(clock.elapsed() < Duration::from_secs(2), "{name}");
+    }
+}

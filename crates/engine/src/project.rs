@@ -8,6 +8,7 @@ use crate::choice::Conditions;
 use crate::command::{Command, OUTPUT, Python, TABLE_FORMATS, Type};
 use crate::database::logins::{Logins, Missing};
 use crate::database::{self, Brand, Login};
+use crate::far;
 use crate::files;
 use crate::graph;
 use crate::manifest::{self, FILE};
@@ -346,6 +347,11 @@ fn load_from(
     if problems.is_empty() {
         replace(&mut manifest.nodes, replaced, &mut problems);
     }
+    // Before anything looks at them.
+    let far = far_links(folder, data_folder, &manifest.nodes, replaced);
+    if !far.is_empty() {
+        return Err(far);
+    }
     let (parser, duckdb_version) = sql::Parser::new()
         .and_then(|parser| parser.duckdb_version().map(|version| (parser, version)))
         .map_err(|error| {
@@ -492,31 +498,65 @@ pub fn files(folder: &Path) -> Vec<PathBuf> {
     let Ok(text) = std::fs::read_to_string(folder.join(FILE)) else {
         return files;
     };
-    let mut add = |path: &str| {
-        // Windows would ask the other computer.
-        if !recipe::is_remote(path) && !is_on_another_computer(path) {
-            files.push(folder.join(path));
-        }
-    };
-    for node in manifest::parse(&text).0.nodes {
-        match &node.kind {
-            Kind::Data(location) => add(location),
-            Kind::Sql { path, .. } => add(path),
-            Kind::Remote(remote) => add(&remote.path),
-            Kind::Command(command) => {
-                command.python.iter().for_each(|python| add(&python.code));
-                command.uses.iter().for_each(|path| add(path));
-                // Nobody can tell which words are files. The others are just never there.
-                let words = command.run.iter().map(|word| files::with_slashes(word));
-                for word in words.filter(|word| files::inside(word).is_ok()) {
-                    add(&word);
-                }
-            }
-        }
-    }
+    let nodes = manifest::parse(&text).0.nodes;
+    files.extend(
+        nodes
+            .iter()
+            .flat_map(named_by)
+            .map(|path| folder.join(path)),
+    );
     files.sort();
     files.dedup();
     files
+}
+
+/// The files and folders on this computer that a node names.
+fn named_by(node: &Node) -> Vec<String> {
+    let mut named: Vec<String> = Vec::new();
+    match &node.kind {
+        Kind::Data(location) => named.push(location.clone()),
+        Kind::Sql { path, .. } => named.push(path.clone()),
+        Kind::Remote(remote) => named.push(remote.path.clone()),
+        Kind::Command(command) => {
+            named.extend(command.python.iter().map(|python| python.code.clone()));
+            named.extend(command.uses.iter().cloned());
+            // Nobody can tell which words are files. The others are just never there.
+            let words = command.run.iter().map(|word| files::with_slashes(word));
+            named.extend(words.filter(|word| files::inside(word).is_ok()));
+        }
+    }
+    // Windows would ask the other computer.
+    named.retain(|path| !recipe::is_remote(path) && !is_on_another_computer(path));
+    named
+}
+
+/// Each file that is a link to another computer. The folder with our results counts too.
+fn far_links(
+    folder: &Path,
+    data_folder: &Path,
+    nodes: &[Node],
+    replaced: &Replaced,
+) -> Vec<Problem> {
+    let own = [PROJECT_FILE, LOCK_FILE, ROOT];
+    let own = own.map(|name| (folder, None, name.to_owned()));
+    // What the user names with `--in` is not the project's.
+    let nodes = nodes
+        .iter()
+        .filter(|node| !replaced.contains_key(&node.name));
+    let named = nodes.flat_map(|node| {
+        let folder = match node.kind {
+            Kind::Data(_) => data_folder,
+            _ => folder,
+        };
+        named_by(node)
+            .into_iter()
+            .map(move |path| (folder, Some(node.line), path))
+    });
+    own.into_iter()
+        .chain(named)
+        .filter(|(folder, _, path)| far::is_link(folder, Path::new(path)))
+        .map(|(_, line, path)| Problem::new(FILE, line, format!("`{path}` {}", far::LINK)))
+        .collect()
 }
 
 /// What the project file says about one data node. Works even if the data is
@@ -816,6 +856,9 @@ const LINK_OUTSIDE: &str =
 /// The files that say what a project does are read before the user has agreed to
 /// anything, so they have to be in the project.
 fn is_link_outside(folder: &Path, path: &str, scout: &Scout) -> bool {
+    if far::is_link(folder, Path::new(path)) {
+        return true;
+    }
     let places = scout.outside(&folder.join(path), folder);
     places.is_ok_and(|places| !places.is_empty())
 }

@@ -21,6 +21,7 @@ pub mod doctor;
 pub mod duck;
 pub mod export;
 mod extra;
+mod far;
 mod feeds;
 pub mod few;
 mod files;

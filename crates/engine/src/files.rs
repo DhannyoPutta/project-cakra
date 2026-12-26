@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::approval::visible;
 use crate::command::Type;
+use crate::far;
 
 /// Programs write these while they read a folder. They are not its content.
 const NOT_CONTENT: &[&str] = &["__pycache__", ".cakrawala"];
@@ -584,6 +585,9 @@ pub(crate) fn list_with(folder: &Path, belongs: Belongs, heed: Heed<'_>) -> io::
             if is_link {
                 if belongs == Belongs::ToStore {
                     return refuse("is a link, and a result has to contain the file itself");
+                }
+                if far::is_link(&folder, &path) {
+                    return refuse(far::LINK);
                 }
                 found = fs::metadata(&path).map_err(|error| named(&path, error))?;
                 if found.is_dir() {
