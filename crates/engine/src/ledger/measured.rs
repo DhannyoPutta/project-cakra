@@ -669,7 +669,10 @@ mod tests {
             ..measurement(10)
         };
         place.ran("x", std::slice::from_ref(&old));
-        place.forge("ALTER TABLE measured DROP COLUMN reading; PRAGMA user_version = 2");
+        place.forge(
+            "ALTER TABLE measured DROP COLUMN reading; ALTER TABLE runs DROP COLUMN project; \
+                     PRAGMA user_version = 2",
+        );
         assert_eq!(place.last("a", &code("x")), std::slice::from_ref(&old));
         assert_eq!(place.ledger().notice(), None);
         place.ran("x", &[measurement(20)]);
