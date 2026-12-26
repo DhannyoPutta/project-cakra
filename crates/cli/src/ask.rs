@@ -225,11 +225,41 @@ fn what(want: &Want) -> String {
 pub fn text(name: &str, question: &Question) -> String {
     let mut text = format!("{} wants to do this on your computer:\n", visible(name));
     text += &wants(&question.wants, question.has_sandbox, false);
-    text += "\n\nYou are asked again if it wants something new.";
+    if let Some(lines) = its_own(question) {
+        text.push('\n');
+        for line in lines {
+            text += &format!("\n  {}", To::Errors.grey(line));
+        }
+    }
+    text.push_str("\n\n");
+    // Without a sandbox, a changed program is asked about again.
+    if question.runs_programs() && question.has_sandbox {
+        text += "A yes counts from now on, also when this code changes.\n";
+    }
+    text += "You are asked again if it wants something new.";
     if question.runs_programs() && !question.has_sandbox {
         text += &no_sandbox();
     }
     text
+}
+
+/// What "sees only its own files" means, if some line says that. A program that is no Python
+/// step can also read each file of the project that its arguments name.
+fn its_own(question: &Question) -> Option<[&'static str; 2]> {
+    let is_own = |want: &&Want| want.kind == Way::Program && want.asks.is_empty();
+    let mut own = question.wants.iter().filter(is_own).peekable();
+    if !question.has_sandbox || own.peek().is_none() {
+        return None;
+    }
+    let files = match own.all(|want| want.arguments.is_empty()) {
+        true => {
+            "Its own files: the inputs, code and results of the step, and what it names in `uses`."
+        }
+        false => {
+            "Its own files: the inputs, code and results of the step, and what it names in `run` or `uses`."
+        }
+    };
+    Some([files, "Not your other files, and not the network."])
 }
 
 /// Each of them in a line that begins with a line break.
@@ -341,20 +371,58 @@ mod tests {
 
     use super::*;
 
+    /// The question of one of the examples.
+    fn asked(example: &str, has_sandbox: bool) -> String {
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+        let project = project::load(&examples.join(example)).expect("valid");
+        let question = Approvals::new(Path::new("nowhere")).question(&project, has_sandbox);
+        let question = question.expect("readable").expect("a question");
+        text(&project.name, &question)
+    }
+
+    #[test]
+    fn the_question_says_what_the_files_of_a_step_are_and_how_long_a_yes_counts() {
+        assert_eq!(
+            asked("cafe", true),
+            "cafe wants to do this on your computer:\n\
+             \n\
+             \x20 forecast  run nodes/forecast.py  sees only its own files\n\
+             \x20 chart     run nodes/chart.py     sees only its own files\n\
+             \n\
+             \x20 Its own files: the inputs, code and results of the step, and what it names in `uses`.\n\
+             \x20 Not your other files, and not the network.\n\
+             \n\
+             A yes counts from now on, also when this code changes.\n\
+             You are asked again if it wants something new."
+        );
+        // Without a sandbox, neither is true.
+        assert_eq!(
+            asked("cafe", false),
+            "cafe wants to do this on your computer:\n\
+             \n\
+             \x20 forecast  run nodes/forecast.py\n\
+             \x20 chart     run nodes/chart.py\n\
+             \n\
+             You are asked again if it wants something new.\n\
+             \n\
+             ! This computer has no sandbox. These programs can do everything you can."
+        );
+    }
+
     #[test]
     fn the_question_shows_each_argument_and_setting() {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/stores");
-        let project = project::load(&folder).expect("valid");
-        let question = Approvals::new(Path::new("nowhere")).question(&project, true);
-        let question = question.expect("readable").expect("a question");
         assert_eq!(
-            text(&project.name, &question),
+            asked("stores", true),
             "stores wants to do this on your computer:\n\
              \n\
              \x20 clean  run a program, once for each file in data/sales/  sees only its own files\n\
              \x20        `python3` `nodes/clean.py` `{sales}` `{least}` `{rows}` `{report}`\n\
              \x20        {least} is `25000`\n\
              \n\
+             \x20 Its own files: the inputs, code and results of the step, and what it names in `run` or `uses`.\n\
+             \x20 Not your other files, and not the network.\n\
+             \n\
+             A yes counts from now on, also when this code changes.\n\
              You are asked again if it wants something new."
         );
     }

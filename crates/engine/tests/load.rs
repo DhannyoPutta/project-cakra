@@ -170,6 +170,36 @@ fn sql_that_reads_an_undeclared_table_names_both_places() {
 }
 
 #[test]
+fn a_misspelled_input_is_one_problem() {
+    let read = |inputs: &str, sql: &str| {
+        let nodes = format!(
+            "[nodes.trips]\ndata = \"t.csv\"\n[nodes.zones]\ndata = \"t.csv\"\n\
+             [nodes.clean]\ncode = \"clean.sql\"\ninputs = [{inputs}]\n"
+        );
+        problems(&nodes, &[("t.csv", "a\n1\n"), ("clean.sql", sql)])
+    };
+    assert_eq!(
+        read("\"trips\"", "SELECT *\nFROM trip"),
+        ["clean.sql:2: reads `trip`, which is not an input of `clean`. Did you mean `trips`?"]
+    );
+    // Nothing is missing, so the name is a table that nobody listed.
+    assert_eq!(
+        read("\"trips\"", "FROM trips, trip"),
+        [
+            "clean.sql:1: reads `trip`, which is not in the inputs of node `clean` (cakrawala.toml:8)"
+        ]
+    );
+    assert_eq!(
+        read("\"trips\", \"zones\"", "FROM trip, places"),
+        [
+            "cakrawala.toml:10: node `clean` lists the input `zones`, but clean.sql never reads it",
+            "clean.sql:1: reads `places`, which is not in the inputs of node `clean` (cakrawala.toml:8)",
+            "clean.sql:1: reads `trip`, which is not an input of `clean`. Did you mean `trips`?",
+        ]
+    );
+}
+
+#[test]
 fn an_input_the_sql_never_reads_is_a_problem() {
     let found = problems(
         "[nodes.trips]\ndata = \"t.csv\"\n[nodes.clean]\ncode = \"clean.sql\"\ninputs = [\n  \"trips\",\n]\n",
@@ -681,6 +711,89 @@ fn python_that_gets_every_column_is_a_warning() {
 }
 
 #[test]
+fn a_missing_file_for_several_python_steps_is_one_problem() {
+    let steps = |names: &[&str]| {
+        let step = |name: &&str| format!("[nodes.{name}]\ncode = \"a.py\"\n");
+        names.iter().map(step).collect::<String>()
+    };
+    let code = ("a.py", "def run(): pass\n");
+    let packages = ("pyproject.toml", "[project]\nname = \"x\"\n");
+    let two = steps(&["forecast", "chart"]);
+    assert_eq!(
+        problems(&two, &[code]),
+        [
+            "pyproject.toml: is missing. It lists the packages for `chart` and `forecast`: run `uv init --bare` and then for example `uv add polars`"
+        ]
+    );
+    for (steps, expected) in [
+        (two, "`chart` and `forecast`"),
+        (steps(&["c", "b", "a"]), "`a`, `b` and `c`"),
+        (
+            steps(&["e", "d", "c", "b", "a"]),
+            "`a`, `b`, `c` and 2 more steps",
+        ),
+    ] {
+        assert_eq!(
+            problems(&steps, &[code, packages]),
+            [format!(
+                "uv.lock: is missing. It has the exact package versions for {expected}: run `uv lock`"
+            )]
+        );
+    }
+}
+
+/// Making a new one would not help then, or would lose what is in it.
+#[test]
+fn a_file_with_packages_that_cannot_be_read_is_not_missing() {
+    let load = |prepare: &dyn Fn(&Path)| {
+        let folder = tempfile::tempdir().expect("a folder");
+        let write = |name: &str, text: &str| {
+            std::fs::write(folder.path().join(name), text).expect("write");
+        };
+        write(
+            "cakrawala.toml",
+            &format!("{HEADER}[nodes.a]\ncode = \"a.py\"\n"),
+        );
+        write("a.py", "def run(): pass\n");
+        write("pyproject.toml", "[project]\nname = \"x\"\n");
+        write("uv.lock", "");
+        prepare(folder.path());
+        match project::load(folder.path()) {
+            Ok(_) => Vec::new(),
+            Err(problems) => problems.iter().map(ToString::to_string).collect(),
+        }
+    };
+    assert_eq!(load(&|_| ()), Vec::<String>::new());
+    for name in ["pyproject.toml", "uv.lock"] {
+        let not_text = load(&|folder| {
+            std::fs::write(folder.join(name), b"name = \"caf\xe9\"\n").expect("write");
+        });
+        let expected = format!("{name}: cannot be read: it is not UTF-8 text");
+        assert_eq!(not_text, [expected]);
+        let is_folder = load(&|folder| {
+            std::fs::remove_file(folder.join(name)).expect("remove");
+            std::fs::create_dir(folder.join(name)).expect("a folder");
+        });
+        let expected = format!("{name}: cannot be read: it is not a file");
+        assert_eq!(is_folder, [expected]);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let is_closed = load(&|folder| {
+                let nobody = std::fs::Permissions::from_mode(0o000);
+                std::fs::set_permissions(folder.join(name), nobody).expect("close it");
+            });
+            // Root can read everything.
+            if let Some(problem) = is_closed.first() {
+                let start = format!("{name}: cannot be read: ");
+                assert!(problem.starts_with(&start), "{problem}");
+                assert!(!problem.contains("uv "), "{problem}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_python_step_needs_its_packages_written_down() {
     let step = "[nodes.a]\ncode = \"a.py\"\npackages = \"charts\"\n";
     let code = ("a.py", "def run(): pass\n");
@@ -689,14 +802,12 @@ fn a_python_step_needs_its_packages_written_down() {
     assert_eq!(
         problems(step, &[code]),
         [
-            "pyproject.toml: node `a` is Python, so the project needs this file with its packages: run `uv init --bare` and then for example `uv add polars`"
+            "pyproject.toml: is missing. It lists the packages for `a`: run `uv init --bare` and then for example `uv add polars`"
         ]
     );
     assert_eq!(
         problems(step, &[code, ("pyproject.toml", packages)]),
-        [
-            "uv.lock: node `a` needs this file with the exact versions of its packages: run `uv lock`"
-        ]
+        ["uv.lock: is missing. It has the exact package versions for `a`: run `uv lock`"]
     );
     assert_eq!(
         problems(

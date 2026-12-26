@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
+use std::time::{Duration, UNIX_EPOCH};
 
 use cakrawala_engine::approval::Approved;
 use cakrawala_engine::complexity::{
@@ -11,7 +12,8 @@ use cakrawala_engine::complexity::{
 };
 use cakrawala_engine::duck::Duck;
 use cakrawala_engine::flow::{End, Report};
-use cakrawala_engine::ledger::Ledger;
+use cakrawala_engine::guess::Untold;
+use cakrawala_engine::ledger::{Ledger, Outcome};
 use cakrawala_engine::preflight::{self, Before, Lessons, Now, Preflight, TooMuch, Unknown, What};
 use cakrawala_engine::project::{Kind, Node, Project, command};
 use cakrawala_engine::proposal::Price;
@@ -20,7 +22,7 @@ use cakrawala_engine::status::{self, Standing};
 use cakrawala_engine::store::Store;
 use console::StyledObject;
 
-use crate::show::{To, count, number, plain, short, size};
+use crate::show::{To, count, number, plain, seconds, short, size};
 use crate::{ask, engine, guess, progress};
 
 const TO: To = To::Output;
@@ -55,11 +57,12 @@ pub fn preflight(folder: &Path, project: &Project, all: bool) -> Result<String, 
         return Ok(text(folder, project, &found, None, all));
     };
     let compared = compared(project, known, &store, &engine, &never)?;
-    let Compared {
-        found, standings, ..
-    } = &compared;
-    let now = (Now::new(standings), found.load_now(standings));
-    Ok(text(folder, project, found, Some(&now), all))
+    let now = IfRunNow {
+        now: Now::new(&compared.standings),
+        load: compared.found.load_now(&compared.standings),
+        last_time: compared.last_time.clone(),
+    };
+    Ok(text(folder, project, &compared.found, Some(&now), all))
 }
 
 /// How heavy everything is, without a look at earlier runs. That needs no approval, and
@@ -80,6 +83,8 @@ pub struct Compared<'a> {
     pub found: Preflight<'a>,
     pub standings: Vec<(String, Standing)>,
     pub recipes: Recipes,
+    /// How long the steps that would run took, if all of them ran before.
+    last_time: Option<String>,
 }
 
 /// How heavy everything is and where it stands. Reads all data.
@@ -109,10 +114,63 @@ pub fn compared<'a>(
     let found = found.with_guesses();
     let standings = status::all(project, &data, store, &ledger).map_err(problem)?;
     Ok(Compared {
+        last_time: last_time(&Now::new(&standings), &standings, &ledger),
         found,
         standings,
         recipes,
     })
+}
+
+/// What a run would do now, for the last line of the screen.
+struct IfRunNow<'a> {
+    now: Now<'a>,
+    load: Load<'a>,
+    /// How long its steps took when they last ran, if all of them did.
+    last_time: Option<String>,
+}
+
+/// Such as "Last time, a took 4.5 s". Nothing if one of the steps never ran or did not get
+/// to its end, because then nobody measured how long that takes.
+fn last_time(
+    now: &Now<'_>,
+    standings: &[(String, status::Standing)],
+    ledger: &Ledger,
+) -> Option<String> {
+    let runs = standings
+        .iter()
+        .filter(|(name, _)| now.runs.contains(&name[..]));
+    // The time of a step inside others is in theirs.
+    let own = runs.filter(|(_, standing)| !matches!(standing, status::Standing::Inside(_)));
+    let own: Vec<&str> = own.map(|(name, _)| &name[..]).collect();
+    let mut runs = Vec::new();
+    for step in &own {
+        let run = ledger.last_run(step).ok()??;
+        if run.outcome != Outcome::Done {
+            return None;
+        }
+        // A ledger can come with a project, and say anything.
+        let began = run.started.duration_since(UNIX_EPOCH).unwrap_or_default();
+        runs.push((began, began.saturating_add(run.took)));
+    }
+    let all = busy(runs);
+    let who = match own.len() {
+        0 => return None,
+        2.. if own.len() == now.runs.len() => format!("these {} steps", own.len()),
+        _ => who(&own, now.runs.len()),
+    };
+    Some(format!("Last time, {who} took {}", seconds(all)))
+}
+
+/// For how long at least one of these was running, each from when to when.
+fn busy(mut runs: Vec<(Duration, Duration)>) -> Duration {
+    runs.sort_unstable();
+    let (mut all, mut until) = (Duration::ZERO, Duration::ZERO);
+    for (began, ended) in runs {
+        // Only what comes after those before it.
+        all = all.saturating_add(ended.saturating_sub(began.max(until)));
+        until = until.max(ended);
+    }
+    all
 }
 
 /// Whether comparing with earlier runs stays on this computer, or the user has
@@ -352,7 +410,7 @@ fn text(
     folder: &Path,
     project: &Project,
     found: &Preflight<'_>,
-    now: Option<&(Now<'_>, Load<'_>)>,
+    now: Option<&IfRunNow<'_>>,
     all: bool,
 ) -> String {
     let name = plain(&project.name);
@@ -361,7 +419,7 @@ fn text(
     }
     let load = found.load();
     let start = format!("{name}\n\n  {}\n\n", headline(&load, TO));
-    let runs = |step: &str| now.is_none_or(|(now, _)| now.runs.contains(step));
+    let runs = |step: &str| now.is_none_or(|left| left.now.runs.contains(step));
     let bad = would_not_start(folder, found, &runs);
     let start = match bad.is_empty() {
         true => start,
@@ -381,7 +439,7 @@ fn text(
     let parts = [
         unknown(found),
         where_the_work_is(&load),
-        now.and_then(|(now, left)| if_run_now(found, now, left))
+        now.and_then(|left| if_run_now(found, left))
             .unwrap_or_default(),
     ];
     for part in parts.iter().filter(|part| !part.is_empty()) {
@@ -686,7 +744,7 @@ fn unknown(found: &Preflight<'_>) -> String {
     let heavy: Vec<(String, String)> = heavy
         .map(|(name, heavy)| {
             let cause = format!("{}:", guess::cause(heavy));
-            ((*name).to_owned(), with_lines(cause, &heavy.places))
+            ((*name).to_owned(), with_lines(cause, &heavy.places, TO))
         })
         .collect();
     let warnings = heavy.len();
@@ -694,7 +752,8 @@ fn unknown(found: &Preflight<'_>) -> String {
     for (reason, names) in reasons {
         let why = why_unknown(reason, names.len() == 1);
         let why = match reason {
-            Unknown::Untold(untold) => with_lines(why, untold.place.as_slice()),
+            Unknown::Untold(untold) if untold.why.is_mistake() => mistake(untold, TO),
+            Unknown::Untold(untold) => with_lines(why, untold.place.as_slice(), TO),
             Unknown::Changed(_, grade) => {
                 let word = grade.to_string();
                 let start = why.strip_suffix(&format!(" {word}.")).unwrap_or(&why);
@@ -757,6 +816,11 @@ pub fn why_unknown(reason: &Unknown, one: bool) -> String {
             "It is Python, and its code does not tell.",
             "They are Python, and their code does not tell.",
         ),
+        Unknown::Untold(untold) if untold.why.is_mistake() => {
+            let suggestion = untold.why.suggestion();
+            let suggestion = suggestion.map(|suggestion| format!(" {suggestion}"));
+            guess::why(untold) + &suggestion.unwrap_or_default()
+        }
         Unknown::Untold(untold) => {
             let start = pick("Its code does not tell.", "Their code does not tell.");
             let end = if untold.place.is_some() { ":" } else { "." };
@@ -825,10 +889,45 @@ pub fn why_open(reason: Open) -> &'static str {
 }
 
 /// A reason, and below it the lines of code that it is about.
-fn with_lines(reason: String, places: &[guess::Place]) -> String {
+fn with_lines(reason: String, places: &[guess::Place], to: To) -> String {
     let lines = guess::lines(places).into_iter();
-    let lines = lines.map(|(at, code)| format!("\n{}{code}", TO.grey(at)));
+    let lines = lines.map(|(at, code)| format!("\n{}{code}", to.grey(at)));
     format!("{reason}{}", lines.collect::<String>())
+}
+
+/// What is probably wrong with a Python step, and the line that says so.
+fn mistake(untold: &Untold, to: To) -> String {
+    let mut why = guess::why(untold);
+    if let Some(suggestion) = untold.why.suggestion() {
+        why += &format!(" {}", to.yellow(plain(&suggestion)));
+    }
+    with_lines(why, untold.place.as_slice(), to)
+}
+
+/// All of those, for below the list of `check`. Nothing if there are none.
+pub fn mistakes(project: &Project) -> String {
+    let to = To::Errors;
+    // Several steps can use the same file.
+    let mut found: Vec<(Vec<&str>, Untold)> = Vec::new();
+    for (step, untold) in preflight::mistakes(project) {
+        match found.iter_mut().find(|(_, known)| *known == untold) {
+            Some((steps, _)) => steps.push(step),
+            None => found.push((vec![step], untold)),
+        }
+    }
+    let found = found.into_iter().map(|(steps, untold)| {
+        let why = mistake(&untold, to);
+        (steps.join(", "), why)
+    });
+    let found: Vec<(String, String)> = found.collect();
+    let widths = found.iter().map(|(steps, _)| steps.chars().count());
+    let width = widths.filter(|width| *width <= WIDE).max().unwrap_or(0);
+    let line = |(steps, why): (String, String)| {
+        let space = " ".repeat(width.max(steps.chars().count()) + 4);
+        let why = why.replace('\n', &format!("\n{space}"));
+        format!("{} {steps:<width$}  {why}\n", to.yellow("!"))
+    };
+    found.into_iter().map(line).collect()
 }
 
 /// Such as "a, b and c", or how many if that is shorter.
@@ -843,7 +942,8 @@ fn who(names: &[&str], all: usize) -> String {
 }
 
 /// Nothing if everything would run, because the grade says that already.
-fn if_run_now(found: &Preflight<'_>, now: &Now<'_>, left: &Load<'_>) -> Option<String> {
+fn if_run_now(found: &Preflight<'_>, left: &IfRunNow<'_>) -> Option<String> {
+    let now = &left.now;
     let all = found.steps.len();
     let names = found.steps.iter().map(|(name, _)| *name);
     let (runs, rest): (Vec<&str>, Vec<&str>) = names.partition(|name| now.runs.contains(name));
@@ -855,7 +955,7 @@ fn if_run_now(found: &Preflight<'_>, now: &Now<'_>, left: &Load<'_>) -> Option<S
         [] => vec![TO.green("nothing to do").to_string()],
         runs => {
             let has = if runs.len() == 1 { "has" } else { "have" };
-            let grade = grade_of_rest(left, TO);
+            let grade = grade_of_rest(&left.load, TO);
             vec![format!("{grade}  only {} {has} to run", who(runs, all))]
         }
     };
@@ -872,7 +972,11 @@ fn if_run_now(found: &Preflight<'_>, now: &Now<'_>, left: &Load<'_>) -> Option<S
     if !skipped.is_empty() {
         parts.push(format!("{} {} skipped", who(&skipped, all), are(&skipped)));
     }
-    Some(format!("  {}  {}\n", TO.grey("now"), parts.join(", ")))
+    let mut text = format!("  {}  {}\n", TO.grey("now"), parts.join(", "));
+    if let Some(last_time) = &left.last_time {
+        text += &format!("       {}\n", TO.grey(last_time));
+    }
+    Some(text)
 }
 
 fn table(project: &Project, found: &Preflight<'_>, load: &Load<'_>) -> String {
@@ -1063,28 +1167,40 @@ pub fn runs_in(node: &Node) -> &'static str {
     }
 }
 
+/// How much work there is, and what goes through all steps together. That is not the size
+/// of the files, because each step counts what it gets.
+fn about_the_work(load: &Load<'_>) -> String {
+    let total = load.amount();
+    let has_guess = load.known.iter().any(|(_, work)| work.is_guess());
+    let about = if has_guess { "~" } else { "" };
+    let go = match total.is_about_values() {
+        true => "go",
+        false => "goes",
+    };
+    let steps = match load.known.len() + load.unknown {
+        1 => "the step",
+        _ => "the steps",
+    };
+    let unknown = match load.unknown {
+        0 => String::new(),
+        1 => ", and 1 step is not known".to_owned(),
+        many => format!(", and {many} steps are not known"),
+    };
+    format!(
+        "like reading {about}{}. {about}{} {go} through {steps}{unknown}",
+        size(total.weight()),
+        amount(total)
+    )
+}
+
 /// The four parts of the grade. The overall grade is the worst of them.
 fn axes(found: &Preflight<'_>, load: &Load<'_>) -> String {
     let all = found.steps.len();
-    let total = load.amount();
-    let has_guess = load.known.iter().any(|(_, work)| work.is_guess());
-    let mut data = format!(
-        "{}{}, for {}{}",
-        if has_guess { "~" } else { "" },
-        size(total.weight()),
-        amount(total),
-        if total.is_about_values() {
-            ""
-        } else {
-            " of data"
-        }
-    );
     let nothing = says_nothing(load);
-    if nothing {
-        data = count(load.unknown, "step");
-    } else if load.unknown > 0 {
-        data = format!("{data}, and {} not known", count(load.unknown, "step"));
-    }
+    let data = match nothing {
+        true => count(load.unknown, "step"),
+        false => about_the_work(load),
+    };
     // Nobody sees what a program does by itself.
     let known = match found.has_programs() {
         true => ", as far as known",
@@ -1117,7 +1233,8 @@ fn axes(found: &Preflight<'_>, load: &Load<'_>) -> String {
         let plain = cell(name, axis);
         let space = " ".repeat(width - plain.len());
         if nothing && name == "work" {
-            return format!("  {name:<9}  {}{space}  {why}", TO.yellow(plain));
+            let name = TO.grey(format!("{name:<9}"));
+            return format!("  {name}  {}{space}  {why}", TO.yellow(plain));
         }
         let text = colour_of(axis.grade)(TO, axis.grade.to_string());
         let at_least = match axis.complete {
@@ -1127,7 +1244,7 @@ fn axes(found: &Preflight<'_>, load: &Load<'_>) -> String {
         let name = format!("{name:<9}");
         let (name, text) = match axis.grade == worst && worst > Grade::Light {
             true => (TO.bold(name).to_string(), text.bold()),
-            false => (name, text),
+            false => (TO.grey(name).to_string(), text),
         };
         format!("  {name}  {at_least}{text}{space}  {why}")
     });
@@ -1207,5 +1324,71 @@ mod tests {
         let expected = ["where the work is", "h", "g", "f", "e", "d", "3 more"];
         assert_eq!(lines, expected, "{text}");
         assert!(text.trim_end().ends_with("17%"), "{text}");
+    }
+
+    #[test]
+    fn the_line_about_the_work_says_what_each_number_is() {
+        let work = |bytes, values, extra, is_guess: bool| Work {
+            parts: vec![Part {
+                kind: Default::default(),
+                amount: Amount {
+                    bytes,
+                    values,
+                    extra,
+                },
+                growth: Default::default(),
+                rows: 1.0,
+            }],
+            by_code: is_guess.then(Growth::default),
+            ..Work::default()
+        };
+        let sizes = work(2.7e3, 0.0, 58e6, false);
+        let values = work(1e3, 2e9, 0.0, false);
+        let guess = work(2.7e3, 0.0, 58e6, true);
+        for (work, known, unknown, expected) in [
+            (
+                &sizes,
+                1,
+                3,
+                "like reading 58 MB. 2.7 kB goes through the steps, and 3 steps are not known",
+            ),
+            (
+                &sizes,
+                1,
+                1,
+                "like reading 58 MB. 2.7 kB goes through the steps, and 1 step is not known",
+            ),
+            (
+                &sizes,
+                1,
+                0,
+                "like reading 58 MB. 2.7 kB goes through the step",
+            ),
+            (
+                &sizes,
+                2,
+                0,
+                "like reading 116 MB. 5.4 kB goes through the steps",
+            ),
+            (
+                &values,
+                2,
+                0,
+                "like reading 40 GB. 4 billion values go through the steps",
+            ),
+            (
+                &guess,
+                2,
+                0,
+                "like reading ~116 MB. ~5.4 kB goes through the steps",
+            ),
+        ] {
+            let load = Load {
+                known: vec![("a", Cow::Borrowed(work)); known],
+                unknown,
+                ..Load::default()
+            };
+            assert_eq!(about_the_work(&load), expected);
+        }
     }
 }

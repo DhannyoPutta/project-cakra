@@ -5,6 +5,8 @@ use cakrawala_engine::approval::visible;
 use cakrawala_engine::guess::{Cause, Untold, Why};
 pub use cakrawala_engine::guess::{Heavy, Place};
 
+use crate::show::number;
+
 /// Longer names than this lose their end.
 const LONGEST: usize = 40;
 
@@ -24,7 +26,8 @@ fn name(name: &str) -> String {
     }
 }
 
-/// Such as "We do not know how much fit does", without a full stop.
+/// Such as "We do not know how much fit does", without a full stop. Only a mistake is a
+/// whole sentence.
 pub fn why(untold: &Untold) -> String {
     match &untold.why {
         Why::Call(called) => format!("We do not know how much {} does", name(called)),
@@ -40,8 +43,19 @@ pub fn why(untold: &Untold) -> String {
         Why::Decorator(it) => format!("We do not know what the decorator {} does", name(it)),
         Why::Made => "It makes new code while it runs".to_owned(),
         Why::Patched => "It changes how something else works".to_owned(),
-        Why::NoRun => "It has no function run that takes what the step gives it".to_owned(),
-        Why::NotPython => "This is not valid Python".to_owned(),
+        Why::NoRun => "It needs a function called `run`.".to_owned(),
+        Why::Takes(it, _) => {
+            let it = name(it);
+            format!("`run` takes `{it}`, which this step does not get.")
+        }
+        Why::Leaves(it) => {
+            let it = name(it);
+            format!("`run` does not take `{it}`, which this step gives it.")
+        }
+        Why::NotPython(reason) => {
+            let reason = visible(reason);
+            format!("This does not look like valid Python: {reason}")
+        }
         Why::NotText => "Its file is not text in UTF-8".to_owned(),
         Why::TooLong => "Its file is larger than 512 kB".to_owned(),
         Why::TooDeep => "Too many things are inside each other".to_owned(),
@@ -61,6 +75,34 @@ pub fn cause(heavy: &Heavy) -> String {
             name(over)
         ),
         Cause::Call(over) => format!("One call does more than go over {} once", name(over)),
+        Cause::Pairs(rows) => {
+            let rows = rows.map(|(one, other)| (number(one as f64), number(other as f64)));
+            let rows = rows.map(|(one, other)| format!(" (~{one} × ~{other})"));
+            let rows = rows.unwrap_or_default();
+            format!("It pairs every row with every row{rows}, which can fill the memory")
+        }
+        Cause::Again(over, times) => format!(
+            "A loop goes over all of {} {} times",
+            name(over),
+            number(*times as f64)
+        ),
+    }
+}
+
+/// Why the code of a step does not tell, in one sentence and without the lines themselves,
+/// as in `in_one_line`.
+pub fn untold(untold: &Untold) -> String {
+    let mut what = why(untold);
+    if let Some(suggestion) = untold.why.suggestion() {
+        what = format!("{what} {}", visible(&suggestion));
+    }
+    match (untold.why.is_mistake(), &untold.place) {
+        (true, Some(place)) => format!("{what} ({})", at(place)),
+        (true, None) => what,
+        (false, place) => {
+            let what = format!("its Python code does not tell. {what}");
+            in_one_line(what, place.as_slice())
+        }
     }
 }
 
@@ -92,7 +134,8 @@ pub fn lines(places: &[Place]) -> Vec<(String, String)> {
         let at = at(place);
         let more = (place.indent - first).min(DEEPEST);
         let space = " ".repeat(widest - at.chars().count() + 2 + more);
-        (at, format!("{space}{}", visible(&place.code)))
+        let code = format!("{space}{}", visible(&place.code));
+        (at, code.trim_end().to_owned())
     };
     places.iter().map(line).collect()
 }

@@ -166,7 +166,10 @@ fn it_shows_what_was_done_with_it() {
 fn without_an_open_wallet_it_says_how_to_open_one() {
     let demo = without_wallet();
     let how = "cakrawala wallet --data 20GB --time 30min\n";
-    let expected = format!("demo has no wallet, so an agent gets nothing here\n\nOpen one: {how}");
+    let expected = format!(
+        "demo has no wallet, so an agent that is connected with `cakrawala mcp` gets nothing here\n\
+         ! An agent that can use a terminal can go around this.\n\nOpen one: {how}"
+    );
     assert_eq!(shown(&demo), expected);
 
     ends_in(&demo, 20 * GB, Duration::from_secs(3600), 24);
@@ -204,14 +207,82 @@ fn without_an_open_wallet_it_says_how_to_open_one() {
     );
     assert!(text.starts_with(&start), "{text}");
     assert!(text.contains(" of 90 seconds\n"), "{text}");
+}
 
-    let file = fs::read_dir(demo.home.path().join("wallets")).expect("folder");
-    let mut files = file.flatten().map(|file| file.path());
+/// The file of the only wallet.
+fn file(demo: &Demo) -> std::path::PathBuf {
+    let files = fs::read_dir(demo.home.path().join("wallets")).expect("folder");
+    let mut files = files.flatten().map(|file| file.path());
     let file = files.find(|file| file.extension().is_some_and(|end| end == "db"));
-    fs::write(file.expect("a wallet"), "nonsense").expect("write");
-    let ended = cakrawala(&demo, &["wallet"], "", true);
-    assert_eq!(ended.code, Some(1));
-    assert!(ended.errors.contains("is damaged"), "{}", ended.errors);
+    file.expect("a wallet")
+}
+
+#[test]
+fn a_wallet_that_cannot_be_read_can_be_replaced_or_removed() {
+    let demo = without_wallet();
+    let is_unreadable = || {
+        let ended = cakrawala(&demo, &["wallet"], "", true);
+        assert_eq!(ended.code, Some(1));
+        assert_eq!(
+            ended.errors,
+            "The wallet of demo is damaged or from an older Cakrawala, so nobody can use it here\n\
+             \n\
+             Open a new one: cakrawala wallet --data 20GB --time 30min\n\
+             Or remove it:   cakrawala wallet --close\n"
+        );
+    };
+    let older = "PRAGMA user_version = 2";
+    // A run with an end that nobody knows. Only looking at the wallet reads that.
+    let run = "INSERT INTO runs SELECT 1, 'x', number, 0, '', '', 0, 0, 0, 'odd', '' FROM wallets";
+    for damage in [None, Some(older), Some(run)] {
+        let break_it = || {
+            ends_in(&demo, 20 * GB, Duration::from_secs(1800), 24);
+            match damage {
+                None => fs::write(file(&demo), "nonsense").expect("write"),
+                Some(sql) => {
+                    let db = rusqlite::Connection::open(file(&demo)).expect("open");
+                    db.execute_batch(sql).expect(sql);
+                }
+            }
+            is_unreadable();
+        };
+        break_it();
+        let closed = cakrawala(&demo, &["wallet", "--close"], "", false);
+        assert_eq!(
+            closed.output, "The wallet is closed.\n",
+            "{}",
+            closed.errors
+        );
+        assert!(is_missing(&demo), "{damage:?}");
+        assert!(shown(&demo).starts_with("demo has no wallet, "));
+
+        break_it();
+        ends_in(&demo, GB, Duration::from_secs(60), 24);
+        assert!(shown(&demo).contains("0 B of 1 GB\n"), "{damage:?}");
+        fs::remove_file(file(&demo)).expect("delete");
+    }
+}
+
+#[test]
+fn the_help_says_how_to_open_one_and_for_how_long() {
+    let help = cakrawala(&without_wallet(), &["wallet", "--help"], "", false).output;
+    // Windows shows the whole name of the file.
+    let help = help.replace("cakrawala.exe", "cakrawala");
+    let start = "Say how much an AI agent may run in a project, and see what it did with that\n\
+                 \n\
+                 Without options, it shows the wallet. To open one for 24 hours, give both:\n\
+                 cakrawala wallet --data 20GB --time 30min\n\
+                 \n\
+                 Usage: cakrawala wallet [OPTIONS] [FOLDER]\n";
+    assert!(help.starts_with(start), "{help}");
+    let options = [
+        "Arguments:",
+        "Options:",
+        "--data <SIZE>",
+        "--close",
+        "--help",
+    ];
+    assert!(options.iter().all(|part| help.contains(part)), "{help}");
 }
 
 /// Taking something away needs no terminal and no question.

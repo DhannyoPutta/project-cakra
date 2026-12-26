@@ -1309,7 +1309,7 @@ fn it_shows_the_grade_the_growth_and_the_heaviest_step() {
          \n  ▲ similar  sql  light   100   1        51 kB  93 MB  reading  the same work   [O(n²)]\
          \n    towns    sql  light   100   1        500 B  46 MB  reading  the same work   [O(n)]\n\
          \n  work: takes about as long as reading this much data.\n\
-         \n  work       light  138 MB, for 52 kB of data\
+         \n  work       light  like reading 138 MB. 52 kB goes through the steps\
          \n  structure  light  2 steps, the longest chain is 1\
          \n  external   light  no web files or outside services\
          \n  money      light  nothing that costs money\n"
@@ -1338,6 +1338,112 @@ fn it_says_how_much_is_left_to_do() {
     assert!(text.contains(left), "{text}");
     // The project itself is as heavy as before.
     assert!(text.contains("Light [O(n²)]"), "{text}");
+}
+
+/// The times are set, because nobody knows how long this computer takes.
+#[test]
+fn it_says_how_long_the_steps_that_are_left_took_last_time() {
+    let (names, sql) = (["a", "b", "c", "d"], "SELECT x FROM t");
+    let mut nodes = "[nodes.t]\ndata = \"t.csv\"\n".to_owned();
+    for name in names {
+        nodes += &format!("[nodes.{name}]\ncode = \"{name}.sql\"\ninputs = [\"t\"]\n");
+    }
+    // The first one runs inside the second one.
+    nodes += "[nodes.early]\ncode = \"early.sql\"\ninputs = [\"t\"]\n\
+              [nodes.late]\ncode = \"late.sql\"\ninputs = [\"early\"]\n";
+    let demo = Demo::new(&nodes, &[("t.csv", "x\n1\n")]);
+    for name in names.into_iter().chain(["early"]) {
+        demo.write(&format!("{name}.sql"), sql);
+    }
+    demo.write("late.sql", "SELECT x + 1 AS x FROM early");
+    let last = |text: &str| -> Option<String> {
+        let mut lines = text.lines().map(str::trim);
+        lines
+            .find(|line| line.starts_with("Last time"))
+            .map(str::to_owned)
+    };
+    // Everything has to run, so there is no line about now.
+    let text = ask(&demo, &["preflight"]);
+    assert!(!text.contains("  now  ") && last(&text).is_none(), "{text}");
+    assert_eq!(cakrawala(&demo, &["run"], "", true).code, Some(0));
+    let set = |change: &str| {
+        let ledger = demo.folder.path().join(".cakrawala/ledger.db");
+        let db = rusqlite::Connection::open(ledger).expect("open");
+        db.execute_batch(change).expect("change");
+    };
+    set("UPDATE runs SET seconds = 4.5");
+    let text = ask(&demo, &["preflight"]);
+    assert!(
+        text.contains("nothing to do") && last(&text).is_none(),
+        "{text}"
+    );
+
+    demo.write("a.sql", "SELECT x + 1 AS x FROM t");
+    let text = ask(&demo, &["preflight"]);
+    let both = "  now  light  only a has to run, ✓ 5 of 6 steps are up to date\
+                \n       Last time, a took 4.5 s\n";
+    assert!(text.contains(both), "{text}");
+    for name in ["b", "c"] {
+        demo.write(&format!("{name}.sql"), "SELECT x + 1 AS x FROM t");
+    }
+    // When a, b and c began, in milliseconds. What ran side by side took that time once.
+    for (began, took) in [
+        // All at once.
+        ([5_000, 5_000, 5_000], "4.5 s"),
+        // The second began before the first was done, the third long after.
+        ([5_000, 6_000, 900_000], "10.0 s"),
+        // Also when the last one ran first.
+        ([900_000, 5_000, 6_000], "10.0 s"),
+        ([5_000, 20_000, 900_000], "13.5 s"),
+    ] {
+        for (step, began) in names.iter().zip(began) {
+            set(&format!(
+                "UPDATE runs SET started = {began} WHERE node = '{step}'"
+            ));
+        }
+        let text = ask(&demo, &["preflight"]);
+        let expected = format!("Last time, these 3 steps took {took}");
+        assert_eq!(last(&text), Some(expected), "{text}");
+    }
+    // A short one inside of a long one adds nothing.
+    set("UPDATE runs SET started = 5000; UPDATE runs SET seconds = 1 WHERE node = 'b'");
+    assert_eq!(
+        last(&ask(&demo, &["preflight"])).as_deref(),
+        Some("Last time, these 3 steps took 4.5 s")
+    );
+    // The ledger of a stranger can say anything.
+    set("UPDATE runs SET started = 9223372036854775807, seconds = 1.8e19");
+    let text = ask(&demo, &["preflight"]);
+    assert!(
+        last(&text).is_some_and(|line| line.contains("3 steps took")),
+        "{text}"
+    );
+    set("UPDATE runs SET started = 5000, seconds = 4.5");
+
+    // A run that did not get to its end says nothing about the time, and neither does one
+    // that never was.
+    set("UPDATE runs SET outcome = 'failed' WHERE node = 'b'");
+    assert_eq!(last(&ask(&demo, &["preflight"])), None);
+    set("DELETE FROM runs WHERE node = 'b'");
+    assert_eq!(last(&ask(&demo, &["preflight"])), None);
+
+    for name in names {
+        demo.write(&format!("{name}.sql"), sql);
+    }
+    demo.write("early.sql", "SELECT x + 1 AS x FROM t");
+    let text = ask(&demo, &["preflight"]);
+    assert!(text.contains("only early and late have to run"), "{text}");
+    assert_eq!(last(&text).as_deref(), Some("Last time, late took 4.5 s"));
+
+    // A ledger can come with a project, and say anything.
+    demo.write("a.sql", "SELECT x + 1 AS x FROM t");
+    set("UPDATE runs SET seconds = 1.8e19");
+    let text = ask(&demo, &["preflight"]);
+    let start = "Last time, a and late took ";
+    assert!(
+        last(&text).is_some_and(|line| line.starts_with(start)),
+        "{text}"
+    );
 }
 
 #[test]

@@ -76,6 +76,29 @@ fn a_project_works_in_a_pipe() {
     );
 }
 
+/// As in most programs.
+#[test]
+fn a_dash_is_the_pipe_and_no_file() {
+    let demo = taxi();
+    let run = |outputs: &[&str]| {
+        let outputs = outputs.iter().flat_map(|output| ["--out", output]);
+        let arguments: Vec<&str> = ["run"].into_iter().chain(outputs).collect();
+        cakrawala(&demo, &arguments, "", false)
+    };
+    let file = demo.folder.path().join("-");
+    let ended = run(&["by_zone=-"]);
+    assert_eq!(ended.output, BY_ZONE, "{}", ended.errors);
+    assert!(!file.exists());
+
+    let two = run(&["by_zone=-", "long_trips"]);
+    let start = "only one `--out` can go through the pipe";
+    assert!(two.errors.starts_with(start), "{}", two.errors);
+
+    let ended = run(&["by_zone=./-"]);
+    assert_eq!(ended.output, "", "{}", ended.errors);
+    assert_eq!(fs::read_to_string(file).expect("a file"), BY_ZONE);
+}
+
 #[test]
 fn files_can_go_in_and_out() {
     let demo = taxi();
@@ -149,6 +172,10 @@ fn a_wrong_in_or_out_is_reported_before_anything_runs() {
         (
             &["--out", "nope=x.csv"],
             "`--out nope`: there is no step `nope`",
+        ),
+        (
+            &["--out", "by_zon=x.csv"],
+            "`--out by_zon`: there is no step `by_zon`. Did you mean `by_zone`?",
         ),
         (
             &["--out", "by_zone.x"],

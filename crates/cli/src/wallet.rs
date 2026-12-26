@@ -26,7 +26,18 @@ const OPEN: Duration = Duration::from_secs(24 * 3600);
 /// How to write both.
 const EXAMPLE: &str = "--data 20GB --time 30min";
 
+/// The screen of `cakrawala wallet --help`. The first line and the lists come from clap.
+const HELP: &str = "\
+{about-with-newline}
+Without options, it shows the wallet. To open one for 24 hours, give both:
+cakrawala wallet --data 20GB --time 30min
+
+{usage-heading} {usage}
+
+{all-args}";
+
 #[derive(clap::Args)]
+#[command(help_template = HELP)]
 pub struct Options {
     /// The folder that contains cakrawala.toml
     #[arg(default_value = ".")]
@@ -86,17 +97,23 @@ fn find(options: &Options) -> Result<Wallet, String> {
 
 fn state(options: &Options, project: &Project, wallet: &Wallet) -> Result<String, String> {
     let name = plain(&project.name);
-    let command = command(&format!("wallet {EXAMPLE}"), &options.folder);
+    let open = command(&format!("wallet {EXAMPLE}"), &options.folder);
     let state = match wallet.state() {
         Ok(state) => state,
         Err(Refused::Missing | Refused::OtherProject) => {
             return Ok(format!(
-                "{name} has no wallet, so an agent gets nothing here\n\nOpen one: {command}"
+                "{name} has no wallet, so an agent that is connected with `cakrawala mcp` gets nothing here\n\
+                 {} An agent that can use a terminal can go around this.\n\n\
+                 Open one: {open}",
+                TO.yellow("!")
             ));
         }
         Err(Refused::Damaged) => {
             return Err(format!(
-                "The wallet of {name} is damaged, so an agent gets nothing here\n\nOpen a new one: {command}"
+                "The wallet of {name} is damaged or from an older Cakrawala, so nobody can use it here\n\n\
+                 Open a new one: {open}\n\
+                 Or remove it:   {}",
+                command("wallet --close", &options.folder)
             ));
         }
         Err(refused) => return Err(why_not(&refused)),
@@ -104,7 +121,7 @@ fn state(options: &Options, project: &Project, wallet: &Wallet) -> Result<String
     let screen = screen(&name, &state);
     match state.standing {
         Standing::Open => Ok(screen),
-        Standing::Closed | Standing::Ended => Ok(format!("{screen}\n\nOpen it again: {command}")),
+        Standing::Closed | Standing::Ended => Ok(format!("{screen}\n\nOpen it again: {open}")),
     }
 }
 

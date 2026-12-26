@@ -286,6 +286,11 @@ fn a_mistake_comes_with_its_line_and_what_to_do() {
         (&syntax["file"], &syntax["line"]),
         (&json!("nodes/by_zone.sql"), &json!(2))
     );
+    let name = problem("nodes/by_zone.sql", "SELECT 1 AS zone\nFROM long_trip\n");
+    assert_eq!(
+        name["problem"],
+        "reads `long_trip`, which is not an input of `by_zone`. Did you mean `long_trips`?"
+    );
     let manifest = problem("cakrawala.toml", "[project]\nname = \n");
     assert_eq!(
         (&manifest["file"], &manifest["line"]),
@@ -539,6 +544,51 @@ fn what_python_code_says_is_a_guess_for_an_agent_too() {
         ": a guess from its Python code",
     );
     client.leave();
+
+    // It reads the line in the file, if it may see that.
+    for (code, why) in [
+        (
+            "def run(trips)\n    return trips\n",
+            "This does not look like valid Python: expected `:`, found newline (nodes/model.py:1)",
+        ),
+        (
+            "def run(trip):\n    return trip\n",
+            "`run` takes `trip`, which this step does not get. Did you mean `trips`? (nodes/model.py:1)",
+        ),
+        ("", "It needs a function called `run`. (nodes/model.py)"),
+    ] {
+        demo.write("nodes/model.py", code);
+        let mut client = Client::start(&demo, NEWEST);
+        let model = client.done("look", json!({"step": "model"}));
+        assert_eq!(model["why"], why);
+        client.leave();
+    }
+
+    // A loop that does not depend on the data makes it heavy, and not grow.
+    let often = "def run(trips):\n    for turn in range(1_000_000):\n        \
+                 trips['fare'].sum()\n    return trips\n";
+    let cross = "def run(trips):\n    return trips.join(trips, how='cross')\n";
+    for (code, name, other, why) in [
+        (
+            often,
+            "heavy_because",
+            "grows_because",
+            "A loop goes over all of trips 1 million times: nodes/model.py:2",
+        ),
+        (
+            cross,
+            "grows_because",
+            "heavy_because",
+            "It pairs every row with every row (~3,000 × ~3,000), which can fill the memory: nodes/model.py:2",
+        ),
+    ] {
+        demo.write("nodes/model.py", code);
+        let mut client = Client::start(&demo, NEWEST);
+        let model = client.done("look", json!({"step": "model"}));
+        assert_eq!(model[name], why, "{model}");
+        assert!(model.get(other).is_none(), "{model}");
+        client.leave();
+    }
 }
 
 /// Otherwise `uv` would ask servers for them that nobody agreed to.

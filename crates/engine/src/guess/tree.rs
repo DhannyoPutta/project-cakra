@@ -9,8 +9,8 @@ use std::rc::Rc;
 
 use ruff_python_ast as ast;
 use ruff_python_ast::token::TokenKind;
-use ruff_python_parser::{Mode, lexer, parse_module};
-use ruff_text_size::Ranged;
+use ruff_python_parser::{Mode, ParseError, ParseErrorType, lexer, parse_module};
+use ruff_text_size::{Ranged, TextSize};
 
 use super::Why;
 
@@ -102,6 +102,7 @@ pub(super) struct Function {
 
 pub(super) struct Parameter {
     pub name: String,
+    pub line: usize,
     pub kind: Option<Expr>,
     pub default: Option<Expr>,
 }
@@ -245,6 +246,22 @@ pub(super) struct File {
 }
 
 impl File {
+    pub fn mentions(&self, words: &[&str]) -> bool {
+        let mut lines = self.lines.iter();
+        lines.any(|line| words.iter().any(|word| line.contains(word)))
+    }
+
+    /// Only its lines, for a file that has no tree.
+    pub fn without_tree(path: &str, bytes: &[u8]) -> Self {
+        let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+        let text = String::from_utf8_lossy(bytes);
+        Self {
+            path: path.to_owned(),
+            body: Body::new(),
+            lines: lines_of(&text.replace("\r\n", "\n").replace('\r', "\n")),
+        }
+    }
+
     /// A line as it was typed.
     pub fn line(&self, line: usize) -> &str {
         let line = line.checked_sub(1).and_then(|line| self.lines.get(line));
@@ -272,15 +289,52 @@ pub(super) fn read(path: &str, bytes: &[u8]) -> Result<File, (Why, Option<usize>
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let starts = text.match_indices('\n').map(|(place, _)| place + 1);
     let lines = Lines([0].into_iter().chain(starts).collect());
-    check_depth(&text, &lines)?;
-    let parsed = parse_module(&text)
-        .map_err(|error| (Why::NotPython, Some(lines.of(error.location.start()))))?;
+    // Nobody finds a mistake on the empty lines at the end.
+    let last = TextSize::of(text.trim_end());
+    let not_python = |error: ParseError| {
+        let line = lines.of(error.location.start().min(last));
+        (Why::NotPython(in_a_sentence(&error.error)), Some(line))
+    };
+    check_depth(&text).map_err(|odd| match odd {
+        Odd::Deep(at) => (Why::TooDeep, Some(lines.of(at))),
+        // The parser knows why, and what comes before that place is not too deep for it.
+        Odd::Broken(end) => {
+            let end_at = end.to_usize();
+            // Spaces that do not fit are only a mistake if something follows them.
+            let next = text[end_at..].chars().next().map_or(0, char::len_utf8);
+            match parse_module(&text[..end_at + next]) {
+                Err(error) => not_python(error),
+                Ok(_) => {
+                    let reason = "its brackets do not fit together".to_owned();
+                    (Why::NotPython(reason), Some(lines.of(end)))
+                }
+            }
+        }
+    })?;
+    let parsed = parse_module(&text).map_err(not_python)?;
     let body = lines.body(parsed.suite());
     Ok(File {
         path: path.to_owned(),
         body,
-        lines: text.lines().map(str::to_owned).collect(),
+        lines: lines_of(&text),
     })
+}
+
+fn lines_of(text: &str) -> Vec<String> {
+    text.lines().map(str::to_owned).collect()
+}
+
+/// What the parser says, for the middle of a sentence.
+fn in_a_sentence(error: &ParseErrorType) -> String {
+    let reason = error.to_string();
+    let mut letters = reason.chars();
+    match (letters.next(), letters.next()) {
+        // Not for a word such as `IPython`.
+        (Some(first), Some(second)) if !second.is_uppercase() => {
+            first.to_lowercase().chain(reason.chars().skip(1)).collect()
+        }
+        _ => reason,
+    }
 }
 
 /// The line that says that the file is not UTF-8. Python would then read other code than
@@ -322,10 +376,19 @@ struct Open {
     pieces: usize,
 }
 
+/// Why the parser does not get the whole text.
+enum Odd {
+    /// It is too deep from here on.
+    Deep(TextSize),
+    /// A bracket or a text does not end as it should, which is clear from here on.
+    Broken(TextSize),
+}
+
 /// Counts how deep the tree can get. Every piece can be nested in the one before, so each
 /// counts as if it were. A comma only takes back what cannot go on behind it. Brackets
-/// that do not fit are no Python, and nobody knows what the parser would make of them.
-fn check_depth(text: &str, lines: &Lines) -> Result<(), (Why, Option<usize>)> {
+/// that do not fit are no Python, and nobody knows what the parser would make of what
+/// comes after them.
+fn check_depth(text: &str) -> Result<(), Odd> {
     use TokenKind as T;
     let mut lexer = lexer::lex(text, Mode::Module);
     let open = |end| Open {
@@ -347,19 +410,17 @@ fn check_depth(text: &str, lines: &Lines) -> Result<(), (Why, Option<usize>)> {
             T::TStringStart => Some(T::TStringEnd),
             _ => None,
         };
-        let line = || Some(lines.of(lexer.current_range().start()));
+        let broken = Err(Odd::Broken(lexer.current_range().end()));
         let Some(last) = all.last_mut() else {
-            return Err((Why::NotPython, line()));
+            return broken;
         };
         match kind {
             T::EndOfFile if last.end == T::Newline => return Ok(()),
-            T::Unknown | T::EndOfFile => return Err((Why::NotPython, line())),
+            T::Unknown | T::EndOfFile => return broken,
             T::Comment | T::NonLogicalNewline => {}
             T::Indent => blocks += 1,
             T::Dedent => blocks = blocks.saturating_sub(1),
-            T::Newline | T::Semi if last.end != T::Newline => {
-                return Err((Why::NotPython, line()));
-            }
+            T::Newline | T::Semi if last.end != T::Newline => return broken,
             T::Newline => {
                 *last = open(T::Newline);
                 sum = 0;
@@ -370,7 +431,7 @@ fn check_depth(text: &str, lines: &Lines) -> Result<(), (Why, Option<usize>)> {
             }
             T::Rpar | T::Rsqb | T::Rbrace | T::FStringEnd | T::TStringEnd => {
                 if last.end != kind {
-                    return Err((Why::NotPython, line()));
+                    return broken;
                 }
                 sum -= last.words + last.pieces;
                 all.pop();
@@ -392,7 +453,7 @@ fn check_depth(text: &str, lines: &Lines) -> Result<(), (Why, Option<usize>)> {
             }
         }
         if sum > DEEPEST || blocks > MOST_BLOCKS {
-            return Err((Why::TooDeep, line()));
+            return Err(Odd::Deep(lexer.current_range().start()));
         }
     }
 }
@@ -401,7 +462,7 @@ fn check_depth(text: &str, lines: &Lines) -> Result<(), (Why, Option<usize>)> {
 struct Lines(Vec<usize>);
 
 impl Lines {
-    fn of(&self, place: ruff_text_size::TextSize) -> usize {
+    fn of(&self, place: TextSize) -> usize {
         let place = place.to_usize();
         self.0.partition_point(|start| *start <= place)
     }
@@ -564,6 +625,7 @@ impl Lines {
     fn function(&self, parameters: &ast::Parameters, body: Body) -> Function {
         let one = |one: &ast::ParameterWithDefault| Parameter {
             name: one.parameter.name.to_string(),
+            line: self.line(one),
             kind: self.maybe(one.parameter.annotation.as_deref()),
             default: self.maybe(one.default.as_deref()),
         };

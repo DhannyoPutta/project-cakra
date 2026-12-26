@@ -1545,6 +1545,11 @@ impl Reader<'_> {
             ..of.clone()
         };
         self.cells(&made, Kind::Match, if of.pandas { 5.0 } else { 2.0 });
+        if how == "cross"
+            && let Some(last) = self.charges.last_mut()
+        {
+            last.pairs = Some((of.rows.clone(), other.rows.clone()));
+        }
         Ok(table(made))
     }
 

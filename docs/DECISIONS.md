@@ -57,6 +57,7 @@ Neighbouring SQL nodes run as one query, so a filter in a late node reduces what
   - a node with several readers that reads a remote file whose server does not say when it changes. Otherwise two branches could see different data. This only shows when the project runs, so `cakrawala check` cannot tell
 - The SQL of every node runs as a view, because a view cannot write. DuckDB lets a `WITH` contain a `COPY` or `INSERT`, which could overwrite the data file that the node reads. Such SQL is also refused when a project is loaded.
 - `cakrawala check` shows which nodes run inside which.
+- `cakrawala check` also reads the code of Python steps. A mistake in there is a note and does not fail the check, because the Python of the user can be newer than what Cakrawala can read. (26 December 2026)
 
 Known limits: two causes do not show in the SQL, so those nodes count as repeatable. The last digits of a sum of floating-point numbers can differ, and so can the choice between tied rows in a sorted window.
 
@@ -324,7 +325,7 @@ The owner agreed to the screens, the names `--in` and `--out`, and the setting `
 **`--in` and `--out` make a project work in a pipe:** `cat may.csv | cakrawala run --in trips --out by_zone | sort`.
 
 - `--in trips` puts what arrives in the place of a data node. `--in trips=may.csv` does the same with a file.
-- `--out by_zone` prints a result, and `--out by_zone=zones.csv` writes it to a file. Only the steps it needs run. With several results, `--out forecast.cups` says which.
+- `--out by_zone` prints a result, and `--out by_zone=zones.csv` writes it to a file. `--out by_zone=-` prints it too. Only the steps it needs run. With several results, `--out forecast.cups` says which.
 - Tables come out as CSV with a header line, or in the format of the file name. Everything else comes out as it is.
 - Progress and questions go to the error output, so they never mix with a result.
 
@@ -614,7 +615,7 @@ Known limits:
 - That number is for one run. A server for agents runs at most two at once, and two held in all tries. Six runs at once from one wallet, which needs three servers, went over: up to 7.8 GB of 4 GB. The same with queries that do far more than their weight, from a wallet of 1 GB on a busy computer (26 December 2026): one server went over in 0 of 20 tries, two in 2 of 15 (at most 1.04 GB) and three in 19 of 23 (at most 2.11 GB). Before the free tenth was gone, three servers went over too. Looking takes longer the more ask at the same time, and what is set aside is only enough for one. Nothing starts any more when the wallet is over.
 - Queries that need much memory can go a little over with one server too: 3 of 7 tries, at most 1.07 GB. DuckDB has to give the memory back before it ends.
 - If the wallet has less time left than looking at the project takes, a run can pay its price and then end before any step starts.
-- A wallet of an older version is called damaged, and closing it removes the file with its list of runs.
+- A wallet of an older version cannot be told from a damaged one, and closing it removes the file with its list of runs.
 - Linux itself counts how long a program works, with everything that it starts. Some computers and most containers do not allow that (`/proc/sys/kernel/perf_event_paranoid` above 2). Then looking has to do, and a program that hides its processes from the system can do work in many short ones that nobody counts. Outside the sandbox, where the user is asked first, such a process can also be a long one, and a program can always ask a service of the computer, such as Docker, to work for it. On macOS the work of a process whose parent has gone is not counted.
 - With a wallet on Linux, processes that a program left alone become its children again. A program that waits for all of its children waits for those too. What a step leaves behind is ended with it, also outside the sandbox.
 - A program is looked at about every 30 ms, and up to 200 ms on a busy computer. 250 ms are set aside. If a look takes longer than that, or in a wallet of less than about 1.5 GB, a step can go a little over. macOS cannot give a program fewer processors, so there it can be more. When all processors were busy with something else, 100 programs at once did up to 1.7 GB of work for 1 GB.

@@ -118,6 +118,615 @@ fn the_code_tells_how_heavy_a_step_is_before_it_ever_ran() {
 }
 
 #[test]
+fn a_file_with_a_mistake_says_what_is_wrong() {
+    let code = "\n\ndef run(reviews)\n    return reviews\n";
+    let text = preflight(&demo(10, &[("bad", code)]), true);
+    let why = "
+  ? bad  This does not look like valid Python: expected `:`, found newline
+         nodes/bad.py:3  def run(reviews)
+";
+    assert!(text.contains(why), "{text}");
+}
+
+#[test]
+fn a_parameter_with_the_wrong_name_says_which_one_was_meant() {
+    let code = "def run(review):\n    return review\n";
+    let text = preflight(&demo(10, &[("bad", code)]), true);
+    let why = "
+  ? bad  `run` takes `review`, which this step does not get. Did you mean `reviews`?
+         nodes/bad.py:1  def run(review):
+";
+    assert!(text.contains(why), "{text}");
+}
+
+/// The lines about a step in `preflight`, without its name.
+fn about(text: &str, step: &str) -> Option<String> {
+    let start = text.find(&format!("  ! {step}  "))?;
+    let mut lines = text[start..].lines();
+    let first = lines.next()?.trim();
+    let first = first.split_once(step)?.1.trim();
+    let rest = lines.take_while(|line| line.starts_with("     "));
+    let all: Vec<&str> = [first].into_iter().chain(rest.map(str::trim)).collect();
+    Some(all.join("\n"))
+}
+
+/// A loop with a number in the code does not grow with the data, but it can still be what
+/// makes a step heavy.
+#[test]
+fn a_loop_that_goes_over_an_input_very_often_is_named() {
+    let start = "import polars as pl\n\ndef run(reviews: pl.DataFrame):\n    total = 0\n";
+    let end = "    return {'NAME': pl.DataFrame({'total': [total]})}\n";
+    let code = |name: &str, lines: &str| format!("{start}{lines}{}", end.replace("NAME", name));
+    let sum = "        total += reviews['n'].sum()\n";
+    let rows = "    rows = reviews['n'].to_list()\n";
+    let steps = [
+        ("often", format!("    for turn in range(100_000):\n{sum}")),
+        (
+            "inside",
+            format!(
+                "{rows}    for a in range(100):\n        for b in range(20):\n            for n in rows:\n                total += n * a\n"
+            ),
+        ),
+        (
+            "until",
+            format!("    turn = 0\n    while turn < 100_000:\n{sum}        turn += 1\n"),
+        ),
+        // It stays light.
+        ("rarely", format!("    for turn in range(3):\n{sum}")),
+        // It goes over nothing from outside.
+        (
+            "alone",
+            "    for turn in range(300_000_000):\n        total += turn\n".to_owned(),
+        ),
+        (
+            "sometimes",
+            format!("    for turn in range(1_000_000):\n        if turn % 10 == 0:\n    {sum}"),
+        ),
+        // Nobody knows how often these do it.
+        (
+            "maybe",
+            format!("    for turn in range(100_000):\n        if total < turn:\n    {sum}"),
+        ),
+        (
+            "skips",
+            format!(
+                "    for turn in range(100_000):\n        if turn > 0:\n            continue\n{sum}"
+            ),
+        ),
+        // Only the first turn does something.
+        (
+            "once",
+            format!("    for turn in range(100_000):\n        if turn == 0:\n    {sum}"),
+        ),
+    ];
+    let steps = steps.map(|(name, lines)| (name, code(name, &lines)));
+    let steps: Vec<(&str, &str)> = steps
+        .iter()
+        .map(|(name, code)| (*name, &code[..]))
+        .collect();
+    let demo = demo(20_000, &steps);
+    let text = preflight(&demo, true);
+    let line = |step| about(&text, step);
+    assert_eq!(
+        line("often").as_deref(),
+        Some(
+            "A loop goes over all of reviews 100,000 times:\n\
+             nodes/often.py:5  for turn in range(100_000):"
+        ),
+        "{text}"
+    );
+    assert_eq!(
+        line("inside").as_deref(),
+        Some(
+            "A loop goes over all of reviews 2,000 times:\n\
+             nodes/inside.py:6  for a in range(100):\n\
+             nodes/inside.py:7      for b in range(20):"
+        ),
+        "{text}"
+    );
+    assert_eq!(
+        line("until").as_deref(),
+        Some(
+            "A loop goes over all of reviews 100,000 times:\n\
+             nodes/until.py:6  while turn < 100_000:"
+        ),
+        "{text}"
+    );
+    let sometimes = line("sometimes").expect("a line");
+    assert!(
+        sometimes.contains("goes over all of reviews 100,000 times:"),
+        "{text}"
+    );
+    for step in ["rarely", "alone", "once", "maybe", "skips"] {
+        assert_eq!(line(step), None, "{text}");
+    }
+    assert!(
+        row(&text, "alone").starts_with("alone python medium"),
+        "{text}"
+    );
+}
+
+/// Which of these pieces of code get the line about a loop that goes over all of an input.
+fn named(pieces: &[(&str, &str)]) -> Vec<String> {
+    let code = pieces.iter().map(|(name, lines)| {
+        format!(
+            "import polars as pl\n\ndef run(reviews: pl.DataFrame):\n    total = 0\n{lines}    \
+             return {{'{name}': pl.DataFrame({{'total': [total]}})}}\n"
+        )
+    });
+    let code: Vec<String> = code.collect();
+    let steps = pieces.iter().zip(&code);
+    let steps: Vec<(&str, &str)> = steps.map(|((name, _), code)| (*name, &code[..])).collect();
+    let text = preflight(&demo(20_000, &steps), true);
+    let mut named = Vec::new();
+    for (step, _) in pieces {
+        // Something else would be wrong with the code.
+        let is_read = row(&text, step).ends_with(" guess");
+        assert!(is_read, "{step}: {text}");
+        if about(&text, step).is_some_and(|line| line.contains("goes over all of reviews")) {
+            named.push((*step).to_owned());
+        }
+    }
+    named
+}
+
+/// A loop that can end before its last turn goes over the data nobody knows how often.
+#[test]
+fn a_loop_that_can_end_early_has_no_number() {
+    let none = named(&[
+        (
+            "retry",
+            "    for attempt in range(100_000):
+        try:
+            total = reviews['n'].sum()
+            break
+        except Exception:
+            total = 1
+",
+        ),
+        (
+            "settles",
+            "    for turn in range(100_000):
+        new = reviews['n'].sum()
+        err = abs(new - total)
+        total = new
+        if err < 1e-6:
+            break
+",
+        ),
+        (
+            "inner",
+            "    for turn in range(1000):
+        for again in range(100):
+            total += reviews['n'].sum()
+            if total > 5:
+                break
+",
+        ),
+        (
+            "outer",
+            "    for turn in range(1000):
+        for again in range(100):
+            total += reviews['n'].sum()
+        if total > 5:
+            break
+",
+        ),
+        (
+            "returns",
+            "    for turn in range(100_000):
+        total += reviews['n'].sum()
+        if total > 5:
+            return {'returns': reviews}
+",
+        ),
+        (
+            "raises",
+            "    for turn in range(100_000):
+        total += reviews['n'].sum()
+        if total > 5:
+            raise ValueError(total)
+",
+        ),
+        (
+            "helper",
+            "    def add(rows):
+        found = rows['n'].sum()
+        if found > 5:
+            raise ValueError(found)
+        return found
+    for turn in range(100_000):
+        total += add(reviews)
+",
+        ),
+        (
+            "while_",
+            "    turn = 0
+    while turn < 100_000:
+        total += reviews['n'].sum()
+        turn += 1
+        if total > 5:
+            break
+",
+        ),
+        (
+            "gives",
+            "    def parts():
+        for turn in range(100_000):
+            yield reviews['n'].sum()
+    for part in parts():
+        total += part
+        if total > 5:
+            break
+",
+        ),
+        (
+            "between",
+            "    names = [name for name in reviews.columns if name != 'n']
+    for turn in range(100_000):
+        for name in names:
+            total += reviews['n'].sum()
+",
+        ),
+    ]);
+    assert_eq!(none, Vec::<String>::new());
+
+    let all = [
+        // It is only left once it is done.
+        (
+            "after",
+            "    for turn in range(100_000):
+        total += reviews['n'].sum()
+    if total > 5:
+        return {'after': reviews}
+",
+        ),
+        (
+            "before",
+            "    if len(reviews) == 0:
+        raise ValueError('empty')
+    for turn in range(100_000):
+        total += reviews['n'].sum()
+",
+        ),
+        (
+            "other",
+            "    for turn in range(100_000):
+        total += reviews['n'].sum()
+        for one in range(3):
+            if one > total:
+                break
+",
+        ),
+        (
+            "function",
+            "    def add(rows):
+        return rows['n'].sum()
+    for turn in range(100_000):
+        total += add(reviews)
+",
+        ),
+    ];
+    assert_eq!(named(&all), all.map(|(name, _)| name));
+}
+
+/// `if` is not the only way to do something only sometimes.
+#[test]
+fn work_that_is_not_done_in_each_turn_has_no_number() {
+    let turns = |lines: &str| format!("    for turn in range(100_000):\n{lines}");
+    let none = [
+        (
+            "either",
+            turns("        total += reviews['n'].sum() if total < turn else 0\n"),
+        ),
+        (
+            "and_",
+            turns("        total += total > turn and reviews['n'].sum()\n"),
+        ),
+        (
+            "or_",
+            turns("        total = total > turn or reviews['n'].sum()\n"),
+        ),
+        (
+            "chain",
+            turns("        total += turn < total < reviews['n'].sum()\n"),
+        ),
+        (
+            "elif_",
+            turns(
+                "        if total > turn:\n            total += 1\n        \
+                 elif reviews['n'].sum() > 5:\n            total += 2\n",
+            ),
+        ),
+        (
+            "early",
+            "    def add(k):\n        if k > total:\n            return 0\n        \
+             return reviews['n'].sum()\n"
+                .to_owned()
+                + &turns("        total += add(turn)\n"),
+        ),
+        (
+            "deeper",
+            "    def add(k):\n        with open('a.txt'):\n            if k > total:\n                \
+             return 0\n        return reviews['n'].sum()\n"
+                .to_owned()
+                + &turns("        total += add(turn)\n"),
+        ),
+        (
+            "next_",
+            turns(
+                "        for one in range(3):\n            if one > total:\n                continue\n            \
+                 total += reviews['n'].sum()\n",
+            ),
+        ),
+        (
+            "tries",
+            turns(
+                "        try:\n            total += int('x')\n            \
+                 total += reviews['n'].sum()\n        except ValueError:\n            pass\n",
+            ),
+        ),
+        (
+            "caught",
+            turns(
+                "        try:\n            total += 1\n        except ValueError:\n            \
+                 total += reviews['n'].sum()\n",
+            ),
+        ),
+        (
+            "tried",
+            "    try:\n        for turn in range(100_000):\n            total += reviews['n'].sum()\n    \
+             except ValueError:\n        total = 0\n"
+                .to_owned(),
+        ),
+        (
+            "quiet",
+            "    from contextlib import suppress\n".to_owned()
+                + &turns(
+                    "        with suppress(ValueError):\n            total += int('x')\n            \
+                     total += reviews['n'].sum()\n",
+                ),
+        ),
+        (
+            "cases",
+            turns(
+                "        match total:\n            case 5:\n                \
+                 total += reviews['n'].sum()\n            case _:\n                total += 1\n",
+            ),
+        ),
+        (
+            "guards",
+            turns(
+                "        match total:\n            case 5 if reviews['n'].sum() > 5:\n                \
+                 total += 1\n",
+            ),
+        ),
+        (
+            "filters",
+            "    total = sum([reviews['n'].sum() for turn in range(100_000) if turn > total])\n"
+                .to_owned(),
+        ),
+        (
+            "any_",
+            "    total = any(reviews['n'].sum() > turn for turn in range(100_000))\n".to_owned(),
+        ),
+        (
+            "first",
+            "    total = next(turn for turn in range(100_000) if turn < 1 or reviews['n'].sum() > 5)\n"
+                .to_owned(),
+        ),
+        (
+            "asserts",
+            turns("        total += reviews['n'].sum()\n        assert total > 5\n"),
+        ),
+        // It is about something else than the turns.
+        (
+            "other",
+            turns("        if total % 2 == 0:\n            total += reviews['n'].sum()\n"),
+        ),
+        // One more than a third of the turns.
+        (
+            "uneven",
+            turns("        if turn % 3 == 0:\n            total += reviews['n'].sum()\n"),
+        ),
+        (
+            "groups",
+            "    def add(part):\n        if total > 5:\n            return part\n        \
+             reviews['n'].sum()\n        return part\n"
+                .to_owned()
+                + &turns("        total += reviews.pipe(add).height\n"),
+        ),
+    ];
+    let none = none.each_ref().map(|(name, lines)| (*name, &lines[..]));
+    assert_eq!(named(&none), Vec::<String>::new());
+
+    let all = [
+        (
+            "whole",
+            "    total = sum(reviews['n'].sum() for turn in range(100_000))\n".to_owned(),
+        ),
+        (
+            "test",
+            turns("        total += 1 if reviews['n'].sum() > 5 else 0\n"),
+        ),
+        (
+            "left",
+            turns("        total += reviews['n'].sum() and total\n"),
+        ),
+        // The work comes before anything is left out.
+        (
+            "before",
+            turns(
+                "        total += reviews['n'].sum()\n        if total > 5:\n            \
+                 continue\n        total += 1\n",
+            ),
+        ),
+        (
+            "finally_",
+            turns(
+                "        try:\n            total += 1\n        finally:\n            \
+                 total += reviews['n'].sum()\n",
+            ),
+        ),
+        (
+            "halves",
+            turns("        if (turn + 1) % 2 == 0:\n            total += reviews['n'].sum()\n"),
+        ),
+        (
+            "sure",
+            turns("        if True:\n            total += reviews['n'].sum()\n"),
+        ),
+        (
+            "piped",
+            "    def add(part):\n        reviews['n'].sum()\n        return part\n".to_owned()
+                + &turns("        total += reviews.pipe(add).height\n"),
+        ),
+    ];
+    let all = all.each_ref().map(|(name, lines)| (*name, &lines[..]));
+    assert_eq!(named(&all), all.map(|(name, _)| name));
+}
+
+/// What comes out of a cross join can be far more than what goes in.
+#[test]
+fn a_cross_join_says_that_it_pairs_everything() {
+    let polars = "def run(reviews):\n    both = reviews.join(reviews, how=\"cross\")\n    \
+                  return {'eager': both.sort('n').filter(both['n'] > 1)}\n";
+    let lazy = "import polars as pl\ndef run(reviews: pl.LazyFrame):\n    \
+                both = reviews.join(reviews, how='cross')\n    return {'lazy': both.collect()}\n";
+    let pandas = "import pandas as pd\ndef run(reviews: pd.DataFrame):\n    \
+                  both = reviews.merge(reviews, how='cross')\n    return {'old': both}\n";
+    let demo = demo(
+        42,
+        &[
+            ("eager", polars),
+            ("lazy", lazy),
+            ("old", pandas),
+            ("alike", PAIRS),
+        ],
+    );
+    let text = preflight(&demo, true);
+    for (step, at) in [
+        (
+            "eager",
+            "nodes/eager.py:2  both = reviews.join(reviews, how=\"cross\")",
+        ),
+        (
+            "lazy",
+            "nodes/lazy.py:3  both = reviews.join(reviews, how='cross')",
+        ),
+        (
+            "old",
+            "nodes/old.py:3  both = reviews.merge(reviews, how='cross')",
+        ),
+    ] {
+        let expected = format!(
+            "It pairs every row with every row (~42 × ~42), which can fill the memory:\n{at}"
+        );
+        assert_eq!(about(&text, step), Some(expected), "{text}");
+    }
+    let alike = about(&text, "alike").expect("a line");
+    assert!(
+        alike.starts_with("A loop inside a loop goes over"),
+        "{text}"
+    );
+}
+
+/// A cross join is not to blame if something else does nearly all of the work.
+#[test]
+fn the_largest_of_a_cross_join_and_loops_is_named() {
+    let start = "import itertools\nimport numpy as np\nimport polars as pl\n\
+                 from scipy.spatial.distance import cdist\n\n\
+                 def run(reviews: pl.DataFrame):\n    total = 0\n    rows = reviews['n'].to_list()\n    \
+                 both = reviews.join(reviews, how='cross')\n";
+    let loops = "    for x in rows:\n        for y in rows:\n            for k in range(100):\n                \
+                 total += x * y\n";
+    let steps = [
+        ("loops", loops.to_owned()),
+        // The loops come first.
+        ("before", String::new()),
+        (
+            "products",
+            "    for x, y in itertools.product(rows, rows):\n        for k in range(100):\n            \
+             total += x * y\n"
+                .to_owned(),
+        ),
+        (
+            "distances",
+            "    n = reviews['n'].to_numpy().reshape(-1, 1)\n    for k in range(100):\n        \
+             total += cdist(n, n).sum()\n"
+                .to_owned(),
+        ),
+        // These are only heavy because of the join.
+        ("sorted", "    total = both.sort('n').height\n".to_owned()),
+        (
+            "later",
+            "    for x in both['n'].to_list():\n        total += x * x\n".to_owned(),
+        ),
+        (
+            "again",
+            "    few = pl.DataFrame({'k': [1, 2, 3]})\n    \
+             total = both.join(few, how='cross').height\n"
+                .to_owned(),
+        ),
+        // The second join makes more columns.
+        (
+            "wider",
+            "    wide = reviews.with_columns(a=1, b=2, c=3, d=4)\n    \
+             total = wide.join(wide, how='cross').height\n"
+                .to_owned(),
+        ),
+    ];
+    let steps = steps.map(|(name, lines)| {
+        let end = format!("    return {{'{name}': pl.DataFrame({{'total': [total]}})}}\n");
+        let start = match name {
+            "before" => start.replace("    both =", &format!("{loops}    both =")),
+            _ => start.to_owned(),
+        };
+        (name, format!("{start}{lines}{end}"))
+    });
+    let steps: Vec<(&str, &str)> = steps
+        .iter()
+        .map(|(name, code)| (*name, &code[..]))
+        .collect();
+    let text = preflight(&demo(20_000, &steps), true);
+    let first = |step| {
+        let line = about(&text, step).unwrap_or_else(|| panic!("{step}: {text}"));
+        line.lines().take(2).collect::<Vec<_>>().join("\n")
+    };
+    for step in ["loops", "before", "products", "distances"] {
+        assert!(!first(step).contains("pairs every row"), "{step}: {text}");
+    }
+    for (step, line) in [("sorted", 9), ("later", 9), ("again", 9), ("wider", 11)] {
+        let first = first(step);
+        assert!(first.contains("pairs every row"), "{step}: {text}");
+        assert!(first.contains(&format!(".py:{line} ")), "{step}: {text}");
+    }
+}
+
+/// Nobody knows how many rows a program gives.
+#[test]
+fn a_cross_join_of_unknown_rows_has_no_numbers() {
+    let demo = demo(3, &[]);
+    let path = demo.folder.path().join("cakrawala.toml");
+    let nodes = "[nodes.words]\nrun = [\"echo\", \"{reviews}\"]\ninputs = [\"reviews\"]\ngives = \"csv\"\n\
+                 [nodes.wide]\ncode = \"nodes/wide.py\"\ninputs = [\"words\"]\n";
+    demo.write("cakrawala.toml", &(common::read(&path) + nodes));
+    demo.write(
+        "nodes/wide.py",
+        "def run(words):\n    return words.join(words, how='cross')\n",
+    );
+    let text = preflight(&demo, true);
+    assert_eq!(
+        about(&text, "wide").as_deref(),
+        Some(
+            "It pairs every row with every row, which can fill the memory:\n\
+             nodes/wide.py:2  return words.join(words, how='cross')"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
 fn every_kind_of_step_says_what_runs_it() {
     let demo = demo(10, &[("alike", PAIRS)]);
     let mut toml =

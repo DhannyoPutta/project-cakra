@@ -28,6 +28,12 @@ use learned::Past;
 pub use learned::weight;
 pub(crate) use learned::{paid, work};
 
+/// The Python steps that cannot work as they are, in run order. Only reads their code,
+/// and starts nothing.
+pub fn mistakes(project: &Project) -> Vec<(&str, Untold)> {
+    coded::mistakes(project)
+}
+
 /// Why nobody can say yet how heavy a step is.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Unknown {

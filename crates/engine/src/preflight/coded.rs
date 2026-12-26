@@ -7,10 +7,10 @@ use std::path::{Component, Path, PathBuf};
 
 use super::{Look, Unknown, question};
 use crate::command::{Command, Type};
-use crate::complexity::{Amount, Basis, Growth, Kind, Learned, PER_VALUE, Part, Work};
+use crate::complexity::{Amount, Basis, Grade, Growth, Kind, Learned, PER_VALUE, Part, Work};
 use crate::files::{self, Belongs};
-use crate::guess::{self, About, Heavy, Own, Takes, Today, Told};
-use crate::project::{Input, Kind as NodeKind, Node};
+use crate::guess::{self, About, Heavy, Own, Takes, Today, Told, Untold};
+use crate::project::{Input, Kind as NodeKind, Node, Project};
 use crate::recipe::is_remote;
 use crate::scout::Scout;
 
@@ -68,13 +68,11 @@ pub(super) fn read<'a>(
             .collect();
         let today = Together::of(&sizes, &names, command);
 
-        let told = match code(look, &python.code) {
-            Some(code) => {
-                let about = about(look, node, command, &python.code, &names, code);
-                guess::read(about, &mut left)
-            }
-            None => continue,
+        let Some(about) = about(look.project, node, command, &python.code, &names, all_bytes)
+        else {
+            continue;
         };
+        let told = guess::read(about, &mut left);
         let told = match told {
             Ok(told) => told,
             Err(untold) => {
@@ -105,6 +103,7 @@ pub(super) fn read<'a>(
             results.insert((name, result), size);
         }
         let parts = today.parts(&told);
+        let guessed = parts.clone().map(|parts| today.work(parts, Some(growth)));
         let work = match known {
             Ok(work) => {
                 let is_other = work.since.is_some() || work.learned == Some(Learned::Scaled);
@@ -128,12 +127,52 @@ pub(super) fn read<'a>(
                 }
             },
         };
+        let heavy = told.heavy(&today.each).or_else(|| {
+            let (heavy, more) = told.repeats(&today.each)?;
+            let part = more * today.runs? / guessed?.amount().weight();
+            makes_heavy(work.as_ref().ok()?, part).then(|| heavy.clone())
+        });
         coded.steps.insert(name, work);
-        if let Some(heavy) = told.heavy {
+        if let Some(heavy) = heavy {
             coded.heavy.insert(name, heavy);
         }
     }
     coded
+}
+
+/// Whether a step is medium or heavier, and would be lighter without this part of its work.
+fn makes_heavy(work: &Work, part: f64) -> bool {
+    let rest = Amount {
+        extra: work.amount().weight() * (1.0 - part.clamp(0.0, 1.0)),
+        ..Amount::default()
+    };
+    let grade = work.amount().grade();
+    grade >= Grade::Medium && rest.grade() < grade
+}
+
+/// See `preflight::mistakes`.
+pub(super) fn mistakes(project: &Project) -> Vec<(&str, Untold)> {
+    let mut left = guess::MOST_TOGETHER;
+    let mut mistakes = Vec::new();
+    for node in &project.nodes {
+        let NodeKind::Command(command) = &node.kind else {
+            continue;
+        };
+        let Some(python) = &command.python else {
+            continue;
+        };
+        let names: Vec<&str> = node.sources().into_keys().collect();
+        // No mistake depends on how much there is in a folder.
+        let Some(about) = about(project, node, command, &python.code, &names, file_bytes) else {
+            continue;
+        };
+        if let Err(untold) = guess::read(about, &mut left)
+            && untold.why.is_mistake()
+        {
+            mistakes.push((&node.name[..], untold));
+        }
+    }
+    mistakes
 }
 
 /// All inputs of a step together.
@@ -363,47 +402,38 @@ fn files_of(look: &Look<'_>, input: &Input) -> Option<files::Look> {
     }
 }
 
-/// The code of a step. Nothing if it is hidden, or not in the project.
-fn code(look: &Look<'_>, path: &str) -> Option<Vec<u8>> {
-    let project = look.project;
-    Place {
-        folder: project.folder.clone(),
-        scout: project.scout.clone(),
-    }
-    .read(path)
-}
-
+/// Everything about a step that its code is read with. Nothing if the code is hidden, or
+/// not in the project.
 fn about(
-    look: &Look<'_>,
+    project: &Project,
     node: &Node,
     command: &Command,
     path: &str,
     names: &[&str],
-    code: Vec<u8>,
-) -> About {
+    bytes: fn(&Place, &str) -> Option<u64>,
+) -> Option<About> {
+    let place = Place {
+        folder: project.folder.clone(),
+        scout: project.scout.clone(),
+    };
+    let code = place.read(path)?;
     let takes = |name: &&str| {
         if command.for_each.as_deref() == Some(name) {
             return Takes::File;
         }
         let input = node.inputs.iter().find(|input| input.name == **name);
-        match input.map(|input| look.project.source(input).1) {
+        match input.map(|input| project.source(input).1) {
             Some(kind) if kind.is_table() => Takes::Table,
             Some(Type::Value | Type::Choice) => Takes::Value,
             Some(Type::Folder) => Takes::Folder,
             _ => Takes::File,
         }
     };
-    let project = look.project;
-    let place = Place {
-        folder: project.folder.clone(),
-        scout: project.scout.clone(),
-    };
     let uses = command.uses.iter().filter_map(|path| {
-        let full = place.open(path)?;
-        let look = files::look(&full, Belongs::ToUser).ok()?;
-        Some((path.clone(), look.bytes()))
+        let bytes = bytes(&place, path)?;
+        Some((path.clone(), bytes))
     });
-    About {
+    Some(About {
         path: path.to_owned(),
         code,
         inputs: names
@@ -417,7 +447,20 @@ fn about(
             let path = path.to_owned();
             Box::new(move |from, module| place.module(&path, from, module))
         },
-    }
+    })
+}
+
+/// The size of a file, or of everything in a folder. That can be a lot of files.
+fn all_bytes(place: &Place, path: &str) -> Option<u64> {
+    let look = files::look(&place.open(path)?, Belongs::ToUser).ok()?;
+    Some(look.bytes())
+}
+
+/// Only the size of a file. Already asking whether a folder has links that lead outside goes
+/// through all of it.
+fn file_bytes(place: &Place, path: &str) -> Option<u64> {
+    let is_folder = place.folder.join(path).is_dir();
+    (!is_folder).then(|| all_bytes(place, path))?
 }
 
 /// The folder of the project, and how to look around in it.
@@ -484,6 +527,33 @@ impl Place {
         match self.folder.join(&path).is_dir() {
             true if !path.is_empty() => Own::File(path, None),
             _ => Own::No,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `check` reads the code too, and has no use for these sizes.
+    #[test]
+    fn only_an_estimate_looks_into_the_folders_that_a_step_uses() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let write = |name: &str, text: &str| {
+            std::fs::write(folder.path().join(name), text).expect("write");
+        };
+        std::fs::create_dir(folder.path().join("words")).expect("a folder");
+        write("words/a.txt", &"a word\n".repeat(20_000));
+        write("list.txt", "a\nb\n");
+        let place = Place {
+            folder: folder.path().to_owned(),
+            scout: Scout::default(),
+        };
+        assert_eq!(all_bytes(&place, "words"), Some(140_000));
+        assert_eq!(file_bytes(&place, "words"), None);
+        for bytes in [all_bytes, file_bytes] {
+            assert_eq!(bytes(&place, "list.txt"), Some(4));
+            assert_eq!(bytes(&place, "nothing"), None);
         }
     }
 }

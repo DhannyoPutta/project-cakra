@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::{About, MOST_TOGETHER, Own, Takes, Told, Untold, Why};
-use crate::command::Type;
+use crate::command::{Setting, Type};
 
 /// A program as it stands in `programs.txt`: its name, its inputs, what is expected.
 struct Program<'a> {
@@ -123,6 +123,167 @@ fn with_files(code: &str, files: &'static [(&'static str, &'static str)]) -> Res
     read(about)
 }
 
+/// With the reason of the parser, and the line as it was typed.
+#[test]
+fn a_file_that_is_no_python_says_why_and_where() {
+    let many = format!("def run(rows):\n    return {}'a\n", "[1], ".repeat(100));
+    for (code, reason, line, shown) in [
+        (
+            "\n\ndef run(rows: pl.DataFrame)\n    return rows\n",
+            "expected `:`, found newline",
+            3,
+            "def run(rows: pl.DataFrame)",
+        ),
+        // Where the bracket should end, and not where the file does.
+        (
+            "def run(rows):\n    x = rows.sort('a'\n    return x\n",
+            "expected `)`, found newline",
+            2,
+            "x = rows.sort('a'",
+        ),
+        (
+            "def run(rows):\n    x = rows.sort('a'\n\n\n",
+            "unexpected EOF while parsing",
+            2,
+            "x = rows.sort('a'",
+        ),
+        (
+            "def run(rows):\n    return rows)\n",
+            "expected a statement",
+            2,
+            "return rows)",
+        ),
+        (
+            "def run(rows):\n    return 'rows\n",
+            "missing closing quote in string literal",
+            2,
+            "return 'rows",
+        ),
+        (
+            "def run(rows):\n        x = 1\n    return rows\n",
+            "unindent does not match any outer indentation level",
+            3,
+            "return rows",
+        ),
+        (
+            &many,
+            "missing closing quote in string literal",
+            2,
+            &format!("return {}[1]…", "[1], ".repeat(14)),
+        ),
+    ] {
+        let inputs = vec![("rows".to_owned(), Takes::Table)];
+        let untold = read(about(code.as_bytes(), inputs));
+        let untold = untold.err().expect("no Python");
+        let place = untold.place.expect("a line");
+        assert_eq!(untold.why, Why::NotPython(reason.to_owned()), "{code}");
+        assert_eq!((place.line, &place.code[..]), (line, shown));
+    }
+}
+
+/// What `step.py` refuses when the step starts is known before.
+#[test]
+fn a_function_run_that_does_not_fit_says_what_is_wrong() {
+    let mistake = |code: &str| {
+        let inputs = ["daily", "zones"].map(|name| (name.to_owned(), Takes::Table));
+        let mut about = about(code.as_bytes(), inputs.into());
+        about.settings = BTreeMap::from([(
+            "days".to_owned(),
+            Setting {
+                kind: "integer",
+                text: "7".to_owned(),
+            },
+        )]);
+        let untold = read(about).err()?;
+        let line = untold.place.map(|place| (place.line, place.code));
+        Some((untold.why, line))
+    };
+    let takes =
+        |name: &str, meant: Option<&str>| Why::Takes(name.to_owned(), meant.map(str::to_owned));
+    let at = |line, code: &str| Some((line, code.to_owned()));
+    for (code, why, place) in [
+        (
+            "\ndef run(dayly, zones, days):\n    return zones\n",
+            takes("dayly", Some("daily")),
+            at(2, "def run(dayly, zones, days):"),
+        ),
+        (
+            "def run(\n    daily,\n    zones,\n    dais: int,\n):\n    return daily\n",
+            takes("dais", Some("days")),
+            at(4, "dais: int,"),
+        ),
+        // It has that one already.
+        (
+            "def run(dayly, daily, zones):\n    return daily\n",
+            takes("dayly", None),
+            at(1, "def run(dayly, daily, zones):"),
+        ),
+        (
+            "import os\ndef run(daily, days, places=None):\n    return daily\n",
+            Why::Leaves("zones".to_owned()),
+            at(2, "def run(daily, days, places=None):"),
+        ),
+        // Cakrawala names each of them, so these get nothing.
+        (
+            "def run(daily, days, **rest):\n    return daily\n",
+            Why::Leaves("zones".to_owned()),
+            at(1, "def run(daily, days, **rest):"),
+        ),
+        (
+            "def rum(daily, zones):\n    return daily\n",
+            Why::NoRun,
+            at(0, ""),
+        ),
+    ] {
+        assert_eq!(mistake(code), Some((why, place)), "{code}");
+    }
+    assert_eq!(
+        mistake("def run(daily, zones, days):\n    return daily\n"),
+        None
+    );
+    // These work, or can work. Nothing says that they do not.
+    for code in [
+        "from functools import partial\nfrom mystery import run\n",
+        "from mystery import thing\nrun = thing(1)\n",
+        "if __name__ == 'x':\n    def run(a): pass\nelse:\n    run = 1\n",
+        // Python passes the first of these itself.
+        "class Forecast:\n    def run(self, daily, zones, days):\n        return daily\n\
+         run = Forecast().run\n",
+        "class Forecast:\n    @classmethod\n    def run(cls, daily, zones, days):\n        \
+         return daily\nrun = Forecast.run\n",
+        // Others that Python says other parameters for than those of the function.
+        "class Forecast:\n    @staticmethod\n    def run(rows, zones):\n        return rows\n\
+         run = Forecast.run\n",
+        "from functools import partial\ndef make(rows, daily, zones, days): return daily\n\
+         run = partial(make, 1)\n",
+        "class Forecast:\n    def __call__(self, daily, zones, days):\n        return daily\n\
+         run = Forecast()\n",
+        "from functools import wraps\ndef first(does):\n    @wraps(does)\n    def inner(*all, **named):\n        \
+         return does(1, *all, **named)\n    inner.__signature__ = 1\n    return inner\n\
+         @first\ndef run(rows, daily, zones, days): return daily\n",
+        "import functools\ndef same(does):\n    def inner(*all, **named):\n        \
+         return does(*all, **named)\n    return functools.update_wrapper(inner, does)\n\
+         @same\ndef run(daily, zones, days): return daily\n",
+        "def same(does):\n    def inner(*all, **named):\n        return does(*all, **named)\n    \
+         inner.__wrapped__ = does\n    return inner\n\
+         @same\ndef run(daily, zones, days): return daily\n",
+        "def run(*all): return all[0]\ndef real(daily, zones, days): return daily\n\
+         run.__wrapped__ = real\n",
+        "import contextlib\n@contextlib.contextmanager\ndef run(rows): yield rows\n",
+        // The name can come from anywhere.
+        "from mystery import *\n",
+        "globals()['run'] = print\n",
+        "exec('def run(daily, zones, days): return daily')\n",
+        "def __getattr__(name): return print\n",
+    ] {
+        let why = mistake(code).map(|(why, _)| why);
+        assert!(
+            !why.as_ref().is_some_and(Why::is_mistake),
+            "{why:?}: {code}"
+        );
+    }
+}
+
 #[test]
 fn files_of_the_project_are_read_too() {
     let pairs = "def pairs(all):\n    return [(a, b) for a in all for b in all]\n";
@@ -147,7 +308,8 @@ fn files_of_the_project_are_read_too() {
         "O(n²)"
     );
     let told = with_files(&format!("from helpers import pairs\n{call}"), files);
-    let heavy = told.ok().and_then(|told| told.heavy).expect("the lines");
+    let heavy = told.ok().and_then(|told| told.heavy(&[]));
+    let heavy = heavy.expect("the lines");
     assert_eq!(
         (&heavy.places[0].file[..], heavy.places[0].line),
         ("helpers.py", 2)

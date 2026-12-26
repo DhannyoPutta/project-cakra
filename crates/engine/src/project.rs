@@ -17,6 +17,7 @@ use crate::python::{LOCK_FILE, PROJECT_FILE, same_group};
 use crate::recipe;
 use crate::remote;
 use crate::scout::Scout;
+use crate::similar::similar;
 use crate::sql;
 use crate::store::{self, ROOT};
 
@@ -361,6 +362,7 @@ fn load_from(
     let mut outputs = Outputs::new();
     // Nobody can tell whether these are files or folders.
     let mut missing = BTreeSet::new();
+    let mut pythons: Vec<(&str, &Python)> = Vec::new();
     let stopped = |error: std::io::Error| vec![Problem::new(FILE, None, error.to_string())];
     for node in &manifest.nodes {
         // Each of them can need a look through a whole folder.
@@ -385,7 +387,7 @@ fn load_from(
                 check_command_files(folder, node, command, &mut problems);
                 if let Some(python) = &command.python {
                     check_code_file(folder, node, &python.code, &scout, &mut problems);
-                    check_packages(folder, node, python, &scout, &mut problems);
+                    pythons.push((&node.name[..], python));
                 }
                 (command.outputs(), None)
             }
@@ -426,6 +428,7 @@ fn load_from(
     }
 
     scout.go_on().map_err(stopped)?;
+    check_packages(folder, &pythons, &scout, &mut problems);
     if project.is_some() {
         complete(&mut manifest.nodes, data_folder, &mut problems);
     }
@@ -843,43 +846,92 @@ fn check_code_file(
     None
 }
 
-/// Whether the packages of a Python step are written down.
+/// Such as "`chart` and `forecast`", or the first ones and how many more there are.
+fn steps_in_words(steps: &[(&str, &Python)]) -> String {
+    const MOST: usize = 3;
+    let mut names: Vec<String> = steps.iter().map(|(name, _)| format!("`{name}`")).collect();
+    names.sort();
+    match names.len().saturating_sub(MOST) {
+        0 => {}
+        more => {
+            names.truncate(MOST);
+            let end = if more == 1 { "" } else { "s" };
+            names.push(format!("{more} more step{end}"));
+        }
+    }
+    let last = names.pop().unwrap_or_default();
+    match names.is_empty() {
+        true => last,
+        false => format!("{} and {last}", names.join(", ")),
+    }
+}
+
+/// What is in a file. Nothing if it does not exist, and otherwise why it cannot be read.
+fn text_of(path: &Path) -> Result<Option<String>, String> {
+    let found = match std::fs::metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        found => found.map_err(|error| error.to_string())?,
+    };
+    // Opening something else could wait for ever.
+    if !found.is_file() {
+        return Err("it is not a file".to_owned());
+    }
+    let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
+    match String::from_utf8(bytes) {
+        Ok(text) => Ok(Some(text)),
+        Err(_) => Err("it is not UTF-8 text".to_owned()),
+    }
+}
+
+/// Whether the packages of the Python steps are written down. A file that is missing is
+/// one problem, however many steps need it.
 fn check_packages(
     folder: &Path,
-    node: &Node,
-    python: &Python,
+    pythons: &[(&str, &Python)],
     scout: &Scout,
     problems: &mut Vec<Problem>,
 ) {
     let mut report = |file: &str, message: String| {
         problems.push(Problem::new(file, None, message));
     };
-    let name = &node.name;
+    if pythons.is_empty() {
+        return;
+    }
     if is_link_outside(folder, PROJECT_FILE, scout) {
         report(PROJECT_FILE, format!("this {LINK_OUTSIDE}"));
         return;
     }
-    let Ok(text) = std::fs::read_to_string(folder.join(PROJECT_FILE)) else {
-        report(
-            PROJECT_FILE,
-            format!(
-                "node `{name}` is Python, so the project needs this file with its packages: run `uv init --bare` and then for example `uv add polars`"
-            ),
-        );
-        return;
+    let missing = |what: &str, run: &str| {
+        let steps = steps_in_words(pythons);
+        format!("is missing. It {what} for {steps}: run {run}")
     };
-    if !folder.join(LOCK_FILE).is_file() {
-        report(
-            LOCK_FILE,
-            format!(
-                "node `{name}` needs this file with the exact versions of its packages: run `uv lock`"
-            ),
-        );
+    let text = match text_of(&folder.join(PROJECT_FILE)) {
+        Ok(Some(text)) => text,
+        Ok(None) => {
+            let run = "`uv init --bare` and then for example `uv add polars`";
+            report(PROJECT_FILE, missing("lists the packages", run));
+            return;
+        }
+        Err(why) => {
+            report(PROJECT_FILE, format!("cannot be read: {why}"));
+            return;
+        }
+    };
+    match text_of(&folder.join(LOCK_FILE)) {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            let message = missing("has the exact package versions", "`uv lock`");
+            report(LOCK_FILE, message);
+        }
+        Err(why) => report(LOCK_FILE, format!("cannot be read: {why}")),
     }
-    if let Some(group) = &python.packages {
-        let found = text.parse::<toml_edit::DocumentMut>();
+    let found = text.parse::<toml_edit::DocumentMut>();
+    for (name, python) in pythons {
+        let Some(group) = &python.packages else {
+            continue;
+        };
         // A file with mistakes in it is reported by uv.
-        let known = found.map_or(true, |found| {
+        let known = found.as_ref().map_or(true, |found| {
             let groups = found.get("dependency-groups");
             let groups = groups.and_then(|groups| groups.as_table_like());
             groups.is_some_and(|groups| groups.iter().any(|(name, _)| same_group(name, group)))
@@ -937,23 +989,37 @@ fn check_sql(
         .map(|input| input.name.as_str())
         .collect();
     let mut used = BTreeMap::new();
+    let mut unknown = Vec::new();
     for table in &reads.tables {
         let times = used.entry(table.name.clone()).or_insert(0);
         *times += 1;
         if *times == 1 && !declared.contains(table.name.as_str()) {
-            problems.push(Problem::new(
-                path,
-                line(table.offset),
-                format!(
-                    "reads `{}`, which is not in the inputs of node `{}` ({FILE}:{})",
-                    table.name, node.name, node.line
-                ),
-            ));
+            unknown.push(table);
         }
     }
     let mut reported = HashSet::new();
+    for table in unknown {
+        let unread = declared.iter().filter(|name| !used.contains_key(**name));
+        let meant = similar(&table.name, unread.copied());
+        let message = match meant {
+            Some(_) => format!(
+                "reads `{}`, which is not an input of `{}`.",
+                table.name, node.name
+            ),
+            None => format!(
+                "reads `{}`, which is not in the inputs of node `{}` ({FILE}:{})",
+                table.name, node.name, node.line
+            ),
+        };
+        // One mistake is one problem, so nothing is said about the input itself.
+        reported.extend(meant);
+        problems.push(Problem {
+            meant: meant.map(str::to_owned),
+            ..Problem::new(path, line(table.offset), message)
+        });
+    }
     for input in &node.inputs {
-        if !used.contains_key(&input.name) && reported.insert(&input.name) {
+        if !used.contains_key(&input.name) && reported.insert(&input.name[..]) {
             problems.push(Problem::new(
                 FILE,
                 input.line,

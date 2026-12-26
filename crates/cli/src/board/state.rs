@@ -120,6 +120,7 @@ impl Seen {
                 found,
                 standings,
                 recipes,
+                ..
             }) => {
                 for (step, _) in standings {
                     if let Ok(Some(saved)) = shown::saved(&project, &store, recipes, step) {

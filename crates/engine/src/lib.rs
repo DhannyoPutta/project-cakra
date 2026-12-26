@@ -62,6 +62,7 @@ mod scout;
 pub mod settings;
 mod sha256;
 pub mod shown;
+pub mod similar;
 pub mod span;
 mod sql;
 pub mod status;
