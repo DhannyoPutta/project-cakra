@@ -8,6 +8,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use super::door::secret;
@@ -16,15 +17,35 @@ use crate::ask;
 /// One that is still there after this time was never opened.
 const OLD: Duration = Duration::from_secs(10 * 60);
 
-/// Whether something was started that opens the address, and the file for it. That is
-/// deleted as soon as the page is there.
-pub fn open(address: &str) -> Option<PathBuf> {
-    let file = write(&folder()?, address).ok()?;
-    if start(&file) {
-        return Some(file);
+/// The file that the browser was sent to, until it was there.
+static OPENED: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Whether something was started that opens the address.
+pub fn open(address: &str) -> bool {
+    let Some(folder) = folder() else {
+        return false;
+    };
+    let file = {
+        // Until it is noted, or the end of the board could miss it.
+        let mut opened = OPENED.lock().unwrap_or_else(PoisonError::into_inner);
+        let Ok(file) = write(&folder, address) else {
+            return false;
+        };
+        opened.insert(file).clone()
+    };
+    let is_started = start(&file);
+    if !is_started {
+        forget();
     }
-    let _ = fs::remove_file(file);
-    None
+    is_started
+}
+
+/// The key is in the file, so it goes away when the page is there, or when the board ends.
+pub fn forget() {
+    let mut opened = OPENED.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(file) = opened.take() {
+        let _ = fs::remove_file(file);
+    }
 }
 
 fn folder() -> Option<PathBuf> {

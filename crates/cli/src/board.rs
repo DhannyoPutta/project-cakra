@@ -72,7 +72,7 @@ fn serve(folder: &Path, opens: bool) -> Result<(), String> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await;
         let listener = listener.map_err(problem)?;
         let port = listener.local_addr().map_err(problem)?.port();
-        let (mut door, key) = Door::new(port)?;
+        let (door, key) = Door::new(port)?;
         // Browsers do not send what is after the `#`, so it gets into no log.
         let address = format!("http://127.0.0.1:{port}/#key={key}");
         show::say(&format!(
@@ -80,11 +80,8 @@ fn serve(folder: &Path, opens: bool) -> Result<(), String> {
         ));
         let followed = Arc::clone(&session);
         thread::spawn(move || follow::follow(&followed));
-        if opens {
-            match browser::open(&address) {
-                Some(file) => door.delete_when_open(file),
-                None => show::say("No browser could be opened. Open the address yourself."),
-            }
+        if opens && !browser::open(&address) {
+            show::say("No browser could be opened. Open the address yourself.");
         }
         let calls = calls::all(session, door);
         axum::serve(listener, calls).await.map_err(problem)
@@ -94,15 +91,19 @@ fn serve(folder: &Path, opens: bool) -> Result<(), String> {
 /// Ctrl-C ends the run first. The second one does not wait for that.
 fn end_with_the_program(session: &Arc<Session>) -> Result<(), String> {
     let is_leaving = AtomicBool::new(false);
+    let end = || {
+        browser::forget();
+        std::process::exit(0)
+    };
     let session = Arc::clone(session);
     ctrlc::set_handler(move || {
         if is_leaving.swap(true, Ordering::SeqCst) {
-            std::process::exit(0);
+            end();
         }
         let session = Arc::clone(&session);
         thread::spawn(move || {
             session.leave();
-            std::process::exit(0);
+            end();
         });
     })
     .map_err(|error| format!("could not listen for Ctrl-C: {error}"))

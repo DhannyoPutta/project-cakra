@@ -11,14 +11,14 @@
 //! that only we know. When the board is over, another program can get its address, and the
 //! page then sees that it is not us.
 
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
+use super::browser;
 use super::calls::refusal;
 
 pub const KEY: &str = "cakrawala-key";
@@ -46,8 +46,6 @@ pub struct Door {
     key: blake3::Hash,
     /// The page never sends it back, so nobody can learn it by asking.
     proof: HeaderValue,
-    /// The file that brought the browser here.
-    opened_by: Mutex<Option<PathBuf>>,
 }
 
 impl Door {
@@ -60,29 +58,13 @@ impl Door {
             host,
             key: blake3::hash(key.as_bytes()),
             proof: HeaderValue::from_str(&secret()?).map_err(|error| error.to_string())?,
-            opened_by: Mutex::default(),
         };
         Ok((door, key))
-    }
-
-    /// The key is in this file, so it goes away as soon as someone has the key.
-    pub fn delete_when_open(&mut self, file: PathBuf) {
-        self.opened_by = Mutex::new(Some(file));
     }
 
     /// Whether this request has the key. It was not refused, so it did not lack it.
     fn has_key(request: &Request) -> bool {
         request.headers().contains_key(KEY) && needs_key(request.uri().path())
-    }
-
-    fn is_open(&self) {
-        let mut file = self
-            .opened_by
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if let Some(file) = file.take() {
-            let _ = std::fs::remove_file(file);
-        }
     }
 
     fn refuses(&self, request: &Request) -> Option<Response> {
@@ -134,7 +116,7 @@ pub async fn guard(State(door): State<Arc<Door>>, request: Request, next: Next) 
     let mut answer = match door.refuses(&request) {
         Some(refusal) => refusal,
         None if Door::has_key(&request) => {
-            door.is_open();
+            browser::forget();
             let mut answer = next.run(request).await.into_response();
             answer.headers_mut().insert(PROOF, door.proof.clone());
             answer

@@ -1365,6 +1365,18 @@ fn each_answer_shows_that_it_is_from_the_same_board() {
     };
     let first = proof(&board.get("/api/state")).expect("a proof");
     assert_eq!(proof(&board.get("/api/nothing")), Some(first.clone()));
+    drop(board);
+
+    // Or when the board ends and no browser ever came.
+    let board = Board::start_with(&demo, &["board"], fake.path());
+    let files = || std::fs::read_dir(&place).expect("a folder").count();
+    let since = std::time::Instant::now();
+    while files() == 0 {
+        assert!(since.elapsed() < common::board::LONG, "no file");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(board.interrupt(), Some(0));
+    assert_eq!(files(), 0);
     assert_eq!(proof(&board.post("/api/look", &json!({}))), Some(first));
     // Whoever has no key could show it to the page.
     for start in ["GET /", "GET /api/state", "GET /result/x"] {
