@@ -1,0 +1,287 @@
+//! Where the user put cards. All other cards follow the wires, and only the page knows how.
+//!
+//! Each card that was moved by hand has a small file of its own, `layout/NAME.toml`. It says
+//! how far the card is from a neighbour, in squares of the grid:
+//!
+//! ```toml
+//! after = "forecast"
+//! by = [4, -3]
+//! ```
+//!
+//! One file for each, because Git then sees a conflict only if two people moved the same
+//! card. None of this decides whether a step runs.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, ErrorKind, Write};
+use std::path::{Path, PathBuf};
+
+use cakrawala_engine::approval::visible;
+use cakrawala_engine::command::is_valid_name;
+use serde::{Deserialize, Serialize};
+use toml_edit::{DocumentMut, Item};
+
+pub const FOLDER: &str = "layout";
+
+/// Many times what such a file needs.
+const LONGEST: u64 = 4096;
+
+/// So many squares away is still a place that one can find again.
+const FARTHEST: f64 = 100_000.0;
+
+/// How far a card is from its neighbour: across from edge to edge, and down from top to
+/// top. Without a neighbour, it is how far it is from where it would be by itself.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Place {
+    /// It is to the right of this one.
+    #[serde(default)]
+    after: Option<String>,
+    /// It is to the left of this one.
+    #[serde(default)]
+    before: Option<String>,
+    by: (f64, f64),
+}
+
+/// The places by the name of the card, and what is wrong with the files of others.
+#[derive(Debug, Default)]
+pub struct Places {
+    pub known: BTreeMap<String, Place>,
+    pub problems: Vec<(String, String)>,
+}
+
+impl Place {
+    fn read(text: &str) -> Result<Self, String> {
+        if text.lines().any(|line| line.starts_with("<<<<<<<")) {
+            return Err("two versions of this place were not merged yet".to_owned());
+        }
+        let file: DocumentMut = text
+            .parse()
+            .map_err(|_| "this is not written as TOML".to_owned())?;
+        let name = |key: &str| match file.get(key) {
+            None => Ok(None),
+            Some(item) => match item.as_str() {
+                Some(name) => Ok(Some(name.to_owned())),
+                None => Err(format!("`{key}` must be the name of a step, in quotes")),
+            },
+        };
+        for (key, _) in file.iter() {
+            if !["after", "before", "by"].contains(&key) {
+                return Err(format!("unknown setting `{}`", visible(key)));
+            }
+        }
+        let number = |item: &toml_edit::Value| {
+            #[allow(clippy::cast_precision_loss, reason = "what is so far away is refused")]
+            let whole = item.as_integer().map(|number| number as f64);
+            whole.or_else(|| item.as_float())
+        };
+        let by = file.get("by").and_then(Item::as_array).and_then(|both| {
+            let both: Vec<f64> = both.iter().filter_map(number).collect();
+            <[f64; 2]>::try_from(both).ok()
+        });
+        let [across, down] = by.ok_or("`by` must be two numbers, such as `by = [4, -3]`")?;
+        let place = Self {
+            after: name("after")?,
+            before: name("before")?,
+            by: (across, down),
+        };
+        place.check()?;
+        Ok(place)
+    }
+
+    fn check(&self) -> Result<(), String> {
+        let (across, down) = self.by;
+        let names = [&self.after, &self.before];
+        if names.iter().all(|name| name.is_some()) {
+            Err("a card is `after` or `before` another one, not both".to_owned())
+        } else if !names.into_iter().flatten().all(|name| is_valid_name(name)) {
+            Err("this cannot be the name of a step".to_owned())
+        } else if ![across, down].iter().all(|by| by.abs() <= FARTHEST) {
+            // Also what is no number at all.
+            Err("this is too far away".to_owned())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn text(&self) -> String {
+        let neighbour = |key: &str, name: &Option<String>| {
+            let name = name.as_ref();
+            name.map_or_else(String::new, |name| format!("{key} = \"{name}\"\n"))
+        };
+        let (across, down) = self.by;
+        neighbour("after", &self.after)
+            + &neighbour("before", &self.before)
+            + &format!("by = [{across}, {down}]\n")
+    }
+}
+
+/// The name of the file for a card.
+fn file_of(card: &str) -> String {
+    let is_numbered = |start: &str| {
+        let rest = card.strip_prefix(start);
+        rest.is_some_and(|rest| rest.len() == 1 && rest.as_bytes()[0].is_ascii_digit())
+    };
+    // Windows keeps these names for devices. No step can have a `-` in its name.
+    let is_device =
+        ["con", "prn", "aux", "nul"].contains(&card) || is_numbered("com") || is_numbered("lpt");
+    match is_device {
+        true => format!("{card}-.toml"),
+        false => format!("{card}.toml"),
+    }
+}
+
+/// Whether something is there. A link could lead anywhere, so it is no file and no folder.
+fn is_there(path: &Path, is_right: fn(&fs::Metadata) -> bool, what: &str) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(found) if is_right(&found) => Ok(true),
+        Ok(_) => Err(io::Error::other(format!("this is not a {what}"))),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// The folder with the places, if it is there.
+fn folder_in(project: &Path) -> io::Result<Option<PathBuf>> {
+    let folder = project.join(FOLDER);
+    Ok(is_there(&folder, fs::Metadata::is_dir, "folder")?.then_some(folder))
+}
+
+/// Reads the places of these cards. Files of cards that are not there now stay as they are:
+/// the card can come back, for example with another branch in Git.
+pub fn read<'a>(project: &Path, cards: impl Iterator<Item = &'a str>) -> Places {
+    let mut places = Places::default();
+    let folder = match folder_in(project) {
+        Ok(Some(folder)) => folder,
+        Ok(None) => return places,
+        Err(error) => {
+            places.problems.push((FOLDER.to_owned(), error.to_string()));
+            return places;
+        }
+    };
+    for card in cards {
+        let name = file_of(card);
+        let path = folder.join(&name);
+        let read = || -> Result<Option<Place>, String> {
+            let text = |error: io::Error| error.to_string();
+            if !is_there(&path, fs::Metadata::is_file, "file").map_err(text)? {
+                return Ok(None);
+            }
+            if fs::metadata(&path).map_err(text)?.len() > LONGEST {
+                return Err("this is too long for the place of a card".to_owned());
+            }
+            Place::read(&fs::read_to_string(&path).map_err(text)?).map(Some)
+        };
+        match read() {
+            Ok(Some(place)) => drop(places.known.insert(card.to_owned(), place)),
+            Ok(None) => {}
+            Err(problem) => {
+                let problem = format!(
+                    "{problem}, so the card stands where it would by itself; move it to write this anew"
+                );
+                places.problems.push((format!("{FOLDER}/{name}"), problem));
+            }
+        }
+    }
+    places
+}
+
+/// Writes new places, and deletes the files of cards that follow the wires again.
+pub fn write(project: &Path, changes: &BTreeMap<String, Option<Place>>) -> Result<(), String> {
+    for place in changes.values().flatten() {
+        place.check()?;
+    }
+    let problem = |error: io::Error| format!("could not write in `{FOLDER}`: {error}");
+    let folder = match folder_in(project).map_err(problem)? {
+        Some(folder) => folder,
+        None if changes.values().all(Option::is_none) => return Ok(()),
+        None => {
+            let folder = project.join(FOLDER);
+            fs::create_dir(&folder).map_err(problem)?;
+            folder
+        }
+    };
+    for (card, place) in changes {
+        let path = folder.join(file_of(card));
+        match place {
+            Some(place) => replace(&folder, &path, &place.text()),
+            None => match fs::remove_file(&path) {
+                Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+                _ => Ok(()),
+            },
+        }
+        .map_err(problem)?;
+    }
+    // Only if it is empty.
+    let _ = fs::remove_dir(&folder);
+    Ok(())
+}
+
+/// Nobody ever sees half of the text.
+fn replace(folder: &Path, path: &Path, text: &str) -> io::Result<()> {
+    let mut draft = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // The system takes away what the user wants no one else to do.
+        draft.permissions(fs::Permissions::from_mode(0o666));
+    }
+    let mut draft = draft.tempfile_in(folder)?;
+    draft.write_all(text.as_bytes())?;
+    draft.persist(path)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn place(text: &str) -> Place {
+        Place::read(text).expect(text)
+    }
+
+    #[test]
+    fn a_place_is_the_same_after_writing_and_reading() {
+        for text in [
+            "after = \"forecast\"\nby = [4, -3]\n",
+            "before = \"daily\"\nby = [4, 0]\n",
+            "by = [0.25, 1.5]\n",
+        ] {
+            assert_eq!(place(text).text(), text);
+        }
+    }
+
+    #[test]
+    fn what_is_no_place_is_said() {
+        for (text, problem) in [
+            ("<<<<<<< a\nby = [1, 2]\n=======\n", "not merged"),
+            ("by = [1, 2", "TOML"),
+            ("by = [1]", "two numbers"),
+            ("by = [1, \"2\"]", "two numbers"),
+            ("after = \"a\"", "two numbers"),
+            ("by = [nan, 1]", "too far"),
+            ("by = [inf, 1]", "too far"),
+            ("by = [1, 1e9]", "too far"),
+            ("after = 1\nby = [1, 2]", "in quotes"),
+            ("after = \"../x\"\nby = [1, 2]", "name of a step"),
+            ("after = \"a\"\nbefore = \"b\"\nby = [1, 2]", "not both"),
+            ("colour = \"red\"\nby = [1, 2]", "unknown setting `colour`"),
+        ] {
+            let said = Place::read(text).expect_err(text);
+            assert!(said.contains(problem), "{text}: {said}");
+        }
+    }
+
+    #[test]
+    fn files_have_names_that_windows_takes() {
+        for (card, file) in [
+            ("chart", "chart.toml"),
+            ("aux", "aux-.toml"),
+            ("com1", "com1-.toml"),
+            ("com", "com.toml"),
+            ("com10", "com10.toml"),
+        ] {
+            assert_eq!(file_of(card), file);
+        }
+    }
+}

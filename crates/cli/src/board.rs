@@ -5,7 +5,9 @@
 mod browser;
 mod calls;
 mod door;
+mod follow;
 mod parts;
+mod places;
 mod session;
 mod state;
 
@@ -75,8 +77,8 @@ fn serve(folder: &Path, opens: bool) -> Result<(), String> {
         show::say(&format!(
             "The board is at {address}\nCtrl-C ends it and everything that it runs."
         ));
-        let first = Arc::clone(&session);
-        thread::spawn(move || first.look());
+        let followed = Arc::clone(&session);
+        thread::spawn(move || follow::follow(&followed));
         if opens && !browser::open(&address) {
             show::say("No browser could be opened. Open the address yourself.");
         }

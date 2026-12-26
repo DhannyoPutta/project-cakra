@@ -40,6 +40,8 @@ pub struct Seen {
     /// What each step gave, as far as it still fits.
     pub results: BTreeMap<String, BTreeMap<String, SavedResult>>,
     pub question: Option<Question>,
+    /// Whether it asks for nothing that the user has not allowed.
+    pub is_trusted: bool,
 }
 
 impl Seen {
@@ -50,6 +52,7 @@ impl Seen {
             standings: None,
             results: BTreeMap::new(),
             question: None,
+            is_trusted: false,
         };
         let mut project = match project::load(folder) {
             Ok(project) => project,
@@ -82,6 +85,7 @@ impl Seen {
                 true
             }
         };
+        seen.is_trusted = !is_open;
         let approved = ask::approval(&project, false).ok();
         let store = Store::new(folder);
         // Nothing may be deleted while it is looked at. Before the yes nothing is, and then
@@ -117,6 +121,12 @@ impl Seen {
         seen.shape["trouble"] = json!(trouble.map(|message| plain(&message)));
         seen.project = Some(project);
         seen
+    }
+
+    /// The names of all cards. None if the project has mistakes.
+    pub fn cards(&self) -> impl Iterator<Item = &str> {
+        let nodes = self.project.iter().flat_map(|project| &project.nodes);
+        nodes.map(|node| &node.name[..])
     }
 }
 

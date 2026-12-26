@@ -22,6 +22,7 @@ serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["sync"] }
+toml_edit.workspace = true
 
 [dev-dependencies]
 duckdb.workspace = true

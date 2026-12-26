@@ -29,6 +29,7 @@ use tokio::sync::{oneshot, watch};
 
 use super::calls::No;
 use super::parts::{self, Glances};
+use super::places::{self, Place, Places};
 use super::state::{self, Live, Seen};
 use crate::ask::{self, Asks};
 use crate::heavy::{self, Before, Heavy, Reply};
@@ -47,6 +48,8 @@ pub struct Session {
     news: watch::Sender<()>,
     /// Held while someone looks, so that an older look never replaces a newer one.
     looking: Mutex<()>,
+    /// The same for the places of the cards.
+    placing: Mutex<()>,
     glances: Mutex<Glances>,
     /// Whether the program ends. Then nothing new starts.
     pub is_over: AtomicBool,
@@ -65,6 +68,9 @@ type Results = BTreeMap<String, SavedResult>;
 struct Now {
     moment: Moment,
     seen: Option<Arc<Seen>>,
+    /// How often someone looked. The page then asks again for the parts that it shows.
+    looks: u64,
+    places: Places,
     /// The results of the steps that ended since that look.
     fresh: BTreeMap<String, Results>,
     /// What a card shows of each result, by the name of the step.
@@ -144,6 +150,7 @@ impl Session {
             now: Mutex::default(),
             news: watch::Sender::new(()),
             looking: Mutex::default(),
+            placing: Mutex::default(),
             glances: Mutex::default(),
             is_over: AtomicBool::new(false),
         })
@@ -211,6 +218,14 @@ impl Session {
         state["run"] = now.run.as_ref().map_or(Value::Null, Going::shown);
         state["last_run"] = now.last.summary.clone();
         state["asks"] = now.last.asks.clone();
+        state["looks"] = now.looks.into();
+        state["places"] = json!(now.places.known);
+        let problems = now.places.problems.iter().map(
+            |(file, problem)| json!({ "file": file, "line": null, "message": plain(problem) }),
+        );
+        if let Some(warnings) = state["warnings"].as_array_mut() {
+            warnings.extend(problems);
+        }
         Some(state)
     }
 
@@ -235,12 +250,17 @@ impl Session {
         let seen = Arc::new(Seen::new(&self.folder, &self.engine, &self.is_over));
         let known = |glances: &Glances| parts::known_glances(&seen, glances);
         let glances = known(&lock(&self.glances));
+        let placing = lock(&self.placing);
+        let places = places::read(&self.folder, seen.cards());
         self.change(true, |now| {
+            now.places = places;
+            now.looks += 1;
             now.seen = Some(Arc::clone(&seen));
             now.fresh.clear();
             now.glances = glances;
             change(now);
         });
+        drop(placing);
         // This starts DuckDB for each table, so nobody waits for it.
         let is_new = parts::glance_at_all(&seen, &self.engine, &self.glances, &self.is_over);
         if is_new {
@@ -251,6 +271,41 @@ impl Session {
                 }
             });
         }
+    }
+
+    /// Whether the user said yes to what the project wants, as far as it was seen.
+    pub fn is_trusted(&self) -> bool {
+        self.seen().is_some_and(|seen| seen.is_trusted)
+    }
+
+    /// Only where the cards are, which needs no look at anything else.
+    pub fn read_places(&self) {
+        if let Some(seen) = self.seen() {
+            let _alone = lock(&self.placing);
+            self.read_places_of(&seen);
+        }
+    }
+
+    fn read_places_of(&self, seen: &Seen) {
+        let places = places::read(&self.folder, seen.cards());
+        self.change(true, |now| now.places = places);
+    }
+
+    /// Writes where cards are. Nothing for a card means that it follows the wires again.
+    pub fn place(&self, changes: &BTreeMap<String, Option<Place>>) -> Result<(), No> {
+        let seen = self.seen().filter(|seen| seen.project.is_some());
+        let seen = seen.ok_or_else(|| conflict("mistakes", "the project has mistakes"))?;
+        if let Some(name) = changes
+            .keys()
+            .find(|name| !seen.cards().any(|card| card == *name))
+        {
+            return Err(parts::no_step(name));
+        }
+        let _alone = lock(&self.placing);
+        let written = places::write(&self.folder, changes);
+        // Also if only some of them could be written.
+        self.read_places_of(&seen);
+        written.map_err(|message| conflict("trouble", plain(&message)))
     }
 
     /// Says yes for the user, if this is the question that is open now.

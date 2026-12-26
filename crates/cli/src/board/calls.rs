@@ -1,6 +1,7 @@
 //! The calls of the board, as HTTP and JSON. Each does one thing with the session or reads
 //! one part of a step. Who may call is decided in `door.rs`.
 
+use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::fs::File;
 use std::io::Read;
@@ -23,6 +24,7 @@ use tokio::sync::Semaphore;
 
 use super::door::{self, Door, OF_A_RESULT, OF_THE_BOARD, RESULTS};
 use super::parts;
+use super::places::Place;
 use super::session::{Began, Moment, Order, Session};
 
 /// The longest question, in bytes. All of them are short.
@@ -101,6 +103,7 @@ pub fn all(session: Arc<Session>, door: Door) -> Router {
         .route("/api/allow", post(allow))
         .route("/api/run", post(run))
         .route("/api/stop", post(stop))
+        .route("/api/places", post(places))
         .route("/api/steps/{step}/rows", get(rows))
         .route("/api/steps/{step}/text", get(text))
         .route("/api/steps/{step}/file", get(file))
@@ -253,6 +256,21 @@ async fn stop(State(board): Shared) -> Answer {
             "nothing runs".to_owned(),
         )),
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Moved {
+    cards: BTreeMap<String, Option<Place>>,
+}
+
+async fn places(State(board): Shared, given: Result<Json<Moved>, JsonRejection>) -> Answer {
+    let Moved { cards } = body(given)?;
+    let place = move |session: &Arc<Session>| {
+        session.place(&cards)?;
+        Ok(Json(json!({ "placed": true })))
+    };
+    board.work(place).await
 }
 
 #[derive(Deserialize)]

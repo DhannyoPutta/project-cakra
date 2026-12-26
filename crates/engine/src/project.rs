@@ -477,6 +477,45 @@ fn load_from(
     })
 }
 
+/// The files and folders on this computer that a project names, as far as its project file
+/// can be read. They do not have to be there, and nothing in them is looked at.
+pub fn files(folder: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = [FILE, PROJECT_FILE, LOCK_FILE]
+        .map(|name| folder.join(name))
+        .into();
+    if is_link_outside(folder, FILE, &Scout::default()) {
+        return files;
+    }
+    let Ok(text) = std::fs::read_to_string(folder.join(FILE)) else {
+        return files;
+    };
+    let mut add = |path: &str| {
+        // Windows would ask the other computer.
+        if !recipe::is_remote(path) && !is_on_another_computer(path) {
+            files.push(folder.join(path));
+        }
+    };
+    for node in manifest::parse(&text).0.nodes {
+        match &node.kind {
+            Kind::Data(location) => add(location),
+            Kind::Sql { path, .. } => add(path),
+            Kind::Remote(remote) => add(&remote.path),
+            Kind::Command(command) => {
+                command.python.iter().for_each(|python| add(&python.code));
+                command.uses.iter().for_each(|path| add(path));
+                // Nobody can tell which words are files. The others are just never there.
+                let words = command.run.iter().map(|word| files::with_slashes(word));
+                for word in words.filter(|word| files::inside(word).is_ok()) {
+                    add(&word);
+                }
+            }
+        }
+    }
+    files.sort();
+    files.dedup();
+    files
+}
+
 /// What the project file says about one data node. Works even if the data is
 /// not there.
 pub fn location(folder: &Path, node: &str) -> Option<String> {
@@ -1187,6 +1226,38 @@ fn in_run_order(nodes: Vec<Node>) -> Result<(Vec<Node>, usize), Problem> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_files_of_a_project_are_known_also_with_mistakes() {
+        let folder = tempfile::tempdir().expect("folder");
+        let text = "[project]\nname = \"p\"\nformat = 1\n\
+            [nodes.a]\ndata = \"data/a.csv\"\n\
+            [nodes.web]\ndata = \"https://example.com/b.csv\"\n\
+            [nodes.far]\ndata = \"//server/c.csv\"\n\
+            [nodes.q]\ncode = \"nodes/q.sql\"\ninputs = [\"nobody\"]\n\
+            [nodes.p]\ncode = \"nodes/p.py\"\nuses = [\"lib\"]\ngives = \"value\"\n\
+            [nodes.s]\nrun = [\"bash\", \"s.sh\", \"../x\", \"{a}\"]\ninputs = [\"a\"]\n";
+        std::fs::write(folder.path().join(FILE), text).expect("write");
+        assert!(load(folder.path()).is_err());
+        let files = files(folder.path());
+        let names = files.iter().map(|file| {
+            let name = file.strip_prefix(folder.path()).expect("inside");
+            name.to_str().expect("text").replace('\\', "/")
+        });
+        let names: Vec<String> = names.filter(|name| !name.contains('{')).collect();
+        let known = [
+            "bash",
+            FILE,
+            "data/a.csv",
+            "lib",
+            "nodes/p.py",
+            "nodes/q.sql",
+            PROJECT_FILE,
+            "s.sh",
+            LOCK_FILE,
+        ];
+        assert_eq!(names, known);
+    }
 
     #[test]
     fn a_command_can_be_typed_as_shown() {

@@ -801,3 +801,148 @@ fn every_field_is_always_there() {
     assert!(broken["mistakes"][0]["line"].is_number(), "{broken}");
     assert_eq!(fields(&broken), fields(&state));
 }
+
+/// Long enough for the board to look, and to see that nothing changed.
+const A_WHILE: std::time::Duration = std::time::Duration::from_millis(2500);
+
+/// Waits until the board looked by itself. No test asks for a look here.
+fn until_seen(board: &Board, what: &str, is_so: impl Fn(&Value) -> bool) -> Value {
+    let since = std::time::Instant::now();
+    let state = board.until(what, is_so);
+    eprintln!("{what}: after {:?}", since.elapsed());
+    state
+}
+
+#[test]
+fn changes_from_another_editor_show_by_themselves() {
+    let demo = only_sql(
+        "[nodes.sales]\ndata = \"sales.csv\"\n[nodes.a]\ncode = \"a.sql\"\ninputs = [\"sales\"]\n",
+        &[("a.sql", "SELECT * FROM sales"), ("sales.csv", "n\n1\n")],
+    );
+    let board = Board::start(&demo, false);
+    let manifest =
+        std::fs::read_to_string(demo.folder.path().join("cakrawala.toml")).expect("read");
+    let is = |name: &'static str, is: &'static str| {
+        move |state: &Value| step(state, name)["standing"]["is"] == is
+    };
+    board.run(&json!({ "step": null }));
+    board.until("run", is("a", "up_to_date"));
+
+    demo.write("a.sql", "SELECT n + 1 AS n FROM sales");
+    until_seen(&board, "new code", is("a", "would_run"));
+    demo.write("a.sql", "SELECT * FROM sales");
+    until_seen(&board, "the old code", is("a", "up_to_date"));
+    demo.write("sales.csv", "n\n1\n2\n3\n");
+    until_seen(&board, "new data", |state| {
+        is("a", "would_run")(state) && step(state, "sales")["rows"] == 3
+    });
+
+    demo.write("a.sql", "SELEC");
+    until_seen(&board, "a mistake", |state| !state["mistakes"].is_null());
+    demo.write("a.sql", "SELECT 1 AS n FROM sales");
+    until_seen(&board, "no mistake", |state| state["mistakes"].is_null());
+
+    let more = format!("{manifest}[nodes.b]\ncode = \"b.sql\"\n");
+    demo.write("cakrawala.toml", &more);
+    until_seen(&board, "a missing file", |state| {
+        !state["mistakes"].is_null()
+    });
+    // Nothing but this file changes now, and it was never there.
+    demo.write("b.sql", "SELECT 2 AS n");
+    let state = until_seen(&board, "a new step", |state| state["mistakes"].is_null());
+    assert_eq!(state["steps"].as_array().map(Vec::len), Some(3));
+
+    // None of this ran anything, and a quiet project is left alone.
+    let state = board.until("rest", |state| state["run"].is_null());
+    assert_eq!(state["last_run"], Value::Null);
+    std::thread::sleep(A_WHILE);
+    assert_eq!(board.state()["looks"], state["looks"]);
+}
+
+#[test]
+fn a_changed_project_asks_again_and_a_run_goes_on() {
+    let demo = endless_program();
+    let board = start_endless(&demo);
+    let good = std::fs::read_to_string(demo.folder.path().join("cakrawala.toml")).expect("read");
+    demo.write("cakrawala.toml", "[project");
+    let state = until_seen(&board, "a mistake", |state| !state["mistakes"].is_null());
+    assert!(!state["run"].is_null(), "{state:#}");
+    demo.write("cakrawala.toml", &good);
+    let state = until_seen(&board, "no mistake", |state| state["mistakes"].is_null());
+    assert!(!state["run"].is_null(), "{state:#}");
+    assert_eq!(board.post("/api/stop", &json!({})).status, 200);
+    board.until("stopped", |state| state["run"].is_null());
+}
+
+#[test]
+fn places_are_kept_in_small_files_and_come_back() {
+    let demo = only_sql(
+        "[nodes.a]\ncode = \"a.sql\"\n[nodes.b]\ncode = \"b.sql\"\ninputs = [\"a\"]\n",
+        &[("a.sql", "SELECT 1 AS n"), ("b.sql", "SELECT * FROM a")],
+    );
+    let layout = demo.folder.path().join("layout");
+    let board = Board::start(&demo, false);
+    assert_eq!(board.state()["places"], json!({}));
+    assert!(!layout.exists());
+
+    let cards = json!({ "cards": { "b": { "after": "a", "by": [4, -3] } } });
+    assert_eq!(board.post("/api/places", &cards).status, 200);
+    let text = std::fs::read_to_string(layout.join("b.toml")).expect("a file");
+    assert_eq!(text, "after = \"a\"\nby = [4, -3]\n");
+    let place = json!({ "b": { "after": "a", "before": null, "by": [4.0, -3.0] } });
+    assert_eq!(board.state()["places"], place);
+    drop(board);
+
+    let board = Board::start(&demo, false);
+    let looks = board.until("seen", |state| state["places"] == place)["looks"].clone();
+    // Somebody else moves it, and nothing else is looked at for that.
+    demo.write("layout/b.toml", "after = \"a\"\nby = [9, 0]\n");
+    let state = until_seen(&board, "another place", |state| {
+        state["places"]["b"]["by"] == json!([9.0, 0.0])
+    });
+    assert_eq!(state["looks"], looks);
+
+    // A file that Git could not merge changes nothing else, and says so.
+    demo.write("layout/b.toml", "<<<<<<< ours\nby = [1, 1]\n=======\n");
+    let state = until_seen(&board, "a problem", |state| state["warnings"] != json!([]));
+    assert_eq!(state["warnings"][0]["file"], "layout/b.toml");
+    assert_eq!(state["places"], json!({}));
+    assert_eq!(state["mistakes"], Value::Null);
+
+    let none = json!({ "cards": { "a": null, "b": null } });
+    assert_eq!(board.post("/api/places", &none).status, 200);
+    assert_eq!(board.state()["warnings"], json!([]));
+    assert!(!layout.exists());
+}
+
+#[test]
+fn places_are_only_written_for_cards_and_only_in_their_folder() {
+    let demo = small();
+    let board = Board::start(&demo, false);
+    board.state();
+    let place =
+        |name: &str, place: Value| board.post("/api/places", &json!({ "cards": { name: place } }));
+    let good = json!({ "by": [1, 1] });
+    assert_eq!(place("../a", good.clone()).json()["error"], "no_step");
+    assert_eq!(place("nobody", good.clone()).json()["error"], "no_step");
+    let bad = json!({ "after": "x\"\nby = 1", "by": [1, 1] });
+    assert_eq!(place("a", bad).json()["error"], "trouble");
+    let far = json!({ "by": [1e12, 1] });
+    assert_eq!(place("a", far).json()["error"], "trouble");
+    assert_eq!(place("a", json!({ "by": [1, 1], "x": 1 })).status, 422);
+    assert!(!demo.folder.path().join("layout").exists());
+
+    // A link could lead out of the project.
+    #[cfg(unix)]
+    {
+        let outside = tempfile::tempdir().expect("folder");
+        std::os::unix::fs::symlink(outside.path(), demo.folder.path().join("layout"))
+            .expect("link");
+        assert_eq!(place("a", good.clone()).json()["error"], "trouble");
+        assert_eq!(std::fs::read_dir(outside.path()).expect("read").count(), 0);
+        let state = until_seen(&board, "a problem", |state| state["warnings"] != json!([]));
+        assert_eq!(state["warnings"][0]["file"], "layout");
+        std::fs::remove_file(demo.folder.path().join("layout")).expect("delete");
+    }
+    assert_eq!(place("a", good).status, 200);
+}
