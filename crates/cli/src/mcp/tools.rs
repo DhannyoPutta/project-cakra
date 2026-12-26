@@ -1028,10 +1028,7 @@ const A_GUESS: &str =
 fn why_unknown(unknown: &Unknown) -> Json {
     said(match unknown {
         Unknown::Python => "it is Python, and its code does not tell",
-        Unknown::Untold(untold) => {
-            let why = format!("its Python code does not tell. {}", guess::why(untold));
-            return text(&guess::in_one_line(why, untold.place.as_slice()));
-        }
+        Unknown::Untold(untold) => return text(&guess::untold(untold)),
         Unknown::Unseen(_) => "nobody knows yet how much data it gets",
         Unknown::Program => "it runs a program, which does not tell",
         Unknown::Changed(what, grade) => {

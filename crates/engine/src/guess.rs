@@ -75,12 +75,20 @@ pub enum Why {
     Patched,
     /// There is no function `run`, or it does not take what the step gives it.
     NoRun,
-    NotPython,
+    /// With the reason of the parser.
+    NotPython(String),
     NotText,
     TooLong,
     TooDeep,
     /// It takes too long to read all of it.
     TooMuch,
+}
+
+impl Why {
+    /// Whether the step cannot work like this, as far as anybody can see from here.
+    pub fn is_mistake(&self) -> bool {
+        matches!(self, Self::NotPython(_))
+    }
 }
 
 /// A line of code.

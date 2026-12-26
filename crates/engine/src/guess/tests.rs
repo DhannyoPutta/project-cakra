@@ -123,6 +123,64 @@ fn with_files(code: &str, files: &'static [(&'static str, &'static str)]) -> Res
     read(about)
 }
 
+/// With the reason of the parser, and the line as it was typed.
+#[test]
+fn a_file_that_is_no_python_says_why_and_where() {
+    let many = format!("def run(rows):\n    return {}'a\n", "[1], ".repeat(100));
+    for (code, reason, line, shown) in [
+        (
+            "\n\ndef run(rows: pl.DataFrame)\n    return rows\n",
+            "expected `:`, found newline",
+            3,
+            "def run(rows: pl.DataFrame)",
+        ),
+        // Where the bracket should end, and not where the file does.
+        (
+            "def run(rows):\n    x = rows.sort('a'\n    return x\n",
+            "expected `)`, found newline",
+            2,
+            "x = rows.sort('a'",
+        ),
+        (
+            "def run(rows):\n    x = rows.sort('a'\n\n\n",
+            "unexpected EOF while parsing",
+            2,
+            "x = rows.sort('a'",
+        ),
+        (
+            "def run(rows):\n    return rows)\n",
+            "expected a statement",
+            2,
+            "return rows)",
+        ),
+        (
+            "def run(rows):\n    return 'rows\n",
+            "missing closing quote in string literal",
+            2,
+            "return 'rows",
+        ),
+        (
+            "def run(rows):\n        x = 1\n    return rows\n",
+            "unindent does not match any outer indentation level",
+            3,
+            "return rows",
+        ),
+        (
+            &many,
+            "missing closing quote in string literal",
+            2,
+            &format!("return {}[1]…", "[1], ".repeat(14)),
+        ),
+    ] {
+        let inputs = vec![("rows".to_owned(), Takes::Table)];
+        let untold = read(about(code.as_bytes(), inputs));
+        let untold = untold.err().expect("no Python");
+        let place = untold.place.expect("a line");
+        assert_eq!(untold.why, Why::NotPython(reason.to_owned()), "{code}");
+        assert_eq!((place.line, &place.code[..]), (line, shown));
+    }
+}
+
 #[test]
 fn files_of_the_project_are_read_too() {
     let pairs = "def pairs(all):\n    return [(a, b) for a in all for b in all]\n";

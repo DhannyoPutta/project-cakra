@@ -41,7 +41,10 @@ pub fn why(untold: &Untold) -> String {
         Why::Made => "It makes new code while it runs".to_owned(),
         Why::Patched => "It changes how something else works".to_owned(),
         Why::NoRun => "It has no function run that takes what the step gives it".to_owned(),
-        Why::NotPython => "This is not valid Python".to_owned(),
+        Why::NotPython(reason) => {
+            let reason = visible(reason);
+            format!("This does not look like valid Python: {reason}")
+        }
         Why::NotText => "Its file is not text in UTF-8".to_owned(),
         Why::TooLong => "Its file is larger than 512 kB".to_owned(),
         Why::TooDeep => "Too many things are inside each other".to_owned(),
@@ -61,6 +64,20 @@ pub fn cause(heavy: &Heavy) -> String {
             name(over)
         ),
         Cause::Call(over) => format!("One call does more than go over {} once", name(over)),
+    }
+}
+
+/// Why the code of a step does not tell, in one sentence and without the lines themselves,
+/// as in `in_one_line`.
+pub fn untold(untold: &Untold) -> String {
+    let what = why(untold);
+    match (untold.why.is_mistake(), &untold.place) {
+        (true, Some(place)) => format!("{what} ({})", at(place)),
+        (true, None) => what,
+        (false, place) => {
+            let what = format!("its Python code does not tell. {what}");
+            in_one_line(what, place.as_slice())
+        }
     }
 }
 

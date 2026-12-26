@@ -351,6 +351,10 @@ fn check(folder: &Path) -> bool {
             node.name
         );
     }
+    let mistakes = preflight::mistakes(&project);
+    if !mistakes.is_empty() {
+        eprint!("\n{mistakes}");
+    }
     if !project.warnings.is_empty() {
         eprintln!();
         for warning in &project.warnings {

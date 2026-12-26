@@ -11,6 +11,7 @@ use cakrawala_engine::complexity::{
 };
 use cakrawala_engine::duck::Duck;
 use cakrawala_engine::flow::{End, Report};
+use cakrawala_engine::guess::Untold;
 use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::preflight::{self, Before, Lessons, Now, Preflight, TooMuch, Unknown, What};
 use cakrawala_engine::project::{Kind, Node, Project, command};
@@ -629,7 +630,7 @@ fn unknown(found: &Preflight<'_>) -> String {
     let heavy: Vec<(String, String)> = heavy
         .map(|(name, heavy)| {
             let cause = format!("{}:", guess::cause(heavy));
-            ((*name).to_owned(), with_lines(cause, &heavy.places))
+            ((*name).to_owned(), with_lines(cause, &heavy.places, TO))
         })
         .collect();
     let warnings = heavy.len();
@@ -642,11 +643,14 @@ fn unknown(found: &Preflight<'_>) -> String {
                 "It is Python, and its code does not tell.",
                 "They are Python, and their code does not tell.",
             ),
+            Unknown::Untold(untold) if untold.why.is_mistake() => {
+                with_lines(guess::why(untold), untold.place.as_slice(), TO)
+            }
             Unknown::Untold(untold) => {
                 let start = pick("Its code does not tell.", "Their code does not tell.");
                 let end = if untold.place.is_some() { ":" } else { "." };
                 let why = format!("{start} {}{end}", guess::why(untold));
-                with_lines(why, untold.place.as_slice())
+                with_lines(why, untold.place.as_slice(), TO)
             }
             Unknown::Unseen(_) => pick(
                 "How much data it gets is not known yet.",
@@ -756,10 +760,37 @@ fn unknown(found: &Preflight<'_>) -> String {
 }
 
 /// A reason, and below it the lines of code that it is about.
-fn with_lines(reason: String, places: &[guess::Place]) -> String {
+fn with_lines(reason: String, places: &[guess::Place], to: To) -> String {
     let lines = guess::lines(places).into_iter();
-    let lines = lines.map(|(at, code)| format!("\n{}{code}", TO.grey(at)));
+    let lines = lines.map(|(at, code)| format!("\n{}{code}", to.grey(at)));
     format!("{reason}{}", lines.collect::<String>())
+}
+
+/// What is probably wrong with Python steps, for below the list of `check`. Nothing if
+/// nothing is.
+pub fn mistakes(project: &Project) -> String {
+    let to = To::Errors;
+    // Several steps can use the same file.
+    let mut found: Vec<(Vec<&str>, Untold)> = Vec::new();
+    for (step, untold) in preflight::mistakes(project) {
+        match found.iter_mut().find(|(_, known)| *known == untold) {
+            Some((steps, _)) => steps.push(step),
+            None => found.push((vec![step], untold)),
+        }
+    }
+    let found = found.into_iter().map(|(steps, untold)| {
+        let why = with_lines(guess::why(&untold), untold.place.as_slice(), to);
+        (steps.join(", "), why)
+    });
+    let found: Vec<(String, String)> = found.collect();
+    let widths = found.iter().map(|(steps, _)| steps.chars().count());
+    let width = widths.filter(|width| *width <= WIDE).max().unwrap_or(0);
+    let line = |(steps, why): (String, String)| {
+        let space = " ".repeat(width.max(steps.chars().count()) + 4);
+        let why = why.replace('\n', &format!("\n{space}"));
+        format!("{} {steps:<width$}  {why}\n", to.yellow("!"))
+    };
+    found.into_iter().map(line).collect()
 }
 
 /// Such as "a, b and c", or how many if that is shorter.

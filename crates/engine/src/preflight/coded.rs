@@ -9,8 +9,8 @@ use super::{Look, Unknown, question};
 use crate::command::{Command, Type};
 use crate::complexity::{Amount, Basis, Growth, Kind, Learned, PER_VALUE, Part, Work};
 use crate::files::{self, Belongs};
-use crate::guess::{self, About, Heavy, Own, Takes, Today, Told};
-use crate::project::{Input, Kind as NodeKind, Node};
+use crate::guess::{self, About, Heavy, Own, Takes, Today, Told, Untold};
+use crate::project::{Input, Kind as NodeKind, Node, Project};
 use crate::recipe::is_remote;
 use crate::scout::Scout;
 
@@ -68,13 +68,10 @@ pub(super) fn read<'a>(
             .collect();
         let today = Together::of(&sizes, &names, command);
 
-        let told = match code(look, &python.code) {
-            Some(code) => {
-                let about = about(look, node, command, &python.code, &names, code);
-                guess::read(about, &mut left)
-            }
-            None => continue,
+        let Some(about) = about(look.project, node, command, &python.code, &names) else {
+            continue;
         };
+        let told = guess::read(about, &mut left);
         let told = match told {
             Ok(told) => told,
             Err(untold) => {
@@ -134,6 +131,30 @@ pub(super) fn read<'a>(
         }
     }
     coded
+}
+
+/// See `preflight::mistakes`.
+pub(super) fn mistakes(project: &Project) -> Vec<(&str, Untold)> {
+    let mut left = guess::MOST_TOGETHER;
+    let mut mistakes = Vec::new();
+    for node in &project.nodes {
+        let NodeKind::Command(command) = &node.kind else {
+            continue;
+        };
+        let Some(python) = &command.python else {
+            continue;
+        };
+        let names: Vec<&str> = node.sources().into_keys().collect();
+        let Some(about) = about(project, node, command, &python.code, &names) else {
+            continue;
+        };
+        if let Err(untold) = guess::read(about, &mut left)
+            && untold.why.is_mistake()
+        {
+            mistakes.push((&node.name[..], untold));
+        }
+    }
+    mistakes
 }
 
 /// All inputs of a step together.
@@ -363,47 +384,38 @@ fn files_of(look: &Look<'_>, input: &Input) -> Option<files::Look> {
     }
 }
 
-/// The code of a step. Nothing if it is hidden, or not in the project.
-fn code(look: &Look<'_>, path: &str) -> Option<Vec<u8>> {
-    let project = look.project;
-    Place {
-        folder: project.folder.clone(),
-        scout: project.scout.clone(),
-    }
-    .read(path)
-}
-
+/// Everything about a step that its code is read with. Nothing if the code is hidden, or
+/// not in the project.
 fn about(
-    look: &Look<'_>,
+    project: &Project,
     node: &Node,
     command: &Command,
     path: &str,
     names: &[&str],
-    code: Vec<u8>,
-) -> About {
+) -> Option<About> {
+    let place = Place {
+        folder: project.folder.clone(),
+        scout: project.scout.clone(),
+    };
+    let code = place.read(path)?;
     let takes = |name: &&str| {
         if command.for_each.as_deref() == Some(name) {
             return Takes::File;
         }
         let input = node.inputs.iter().find(|input| input.name == **name);
-        match input.map(|input| look.project.source(input).1) {
+        match input.map(|input| project.source(input).1) {
             Some(kind) if kind.is_table() => Takes::Table,
             Some(Type::Value | Type::Choice) => Takes::Value,
             Some(Type::Folder) => Takes::Folder,
             _ => Takes::File,
         }
     };
-    let project = look.project;
-    let place = Place {
-        folder: project.folder.clone(),
-        scout: project.scout.clone(),
-    };
     let uses = command.uses.iter().filter_map(|path| {
         let full = place.open(path)?;
         let look = files::look(&full, Belongs::ToUser).ok()?;
         Some((path.clone(), look.bytes()))
     });
-    About {
+    Some(About {
         path: path.to_owned(),
         code,
         inputs: names
@@ -417,7 +429,7 @@ fn about(
             let path = path.to_owned();
             Box::new(move |from, module| place.module(&path, from, module))
         },
-    }
+    })
 }
 
 /// The folder of the project, and how to look around in it.

@@ -118,6 +118,17 @@ fn the_code_tells_how_heavy_a_step_is_before_it_ever_ran() {
 }
 
 #[test]
+fn a_file_with_a_mistake_says_what_is_wrong() {
+    let code = "\n\ndef run(reviews)\n    return reviews\n";
+    let text = preflight(&demo(10, &[("bad", code)]), true);
+    let why = "
+  ? bad  This does not look like valid Python: expected `:`, found newline
+         nodes/bad.py:3  def run(reviews)
+";
+    assert!(text.contains(why), "{text}");
+}
+
+#[test]
 fn every_kind_of_step_says_what_runs_it() {
     let demo = demo(10, &[("alike", PAIRS)]);
     let mut toml =

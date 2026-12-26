@@ -59,3 +59,46 @@ fn a_warning_does_not_fail_the_check() {
          1 warning\n"
     );
 }
+
+/// A step `forecast` with that code, and an input `daily`.
+fn forecast(code: &str) -> Demo {
+    Demo::new(
+        "[nodes.daily]\ndata = \"daily.csv\"\n\
+         [nodes.forecast]\ncode = \"nodes/forecast.py\"\ninputs = [\"daily\"]\n",
+        &[
+            ("daily.csv", "a\n1\n"),
+            ("nodes/forecast.py", code),
+            ("pyproject.toml", ""),
+            ("uv.lock", ""),
+        ],
+    )
+}
+
+/// The Python of the user can be newer than what Cakrawala can read.
+#[test]
+fn python_that_cannot_be_read_is_a_note_below_the_list() {
+    let code =
+        "import polars as pl\n\n\ndef run(daily: pl.DataFrame, days: int = 7)\n    return daily\n";
+    let demo = forecast(code);
+    let (printed, warned) = check(demo.folder.path());
+    assert!(printed.starts_with("demo: 2 nodes"), "{printed}");
+    assert_eq!(
+        warned,
+        "\n! forecast  This does not look like valid Python: expected `:`, found newline\n\
+         \x20           nodes/forecast.py:4  def run(daily: pl.DataFrame, days: int = 7)\n"
+    );
+    demo.write("nodes/forecast.py", "def run(daily):\n    return daily\n");
+    assert_eq!(check(demo.folder.path()).1, "");
+}
+
+/// Whoever made the project wrote the line, and one letter of the reason.
+#[test]
+fn a_note_brings_nothing_harmful_to_the_terminal() {
+    let demo = forecast("def run(daily):\n    return daily \u{202e} '\u{1b}[31m'\n");
+    let (_, warned) = check(demo.folder.path());
+    assert_eq!(
+        warned,
+        "\n! forecast  This does not look like valid Python: got unexpected token \\u{202e}\n\
+         \x20           nodes/forecast.py:2  return daily \\u{202e} '\\u{1b}[31m'\n"
+    );
+}

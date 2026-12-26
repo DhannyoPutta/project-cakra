@@ -211,12 +211,7 @@ impl Reader<'_> {
     fn file(&mut self, path: &str, code: &[u8]) -> Res<Rc<Scope>> {
         self.spend(code.len() / BYTES)?;
         let file = tree::read(path, code).map_err(|(why, line)| {
-            let place = line.map(|line| Place {
-                file: path.to_owned(),
-                line,
-                code: String::new(),
-                indent: 0,
-            });
+            let place = line.map(|line| place_in(&File::without_tree(path, code), line));
             Box::new(Untold { why, place })
         })?;
         let file = Rc::new(file);
@@ -510,18 +505,14 @@ impl Reader<'_> {
     }
 
     pub fn place(&self, (file, line): (usize, usize)) -> Place {
-        let file = self.files.get(file);
-        let code = file.map_or("", |file| file.line(line));
-        let indent = file.map_or(0, |file| file.indent(line));
-        let code = match code.char_indices().nth(MOST_SHOWN) {
-            Some((end, _)) => format!("{}…", &code[..end]),
-            None => code.to_owned(),
-        };
-        Place {
-            file: file.map_or(self.about.path.clone(), |file| file.path.clone()),
-            line,
-            code,
-            indent,
+        match self.files.get(file) {
+            Some(file) => place_in(file, line),
+            None => Place {
+                file: self.about.path.clone(),
+                line,
+                code: String::new(),
+                indent: 0,
+            },
         }
     }
 
@@ -3552,6 +3543,20 @@ impl Reader<'_> {
     }
 }
 
+fn place_in(file: &File, line: usize) -> Place {
+    let code = file.line(line);
+    let code = match code.char_indices().nth(MOST_SHOWN) {
+        Some((end, _)) => format!("{}…", &code[..end]),
+        None => code.to_owned(),
+    };
+    Place {
+        file: file.path.clone(),
+        line,
+        code,
+        indent: file.indent(line),
+    }
+}
+
 /// These are about the whole file, however it goes on.
 fn is_final(why: &Why) -> bool {
     matches!(
@@ -3561,7 +3566,7 @@ fn is_final(why: &Why) -> bool {
             | Why::Import(_)
             | Why::TooMuch
             | Why::TooDeep
-            | Why::NotPython
+            | Why::NotPython(_)
             | Why::NotText
             | Why::TooLong
             | Why::Decorator(_)
