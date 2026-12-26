@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use cakrawala_engine::approval::Approved;
 use cakrawala_engine::complexity::{
@@ -111,21 +111,35 @@ fn last_time(
     // The time of a step inside others is in theirs.
     let own = runs.filter(|(_, standing)| !matches!(standing, status::Standing::Inside(_)));
     let own: Vec<&str> = own.map(|(name, _)| &name[..]).collect();
-    let mut all = Duration::ZERO;
+    let mut runs = Vec::new();
     for step in &own {
         let run = ledger.last_run(step).ok()??;
         if run.outcome != Outcome::Done {
             return None;
         }
         // A ledger can come with a project, and say anything.
-        all = all.saturating_add(run.took);
+        let began = run.started.duration_since(UNIX_EPOCH).unwrap_or_default();
+        runs.push((began, began.saturating_add(run.took)));
     }
+    let all = busy(runs);
     let who = match own.len() {
         0 => return None,
         2.. if own.len() == now.runs.len() => format!("these {} steps", own.len()),
         _ => who(&own, now.runs.len()),
     };
     Some(format!("Last time, {who} took {}", seconds(all)))
+}
+
+/// For how long at least one of these was running, each from when to when.
+fn busy(mut runs: Vec<(Duration, Duration)>) -> Duration {
+    runs.sort_unstable();
+    let (mut all, mut until) = (Duration::ZERO, Duration::ZERO);
+    for (began, ended) in runs {
+        // Only what comes after those before it.
+        all = all.saturating_add(ended.saturating_sub(began.max(until)));
+        until = until.max(ended);
+    }
+    all
 }
 
 /// Whether comparing with earlier runs stays on this computer, or the user has

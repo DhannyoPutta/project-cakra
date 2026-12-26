@@ -1386,9 +1386,39 @@ fn it_says_how_long_the_steps_that_are_left_took_last_time() {
     for name in ["b", "c"] {
         demo.write(&format!("{name}.sql"), "SELECT x + 1 AS x FROM t");
     }
+    // When a, b and c began, in milliseconds. What ran side by side took that time once.
+    for (began, took) in [
+        // All at once.
+        ([5_000, 5_000, 5_000], "4.5 s"),
+        // The second began before the first was done, the third long after.
+        ([5_000, 6_000, 900_000], "10.0 s"),
+        // Also when the last one ran first.
+        ([900_000, 5_000, 6_000], "10.0 s"),
+        ([5_000, 20_000, 900_000], "13.5 s"),
+    ] {
+        for (step, began) in names.iter().zip(began) {
+            set(&format!(
+                "UPDATE runs SET started = {began} WHERE node = '{step}'"
+            ));
+        }
+        let text = ask(&demo, &["preflight"]);
+        let expected = format!("Last time, these 3 steps took {took}");
+        assert_eq!(last(&text), Some(expected), "{text}");
+    }
+    // A short one inside of a long one adds nothing.
+    set("UPDATE runs SET started = 5000; UPDATE runs SET seconds = 1 WHERE node = 'b'");
+    assert_eq!(
+        last(&ask(&demo, &["preflight"])).as_deref(),
+        Some("Last time, these 3 steps took 4.5 s")
+    );
+    // The ledger of a stranger can say anything.
+    set("UPDATE runs SET started = 9223372036854775807, seconds = 1.8e19");
     let text = ask(&demo, &["preflight"]);
-    let expected = "Last time, these 3 steps took 13.5 s";
-    assert_eq!(last(&text).as_deref(), Some(expected), "{text}");
+    assert!(
+        last(&text).is_some_and(|line| line.contains("3 steps took")),
+        "{text}"
+    );
+    set("UPDATE runs SET started = 5000, seconds = 4.5");
 
     // A run that did not get to its end says nothing about the time, and neither does one
     // that never was.
