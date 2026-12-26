@@ -86,7 +86,8 @@ impl Board {
     pub fn raw(&self, start: &str, headers: &[(&str, &str)], body: &str) -> Reply {
         let mut stream = self.open(start, headers, body);
         let mut all = Vec::new();
-        stream.read_to_end(&mut all).expect("an answer");
+        let read = stream.read_to_end(&mut all);
+        read.unwrap_or_else(|error| panic!("{start}, {} bytes: {error}", body.len()));
         let end = all.windows(4).position(|four| four == b"\r\n\r\n");
         let end = end.unwrap_or_else(|| panic!("no answer: {}", String::from_utf8_lossy(&all)));
         let head = String::from_utf8_lossy(&all[..end]).to_ascii_lowercase();

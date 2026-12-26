@@ -194,10 +194,17 @@ fn nobody_gets_in_without_the_key_or_from_elsewhere() {
         assert_eq!(reply.status, 401, "{start}");
     }
 
-    let long = format!("{{\"step\":\"{}\"}}", "a".repeat(200_000));
+    // One byte too many, so that nothing is still on its way when the answer comes. Windows
+    // would throw the answer away.
+    let limit = 64 * 1024;
     let headers = [("Host", host), ("Cakrawala-Key", key)];
-    let reply = board.raw("POST /api/run", &headers, &long);
-    assert_eq!(reply.status, 413);
+    for (length, status) in [(limit, 404), (limit + 1, 413)] {
+        let around = "{\"step\":\"\"}".len();
+        let long = format!("{{\"step\":\"{}\"}}", "a".repeat(length - around));
+        assert_eq!(long.len(), length);
+        let reply = board.raw("POST /api/run", &headers, &long);
+        assert_eq!(reply.status, status, "{length} bytes");
+    }
 }
 
 /// Anybody can get the page, because there is nothing of the project in it, and the browser
