@@ -48,7 +48,9 @@ pub fn main() -> ExitCode {
         Request::RemoteVersion(address) => tell(0, remote_version(&address)),
         Request::Peek(wanted) => tell(0, peek::peek(&wanted).and_then(|start| as_json(&start))),
         Request::Weigh { steps, one_by_one } => {
-            crew::weigh(&steps, one_by_one, &|step, weighed| {
+            limit_memory();
+            let begin = |step| say(&Line::Started(step));
+            crew::weigh(&steps, one_by_one, &begin, &|step, weighed| {
                 tell(step, weighed.and_then(|weighed| as_json(&weighed)));
             })
         }
@@ -73,6 +75,19 @@ fn say(line: &Line) {
         line.push(b'\n');
         let mut output = io::stdout().lock();
         let _ = output.write_all(&line).and_then(|()| output.flush());
+    }
+}
+
+/// Queries are weighed before anybody allowed them, and DuckDB does not count everything
+/// that it needs. More than this is an error in it, and not the end of the memory for
+/// everybody. If the system does not know this limit, there is none.
+fn limit_memory() {
+    #[cfg(target_os = "linux")]
+    {
+        use nix::sys::resource::{Resource, setrlimit};
+        /// Usually it needs less than 1 GB.
+        const MOST: u64 = 4_000_000_000;
+        let _ = setrlimit(Resource::RLIMIT_DATA, MOST, MOST);
     }
 }
 

@@ -15,14 +15,12 @@ use crate::paid::{ByTime, Price, bytes};
 use crate::preflight::{self, Unknown};
 use crate::project::Project;
 use crate::run::{Counting, Counts, Engine, Failure, Job, Step, Worked};
-use crate::wallet::{Refused, RunId, Wallet};
+use crate::wallet::Refused;
 
 /// Stands between a paid run and its engine. A run without a wallet has none.
 pub(crate) struct Toll<'a> {
     pub project: &'a Project,
     pub engine: &'a dyn Engine,
-    pub wallet: &'a Wallet,
-    pub run: &'a RunId,
     /// The queries to weigh again, with what is known of their weight already.
     pub late: BTreeMap<String, f64>,
     /// The steps that run, with those inside them.
@@ -144,12 +142,9 @@ impl Toll<'_> {
             let Job { step, helps, .. } = &jobs[job];
             step.as_ref().or(helps.as_ref()).map_or("", String::as_str)
         };
-        let owes = |job: usize, more: f64| {
-            let is_known = !known[job].is_open;
-            match jobs[job].step {
-                Some(_) => self.extra.owes_more(name(job), more, is_known),
-                None => self.extra.owes_beside(name(job), more, is_known),
-            }
+        let owes = |job: usize, more: f64| match jobs[job].step {
+            Some(_) => self.extra.owes_more(name(job), more),
+            None => self.extra.owes_beside(name(job), more),
         };
         let open = known.iter().position(|one| one.is_open);
         let few = self
@@ -177,7 +172,7 @@ impl Toll<'_> {
             let now = preflight::work(worked.closing, per_gb);
             all.closing += now - *closing;
             *closing = now;
-            self.extra.closes(open.is_none(), before, all.closing());
+            self.extra.closes(before, all.closing());
             more
         };
         let _closed = Finally(|| {
@@ -268,7 +263,7 @@ impl Toll<'_> {
         let data = bytes((amount.weight() - known).max(0.0));
         self.extra.settle();
         if data > 0
-            && let Err(refused) = self.wallet.take_more(self.run, data)
+            && let Err(refused) = self.extra.pays_price(data)
         {
             if let Some(refused) = (self.end)(refused) {
                 taken.refused = Some((query.clone(), refused));
@@ -276,7 +271,6 @@ impl Toll<'_> {
             return Err(Failure::stopped());
         }
         taken.steps.extend(names);
-        self.extra.adds(data);
         taken.price.data = taken.price.data.saturating_add(data);
         taken.price.by_time.extend(by_time);
         Ok(())

@@ -193,6 +193,16 @@ pub fn size(bytes: f64) -> String {
     }
 }
 
+/// How much something needs: never less than it does, or whoever fills a wallet up to that is
+/// refused again.
+pub fn needed(bytes: u64) -> String {
+    let (unit, _) = unit_of(bytes as f64);
+    let count = bytes as f64 / unit;
+    // As many digits as `short` shows.
+    let places = if count < 9.95 { 10.0 } else { 1.0 };
+    size((count * places - 1e-9).ceil().max(0.0) / places * unit)
+}
+
 /// The unit to write so many bytes in.
 fn unit_of(bytes: f64) -> (f64, &'static str) {
     let (mut unit, mut name) = (1.0, "B");
@@ -576,6 +586,21 @@ mod tests {
         // An estimate can be larger than any disk.
         assert_eq!(size(4e19), "40 EB");
         assert_eq!(size(4e24), "4 million EB");
+    }
+
+    #[test]
+    fn what_is_needed_is_never_rounded_down() {
+        for (bytes, expected) in [
+            (0, "0 B"),
+            (999, "999 B"),
+            (1_035_000_000, "1.1 GB"),
+            (1_100_000_000, "1.1 GB"),
+            (9_910_000_000, "10 GB"),
+            (12_100_000, "13 MB"),
+            (999_100_000, "1 GB"),
+        ] {
+            assert_eq!(needed(bytes), expected);
+        }
     }
 
     #[test]

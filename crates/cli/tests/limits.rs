@@ -106,7 +106,7 @@ fn an_endless_query_and_an_endless_program_end_and_leave_nothing() {
 fn all_files_of_a_step_share_its_time() {
     let step = script(
         "case \"$1\" in *a) echo ok;; *) sleep 0.8; echo ok;; esac\n",
-        "if ($args[0] -notlike '*a') { Start-Sleep -Milliseconds 800 }\n'ok'\n",
+        "if ($args[0] -notlike '*a') { Start-Sleep -Milliseconds 1700 }\n'ok'\n",
     );
     let nodes = |time: &str| {
         format!(
@@ -119,7 +119,8 @@ fn all_files_of_a_step_share_its_time() {
     let files = ["s/a", "s/b", "s/c", "s/d", "s/e", "s/f", "s/g", "s/h"];
     let mut all: Vec<_> = files.iter().map(|file| (*file, *file)).collect();
     all.push(step.file);
-    // PowerShell alone can need a second to start.
+    // PowerShell alone can need a second to start. All files together need more than two
+    // runs have.
     let time = if cfg!(windows) { "5 s" } else { "2 s" };
     let demo = Demo::new(&nodes(time), &all);
     let ended = run(&demo);
@@ -812,12 +813,24 @@ fn a_file_with_two_names_counts_once() {
 #[cfg(unix)]
 #[test]
 fn a_closed_folder_counts_as_it_was_seen_last() {
+    // Only in the sandbox, `TMPDIR` is a folder of the step. Without one, it is that of the
+    // user, which does not count.
+    let has_sandbox = guard().has_sandbox().expect("known");
+    let temporary = has_sandbox.then_some(("$TMPDIR", "/home/d"));
+    for (place, name) in [("$1", "/out-output/d")].into_iter().chain(temporary) {
+        closes_a_folder(place, name);
+    }
+}
+
+/// `place` is where the step writes, and `name` the end of what the folder is called.
+#[cfg(unix)]
+fn closes_a_folder(place: &str, name: &str) {
     let over = "wrote more to disk than the limit of 10 MB";
     let unknown = "nobody can tell how much it writes to disk, because the folder `";
     for (code, expected) in [
-        // Seen, and then closed.
+        // Seen, and then closed. A result has to be open again at the end.
         (
-            "head -c 6000000 /dev/zero > d/x; sleep 1; chmod 000 d",
+            "mkdir d; head -c 6000000 /dev/zero > d/x; sleep 1; chmod 000 d; sleep 1; chmod 700 d",
             None,
         ),
         (
@@ -832,20 +845,21 @@ fn a_closed_folder_counts_as_it_was_seen_last() {
         ),
     ] {
         let demo = Demo::new(
-            "[nodes.x]\nrun = [\"bash\", \"step.sh\"]\ngives = \"txt\"\nlimits = { disk = \"10 MB\" }\n",
+            "[nodes.x]\nrun = [\"bash\", \"step.sh\", \"{output}\"]\ngives = \"folder\"\nlimits = { disk = \"10 MB\" }\n",
             &[(
                 "step.sh",
-                &format!("cd \"$TMPDIR\"\n{code}\nsleep 1\necho ok\n"),
+                &format!("cd \"{place}\"\n{code}\nsleep 1\necho ok > \"$1/ok\"\n"),
             )],
         );
         let ended = run(&demo);
         let code_of_run = i32::from(expected.is_some());
-        assert_eq!(ended.code, Some(code_of_run), "{code}: {}", ended.errors);
+        let about = format!("{place}: {code}: {}", ended.errors);
+        assert_eq!(ended.code, Some(code_of_run), "{about}");
         let message = expected.unwrap_or_default();
-        assert!(ended.errors.contains(message), "{code}: {}", ended.errors);
-        let names_it =
-            expected != Some(unknown) || ended.errors.contains("/home/d` cannot be read");
-        assert!(names_it, "{}", ended.errors);
+        assert!(ended.errors.contains(message), "{about}");
+        let named = format!("{name}` cannot be read");
+        let names_it = expected != Some(unknown) || ended.errors.contains(&named);
+        assert!(names_it, "{about}");
     }
 }
 

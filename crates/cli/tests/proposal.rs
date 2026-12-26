@@ -405,6 +405,31 @@ fn a_disk_where_every_file_can_be_started_says_nothing_about_that() {
     assert!(screen.contains("\n  nodes/a.sql\n  + SELECT"), "{screen}");
 }
 
+/// Like `agent`, for a branch in which the program `mail` gets other data. Without a sandbox,
+/// it could take that out of the project, so the user is asked before it runs.
+#[cfg(unix)]
+fn agent_with_mail(demo: &Demo, files: &[(&str, &str)]) -> Client {
+    if common::guard().has_sandbox().expect("known") {
+        return agent(demo, files);
+    }
+    let mut client = Client::start(demo, NEWEST);
+    client.done("start_branch", json!({"name": "faster"}));
+    for (path, text) in files {
+        write(&mut client, path, text);
+    }
+    let run = json!({"branch": "faster", "wait": 60});
+    let refused = client.refused("run", run.clone());
+    assert_eq!(refused["refused"], "needs the user", "{refused}");
+    let why = "mail is a program that is connected in another way";
+    mentions(&refused["why"], why);
+    let mut allow = command(demo, &["approve", "--branch", "faster"], false);
+    let (code, screen, asked) = common::answering(&mut allow, &[("[y/N]", "y\n")]);
+    assert_eq!((code, asked), (Some(0), 1), "{screen}");
+    let run = client.done("run", run);
+    assert_eq!(run["state"], "done", "{run}");
+    client
+}
+
 /// `by_zone` and `dearest` change, and `mail` is a text about the first one.
 #[cfg(unix)]
 fn with_mail(demo: &Demo) -> Client {
@@ -416,7 +441,7 @@ fn with_mail(demo: &Demo) -> Client {
     let ended = cakrawala(demo, &["run"], "", false);
     assert_eq!(ended.code, Some(0), "{}", ended.errors);
     let files = [("nodes/by_zone.sql", OTHER), ("nodes/dearest.sql", TOP)];
-    agent(demo, &files)
+    agent_with_mail(demo, &files)
 }
 
 /// The agent gets no line of it, because each one can have values.
@@ -451,7 +476,7 @@ fn spaces_at_the_end_of_a_line_are_said() {
     common::approve(&demo);
     let ended = cakrawala(&demo, &["run"], "", false);
     assert_eq!(ended.code, Some(0), "{}", ended.errors);
-    let mut client = agent(
+    let mut client = agent_with_mail(
         &demo,
         &[(
             "nodes/dearest.sql",
@@ -1427,7 +1452,7 @@ fn a_proposal_that_was_taken_only_in_part_is_said() {
     };
     // As the system writes it: with `\` on Windows.
     let before: PathBuf = [".cakrawala", "before", "faster-2"].iter().collect();
-    let before = demo.folder.path().join(before);
+    let before = demo.place().join(before);
     for (state, changed, open, more) in [
         (
             (OTHER, DEAREST, false),
@@ -1493,7 +1518,7 @@ fn a_change_that_the_user_undoes_was_not_taken() {
 
 /// Such as `Taking faster did not get to its end: a changed, but not b.`
 fn warning(demo: &Demo, name: &str, changed: &str, open: &str) -> String {
-    let before = demo.folder.path().join(".cakrawala");
+    let before = demo.place().join(".cakrawala");
     let before = before.join("before").join(format!("{name}-2"));
     format!(
         "! Taking {name} did not get to its end: {changed} changed, but not {open}.\n  \
@@ -2273,33 +2298,15 @@ mod in_a_terminal {
 
     #[test]
     fn a_file_that_changed_while_the_question_was_open_stays() {
-        use std::time::Duration;
         let demo = demo();
         let mut client = agent(&demo, &[("nodes/by_zone.sql", OTHER)]);
         propose(&mut client);
-        let file = demo.folder.path().join("nodes/by_zone.sql");
         let mine = "SELECT zone FROM long_trips\n";
-        let changing = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_secs(2));
-            fs::write(file, mine).expect("write");
-        });
-        // The shell answers late, so that the file changes between question and answer.
-        let program = command(&demo, &["proposal", "faster"], false);
-        let mut shell = std::process::Command::new("bash");
-        shell
-            .arg("-c")
-            .arg("(sleep 4; echo y) | script -qec \"$0 proposal faster\" /dev/null >&2");
-        shell
-            .arg(program.get_program())
-            .current_dir(demo.folder.path());
-        for (name, value) in program.get_envs() {
-            match value {
-                Some(value) => shell.env(name, value),
-                None => shell.env_remove(name),
-            };
-        }
-        let (_, screen, _) = answering(&mut shell, &[]);
-        changing.join().expect("changed");
+        let mut command = command(&demo, &["proposal", "faster"], false);
+        let yes = [("Take it? [y/N]", "y\n")];
+        let mut change = |_| demo.write("nodes/by_zone.sql", mine);
+        let (_, screen, asked) = common::answering_with(&mut command, &yes, &mut change);
+        assert_eq!(asked, 1, "{screen}");
         assert!(screen.contains("nothing was changed"), "{screen}");
         assert_eq!(in_project(&demo, "nodes/by_zone.sql"), mine);
     }

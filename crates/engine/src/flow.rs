@@ -303,6 +303,7 @@ pub fn run(
     let gate = plan.late.as_ref().map(|(from, late)| Gate {
         engine: context.engine,
         late,
+        repeats: plan.project.repeats(),
         from: *from,
     });
     let context = &Context {

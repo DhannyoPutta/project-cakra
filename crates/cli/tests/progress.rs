@@ -1,5 +1,6 @@
 //! What is known about a step while it runs, and how that looks in a terminal.
 
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use cakrawala_engine::flow::{self, Event, Plan};
@@ -14,6 +15,14 @@ use cakrawala_engine::run::Context;
 mod common;
 
 use common::{Demo, KEEP_GOING, Script, approved, cakrawala, duck, guard, lines, script};
+
+/// Reading this takes longer than nothing is shown, also when all of it is in memory. It takes no
+/// room on the disk. The Macs of GitHub read only about 55 MB of it in a second.
+const LARGE: u64 = if cfg!(target_os = "macos") {
+    2_000_000_000
+} else {
+    4_000_000_000
+};
 
 /// Runs the project and returns what was said about the step `x`.
 fn heard(demo: &Demo) -> Vec<Progress> {
@@ -253,8 +262,12 @@ fn a_terminal_gets_dots_a_bar_and_the_last_line() {
     );
     let screen = terminal(&step);
     let plain = console::strip_ansi_codes(&screen);
-    // The dots turn.
-    assert!(plain.contains("⠋ x  running") && plain.contains("⠙ x  running"));
+    // The dots turn. A busy computer can miss any of them, except the first one.
+    let before = plain
+        .split(" x  running")
+        .filter_map(|text| text.chars().last());
+    let dots: BTreeSet<char> = before.filter(|dot| "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏".contains(*dot)).collect();
+    assert!(dots.contains(&'⠋') && dots.len() > 2, "{dots:?}: {plain}");
     assert!(plain.contains("  4 of 6 "), "{plain}");
     assert!(plain.contains(" per second, "), "{plain}");
     assert!(plain.contains("very busy\\u{1b}]0;title\\u{7}"), "{plain}");
@@ -275,12 +288,13 @@ fn a_terminal_shows_how_far_reading_the_data_is() {
         &[("data/small", "")],
     );
     let file = std::fs::File::create(demo.folder.path().join("data/big.csv")).expect("create");
-    file.set_len(2_000_000_000).expect("grow");
+    file.set_len(LARGE).expect("grow");
     drop(file);
     let screen = terminal(&demo);
     let plain = console::strip_ansi_codes(&screen);
     assert!(plain.contains(" reading big.csv  "), "{plain}");
-    assert!(plain.contains(" of 2 GB "), "{plain}");
+    let all = format!(" of {} GB ", LARGE / 1_000_000_000);
+    assert!(plain.contains(&all), "{plain}");
     // The line is gone, and the title is there again.
     assert!(screen.contains("\r\u{1b}[K\u{1b}[2Ademo"), "{plain}");
 }
@@ -299,8 +313,8 @@ fn other_commands_show_how_far_reading_is_too() {
         .open(demo.folder.path().join("big.csv"))
         .expect("open");
     for (extra, word) in ["status", "preflight", "clear"].into_iter().enumerate() {
-        // Otherwise it is known already.
-        file.set_len(2_000_000_000 + extra as u64).expect("grow");
+        // Another size, or it is known already.
+        file.set_len(LARGE + extra as u64).expect("grow");
         let screen = terminal_for(&demo, word);
         let shown = console::strip_ansi_codes(&screen);
         assert!(shown.contains(" reading big.csv  "), "{word}: {shown}");
@@ -321,7 +335,7 @@ fn names_with_several_lines_stay_in_one() {
     let text = std::fs::read_to_string(&path).expect("read");
     std::fs::write(&path, text.replace("\"demo\"", "\"de\\nmo\"")).expect("write");
     let file = std::fs::File::create(demo.folder.path().join("a\nb.csv")).expect("create");
-    file.set_len(2_000_000_000).expect("grow");
+    file.set_len(LARGE).expect("grow");
     drop(file);
     let screen = terminal(&demo);
     let plain = console::strip_ansi_codes(&screen);

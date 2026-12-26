@@ -262,8 +262,6 @@ impl<'a> Payer<'a> {
         let toll = Toll {
             project: context.project,
             engine: context.engine,
-            wallet: self.wallet,
-            run: &id,
             late: bill.late.clone(),
             runs: &bill.runs,
             end: &end,
@@ -320,7 +318,7 @@ impl<'a> Payer<'a> {
         let Taken { price, refused, .. } = taken.unwrap_or_else(PoisonError::into_inner);
         let beyond = extra.taken.into_inner();
         let beyond = beyond.unwrap_or_else(PoisonError::into_inner);
-        let settled = beyond.settled();
+        let held = beyond.held().data;
         let Beyond {
             steps,
             beside,
@@ -341,15 +339,13 @@ impl<'a> Payer<'a> {
         let used = bill.used(context.data, &started, &report, (&steps, &beside));
         let used = used.saturating_add(price.data);
         let wallet = self.wallet;
-        let noted = wallet.finish_and_release(&id, outcome, &message, Some(used), settled);
+        let noted = wallet.finish_and_release(&id, outcome, &message, Some(used), held);
         let (used, not_noted) = match noted {
             Ok(used) => (used, None),
             // The end did not take anything any more.
             Err(refused) => {
                 let taken = bill.price.data.saturating_add(price.data);
-                let taken = taken
-                    .saturating_add(on_the_way)
-                    .saturating_add(settled.held.data);
+                let taken = taken.saturating_add(on_the_way).saturating_add(held);
                 (taken, Some(refused))
             }
         };

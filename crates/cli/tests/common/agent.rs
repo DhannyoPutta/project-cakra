@@ -6,7 +6,7 @@ use std::process::{Child, ChildStdin, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant, SystemTime};
 
-use cakrawala_engine::wallet::{Limits, Wallet, Work};
+use cakrawala_engine::wallet::{Limits, Wallet};
 
 use serde_json::{Value, json};
 
@@ -191,6 +191,24 @@ pub fn text(value: &Value) -> &str {
     value.as_str().unwrap_or_else(|| panic!("{value}"))
 }
 
+/// About how many bytes, such as `23.2 MB`.
+pub fn bytes(shown: &Value) -> f64 {
+    let (number, unit) = text(shown).split_once(' ').expect("a unit");
+    let unit = ["B", "kB", "MB", "GB", "TB"]
+        .iter()
+        .position(|known| *known == unit);
+    let number: f64 = number.parse().expect("a number");
+    number * 1000_f64.powi(unit.expect("a unit") as i32)
+}
+
+/// A run pays the price that `preflight` said. On a busy computer its queries take longer, and
+/// they pay for that too.
+pub fn costs_what_it_said(run: &Value, weighed: &Value) {
+    let (paid, said) = (bytes(&run["price"]), bytes(&weighed["price"]));
+    assert!(said > 0.0, "{weighed}");
+    assert!((said..5.0 * said).contains(&paid), "{said}: {run}");
+}
+
 pub fn mentions(value: &Value, words: &str) {
     assert!(value.to_string().contains(words), "{words}: {value}");
 }
@@ -262,17 +280,8 @@ pub fn is_free_soon(demo: &Demo) {
     }
 }
 
-/// The same, but exactly `left` is left in it, and it was so large that what queries do beyond
-/// their price does not count: a tenth of it is given for that. Small tables weigh less than
-/// the work to begin with them.
+/// The same, but exactly `left` is left in it.
 pub fn leave(demo: &Demo, left: u64, time: Duration) {
-    const OTHERS: u64 = 1_000_000_000_000;
     let used = wallet(demo).state().map_or(0, |state| state.data_used);
-    fill(demo, used + OTHERS + left, time);
-    let work = Work {
-        branch: "",
-        steps: "other",
-        on_sample: false,
-    };
-    wallet(demo).take(&work, OTHERS).expect("enough");
+    fill(demo, used + left, time);
 }

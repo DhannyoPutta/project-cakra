@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 #[cfg(unix)]
 use cakrawala_engine::branch::Branch;
 use cakrawala_engine::wallet::PastRun;
-use common::agent::{BEFORE, Client, FAST, NEWEST, fill, mentions, step, taxi, text, wallet};
+use common::agent::{
+    BEFORE, Client, FAST, NEWEST, costs_what_it_said, fill, mentions, step, taxi, text, wallet,
+};
 use common::{Demo, FREE, approve, assert_no_process, read, script};
 #[cfg(unix)]
 use common::{agent::is_free_soon, endless as endless_program};
@@ -66,13 +68,13 @@ fn session(version: &'static str) {
     write(&mut client, "a", "nodes/by_zone.sql", FAST);
     let early = client.refused("read_rows", json!({"branch": "a", "step": "by_zone"}));
     mentions(&early, "no result yet");
-    let price = client.done("preflight", json!({"branch": "a"}))["price"].clone();
+    let weighed = client.done("preflight", json!({"branch": "a"}));
 
     let run = client.done("run", json!({"branch": "a"}));
     assert_eq!(run["run"], "r1");
     assert_eq!(run["branch"], "a");
     assert_eq!(run["state"], "done");
-    assert_eq!(run["price"], price);
+    costs_what_it_said(&run, &weighed);
     assert_eq!(step(&run, "by_zone")["state"], "done");
     assert!(text(&run["left"]).contains("min"), "{run}");
     let paid = paid_runs(&demo);

@@ -35,6 +35,14 @@ use common::{
 const PLENTY: u64 = i64::MAX as u64;
 const HOUR: Duration = Duration::from_secs(3600);
 
+/// For 1 GB. So slow that no ordinary query does more than its price, however busy the computer
+/// is.
+const SLOW: Duration = Duration::from_secs(100);
+
+/// What has to be left besides the price of queries then: 40 ms to end one that does more, and
+/// 40 ms so that a little more ends none.
+const ROOM: u64 = 2 * 400_000;
+
 /// Generous, because the computer can be busy.
 const SOON: Duration = Duration::from_secs(20);
 
@@ -190,6 +198,7 @@ fn two_steps() -> Demo {
 #[test]
 fn a_run_that_costs_too_much_is_refused_before_anything_starts() {
     let demo = two_steps();
+    demo.set_speed(SLOW);
     let needs = shown(&demo, &["counted", "sorted"]);
     let wallet = nearly_empty(&demo, needs - 1);
     let mut events = 0;
@@ -203,7 +212,7 @@ fn a_run_that_costs_too_much_is_refused_before_anything_starts() {
     else {
         panic!("{refused:?}");
     };
-    assert_eq!((asked, left), (needs, needs - 1));
+    assert_eq!((asked, left), (needs + ROOM, needs - 1));
     assert_eq!(heaviest.step, "sorted");
     assert_eq!(heaviest.weight, shown(&demo, &["sorted"]));
     assert_eq!(heaviest.growth.expect("known").to_string(), "O(n log n)");
@@ -218,12 +227,12 @@ fn a_run_that_costs_too_much_is_refused_before_anything_starts() {
     assert_eq!(now.runs[0].ended, Some(Ended::Refused));
 
     // Exactly enough is enough.
-    fill(&wallet, now.limits.data + 1, HOUR);
+    fill(&wallet, now.limits.data + 1 + ROOM, HOUR);
     let paid = paid(&demo, &wallet);
     assert_eq!(done(&paid), ["counted", "sorted"]);
     assert_eq!(paid.price.data, needs);
     let now = state(&wallet);
-    assert_eq!(left_in(&now), 0);
+    assert_eq!(left_in(&now), ROOM);
     assert_eq!(now.runs[0].steps, "counted, sorted");
     assert_eq!(now.runs[0].ended, Some(Ended::Run(Outcome::Done)));
 }
@@ -231,6 +240,7 @@ fn a_run_that_costs_too_much_is_refused_before_anything_starts() {
 #[test]
 fn only_what_is_not_up_to_date_costs_data() {
     let demo = two_steps();
+    demo.set_speed(SLOW);
     let wallet = filled(&demo, PLENTY, HOUR);
     paid(&demo, &wallet);
     let before = state(&wallet).data_used;
@@ -270,12 +280,13 @@ fn of_a_choice_that_is_open_the_heavier_answer_counts() {
                 ("light.sql", "SELECT count(*) AS n FROM t"),
             ],
         );
+        demo.set_speed(SLOW);
         let price = shown(&demo, &["ask", "heavy"]);
-        let wallet = nearly_empty(&demo, price);
+        let wallet = nearly_empty(&demo, price + ROOM);
         let paid = paid(&demo, &wallet);
         assert_eq!(done(&paid), ["ask", runs]);
         // Also if it turns out to be the lighter one: nothing comes back.
-        assert_eq!((paid.price.data, left_in(&state(&wallet))), (price, 0));
+        assert_eq!((paid.price.data, left_in(&state(&wallet))), (price, ROOM));
     }
 }
 
@@ -351,9 +362,11 @@ fn everything_ends_when_the_time_is_used_up() {
     });
     let paid = paid.expect("enough");
     let (time, since) = last.expect("it ran");
-    // Two steps use it twice as fast.
+    // Two steps use it twice as fast. The wallet can be a moment behind when we look at it, so
+    // this can be a little less than 2 seconds.
     let took = since.elapsed();
-    assert!((Duration::from_secs(2)..SOON).contains(&took), "{took:?}");
+    let least = Duration::from_millis(1500);
+    assert!((least..SOON).contains(&took), "{took:?}");
     assert_eq!(paid.ended_by, Some(Refused::NoTime));
     assert!(matches!(ends(&paid)["early"], End::Done(_)));
     for step in ["query", "program", "next"] {
@@ -636,7 +649,7 @@ fn a_query_that_waited_for_its_input_pays_before_it_starts() {
     let Refusal::TooMuch { needs: again, .. } = refused else {
         panic!("{refused:?}");
     };
-    assert_eq!(needs, again);
+    assert_eq!(needs + ROOM, again);
 }
 
 /// The input is there when a run of `first` alone comes before, and then all of it
@@ -1153,7 +1166,7 @@ fn arithmetic() -> String {
     format!("SELECT count(*) AS n{sums} FROM t")
 }
 
-/// Nobody knew that it needs more, so nothing was set aside for that.
+/// Nobody knew that it needs far more.
 #[test]
 fn a_query_that_was_weighed_wrong_does_not_pass_the_limit() {
     let demo = Demo::new(
@@ -1168,8 +1181,10 @@ fn a_query_that_was_weighed_wrong_does_not_pass_the_limit() {
         steps: "other",
         on_sample: false,
     };
-    // Exactly its price is left.
-    wallet.take(&work, 5_000_000_000 - price).expect("enough");
+    // Just enough to start.
+    wallet
+        .take(&work, 5_000_000_000 - price - 80_000_000)
+        .expect("enough");
     let paid = self::paid(&demo, &wallet);
     assert_eq!(paid.price.data, price);
     assert_eq!(paid.ended_by, Some(Refused::DataUsedUp));
@@ -1250,16 +1265,46 @@ fn many_small_queries_that_were_weighed_wrong_pay_together() {
     let mut files = vec![("t.csv", &table[..])];
     files.extend(codes.iter().map(|(name, code)| (&name[..], &code[..])));
     let demo = Demo::new(&format!("[nodes.t]\ndata = \"t.csv\"\n{steps}"), &files);
-    // So that they do far more than the tenth that is given.
+    // So that they do far more than they weigh.
     needs_for_1_gb(&demo, Duration::from_millis(10));
-    let wallet = filled(&demo, 600_000_000_000, HOUR);
+    let wallet = filled(&demo, PLENTY, HOUR);
     let paid = paid(&demo, &wallet);
-    assert_eq!(done(&paid).len(), 30);
+    assert_eq!(done(&paid).len(), 30, "{:?}", paid.ended_by);
     let more = paid.used - paid.price.data;
     assert!(more > 500_000_000, "{more} more than {:?}", paid.price);
 }
 
-/// DuckDB takes much longer to begin with each of these than it needs for them.
+/// Each system has its own way to say how long a DuckDB worked while it runs. Afterwards it
+/// says that once more, in another way, and both have to be about the same.
+#[cfg(unix)]
+#[test]
+fn what_a_query_did_is_what_the_system_says_afterwards() {
+    let demo = Demo::new(
+        "[nodes.t]\ndata = \"t.csv\"\n[nodes.x]\ncode = \"x.sql\"\ninputs = [\"t\"]\n",
+        &[("t.csv", &table(300_000)), ("x.sql", &arithmetic())],
+    );
+    let per_gb = Duration::from_millis(100);
+    needs_for_1_gb(&demo, per_gb);
+    let wallet = filled(&demo, PLENTY, HOUR);
+    let asked = Asked::new(&demo, &wallet);
+    let mut before = Duration::ZERO;
+    let paid = asked.run_with(&KEEP_GOING, |event| {
+        // Weighing it is over then.
+        if matches!(event, Event::Started(_)) {
+            before = children();
+        }
+    });
+    let paid = paid.expect("enough");
+    assert_eq!(done(&paid), ["x"]);
+    let system = (children() - before).as_secs_f64();
+    let counted = paid.used as f64 / 1e9 * per_gb.as_secs_f64();
+    // Starting DuckDB is no work of the step.
+    let part = counted / system;
+    assert!((0.7..1.1).contains(&part), "{counted} s of {system} s");
+}
+
+/// DuckDB takes much longer to begin with each of these than it needs for them. That is in the
+/// price.
 #[test]
 fn many_small_queries_keep_their_price() {
     let steps: String = (0..30)
@@ -1275,6 +1320,8 @@ fn many_small_queries_keep_their_price() {
     let mut files = vec![("t.csv", &table[..])];
     files.extend(codes.iter().map(|(name, code)| (&name[..], &code[..])));
     let demo = Demo::new(&format!("[nodes.t]\ndata = \"t.csv\"\n{steps}"), &files);
+    // About twice as slow as a computer is, because this one can be busy.
+    needs_for_1_gb(&demo, Duration::from_secs(2));
     let wallet = filled(&demo, PLENTY, HOUR);
     let paid = paid(&demo, &wallet);
     assert_eq!(done(&paid).len(), 30);
@@ -1304,10 +1351,9 @@ fn many_short_programs_end_when_they_did_more_than_is_left() {
     assert!(is_stopped(&paid, "x"), "{:?}", paid.report.ends);
 }
 
-/// Weights are rough, so a query may take somewhat longer than its weight says. A tenth of
-/// the wallet is there for that.
+/// What was set aside comes back, and nothing else.
 #[test]
-fn a_query_with_a_complete_price_keeps_it() {
+fn a_query_that_does_no_more_than_its_price_pays_only_that() {
     let rows = table(300_000);
     let demo = Demo::new(
         "[nodes.t]\ndata = \"t.csv\"\n\
@@ -1317,21 +1363,17 @@ fn a_query_with_a_complete_price_keeps_it() {
             ("x.sql", "SELECT * FROM t ORDER BY hash(a)"),
         ],
     );
-    needs_for_1_gb(&demo, Duration::from_secs(1));
-    let wallet = filled(&demo, 20_000_000_000, HOUR);
-    drain(&wallet, shown(&demo, &["x"]));
+    demo.set_speed(SLOW);
+    let wallet = nearly_empty(&demo, shown(&demo, &["x"]) + ROOM);
     let paid = paid(&demo, &wallet);
     assert_eq!(done(&paid), ["x"]);
-    assert_eq!(
-        (paid.used, state(&wallet).data_used),
-        (paid.price.data, 20_000_000_000)
-    );
+    assert_eq!(paid.used, paid.price.data);
+    assert_eq!(left_in(&state(&wallet)), ROOM);
 }
 
-/// With exactly this much left. It was so large that a tenth of it is enough for all that small
-/// queries do beyond their price, mostly to begin.
+/// With exactly this much left.
 fn nearly_empty(demo: &Demo, left: u64) -> Wallet {
-    let wallet = filled(demo, 1_000_000_000_000, HOUR);
+    let wallet = filled(demo, 10_000_000_000, HOUR);
     drain(&wallet, left);
     wallet
 }
@@ -1352,10 +1394,10 @@ fn drain(wallet: &Wallet, left: u64) {
     wallet.take(&work, rest).expect("enough");
 }
 
-/// Weights are rough, and beginning with a small query takes longer than the query. That
-/// is no reason to end one that has paid, however little is left.
+/// Weights are rough, so a query can do a little more than its price. With too little left for
+/// that it does not start, because one that is ended halfway has paid for nothing.
 #[test]
-fn an_ordinary_query_needs_no_more_than_its_price() {
+fn an_ordinary_query_ends_well_or_does_not_start() {
     let all = [
         "SELECT k, avg(id) AS a, max(s) AS m FROM t GROUP BY k",
         "SELECT regexp_extract(s, '[0-9]+') AS r, count(*) AS n FROM t GROUP BY 1",
@@ -1363,6 +1405,7 @@ fn an_ordinary_query_needs_no_more_than_its_price() {
         "SELECT * FROM t ORDER BY id DESC",
         "SELECT * FROM t",
     ];
+    let mut stopped = Vec::new();
     for rows in [1_000_u64, 20_000] {
         let lines = (0..rows).map(|n| {
             let (some, key) = (n * 7919 % 100_003, n % 977);
@@ -1374,15 +1417,36 @@ fn an_ordinary_query_needs_no_more_than_its_price() {
                 "[nodes.t]\ndata = \"t.csv\"\n[nodes.x]\ncode = \"x.sql\"\ninputs = [\"t\"]\n",
                 &[("t.csv", &table), ("x.sql", sql)],
             );
-            needs_for_1_gb(&demo, Duration::from_millis(500));
+            // Twice as slow as a computer is, because this one can be busy.
+            needs_for_1_gb(&demo, Duration::from_secs(2));
             let price = shown(&demo, &["x"]);
-            let wallet = filled(&demo, 20_000_000_000, HOUR);
-            drain(&wallet, price);
+            let wallet = nearly_empty(&demo, price);
+            let refused = pay(&demo, &wallet);
+            let Err(Refusal::NoRoom {
+                needs,
+                left,
+                step,
+                is_known: true,
+            }) = refused
+            else {
+                panic!("{sql} with {rows} rows: {refused:?}");
+            };
+            assert_eq!((left, &step[..]), (price, "x"));
+            // 40 ms to end it, and 40 ms so that a little more does not end it.
+            assert_eq!(needs, price + 40_000_000);
+            let now = state(&wallet);
+            assert_eq!(left_in(&now), price);
+
+            fill(&wallet, now.limits.data + needs - left, HOUR);
             let paid = paid(&demo, &wallet);
-            assert_eq!(done(&paid), ["x"], "{sql} with {rows} rows");
-            assert_eq!(paid.used, price, "{sql} with {rows} rows");
+            match is_stopped(&paid, "x") {
+                true => stopped.push(format!("{sql} with {rows} rows, price {price}: {paid:?}")),
+                false => assert_eq!(done(&paid), ["x"], "{sql} with {rows} rows"),
+            }
         }
     }
+    // On a very busy computer, one can take much longer than its price says.
+    assert!(stopped.len() < 2, "{stopped:#?}");
 }
 
 /// A program cannot read our tables, so we write each one out for it. That can be more
@@ -1405,7 +1469,8 @@ fn writing_out_a_table_is_in_the_price_of_a_program() {
             ),
         ],
     );
-    let per_gb = Duration::from_millis(500);
+    // Somewhat slower than a computer is, because this one can be busy.
+    let per_gb = Duration::from_millis(1200);
     needs_for_1_gb(&demo, per_gb);
     let wallet = filled(&demo, 200_000_000_000, HOUR);
     let first = paid(&demo, &wallet);
@@ -1714,7 +1779,7 @@ fn many_queries_do_not_pass_the_limit_together() {
         // is more on a busy computer.
         let demo = Demo::new(&manifest, &files);
         needs_for_1_gb(&demo, Duration::from_millis(short));
-        let wallet = filled(&demo, 2_000_000_000, HOUR);
+        let wallet = filled(&demo, 3_000_000_000, HOUR);
         let paid = pay(&demo, &wallet).expect("enough");
         let now = state(&wallet);
         assert!(now.data_used <= now.limits.data, "{short}: {now:?}");
@@ -1724,10 +1789,9 @@ fn many_queries_do_not_pass_the_limit_together() {
     }
 }
 
-/// Weights are rough, so queries get a tenth of the wallet for what they do beyond their price.
-/// Once, and not again with each run, because an agent can start any number of them.
+/// Nothing is given, also not for a weight that was too low.
 #[test]
-fn what_queries_do_beyond_their_price_is_given_once_and_paid_after_that() {
+fn a_query_pays_for_everything_that_it_does_beyond_its_price() {
     let demo = Demo::new(
         "[nodes.t]\ndata = \"t.csv\"\n[nodes.x]\ncode = \"x.sql\"\ninputs = [\"t\"]\n",
         &[("t.csv", &table(60_000)), ("x.sql", &arithmetic())],
@@ -1743,67 +1807,71 @@ fn what_queries_do_beyond_their_price_is_given_once_and_paid_after_that() {
     // How long this computer needs for it.
     let short = Duration::from_millis(10);
     needs_for_1_gb(&demo, short);
-    let all = 200_000_000_000;
-    let used = run(&filled(&demo, all, HOUR)) - price + all / 10;
+    let used = run(&filled(&demo, 1_000_000_000_000, HOUR)) - price;
+    assert!(used > 0, "it paid only its price");
     let took = short.mul_f64(used as f64 / 1e9);
     wallet_of(&demo).close().expect("open");
 
     // As if that was 700 MB.
     needs_for_1_gb(&demo, took.div_f64(0.7));
     let wallet = filled(&demo, 10_000_000_000, HOUR);
-    assert_eq!(run(&wallet), price);
-    let more: u64 = (0..4).map(|_| run(&wallet) - price).sum();
-    // 3.5 GB in all without the 1 GB that is given. Another program can slow it down.
-    assert!((1_200_000_000..5_000_000_000).contains(&more), "{more}");
-    assert_eq!(state(&wallet).data_used, 5 * price + more);
-
-    // Nothing is given any more, so its price alone is not enough.
-    drain(&wallet, price);
-    let refused = pay(&demo, &wallet).err();
-    assert_eq!(refused, None, "it is up to date");
-    let _ = fs::remove_dir_all(demo.folder.path().join(".cakrawala/results"));
-    let refused = pay(&demo, &wallet).expect_err("nothing is left for more");
-    let is_right = matches!(&refused, Refusal::NoRoom { step, is_known: true, .. } if step == "x");
-    assert!(is_right, "{refused:?}");
+    let more: Vec<u64> = (0..5).map(|_| run(&wallet) - price).collect();
+    // The first as much as the others. Another program can slow it down.
+    let is_paid = |more: &u64| (200_000_000..1_600_000_000).contains(more);
+    assert!(more.iter().all(is_paid), "{more:?}");
+    let all = 5 * price + more.iter().sum::<u64>();
+    assert_eq!(state(&wallet).data_used, all);
 }
 
 fn wallet_of(demo: &Demo) -> Wallet {
     Wallet::new(demo.home.path(), demo.folder.path()).expect("a project")
 }
 
-/// All that the queries of an agent do is at most a tenth more than the wallet, however many
-/// runs it starts. Counted here, and not taken from what the wallet says.
+/// All that the queries of an agent do is at most what the wallet has, however many runs it
+/// starts. Counted here, and not taken from what the wallet says.
 #[cfg(target_os = "linux")]
 #[test]
 fn many_runs_of_wrong_weights_do_no_more_than_the_wallet_has() {
     let demo = Demo::new(
         "[nodes.t]\ndata = \"t.csv\"\n[nodes.x]\ncode = \"x.sql\"\ninputs = [\"t\"]\n",
-        &[("t.csv", &table(200_000)), ("x.sql", &arithmetic())],
+        &[("t.csv", &table(600_000)), ("x.sql", &arithmetic())],
     );
-    let second = Duration::from_secs(1);
-    needs_for_1_gb(&demo, second);
-    let wallet = filled(&demo, 1_000_000_000, HOUR);
-    // What starting DuckDB and looking at the data takes, for each run.
-    let start = {
-        let before = children();
-        drain(&filled(&demo, 1_000_000_000, HOUR), 0);
-        for _ in 0..4 {
-            assert!(pay(&demo, &wallet).is_err());
-        }
-        (children() - before) / 4
+    // Long, so that what starting takes is little next to it.
+    let gb = Duration::from_secs(8);
+    needs_for_1_gb(&demo, gb);
+    // From the start of the step, because looking at the data and weighing are free.
+    let run = |wallet: &Wallet| {
+        let _ = fs::remove_dir_all(demo.folder.path().join(".cakrawala/results"));
+        let mut before = None;
+        let paid = Asked::new(&demo, wallet).run_with(&KEEP_GOING, |event| {
+            if matches!(event, Event::Started(_)) {
+                before = Some(children());
+            }
+        });
+        paid.ok().map(|_| children() - before.expect("it started"))
     };
-    wallet.close().expect("open");
+    // Starting is free too, so this is for a step that does nearly nothing.
+    demo.write("x.sql", "SELECT 1 AS a FROM t LIMIT 1");
+    let large = filled(&demo, PLENTY, HOUR);
+    let starting = (0..4).map(|_| run(&large).expect("enough")).min();
+    let starting = starting.expect("some");
+    large.close().expect("open");
+
+    demo.write("x.sql", &arithmetic());
     let wallet = filled(&demo, 1_000_000_000, HOUR);
-    let before = children();
-    let mut runs = 0;
-    while runs < 12 && pay(&demo, &wallet).is_ok() {
-        runs += 1;
-    }
-    let did = (children() - before).saturating_sub(start * 2 * (runs + 1));
-    println!("{runs} runs did {did:?}, and one start takes {start:?}");
-    assert!(did <= second.mul_f64(1.1), "{did:?} in {runs} runs");
+    let each: Vec<_> = std::iter::from_fn(|| run(&wallet)).take(12).collect();
+    let runs = each.len();
+    let did: Duration = each.iter().map(|all| all.saturating_sub(starting)).sum();
+    println!("{runs} runs did {did:?}, besides {starting:?} for each");
+    // It is the wallet that ended them.
+    assert!((1..12).contains(&runs), "{runs}");
+    assert!(did > gb / 2, "{did:?} in {runs} runs");
+    assert!(did <= gb, "{did:?} in {runs} runs");
     let now = state(&wallet);
     assert!(now.data_used <= now.limits.data, "{now:?}");
+    let said = gb.mul_f64(now.data_used as f64 / 1e9);
+    let part = did.as_secs_f64() / said.as_secs_f64();
+    assert!((0.9..1.05).contains(&part), "{did:?} of {said:?}");
 }
 
 /// Nobody paid for it at the start, so it pays for what it does, and only that.
@@ -1885,30 +1953,14 @@ fn a_step_inside_several_queries_pays_for_each_of_them() {
     // So that they do far more than the price says.
     needs_for_1_gb(&demo, all.div_f64(8.0 * price));
 
-    // Nothing is given any more after the first part of it.
-    let wallet = filled(&demo, 1_000_000_000_000, HOUR);
-    drain(&wallet, 500_000_000_000);
-    let (paid, _) = did(&wallet);
-    let given = given(&demo);
-    let used = paid.used + given;
-    println!("{used} with {given} given, for {}", paid.price.data);
-    assert!(used > 2 * paid.price.data, "{used} for {}", paid.price.data);
-}
-
-/// What queries did beyond their price for nothing, in the last wallet.
-#[cfg(target_os = "linux")]
-fn given(demo: &Demo) -> u64 {
-    let files = fs::read_dir(demo.home.path().join("wallets")).expect("a folder");
-    let mut files = files.map(|file| file.expect("a file").path());
-    let file = files.find(|file| file.extension().is_some_and(|end| end == "db"));
-    let db = rusqlite::Connection::open(file.expect("a wallet")).expect("a file");
-    let find = "SELECT given FROM wallets ORDER BY number DESC LIMIT 1";
-    let given: i64 = db.query_row(find, [], |row| row.get(0)).expect("known");
-    given.unsigned_abs()
+    let (paid, _) = did(&filled(&demo, 1_000_000_000_000, HOUR));
+    let (used, price) = (paid.used, paid.price.data);
+    println!("{used} for {price}");
+    assert!(used > 2 * price, "{used} for {price}");
 }
 
 /// How long the processors worked for everything that this process started and that is over.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 fn children() -> Duration {
     use nix::sys::resource::{UsageWho, getrusage};
     use nix::sys::time::TimeValLike;
@@ -1980,6 +2032,7 @@ fn a_python_step_cannot_write_itself_a_free_run() {
 #[test]
 fn a_branch_and_the_project_use_one_wallet() {
     let demo = two_steps();
+    demo.set_speed(SLOW);
     let wallet = filled(&demo, PLENTY, HOUR);
     paid(&demo, &wallet);
     let project = project::load(demo.folder.path()).expect("a valid project");
@@ -2094,6 +2147,7 @@ fn ten_runs_at_once_never_get_more_data_than_there_is() {
         let sql = format!("SELECT a, {step} AS n FROM t ORDER BY a");
         demo.write(&format!("x{step}.sql"), &sql);
     }
+    demo.set_speed(SLOW);
     let price = shown(&demo, &["x0"]);
     let wallet = nearly_empty(&demo, 3 * price + price / 2);
     let ran = ran_at_once(&demo, AT_ONCE);

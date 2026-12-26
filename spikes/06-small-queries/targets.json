@@ -1,0 +1,18 @@
+{
+  "allowance_mb": 20,
+  "low_factor": 2,
+  "low_share": 0.9,
+  "low_never": 4,
+  "high_factor": 3,
+  "high_share": 0.9,
+  "high_never": 8,
+  "sum_work_per_price": 1.1,
+  "sum_price_per_work": 2.0,
+  "row_length": 10,
+  "row_work_per_price": 1.5,
+  "row_share": 0.95,
+  "large_factor": 3,
+  "large_share": 0.8,
+  "unsure": 5,
+  "slowest_preflight_seconds": 5
+}

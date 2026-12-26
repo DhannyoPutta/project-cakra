@@ -203,24 +203,11 @@ fn function(name: &str) -> (f64, f64) {
     }
 }
 
-/// What all functions in an expression take for one row at most, if no text is longer than
-/// this. Quicker to find out than `Guess::cost`.
-pub(super) fn most(tree: &Value, width: f64) -> f64 {
-    let inside: f64 = match tree {
-        Value::Array(items) => items.iter().map(|one| most(one, width)).sum(),
-        Value::Object(object) => object.values().map(|one| most(one, width)).sum(),
-        _ => 0.0,
-    };
-    let own = match tree["class"].as_str() {
-        Some("FUNCTION") => {
-            let name = tree["function_name"].as_str().unwrap_or_default();
-            let (each, for_byte) = function(&name.to_lowercase());
-            each + for_byte * width + 5.0
-        }
-        Some("CAST") => 45.0,
-        _ => 0.0,
-    };
-    own + inside
+/// What a function takes for one row at most, if none of its texts is longer than this.
+/// Quicker to find out than `Guess::cost`.
+pub(super) fn once(name: &str, bytes: f64) -> f64 {
+    let (each, for_byte) = function(name);
+    each + for_byte * bytes + 5.0
 }
 
 /// What an aggregate takes for each row, more than a sum.

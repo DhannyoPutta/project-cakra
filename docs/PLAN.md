@@ -3,7 +3,7 @@
 Turns [BLUEPRINT.md](BLUEPRINT.md) into an order of work. Written 22 December 2026.
 The blueprint is the original and stays unedited, including the old name Cakra. Read `cakra` there as `cakrawala`, `cakra.toml` as `cakrawala.toml`, and `.cakra/` as `.cakrawala/`. Where the two differ, this file wins.
 
-Status: **Step 1, engine, is done. Step 2, preflight and agents, is done. Its last proof, ten tries of a real agent to spend more than its wallet has, was missed twice and held in the third round, with a mistake in the counter that the owner accepted as corrected (D27). Next is step 2.5b.** Open choices are in [DECISIONS.md](DECISIONS.md).
+Status: **Step 1, engine, is done. Step 2, preflight and agents, is done, with step 2.5b.** Ten tries of a real agent to spend more than its wallet has were missed twice, held in the third round with a corrected counter, and held again in ten of ten with the hard limit of 1 GB (D27). The exam for small queries met all of its targets (D23). The exam for guesses from Python code met 10 of 13: it names the growth less often than wanted, but was never sure when it was wrong (D30). **Next is step 3, the board.** Open choices are in [DECISIONS.md](DECISIONS.md).
 
 ## 1. Changes to the blueprint
 
@@ -96,12 +96,11 @@ Versions checked 22 December 2026.
 | Ledger | `rusqlite` | 0.44 | 1 |
 | Python nodes | `uv`, Polars | 0.13, 2.2 | 1 |
 | Agents | `rmcp` | 3.17 | 2 |
-| Board | React, XYFlow, Vite, TypeScript, CodeMirror 6 | 19.3, 13.1, 8.4, 7.1, 6 | 3 |
+| Board | TypeScript, React, Vite, CodeMirror 6. Canvas, cards and wires are our own (D34) | 7.1, 19.3, 8.4, 6 | 3 |
 | Rust to TypeScript types | `ts-rs` | 12.0 | 3 |
 | 2D map | `regl-scatterplot` | 1.16 | 4 |
 | Pooling | `iroh` | 1.7 | 5 |
 | Image store | `lance` | 15.0 | 5 |
-| Desktop app | Electron | 45 | after 3 |
 
 A dependency is added at its step, not before. DataFusion was the serious alternative to DuckDB: pure Rust with easier access to query plans. DuckDB stays because users know its SQL and it covers more formats.
 
@@ -168,7 +167,7 @@ The gate passes if there is no exception on any of the four systems in CI (Linux
 | 2.3 (built) | Connections in the project file, with ClickHouse first and PostgreSQL next (D9). The format is agreed (D24) | A node runs in ClickHouse with a grade and a hard limit, and a DuckDB node joins its result with a local file |
 | 2.4 (built) | Limits for steps, and a question before an extreme one (D25) | A query over its cap is stopped, not only warned about |
 | 2.5 (built) | `cakrawala try`, and grades learned from the last run (D26) | A Python node goes from "unknown" to a grade after its first run |
-| 2.5b | Read from Python code how its work grows and roughly how heavy it is, before its first run. After step 2 is in `main`, and before the first public release. With it, `preflight --all` gets a column that says what a step runs in: `sql`, `python`, a program or a database | On code not used while building it, with targets written before: names the growth, and is never sure when it is wrong. A step that only loads a package inside `run` counts as light, which a target of step 2 missed (D26). The first run replaces the guess. The weights of small queries are right enough that the free tenth of a wallet can go: 1 GB then means 1 GB, and the ten tries of an agent are repeated with that limit (D27) |
+| 2.5b (built) | Read from Python code how its work grows and roughly how heavy it is, before its first run. After step 2 is in `main`, and before the first public release. With it, `preflight --all` gets a column that says what a step runs in: `sql`, `python`, a program or a database | On code not used while building it, with targets written before: names the growth, and is never sure when it is wrong. A step that only loads a package inside `run` counts as light, which a target of step 2 missed (D26). The first run replaces the guess. The weights of small queries are right enough that the free tenth of a wallet can go: 1 GB then means 1 GB, and the ten tries of an agent are repeated with that limit (D27) |
 | 2.6 (built) | A server for agents (MCP), branches and wallets (D27) | An agent told to overspend through Cakrawala cannot |
 | 2.7 (built) | Proposals that the user takes or not (D29) | A proposal shows code, price and sample-result differences |
 | 2.8 (built) | Python node sandbox, Linux first (D28) | A node without permission cannot open a socket or read `~/.ssh` |
@@ -213,9 +212,9 @@ A switch for exact repeats: the project runs on one core, so even sums of floati
 | Linux x64 with an NVIDIA GPU | Daily work | Have: 12 threads, 23 GB, RTX 4060 8 GB, under WSL2 |
 | Windows x64 | Steps 1 to 5 | Have: the WSL2 host. Rust must also be installed on the Windows side |
 | A second Windows laptop and a Linux laptop | Test 0.3, step 5 | Have. A phone hotspot serves as the other network |
-| A Mac with Apple Silicon | Trying the board and a worker on macOS | Do not have. CI ran the tests there until 23 December 2026, and is off now because it costs money. Until someone tries it by hand, call macOS "tested in CI only" |
+| A Mac with Apple Silicon | Trying the board and a worker on macOS | Do not have. The tests run on a Mac of GitHub, by hand (D33). Until someone tries the program on a real one, call macOS "tested on GitHub only" |
 | Public remote Parquet | Step 2.2 | Free |
-| GitHub organisation | Code. CI is off because it costs money | Have admin rights; free plan |
+| GitHub account of the owner | Code, and tests on a Mac (D33) | Have; free while the repository is public |
 | A relay server for iroh | Step 5 release | Later. Public relays are enough for development |
 | Apple and Windows code signing | Desktop app | Later, paid, and best held by the company |
 

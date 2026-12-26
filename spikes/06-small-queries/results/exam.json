@@ -1,0 +1,2096 @@
+{
+ "commit": "b14712225120",
+ "busy": [
+  0.6,
+  0.17,
+  0.62
+ ],
+ "starts": [
+  0.054558629,
+  0.056706108,
+  0.060764635,
+  0.053749483,
+  0.059635407,
+  0.054660737,
+  0.056502106,
+  0.057709051,
+  0.054605715,
+  0.055885397,
+  0.057382609,
+  0.057230421,
+  0.0574001,
+  0.057297981,
+  0.053417804,
+  0.05117944,
+  0.055597231,
+  0.053816341,
+  0.054607044,
+  0.052756563,
+  0.055675002,
+  0.051786005,
+  0.057658189,
+  0.054518717,
+  0.057338469
+ ],
+ "rulers": [
+  0.6013769531250032,
+  0.6034804687500006,
+  0.6376855468749956,
+  0.5809921875000179,
+  0.5881601562500033
+ ],
+ "cases": {
+  "first rows of a small list": {
+   "price": 57000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n)]\n\n    step    in   weight  rows  columns  data   work   mostly   twice the data  growth\n  \u25b2 answer  sql  light   260   5        13 kB  57 MB  reading  the same work   [O(n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  57 MB, for 13 kB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.2705541969917249,
+   "asking_cpu": 0.2861760000000002,
+   "cpu": [
+    0.081386158,
+    0.087938268,
+    0.082429186,
+    0.083906558,
+    0.082968022
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "first rows of a large csv": {
+   "price": 457000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n)]\n\n    step    in   weight  rows    columns  data    work    mostly   twice the data  growth\n  \u25b2 answer  sql  light   ~2,048  24       311 kB  457 MB  reading  the same work   [O(n)]\n\n  work: takes about as long as reading this much data.\n  ~ is an estimate.\n\n  work       light  457 MB, for 311 kB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.7987577410240192,
+   "asking_cpu": 0.9609190000000005,
+   "cpu": [
+    0.244939918,
+    0.227753651,
+    0.234790431,
+    0.235455667,
+    0.229702466
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "how many orders": {
+   "price": 162000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n)]\n\n    step    in   weight  rows     columns  data  work    mostly   twice the data      growth\n  \u25b2 answer  sql  light   120,000  -        5 MB  162 MB  reading  1.2 times the work  [O(n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  162 MB, for 5 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.27699401800055057,
+   "asking_cpu": 0.27194199999999924,
+   "cpu": [
+    0.140532802,
+    0.152572627,
+    0.145382172,
+    0.156424017,
+    0.141948668
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "how many rides": {
+   "price": 19000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n)]\n\n    step    in   weight  rows         columns  data    work   mostly   twice the data      growth\n  \u25b2 answer  sql  light   2.2 million  -        2.2 MB  19 MB  reading  1.1 times the work  [O(n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  19 MB, for 2.2 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.18394137301947922,
+   "asking_cpu": 0.18676600000000043,
+   "cpu": [
+    0.059392892,
+    0.05973598,
+    0.061907943,
+    0.060368403,
+    0.061476808
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "from when to when": {
+   "price": 27000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n)]\n\n    step    in   weight  rows       columns  data  work   mostly   twice the data      growth\n  \u25b2 answer  sql  light   1 million  1        8 MB  27 MB  reading  1.4 times the work  [O(n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  27 MB, for 8 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.23256181200849824,
+   "asking_cpu": 0.2561859999999996,
+   "cpu": [
+    0.063872446,
+    0.065941057,
+    0.063195498,
+    0.058794804,
+    0.059997911
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "which kinds are there": {
+   "price": 101000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n)]\n\n    step    in   weight  rows   columns  data    work    mostly   twice the data      growth\n  \u25b2 answer  sql  light   9,000  1        1.4 MB  101 MB  reading  1.1 times the work  [O(n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  101 MB, for 1.4 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.2921731189999264,
+   "asking_cpu": 0.2927200000000001,
+   "cpu": [
+    0.165149054,
+    0.164366836,
+    0.142499112,
+    0.158041225,
+    0.147498186
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "what is empty": {
+   "price": 144000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n)]\n\n    step    in   weight  rows    columns  data    work    mostly   twice the data      growth\n  \u25b2 answer  sql  light   24,000  3        1.3 MB  144 MB  reading  1.1 times the work  [O(n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  144 MB, for 1.3 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.31689600701793097,
+   "asking_cpu": 0.3417160000000008,
+   "cpu": [
+    0.13839404,
+    0.133314429,
+    0.13922055,
+    0.135034738,
+    0.133654246
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "last twenty bookings": {
+   "price": 146000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n)]\n\n    step    in   weight  rows    columns  data    work    mostly   twice the data      growth\n  \u25b2 answer  sql  light   20,000  5        1.5 MB  146 MB  reading  1.1 times the work  [O(n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  146 MB, for 1.5 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.3406836870126426,
+   "asking_cpu": 0.3745549999999991,
+   "cpu": [
+    0.130945307,
+    0.13181417,
+    0.13093165,
+    0.152901988,
+    0.135390609
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "spent per category": {
+   "price": 118000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n log n)]\n\n    step    in   weight  rows  columns  data   work    mostly   twice the data  growth\n  \u25b2 answer  sql  light   265   2        13 kB  118 MB  reading  the same work   [O(n log n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  118 MB, for 13 kB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.29146564699476585,
+   "asking_cpu": 0.3066380000000004,
+   "cpu": [
+    0.097523019,
+    0.097948739,
+    0.089850261,
+    0.116200215,
+    0.086588116
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "pantry soon bad": {
+   "price": 24000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n log n)]\n\n    step    in   weight  rows   columns  data   work   mostly   twice the data  growth\n  \u25b2 answer  sql  light   1,500  3        23 kB  24 MB  reading  the same work   [O(n log n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  24 MB, for 23 kB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.2761002220213413,
+   "asking_cpu": 0.29552599999999973,
+   "cpu": [
+    0.062458075,
+    0.069714835,
+    0.059932607,
+    0.060965303,
+    0.061900575
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "rates side by side": {
+   "price": 76000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n log n)]\n\n    step    in   weight  rows   columns  data    work   mostly   twice the data  growth\n  \u25b2 answer  sql  light   6,432  3        155 kB  76 MB  reading  the same work   [O(n log n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  76 MB, for 155 kB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.276052316010464,
+   "asking_cpu": 0.2874530000000002,
+   "cpu": [
+    0.11714167,
+    0.12706886,
+    0.1107155,
+    0.128713011,
+    0.116252641
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "rate change to the day before": {
+   "price": 81000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n log n)]\n\n    step    in   weight  rows   columns  data    work   mostly   twice the data      growth\n  \u25b2 answer  sql  light   6,432  3        155 kB  81 MB  reading  1.1 times the work  [O(n log n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  81 MB, for 155 kB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.27559207897866145,
+   "asking_cpu": 0.2916099999999995,
+   "cpu": [
+    0.095299022,
+    0.106290359,
+    0.094065008,
+    0.102289921,
+    0.099866714
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "products by price": {
+   "price": 80000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n log n)]\n\n    step    in   weight  rows   columns  data   work   mostly   twice the data      growth\n  \u25b2 answer  sql  light   2,400  5        93 kB  80 MB  reading  1.1 times the work  [O(n log n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  80 MB, for 93 kB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.2691427170066163,
+   "asking_cpu": 0.2965250000000008,
+   "cpu": [
+    0.088951034,
+    0.089978662,
+    0.087441929,
+    0.086874799,
+    0.084721811
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "titles that look alike": {
+   "price": 408000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n)]\n\n    step    in   weight  rows   columns  data   work    mostly  twice the data      growth\n  \u25b2 answer  sql  light   2,400  3        28 MB  408 MB  saving  1.7 times the work  [O(n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  408 MB, for 28 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.2599300059955567,
+   "asking_cpu": 0.27848900000000043,
+   "cpu": [
+    0.270309052,
+    0.272861387,
+    0.251623171,
+    0.256616245,
+    0.271944838
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "stock value": {
+   "price": 67000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n)]\n\n    step    in   weight  rows   columns  data   work   mostly   twice the data  growth\n  \u25b2 answer  sql  light   2,400  3        93 kB  67 MB  reading  the same work   [O(n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  67 MB, for 93 kB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.2683989260112867,
+   "asking_cpu": 0.27836899999999787,
+   "cpu": [
+    0.082641605,
+    0.10243839,
+    0.084603395,
+    0.083130635,
+    0.08925978
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "nearest stops": {
+   "price": 113000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n\u00b2)]\n\n    step    in   weight  rows  columns  data    work    mostly     twice the data      growth\n  \u25b2 answer  sql  light   700   3        9.8 MB  113 MB  functions  3.1 times the work  [O(n\u00b2)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  113 MB, for 9.8 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.25330031500197947,
+   "asking_cpu": 0.26797499999999985,
+   "cpu": [
+    0.07780799,
+    0.080076243,
+    0.073944376,
+    0.084413153,
+    0.086012735
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "wettest months": {
+   "price": 210000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n)]\n\n    step    in   weight  rows    columns  data    work    mostly   twice the data  growth\n  \u25b2 answer  sql  light   43,860  3        1.3 MB  210 MB  reading  the same work   [O(n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  210 MB, for 1.3 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.3762711989984382,
+   "asking_cpu": 0.40304600000000157,
+   "cpu": [
+    0.141218653,
+    0.141995431,
+    0.135102114,
+    0.133889648,
+    0.140700275
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "week around each day": {
+   "price": 211000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n log n)]\n\n    step    in   weight  rows    columns  data    work    mostly   twice the data      growth\n  \u25b2 answer  sql  light   43,800  3        1.3 MB  211 MB  reading  1.2 times the work  [O(n log n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  211 MB, for 1.3 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.32815486899926327,
+   "asking_cpu": 0.33922399999999975,
+   "cpu": [
+    0.164664176,
+    0.16830149,
+    0.162258783,
+    0.154375453,
+    0.161078512
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "survey answers by town": {
+   "price": 857000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n)]\n\n    step    in   weight  rows   columns  data    work    mostly   twice the data  growth\n  \u25b2 answer  sql  light   6,000  31       1.4 MB  857 MB  reading  the same work   [O(n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  857 MB, for 1.4 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.9192855579894967,
+   "asking_cpu": 0.9839209999999987,
+   "cpu": [
+    0.371743539,
+    0.376337646,
+    0.364776832,
+    0.364666537,
+    0.35326759
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "survey one question": {
+   "price": 858000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n log n)]\n\n    step    in   weight  rows   columns  data    work    mostly   twice the data  growth\n  \u25b2 answer  sql  light   6,000  1        1.4 MB  858 MB  reading  the same work   [O(n log n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  858 MB, for 1.4 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.541399976995308,
+   "asking_cpu": 0.5239110000000018,
+   "cpu": [
+    0.352576189,
+    0.396385555,
+    0.343600657,
+    0.379270142,
+    0.356351791
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "survey as a long list": {
+   "price": 854000000.0,
+   "at_least": true,
+   "said": "case\n\n  At least light [growth unknown]\n\n    step    in   weight  rows   columns  data    work    mostly   twice the data  growth\n  \u25b2 answer  sql  light   6,000  11       1.4 MB  854 MB  reading  -               [unknown]\n\n  work: takes about as long as reading this much data.\n\n  ? answer  Nobody knows how many rows come out of its lists or functions.\n\n  work       at least light  854 MB, for 1.4 MB of data\n  structure  light           1 step, the longest chain is 1\n  external   light           no web files or outside services\n  money      light           nothing that costs money\n",
+   "asked": 0.6804138919978868,
+   "asking_cpu": 0.6902489999999997,
+   "cpu": [
+    0.55494022,
+    0.583449964,
+    0.542202224,
+    0.555043547,
+    0.55344234
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "customers without names": {
+   "price": 297000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n)]\n\n    step    in   weight  rows    columns  data    work    mostly  twice the data      growth\n  \u25b2 answer  sql  light   24,000  4        1.3 MB  297 MB  saving  1.5 times the work  [O(n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  297 MB, for 1.3 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.3227859739854466,
+   "asking_cpu": 0.353174000000001,
+   "cpu": [
+    0.212332001,
+    0.213336122,
+    0.212446698,
+    0.197184694,
+    0.207973431
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "customers per town": {
+   "price": 25000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n log n)]\n\n    step    in   weight  rows    columns  data    work   mostly   twice the data  growth\n  \u25b2 answer  sql  light   24,000  1        200 kB  25 MB  reading  the same work   [O(n log n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  25 MB, for 200 kB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.20933051698375493,
+   "asking_cpu": 0.22088299999999883,
+   "cpu": [
+    0.062294852,
+    0.069927692,
+    0.065502472,
+    0.060381409,
+    0.060256381
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "customers in order": {
+   "price": 76000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n log n)]\n\n    step    in   weight  rows    columns  data    work   mostly  twice the data      growth\n  \u25b2 answer  sql  light   24,000  5        1.2 MB  76 MB  saving  1.7 times the work  [O(n log n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  76 MB, for 1.2 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.28356002099462785,
+   "asking_cpu": 0.3236889999999999,
+   "cpu": [
+    0.099881454,
+    0.094851125,
+    0.093018388,
+    0.087280605,
+    0.093932305
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "words in reasons": {
+   "price": 72000000.0,
+   "at_least": true,
+   "said": "case\n\n  At least light [growth unknown]\n\n    step    in   weight  rows   columns  data    work   mostly   twice the data  growth\n  \u25b2 answer  sql  light   5,913  1        373 kB  72 MB  reading  -               [unknown]\n\n  work: takes about as long as reading this much data.\n\n  ? answer  Nobody knows how many rows come out of its lists or functions.\n\n  work       at least light  72 MB, for 373 kB of data\n  structure  light           1 step, the longest chain is 1\n  external   light           no web files or outside services\n  money      light           nothing that costs money\n",
+   "asked": 0.27378178798244335,
+   "asking_cpu": 0.28027600000000064,
+   "cpu": [
+    0.107264492,
+    0.105645471,
+    0.105998463,
+    0.111423771,
+    0.102904638
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "account balance": {
+   "price": 174000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n log n)]\n\n    step    in   weight  rows    columns  data    work    mostly   twice the data      growth\n  \u25b2 answer  sql  light   20,000  4        1.5 MB  174 MB  reading  1.2 times the work  [O(n log n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  174 MB, for 1.5 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.33396257398999296,
+   "asking_cpu": 0.3589659999999988,
+   "cpu": [
+    0.171304259,
+    0.163972458,
+    0.151079483,
+    0.159457193,
+    0.162929017
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "invoice numbers": {
+   "price": 160000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n)]\n\n    step    in   weight  rows    columns  data    work    mostly   twice the data      growth\n  \u25b2 answer  sql  light   20,000  4        1.5 MB  160 MB  reading  1.1 times the work  [O(n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  160 MB, for 1.5 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.3366131770017091,
+   "asking_cpu": 0.36265399999999914,
+   "cpu": [
+    0.144287088,
+    0.142743031,
+    0.135575551,
+    0.136894321,
+    0.147010825
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "app systems": {
+   "price": 112000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n log n)]\n\n    step    in   weight  rows   columns  data    work    mostly   twice the data      growth\n  \u25b2 answer  sql  light   9,000  2        1.4 MB  112 MB  reading  1.1 times the work  [O(n log n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  112 MB, for 1.4 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.3561905270034913,
+   "asking_cpu": 0.3760140000000014,
+   "cpu": [
+    0.179639048,
+    0.164940612,
+    0.15757233,
+    0.159012235,
+    0.161988036
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "orders of each month": {
+   "price": 176000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n log n)]\n\n    step    in   weight  rows     columns  data  work    mostly   twice the data      growth\n  \u25b2 answer  sql  light   120,000  2        5 MB  176 MB  reading  1.2 times the work  [O(n log n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  176 MB, for 5 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.3669378799968399,
+   "asking_cpu": 0.4052630000000015,
+   "cpu": [
+    0.151640593,
+    0.157499199,
+    0.153771235,
+    0.147172288,
+    0.148647254
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "orders with town": {
+   "price": 449000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n)]\n\n    step    in   weight  rows     columns  data    work    mostly   twice the data      growth\n  \u25b2 answer  sql  light   144,000  5        6.3 MB  449 MB  reading  1.4 times the work  [O(n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  449 MB, for 6.3 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.5607861099997535,
+   "asking_cpu": 0.6547059999999991,
+   "cpu": [
+    0.349748567,
+    0.356075023,
+    0.309387621,
+    0.315428919,
+    0.328468144
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "sales by kind": {
+   "price": 477000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n log n)]\n\n    step    in   weight  rows      columns  data   work    mostly   twice the data      growth\n  \u25b2 answer  sql  light   ~462,012  5        15 MB  477 MB  reading  1.2 times the work  [O(n log n)]\n\n  work: takes about as long as reading this much data.\n  ~ is an estimate.\n\n  work       light  477 MB, for 15 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.7269227440119721,
+   "asking_cpu": 0.8653439999999986,
+   "cpu": [
+    0.295432001,
+    0.294427477,
+    0.275904636,
+    0.320965579,
+    0.28167371
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "bought together": {
+   "price": 526000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n)]\n\n    step    in   weight  rows      columns  data   work    mostly   twice the data      growth\n  \u25b2 answer  sql  light   ~339,612  2        46 MB  526 MB  reading  1.4 times the work  [O(n)]\n\n  work: takes about as long as reading this much data.\n  ~ is an estimate.\n\n  work       light  526 MB, for 46 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.35685796799953096,
+   "asking_cpu": 0.4068580000000033,
+   "cpu": [
+    0.320297637,
+    0.306806388,
+    0.294461964,
+    0.329441104,
+    0.315161508
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "customers who never ordered": {
+   "price": 337000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n)]\n\n    step    in   weight  rows     columns  data    work    mostly   twice the data      growth\n  \u25b2 answer  sql  light   144,000  1        6.3 MB  337 MB  reading  1.2 times the work  [O(n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  337 MB, for 6.3 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.4729904049891047,
+   "asking_cpu": 0.5060049999999983,
+   "cpu": [
+    0.220132786,
+    0.213575986,
+    0.212106384,
+    0.231255247,
+    0.214106766
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "all lines by amount": {
+   "price": 641000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n log n)]\n\n    step    in   weight  rows      columns  data    work    mostly  twice the data      growth\n  \u25b2 answer  sql  light   ~339,612  6        9.6 MB  641 MB  saving  1.8 times the work  [O(n log n)]\n\n  work: takes about as long as reading this much data.\n  ~ is an estimate.\n\n  work       light  641 MB, for 9.6 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.42938672899617814,
+   "asking_cpu": 0.4964429999999993,
+   "cpu": [
+    0.352150506,
+    0.351753084,
+    0.353238701,
+    0.330082992,
+    0.344424442
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "latest order of each": {
+   "price": 199000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n)]\n\n    step    in   weight  rows     columns  data  work    mostly   twice the data      growth\n  \u25b2 answer  sql  light   120,000  5        5 MB  199 MB  reading  1.3 times the work  [O(n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  199 MB, for 5 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.4411193069827277,
+   "asking_cpu": 0.5193709999999996,
+   "cpu": [
+    0.181551299,
+    0.18627655,
+    0.189653341,
+    0.190095001,
+    0.183452854
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "receipts made tidy": {
+   "price": 871000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n)]\n\n    step    in   weight  rows      columns  data   work    mostly   twice the data      growth\n  \u25b2 answer  sql  light   ~170,271  7        26 MB  871 MB  reading  1.5 times the work  [O(n)]\n\n  work: takes about as long as reading this much data.\n  ~ is an estimate.\n\n  work       light  871 MB, for 26 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.5767420449992642,
+   "asking_cpu": 0.6407260000000008,
+   "cpu": [
+    0.427957316,
+    0.427840259,
+    0.442757506,
+    0.463285439,
+    0.426894081
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "one receipt": {
+   "price": 625000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n)]\n\n    step    in   weight  rows      columns  data   work    mostly   twice the data      growth\n  \u25b2 answer  sql  light   ~170,271  24       26 MB  625 MB  reading  1.3 times the work  [O(n)]\n\n  work: takes about as long as reading this much data.\n  ~ is an estimate.\n\n  work       light  625 MB, for 26 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.7857747020025272,
+   "asking_cpu": 0.964617999999998,
+   "cpu": [
+    0.357539026,
+    0.347739126,
+    0.34109842,
+    0.337884128,
+    0.350674671
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "reviews about delivery": {
+   "price": 311000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n log n)]\n\n    step    in   weight  rows     columns  data   work    mostly   twice the data      growth\n  \u25b2 answer  sql  light   ~44,914  3        12 MB  311 MB  reading  1.4 times the work  [O(n log n)]\n\n  work: takes about as long as reading this much data.\n  ~ is an estimate.\n\n  work       light  311 MB, for 12 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.4380267010128591,
+   "asking_cpu": 0.46726300000000265,
+   "cpu": [
+    0.201245448,
+    0.199660487,
+    0.202542672,
+    0.202524604,
+    0.214917519
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "length by stars": {
+   "price": 112000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n)]\n\n    step    in   weight  rows    columns  data   work    mostly     twice the data      growth\n  \u25b2 answer  sql  light   45,000  2        12 MB  112 MB  functions  1.9 times the work  [O(n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  112 MB, for 12 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.3338071909965947,
+   "asking_cpu": 0.36470299999999867,
+   "cpu": [
+    0.097450814,
+    0.096035088,
+    0.092553375,
+    0.096618444,
+    0.094131752
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "reviews cleaned up": {
+   "price": 845000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n)]\n\n    step    in   weight  rows    columns  data   work    mostly     twice the data    growth\n  \u25b2 answer  sql  light   45,000  3        12 MB  845 MB  functions  2 times the work  [O(n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  845 MB, for 12 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.36489107500528917,
+   "asking_cpu": 0.4078780000000002,
+   "cpu": [
+    0.63117306,
+    0.639295871,
+    0.632686432,
+    0.659791312,
+    0.604676228
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "reviews put together": {
+   "price": 70000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n)]\n\n    step    in   weight  rows    columns  data   work   mostly  twice the data      growth\n  \u25b2 answer  sql  light   45,000  4        12 MB  70 MB  saving  1.8 times the work  [O(n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  70 MB, for 12 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.3527574940235354,
+   "asking_cpu": 0.3996719999999989,
+   "cpu": [
+    0.105705658,
+    0.101182635,
+    0.100674696,
+    0.109411348,
+    0.102501525
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "words in reviews": {
+   "price": 722000000.0,
+   "at_least": true,
+   "said": "case\n\n  At least light [growth unknown]\n\n    step    in   weight  rows     columns  data   work    mostly  twice the data  growth\n  \u25b2 answer  sql  light   ~44,914  1        12 MB  722 MB  saving  -               [unknown]\n\n  work: takes about as long as reading this much data.\n  ~ is an estimate.\n\n  ? answer  Nobody knows how many rows come out of its lists or functions.\n\n  work       at least light  722 MB, for 12 MB of data\n  structure  light           1 step, the longest chain is 1\n  external   light           no web files or outside services\n  money      light           nothing that costs money\n",
+   "asked": 0.3826898270053789,
+   "asking_cpu": 0.3962810000000019,
+   "cpu": [
+    0.302451511,
+    0.230228231,
+    0.240794191,
+    0.240484533,
+    0.230735432
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "who has a book too long": {
+   "price": 324000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n log n)]\n\n    step    in   weight  rows    columns  data    work    mostly   twice the data      growth\n  \u25b2 answer  sql  light   69,000  4        5.7 MB  324 MB  reading  1.2 times the work  [O(n log n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  324 MB, for 5.7 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.5093497969792224,
+   "asking_cpu": 0.5396660000000004,
+   "cpu": [
+    0.22347113,
+    0.220947127,
+    0.213284123,
+    0.22357808,
+    0.216885514
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "read by the same member": {
+   "price": 412000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n)]\n\n    step    in   weight  rows    columns  data   work    mostly   twice the data      growth\n  \u25b2 answer  sql  light   60,000  2        46 MB  412 MB  reading  1.3 times the work  [O(n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  412 MB, for 46 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.31655845799832605,
+   "asking_cpu": 0.3330529999999996,
+   "cpu": [
+    0.222563766,
+    0.233754512,
+    0.219765433,
+    0.248943462,
+    0.218799789
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "baskets from json": {
+   "price": 76000000.0,
+   "at_least": true,
+   "said": "case\n\n  At least light [growth unknown]\n\n    step    in   weight  rows     columns  data   work   mostly   twice the data  growth\n  \u25b2 answer  sql  light   220,000  2        24 MB  76 MB  reading  -               [unknown]\n\n  work: takes about as long as reading this much data.\n\n  ? answer  Nobody knows how many rows come out of its lists or functions.\n\n  work       at least light  76 MB, for 24 MB of data\n  structure  light           1 step, the longest chain is 1\n  external   light           no web files or outside services\n  money      light           nothing that costs money\n",
+   "asked": 0.31709611500264145,
+   "asking_cpu": 0.3728119999999997,
+   "cpu": [
+    0.124079424,
+    0.120486768,
+    0.115818425,
+    0.130573991,
+    0.12450595
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "events flat": {
+   "price": 1200000000.0,
+   "at_least": false,
+   "said": "case\n\n  Medium [O(n)]\n\n    step    in   weight  rows      columns  data   work    mostly  twice the data      growth\n  \u25b2 answer  sql  medium  ~220,002  4        35 MB  1.2 GB  saving  1.9 times the work  [O(n)]\n\n  work: takes about as long as reading this much data.\n  ~ is an estimate.\n\n  work       medium  1.2 GB, for 35 MB of data\n  structure  light   1 step, the longest chain is 1\n  external   light   no web files or outside services\n  money      light   nothing that costs money\n",
+   "asked": 0.4526927740080282,
+   "asking_cpu": 0.4863040000000005,
+   "cpu": [
+    0.711666943,
+    0.807198359,
+    0.683969078,
+    0.69132622,
+    0.701906122
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "good customers in two ways": {
+   "price": 665000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n log n)]\n\n    step          in   weight  rows     columns  data    work    mostly   twice the data      growth\n  \u25b2 per_customer  sql  light   120,000  3        5 MB    502 MB  reading  1.1 times the work  [O(n)]\n    best          sql  light   ~30,634  2        1.5 MB  152 MB  reading  1.1 times the work  [O(n)]\n    spread        sql  light   ~6,634   1        53 kB   10 MB   reading  1.2 times the work  [O(n log n)]\n\n  work: takes about as long as reading this much data.\n  ~ is an estimate. It can be far off for a result that is not there yet.\n\n  work       light  665 MB, for 6.5 MB of data\n  structure  light  3 steps, the longest chain is 2\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.484569302003365,
+   "asking_cpu": 0.6707179999999973,
+   "cpu": [
+    0.47338176499999995,
+    0.514078976,
+    0.480916947,
+    0.569268,
+    0.47280839900000005
+   ],
+   "workers": [
+    [
+     2,
+     3
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     2,
+     3
+    ]
+   ]
+  },
+  "songs and listeners": {
+   "price": 594000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n)]\n\n    step      in   weight  rows          columns  data   work    mostly         twice the data      growth\n  \u25b2 listened  sql  light   1.3 million   4        23 MB  496 MB  matching rows  1.9 times the work  [O(n)]\n    fans      sql  light   ~1 million    2        17 MB  42 MB   reading        2 times the work    [O(n)]\n    genres    sql  light   ~1.1 million  2        21 MB  56 MB   reading        1.6 times the work  [O(n)]\n\n  work: takes about as long as reading this much data.\n  ~ is an estimate. It can be far off for a result that is not there yet.\n\n  work       light  594 MB, for 61 MB of data\n  structure  light  3 steps, the longest chain is 2\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.4709121859923471,
+   "asking_cpu": 0.6342400000000019,
+   "cpu": [
+    0.6371438620000001,
+    0.6114690709999999,
+    0.6178202070000001,
+    0.601141682,
+    0.645778663
+   ],
+   "workers": [
+    [
+     2,
+     3
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     2,
+     3
+    ]
+   ]
+  },
+  "rides per hour and line": {
+   "price": 279000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n log n)]\n\n    step    in   weight  rows         columns  data   work    mostly     twice the data      growth\n  \u25b2 answer  sql  light   2.2 million  3        35 MB  279 MB  functions  1.9 times the work  [O(n log n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  279 MB, for 35 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.3442440860089846,
+   "asking_cpu": 0.40416700000000105,
+   "cpu": [
+    0.136084315,
+    0.13801172,
+    0.137333943,
+    0.14128587,
+    0.141287449
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "rides between zones": {
+   "price": 151000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n log n)]\n\n    step    in   weight  rows         columns  data   work    mostly   twice the data      growth\n  \u25b2 answer  sql  light   2.2 million  2        18 MB  151 MB  reading  1.5 times the work  [O(n log n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  151 MB, for 18 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.31521409799461253,
+   "asking_cpu": 0.37513799999999975,
+   "cpu": [
+    0.104971181,
+    0.101840356,
+    0.094211075,
+    0.094619721,
+    0.102990575
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "rides of a morning": {
+   "price": 31000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n)]\n\n    step    in   weight  rows     columns  data    work   mostly   twice the data      growth\n  \u25b2 answer  sql  light   122,880  8        5.7 MB  31 MB  reading  1.5 times the work  [O(n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  31 MB, for 5.7 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.441516374994535,
+   "asking_cpu": 0.5776049999999984,
+   "cpu": [
+    0.08137856,
+    0.079204379,
+    0.068860071,
+    0.075037831,
+    0.073379309
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "next ride of a card": {
+   "price": 3300000000.0,
+   "at_least": false,
+   "said": "case\n\n  Medium [O(n log n)]\n\n    step    in   weight  rows         columns  data   work    mostly  twice the data    growth\n  \u25b2 answer  sql  medium  2.2 million  2        38 MB  3.3 GB  saving  2 times the work  [O(n log n)]\n\n  work: takes about as long as reading this much data.\n\n  work       medium  3.3 GB, for 38 MB of data\n  structure  light   1 step, the longest chain is 1\n  external   light   no web files or outside services\n  money      light   nothing that costs money\n",
+   "asked": 0.30845132199465297,
+   "asking_cpu": 0.38143400000000227,
+   "cpu": [
+    1.5403281450000001,
+    1.6789593310000002,
+    1.665138909,
+    1.56811722,
+    1.693595358
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "plays in order": {
+   "price": 1600000000.0,
+   "at_least": false,
+   "said": "case\n\n  Medium [O(n log n)]\n\n    step    in   weight  rows         columns  data   work    mostly  twice the data    growth\n  \u25b2 answer  sql  medium  1.3 million  5        34 MB  1.6 GB  saving  2 times the work  [O(n log n)]\n\n  work: takes about as long as reading this much data.\n\n  work       medium  1.6 GB, for 34 MB of data\n  structure  light   1 step, the longest chain is 1\n  external   light   no web files or outside services\n  money      light   nothing that costs money\n",
+   "asked": 0.33931614601169713,
+   "asking_cpu": 0.42307599999999823,
+   "cpu": [
+    0.982075291,
+    0.978413911,
+    0.942677152,
+    1.06513684,
+    0.929308992
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "listeners per artist": {
+   "price": 264000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n log n)]\n\n    step    in   weight  rows         columns  data   work    mostly         twice the data      growth\n  \u25b2 answer  sql  light   1.3 million  2        17 MB  264 MB  matching rows  1.8 times the work  [O(n log n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  264 MB, for 17 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.40173020199290477,
+   "asking_cpu": 0.48141499999999837,
+   "cpu": [
+    0.311619866,
+    0.309319693,
+    0.292322992,
+    0.341605737,
+    0.310741203
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "used per tariff and day": {
+   "price": 769000000.0,
+   "at_least": false,
+   "said": "case\n\n  Light [O(n log n)]\n\n    step    in   weight  rows       columns  data    work    mostly     twice the data      growth\n  \u25b2 answer  sql  light   9 million  3        180 MB  769 MB  functions  1.9 times the work  [O(n log n)]\n\n  work: takes about as long as reading this much data.\n\n  work       light  769 MB, for 180 MB of data\n  structure  light  1 step, the longest chain is 1\n  external   light  no web files or outside services\n  money      light  nothing that costs money\n",
+   "asked": 0.38120791999972425,
+   "asking_cpu": 0.45303900000000397,
+   "cpu": [
+    0.249325368,
+    0.246471516,
+    0.23437443,
+    0.229138274,
+    0.235688992
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "highest reading of each meter": {
+   "price": 1300000000.0,
+   "at_least": false,
+   "said": "case\n\n  Medium [O(n)]\n\n    step    in   weight  rows       columns  data    work    mostly     twice the data    growth\n  \u25b2 answer  sql  medium  9 million  3        180 MB  1.3 GB  functions  2 times the work  [O(n)]\n\n  work: takes about as long as reading this much data.\n\n  work       medium  1.3 GB, for 180 MB of data\n  structure  light   1 step, the longest chain is 1\n  external   light   no web files or outside services\n  money      light   nothing that costs money\n",
+   "asked": 0.3181827640219126,
+   "asking_cpu": 0.35993999999999815,
+   "cpu": [
+    0.212667586,
+    0.204155641,
+    0.201183004,
+    0.204124818,
+    0.208655595
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "readings with a key": {
+   "price": 5600000000.0,
+   "at_least": false,
+   "said": "case\n\n  Medium [O(n)]\n\n    step    in   weight  rows         columns  data   work    mostly  twice the data    growth\n  \u25b2 answer  sql  medium  1.7 million  3        34 MB  5.6 GB  saving  2 times the work  [O(n)]\n\n  work: takes about as long as reading this much data.\n\n  work       medium  5.6 GB, for 34 MB of data\n  structure  light   1 step, the longest chain is 1\n  external   light   no web files or outside services\n  money      light   nothing that costs money\n",
+   "asked": 0.3072091299982276,
+   "asking_cpu": 0.3632479999999987,
+   "cpu": [
+    3.123040483,
+    3.103013117,
+    3.082826021,
+    3.247374483,
+    3.07548457
+   ],
+   "workers": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  }
+ }
+}

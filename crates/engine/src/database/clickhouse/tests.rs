@@ -361,7 +361,8 @@ fn a_server_that_never_answers_runs_into_the_time_limit() {
         database: login.database,
         user: login.user,
         limits: Limits {
-            time: Duration::from_millis(100),
+            // Long enough that the question arrives whole, also on a busy computer.
+            time: Duration::from_secs(1),
             ..login.limits
         },
         patience: Duration::ZERO,

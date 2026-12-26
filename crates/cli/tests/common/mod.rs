@@ -10,8 +10,8 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
 use cakrawala_engine::Problem;
@@ -87,33 +87,32 @@ macro_rules! in_parts {
 #[allow(unused_imports)]
 pub(crate) use in_parts;
 
-thread_local! {
-    /// Starting DuckDB takes longer than reading a small result, so all results
-    /// that one test looks at are read with the same one.
-    static READER: duckdb::Connection = duckdb::Connection::open_in_memory().expect("open");
-}
+/// Starting DuckDB takes longer than reading a small result, so all results that one test
+/// looks at are read with the same one. It stays open until the program ends: on a Mac,
+/// closing it while a thread ends can crash.
+static READER: LazyLock<Mutex<duckdb::Connection>> =
+    LazyLock::new(|| Mutex::new(duckdb::Connection::open_in_memory().expect("open")));
 
 /// The result as text, one line per row.
 pub fn rows(result: &Path, columns: &str) -> Vec<String> {
     let path = result.display().to_string().replace('\'', "''");
-    READER.with(|duckdb| {
-        duckdb
-            .execute_batch(&format!("ATTACH '{path}' AS r (READ_ONLY)"))
-            .expect("attach");
-        let rows = duckdb
-            .prepare(&format!(
-                "SELECT concat_ws('|', {columns}) FROM r.result ORDER BY ALL"
-            ))
-            .expect("query")
-            .query_map([], |row| row.get(0))
-            .expect("query")
-            .collect::<Result<_, _>>()
-            .expect("rows");
-        // Closes the file. The next result has the same name here, and Windows
-        // does not delete an open file.
-        duckdb.execute_batch("DETACH r").expect("detach");
-        rows
-    })
+    let duckdb = READER.lock().unwrap_or_else(PoisonError::into_inner);
+    duckdb
+        .execute_batch(&format!("ATTACH '{path}' AS r (READ_ONLY)"))
+        .expect("attach");
+    let rows = duckdb
+        .prepare(&format!(
+            "SELECT concat_ws('|', {columns}) FROM r.result ORDER BY ALL"
+        ))
+        .expect("query")
+        .query_map([], |row| row.get(0))
+        .expect("query")
+        .collect::<Result<_, _>>()
+        .expect("rows");
+    // Closes the file. The next result has the same name here, and Windows
+    // does not delete an open file.
+    duckdb.execute_batch("DETACH r").expect("detach");
+    rows
 }
 
 /// The result of a step that gives one.
@@ -144,6 +143,17 @@ impl Demo {
             demo.write(path, content);
         }
         demo
+    }
+
+    /// Its folder as the program says it. The program asks the system where it was started,
+    /// and that has no links in it. On macOS, all temporary folders are behind one.
+    pub fn place(&self) -> PathBuf {
+        let folder = self.folder.path();
+        match cfg!(unix) {
+            true => folder.canonicalize().expect("a folder"),
+            // It would be written in another way there.
+            false => folder.to_owned(),
+        }
     }
 
     pub fn write(&self, path: &str, content: &str) {
