@@ -386,6 +386,7 @@ pub fn what(kind: complexity::Kind) -> &'static str {
         Kind::Group => "grouping",
         Kind::Fit => "training",
         Kind::Draw => "drawing",
+        Kind::Wait => "waiting",
     }
 }
 

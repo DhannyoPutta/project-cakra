@@ -117,6 +117,16 @@ fn the_code_tells_how_heavy_a_step_is_before_it_ever_ran() {
     assert!(text.contains(legend), "{text}");
 }
 
+/// It does nothing meanwhile, so nobody should look for a loop to make faster.
+#[test]
+fn a_step_that_waits_has_no_loops() {
+    let code = "import time\n\ndef run(reviews):\n    time.sleep(40)\n    return reviews\n";
+    let demo = demo(20, &[("calm", code)]);
+    let text = preflight(&demo, true);
+    assert!(text.contains("waiting"), "{text}");
+    assert!(!text.contains("loops"), "{text}");
+}
+
 #[test]
 fn a_file_with_a_mistake_says_what_is_wrong() {
     let code = "\n\ndef run(reviews)\n    return reviews\n";

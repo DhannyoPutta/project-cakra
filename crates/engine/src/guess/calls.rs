@@ -266,7 +266,7 @@ impl Reader<'_> {
         Ok(match path {
             "time.sleep" => {
                 let long = self.as_number(&first).scaled(1e9 * NS);
-                self.charge(Kind::Loops, &long, None);
+                self.charge(Kind::Wait, &long, None);
                 Value::None
             }
             "math.floor" | "math.ceil" | "math.trunc" => {

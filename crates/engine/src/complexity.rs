@@ -194,6 +194,8 @@ pub enum Kind {
     Fit,
     /// Making a picture.
     Draw,
+    /// Python code that sleeps.
+    Wait,
 }
 
 /// One part of the work of a step, such as reading a table.
