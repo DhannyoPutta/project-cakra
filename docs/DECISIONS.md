@@ -57,6 +57,7 @@ Neighbouring SQL nodes run as one query, so a filter in a late node reduces what
   - a node with several readers that reads a remote file whose server does not say when it changes. Otherwise two branches could see different data. This only shows when the project runs, so `cakrawala check` cannot tell
 - The SQL of every node runs as a view, because a view cannot write. DuckDB lets a `WITH` contain a `COPY` or `INSERT`, which could overwrite the data file that the node reads. Such SQL is also refused when a project is loaded.
 - `cakrawala check` shows which nodes run inside which.
+- `cakrawala check` also reads the code of Python steps. A mistake in there is a note and does not fail the check, because the Python of the user can be newer than what Cakrawala can read. (26 December 2026)
 
 Known limits: two causes do not show in the SQL, so those nodes count as repeatable. The last digits of a sum of floating-point numbers can differ, and so can the choice between tied rows in a sorted window.
 
@@ -324,7 +325,7 @@ The owner agreed to the screens, the names `--in` and `--out`, and the setting `
 **`--in` and `--out` make a project work in a pipe:** `cat may.csv | cakrawala run --in trips --out by_zone | sort`.
 
 - `--in trips` puts what arrives in the place of a data node. `--in trips=may.csv` does the same with a file.
-- `--out by_zone` prints a result, and `--out by_zone=zones.csv` writes it to a file. Only the steps it needs run. With several results, `--out forecast.cups` says which.
+- `--out by_zone` prints a result, and `--out by_zone=zones.csv` writes it to a file. `--out by_zone=-` prints it too. Only the steps it needs run. With several results, `--out forecast.cups` says which.
 - Tables come out as CSV with a header line, or in the format of the file name. Everything else comes out as it is.
 - Progress and questions go to the error output, so they never mix with a result.
 
