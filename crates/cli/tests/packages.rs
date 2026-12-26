@@ -842,6 +842,27 @@ fn no_server_leads_a_password_to_where_others_can_listen() {
     });
 }
 
+/// Its own message says to raise this when the network is slow.
+#[test]
+fn uv_waits_as_long_as_the_user_says() {
+    let place = Place::new();
+    let needs = format!("{HEAD}dependencies = [\"thing\"]\n");
+    place.demo.write("pyproject.toml", &needs);
+    let (host, _) = stranger(|_| {
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        None
+    });
+    let settings = format!("index-url = \"http://{host}/simple\"\n");
+    place.demo.write("uv.toml", &settings);
+    let home = tempfile::tempdir().expect("folder");
+    let problem = place.fails_with(&[
+        ("HOME", home.path().as_os_str()),
+        ("UV_HTTP_TIMEOUT", "1".as_ref()),
+        ("UV_HTTP_RETRIES", "0".as_ref()),
+    ]);
+    assert!(problem.contains("Failed to fetch"), "{problem}");
+}
+
 /// Nobody can listen on the way to a program on this computer.
 #[test]
 fn an_index_on_this_computer_is_asked_without_a_proxy() {

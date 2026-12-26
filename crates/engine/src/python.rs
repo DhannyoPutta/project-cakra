@@ -46,7 +46,14 @@ const UV_FOLDERS: &[&str] = &[program::SEARCHED, "UV_PYTHON_INSTALL_DIR"];
 /// from, and uv believes it: later it would give that file to everybody who asks for
 /// a package with this name. So the user's own uv never gets to see ours.
 const CACHE: &str = "UV_CACHE_DIR";
-const UV_ENVIRONMENT: &[&str] = &["UV_LINK_MODE"];
+/// The others are for a slow network. uv names the first of them in its own message.
+const UV_ENVIRONMENT: &[&str] = &[
+    "UV_LINK_MODE",
+    "UV_HTTP_TIMEOUT",
+    "UV_HTTP_CONNECT_TIMEOUT",
+    "UV_HTTP_RETRIES",
+    "UV_CONCURRENT_DOWNLOADS",
+];
 /// `git` may use no way at all to another place, whoever asks it to. No project gets
 /// as far as that, but uv follows addresses inside packages too.
 const NO_GIT: (&str, &str) = ("GIT_ALLOW_PROTOCOL", "none");
