@@ -952,7 +952,12 @@ fn the_first_run_replaces_the_guess() {
         short.contains(&format!(" {} 100 1 ", measured[0])),
         "{text}"
     );
-    assert!(short.contains(" learned ~"), "{text}");
+    // On a very busy computer it also looks as if it waited, and then it says so.
+    let waited = "\n  ? short  Most of the time in its last run it did nothing,";
+    match short.contains(" at least ") {
+        true => assert!(text.contains(waited), "{text}"),
+        false => assert!(short.contains(" learned ~"), "{text}"),
+    }
     assert!(short.ends_with("[O(1)] learned"), "{text}");
     let legend = "\n  learned: measured when it last ran on this computer. Its growth is read from its code.\n";
     assert!(text.contains(legend), "{text}");
