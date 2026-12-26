@@ -103,8 +103,6 @@ export type State = {
   overall: Overall | null;
   /** What the project asks before its first run. */
   question: { id: string; text: string } | null;
-  /** Where the user left the panel. */
-  panel: { side: "bottom" | "right"; is_hidden: boolean; height: number; width: number };
   /** Whether light SQL runs by itself, and what is in its way. */
   light: { is_on: boolean; trouble: string | null; hint: string | null };
   asks: Asks | null;
@@ -177,7 +175,7 @@ export const needsYes = ({ question, light, steps }: State): boolean =>
   question !== null && light.is_on && (steps ?? []).some(({ kind }) => kind === "sql");
 
 /** What stands on top. A project with mistakes may have no name to read. */
-export function titleOf({ name, folder }: State): string {
+export function titleOf({ name, folder }: Pick<State, "name" | "folder">): string {
   return name ?? folder.split(/[/\\]/).filter(Boolean).at(-1) ?? folder;
 }
 

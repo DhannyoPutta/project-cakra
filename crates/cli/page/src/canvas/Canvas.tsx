@@ -9,7 +9,7 @@
 
 import "./canvas.css";
 import {
-  useEffect, useLayoutEffect, useMemo, useRef, useState,
+  useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
   type Clicked, type CSSProperties, type Focused, type Pointed, type Pressed,
 } from "../react.ts";
 import { CardFace } from "./CardFace.tsx";
@@ -153,6 +153,7 @@ export function Canvas({
 
   /** Until the user moves something, the board keeps showing all of it, also when cards grow. */
   const showsAll = useRef(true);
+  const help = useId();
   const seeAll = () => {
     showsAll.current = true;
     setView(showingAll([...boxes.values()], sizeAbove()));
@@ -162,7 +163,8 @@ export function Canvas({
     setView(change);
   };
   useLayoutEffect(() => {
-    const again = () => showsAll.current && seeAll();
+    // Nothing fits into a board that is not shown, and it gets its size again later.
+    const again = () => showsAll.current && sizeOfFrame().width > 0 && seeAll();
     again();
     // Also when the window gets another size.
     const watch = new ResizeObserver(again);
@@ -405,14 +407,14 @@ export function Canvas({
       tabIndex={0}
       role="group"
       aria-label="Board"
-      aria-describedby="canvas-help"
+      aria-describedby={help}
       data-pointer={usesPointer || undefined}
       data-changing={isChanging || held !== null || undefined}
       onKeyDown={press}
       onFocus={reveal}
       onClick={choose}
     >
-      <p id="canvas-help" className="unseen">
+      <p id={help} className="unseen">
         Tab goes to the next card, Enter shows it, and the arrow keys move it by one square, or
         by five with Shift. Escape cancels a drag. On the board itself, the arrow keys move the
         view. Plus and minus zoom, 0 is the real size, and F shows all cards.

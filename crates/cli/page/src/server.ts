@@ -2,7 +2,9 @@
 // the `#`, so that it gets into no log.
 
 import { cleanPage } from "./clean.ts";
+import type { Place } from "./panel/dock.ts";
 import type { RunNow, State } from "./state.ts";
+import type { Row } from "./tabs/row.ts";
 
 const key = new URLSearchParams(location.hash.slice(1)).get("key") ?? "";
 
@@ -35,54 +37,77 @@ async function ask(path: string, options: RequestInit = {}): Promise<Response> {
   throw new Refusal(no.error ?? "trouble", no.message ?? `the board answered ${answer.status}`);
 }
 
-/** Asks for something to be done. */
-export async function post<T>(path: string, body: object): Promise<T> {
+async function post<T>(path: string, body: object): Promise<T> {
   const headers = { "Content-Type": "application/json" };
   return (await ask(path, { method: "POST", headers, body: JSON.stringify(body) })).json();
 }
 
+/** Remembers where the panel is, for all projects. */
+export const keepPanel = (place: Place) => post("/api/panel", place);
+
+/** A project that was open before. Only the server knows which folder `id` stands for. */
+export type Known = { id: string; name: string; folder: string };
+
+export const fetchKnown = async (): Promise<Known[]> => (await ask("/api/known")).json();
+export const openKnown = (id: string) => post<{ at: number }>("/api/open", { id });
+export const closeTab = (at: number) => post("/api/close", { at });
+
 /** One part of a step, such as its rows. */
 export type Part = "rows" | "text" | "code" | "log" | "why";
 
-const pathOf = (step: string, part: string, about: Record<string, string | number>) => {
-  const query = new URLSearchParams(Object.entries(about).map(([k, v]) => [k, String(v)]));
-  return `/api/steps/${encodeURIComponent(step)}/${part}?${query}`;
+type About = Record<string, string | number>;
+
+export type Server = {
+  /** Asks for something to be done. */
+  post<T>(path: string, body: object): Promise<T>;
+  read<T>(step: string, part: Part, about: About, signal: AbortSignal): Promise<T>;
+  /** A result as a file that the page can show. */
+  fetchFile(step: string, result: string, signal: AbortSignal): Promise<Blob>;
+  /** An address that shows a page once, in a frame without any rights. */
+  openPage(step: string, result: string, signal: AbortSignal): Promise<string>;
 };
 
-export async function read<T>(
-  step: string,
-  part: Part,
-  about: Record<string, string | number>,
-  signal: AbortSignal,
-): Promise<T> {
-  return (await ask(pathOf(step, part, about), { signal })).json();
-}
-
-/** A result as a file that the page can show. */
-export async function fetchFile(step: string, result: string, signal: AbortSignal): Promise<Blob> {
-  return (await ask(pathOf(step, "file", { result }), { signal })).blob();
-}
-
-/** An address that shows a page once, in a frame without any rights. */
-export async function openPage(step: string, result: string, signal: AbortSignal): Promise<string> {
-  const page = await (await ask(pathOf(step, "file", { result }), { signal })).text();
-  const headers = { "Content-Type": "text/plain; charset=utf-8" };
-  const answer = await ask("/api/page", { method: "POST", headers, body: cleanPage(page), signal });
-  return (await answer.json()).path;
+/** What can be asked about the project of one tab. */
+export function serverAt(at: number): Server {
+  const start = `/api/at/${at}`;
+  const pathOf = (step: string, part: string, about: About) => {
+    const query = new URLSearchParams(Object.entries(about).map(([k, v]) => [k, String(v)]));
+    return `${start}/steps/${encodeURIComponent(step)}/${part}?${query}`;
+  };
+  const fileOf = (step: string, result: string, signal: AbortSignal) =>
+    ask(pathOf(step, "file", { result }), { signal });
+  return {
+    post: (path, body) => post(start + path, body),
+    read: async (step, part, about, signal) => (await ask(pathOf(step, part, about), { signal })).json(),
+    fetchFile: async (step, result, signal) => (await fileOf(step, result, signal)).blob(),
+    openPage: async (step, result, signal) => {
+      const page = await (await fileOf(step, result, signal)).text();
+      const headers = { "Content-Type": "text/plain; charset=utf-8" };
+      const answer = await ask("/api/page", { method: "POST", headers, body: cleanPage(page), signal });
+      return (await answer.json()).path;
+    },
+  };
 }
 
 /** `run` is only what changes while a run goes on. */
-export type News = { state: State } | { run: RunNow } | { lost: string };
+export type News = { row: Row } | { state: State } | { run: RunNow } | { lost: string };
 
 /** How long to wait before trying again, in milliseconds. */
 const AGAIN = 1000;
 
-/** Tells about every change until the signal, and keeps trying if the server is gone. */
-export async function follow(hear: (news: News) => void, signal: AbortSignal): Promise<void> {
+/** Tells about every change until the signal, and keeps trying if the server is gone. All
+ * about the project `at`, and of the others only what the row of tabs shows. A browser has
+ * room for few such streams, so there is one for all of them. */
+export async function follow(
+  at: number | null,
+  hear: (news: News) => void,
+  signal: AbortSignal,
+): Promise<void> {
   while (!signal.aborted) {
     try {
-      const answer = await ask("/api/changes", { signal });
+      const answer = await ask(at === null ? "/api/changes" : `/api/changes?at=${at}`, { signal });
       for await (const { name, data } of events(answer.body!)) {
+        if (name === "tabs") hear({ row: JSON.parse(data) });
         if (name === "state") hear({ state: JSON.parse(data) });
         if (name === "run") hear({ run: JSON.parse(data) });
       }

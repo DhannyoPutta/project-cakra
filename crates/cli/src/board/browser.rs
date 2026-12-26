@@ -25,6 +25,8 @@ pub fn open(address: &str) -> bool {
     let Some(folder) = folder() else {
         return false;
     };
+    // One that nobody opened. The board has only one key.
+    forget();
     let file = {
         // Until it is noted, or the end of the board could miss it.
         let mut opened = OPENED.lock().unwrap_or_else(PoisonError::into_inner);

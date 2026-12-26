@@ -122,6 +122,8 @@ export type Served = {
   change: ((file: string, how: (text: string) => string) => void) | null;
   /** Starts `cakrawala run`, as in a terminal. Gives what stops it. */
   runInTerminal: (() => () => void) | null;
+  /** Opens another project from a second terminal, for the same user. Gives its folder. */
+  openAlso: ((name: string, files: Files) => Promise<string>) | null;
   close: () => void;
 };
 
@@ -131,7 +133,7 @@ export async function serveProject(
   runsLight = false,
 ): Promise<Served> {
   const served = process.env[`BOARD_${name}`];
-  if (served) return { address: served, folder: null, change: null, runInTerminal: null, close: () => {} };
+  if (served) return { address: served, folder: null, change: null, runInTerminal: null, openAlso: null, close: () => {} };
   const files = { ...PROJECTS[name] };
   const root = join(import.meta.dirname, "../../../../..");
   const place = mkdtempSync(join(tmpdir(), "cakrawala-board-"));
@@ -162,6 +164,15 @@ export async function serveProject(
     const run = spawn("cargo", words, { cwd: root, env, detached: true });
     return () => void process.kill(-run.pid!, "SIGINT");
   };
+  const openAlso = async (name: string, files: Files) => {
+    const folder = join(place, name);
+    mkdirSync(folder);
+    for (const [file, text] of Object.entries(files)) writeFileSync(join(folder, file), text);
+    const second = spawn("cargo", [...words.slice(0, -1), folder], { cwd: root, env });
+    const code = await new Promise((done) => second.on("exit", done));
+    if (code !== 0) throw new Error(`${name} did not open`);
+    return folder;
+  };
   const close = () => {
     program.kill();
     rmSync(place, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
@@ -175,7 +186,7 @@ export async function serveProject(
         writeFileSync(manifest, files["cakrawala.toml"]!);
         await untilState(address, ({ mistakes }) => mistakes === null);
       }
-      return { address, folder, change, runInTerminal, close };
+      return { address, folder, change, runInTerminal, openAlso, close };
     }
     await nap(100);
   }
@@ -194,7 +205,7 @@ function asker(address: string) {
   };
 }
 
-export const turnLight = (address: string, on: boolean) => asker(address)("/api/light", { on });
+export const turnLight = (address: string, on: boolean) => asker(address)("/api/at/1/light", { on });
 
 /** The panel as it is at first. It is kept for the user, so a test before can have moved it. */
 export const putBack = (address: string) =>
@@ -202,7 +213,7 @@ export const putBack = (address: string) =>
 
 async function untilState(address: string, isSo: (state: any) => boolean): Promise<void> {
   const ask = asker(address);
-  for (let tries = 0; !isSo(await ask("/api/state")); tries += 1) {
+  for (let tries = 0; !isSo(await ask("/api/at/1/state")); tries += 1) {
     if (tries > 300) throw new Error("the project was never like that");
     await nap(100);
   }
@@ -212,14 +223,14 @@ async function untilState(address: string, isSo: (state: any) => boolean): Promi
 export async function allowAndRun(address: string): Promise<void> {
   const ask = asker(address);
   await untilState(address, ({ question }) => question !== null);
-  await ask("/api/allow", { id: (await ask("/api/state")).question.id });
-  await ask("/api/run", {});
+  await ask("/api/at/1/allow", { id: (await ask("/api/at/1/state")).question.id });
+  await ask("/api/at/1/run", {});
   await untilState(address, ({ run, steps }) => run === null && steps.every(({ standing }: any) => standing.ran_at));
 }
 
 /** Runs everything, and waits until it is over. */
 export async function runAll(address: string): Promise<void> {
-  await asker(address)("/api/run", {});
+  await asker(address)("/api/at/1/run", {});
   await untilState(address, ({ run, steps }) => {
     const total = steps.find(({ name }: { name: string }) => name === "total");
     return run === null && total.standing.ran_at;

@@ -6,13 +6,16 @@ mod browser;
 mod calls;
 mod door;
 mod follow;
+mod known;
 mod light;
+mod mailbox;
 mod mistake;
 mod panel;
 mod parts;
 mod places;
 mod session;
 mod state;
+mod tabs;
 
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
@@ -20,14 +23,16 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
+use std::time::{Duration, Instant};
 
-use cakrawala_engine::branch;
+use cakrawala_engine::approval::visible;
 use tokio::net::TcpListener;
 
-use crate::proposal;
+use crate::ask;
 use crate::show::{self, plain};
 use door::Door;
-use session::Session;
+use mailbox::{Mailbox, Said};
+use tabs::Tabs;
 
 #[derive(clap::Args)]
 pub struct Options {
@@ -54,16 +59,27 @@ pub fn main(options: &Options) -> ExitCode {
 
 fn serve(folder: &Path, opens: bool) -> Result<(), String> {
     let problem = |error: std::io::Error| format!("could not start the board: {error}");
-    if branch::is_inside_one(folder).map_err(problem)? {
-        // On the board, a click says yes to what a project wants. For a branch that needs a
-        // terminal (D32).
-        return Err(
-            "this is a branch of an agent, and the board only shows your own project".to_owned(),
-        );
-    }
-    proposal::interrupted(folder);
-    let session = Arc::new(Session::new(folder)?);
-    end_with_the_program(&session)?;
+    let home = ask::home().ok();
+    let mailbox = loop {
+        // Without the user's own folder or a lock there, each board is alone.
+        let taken = home
+            .as_deref()
+            .map(Mailbox::take)
+            .transpose()
+            .ok()
+            .flatten();
+        match (taken, &home) {
+            (Some(None), Some(home)) => {
+                if let Some(said) = mailbox::ask(home, folder)? {
+                    return tell(folder, said);
+                }
+            }
+            (taken, _) => break taken.flatten(),
+        }
+    };
+    let tabs = Arc::new(Tabs::new());
+    end_with_the_program(&tabs)?;
+    tabs.open(folder)?;
 
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -80,31 +96,79 @@ fn serve(folder: &Path, opens: bool) -> Result<(), String> {
         show::say(&format!(
             "The board is at {address}\nCtrl-C ends it and everything that it runs."
         ));
-        let followed = Arc::clone(&session);
-        thread::spawn(move || follow::follow(&followed));
         if opens && !browser::open(&address) {
             show::say("No browser could be opened. Open the address yourself.");
         }
-        let calls = calls::all(session, door);
+        if let Some(mailbox) = mailbox {
+            let tabs = Arc::clone(&tabs);
+            thread::spawn(move || {
+                let is_over = || tabs.is_over();
+                mailbox.serve(is_over, |folder| {
+                    take_in(&tabs, folder, opens.then_some(&address[..]))
+                });
+            });
+        }
+        let calls = calls::all(tabs, door);
         axum::serve(listener, calls).await.map_err(problem)
     })
 }
 
-/// Ctrl-C ends the run first. The second one does not wait for that.
-fn end_with_the_program(session: &Arc<Session>) -> Result<(), String> {
+/// A page that goes to another tab listens again at once.
+const MOMENT: Duration = Duration::from_millis(1500);
+
+/// Opens a project for another `cakrawala board`. `address` is nothing if no browser may be
+/// started.
+fn take_in(tabs: &Tabs, folder: &Path, address: Option<&str>) -> Said {
+    if let Err(message) = tabs.open(folder) {
+        return Said::Problem(message);
+    }
+    let since = Instant::now();
+    while !tabs.has_page() && since.elapsed() < MOMENT {
+        thread::sleep(MOMENT / 15);
+    }
+    if tabs.has_page() {
+        return Said::Tab;
+    }
+    match address.is_some_and(browser::open) {
+        true => Said::Browser,
+        false => Said::Unseen,
+    }
+}
+
+/// What the second terminal says.
+fn tell(folder: &Path, said: Said) -> Result<(), String> {
+    let folder = std::path::absolute(folder).map_err(|error| error.to_string())?;
+    let name = folder.file_name().unwrap_or(folder.as_os_str());
+    let name = visible(&name.to_string_lossy());
+    let how = match said {
+        Said::Tab => format!("{name} is now a tab in the board that you have open."),
+        Said::Browser => format!("{name} is open in your browser. The board was running already."),
+        Said::Unseen => format!(
+            "{name} is now a tab in the board that is running already. Its address is in the terminal where you started it."
+        ),
+        Said::Problem(message) => return Err(message),
+    };
+    show::say(&format!(
+        "{how}\nTo end the board, press Ctrl-C in the terminal where you started it."
+    ));
+    Ok(())
+}
+
+/// Ctrl-C ends the runs first. The second one does not wait for that.
+fn end_with_the_program(tabs: &Arc<Tabs>) -> Result<(), String> {
     let is_leaving = AtomicBool::new(false);
     let end = || {
         browser::forget();
         std::process::exit(0)
     };
-    let session = Arc::clone(session);
+    let tabs = Arc::clone(tabs);
     ctrlc::set_handler(move || {
         if is_leaving.swap(true, Ordering::SeqCst) {
             end();
         }
-        let session = Arc::clone(&session);
+        let tabs = Arc::clone(&tabs);
         thread::spawn(move || {
-            session.leave();
+            tabs.leave();
             end();
         });
     })

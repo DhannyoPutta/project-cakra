@@ -4,7 +4,7 @@
 import "./panel.css";
 import { useLoad } from "../load.ts";
 import { memo, useId, useRef, useState, type Pressed, type ReactNode } from "../react.ts";
-import { read } from "../server.ts";
+import { useServer } from "../at.ts";
 import { count, gradeOf, type Step } from "../state.ts";
 import { Tag } from "../Tag.tsx";
 import type { Bar } from "./Dock.tsx";
@@ -115,6 +115,7 @@ export const Note = ({ children }: { children: ReactNode }) => <p className="sof
 
 function Code({ step }: { step: Seen }) {
   type Read = { file: string | null; text: string };
+  const { read } = useServer();
   const { value, problem } = useLoad(`code ${versionOf(step)}`, (signal) =>
     read<Read>(step.name, "code", {}, signal),
   );
@@ -130,6 +131,7 @@ function Code({ step }: { step: Seen }) {
 
 function Output({ step }: { step: Seen }) {
   type Read = { when: string | null; text: string | null; has_more: boolean; instead: string | null };
+  const { read } = useServer();
   const { value, problem } = useLoad(`log ${versionOf(step)}`, (signal) =>
     read<Read>(step.name, "log", {}, signal),
   );
@@ -155,6 +157,7 @@ const isSaid = (text: string, message = ""): boolean => {
 };
 
 function Why({ step }: { step: Seen }) {
+  const { read } = useServer();
   const { value, problem } = useLoad(`why ${versionOf(step)}`, (signal) =>
     read<{ text: string }>(step.name, "why", {}, signal),
   );

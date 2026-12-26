@@ -8,7 +8,7 @@ import {
 } from "./canvas/layout.ts";
 import { tidy } from "./canvas/tidy.ts";
 import { useEffect, useMemo, useRef, useState } from "./react.ts";
-import { post } from "./server.ts";
+import { useServer } from "./at.ts";
 import type { State } from "./state.ts";
 
 export type Placing = {
@@ -35,6 +35,7 @@ const changed = (saved: Saved, changes: Changes): Saved => {
 const textOf = (saved: Saved) => JSON.stringify([...saved].sort(([a], [b]) => (a < b ? -1 : 1)));
 
 export function usePlaces(state: State, cards: Card[], wires: Wire[]): Placing {
+  const { post } = useServer();
   // The state is new with every message, and mostly says the same about this.
   const text = textOf(new Map(Object.entries(state.places)));
   const theirs = useMemo<Saved>(() => new Map(JSON.parse(text)), [text]);
@@ -62,7 +63,7 @@ export function usePlaces(state: State, cards: Card[], wires: Wire[]): Placing {
       while (waiting.current.size > 0) {
         const cards = Object.fromEntries(waiting.current);
         waiting.current = new Map();
-        known.current = (await post<{ placed: number }>("/api/places", { cards })).placed;
+        known.current = (await post<{ placed: number }>("/places", { cards })).placed;
       }
       setTrouble(null);
     } catch (error) {

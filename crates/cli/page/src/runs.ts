@@ -2,7 +2,8 @@
 // decides whether something may run. This never says yes by itself.
 
 import { useEffect, useRef, useState } from "./react.ts";
-import { post, Refusal } from "./server.ts";
+import { useServer } from "./at.ts";
+import { Refusal } from "./server.ts";
 import type { Asks, State } from "./state.ts";
 
 /** Everything that is out of date, or one step and what it needs. */
@@ -33,6 +34,7 @@ export type Runs = {
 
 export function useRuns(state: State): Runs {
   const { question, asks, run } = state;
+  const { post } = useServer();
   /** What waits for the first yes. */
   const [wanted, setWanted] = useState<Order | null>(null);
   /** What is on the screen. A yes counts for this and for nothing newer. */
@@ -81,7 +83,7 @@ export function useRuns(state: State): Runs {
   };
   const go = async (order: Order, heavy?: { id: string; allow: boolean }) => {
     try {
-      const began = await post<{ started: boolean }>("/api/run", { ...order, heavy });
+      const began = await post<{ started: boolean }>("/run", { ...order, heavy });
       setWanted(null);
       // The question comes with the state. It shows again, also if it was closed before.
       if (!began.started) setClosed(null);
@@ -111,7 +113,7 @@ export function useRuns(state: State): Runs {
       ask(order);
     },
     stop: () => {
-      post("/api/stop", {}).catch((error) => {
+      post("/stop", {}).catch((error) => {
         // It ended by itself just now.
         if (error instanceof Refusal && error.error === "no_run") return;
         setTrouble("Could not stop the run. Press Ctrl-C in the terminal where you started the board.");
@@ -121,7 +123,7 @@ export function useRuns(state: State): Runs {
       void send(async () => {
         if (!wanted || !shown) return;
         try {
-          await post("/api/allow", { id: shown.id });
+          await post("/allow", { id: shown.id });
         } catch (error) {
           if (!(error instanceof Refusal) || error.error !== "question_changed") throw error;
           // The new one comes with the state.
@@ -134,7 +136,7 @@ export function useRuns(state: State): Runs {
         if (asks) await go({ step: asks.step }, { id: asks.id, allow: withThem });
       }),
     turnLight: (isOn) => {
-      post("/api/light", { on: isOn }).catch((error) => {
+      post("/light", { on: isOn }).catch((error) => {
         setTrouble(error instanceof Refusal ? error.message : "`cakrawala board` does not answer.");
       });
     },
@@ -144,7 +146,10 @@ export function useRuns(state: State): Runs {
       if (trouble === null) say("Nothing ran.");
       setTrouble(null);
       setWanted(null);
-      if (asks) setClosed(asks.id);
+      if (!asks) return;
+      setClosed(asks.id);
+      // Or its tab would go on saying that it waits for an answer.
+      post("/dismiss", { id: asks.id }).catch(() => {});
     },
   };
 }

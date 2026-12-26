@@ -117,7 +117,7 @@ for (const { name, start } of browsers) {
       assert(await browser.js(`document.querySelector(".ask") !== null`));
       await browser.key("Escape");
       await until(browser, `document.querySelector(".ask") === null`);
-      assert.equal(await text(browser, `[role="status"]`), "Nothing ran.");
+      assert.equal(await text(browser, `.side [role="status"]`), "Nothing ran.");
       assert.equal(await browser.js("document.activeElement.textContent"), "Run 3 steps");
       await stands(browser, "quick", "not run yet");
 

@@ -764,6 +764,14 @@ Added on 26 December 2026, after the owner tried it and saw a drawing:
 
 - **The panel can be resized, hidden and moved to the right side.** Where it was left counts for all projects and is kept in the user's own folder, in `board.json`. A question before a run always shows, also when the panel is hidden.
 
+Added on 27 December 2026, asked for by the owner, who agreed to the drawing:
+
+- **Several projects are open in one window, each as a tab.** A tab is one project folder, and says whether it runs, failed or waits for an answer. Closing one stops nothing. What runs goes on, and nothing new starts by itself in it.
+- **A second `cakrawala board` gives its project to the board that is open**, through a small file in the user's own folder (`board-opens/`). So nothing more listens on the network, and nobody else needs the key. Only one board holds `board.lock` and takes them in.
+- **The page can open only projects that the user opened before.** It names them by an id from the list, never by a folder. Other folders are opened from a terminal. The list has the last 30 and is in `boards.json`, also in the user's own folder.
+- **The page has one stream for all tabs**, with everything about the one that shows and a few words about the others, because browsers open only about six lines to one address.
+- Known limits: steps of two projects can run at the same time, and each run plans with the memory of the whole computer, as with two terminals. When the board ends, it forgets which tabs were open. The + still has them.
+
 Added on 26 December 2026, on how safe the board is:
 - **An independent reader went through the server before it came into `main`.** It was reading only, twice, and no attack was tried. A person tries that before the first public release. The owner chose this order.
 - **The browser gets the key from a small file** that only the user can read, not from the words it is started with, because other programs can read those. The file is deleted when the page is there or the board ends.

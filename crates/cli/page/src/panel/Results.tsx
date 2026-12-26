@@ -1,7 +1,7 @@
 // What a step gave: tables, texts, pictures and pages.
 
 import { useFile, useLoad } from "../load.ts";
-import { fetchFile, openPage, read } from "../server.ts";
+import { useServer } from "../at.ts";
 import { large, noResultYet, type Result, type Step } from "../state.ts";
 import { Note, sentence, versionOf, type RunThis, type Seen } from "./Panel.tsx";
 import { Table } from "./Table.tsx";
@@ -119,6 +119,7 @@ const whatOf = ({ step, result }: Props) => `${result.name} ${versionOf(step)}`;
 
 function Text(props: Props) {
   const { step, result } = props;
+  const { read } = useServer();
   type Read = { text: string; has_more: boolean };
   const { value, problem } = useLoad(whatOf(props), (signal) =>
     read<Read>(step.name, "text", { result: result.name }, signal),
@@ -143,6 +144,7 @@ function Text(props: Props) {
 
 function Picture(props: Props) {
   const { step, result } = props;
+  const { fetchFile } = useServer();
   const { address, problem } = useFile(whatOf(props), (signal) =>
     fetchFile(step.name, result.name, signal),
   );
@@ -154,6 +156,7 @@ function Picture(props: Props) {
 /** A page can come from a stranger, so it gets a frame without scripts and without rights. */
 function Page(props: Props) {
   const { step, result } = props;
+  const { openPage } = useServer();
   const { value, problem } = useLoad(whatOf(props), (signal) =>
     openPage(step.name, result.name, signal),
   );

@@ -274,7 +274,8 @@ mod tests {
     #[test]
     fn a_mistake_of_ours_is_said_and_following_goes_on() {
         let folder = tempfile::tempdir().expect("folder");
-        let session = Session::new(folder.path()).expect("a session");
+        let session =
+            Session::new(folder.path(), tokio::sync::watch::Sender::new(())).expect("a session");
         let mut times = 0;
         go_on(&session, || {
             times += 1;

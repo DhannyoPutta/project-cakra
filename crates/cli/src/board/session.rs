@@ -31,7 +31,6 @@ use tokio::sync::{oneshot, watch};
 use super::calls::No;
 use super::follow::{self, Signs};
 use super::light::{self, Switch};
-use super::panel::Panel;
 use super::parts::{self, Glances};
 use super::places::{self, Place, Places};
 use super::state::{self, Live, Seen};
@@ -53,6 +52,8 @@ pub struct Session {
     now: Mutex<Now>,
     /// Says that something changed, but not what.
     news: watch::Sender<()>,
+    /// Whether its tab is closed. Then nothing starts by itself.
+    pub is_quiet: AtomicBool,
     /// Held while someone looks, so that an older look never replaces a newer one.
     looking: Mutex<()>,
     /// The same for the places of the cards.
@@ -77,6 +78,8 @@ type Results = BTreeMap<String, SavedResult>;
 struct Now {
     moment: Moment,
     seen: Option<Arc<Seen>>,
+    /// The last one that could be read. Half a sentence in the file does not take it away.
+    name: Option<String>,
     /// How often someone looked. The page then asks again for the parts that it shows.
     looks: u64,
     places: Places,
@@ -93,7 +96,6 @@ struct Now {
     waiting: usize,
     last: Last,
     light: Switch,
-    panel: Panel,
     /// Why light SQL waits, or what was wrong with its last run.
     light_trouble: Option<Trouble>,
     tried: Tried,
@@ -243,21 +245,19 @@ pub fn conflict(error: &'static str, message: impl Into<String>) -> No {
 }
 
 impl Session {
-    pub fn new(folder: &Path) -> Result<Self, String> {
+    pub fn new(folder: &Path, news: watch::Sender<()>) -> Result<Self, String> {
         // Complete, because the texts for the user have it in them.
         let folder = std::path::absolute(folder).map_err(|error| error.to_string())?;
         let now = Now {
             light: Switch::read(&folder),
-            panel: ask::home()
-                .map(|home| Panel::read(&home))
-                .unwrap_or_default(),
             ..Now::default()
         };
         Ok(Self {
             folder,
             engine: engine()?,
             now: Mutex::new(now),
-            news: watch::Sender::new(()),
+            news,
+            is_quiet: AtomicBool::new(false),
             looking: Mutex::default(),
             placing: Mutex::default(),
             switching: Mutex::default(),
@@ -340,7 +340,6 @@ impl Session {
         state["placed"] = now.placed.into();
         let unread = now.light.trouble.clone().map(Trouble::from);
         let trouble = unread.as_ref().or(now.light_trouble.as_ref());
-        state["panel"] = json!(now.panel);
         state["light"] = json!({
             "is_on": now.light.is_on,
             "trouble": trouble.map(|trouble| plain(&trouble.text)),
@@ -426,6 +425,9 @@ impl Session {
         let places = places::read(&self.folder, seen.cards());
         self.change(true, |now| {
             now.places = places;
+            if let Some(name) = seen.shape["name"].as_str() {
+                now.name = Some(name.to_owned());
+            }
             now.seen = Some(Arc::clone(&seen));
             now.take(glances, &older);
             change(now);
@@ -538,13 +540,59 @@ impl Session {
         Ok(())
     }
 
-    /// Remembers where the user put the panel. Only the page that did it has to know.
-    pub fn put_panel(&self, panel: Panel) -> Result<(), No> {
-        let _alone = lock(&self.switching);
-        let written = ask::home().and_then(|home| panel.write(&home));
-        written.map_err(|message| conflict("trouble", plain(&message)))?;
-        lock(&self.now).panel = panel;
-        Ok(())
+    /// Forgets the question about heavy steps with this id. Nobody wants an answer any more.
+    pub fn dismiss(&self, id: &str) {
+        let is_open = |now: &Now| now.last.asks["id"] == *id;
+        if is_open(&lock(&self.now)) {
+            self.change(true, |now| {
+                if is_open(now) {
+                    now.last.asks = Value::Null;
+                }
+            });
+        }
+    }
+
+    /// What its tab shows: the name, and what is going on in a word.
+    pub fn brief(&self) -> Value {
+        let now = lock(&self.now);
+        let shape = now.seen.as_ref().map(|seen| &seen.shape);
+        let has_failed = || {
+            let shape = shape?;
+            let mut steps = shape["steps"].as_array()?.iter();
+            let is_bad =
+                |standing: &Value| standing["is"] == "failed" || standing["is"] == "cannot_run";
+            Some(steps.any(|step| {
+                let name = step["name"].as_str().unwrap_or_default();
+                let is_new = now.fresh.contains_key(name);
+                let last = now.last.steps.get(name);
+                !step["mistake"].is_null() || is_bad(last.unwrap_or(&step["standing"])) && !is_new
+            }))
+        };
+        let is_running = now.run.as_ref().is_some_and(|run| !run.is_light) || now.is_elsewhere;
+        let is = if is_running {
+            Some("running")
+        } else if !now.last.asks.is_null() {
+            Some("asks")
+        } else if shape.is_some_and(|shape| !shape["mistakes"].is_null()) {
+            Some("mistakes")
+        } else {
+            has_failed().unwrap_or(false).then_some("failed")
+        };
+        json!({
+            "name": now.name,
+            "folder": plain(&self.folder.display().to_string()),
+            "is": is,
+        })
+    }
+
+    /// Ends this session if nothing runs. Then nothing can start any more.
+    pub fn end_if_idle(&self) -> bool {
+        let now = lock(&self.now);
+        let is_idle = now.run.is_none();
+        if is_idle {
+            self.is_over.store(true, Ordering::SeqCst);
+        }
+        is_idle
     }
 
     /// Runs light SQL that is out of date. `files` are those of the last look.
@@ -554,7 +602,8 @@ impl Session {
             return;
         };
         // A run would close a question that is open.
-        let may_run = now.light.is_on
+        let may_run = !self.is_quiet.load(Ordering::SeqCst)
+            && now.light.is_on
             && seen.is_trusted
             && now.run.is_none()
             && !now.is_elsewhere
@@ -1036,7 +1085,8 @@ mod tests {
     #[test]
     fn a_click_waits_for_light_sql_and_then_comes_first() {
         let folder = tempfile::tempdir().expect("folder");
-        let session = Arc::new(Session::new(folder.path()).expect("a session"));
+        let session =
+            Arc::new(Session::new(folder.path(), watch::Sender::new(())).expect("a session"));
         let going = |is_light| Going {
             step: None,
             is_light,

@@ -124,7 +124,9 @@ Keep using your own editor. After you save a file, the board shows the change au
 
 Cards can be moved. Where you put them is kept in `layout/` in the project, and "Tidy up" forgets it again.
 
-The board listens on this computer only, and its address has a secret key that is new each time. Closing the tab stops nothing. To end the board, press Ctrl-C in the terminal.
+Several projects can be open in one window, each as a tab. While the board is open, type `cakrawala board FOLDER` in another terminal to add one. The + has the projects that you opened before. Closing one of these tabs stops nothing: what runs goes on, and the + opens it again.
+
+The board listens on this computer only, and its address has a secret key that is new each time. Closing the window stops nothing either. To end the board, press Ctrl-C in the terminal.
 
 ## Work with an AI agent
 

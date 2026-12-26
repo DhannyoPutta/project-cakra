@@ -9,8 +9,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use axum::body::{Body, Bytes};
-use axum::extract::rejection::{JsonRejection, QueryRejection, StringRejection};
-use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection, StringRejection};
+use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, Query, State};
+use axum::http::request::Parts;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{Html, IntoResponse, Response};
@@ -27,6 +28,7 @@ use super::panel::Panel;
 use super::parts;
 use super::places::Place;
 use super::session::{Began, Moment, Order, Session};
+use super::tabs::Tabs;
 
 /// The longest question, in bytes. All of them are short.
 const LONGEST: usize = 64 * 1024;
@@ -55,7 +57,7 @@ const PAGE: &str = include_str!("../../page/dist/page.html");
 const POLICY: &str = include_str!("../../page/dist/policy.txt");
 
 struct Board {
-    session: Arc<Session>,
+    tabs: Arc<Tabs>,
     places: Semaphore,
     tickets: Mutex<Vec<Ticket>>,
 }
@@ -85,9 +87,9 @@ pub fn refusal(status: StatusCode, error: &str, message: &str) -> Response {
 
 type Answer = Result<Json<Value>, No>;
 
-pub fn all(session: Arc<Session>, door: Door) -> Router {
+pub fn all(tabs: Arc<Tabs>, door: Door) -> Router {
     let board = Arc::new(Board {
-        session,
+        tabs,
         places: Semaphore::new(AT_ONCE),
         tickets: Mutex::default(),
     });
@@ -98,28 +100,35 @@ pub fn all(session: Arc<Session>, door: Door) -> Router {
             "there is nothing here".to_owned(),
         )
     };
+    let of_a_project = Router::new()
+        .route("/state", get(state))
+        .route("/look", post(look))
+        .route("/allow", post(allow))
+        .route("/run", post(run))
+        .route("/dismiss", post(dismiss))
+        .route("/stop", post(stop))
+        .route("/light", post(light))
+        .route("/places", post(places))
+        .route("/steps/{step}/rows", get(rows))
+        .route("/steps/{step}/text", get(text))
+        .route("/steps/{step}/file", get(file))
+        .route("/steps/{step}/code", get(code))
+        .route("/steps/{step}/log", get(log))
+        .route("/steps/{step}/why", get(why));
     Router::new()
         .route("/", get(page_itself))
-        .route(&format!("{RESULTS}{{code}}"), get(open))
-        .route("/api/state", get(state))
+        .route(&format!("{RESULTS}{{code}}"), get(show_page))
+        .route("/api/tabs", get(tabs_shown))
         .route("/api/changes", get(changes))
-        .route("/api/look", post(look))
-        .route("/api/allow", post(allow))
-        .route("/api/run", post(run))
-        .route("/api/stop", post(stop))
-        .route("/api/light", post(light))
-        .route("/api/places", post(places))
+        .route("/api/known", get(known))
+        .route("/api/open", post(open))
+        .route("/api/close", post(close))
         .route("/api/panel", post(panel))
         .route(
             "/api/page",
             post(page).layer(DefaultBodyLimit::max(LONGEST_PAGE)),
         )
-        .route("/api/steps/{step}/rows", get(rows))
-        .route("/api/steps/{step}/text", get(text))
-        .route("/api/steps/{step}/file", get(file))
-        .route("/api/steps/{step}/code", get(code))
-        .route("/api/steps/{step}/log", get(log))
-        .route("/api/steps/{step}/why", get(why))
+        .nest("/api/at/{at}", of_a_project)
         .fallback(nothing)
         .layer(DefaultBodyLimit::max(LONGEST))
         // The last one is the first to see a request.
@@ -127,19 +136,55 @@ pub fn all(session: Arc<Session>, door: Door) -> Router {
         .with_state(board)
 }
 
-impl Board {
+/// A question about one project, with the session of its tab.
+struct Here {
+    board: Arc<Board>,
+    session: Arc<Session>,
+}
+
+#[derive(Deserialize)]
+struct At {
+    at: u32,
+}
+
+impl FromRequestParts<Arc<Board>> for Here {
+    type Rejection = No;
+
+    async fn from_request_parts(parts: &mut Parts, board: &Arc<Board>) -> Result<Self, No> {
+        let at = Path::<At>::from_request_parts(parts, board).await;
+        let odd = |error: PathRejection| No(error.status(), "bad_question", error.body_text());
+        let Path(At { at }) = at.map_err(odd)?;
+        Ok(Self {
+            board: Arc::clone(board),
+            session: board.tabs.session(at)?,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct OfStep {
+    step: String,
+}
+
+/// Does work that takes a moment, while others are answered.
+async fn work<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, No> + Send + 'static,
+) -> Result<T, No> {
+    let done = tokio::task::spawn_blocking(work).await;
+    done.unwrap_or_else(|_| {
+        let message = "Something went wrong in Cakrawala. This is a bug on our side.".to_owned();
+        Err(No(StatusCode::INTERNAL_SERVER_ERROR, "mistake", message))
+    })
+}
+
+impl Here {
     /// Does work that takes a moment, while others are answered.
     async fn work<T: Send + 'static>(
         &self,
         work: impl FnOnce(&Arc<Session>) -> Result<T, No> + Send + 'static,
     ) -> Result<T, No> {
         let session = Arc::clone(&self.session);
-        let done = tokio::task::spawn_blocking(move || work(&session)).await;
-        done.unwrap_or_else(|_| {
-            let message =
-                "Something went wrong in Cakrawala. This is a bug on our side.".to_owned();
-            Err(No(StatusCode::INTERNAL_SERVER_ERROR, "mistake", message))
-        })
+        self::work(move || work(&session)).await
     }
 
     /// Before that, nobody knows which steps there are.
@@ -154,7 +199,7 @@ impl Board {
         work: impl FnOnce(&Session) -> Result<T, No> + Send + 'static,
     ) -> Result<T, No> {
         self.first_look().await;
-        let _place = self.places.acquire().await;
+        let _place = self.board.places.acquire().await;
         self.work(move |session| work(session)).await
     }
 }
@@ -179,50 +224,87 @@ async fn page_itself() -> Response {
     page
 }
 
-async fn state(State(board): Shared) -> Answer {
-    board.first_look().await;
-    Ok(Json(board.session.state().unwrap_or_default()))
+async fn state(here: Here) -> Answer {
+    here.first_look().await;
+    Ok(Json(here.session.state().unwrap_or_default()))
 }
 
-/// `state` with everything, whenever something else than progress changed, and `run` with
-/// the steps of the run while it goes on. Whoever is slow gets only the newest.
-async fn changes(State(board): Shared) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    let session = Arc::clone(&board.session);
-    let heard = session.listen();
-    let start = (session, heard, Moment::default());
-    let events = stream::unfold(start, |(session, mut heard, mut last)| async move {
-        if last != Moment::default() {
+#[derive(Deserialize)]
+struct Seen {
+    /// The tab that the page shows. Without it, only the row of tabs is told.
+    at: Option<u32>,
+}
+
+/// What a page heard already.
+#[derive(Default)]
+struct Heard {
+    tabs: Option<Value>,
+    moment: Moment,
+    /// Whether a pause is due.
+    is_news: bool,
+}
+
+/// `tabs` with all of them, whenever one changed for the row on top. And about the project
+/// that the page shows: `state` with everything, whenever something else than progress
+/// changed, and `run` with the steps of the run while it goes on. Whoever is slow gets only
+/// the newest.
+async fn changes(
+    State(board): Shared,
+    given: Result<Query<Seen>, QueryRejection>,
+) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, No> {
+    let Seen { at } = query(given)?;
+    let tabs = Arc::clone(&board.tabs);
+    let listens = tabs.listen();
+    // One that was just closed has no news.
+    let session = at.and_then(|at| tabs.session(at).ok());
+    let page = tabs.page();
+    let start = (tabs, session, listens, Heard::default(), page);
+    let events = stream::unfold(start, |all| async move {
+        let (tabs, session, mut listens, mut last, page) = all;
+        if last.is_news {
             tokio::time::sleep(PAUSE).await;
         }
         loop {
             // From here on, another change is noticed.
-            heard.borrow_and_update();
-            let now = session.moment();
-            let news = if now.state != last.state {
-                session.state().map(|state| ("state", state))
-            } else if now.run != last.run {
-                session.run_now().map(|run| ("run", run))
+            listens.borrow_and_update();
+            let row = tabs.shown();
+            let news = if last.tabs.as_ref() != Some(&row) {
+                last.tabs = Some(row.clone());
+                Some(("tabs", row))
+            } else if let Some(session) = &session {
+                let now = session.moment();
+                let news = if now.state != last.moment.state {
+                    session.state().map(|state| ("state", state))
+                } else if now.run != last.moment.run {
+                    session.run_now().map(|run| ("run", run))
+                } else {
+                    None
+                };
+                if news.is_some() {
+                    last.moment = now;
+                }
+                news
             } else {
                 None
             };
             if let Some((name, data)) = news {
+                last.is_news = name != "tabs";
                 // A text without line breaks, so this is one line.
                 let event = Event::default().event(name).data(data.to_string());
-                last = now;
-                return Some((Ok(event), (session, heard, last)));
+                return Some((Ok(event), (tabs, session, listens, last, page)));
             }
-            heard.changed().await.ok()?;
+            listens.changed().await.ok()?;
         }
     });
-    Sse::new(events).keep_alive(KeepAlive::default())
+    Ok(Sse::new(events).keep_alive(KeepAlive::default()))
 }
 
-async fn look(State(board): Shared) -> Answer {
+async fn look(here: Here) -> Answer {
     let look = |session: &Arc<Session>| {
         session.look();
         Ok(Json(session.state().unwrap_or_default()))
     };
-    board.work(look).await
+    here.work(look).await
 }
 
 #[derive(Deserialize)]
@@ -231,20 +313,26 @@ struct Allow {
     id: String,
 }
 
-async fn allow(State(board): Shared, given: Result<Json<Allow>, JsonRejection>) -> Answer {
+async fn allow(here: Here, given: Result<Json<Allow>, JsonRejection>) -> Answer {
     let Allow { id } = body(given)?;
     let allow = move |session: &Arc<Session>| {
         session.allow(&id)?;
         Ok(Json(json!({ "allowed": true })))
     };
-    board.work(allow).await
+    here.work(allow).await
+}
+
+/// The question about heavy steps gets no answer.
+async fn dismiss(here: Here, given: Result<Json<Allow>, JsonRejection>) -> Answer {
+    here.session.dismiss(&body(given)?.id);
+    Ok(Json(json!({ "dismissed": true })))
 }
 
 /// Answers when it is clear whether the run starts.
-async fn run(State(board): Shared, given: Result<Json<Order>, JsonRejection>) -> Answer {
+async fn run(here: Here, given: Result<Json<Order>, JsonRejection>) -> Answer {
     let order = body(given)?;
     // It can have to wait for what runs by itself.
-    let began = board.work(move |session| session.run(order)).await?;
+    let began = here.work(move |session| session.run(order)).await?;
     let gone = || {
         Began::Not(No(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -259,8 +347,8 @@ async fn run(State(board): Shared, given: Result<Json<Order>, JsonRejection>) ->
     }
 }
 
-async fn stop(State(board): Shared) -> Answer {
-    match board.session.stop() {
+async fn stop(here: Here) -> Answer {
+    match here.session.stop() {
         true => Ok(Json(json!({ "stopping": true }))),
         false => Err(No(
             StatusCode::CONFLICT,
@@ -277,22 +365,50 @@ struct Light {
 }
 
 /// Whether light SQL runs by itself.
-async fn light(State(board): Shared, given: Result<Json<Light>, JsonRejection>) -> Answer {
+async fn light(here: Here, given: Result<Json<Light>, JsonRejection>) -> Answer {
     let Light { on } = body(given)?;
     let turn = move |session: &Arc<Session>| {
         session.turn_light(on)?;
         Ok(Json(json!({ "on": on })))
     };
-    board.work(turn).await
+    here.work(turn).await
 }
 
 async fn panel(State(board): Shared, given: Result<Json<Panel>, JsonRejection>) -> Answer {
     let panel = body(given)?;
-    let put = move |session: &Arc<Session>| {
-        session.put_panel(panel)?;
-        Ok(Json(json!({ "put": true })))
-    };
-    board.work(put).await
+    let tabs = Arc::clone(&board.tabs);
+    work(move || tabs.put_panel(panel)).await?;
+    Ok(Json(json!({ "put": true })))
+}
+
+async fn tabs_shown(State(board): Shared) -> Json<Value> {
+    Json(board.tabs.shown())
+}
+
+/// What the user opened before.
+async fn known(State(board): Shared) -> Answer {
+    let tabs = Arc::clone(&board.tabs);
+    work(move || tabs.others()).await.map(Json)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OfKnown {
+    /// One of those that `known` gave.
+    id: String,
+}
+
+async fn open(State(board): Shared, given: Result<Json<OfKnown>, JsonRejection>) -> Answer {
+    let OfKnown { id } = body(given)?;
+    let tabs = Arc::clone(&board.tabs);
+    let at = work(move || tabs.open_known(&id)).await?;
+    Ok(Json(json!({ "at": at })))
+}
+
+/// Stops nothing.
+async fn close(State(board): Shared, given: Result<Json<At>, JsonRejection>) -> Answer {
+    board.tabs.close(body(given)?.at)?;
+    Ok(Json(json!({ "closed": true })))
 }
 
 #[derive(Deserialize)]
@@ -301,13 +417,13 @@ struct Moved {
     cards: BTreeMap<String, Option<Place>>,
 }
 
-async fn places(State(board): Shared, given: Result<Json<Moved>, JsonRejection>) -> Answer {
+async fn places(here: Here, given: Result<Json<Moved>, JsonRejection>) -> Answer {
     let Moved { cards } = body(given)?;
     let place = move |session: &Arc<Session>| {
         let placed = session.place(&cards)?;
         Ok(Json(json!({ "placed": placed })))
     };
-    board.work(place).await
+    here.work(place).await
 }
 
 #[derive(Deserialize)]
@@ -325,54 +441,51 @@ struct Page {
 }
 
 async fn rows(
-    State(board): Shared,
-    Path(step): Path<String>,
+    here: Here,
+    Path(OfStep { step }): Path<OfStep>,
     given: Result<Query<Page>, QueryRejection>,
 ) -> Answer {
     let Page { result, from, most } = query(given)?;
     let read = move |session: &Session| parts::rows(session, &step, result.as_deref(), from, most);
-    board.read(read).await.map(Json)
+    here.read(read).await.map(Json)
 }
 
 async fn text(
-    State(board): Shared,
-    Path(step): Path<String>,
+    here: Here,
+    Path(OfStep { step }): Path<OfStep>,
     given: Result<Query<Which>, QueryRejection>,
 ) -> Answer {
     let Which { result } = query(given)?;
     let read = move |session: &Session| parts::text(session, &step, result.as_deref());
-    board.read(read).await.map(Json)
+    here.read(read).await.map(Json)
 }
 
-async fn code(State(board): Shared, Path(step): Path<String>) -> Answer {
-    board
-        .read(move |session| parts::code(session, &step))
+async fn code(here: Here, Path(OfStep { step }): Path<OfStep>) -> Answer {
+    here.read(move |session| parts::code(session, &step))
         .await
         .map(Json)
 }
 
-async fn log(State(board): Shared, Path(step): Path<String>) -> Answer {
-    board
-        .read(move |session| parts::log(session, &step))
+async fn log(here: Here, Path(OfStep { step }): Path<OfStep>) -> Answer {
+    here.read(move |session| parts::log(session, &step))
         .await
         .map(Json)
 }
 
-async fn why(State(board): Shared, Path(step): Path<String>) -> Answer {
-    board
-        .read(move |session| parts::why(session, &step))
+async fn why(here: Here, Path(OfStep { step }): Path<OfStep>) -> Answer {
+    here.read(move |session| parts::why(session, &step))
         .await
         .map(Json)
 }
 
 async fn file(
-    State(board): Shared,
-    Path(step): Path<String>,
+    here: Here,
+    Path(OfStep { step }): Path<OfStep>,
     given: Result<Query<Which>, QueryRejection>,
 ) -> Result<Response, No> {
     let Which { result } = query(given)?;
     let find = move |session: &Session| parts::file(session, &step, result.as_deref());
-    send(board.read(find).await?).await
+    send(here.read(find).await?).await
 }
 
 /// A place where a frame finds this page. It is a result from which the board took out what
@@ -393,7 +506,7 @@ async fn page(State(board): Shared, given: Result<String, StringRejection>) -> A
     Ok(Json(json!({ "path": path })))
 }
 
-async fn open(State(board): Shared, Path(code): Path<String>) -> Result<Response, No> {
+async fn show_page(State(board): Shared, Path(code): Path<String>) -> Result<Response, No> {
     let page = {
         let mut tickets = board.tickets.lock().unwrap_or_else(PoisonError::into_inner);
         let now = Instant::now();

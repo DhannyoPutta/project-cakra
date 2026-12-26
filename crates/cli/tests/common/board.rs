@@ -147,9 +147,14 @@ impl Board {
     }
 
     pub fn state(&self) -> Value {
-        let reply = self.get("/api/state");
+        let reply = self.get("/api/at/1/state");
         assert_eq!(reply.status, 200, "{}", reply.text());
         reply.json()
+    }
+
+    /// What the row of tabs shows.
+    pub fn tabs(&self) -> Value {
+        self.get("/api/tabs").json()
     }
 
     /// Asks again until the state is like that.
@@ -167,16 +172,21 @@ impl Board {
 
     /// Starts a run and waits for its end.
     pub fn run(&self, order: &Value) -> Value {
-        let reply = self.post("/api/run", order);
+        let reply = self.post("/api/at/1/run", order);
         assert_eq!(reply.status, 200, "{}", reply.text());
         assert_eq!(reply.json(), json!({ "started": true }));
         self.until("done", |state| state["run"].is_null())
     }
 
-    /// The events from now on, each with its name.
+    /// The events of the first project from now on, each with its name.
     pub fn changes(&self) -> impl Iterator<Item = (String, Value)> + use<> {
+        self.all_changes(1).filter(|(name, _)| name != "tabs")
+    }
+
+    /// Also those about the row of tabs.
+    pub fn all_changes(&self, at: u64) -> impl Iterator<Item = (String, Value)> + use<> {
         let headers = [("Host", &self.host[..]), ("Cakrawala-Key", &self.key)];
-        let stream = self.open("GET /api/changes", &headers, "");
+        let stream = self.open(&format!("GET /api/changes?at={at}"), &headers, "");
         let mut name = String::new();
         let lines = BufReader::new(stream).lines().map_while(Result::ok);
         lines.filter_map(move |line| {

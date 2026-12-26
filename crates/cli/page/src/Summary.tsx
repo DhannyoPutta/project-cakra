@@ -7,15 +7,13 @@ import { Tag } from "./Tag.tsx";
 
 /** `children` stand at the right of the grade. */
 export function Summary({ state, children }: { state: State; children?: ReactNode }) {
-  const { overall, steps, folder, warnings, trouble } = state;
+  const { overall, steps, warnings, trouble } = state;
   return (
     <section className="panel" aria-label="The whole project">
       <div className="top">
         <div>
-          <div className="title">
-            <h1>{titleOf(state)}</h1>
-            <span className="soft code small">{folder}</span>
-          </div>
+          {/* The tab shows it. */}
+          <h1 className="unseen">{titleOf(state)}</h1>
           {overall && steps && <Words overall={overall} steps={steps} />}
         </div>
         {children}

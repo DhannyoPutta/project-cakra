@@ -5,7 +5,8 @@ import "./dock.css";
 import {
   useEffect, useRef, useState, type Clicked, type Pointed, type Pressed, type ReactNode,
 } from "../react.ts";
-import { post } from "../server.ts";
+import { keepPanel } from "../server.ts";
+import { Sign } from "../Sign.tsx";
 import { theme } from "../theme.ts";
 import { limits, sideAt, sized, sizeName, USUAL, type Place, type Side } from "./dock.ts";
 
@@ -18,8 +19,11 @@ export type Bar = {
   buttons: ReactNode;
 };
 
+export type Docked = ReturnType<typeof useDock>;
+
 type Props = {
-  first: Place;
+  /** Where the panel is, in all projects. */
+  dock: Docked;
   /** A question has to be seen, also if the panel is hidden. */
   isAsking: boolean;
   cards: ReactNode;
@@ -36,9 +40,9 @@ const HALF = 6;
 const isText = (what: EventTarget | null) =>
   what instanceof HTMLElement && (what.isContentEditable || what.matches("input, textarea, select"));
 
-export function Dock({ first, isAsking, cards, panel }: Props) {
+export function Dock({ dock, isAsking, cards, panel }: Props) {
   const room = useRef<HTMLDivElement>(null);
-  const { place, setPlace } = useDock(first);
+  const { place, setPlace } = dock;
   const { side } = place;
   const isHidden = place.is_hidden && !isAsking;
   /** Where the panel would go if it was let go now. */
@@ -67,6 +71,8 @@ export function Dock({ first, isAsking, cards, panel }: Props) {
     const press = (event: KeyboardEvent) => {
       const isPlain = !(event.ctrlKey || event.metaKey || event.altKey || event.repeat);
       if (event.key.toLowerCase() !== "p" || !isPlain || isText(event.target)) return;
+      // The other projects are there too, but not shown.
+      if (room.current!.offsetParent === null) return;
       event.preventDefault();
       latest.current();
     };
@@ -209,23 +215,11 @@ export function Dock({ first, isAsking, cards, panel }: Props) {
   );
 }
 
-type SignProps = { className?: string; words: string; shape: string; onClick: () => void };
-
-function Sign({ className = "", words, shape, onClick }: SignProps) {
-  return (
-    <button type="button" className={`sign ${className}`} title={words} aria-label={words} onClick={onClick}>
-      <svg viewBox="0 0 16 16" aria-hidden="true">
-        <path d={shape} />
-      </svg>
-    </button>
-  );
-}
-
 /** How long nothing more has to happen before it is kept, in milliseconds. */
 const QUIET = 300;
 
 /** It follows the pointer at once, and the server only keeps it for the next time. */
-function useDock(first: Place) {
+export function useDock(first: Place) {
   const [place, setPlace] = useState(first);
   const kept = useRef(place);
   useEffect(() => {
@@ -233,7 +227,7 @@ function useDock(first: Place) {
     const timer = setTimeout(() => {
       kept.current = place;
       // If that fails, the panel is somewhere else the next time, and nothing is lost.
-      post("/api/panel", place).catch(() => {});
+      keepPanel(place).catch(() => {});
     }, QUIET);
     return () => clearTimeout(timer);
   }, [place]);

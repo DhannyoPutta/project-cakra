@@ -25,6 +25,10 @@ export const theme = {
     off: "#333333",
     // Under the pointer.
     hover: "#2a2a2a",
+    // The same on the page itself.
+    tabHover: "#323232",
+    // Under what lies above the rest.
+    shadow: "#00000088",
     // These have a meaning, the same on every screen.
     light: "#4fae62",
     medium: "#5b9dec",
@@ -85,6 +89,8 @@ export const theme = {
   signs: {
     toRight: "m3 2.5h10q1.5 0 1.5 1.5v8q0 1.5-1.5 1.5h-10q-1.5 0-1.5-1.5v-8q0-1.5 1.5-1.5zm7 0v11",
     toBottom: "m3 2.5h10q1.5 0 1.5 1.5v8q0 1.5-1.5 1.5h-10q-1.5 0-1.5-1.5v-8q0-1.5 1.5-1.5zm-1.5 7h13",
+    close: "m4.5 4.5l7 7m0-7l-7 7",
+    add: "m8 3v10m-5-5h10",
     hide: "m3.5 6l4.5 4.5l4.5-4.5",
     show: "m3.5 10l4.5-4.5l4.5 4.5",
   },

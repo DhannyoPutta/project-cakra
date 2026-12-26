@@ -1,9 +1,7 @@
 // Where the panel is and how large it can be. Knows nothing of the page.
 
-import type { State } from "../state.ts";
-
-export type Place = State["panel"];
-export type Side = Place["side"];
+export type Side = "bottom" | "right";
+export type Place = { side: Side; is_hidden: boolean; height: number; width: number };
 
 /** As it is at first, and again after a double click. In pixels. */
 export const USUAL = { height: 280, width: 420 };

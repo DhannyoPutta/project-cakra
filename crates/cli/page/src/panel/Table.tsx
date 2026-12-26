@@ -1,7 +1,7 @@
 // The rows of a table. More come before one has scrolled to the end.
 
 import { useEffect, useRef, useState } from "../react.ts";
-import { read } from "../server.ts";
+import { useServer } from "../at.ts";
 import { count, type Result } from "../state.ts";
 import { kindOf } from "./kinds.ts";
 import { Note, sentence, versionOf, type Seen } from "./Panel.tsx";
@@ -17,6 +17,7 @@ type Rows = {
 const EARLY = 300;
 
 export function Table({ step, result }: { step: Seen; result: Result }) {
+  const { read } = useServer();
   const [table, setTable] = useState<Rows | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const loading = useRef<AbortController | null>(null);

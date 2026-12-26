@@ -1,32 +1,59 @@
-// The whole page: the grade on top, the cards in the middle, and the chosen card below.
+// The whole page: the tabs on top, and for each project its grade, its cards and the chosen
+// card.
 
 import "./board.css";
+import { Here, useServer } from "./at.ts";
 import type { Card, Wire } from "./canvas/cards.ts";
 import { Canvas } from "./canvas/Canvas.tsx";
 import { useEffect, useMemo, useRef, useState } from "./react.ts";
-import { Dock } from "./panel/Dock.tsx";
+import { Dock, useDock, type Docked } from "./panel/Dock.tsx";
 import { Panel } from "./panel/Panel.tsx";
 import { usePlaces } from "./places.ts";
 import { Question } from "./Question.tsx";
 import { RunButton } from "./RunButton.tsx";
 import { useRuns, type Runs } from "./runs.ts";
-import { fetchFile, follow } from "./server.ts";
+import { follow, serverAt } from "./server.ts";
 import { cardOf, firstOf, runWords, wiresOf, withElsewhere, withRun, type State, type Step } from "./state.ts";
 import { Summary } from "./Summary.tsx";
+import { tabOf, type Row } from "./tabs/row.ts";
+import { bodyId, tabId, TabRow } from "./tabs/TabRow.tsx";
+
+/** Where a new load of the page begins. Only this window of the browser knows it. */
+const LAST = "at";
+
+type Shown = { row: Row | null; at: number | null };
 
 export function Board() {
-  const [state, setState] = useState<State | null>(null);
+  const [{ row, at }, setShown] = useState<Shown>(() => ({
+    row: null,
+    at: Number(sessionStorage.getItem(LAST)) || null,
+  }));
+  const [states, setStates] = useState<ReadonlyMap<number, State>>(new Map());
   const [lost, setLost] = useState<string | null>(null);
   useEffect(() => {
     const stop = new AbortController();
-    void follow((news) => {
+    const change = (how: (state: State | undefined) => State | undefined) =>
+      setStates((states) => {
+        const next = how(states.get(at!));
+        return next ? new Map(states).set(at!, next) : states;
+      });
+    void follow(at, (news) => {
       if ("lost" in news) return setLost(news.lost);
       setLost(null);
-      if ("state" in news) setState(news.state);
-      else setState((state) => state && withRun(state, news.run));
+      if ("row" in news) {
+        const { row } = news;
+        setShown((shown) => ({ row, at: tabOf(shown.row, row, shown.at) }));
+        // One that opens again starts anew.
+        const isOpen = ([at]: [number, State]) => row.tabs.some((tab) => tab.at === at);
+        setStates((states) => ([...states].every(isOpen) ? states : new Map([...states].filter(isOpen))));
+      } else if ("state" in news) change(() => news.state);
+      else change((state) => state && withRun(state, news.run));
     }, stop.signal);
     return () => stop.abort();
-  }, []);
+  }, [at]);
+  useEffect(() => {
+    if (at !== null) sessionStorage.setItem(LAST, String(at));
+  }, [at]);
 
   return (
     <main className="board">
@@ -35,13 +62,58 @@ export function Board() {
           {lost}
         </p>
       )}
-      {state && <Project state={state} />}
-      {!state && !lost && <p className="soft">Looking at the project…</p>}
+      {row && (
+        <Tabs row={row} at={at} states={states} onChoose={(at) => setShown(({ row }) => ({ row, at }))} />
+      )}
+      {!row && !lost && <p className="soft">Looking at the project…</p>}
     </main>
   );
 }
 
-function Project({ state }: { state: State }) {
+type TabsProps = {
+  row: Row;
+  at: number | null;
+  states: ReadonlyMap<number, State>;
+  onChoose: (at: number) => void;
+};
+
+function Tabs({ row, at, states, onChoose }: TabsProps) {
+  const dock = useDock(row.panel);
+  return (
+    <>
+      <TabRow tabs={row.tabs} at={at} onChoose={onChoose} />
+      {row.tabs.map((tab, index) => (
+        <div
+          key={tab.at}
+          className="project"
+          role="tabpanel"
+          id={bodyId(tab.at)}
+          aria-labelledby={tabId(tab.at)}
+          hidden={tab.at !== at}
+          data-first={index === 0 || undefined}
+        >
+          {states.has(tab.at)
+            ? <Project at={tab.at} state={states.get(tab.at)!} dock={dock} />
+            : <p className="panel soft">Looking at the project…</p>}
+        </div>
+      ))}
+      {row.tabs.length === 0 && (
+        <p className="panel soft">No project is open. Press + to open one.</p>
+      )}
+    </>
+  );
+}
+
+function Project({ at, state, dock }: { at: number; state: State; dock: Docked }) {
+  const server = useMemo(() => serverAt(at), [at]);
+  return (
+    <Here value={server}>
+      <Whole state={state} dock={dock} />
+    </Here>
+  );
+}
+
+function Whole({ state, dock }: { state: State; dock: Docked }) {
   const runs = useRuns(state);
   // Whoever saves half a sentence in an editor should not lose the board for that moment.
   const good = useRef<State | null>(null);
@@ -54,7 +126,7 @@ function Project({ state }: { state: State }) {
       </Summary>
       {state.mistakes && <Mistakes state={state} hasCards={shown !== null} />}
       {shown && (
-        <Flow state={shown} steps={shown.steps!} runs={runs} isOld={state.steps === null} />
+        <Flow state={shown} steps={shown.steps!} runs={runs} isOld={state.steps === null} dock={dock} />
       )}
     </>
   );
@@ -82,9 +154,10 @@ type FlowProps = {
   runs: Runs;
   /** Whether the project has mistakes since then. */
   isOld: boolean;
+  dock: Docked;
 };
 
-function Flow({ state, steps, runs, isOld }: FlowProps) {
+function Flow({ state, steps, runs, isOld, dock }: FlowProps) {
   const byName = useMemo(() => new Map(steps.map((step) => [step.name, step])), [steps]);
   const pictures = usePictures(steps);
   const same = useSame();
@@ -112,7 +185,7 @@ function Flow({ state, steps, runs, isOld }: FlowProps) {
         </p>
       )}
       <Dock
-        first={state.panel}
+        dock={dock}
         isAsking={runs.open !== null}
         cards={
           <div className="middle" data-old={isOld || undefined}>
@@ -166,6 +239,7 @@ const keyOf = (step: string, result: string) => JSON.stringify([step, result]);
 
 /** The pictures that cards show, as addresses. Each is fetched again after a new run. */
 function usePictures(steps: Step[]): ReadonlyMap<string, string> {
+  const { fetchFile } = useServer();
   const [addresses, setAddresses] = useState<ReadonlyMap<string, string>>(new Map());
   const known = useRef(new Map<string, { version: string; stop: AbortController }>());
   useEffect(() => {
