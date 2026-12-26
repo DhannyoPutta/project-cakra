@@ -164,6 +164,17 @@ for (const { name, start } of browsers) {
     assert.equal(await text(browser, ".step h2"), "numbered");
     served.change("numbered.sql", () => good);
     await until(browser, `document.querySelector(".mistakes") === null`);
+    // A project file with a mistake has no name that can be read, so the last one stays.
+    const title = await text(browser, "h1");
+    const project = readFileSync(join(served.folder!, "cakrawala.toml"), "utf8");
+    try {
+      served.change("cakrawala.toml", () => `${project}\n[nodes.half`);
+      await until(browser, `document.querySelector(".mistakes")?.textContent.includes("cakrawala.toml")`);
+      assert.equal(await text(browser, "h1"), title);
+    } finally {
+      served.change("cakrawala.toml", () => project);
+    }
+    await until(browser, `document.querySelector(".mistakes") === null`);
     await until(browser, `document.querySelector(".body pre").textContent.includes("day desc")`);
     assert.equal(await browser.js(view), before);
     assert.deepEqual(await placesIn(browser), places);

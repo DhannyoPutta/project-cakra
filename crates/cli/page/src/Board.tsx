@@ -48,7 +48,7 @@ function Project({ state }: { state: State }) {
   const shown = good.current;
   return (
     <>
-      <Summary state={state}>
+      <Summary state={{ ...state, name: state.name ?? shown?.name ?? null }}>
         {(state.steps || state.run) && <RunButton state={state} runs={runs} />}
       </Summary>
       {state.mistakes && <Mistakes state={state} hasCards={shown !== null} />}
