@@ -87,9 +87,10 @@ function Flow({ state, steps, runs, isOld }: FlowProps) {
   const byName = useMemo(() => new Map(steps.map((step) => [step.name, step])), [steps]);
   const pictures = usePictures(steps);
   const same = useSame();
+  const heaviest = state.overall?.heaviest?.step ?? null;
   const cards = same.cards(
     steps.map((step) =>
-      cardOf(step, byName, (name, result) => pictures.get(keyOf(name, result)) ?? null),
+      cardOf(step, byName, heaviest, (name, result) => pictures.get(keyOf(name, result)) ?? null),
     ),
   );
   const wires = same.wires(wiresOf(state));

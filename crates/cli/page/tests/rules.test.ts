@@ -22,7 +22,7 @@ function find(pattern: RegExp, but: string) {
 const LOOKS = [
   /#[0-9a-f]{3,8}\b(?!\()/i,
   /\b(rgb|hsl|hwb|lab|lch|oklab|oklch|color)a?\(/,
-  /^\s*(color|background|background-color|fill|stroke|border-color|outline-color):(?!\s*(var|none|inherit|transparent))/,
+  /^\s*(color|background|background-color|fill|stroke|border-color|outline-color):(?!\s*(var|none|inherit|transparent|currentColor))/,
   /^\s*(font-family|font-size|font-weight|border-radius|stroke-width|stroke-dasharray):(?!\s*(var|inherit))/,
   /^\s*(border|outline)(-\w+)?:\s*[1-9]/,
   /\sd="[Mm]/,

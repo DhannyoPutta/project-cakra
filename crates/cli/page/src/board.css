@@ -133,52 +133,63 @@
 
 .scale {
   margin-top: 10px;
-  color: var(--colours-soft);
   font-size: var(--fonts-small);
+}
+
+.names {
+  display: flex;
+  padding-bottom: 5px;
 }
 
 .bands {
   position: relative;
   display: flex;
-  height: 6px;
-  overflow: hidden;
-  border-radius: var(--shapes-roundTag);
+  gap: 2px;
+  height: var(--shapes-lineScale);
 }
 
-.bands span:nth-child(1) {
-  background: var(--colours-scaleLight);
-}
-
-.bands span:nth-child(2) {
-  background: var(--colours-scaleMedium);
-}
-
-.bands span:nth-child(3) {
-  background: var(--colours-scaleHeavy);
-}
-
-.bands span:nth-child(4) {
-  background: var(--colours-scaleExtreme);
+/* Dim, so that the marks are what one sees first. */
+.bands span {
+  background: currentColor;
+  opacity: 0.5;
 }
 
 .bands i {
   position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 4px;
-  margin-left: -2px;
-  background: var(--colours-soft);
+  top: 50%;
+  width: var(--shapes-mark);
+  height: var(--shapes-mark);
+  border: var(--shapes-lineMark) solid currentColor;
+  border-radius: var(--shapes-roundMark);
+  outline: var(--shapes-lineMark) solid var(--colours-panel);
+  background: currentColor;
+  transform: translate(-50%, -50%);
 }
 
-.bands i[data-heaviest] {
-  width: 8px;
-  margin-left: -4px;
-  background: var(--colours-text);
+.bands i[data-guess] {
+  background: var(--colours-panel);
 }
 
-.names {
-  display: flex;
-  padding-top: 3px;
+/* As high as its text, which has a place of its own on the line. */
+.heaviest {
+  position: relative;
+  height: 1.5em;
+  margin-top: 6px;
+}
+
+/* The sign stands under the middle of the mark. */
+.heaviest span {
+  position: absolute;
+  max-width: 100%;
+  overflow: hidden;
+  font-weight: var(--fonts-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transform: translateX(-0.45em);
+}
+
+.heaviest span[data-left] {
+  transform: translateX(0.45em);
 }
 
 .middle {

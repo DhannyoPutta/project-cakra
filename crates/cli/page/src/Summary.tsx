@@ -1,18 +1,9 @@
 // The top of the page: which project it is, how heavy it is, and why (D14).
 
 import type { ReactNode } from "./react.ts";
-import { large, titleOf, type Overall, type State, type Step } from "./state.ts";
+import { BANDS, marksOf, type Mark } from "./scale.ts";
+import { HEAVIEST, large, titleOf, type Overall, type State, type Step } from "./state.ts";
 import { Tag } from "./Tag.tsx";
-
-/** The line of weights goes from 1 kB to 1 PB of work, and these are the limits of D20. */
-const [LEAST, MOST] = [3, 15];
-const LIMITS = [LEAST, 9, 11, 13, MOST];
-const GRADES = ["Light", "Medium", "Heavy", "Extreme"];
-
-const placeOf = (bytes: number) => {
-  const power = Math.log10(Math.max(bytes, 1));
-  return (100 * (Math.min(MOST, Math.max(LEAST, power)) - LEAST)) / (MOST - LEAST);
-};
 
 /** `children` stand at the right of the grade. */
 export function Summary({ state, children }: { state: State; children?: ReactNode }) {
@@ -89,33 +80,49 @@ function workOf({ work, mostly }: { work: string; mostly: string | null }): stri
 }
 
 function Scale({ steps, heaviest }: { steps: Step[]; heaviest: string | null }) {
-  const widths = GRADES.map((_, i) => (100 * (LIMITS[i + 1]! - LIMITS[i]!)) / (MOST - LEAST));
-  // What the marks say is on the cards too.
+  const marks = marksOf(steps, heaviest);
+  const top = marks.find(({ isHeaviest }) => isHeaviest);
+  // What it says is in the words above and on the cards too.
   return (
     <div className="scale" aria-hidden="true">
-      <div className="bands">
-        {widths.map((width, i) => (
-          <span key={i} style={{ width: `${width}%` }} />
-        ))}
-        {steps.map(
-          ({ name, weight }) =>
-            weight && (
-              <i
-                key={name}
-                title={`${name}: ${weight.work}`}
-                data-heaviest={name === heaviest || undefined}
-                style={{ left: `${placeOf(weight.bytes)}%` }}
-              />
-            ),
-        )}
-      </div>
       <div className="names">
-        {widths.map((width, i) => (
-          <span key={i} style={{ width: `${width}%` }}>
-            {GRADES[i]}
+        {BANDS.map(({ grade, width }) => (
+          <span key={grade} className={`tone-${grade}`} style={{ width: `${width}%` }}>
+            {large(grade)}
           </span>
         ))}
       </div>
+      <div className="bands">
+        {BANDS.map(({ grade, width }) => (
+          <span key={grade} className={`tone-${grade}`} style={{ width: `${width}%` }} />
+        ))}
+        {marks.map(({ name, work, grade, at, isGuess }) => (
+          <i
+            key={name}
+            className={`tone-${grade}`}
+            title={`${name}: ${work}`}
+            data-guess={isGuess || undefined}
+            style={{ left: `${at}%` }}
+          />
+        ))}
+      </div>
+      {top && <Heaviest mark={top} />}
+    </div>
+  );
+}
+
+/** The name goes to the side that has more room. */
+function Heaviest({ mark: { name, grade, at } }: { mark: Mark }) {
+  const isLeft = at > 50;
+  return (
+    <div className="heaviest">
+      <span
+        className={`tone-${grade}`}
+        style={isLeft ? { right: `${100 - at}%` } : { left: `${at}%` }}
+        data-left={isLeft || undefined}
+      >
+        {isLeft ? `${name} ${HEAVIEST}` : `${HEAVIEST} ${name}`}
+      </span>
     </div>
   );
 }

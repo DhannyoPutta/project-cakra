@@ -10,7 +10,7 @@ export const cafeState = (): State =>
 export function cafe(state = cafeState()) {
   const steps = new Map(state.steps!.map((step) => [step.name, step]));
   return {
-    cards: state.steps!.map((step) => cardOf(step, steps, () => null)),
+    cards: state.steps!.map((step) => cardOf(step, steps, state.overall?.heaviest?.step ?? null, () => null)),
     wires: wiresOf(state),
   };
 }

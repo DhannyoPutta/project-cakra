@@ -48,6 +48,38 @@ for (const { name, start } of browsers) {
   });
   after(() => browser.close());
 
+  test(`${name}: the line of weights has the colours of the grades and names the heaviest`, async () => {
+    const served = await serveProject("HEAVY");
+    try {
+      await open(browser, served);
+      const colour = (where: string, of: string) =>
+        browser.js<string>(`getComputedStyle(document.querySelector('${where}')).${of}`);
+      const seen = new Set<string>();
+      for (const card of ["daily", "report", "pairs"]) {
+        const grade = await colour(`[data-card="${card}"] .grade`, "color");
+        const mark = `.bands i[title^="${card}:"]`;
+        assert.equal(await colour(mark, "backgroundColor"), grade, card);
+        // One that is only guessed is hollow, with the same colour around it.
+        await browser.js(`document.querySelector('${mark}').dataset.guess = "true"`);
+        assert.notEqual(await colour(mark, "backgroundColor"), grade, card);
+        assert.equal(await colour(mark, "borderTopColor"), grade, card);
+        seen.add(grade);
+      }
+      assert(seen.size > 1, "all of one grade say nothing about the colours");
+      assert.equal(await text(browser, ".heaviest"), "pairs ▲");
+      assert.equal(await text(browser, `[data-card="pairs"] .grade`), "▲ Extreme");
+      assert.equal(await browser.js(`[...document.querySelectorAll(".grade")].filter((one) =>
+        one.textContent.includes("▲")).length`), 1);
+      // The name ends under the mark, inside its panel, and covers nothing.
+      const [word, mark, panel] = await browser.js<DOMRect[]>(`[".heaviest span", '.bands i[title^="pairs:"]', ".panel"]
+        .map((where) => document.querySelector(where).getBoundingClientRect().toJSON())`);
+      assert(Math.abs(word!.right - mark!.right) <= 4, JSON.stringify([word, mark]));
+      assert(word!.top >= mark!.bottom && word!.right <= panel!.right && word!.bottom <= panel!.bottom);
+    } finally {
+      served.close();
+    }
+  });
+
   test(`${name}: nothing runs before the yes, and then it runs`, async () => {
     const served = await serveProject("ASKING");
     try {

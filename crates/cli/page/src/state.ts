@@ -170,10 +170,17 @@ function shapeOf(steps: ReadonlyMap<string, Step>, from: string, result: string)
   return found?.type === "value" || found?.type === "choice" ? "value" : "file";
 }
 
-export function gradeOf({ kind, weight }: Step): { word: string; tone: Tone } | null {
+/** Stands before the heaviest step, as in the terminal. */
+export const HEAVIEST = "▲";
+
+export function gradeOf(
+  { name, kind, weight }: Step,
+  heaviest: string | null = null,
+): { word: string; tone: Tone } | null {
   if (kind === "data") return null;
   if (weight === null) return { word: "Not known", tone: "note" };
-  return { word: large(weight.words), tone: weight.grade };
+  const word = large(weight.words);
+  return { word: name === heaviest ? `${HEAVIEST} ${word}` : word, tone: weight.grade };
 }
 
 /** The step that is open at first: what failed, or else the heaviest, which the summary names. */
@@ -238,7 +245,12 @@ function lookOf(step: Step, pictures: Pictures): Look | null {
   return step.results[0]!.type === "value" ? { value: "" } : null;
 }
 
-export function cardOf(step: Step, steps: ReadonlyMap<string, Step>, pictures: Pictures): Card {
+export function cardOf(
+  step: Step,
+  steps: ReadonlyMap<string, Step>,
+  heaviest: string | null,
+  pictures: Pictures,
+): Card {
   // An input can have several sources. It is still one connection point.
   const inputs = new Map(
     step.inputs.map(({ name, from, result }) => [name, shapeOf(steps, from, result)]),
@@ -246,7 +258,7 @@ export function cardOf(step: Step, steps: ReadonlyMap<string, Step>, pictures: P
   return {
     name: step.name,
     kind: step.kind === "data" ? (step.file ?? "data") : step.kind,
-    grade: gradeOf(step),
+    grade: gradeOf(step, heaviest),
     growth: step.growth,
     work: step.weight && { text: step.weight.work, isGuess: step.weight.by === "guess" },
     inputs: [...inputs].map(([name, shape]) => ({ name, shape })),

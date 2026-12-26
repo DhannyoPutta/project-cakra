@@ -16,6 +16,13 @@ test("the title is the name of the project, or of its folder if that cannot be r
   assert.equal(title(null, "/"), "/");
 });
 
+test("the heaviest card has the sign that the terminal uses", () => {
+  assert.deepEqual(find(cafeState(), "chart").grade, { word: "▲ Light", tone: "light" });
+  assert.deepEqual(find(cafeState(), "forecast").grade, { word: "Light", tone: "light" });
+  const nobody = { ...cafeState(), overall: { ...cafeState().overall!, heaviest: null } };
+  assert.equal(find(nobody, "chart").grade!.word, "Light");
+});
+
 test("the café as cards", () => {
   const { cards, wires } = cafe();
   assert.deepEqual(cards.map(({ name }) => name), ["sales", "daily", "forecast", "chart", "shopping"]);
@@ -46,7 +53,7 @@ test("each card says how heavy its step is, how it grows and how much work it is
   assert.deepEqual(labels("sales"), [undefined, null, undefined, undefined]);
   const chart = state.steps!.find(({ name }) => name === "chart")!;
   chart.weight = { ...chart.weight!, by: "guess", work: "~228 MB" };
-  assert.deepEqual(labels("chart"), ["Light", "O(n)", "~228 MB", true]);
+  assert.deepEqual(labels("chart"), ["▲ Light", "O(n)", "~228 MB", true]);
 });
 
 test("a card with a picture is as large before the first run", () => {

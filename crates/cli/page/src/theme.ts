@@ -31,11 +31,6 @@ export const theme = {
     paper: "#ffffff",
     tag: "#262626",
     tagEdge: "#5a5a5a",
-    // The line of weights, from light to extreme.
-    scaleLight: "#212121",
-    scaleMedium: "#2a2a2a",
-    scaleHeavy: "#343434",
-    scaleExtreme: "#404040",
   },
   fonts: {
     text: "system-ui, sans-serif",
@@ -64,6 +59,11 @@ export const theme = {
     lineRim: "5px",
     focus: "2px",
     dash: "5 4",
+    // The line of weights, and the mark of a step on it.
+    lineScale: "2px",
+    mark: "9px",
+    lineMark: "2px",
+    roundMark: "50%",
     roundButton: "6px",
     roundTag: "3px",
   },
