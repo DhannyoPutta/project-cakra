@@ -74,11 +74,13 @@ enum Flow {
     Leaves,
 }
 
-/// How much a `break`, `return` or `raise` can end that was read. The later ones end more.
+/// How much a `continue`, `break`, `return` or `raise` can end that was read. The later ones
+/// end more.
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 enum Out {
     #[default]
     Nothing,
+    Turn,
     Loop,
     Function,
     Step,
@@ -90,6 +92,8 @@ pub(super) struct Loop {
     pub often: Option<Size>,
     /// What it counts with, from 0 up.
     pub counter: Option<Symbol>,
+    /// The name that has the number of the turn, if no line in it changes that.
+    counts: Option<String>,
     /// How many of its lines give something to each name.
     pub sets: HashMap<String, usize>,
     /// It is a loop of the user, and the code says exactly how often it turns.
@@ -108,6 +112,7 @@ impl Loop {
             turns,
             often: None,
             counter: None,
+            counts: None,
             sets: HashMap::new(),
             is_known: false,
             is_rare: false,
@@ -120,6 +125,8 @@ impl Loop {
 
 /// The loops around a piece of work.
 struct Around {
+    /// Whether the code says how often each of them turns, as far as they do not grow.
+    is_sure: bool,
     /// See the fields of `Charge` with these names.
     loops: Vec<(usize, usize)>,
     again: Vec<(usize, usize)>,
@@ -188,9 +195,11 @@ pub(super) struct Reader<'a> {
     pub limits: Vec<(usize, Size, Option<Size>)>,
     /// For what comes after an `if`, if it is worked out once.
     rest_once: Option<Symbol>,
-    /// For each `if` around the line that is being read, how many loops are around that.
-    /// Nobody knows how often those get to the line.
+    /// For each `if` and the like around the line that is being read, how many loops are
+    /// around that. Nobody knows how often those get to the line.
     unsure: Vec<usize>,
+    /// What gets the next comprehension takes everything out of it.
+    takes_all: bool,
     /// What the lines that were read can end before all of it is done.
     ends: Out,
     /// How many lines of all files give something to a field of this name.
@@ -230,6 +239,7 @@ pub(super) fn read(about: &About, most: usize) -> (Result<Told, Untold>, usize) 
         limits: Vec::new(),
         rest_once: None,
         unsure: Vec::new(),
+        takes_all: false,
         ends: Out::Nothing,
         fields: HashMap::new(),
         classes: Vec::new(),
@@ -291,6 +301,7 @@ impl Reader<'_> {
         scope.set("__file__", Value::Path(None));
         let before = (self.at, std::mem::take(&mut self.loops));
         let (charges, ends) = (self.charges.len(), self.ends);
+        let unsure = std::mem::take(&mut self.unsure);
         self.at = (index, 0);
         self.running.push(Running::default());
         let inside = (
@@ -321,7 +332,7 @@ impl Reader<'_> {
         self.running.pop();
         self.charges.truncate(charges);
         (self.at, self.loops) = before;
-        self.ends = ends;
+        (self.ends, self.unsure) = (ends, unsure);
         Ok(scope)
     }
 
@@ -730,12 +741,12 @@ impl Reader<'_> {
 
     fn around(&self) -> Around {
         let mut around = Around {
+            is_sure: true,
             loops: Vec::new(),
             again: Vec::new(),
             times: 1.0,
         };
         let unsure = self.unsure.iter().copied().max().unwrap_or(0);
-        let mut is_sure = true;
         for (place, one) in self.loops.iter().enumerate() {
             if self.symbols.is_large(&one.turns) {
                 around.loops.push(one.at);
@@ -745,7 +756,8 @@ impl Reader<'_> {
             if !around.loops.is_empty() {
                 continue;
             }
-            match one.often.as_ref().unwrap_or(&one.turns).number() {
+            let turns = one.often.is_none().then_some(&one.turns);
+            match turns.and_then(Size::number) {
                 Some(_) if (one.is_known || one.is_rare) && place < unsure => {}
                 Some(often) if one.is_known || one.is_rare => {
                     if often >= 2.0 {
@@ -753,14 +765,14 @@ impl Reader<'_> {
                     }
                     around.times *= often;
                 }
+                Some(often) if (often - 1.0).abs() < 1e-9 => {}
                 // Nobody knows how often this one turns, so all of them together neither.
-                _ => is_sure = false,
+                _ => around.is_sure = false,
             }
         }
-        if !is_sure {
-            around.again.clear();
-        }
-        if around.times < 2.0 {
+        // A part of the turns, such as each third of ten.
+        let is_whole = (around.times - around.times.round()).abs() < 1e-6 * around.times;
+        if !around.is_sure || !is_whole || around.times < 2.0 {
             around.again.clear();
         }
         if around.again.is_empty() {
@@ -778,8 +790,26 @@ impl Reader<'_> {
     fn forget_how_often(&mut self, start: usize) {
         for charge in self.charges.iter_mut().skip(start) {
             charge.again.clear();
-            charge.times = 1.0;
+            (charge.times, charge.is_sure) = (1.0, false);
         }
+    }
+
+    /// Reads something that may not happen each time.
+    fn maybe<T>(&mut self, does: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
+        self.unsure_with(self.loops.len(), does)
+    }
+
+    /// Reads something that can stop at any place, also in the middle of a loop in it.
+    fn interrupted<T>(&mut self, does: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
+        self.unsure_with(usize::MAX, does)
+    }
+
+    fn unsure_with<T>(&mut self, loops: usize, does: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
+        let before = self.unsure.len();
+        self.unsure.push(loops);
+        let done = does(self);
+        self.unsure.truncate(before);
+        done
     }
 
     /// At the end of a loop or a function: what ends only that matters no more.
@@ -796,16 +826,20 @@ impl Reader<'_> {
             || self.loops.iter().any(|one| one.is_over_pairs);
         let size = self.symbols.amount(&all);
         self.steps += size.len() / 4;
+        let is_sure = self.unsure.is_empty();
         let Around {
+            is_sure: is_known,
             loops,
             again,
             times,
         } = self.around();
+        let is_sure = is_sure && is_known;
         if let Some(last) = self.charges.last_mut()
             && last.kind == kind
             && last.at == self.at
             && last.is_loop == is_loop
             && last.is_over_pairs == is_over_pairs
+            && last.is_sure == is_sure
             && last.over == over
             && last.loops == loops
             && last.again == again
@@ -823,6 +857,7 @@ impl Reader<'_> {
             is_loop,
             again,
             times,
+            is_sure,
             pairs: None,
             is_over_pairs,
         });
@@ -840,8 +875,9 @@ impl Reader<'_> {
     pub fn aside<T>(&mut self, does: impl FnOnce(&mut Self) -> Res<T>) -> Res<(T, Vec<Charge>)> {
         let start = self.charges.len();
         let loops = std::mem::take(&mut self.loops);
+        let unsure = std::mem::take(&mut self.unsure);
         let done = does(self);
-        self.loops = loops;
+        (self.loops, self.unsure) = (loops, unsure);
         let start = start.min(self.charges.len());
         Ok((done?, self.charges.split_off(start)))
     }
@@ -858,7 +894,12 @@ impl Reader<'_> {
                 loops: [&around.loops[..], &charge.loops].concat(),
                 ..charge.clone()
             };
-            if around.loops.is_empty() {
+            one.is_sure = charge.is_sure && self.unsure.is_empty() && around.is_sure;
+            if !around.is_sure {
+                (one.again, one.times) = (Vec::new(), 1.0);
+            } else if around.loops.is_empty() && !charge.is_sure {
+                // Only the loops inside of it count.
+            } else if around.loops.is_empty() {
                 one.again = [&around.again[..], &charge.again].concat();
                 one.times = around.times * charge.times;
             } else {
@@ -1323,7 +1364,15 @@ impl Reader<'_> {
     // Statements
 
     fn body(&mut self, body: &Body, scope: &Rc<Scope>) -> Res<Flow> {
+        let unsure = self.unsure.len();
+        let done = self.lines(body, scope);
+        self.unsure.truncate(unsure);
+        done
+    }
+
+    fn lines(&mut self, body: &Body, scope: &Rc<Scope>) -> Res<Flow> {
         let (guards, limits) = (self.guarded.len(), self.limits.len());
+        let mut can_leave = false;
         let mut flow = Flow::Next;
         let mut once = Vec::new();
         for (place, statement) in body.iter().enumerate() {
@@ -1347,6 +1396,11 @@ impl Reader<'_> {
             };
             if flow == Flow::Leaves {
                 break;
+            }
+            // The rest is only reached if nothing before it leaves.
+            if self.ends > Out::Nothing && !can_leave {
+                can_leave = true;
+                self.unsure.push(self.loops.len());
             }
         }
         for (symbol, test) in once {
@@ -1420,7 +1474,10 @@ impl Reader<'_> {
                 self.ends = self.ends.max(Out::Loop);
                 return Ok(Flow::Leaves);
             }
-            Does::Continue => return Ok(Flow::Leaves),
+            Does::Continue => {
+                self.ends = self.ends.max(Out::Turn);
+                return Ok(Flow::Leaves);
+            }
             Does::Delete(all) => {
                 for one in all {
                     if let E::At(of, at) = &one.is {
@@ -1450,15 +1507,18 @@ impl Reader<'_> {
                 let over = self.eval(&one.over, scope)?;
                 self.at.1 = statement.line;
                 self.repeat_over(&over, &one.over, &one.target, scope, &one.body)?;
-                return self.body(&one.after, scope).map(|_| Flow::Next);
+                let after = self.maybe(|reader| reader.body(&one.after, scope));
+                return after.map(|_| Flow::Next);
             }
             Does::While(one) => {
                 self.repeat_while(one, scope)?;
-                return self.body(&one.after, scope).map(|_| Flow::Next);
+                let after = self.maybe(|reader| reader.body(&one.after, scope));
+                return after.map(|_| Flow::Next);
             }
             Does::If(tests, last) => return self.branches(tests, last, &[], scope),
             Does::With(items, body) => {
                 let mut entered = Vec::new();
+                let is_quiet = items.iter().any(|(item, _)| hides_errors(item));
                 for (item, name) in items {
                     let mut value = self.eval(item, scope)?;
                     if self.is_instance(&value) {
@@ -1470,7 +1530,10 @@ impl Reader<'_> {
                         self.assign(name, value, scope)?;
                     }
                 }
-                let flow = self.body(body, scope)?;
+                let flow = match is_quiet {
+                    true => self.interrupted(|reader| reader.body(body, scope))?,
+                    false => self.body(body, scope)?,
+                };
                 for value in entered.iter().rev() {
                     let exit = self.attribute(value, "__exit__")?;
                     let error = Given {
@@ -1483,25 +1546,36 @@ impl Reader<'_> {
             }
             Does::Match(value, cases) => return self.cases(value, cases, scope),
             Does::Try(one) => {
-                let flow = self.body(&one.body, scope)?;
+                // An error can come at any place, and everything goes on without the rest.
+                let flow = match one.handlers.is_empty() {
+                    true => self.body(&one.body, scope)?,
+                    false => self.interrupted(|reader| reader.body(&one.body, scope))?,
+                };
                 let before = scope.names.borrow().clone();
                 let mut all = flow == Flow::Leaves;
                 for (name, body) in &one.handlers {
                     if let Some(name) = name {
                         scope.set(name, Value::VALUE);
                     }
-                    let flow = self.body(body, scope)?;
+                    let flow = self.maybe(|reader| reader.body(body, scope))?;
                     self.join_names(scope, &before);
                     all &= flow == Flow::Leaves;
                 }
                 if flow == Flow::Next {
-                    all &= self.body(&one.after, scope)? == Flow::Leaves;
+                    let after = self.maybe(|reader| reader.body(&one.after, scope))?;
+                    all &= after == Flow::Leaves;
                 }
                 if self.body(&one.last, scope)? == Flow::Leaves || all {
                     return Ok(Flow::Leaves);
                 }
             }
-            Does::Assert(value) | Does::Expr(value) => {
+            Does::Assert(value) => {
+                let value = self.eval(value, scope)?;
+                if self.truth(&value) != Some(true) {
+                    self.ends = Out::Step;
+                }
+            }
+            Does::Expr(value) => {
                 self.eval(value, scope)?;
             }
             Does::Import(all) => {
@@ -1556,12 +1630,17 @@ impl Reader<'_> {
         let mut is_rest = Vec::new();
         let mut after: Vec<HashMap<Rc<str>, Value>> = Vec::new();
         let mut is_open = true;
+        // Whether one of the ways before can be the one that is taken.
+        let mut is_unsure = false;
         let calls = self.calls();
         let mut most_calls = calls.clone();
         for (test, body) in tests {
             self.spend(scope.names.borrow().len() / 4)?;
             self.at.1 = test.line;
-            let value = self.eval(test, scope)?;
+            let value = match is_unsure {
+                true => self.maybe(|reader| reader.eval(test, scope))?,
+                false => self.eval(test, scope)?,
+            };
             let truth = self.truth(&value);
             if truth == Some(false) {
                 continue;
@@ -1588,23 +1667,27 @@ impl Reader<'_> {
             let once = kept.as_ref().and_then(|one| one.once);
             first.iter().chain(&kept).for_each(|one| self.limit(one));
             let rarely = self.rarely(test, body, scope)?;
-            if let Some(each) = rarely {
+            let unsure = self.unsure.len();
+            is_unsure |= truth.is_none();
+            if let Some((each, is_counted)) = rarely {
                 let (at, name) = (self.at, None);
                 let turns = Size::of(1.0 / each);
                 self.loops.push(Loop {
                     is_rare: true,
                     ..Loop::new(turns, at, name)
                 });
-            } else if truth.is_none() {
+                if !is_counted {
+                    self.unsure.push(self.loops.len());
+                }
+            } else if is_unsure {
                 self.unsure.push(self.loops.len());
             }
             let flow = self.body(body, scope)?;
             if rarely.is_some() {
                 self.loops.pop();
                 self.settle();
-            } else if truth.is_none() {
-                self.unsure.pop();
             }
+            self.unsure.truncate(unsure);
             if let Some(symbol) = once
                 && self.is_there(test, true, scope)?
             {
@@ -1635,11 +1718,13 @@ impl Reader<'_> {
             self.set_calls(&calls);
             let limits = self.limits.len();
             others.iter().for_each(|one| self.limit(one));
-            self.unsure.push(self.loops.len());
-            if self.body(last, scope)? == Flow::Next {
+            let flow = match is_unsure {
+                true => self.maybe(|reader| reader.body(last, scope))?,
+                false => self.body(last, scope)?,
+            };
+            if flow == Flow::Next {
                 after.push(scope.names.borrow().clone());
             }
-            self.unsure.pop();
             self.unlimit(limits);
             most_calls = self.more_calls(&most_calls);
         }
@@ -1662,8 +1747,9 @@ impl Reader<'_> {
     }
 
     /// Every how many turns of a loop this is so, for `if i % 100 == 0` and for
-    /// `if len(batch) >= 100`, when the lines then empty the batch.
-    fn rarely(&mut self, test: &Expr, body: &Body, scope: &Rc<Scope>) -> Res<Option<f64>> {
+    /// `if len(batch) >= 100`, when the lines then empty the batch. Also whether it is
+    /// about the number of the turn, so that this is sure.
+    fn rarely(&mut self, test: &Expr, body: &Body, scope: &Rc<Scope>) -> Res<Option<(f64, bool)>> {
         if self.loops.is_empty() {
             return Ok(None);
         }
@@ -1680,7 +1766,11 @@ impl Reader<'_> {
         };
         use Comparison as C;
         match (&left.is, sign) {
-            (E::Binary(Op::Modulo, _, by), C::Same) => number(self, by),
+            (E::Binary(Op::Modulo, of, by), C::Same) => {
+                let counts = self.loops.last().and_then(|one| one.counts.as_deref());
+                let is_counted = is_exact(right, scope) && is_moved(of, counts);
+                Ok(number(self, by)?.map(|each| (each, is_counted)))
+            }
             (E::Call(called, given), C::Same | C::More | C::MoreOrSame)
                 if matches!(&called.is, E::Name(name) if name == "len")
                     && scope.find("len").is_none() =>
@@ -1716,7 +1806,7 @@ impl Reader<'_> {
                     found.most = Some(Size::of(most));
                     (found.size, found.later) = (Size::of(most), None);
                 }
-                Ok(most)
+                Ok(most.map(|each| (each, false)))
             }
             _ => Ok(None),
         }
@@ -1793,14 +1883,15 @@ impl Reader<'_> {
                 };
                 scope.set(name, part);
             }
-            if let Some(guard) = &case.guard {
-                self.eval(guard, scope)?;
-            }
-            self.unsure.push(self.loops.len());
-            if self.body(&case.body, scope)? == Flow::Next {
+            let flow = self.maybe(|reader| {
+                if let Some(guard) = &case.guard {
+                    reader.eval(guard, scope)?;
+                }
+                reader.body(&case.body, scope)
+            })?;
+            if flow == Flow::Next {
                 after.push(scope.names.borrow().clone());
             }
-            self.unsure.pop();
             *scope.names.borrow_mut() = before.clone();
             is_open &= !case.is_any;
         }
@@ -1878,7 +1969,7 @@ impl Reader<'_> {
             let done = does(reader);
             reader.loops.pop();
             reader.settle();
-            if reader.ends > Out::Nothing {
+            if reader.ends > Out::Turn {
                 reader.forget_how_often(start);
             }
             reader.ends_inside(Out::Loop, before);
@@ -2166,6 +2257,10 @@ impl Reader<'_> {
         }
         let name = items.name.clone().or_else(|| written_name(written));
         let mut names = assigned(body);
+        let mut counts = super::turns::plain_counters(target, written).into_iter();
+        let counts = counts
+            .find(|name| !names.contains(*name))
+            .map(str::to_owned);
         names.extend(targets(target));
         let list = match over {
             Value::Cell(cell) if matches!(self.cells[*cell].is, Is::List | Is::Deque) => {
@@ -2190,12 +2285,12 @@ impl Reader<'_> {
         });
         let sets = super::often::sets(body, Some(target));
         self.spend(sets.len() / 4)?;
-        let is_known =
-            !super::often::has_continue(body) && self.says_how_often(over, written, scope);
+        let is_known = !is_own && self.says_how_often(over, written, scope);
         let is_over_pairs = items.name.is_none() && self.is_squared(&turns);
         self.repeat(&turns, name, &names, scope, &mut |reader| {
             if let Some(own) = reader.loops.last_mut() {
                 (own.counter, own.sets) = (counter, sets.clone());
+                own.counts.clone_from(&counts);
                 (own.is_known, own.is_over_pairs) = (is_known, is_over_pairs);
             }
             reader.assign(target, item.clone(), scope)?;
@@ -2249,8 +2344,7 @@ impl Reader<'_> {
 
     fn repeat_while(&mut self, one: &tree::While, scope: &Rc<Scope>) -> Res<()> {
         let line = self.at.1;
-        let is_known = !super::often::has_continue(&one.body)
-            && matches!(&one.test.is, E::Compare(all, _) if all.iter().all(|one| is_exact(one, scope)));
+        let is_known = matches!(&one.test.is, E::Compare(all, _) if all.iter().all(|one| is_exact(one, scope)));
         let turns = self.turns_of(one, scope)?;
         self.at.1 = line;
         let mut names = assigned(&one.body);
@@ -2678,8 +2772,13 @@ impl Reader<'_> {
             E::Any(all) | E::All(all) => {
                 let is_any = matches!(&expr.is, E::Any(_));
                 let mut last = Value::Unset;
+                let mut is_unsure = false;
                 for one in all {
-                    let value = self.eval(one, scope)?;
+                    let value = match is_unsure {
+                        true => self.maybe(|reader| reader.eval(one, scope))?,
+                        false => self.eval(one, scope)?,
+                    };
+                    is_unsure |= self.truth(&value).is_none();
                     match self.truth(&value) {
                         Some(truth) if truth == is_any => {
                             return Ok(match last {
@@ -2706,8 +2805,8 @@ impl Reader<'_> {
                     Some(true) => self.eval(yes, scope)?,
                     Some(false) => self.eval(no, scope)?,
                     None => {
-                        let yes = self.eval(yes, scope)?;
-                        let no = self.eval(no, scope)?;
+                        let yes = self.maybe(|reader| reader.eval(yes, scope))?;
+                        let no = self.maybe(|reader| reader.eval(no, scope))?;
                         self.join(&yes, &no)
                     }
                 }
@@ -2869,6 +2968,7 @@ impl Reader<'_> {
         scope: &Rc<Scope>,
     ) -> Res<Value> {
         let inside = Scope::inside(Some(scope.clone()));
+        let (start, takes_all) = (self.charges.len(), std::mem::take(&mut self.takes_all));
         let made = match makes {
             Makes::Dict => self.cell(Is::Dict, Size::default(), None),
             Makes::Set => self.cell(Is::Set, Size::default(), None),
@@ -2917,6 +3017,10 @@ impl Reader<'_> {
             }
         }
         if makes == Makes::Items {
+            // Python only works out what is asked for.
+            if !takes_all {
+                self.forget_how_often(start);
+            }
             let item = self.cells[cell].item.clone().unwrap_or(Value::VALUE);
             return Ok(Value::items(size, item, name));
         }
@@ -3024,7 +3128,10 @@ impl Reader<'_> {
 
     fn compare(&mut self, all: &[Expr], signs: &[Comparison], scope: &Rc<Scope>) -> Res<Value> {
         self.work(STEP);
-        let values = self.all(all, scope)?;
+        // In `a < b < c`, the last one only matters if the first two are so.
+        let (first, others) = all.split_at(all.len().min(2));
+        let mut values = self.all(first, scope)?;
+        values.extend(self.maybe(|reader| reader.all(others, scope))?);
         let mut last = Value::Bool(None);
         for (pair, sign) in values.windows(2).zip(signs) {
             last = self.compare_two(&pair[0], *sign, &pair[1])?;
@@ -3343,6 +3450,9 @@ impl Reader<'_> {
             }
             _ => self.eval(called, scope)?,
         };
+        self.takes_all = matches!(given, [first, ..]
+            if matches!(&first.value.is, E::Comprehension(Makes::Items, ..)))
+            && super::builtin::takes_all(&function);
         let arguments = self.given(given, scope)?;
         self.at.1 = line;
         self.call(&function, arguments)
@@ -3847,6 +3957,25 @@ impl Reader<'_> {
 fn over(name: &Name) -> String {
     let name = name.as_ref();
     name.map_or("the rows".to_owned(), |name| name.to_string())
+}
+
+/// Whether this is a name, or `name + 1` and the like.
+fn is_moved(expr: &Expr, name: Option<&str>) -> bool {
+    match &expr.is {
+        E::Name(one) => name == Some(one),
+        E::Binary(Op::Add | Op::Subtract, one, by) => {
+            is_moved(one, name) && matches!(by.is, E::Number(_))
+        }
+        _ => false,
+    }
+}
+
+/// Whether this is `suppress(ValueError)`, for a `with`.
+fn hides_errors(item: &Expr) -> bool {
+    let E::Call(called, _) = &item.is else {
+        return false;
+    };
+    matches!(&called.is, E::Name(name) | E::Of(_, name) if name == "suppress")
 }
 
 /// Whether this is a number that the code says exactly.

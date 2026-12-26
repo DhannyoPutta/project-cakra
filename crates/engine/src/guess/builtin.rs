@@ -29,12 +29,24 @@ pub(super) const FEW: f64 = 10.0;
 const GIVES_MANY: &str = "split rsplit splitlines partition rpartition keys values items \
     tolist to_list groups groupdict findall elements most_common";
 
+const TAKES_ALL: &str = "builtins.sum builtins.min builtins.max builtins.list builtins.tuple \
+    builtins.set builtins.frozenset builtins.dict builtins.sorted polars.concat pandas.concat";
+
 pub(super) fn has(list: &str, name: &str) -> bool {
     list.split_ascii_whitespace().any(|one| one == name)
 }
 
 pub(super) fn is_known(name: &str) -> bool {
     has(KNOWN, name) || name.ends_with("Error") || name.ends_with("Warning")
+}
+
+/// Whether this goes through all items of what it gets, whatever they are.
+pub(super) fn takes_all(function: &Value) -> bool {
+    match function {
+        Value::Known(path) => has(TAKES_ALL, path),
+        Value::Method(method) => &*method.1 == "join",
+        _ => false,
+    }
 }
 
 impl Reader<'_> {

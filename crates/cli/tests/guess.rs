@@ -410,6 +410,182 @@ fn a_loop_that_can_end_early_has_no_number() {
     assert_eq!(named(&all), all.map(|(name, _)| name));
 }
 
+/// `if` is not the only way to do something only sometimes.
+#[test]
+fn work_that_is_not_done_in_each_turn_has_no_number() {
+    let turns = |lines: &str| format!("    for turn in range(100_000):\n{lines}");
+    let none = [
+        (
+            "either",
+            turns("        total += reviews['n'].sum() if total < turn else 0\n"),
+        ),
+        (
+            "and_",
+            turns("        total += total > turn and reviews['n'].sum()\n"),
+        ),
+        (
+            "or_",
+            turns("        total = total > turn or reviews['n'].sum()\n"),
+        ),
+        (
+            "chain",
+            turns("        total += turn < total < reviews['n'].sum()\n"),
+        ),
+        (
+            "elif_",
+            turns(
+                "        if total > turn:\n            total += 1\n        \
+                 elif reviews['n'].sum() > 5:\n            total += 2\n",
+            ),
+        ),
+        (
+            "early",
+            "    def add(k):\n        if k > total:\n            return 0\n        \
+             return reviews['n'].sum()\n"
+                .to_owned()
+                + &turns("        total += add(turn)\n"),
+        ),
+        (
+            "deeper",
+            "    def add(k):\n        with open('a.txt'):\n            if k > total:\n                \
+             return 0\n        return reviews['n'].sum()\n"
+                .to_owned()
+                + &turns("        total += add(turn)\n"),
+        ),
+        (
+            "next_",
+            turns(
+                "        for one in range(3):\n            if one > total:\n                continue\n            \
+                 total += reviews['n'].sum()\n",
+            ),
+        ),
+        (
+            "tries",
+            turns(
+                "        try:\n            total += int('x')\n            \
+                 total += reviews['n'].sum()\n        except ValueError:\n            pass\n",
+            ),
+        ),
+        (
+            "caught",
+            turns(
+                "        try:\n            total += 1\n        except ValueError:\n            \
+                 total += reviews['n'].sum()\n",
+            ),
+        ),
+        (
+            "tried",
+            "    try:\n        for turn in range(100_000):\n            total += reviews['n'].sum()\n    \
+             except ValueError:\n        total = 0\n"
+                .to_owned(),
+        ),
+        (
+            "quiet",
+            "    from contextlib import suppress\n".to_owned()
+                + &turns(
+                    "        with suppress(ValueError):\n            total += int('x')\n            \
+                     total += reviews['n'].sum()\n",
+                ),
+        ),
+        (
+            "cases",
+            turns(
+                "        match total:\n            case 5:\n                \
+                 total += reviews['n'].sum()\n            case _:\n                total += 1\n",
+            ),
+        ),
+        (
+            "guards",
+            turns(
+                "        match total:\n            case 5 if reviews['n'].sum() > 5:\n                \
+                 total += 1\n",
+            ),
+        ),
+        (
+            "filters",
+            "    total = sum([reviews['n'].sum() for turn in range(100_000) if turn > total])\n"
+                .to_owned(),
+        ),
+        (
+            "any_",
+            "    total = any(reviews['n'].sum() > turn for turn in range(100_000))\n".to_owned(),
+        ),
+        (
+            "first",
+            "    total = next(turn for turn in range(100_000) if turn < 1 or reviews['n'].sum() > 5)\n"
+                .to_owned(),
+        ),
+        (
+            "asserts",
+            turns("        total += reviews['n'].sum()\n        assert total > 5\n"),
+        ),
+        // It is about something else than the turns.
+        (
+            "other",
+            turns("        if total % 2 == 0:\n            total += reviews['n'].sum()\n"),
+        ),
+        // One more than a third of the turns.
+        (
+            "uneven",
+            turns("        if turn % 3 == 0:\n            total += reviews['n'].sum()\n"),
+        ),
+        (
+            "groups",
+            "    def add(part):\n        if total > 5:\n            return part\n        \
+             reviews['n'].sum()\n        return part\n"
+                .to_owned()
+                + &turns("        total += reviews.pipe(add).height\n"),
+        ),
+    ];
+    let none = none.each_ref().map(|(name, lines)| (*name, &lines[..]));
+    assert_eq!(named(&none), Vec::<String>::new());
+
+    let all = [
+        (
+            "whole",
+            "    total = sum(reviews['n'].sum() for turn in range(100_000))\n".to_owned(),
+        ),
+        (
+            "test",
+            turns("        total += 1 if reviews['n'].sum() > 5 else 0\n"),
+        ),
+        (
+            "left",
+            turns("        total += reviews['n'].sum() and total\n"),
+        ),
+        // The work comes before anything is left out.
+        (
+            "before",
+            turns(
+                "        total += reviews['n'].sum()\n        if total > 5:\n            \
+                 continue\n        total += 1\n",
+            ),
+        ),
+        (
+            "finally_",
+            turns(
+                "        try:\n            total += 1\n        finally:\n            \
+                 total += reviews['n'].sum()\n",
+            ),
+        ),
+        (
+            "halves",
+            turns("        if (turn + 1) % 2 == 0:\n            total += reviews['n'].sum()\n"),
+        ),
+        (
+            "sure",
+            turns("        if True:\n            total += reviews['n'].sum()\n"),
+        ),
+        (
+            "piped",
+            "    def add(part):\n        reviews['n'].sum()\n        return part\n".to_owned()
+                + &turns("        total += reviews.pipe(add).height\n"),
+        ),
+    ];
+    let all = all.each_ref().map(|(name, lines)| (*name, &lines[..]));
+    assert_eq!(named(&all), all.map(|(name, _)| name));
+}
+
 /// What comes out of a cross join can be far more than what goes in.
 #[test]
 fn a_cross_join_says_that_it_pairs_everything() {
