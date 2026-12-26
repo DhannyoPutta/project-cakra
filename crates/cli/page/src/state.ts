@@ -103,6 +103,11 @@ export type State = {
     | null;
 };
 
+/** What stands on top. A project with mistakes may have no name to read. */
+export function titleOf({ name, folder }: State): string {
+  return name ?? folder.split(/[/\\]/).filter(Boolean).at(-1) ?? folder;
+}
+
 /** The state with what is new about its run. */
 export function withRun(state: State, { run, steps }: RunNow): State {
   return {

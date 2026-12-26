@@ -2,11 +2,19 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { hasRoom, sizeOf } from "../src/canvas/cards.ts";
 import { kindOf } from "../src/panel/kinds.ts";
-import { firstOf, runAllWords, runWords, withRun, type Standing, type State } from "../src/state.ts";
+import { firstOf, runAllWords, titleOf, runWords, withRun, type Standing, type State } from "../src/state.ts";
 import { cafe, cafeState } from "./cafe.ts";
 
 const find = (state: State, name: string) =>
   cafe(state).cards.find((card) => card.name === name)!;
+
+test("the title is the name of the project, or of its folder if that cannot be read", () => {
+  const title = (name: string | null, folder: string) => titleOf({ ...cafeState(), name, folder });
+  assert.equal(title("cafe", "/home/me/Work"), "cafe");
+  assert.equal(title(null, "/home/me/Work"), "Work");
+  assert.equal(title(null, "C:\\Users\\me\\Work\\"), "Work");
+  assert.equal(title(null, "/"), "/");
+});
 
 test("the café as cards", () => {
   const { cards, wires } = cafe();

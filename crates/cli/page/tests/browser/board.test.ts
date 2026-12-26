@@ -30,6 +30,7 @@ for (const { name, start } of browsers) {
     assert.equal(await browser.js(`document.querySelectorAll(".wires path").length`), 6);
     const words = `[...document.querySelectorAll(".wires text")].map((word) => word.textContent)`;
     assert.deepEqual((await browser.js<string[]>(words)).sort(), ["no", "yes"]);
+    assert.equal(await text(browser, "h1"), "<b>small</b>");
     // The run was not started by the page, and it still shows.
     await runAll(served.address);
     await until(browser, `document.querySelector('[data-card="total"] .foot').textContent.startsWith("✓")`);

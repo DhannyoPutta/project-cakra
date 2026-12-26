@@ -8,7 +8,7 @@
 
 .panel {
   margin: 0;
-  padding: 16px;
+  padding: 12px 16px;
   border-radius: var(--shapes-roundPanel);
   background: var(--colours-panel);
 }
@@ -42,30 +42,42 @@
   white-space: nowrap;
 }
 
-.headline {
+.title {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 10px;
-  align-items: center;
-  margin: 4px 0 0;
-  font-size: var(--fonts-grade);
-  font-weight: var(--fonts-strong);
-  line-height: 1.15;
+  gap: 0 10px;
+  align-items: baseline;
 }
 
-.headline .tag {
-  padding: 0 9px;
-  font-size: var(--fonts-tagLarge);
-  line-height: 25px;
+.title h1 {
+  margin: 0;
+  font-size: var(--fonts-title);
+  font-weight: var(--fonts-strong);
+}
+
+.title .code {
+  overflow-wrap: anywhere;
 }
 
 .panel .say {
-  max-width: 100ch;
-  margin-top: 8px;
+  max-width: 120ch;
+  margin-top: 3px;
+  font-size: var(--fonts-calm);
+}
+
+.overall {
+  margin-right: 6px;
+  font-weight: var(--fonts-medium);
+}
+
+.overall .tag {
+  margin-left: 3px;
+  font-weight: var(--fonts-plain);
 }
 
 .say b {
   color: var(--colours-text);
+  font-weight: var(--fonts-plain);
 }
 
 .top {
@@ -78,7 +90,7 @@
 .side {
   display: grid;
   flex: none;
-  gap: 8px;
+  gap: 6px;
   justify-items: end;
 }
 
@@ -92,20 +104,21 @@
 .plain {
   border-radius: var(--shapes-roundButton);
   font: inherit;
+  font-size: var(--fonts-calm);
   white-space: nowrap;
   cursor: pointer;
 }
 
 .go {
-  padding: 8px 18px;
+  padding: 5px 12px;
   border: 0;
   background: var(--colours-main);
   color: var(--colours-onMain);
-  font-weight: var(--fonts-strong);
+  font-weight: var(--fonts-medium);
 }
 
 .plain {
-  padding: 7px 14px;
+  padding: 4px 12px;
   border: var(--shapes-line) solid var(--colours-tagEdge);
   background: none;
   color: inherit;
@@ -119,7 +132,7 @@
 }
 
 .scale {
-  margin-top: 14px;
+  margin-top: 10px;
   color: var(--colours-soft);
   font-size: var(--fonts-small);
 }
@@ -127,7 +140,7 @@
 .bands {
   position: relative;
   display: flex;
-  height: 18px;
+  height: 6px;
   overflow: hidden;
   border-radius: var(--shapes-roundTag);
 }
@@ -165,7 +178,7 @@
 
 .names {
   display: flex;
-  padding-top: 4px;
+  padding-top: 3px;
 }
 
 .middle {

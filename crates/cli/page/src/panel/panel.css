@@ -12,6 +12,7 @@
 
 .ask pre.body {
   margin: 0;
+  font-size: var(--fonts-calm);
 }
 
 .body .go {

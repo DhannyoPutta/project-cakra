@@ -1,7 +1,7 @@
-// The top of the page: how heavy the project is, and why (D14).
+// The top of the page: which project it is, how heavy it is, and why (D14).
 
 import type { ReactNode } from "./react.ts";
-import { large, type Overall, type State, type Step } from "./state.ts";
+import { large, titleOf, type Overall, type State, type Step } from "./state.ts";
 import { Tag } from "./Tag.tsx";
 
 /** The line of weights goes from 1 kB to 1 PB of work, and these are the limits of D20. */
@@ -21,8 +21,10 @@ export function Summary({ state, children }: { state: State; children?: ReactNod
     <section className="panel" aria-label="The whole project">
       <div className="top">
         <div>
-          <p className="soft code small">{folder}</p>
-          {overall && <Headline overall={overall} />}
+          <div className="title">
+            <h1>{titleOf(state)}</h1>
+            <span className="soft code small">{folder}</span>
+          </div>
           {overall && steps && <Words overall={overall} steps={steps} />}
         </div>
         {children}
@@ -39,16 +41,16 @@ export function Summary({ state, children }: { state: State; children?: ReactNod
   );
 }
 
-function Headline({ overall }: { overall: Overall }) {
+function Grade({ overall }: { overall: Overall }) {
   const { words, grade, growth } = overall;
   const least = "At least ";
   const isLeast = words.startsWith(least);
   return (
-    <h1 className="headline">
-      {isLeast && <span className="tone-note">{least.trim()}</span>}
-      <span className={`tone-${grade ?? "note"}`}>{isLeast ? words.slice(least.length) : words}</span>
+    <span className="overall">
+      {isLeast && <span className="tone-note">{least}</span>}
+      <span className={`tone-${grade ?? "note"}`}>{isLeast ? words.slice(least.length) : words}</span>{" "}
       <Tag>{growth ?? "growth unknown"}</Tag>
-    </h1>
+    </span>
   );
 }
 
@@ -57,6 +59,7 @@ function Words({ overall, steps }: { overall: Overall; steps: Step[] }) {
   const why = steps.find(({ name }) => name === unknown[0])?.unknown?.why;
   return (
     <p className="soft say">
+      <Grade overall={overall} />{" "}
       {heaviest && (
         <>
           Heaviest: <b className="code">{heaviest.step}</b>, {workOf(heaviest)}.{" "}

@@ -44,12 +44,13 @@ export const theme = {
     name: "13.5px",
     point: "12.5px",
     small: "12px",
+    // What explains, and what is on buttons.
+    calm: "13px",
     look: "20px",
-    grade: "26px",
-    title: "16px",
+    title: "15px",
     tag: "11.5px",
-    tagLarge: "15px",
     strong: "600",
+    medium: "500",
     plain: "400",
   },
   shapes: {
