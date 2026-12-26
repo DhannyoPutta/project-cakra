@@ -23,6 +23,8 @@ pub struct Screen {
     shell: Mutex<Option<std::process::Child>>,
     /// Its number is the one of its session too, and all that it starts is in that.
     session: i32,
+    /// Then the number can belong to another program, so nothing is told to it any more.
+    has_ended: Mutex<bool>,
 }
 
 pub struct End(Arc<Pty>);
@@ -69,6 +71,7 @@ pub fn start(folder: &Path, size: Size) -> io::Result<(Screen, End, End)> {
         pty,
         session: shell.id().try_into().map_err(io::Error::other)?,
         shell: Mutex::new(Some(shell)),
+        has_ended: Mutex::default(),
     };
     Ok((screen, ends.0, ends.1))
 }
@@ -99,6 +102,14 @@ impl Screen {
     /// Ends all that was started in it. What was started with `setsid` is on its own, as in
     /// every terminal.
     pub fn end(&self) {
+        let mut has_ended = lock(&self.has_ended);
+        if !*has_ended {
+            self.end_all();
+            *has_ended = true;
+        }
+    }
+
+    fn end_all(&self) {
         let tell = |signal| {
             for program in members(self.session) {
                 let _ = kill(Pid::from_raw(program), signal);
@@ -154,4 +165,30 @@ fn members(session: i32) -> Vec<i32> {
     let session = Pid::from_raw(session);
     let is_in = |id: &i32| nix::unistd::getsid(Some(Pid::from_raw(*id))) == Ok(session);
     ids.filter(is_in).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The system gives the number of a session to another one after its end.
+    #[test]
+    fn a_shell_that_has_ended_is_left_alone() {
+        let folder = std::env::temp_dir();
+        let size = Size {
+            columns: 80,
+            rows: 24,
+        };
+        let shell = || start(&folder, size).expect("a shell");
+        let (mut first, _output, mut keys) = shell();
+        let (other, _other_output, _other_keys) = shell();
+        keys.write_all(b"exit\r").expect("write");
+        first.wait();
+        first.end();
+        first.session = other.session;
+        first.end();
+        assert!(!members(other.session).is_empty());
+        other.end();
+        assert!(members(other.session).is_empty());
+    }
 }
