@@ -1580,13 +1580,15 @@ fn a_link_to_another_computer_is_refused_and_not_followed() {
         return;
     }
     load_folder(folder.path()).expect("other files do not count");
-    for (name, is_folder) in [
-        ("d.csv", false),
-        ("a.sql", false),
-        ("uv.toml", false),
-        (".cakrawala", true),
-        (".cakrawala/keys", true),
-        (".cakrawala/keys/x.json", false),
+    let is_far = "is a link to another computer, which is not supported";
+    let is_ours = "is a link, but Cakrawala keeps its own files there";
+    for (name, is_folder, why) in [
+        ("d.csv", false, is_far),
+        ("a.sql", false, is_far),
+        ("uv.toml", false, is_far),
+        (".cakrawala", true, is_far),
+        (".cakrawala/keys", true, is_ours),
+        (".cakrawala/keys/x.json", false, is_ours),
     ] {
         let folder = make();
         if let Some((around, _)) = name.rsplit_once('/') {
@@ -1601,8 +1603,58 @@ fn a_link_to_another_computer_is_refused_and_not_followed() {
         .expect("link");
         let clock = std::time::Instant::now();
         let problems = load_folder(folder.path()).expect_err(name).join("\n");
-        let expected = format!("`{name}` is a link to another computer, which is not supported");
+        let expected = format!("`{name}` {why}");
         assert!(problems.contains(&expected), "{problems}");
         assert!(clock.elapsed() < Duration::from_secs(2), "{name}");
+    }
+}
+
+/// Everybody can make this kind of link on Windows. It leads to a folder of this computer, and
+/// that one can hold a link to another computer.
+#[cfg(windows)]
+#[test]
+fn our_folder_is_no_link_to_another_folder() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    // `mklink` takes a `/` for an option.
+    let at = |name: &str| folder.path().join(name.replace('/', "\\"));
+    let text = format!("{HEADER}[nodes.d]\ndata = \"d.csv\"\n");
+    fs::write(at("cakrawala.toml"), text).expect("write");
+    fs::write(at("d.csv"), "n\n1\n").expect("write");
+    fs::create_dir_all(at("stuff/keys")).expect("create");
+    fs::create_dir_all(at("other")).expect("create");
+    load_folder(folder.path()).expect("nothing is wrong yet");
+    let join = |from: &str, to: &str| {
+        let mut command = std::process::Command::new("cmd");
+        command
+            .args(["/c", "mklink", "/J"])
+            .arg(at(from))
+            .arg(at(to));
+        assert!(command.output().expect("cmd").status.success());
+    };
+    join(".cakrawala", "stuff");
+    let refused = |name: &str| {
+        let problems = load_folder(folder.path()).expect_err(name).join("\n");
+        let expected = format!("`{name}` is a link, but Cakrawala keeps its own files there");
+        assert!(problems.contains(&expected), "{problems}");
+    };
+    refused(".cakrawala");
+    fs::remove_dir(at(".cakrawala")).expect("delete the link");
+    fs::create_dir(at(".cakrawala")).expect("create");
+    join(".cakrawala/keys", "other");
+    refused(".cakrawala/keys");
+}
+
+/// Making a folder where a link is would ask what is behind it.
+#[cfg(unix)]
+#[test]
+fn a_link_is_refused_before_our_folders_are_made() {
+    for name in [".cakrawala", ".cakrawala/keys"] {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        let link = folder.path().join(name);
+        fs::create_dir_all(link.parent().expect("a folder")).expect("create");
+        std::os::unix::fs::symlink("nothing", &link).expect("link");
+        let store = cakrawala_engine::store::Store::new(folder.path());
+        let error = store.in_use().expect_err(name).to_string();
+        assert!(error.contains("is a link to another place"), "{error}");
     }
 }

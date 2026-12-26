@@ -653,8 +653,7 @@ impl Store {
                     "" => self.own.clone(),
                     folder => self.own.join(folder),
                 };
-                fs::create_dir_all(&folder)?;
-                refuse_link(&folder)?;
+                make_folder(&folder)?;
             }
         }
         // Keeps the folder out of the user's repository. `create_new` leaves

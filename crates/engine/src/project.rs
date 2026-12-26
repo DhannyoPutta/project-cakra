@@ -540,14 +540,6 @@ fn far_links(
 ) -> Vec<Problem> {
     let own = FOR_PYTHON.iter().chain([&ROOT]);
     let own = own.map(|name| (folder, None, (*name).to_owned()));
-    let root = data_folder.join(ROOT);
-    let ours = ["", "keys", "looks"].map(|name| root.join(name));
-    let ours = ours.iter().flat_map(|place| far::links_in(place));
-    let ours = ours.map(|link| {
-        let name = link.strip_prefix(data_folder).unwrap_or(&link);
-        let name = name.display().to_string().replace('\\', "/");
-        Problem::new(FILE, None, format!("`{name}` {}", far::LINK))
-    });
     // What the user names with `--in` is not the project's.
     let nodes = nodes
         .iter()
@@ -567,8 +559,17 @@ fn far_links(
         .map(|(_, line, path)| Problem::new(FILE, line, format!("`{path}` {}", far::LINK)))
         .collect();
     // Only then can anyone look into the folder.
-    if problems.is_empty() {
-        problems.extend(ours);
+    if cfg!(windows) && problems.is_empty() {
+        // A branch has one of its own.
+        let of_the_branch = (folder != data_folder).then_some(folder);
+        for around in [Some(data_folder), of_the_branch].into_iter().flatten() {
+            problems.extend(far::links_in(&around.join(ROOT)).into_iter().map(|link| {
+                let name = link.strip_prefix(around).unwrap_or(&link);
+                let name = name.display().to_string().replace('\\', "/");
+                let why = "is a link, but Cakrawala keeps its own files there. Delete the link";
+                Problem::new(FILE, None, format!("`{name}` {why}"))
+            }));
+        }
     }
     problems
 }
