@@ -7,7 +7,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Instant, SystemTime};
 
 use cakrawala_engine::Problem;
-use cakrawala_engine::approval::{Question, visible};
+use cakrawala_engine::approval::{Question, Way, visible};
 use cakrawala_engine::choice::Answer;
 use cakrawala_engine::command::Type;
 use cakrawala_engine::complexity::Work;
@@ -45,6 +45,18 @@ pub struct Seen {
 }
 
 impl Seen {
+    /// Whether data may be shown. What is in the question leads out of the project or is
+    /// hidden. If nobody could find out what there is to ask, nothing is shown.
+    pub fn may_show(&self, data: &str) -> bool {
+        match &self.question {
+            Some(question) => {
+                let mut wants = question.wants.iter();
+                !wants.any(|want| want.node == data && want.kind != Way::Program)
+            }
+            None => self.is_trusted,
+        }
+    }
+
     pub fn new(folder: &Path, engine: &Duck, stop: &AtomicBool) -> Self {
         let mut seen = Self {
             shape: Value::Null,

@@ -946,3 +946,29 @@ fn places_are_only_written_for_cards_and_only_in_their_folder() {
     }
     assert_eq!(place("a", good).status, 200);
 }
+
+/// A yes that cannot be looked up is no yes. Then nobody knows what the project wants, so
+/// nothing that it points at is shown.
+#[test]
+fn without_a_look_at_the_yes_no_data_is_shown() {
+    let demo = only_sql(
+        "[nodes.dot]\ndata = \".dot.csv\"\n[nodes.x]\ncode = \"x.sql\"\ninputs = [\"dot\"]\n",
+        &[(".dot.csv", "a\nsecret\n"), ("x.sql", "SELECT * FROM dot")],
+    );
+    let board = Board::start(&demo, true);
+    assert_eq!(board.get("/api/steps/dot/rows").status, 200);
+    drop(board);
+    for file in std::fs::read_dir(demo.home.path().join("approved")).expect("approvals") {
+        let file = file.expect("a file").path();
+        std::fs::remove_file(&file).expect("delete");
+        std::fs::create_dir(&file).expect("in its place");
+    }
+    let board = Board::start(&demo, false);
+    let state = board.state();
+    assert!(state["trouble"].is_string(), "{state:#}");
+    let reply = board.get("/api/steps/dot/rows");
+    assert_eq!(reply.status, 409, "{}", reply.text());
+    // The cards are filled a moment later.
+    std::thread::sleep(A_WHILE);
+    assert!(!board.state().to_string().contains("secret"));
+}

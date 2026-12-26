@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use axum::http::StatusCode;
-use cakrawala_engine::approval::{Way, visible};
+use cakrawala_engine::approval::visible;
 use cakrawala_engine::command::Type;
 use cakrawala_engine::duck::{Duck, Start, Wanted};
 use cakrawala_engine::project::{Kind, Node, Project, quoted};
@@ -104,9 +104,7 @@ pub fn rows(
     let _in_use = (!session.results(step).is_empty()).then(|| store.in_use());
     let source = match node(&seen, step) {
         Some((project, node)) if let Kind::Data(location) = &node.kind => {
-            // What is in the question leads out of the project or is hidden.
-            let mut wants = seen.question.iter().flat_map(|question| &question.wants);
-            if wants.any(|want| want.node == step && want.kind != Way::Program) {
+            if !seen.may_show(step) {
                 return Err(conflict("asks_first", "the project needs your yes first"));
             }
             shown::table_at(project, location).map_err(no_result)?
@@ -281,10 +279,11 @@ fn data(seen: &Seen) -> impl Iterator<Item = (&str, Source)> {
         let Kind::Data(location) = &node.kind else {
             return None;
         };
-        let mut wants = seen.question.iter().flat_map(|question| &question.wants);
-        let is_asked = wants.any(|want| want.node == node.name && want.kind != Way::Program);
+        if !seen.may_show(&node.name) {
+            return None;
+        }
         let source = shown::table_at(project, location).ok()?;
-        (!is_asked).then_some((&node.name[..], source))
+        Some((&node.name[..], source))
     })
 }
 
