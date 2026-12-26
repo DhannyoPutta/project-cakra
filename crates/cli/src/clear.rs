@@ -78,10 +78,15 @@ pub fn clear(folder: &Path, project: &Project, also: Also) -> Result<(), String>
         let list = rows(&[of_pile(&shown.used_caches, "cache", "caches")]);
         println!("Still used, but the next run can make it again:\n\n{list}\n");
     }
-    if !shown.history.paths.is_empty() {
+    let (versions, texts) = (&shown.versions, &shown.texts);
+    if !(versions.paths.is_empty() && texts.paths.is_empty()) {
         lists += 1;
-        let [one, many] = VERSIONS;
-        let list = rows(&[(shown.versions, [one, many], shown.history.bytes, "")]);
+        let bytes = versions.bytes + texts.bytes;
+        let list = match versions.paths.len() {
+            // Left by a run that broke off.
+            0 => rows(&[(texts.paths.len(), TEXTS, bytes, "")]),
+            number => rows(&[(number, VERSIONS, bytes, "")]),
+        };
         println!("Without this, you cannot look back at earlier runs:\n\n{list}\n");
     }
     let kept = kept(&shown.kept);
@@ -123,6 +128,7 @@ fn of_pile<'a>(pile: &Pile, one: &'a str, many: &'a str) -> Row<'a> {
 }
 
 const VERSIONS: [&str; 2] = ["version of the project", "versions of the project"];
+const TEXTS: [&str; 2] = ["unfinished text", "unfinished texts"];
 const PACKAGES: [&str; 2] = ["set of Python packages", "sets of Python packages"];
 
 fn list(found: &Leftovers) -> String {

@@ -229,6 +229,9 @@ fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
     let title = visible(&project.name);
     eprint!("{title}");
     let clock = Instant::now();
+    // For the board, which would otherwise start the same steps while this one still reads or
+    // asks. The run is not worse if that fails.
+    let runs = store.runs();
     let data = progress::look(&project, store, &engine, &approved, &STOP, Some(&title));
     let found = preflight::before_a_run(&project, &approved, &data, store, &ledger, &engine, &STOP);
     let unusable = |error: io::Error| format!("could not use the saved results: {error}");
@@ -279,8 +282,6 @@ fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
         guard: &guard,
     };
     let mut progress = Progress::new(&project, &plan);
-    // For the board. The run is not worse if that fails.
-    let runs = store.runs();
     let report = flow::run(&context, &plan, &mut ledger, |event| progress.tell(&event));
     drop(runs);
 
@@ -291,6 +292,9 @@ fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
     eprintln!("\n{failed}{surprises}{summary}");
     if let Some(reason) = &report.not_recorded {
         eprintln!("The ledger could not be written, so `cakrawala why` knows less: {reason}");
+    }
+    if let Some(reason) = &report.not_kept {
+        eprintln!("This version of the project could not be kept for looking back later: {reason}");
     }
     if steps
         .iter()

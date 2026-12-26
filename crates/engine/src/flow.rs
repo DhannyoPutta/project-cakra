@@ -119,6 +119,8 @@ pub struct Report {
     pub measured: BTreeMap<String, Vec<Measurement>>,
     /// What the project was, as `history` keeps it. Only if a step ran.
     pub project: Option<String>,
+    /// Why that could not be kept.
+    pub not_kept: Option<String>,
     /// Why the ledger is not complete, if it is not.
     pub not_recorded: Option<String>,
 }
@@ -386,9 +388,7 @@ pub fn run(
                 if !plan.project.is_branch() {
                     match history::keep(plan.project, context.store) {
                         Ok(project) => report.project = Some(project),
-                        Err(error) => {
-                            report.not_recorded.get_or_insert(error.to_string());
-                        }
+                        Err(error) => report.not_kept = Some(error.to_string()),
                     }
                 }
             }

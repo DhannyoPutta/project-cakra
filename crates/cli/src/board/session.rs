@@ -14,7 +14,7 @@ use axum::http::StatusCode;
 use cakrawala_engine::complexity::Grade;
 use cakrawala_engine::computer;
 use cakrawala_engine::duck::Duck;
-use cakrawala_engine::flow::{self, End, Event, NotRun, Plan};
+use cakrawala_engine::flow::{self, End, Event, NotRun, Plan, Report};
 use cakrawala_engine::guard::Guard;
 use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::programs::Checked;
@@ -110,6 +110,20 @@ impl From<String> for Trouble {
     fn from(text: String) -> Self {
         Self { text, hint: None }
     }
+}
+
+/// What of a run could not be written down.
+fn notice(report: &Report) -> Option<String> {
+    let run = report.not_recorded.as_ref().map(|reason| {
+        let reason = plain(reason);
+        format!("This run could not be recorded, so the Why tab may be incomplete: {reason}")
+    });
+    run.or_else(|| {
+        let reason = plain(report.not_kept.as_ref()?);
+        Some(format!(
+            "This version of the project could not be kept for looking back later: {reason}"
+        ))
+    })
 }
 
 /// What ran by itself last, so that the same is not tried again and again.
@@ -877,9 +891,7 @@ impl Session {
                 "words": progress::summary(&report.ends, &steps, clock.elapsed()),
                 "is_good": steps.iter().all(is_good),
                 "was_stopped": stop.load(Ordering::Relaxed),
-                "notice": report.not_recorded.as_ref().map(|reason| {
-                    format!("This run could not be recorded, so the Why tab may be incomplete: {}", plain(reason))
-                }),
+                "notice": notice(&report),
             }),
             steps: bad.collect(),
             good: steps

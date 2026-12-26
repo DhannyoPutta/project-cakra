@@ -110,6 +110,7 @@ fn data_and_what_is_hidden_or_outside_is_not_kept() {
         &[
             ("x.sh", "echo a; echo 1"),
             ("lib/a.py", "a = 1\n"),
+            ("lib/deep/b.py", "b = 1\n"),
             ("lib/.token", "SECRET"),
             ("lib/model.bin", "SECRET"),
             (".env", "SECRET"),
@@ -123,13 +124,18 @@ fn data_and_what_is_hidden_or_outside_is_not_kept() {
         demo.folder.path().join("away.py"),
     )
     .expect("link");
+    symlink(
+        outside.path().join("away.py"),
+        demo.folder.path().join("lib/linked.py"),
+    )
+    .expect("link");
     symlink(".env", demo.folder.path().join("secret.py")).expect("link");
     run(&demo);
     let version = versions(&demo).remove(0).expect("kept");
     let (texts, left_out) = read(&demo, &version);
     assert_eq!(
         texts.keys().collect::<Vec<_>>(),
-        ["cakrawala.toml", "lib/a.py", "x.sh"]
+        ["cakrawala.toml", "lib/a.py", "lib/deep/b.py", "x.sh"]
     );
     assert_eq!(
         left_out,
@@ -137,6 +143,7 @@ fn data_and_what_is_hidden_or_outside_is_not_kept() {
             ".env",
             "away.py",
             "lib/.token",
+            "lib/linked.py",
             "lib/model.bin",
             "places.csv",
             "secret.py"
@@ -183,6 +190,8 @@ fn nothing_is_written_through_a_link() {
     let ended = cakrawala(&demo, &["run"], "", true);
     assert_eq!(ended.code, Some(0), "{}", ended.errors);
     assert!(ended.errors.contains("is a link"), "{}", ended.errors);
+    // `why` knows everything all the same.
+    assert!(!ended.errors.contains("ledger"), "{}", ended.errors);
     assert_eq!(fs::read_dir(outside.path()).expect("folder").count(), 0);
     assert_eq!(versions(&demo)[1], None);
 }
@@ -215,4 +224,29 @@ fn the_history_goes_only_after_a_yes_of_its_own() {
     demo.write("nodes/x.sql", "SELECT a + 2 AS a FROM start");
     run(&demo);
     assert_eq!(list(&demo, "projects").len(), 1);
+}
+
+/// A version without its texts would look as if the run could be shown.
+#[cfg(unix)]
+#[test]
+fn a_version_never_loses_its_texts() {
+    use std::os::unix::fs::PermissionsExt;
+    let demo = small();
+    run(&demo);
+    let projects = demo.folder.path().join(".cakrawala/history/projects");
+    let allow = |mode| {
+        let mode = fs::Permissions::from_mode(mode);
+        fs::set_permissions(&projects, mode).expect("allow");
+    };
+    allow(0o500);
+    let answers = [("Delete them? [y/N] ", "y\n")];
+    let (code, screen) = common::in_a_terminal(&demo, &["clear", "--history"], &answers);
+    allow(0o700);
+    assert_eq!(code, Some(1), "{screen}");
+    assert_eq!(list(&demo, "files").len(), 2);
+
+    // Texts that no version names are left by a run that broke off.
+    fs::remove_file(list(&demo, "projects").remove(0)).expect("delete");
+    let shown = cakrawala(&demo, &["clear", "--history"], "", true).output;
+    assert!(shown.contains("\n  2 unfinished texts  "), "{shown}");
 }

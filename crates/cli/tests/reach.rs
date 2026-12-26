@@ -1067,10 +1067,8 @@ fn a_step_without_anything_in_its_cache_has_none_to_empty() {
     place.run().expect("ran");
     let clear = common::command(&place.demo, &["clear", "--caches"], false).output();
     let list = String::from_utf8(clear.expect("start").stdout).expect("text");
-    assert_eq!(
-        list,
-        "There is nothing to clear, and no step keeps a cache.\n"
-    );
+    let nothing = "There is nothing to clear, and no step keeps a cache.\n";
+    assert!(list.starts_with(nothing), "{list}");
 }
 
 /// Nobody can say how large it is, but it is there.

@@ -85,10 +85,11 @@ pub struct Leftovers {
     pub caches: Pile,
     /// The same of steps that the project still has. Only if the user asked for that.
     pub used_caches: Pile,
-    /// What the project was in earlier runs. Only if the user asked for that.
-    pub history: Pile,
-    /// How many versions of the project that is.
-    pub versions: usize,
+    /// The versions of the project that earlier runs belong to. Only if the user asked for
+    /// that.
+    pub versions: Pile,
+    /// The texts of these.
+    pub texts: Pile,
     pub kept: Kept,
     /// Small files that say where the results are, and the like.
     records: Pile,
@@ -228,12 +229,11 @@ impl Leftovers {
     /// Adds what the project was in earlier runs. Nobody can look back at them then.
     pub fn with_history(mut self, store: &Store) -> io::Result<Self> {
         self.kept.history = Stock::default();
-        let versions = Self::versions(store);
-        self.versions = versions.len();
-        // They come first, so that none is left without its texts.
-        let texts = Self::of_history(store, history::FILES);
-        for path in versions.into_iter().chain(texts) {
-            self.history.add(path)?;
+        for path in Self::versions(store) {
+            self.versions.add(path)?;
+        }
+        for path in Self::of_history(store, history::FILES) {
+            self.texts.add(path)?;
         }
         Ok(self)
     }
@@ -255,7 +255,10 @@ impl Leftovers {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.is_all_used() && self.used_caches.paths.is_empty() && self.history.paths.is_empty()
+        self.is_all_used()
+            && self.used_caches.paths.is_empty()
+            && self.versions.paths.is_empty()
+            && self.texts.paths.is_empty()
     }
 
     /// Whether everything here is still used.
@@ -274,7 +277,9 @@ impl Leftovers {
             (&self.drafts, &agreed.drafts),
             (&self.caches, &agreed.caches),
             (&self.used_caches, &agreed.used_caches),
-            (&self.history, &agreed.history),
+            // Before the texts, so that none is left without them.
+            (&self.versions, &agreed.versions),
+            (&self.texts, &agreed.texts),
         ] {
             for path in pile.paths.intersection(&agreed.paths) {
                 remove(path)?;

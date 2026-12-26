@@ -129,6 +129,19 @@ mod in_a_terminal {
     use super::*;
     use common::in_a_terminal;
 
+    /// Otherwise the board could start the same steps while the question is open.
+    #[test]
+    fn a_run_is_seen_from_the_question_on() {
+        let demo = super::demo();
+        let mut seen = Vec::new();
+        let mut look = |_| seen.push(demo.store.is_running());
+        let mut run = crate::common::command(&demo, &["run"], true);
+        let answers = [("[y/N] ", "n\n")];
+        crate::common::answering_with(&mut run, &answers, &mut look);
+        assert_eq!(seen, [true]);
+        assert!(!demo.store.is_running());
+    }
+
     #[test]
     fn no_leaves_the_step_out_and_runs_the_rest() {
         let demo = demo();

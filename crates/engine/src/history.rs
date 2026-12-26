@@ -111,14 +111,15 @@ impl Reader<'_> {
         };
         let name = parts.join("/");
         let path = self.project.folder.join(&name);
-        if self.leads_away(&name, &path)? {
+        // The step itself says what is wrong if it is not there.
+        let Some(leads_away) = if_exists(self.leads_away(&name, &path))? else {
+            return Ok(());
+        };
+        if leads_away {
             self.left_out.insert(name);
             return Ok(());
         }
-        // The step itself says what is wrong if it is not there.
-        let Some(entries) = if_exists(files::entries(&path))? else {
-            return Ok(());
-        };
+        let entries = files::entries(&path)?;
         if entries.len() > MOST_FILES {
             self.left_out.insert(name + "/");
             return Ok(());
@@ -148,10 +149,12 @@ impl Reader<'_> {
         Ok(())
     }
 
-    /// Whether this is hidden or outside the project, also through a link.
+    /// Whether this is hidden or outside the project, also through a link. Says nothing about
+    /// what is in a folder.
     fn leads_away(&self, name: &str, path: &Path) -> io::Result<bool> {
-        let (scout, folder) = (&self.project.scout, &self.project.folder);
-        Ok(scout.is_hidden_place(folder, name)? || !scout.outside(path, folder)?.is_empty())
+        let folder = &self.project.folder;
+        let is_outside = !path.canonicalize()?.starts_with(folder.canonicalize()?);
+        Ok(is_outside || self.project.scout.is_hidden_place(folder, name)?)
     }
 
     fn add_places(&mut self) -> io::Result<()> {
