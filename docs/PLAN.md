@@ -186,6 +186,10 @@ What it does and why is in D32. The look is in D14 and D15.
 | 3.3 | Scratchpad, which reads any result and feeds nothing until it becomes a step | Trying something changes no step and no result |
 | 3.4 | Views in `views/`, with our own components (D19). Before it: OpenUI and json-render on the same screen, and the format agreed | Changing a view runs nothing |
 | 3.5 | Proposals and views of agents on the board (D29) | A proposal can be compared and taken without the terminal |
+| 3.6 | Stories: a text for each step, for whoever wants to explain things, on a layer above the board (D36). A mockup first | Writing one runs nothing. A chart in it shows the newest result without anybody doing something |
+| 3.7 | History: past runs as they were, compared and brought back (D37). A mockup first | A run that took an hour is shown, compared and brought back after ten other tries, and nothing runs again |
+
+Recording for the history comes right after 3.1, before 3.2, because what was not recorded cannot be shown later.
 
 **Gate:** you choose it over Jupyter for two weeks of your own work.
 

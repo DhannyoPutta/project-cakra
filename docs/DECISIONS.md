@@ -760,3 +760,38 @@ Asked by the owner before the page was built: is a web page right, or a native a
 - **Not in WebAssembly.** The heavy work is done by the engine, outside the browser.
 - **The canvas, the cards and the wires are our own code, without XYFlow.** They are what people will want to change most (D19), so they should not have the limits of a package. The page has only two larger packages: React, which updates it when something changes, and CodeMirror for the code. Our parts use them only through a module of our own, so that each can be replaced. Not Next, because it brings a server, and ours is the program itself.
 - The price for this: moving, zooming, snapping, drawing wires, and use with a keyboard and a touchpad are ours to build and to test in each browser.
+
+### D35. Where the cards are, by relation (26 December 2026)
+Adds to D15. The owner asked for places by relation instead of fixed numbers, and whether that works well with Git.
+
+- **Cards follow the wires.** Only a card that was moved by hand is saved, by its distance to a neighbour: the step that feeds it, or the one it feeds. So a new step gets its place in the row, and what was placed by hand moves along.
+- **One small file for each moved card**, such as `layout/chart.toml` with `after = "forecast"` and `by = [4, -3]`: 4 squares to the right of `forecast`, and 3 higher. These files belong into Git with the project. No other file of the project changes.
+- **Why not one file for all:** tried with `git merge`. Two people who moved different cards got a conflict in one shared file, in JSON and in TOML. With a file for each, there is one only if both changed the place of the same card. With fixed numbers, one new step changed the numbers of every card behind it.
+- "Tidy up" deletes these files, and "Put back" right after it restores them. A card that is dragged back to where it would be by itself is not saved any more.
+- Whether cards snap is not saved. If a card stands between the lines, snapping is off when the board opens.
+- A file that cannot be read, such as one with the marks of a conflict, is reported, and its card stands where it would by itself. It is written anew only when somebody moves the card.
+- **The price:** cards that nobody moved can stand elsewhere after a change of the project, or with a newer version of Cakrawala.
+- **Wires go around cards that are in their way.** Known limit: only on one level, so on a tidy board of 200 made-up cards 3 of 387 still pass behind one.
+
+### D36. Stories (26 December 2026, planned as part 3.6)
+Asked for by the owner: every step can hold a story, for whoever wants to explain things. The mockup and the format are still to be agreed.
+
+- **A layer above.** A story is a Markdown file of its own, such as `stories/chart.md`. It is not in `cakrawala.toml`, and nothing runs because of it.
+- **Charts and values are named, not copied**, so they show the newest result, and say so if it is out of date. That is why it comes after the views of 3.4.
+- **Equations** are written as `$...$`. This needs one more package, which is asked about then.
+- **The editor is the one of 3.2**, CodeMirror, with formatting shown while typing. No second editor.
+- **Pictures** can be pasted, and are saved in the project. None comes from the internet, because that would tell a stranger who opened the project.
+- What a project says is never read as HTML.
+
+### D37. History of runs (26 December 2026, planned as part 3.7)
+Asked for by the owner: running again can cost a lot, so also past runs that were less good must stay within reach, with the board as it was. The details were left to us.
+
+What exists: each result is saved under a fingerprint of all that made it. After a query of 27 seconds was changed, run and changed back, its first result was there at once. What is missing is the text of the old code, the project file of that time, a list, and protection from `cakrawala clear`, which keeps little more than the newest result of each step.
+
+- **Each run remembers the project as it was**: the project file, the code that it names and the places of the cards. Same files are kept once, in `.cakrawala/history/`. Data is not copied, only its fingerprint. Files that a project hides, such as `.env`, are never in it.
+- **The list shows** when a run was, what changed since the one before, how its values differ, how long it took and how heavy it was. The same is in the terminal, so that scripts and agents can use it.
+- **Looking never runs anything.** An old run opens as a board that can only be read. What has no saved result says so, such as SQL that ran inside another step.
+- **Bringing back** writes the old files, after showing what would change, and keeps the present ones as D29 does. Results that still fit are used.
+- **Space:** there is a limit, and what is cheap to make again goes first. We know what each result cost, and other tools do not. A run that the user marks stays. `clear` says how much of the history it would take, and asks.
+- **It does not replace Git.** Git has the versions that somebody chose to keep. The history has the runs, also those that nobody committed. Results stay out of Git.
+- **Known limits:** if data was changed since then, an old result can be shown but not made again. Runs from before the recording are not in it.
