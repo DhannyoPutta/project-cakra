@@ -55,7 +55,8 @@ impl Look {
     fn new(session: &Session) -> Self {
         let mut places = Signs::new();
         let layout = session.folder.join(places::FOLDER);
-        ask_about(&mut places, layout, session, session.is_trusted());
+        // A link there is never used, so nobody has to know what is behind it.
+        ask_about(&mut places, layout, session, false);
         Self {
             files: files(session),
             places,
@@ -187,6 +188,12 @@ fn ask_about(signs: &mut Signs, file: PathBuf, session: &Session, is_trusted: bo
 }
 
 fn is_inside(file: &Path, folder: &Path) -> bool {
+    let is_link = |way: &Path| fs::symlink_metadata(way).is_ok_and(|found| found.is_symlink());
+    is_inside_without(file, folder, is_link)
+}
+
+/// Without links on the way.
+fn is_inside_without(file: &Path, folder: &Path, is_link: impl Fn(&Path) -> bool) -> bool {
     use std::path::Component::{CurDir, Normal};
     let rest = file.strip_prefix(folder);
     let Ok(rest) = rest else {
@@ -198,9 +205,12 @@ fn is_inside(file: &Path, folder: &Path) -> bool {
     {
         return false;
     }
-    // Every folder on the way, because one of them could be a link too.
-    let mut ways = file.ancestors().skip(1).take_while(|way| *way != folder);
-    ways.all(|way| !fs::symlink_metadata(way).is_ok_and(|found| found.is_symlink()))
+    // Every folder on the way, because one of them could be a link too. From the outside in,
+    // or the question about an inner one would already go through a link around it.
+    let ways = file.ancestors().skip(1).take_while(|way| *way != folder);
+    let ways: Vec<&Path> = ways.collect();
+    let mut ways = ways.into_iter().rev();
+    ways.all(|way| !is_link(way))
 }
 
 fn add(signs: &mut Signs, file: PathBuf, follows_links: bool) {
@@ -237,6 +247,28 @@ fn add(signs: &mut Signs, file: PathBuf, follows_links: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nothing_behind_a_link_is_asked_about() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let is_link = |way: &Path| {
+            asked.borrow_mut().push(way.to_owned());
+            way == Path::new("/p/far")
+        };
+        let folder = Path::new("/p");
+        assert!(!is_inside_without(
+            Path::new("/p/far/sub/x.csv"),
+            folder,
+            is_link
+        ));
+        assert_eq!(asked.take(), [Path::new("/p/far")]);
+        assert!(is_inside_without(
+            Path::new("/p/a/b/x.csv"),
+            folder,
+            is_link
+        ));
+        assert_eq!(asked.take(), [Path::new("/p/a"), Path::new("/p/a/b")]);
+    }
 
     #[test]
     fn a_mistake_of_ours_is_said_and_following_goes_on() {
