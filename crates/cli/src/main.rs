@@ -76,6 +76,9 @@ enum Command {
         /// Also empty the caches that its steps still use
         #[arg(long)]
         caches: bool,
+        /// Also delete what the project was in earlier runs. You can then not look back at them
+        #[arg(long)]
+        history: bool,
         /// The folder that contains cakrawala.toml
         #[arg(default_value = ".")]
         folder: PathBuf,
@@ -172,8 +175,13 @@ fn main() -> ExitCode {
         Command::Log { node, folder } => {
             with(&folder, |project| status::log(&folder, project, &node))
         }
-        Command::Clear { caches, folder } => {
-            with(&folder, |project| clear::clear(&folder, project, caches))
+        Command::Clear {
+            caches,
+            history,
+            folder,
+        } => {
+            let also = clear::Also { caches, history };
+            with(&folder, |project| clear::clear(&folder, project, also))
         }
         Command::Approve { branch, folder } => with(&folder, |project| {
             let done = match branch {

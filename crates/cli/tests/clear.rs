@@ -68,10 +68,11 @@ fn only_what_no_step_uses_is_deleted() {
     assert_eq!(results(&demo), 1);
     assert!(find(&demo).is_empty());
     assert_eq!(run(&demo, None), "1 step unchanged");
-    assert_eq!(
-        cakrawala(&demo, &["clear"], "", true).output,
-        "There is nothing to clear\n"
-    );
+    let nothing = cakrawala(&demo, &["clear"], "", true).output;
+    let start = "There is nothing to clear\n\nKept, because it is still needed:\n\n";
+    let kept = nothing.strip_prefix(start).expect("only the history");
+    assert!(kept.starts_with("  2 versions of the project "), "{kept}");
+    assert_eq!(kept.lines().count(), 1, "{kept}");
 }
 
 /// Left by a run that crashed. Its owner can still open them again.
@@ -183,10 +184,12 @@ fn what_is_kept_is_listed_too() {
     );
     let lines = kept(&nothing);
     assert!(lines[0].starts_with("1 branch of an agent "), "{nothing}");
-    assert_eq!(
-        lines[1..],
-        ["2 old versions of files 10 B .cakrawala/before"]
+    assert_eq!(lines[1], "2 old versions of files 10 B .cakrawala/before");
+    assert!(
+        lines[2].starts_with("1 version of the project "),
+        "{nothing}"
     );
+    assert_eq!(lines.len(), 3);
 
     demo.write(".cakrawala/drafts/crashed/spill", "12345");
     let some = list();

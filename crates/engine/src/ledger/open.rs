@@ -93,6 +93,11 @@ const VERSIONS: &[&str] = &[
     "
     ALTER TABLE measured ADD COLUMN reading INTEGER;
 ",
+    // What the project was then: the name of a file in `history/projects/`. Empty for what
+    // ran before, in a branch, or when it could not be kept.
+    "
+    ALTER TABLE runs ADD COLUMN project TEXT;
+",
 ];
 
 /// How the names of the files end that SQLite puts next to a database.

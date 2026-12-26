@@ -87,6 +87,8 @@ pub(crate) struct NewRun<'a> {
     pub packages: Option<&'a str>,
     pub given: bool,
     pub items: &'a [String],
+    /// What the project was, as `history` keeps it.
+    pub project: Option<&'a str>,
 }
 
 impl Ledger {
@@ -321,8 +323,9 @@ fn add_run(
     }
     let started = run.started.duration_since(UNIX_EPOCH).unwrap_or_default();
     change.execute(
-        "INSERT INTO runs (node, key, started, seconds, outcome, message, packages, given)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO runs (node, key, started, seconds, outcome, message, packages, given,
+                           project)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         params![
             new.node,
             run.key,
@@ -332,6 +335,7 @@ fn add_run(
             run.message,
             new.packages,
             new.given,
+            new.project,
         ],
     )?;
     let id = change.last_insert_rowid();
@@ -378,6 +382,7 @@ mod tests {
             packages: None,
             given: false,
             items: &[],
+            project: None,
         }
     }
 

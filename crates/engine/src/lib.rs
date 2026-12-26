@@ -32,6 +32,7 @@ mod graph;
 pub mod guard;
 pub mod guess;
 mod hide;
+pub mod history;
 mod installed;
 pub mod ledger;
 pub mod limits;

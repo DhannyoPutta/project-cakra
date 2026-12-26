@@ -21,7 +21,7 @@ use cakrawala_engine::command::is_valid_name;
 use serde::{Deserialize, Serialize};
 use toml_edit::{DocumentMut, Item};
 
-pub const FOLDER: &str = "layout";
+pub use cakrawala_engine::history::LAYOUT as FOLDER;
 
 /// Many times what such a file needs.
 const LONGEST: u64 = 4096;

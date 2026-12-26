@@ -1,0 +1,218 @@
+//! What is kept of a project when it runs, for looking back later.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+
+use rusqlite::Connection;
+use serde_json::Value;
+
+mod common;
+
+use common::{Demo, FREE, cakrawala};
+
+const MANIFEST: &str = "[nodes.start]\ndata = \"start.csv\"\n\
+                        [nodes.x]\ncode = \"nodes/x.sql\"\ninputs = [\"start\"]\n";
+
+fn small() -> Demo {
+    Demo::new(
+        MANIFEST,
+        &[
+            ("start.csv", "a\n1\n"),
+            ("nodes/x.sql", "SELECT a FROM start"),
+        ],
+    )
+}
+
+fn run(demo: &Demo) {
+    let ended = cakrawala(demo, &["run"], "", true);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+}
+
+/// The version of the project of each run, in the order in which steps ran.
+fn versions(demo: &Demo) -> Vec<Option<String>> {
+    let db = Connection::open(demo.folder.path().join(".cakrawala/ledger.db")).expect("ledger");
+    let mut runs = db
+        .prepare("SELECT project FROM runs ORDER BY id")
+        .expect("runs");
+    let found = runs.query_map([], |row| row.get(0)).expect("runs");
+    found.map(|version| version.expect("a version")).collect()
+}
+
+fn list(demo: &Demo, folder: &str) -> Vec<PathBuf> {
+    let folder = demo.folder.path().join(".cakrawala/history").join(folder);
+    let entries = fs::read_dir(folder).into_iter().flatten();
+    entries.map(|entry| entry.expect("entry").path()).collect()
+}
+
+/// The texts of a version by the names of the files, and what was left out.
+fn read(demo: &Demo, version: &str) -> (BTreeMap<String, String>, Value) {
+    let history = demo.folder.path().join(".cakrawala/history");
+    let file = history.join("projects").join(format!("{version}.json"));
+    let bytes = fs::read(file).expect("the version");
+    assert_eq!(blake3::hash(&bytes).to_string(), version);
+    let kept: Value = serde_json::from_slice(&bytes).expect("JSON");
+    assert_eq!(kept["format"], 1);
+    let files = kept["files"].as_object().expect("files").iter();
+    let texts = files.map(|(name, hash)| {
+        let hash = hash.as_str().expect("a hash");
+        let text = fs::read(history.join("files").join(hash)).expect("the text");
+        assert_eq!(blake3::hash(&text).to_string(), hash);
+        (name.clone(), String::from_utf8(text).expect("text"))
+    });
+    (texts.collect(), kept["left_out"].clone())
+}
+
+#[test]
+fn each_run_remembers_the_project_and_the_same_is_kept_once() {
+    let demo = small();
+    run(&demo);
+    // Nothing runs, so nothing is noted.
+    run(&demo);
+    demo.write("nodes/x.sql", "SELECT a + 1 AS a FROM start");
+    demo.write("layout/x.toml", "after = \"start\"\nby = [4, 0]\n");
+    demo.write("layout/README.md", "not a place");
+    run(&demo);
+    demo.write("nodes/x.sql", "SELECT broken FROM start");
+    assert_ne!(cakrawala(&demo, &["run"], "", true).code, Some(0));
+
+    let versions = versions(&demo);
+    let version = |at: usize| read(&demo, versions[at].as_deref().expect("kept"));
+    let (first, left_out) = version(0);
+    assert_eq!(
+        first.keys().collect::<Vec<_>>(),
+        ["cakrawala.toml", "nodes/x.sql"]
+    );
+    assert!(first["cakrawala.toml"].contains(MANIFEST));
+    assert_eq!(first["nodes/x.sql"], "SELECT a FROM start");
+    assert_eq!(left_out, Value::Null);
+    let (second, _) = version(1);
+    assert_eq!(second["nodes/x.sql"], "SELECT a + 1 AS a FROM start");
+    assert_eq!(second["layout/x.toml"], "after = \"start\"\nby = [4, 0]\n");
+    assert_eq!(second.len(), 3);
+    // A run that failed counts too, and nothing else is there.
+    let (third, _) = version(2);
+    assert_eq!(third["nodes/x.sql"], "SELECT broken FROM start");
+    assert_eq!(versions.len(), 3);
+    assert_eq!(list(&demo, "projects").len(), 3);
+    assert_eq!(list(&demo, "files").len(), 5);
+}
+
+#[cfg(unix)]
+#[test]
+fn data_and_what_is_hidden_or_outside_is_not_kept() {
+    use std::os::unix::fs::symlink;
+    let demo = Demo::new(
+        &format!(
+            "[nodes.x]\n{FREE}run = [\"bash\", \"x.sh\"]\ngives = \"csv\"\n\
+             uses = [\"lib\", \".env\", \"places.csv\", \"away.py\", \"secret.py\"]\n"
+        ),
+        &[
+            ("x.sh", "echo a; echo 1"),
+            ("lib/a.py", "a = 1\n"),
+            ("lib/.token", "SECRET"),
+            ("lib/model.bin", "SECRET"),
+            (".env", "SECRET"),
+            ("places.csv", "SECRET\n"),
+        ],
+    );
+    let outside = tempfile::tempdir().expect("folder");
+    fs::write(outside.path().join("away.py"), "SECRET").expect("write");
+    symlink(
+        outside.path().join("away.py"),
+        demo.folder.path().join("away.py"),
+    )
+    .expect("link");
+    symlink(".env", demo.folder.path().join("secret.py")).expect("link");
+    run(&demo);
+    let version = versions(&demo).remove(0).expect("kept");
+    let (texts, left_out) = read(&demo, &version);
+    assert_eq!(
+        texts.keys().collect::<Vec<_>>(),
+        ["cakrawala.toml", "lib/a.py", "x.sh"]
+    );
+    assert_eq!(
+        left_out,
+        serde_json::json!([
+            ".env",
+            "away.py",
+            "lib/.token",
+            "lib/model.bin",
+            "places.csv",
+            "secret.py"
+        ])
+    );
+    for file in list(&demo, "files") {
+        let text = fs::read_to_string(file).expect("text");
+        assert!(
+            !text.contains("SECRET") || text.contains("[nodes.x]"),
+            "{text}"
+        );
+    }
+}
+
+/// A project can come with this folder already in it.
+#[test]
+fn what_is_wrong_under_the_right_name_is_replaced() {
+    let demo = small();
+    run(&demo);
+    let version = versions(&demo).remove(0).expect("kept");
+    for file in list(&demo, "files") {
+        let length = fs::metadata(&file).expect("there").len();
+        fs::write(&file, "x".repeat(length.try_into().expect("small"))).expect("write");
+    }
+    fs::remove_file(demo.folder.path().join(".cakrawala/ledger.db")).expect("delete");
+    fs::remove_dir_all(demo.folder.path().join(".cakrawala/keys")).expect("delete");
+    run(&demo);
+    assert_eq!(versions(&demo), [Some(version.clone())]);
+    // It compares every hash.
+    read(&demo, &version);
+}
+
+/// Losing the history is no reason not to run, but it is said.
+#[cfg(unix)]
+#[test]
+fn nothing_is_written_through_a_link() {
+    let demo = small();
+    run(&demo);
+    let outside = tempfile::tempdir().expect("folder");
+    let history = demo.folder.path().join(".cakrawala/history");
+    fs::remove_dir_all(&history).expect("delete");
+    std::os::unix::fs::symlink(outside.path(), &history).expect("link");
+    demo.write("nodes/x.sql", "SELECT 2 AS a FROM start");
+    let ended = cakrawala(&demo, &["run"], "", true);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    assert!(ended.errors.contains("is a link"), "{}", ended.errors);
+    assert_eq!(fs::read_dir(outside.path()).expect("folder").count(), 0);
+    assert_eq!(versions(&demo)[1], None);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_history_goes_only_after_a_yes_of_its_own() {
+    let demo = small();
+    run(&demo);
+    demo.write("nodes/x.sql", "SELECT a + 1 AS a FROM start");
+    run(&demo);
+    let yes = |words: &[&str], question: &str| {
+        let (code, screen) = common::in_a_terminal(&demo, words, &[(question, "y\n")]);
+        assert_eq!(code, Some(0), "{screen}");
+    };
+    yes(&["clear"], "Delete the first list? [y/N] ");
+    assert_eq!(list(&demo, "projects").len(), 2);
+    let shown = cakrawala(&demo, &["clear", "--history"], "y\n", true);
+    assert_eq!(shown.code, Some(1));
+    assert!(shown.errors.contains("clear --history"), "{}", shown.errors);
+    assert_eq!(list(&demo, "projects").len(), 2);
+    let versions = "2 versions of the project";
+    assert!(shown.output.contains(versions), "{}", shown.output);
+    yes(&["clear", "--history"], "Delete them? [y/N] ");
+    assert_eq!(
+        list(&demo, "projects").len() + list(&demo, "files").len(),
+        0
+    );
+    // The next run is noted again.
+    demo.write("nodes/x.sql", "SELECT a + 2 AS a FROM start");
+    run(&demo);
+    assert_eq!(list(&demo, "projects").len(), 1);
+}

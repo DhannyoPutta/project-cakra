@@ -15,6 +15,7 @@ use crate::choice::{self, Answer, Said, State, Turn};
 use crate::command::Command;
 use crate::complexity::Grade;
 use crate::gate::Gate;
+use crate::history;
 use crate::ledger::{self, Ledger, MadeOf, Measurement, NewRun, Outcome};
 use crate::limits::Over;
 use crate::manifest::FILE;
@@ -116,6 +117,8 @@ pub struct Report {
     pub recipes: Recipes,
     /// What each program used, also if it failed. Only if the ledger measures.
     pub measured: BTreeMap<String, Vec<Measurement>>,
+    /// What the project was, as `history` keeps it. Only if a step ran.
+    pub project: Option<String>,
     /// Why the ledger is not complete, if it is not.
     pub not_recorded: Option<String>,
 }
@@ -379,6 +382,15 @@ pub fn run(
             }
             if !groups.is_empty() && per_gb.is_none() {
                 per_gb = Some(speed(plan, ledger));
+                // A branch goes away, and then nobody can look at its runs.
+                if !plan.project.is_branch() {
+                    match history::keep(plan.project, context.store) {
+                        Ok(project) => report.project = Some(project),
+                        Err(error) => {
+                            report.not_recorded.get_or_insert(error.to_string());
+                        }
+                    }
+                }
             }
             let per_gb = per_gb.flatten();
             for group in groups {
@@ -764,6 +776,7 @@ fn record(
         packages: packages.as_deref(),
         given: plan.uses_given(name),
         items: &items,
+        project: report.project.as_deref(),
     };
     let measured = used.measured.into_inner().unwrap_or_default();
     let added = match (made_of, ledger.computer().cloned()) {

@@ -14,8 +14,16 @@ use cakrawala_engine::approval::visible;
 
 use crate::show::{To, size};
 
-/// With `caches`, also what steps still keep for their next run.
-pub fn clear(folder: &Path, project: &Project, caches: bool) -> Result<(), String> {
+/// What only goes if the user says so.
+#[derive(Clone, Copy)]
+pub struct Also {
+    /// What steps still keep for their next run.
+    pub caches: bool,
+    /// What the project was in earlier runs.
+    pub history: bool,
+}
+
+pub fn clear(folder: &Path, project: &Project, also: Also) -> Result<(), String> {
     let problem = |error: io::Error| format!("could not clear `.cakrawala`: {error}");
     let store = Store::new(&project.folder);
     // Finding out what is still used can already run code of the project.
@@ -32,8 +40,12 @@ pub fn clear(folder: &Path, project: &Project, caches: bool) -> Result<(), Strin
         let data = progress::look(project, &store, &engine, &approved, &false.into(), None);
         let found = Leftovers::find(project, &data, &store, &ledger)
             .and_then(|found| found.with_caches(&home, project))
-            .and_then(|found| match caches {
+            .and_then(|found| match also.caches {
                 true => found.with_used_caches(&home, project),
+                false => Ok(found),
+            })
+            .and_then(|found| match also.history {
+                true => found.with_history(&store),
                 false => Ok(found),
             })
             .map_err(problem)?;
@@ -44,7 +56,7 @@ pub fn clear(folder: &Path, project: &Project, caches: bool) -> Result<(), Strin
     if shown.is_empty() {
         println!(
             "There is nothing to clear{}",
-            match caches {
+            match also.caches {
                 true => ", and no step keeps a cache.",
                 false => "",
             }
@@ -66,21 +78,30 @@ pub fn clear(folder: &Path, project: &Project, caches: bool) -> Result<(), Strin
         let list = rows(&[of_pile(&shown.used_caches, "cache", "caches")]);
         println!("Still used, but the next run can make it again:\n\n{list}\n");
     }
+    if !shown.history.paths.is_empty() {
+        lists += 1;
+        let [one, many] = VERSIONS;
+        let list = rows(&[(shown.versions, [one, many], shown.history.bytes, "")]);
+        println!("Without this, you cannot look back at earlier runs:\n\n{list}\n");
+    }
     let kept = kept(&shown.kept);
     if let Some(kept) = &kept {
         println!("{kept}\n");
     }
     if !ask::can_answer() {
-        let words = if caches { "clear --caches" } else { "clear" };
+        let words = [(also.caches, " --caches"), (also.history, " --history")];
+        let words = words.iter().filter(|(is_said, _)| *is_said);
+        let words: String = words.map(|(_, word)| *word).collect();
         return Err(format!(
             "Nothing was deleted, because only you can allow it. Run this in a terminal: {}",
-            command(words, folder)
+            command(&format!("clear{words}"), folder)
         ));
     }
     let what = match (kept, lists) {
         (None, _) => "them",
         (Some(_), 1) => "the first list",
-        (Some(_), _) => "the first two lists",
+        (Some(_), 2) => "the first two lists",
+        (Some(_), _) => "the first three lists",
     };
     eprint!("Delete {what}? [y/N] ");
     if !ask::yes() {
@@ -101,6 +122,7 @@ fn of_pile<'a>(pile: &Pile, one: &'a str, many: &'a str) -> Row<'a> {
     (pile.paths.len(), [one, many], pile.bytes, "")
 }
 
+const VERSIONS: [&str; 2] = ["version of the project", "versions of the project"];
 const PACKAGES: [&str; 2] = ["set of Python packages", "sets of Python packages"];
 
 fn list(found: &Leftovers) -> String {
@@ -122,6 +144,11 @@ fn kept(kept: &Kept) -> Option<String> {
         row(kept.packages, PACKAGES, ""),
         row(kept.branches, branches, ""),
         row(kept.before, versions, ".cakrawala/before"),
+        row(
+            kept.history,
+            VERSIONS,
+            "for earlier runs; goes with `--history`",
+        ),
     ]);
     (!list.is_empty()).then(|| format!("Kept, because it is still needed:\n\n{list}"))
 }

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use crate::branch;
 use crate::cache::Caches;
 use crate::for_each;
+use crate::history;
 use crate::ledger::Ledger;
 use crate::project::{Kind, Project};
 use crate::proposal::BEFORE;
@@ -70,6 +71,8 @@ pub struct Kept {
     pub branches: Stock,
     /// The files that proposals changed, as the user had them.
     pub before: Stock,
+    /// The versions of the project that earlier runs belong to, with all their texts.
+    pub history: Stock,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -82,6 +85,10 @@ pub struct Leftovers {
     pub caches: Pile,
     /// The same of steps that the project still has. Only if the user asked for that.
     pub used_caches: Pile,
+    /// What the project was in earlier runs. Only if the user asked for that.
+    pub history: Pile,
+    /// How many versions of the project that is.
+    pub versions: usize,
     pub kept: Kept,
     /// Small files that say where the results are, and the like.
     records: Pile,
@@ -184,6 +191,10 @@ impl Leftovers {
         for path in store.everything(BEFORE).unwrap_or_default() {
             found.kept.before.add(Stock::of(&path));
         }
+        found.kept.history = Stock {
+            number: Self::versions(store).len(),
+            bytes: Stock::of(&store.root().join(history::FOLDER)).bytes,
+        };
         for path in store.everything("drafts")? {
             found.drafts.add(path)?;
         }
@@ -214,8 +225,37 @@ impl Leftovers {
         Ok(self)
     }
 
+    /// Adds what the project was in earlier runs. Nobody can look back at them then.
+    pub fn with_history(mut self, store: &Store) -> io::Result<Self> {
+        self.kept.history = Stock::default();
+        let versions = Self::versions(store);
+        self.versions = versions.len();
+        // They come first, so that none is left without its texts.
+        let texts = Self::of_history(store, history::FILES);
+        for path in versions.into_iter().chain(texts) {
+            self.history.add(path)?;
+        }
+        Ok(self)
+    }
+
+    fn versions(store: &Store) -> Vec<PathBuf> {
+        Self::of_history(store, history::PROJECTS)
+    }
+
+    /// Nothing if a link is in the way, because nothing of ours is behind it.
+    fn of_history(store: &Store, folder: &str) -> Vec<PathBuf> {
+        let is_folder = |path: &str| {
+            let found = fs::symlink_metadata(store.root().join(path));
+            found.is_ok_and(|found| found.is_dir())
+        };
+        match is_folder(history::FOLDER) {
+            true => store.everything(folder).unwrap_or_default(),
+            false => Vec::new(),
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.is_all_used() && self.used_caches.paths.is_empty()
+        self.is_all_used() && self.used_caches.paths.is_empty() && self.history.paths.is_empty()
     }
 
     /// Whether everything here is still used.
@@ -234,6 +274,7 @@ impl Leftovers {
             (&self.drafts, &agreed.drafts),
             (&self.caches, &agreed.caches),
             (&self.used_caches, &agreed.used_caches),
+            (&self.history, &agreed.history),
         ] {
             for path in pile.paths.intersection(&agreed.paths) {
                 remove(path)?;

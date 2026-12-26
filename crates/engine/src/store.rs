@@ -446,6 +446,32 @@ impl Store {
         file.sync_all()
     }
 
+    /// Keeps a text that has its name from its content, for the whole project. The same one
+    /// can be there already, or something else that a project came with.
+    pub(crate) fn keep(&self, folder: &str, name: &str, text: &[u8]) -> io::Result<()> {
+        self.prepare()?;
+        let mut place = self.root.clone();
+        for part in folder.split('/') {
+            place.push(part);
+            make_folder(&place)?;
+        }
+        let path = place.join(name);
+        let is_file = |found: fs::Metadata| found.is_file() && found.len() == text.len() as u64;
+        if if_exists(fs::symlink_metadata(&path))?.is_some_and(is_file) && fs::read(&path)? == text
+        {
+            return Ok(());
+        }
+        // Never half of it under its name, also when two programs keep the same.
+        let new = place.join(format!("{name}.{}.new", std::process::id()));
+        remove(&new)?;
+        let mut file = File::create_new(&new)?;
+        file.write_all(text)?;
+        file.sync_all()?;
+        drop(file);
+        remove(&path)?;
+        fs::rename(new, path)
+    }
+
     /// The path of a file of our own that is changed in place.
     pub(crate) fn own_file(&self, name: &str) -> io::Result<PathBuf> {
         self.prepare()?;
