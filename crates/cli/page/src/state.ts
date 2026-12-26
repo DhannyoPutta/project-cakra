@@ -114,6 +114,11 @@ export type State = {
     | null;
 };
 
+/** Light SQL may be there soon by itself, so whoever waits for Python has to know better. */
+export function noResultYet({ kind }: Pick<Step, "kind">): string {
+  return kind === "python" ? "No result yet. Python steps wait for your click." : "No result yet.";
+}
+
 /** What stands on top. A project with mistakes may have no name to read. */
 export function titleOf({ name, folder }: State): string {
   return name ?? folder.split(/[/\\]/).filter(Boolean).at(-1) ?? folder;

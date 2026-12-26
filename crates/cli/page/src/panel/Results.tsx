@@ -2,7 +2,7 @@
 
 import { useFile, useLoad } from "../load.ts";
 import { fetchFile, openPage, read } from "../server.ts";
-import { large, type Result, type Step } from "../state.ts";
+import { large, noResultYet, type Result, type Step } from "../state.ts";
 import { Note, sentence, versionOf, type RunThis, type Seen } from "./Panel.tsx";
 import { Table } from "./Table.tsx";
 
@@ -44,7 +44,8 @@ export function Results({ step, runThis }: { step: Seen; runThis: RunThis }) {
   );
 }
 
-function whyNothing({ standing }: Step): string {
+function whyNothing(step: Step): string {
+  const { standing } = step;
   switch (standing.is) {
     case "failed":
       return "It failed, so there is no result. See Output.";
@@ -71,7 +72,7 @@ function whyNothing({ standing }: Step): string {
     case "inside":
       return `No result of its own: it ${sentence(standing.more)}`;
     default:
-      return "No result yet.";
+      return noResultYet(step);
   }
 }
 
