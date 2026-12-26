@@ -74,6 +74,11 @@ impl Follower {
     /// Asks once, and looks at the project if something is new. Gives how long to wait.
     fn step(&mut self, session: &Arc<Session>) -> Duration {
         let clock = Instant::now();
+        // Both before the look at the disk. A run that ends later is met the next time.
+        let was_running = session.is_running();
+        if let (Some(records), Some((looked, _))) = (session.take_records(), &mut self.known) {
+            looked.records = records;
+        }
         let now = Look::new(session);
         let pause = (clock.elapsed() * SHARE).clamp(PAUSE, LONGEST_PAUSE);
         let Some((mut looked, before)) = self.known.take() else {
@@ -88,12 +93,8 @@ impl Follower {
         let has_new_files = has_changed(&looked.files, &before.files, &now.files);
         let has_new_places = has_changed(&looked.places, &before.places, &now.places);
         // Our own runs change them all the time, and look by themselves.
-        let mut has_new_records =
-            !session.is_running() && has_changed(&looked.records, &before.records, &now.records);
-        if has_new_records && session.knows(&now.records) {
-            looked.records.clone_from(&now.records);
-            has_new_records = false;
-        }
+        let has_new_records =
+            !was_running && has_changed(&looked.records, &before.records, &now.records);
         let looks = has_new_files || has_new_records;
         if looks {
             looked = now.clone();

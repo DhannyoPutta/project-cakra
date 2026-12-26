@@ -97,7 +97,7 @@ export type State = {
   overall: Overall | null;
   /** What the project asks before its first run. */
   question: { id: string; text: string } | null;
-  /** Whether light SQL runs by itself, and why nobody could find out. */
+  /** Whether light SQL runs by itself, and what is in its way. */
   light: { is_on: boolean; trouble: string | null };
   asks: Asks | null;
   run: Run | null;

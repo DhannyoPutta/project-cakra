@@ -1160,3 +1160,125 @@ fn the_switch_is_remembered_outside_of_the_project() {
     assert!(is_open(&state), "{state:#}");
     assert!(state["light"]["trouble"].is_string(), "{state:#}");
 }
+
+/// Two light steps that need nothing from each other, both done by themselves.
+fn two_light() -> (Demo, Board) {
+    let demo = only_sql(
+        "[nodes.a]\ncode = \"a.sql\"\nsave = true\n[nodes.b]\ncode = \"b.sql\"\nsave = true\n",
+        &[("a.sql", "SELECT 1 AS n"), ("b.sql", "SELECT 2 AS n")],
+    );
+    let board = Board::start_as_it_is(&demo, false);
+    until_seen(&board, "both", |state| {
+        is_done(state, "a") && is_done(state, "b") && state["run"].is_null()
+    });
+    (demo, board)
+}
+
+/// Whatever was in the way can be gone without a change of the project.
+#[test]
+fn light_sql_that_could_not_start_says_why_and_starts_later() {
+    let (demo, board) = two_light();
+    let waits = |why: &'static str| {
+        move |state: &Value| {
+            let trouble = state["light"]["trouble"].as_str();
+            trouble.is_some_and(|trouble| trouble.contains(why)) && !is_done(state, "a")
+        }
+    };
+    let goes_on = |state: &Value| is_done(state, "a") && state["light"]["trouble"].is_null();
+
+    let alone = demo.store.alone().expect("lock").expect("free");
+    demo.write("a.sql", "SELECT 10 AS n");
+    until_seen(&board, "someone else", waits("being changed right now"));
+    drop(alone);
+    until_seen(&board, "free again", goes_on);
+
+    demo.set("time = 5");
+    demo.write("a.sql", "SELECT 20 AS n");
+    until_seen(&board, "a mistake", waits("settings.toml"));
+    demo.set("");
+    until_seen(&board, "repaired", goes_on);
+}
+
+#[test]
+fn light_sql_runs_again_when_its_result_is_gone() {
+    let (demo, board) = two_light();
+    std::fs::remove_dir_all(demo.folder.path().join(".cakrawala")).expect("delete");
+    until_seen(&board, "gone", |state| !is_done(state, "a"));
+    until_seen(&board, "again", |state| {
+        is_done(state, "a") && is_done(state, "b")
+    });
+}
+
+/// The user can say that every step has to ask. That counts here as well.
+#[test]
+fn light_sql_waits_for_a_click_if_the_user_wants_to_be_asked_about_light_steps() {
+    let demo = small();
+    demo.set("ask_from = \"light\"");
+    let board = Board::start_as_it_is(&demo, false);
+    let state = until_seen(&board, "why it waits", |state| {
+        state["light"]["trouble"].is_string()
+    });
+    let trouble = state["light"]["trouble"].as_str().unwrap_or_default();
+    assert!(trouble.contains("ask_from"), "{trouble}");
+    std::thread::sleep(A_WHILE);
+    let state = board.state();
+    assert!(!is_done(&state, "a") && state["run"].is_null(), "{state:#}");
+    demo.set("");
+    until_seen(&board, "allowed", |state| {
+        is_done(state, "a") && state["light"]["trouble"].is_null()
+    });
+}
+
+/// All other cards stay as they are while light SQL runs, with their pictures.
+#[test]
+fn only_the_steps_that_run_by_themselves_look_as_if_they_run() {
+    let demo = only_sql(
+        "[nodes.a]\ncode = \"a.sql\"\nsave = true\n\
+         [nodes.b]\ncode = \"b.sql\"\nsave = true\n\
+         [nodes.heavy]\ncode = \"heavy.sql\"\nsave = true\n",
+        &[
+            ("a.sql", "SELECT 1 AS n"),
+            ("b.sql", "SELECT 2 AS n"),
+            ("heavy.sql", ENDLESS),
+        ],
+    );
+    let board = Board::start_as_it_is(&demo, false);
+    until_seen(&board, "both", |state| {
+        is_done(state, "a") && is_done(state, "b") && state["run"].is_null()
+    });
+    let changes = board.changes();
+    demo.write("a.sql", "SELECT sum(range) AS n FROM range(5000000)");
+    let mut is_out_of_date = false;
+    for (name, news) in changes {
+        let standing = |step_name: &str| match &name[..] {
+            "state" => step(&news, step_name)["standing"]["is"].clone(),
+            _ => news["steps"][step_name]["is"].clone(),
+        };
+        for (other, is) in [("b", "up_to_date"), ("heavy", "would_run")] {
+            let found = standing(other);
+            assert!(found == is || found.is_null(), "{other}: {found}");
+        }
+        let is_done = standing("a") == "up_to_date";
+        if is_out_of_date && is_done {
+            break;
+        }
+        is_out_of_date |= !is_done && !standing("a").is_null();
+    }
+}
+
+#[test]
+fn quick_clicks_on_the_switch_leave_the_same_on_the_page_and_in_the_file() {
+    let demo = small();
+    let board = Board::start(&demo, false);
+    for _ in 0..300 {
+        std::thread::scope(|scope| {
+            for is_on in [true, false, true, false] {
+                let board = &board;
+                scope.spawn(move || board.post("/api/light", &json!({ "on": is_on })));
+            }
+        });
+        let kept = std::fs::read_to_string(Board::switch(&demo)).expect("read");
+        let is_on = &board.state()["light"]["is_on"];
+        assert_eq!(kept, format!("light_sql = {is_on}\n"));
+    }
+}

@@ -43,6 +43,9 @@ use crate::{connect, engine, own_program, preflight, progress, use_logins};
 /// us.
 const PATIENCE: Duration = Duration::from_secs(10);
 
+/// When light SQL that could not start is tried again.
+const LATER: Duration = Duration::from_secs(5);
+
 pub struct Session {
     pub folder: PathBuf,
     pub engine: Duck,
@@ -53,6 +56,8 @@ pub struct Session {
     looking: Mutex<()>,
     /// The same for the places of the cards.
     placing: Mutex<()>,
+    /// And for the switch, so that the page and its file never say different things.
+    switching: Mutex<()>,
     glances: Mutex<Glances>,
     /// Whether the program ends. Then nothing new starts.
     pub is_over: AtomicBool,
@@ -85,7 +90,11 @@ struct Now {
     waiting: usize,
     last: Last,
     light: Switch,
+    /// Why light SQL waits, or what was wrong with its last run.
+    light_trouble: Option<String>,
     tried: Tried,
+    /// The records after a run that nobody asked for yet.
+    records: Option<Signs>,
 }
 
 /// What ran by itself last, so that the same is not tried again and again.
@@ -93,6 +102,8 @@ struct Now {
 struct Tried {
     files: Signs,
     steps: BTreeSet<String>,
+    /// If it could not even start, when it is tried again.
+    again: Option<Instant>,
 }
 
 /// Why something runs.
@@ -109,6 +120,8 @@ struct Last {
     summary: Value,
     /// The steps that did not end well.
     steps: BTreeMap<String, Value>,
+    /// The ones that did.
+    good: Vec<String>,
     /// The question about heavy steps, if it was not answered.
     asks: Value,
     about: About,
@@ -132,6 +145,17 @@ impl Now {
         }
         self.glances = glances;
         self.looks += 1;
+    }
+
+    /// Takes over what a run of light SQL said. What someone wanted to know stays.
+    fn add_light(&mut self, light: Last) {
+        for step in &light.good {
+            self.last.steps.remove(step);
+        }
+        self.last.steps.extend(light.steps);
+        self.last.about = light.about;
+        let notice = light.summary["notice"].as_str();
+        self.light_trouble = notice.map(str::to_owned);
     }
 }
 
@@ -202,6 +226,7 @@ impl Session {
             news: watch::Sender::new(()),
             looking: Mutex::default(),
             placing: Mutex::default(),
+            switching: Mutex::default(),
             glances: Mutex::default(),
             is_over: AtomicBool::new(false),
         })
@@ -272,7 +297,8 @@ impl Session {
         state["looks"] = now.looks.into();
         state["places"] = json!(now.places.known);
         state["placed"] = now.placed.into();
-        let trouble = now.light.trouble.as_ref().map(plain);
+        let trouble = now.light.trouble.as_ref().or(now.light_trouble.as_ref());
+        let trouble = trouble.map(plain);
         state["light"] = json!({ "is_on": now.light.is_on, "trouble": trouble });
         let problems = now.places.problems.iter().map(
             |(file, problem)| json!({ "file": file, "line": null, "message": plain(problem) }),
@@ -309,9 +335,9 @@ impl Session {
         });
     }
 
-    /// Whether the last run ended with these records, so that there is nothing new in them.
-    pub fn knows(&self, records: &Signs) -> bool {
-        lock(&self.now).last.about.records == *records
+    /// The records as a run left them, once after each. The board looked at that already.
+    pub fn take_records(&self) -> Option<Signs> {
+        lock(&self.now).records.take()
     }
 
     pub fn is_running(&self) -> bool {
@@ -443,10 +469,12 @@ impl Session {
 
     /// Whether light SQL runs by itself from now on. Remembers that for this project.
     pub fn turn_light(&self, is_on: bool) -> Result<(), No> {
+        let _alone = lock(&self.switching);
         let light = Switch::write(&self.folder, is_on);
         let light = light.map_err(|message| conflict("trouble", plain(&message)))?;
         self.change(true, |now| {
             now.light = light;
+            now.light_trouble = None;
             now.tried = Tried::default();
         });
         Ok(())
@@ -454,34 +482,55 @@ impl Session {
 
     /// Runs light SQL that is out of date. `files` are those of the last look.
     pub fn run_light(self: &Arc<Self>, files: &Signs) {
-        {
-            let mut now = lock(&self.now);
-            let Some(seen) = now.seen.clone() else {
-                return;
-            };
-            // A run would close a question that is open.
-            let may_run = now.light.is_on
-                && seen.is_trusted
-                && now.run.is_none()
-                && now.waiting == 0
-                && now.last.asks.is_null();
-            let is_same = now.tried.files == *files;
-            if !may_run
-                || seen.light.is_empty()
-                || is_same && seen.light.is_subset(&now.tried.steps)
-            {
-                return;
-            }
-            if !is_same {
-                now.tried = Tried {
-                    files: files.clone(),
-                    steps: BTreeSet::new(),
-                };
-            }
-            now.tried.steps.extend(seen.light.iter().cloned());
+        let mut now = lock(&self.now);
+        let Some(seen) = now.seen.clone() else {
+            return;
+        };
+        // A run would close a question that is open.
+        let may_run = now.light.is_on
+            && seen.is_trusted
+            && now.run.is_none()
+            && now.waiting == 0
+            && now.last.asks.is_null();
+        if !may_run {
+            return;
         }
-        // If someone was faster, their run does it.
-        let _ = self.start(Cause::Light);
+        // What went well can run once more, if its result is lost.
+        now.tried.steps.retain(|step| seen.light.contains(step));
+        let is_same = now.tried.files == *files;
+        let has_waited = now.tried.again.is_some_and(|again| again <= Instant::now());
+        if seen.light.is_empty() {
+            let waited = now.tried.again.take().is_some();
+            drop(now);
+            if waited {
+                self.change(true, |now| now.light_trouble = None);
+            }
+            return;
+        }
+        let is_tried = now.tried.again.is_some() || seen.light.is_subset(&now.tried.steps);
+        if is_same && is_tried && !has_waited {
+            return;
+        }
+        now.tried = Tried {
+            files: files.clone(),
+            steps: seen.light.clone(),
+            again: None,
+        };
+        drop(now);
+        match may_start_by_itself() {
+            // If someone was faster, their run does it.
+            Ok(()) => drop(self.start(Cause::Light)),
+            Err(why) => self.wait_with_light(why, |_| {}),
+        }
+    }
+
+    /// Says why light SQL does not start, and lets it try again later.
+    fn wait_with_light(&self, why: String, change: impl FnOnce(&mut Now)) {
+        self.change(true, |now| {
+            change(now);
+            now.light_trouble = Some(format!("Light SQL waits: {why}"));
+            now.tried.again = Some(Instant::now() + LATER);
+        });
     }
 
     /// Starts a run for someone. There is only one at a time, but what runs by itself is soon
@@ -511,6 +560,7 @@ impl Session {
             }
             if !is_light {
                 now.tried = Tried::default();
+                now.light_trouble = None;
             }
             now.run = Some(Going {
                 step: match &cause {
@@ -539,6 +589,13 @@ impl Session {
                     message,
                 )))
             });
+            let ended = match ended {
+                // Nothing ran, so there is nothing new to look at.
+                Err(Began::Not(No(_, error, why))) if is_light && error != "mistake" => {
+                    return session.wait_with_light(why, |now| now.run = None);
+                }
+                ended => ended,
+            };
             let (mut last, not) = match ended {
                 Ok(last) => (last, None),
                 Err(Began::Asks(asks)) => {
@@ -550,9 +607,14 @@ impl Session {
                 }
                 Err(other) => (Last::default(), Some(other)),
             };
+            // Then the look below knows more about these steps.
+            if is_light && follow::files(&session) != files {
+                last.steps.clear();
+            }
+            let records = follow::records(&session);
             last.about = About {
                 files,
-                records: follow::records(&session),
+                records: records.clone(),
             };
             if session.is_over.load(Ordering::SeqCst) {
                 session.change(true, |now| now.run = None);
@@ -560,10 +622,9 @@ impl Session {
                 let end = AssertUnwindSafe(|| {
                     session.look_after(|now| {
                         now.run = None;
-                        // What someone wanted to know stays.
+                        now.records = Some(records);
                         if is_light {
-                            now.last.steps.append(&mut last.steps);
-                            now.last.about = last.about;
+                            now.add_light(last);
                         } else {
                             now.last = last;
                         }
@@ -615,7 +676,12 @@ impl Session {
         let store = Store::new(&self.folder);
         // Until the end. Nothing may be deleted while it is needed.
         let in_use = store.in_use().map_err(store_problem)?.ok_or_else(|| {
-            trouble("this project is being changed right now; try again in a moment".to_owned())
+            let advice = if is_light {
+                ""
+            } else {
+                "; try again in a moment"
+            };
+            trouble(format!("this project is being changed right now{advice}"))
         })?;
         let settings = ask::settings().map_err(trouble)?;
         let mut project = load()?;
@@ -660,12 +726,13 @@ impl Session {
         let guessed = found.with_guesses();
         let mut plan = Plan::new(&project, &data, &targets);
         let standings = status::all(&project, &data, &store, &ledger).ok();
+        let mut held = BTreeSet::new();
         if is_light {
             // Of the project as it is now, and not as it was seen.
             let standings = standings.as_deref().unwrap_or_default();
             let light = light::steps(&project, &guessed, standings);
-            let others = plan.steps().filter(|step| !light.contains(step));
-            for step in others.collect::<Vec<_>>() {
+            held = plan.steps().filter(|step| !light.contains(step)).collect();
+            for step in &held {
                 plan.hold(step, NotRun::NobodyHere(Grade::Light));
             }
         }
@@ -714,7 +781,9 @@ impl Session {
             limits: settings.limits(computer::limits(&self.folder)),
             guard: &guard,
         };
-        let steps = plan.steps().map(|step| {
+        // The others only wait for a click, as before.
+        let steps = plan.steps().filter(|step| !held.contains(step));
+        let steps = steps.map(|step| {
             let waits = plan.waits_for(step).into_iter().map(str::to_owned);
             (step.to_owned(), Live::Waiting(waits.collect()))
         });
@@ -748,7 +817,6 @@ impl Session {
         let bad = report
             .ends
             .iter()
-            // The others wait for a click, as before.
             .filter(|(_, end)| !is_light || matches!(end, End::Failed(..) | End::Over(..)))
             .filter_map(|(step, end)| Some((step.clone(), state::ended_badly(step, end)?)));
         // The work is done, so a file that cannot be deleted now is no failure.
@@ -759,9 +827,16 @@ impl Session {
                 "words": progress::summary(&report.ends, &steps, clock.elapsed()),
                 "is_good": steps.iter().all(is_good),
                 "was_stopped": stop.load(Ordering::Relaxed),
-                "notice": report.not_recorded,
+                "notice": report.not_recorded.as_ref().map(|reason| {
+                    format!("The ledger could not be written, so Why knows less: {}", plain(reason))
+                }),
             }),
             steps: bad.collect(),
+            good: steps
+                .iter()
+                .filter(|step| is_good(step))
+                .map(|step| (*step).to_owned())
+                .collect(),
             ..Last::default()
         })
     }
@@ -805,6 +880,16 @@ impl Session {
     }
 }
 
+/// Whoever wants to be asked about light steps is asked. Nobody can answer here.
+fn may_start_by_itself() -> Result<(), String> {
+    match ask::settings()?.ask_from {
+        Some(Grade::Light) => {
+            Err("you want to be asked about it (`ask_from` in settings.toml), so click Run".into())
+        }
+        _ => Ok(()),
+    }
+}
+
 impl Going {
     fn shown(&self) -> Value {
         json!({
@@ -836,6 +921,32 @@ mod tests {
         assert_eq!(now.fresh.keys().collect::<Vec<_>>(), ["during"]);
         assert_eq!(now.glances["before"], json!({ "rows": 2 }));
         assert_eq!(now.glances["during"], json!({ "rows": 1 }));
+    }
+
+    /// The light run is the newer one, so what it did well is no longer a failure.
+    #[test]
+    fn light_sql_adds_to_what_the_run_of_the_user_said() {
+        let failed = |step: &str| (step.to_owned(), json!({ "is": "failed" }));
+        let mut now = Now {
+            last: Last {
+                summary: json!({ "words": "2 failed", "notice": null }),
+                steps: BTreeMap::from([failed("repaired"), failed("other")]),
+                ..Last::default()
+            },
+            ..Now::default()
+        };
+        now.add_light(Last {
+            summary: json!({ "words": "1 failed", "notice": "The ledger is full" }),
+            steps: BTreeMap::from([failed("new")]),
+            good: vec!["repaired".to_owned()],
+            ..Last::default()
+        });
+        assert_eq!(now.last.steps.keys().collect::<Vec<_>>(), ["new", "other"]);
+        assert_eq!(now.last.summary["words"], "2 failed");
+        assert_eq!(now.light_trouble.as_deref(), Some("The ledger is full"));
+        // The next one could be written.
+        now.add_light(Last::default());
+        assert_eq!(now.light_trouble, None);
     }
 
     /// Otherwise a click would be refused just because someone saved a file.
