@@ -17,10 +17,14 @@ export const theme = {
     wire: "#6a6a6a",
     // Data, and what is chosen.
     main: "#3987e5",
+    // Where the panel goes when it is let go.
+    target: "#3987e522",
     // Text on it.
     onMain: "#0c1420",
     // A button that cannot be used now.
     off: "#333333",
+    // Under the pointer.
+    hover: "#2a2a2a",
     // These have a meaning, the same on every screen.
     light: "#4fae62",
     medium: "#5b9dec",
@@ -57,6 +61,7 @@ export const theme = {
     lineWire: "2px",
     /** Around a word on a wire. */
     lineRim: "5px",
+    lineSign: "1.3px",
     focus: "2px",
     dash: "5 4",
     // The line of weights, and the mark of a step on it.
@@ -75,6 +80,13 @@ export const theme = {
     table: { solid: "m1.5 2h11v10h-11z", line: "m1.5 6h11m-7 0v6" },
     value: { solid: "m2.6 7a4.4 4.4 0 1 0 8.8 0a4.4 4.4 0 1 0-8.8 0z", line: "" },
     file: { solid: "m2.6 1.3h5.7l3.1 3.1v8.3h-8.8z", line: "" },
+  },
+  // On buttons, as lines in a square of 16.
+  signs: {
+    toRight: "m3 2.5h10q1.5 0 1.5 1.5v8q0 1.5-1.5 1.5h-10q-1.5 0-1.5-1.5v-8q0-1.5 1.5-1.5zm7 0v11",
+    toBottom: "m3 2.5h10q1.5 0 1.5 1.5v8q0 1.5-1.5 1.5h-10q-1.5 0-1.5-1.5v-8q0-1.5 1.5-1.5zm-1.5 7h13",
+    hide: "m3.5 6l4.5 4.5l4.5-4.5",
+    show: "m3.5 10l4.5-4.5l4.5 4.5",
   },
 } as const;
 

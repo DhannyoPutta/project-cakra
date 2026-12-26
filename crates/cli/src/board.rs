@@ -8,6 +8,7 @@ mod door;
 mod follow;
 mod light;
 mod mistake;
+mod panel;
 mod parts;
 mod places;
 mod session;

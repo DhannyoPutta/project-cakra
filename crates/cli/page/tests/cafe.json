@@ -43,6 +43,12 @@
   "words": "Light",
   "would_run": 0
  },
+ "panel": {
+  "height": 280,
+  "is_hidden": false,
+  "side": "bottom",
+  "width": 420
+ },
  "placed": 0,
  "places": {},
  "question": null,

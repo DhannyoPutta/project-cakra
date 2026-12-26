@@ -1186,6 +1186,31 @@ fn the_switch_is_remembered_outside_of_the_project() {
     assert!(state["light"]["trouble"].is_string(), "{state:#}");
 }
 
+#[test]
+fn the_panel_is_remembered_for_the_user_and_not_in_the_project() {
+    let demo = small();
+    let board = Board::start(&demo, false);
+    let panel = json!({ "side": "right", "is_hidden": true, "height": 200, "width": 500 });
+    assert_eq!(board.state()["panel"]["side"], "bottom");
+    assert_eq!(board.post("/api/panel", &panel).status, 200);
+    for (field, value) in [
+        ("side", json!("left")),
+        ("height", json!(-1)),
+        ("height", json!(1.5)),
+        ("path", json!("../x")),
+    ] {
+        let mut wrong = panel.clone();
+        wrong[field] = value;
+        assert_eq!(board.post("/api/panel", &wrong).status, 422, "{wrong}");
+    }
+    assert_eq!(board.state()["panel"], panel);
+    drop(board);
+    let board = Board::start_as_it_is(&demo, false);
+    assert_eq!(board.state()["panel"], panel);
+    assert!(demo.home.path().join("board.json").exists());
+    assert!(!demo.folder.path().join("board.json").exists());
+}
+
 /// Two light steps that need nothing from each other, both done by themselves.
 fn two_light() -> (Demo, Board) {
     let demo = only_sql(

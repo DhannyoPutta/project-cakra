@@ -1,12 +1,13 @@
-// The lower part of the page: the chosen card with its result, code, output and why it would
+// The panel next to the cards: the chosen card with its result, code, output and why it would
 // run. Everything from the project is shown as text and never as HTML.
 
 import "./panel.css";
 import { useLoad } from "../load.ts";
-import { useId, useRef, useState, type Pressed, type ReactNode } from "../react.ts";
+import { memo, useId, useRef, useState, type Pressed, type ReactNode } from "../react.ts";
 import { read } from "../server.ts";
 import { count, gradeOf, type Step } from "../state.ts";
 import { Tag } from "../Tag.tsx";
+import type { Bar } from "./Dock.tsx";
 import { Results } from "./Results.tsx";
 
 const TABS = ["Result", "Code", "Output", "Why"] as const;
@@ -18,7 +19,7 @@ export type Seen = Step & { times: number };
 /** Runs the step that is open. Nothing if there is nothing to run. */
 export type RunThis = { words: string; isOff: boolean; start: () => void } | null;
 
-export function Panel({ step, runThis }: { step: Seen; runThis: RunThis }) {
+export function Panel({ step, runThis, bar }: { step: Seen; runThis: RunThis; bar: Bar }) {
   const isData = step.kind === "data";
   const tabs: readonly Tab[] = isData ? ["Result"] : TABS;
   // If it failed, the reason is what one looks for.
@@ -35,51 +36,69 @@ export function Panel({ step, runThis }: { step: Seen; runThis: RunThis }) {
   };
   return (
     <section className="panel step" aria-label={step.name}>
-      <header>
+      <header onPointerDown={bar.onPointerDown} onClick={bar.onClick}>
         <h2 className="code">{step.name}</h2>
-        <About step={step} />
+        {!bar.isHidden && (
+          <div ref={list} className="tabs" role="tablist" onKeyDown={goOn}>
+            {tabs.map((name) => (
+              <button
+                key={name}
+                type="button"
+                role="tab"
+                id={`${id}-${name}`}
+                aria-selected={name === tab}
+                aria-controls={`${id}-body`}
+                tabIndex={name === tab ? 0 : -1}
+                onClick={() => setTab(name)}
+              >
+                {name}
+              </button>
+            ))}
+          </div>
+        )}
+        <span className="end">
+          <About step={step} />
+          {bar.buttons}
+        </span>
       </header>
-      <div ref={list} className="tabs" role="tablist" onKeyDown={goOn}>
-        {tabs.map((name) => (
-          <button
-            key={name}
-            type="button"
-            role="tab"
-            id={`${id}-${name}`}
-            aria-selected={name === tab}
-            aria-controls={`${id}-body`}
-            tabIndex={name === tab ? 0 : -1}
-            onClick={() => setTab(name)}
-          >
-            {name}
-          </button>
-        ))}
-      </div>
-      <div
-        className="body"
-        role="tabpanel"
-        id={`${id}-body`}
-        aria-labelledby={`${id}-${tab}`}
-        // So that the arrow keys can scroll it.
-        tabIndex={0}
-      >
-        {tab === "Result" && <Results step={step} runThis={runThis} />}
-        {tab === "Code" && <Code step={step} />}
-        {tab === "Output" && <Output step={step} />}
-        {tab === "Why" && <Why step={step} />}
-      </div>
+      {!bar.isHidden && (
+        <div
+          className="body"
+          role="tabpanel"
+          id={`${id}-body`}
+          aria-labelledby={`${id}-${tab}`}
+          // So that the arrow keys can scroll it.
+          tabIndex={0}
+        >
+          <Body tab={tab} step={step} runThis={runThis} />
+        </div>
+      )}
     </section>
   );
 }
 
-/** How heavy the step is, at the right of its name. */
+/** Not again for every size that the panel has while its edge is dragged. */
+const Body = memo(function Body({ tab, step, runThis }: { tab: Tab; step: Seen; runThis: RunThis }) {
+  switch (tab) {
+    case "Result":
+      return <Results step={step} runThis={runThis} />;
+    case "Code":
+      return <Code step={step} />;
+    case "Output":
+      return <Output step={step} />;
+    case "Why":
+      return <Why step={step} />;
+  }
+});
+
+/** How heavy the step is, at the right of the row. */
 function About({ step }: { step: Step }) {
   const { kind, weight, growth, rows } = step;
-  if (kind === "data") return <p className="soft">{rows !== null && count(rows, "row")}</p>;
+  if (kind === "data") return <p className="about soft">{rows !== null && count(rows, "row")}</p>;
   const by = { guess: "guess from its code", learned: "learned from its last run", plan: null };
   const said = weight && by[weight.by];
   return (
-    <p className="soft">
+    <p className="about soft">
       {weight ? `${weight.work} of work` : <span className="tone-note">weight unknown</span>}{" "}
       {growth && <Tag>{growth}</Tag>}{" "}
       {said && <span className={weight.by === "guess" ? "tone-note" : ""}>{said}</span>}

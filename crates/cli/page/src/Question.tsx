@@ -16,7 +16,8 @@ export function Question({ open, runs }: { open: Open; runs: Runs }) {
     return () => {
       // Back to where one was, unless one went somewhere else.
       if (!isOnNothing()) return;
-      const panel = document.querySelector(".step .body");
+      // A hidden panel has only its row.
+      const panel = document.querySelector(".step .body") ?? document.querySelector(".dock .hide");
       const next = before?.isConnected ? before : panel;
       if (next instanceof HTMLElement) next.focus();
     };

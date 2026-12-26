@@ -31,6 +31,7 @@ use tokio::sync::{oneshot, watch};
 use super::calls::No;
 use super::follow::{self, Signs};
 use super::light::{self, Switch};
+use super::panel::Panel;
 use super::parts::{self, Glances};
 use super::places::{self, Place, Places};
 use super::state::{self, Live, Seen};
@@ -92,6 +93,7 @@ struct Now {
     waiting: usize,
     last: Last,
     light: Switch,
+    panel: Panel,
     /// Why light SQL waits, or what was wrong with its last run.
     light_trouble: Option<Trouble>,
     tried: Tried,
@@ -246,6 +248,9 @@ impl Session {
         let folder = std::path::absolute(folder).map_err(|error| error.to_string())?;
         let now = Now {
             light: Switch::read(&folder),
+            panel: ask::home()
+                .map(|home| Panel::read(&home))
+                .unwrap_or_default(),
             ..Now::default()
         };
         Ok(Self {
@@ -335,6 +340,7 @@ impl Session {
         state["placed"] = now.placed.into();
         let unread = now.light.trouble.clone().map(Trouble::from);
         let trouble = unread.as_ref().or(now.light_trouble.as_ref());
+        state["panel"] = json!(now.panel);
         state["light"] = json!({
             "is_on": now.light.is_on,
             "trouble": trouble.map(|trouble| plain(&trouble.text)),
@@ -529,6 +535,15 @@ impl Session {
             now.light_trouble = None;
             now.tried = Tried::default();
         });
+        Ok(())
+    }
+
+    /// Remembers where the user put the panel. Only the page that did it has to know.
+    pub fn put_panel(&self, panel: Panel) -> Result<(), No> {
+        let _alone = lock(&self.switching);
+        let written = ask::home().and_then(|home| panel.write(&home));
+        written.map_err(|message| conflict("trouble", plain(&message)))?;
+        lock(&self.now).panel = panel;
         Ok(())
     }
 

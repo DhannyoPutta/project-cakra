@@ -196,6 +196,10 @@ function asker(address: string) {
 
 export const turnLight = (address: string, on: boolean) => asker(address)("/api/light", { on });
 
+/** The panel as it is at first. It is kept for the user, so a test before can have moved it. */
+export const putBack = (address: string) =>
+  asker(address)("/api/panel", { side: "bottom", is_hidden: false, height: 280, width: 420 });
+
 async function untilState(address: string, isSo: (state: any) => boolean): Promise<void> {
   const ask = asker(address);
   for (let tries = 0; !isSo(await ask("/api/state")); tries += 1) {

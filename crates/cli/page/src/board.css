@@ -209,8 +209,9 @@
 }
 
 .middle {
-  flex: 1 0 300px;
-  min-height: 0;
+  flex: 1 1 0;
+  min-width: 120px;
+  min-height: 160px;
 }
 
 /* What it shows is not what the project says now. */

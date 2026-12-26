@@ -4,6 +4,7 @@ import "./board.css";
 import type { Card, Wire } from "./canvas/cards.ts";
 import { Canvas } from "./canvas/Canvas.tsx";
 import { useEffect, useMemo, useRef, useState } from "./react.ts";
+import { Dock } from "./panel/Dock.tsx";
 import { Panel } from "./panel/Panel.tsx";
 import { usePlaces } from "./places.ts";
 import { Question } from "./Question.tsx";
@@ -102,6 +103,7 @@ function Flow({ state, steps, runs, isOld }: FlowProps) {
   const runThis = words === null
     ? null
     : { words, isOff: runs.isSending, start: () => runs.start({ step: step!.name }) };
+  const seen = step && { ...step, times: state.looks };
   return (
     <>
       {placing.trouble && (
@@ -109,29 +111,37 @@ function Flow({ state, steps, runs, isOld }: FlowProps) {
           The places of the cards could not be saved: {placing.trouble}
         </p>
       )}
-      <div className="middle" data-old={isOld || undefined}>
-        <Canvas
-          cards={cards}
-          wires={wires}
-          places={placing.places}
-          onPlace={placing.put}
-          isSnapping={placing.isSnapping}
-          onSnap={placing.snap}
-          tidyWords={placing.isTidied ? "Put back" : "Tidy up"}
-          onTidy={placing.tidy}
-          chosen={step?.name ?? null}
-          onChoose={(name) => {
-            // Going somewhere else is no answer, so nothing runs.
-            if (runs.open) runs.close();
-            choose(name);
-          }}
-        />
-      </div>
-      {runs.open ? (
-        <Question open={runs.open} runs={runs} />
-      ) : (
-        step && <Panel key={step.name} step={{ ...step, times: state.looks }} runThis={runThis} />
-      )}
+      <Dock
+        first={state.panel}
+        isAsking={runs.open !== null}
+        cards={
+          <div className="middle" data-old={isOld || undefined}>
+            <Canvas
+              cards={cards}
+              wires={wires}
+              places={placing.places}
+              onPlace={placing.put}
+              isSnapping={placing.isSnapping}
+              onSnap={placing.snap}
+              tidyWords={placing.isTidied ? "Put back" : "Tidy up"}
+              onTidy={placing.tidy}
+              chosen={step?.name ?? null}
+              onChoose={(name) => {
+                // Going somewhere else is no answer, so nothing runs.
+                if (runs.open) runs.close();
+                choose(name);
+              }}
+            />
+          </div>
+        }
+        panel={(bar) =>
+          runs.open ? (
+            <Question open={runs.open} runs={runs} />
+          ) : (
+            seen && <Panel key={seen.name} step={seen} runThis={runThis} bar={bar} />
+          )
+        }
+      />
     </>
   );
 }

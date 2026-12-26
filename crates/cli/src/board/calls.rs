@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
 use super::door::{self, Door, OF_A_RESULT, OF_THE_BOARD, RESULTS};
+use super::panel::Panel;
 use super::parts;
 use super::places::Place;
 use super::session::{Began, Moment, Order, Session};
@@ -108,6 +109,7 @@ pub fn all(session: Arc<Session>, door: Door) -> Router {
         .route("/api/stop", post(stop))
         .route("/api/light", post(light))
         .route("/api/places", post(places))
+        .route("/api/panel", post(panel))
         .route(
             "/api/page",
             post(page).layer(DefaultBodyLimit::max(LONGEST_PAGE)),
@@ -282,6 +284,15 @@ async fn light(State(board): Shared, given: Result<Json<Light>, JsonRejection>) 
         Ok(Json(json!({ "on": on })))
     };
     board.work(turn).await
+}
+
+async fn panel(State(board): Shared, given: Result<Json<Panel>, JsonRejection>) -> Answer {
+    let panel = body(given)?;
+    let put = move |session: &Arc<Session>| {
+        session.put_panel(panel)?;
+        Ok(Json(json!({ "put": true })))
+    };
+    board.work(put).await
 }
 
 #[derive(Deserialize)]

@@ -760,6 +760,10 @@ Added on 26 December 2026, after the owner saw four small improvements as a draw
 - **A mistake in SQL is on the card in a few words.** The panel has all that DuckDB said.
 - **The texts say what happened and then what one can do**, in everyday words.
 
+Added on 26 December 2026, after the owner tried it and saw a drawing:
+
+- **The panel can be resized, hidden and moved to the right side.** Where it was left counts for all projects and is kept in the user's own folder, in `board.json`. A question before a run always shows, also when the panel is hidden.
+
 Added on 26 December 2026, on how safe the board is:
 - **An independent reader went through the server before it came into `main`.** It was reading only, twice, and no attack was tried. A person tries that before the first public release. The owner chose this order.
 - **The browser gets the key from a small file** that only the user can read, not from the words it is started with, because other programs can read those. The file is deleted when the page is there or the board ends.
