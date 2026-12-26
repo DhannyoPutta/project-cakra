@@ -173,7 +173,7 @@ The gate passes if there is no exception on any of the four systems in CI (Linux
 | 2.8 (built) | Python node sandbox, Linux first (D28) | A node without permission cannot open a socket or read `~/.ssh` |
 
 **Gate:** an agent improves a flow and cannot exceed its wallet on engine-run work.
-**First public release candidate:** a command-line tool and MCP server that grade work before running it. It is useful without the board and tests the main bet with real users.
+**First public release candidate:** a command-line tool and MCP server that grade work before running it. It is useful without the board and tests the main bet with real users. If the board is in it, a person first tries to attack the board (D32).
 
 ### Step 3: board
 

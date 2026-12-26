@@ -729,7 +729,7 @@ Known limits:
 ### D31. The repository is public (25 December 2026)
 Settles O1. The owner moved the repository from the organisation to their own account and made it public, on purpose and "for now".
 
-Still open, and to be done before a first release is announced: a trademark search for "Cakrawala" (DJKI in Indonesia, WIPO elsewhere), and the attack test of the steps that run in a database (D24). Contributions from outside wait for O2.
+Still open, and to be done before a first release is announced: a trademark search for "Cakrawala" (DJKI in Indonesia, WIPO elsewhere), the attack test of the steps that run in a database (D24), and that of the board (D32). Contributions from outside wait for O2.
 
 ### D32. What the board does first (25 December 2026)
 Agreed with the owner before step 3 was built. The first screen was agreed from a mockup of the café example.
@@ -752,6 +752,15 @@ Added on 26 December 2026, when light SQL was built:
 - **The switch is remembered for each project in the user's own folder**, in `board/`, and not in the project, so a project cannot turn it on. It is on at first. If its file cannot be read, it is off, and the board says why.
 - **A project with only SQL on its own files needs no yes** (D10), so its light SQL runs as soon as the board is open. The security review by reading found nothing that this reaches and `cakrawala run` would ask about. It is the same SQL, with the same checks.
 - Known limit: a project folder that is moved or renamed starts with the switch on.
+
+Added on 26 December 2026, on how safe the board is:
+- **An independent reader went through the server before it came into `main`.** It was reading only, twice, and no attack was tried. A person tries that before the first public release. The owner chose this order.
+- **The browser gets the key from a small file** that only the user can read, not from the words it is started with, because other programs can read those. The file is deleted when the page is there or the board ends.
+- **A page that is a result is cleaned before it is shown.** Browsers follow hints to connect somewhere although such a page may load nothing. Measured in Chrome and Firefox. So only elements that show something stay, and no address of another place. Pictures in SVG were measured too, and need no cleaning.
+- **The page trusts only the board that opened it**, also if another program gets its address later.
+- **Code is shown with unseen signs written out**, such as those that turn the direction of writing, because people read it before they say yes. Results keep theirs.
+- **A project with a link to another computer is refused on Windows**, because Windows already tells that computer who the user is when it looks at the link. So is any link in the place of our own files in `.cakrawala`.
+- Known limits: links to another computer were only tested with made-up paths, because making a real one on Windows needs rights that the computer of the owner does not give. Safari was not tried.
 
 ### D33. GitHub tests only the Mac (25 December 2026)
 Nobody here has a Mac, and nothing was tested on one since 23 December. For public repositories, GitHub's standard machines cost nothing, also those with macOS.
