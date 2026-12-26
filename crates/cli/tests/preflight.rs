@@ -1340,6 +1340,82 @@ fn it_says_how_much_is_left_to_do() {
     assert!(text.contains("Light [O(n²)]"), "{text}");
 }
 
+/// The times are set, because nobody knows how long this computer takes.
+#[test]
+fn it_says_how_long_the_steps_that_are_left_took_last_time() {
+    let (names, sql) = (["a", "b", "c", "d"], "SELECT x FROM t");
+    let mut nodes = "[nodes.t]\ndata = \"t.csv\"\n".to_owned();
+    for name in names {
+        nodes += &format!("[nodes.{name}]\ncode = \"{name}.sql\"\ninputs = [\"t\"]\n");
+    }
+    // The first one runs inside the second one.
+    nodes += "[nodes.early]\ncode = \"early.sql\"\ninputs = [\"t\"]\n\
+              [nodes.late]\ncode = \"late.sql\"\ninputs = [\"early\"]\n";
+    let demo = Demo::new(&nodes, &[("t.csv", "x\n1\n")]);
+    for name in names.into_iter().chain(["early"]) {
+        demo.write(&format!("{name}.sql"), sql);
+    }
+    demo.write("late.sql", "SELECT x + 1 AS x FROM early");
+    let last = |text: &str| -> Option<String> {
+        let mut lines = text.lines().map(str::trim);
+        lines
+            .find(|line| line.starts_with("Last time"))
+            .map(str::to_owned)
+    };
+    // Everything has to run, so there is no line about now.
+    let text = ask(&demo, &["preflight"]);
+    assert!(!text.contains("  now  ") && last(&text).is_none(), "{text}");
+    assert_eq!(cakrawala(&demo, &["run"], "", true).code, Some(0));
+    let set = |change: &str| {
+        let ledger = demo.folder.path().join(".cakrawala/ledger.db");
+        let db = rusqlite::Connection::open(ledger).expect("open");
+        db.execute_batch(change).expect("change");
+    };
+    set("UPDATE runs SET seconds = 4.5");
+    let text = ask(&demo, &["preflight"]);
+    assert!(
+        text.contains("nothing to do") && last(&text).is_none(),
+        "{text}"
+    );
+
+    demo.write("a.sql", "SELECT x + 1 AS x FROM t");
+    let text = ask(&demo, &["preflight"]);
+    let both = "  now  light  only a has to run, ✓ 5 of 6 steps are up to date\
+                \n       Last time, a took 4.5 s\n";
+    assert!(text.contains(both), "{text}");
+    for name in ["b", "c"] {
+        demo.write(&format!("{name}.sql"), "SELECT x + 1 AS x FROM t");
+    }
+    let text = ask(&demo, &["preflight"]);
+    let expected = "Last time, these 3 steps took 13.5 s";
+    assert_eq!(last(&text).as_deref(), Some(expected), "{text}");
+
+    // A run that did not get to its end says nothing about the time, and neither does one
+    // that never was.
+    set("UPDATE runs SET outcome = 'failed' WHERE node = 'b'");
+    assert_eq!(last(&ask(&demo, &["preflight"])), None);
+    set("DELETE FROM runs WHERE node = 'b'");
+    assert_eq!(last(&ask(&demo, &["preflight"])), None);
+
+    for name in names {
+        demo.write(&format!("{name}.sql"), sql);
+    }
+    demo.write("early.sql", "SELECT x + 1 AS x FROM t");
+    let text = ask(&demo, &["preflight"]);
+    assert!(text.contains("only early and late have to run"), "{text}");
+    assert_eq!(last(&text).as_deref(), Some("Last time, late took 4.5 s"));
+
+    // A ledger can come with a project, and say anything.
+    demo.write("a.sql", "SELECT x + 1 AS x FROM t");
+    set("UPDATE runs SET seconds = 1.8e19");
+    let text = ask(&demo, &["preflight"]);
+    let start = "Last time, a and late took ";
+    assert!(
+        last(&text).is_some_and(|line| line.starts_with(start)),
+        "{text}"
+    );
+}
+
 #[test]
 fn it_says_what_it_does_not_know() {
     let step = script("cat", "$input");

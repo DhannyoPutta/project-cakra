@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 use cakrawala_engine::approval::Approved;
 use cakrawala_engine::complexity::{
@@ -12,7 +13,7 @@ use cakrawala_engine::complexity::{
 use cakrawala_engine::duck::Duck;
 use cakrawala_engine::flow::{End, Report};
 use cakrawala_engine::guess::Untold;
-use cakrawala_engine::ledger::Ledger;
+use cakrawala_engine::ledger::{Ledger, Outcome};
 use cakrawala_engine::preflight::{self, Before, Lessons, Now, Preflight, TooMuch, Unknown, What};
 use cakrawala_engine::project::{Kind, Node, Project, command};
 use cakrawala_engine::proposal::Price;
@@ -21,7 +22,7 @@ use cakrawala_engine::status;
 use cakrawala_engine::store::Store;
 use console::StyledObject;
 
-use crate::show::{To, count, number, plain, short, size};
+use crate::show::{To, count, number, plain, seconds, short, size};
 use crate::{ask, engine, guess, progress};
 
 const TO: To = To::Output;
@@ -80,8 +81,51 @@ pub fn preflight(folder: &Path, project: &Project, all: bool) -> Result<String, 
     let found = preflight::look(project, Some(known), true, Some(before), &engine, &never);
     let found = found.with_guesses();
     let standings = status::all(project, &data, &store, &ledger).map_err(problem)?;
-    let now = (Now::new(&standings), found.load_now(&standings));
+    let now = Now::new(&standings);
+    let now = IfRunNow {
+        last_time: last_time(&now, &standings, &ledger),
+        load: found.load_now(&standings),
+        now,
+    };
     Ok(text(folder, project, &found, Some(&now), all))
+}
+
+/// What a run would do now, for the last line of the screen.
+struct IfRunNow<'a> {
+    now: Now<'a>,
+    load: Load<'a>,
+    /// How long its steps took when they last ran, if all of them did.
+    last_time: Option<String>,
+}
+
+/// Such as "Last time, a took 4.5 s". Nothing if one of the steps never ran or did not get
+/// to its end, because then nobody measured how long that takes.
+fn last_time(
+    now: &Now<'_>,
+    standings: &[(String, status::Standing)],
+    ledger: &Ledger,
+) -> Option<String> {
+    let runs = standings
+        .iter()
+        .filter(|(name, _)| now.runs.contains(&name[..]));
+    // The time of a step inside others is in theirs.
+    let own = runs.filter(|(_, standing)| !matches!(standing, status::Standing::Inside(_)));
+    let own: Vec<&str> = own.map(|(name, _)| &name[..]).collect();
+    let mut all = Duration::ZERO;
+    for step in &own {
+        let run = ledger.last_run(step).ok()??;
+        if run.outcome != Outcome::Done {
+            return None;
+        }
+        // A ledger can come with a project, and say anything.
+        all = all.saturating_add(run.took);
+    }
+    let who = match own.len() {
+        0 => return None,
+        2.. if own.len() == now.runs.len() => format!("these {} steps", own.len()),
+        _ => who(&own, now.runs.len()),
+    };
+    Some(format!("Last time, {who} took {}", seconds(all)))
 }
 
 /// Whether comparing with earlier runs stays on this computer, or the user has
@@ -308,7 +352,7 @@ fn text(
     folder: &Path,
     project: &Project,
     found: &Preflight<'_>,
-    now: Option<&(Now<'_>, Load<'_>)>,
+    now: Option<&IfRunNow<'_>>,
     all: bool,
 ) -> String {
     let name = plain(&project.name);
@@ -317,7 +361,7 @@ fn text(
     }
     let load = found.load();
     let start = format!("{name}\n\n  {}\n\n", headline(&load, TO));
-    let runs = |step: &str| now.is_none_or(|(now, _)| now.runs.contains(step));
+    let runs = |step: &str| now.is_none_or(|left| left.now.runs.contains(step));
     let bad = would_not_start(folder, found, &runs);
     let start = match bad.is_empty() {
         true => start,
@@ -337,7 +381,7 @@ fn text(
     let parts = [
         unknown(found),
         where_the_work_is(&load),
-        now.and_then(|(now, left)| if_run_now(found, now, left))
+        now.and_then(|left| if_run_now(found, left))
             .unwrap_or_default(),
     ];
     for part in parts.iter().filter(|part| !part.is_empty()) {
@@ -811,7 +855,8 @@ fn who(names: &[&str], all: usize) -> String {
 }
 
 /// Nothing if everything would run, because the grade says that already.
-fn if_run_now(found: &Preflight<'_>, now: &Now<'_>, left: &Load<'_>) -> Option<String> {
+fn if_run_now(found: &Preflight<'_>, left: &IfRunNow<'_>) -> Option<String> {
+    let now = &left.now;
     let all = found.steps.len();
     let names = found.steps.iter().map(|(name, _)| *name);
     let (runs, rest): (Vec<&str>, Vec<&str>) = names.partition(|name| now.runs.contains(name));
@@ -823,7 +868,7 @@ fn if_run_now(found: &Preflight<'_>, now: &Now<'_>, left: &Load<'_>) -> Option<S
         [] => vec![TO.green("nothing to do").to_string()],
         runs => {
             let has = if runs.len() == 1 { "has" } else { "have" };
-            let grade = grade_of_rest(left, TO);
+            let grade = grade_of_rest(&left.load, TO);
             vec![format!("{grade}  only {} {has} to run", who(runs, all))]
         }
     };
@@ -840,7 +885,11 @@ fn if_run_now(found: &Preflight<'_>, now: &Now<'_>, left: &Load<'_>) -> Option<S
     if !skipped.is_empty() {
         parts.push(format!("{} {} skipped", who(&skipped, all), are(&skipped)));
     }
-    Some(format!("  {}  {}\n", TO.grey("now"), parts.join(", ")))
+    let mut text = format!("  {}  {}\n", TO.grey("now"), parts.join(", "));
+    if let Some(last_time) = &left.last_time {
+        text += &format!("       {}\n", TO.grey(last_time));
+    }
+    Some(text)
 }
 
 fn table(project: &Project, found: &Preflight<'_>, load: &Load<'_>) -> String {
