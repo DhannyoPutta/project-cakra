@@ -469,6 +469,7 @@ dependencies = [
  "getrandom 0.4.4",
  "jiff",
  "nix",
+ "pty-process",
  "rmcp",
  "rusqlite",
  "serde",
@@ -476,6 +477,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "toml_edit",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1936,6 +1938,15 @@ dependencies = [
  "indexmap",
  "nix",
  "windows",
+]
+
+[[package]]
+name = "pty-process"
+version = "0.5.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5f0cff49b5194f464ce14bfaef7d6dba180889934e9bfa37ca5f2528ea515c0b"
+dependencies = [
+ "rustix",
 ]
 
 [[package]]

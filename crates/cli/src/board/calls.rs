@@ -29,6 +29,7 @@ use super::parts;
 use super::places::Place;
 use super::session::{Began, Moment, Order, Session};
 use super::tabs::Tabs;
+use super::terminal::{Heard as Said, Place as Spot, Size};
 
 /// The longest question, in bytes. All of them are short.
 const LONGEST: usize = 64 * 1024;
@@ -72,6 +73,7 @@ struct Ticket {
 type Shared = State<Arc<Board>>;
 
 /// Why there is no answer: a word for the page, and a sentence for the user.
+#[derive(Debug)]
 pub struct No(pub StatusCode, pub &'static str, pub String);
 
 impl IntoResponse for No {
@@ -109,6 +111,9 @@ pub fn all(tabs: Arc<Tabs>, door: Door) -> Router {
         .route("/stop", post(stop))
         .route("/light", post(light))
         .route("/places", post(places))
+        .route("/terminal", get(terminal).post(open_terminal))
+        .route("/terminal/keys", post(type_in_terminal))
+        .route("/terminal/size", post(resize_terminal))
         .route("/steps/{step}/rows", get(rows))
         .route("/steps/{step}/text", get(text))
         .route("/steps/{step}/file", get(file))
@@ -372,6 +377,80 @@ async fn light(here: Here, given: Result<Json<Light>, JsonRejection>) -> Answer 
         Ok(Json(json!({ "on": on })))
     };
     here.work(turn).await
+}
+
+/// Starts the shell of the project, or goes on with the one that is there.
+async fn open_terminal(here: Here, given: Result<Json<Size>, JsonRejection>) -> Answer {
+    let size = body(given)?;
+    here.work(move |session| session.terminal.open(size))
+        .await?;
+    Ok(Json(json!({ "open": true })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Keys {
+    text: String,
+}
+
+async fn type_in_terminal(here: Here, given: Result<Json<Keys>, JsonRejection>) -> Answer {
+    here.session.terminal.type_in(&body(given)?.text)?;
+    Ok(Json(json!({ "typed": true })))
+}
+
+async fn resize_terminal(here: Here, given: Result<Json<Size>, JsonRejection>) -> Answer {
+    here.session.terminal.resize(body(given)?)?;
+    Ok(Json(json!({ "resized": true })))
+}
+
+#[derive(Deserialize)]
+struct Since {
+    shell: Option<u32>,
+    from: Option<u64>,
+}
+
+/// What the shell says, from where the page is, each time with the place after it. A page that is slow misses what is not kept any more, and then
+/// starts again.
+async fn terminal(
+    here: Here,
+    given: Result<Query<Since>, QueryRejection>,
+) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, No> {
+    let Since { shell, from } = query(given)?;
+    let place = shell.zip(from).map(|(shell, from)| Spot { shell, from });
+    let terminal = Arc::clone(&here.session.terminal);
+    let listens = terminal.listen()?;
+    let start = (terminal, listens, place, false);
+    let events = stream::unfold(
+        start,
+        |(terminal, mut listens, place, knows_end)| async move {
+            loop {
+                // From here on, more of it is noticed.
+                listens.borrow_and_update();
+                let Some(said) = terminal.after(place, knows_end) else {
+                    listens.changed().await.ok()?;
+                    continue;
+                };
+                let Said {
+                    place,
+                    bytes,
+                    is_start,
+                    is_over,
+                } = said;
+                // Each byte as one character, because a piece can end inside of a letter.
+                let text: String = bytes.into_iter().map(char::from).collect();
+                let data = json!({
+                    "shell": place.shell,
+                    "from": place.from,
+                    "text": text,
+                    "is_start": is_start,
+                    "is_over": is_over,
+                });
+                let event = Event::default().event("said").data(data.to_string());
+                return Some((Ok(event), (terminal, listens, Some(place), is_over)));
+            }
+        },
+    );
+    Ok(Sse::new(events).keep_alive(KeepAlive::default()))
 }
 
 async fn panel(State(board): Shared, given: Result<Json<Panel>, JsonRejection>) -> Answer {

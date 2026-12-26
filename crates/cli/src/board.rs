@@ -16,6 +16,7 @@ mod places;
 mod session;
 mod state;
 mod tabs;
+mod terminal;
 
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
@@ -42,13 +43,17 @@ pub struct Options {
     /// Only print the address, and open no browser
     #[arg(long)]
     no_open: bool,
+    /// Also show a terminal on the board. Whoever has the address can then do anything on this
+    /// computer that you can
+    #[arg(long)]
+    terminal: bool,
 }
 
 pub fn main(options: &Options) -> ExitCode {
     if show::no_project(&options.folder) {
         return ExitCode::FAILURE;
     }
-    match serve(&options.folder, !options.no_open) {
+    match serve(&options.folder, !options.no_open, options.terminal) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("{}", plain(&message));
@@ -60,7 +65,7 @@ pub fn main(options: &Options) -> ExitCode {
 /// Boards that start and end at the same moment can miss each other a few times.
 const TRIES: usize = 10;
 
-fn serve(folder: &Path, opens: bool) -> Result<(), String> {
+fn serve(folder: &Path, opens: bool, has_terminal: bool) -> Result<(), String> {
     let problem = |error: std::io::Error| format!("could not start the board: {error}");
     let home = ask::home().ok();
     let mut tries = 0;
@@ -75,7 +80,7 @@ fn serve(folder: &Path, opens: bool) -> Result<(), String> {
         match (taken, &home) {
             (Some(None), Some(home)) => {
                 if let Some(said) = mailbox::ask(home, folder, opens)? {
-                    return tell(folder, said);
+                    return tell(folder, said, has_terminal);
                 }
                 tries += 1;
                 if tries == TRIES {
@@ -85,7 +90,7 @@ fn serve(folder: &Path, opens: bool) -> Result<(), String> {
             (taken, _) => break taken.flatten(),
         }
     };
-    let tabs = Arc::new(Tabs::new());
+    let tabs = Arc::new(Tabs::new(has_terminal));
     end_with_the_program(&tabs)?;
     tabs.open(folder)?;
 
@@ -144,7 +149,7 @@ fn take_in(tabs: &Tabs, folder: &Path, address: Option<&str>) -> Said {
 }
 
 /// What the second terminal says.
-fn tell(folder: &Path, said: Said) -> Result<(), String> {
+fn tell(folder: &Path, said: Said, has_terminal: bool) -> Result<(), String> {
     let folder = std::path::absolute(folder).map_err(|error| error.to_string())?;
     let name = folder.file_name().unwrap_or(folder.as_os_str());
     let name = visible(&name.to_string_lossy());
@@ -156,6 +161,11 @@ fn tell(folder: &Path, said: Said) -> Result<(), String> {
         ),
         Said::Problem(message) => return Err(message),
     };
+    if has_terminal {
+        show::say(
+            "Whether the board has a terminal was decided when it was started. To change that, end it and start it again with `--terminal`.",
+        );
+    }
     show::say(&format!(
         "{how}\nTo end the board, press Ctrl-C in the terminal where you started it."
     ));

@@ -61,6 +61,13 @@ impl Board {
         demo.home.path().join("board").join(format!("{name}.toml"))
     }
 
+    /// With a terminal. Its shell is one that reads no settings of whoever runs the tests.
+    pub fn start_with_terminal(demo: &Demo) -> Self {
+        let mut command = command(demo, &["board", "--no-open", "--terminal"], false);
+        command.env("SHELL", "/bin/sh").env_remove("ENV");
+        Self::begin(command)
+    }
+
     pub fn start_as_it_is(demo: &Demo, approved: bool) -> Self {
         Self::begin(command(demo, &["board", "--no-open"], approved))
     }
@@ -185,8 +192,13 @@ impl Board {
 
     /// Also those about the row of tabs.
     pub fn all_changes(&self, at: u64) -> impl Iterator<Item = (String, Value)> + use<> {
+        self.events(&format!("/api/changes?at={at}"))
+    }
+
+    /// Everything that comes from there, each with its name.
+    pub fn events(&self, path: &str) -> impl Iterator<Item = (String, Value)> + use<> {
         let headers = [("Host", &self.host[..]), ("Cakrawala-Key", &self.key)];
-        let stream = self.open(&format!("GET /api/changes?at={at}"), &headers, "");
+        let stream = self.open(&format!("GET {path}"), &headers, "");
         let mut name = String::new();
         let lines = BufReader::new(stream).lines().map_while(Result::ok);
         lines.filter_map(move |line| {

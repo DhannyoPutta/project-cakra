@@ -34,6 +34,7 @@ use super::light::{self, Switch};
 use super::parts::{self, Glances};
 use super::places::{self, Place, Places};
 use super::state::{self, Live, Seen};
+use super::terminal::Terminal;
 use crate::ask::{self, Asks};
 use crate::heavy::{self, Before, Heavy, Reply};
 use crate::show::plain;
@@ -49,6 +50,7 @@ const LATER: Duration = Duration::from_secs(5);
 pub struct Session {
     pub folder: PathBuf,
     pub engine: Duck,
+    pub terminal: Arc<Terminal>,
     now: Mutex<Now>,
     /// Says that something changed, but not what.
     news: watch::Sender<()>,
@@ -264,16 +266,18 @@ pub fn conflict(error: &'static str, message: impl Into<String>) -> No {
 }
 
 impl Session {
-    pub fn new(folder: &Path, news: watch::Sender<()>) -> Result<Self, String> {
+    pub fn new(folder: &Path, news: watch::Sender<()>, has_terminal: bool) -> Result<Self, String> {
         // Complete, because the texts for the user have it in them.
         let folder = std::path::absolute(folder).map_err(|error| error.to_string())?;
         let now = Now {
             light: Switch::read(&folder),
             ..Now::default()
         };
+        let terminal = Terminal::new(has_terminal.then(|| folder.clone()));
         Ok(Self {
             folder,
             engine: engine()?,
+            terminal: Arc::new(terminal),
             now: Mutex::new(now),
             news,
             is_quiet: AtomicBool::new(false),
@@ -540,6 +544,7 @@ impl Session {
     pub fn leave(&self) {
         self.is_over.store(true, Ordering::SeqCst);
         self.stop();
+        self.terminal.end();
         let until = Instant::now() + PATIENCE;
         while lock(&self.now).run.is_some() && Instant::now() < until {
             thread::sleep(Duration::from_millis(20));
@@ -615,12 +620,15 @@ impl Session {
         self.is_quiet.store(false, Ordering::SeqCst);
     }
 
-    /// Ends this session if nothing runs, and if there is nothing that the user has to know
+    /// Ends this session if nothing runs, also no shell, and if there is nothing that the user has to know
     /// when the tab is open again. Then nothing can start any more.
     pub fn end_if_idle(&self) -> bool {
         let now = lock(&self.now);
-        let is_idle =
-            now.run.is_none() && now.waiting == 0 && now.last.asks.is_null() && !now.last.is_untold;
+        let is_idle = now.run.is_none()
+            && now.waiting == 0
+            && now.last.asks.is_null()
+            && !now.last.is_untold
+            && self.terminal.end_if_idle();
         if is_idle {
             self.is_over.store(true, Ordering::SeqCst);
         }
@@ -1135,8 +1143,9 @@ mod tests {
     #[test]
     fn a_click_waits_for_light_sql_and_then_comes_first() {
         let folder = tempfile::tempdir().expect("folder");
-        let session =
-            Arc::new(Session::new(folder.path(), watch::Sender::new(())).expect("a session"));
+        let session = Arc::new(
+            Session::new(folder.path(), watch::Sender::new(()), false).expect("a session"),
+        );
         let going = |is_light| Going {
             step: None,
             is_light,
@@ -1168,10 +1177,11 @@ mod tests {
     fn a_run_that_did_not_start_says_why_when_the_tab_is_open_again() {
         let folder = tempfile::tempdir().expect("folder");
         std::fs::write(folder.path().join("cakrawala.toml"), "[project").expect("write");
-        let session =
-            Arc::new(Session::new(folder.path(), watch::Sender::new(())).expect("a session"));
+        let session = Arc::new(
+            Session::new(folder.path(), watch::Sender::new(()), false).expect("a session"),
+        );
         session.close();
-        let began = session.run(Order::default()).ok().expect("it tries");
+        let began = session.run(Order::default()).expect("it tries");
         assert!(matches!(began.blocking_recv(), Ok(Began::Not(_))));
         assert!(!session.end_if_idle());
         session.open_again();
@@ -1187,8 +1197,9 @@ mod tests {
     #[test]
     fn nothing_starts_by_itself_in_a_closed_tab() {
         let folder = tempfile::tempdir().expect("folder");
-        let session =
-            Arc::new(Session::new(folder.path(), watch::Sender::new(())).expect("a session"));
+        let session = Arc::new(
+            Session::new(folder.path(), watch::Sender::new(()), false).expect("a session"),
+        );
         session.close();
         assert!(session.start(Cause::Light).is_err());
         // Someone waits for their turn.

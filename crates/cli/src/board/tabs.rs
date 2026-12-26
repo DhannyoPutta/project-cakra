@@ -29,6 +29,8 @@ pub struct Tabs {
     /// Held while one opens, so that the same project never opens twice.
     opening: Mutex<()>,
     panel: Mutex<Panel>,
+    /// Whether the user wants terminals on the board.
+    has_terminal: bool,
     /// Says that something changed in one of them, but not what.
     news: watch::Sender<()>,
     /// How many pages listen.
@@ -56,12 +58,13 @@ struct Tab {
 }
 
 impl Tabs {
-    pub fn new() -> Self {
+    pub fn new(has_terminal: bool) -> Self {
         let panel = ask::home().map(|home| Panel::read(&home));
         Self {
             open: Mutex::default(),
             opening: Mutex::default(),
             panel: Mutex::new(panel.unwrap_or_default()),
+            has_terminal,
             news: watch::Sender::new(()),
             pages: AtomicUsize::new(0),
             is_over: AtomicBool::new(false),
@@ -85,7 +88,7 @@ impl Tabs {
             return Ok(at);
         }
         proposal::interrupted(folder);
-        let session = Arc::new(Session::new(folder, self.news.clone())?);
+        let session = Arc::new(Session::new(folder, self.news.clone(), self.has_terminal)?);
         let at = {
             let mut open = lock(&self.open);
             // Looked at while `open` is held, so `leave` sees each one that got this far.
@@ -176,6 +179,7 @@ impl Tabs {
             "tabs": tabs.collect::<Vec<_>>(),
             "wanted": { "at": open.wanted.0, "times": open.wanted.1 },
             "panel": *lock(&self.panel),
+            "has_terminal": self.has_terminal,
         })
     }
 

@@ -33,6 +33,8 @@ process-wrap = { version = "11.1", default-features = false, features = ["std", 
 # The protocol that agents speak. It releases often, so the version is exact and only
 # `crates/cli/src/mcp.rs` uses it.
 rmcp = { version = "=3.17.0", default-features = false, features = ["server", "transport-io"] }
+# Starts a shell as if in a terminal, for the board. Linux and macOS only.
+pty-process = "0.5.4"
 # Read Python code without starting it. Their makers may change them at any time, so the
 # version is exact and only `crates/engine/src/guess/tree.rs` uses them.
 ruff_python_ast = "=0.0.25"

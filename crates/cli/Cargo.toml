@@ -24,6 +24,13 @@ tempfile.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 toml_edit.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+nix = { workspace = true, features = ["process"] }
+pty-process.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Security", "Win32_System_Console"] }
+
 [dev-dependencies]
 duckdb.workspace = true
 rusqlite.workspace = true
