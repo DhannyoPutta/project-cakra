@@ -1439,6 +1439,61 @@ fn a_closed_project_opens_again_from_the_list() {
     );
 }
 
+/// A project from a stranger stays in the list. Its file can lead anywhere, and the list is
+/// only for looking.
+#[cfg(unix)]
+#[test]
+fn the_list_reads_nothing_outside_of_a_project() {
+    let demo = small();
+    let board = Board::start(&demo, false);
+    let secret = demo.home.path().join("secret.toml");
+    std::fs::write(&secret, "[project]\nname = \"outside\"\n").expect("write");
+    let start = |name: &str| {
+        let folder = beside(&demo, name, ONE, &[("a.sql", "SELECT 1 AS n")]);
+        let path = folder.to_str().expect("text");
+        cakrawala(&demo, &["board", "--no-open", path], "", false);
+        let at = board.tabs()["wanted"]["at"].clone();
+        board.post("/api/close", &json!({ "at": at }));
+        let file = folder.join("cakrawala.toml");
+        std::fs::remove_file(&file).expect("remove");
+        file
+    };
+    std::os::unix::fs::symlink(&secret, start("led_away")).expect("link");
+    let pipe = start("piped");
+    nix::unistd::mkfifo(&pipe, nix::sys::stat::Mode::S_IRWXU).expect("a pipe");
+    let long = format!("[project]\nname = \"long\"\n#{}", "x".repeat(20_000_000));
+    std::fs::write(start("stretched"), long).expect("write");
+    let known = board.get("/api/known").json();
+    let known = known.as_array().expect("a list").iter();
+    let names: Vec<_> = known.map(|known| known["name"].clone()).collect();
+    assert_eq!(names, ["stretched", "piped", "led_away"]);
+}
+
+/// The same folder can be written in many ways.
+#[test]
+fn a_project_is_in_the_list_only_once() {
+    let demo = small();
+    let other = beside(&demo, "other", ONE, &[("a.sql", "SELECT 2 AS n")]);
+    let around = beside(&demo, "third", ONE, &[("a.sql", "SELECT 3 AS n")]).join("../other");
+    // As the board wrote it down before it noticed.
+    let folders = json!({ "folders": [around, other] });
+    std::fs::write(demo.home.path().join("boards.json"), folders.to_string()).expect("write");
+    let board = Board::start(&demo, false);
+    let known = || {
+        let known = board.get("/api/known").json();
+        known.as_array().expect("a list").len()
+    };
+    assert_eq!(known(), 1);
+    for folder in [&other, &around] {
+        let path = folder.to_str().expect("text");
+        let ended = cakrawala(&demo, &["board", "--no-open", path], "", false);
+        assert_eq!(ended.code, Some(0), "{}", ended.errors);
+        assert_eq!(known(), 0);
+    }
+    board.post("/api/close", &json!({ "at": 2 }));
+    assert_eq!(known(), 1);
+}
+
 /// Who presses Run and closes the tab at once has not seen the question yet.
 #[test]
 fn a_question_waits_until_its_tab_is_open_again() {

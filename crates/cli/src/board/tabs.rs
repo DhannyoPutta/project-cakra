@@ -1,7 +1,7 @@
 //! The projects that are open. Each is a tab of the page and has a session of its own. The
 //! page names a project only by a number that it got from here.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -49,6 +49,8 @@ struct Open {
 struct Tab {
     at: u32,
     session: Arc<Session>,
+    /// Its folder without `..` and links, to compare it.
+    real: PathBuf,
     /// A closed one stays until its run is over.
     is_shown: bool,
 }
@@ -96,13 +98,14 @@ impl Tabs {
             open.tabs.push(Tab {
                 at,
                 session: Arc::clone(&session),
+                real: real.clone(),
                 is_shown: true,
             });
             at
         };
         // Without that, only the list behind the + lacks it.
         if let Ok(home) = ask::home() {
-            let _ = known::remember(&home, &session.folder);
+            let _ = known::remember(&home, &session.folder, &real);
         }
         thread::spawn(move || follow::follow(&session));
         self.news.send_replace(());
@@ -112,11 +115,7 @@ impl Tabs {
     /// The number of a project that is here already. Shows it again if it was closed.
     fn go_to(&self, real: &Path) -> Option<u32> {
         let mut open = lock(&self.open);
-        let is_it = |tab: &&mut Tab| {
-            let folder = tab.session.folder.canonicalize();
-            folder.is_ok_and(|folder| folder == real)
-        };
-        let tab = open.tabs.iter_mut().find(is_it)?;
+        let tab = open.tabs.iter_mut().find(|tab| tab.real == real)?;
         tab.is_shown = true;
         tab.session.open_again();
         let at = tab.at;
@@ -186,11 +185,11 @@ impl Tabs {
         let home = ask::home().map_err(trouble)?;
         let known = known::all(&home).map_err(trouble)?;
         let open = lock(&self.open);
-        let is_open = |folder: &Path| {
+        let is_open = |real: &Path| {
             let mut tabs = open.tabs.iter().filter(|tab| tab.is_shown);
-            tabs.any(|tab| tab.session.folder == folder)
+            tabs.any(|tab| tab.real == real)
         };
-        let others = known.iter().filter(|known| !is_open(&known.folder));
+        let others = known.iter().filter(|known| !is_open(&known.real));
         let others = others.map(|known| {
             json!({
                 "id": known.id,

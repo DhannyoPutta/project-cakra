@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use cakrawala_engine::approval::visible;
 use cakrawala_engine::command::is_valid_name;
 use serde::{Deserialize, Serialize};
+use tempfile::NamedTempFile;
 use toml_edit::{DocumentMut, Item};
 
 pub use cakrawala_engine::history::LAYOUT as FOLDER;
@@ -219,14 +220,26 @@ pub fn write(project: &Path, changes: &BTreeMap<String, Option<Place>>) -> Resul
 
 /// Nobody ever sees half of the text.
 pub fn replace(folder: &Path, path: &Path, text: &str) -> io::Result<()> {
-    let mut draft = tempfile::Builder::new();
     #[cfg(unix)]
-    {
+    let draft = {
         use std::os::unix::fs::PermissionsExt;
         // The system takes away what the user wants no one else to do.
-        draft.permissions(fs::Permissions::from_mode(0o666));
-    }
-    let mut draft = draft.tempfile_in(folder)?;
+        let all = fs::Permissions::from_mode(0o666);
+        tempfile::Builder::new()
+            .permissions(all)
+            .tempfile_in(folder)?
+    };
+    #[cfg(not(unix))]
+    let draft = NamedTempFile::new_in(folder)?;
+    put(draft, path, text)
+}
+
+/// The same, but no other user of the computer can read it.
+pub fn replace_privately(folder: &Path, path: &Path, text: &str) -> io::Result<()> {
+    put(NamedTempFile::new_in(folder)?, path, text)
+}
+
+fn put(mut draft: NamedTempFile, path: &Path, text: &str) -> io::Result<()> {
     draft.write_all(text.as_bytes())?;
     draft.persist(path)?;
     Ok(())

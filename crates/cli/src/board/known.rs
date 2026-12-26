@@ -1,14 +1,15 @@
 //! The projects that the user opened on the board before, for the list behind the +. It is
 //! kept in the user's own folder, in `boards.json`, where no project can change it.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use cakrawala_engine::project;
 use serde::{Deserialize, Serialize};
-use toml_edit::DocumentMut;
 
-use super::places::replace;
+use super::places::replace_privately;
 
 const FILE: &str = "boards.json";
 
@@ -26,6 +27,8 @@ pub struct Known {
     pub id: String,
     pub name: String,
     pub folder: PathBuf,
+    /// The same without `..` and links, to compare it.
+    pub real: PathBuf,
 }
 
 fn read(home: &Path) -> Result<Saved, String> {
@@ -38,13 +41,16 @@ fn read(home: &Path) -> Result<Saved, String> {
     }
 }
 
-/// Those that are still there.
+/// Those that are still there, each only once.
 pub fn all(home: &Path) -> Result<Vec<Known>, String> {
+    let mut before = HashSet::new();
     let known = read(home)?.folders.into_iter().filter_map(|folder| {
-        let text = fs::read_to_string(folder.join("cakrawala.toml")).ok()?;
-        let named = text.parse::<DocumentMut>().ok();
-        let named =
-            named.and_then(|file| Some(file.get("project")?.get("name")?.as_str()?.to_owned()));
+        // Looks at a link itself, and not at what is behind it.
+        fs::symlink_metadata(folder.join("cakrawala.toml")).ok()?;
+        let real = folder.canonicalize().ok()?;
+        if !before.insert(real.clone()) {
+            return None;
+        }
         let own = || {
             folder
                 .file_name()
@@ -55,23 +61,26 @@ pub fn all(home: &Path) -> Result<Vec<Known>, String> {
             id: blake3::hash(folder.as_os_str().as_encoded_bytes())
                 .to_hex()
                 .to_string(),
-            name: named.unwrap_or_else(|| own().into_owned()),
+            name: project::name(&folder).unwrap_or_else(|| own().into_owned()),
             folder,
+            real,
         })
     });
     Ok(known.collect())
 }
 
-/// Puts this one first.
-pub fn remember(home: &Path, folder: &Path) -> Result<(), String> {
+/// Puts this one first. `real` is the same without `..` and links.
+pub fn remember(home: &Path, folder: &Path, real: &Path) -> Result<(), String> {
     // What cannot be read is only a list, and starts again.
     let mut saved = read(home).unwrap_or_default();
-    saved.folders.retain(|known| known != folder);
+    let is_it =
+        |known: &PathBuf| known == folder || known.canonicalize().is_ok_and(|known| known == real);
+    saved.folders.retain(|known| !is_it(known));
     saved.folders.insert(0, folder.to_owned());
     saved.folders.truncate(MOST);
     let text = serde_json::to_string(&saved).map_err(|error| error.to_string())?;
     fs::create_dir_all(home)
-        .and_then(|()| replace(home, &home.join(FILE), &text))
+        .and_then(|()| replace_privately(home, &home.join(FILE), &text))
         .map_err(|error| error.to_string())
 }
 
@@ -95,7 +104,13 @@ mod tests {
         let b = project(place.path(), "b", "[project");
         let c = project(place.path(), "c", "");
         for folder in [&a, &b, &c, &a] {
-            remember(&home, folder).expect("remember");
+            remember(&home, folder, folder).expect("remember");
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let found = fs::metadata(home.join(FILE)).expect("there");
+            assert_eq!(found.permissions().mode() & 0o777, 0o600);
         }
         fs::remove_dir_all(&c).expect("remove");
         let known = all(&home).expect("a list");
@@ -106,7 +121,7 @@ mod tests {
 
         fs::write(home.join(FILE), "?").expect("write");
         assert!(all(&home).is_err());
-        remember(&home, &b).expect("it starts again");
+        remember(&home, &b, &b).expect("it starts again");
         assert_eq!(all(&home).expect("a list").len(), 1);
     }
 
@@ -114,7 +129,8 @@ mod tests {
     fn the_list_does_not_grow_for_ever() {
         let home = tempfile::tempdir().expect("folder");
         for number in 0..MOST + 5 {
-            remember(home.path(), &home.path().join(number.to_string())).expect("remember");
+            let folder = home.path().join(number.to_string());
+            remember(home.path(), &folder, &folder).expect("remember");
         }
         assert_eq!(read(home.path()).expect("a list").folders.len(), MOST);
     }
