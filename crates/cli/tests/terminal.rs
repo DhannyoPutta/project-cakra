@@ -271,6 +271,67 @@ fn what_runs_in_the_background_ends_with_the_shell() {
     assert_eq!(size(), before);
 }
 
+/// Such as a program that has to finish what it is writing.
+#[test]
+fn what_runs_in_the_background_may_tidy_up_when_the_shell_ends() {
+    let demo = small();
+    let folder = demo.folder.path();
+    let board = Board::start_with_terminal(&demo);
+    open(&board, 1);
+    let line = if cfg!(windows) {
+        let script = r#"
+Add-Type @"
+using System; using System.IO; using System.Threading; using System.Runtime.InteropServices;
+public static class Tidy {
+    public delegate bool Told(int what);
+    [DllImport("kernel32.dll")] static extern bool SetConsoleCtrlHandler(Told told, bool add);
+    static Told told = what => { Thread.Sleep(400); File.WriteAllText("tidied", "x"); return false; };
+    public static void Listen() { SetConsoleCtrlHandler(told, true); File.WriteAllText("ready", "x"); }
+}
+"@
+[Environment]::CurrentDirectory = (Get-Location).Path
+[Tidy]::Listen()
+while ($true) { Start-Sleep -Milliseconds 50 }
+"#;
+        std::fs::write(folder.join("tidy.ps1"), script).expect("write");
+        "Start-Process powershell -NoNewWindow -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'tidy.ps1'"
+    } else {
+        let script = "trap 'sleep 0.4; echo x > tidied; exit' HUP\necho x > ready\nwhile true; do sleep 0.05; done\n";
+        std::fs::write(folder.join("tidy.sh"), script).expect("write");
+        "sh tidy.sh &"
+    };
+    enter(&board, 1, line);
+    let since = Instant::now();
+    while !folder.join("ready").exists() {
+        assert!(since.elapsed() < LONG, "it never began");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    enter(&board, 1, "exit");
+    until(&board, &of(1), "");
+    assert!(folder.join("tidied").exists());
+}
+
+#[test]
+fn ctrl_c_stops_the_program_and_not_the_shell() {
+    let demo = small();
+    let board = Board::start_with_terminal(&demo);
+    open(&board, 1);
+    let line = if cfg!(windows) {
+        "echo \"be$(echo gun)\"; ping -n 600 127.0.0.1"
+    } else {
+        "echo \"be$(echo gun)\"; sleep 600"
+    };
+    enter(&board, 1, line);
+    until(&board, &of(1), "begun");
+    std::thread::sleep(Duration::from_millis(500));
+    let keys = json!({ "text": "\u{3}" });
+    let reply = board.post(&format!("{}/keys", of(1)), &keys);
+    assert_eq!(reply.status, 200);
+    std::thread::sleep(Duration::from_millis(500));
+    enter(&board, 1, "echo \"st$(echo ill)\"");
+    until(&board, &of(1), "still");
+}
+
 /// A page that reads slowly must not stop the program, and has to see the end.
 #[test]
 fn a_flood_reaches_the_end() {

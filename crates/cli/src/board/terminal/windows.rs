@@ -5,7 +5,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, PipeReader, PipeWriter};
-use std::mem::{size_of, size_of_val, zeroed};
+use std::mem::{size_of, size_of_val};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
@@ -14,13 +14,15 @@ use std::sync::Mutex;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
+use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::System::Console::{
     COORD, ClosePseudoConsole, CreatePseudoConsole, HPCON, ResizePseudoConsole,
 };
 use windows_sys::Win32::System::JobObjects::{
-    CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-    JobObjectExtendedLimitInformation, SetInformationJobObject, TerminateJobObject,
+    CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicAccountingInformation,
+    JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
+    TerminateJobObject,
 };
 use windows_sys::Win32::System::Threading::{
     CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
@@ -33,14 +35,15 @@ use super::{Size, searched};
 use crate::board::session::lock;
 
 /// How long programs may tidy up before they are ended without asking.
-const PATIENCE: u32 = 1000;
+const PATIENCE: Duration = Duration::from_secs(1);
 
 /// A console without a window, and everything that was started in it.
 pub struct Screen {
+    /// Windows ends all programs in it when this is closed, also if the board crashes. The
+    /// first one here, because the console may wait for these programs when it is closed.
+    job: OwnedHandle,
     console: Mutex<Option<Console>>,
     shell: OwnedHandle,
-    /// Windows ends all programs in it when this is closed, also if the board crashes.
-    job: OwnedHandle,
 }
 
 struct Console(HPCON);
@@ -58,12 +61,15 @@ pub fn start(folder: &Path, size: Size) -> io::Result<(Screen, PipeReader, PipeW
     let console = console(size, &inside_in, &inside_out)?;
     // The console has its own ones now. With ours open, the output would never end.
     drop((inside_in, inside_out));
+    // If something fails from here on, this is closed before the console, which could wait for
+    // ever for someone to read it.
+    let output = output;
     let job = job()?;
     let shell = shell_in(&console, &job, folder)?;
     let screen = Screen {
+        job,
         console: Mutex::new(Some(console)),
         shell,
-        job,
     };
     Ok((screen, output, keys))
 }
@@ -92,8 +98,7 @@ fn job() -> io::Result<OwnedHandle> {
     }
     // SAFETY: it was just made, and nobody else closes it.
     let job = unsafe { OwnedHandle::from_raw_handle(job) };
-    // SAFETY: it has only numbers and pointers, for which zero is a value.
-    let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { zeroed() };
+    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     // SAFETY: the pointer and the size are those of `limits`, which has the type that belongs
     // to this question.
@@ -186,9 +191,8 @@ fn shell_in(console: &Console, job: &OwnedHandle, folder: &Path) -> io::Result<O
         )?;
     }
 
-    // SAFETY: both have only numbers and pointers, for which zero is a value.
-    let (mut about, mut started): (STARTUPINFOEXW, PROCESS_INFORMATION) =
-        unsafe { (zeroed(), zeroed()) };
+    let mut about = STARTUPINFOEXW::default();
+    let mut started = PROCESS_INFORMATION::default();
     about.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
     // With none of its own. Otherwise it would get ours, and write to the terminal of the
     // board, if that is a file or a pipe.
@@ -206,7 +210,8 @@ fn shell_in(console: &Console, job: &OwnedHandle, folder: &Path) -> io::Result<O
             EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
             environment.as_mut_ptr().cast(),
             folder.as_ptr(),
-            &raw const about.StartupInfo,
+            // All of it and not only its first part, because Windows reads the list behind that.
+            (&raw const about).cast(),
             &raw mut started,
         )
     };
@@ -301,13 +306,25 @@ impl Screen {
 
     /// Until the shell itself has ended.
     pub fn wait(&self) {
-        self.has_ended_after(INFINITE);
+        // SAFETY: the shell is ours as long as `self` is there.
+        unsafe { WaitForSingleObject(self.shell.as_raw_handle(), INFINITE) };
     }
 
-    fn has_ended_after(&self, time: u32) -> bool {
-        // SAFETY: the shell is ours as long as `self` is there.
-        let said = unsafe { WaitForSingleObject(self.shell.as_raw_handle(), time) };
-        said == WAIT_OBJECT_0
+    /// Whether anything that was started in it still runs.
+    fn is_busy(&self) -> bool {
+        let mut found = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+        // SAFETY: the job is ours as long as `self` is there. The pointer and the size are
+        // those of `found`, which has the type that belongs to this question.
+        let went_well = unsafe {
+            QueryInformationJobObject(
+                self.job.as_raw_handle(),
+                JobObjectBasicAccountingInformation,
+                (&raw mut found).cast(),
+                size_of_val(&found) as u32,
+                null_mut(),
+            )
+        };
+        went_well == 0 || found.ActiveProcesses > 0
     }
 
     /// Ends all that was started in it.
@@ -317,18 +334,25 @@ impl Screen {
         };
         // This asks all of them to end. Before Windows 11 24H2 it waits for that, so it is
         // for another thread.
-        let closing = thread::spawn(move || drop(console));
-        self.has_ended_after(PATIENCE);
+        let closing = thread::Builder::new().spawn(move || drop(console));
+        // The shell may be gone already, and what it started still has something to finish.
+        until(|| !self.is_busy());
         // SAFETY: the job is ours as long as `self` is there.
         unsafe { TerminateJobObject(self.job.as_raw_handle(), 1) };
-        until_read(closing);
+        if let Ok(closing) = closing {
+            until_read(closing);
+        }
     }
 }
 
 /// What it said before its end, but not for ever.
 pub fn until_read(read: JoinHandle<()>) {
+    until(|| read.is_finished());
+}
+
+fn until(is_so: impl Fn() -> bool) {
     let since = Instant::now();
-    while !read.is_finished() && since.elapsed() < Duration::from_millis(PATIENCE.into()) {
+    while !is_so() && since.elapsed() < PATIENCE {
         thread::sleep(Duration::from_millis(20));
     }
 }

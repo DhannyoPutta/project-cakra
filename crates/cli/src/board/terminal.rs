@@ -185,7 +185,7 @@ impl Terminal {
         let terminal = Arc::clone(self);
         thread::spawn(move || {
             shell.screen.wait();
-            // What it started in the background ends with it, as when one closes a window.
+            // What it started ends with it (D38), also programs with a window of their own.
             shell.screen.end();
             system::until_read(read);
             lock(&shell.said).is_over = true;
