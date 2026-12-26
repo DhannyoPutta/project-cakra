@@ -279,7 +279,10 @@ fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
         guard: &guard,
     };
     let mut progress = Progress::new(&project, &plan);
+    // For the board. The run is not worse if that fails.
+    let runs = store.runs();
     let report = flow::run(&context, &plan, &mut ledger, |event| progress.tell(&event));
+    drop(runs);
 
     let steps: Vec<&str> = plan.steps().collect();
     let failed = failures(&steps, &report, &heavy, store, options);

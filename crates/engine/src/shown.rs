@@ -7,6 +7,7 @@ use std::io::{self, Read};
 use std::path::Path;
 
 use crate::export;
+use crate::ledger::Ledger;
 use crate::project::{Kind, Node, Project};
 use crate::recipe::{Recipes, format_of, is_remote};
 use crate::run::{Source, recipe_of};
@@ -26,6 +27,21 @@ pub fn saved(
         return Ok(None);
     };
     store.get_as(&recipe.key(), gives)
+}
+
+/// What a step gave when it last ran to its end, as far as that is still there and the step
+/// still gives the same kinds of results. Its files can be different by now.
+pub fn earlier(
+    project: &Project,
+    store: &Store,
+    ledger: &Ledger,
+    step: &str,
+) -> io::Result<Option<Saved>> {
+    let recipe = ledger.last_recipe(step).map_err(io::Error::other)?;
+    match (recipe, project.outputs.get(step)) {
+        (Some(recipe), Some(gives)) => store.get_as(&recipe.key(), gives),
+        _ => Ok(None),
+    }
 }
 
 /// How the engine reads a saved result, if it is a table.

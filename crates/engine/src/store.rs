@@ -28,6 +28,9 @@ use crate::linked::Linked;
 use crate::moved;
 use crate::recipe::{Key, Recipe};
 
+/// Held together by everybody who runs steps of the project.
+const RUNNING: &str = "running.lock";
+
 /// The folder of ours in a project.
 pub(crate) const ROOT: &str = ".cakrawala";
 
@@ -483,6 +486,34 @@ impl Store {
     pub fn alone(&self) -> io::Result<Option<File>> {
         let file = self.lock_file("lock")?;
         held(file.try_lock()).map(|held| held.then_some(file))
+    }
+
+    /// Says that steps of the project run, until the file is dropped. `in_use` does not say
+    /// that, because whoever only looks at the project holds it too.
+    pub fn runs(&self) -> io::Result<File> {
+        let file = self.lock_file(RUNNING)?;
+        // Whoever asks holds it alone, but only for a moment.
+        file.lock_shared()?;
+        Ok(file)
+    }
+
+    /// Whether steps of the project run now, in any program. Makes nothing.
+    pub fn is_running(&self) -> bool {
+        let path = self.root.join(RUNNING);
+        let is_file = |found: fs::Metadata| found.is_file();
+        let is_there = fs::symlink_metadata(&self.root).is_ok_and(|found| found.is_dir())
+            && fs::symlink_metadata(&path).is_ok_and(is_file);
+        let Some(file) = is_there.then(|| File::open(path).ok()).flatten() else {
+            return false;
+        };
+        // Another one can ask at the same moment.
+        for _ in 0..3 {
+            if held(file.try_lock()).unwrap_or(true) {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        true
     }
 
     /// Held while a result moves into place, because steps that run at the same
@@ -946,6 +977,25 @@ mod tests {
         let folder = tempfile::tempdir().expect("folder");
         assert_eq!(content(&Store::new(folder.path()), "a"), None);
         assert!(!folder.path().join(".cakrawala").exists());
+    }
+
+    #[test]
+    fn a_run_is_seen_while_it_goes_on() {
+        let folder = tempfile::tempdir().expect("folder");
+        let store = Store::new(folder.path());
+        assert!(!store.is_running());
+        assert!(!store.root.exists());
+        let one = store.runs().expect("lock");
+        let two = store.runs().expect("lock");
+        // As in another program.
+        let other = Store::new(folder.path());
+        assert!(other.is_running());
+        drop(one);
+        assert!(other.is_running());
+        drop(two);
+        assert!(!other.is_running());
+        let _looks = other.in_use().expect("lock");
+        assert!(!store.is_running());
     }
 
     #[cfg(unix)]
