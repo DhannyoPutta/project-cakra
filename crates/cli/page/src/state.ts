@@ -119,6 +119,12 @@ export function noResultYet({ kind }: Pick<Step, "kind">): string {
   return kind === "python" ? "No result yet. Python steps wait for your click." : "No result yet.";
 }
 
+/** The first step that can be heavier than what is known of it, and why. */
+export function openOf(steps: Step[]): { name: string; why: string } | null {
+  const open = steps.find(({ weight, unknown }) => weight !== null && unknown !== null);
+  return open ? { name: open.name, why: open.unknown!.why } : null;
+}
+
 /** What stands on top. A project with mistakes may have no name to read. */
 export function titleOf({ name, folder }: State): string {
   return name ?? folder.split(/[/\\]/).filter(Boolean).at(-1) ?? folder;

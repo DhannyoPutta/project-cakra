@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "./react.ts";
 import { BANDS, marksOf, type Mark } from "./scale.ts";
-import { HEAVIEST, large, titleOf, type Overall, type State, type Step } from "./state.ts";
+import { HEAVIEST, large, openOf, titleOf, type Overall, type State, type Step } from "./state.ts";
 import { Tag } from "./Tag.tsx";
 
 /** `children` stand at the right of the grade. */
@@ -47,6 +47,7 @@ function Grade({ overall }: { overall: Overall }) {
 
 function Words({ overall, steps }: { overall: Overall; steps: Step[] }) {
   const { heaviest, fastest, unknown } = overall;
+  const open = openOf(steps);
   const why = steps.find(({ name }) => name === unknown[0])?.unknown?.why;
   return (
     <p className="soft say">
@@ -62,9 +63,13 @@ function Words({ overall, steps }: { overall: Overall; steps: Step[] }) {
         </>
       )}
       {fastest?.more && <>{large(fastest.more)} </>}
-      {unknown.length === 0 ? (
-        "Every step is known."
-      ) : (
+      {unknown.length === 0 && open === null && "Every step is known."}
+      {unknown.length === 0 && open !== null && (
+        <>
+          <b className="code">{open.name}</b>: {open.why}
+        </>
+      )}
+      {unknown.length > 0 && (
         <>
           <span className="tone-note">Not known:</span>{" "}
           <b className="code">{unknown.join(", ")}</b>. {unknown.length === 1 && why}

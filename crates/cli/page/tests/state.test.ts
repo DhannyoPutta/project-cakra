@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { hasRoom, sizeOf } from "../src/canvas/cards.ts";
 import { kindOf } from "../src/panel/kinds.ts";
-import { firstOf, runAllWords, titleOf, noResultYet, runWords, withRun, type Standing, type State } from "../src/state.ts";
+import { firstOf, runAllWords, titleOf, noResultYet, openOf, runWords, withRun, type Standing, type State } from "../src/state.ts";
 import { cafe, cafeState } from "./cafe.ts";
 
 const find = (state: State, name: string) =>
@@ -186,4 +186,16 @@ test("kinds of columns in plain words", () => {
 test("an empty panel says that Python waits for a click", () => {
   assert.equal(noResultYet({ kind: "python" }), "No result yet. Python steps wait for your click.");
   assert.equal(noResultYet({ kind: "sql" }), "No result yet.");
+});
+
+test("a step that can be heavier than what is known of it is named", () => {
+  const steps = cafeState().steps!;
+  assert.equal(openOf(steps), null);
+  const why = "Most of the time in its last run it did nothing, and its work does not show that.";
+  const step = steps.find(({ name }) => name === "forecast")!;
+  step.unknown = { why, place: null };
+  assert.deepEqual(openOf(steps), { name: "forecast", why });
+  // Nothing at all is known of this one, and that is said elsewhere.
+  step.weight = null;
+  assert.equal(openOf(steps), null);
 });
