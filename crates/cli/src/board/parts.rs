@@ -35,7 +35,7 @@ use crate::status;
 const THEN: &str = "This is the code of an earlier run";
 
 /// Why the rows of a data node are not shown in one.
-const OTHER_DATA: &str = "this data has changed since that run, and the history keeps no data";
+const OTHER_DATA: &str = "The history keeps no data, and this data may have changed since that run";
 
 /// How many rows come at once.
 const ROWS: usize = 100;

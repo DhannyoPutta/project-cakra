@@ -28,7 +28,8 @@ type Props = {
   wires: readonly Wire[];
   /** Where each card is, on the grid. */
   places: ReadonlyMap<string, Point>;
-  onPlace: (name: string, at: Point) => void;
+  /** Without it, the cards stay where they are. */
+  onPlace?: (name: string, at: Point) => void;
   chosen: string | null;
   onChoose: (name: string) => void;
   /** Whether cards land on the lines of the grid. */
@@ -348,11 +349,11 @@ export function Canvas({
         isDrag = true;
         // From now on, nothing but the user moves the board.
         showsAll.current = false;
-        if (!takesCard) setMoving(true);
+        if (!takesCard || !latest.current.onPlace) setMoving(true);
       }
       if (point) {
         setPulled({ from: point, start, pointer });
-      } else if (takesCard) {
+      } else if (takesCard && latest.current.onPlace) {
         setHeld({ name, grip, start, pointer });
       } else {
         const by = { x: pointer.x - before.x, y: pointer.y - before.y };
@@ -367,7 +368,7 @@ export function Canvas({
         const { card, isClosed, at } = endOf(inFrame(event));
         if (card === null) editing?.onPull(point, at);
         else if (!isClosed) editing?.onConnect(point, card, at);
-      } else if (takesCard && isDrag) {
+      } else if (takesCard && isDrag && onPlace) {
         // Where the pointer is now. What was drawn last can be a moment older.
         const { x, y } = dragTo(box, name, grip, inFrame(event)).landing;
         onPlace(name, { x, y });
@@ -426,7 +427,7 @@ export function Canvas({
     const direction = ARROWS[event.key];
     const name = nameAt(event.target);
     const box = name === null ? undefined : boxes.get(name);
-    if (direction && name !== null && box) {
+    if (direction && name !== null && box && onPlace) {
       const at = step(box, direction, event.shiftKey ? FAR : 1, othersOf(name), isSnapping);
       onPlace(name, at);
       say(whereTo(name, at));
@@ -558,8 +559,8 @@ export function Canvas({
       onClick={choose}
     >
       <p id={help} className="unseen">
-        Tab goes to the next card, Enter shows it, and the arrow keys move it by one square, or
-        by five with Shift. Escape cancels a drag. On the board itself, the arrow keys move the
+        Tab goes to the next card, Enter shows it{onPlace && `, and the arrow keys move it by one square, or
+        by five with Shift. Escape cancels a drag`}. On the board itself, the arrow keys move the
         view. {editing && "Delete removes a wire that was clicked. The Setup tab of a step does it without a mouse. "}
         Plus and minus zoom, 0 is the real size, and F shows all cards.
       </p>
@@ -588,19 +589,23 @@ export function Canvas({
       />
       <div className="corner">
         {editing && <span className="left">{editing.buttons}</span>}
-        <button
-          type="button"
-          onClick={() => {
-            onTidy();
-            // Cards that go somewhere else now are shown too.
-            seeAll();
-          }}
-        >
-          {tidyWords}
-        </button>
-        <button type="button" aria-pressed={isSnapping} onClick={() => onSnap(!isSnapping)}>
-          Snap: {isSnapping ? "on" : "off"}
-        </button>
+        {onPlace && (
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                onTidy();
+                // Cards that go somewhere else now are shown too.
+                seeAll();
+              }}
+            >
+              {tidyWords}
+            </button>
+            <button type="button" aria-pressed={isSnapping} onClick={() => onSnap(!isSnapping)}>
+              Snap: {isSnapping ? "on" : "off"}
+            </button>
+          </>
+        )}
         <button type="button" aria-label="Smaller" onClick={() => zoomBy(1 / ZOOM_PER_KEY)}>−</button>
         <button type="button" onClick={() => zoomBy(null)}>100%</button>
         <button type="button" aria-label="Larger" onClick={() => zoomBy(ZOOM_PER_KEY)}>+</button>

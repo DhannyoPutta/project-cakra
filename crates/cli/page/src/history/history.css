@@ -1,0 +1,280 @@
+.past-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--fonts-calm);
+}
+
+.history {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  font-size: var(--fonts-calm);
+}
+
+.history p {
+  margin: 0;
+}
+
+.history h3 {
+  margin: 0 0 2px;
+  font-weight: var(--fonts-plain);
+}
+
+.history ul {
+  display: grid;
+  grid-template-columns: auto auto minmax(130px, 1.3fr) minmax(110px, 1fr) auto;
+  margin: 0 -14px;
+  padding: 0;
+  list-style: none;
+}
+
+/* The columns of all runs of a day are in one line. */
+.history li,
+.one-run {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+
+.history li {
+  border-bottom: var(--shapes-line) solid var(--colours-gridStrong);
+}
+
+.history li[data-shown] {
+  background: var(--colours-card);
+  box-shadow: inset 2px 0 var(--colours-main);
+}
+
+.history .one-run {
+  grid-column: 2 / -1;
+  gap: 2px 14px;
+  align-items: baseline;
+  padding: 9px 14px 9px 6px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.history .one-run:hover {
+  background: var(--colours-hover);
+}
+
+.history :is(.one-run, .star):focus-visible {
+  outline-offset: -2px;
+}
+
+.history .code,
+.one-run .soft {
+  font-size: var(--fonts-point);
+}
+
+.one-run .bad,
+.moved {
+  display: block;
+}
+
+.moved b {
+  font-weight: var(--fonts-strong);
+}
+
+.star {
+  display: grid;
+  align-content: start;
+  padding: 11px 6px 0 14px;
+  border: 0;
+  background: none;
+  color: var(--colours-soft);
+  cursor: pointer;
+}
+
+.star svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linejoin: round;
+  stroke-width: var(--shapes-lineSign);
+}
+
+.star:hover {
+  color: var(--colours-text);
+}
+
+.star[aria-pressed="true"] {
+  color: var(--colours-note);
+}
+
+.star[aria-pressed="true"] svg {
+  fill: currentColor;
+}
+
+@container (width < 560px) {
+  .history ul {
+    grid-template-columns: auto auto minmax(0, 1fr);
+  }
+
+  .one-run > :nth-child(n + 3) {
+    grid-column: 2;
+  }
+}
+
+.history .below,
+.history form,
+.pair {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+}
+
+.history form p {
+  flex-basis: 100%;
+}
+
+.history form .field {
+  width: 90px;
+  margin-left: 6px;
+}
+
+.history .link {
+  padding: 2px 0;
+  border: 0;
+  border-radius: var(--shapes-roundWell);
+  background: none;
+  color: var(--colours-medium);
+  font: inherit;
+  cursor: pointer;
+}
+
+.history .link:hover {
+  color: var(--colours-text);
+}
+
+.history form .go {
+  margin: 0;
+  padding-block: 3px;
+}
+
+/* What was changed on the left, and what it did on the right. */
+.compared {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.did,
+.came {
+  display: grid;
+  gap: 12px;
+  align-items: start;
+  min-width: 0;
+}
+
+.came {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+}
+
+@container (width < 620px) {
+  .compared {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.box {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: var(--shapes-roundPanel);
+  background: var(--colours-card);
+}
+
+.history .box h3 {
+  margin: 0;
+  font-weight: var(--fonts-strong);
+  overflow-wrap: anywhere;
+}
+
+.history .lines {
+  margin: 0;
+  padding: 8px 0;
+  overflow-x: auto;
+  border-radius: var(--shapes-roundWell);
+  background: var(--colours-well);
+  white-space: pre;
+}
+
+.lines span[data-is] {
+  display: block;
+  min-width: max-content;
+  padding: 0 12px;
+}
+
+.lines i {
+  font-style: normal;
+}
+
+.lines [data-is="gone"] {
+  background: var(--colours-lineGone);
+}
+
+.lines [data-is="new"] {
+  background: var(--colours-lineNew);
+}
+
+.lines [data-is="cut"] {
+  color: var(--colours-soft);
+}
+
+.history .few {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.history .few table {
+  width: 100%;
+}
+
+.history .few :is(th, td) {
+  position: static;
+  padding: 4px 0;
+  border: 0;
+  border-bottom: var(--shapes-line) solid var(--colours-gridStrong);
+  background: none;
+  text-align: left;
+}
+
+.history .few th {
+  color: var(--colours-soft);
+  font-weight: var(--fonts-plain);
+}
+
+.history .few :is(th, td):not(:first-child) {
+  padding-left: 18px;
+  text-align: right;
+}
+
+.pictures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: 10px;
+}
+
+.pictures figure {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+
+.pictures .picture {
+  max-height: 260px;
+}

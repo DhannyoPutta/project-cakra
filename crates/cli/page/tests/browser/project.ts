@@ -1,7 +1,7 @@
 // Small projects on the real board, started from the source of the program.
 //
-// BOARD_SMALL, BOARD_ASKING, BOARD_HEAVY, BOARD_PAGE, BOARD_EDIT, BOARD_BUILD, BOARD_TRY
-// and BOARD_VIEW can name ones that are served already, for browsers on another system.
+// BOARD_SMALL, BOARD_ASKING, BOARD_HEAVY, BOARD_PAGE, BOARD_EDIT, BOARD_BUILD, BOARD_TRY,
+// BOARD_VIEW and BOARD_PAST can name ones that are served already, for browsers on another system.
 
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -258,7 +258,30 @@ draw = [
 `,
 };
 
-const PROJECTS = { SMALL, ASKING, HEAVY, PAGE, EDIT, BUILD, TRY, VIEW };
+/** For earlier runs. What it is and what it gives try to be HTML too. */
+const PAST: Files = {
+  "cakrawala.toml": `[project]
+name = "past"
+format = 1
+
+[nodes.sales]
+data = "sales.csv"
+
+[nodes.daily]
+code = "daily.sql"
+inputs = ["sales"]
+save = true
+
+[nodes.total]
+code = "total.sql"
+inputs = ["daily"]
+`,
+  "sales.csv": "day,cups\n1,3\n2,4\n3,5\n",
+  "daily.sql": `SELECT day, cups, '${HOSTILE}' AS note FROM sales ORDER BY day\n`,
+  "total.sql": "SELECT sum(cups)::INTEGER AS cups FROM daily\n",
+};
+
+const PROJECTS = { SMALL, ASKING, HEAVY, PAGE, EDIT, BUILD, TRY, VIEW, PAST };
 
 export type Served = {
   address: string;

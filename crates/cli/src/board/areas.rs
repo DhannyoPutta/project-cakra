@@ -22,6 +22,7 @@ enum Tab {
     Why,
     Scratchpad,
     Views,
+    History,
     Terminal,
 }
 
@@ -58,9 +59,9 @@ pub struct Arrangement {
 
 impl Default for Arrangement {
     fn default() -> Self {
-        use Tab::{Code, Output, Result, Scratchpad, Setup, Terminal, Views, Why};
+        use Tab::{Code, History, Output, Result, Scratchpad, Setup, Terminal, Views, Why};
         let tabs = vec![
-            Result, Code, Setup, Output, Why, Scratchpad, Views, Terminal,
+            Result, Code, Setup, Output, Why, Scratchpad, Views, History, Terminal,
         ];
         Self {
             is_hidden: false,

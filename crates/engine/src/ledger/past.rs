@@ -157,6 +157,12 @@ impl Ledger {
         found.collect()
     }
 
+    pub fn count_pasts(&self) -> rusqlite::Result<usize> {
+        let count = self.db()?;
+        let count = count.query_row("SELECT count(*) FROM past", [], |row| row.get::<_, i64>(0))?;
+        Ok(usize::try_from(count).unwrap_or(0))
+    }
+
     pub fn past(&self, id: i64) -> rusqlite::Result<Option<Past>> {
         let find = format!("SELECT {COLUMNS} FROM past WHERE id = ?");
         self.db()?.query_row(&find, [id], to_past).optional()

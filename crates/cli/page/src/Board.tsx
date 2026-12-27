@@ -10,15 +10,20 @@ import { Canvas, type Editing } from "./canvas/Canvas.tsx";
 import type { Point } from "./canvas/grid.ts";
 import { NewData, NewStep, When } from "./canvas/NewCard.tsx";
 import { useEffect, useMemo, useRef, useState } from "./react.ts";
-import { nextStep, orderOf, picking, onlyOfStep, type OfStep, type Seen, type Tab } from "./panel/areas.ts";
+import { nextStep, orderOf, picking, onlyOfStep, tabsWith, type OfStep, type Seen, type Tab } from "./panel/areas.ts";
 import { Areas, useArrangement, type Arranging } from "./panel/Areas.tsx";
 import { Panel, shownIn, type Open } from "./panel/Panel.tsx";
 import { isChoice } from "./panel/setup.ts";
-import { usePlaces } from "./places.ts";
+import { placesOf, usePlaces } from "./places.ts";
 import { Question } from "./Question.tsx";
+import { isThen, type Then } from "./history/history.ts";
+import { HistoryTab } from "./history/HistoryTab.tsx";
+import { ViewsThen } from "./history/Then.tsx";
+import { AskBack, Top } from "./history/Top.tsx";
+import { useHistory, type History } from "./history/useHistory.ts";
 import { RunButton } from "./RunButton.tsx";
 import { useRuns, type Runs } from "./runs.ts";
-import { follow, serverAt } from "./server.ts";
+import { follow, serverAt, type Server } from "./server.ts";
 import { cardOf, firstOf, leftOf, runWords, wiresOf, withElsewhere, withRun, type State, type Step } from "./state.ts";
 import { Scratchpad } from "./scratch/Scratchpad.tsx";
 import { useTries } from "./scratch/useTries.ts";
@@ -175,17 +180,34 @@ function Whole({ state, arranging, hasTerminal }: Omit<ProjectProps, "at">) {
   const shown = good.current;
   // Code of a step that is gone holds up nothing. It is still there if the step comes back.
   const isHere = (name: string) => good.current?.steps?.some((step) => step.name === name) ?? false;
-  const runs = useRuns(state, async () => (await edits.flush()).filter(isHere));
+  const flush = async () => (await edits.flush()).filter(isHere);
+  const runs = useRuns(state, flush);
+  const [said, say] = useToast();
+  const history = useHistory(say, flush);
+  const { then } = history;
+  const toHistory = useRef(() => {});
   return (
     <>
-      <Summary state={{ ...state, name: state.name ?? shown?.name ?? null }}>
-        {(state.steps || state.run) && <RunButton state={state} runs={runs} />}
-      </Summary>
-      {state.mistakes && <Mistakes state={state} hasCards={shown !== null} />}
+      {then ? (
+        <Top
+          then={then}
+          history={history}
+          onCompare={() => {
+            history.compare({ one: then.past.id, other: null });
+            toHistory.current();
+          }}
+        />
+      ) : (
+        <>
+          <Summary state={{ ...state, name: state.name ?? shown?.name ?? null }}>
+            {(state.steps || state.run) && <RunButton state={state} runs={runs} />}
+          </Summary>
+          {state.mistakes && <Mistakes state={state} hasCards={shown !== null} />}
+        </>
+      )}
       {shown && (
         <Flow
           state={shown}
-          steps={shown.steps!}
           runs={runs}
           edits={edits}
           looks={state.looks}
@@ -194,8 +216,11 @@ function Whole({ state, arranging, hasTerminal }: Omit<ProjectProps, "at">) {
           isOld={state.steps === null}
           arranging={arranging}
           hasTerminal={hasTerminal}
+          history={history}
+          toHistory={toHistory}
         />
       )}
+      <Toast said={said} />
     </>
   );
 }
@@ -218,7 +243,6 @@ function Mistakes({ state, hasCards }: { state: State; hasCards: boolean }) {
 
 type FlowProps = {
   state: State;
-  steps: Step[];
   runs: Runs;
   edits: Edits;
   /** How often somebody looked, also at the mistakes since then. */
@@ -229,6 +253,9 @@ type FlowProps = {
   isOld: boolean;
   arranging: Arranging;
   hasTerminal: boolean;
+  history: History;
+  /** What opens its tab. */
+  toHistory: { current: () => void };
 };
 
 /** What is open on the board. `from` is the card where a wire was pulled. */
@@ -237,18 +264,17 @@ type Menu =
   | { is: "data" }
   | { is: "when"; from: { step: string; result: string }; to: string; at: Point };
 
-function Flow({ state, steps, runs, edits, looks, tries, views, isOld, arranging, hasTerminal }: FlowProps) {
-  const byName = useMemo(() => new Map(steps.map((step) => [step.name, step])), [steps]);
-  const pictures = usePictures(steps);
-  const same = useSame();
-  const heaviest = state.overall?.heaviest?.step ?? null;
-  const cards = same.cards(
-    steps.map((step) =>
-      cardOf(step, byName, heaviest, (name, result) => pictures.get(keyOf(name, result)) ?? null),
-    ),
+function Flow({ state, looks, runs, edits, tries, views, isOld, arranging, hasTerminal, history, toHistory }: FlowProps) {
+  const { then } = history;
+  const now = useCards(state, useServer());
+  const old = useCards(then, history.server);
+  /** What the cards and the tabs of a step show. */
+  const { byName, cards, wires } = then ? old : now;
+  const placing = usePlaces(state, now.cards, now.wires);
+  const placesThen = useMemo(
+    () => then && placesOf(then, old.cards, old.wires),
+    [then, old.cards, old.wires],
   );
-  const wires = same.wires(wiresOf(state));
-  const placing = usePlaces(state, cards, wires);
   const [clicked, choose] = useState<string | null>(null);
   /** A step that is on its way: a new one, or one that gets another name. */
   const [next, setNext] = useState<{ name: string; tab: OfStep } | null>(null);
@@ -257,8 +283,8 @@ function Flow({ state, steps, runs, edits, looks, tries, views, isOld, arranging
   const changes = useChanges(edits);
   const [menu, setMenu] = useState<Menu | null>(null);
   const [said, say] = useToast();
-  const step = byName.get(chosen ?? "") ?? byName.get(firstOf(state) ?? "");
-  const isFree = !isOld && !state.is_running_elsewhere && (state.run === null || state.run.is_light);
+  const step = byName.get(chosen ?? "") ?? byName.get(firstOf(state) ?? "") ?? byName.get(firstOf(then ?? state) ?? "");
+  const isFree = !then && !isOld && !state.is_running_elsewhere && (state.run === null || state.run.is_light);
   const words = step && isFree ? runWords(state, step.name) : null;
   const runThis = words === null
     ? null
@@ -275,6 +301,10 @@ function Flow({ state, steps, runs, edits, looks, tries, views, isOld, arranging
   const pick = (tab: Tab, tabs: Tab[]) => {
     terminal.takesFocus.current = tab === "Terminal";
     setSeen((seen) => ({ ...seen, ...picking(seen, tab, tabs) }));
+  };
+  toHistory.current = () => {
+    arranging.change((now) => (now.is_hidden ? { ...now, is_hidden: false } : now));
+    pick("History", tabsWith(arranging.arrangement.areas, "History"));
   };
   const send = async (change: Change, at?: { from: string; at: Point } | null) => {
     const before = state;
@@ -352,7 +382,7 @@ function Flow({ state, steps, runs, edits, looks, tries, views, isOld, arranging
     onCloseMenu: () => setMenu(null),
   };
   const order = orderOf(seen, step?.standing.is === "failed");
-  const shown = step && { ...step, times: state.looks, timesOfCode: looks };
+  const shown = step && { ...step, times: then ? `run ${then.past.id}` : state.looks, timesOfCode: looks };
   return (
     <>
       {placing.trouble && (
@@ -365,16 +395,17 @@ function Flow({ state, steps, runs, edits, looks, tries, views, isOld, arranging
         openOf={(tabs) => (step ? shownIn(step, tabs, order).tab : tabs[0]!)}
         onMoved={(tab) => pick(tab, [tab])}
         question={
-          runs.open ? <Question open={runs.open} runs={runs} />
+          history.asked ? <AskBack back={history.asked} history={history} />
+          : runs.open ? <Question open={runs.open} runs={runs} />
           : trying.open && <Question open={trying.open} runs={trying.answering} />
         }
         cards={
-          <div className="middle" data-old={isOld || undefined}>
+          <div className="middle" data-old={(isOld && !then) || undefined}>
             <Canvas
               cards={cards}
               wires={wires}
-              places={placing.places}
-              onPlace={placing.put}
+              places={placesThen ?? placing.places}
+              onPlace={then ? undefined : placing.put}
               isSnapping={placing.isSnapping}
               onSnap={placing.snap}
               tidyWords={placing.isTidied ? "Put back" : "Tidy up"}
@@ -388,7 +419,7 @@ function Flow({ state, steps, runs, edits, looks, tries, views, isOld, arranging
                 setNext(null);
                 choose(name);
               }}
-              editing={editing}
+              editing={then ? undefined : editing}
             />
           </div>
         }
@@ -396,20 +427,23 @@ function Flow({ state, steps, runs, edits, looks, tries, views, isOld, arranging
           shown && (
             <Panel
               step={shown}
-              state={state}
+              state={then ?? state}
               runThis={runThis}
               bar={bar}
               order={order}
               pick={pick}
               terminal={terminal}
-              scratchpad={
+              scratchpad={then ? <p className="soft">The scratchpad works with the project as it is now. Click Back to now to use it.</p> :
                 <Scratchpad
                   state={{ ...state, tries }}
                   tries={trying}
                   onStep={(name) => setNext({ name, tab: "Result" })}
                 />
               }
-              views={<Views viewing={viewing} state={state} chosen={step?.name ?? null} />}
+              views={then
+                ? <ViewsThen key={then.past.id} state={then} />
+                : <Views viewing={viewing} state={state} chosen={step?.name ?? null} />}
+              history={<HistoryTab history={history} state={state} />}
               edits={edits}
               changes={{ send: sendFromPanel, is: changes.is }}
               open={open}
@@ -421,6 +455,24 @@ function Flow({ state, steps, runs, edits, looks, tries, views, isOld, arranging
     </>
   );
 }
+
+/** The cards and wires of a state, which is nothing while no earlier run shows. `server` has
+ * its pictures. */
+function useCards(state: State | Then | null, server: Server) {
+  const steps = state?.steps ?? NO_STEPS;
+  const byName = useMemo(() => new Map(steps.map((step) => [step.name, step])), [steps]);
+  const pictures = usePictures(steps, server);
+  const same = useSame();
+  const heaviest = state?.overall?.heaviest?.step ?? null;
+  const cards = steps.map((step) => {
+    const card = cardOf(step, byName, heaviest, (name, result) => pictures.get(keyOf(name, result)) ?? null);
+    // Nobody weighs what does not run any more.
+    return state && isThen(state) ? { ...card, grade: null } : card;
+  });
+  return { byName, cards: same.cards(cards), wires: same.wires(state ? wiresOf(state) : []) };
+}
+
+const NO_STEPS: Step[] = [];
 
 /** Keeps every card and wire that did not change, so that only the others are drawn again. */
 function useSame() {
@@ -441,10 +493,9 @@ function sameOf<T>(before: T[], next: T[]): T[] {
 const keyOf = (step: string, result: string) => JSON.stringify([step, result]);
 
 /** The pictures that cards show, as addresses. Each is fetched again after a new run. */
-function usePictures(steps: Step[]): ReadonlyMap<string, string> {
-  const { fetchFile } = useServer();
+function usePictures(steps: Step[], server: Server): ReadonlyMap<string, string> {
   const [addresses, setAddresses] = useState<ReadonlyMap<string, string>>(new Map());
-  const known = useRef(new Map<string, { version: string; stop: AbortController }>());
+  const known = useRef(new Map<string, { version: string; server: Server; stop: AbortController }>());
   useEffect(() => {
     const wanted = new Map<string, { step: string; result: string; version: string }>();
     for (const { name, looks, old, standing } of steps) {
@@ -471,11 +522,11 @@ function usePictures(steps: Step[]): ReadonlyMap<string, string> {
     }
     for (const [key, { step, result, version }] of wanted) {
       const before = known.current.get(key);
-      if (before?.version === version) continue;
+      if (before?.version === version && before.server === server) continue;
       before?.stop.abort();
       const stop = new AbortController();
-      known.current.set(key, { version, stop });
-      fetchFile(step, result, stop.signal).then(
+      known.current.set(key, { version, server, stop });
+      server.fetchFile(step, result, stop.signal).then(
         (file) => stop.signal.aborted || set(key, URL.createObjectURL(file)),
         () => {
           if (stop.signal.aborted) return;
@@ -485,6 +536,6 @@ function usePictures(steps: Step[]): ReadonlyMap<string, string> {
         },
       );
     }
-  }, [steps]);
+  }, [steps, server]);
   return addresses;
 }

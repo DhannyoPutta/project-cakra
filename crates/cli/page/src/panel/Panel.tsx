@@ -5,6 +5,8 @@
 import "./panel.css";
 import type { Changes, Send } from "../change.ts";
 import { Code, Saved, type Edits } from "../code/Code.tsx";
+import { isThen } from "../history/history.ts";
+import { StepThen } from "../history/Then.tsx";
 import { useLoad } from "../load.ts";
 import { memo, useId, useRef, type Pressed, type ReactNode } from "../react.ts";
 import { useServer } from "../at.ts";
@@ -23,9 +25,10 @@ const NOT_OF_DATA: Partial<Record<Tab, string>> = {
   Why: "a file with data, so it never has to run",
 };
 
-/** A step, and how often the project was looked at when it was like this. While the project has
- * mistakes, the step is the last good one, and only its code is newer. */
-export type Seen = Step & { times: number; timesOfCode: number };
+/** A step, and how often the project was looked at when it was like this, or which earlier run
+ * it is from. While the project has mistakes, the step is the last good one, and only its code
+ * is newer. */
+export type Seen = Step & { times: number | string; timesOfCode: number };
 
 /** Runs the step that is open. Nothing if there is nothing to run. */
 export type RunThis = { words: string; isOff: boolean; start: () => void } | null;
@@ -46,6 +49,7 @@ type Props = {
   /** What stands in the scratchpad. */
   scratchpad: ReactNode;
   views: ReactNode;
+  history: ReactNode;
   edits: Edits;
   changes: Changes;
   open: Open;
@@ -58,7 +62,7 @@ export function shownIn({ kind }: Step, all: Tab[], order: Tab[]): { there: Tab[
   return { there, tabs, tab: openIn(tabs, order)! };
 }
 
-export function Panel({ step, state, runThis, bar, order, pick, terminal, scratchpad, views, edits, changes, open }: Props) {
+export function Panel({ step, state, runThis, bar, order, pick, terminal, scratchpad, views, history, edits, changes, open }: Props) {
   const { there, tabs, tab } = shownIn(step, bar.tabs, order);
   const id = useId();
   const list = useRef<HTMLDivElement>(null);
@@ -79,6 +83,8 @@ export function Panel({ step, state, runThis, bar, order, pick, terminal, scratc
     if (tab === "Terminal") return <TerminalBody terminal={terminal} onLeave={() => focusOn(tabs.indexOf(tab))} />;
     if (tab === "Scratchpad") return scratchpad;
     if (tab === "Views") return views;
+    if (tab === "History") return history;
+    if (isThen(state)) return <StepThen tab={tab} step={step} state={state} />;
     return <Body tab={tab} step={step} state={state} runThis={runThis} edits={edits} send={changes.send} open={open} />;
   };
   return (
@@ -108,13 +114,13 @@ export function Panel({ step, state, runThis, bar, order, pick, terminal, scratc
           </div>
         )}
         <span className="end">
-          {(isFirst || bar.tabs.includes("Result")) && <About step={step} />}
-          {tab === "Code" && there.length > 0 && !bar.isHidden && (
+          {!isThen(state) && (isFirst || bar.tabs.includes("Result")) && <About step={step} />}
+          {tab === "Code" && !isThen(state) && there.length > 0 && !bar.isHidden && (
             <p className="about soft" role="status">
               <Saved edits={edits} step={step.name} />
             </p>
           )}
-          {tab === "Setup" && !bar.isHidden && (
+          {tab === "Setup" && !isThen(state) && !bar.isHidden && (
             <p className="about soft" role="status">
               {{ saved: "Saved", saving: "Saving…", refused: "" }[changes.is]}
             </p>

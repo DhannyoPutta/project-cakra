@@ -45,6 +45,9 @@ export const theme = {
     lineNumber: "#6a6a6a",
     // A line that only one of two versions has.
     differs: "#e0b93f22",
+    // Two versions below each other: what is only in the older one, and only in the newer one.
+    lineGone: "#3a2020",
+    lineNew: "#1d3324",
     // Behind pages that a step made, which mostly expect white.
     paper: "#ffffff",
     // What a chart draws. Apart from each other for every kind of eye, on a card.
@@ -139,6 +142,8 @@ export const theme = {
     toBottom: "m3 2.5h10q1.5 0 1.5 1.5v8q0 1.5-1.5 1.5h-10q-1.5 0-1.5-1.5v-8q0-1.5 1.5-1.5zm-1.5 7h13",
     close: "m4.5 4.5l7 7m0-7l-7 7",
     add: "m8 3v10m-5-5h10",
+    // For what is kept for good.
+    star: "m8 1.8l1.9 3.9l4.3 .6l-3.1 3l.7 4.3l-3.8 -2l-3.8 2l.7 -4.3l-3.1 -3l4.3 -.6z",
     hide: "m3.5 6l4.5 4.5l4.5-4.5",
     show: "m3.5 10l4.5-4.5l4.5 4.5",
   },

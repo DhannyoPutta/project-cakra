@@ -2,6 +2,7 @@
 
 import { useFile, useLoad } from "../load.ts";
 import { useServer } from "../at.ts";
+import { isThen, whyNothingThen } from "../history/history.ts";
 import { ageOf, large, noResultYet, SOON, waitsForRun, type Result, type State, type Step } from "../state.ts";
 import { Note, sentence, versionOf, type RunThis, type Seen } from "./Panel.tsx";
 import { Table } from "./Table.tsx";
@@ -16,6 +17,15 @@ export function Results({ step, state, runThis }: { step: Seen; state: State; ru
     return <>{mistake}<All step={step} results={there} /></>;
   }
   const old = step.results.filter(({ is_old }) => is_old);
+  // An earlier run is over, so nothing comes any more.
+  if (isThen(state)) {
+    return (
+      <>
+        <Note>{whyNothingThen(step)}</Note>
+        {old.length > 0 && <div className="old"><All step={step} results={old} /></div>}
+      </>
+    );
+  }
   const { is } = step.standing;
   const age = ageOf(step);
   // What goes on now matters more than how old the result is.

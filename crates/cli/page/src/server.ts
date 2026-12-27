@@ -83,13 +83,18 @@ type About = Record<string, string | number>;
 export type Server = {
   /** Asks for something to be done. */
   post<T>(path: string, body: object): Promise<T>;
+  /** Asks for something about the project. */
+  get<T>(path: string, about?: About, signal?: AbortSignal): Promise<T>;
+  /** The same for the project as it was in an earlier run. Only the results and the code of
+   * its steps can be asked for there. */
+  asOf(run: number): Server;
   read<T>(step: string, part: Part, about: About, signal: AbortSignal): Promise<T>;
   saveCode(step: string, code: NewCode): Promise<Written>;
   change(change: Change, place: CardPlace | null): Promise<void>;
   /** The files of the project that can be data. */
   dataFiles(): Promise<string[]>;
-  /** A result as a file that the page can show. */
-  fetchFile(step: string, result: string, signal: AbortSignal): Promise<Blob>;
+  /** A result as a file that the page can show. It needs no name if there is only one. */
+  fetchFile(step: string, result: string | null, signal: AbortSignal): Promise<Blob>;
   /** An address that shows a page once, in a frame without any rights. */
   openPage(step: string, result: string, signal: AbortSignal): Promise<string>;
   /** Some rows of the table that a try gave last. */
@@ -102,17 +107,22 @@ export type Server = {
   hearShell(from: Spot | null, hear: (said: Said) => Promise<void>, signal: AbortSignal): Promise<void>;
 };
 
-/** What can be asked about the project of one tab. */
-export function serverAt(at: number): Server {
+const queryOf = (about: About) => {
+  const query = new URLSearchParams(Object.entries(about).map(([k, v]) => [k, String(v)]));
+  return query.size === 0 ? "" : `?${query}`;
+};
+
+/** What can be asked about the project of one tab. `past` is the number of an earlier run. */
+export function serverAt(at: number, past?: number): Server {
   const start = `/api/at/${at}`;
-  const pathOf = (step: string, part: string, about: About) => {
-    const query = new URLSearchParams(Object.entries(about).map(([k, v]) => [k, String(v)]));
-    return `${start}/steps/${encodeURIComponent(step)}/${part}?${query}`;
-  };
-  const fileOf = (step: string, result: string, signal: AbortSignal) =>
-    ask(pathOf(step, "file", { result }), { signal });
+  const pathOf = (step: string, part: string, about: About) =>
+    `${start}/steps/${encodeURIComponent(step)}/${part}${queryOf(past === undefined ? about : { ...about, past })}`;
+  const fileOf = (step: string, result: string | null, signal: AbortSignal) =>
+    ask(pathOf(step, "file", result === null ? {} : { result }), { signal });
   return {
     post: (path, body) => post(start + path, body),
+    get: async (path, about = {}, signal) => (await ask(start + path + queryOf(about), { signal })).json(),
+    asOf: (run) => serverAt(at, run),
     read: async (step, part, about, signal) => (await ask(pathOf(step, part, about), { signal })).json(),
     saveCode: (step, code) => post(`${start}/steps/${encodeURIComponent(step)}/code`, code),
     change: async (change, place) => void (await post(`${start}/change`, { change, place })),

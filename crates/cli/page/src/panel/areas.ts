@@ -3,7 +3,7 @@
 
 const OF_STEP = ["Result", "Code", "Setup", "Output", "Why"] as const;
 /** These belong to the project and not to the step. */
-const OF_PROJECT = ["Scratchpad", "Views", "Terminal"] as const;
+const OF_PROJECT = ["Scratchpad", "Views", "History", "Terminal"] as const;
 /** Always in this order, wherever they stand. */
 export const TABS = [...OF_STEP, ...OF_PROJECT] as const;
 export type Tab = (typeof TABS)[number];
@@ -39,6 +39,12 @@ export const usual = (): Part => ({
 /** All tabs of a part. */
 export const tabsOf = (part: Part): Tab[] =>
   part.is === "split" ? part.parts.flatMap(tabsOf) : part.is === "tabs" ? part.tabs : [];
+
+/** Those that stand in one row with it. */
+export const tabsWith = (part: Part, tab: Tab): Tab[] =>
+  part.is === "split"
+    ? part.parts.map((one) => tabsWith(one, tab)).find((tabs) => tabs.length > 0) ?? []
+    : tabsOf(part).includes(tab) ? tabsOf(part) : [];
 
 const sorted = (tabs: Tab[]) => TABS.filter((tab) => tabs.includes(tab));
 const sum = (numbers: number[]) => numbers.reduce((a, b) => a + b, 0);

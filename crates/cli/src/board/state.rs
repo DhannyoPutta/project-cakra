@@ -193,6 +193,14 @@ pub fn shape_of_past(project: &Project, steps: &[PastStep], seen: &Seen) -> Valu
             Some(step) => standing_then(node, step),
             None => plainly("unknown", "", ""),
         };
+        if card["standing"]["is"] == "inside" {
+            let reads = |other: &&Node| other.inputs.iter().any(|input| input.node == node.name);
+            let readers = project.nodes.iter().filter(reads);
+            let readers: Vec<String> = readers.map(|other| visible(&other.name)).collect();
+            let readers = readers.join(", ");
+            card["standing"]["more"] = format!("runs inside {readers}").into();
+            card["standing"]["brief"] = format!("inside {readers}").into();
+        }
         if step.is_some_and(|step| step.how == How::Earlier) {
             card["old"] = "changed".into();
         }

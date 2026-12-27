@@ -90,6 +90,7 @@ fn the_list_says_what_changed_and_how_the_values_moved() {
         second["values"],
         json!([{ "name": "total", "before": "12", "now": "120" }]),
     );
+    assert_eq!(list["count"], 2);
     assert_eq!(list["room"]["limit"], "5 GB");
     assert_eq!(list["room"]["is_over"], false);
 
@@ -136,7 +137,7 @@ fn an_earlier_run_is_shown_as_it_was() {
     let reply = board.get("/api/at/1/steps/sales/rows?past=1");
     assert_eq!(reply.status, 404);
     assert!(
-        reply.text().contains("this data has changed"),
+        reply.text().contains("this data may have changed"),
         "{}",
         reply.text()
     );

@@ -95,7 +95,7 @@ export type Run = {
 };
 
 /** A part of the first question. `is` says which colour it has. */
-export type Piece = { text: string; is: "plain" | "command" | "option" | "notice" | "soft" };
+export type Piece = { text: string; is: "plain" | "command" | "option" | "notice" | "soft" | "name" };
 
 /** What the project asks before its first run (`crates/cli/src/board/question.rs`). */
 export type FirstQuestion = {

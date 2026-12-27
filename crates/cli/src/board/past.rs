@@ -124,6 +124,7 @@ pub fn list(session: &Session, before: Option<i64>) -> Result<Value, No> {
     Ok(json!({
         "runs": rows.collect::<Vec<_>>(),
         "has_more": found.has_more,
+        "count": ledger.count_pasts().map_err(unreadable)?,
         "is_whole": is_whole,
         "room": room(&store, &ledger),
     }))

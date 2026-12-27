@@ -36,10 +36,16 @@ const changed = (saved: Saved, changes: Changes): Saved => {
 
 const textOf = (saved: Saved) => JSON.stringify([...saved].sort(([a], [b]) => (a < b ? -1 : 1)));
 
+const savedIn = ({ places }: State): Saved => new Map(Object.entries(places));
+
+/** Where the cards are that nobody can move. */
+export const placesOf = (state: State, cards: Card[], wires: Wire[]): ReadonlyMap<string, Point> =>
+  layoutOf(cards, wires, tidy(cards, wires), savedIn(state)).places;
+
 export function usePlaces(state: State, cards: Card[], wires: Wire[]): Placing {
   const { post } = useServer();
   // The state is new with every message, and mostly says the same about this.
-  const text = textOf(new Map(Object.entries(state.places)));
+  const text = textOf(savedIn(state));
   const theirs = useMemo<Saved>(() => new Map(JSON.parse(text)), [text]);
   /** What is not known to be saved yet. */
   const [mine, setMine] = useState<Saved | null>(null);

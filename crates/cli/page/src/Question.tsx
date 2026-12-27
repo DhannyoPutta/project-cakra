@@ -10,7 +10,8 @@ const isOnNothing = () =>
 
 type Answering = Pick<Runs, "allow" | "answer" | "close" | "isSending">;
 
-export function Question({ open, runs }: { open: Open; runs: Answering }) {
+/** Takes the focus while a question is there, and gives it back. */
+export function useAsking() {
   const place = useRef<HTMLElement>(null);
   useEffect(() => {
     // If the focus was in the panel, that is gone by now, and the focus is on nothing.
@@ -27,6 +28,11 @@ export function Question({ open, runs }: { open: Open; runs: Answering }) {
       if (next instanceof HTMLElement) next.focus();
     };
   }, []);
+  return place;
+}
+
+export function Question({ open, runs }: { open: Open; runs: Answering }) {
+  const place = useAsking();
   const onKeyDown = (event: Pressed) => {
     if (event.key === "Escape") runs.close();
   };
