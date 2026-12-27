@@ -11,8 +11,8 @@ import { differing, Edit, type Standing } from "./edits.ts";
 
 export type Edits = ReturnType<typeof useEdits>;
 
-/** What was typed in each step of a project. It stays while the panel shows something else. */
-export function useEdits(server: Server) {
+/** What was typed about each step of a project. It stays while the panel shows something else. */
+export function useEdits(server: Server, what: "code" | "story") {
   const all = useRef(new Map<string, Edit>());
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
@@ -26,11 +26,12 @@ export function useEdits(server: Server) {
   }, []);
   return useMemo(
     () => ({
+      what,
       of(step: string): Edit {
         let edit = all.current.get(step);
         if (!edit) {
           edit = new Edit({
-            save: (code) => server.saveCode(step, code),
+            save: (text) => (what === "code" ? server.saveCode(step, text) : server.saveStory(step, text)),
             isAnswer: (error) => error instanceof Refusal,
           });
           all.current.set(step, edit);
@@ -49,6 +50,16 @@ export function useEdits(server: Server) {
     }),
     [server],
   );
+}
+
+/** Saves everything that the steps have, which `isOne` are. Gives why that is not possible, or
+ * nothing. */
+export async function saveAll(all: Edits[], isOne: (step: string) => boolean): Promise<string | null> {
+  const open = await Promise.all(all.map(async (edits) => ({ what: edits.what, steps: (await edits.flush()).filter(isOne) })));
+  const first = open.find(({ steps }) => steps.length > 0);
+  if (!first) return null;
+  const { what, steps } = first;
+  return `The ${what} of ${steps.join(", ")} is not saved yet. Its ${what === "code" ? "Code" : "Story"} tab says why.`;
 }
 
 /** Follows what happens to the code of a step. */
@@ -103,7 +114,7 @@ export function Code({ step, edits, version }: Props) {
   );
 }
 
-function Trouble({ standing }: { standing: Standing }) {
+export function Trouble({ standing }: { standing: Standing }) {
   const why = standing.is === "trouble" || standing.is === "changed" ? standing.why : null;
   if (!why) return null;
   return (
@@ -114,7 +125,7 @@ function Trouble({ standing }: { standing: Standing }) {
 }
 
 /** After the user chose a version. */
-function Kept({ edit }: { edit: Edit }) {
+export function Kept({ edit }: { edit: Edit }) {
   if (!edit.kept) return null;
   return (
     <p className="kept">
@@ -150,7 +161,7 @@ function Write({ edit, file }: { edit: Edit; file: string }) {
 }
 
 /** The file was changed in two places. */
-function Choice({ edit, file, theirs }: { edit: Edit; file: string; theirs: string }) {
+export function Choice({ edit, file, theirs }: { edit: Edit; file: string; theirs: string }) {
   const mine = edit.text;
   const [onlyMine, onlyTheirs] = useMemo(() => differing(mine, theirs), [mine, theirs]);
   const version = (title: string, text: string, marked: ReadonlySet<number>, button: ReactNode) => (

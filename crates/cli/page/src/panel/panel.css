@@ -141,6 +141,8 @@
 .step h2 {
   max-width: 100%;
   margin: 0;
+  /* In a narrow area it stands above the tabs. */
+  padding-block: 6px;
   overflow: hidden;
   font-size: var(--fonts-title);
   font-weight: var(--fonts-strong);

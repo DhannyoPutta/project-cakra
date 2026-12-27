@@ -6,11 +6,12 @@ import "./panel.css";
 import type { Changes, Send } from "../change.ts";
 import { Code, Saved, type Edits } from "../code/Code.tsx";
 import { isThen } from "../history/history.ts";
-import { StepThen } from "../history/Then.tsx";
+import { StepThen, StoryThen } from "../history/Then.tsx";
 import { useLoad } from "../load.ts";
 import { memo, useId, useRef, type Pressed, type ReactNode } from "../react.ts";
 import { useServer } from "../at.ts";
 import { count, gradeOf, type State, type Step } from "../state.ts";
+import { Story } from "../story/Story.tsx";
 import { Tag } from "../Tag.tsx";
 import { TerminalBody, type Terminal } from "../terminal/Terminal.tsx";
 import { isOfProject, openIn, type OfStep, type Tab } from "./areas.ts";
@@ -52,6 +53,9 @@ type Props = {
   history: ReactNode;
   proposals: ReactNode;
   edits: Edits;
+  /** What somebody types as stories, and how they begin. */
+  telling: Edits;
+  stories: State["stories"];
   changes: Changes;
   open: Open;
 };
@@ -63,7 +67,7 @@ export function shownIn({ kind }: Step, all: Tab[], order: Tab[]): { there: Tab[
   return { there, tabs, tab: openIn(tabs, order)! };
 }
 
-export function Panel({ step, state, runThis, bar, order, pick, terminal, scratchpad, views, history, proposals, edits, changes, open }: Props) {
+export function Panel({ step, state, runThis, bar, order, pick, terminal, scratchpad, views, history, proposals, edits, telling, stories, changes, open }: Props) {
   const { there, tabs, tab } = shownIn(step, bar.tabs, order);
   const id = useId();
   const list = useRef<HTMLDivElement>(null);
@@ -86,6 +90,11 @@ export function Panel({ step, state, runThis, bar, order, pick, terminal, scratc
     if (tab === "Views") return views;
     if (tab === "History") return history;
     if (tab === "Proposals") return proposals;
+    if (tab === "Story") {
+      return isThen(state)
+        ? <StoryThen step={step.name} state={state} />
+        : <Story key={step.name} step={step.name} state={state} edits={telling} version={stories[step.name]?.version ?? ""} />;
+    }
     if (isThen(state)) return <StepThen tab={tab} step={step} state={state} />;
     return <Body tab={tab} step={step} state={state} runThis={runThis} edits={edits} send={changes.send} open={open} />;
   };
@@ -117,9 +126,9 @@ export function Panel({ step, state, runThis, bar, order, pick, terminal, scratc
         )}
         <span className="end">
           {!isThen(state) && (isFirst || bar.tabs.includes("Result")) && <About step={step} />}
-          {tab === "Code" && !isThen(state) && there.length > 0 && !bar.isHidden && (
+          {(tab === "Code" || tab === "Story") && !isThen(state) && there.length > 0 && !bar.isHidden && (
             <p className="about soft" role="status">
-              <Saved edits={edits} step={step.name} />
+              <Saved edits={tab === "Code" ? edits : telling} step={step.name} />
             </p>
           )}
           {tab === "Setup" && !isThen(state) && !bar.isHidden && (
@@ -148,7 +157,7 @@ export function Panel({ step, state, runThis, bar, order, pick, terminal, scratc
   );
 }
 
-type BodyProps = { tab: OfStep; step: Seen; state: State; runThis: RunThis; edits: Edits; send: Send; open: Open };
+type BodyProps = { tab: Exclude<OfStep, "Story">; step: Seen; state: State; runThis: RunThis; edits: Edits; send: Send; open: Open };
 
 /** Not again for every size that the area has while its edge is dragged. */
 const Body = memo(function Body({ tab, step, state, runThis, edits, send, open }: BodyProps) {

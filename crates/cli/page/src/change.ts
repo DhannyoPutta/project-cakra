@@ -3,7 +3,7 @@
 
 import { useRef, useState } from "./react.ts";
 import { useServer } from "./at.ts";
-import type { Edits } from "./code/Code.tsx";
+import { saveAll, type Edits } from "./code/Code.tsx";
 import type { Place } from "./canvas/layout.ts";
 
 export type NewKind = "sql" | "python" | "program";
@@ -36,7 +36,8 @@ export type Changes = {
   is: "saved" | "saving" | "refused";
 };
 
-export function useChanges(edits: Edits): Changes {
+/** `edits` is all that somebody types about steps. */
+export function useChanges(edits: Edits[]): Changes {
   const { change } = useServer();
   const [is, setIs] = useState<Changes["is"]>("saved");
   // One after the other, so that each is about what the one before left.
@@ -48,11 +49,10 @@ export function useChanges(edits: Edits): Changes {
     const done = last.current.then(async () => {
       // What is typed belongs to the step that has the name now.
       const isGone = what.do === "rename" || what.do === "delete";
-      if (isGone && (await edits.flush()).includes(what.step)) {
-        return `The code of ${what.step} is not saved yet. Its Code tab says why.`;
-      }
+      const why = isGone ? await saveAll(edits, (step) => step === what.step) : null;
+      if (why !== null) return why;
       await change(what, place);
-      if (isGone) edits.forget(what.step);
+      if (isGone) for (const one of edits) one.forget(what.step);
       return null;
     });
     const answer = done.catch((error: unknown) => (error instanceof Error ? error.message : String(error)));

@@ -9,6 +9,7 @@ import { Note, sentence, versionOf, type Seen } from "../panel/Panel.tsx";
 import type { OfStep } from "../panel/areas.ts";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "../react.ts";
 import type { Read } from "../server.ts";
+import { Told } from "../story/Story.tsx";
 import { ViewCard, Wrong } from "../views/ViewCard.tsx";
 import { howItWent, type Then } from "./history.ts";
 
@@ -21,11 +22,13 @@ function InThen({ state, children }: { state: Then; children: ReactNode }) {
   return <Here value={useMemo(() => server.asOf(id), [server, id])}>{children}</Here>;
 }
 
-export const StepThen = ({ tab, step, state }: Props & { tab: OfStep }) => (
+type OtherTab = Exclude<OfStep, "Story">;
+
+export const StepThen = ({ tab, step, state }: Props & { tab: OtherTab }) => (
   <InThen state={state}><Body tab={tab} step={step} state={state} /></InThen>
 );
 
-function Body({ tab, step, state }: Props & { tab: OfStep }) {
+function Body({ tab, step, state }: Props & { tab: OtherTab }) {
   switch (tab) {
     case "Result":
       return <Results step={step} state={state} runThis={null} />;
@@ -113,6 +116,11 @@ function SetupThen({ step, state }: Props) {
     </div>
   );
 }
+
+/** The story as it was, with the results of that run. */
+export const StoryThen = ({ step, state }: { step: string; state: Then }) => (
+  <InThen state={state}><Told step={step} state={state} /></InThen>
+);
 
 /** The views as they were, with the results of that run. */
 export function ViewsThen({ state }: { state: Then }) {

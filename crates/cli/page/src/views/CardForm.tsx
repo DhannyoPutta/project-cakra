@@ -8,30 +8,47 @@ import { sentence } from "../panel/Panel.tsx";
 import type { Rows } from "../panel/Table.tsx";
 import { useEffect, useRef, useState, type ReactNode } from "../react.ts";
 import type { State } from "../state.ts";
-import type { Draft, Viewing } from "./useViews.ts";
 import { colourOf, HUES, ROWS, ViewCard } from "./ViewCard.tsx";
 import {
-  COLOURS, fillColumns, finished, firstColumns, isThere, saysNothing, sourceOf, sourcesFor, versionOf, WAYS,
-  type Colour, type Column, type Fits, type Layer, type Shows, type View, type Way,
+  COLOURS, fillColumns, finished, firstColumns, isThere, saysNothing, sourceOf, sourcesFor, valueOf, versionOf, WAYS,
+  type Colour, type Column, type Fits, type Layer, type Shows, type Way,
 } from "./views.ts";
 
 const WORDS: Record<Way, string> = { line: "Line", bars: "Bars", points: "Points", band: "Band" };
 
-type Props = { viewing: Viewing; view: View; draft: Draft; state: State; chosen: string | null };
+/** The card that somebody works on, and what to do with it. */
+export type Form = {
+  shows: Shows;
+  isNew: boolean;
+  isSending: boolean;
+  /** `how` gets what is there then, because the columns of a table can come later. */
+  write: (how: (shows: Shows) => Shows) => void;
+  /** Gives why it is not saved, or nothing if it is. */
+  save: () => Promise<string | null>;
+  drop: () => void;
+};
 
-export function CardForm({ viewing, view, draft, state, chosen }: Props) {
-  const { shows } = draft;
+/** A new chart begins with the step that is `chosen`. */
+type Props = { form: Form; state: State; chosen: string | null };
+
+export function CardForm({ form, state, chosen }: Props) {
+  const { shows } = form;
   const [why, setWhy] = useState<string | null>(null);
   const steps = state.steps ?? [];
-  const set = (some: Partial<Shows>) => viewing.write((shows) => ({ ...shows, ...some }));
+  const set = (some: Partial<Shows>) => form.write((shows) => ({ ...shows, ...some }));
   const setLayer = (at: number, how: (layer: Layer) => Layer) =>
-    viewing.write((shows) => ({ ...shows, draw: shows.draw.map((layer, i) => (i === at ? how(layer) : layer)) }));
+    form.write((shows) => ({ ...shows, draw: shows.draw.map((layer, i) => (i === at ? how(layer) : layer)) }));
   const tables = sourcesFor("table", steps);
   const pictures = sourcesFor("picture", steps);
   const isNothing = saysNothing(finished(shows));
   const addLayer = () => {
     const last = shows.draw.at(-1);
-    const own = tables.find((table) => table === chosen || table.startsWith(`${chosen}.`));
+    // A single number makes no line.
+    const isSingle = (table: string) => {
+      const found = valueOf(sourceOf(table, steps)!);
+      return typeof found === "object" && "value" in found;
+    };
+    const own = tables.find((table) => (table === chosen || table.startsWith(`${chosen}.`)) && !isSingle(table));
     // What a step made says more than the data that came in.
     const made = tables.find((table) => sourceOf(table, steps)?.step.kind !== "data");
     const from = last?.from ?? own ?? made ?? tables[0] ?? "";
@@ -41,11 +58,11 @@ export function CardForm({ viewing, view, draft, state, chosen }: Props) {
     <div className="views two">
       <form
         className="card-form"
-        aria-label={draft.at === null ? "New card" : "Change the card"}
+        aria-label={form.isNew ? "New card" : "Change the card"}
         onSubmit={(event) => {
           event.preventDefault();
-          if (isNothing || viewing.isSending) return;
-          void viewing.save(view).then(setWhy);
+          if (isNothing || form.isSending) return;
+          void form.save().then(setWhy);
         }}
       >
         <Row words="Title">
@@ -65,7 +82,7 @@ export function CardForm({ viewing, view, draft, state, chosen }: Props) {
               state={state}
               onChange={(how) => setLayer(at, how)}
               onColumns={(columns, isOther) =>
-                viewing.write((shows) => ({
+                form.write((shows) => ({
                   ...shows,
                   across: shows.across ?? firstColumns(columns).across,
                   draw: shows.draw.map((layer, i) => (i === at ? fillColumns(layer, columns, isOther) : layer)),
@@ -110,10 +127,10 @@ export function CardForm({ viewing, view, draft, state, chosen }: Props) {
           <textarea className="field" aria-label="Text" rows={3} value={shows.text ?? ""} onChange={(event) => set({ text: event.target.value || null })} />
         </Row>
         <Row words="">
-          <button type="submit" className="go" aria-disabled={isNothing || viewing.isSending || undefined}>
-            {draft.at === null ? "Add card" : "Save card"}
+          <button type="submit" className="go" aria-disabled={isNothing || form.isSending || undefined}>
+            {form.isNew ? "Add card" : "Save card"}
           </button>
-          <button type="button" className="link" onClick={viewing.drop}>Cancel</button>
+          <button type="button" className="link" onClick={form.drop}>Cancel</button>
           {why && <p className="tone-note small" role="alert"><Named text={sentence(why)} /></p>}
         </Row>
       </form>

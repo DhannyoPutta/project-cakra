@@ -5,13 +5,12 @@ import "./views.css";
 import { Named } from "../Named.tsx";
 import { sentence } from "../panel/Panel.tsx";
 import { useState } from "../react.ts";
-import { Sign } from "../Sign.tsx";
 import type { State } from "../state.ts";
-import { theme } from "../theme.ts";
+import { useActs } from "./Acts.tsx";
 import { CardForm } from "./CardForm.tsx";
 import type { Viewing } from "./useViews.ts";
 import { ViewCard, Wrong } from "./ViewCard.tsx";
-import { isSame, type Card, type View } from "./views.ts";
+import { showsOf, type Card, type View } from "./views.ts";
 
 type Props = {
   viewing: Viewing;
@@ -34,7 +33,17 @@ export function Views({ viewing, state, chosen }: Props) {
       </div>
     );
   }
-  if (draft) return <CardForm viewing={viewing} view={shown} draft={draft} state={state} chosen={chosen} />;
+  if (draft) {
+    const form = {
+      shows: draft.shows,
+      isNew: draft.at === null,
+      isSending: viewing.isSending,
+      write: viewing.write,
+      save: () => viewing.save(shown),
+      drop: viewing.drop,
+    };
+    return <CardForm form={form} state={state} chosen={chosen} />;
+  }
   const { mistake, cards } = shown;
   return (
     <div className="views">
@@ -71,20 +80,15 @@ export function Views({ viewing, state, chosen }: Props) {
 type OneProps = { card: Card; at: number; view: View; viewing: Viewing; state: State };
 
 function One({ card, at, view, viewing, state }: OneProps) {
-  const [asked, ask] = useState<{ is: "acts" | "delete"; about: Card } | null>(null);
-  // If somebody else changes the file, another card can stand here. The question was not about it.
-  const open = asked && isSame(asked.about, card) ? asked.is : null;
-  const setOpen = (is: "acts" | "delete" | null) => ask(is && { is, about: card });
   const { mistake, title } = card;
-  const more = (
-    <Sign
-      className="more"
-      words={`More about ${title ? `the card ${title}` : `card ${at + 1}`}`}
-      shape={theme.signs.more}
-      isOpen={open !== null}
-      onClick={() => setOpen(open === null ? "acts" : null)}
-    />
-  );
+  const { more, below } = useActs({
+    name: title ? `the card ${title}` : `card ${at + 1}`,
+    // If somebody else changes the file, another card can stand here.
+    about: JSON.stringify(showsOf(card)),
+    onChange: mistake ? undefined : () => viewing.begin(view, at),
+    onDelete: () => void viewing.deleteCard(view, at),
+    isSending: viewing.isSending,
+  });
   return (
     <section className={mistake ? "view-card wrong-card" : "view-card"} aria-label={title ?? `Card ${at + 1}`}>
       {mistake ? (
@@ -94,32 +98,7 @@ function One({ card, at, view, viewing, state }: OneProps) {
           <p className="soft">Nothing else is affected. The other cards stay.</p>
         </>
       ) : <ViewCard shows={card} state={state} acts={more} />}
-      {open === "acts" && (
-        <div className="acts small">
-          {!mistake && (
-            <button type="button" className="link" autoFocus onClick={() => viewing.begin(view, at)}>Change</button>
-          )}
-          <button type="button" className="link" onClick={() => setOpen("delete")}>Delete</button>
-        </div>
-      )}
-      {open === "delete" && (
-        <div className="acts small">
-          <span>Delete this card?</span>
-          <button
-            type="button"
-            className="plain"
-            autoFocus
-            disabled={viewing.isSending}
-            onClick={() => {
-              setOpen(null);
-              void viewing.deleteCard(view, at);
-            }}
-          >
-            Delete
-          </button>
-          <button type="button" className="link" onClick={() => setOpen(null)}>Keep it</button>
-        </div>
-      )}
+      {below}
     </section>
   );
 }

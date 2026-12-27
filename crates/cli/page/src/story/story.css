@@ -1,0 +1,152 @@
+.story .cm-content {
+  max-width: 660px;
+}
+
+.writing {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.writing[hidden] {
+  display: none;
+}
+
+.writing > p {
+  flex: none;
+  margin: 0;
+  padding: 6px 14px 0;
+}
+
+.story-form {
+  padding: 4px 14px 14px;
+}
+
+.tools {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 14px 10px;
+  border-bottom: var(--shapes-line) solid var(--colours-edge);
+}
+
+.tools > button {
+  min-width: 30px;
+  padding: 3px 10px;
+  border: var(--shapes-line) solid var(--colours-tagEdge);
+  border-radius: var(--shapes-roundButton);
+  background: var(--colours-tag);
+  color: inherit;
+  font: inherit;
+  font-size: var(--fonts-point);
+  cursor: pointer;
+}
+
+.tools > button:hover {
+  background: var(--colours-off);
+}
+
+.values {
+  max-height: 180px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.story .is-bold {
+  font-weight: var(--fonts-strong);
+}
+
+.story .is-italic {
+  font-style: italic;
+}
+
+.story :is(.is-code, .is-raw, .is-code-block, .equation) {
+  font-family: var(--fonts-code);
+  font-size: var(--fonts-point);
+}
+
+.story :is(.is-code, .value) {
+  padding: 1px 5px;
+  border-radius: var(--shapes-roundWell);
+  background: var(--colours-tag);
+}
+
+.story .value b {
+  font-weight: var(--fonts-strong);
+}
+
+.story :is(.is-raw, .is-faint, .sign-of-item) {
+  color: var(--colours-soft);
+}
+
+.story .is-code-block {
+  background: var(--colours-well);
+}
+
+.story .is-link {
+  color: var(--colours-medium);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.story .is-heading-1 {
+  padding-block: 8px 4px;
+  font-size: var(--fonts-heading);
+  font-weight: var(--fonts-strong);
+}
+
+.story .is-heading-2 {
+  padding-block: 6px 2px;
+  font-size: var(--fonts-title);
+  font-weight: var(--fonts-strong);
+}
+
+.story .is-heading-3 {
+  font-weight: var(--fonts-strong);
+}
+
+.story .is-quote {
+  color: var(--colours-soft);
+  font-style: italic;
+}
+
+.story .is-rule {
+  position: relative;
+}
+
+.story .is-rule::after {
+  content: "";
+  position: absolute;
+  inset: 50% 14px auto;
+  border-top: var(--shapes-line) solid var(--colours-edge);
+}
+
+.story .inset.block {
+  padding: 4px 14px;
+}
+
+.story .inset.block:has(.equation) {
+  padding-block: 8px;
+  text-align: center;
+}
+
+/* As wide as the text. */
+.story .inset .view-card {
+  width: 100%;
+}
+
+/* The text around it is larger. */
+.story .inset.block :is(h3, p, table) {
+  line-height: 1.45;
+}
+
+.story .inset .picture {
+  display: inline-block;
+  max-height: 420px;
+  vertical-align: bottom;
+}

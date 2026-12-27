@@ -1,0 +1,254 @@
+// The story of a step: what it looks like, writing it, what stands inside of it, and its
+// beginning on the board.
+
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { browsers, nap, type Browser } from "./browser.ts";
+import { click, still, tab, text, until } from "./hands.ts";
+import { HOSTILE, putBack, runAll, serveProject, storyOf, writeCode, writeStory, type Served } from "./project.ts";
+
+const STORY = ".story .cm-content";
+const CARD = `${STORY} .view-card`;
+const isSaved = `document.querySelector(".step [role=status]")?.textContent === "Saved"`;
+const layer = `[...document.querySelectorAll("button")].find((one) => one.textContent.startsWith("Stories:"))`;
+/** The smallest picture that there is: one point. */
+const POINT = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+for (const { name, start } of browsers) {
+  let browser: Browser;
+  let served: Served;
+  before(async () => {
+    served = await serveProject("STORY");
+    await putBack(served.address);
+    await runAll(served.address);
+    browser = await start();
+  });
+  after(async () => {
+    await browser?.close();
+    served?.close();
+  });
+
+  const open = async (step: string) => {
+    await browser.open("about:blank", 1400, 1500);
+    await browser.open(served.address, 1400, 1500);
+    await until(browser, `document.querySelector("[data-card]")`);
+    await still(browser);
+    await show(step);
+  };
+  const show = async (step: string) => {
+    await click(browser, `[data-card="${step}"]`);
+    await click(browser, tab("Story"));
+    await until(browser, `document.querySelector("${STORY}")?.ariaLabel === "Story of ${step}"`);
+  };
+  const type = async (words: string) => {
+    for (const letter of words) await browser.key(letter === "\n" ? "Enter" : letter);
+  };
+  /** The cursor to the end of the story. */
+  const goIn = async () => {
+    await browser.js(`(document.querySelector("${STORY}").focus(), 1)`);
+    for (let i = 0; i < 40; i += 1) await browser.key("ArrowDown");
+    await browser.key("End");
+  };
+  /** Firefox empties what an event of a script brings along, so it gets it in another way. */
+  const paste = (bytes: string, name: string) =>
+    browser.js(`(() => {
+      const files = new DataTransfer();
+      files.items.add(new File([${bytes}], ${JSON.stringify(name)}, { type: "image/png" }));
+      const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "clipboardData", { value: files });
+      document.querySelector("${STORY}").dispatchEvent(event);
+      return 1;
+    })()`);
+  const press = async (where: string, words: string) => {
+    const button = `[...document.querySelectorAll(${JSON.stringify(`${where} button`)})].find((one) => (one.ariaLabel ?? one.textContent) === ${JSON.stringify(words)} && !one.disabled && !one.ariaDisabled)`;
+    await until(browser, button, `${words} in ${where}`);
+    await browser.js(`(${button}.id = "pressed", ${button}.scrollIntoView({ block: "center" }), 1)`);
+    await nap(100);
+    await click(browser, "#pressed");
+    await browser.js(`(document.querySelector("#pressed")?.removeAttribute("id"), 1)`);
+  };
+  const has = async (where: string, words: string) => {
+    for (let tries = 0; ; tries += 1) {
+      const now = await text(browser, where);
+      if (now.includes(words)) return;
+      assert(tries < 200, `never ${words} in ${now}`);
+      await nap(50);
+    }
+  };
+  const inFile = async (step: string, isSo: (text: string) => boolean) => {
+    for (let tries = 0; ; tries += 1) {
+      const now = await storyOf(served.address, step);
+      if (isSo(now)) return now;
+      assert(tries < 100, now);
+      await nap(50);
+    }
+  };
+
+  test(`${name}: a story shows results, and all of its texts are only text`, async () => {
+    await open("daily");
+    // The marks of Markdown are hidden, and all else is as somebody wrote it.
+    assert.equal(await text(browser, `${STORY} .is-heading-1`), `Cups ${HOSTILE}`);
+    await has(`${STORY} .value b`, "406");
+    await until(browser, `document.querySelector("${CARD} path.a-line")`);
+    assert.equal(await text(browser, `${CARD} h3`), HOSTILE);
+    assert.equal(await text(browser, `${STORY} .equation`), "\\frac{a}{b}");
+    assert.equal(await browser.js("window.isHtml"), undefined);
+    assert.equal(await browser.js(`document.querySelector(".story from-project")`), null);
+    // Nothing is loaded from elsewhere, and nothing opens but a page.
+    assert.equal(await browser.js(`document.querySelectorAll(".story img.picture").length`), 0);
+    await has(STORY, "far away is not shown, because it is not in stories/pictures");
+    const links = `[...document.querySelectorAll(".story [data-address]")].map((link) => link.dataset.address)`;
+    assert.deepEqual(await browser.js(links), ["https://example.org/cups"]);
+    assert.equal(await browser.js(`document.querySelectorAll(".story a").length`), 0);
+  });
+
+  test(`${name}: one sees what it looks like while one writes`, async () => {
+    await open("total");
+    await has(".story .cm-placeholder", "What does this step do");
+    await goIn();
+    await type("# Sum\n\nIt is *all* of ");
+    await until(browser, `document.querySelector("${STORY} .is-heading-1")?.textContent === "Sum"`);
+    await until(browser, `document.querySelector("${STORY} .is-italic")?.textContent === "all"`);
+    await press(".tools", "Value");
+    await press(".popup", "total 406");
+    await has(`${STORY} .cm-line:last-child`, "{total}");
+    await type(" cups");
+    await has(`${STORY} .cm-line:last-child .value`, "406");
+    await until(browser, isSaved);
+    assert.equal(await inFile("total", (now) => now.includes("cups")), "# Sum\n\nIt is *all* of {total} cups");
+    // The marks come back where one works.
+    await browser.control("b");
+    await until(browser, `document.querySelector("${STORY} .is-bold")?.textContent === "**cups**"`);
+    // One Ctrl-Z for one click, also after another tab was open.
+    await click(browser, tab("Code"));
+    await until(browser, `!document.querySelector(".story")`);
+    await click(browser, tab("Story"));
+    await until(browser, `document.querySelector("${STORY} .is-bold")?.textContent === "cups"`);
+    await browser.js(`(document.querySelector("${STORY}").focus(), 1)`);
+    await browser.control("z");
+    await until(browser, `!document.querySelector("${STORY} .is-bold")`);
+    await inFile("total", (now) => now === "# Sum\n\nIt is *all* of {total} cups");
+    await until(browser, isSaved);
+  });
+
+  test(`${name}: a click and the arrow keys open the text of an equation, and a wrong card tells how`, async () => {
+    const equation = `${STORY} .equation`;
+    const raw = `[...document.querySelectorAll("${STORY} .is-raw")].map((one) => one.textContent).join("|")`;
+    await writeStory(served.address, "total", "One.\n\n$$a^2$$\n\nTwo.\n\n```card\nvalue = \"totl\"\n```\n");
+    await open("total");
+    await until(browser, `document.querySelector("${equation}")`);
+    assert.equal(await browser.js(raw), "");
+    await click(browser, equation);
+    await until(browser, `${raw} === "$$a^2$$"`);
+    // What comes of it stays below what one writes.
+    assert.equal(await text(browser, equation), "a^2");
+    await click(browser, `${STORY} .cm-line`);
+    await until(browser, `${raw} === ""`);
+    for (const key of ["ArrowDown", "ArrowDown"]) await browser.key(key);
+    await until(browser, `${raw} === "$$a^2$$"`);
+    for (const key of ["ArrowDown", "ArrowDown"]) await browser.key(key);
+    await until(browser, `${raw} === ""`);
+    for (const key of ["ArrowUp", "ArrowUp"]) await browser.key(key);
+    await until(browser, `${raw} === "$$a^2$$"`);
+    await has(CARD, "there is no step totl. Did you mean total?");
+    await click(browser, `${CARD} .soft`);
+    await until(browser, `${raw}.includes("totl")`);
+  });
+
+  test(`${name}: a chart is made, changed and deleted without its text`, async () => {
+    await writeStory(served.address, "total", "Before.\n");
+    await open("total");
+    await has(STORY, "Before.");
+    await press(".tools", "Chart");
+    await until(browser, `document.activeElement?.matches(".card-form .text")`);
+    await type("Cups");
+    await press(".card-form", "+ Line, bars, points or band");
+    await until(browser, `document.querySelector(".two .view-card path.a-line")`);
+    await press(".card-form", "Add card");
+    await until(browser, `!document.querySelector(".card-form") && document.querySelector("${CARD} path.a-line")`);
+    const card = (title: string) => `\`\`\`card\ntitle = "${title}"\nacross = "day"\ndraw = [\n  { line = "cups", from = "daily" },\n]\n\`\`\``;
+    assert.equal(await inFile("total", (now) => now.includes("Cups")), `Before.\n\n${card("Cups")}\n\n`);
+
+    await press(CARD, "More about the card Cups");
+    await press(CARD, "Change");
+    await until(browser, `document.activeElement?.matches(".card-form .text")`);
+    await browser.key("End");
+    await type(" sold");
+    await press(".card-form", "Save card");
+    await has(`${CARD} h3`, "Cups sold");
+    await inFile("total", (now) => now === `Before.\n\n${card("Cups sold")}\n\n`);
+
+    await press(CARD, "More about the card Cups sold");
+    await press(CARD, "Delete");
+    await has(CARD, "Delete this card?");
+    await press(CARD, "Delete");
+    await until(browser, `!document.querySelector("${CARD}")`);
+    assert.equal((await inFile("total", (now) => !now.includes("card"))).trim(), "Before.");
+  });
+
+  test(`${name}: a pasted picture is a file of the project`, async () => {
+    await writeStory(served.address, "total", "Look:\n");
+    await open("total");
+    await has(STORY, "Look:");
+    await goIn();
+    await paste(`Uint8Array.from(atob("${POINT}"), (letter) => letter.charCodeAt(0))`, "../../evil.html");
+    await until(browser, `document.querySelector("${STORY} img.picture")?.naturalWidth === 1`);
+    await inFile("total", (now) => now.trim() === "Look:\n\n![](pictures/total-1.png)");
+    // What is no picture is not taken.
+    await paste(`"<script>"`, "page.png");
+    await until(browser, `document.querySelector(".writing [role=alert]")`);
+    assert.equal((await storyOf(served.address, "total")).trim(), "Look:\n\n![](pictures/total-1.png)");
+  });
+
+  test(`${name}: what somebody else writes shows, and never replaces what was typed`, async () => {
+    await writeStory(served.address, "total", "One.\n");
+    await open("total");
+    await has(STORY, "One.");
+    await writeStory(served.address, "total", "Two.\n");
+    await until(browser, `document.querySelector("${STORY}").textContent === "Two."`);
+    // Deleting all of it deletes the file.
+    await goIn();
+    await browser.control("a");
+    await browser.key("Backspace");
+    await inFile("total", (now) => now === "");
+    await until(browser, `document.querySelector(".story .cm-placeholder")`);
+  });
+
+  test(`${name}: each story begins on the board, and a click opens it`, async () => {
+    await writeStory(served.address, "total", "# The sum\n\nIt is **{total}** cups.\n");
+    await open("daily");
+    assert.equal(await browser.js(`document.querySelectorAll(".note").length`), 0);
+    await browser.js(`(${layer}.click(), 1)`);
+    await until(browser, `document.querySelectorAll(".note").length === 2`);
+    assert.equal(await browser.js(`${layer}.textContent`), "Stories: on");
+    assert.equal(await text(browser, `[data-note="total"]`), "totalThe sum. It is 406 cups.");
+    assert(!(await text(browser, `[data-note="daily"]`)).includes("**"));
+    assert.equal(await browser.js(`document.querySelector(".note from-project")`), null);
+    await click(browser, tab("Result"));
+    await click(browser, `[data-note="total"]`);
+    await until(browser, `document.querySelector("${STORY}")?.ariaLabel === "Story of total"`);
+    // It stays on for as long as the page is open.
+    await browser.open(served.address, 1400, 1500);
+    await until(browser, `document.querySelectorAll(".note").length === 2`);
+    await browser.js(`(${layer}.click(), 1)`);
+    await until(browser, `document.querySelectorAll(".note").length === 0`);
+  });
+
+  test(`${name}: an earlier run has the story that it had`, async () => {
+    await writeStory(served.address, "total", "As it was.\n");
+    // Only what runs is a run.
+    await writeCode(served.address, "total", "SELECT sum(cups)::INTEGER + 1 AS cups FROM daily\n");
+    await runAll(served.address);
+    await writeStory(served.address, "total", "As it is.\n");
+    await open("total");
+    await has(STORY, "As it is.");
+    await click(browser, tab("History"));
+    await until(browser, `document.querySelector(".one-run")`);
+    await click(browser, ".history section:first-child li:nth-child(1) .one-run");
+    await until(browser, `document.querySelector(".past-line")`);
+    await show("total");
+    await until(browser, `document.querySelector("${STORY}").textContent === "As it was."`);
+    assert.equal(await browser.js(`document.querySelector(".tools")`), null);
+    assert.equal(await browser.js(`document.querySelector("${STORY}").isContentEditable`), false);
+  });
+}

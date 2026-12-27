@@ -18,6 +18,7 @@ import { detourOf, pointsOf, type Detour } from "./detour.ts";
 import {
   isInside, levelWith, nearestPlace, snap, SQUARE, step, type Box, type Direction, type Point,
 } from "./grid.ts";
+import { notesOf } from "./notes.ts";
 import { closedTo, startAt, wireAt, type Start } from "./pull.ts";
 import { moved, revealing, shiftOfMost, showingAll, showsEach, toBoard, toWindow, zoomed, type View } from "./view.ts";
 import { turned } from "./wheel.ts";
@@ -38,8 +39,19 @@ type Props = {
   /** Puts all cards in order, or takes that back. */
   tidyWords: string;
   onTidy: () => void;
+  /** Without it, there is no layer with stories. */
+  telling?: Telling;
   /** Without it, wires can only be looked at. */
   editing?: Editing;
+};
+
+/** The layer that shows how the story of each card begins. */
+export type Telling = {
+  stories: ReadonlyMap<string, string>;
+  isOn: boolean;
+  onTurn: (isOn: boolean) => void;
+  /** Somebody wants to read all of it. */
+  onOpen: (name: string) => void;
 };
 
 /** What to do when somebody pulls a wire out of a card, or takes one away. */
@@ -77,7 +89,7 @@ type Held = {
 type Pulled = { from: Start; start: Point; pointer: Point };
 
 /** What is under the pointer. */
-type Over = "card" | "point" | "wire" | null;
+type Over = "card" | "point" | "note" | "wire" | null;
 
 /** How far the pointer moves before a click becomes a drag, in pixels. */
 const UNSTEADY = 4;
@@ -110,13 +122,14 @@ const BUTTONS = 34;
 
 const NOWHERE = { x: 0, y: 0 };
 const NONE: ReadonlySet<string> = new Set();
+const NO_NOTES: ReadonlyMap<string, Box> = new Map();
 
 /** How far beside a wire one can click it, in pixels of the window. */
 const NEAR_WIRE = 7;
 
 export function Canvas({
   cards, wires, places, onPlace, chosen, onChoose, isSnapping, onSnap, tidyWords, onTidy,
-  editing,
+  telling, editing,
 }: Props) {
   const frame = useRef<HTMLDivElement>(null);
   const glass = useRef<HTMLDivElement>(null);
@@ -143,6 +156,9 @@ export function Canvas({
     return new Map(cards.map(box));
   }, [cards, places]);
 
+  const stories = telling?.isOn ? telling.stories : null;
+  const notes = useMemo(() => (stories ? notesOf(stories, boxes) : NO_NOTES), [stories, boxes]);
+
   const detours = useMemo(() => {
     const found = new Map<Wire, Detour>();
     for (const wire of wires) {
@@ -165,6 +181,11 @@ export function Canvas({
     const point = toBoard(view, at);
     return [...boxes].findLast(([, box]) => isInside(point, box))?.[0] ?? null;
   };
+  /** The card with the story at a point of the window. */
+  const noteAt = (at: Point): string | null => {
+    const point = toBoard(view, at);
+    return [...notes].findLast(([, box]) => isInside(point, box))?.[0] ?? null;
+  };
   const wireNear = (at: Point): Wire | null => {
     const ways = wires.flatMap((wire): [Wire, Point[]][] => {
       const ends = endsOf(wire, byName, (name) => boxes.get(name) ?? NOWHERE);
@@ -174,7 +195,7 @@ export function Canvas({
   };
   const pointAt = (at: Point) => (editing ? startAt(toBoard(view, at), byName, boxes, view.zoom) : null);
   const whatIsAt = (at: Point): Over =>
-    pointAt(at) ? "point" : cardAt(at) !== null ? "card" : editing && wireNear(at) ? "wire" : null;
+    pointAt(at) ? "point" : cardAt(at) !== null ? "card" : noteAt(at) !== null ? "note" : editing && wireNear(at) ? "wire" : null;
   const sizeOfFrame = () => {
     const { width, height } = frame.current!.getBoundingClientRect();
     return { width, height };
@@ -207,9 +228,9 @@ export function Canvas({
   };
   const aim = pulled && endOf(pulled.pointer);
   const target = aim && !aim.isClosed ? aim.card : null;
-  const latest = useRef({ dragTo, held: held ?? pulled, onPlace, endOf, editing });
+  const latest = useRef({ dragTo, held: held ?? pulled, onPlace, telling, endOf, editing });
   useLayoutEffect(() => {
-    latest.current = { dragTo, held: held ?? pulled, onPlace, endOf, editing };
+    latest.current = { dragTo, held: held ?? pulled, onPlace, telling, endOf, editing };
   });
 
   /** Until the user moves something, the board keeps showing all of it, also when cards grow. */
@@ -217,7 +238,7 @@ export function Canvas({
   const help = useId();
   const seeAll = () => {
     showsAll.current = true;
-    setView(showingAll([...boxes.values()], sizeAbove()));
+    setView(showingAll([...boxes.values(), ...notes.values()], sizeAbove()));
   };
   const look = (change: (view: View) => View) => {
     showsAll.current = false;
@@ -226,8 +247,8 @@ export function Canvas({
   /** Where the board was in the page, and which cards it showed then. */
   const settled = useRef<{ place: DOMRect; cards: string } | null>(null);
   useLayoutEffect(() => {
-    const all = [...boxes.values()];
-    const cards = JSON.stringify([...boxes]);
+    const all = [...boxes.values(), ...notes.values()];
+    const cards = JSON.stringify([...boxes, ...notes]);
     const settle = (place: DOMRect) => {
       // Nothing fits into a board that is not shown, and it gets its size again later.
       if (place.width === 0) return;
@@ -252,7 +273,7 @@ export function Canvas({
     const watch = new ResizeObserver(() => atOnce(() => settle(measure())));
     watch.observe(frame.current!);
     return () => watch.disconnect();
-  }, [boxes]);
+  }, [boxes, notes]);
 
   // Cards make room for a new one, and close up when one goes. The board moves along, so that
   // most of them stay where they were in the window. A card that is new and open at once should
@@ -377,8 +398,10 @@ export function Canvas({
         setClicked(null);
         onChoose(name);
       } else if (!isDrag && event.button === 0) {
-        const wire = editing ? wireNear(start) : null;
+        const note = noteAt(start);
+        const wire = editing && note === null ? wireNear(start) : null;
         setClicked(wire);
+        if (note !== null) latest.current.telling?.onOpen(note);
         if (wire) say(`The wire from ${wire.from} to ${wire.to}. Delete removes it.`);
       }
       end();
@@ -571,6 +594,15 @@ export function Canvas({
       >
         {drag && <Landing box={drag.landing} others={drag.others} />}
         {content}
+        {[...notes].map(([name, { x, y, width, height }]) => (
+          // The one of a card that is dragged would be in the way.
+          held?.name !== name && (
+            <div key={name} className="note" data-note={name} style={{ left: x, top: y, width, height }}>
+              <b className="cut">{name}</b>
+              <span>{stories!.get(name)}</span>
+            </div>
+          )
+        ))}
         {menu?.at && menu.from && <Pulling start={startOf(menu.from)} end={menu.at} />}
         {pulled && aim && <Pulling start={startOf(pulled.from)} end={aim.at} />}
       </div>
@@ -605,6 +637,11 @@ export function Canvas({
               Snap: {isSnapping ? "on" : "off"}
             </button>
           </>
+        )}
+        {telling && (telling.isOn || telling.stories.size > 0) && (
+          <button type="button" aria-pressed={telling.isOn} title="Shows how the story of each step begins" onClick={() => telling.onTurn(!telling.isOn)}>
+            Stories: {telling.isOn ? "on" : "off"}
+          </button>
         )}
         <button type="button" aria-label="Smaller" onClick={() => zoomBy(1 / ZOOM_PER_KEY)}>−</button>
         <button type="button" onClick={() => zoomBy(null)}>100%</button>

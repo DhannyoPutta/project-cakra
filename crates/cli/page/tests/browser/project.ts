@@ -1,7 +1,8 @@
 // Small projects on the real board, started from the source of the program.
 //
 // BOARD_SMALL, BOARD_ASKING, BOARD_HEAVY, BOARD_PAGE, BOARD_EDIT, BOARD_BUILD, BOARD_TRY,
-// BOARD_VIEW, BOARD_PAST and BOARD_OFFER can name ones that are served already, for browsers on another system.
+// BOARD_VIEW, BOARD_PAST, BOARD_OFFER and BOARD_STORY can name ones that are served already, for
+// browsers on another system.
 
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -287,6 +288,49 @@ gives = "svg"
   "total.sql": "SELECT sum(cups)::INTEGER AS cups FROM daily\n",
 };
 
+/** Has a story that tries to be HTML, to run something and to load something. */
+const STORY: Files = {
+  "cakrawala.toml": `[project]
+name = "story"
+format = 1
+
+[nodes.sales]
+data = "sales.csv"
+
+[nodes.daily]
+code = "daily.sql"
+inputs = ["sales"]
+save = true
+
+[nodes.total]
+code = "total.sql"
+inputs = ["daily"]
+`,
+  "sales.csv": `day,cups\n${Array.from({ length: 28 }, (_, i) => `2026-11-${String(i + 1).padStart(2, "0")},${i + 1}\n`).join("")}`,
+  "daily.sql": "SELECT day, cups FROM sales ORDER BY day\n",
+  "total.sql": "SELECT sum(cups)::INTEGER AS cups FROM daily\n",
+  "stories/daily.md": `# Cups ${HOSTILE}
+
+We sold **{total}** cups, see [the page](https://example.org/cups) and [this](javascript:window.isHtml=1).
+
+${HOSTILE}
+
+![far away](https://example.org/one.png) ![out](../daily.sql)
+
+$$\\frac{a}{b}$$
+
+\`\`\`card
+title = '${HOSTILE}'
+across = "day"
+draw = [
+  { line = "cups", from = "daily", name = "Cups" },
+]
+\`\`\`
+
+The end.
+`,
+};
+
 type Offer = { name: string; why: string; runs: boolean; again?: boolean; files: (now: Files) => Files };
 
 /** What an agent proposes in `OFFER`. What it says tries to be HTML. */
@@ -348,7 +392,7 @@ inputs = ["daily"]
   "best.sql": `SELECT max(day) AS day, '${HOSTILE}' AS note FROM daily\n`,
 };
 
-const PROJECTS = { SMALL, ASKING, HEAVY, PAGE, EDIT, BUILD, TRY, VIEW, PAST, OFFER };
+const PROJECTS = { SMALL, ASKING, HEAVY, PAGE, EDIT, BUILD, TRY, VIEW, PAST, OFFER, STORY };
 
 export type Served = {
   address: string;
@@ -489,15 +533,25 @@ export const turnLight = (address: string, on: boolean) => asker(address)("/api/
 export const codeOf = async (address: string, step: string): Promise<string> =>
   (await asker(address)(`/api/at/1/steps/${step}/code`)).text;
 
+/** The story of a step. */
+export const storyOf = async (address: string, step: string): Promise<string> =>
+  (await asker(address)(`/api/at/1/steps/${step}/story`)).text;
+
+/** Changes it like another editor. */
+export const writeStory = (address: string, step: string, text: string) => write(address, `${step}/story`, text);
+
 /** What the project file says about a step. */
 export const linesOf = async (address: string, step: string): Promise<string> =>
   (await asker(address)(`/api/at/1/steps/${step}/section`)).text;
 
 /** Changes it like another editor. */
-export async function writeCode(address: string, step: string, text: string): Promise<void> {
-  const path = `/api/at/1/steps/${step}/code`;
+export const writeCode = (address: string, step: string, text: string) => write(address, `${step}/code`, text);
+
+async function write(address: string, what: string, text: string): Promise<void> {
+  const path = `/api/at/1/steps/${what}`;
   const ask = asker(address);
-  await ask(path, { text, before: (await ask(path)).version });
+  // The page can still be saving.
+  while ((await ask(path, { text, before: (await ask(path)).version })).version === null);
 }
 
 /** The areas as they are at first. They are kept for the user, so a test before can have moved

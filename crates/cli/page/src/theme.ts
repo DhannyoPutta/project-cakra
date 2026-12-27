@@ -9,6 +9,8 @@ export const theme = {
     panel: "#181818",
     card: "#212121",
     edge: "#363636",
+    // How a story begins, on the board.
+    story: "#2b2b2b",
     well: "#1a1a1a",
     gridFine: "#222222",
     gridStrong: "#303030",
@@ -70,6 +72,8 @@ export const theme = {
     calm: "13px",
     look: "20px",
     title: "15px",
+    // The largest one in a story.
+    heading: "17px",
     tag: "11.5px",
     strong: "600",
     medium: "500",

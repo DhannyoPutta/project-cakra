@@ -4,7 +4,7 @@
 import "./board.css";
 import { Here, useServer } from "./at.ts";
 import type { Card, Wire } from "./canvas/cards.ts";
-import { useEdits, type Edits } from "./code/Code.tsx";
+import { saveAll, useEdits, type Edits } from "./code/Code.tsx";
 import { useChanges, type Change, type From, type Send } from "./change.ts";
 import { Canvas, type Editing } from "./canvas/Canvas.tsx";
 import type { Point } from "./canvas/grid.ts";
@@ -28,6 +28,7 @@ import { RunButton } from "./RunButton.tsx";
 import { useRuns, type Runs } from "./runs.ts";
 import { follow, serverAt, type Server } from "./server.ts";
 import { cardOf, firstOf, leftOf, runWords, wiresOf, withElsewhere, withRun, type State, type Step } from "./state.ts";
+import { beginningsOf, useTelling } from "./story/onBoard.ts";
 import { Scratchpad } from "./scratch/Scratchpad.tsx";
 import { useTries } from "./scratch/useTries.ts";
 import { useViews } from "./views/useViews.ts";
@@ -176,7 +177,9 @@ function Project({ at, ...rest }: ProjectProps) {
 }
 
 function Whole({ state, arranging, hasTerminal }: Omit<ProjectProps, "at">) {
-  const edits = useEdits(useServer());
+  const server = useServer();
+  const edits = useEdits(server, "code");
+  const telling = useEdits(server, "story");
   // Whoever saves half a sentence in an editor should not lose the board for that moment.
   const good = useRef<State | null>(null);
   if (state.steps) good.current = withElsewhere(state);
@@ -186,9 +189,10 @@ function Whole({ state, arranging, hasTerminal }: Omit<ProjectProps, "at">) {
   const flush = async () => (await edits.flush()).filter(isHere);
   const runs = useRuns(state, flush);
   const [said, say] = useToast();
-  const history = useHistory(say, flush);
+  const save = () => saveAll([edits, telling], isHere);
+  const history = useHistory(say, save);
   const { then } = history;
-  const proposing = useProposals(state.proposals, say, flush);
+  const proposing = useProposals(state.proposals, say, save);
   const toTab = useRef((_: OfProject) => {});
   return (
     <>
@@ -216,9 +220,11 @@ function Whole({ state, arranging, hasTerminal }: Omit<ProjectProps, "at">) {
           state={shown}
           runs={runs}
           edits={edits}
+          telling={telling}
           looks={state.looks}
           tries={state.tries}
           views={state.views}
+          stories={state.stories}
           isOld={state.steps === null}
           arranging={arranging}
           hasTerminal={hasTerminal}
@@ -253,10 +259,13 @@ type FlowProps = {
   state: State;
   runs: Runs;
   edits: Edits;
+  /** The same for the stories. */
+  telling: Edits;
   /** How often somebody looked, also at the mistakes since then. */
   looks: number;
   tries: State["tries"];
   views: State["views"];
+  stories: State["stories"];
   /** Whether the project has mistakes since then. */
   isOld: boolean;
   arranging: Arranging;
@@ -274,7 +283,7 @@ type Menu =
   | { is: "data" }
   | { is: "when"; from: { step: string; result: string }; to: string; at: Point };
 
-function Flow({ state, looks, runs, edits, tries, views, isOld, arranging, hasTerminal, history, proposals, proposing, toTab }: FlowProps) {
+function Flow({ state, looks, runs, edits, telling, tries, views, stories, isOld, arranging, hasTerminal, history, proposals, proposing, toTab }: FlowProps) {
   const { then } = history;
   const marks = useMemo(() => marksOf(proposals.all), [proposals]);
   const now = useCards(state, useServer(), marks);
@@ -282,6 +291,9 @@ function Flow({ state, looks, runs, edits, tries, views, isOld, arranging, hasTe
   /** What the cards and the tabs of a step show. */
   const { byName, cards, wires } = then ? old : now;
   const placing = usePlaces(state, now.cards, now.wires);
+  const [isTelling, setTelling] = useTelling();
+  const steps = (then ?? state).steps ?? NO_STEPS;
+  const told = useMemo(() => beginningsOf(then?.stories ?? stories, steps), [then, stories, steps]);
   const placesThen = useMemo(
     () => then && placesOf(then, old.cards, old.wires),
     [then, old.cards, old.wires],
@@ -291,7 +303,7 @@ function Flow({ state, looks, runs, edits, tries, views, isOld, arranging, hasTe
   const [next, setNext] = useState<{ name: string; tab: OfStep } | null>(null);
   const isThere = next !== null && byName.has(next.name);
   const chosen = isThere ? next.name : clicked;
-  const changes = useChanges(edits);
+  const changes = useChanges(useMemo(() => [edits, telling], [edits, telling]));
   const [menu, setMenu] = useState<Menu | null>(null);
   const [said, say] = useToast();
   const step = byName.get(chosen ?? "") ?? byName.get(firstOf(state) ?? "") ?? byName.get(firstOf(then ?? state) ?? "");
@@ -421,6 +433,15 @@ function Flow({ state, looks, runs, edits, tries, views, isOld, arranging, hasTe
               onSnap={placing.snap}
               tidyWords={placing.isTidied ? "Put back" : "Tidy up"}
               onTidy={placing.tidy}
+              telling={{
+                stories: told,
+                isOn: isTelling,
+                onTurn: setTelling,
+                onOpen: (name) => {
+                  arranging.change((now) => (now.is_hidden ? { ...now, is_hidden: false } : now));
+                  open(name, "Story");
+                },
+              }}
               chosen={step?.name ?? null}
               onChoose={(name) => {
                 // Going somewhere else is no answer, so nothing runs.
@@ -459,6 +480,8 @@ function Flow({ state, looks, runs, edits, tries, views, isOld, arranging, hasTe
                 ? <p className="soft">A proposal is about the project as it is now. Click Back to now to see it.</p>
                 : <ProposalsTab proposing={proposing} trouble={proposals.trouble} version={String(looks)} />}
               edits={edits}
+              telling={telling}
+              stories={then?.stories ?? stories}
               changes={{ send: sendFromPanel, is: changes.is }}
               open={open}
             />

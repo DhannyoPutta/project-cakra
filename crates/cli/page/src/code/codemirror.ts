@@ -8,8 +8,11 @@ import { bracketMatching, HighlightStyle, indentOnInput, indentUnit, StreamLangu
 import { powerShell } from "@codemirror/legacy-modes/mode/powershell";
 import { r } from "@codemirror/legacy-modes/mode/r";
 import { shell } from "@codemirror/legacy-modes/mode/shell";
-import { EditorState, Transaction, type Extension } from "@codemirror/state";
-import { Decoration, EditorView, highlightActiveLine, highlightSpecialChars, keymap, lineNumbers } from "@codemirror/view";
+import { EditorState, StateEffect, StateField, Transaction, type Extension, type Range as Placed } from "@codemirror/state";
+import {
+  Decoration, EditorView, highlightActiveLine, highlightSpecialChars, keymap, lineNumbers, placeholder, WidgetType,
+  type DecorationSet,
+} from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { mirror } from "../mirror.ts";
 import { theme } from "../theme.ts";
@@ -82,11 +85,29 @@ type Hands = {
   run?: () => void;
 };
 
+const isOurs = (change: Transaction) => change.annotation(Transaction.remote) === true;
+
+/** The file changed from outside. What is the same stays, with the cursor. */
+function replace(view: EditorView, text: string) {
+  const now = view.state.doc.toString();
+  if (now === text) return;
+  let start = 0;
+  while (start < now.length && start < text.length && now[start] === text[start]) start += 1;
+  let [end, last] = [now.length, text.length];
+  while (end > start && last > start && now[end - 1] === text[last - 1]) {
+    end -= 1;
+    last -= 1;
+  }
+  view.dispatch({
+    changes: { from: start, to: end, insert: text.slice(start, last) },
+    annotations: [Transaction.remote.of(true), Transaction.addToHistory.of(false)],
+  });
+}
+
 export type Editor = ReturnType<typeof edit>;
 
 export function edit(place: HTMLElement, { file, text, memory, type, save, run }: Hands) {
   mirrored ??= mirror(document.head);
-  const isOurs = (change: Transaction) => change.annotation(Transaction.remote) === true;
   const extensions: Extension = [
     always(file),
     history(),
@@ -111,22 +132,7 @@ export function edit(place: HTMLElement, { file, text, memory, type, save, run }
   // It still has the hands from then, which are the same ones for each step.
   const state = isSame ? known.state : EditorState.create({ doc: text, extensions });
   const view = new EditorView({ state, parent: place });
-  /** The file changed from outside. What is the same stays, with the cursor. */
-  const set = (text: string) => {
-    const now = view.state.doc.toString();
-    if (now === text) return;
-    let start = 0;
-    while (start < now.length && start < text.length && now[start] === text[start]) start += 1;
-    let [end, last] = [now.length, text.length];
-    while (end > start && last > start && now[end - 1] === text[last - 1]) {
-      end -= 1;
-      last -= 1;
-    }
-    view.dispatch({
-      changes: { from: start, to: end, insert: text.slice(start, last) },
-      annotations: [Transaction.remote.of(true), Transaction.addToHistory.of(false)],
-    });
-  };
+  const set = (text: string) => replace(view, text);
   set(text);
   if (isSame) view.scrollDOM.scrollTop = known.top;
   return {
@@ -160,3 +166,271 @@ export function showCode(place: HTMLElement, file: string, text: string, marked:
   });
   return () => view.destroy();
 }
+
+type Place = { from: number; to: number };
+
+/** How a text with a look differs from its letters. `look` is the name of a style. */
+export type Mark =
+  | (Place & { is: "hidden" })
+  | (Place & { is: "words"; look: string; about?: string; address?: string })
+  | (Place & { is: "sign"; sign: string })
+  /** One line, by its first letter, or all lines of a part. */
+  | { is: "line"; from: number; look: string }
+  | (Place & { is: "lines"; look: string })
+  /** Here stands something that the page shows itself, by its key. The arrow keys go into a
+   * block, unless they pass it. */
+  | (Place & { is: "inset"; key: string; isBlock: boolean; isPassed: boolean });
+
+/** One change, and what is chosen after it. */
+export type OneChange = Place & { insert: string; chosen: Place };
+
+type Drawer = {
+  /** Says what it is for programs that read the screen. */
+  label: string;
+  text: string;
+  /** What `end` gave for the same text, or nothing. */
+  memory: unknown;
+  /** While nothing is written yet. */
+  hint: string;
+  /** `chosen` is nothing while nobody works in it. */
+  draw: (text: string, chosen: Place | null) => readonly Mark[];
+  /** Where the page can show its own parts now. */
+  onPlaces: (places: ReadonlyMap<string, HTMLElement>) => void;
+  /** Without these, the text can only be read. */
+  writing?: {
+    type: (text: string) => void;
+    save: () => void;
+    /** By key, such as `Mod-b`. What gives nothing leaves the key to others. */
+    keys: Record<string, (text: string, chosen: Place) => OneChange | null>;
+    /** Somebody pasted files, or let them go over the text. Gives whether they are used. */
+    takeFiles: (files: File[]) => boolean;
+  };
+};
+
+export type Drawn = ReturnType<typeof drawText>;
+
+/** A text for people. It looks as it will be, also while somebody writes it. */
+export function drawText(place: HTMLElement, { label, text, memory, hint, draw, onPlaces, writing }: Drawer) {
+  mirrored ??= mirror(document.head);
+  const places = new Map<string, HTMLElement>();
+  const again = StateEffect.define<{ hasFocus: boolean } | null>();
+  let isOver = false;
+  let isTold = true;
+  const tell = () => {
+    if (!isTold) return;
+    isTold = false;
+    // Not in the middle of what CodeMirror does.
+    queueMicrotask(() => {
+      isTold = true;
+      if (!isOver) onPlaces(new Map(places));
+    });
+  };
+  const sizes = new ResizeObserver(() => view.requestMeasure());
+
+  class Inset extends WidgetType {
+    readonly key: string;
+    readonly isBlock: boolean;
+    constructor(key: string, isBlock: boolean) {
+      super();
+      this.key = key;
+      this.isBlock = isBlock;
+    }
+    override eq(other: Inset) {
+      return other.key === this.key && other.isBlock === this.isBlock;
+    }
+    toDOM() {
+      const element = document.createElement(this.isBlock ? "div" : "span");
+      element.className = this.isBlock ? "inset block" : "inset";
+      places.set(this.key, element);
+      if (this.isBlock) sizes.observe(element);
+      tell();
+      return element;
+    }
+    override destroy(element: HTMLElement) {
+      sizes.unobserve(element);
+      if (places.get(this.key) !== element) return;
+      places.delete(this.key);
+      tell();
+    }
+    // What stands in a block has buttons of its own. A click on a word is one on the text,
+    // and so is one on what says so.
+    override ignoreEvent({ target }: Event) {
+      return this.isBlock && !(target as Element).closest?.("button, [data-text]")?.matches("[data-text]");
+    }
+  }
+
+  class Sign extends WidgetType {
+    readonly sign: string;
+    constructor(sign: string) {
+      super();
+      this.sign = sign;
+    }
+    override eq(other: Sign) {
+      return other.sign === this.sign;
+    }
+    toDOM() {
+      const element = document.createElement("span");
+      element.className = "sign-of-item";
+      element.textContent = this.sign;
+      return element;
+    }
+  }
+
+  type Shown = { hasFocus: boolean; set: DecorationSet; blocks: Place[] };
+  const show = (state: EditorState, hasFocus: boolean): Shown => {
+    const { from, to } = state.selection.main;
+    const all: Placed<Decoration>[] = [];
+    const blocks: Place[] = [];
+    for (const mark of draw(state.doc.toString(), hasFocus ? { from, to } : null)) {
+      switch (mark.is) {
+        case "hidden":
+          all.push(Decoration.replace({}).range(mark.from, mark.to));
+          break;
+        case "words": {
+          if (mark.from === mark.to) break;
+          const attributes: Record<string, string> = {
+            ...(mark.about && { title: mark.about }), ...(mark.address && { "data-address": mark.address }),
+          };
+          all.push(Decoration.mark({ class: `is-${mark.look}`, attributes }).range(mark.from, mark.to));
+          break;
+        }
+        case "sign":
+          all.push(Decoration.replace({ widget: new Sign(mark.sign) }).range(mark.from, mark.to));
+          break;
+        case "line":
+          all.push(Decoration.line({ class: `is-${mark.look}` }).range(state.doc.lineAt(mark.from).from));
+          break;
+        case "lines":
+          for (let at = state.doc.lineAt(mark.from).number; at <= state.doc.lineAt(mark.to).number; at += 1) {
+            all.push(Decoration.line({ class: `is-${mark.look}` }).range(state.doc.line(at).from));
+          }
+          break;
+        case "inset": {
+          const { from, to, key, isBlock, isPassed } = mark;
+          if (isBlock && !isPassed && from < to) blocks.push({ from, to });
+          const widget = new Inset(key, isBlock);
+          all.push(from === to
+            ? Decoration.widget({ widget, block: isBlock, side: 1 }).range(from)
+            : Decoration.replace({ widget, block: isBlock }).range(from, to));
+          break;
+        }
+      }
+    }
+    return { hasFocus, set: Decoration.set(all, true), blocks };
+  };
+  const shown = StateField.define<Shown>({
+    create: (state) => show(state, false),
+    update: (now, change) => {
+      const effect = change.effects.find((effect) => effect.is(again));
+      if (!effect && !change.docChanged && !change.selection) return now;
+      return show(change.state, effect?.value?.hasFocus ?? now.hasFocus);
+    },
+    provide: (field) => EditorView.decorations.from(field, ({ set }) => set),
+  });
+  const change = (view: EditorView, how: (text: string, chosen: Place) => OneChange | null): boolean => {
+    const { from, to } = view.state.selection.main;
+    const one = how(view.state.doc.toString(), { from, to });
+    if (!one) return false;
+    view.dispatch({
+      changes: { from: one.from, to: one.to, insert: one.insert },
+      selection: { anchor: one.chosen.from, head: one.chosen.to },
+      scrollIntoView: true,
+      userEvent: "input",
+    });
+    return true;
+  };
+  /** CodeMirror would go over a block, because it is not a line. */
+  const goInto = (view: EditorView, isDown: boolean): boolean => {
+    const { main } = view.state.selection;
+    if (!main.empty) return false;
+    const next = view.moveVertically(main, isDown).head;
+    const [first, last] = isDown ? [main.head, next] : [next, main.head];
+    const between = view.state.field(shown).blocks.filter(({ from, to }) => from >= first && to <= last);
+    const block = isDown ? between[0] : between.at(-1);
+    if (!block) return false;
+    view.dispatch({ selection: { anchor: isDown ? block.from : block.to }, scrollIntoView: true, userEvent: "select" });
+    return true;
+  };
+  const filesOf = (data: DataTransfer | null) => [...(data?.files ?? [])];
+  const written: Extension = writing
+    ? [
+        history(),
+        placeholder(hint),
+        keymap.of([
+          { key: "Mod-s", run: () => (writing.save(), true) },
+          ...Object.entries(writing.keys).map(([key, how]) => ({ key, run: (view: EditorView) => change(view, how) })),
+          { key: "ArrowDown", run: (view) => goInto(view, true) },
+          { key: "ArrowUp", run: (view) => goInto(view, false) },
+          ...defaultKeymap,
+          ...historyKeymap,
+        ]),
+        EditorView.updateListener.of(({ docChanged, state, transactions }) => {
+          if (docChanged && !transactions.every(isOurs)) writing.type(state.doc.toString());
+        }),
+        EditorView.focusChangeEffect.of((_, hasFocus) => again.of({ hasFocus })),
+        EditorView.domEventHandlers({
+          blur: () => void writing.save(),
+          paste: ({ clipboardData }) => {
+            const files = filesOf(clipboardData);
+            // Some programs give a picture of the text along with it.
+            return files.length > 0 && !clipboardData!.types.includes("text/plain") && writing.takeFiles(files);
+          },
+          drop: (event, view) => {
+            const files = filesOf(event.dataTransfer);
+            if (files.length === 0) return false;
+            event.preventDefault();
+            const at = view.posAtCoords({ x: event.clientX, y: event.clientY });
+            if (at !== null) view.dispatch({ selection: { anchor: at } });
+            return writing.takeFiles(files);
+          },
+        }),
+      ]
+    : [EditorState.readOnly.of(true), EditorView.editable.of(false)];
+  const extensions: Extension = [
+    shown,
+    // Only what could change how the others are read. Many languages need the rest.
+    highlightSpecialChars({ specialChars: /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\ufeff]/g }),
+    EditorView.lineWrapping,
+    EditorView.contentAttributes.of({ "aria-label": label, spellcheck: "true" }),
+    lookOfText,
+    written,
+  ];
+  const known = memory as Memory | null;
+  // With what Ctrl-Z needs, but with the hands of now.
+  const state = known
+    ? known.state.update({ effects: StateEffect.reconfigure.of(extensions) }).state
+    : EditorState.create({ doc: text, extensions });
+  const view: EditorView = new EditorView({ state, parent: place });
+  replace(view, text);
+  if (known) view.scrollDOM.scrollTop = known.top;
+  return {
+    set: (text: string) => replace(view, text),
+    focus: () => view.focus(),
+    /** Something else than the text decides what it looks like, and that is different now. */
+    drawAgain: () => view.dispatch({ effects: again.of(null) }),
+    change: (how: (text: string, chosen: Place) => OneChange | null) => change(view, how),
+    /** After it was not shown for a while. */
+    measure: () => view.requestMeasure(),
+    /** Gives what brings back the cursor. */
+    end(): unknown {
+      const memory: Memory = { file: label, state: view.state, top: view.scrollDOM.scrollTop };
+      isOver = true;
+      sizes.disconnect();
+      view.destroy();
+      return memory;
+    },
+  };
+}
+
+const lookOfText = EditorView.theme(
+  {
+    "&": { height: "100%", color: colours.text, fontSize: fonts.size },
+    "&.cm-focused": { outline: "none" },
+    ".cm-scroller": { fontFamily: fonts.text, lineHeight: "1.6" },
+    ".cm-content": { padding: "10px 0 40px", caretColor: colours.text },
+    ".cm-line": { padding: "0 14px" },
+    ".cm-placeholder": { color: colours.soft },
+    ".cm-specialChar": { color: colours.extreme },
+  },
+  { dark: true },
+);

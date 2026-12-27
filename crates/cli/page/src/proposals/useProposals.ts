@@ -19,8 +19,8 @@ export type Done =
   | (Taken & { is: "taken"; name: string })
   | { is: "refused"; name: string; earlier: Earlier[] };
 
-/** `flush` saves what was typed, and gives the steps where that is not possible. */
-export function useProposals({ all }: Proposals, say: (said: string) => void, flush: () => Promise<string[]>) {
+/** `save` saves what was typed, and gives why that is not possible. */
+export function useProposals({ all }: Proposals, say: (said: string) => void, save: () => Promise<string | null>) {
   const server = useServer();
   // The one that somebody reads. A newer one never takes its place, and if the agent changes it,
   // it is read once more before anybody answers it.
@@ -71,8 +71,8 @@ export function useProposals({ all }: Proposals, say: (said: string) => void, fl
     setWhy: (of: string, why: string | null) => setRefusal(why === null ? null : { of, why }),
     take: ({ name, id, steps }: About) => act(async () => {
       // What somebody just typed can be in the way of it, and has to be in the version from before.
-      const open = await flush();
-      if (open.length > 0) return say(`The code of ${open.join(", ")} is not saved yet. Its Code tab says why.`);
+      const why = await save();
+      if (why !== null) return say(why);
       const taken = steps.filter(({ is_picked }) => is_picked).map(({ name }) => name);
       setDone({ is: "taken", name, ...(await server.post<Taken>(`${pathOf(name)}/take`, { steps: taken, id })) });
       // What is left is another choice.

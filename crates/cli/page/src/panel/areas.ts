@@ -1,7 +1,7 @@
 // How the cards and the tabs of a step share the room: which tabs stand together, where, and
 // how large. Knows nothing of the page.
 
-const OF_STEP = ["Result", "Code", "Setup", "Output", "Why"] as const;
+const OF_STEP = ["Result", "Code", "Setup", "Output", "Why", "Story"] as const;
 /** These belong to the project and not to the step. */
 const OF_PROJECT = ["Scratchpad", "Views", "History", "Proposals", "Terminal"] as const;
 /** Always in this order, wherever they stand. */

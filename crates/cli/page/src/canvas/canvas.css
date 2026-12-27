@@ -336,6 +336,34 @@
 }
 
 /* Over the glass. */
+/* How a story begins. A layer above the cards, and none of them. */
+.note {
+  position: absolute;
+  box-sizing: border-box;
+  padding: 4px 9px;
+  overflow: hidden;
+  border: var(--shapes-line) solid var(--colours-tagEdge);
+  border-radius: var(--shapes-round);
+  background: var(--colours-story);
+  font-size: var(--fonts-tag);
+  line-height: 15px;
+}
+
+.note b {
+  display: block;
+  font-weight: var(--fonts-strong);
+}
+
+.note span {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--colours-soft);
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
 .corner {
   position: absolute;
   right: 12px;
@@ -377,6 +405,10 @@
 
 .corner button {
   pointer-events: auto;
+}
+
+.corner button[aria-pressed="true"] {
+  border-color: var(--colours-main);
 }
 
 /* Its lower edge is in the middle above the wire. */

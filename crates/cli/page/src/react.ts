@@ -2,11 +2,14 @@
 // replaced in one place (D34).
 
 import { StrictMode, createElement, type MouseEvent as OfMouse, type ReactNode } from "react";
-import { flushSync } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 
 /** Shows the change at once, before the browser draws. */
 export const atOnce = flushSync;
+
+/** Shows something in another place of the page, as if it stood here. */
+export const showIn = (place: Element, what: ReactNode, key: string) => createPortal(what, place, key);
 
 export {
   Fragment, createContext, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState,

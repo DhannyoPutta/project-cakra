@@ -72,6 +72,9 @@ export type Step = {
   standing: Standing;
 };
 
+/** `trouble` is why nothing of it can be shown. */
+export type Beginning = { text: string; version: string; trouble: string | null };
+
 export type Mistake = { file: string; line: number | null; message: string };
 
 export type Overall = {
@@ -149,6 +152,8 @@ export type State = {
   tries: Try[];
   /** The pages of cards that explain the results. */
   views: View[];
+  /** How the story of each step begins, by its name. */
+  stories: { [step: string]: Beginning };
   /** What agents want to change. */
   proposals: Proposals;
   /** The cards that were moved by hand. */

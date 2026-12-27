@@ -9,6 +9,7 @@ import type { Rows } from "./panel/Table.tsx";
 import type { RunNow, State } from "./state.ts";
 import type { Row } from "./tabs/row.ts";
 import { Ears } from "./terminal/ears.ts";
+import type { Card, Shows } from "./views/views.ts";
 import type { Said, Size, Spot } from "./terminal/shell.ts";
 
 const key = new URLSearchParams(location.hash.slice(1)).get("key") ?? "";
@@ -58,7 +59,7 @@ export const openKnown = (id: string) => post<{ at: number }>("/api/open", { id 
 export const closeTab = (at: number) => post("/api/close", { at });
 
 /** One part of a step, such as its rows. */
-export type Part = "rows" | "drawn" | "text" | "code" | "section" | "log" | "why";
+export type Part = "rows" | "drawn" | "text" | "code" | "story" | "section" | "log" | "why";
 
 /** The code of a step. `run` is how a program is started. Without a `version` it cannot be
  * changed here, and `why` says the reason. */
@@ -90,6 +91,15 @@ export type Server = {
   asOf(run: number): Server;
   read<T>(step: string, part: Part, about: About, signal: AbortSignal): Promise<T>;
   saveCode(step: string, code: NewCode): Promise<Written>;
+  saveStory(step: string, story: NewCode): Promise<Written>;
+  /** What is on the cards with these texts. */
+  readCards(texts: string[], signal: AbortSignal): Promise<Card[]>;
+  /** The text of a card that shows something else then. */
+  writeCard(text: string, shows: Shows): Promise<string>;
+  /** Saves a picture for the story of a step, and gives where it is. */
+  savePicture(step: string, picture: Blob): Promise<string>;
+  /** One that is in `stories/pictures/`. */
+  fetchPicture(name: string, signal: AbortSignal): Promise<Blob>;
   change(change: Change, place: CardPlace | null): Promise<void>;
   /** The files of the project that can be data. */
   dataFiles(): Promise<string[]>;
@@ -125,6 +135,20 @@ export function serverAt(at: number, past?: number): Server {
     asOf: (run) => serverAt(at, run),
     read: async (step, part, about, signal) => (await ask(pathOf(step, part, about), { signal })).json(),
     saveCode: (step, code) => post(`${start}/steps/${encodeURIComponent(step)}/code`, code),
+    saveStory: (step, story) => post(`${start}/steps/${encodeURIComponent(step)}/story`, story),
+    readCards: async (texts, signal) => {
+      const body = JSON.stringify({ texts, past: past ?? null });
+      const headers = { "Content-Type": "application/json" };
+      return (await (await ask(`${start}/stories/cards`, { method: "POST", headers, body, signal })).json()).cards;
+    },
+    writeCard: async (text, shows) => (await post<{ text: string }>(`${start}/stories/card`, { text, shows })).text,
+    savePicture: async (step, picture) => {
+      const path = `${start}/steps/${encodeURIComponent(step)}/story/pictures`;
+      const headers = { "Content-Type": "application/octet-stream" };
+      return (await (await ask(path, { method: "POST", headers, body: picture })).json()).path;
+    },
+    fetchPicture: async (name, signal) =>
+      (await ask(`${start}/stories/pictures/${encodeURIComponent(name)}`, { signal })).blob(),
     change: async (change, place) => void (await post(`${start}/change`, { change, place })),
     dataFiles: async () => (await ask(`${start}/data`)).json(),
     fetchFile: async (step, result, signal) => (await fileOf(step, result, signal)).blob(),

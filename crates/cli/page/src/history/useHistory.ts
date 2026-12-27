@@ -15,8 +15,8 @@ const TIMES = 20;
 const whyOf = (error: unknown) =>
   error instanceof Refusal ? error.message : "`cakrawala board` does not answer.";
 
-/** `flush` saves what was typed, and gives the steps where that is not possible. */
-export function useHistory(say: (said: string) => void, flush: () => Promise<string[]>) {
+/** `save` saves what was typed, and gives why that is not possible. */
+export function useHistory(say: (said: string) => void, save: () => Promise<string | null>) {
   const server = useServer();
   const [list, setList] = useState<List | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -113,10 +113,8 @@ export function useHistory(say: (said: string) => void, flush: () => Promise<str
     asked,
     ask: () => act(async () => {
       if (!then) return;
-      const open = await flush();
-      if (open.length > 0) {
-        return say(`The code of ${open.join(", ")} is not saved yet. Its Code tab says why, after a click on Back to now.`);
-      }
+      const why = await save();
+      if (why !== null) return say(why.replace(/\.$/, ", after a click on Back to now."));
       setAsked(await server.get<Back>(`/history/${then.past.id}/back`));
     }),
     close: () => setAsked(null),
