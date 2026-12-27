@@ -10,6 +10,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use cakrawala_engine::approval::visible;
+use cakrawala_engine::clear::InUse;
 use cakrawala_engine::ledger::{Ledger, Past};
 use cakrawala_engine::limits::Limits;
 use cakrawala_engine::past::back::{Back, Present};
@@ -17,6 +18,7 @@ use cakrawala_engine::past::room::{self, Room};
 use cakrawala_engine::past::{self, Missing, Other, Results};
 use cakrawala_engine::project::{self, Project, command};
 use cakrawala_engine::proposal::compare::Comparing;
+use cakrawala_engine::recipe::Data;
 use cakrawala_engine::store::Store;
 
 use self::facts::{Changed, List, Moved, Old, Reads, Row, Texts};
@@ -153,19 +155,26 @@ fn room(store: &Store, ledger: &Ledger) -> String {
 
 /// Deletes results of earlier runs if they take too much space, and says so. The work is
 /// done by then, so what does not go is no failure.
-pub fn make_room(store: &Store) -> Option<String> {
+pub fn make_room(store: &Store, in_use: &InUse) -> Option<String> {
     let ledger = Ledger::open(store).ok()?;
     let room::Freed {
         results,
         bytes,
         most,
-    } = room::make(store, &ledger).ok()??;
+    } = room::make(store, &ledger, in_use).ok()??;
     Some(format!(
         "Results of earlier runs took more than {}, so {} went that can be made again ({})",
         size(most as f64),
         count(results, "old result"),
         size(bytes as f64)
     ))
+}
+
+/// What the steps use right after a run, if that has to be known because old results take too
+/// much space.
+pub fn in_use(project: &Project, data: &Data, store: &Store, ledger: &Ledger) -> Option<InUse> {
+    let is_tight = room::is_tight(store);
+    is_tight.then(|| InUse::look(project, data, store, ledger).ok())?
 }
 
 /// The project as it is now. Nothing if it has mistakes.

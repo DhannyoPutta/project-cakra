@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::PathBuf;
 
-use crate::clear::size;
+use crate::clear::{InUse, size};
 use crate::database::limits;
 use crate::ledger::Ledger;
 use crate::store::{Store, remove};
@@ -48,7 +48,7 @@ pub struct Room {
 
 impl Room {
     pub fn look(store: &Store, ledger: &Ledger) -> io::Result<Self> {
-        let old = Old::look(store, ledger)?;
+        let old = Old::look(store, ledger, &InUse::default())?;
         Ok(Self {
             bytes: old.bytes(|_| true),
             stars: old.bytes(|path| old.starred.contains(path)),
@@ -65,24 +65,27 @@ pub struct Freed {
     pub most: u64,
 }
 
-/// Deletes results of earlier runs if they take more than the limit. Does nothing while
-/// something else uses the store: the next run looks again.
-pub fn make(store: &Store, ledger: &Ledger) -> io::Result<Option<Freed>> {
+/// Whether all results together take more than the limit, those that the steps use now too.
+/// Nearly always there is enough room, and that is quick to see.
+pub fn is_tight(store: &Store) -> bool {
+    let all = |most: u64| {
+        let results = store.everything("results")?;
+        let sizes = results.iter().map(|path| size(path));
+        Ok::<_, io::Error>(sizes.sum::<io::Result<u64>>()? > most)
+    };
+    limit(store).is_some_and(|most| all(most).unwrap_or(false))
+}
+
+/// Deletes results of earlier runs if they take more than the limit, but none that is
+/// `in_use`. Does nothing while something else uses the store: the next run looks again.
+pub fn make(store: &Store, ledger: &Ledger, in_use: &InUse) -> io::Result<Option<Freed>> {
     let Some(most) = limit(store) else {
         return Ok(None);
     };
-    // Nearly always there is enough room, and that is quick to see.
-    let mut all = 0;
-    for path in store.everything("results")? {
-        all += size(&path)?;
-    }
-    if all <= most {
-        return Ok(None);
-    }
     let Some(_alone) = store.alone()? else {
         return Ok(None);
     };
-    let old = Old::look(store, ledger)?;
+    let old = Old::look(store, ledger, in_use)?;
     let mut bytes = old.bytes(|_| true);
     if bytes <= most {
         return Ok(None);
@@ -95,9 +98,12 @@ pub fn make(store: &Store, ledger: &Ledger) -> io::Result<Option<Freed>> {
         most,
     };
     let mut free = |path: &PathBuf| {
+        // Only what is there as a result. What names one can come from somebody else.
+        let Some(size) = old.sizes.get(path) else {
+            return bytes <= enough;
+        };
         // Another program can have it open.
         if remove(path).is_ok() {
-            let size = old.sizes.get(path).copied().unwrap_or(0);
             bytes -= size;
             freed.bytes += size;
             freed.results += 1;
@@ -149,8 +155,9 @@ struct Old {
 }
 
 impl Old {
-    fn look(store: &Store, ledger: &Ledger) -> io::Result<Self> {
-        let used = ledger.used_now().map_err(io::Error::other)?;
+    fn look(store: &Store, ledger: &Ledger, in_use: &InUse) -> io::Result<Self> {
+        let mut used = ledger.used_now().map_err(io::Error::other)?;
+        used.extend(in_use.keys.iter().cloned());
         let stars = ledger.keys_with_star().map_err(io::Error::other)?;
         let seconds = ledger.seconds_of_keys().map_err(io::Error::other)?;
         let mut needed: BTreeMap<PathBuf, usize> = BTreeMap::new();

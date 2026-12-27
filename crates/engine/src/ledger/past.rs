@@ -238,7 +238,10 @@ impl Ledger {
     pub(crate) fn keys_with_star(&self) -> rusqlite::Result<BTreeSet<String>> {
         self.texts(
             "SELECT past_steps.key FROM past_steps JOIN past ON past.id = past_steps.past
-             WHERE past.star AND past_steps.key != ''",
+             WHERE past.star AND past_steps.key != ''
+             UNION
+             SELECT runs.key FROM runs JOIN past ON past.id = runs.past
+             WHERE past.star AND runs.outcome = 'done'",
         )
     }
 
@@ -249,7 +252,10 @@ impl Ledger {
 
     /// How many runs had one of these results.
     pub(crate) fn pasts_with(&self, keys: &BTreeSet<String>) -> rusqlite::Result<usize> {
-        let find = "SELECT past, key FROM past_steps WHERE how IN ('done', 'same', 'earlier')";
+        // One that broke off has only what is in `runs`.
+        let find = "SELECT past, key FROM past_steps WHERE how IN ('done', 'same', 'earlier')
+                    UNION ALL
+                    SELECT past, key FROM runs WHERE past IS NOT NULL AND outcome = 'done'";
         let mut find = self.db()?.prepare(find)?;
         let mut rows = find.query([])?;
         let mut pasts = BTreeSet::new();

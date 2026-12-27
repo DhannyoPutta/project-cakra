@@ -566,6 +566,69 @@ fn old_results_go_when_they_take_too_much_and_the_quick_ones_first() {
     assert!(!ended.errors.contains(said), "{}", ended.errors);
 }
 
+/// A project can come with a file in `keys/` that names anything as its result.
+#[test]
+fn only_results_go_to_make_room() {
+    let demo = demo();
+    run(&demo);
+    let outside = tempfile::tempdir().expect("folder");
+    let file = outside.path().join("mine");
+    fs::create_dir(&file).expect("create");
+    fs::write(file.join("text"), "mine").expect("write");
+    demo.write("mine/text", "mine");
+    let state = demo.folder.path().join(".cakrawala");
+    let keys = state.join("keys");
+    // One that is real, with other places in the file that names its results.
+    let real = fs::read_dir(&keys).expect("keys").next();
+    let real = fs::read(real.expect("one").expect("entry").path()).expect("read");
+    let real: serde_json::Value = serde_json::from_slice(&real).expect("JSON");
+    let of = |hash: &str| {
+        let mut result = real["results"]
+            .as_object()
+            .and_then(|results| results.values().next())
+            .expect("a result")
+            .clone();
+        result["hash"] = hash.into();
+        result["kind"] = "folder".into();
+        result
+    };
+    let absolute = file.to_str().expect("text");
+    let mut forged = real.clone();
+    forged["results"] = serde_json::json!({ "one": of("../../mine"), "two": of(absolute) });
+    let key = blake3::hash(b"x").to_string();
+    let forged = serde_json::to_vec(&forged).expect("JSON");
+    fs::write(keys.join(format!("{key}.json")), forged).expect("write");
+    // Something that nobody uses any more, so that there is a reason to delete.
+    demo.write("nodes/x.sql", "SELECT a + 1 AS a FROM start");
+    demo.write(".cakrawala/history-limit", "1B");
+    run(&demo);
+    assert!(file.join("text").exists());
+    assert!(demo.folder.path().join("mine/text").exists());
+    // What is no result keeps no other one from going.
+    assert_eq!(there(&demo, 1), Vec::<String>::new());
+    assert_eq!(there(&demo, 2), ["total", "x"]);
+}
+
+/// Before the yes, nothing that a project brought with it is deleted either.
+#[test]
+fn a_run_that_was_not_allowed_makes_no_room() {
+    let step = common::script("echo 5", "echo 5");
+    let node = format!("[nodes.a]\nrun = [{}]\ngives = \"value\"\n", step.run);
+    let demo = Demo::new(&node, &[step.file]);
+    run(&demo);
+    let old = demo.folder.path().join(".cakrawala/results/old.txt");
+    fs::write(&old, "old").expect("write");
+    demo.write(".cakrawala/history-limit", "1B");
+    let home = tempfile::tempdir().expect("folder");
+    let mut command = common::command(&demo, &["run"], false);
+    command.env("CAKRAWALA_HOME", home.path());
+    let ended = command.output().expect("run");
+    assert!(!ended.status.success());
+    assert!(old.exists());
+    run(&demo);
+    assert!(!old.exists());
+}
+
 #[test]
 fn there_can_be_no_limit() {
     let demo = demo();
@@ -729,4 +792,36 @@ fn a_project_from_somebody_else_shows_no_results_in_its_history() {
     let foreign = shown(Some(home.path()));
     assert!(foreign.contains("First run"), "{foreign}");
     assert!(!foreign.contains("a: 5"), "{foreign}");
+}
+
+/// What the ledger knows of the steps of a run that broke off is only in its other list.
+#[test]
+fn a_star_keeps_a_run_that_broke_off() {
+    let demo = demo();
+    run(&demo);
+    let db = demo.folder.path().join(".cakrawala/ledger.db");
+    let db = rusqlite::Connection::open(db).expect("ledger");
+    db.execute_batch("DELETE FROM past_steps; UPDATE past SET seconds = NULL, star = 1")
+        .expect("change");
+    demo.write("nodes/x.sql", "SELECT a + 1 AS a FROM start");
+    demo.write(".cakrawala/history-limit", "1B");
+    run(&demo);
+    assert_eq!(results(&demo), 4);
+    let room = Room::look(&demo.store, &ledger(&demo)).expect("room");
+    assert!(room.stars > 0, "{room:?}");
+}
+
+/// After going back, the result of an earlier run fits again. A run of another step does not
+/// need it, and it still is not an old one.
+#[test]
+fn what_an_earlier_run_gave_stays_while_a_step_can_use_it() {
+    let demo = demo();
+    run(&demo);
+    demo.write("nodes/x.sql", "SELECT a + 1 AS a FROM start");
+    run(&demo);
+    demo.write("nodes/x.sql", "SELECT a FROM start");
+    demo.write(".cakrawala/history-limit", "1B");
+    let ended = cakrawala(&demo, &["run", "--out", "x=x.csv"], "", true);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    assert_eq!(there(&demo, 1), ["total", "x"]);
 }

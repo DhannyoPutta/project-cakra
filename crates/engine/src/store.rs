@@ -599,13 +599,16 @@ impl Store {
         Ok(found)
     }
 
-    /// The paths of the results that a file in `keys/` names.
+    /// The paths of the results that a file in `keys/` names. Somebody can have made it up, and
+    /// anything but a hash could name a file outside the store.
     pub(crate) fn results_of(&self, key: &Path) -> Vec<PathBuf> {
         let entry = fs::read(key).ok();
         let entry = entry.and_then(|text| serde_json::from_slice::<Entry>(&text).ok());
         let results = entry.map(|entry| entry.results).unwrap_or_default();
+        let is_hash = |result: &&EntryResult| blake3::Hash::from_hex(&result.hash).is_ok();
+        let results = results.values().filter(is_hash);
         let path = |result: &EntryResult| self.result_path(&result.hash, &result.kind);
-        results.values().map(path).collect()
+        results.map(path).collect()
     }
 
     /// What a file or folder of the user contained when it was last read, if it

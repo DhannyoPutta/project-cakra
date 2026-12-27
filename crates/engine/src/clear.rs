@@ -99,9 +99,17 @@ pub struct Leftovers {
     records: Pile,
 }
 
-impl Leftovers {
-    /// Looks for them. Nothing may run in the meantime.
-    pub fn find(
+/// What the steps of the project use now.
+#[derive(Debug, Default)]
+pub struct InUse {
+    /// The keys of their results.
+    pub(crate) keys: BTreeSet<String>,
+    /// The ids of their packages.
+    packages: BTreeSet<String>,
+}
+
+impl InUse {
+    pub fn look(
         project: &Project,
         data: &Data,
         store: &Store,
@@ -118,7 +126,6 @@ impl Leftovers {
                 .still_used(&step.name, &mut keys, &mut packages)
                 .map_err(io::Error::other)?;
         }
-        packages.extend(store.packages_of_branches()?);
         // What a run would use now. The ledger only knows what was used, and
         // it can be lost.
         let sources = project.nodes.iter().flat_map(|node| {
@@ -145,6 +152,20 @@ impl Leftovers {
                 }
             }
         }
+        Ok(Self { keys, packages })
+    }
+}
+
+impl Leftovers {
+    /// Looks for them. Nothing may run in the meantime.
+    pub fn find(
+        project: &Project,
+        data: &Data,
+        store: &Store,
+        ledger: &Ledger,
+    ) -> io::Result<Self> {
+        let InUse { keys, mut packages } = InUse::look(project, data, store, ledger)?;
+        packages.extend(store.packages_of_branches()?);
         let looks = project.nodes.iter().filter_map(|node| match &node.kind {
             Kind::Data(location) => Some(store.look_path(&project.data_folder.join(location))),
             _ => None,

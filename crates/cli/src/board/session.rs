@@ -1203,7 +1203,8 @@ impl Session {
             .filter_map(|(step, end)| Some((step.clone(), state::ended_badly(step, end)?)));
         // The work is done, so a file that cannot be deleted now is no failure.
         let _ = store.sweep(in_use);
-        let freed = history::make_room(&store);
+        let used = history::in_use(&project, &data, &store, &ledger);
+        let freed = used.and_then(|used| history::make_room(&store, &used));
         Ok(Last {
             summary: json!({
                 "step": order.step,

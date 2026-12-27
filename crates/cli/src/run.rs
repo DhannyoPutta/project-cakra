@@ -10,6 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 use cakrawala_engine::Problem;
 use cakrawala_engine::approval::visible;
 use cakrawala_engine::choice::Said;
+use cakrawala_engine::clear::InUse;
 use cakrawala_engine::command::Type;
 use cakrawala_engine::complexity::Grade;
 use cakrawala_engine::computer;
@@ -138,16 +139,23 @@ fn run(options: &Options) -> Result<ExitCode, String> {
     };
     // Before anything else, because half of a proposal can also be a project with mistakes.
     proposal::interrupted(folder);
-    let code = run_with(options, &store);
+    let mut used = None;
+    let code = run_with(options, &store, &mut used);
     // The work is done, so a file that cannot be deleted now is no failure.
     let _ = store.sweep(in_use);
-    if let Some(freed) = history::make_room(&store) {
+    // Only after a run that was allowed, because this deletes something.
+    if let Some(freed) = used.and_then(|used| history::make_room(&store, &used)) {
         eprintln!("{freed}");
     }
     code
 }
 
-fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
+/// `used` gets what the steps use after the run, if there is too little room.
+fn run_with(
+    options: &Options,
+    store: &Store,
+    used: &mut Option<InUse>,
+) -> Result<ExitCode, String> {
     let folder = &options.folder;
     let mut settings = ask::settings()?;
     for limit in &options.limits {
@@ -289,6 +297,7 @@ fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
     let mut progress = Progress::new(&project, &plan);
     let report = flow::run(&context, &plan, &mut ledger, |event| progress.tell(&event));
     drop(runs);
+    *used = history::in_use(&project, &data, store, &ledger);
 
     let steps: Vec<&str> = plan.steps().collect();
     let failed = failures(&steps, &report, &heavy, store, options);
