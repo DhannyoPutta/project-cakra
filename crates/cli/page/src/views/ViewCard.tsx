@@ -76,13 +76,26 @@ function Age({ steps, shows }: { steps: Step[]; shows: Shows }) {
 function From({ name, steps, children }: { name: string; steps: Step[]; children: (source: Source) => ReactNode }) {
   const source = sourceOf(name, steps);
   if (!source) return <Wrong message={`there is no step \`${name}\``} />;
-  if (!isThere(source)) return <None names={[name]} />;
+  if (!isThere(source)) return <None names={[name]} steps={steps} />;
   return children(source);
 }
 
-const None = ({ names }: { names: string[] }) => (
-  <p className="soft"><Named text={`${names.map((name) => `\`${name}\``).join(" and ")} ${names.length > 1 ? "have" : "has"} no result yet.`} /></p>
-);
+function None({ names, steps }: { names: string[]; steps: Step[] }) {
+  const inner = names.filter((name) => sourceOf(name, steps)?.step.standing.is === "inside");
+  const all = inner.length > 0 ? inner : names;
+  const listed = all.map((name) => `\`${name}\``).join(" and ");
+  const [has, runs, its, it] = all.length > 1 ? ["have", "run", "their", "them"] : ["has", "runs", "its", "it"];
+  return (
+    <p className="soft">
+      <Named
+        text={inner.length > 0
+          // No run ever gives it one.
+          ? `${listed} ${runs} inside other steps and ${has} no result of ${its} own. To show ${it} here, add \`save = true\` to ${it} in \`cakrawala.toml\`.`
+          : `${listed} ${has} no result yet.`}
+      />
+    </p>
+  );
+}
 
 /** What is wrong with a card, and where in its file. */
 export const Wrong = ({ line, message }: { line?: number | null; message: string }) => (
@@ -136,10 +149,11 @@ function Layers({ layers, across, title, state }: LayersProps) {
       return drawn ? [{ way: now.way, name: nameOf(now, layers), colour: HUES[colourOf(now, i)], drawn }] : [];
     });
   }, [value, looks]);
-  if (missing.length > 0) return <None names={[...new Set(missing)]} />;
+  if (missing.length > 0) return <None names={[...new Set(missing)]} steps={steps} />;
   if (!value) return <div className="chart" />;
-  const wrong = value.find(({ problem }) => problem !== undefined);
-  if (wrong) return <Wrong line={wrong.layer.line} message={wrong.problem!} />;
+  const wrong = value.findIndex(({ problem }) => problem !== undefined);
+  // The line of now. Something above it in the file can be longer since then.
+  if (wrong >= 0) return <Wrong line={(layers[wrong] ?? value[wrong]!.layer).line} message={value[wrong]!.problem!} />;
   const part = series.find(({ drawn }) => drawn.is_part);
   return (
     <>

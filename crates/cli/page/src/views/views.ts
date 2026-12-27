@@ -66,13 +66,13 @@ export function showsOf({ title, value, note, across, draw, picture, table, rows
   return { title, value, note, across, draw: draw.map(layer), picture, table, rows, text };
 }
 
-const same = (one: Shows, other: Shows) => JSON.stringify(showsOf(one)) === JSON.stringify(showsOf(other));
+export const isSame = (one: Shows, other: Shows) => JSON.stringify(showsOf(one)) === JSON.stringify(showsOf(other));
 
 /** Where a card is now that was at this place. Somebody can have changed the file since then.
  * Nothing if it is gone or not clear. */
 export function placeOf(cards: Shows[], at: number, before: Shows): number | null {
-  if (cards[at] && same(cards[at], before)) return at;
-  const all = cards.flatMap((card, i) => (same(card, before) ? [i] : []));
+  if (cards[at] && isSame(cards[at], before)) return at;
+  const all = cards.flatMap((card, i) => (isSame(card, before) ? [i] : []));
   return all.length === 1 ? all[0]! : null;
 }
 
@@ -148,6 +148,16 @@ export function firstColumns(columns: Column[]): { across: string | null; number
   const across = columns.find(isTime) ?? columns.find((one) => !isNumber(one)) ?? columns[0];
   const number = columns.find((one) => one !== across && isNumber(one)) ?? columns.find(isNumber);
   return { across: across?.name ?? null, number: number?.name ?? null };
+}
+
+/** Gives a layer the columns that it does not have yet. What somebody wrote stays, also if it is
+ * not there now, unless they chose another table. */
+export function fillColumns(layer: Layer, known: Column[], isOther: boolean): Layer {
+  const { number } = firstColumns(known);
+  // As in SQL, capital letters do not matter.
+  const isKnown = (name: string) => known.some((one) => one.name.toLowerCase() === name.toLowerCase());
+  const all = Array.from({ length: layer.way === "band" ? 2 : 1 }, (_, i) => layer.columns[i] ?? "");
+  return { ...layer, columns: all.map((name) => (name !== "" && (!isOther || isKnown(name)) ? name : number ?? "")) };
 }
 
 /** Whether a layer says enough to be drawn. */

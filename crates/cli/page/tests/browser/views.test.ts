@@ -1,7 +1,7 @@
 // Pages of cards that explain the results of a project. They come from files in `views/`.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { browsers, nap, type Browser } from "./browser.ts";
@@ -11,6 +11,8 @@ import { HOSTILE, putBack, serveProject, type Served } from "./project.ts";
 const card = (at: number) => `.views .view-card:nth-child(${at})`;
 const CHART = `${card(1)} svg[role="slider"]`;
 const LAST = ".views .view-card:last-child";
+const card1 = card(1);
+const card3 = card(3);
 
 for (const { name, start } of browsers) {
   let browser: Browser;
@@ -56,6 +58,7 @@ for (const { name, start } of browsers) {
       it.dispatchEvent(new Event("change", { bubbles: true }));
       return it.value;
     })()`);
+  const text1 = () => text(browser, card1);
   const has = async (where: string, words: string) => {
     for (let tries = 0; ; tries += 1) {
       const now = await text(browser, where);
@@ -166,5 +169,65 @@ for (const { name, start } of browsers) {
     await has(`${card(1)} .now`, " 128");
     served.change("sales.csv", (text) => text.replace("2026-11-28,128", "2026-11-28,28"));
     await has(`${card(1)} .large`, "406");
+  });
+
+  test(`${name}: nothing goes wrong when somebody else changes the files at the same time`, async () => {
+    if (!served.folder) return;
+    const file = (name: string) => join(served.folder!, "views", name);
+    const names = ["april.toml", "m.toml"];
+    const card = (title: string, more = 'text = "a"') => `\n[[card]]\ntitle = "${title}"\n${more}\n`;
+    try {
+      const chart = 'across = "day"\ndraw = [\n  { line = "High", from = "daily" },\n]';
+      const wrong = 'across = "day"\ndraw = [{ line = "cupps", from = "daily" }]';
+      writeFileSync(file("m.toml"), card("One") + card("Two", chart) + card("Three", 'table = "part"') + card("Four", wrong));
+      const count = `document.querySelectorAll('.views select[aria-label="View"] option').length`;
+      await open();
+      await until(browser, `${count} === 2`);
+      await open();
+      const pick = (value: string) =>
+        browser.js(`(() => {
+          const it = document.querySelector('.views select[aria-label="View"]');
+          Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(it, ${JSON.stringify(value)});
+          it.dispatchEvent(new Event("change", { bubbles: true }));
+          return it.value;
+        })()`);
+      // The first one of the list is open. One that comes before it does not take its place.
+      await has(`${LAST} h3`, "Four");
+      await has(card3, "part runs inside other steps and has no result of its own.");
+      await has(LAST, "Line 20: daily has no column cupps.");
+      await see(`${card1} .more`);
+      await press(card1, "Delete");
+      await has(card1, "Delete this card?");
+      writeFileSync(file("april.toml"), card("April"));
+      await until(browser, `${count} === 3`);
+      await has(card1, "Delete this card?");
+      // Another card at the same place is another question.
+      const text = readFileSync(file("m.toml"), "utf8");
+      writeFileSync(file("m.toml"), card("New") + text);
+      await has(`${card1} h3`, "New");
+      assert.doesNotMatch(await text1(), /Delete/);
+      await has(LAST, "Line 24: daily has no column cupps.");
+      await see(`${card1} .more`);
+      await press(card1, "Delete");
+      await pick("april");
+      await has(`${card1} h3`, "April");
+      assert.doesNotMatch(await text1(), /Delete/);
+      await pick("m");
+
+      // A column in other letters is the same one, and stays as it was written.
+      await see(`${card3} .more`);
+      await press(card3, "Change");
+      await until(browser, `document.querySelector('.card-form select[aria-label="Column"]')`);
+      await until(browser, `document.querySelector(".two .view-card path.a-line")`);
+      await until(browser, `document.activeElement?.matches(".card-form .text")`);
+      await browser.key("End");
+      await type("!");
+      await press(".card-form", "Save card");
+      await until(browser, `!document.querySelector(".card-form")`);
+      await has(`${card3} h3`, "Two!");
+      assert.equal(readFileSync(file("m.toml"), "utf8"), (card("New") + text).replace("Two", "Two!"));
+    } finally {
+      for (const name of names) rmSync(file(name), { force: true });
+    }
   });
 }

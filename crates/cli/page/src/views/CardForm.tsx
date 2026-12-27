@@ -6,12 +6,12 @@ import { useLoad } from "../load.ts";
 import { Named } from "../Named.tsx";
 import { sentence } from "../panel/Panel.tsx";
 import type { Rows } from "../panel/Table.tsx";
-import { useEffect, useState, type ReactNode } from "../react.ts";
+import { useEffect, useRef, useState, type ReactNode } from "../react.ts";
 import type { State } from "../state.ts";
 import type { Draft, Viewing } from "./useViews.ts";
 import { colourOf, HUES, ROWS, ViewCard } from "./ViewCard.tsx";
 import {
-  COLOURS, finished, firstColumns, isThere, saysNothing, sourceOf, sourcesFor, versionOf, WAYS,
+  COLOURS, fillColumns, finished, firstColumns, isThere, saysNothing, sourceOf, sourcesFor, versionOf, WAYS,
   type Colour, type Column, type Fits, type Layer, type Shows, type View, type Way,
 } from "./views.ts";
 
@@ -64,19 +64,12 @@ export function CardForm({ viewing, view, draft, state, chosen }: Props) {
               tables={tables}
               state={state}
               onChange={(how) => setLayer(at, how)}
-              onColumns={(columns) => {
-                const { across, number } = firstColumns(columns);
-                const isKnown = (name: string | undefined) => columns.some((column) => column.name === name);
+              onColumns={(columns, isOther) =>
                 viewing.write((shows) => ({
                   ...shows,
-                  across: shows.across ?? across,
-                  draw: shows.draw.map((layer, i) => {
-                    if (i !== at) return layer;
-                    const all = Array.from({ length: layer.way === "band" ? 2 : 1 }, (_, i) => layer.columns[i]);
-                    return { ...layer, columns: all.map((name) => (isKnown(name) ? name! : number ?? "")) };
-                  }),
-                }));
-              }}
+                  across: shows.across ?? firstColumns(columns).across,
+                  draw: shows.draw.map((layer, i) => (i === at ? fillColumns(layer, columns, isOther) : layer)),
+                }))}
               onDelete={() => set({ draw: shows.draw.filter((_, i) => i !== at) })}
             />
           ))}
@@ -198,17 +191,24 @@ type LayerProps = {
   tables: string[];
   state: State;
   onChange: (how: (layer: Layer) => Layer) => void;
-  /** It is known what there is to choose from. */
-  onColumns: (columns: Column[]) => void;
+  /** It is known what there is to choose from, and whether somebody chose another table. */
+  onColumns: (columns: Column[], isOther: boolean) => void;
   onDelete: () => void;
 };
 
 function OneLayer({ layer, at, tables, state, onChange, onColumns, onDelete }: LayerProps) {
   const { way, columns, from, name } = layer;
   const known = useColumns(from, state);
+  const isOther = useRef(false);
   useEffect(() => {
-    if (known) onColumns(known);
+    if (!known) return;
+    onColumns(known, isOther.current);
+    isOther.current = false;
   }, [known, way]);
+  const pickTable = (from: string | null) => {
+    isOther.current = true;
+    onChange((layer) => ({ ...layer, from: from ?? "" }));
+  };
   const colour = colourOf(layer, at);
   const column = (i: number, words: string) => (
     <ColumnOf
@@ -224,7 +224,7 @@ function OneLayer({ layer, at, tables, state, onChange, onColumns, onDelete }: L
         {WAYS.map((way) => <option key={way} value={way}>{WORDS[way]}</option>)}
       </select>
       {way === "band" ? <>from {column(0, "Lower column")} to {column(1, "Upper column")} in</> : <>of {column(0, "Column")} from</>}
-      <Select words="Table" value={from} all={tables} onPick={(from) => onChange((layer) => ({ ...layer, from: from ?? "" }))} />
+      <Select words="Table" value={from} all={tables} onPick={pickTable} />
       <span className="hue">
         <i style={{ background: HUES[colour] }} />
         <select className="field" aria-label="Colour" value={colour} onChange={({ target }) => onChange((layer) => ({ ...layer, colour: target.value as Colour }))}>

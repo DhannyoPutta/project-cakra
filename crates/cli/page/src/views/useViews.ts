@@ -2,7 +2,7 @@
 // is here and not in the tab, so that nothing is lost when another tab is opened.
 
 import { useServer } from "../at.ts";
-import { useState } from "../react.ts";
+import { useEffect, useState } from "../react.ts";
 import { Refusal } from "../server.ts";
 import { EMPTY, finished, placeOf, showsOf, type Change, type Shows, type View } from "./views.ts";
 
@@ -33,6 +33,11 @@ export function useViews(views: View[], say: (said: string) => void) {
     const why = await send(change);
     if (why !== null) say(why);
   };
+  const first = views[0]?.name ?? null;
+  // Another file that comes before it later does not take its place.
+  useEffect(() => {
+    if (picked === null) pick(first);
+  }, [picked, first]);
   const shown = views.find(({ name }) => name === picked) ?? views[0] ?? null;
   return {
     views,
@@ -46,6 +51,7 @@ export function useViews(views: View[], say: (said: string) => void) {
     deleteView: ({ name, version }: View) => tell({ do: "delete_view", view: name, version }),
     deleteCard: ({ name, version }: View, at: number) => tell({ do: "delete_card", view: name, version, at }),
     begin: (view: View, at: number | null) => {
+      pick(view.name);
       const before = at === null ? EMPTY : showsOf(view.cards[at]!);
       setDraft({ view: view.name, at, before, shows: before });
     },

@@ -103,3 +103,44 @@ test("the pointer finds the next place", () => {
   assert.equal(nearest(places, places[1]!.x + 3), 1);
   assert.equal(nearest(places, 9999), 2);
 });
+
+test("a place says all that is there", () => {
+  const twice = plot(series("points", [["Ana", [90]], ["Ana", [10]], ["Bo", [20]]], "word"));
+  assert.deepEqual(twice.places.map(({ values }) => values[0]!.words), ["90, 10", "20"]);
+  assert.equal(twice.places[0]!.values[0]!.spots.length, 2);
+  const many = plot(series("points", [1, 2, 3, 4, 5].map((n) => ["Ana", [n]] as [string, number[]]), "word"));
+  assert.equal(many.places[0]!.values[0]!.words, "5 values from 1 to 5");
+});
+
+test("words of two layers stand in the order of both", () => {
+  const words = (...all: string[]) => series("line", all.map((word, i) => [word, [i]]), "word");
+  const order = (...all: Series[]) => plot(...all).places.map(({ words }) => words).join(" ");
+  assert.equal(order(words("Feb", "Mar"), words("Jan", "Feb", "Mar")), "Jan Feb Mar");
+  assert.equal(order(words("Mon", "Tue"), words("Sat", "Sun")), "Mon Tue Sat Sun");
+  assert.equal(order(words("a", "d"), words("a", "b", "c", "d", "e")), "a b c d e");
+  // If they do not agree, no line goes backwards.
+  const { marks } = plot(words("a", "b", "c"), words("c", "b", "a"));
+  const across = [...marks[1]!.path.matchAll(/([\d.]+),/g)].map(([, x]) => Number(x));
+  assert.deepEqual(across, across.toSorted((a, b) => a - b));
+});
+
+test("numbers that are nearly the same, or as far apart as they can be, still have a scale", () => {
+  for (const [low, high] of [[0.3, 0.1 + 0.2], [-1.7e308, 1.7e308], [1_000_100, 1_000_300], [5e-324, 1e-323], [1e15, 1e15 + 2]] as [number, number][]) {
+    const { ticks, marks } = plot(series("line", [[0, [low]], [DAY, [high]]]));
+    assert.doesNotMatch(marks[0]!.path, /NaN|Infinity/, `${low} to ${high}`);
+    const words = ticks.map(({ words }) => words);
+    assert.equal(new Set(words).size, words.length, `${low} to ${high}: ${words}`);
+    assert(ticks.length >= 2 && ticks.every(({ y }) => Number.isFinite(y)));
+  }
+  const wide = plot(series("line", [[-1.7e308, [1]], [1.7e308, [2]]], "number"));
+  assert.doesNotMatch(wide.marks[0]!.path, /NaN|Infinity/);
+});
+
+test("a finer line next to bars does not make them thin", () => {
+  const bars = series("bars", [0, 30, 60].map((day) => [day * DAY, [day + 1]]));
+  const line = series("line", Array.from({ length: 61 }, (_, day) => [day * DAY, [day]]));
+  const wide = (plot: Plot) => Number(/h([\d.]+)/.exec(plot.marks.find(({ is }) => is === "bars")!.path)![1]);
+  assert.equal(wide(plot(bars, line)), wide(plot(bars)));
+  const one = plot(series("bars", [[30 * DAY, [5]]]), line);
+  assert(wide(one) > 10 && one.places[0]!.x < 30);
+});

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  EMPTY, finished, firstColumns, isThere, placeOf, saysNothing, sourceOf, sourcesFor, usedBy, valueOf, versionOf, type Shows,
+  EMPTY, finished, fillColumns, firstColumns, isThere, placeOf, saysNothing, sourceOf, sourcesFor, usedBy, valueOf, versionOf, type Shows,
 } from "../src/views/views.ts";
 import { cafeState } from "./cafe.ts";
 
@@ -67,4 +67,17 @@ test("a card is found again after somebody changed the file", () => {
 test("all that a card shows is known by name", () => {
   const line = { way: "line" as const, columns: ["cups"], from: "daily", name: null, colour: null };
   assert.deepEqual(usedBy(card({ value: "forecast.busiest", table: "daily", draw: [line, line] })), ["forecast.busiest", "daily"]);
+});
+
+test("a column that somebody wrote is never replaced on its own", () => {
+  const known = [{ name: "day", type: "DATE" }, { name: "cups", type: "BIGINT" }, { name: "high", type: "BIGINT" }];
+  const line = { way: "line" as const, columns: ["High"], from: "daily", name: null, colour: null };
+  assert.deepEqual(fillColumns(line, known, false).columns, ["High"]);
+  assert.deepEqual(fillColumns({ ...line, columns: ["gone"] }, known, false).columns, ["gone"]);
+  assert.deepEqual(fillColumns({ ...line, columns: [] }, known, false).columns, ["cups"]);
+  assert.deepEqual(fillColumns({ ...line, way: "band" }, known, false).columns, ["High", "cups"]);
+  assert.deepEqual(fillColumns({ ...line, columns: ["low", "high"] }, known, false).columns, ["low"]);
+  // Somebody chose another table: what is not in it goes.
+  assert.deepEqual(fillColumns(line, known, true).columns, ["High"]);
+  assert.deepEqual(fillColumns({ ...line, columns: ["gone"] }, known, true).columns, ["cups"]);
 });

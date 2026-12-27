@@ -61,8 +61,8 @@ function Drawing({ plot, title }: { plot: Plot; title: string }) {
         onPointerMove={(event) => setAt(nearest(places, event.clientX - event.currentTarget.getBoundingClientRect().left))}
         onPointerLeave={() => setAt(null)}
       >
-        {ticks.map(({ y, words }) => (
-          <g key={words}>
+        {ticks.map(({ y, words }, i) => (
+          <g key={i}>
             <line className="across" x1={4} x2={right} y1={y} y2={y} />
             <text x={width} y={y + 4} textAnchor="end">{words}</text>
           </g>

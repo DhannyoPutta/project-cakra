@@ -11,7 +11,7 @@ import { theme } from "../theme.ts";
 import { CardForm } from "./CardForm.tsx";
 import type { Viewing } from "./useViews.ts";
 import { ViewCard, Wrong } from "./ViewCard.tsx";
-import type { Card, View } from "./views.ts";
+import { isSame, type Card, type View } from "./views.ts";
 
 type Props = {
   viewing: Viewing;
@@ -62,7 +62,7 @@ export function Views({ viewing, state, chosen }: Props) {
       )}
       {!mistake && cards.length === 0 && <p className="soft">This view is empty. Press + Card to put something on it.</p>}
       <div className="cards">
-        {cards.map((card, at) => <One key={at} card={card} at={at} view={shown} viewing={viewing} state={state} />)}
+        {cards.map((card, at) => <One key={`${shown.name} ${at}`} card={card} at={at} view={shown} viewing={viewing} state={state} />)}
       </div>
     </div>
   );
@@ -71,7 +71,10 @@ export function Views({ viewing, state, chosen }: Props) {
 type OneProps = { card: Card; at: number; view: View; viewing: Viewing; state: State };
 
 function One({ card, at, view, viewing, state }: OneProps) {
-  const [open, setOpen] = useState<"acts" | "delete" | null>(null);
+  const [asked, ask] = useState<{ is: "acts" | "delete"; about: Card } | null>(null);
+  // If somebody else changes the file, another card can stand here. The question was not about it.
+  const open = asked && isSame(asked.about, card) ? asked.is : null;
+  const setOpen = (is: "acts" | "delete" | null) => ask(is && { is, about: card });
   const { mistake, title } = card;
   const more = (
     <Sign

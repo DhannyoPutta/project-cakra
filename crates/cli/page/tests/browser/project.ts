@@ -213,7 +213,16 @@ save = true
 [nodes.total]
 code = "total.sql"
 inputs = ["daily"]
+
+[nodes.part]
+code = "part.sql"
+inputs = ["daily"]
+
+[nodes.copy]
+code = "part.sql"
+inputs = { daily = "part" }
 `,
+  "part.sql": "SELECT day, cups FROM daily\n",
   "sales.csv": `day,cups\n${Array.from({ length: 28 }, (_, i) => `2026-11-${String(i + 1).padStart(2, "0")},${i + 1}\n`).join("")}`,
   "daily.sql": `SELECT day, cups, cups - 1 AS low, cups + 1 AS high, '${HOSTILE}' AS note FROM sales ORDER BY day\n`,
   "total.sql": "SELECT sum(cups)::INTEGER AS cups FROM daily\n",

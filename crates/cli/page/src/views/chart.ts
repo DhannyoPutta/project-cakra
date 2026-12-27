@@ -55,8 +55,9 @@ export function plotOf(series: Series[], width: number, height: number): Plot | 
     return "These do not fit into one chart, because one has dates or numbers from left to right, and another one has something else.";
   }
   const isWords = kinds.has("word");
-  const ats = [...new Set(series.flatMap(({ drawn }) => drawn.points.map(([at]) => at)))];
-  if (!isWords) (ats as number[]).sort((a, b) => a - b);
+  const ats = isWords
+    ? inOrder(series.map(({ drawn }) => drawn.points.map(([at]) => at)))
+    : [...new Set(series.flatMap(({ drawn }) => drawn.points.map(([at]) => at as number)))].sort((a, b) => a - b);
   const numbers = series.flatMap(({ drawn }) => drawn.points.flatMap(([, all]) => all)).filter((one) => one !== null);
   if (numbers.length === 0) return "There is nothing to draw yet, because no row has a number.";
   const bars = series.filter(({ way }) => way === "bars");
@@ -67,27 +68,27 @@ export function plotOf(series: Series[], width: number, height: number): Plot | 
   const right = width - Math.max(34, ...words.map((word) => word.length * LETTER + 8));
   const bottom = height - BELOW;
   const [low, high] = [heights[0]!, heights.at(-1)!];
-  const yOf = (value: number) => TOP + ((high - value) / (high - low)) * (bottom - TOP);
+  // Halves, because the whole way can be more than a number can be.
+  const yOf = (value: number) => TOP + ((high / 2 - value / 2) / (high / 2 - low / 2)) * (bottom - TOP);
 
   const room = right - LEFT;
-  const { xOf, slot } = acrossOf(ats, isWords, room, bars.length > 0);
+  const { xOf, slot } = acrossOf(ats, isWords, room, bars);
   const thick = Math.max(1, Math.min(WIDEST_BAR, (slot * 0.62) / Math.max(1, bars.length)));
 
   const isDay = series.every(({ drawn }) => drawn.across === "day");
   const wordsOf = (at: At) => (typeof at === "string" ? at : kinds.has("time") ? timeWords(at, isDay) : plain(at));
-  const known = series.map(({ drawn }) => new Map(drawn.points));
+  const known = series.map(({ drawn }) => Map.groupBy(drawn.points, ([at]) => at));
   const places = ats.map((at): Place => ({
     x: xOf(at),
     words: wordsOf(at),
     values: series.flatMap(({ way, name, colour }, i) => {
-      const own = known[i]!.get(at);
+      const own = known[i]!.get(at)?.map(([, all]) => all);
       if (!own) return [];
-      const isBand = way === "band";
       return [{
         name,
         colour,
-        words: own.map((one) => (one === null ? "empty" : numberWords(one))).join(isBand ? " to " : ""),
-        spots: way === "bars" ? [] : own.flatMap((one) => (one === null ? [] : [{ x: xOf(at), y: yOf(one) }])),
+        words: valueWords(own, way === "band"),
+        spots: way === "bars" ? [] : own.flat().flatMap((one) => (one === null ? [] : [{ x: xOf(at), y: yOf(one) }])),
       }];
     }),
   }));
@@ -96,6 +97,8 @@ export function plotOf(series: Series[], width: number, height: number): Plot | 
   const order: Way[] = ["band", "bars", "line", "points"];
   const marks = order.flatMap((way) => series.filter((one) => one.way === way)).map(({ way, colour, drawn }): Mark => {
     const spots = drawn.points.map(([at, all]) => ({ x: xOf(at), all }));
+    // Two layers can have the same words in another order.
+    if (isWords) spots.sort((a, b) => a.x - b.x);
     const p = (x: number, value: number) => `${short(x)},${short(yOf(value))}`;
     if (way === "band") {
       const parts = runsOf(spots, ({ all }) => all[0] !== null && all[1] !== null);
@@ -135,21 +138,51 @@ export function plotOf(series: Series[], width: number, height: number): Plot | 
   };
 }
 
-function acrossOf(ats: At[], isWords: boolean, room: number, hasBars: boolean) {
+/** All words once, in an order that fits to that of every layer, if there is one. */
+function inOrder(layers: At[][]): At[] {
+  const all: At[] = [];
+  for (const layer of layers) {
+    const known = new Set(all);
+    let waiting: At[] = [];
+    for (const word of new Set(layer)) {
+      if (!known.has(word)) waiting.push(word);
+      else {
+        all.splice(all.indexOf(word), 0, ...waiting);
+        waiting = [];
+      }
+    }
+    all.push(...waiting);
+  }
+  return all;
+}
+
+/** What one layer has at one place. */
+function valueWords(all: (number | null)[][], isBand: boolean): string {
+  const words = (one: number | null) => (one === null ? "empty" : numberWords(one));
+  if (all.length <= 3) return all.map((one) => one.map(words).join(isBand ? " to " : "")).join(", ");
+  const numbers = all.flat().filter((one) => one !== null);
+  if (numbers.length === 0) return "empty";
+  return `${all.length.toLocaleString("en")} values from ${words(least(numbers))} to ${words(most(numbers))}`;
+}
+
+function acrossOf(ats: At[], isWords: boolean, room: number, bars: Series[]) {
   if (isWords) {
     const slot = room / Math.max(1, ats.length);
     const place = new Map(ats.map((at, i) => [at, LEFT + (i + 0.5) * slot]));
     return { slot, xOf: (at: At) => place.get(at)! };
   }
-  const numbers = ats as number[];
-  const [first, last] = [numbers[0]!, numbers.at(-1)!];
+  // Halves, because the whole way can be more than a number can be.
+  const [first, last] = [(ats[0] as number) / 2, (ats.at(-1) as number) / 2];
   if (first === last) return { slot: room, xOf: () => LEFT + room / 2 };
+  // Only between bars, because a line next to them can have many more places.
+  const own = [...new Set(bars.flatMap(({ drawn }) => drawn.points.map(([at]) => (at as number) / 2)))].sort((a, b) => a - b);
   let gap = last - first;
-  for (let i = 1; i < numbers.length; i += 1) gap = Math.min(gap, numbers[i]! - numbers[i - 1]!);
-  // Half a bar on each side.
-  const extra = hasBars ? gap : 0;
-  const by = room / (last - first + extra);
-  return { slot: gap * by, xOf: (at: At) => LEFT + ((at as number) - first + extra / 2) * by };
+  for (let i = 1; i < own.length; i += 1) gap = Math.min(gap, own[i]! - own[i - 1]!);
+  // Room for half of the bars on each side.
+  const share = gap / (last - first);
+  const side = bars.length > 0 ? Math.min((room * share) / (1 + share) / 2, (WIDEST_BAR * bars.length) / 2) : 0;
+  const inner = room - 2 * side;
+  return { slot: inner * share, xOf: (at: At) => LEFT + side + (((at as number) / 2 - first) / (last - first)) * inner };
 }
 
 /** The parts of a list without gaps. */
@@ -183,30 +216,36 @@ const short = (pixels: number) => Number(pixels.toFixed(1));
 
 /** Three or four round numbers around these two. */
 export function ticksOf(low: number, high: number): number[] {
-  if (low === high) {
+  // Also if only the last digits differ, as with 0.3 and 0.1 + 0.2.
+  if (high - low <= Math.max(Math.abs(low), Math.abs(high)) * 1e-10) {
     if (low === 0) return [0, 1];
     [low, high] = low > 0 ? [0, high] : [low, 0];
   }
   const span = high - low;
-  if (!Number.isFinite(span)) return [low, high];
+  if (!Number.isFinite(span) || span < 1e-300) return [low, high];
   const power = 10 ** Math.floor(Math.log10(span / 3));
   for (const unit of [1, 2, 2.5, 5, 10, 20].map((one) => one * power)) {
     // Not one more because of the last digit of a fraction.
     const from = Math.floor(low / unit + 1e-9);
     const to = Math.ceil(high / unit - 1e-9);
-    if (to - from <= 3) return Array.from({ length: to - from + 1 }, (_, i) => Number(((from + i) * unit).toPrecision(12)));
+    if (to - from <= 3) return Array.from({ length: to - from + 1 }, (_, i) => Number(((from + i) * unit).toPrecision(14)));
   }
   return [low, high];
 }
 
-/** All in the same way. */
+/** All in the same way, with as many digits as it takes to tell them apart. */
 function tickWords(ticks: number[]): string[] {
   const large = Math.max(...ticks.map(Math.abs));
-  if (large >= 1e15 || large < 1e-4) return ticks.map((tick) => (tick === 0 ? "0" : tick.toExponential(1)));
-  const options: Intl.NumberFormatOptions = large >= 10_000
-    ? { notation: "compact", maximumFractionDigits: 2 }
-    : { maximumFractionDigits: 6 };
-  return ticks.map((tick) => tick.toLocaleString("en", options));
+  const isFar = large >= 1e15 || large < 1e-4;
+  const words = (digits: number) => ticks.map((tick) => {
+    if (isFar) return tick === 0 ? "0" : tick.toExponential(digits - 1);
+    return tick.toLocaleString("en", large >= 10_000
+      ? { notation: "compact", maximumFractionDigits: digits }
+      : { maximumFractionDigits: digits + 4 });
+  });
+  let digits = 2;
+  while (digits < 16 && new Set(words(digits)).size < ticks.length) digits += 1;
+  return words(digits);
 }
 
 /** A number that somebody reads. */
