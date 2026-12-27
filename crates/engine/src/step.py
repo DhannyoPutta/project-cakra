@@ -374,6 +374,7 @@ def write(name, value, given):
 
 # So many characters of a text and so many pictures are shown of what somebody tries.
 LONGEST = 100_000
+LONGEST_MISTAKE = 5_000
 MOST = 20
 
 
@@ -537,6 +538,8 @@ def say_mistake(error, job):
     # The one that failed comes from inside a function if there are several.
     own = [number for number in own if number]
     way = [f"Line {number}: {typed[number - 1].strip()}" for number in own]
+    if len(message) > LONGEST_MISTAKE:
+        message = f"{message[:LONGEST_MISTAKE]}\n… (the rest is not shown)"
     text = "\n".join([*way, message])
     [given] = job["gives"].values()
     shown = Shown(Path(given["path"]))

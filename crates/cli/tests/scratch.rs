@@ -597,4 +597,10 @@ fn only_so_much_of_a_long_text_is_shown() {
     assert!(printed.starts_with("… (the start is not shown)\nline "));
     assert!(printed.ends_with("line 19999\n"));
     assert!(text.ends_with("long\n… (the rest is not shown)"), "{text}");
+    write(&board, id, "python", "raise ValueError('long' * 90000)");
+    let ran = run(&board, id)["ran"].take();
+    let message = ran["mistake"]["message"].as_str().expect("a text");
+    assert!(message.contains("ValueError: longlong"), "{message}");
+    assert!(message.len() < 40_000);
+    assert_eq!(ran["mistake"]["line"], 1);
 }
