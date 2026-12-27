@@ -31,6 +31,12 @@ use super::state::{Seen, shows};
 use crate::show::{harmless, plain};
 use crate::status;
 
+/// Why nobody can change code of an earlier run.
+const THEN: &str = "This is the code of an earlier run";
+
+/// Why the rows of a data node are not shown in one.
+const OTHER_DATA: &str = "this data has changed since that run, and the history keeps no data";
+
 /// How many rows come at once.
 const ROWS: usize = 100;
 const MOST_ROWS: usize = 1000;
@@ -113,10 +119,37 @@ fn trouble(message: impl Into<String>) -> No {
     conflict("trouble", plain(&message.into()))
 }
 
-/// The step as it was seen last.
+/// What of the project the page shows: how it is now, or how it was in an earlier run.
+#[derive(Clone, Copy)]
+pub struct Scene<'a> {
+    pub session: &'a Session,
+    pub past: Option<&'a Arc<Seen>>,
+}
+
+impl Scene<'_> {
+    fn seen(&self) -> Option<Arc<Seen>> {
+        self.past.cloned().or_else(|| self.session.seen())
+    }
+
+    pub fn results(&self, step: &str) -> BTreeMap<String, SavedResult> {
+        let Some(past) = self.past else {
+            return self.session.results(step);
+        };
+        let results = past.results.get(step).or_else(|| past.older.get(step));
+        results.cloned().unwrap_or_default()
+    }
+
+    /// The step as it was seen last.
+    fn find(&self, step: &str) -> Result<Arc<Seen>, No> {
+        let seen = self.seen().filter(|seen| node(seen, step).is_some());
+        seen.ok_or_else(|| no_step(step))
+    }
+}
+
+/// The same for what only the project of now has.
 fn find(session: &Session, step: &str) -> Result<Arc<Seen>, No> {
-    let seen = session.seen().filter(|seen| node(seen, step).is_some());
-    seen.ok_or_else(|| no_step(step))
+    let past = None;
+    Scene { session, past }.find(step)
 }
 
 fn node<'a>(seen: &'a Seen, step: &str) -> Option<(&'a Project, &'a Node)> {
@@ -127,12 +160,12 @@ fn node<'a>(seen: &'a Seen, step: &str) -> Option<(&'a Project, &'a Node)> {
 
 /// The result with this name, or the only one of its kind.
 fn result(
-    session: &Session,
+    scene: Scene<'_>,
     step: &str,
     name: Option<&str>,
     fits: impl Fn(&Type) -> bool,
 ) -> Result<SavedResult, No> {
-    let seen = find(session, step)?;
+    let seen = scene.find(step)?;
     let gives = node(&seen, step).map(|(project, node)| &project.outputs[&node.name]);
     let gives = gives.into_iter().flatten();
     let mut names = gives.filter(|(own, kind)| match name {
@@ -147,34 +180,37 @@ fn result(
             return Err(No(StatusCode::BAD_REQUEST, "which_one", message));
         }
     };
-    let found = session.results(step).remove(which);
+    let found = scene.results(step).remove(which);
     found.ok_or_else(|| no_result("this step has no result yet"))
 }
 
 pub fn rows(
-    session: &Session,
+    scene: Scene<'_>,
     step: &str,
     name: Option<&str>,
     from: usize,
     most: Option<usize>,
 ) -> Result<Value, No> {
-    let store = Store::new(&session.folder);
+    let store = Store::new(&scene.session.folder);
     // Nothing may be deleted while it is read. Data is not ours.
-    let _in_use = (!session.results(step).is_empty()).then(|| store.in_use());
-    rows_of(session, table_of(session, step, name)?, from, most)
+    let _in_use = (!scene.results(step).is_empty()).then(|| store.in_use());
+    rows_of(scene.session, table_of(scene, step, name)?, from, most)
 }
 
-fn table_of(session: &Session, step: &str, name: Option<&str>) -> Result<Source, No> {
-    let seen = find(session, step)?;
+fn table_of(scene: Scene<'_>, step: &str, name: Option<&str>) -> Result<Source, No> {
+    let seen = scene.find(step)?;
     match node(&seen, step) {
         Some((project, node)) if let Kind::Data(location) = &node.kind => {
             if !seen.may_show(step) {
-                return Err(asks_first());
+                return Err(match scene.past {
+                    Some(_) => no_result(OTHER_DATA),
+                    None => asks_first(),
+                });
             }
             shown::table_at(project, location).map_err(no_result)
         }
         _ => {
-            let result = result(session, step, name, Type::is_table)?;
+            let result = result(scene, step, name, Type::is_table)?;
             shown::table_in(&result).map_err(no_result)
         }
     }
@@ -189,24 +225,27 @@ pub struct Layer {
     column: String,
     /// The upper one of a band.
     upper: Option<String>,
+    /// The number of an earlier run.
+    pub past: Option<i64>,
 }
 
-pub fn drawn(session: &Session, step: &str, layer: Layer) -> Result<Value, No> {
+pub fn drawn(scene: Scene<'_>, step: &str, layer: Layer) -> Result<Value, No> {
     let Layer {
         result,
         way,
         across,
         column,
         upper,
+        past: _,
     } = layer;
     if (way == Way::Band) != upper.is_some() {
         let message = "only a band has two columns".to_owned();
         return Err(No(StatusCode::BAD_REQUEST, "bad_question", message));
     }
-    let store = Store::new(&session.folder);
-    let _in_use = (!session.results(step).is_empty()).then(|| store.in_use());
+    let store = Store::new(&scene.session.folder);
+    let _in_use = (!scene.results(step).is_empty()).then(|| store.in_use());
     let drawing = Drawing {
-        source: table_of(session, step, result.as_deref())?,
+        source: table_of(scene, step, result.as_deref())?,
         called: match result {
             Some(result) => format!("{step}.{result}"),
             None => step.to_owned(),
@@ -215,7 +254,7 @@ pub fn drawn(session: &Session, step: &str, layer: Layer) -> Result<Value, No> {
         across,
         columns: [Some(column), upper].into_iter().flatten().collect(),
     };
-    let drawn = session.engine.draw(drawing, &session.is_over);
+    let drawn = scene.session.engine.draw(drawing, &scene.session.is_over);
     drawn
         .map(|drawn| json!(drawn))
         .map_err(|failure| trouble(failure.message))
@@ -298,8 +337,8 @@ fn shown_code(text: &str) -> String {
     shown
 }
 
-pub fn text(session: &Session, step: &str, name: Option<&str>) -> Result<Value, No> {
-    let result = result(session, step, name, |kind| shows(kind) == "text")?;
+pub fn text(scene: Scene<'_>, step: &str, name: Option<&str>) -> Result<Value, No> {
+    let result = result(scene, step, name, |kind| shows(kind) == "text")?;
     if result.kind == Type::Folder {
         return Err(no_result("this result is a folder"));
     }
@@ -323,9 +362,9 @@ pub struct Found {
     pub keep: Option<Arc<dyn Any + Send + Sync>>,
 }
 
-pub fn file(session: &Session, step: &str, name: Option<&str>) -> Result<Found, No> {
+pub fn file(scene: Scene<'_>, step: &str, name: Option<&str>) -> Result<Found, No> {
     let is_file = |kind: &Type| matches!(shows(kind), "picture" | "page" | "file");
-    let SavedResult { path, kind, .. } = result(session, step, name, is_file)?;
+    let SavedResult { path, kind, .. } = result(scene, step, name, is_file)?;
     // A table of ours is no file that others can read.
     match kind {
         Type::Folder | Type::Table => Err(no_result("this result is no file")),
@@ -351,8 +390,8 @@ fn asks_first() -> No {
 
 /// The code of a step, with its `version` if it can be changed here, or `why` not. `run` is how
 /// a program is started. A project with mistakes has it too, or nobody could correct them.
-pub fn code(session: &Session, step: &str) -> Result<Value, No> {
-    let seen = session.seen();
+pub fn code(scene: Scene<'_>, step: &str) -> Result<Value, No> {
+    let seen = scene.seen();
     let node = seen.as_ref().and_then(|seen| node(seen, step));
     if let Some((_, node)) = node
         && let Kind::Data(_) = node.kind
@@ -366,7 +405,11 @@ pub fn code(session: &Session, step: &str) -> Result<Value, No> {
         }
         _ => None,
     });
-    let why = match edit::read_code(&session.folder, step) {
+    let own = match scene.past {
+        Some(_) => Err(THEN.to_owned()),
+        None => edit::read_code(&scene.session.folder, step),
+    };
+    let why = match own {
         Ok(edit::CodeText {
             file,
             text,

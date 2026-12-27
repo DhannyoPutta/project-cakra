@@ -14,7 +14,7 @@ use cakrawala_engine::complexity::Work;
 use cakrawala_engine::duck::Duck;
 use cakrawala_engine::edit;
 use cakrawala_engine::flow::{End, Event};
-use cakrawala_engine::ledger::{Ledger, Run};
+use cakrawala_engine::ledger::{How, Ledger, PastStep, Run};
 use cakrawala_engine::preflight::{Preflight, Unknown};
 use cakrawala_engine::progress::Progress;
 use cakrawala_engine::project::{self, Kind, Node, Project};
@@ -27,6 +27,7 @@ use serde_json::{Value, json};
 use super::{light, mistake, question};
 use crate::ask::{self, Asks};
 use crate::heavy::{self, Heavy};
+use crate::history::facts;
 use crate::preflight::{self, Compared};
 use crate::show::{self, plain, seconds, size};
 use crate::{guess, progress, run, status, use_logins};
@@ -51,6 +52,8 @@ pub struct Seen {
     pub question: Option<Question>,
     /// Whether it asks for nothing that the user has not allowed.
     pub is_trusted: bool,
+    /// Data that is different now than it was in the run that is shown.
+    pub changed_data: BTreeSet<String>,
 }
 
 impl Seen {
@@ -65,6 +68,7 @@ impl Seen {
             light: BTreeSet::new(),
             question: None,
             is_trusted,
+            changed_data: BTreeSet::new(),
         }
     }
 
@@ -75,6 +79,9 @@ impl Seen {
     /// Whether data may be shown. What is in the question leads out of the project or is
     /// hidden. If nobody could find out what there is to ask, nothing is shown.
     pub fn may_show(&self, data: &str) -> bool {
+        if self.changed_data.contains(data) {
+            return false;
+        }
         match &self.question {
             Some(question) => {
                 let mut wants = question.wants.iter();
@@ -94,6 +101,7 @@ impl Seen {
             light: BTreeSet::new(),
             question: None,
             is_trusted: false,
+            changed_data: BTreeSet::new(),
         };
         let mut project = match project::load(folder) {
             Ok(project) => project,
@@ -172,6 +180,55 @@ impl Seen {
         let nodes = self.project.iter().flat_map(|project| &project.nodes);
         nodes.map(|node| &node.name[..])
     }
+}
+
+/// The state of the project as it was in an earlier run. `seen` has what that gave.
+pub fn shape_of_past(project: &Project, steps: &[PastStep], seen: &Seen) -> Value {
+    let mut shape = shape(project, &Preflight::without_steps(project), None, seen);
+    shape["overall"] = Value::Null;
+    let cards = shape["steps"].as_array_mut();
+    for (card, node) in cards.into_iter().flatten().zip(&project.nodes) {
+        let step = steps.iter().find(|step| step.node == node.name);
+        card["standing"] = match step {
+            Some(step) => standing_then(node, step),
+            None => plainly("unknown", "", ""),
+        };
+        if step.is_some_and(|step| step.how == How::Earlier) {
+            card["old"] = "changed".into();
+        }
+        // As the project file says it. Here it is a complete place, because the files of an
+        // earlier run are somewhere else.
+        if let Kind::Data(location) = &node.kind
+            && let Ok(inside) = Path::new(location).strip_prefix(&project.data_folder)
+        {
+            let parts = inside.iter().map(|part| part.to_string_lossy());
+            card["file"] = visible(&parts.collect::<Vec<_>>().join("/")).into();
+        }
+    }
+    shape
+}
+
+fn standing_then(node: &Node, step: &PastStep) -> Value {
+    let is = match step.how {
+        How::Read if matches!(node.kind, Kind::Data(_)) => "data",
+        How::Read => "inside",
+        How::Done | How::Same => "up_to_date",
+        How::Earlier | How::Never => "would_run",
+        How::Failed | How::Over => "failed",
+        How::Stopped => "stopped",
+        How::Skipped | How::LeftOut => "skipped",
+        How::NotRun => "not_run",
+    };
+    let (word, more) = match step.how {
+        How::Read => ("", String::new()),
+        _ => facts::in_a_word(step),
+    };
+    let mut shown = plainly(is, word, &more);
+    shown["message"] = json!(facts::why_failed(step));
+    if let Some((took, ..)) = &step.ran {
+        shown["seconds"] = json!(took.as_secs_f64());
+    }
+    shown
 }
 
 /// What the steps gave earlier that have no result now. Nothing if that cannot be read,

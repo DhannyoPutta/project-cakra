@@ -7,7 +7,7 @@ use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use cakrawala_engine::approval::visible;
 use cakrawala_engine::ledger::{Ledger, Past};
@@ -593,10 +593,4 @@ fn around(back: &Back) -> String {
         text += &format!("Newer files that stay: {}\n", named(&back.stays));
     }
     text + "What you have now is kept in the history\n"
-}
-
-/// When something was kept. For the page, which knows no time zone of its own.
-pub fn moment(time: SystemTime) -> u64 {
-    let since = time.duration_since(SystemTime::UNIX_EPOCH);
-    since.map(|since| since.as_secs()).unwrap_or_default()
 }

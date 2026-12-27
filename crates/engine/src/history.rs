@@ -137,15 +137,16 @@ impl Version {
         let copy = Branch::copy_at(&to, project_folder).map_err(problem)?;
         Ok(Opened {
             project: copy.load_as_it_is(Scout::without_data()),
-            _folder: folder,
+            folder,
         })
     }
 }
 
-/// A project from the history. Its folder goes away with this.
+/// A project from the history.
 pub struct Opened {
     pub project: Result<Project, Vec<Problem>>,
-    _folder: TempDir,
+    /// Its files go away with this.
+    pub folder: TempDir,
 }
 
 /// Whether a file of a project can have this name, as `keep` writes it.

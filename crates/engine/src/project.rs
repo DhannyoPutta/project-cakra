@@ -770,7 +770,7 @@ fn complete(nodes: &mut [Node], data_folder: &Path, problems: &mut Vec<Problem>)
 }
 
 /// Where the data of a data node is, whichever folder the steps are in.
-pub(crate) fn complete_location(data_folder: &Path, location: &str) -> Result<String, String> {
+pub fn complete_location(data_folder: &Path, location: &str) -> Result<String, String> {
     if recipe::is_remote(location) {
         return Ok(location.to_owned());
     }

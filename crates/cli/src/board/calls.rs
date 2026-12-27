@@ -28,6 +28,7 @@ use tokio::sync::Semaphore;
 use super::areas::Arrangement;
 use super::door::{self, Door, OF_A_RESULT, OF_THE_BOARD, RESULTS};
 use super::parts;
+use super::past;
 use super::places::Place;
 use super::session::{Began, Moment, NewCode, NewShape, Order, Session};
 use super::tabs::Tabs;
@@ -136,6 +137,12 @@ pub fn all(tabs: Arc<Tabs>, door: Door) -> Router {
         .route("/terminal", get(terminal).post(open_terminal))
         .route("/terminal/keys", post(type_in_terminal))
         .route("/terminal/size", post(resize_terminal))
+        .route("/history", get(history))
+        .route("/history/limit", post(limit_history))
+        .route("/history/compare", get(compare))
+        .route("/history/{id}", get(past_state))
+        .route("/history/{id}/star", post(star))
+        .route("/history/{id}/back", get(ask_back).post(bring_back))
         .route("/steps/{step}/rows", get(rows))
         .route("/steps/{step}/drawn", get(drawn))
         .route("/steps/{step}/text", get(text))
@@ -595,6 +602,8 @@ async fn places(here: Here, given: Result<Json<Moved>, JsonRejection>) -> Answer
 struct Which {
     /// The name of a result. Not needed if there is only one that fits.
     result: Option<String>,
+    /// The number of an earlier run, or nothing for the project now.
+    past: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -603,6 +612,92 @@ struct Page {
     #[serde(default)]
     from: usize,
     most: Option<usize>,
+    past: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct Before {
+    before: Option<i64>,
+}
+
+/// The earlier runs, the newest first.
+async fn history(here: Here, given: Result<Query<Before>, QueryRejection>) -> Answer {
+    let Before { before } = query(given)?;
+    here.read(move |session| past::list(session, before))
+        .await
+        .map(Json)
+}
+
+async fn limit_history(here: Here, given: Result<Json<past::NewLimit>, JsonRejection>) -> Answer {
+    let new = body(given)?;
+    here.first_look().await;
+    here.work(move |session| past::set_limit(session, &new))
+        .await
+        .map(Json)
+}
+
+#[derive(Deserialize)]
+struct Two {
+    one: i64,
+    /// Nothing for the project now.
+    other: Option<i64>,
+}
+
+async fn compare(here: Here, given: Result<Query<Two>, QueryRejection>) -> Answer {
+    let Two { one, other } = query(given)?;
+    here.read(move |session| past::compare(session, one, other))
+        .await
+        .map(Json)
+}
+
+#[derive(Deserialize)]
+struct OfPast {
+    id: i64,
+}
+
+/// The number of a run in the address, or what is wrong with it.
+fn run_in(path: Result<Path<OfPast>, PathRejection>) -> Result<i64, No> {
+    let why = |error: PathRejection| No(error.status(), "bad_question", error.body_text());
+    path.map(|Path(OfPast { id })| id).map_err(why)
+}
+
+/// The state of the project as it was in that run.
+async fn past_state(here: Here, path: Result<Path<OfPast>, PathRejection>) -> Answer {
+    let id = run_in(path)?;
+    here.read(move |session| past::state(session, id))
+        .await
+        .map(Json)
+}
+
+async fn star(
+    here: Here,
+    path: Result<Path<OfPast>, PathRejection>,
+    given: Result<Json<Light>, JsonRejection>,
+) -> Answer {
+    let (id, Light { on }) = (run_in(path)?, body(given)?);
+    here.first_look().await;
+    here.work(move |session| past::star(session, id, on))
+        .await
+        .map(Json)
+}
+
+async fn ask_back(here: Here, path: Result<Path<OfPast>, PathRejection>) -> Answer {
+    let id = run_in(path)?;
+    here.read(move |session| past::question(session, id))
+        .await
+        .map(Json)
+}
+
+async fn bring_back(
+    here: Here,
+    path: Result<Path<OfPast>, PathRejection>,
+    given: Result<Json<Allow>, JsonRejection>,
+) -> Answer {
+    let (id, Allow { id: asked }) = (run_in(path)?, body(given)?);
+    here.first_look().await;
+    here.work(move |session| past::bring_back(session, id, &asked))
+        .await
+        .map(Json)
 }
 
 async fn rows(
@@ -610,8 +705,17 @@ async fn rows(
     Path(OfStep { step }): Path<OfStep>,
     given: Result<Query<Page>, QueryRejection>,
 ) -> Answer {
-    let Page { result, from, most } = query(given)?;
-    let read = move |session: &Session| parts::rows(session, &step, result.as_deref(), from, most);
+    let Page {
+        result,
+        from,
+        most,
+        past,
+    } = query(given)?;
+    let read = move |session: &Session| {
+        past::scene(session, past, |scene| {
+            parts::rows(scene, &step, result.as_deref(), from, most)
+        })
+    };
     here.read(read).await.map(Json)
 }
 
@@ -622,9 +726,11 @@ async fn drawn(
     given: Result<Query<parts::Layer>, QueryRejection>,
 ) -> Answer {
     let layer = query(given)?;
-    here.read(move |session| parts::drawn(session, &step, layer))
-        .await
-        .map(Json)
+    let past = layer.past;
+    let read = move |session: &Session| {
+        past::scene(session, past, |scene| parts::drawn(scene, &step, layer))
+    };
+    here.read(read).await.map(Json)
 }
 
 async fn text(
@@ -632,13 +738,22 @@ async fn text(
     Path(OfStep { step }): Path<OfStep>,
     given: Result<Query<Which>, QueryRejection>,
 ) -> Answer {
-    let Which { result } = query(given)?;
-    let read = move |session: &Session| parts::text(session, &step, result.as_deref());
+    let Which { result, past } = query(given)?;
+    let read = move |session: &Session| {
+        past::scene(session, past, |scene| {
+            parts::text(scene, &step, result.as_deref())
+        })
+    };
     here.read(read).await.map(Json)
 }
 
-async fn code(here: Here, Path(OfStep { step }): Path<OfStep>) -> Answer {
-    here.read(move |session| parts::code(session, &step))
+async fn code(
+    here: Here,
+    Path(OfStep { step }): Path<OfStep>,
+    given: Result<Query<Which>, QueryRejection>,
+) -> Answer {
+    let Which { past, .. } = query(given)?;
+    here.read(move |session| past::scene(session, past, |scene| parts::code(scene, &step)))
         .await
         .map(Json)
 }
@@ -677,8 +792,12 @@ async fn file(
     Path(OfStep { step }): Path<OfStep>,
     given: Result<Query<Which>, QueryRejection>,
 ) -> Result<Response, No> {
-    let Which { result } = query(given)?;
-    let find = move |session: &Session| parts::file(session, &step, result.as_deref());
+    let Which { result, past } = query(given)?;
+    let find = move |session: &Session| {
+        past::scene(session, past, |scene| {
+            parts::file(scene, &step, result.as_deref())
+        })
+    };
     send(here.read(find).await?).await
 }
 

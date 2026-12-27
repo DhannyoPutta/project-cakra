@@ -5,6 +5,7 @@
 mod areas;
 mod browser;
 mod calls;
+mod compared;
 mod door;
 mod follow;
 mod known;
@@ -12,6 +13,7 @@ mod light;
 mod mailbox;
 mod mistake;
 pub mod parts;
+mod past;
 mod places;
 mod question;
 mod session;

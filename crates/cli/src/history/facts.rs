@@ -302,7 +302,7 @@ pub struct Old {
     pub past: Past,
     pub steps: Vec<PastStep>,
     pub version: Version,
-    opened: Opened,
+    pub opened: Opened,
 }
 
 impl Old {
@@ -374,7 +374,7 @@ pub fn texts_now(folder: &Path, now: Option<&Project>, like: &Texts) -> Texts {
 }
 
 /// Where the cards are is no text that somebody wrote.
-fn is_shown(file: &str) -> bool {
+pub fn is_shown(file: &str) -> bool {
     !file.starts_with(&format!("{LAYOUT}/"))
 }
 

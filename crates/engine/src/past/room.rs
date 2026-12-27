@@ -107,7 +107,10 @@ pub fn make(store: &Store, ledger: &Ledger) -> io::Result<Option<Freed>> {
     let mut needed = old.needed.clone();
     // Those that nothing names any more.
     let lost = old.sizes.keys().filter(|path| !needed.contains_key(*path));
-    let mut is_enough = lost.fold(false, |is_enough, path| free(path) || is_enough);
+    let mut is_enough = false;
+    for path in lost {
+        is_enough = free(path);
+    }
     for key in &old.keys {
         if is_enough {
             break;

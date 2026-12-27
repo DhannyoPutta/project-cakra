@@ -34,6 +34,7 @@ use super::calls::No;
 use super::follow::{self, Signs};
 use super::light::{self, Switch};
 use super::parts::{self, Glances};
+use super::past;
 use super::places::{self, Place, Places};
 use super::state::{self, Live, Seen};
 use super::terminal::Terminal;
@@ -68,7 +69,9 @@ pub struct Session {
     editing: Mutex<()>,
     /// And for the switch, so that the page and its file never say different things.
     switching: Mutex<()>,
-    glances: Mutex<Glances>,
+    pub glances: Mutex<Glances>,
+    /// Earlier runs that the page looks at.
+    pub pasts: past::Open,
     /// Whether the program ends. Then nothing new starts.
     pub is_over: AtomicBool,
 }
@@ -321,6 +324,7 @@ impl Session {
             editing: Mutex::default(),
             switching: Mutex::default(),
             glances: Mutex::default(),
+            pasts: Mutex::default(),
             is_over: AtomicBool::new(false),
         })
     }
@@ -492,6 +496,13 @@ impl Session {
             eprintln!("{}", plain(&message));
         }
         Ok(())
+    }
+
+    /// Does something with the files while nobody else changes them through the board.
+    pub fn alone<T>(&self, change: impl FnOnce() -> T) -> T {
+        let _alone = lock(&self.editing);
+        let _placing = lock(&self.placing);
+        change()
     }
 
     /// Finds out whether another program runs steps of the project.

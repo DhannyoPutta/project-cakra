@@ -104,6 +104,22 @@ pub struct Preflight<'a> {
     files: BTreeMap<&'a str, Vec<(Key, Starting)>>,
 }
 
+impl<'a> Preflight<'a> {
+    /// For a project of which nobody asks how heavy it is.
+    pub fn without_steps(project: &'a Project) -> Self {
+        Self {
+            project,
+            steps: Vec::new(),
+            coded: BTreeMap::new(),
+            heavy: BTreeMap::new(),
+            goes_in: BTreeMap::new(),
+            inside: BTreeMap::new(),
+            too_much: BTreeMap::new(),
+            files: BTreeMap::new(),
+        }
+    }
+}
+
 /// What is known from earlier runs. Looking it up needs the approval of D10.
 #[derive(Clone, Copy)]
 pub struct Before<'a> {
