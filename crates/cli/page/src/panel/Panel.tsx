@@ -50,6 +50,7 @@ type Props = {
   scratchpad: ReactNode;
   views: ReactNode;
   history: ReactNode;
+  proposals: ReactNode;
   edits: Edits;
   changes: Changes;
   open: Open;
@@ -62,7 +63,7 @@ export function shownIn({ kind }: Step, all: Tab[], order: Tab[]): { there: Tab[
   return { there, tabs, tab: openIn(tabs, order)! };
 }
 
-export function Panel({ step, state, runThis, bar, order, pick, terminal, scratchpad, views, history, edits, changes, open }: Props) {
+export function Panel({ step, state, runThis, bar, order, pick, terminal, scratchpad, views, history, proposals, edits, changes, open }: Props) {
   const { there, tabs, tab } = shownIn(step, bar.tabs, order);
   const id = useId();
   const list = useRef<HTMLDivElement>(null);
@@ -84,6 +85,7 @@ export function Panel({ step, state, runThis, bar, order, pick, terminal, scratc
     if (tab === "Scratchpad") return scratchpad;
     if (tab === "Views") return views;
     if (tab === "History") return history;
+    if (tab === "Proposals") return proposals;
     if (isThen(state)) return <StepThen tab={tab} step={step} state={state} />;
     return <Body tab={tab} step={step} state={state} runThis={runThis} edits={edits} send={changes.send} open={open} />;
   };

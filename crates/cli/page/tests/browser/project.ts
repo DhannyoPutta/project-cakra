@@ -1,7 +1,7 @@
 // Small projects on the real board, started from the source of the program.
 //
 // BOARD_SMALL, BOARD_ASKING, BOARD_HEAVY, BOARD_PAGE, BOARD_EDIT, BOARD_BUILD, BOARD_TRY,
-// BOARD_VIEW and BOARD_PAST can name ones that are served already, for browsers on another system.
+// BOARD_VIEW, BOARD_PAST and BOARD_OFFER can name ones that are served already, for browsers on another system.
 
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -287,7 +287,57 @@ gives = "svg"
   "total.sql": "SELECT sum(cups)::INTEGER AS cups FROM daily\n",
 };
 
-const PROJECTS = { SMALL, ASKING, HEAVY, PAGE, EDIT, BUILD, TRY, VIEW, PAST };
+/** What an agent proposes in `OFFER`. What it says tries to be HTML. */
+const OFFERS = [
+  {
+    name: "robust",
+    why: `The median is calmer. ${HOSTILE}`,
+    runs: true,
+    files: (): Files => ({
+      "total.sql": "SELECT median(cups)::INTEGER AS cups FROM daily\n",
+      "best.sql": `SELECT min(day) AS day, '${HOSTILE}' AS note FROM daily\n`,
+    }),
+  },
+  {
+    name: "louder",
+    why: "It says more.",
+    // It has a new program, which only the user can allow.
+    runs: false,
+    files: (now: Files): Files => ({
+      "cakrawala.toml": `${now["cakrawala.toml"]}\n[nodes.said]\nrun = ["echo", "hello"]\ngives = "txt"\n`,
+    }),
+  },
+];
+
+/** Something for an agent to change. */
+const OFFER: Files = {
+  "cakrawala.toml": `[project]
+name = "offer"
+format = 1
+
+[nodes.sales]
+data = "sales.csv"
+
+[nodes.daily]
+code = "daily.sql"
+inputs = ["sales"]
+save = true
+
+[nodes.total]
+code = "total.sql"
+inputs = ["daily"]
+
+[nodes.best]
+code = "best.sql"
+inputs = ["daily"]
+`,
+  "sales.csv": "day,cups\n1,3\n2,4\n3,20\n",
+  "daily.sql": "SELECT day, cups FROM sales ORDER BY day\n",
+  "total.sql": "SELECT avg(cups)::INTEGER AS cups FROM daily\n",
+  "best.sql": `SELECT max(day) AS day, '${HOSTILE}' AS note FROM daily\n`,
+};
+
+const PROJECTS = { SMALL, ASKING, HEAVY, PAGE, EDIT, BUILD, TRY, VIEW, PAST, OFFER };
 
 export type Served = {
   address: string;
@@ -299,8 +349,27 @@ export type Served = {
   runInTerminal: (() => () => void) | null;
   /** Opens another project from a second terminal, for the same user. Gives its folder. */
   openAlso: ((name: string, files: Files) => Promise<string>) | null;
+  /** Proposes `OFFERS`, as an agent does it. */
+  propose: (() => Promise<void>) | null;
   close: () => void;
 };
+
+let agent: Promise<string> | null = null;
+
+/** Nothing on a command line can open a wallet for an agent, so a test of the program plays
+ * one. Gives where it is. It is built only once, because that puts another program in the
+ * place of the one that a board runs from. */
+const buildAgent = (root: string) => (agent ??= (async () => {
+  const words = ["test", "-p", "cakrawala", "--test", "board_proposals", "--no-run"];
+  const build = spawn("cargo", words, { cwd: root, env: process.env });
+  let said = "";
+  build.stdout!.on("data", (part) => (said += String(part)));
+  build.stderr!.on("data", (part) => (said += String(part)));
+  await new Promise((done) => build.on("exit", done));
+  const found = /Executable .*\((.+)\)/.exec(said)?.[1];
+  if (!found) throw new Error(`the agent was not built: ${said}`);
+  return found;
+})());
 
 /** `runsLight` is whether light SQL runs by itself, as it does for a new user. BOARD_TERMINAL
  * can name a board with a terminal that is served already. */
@@ -310,7 +379,7 @@ export async function serveProject(
   hasTerminal = false,
 ): Promise<Served> {
   const served = process.env[hasTerminal ? "BOARD_TERMINAL" : `BOARD_${name}`];
-  if (served) return { address: served, folder: null, change: null, runInTerminal: null, openAlso: null, close: () => {} };
+  if (served) return { address: served, folder: null, change: null, runInTerminal: null, openAlso: null, propose: null, close: () => {} };
   const files = { ...PROJECTS[name] };
   const root = join(import.meta.dirname, "../../../../..");
   const place = mkdtempSync(join(tmpdir(), "cakrawala-board-"));
@@ -324,8 +393,11 @@ export async function serveProject(
   // Nothing can run until the switch is off.
   if (!runsLight) writeFileSync(manifest, "[project");
 
+  if (name === "OFFER") await buildAgent(root);
   const words = ["run", "-q", "-p", "cakrawala", "--", "board", "--no-open", folder];
   const env: Record<string, string | undefined> = { ...process.env, CAKRAWALA_HOME: join(place, "home") };
+  // An agent can run these tests too, and it cannot answer for the user.
+  delete env["CLAUDE_CODE_CHILD_SESSION"];
   // A shell without settings of whoever runs the tests.
   if (hasTerminal) env["SHELL"] = "/bin/sh";
   const extra = hasTerminal ? ["--terminal"] : [];
@@ -356,6 +428,18 @@ export async function serveProject(
     if (code !== 0) throw new Error(`${name} did not open`);
     return folder;
   };
+  const propose = async () => {
+    const offers = OFFERS.map((offer) => ({ ...offer, files: offer.files(files) }));
+    const OFFER = JSON.stringify({ folder, home: env["CAKRAWALA_HOME"], offers });
+    // Cargo tells what it starts where DuckDB is, and starts this instead of the program.
+    const runner = JSON.stringify([await buildAgent(root), "agent_of_the_page", "--exact", "--ignored"]);
+    const words = ["run", "-q", "-p", "cakrawala", "--config", `target."cfg(all())".runner = ${runner}`];
+    const agent = spawn("cargo", words, { cwd: root, env: { ...env, OFFER } });
+    let said = "";
+    agent.stdout!.on("data", (part) => (said += String(part)));
+    agent.stderr!.on("data", (part) => (said += String(part)));
+    if (await new Promise((done) => agent.on("exit", done)) !== 0) throw new Error(`nothing was proposed: ${said}`);
+  };
   const close = () => {
     program.kill();
     rmSync(place, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
@@ -369,7 +453,7 @@ export async function serveProject(
         writeFileSync(manifest, files["cakrawala.toml"]!);
         await untilState(address, ({ mistakes }) => mistakes === null);
       }
-      return { address, folder, change, runInTerminal, openAlso, close };
+      return { address, folder, change, runInTerminal, openAlso, propose, close };
     }
     await nap(100);
   }
@@ -426,6 +510,12 @@ export async function allowAndRun(address: string): Promise<void> {
   await ask("/api/at/1/run", {});
   await untilState(address, ({ run, steps }) =>
     run === null && steps.every(({ standing }: any) => standing.ran_at || standing.is === "data"));
+}
+
+/** Waits until all of `OFFERS` are on the board. */
+export async function offered({ address, propose }: Served): Promise<void> {
+  await propose?.();
+  await untilState(address, ({ proposals }) => proposals.all.length === OFFERS.length);
 }
 
 /** Runs everything, and waits until it is over. */

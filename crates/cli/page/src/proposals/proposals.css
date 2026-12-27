@@ -1,0 +1,146 @@
+.proposals-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  align-items: baseline;
+  font-size: var(--fonts-calm);
+}
+
+.proposals {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  justify-items: start;
+  font-size: var(--fonts-calm);
+  overflow-wrap: anywhere;
+}
+
+.proposals p {
+  margin: 0;
+}
+
+.proposals > :is(.box, .facts, .came) {
+  width: 100%;
+}
+
+.proposals .from {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
+}
+
+.proposals .from h2 {
+  font-size: var(--fonts-size);
+}
+
+/* The words of somebody else, apart from ours. */
+.proposals .said {
+  padding-left: 12px;
+  border-left: var(--shapes-lineChosen) solid var(--colours-tagEdge);
+}
+
+.proposals blockquote {
+  margin: 0;
+  unicode-bidi: isolate;
+  white-space: pre-wrap;
+}
+
+.proposals .code {
+  font-size: var(--fonts-point);
+}
+
+.proposals .from .code {
+  font-size: inherit;
+}
+
+.proposals .lines-of-text {
+  white-space: pre-wrap;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  gap: 12px;
+}
+
+.facts .box {
+  gap: 4px;
+  align-content: start;
+}
+
+.tick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+  justify-self: start;
+  cursor: pointer;
+}
+
+.tick input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--colours-main);
+  cursor: inherit;
+}
+
+.tick:has(:disabled) {
+  cursor: default;
+}
+
+.proposals .box[data-off] > :not(.tick) {
+  opacity: 0.55;
+}
+
+.file {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.answer {
+  align-items: center;
+}
+
+.proposals :is(.go, .plain) {
+  margin: 0;
+}
+
+.proposals .refusal {
+  justify-items: start;
+  max-width: 560px;
+}
+
+.refusal .field {
+  width: 100%;
+}
+
+.refusal .buttons {
+  align-items: center;
+}
+
+.proposals .command {
+  padding: 8px 12px;
+  white-space: pre-wrap;
+  user-select: all;
+}
+
+:is(.proposals, .proposals-line) .link {
+  padding: 2px 0;
+  border: 0;
+  border-radius: var(--shapes-roundWell);
+  background: none;
+  color: var(--colours-medium);
+  font: inherit;
+  cursor: pointer;
+}
+
+:is(.proposals, .proposals-line) .link:hover {
+  color: var(--colours-text);
+}
+
+.refusal .tone-extreme:not(:disabled) {
+  color: var(--colours-extreme);
+}

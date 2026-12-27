@@ -159,6 +159,25 @@
   box-shadow: inset 0 0 0 var(--shapes-lineChosen) var(--colours-main);
 }
 
+/* Somebody wants to change it. The frame is around the card, so that it is not one of those
+   that say which card is chosen or failed. */
+.card .mark {
+  position: absolute;
+  inset: -8px;
+  border: var(--shapes-lineSign) solid currentColor;
+  border-radius: var(--shapes-roundPanel);
+  pointer-events: none;
+}
+
+.card .mark span {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  max-width: 100%;
+  font-size: var(--fonts-small);
+  line-height: 18px;
+}
+
 .card[data-closed] {
   opacity: 0.38;
 }

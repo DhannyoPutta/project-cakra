@@ -10,7 +10,7 @@ import { Canvas, type Editing } from "./canvas/Canvas.tsx";
 import type { Point } from "./canvas/grid.ts";
 import { NewData, NewStep, When } from "./canvas/NewCard.tsx";
 import { useEffect, useMemo, useRef, useState } from "./react.ts";
-import { nextStep, orderOf, picking, onlyOfStep, tabsWith, type OfStep, type Seen, type Tab } from "./panel/areas.ts";
+import { nextStep, orderOf, picking, onlyOfStep, tabsWith, type OfProject, type OfStep, type Seen, type Tab } from "./panel/areas.ts";
 import { Areas, useArrangement, type Arranging } from "./panel/Areas.tsx";
 import { Panel, shownIn, type Open } from "./panel/Panel.tsx";
 import { isChoice } from "./panel/setup.ts";
@@ -21,6 +21,9 @@ import { HistoryTab } from "./history/HistoryTab.tsx";
 import { ViewsThen } from "./history/Then.tsx";
 import { AskBack, Top } from "./history/Top.tsx";
 import { useHistory, type History } from "./history/useHistory.ts";
+import { marksOf } from "./proposals/proposals.ts";
+import { Halves, ProposalsLine, ProposalsTab } from "./proposals/ProposalsTab.tsx";
+import { useProposals, type Proposing } from "./proposals/useProposals.ts";
 import { RunButton } from "./RunButton.tsx";
 import { useRuns, type Runs } from "./runs.ts";
 import { follow, serverAt, type Server } from "./server.ts";
@@ -185,7 +188,8 @@ function Whole({ state, arranging, hasTerminal }: Omit<ProjectProps, "at">) {
   const [said, say] = useToast();
   const history = useHistory(say, flush);
   const { then } = history;
-  const toHistory = useRef(() => {});
+  const proposing = useProposals(state.proposals, say, flush);
+  const toTab = useRef((_: OfProject) => {});
   return (
     <>
       {then ? (
@@ -194,7 +198,7 @@ function Whole({ state, arranging, hasTerminal }: Omit<ProjectProps, "at">) {
           history={history}
           onCompare={() => {
             history.compare({ one: then.past.id, other: null });
-            toHistory.current();
+            toTab.current("History");
           }}
         />
       ) : (
@@ -203,6 +207,8 @@ function Whole({ state, arranging, hasTerminal }: Omit<ProjectProps, "at">) {
             {(state.steps || state.run) && <RunButton state={state} runs={runs} />}
           </Summary>
           {state.mistakes && <Mistakes state={state} hasCards={shown !== null} />}
+          <Halves halves={state.proposals.halves} />
+          <ProposalsLine all={state.proposals.all} onLook={() => toTab.current("Proposals")} />
         </>
       )}
       {shown && (
@@ -217,7 +223,9 @@ function Whole({ state, arranging, hasTerminal }: Omit<ProjectProps, "at">) {
           arranging={arranging}
           hasTerminal={hasTerminal}
           history={history}
-          toHistory={toHistory}
+          proposals={state.proposals}
+          proposing={proposing}
+          toTab={toTab}
         />
       )}
       <Toast said={said} />
@@ -254,8 +262,10 @@ type FlowProps = {
   arranging: Arranging;
   hasTerminal: boolean;
   history: History;
-  /** What opens its tab. */
-  toHistory: { current: () => void };
+  proposals: State["proposals"];
+  proposing: Proposing;
+  /** Opens a tab from above the cards. */
+  toTab: { current: (tab: OfProject) => void };
 };
 
 /** What is open on the board. `from` is the card where a wire was pulled. */
@@ -264,9 +274,10 @@ type Menu =
   | { is: "data" }
   | { is: "when"; from: { step: string; result: string }; to: string; at: Point };
 
-function Flow({ state, looks, runs, edits, tries, views, isOld, arranging, hasTerminal, history, toHistory }: FlowProps) {
+function Flow({ state, looks, runs, edits, tries, views, isOld, arranging, hasTerminal, history, proposals, proposing, toTab }: FlowProps) {
   const { then } = history;
-  const now = useCards(state, useServer());
+  const marks = useMemo(() => marksOf(proposals.all), [proposals]);
+  const now = useCards(state, useServer(), marks);
   const old = useCards(then, history.server);
   /** What the cards and the tabs of a step show. */
   const { byName, cards, wires } = then ? old : now;
@@ -302,9 +313,9 @@ function Flow({ state, looks, runs, edits, tries, views, isOld, arranging, hasTe
     terminal.takesFocus.current = tab === "Terminal";
     setSeen((seen) => ({ ...seen, ...picking(seen, tab, tabs) }));
   };
-  toHistory.current = () => {
+  toTab.current = (tab) => {
     arranging.change((now) => (now.is_hidden ? { ...now, is_hidden: false } : now));
-    pick("History", tabsWith(arranging.arrangement.areas, "History"));
+    pick(tab, tabsWith(arranging.arrangement.areas, tab));
   };
   const send = async (change: Change, at?: { from: string; at: Point } | null) => {
     const before = state;
@@ -444,6 +455,9 @@ function Flow({ state, looks, runs, edits, tries, views, isOld, arranging, hasTe
                 ? <ViewsThen key={then.past.id} state={then} />
                 : <Views viewing={viewing} state={state} chosen={step?.name ?? null} />}
               history={<HistoryTab history={history} state={state} />}
+              proposals={then
+                ? <p className="soft">A proposal is about the project as it is now. Click Back to now to see it.</p>
+                : <ProposalsTab proposing={proposing} trouble={proposals.trouble} version={String(looks)} />}
               edits={edits}
               changes={{ send: sendFromPanel, is: changes.is }}
               open={open}
@@ -458,7 +472,7 @@ function Flow({ state, looks, runs, edits, tries, views, isOld, arranging, hasTe
 
 /** The cards and wires of a state, which is nothing while no earlier run shows. `server` has
  * its pictures. */
-function useCards(state: State | Then | null, server: Server) {
+function useCards(state: State | Then | null, server: Server, marks: ReadonlyMap<string, string> = NO_MARKS) {
   const steps = state?.steps ?? NO_STEPS;
   const byName = useMemo(() => new Map(steps.map((step) => [step.name, step])), [steps]);
   const pictures = usePictures(steps, server);
@@ -467,12 +481,15 @@ function useCards(state: State | Then | null, server: Server) {
   const cards = steps.map((step) => {
     const card = cardOf(step, byName, heaviest, (name, result) => pictures.get(keyOf(name, result)) ?? null);
     // Nobody weighs what does not run any more.
-    return state && isThen(state) ? { ...card, grade: null } : card;
+    if (state && isThen(state)) return { ...card, grade: null };
+    const mark = marks.get(step.name);
+    return mark === undefined ? card : { ...card, mark };
   });
   return { byName, cards: same.cards(cards), wires: same.wires(state ? wiresOf(state) : []) };
 }
 
 const NO_STEPS: Step[] = [];
+const NO_MARKS: ReadonlyMap<string, string> = new Map();
 
 /** Keeps every card and wire that did not change, so that only the others are drawn again. */
 function useSame() {

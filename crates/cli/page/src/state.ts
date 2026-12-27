@@ -3,6 +3,7 @@
 
 import type { Card, Foot, Look, Shape, Tone, Wire } from "./canvas/cards.ts";
 import type { Place as CardPlace } from "./canvas/layout.ts";
+import type { Proposals } from "./proposals/proposals.ts";
 import type { Try } from "./scratch/tries.ts";
 import type { View } from "./views/views.ts";
 
@@ -148,6 +149,8 @@ export type State = {
   tries: Try[];
   /** The pages of cards that explain the results. */
   views: View[];
+  /** What agents want to change. */
+  proposals: Proposals;
   /** The cards that were moved by hand. */
   places: { [card: string]: CardPlace };
   /** How often the page moved cards. */

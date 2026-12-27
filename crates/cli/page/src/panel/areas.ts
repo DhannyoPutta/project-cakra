@@ -3,13 +3,15 @@
 
 const OF_STEP = ["Result", "Code", "Setup", "Output", "Why"] as const;
 /** These belong to the project and not to the step. */
-const OF_PROJECT = ["Scratchpad", "Views", "History", "Terminal"] as const;
+const OF_PROJECT = ["Scratchpad", "Views", "History", "Proposals", "Terminal"] as const;
 /** Always in this order, wherever they stand. */
 export const TABS = [...OF_STEP, ...OF_PROJECT] as const;
 export type Tab = (typeof TABS)[number];
 export type OfStep = (typeof OF_STEP)[number];
 
-export const isOfProject = (tab: Tab): tab is (typeof OF_PROJECT)[number] =>
+export type OfProject = (typeof OF_PROJECT)[number];
+
+export const isOfProject = (tab: Tab): tab is OfProject =>
   OF_PROJECT.some((one) => one === tab);
 
 export type Side = "left" | "right" | "top" | "bottom";

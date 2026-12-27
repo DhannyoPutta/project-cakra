@@ -73,28 +73,7 @@ function Wants({ question }: { question: FirstQuestion }) {
       <p>
         <strong>{name}</strong> wants to do this on your computer:
       </p>
-      <div className="rows" role="list">
-        {rows.map(({ step, is_command, words, below, notes }, i) => (
-          <div key={i} role="listitem">
-            <strong>{step}</strong>
-            <div>
-              <p className={is_command ? "code" : undefined}>
-                <Pieces pieces={words} between={is_command ? " " : ""} />
-              </p>
-              {below.map((line, i) => (
-                <p key={i} className="soft">{line}</p>
-              ))}
-            </div>
-            <div>
-              {notes.map((note, i) => (
-                <p key={i}>
-                  <Pieces pieces={note} />
-                </p>
-              ))}
-            </div>
-          </div>
-        ))}
-      </div>
+      <WantRows rows={rows} />
       {meanings.length > 0 && (
         <p className="soft legend">
           {meanings.map(({ is, word, means }) => (
@@ -115,6 +94,32 @@ function Wants({ question }: { question: FirstQuestion }) {
   );
 }
 
+/** Each thing that a project wants to do, in something with the class `wants`. */
+export const WantRows = ({ rows }: Pick<FirstQuestion, "rows">) => (
+  <div className="rows" role="list">
+    {rows.map(({ step, is_command, words, below, notes }, i) => (
+      <div key={i} role="listitem">
+        <strong>{step}</strong>
+        <div>
+          <p className={is_command ? "code" : undefined}>
+            <Pieces pieces={words} between={is_command ? " " : ""} />
+          </p>
+          {below.map((line, i) => (
+            <p key={i} className="soft">{line}</p>
+          ))}
+        </div>
+        <div>
+          {notes.map((note, i) => (
+            <p key={i}>
+              <Pieces pieces={note} />
+            </p>
+          ))}
+        </div>
+      </div>
+    ))}
+  </div>
+);
+
 type Meaning = { is: Piece["is"]; word: string; means: string };
 
 const LEGEND: Meaning[] = [
@@ -123,7 +128,7 @@ const LEGEND: Meaning[] = [
   { is: "plain", word: "parameter", means: "what it works with" },
 ];
 
-function Pieces({ pieces, between = "" }: { pieces: Piece[]; between?: string }) {
+export function Pieces({ pieces, between = "" }: { pieces: Piece[]; between?: string }) {
   return pieces.map(({ text, is }, i) => (
     <Fragment key={i}>
       {i > 0 && between}
@@ -140,13 +145,19 @@ const keyOf = (open: Open) =>
  * button that was there before must not answer what nobody has read. */
 const PAUSE = 600;
 
+/** Whether `what` has been there long enough to be answered. */
+export function useReady(what: string): boolean {
+  const [ready, setReady] = useState<string | null>(null);
+  useEffect(() => {
+    const timer = setTimeout(() => setReady(what), PAUSE);
+    return () => clearTimeout(timer);
+  }, [what]);
+  return ready === what;
+}
+
 function Answers({ open, runs }: { open: Open; runs: Answering }) {
   const { allow, answer, close, isSending } = runs;
-  const [isReady, setReady] = useState(false);
-  useEffect(() => {
-    const timer = setTimeout(() => setReady(true), PAUSE);
-    return () => clearTimeout(timer);
-  }, []);
+  const isReady = useReady(keyOf(open));
   const button = (className: string, text: ReactNode, onClick: () => void) => (
     <button type="button" className={className} disabled={isSending || !isReady} onClick={onClick}>
       {text}

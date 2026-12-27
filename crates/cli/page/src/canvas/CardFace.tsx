@@ -26,7 +26,7 @@ const HALF = 7;
 export const CardFace = memo(function CardFace({ card, x, y, isChosen, isHeld, isClosed, isTarget }: Props) {
   drawn.cards += 1;
   const { width, height } = sizeOf(card);
-  const { name, kind, grade, growth, work, inputs, results, look, foot } = card;
+  const { name, kind, grade, growth, work, inputs, results, look, foot, mark } = card;
   const cut = (line: keyof typeof isLong, text: string, more = 0) =>
     isLong[line](text.length + more, width) ? "cut" : "";
   const ports = [
@@ -49,6 +49,7 @@ export const CardFace = memo(function CardFace({ card, x, y, isChosen, isHeld, i
           : { width, height, left: x, top: y }
       }
     >
+      {mark && <span className="mark tone-note"><span className="cut">{mark}</span></span>}
       <span className="head">
         <span className={`name ${cut("head", name, grade ? grade.word.length + 2 : 0)}`}>
           {name}

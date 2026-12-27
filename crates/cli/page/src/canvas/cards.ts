@@ -25,6 +25,8 @@ export type Card = {
   results: readonly Port[];
   look: Look | null;
   foot: Foot;
+  /** What stands above it, in a frame around it. */
+  mark?: string;
   /** Nothing leads into data. */
   isData?: boolean;
 };
