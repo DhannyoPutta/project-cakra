@@ -1,6 +1,6 @@
 // Small projects on the real board, started from the source of the program.
 //
-// BOARD_SMALL, BOARD_ASKING, BOARD_HEAVY, BOARD_PAGE and BOARD_EDIT can name ones that are served already, for
+// BOARD_SMALL, BOARD_ASKING, BOARD_HEAVY, BOARD_PAGE, BOARD_EDIT and BOARD_BUILD can name ones that are served already, for
 // browsers on another system.
 
 import { spawn } from "node:child_process";
@@ -139,7 +139,43 @@ gives = "txt"
   "nodes/told.sh": "echo told\n",
 };
 
-const PROJECTS = { SMALL, ASKING, HEAVY, PAGE, EDIT };
+/** For new steps and wires. Nothing in it runs but SQL. */
+const BUILD: Files = {
+  "cakrawala.toml": `[project]
+name = "build"
+format = 1
+
+[nodes.numbers]
+data = "numbers.csv"
+
+# Adds one.
+[nodes.first]
+code = "first.sql"
+inputs = ["numbers"]
+
+[nodes.second]
+code = "second.sql"
+inputs = ["first"]
+
+[nodes.many]
+code = "many.sql"
+inputs = ["numbers"]
+gives = "choice"
+
+[nodes.told]
+run = ["bash", "told.sh", "{days}"]
+settings = { days = 7 }
+gives = "txt"
+`,
+  "numbers.csv": "n\n1\n2\n",
+  "more/Sales 2026.csv": "cups\n3\n",
+  "first.sql": "SELECT n + 1 AS n FROM numbers\n",
+  "second.sql": "SELECT n + 1 AS n FROM first\n",
+  "many.sql": "SELECT count(*) > 10 FROM numbers\n",
+  "told.sh": "echo $1\n",
+};
+
+const PROJECTS = { SMALL, ASKING, HEAVY, PAGE, EDIT, BUILD };
 
 export type Served = {
   address: string;
@@ -245,6 +281,10 @@ export const turnLight = (address: string, on: boolean) => asker(address)("/api/
 /** What is in the file with the code of a step. */
 export const codeOf = async (address: string, step: string): Promise<string> =>
   (await asker(address)(`/api/at/1/steps/${step}/code`)).text;
+
+/** What the project file says about a step. */
+export const linesOf = async (address: string, step: string): Promise<string> =>
+  (await asker(address)(`/api/at/1/steps/${step}/section`)).text;
 
 /** Changes it like another editor. */
 export async function writeCode(address: string, step: string, text: string): Promise<void> {

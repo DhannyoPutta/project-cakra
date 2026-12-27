@@ -15,12 +15,15 @@ type Props = {
   y: number;
   isChosen: boolean;
   isHeld: boolean;
+  /** Whether the wire that is pulled cannot end here, or would end here now. */
+  isClosed: boolean;
+  isTarget: boolean;
 };
 
 /** Half the side of the square of an icon. */
 const HALF = 7;
 
-export const CardFace = memo(function CardFace({ card, x, y, isChosen, isHeld }: Props) {
+export const CardFace = memo(function CardFace({ card, x, y, isChosen, isHeld, isClosed, isTarget }: Props) {
   drawn.cards += 1;
   const { width, height } = sizeOf(card);
   const { name, kind, grade, growth, work, inputs, results, look, foot } = card;
@@ -36,6 +39,8 @@ export const CardFace = memo(function CardFace({ card, x, y, isChosen, isHeld }:
       className="card"
       data-card={name}
       data-held={isHeld || undefined}
+      data-closed={isClosed || undefined}
+      data-target={isTarget || undefined}
       data-failed={foot.tone === "extreme" || undefined}
       aria-pressed={isChosen}
       style={

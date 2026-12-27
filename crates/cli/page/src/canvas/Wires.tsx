@@ -15,10 +15,12 @@ type Props = {
   /** The wires that go around other cards. One that is being moved goes straight. */
   detours: ReadonlyMap<Wire, Detour>;
   chosen: string | null;
+  /** The one that was clicked. */
+  picked: Wire | null;
   held: string | null;
 };
 
-export function Wires({ wires, cards, placeOf, detours, chosen, held }: Props) {
+export function Wires({ wires, cards, placeOf, detours, chosen, picked, held }: Props) {
   const moves = ({ from, to }: Wire) => held !== null && (from === held || to === held);
   const points = (wire: Wire) => {
     const ends = endsOf(wire, cards, placeOf);
@@ -28,7 +30,7 @@ export function Wires({ wires, cards, placeOf, detours, chosen, held }: Props) {
     const found = points(wire);
     if (!found) return [];
     const isOn = wire.from === chosen || wire.to === chosen;
-    return [<Way key={keyOf(wire)} way={wayOf(found, theme.arrow)} isOn={isOn} />];
+    return [<Way key={keyOf(wire)} way={wayOf(found, theme.arrow)} isOn={isOn} isPicked={wire === picked} />];
   };
   const word = (wire: Wire) => {
     const found = wire.label !== null && points(wire);
@@ -56,9 +58,9 @@ const ABOVE = 11;
 const keyOf = (wire: Wire) =>
   JSON.stringify([wire.from, wire.result, wire.to, wire.input, wire.label]);
 
-const Way = memo(function Way({ way, isOn }: { way: string; isOn: boolean }) {
+const Way = memo(function Way({ way, isOn, isPicked }: { way: string; isOn: boolean; isPicked: boolean }) {
   drawn.wires += 1;
-  return <path d={way} data-on={isOn || undefined} />;
+  return <path d={way} data-on={isOn || undefined} data-picked={isPicked || undefined} />;
 });
 
 const Word = memo(function Word({ x, y, text }: { x: number; y: number; text: string }) {

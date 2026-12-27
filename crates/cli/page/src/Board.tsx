@@ -5,10 +5,14 @@ import "./board.css";
 import { Here, useServer } from "./at.ts";
 import type { Card, Wire } from "./canvas/cards.ts";
 import { useEdits, type Edits } from "./code/Code.tsx";
-import { Canvas } from "./canvas/Canvas.tsx";
+import { useChanges, type Change, type From, type Send } from "./change.ts";
+import { Canvas, type Editing } from "./canvas/Canvas.tsx";
+import type { Point } from "./canvas/grid.ts";
+import { NewData, NewStep, When } from "./canvas/NewCard.tsx";
 import { useEffect, useMemo, useRef, useState } from "./react.ts";
 import { Dock, useDock, type Docked } from "./panel/Dock.tsx";
-import { Panel } from "./panel/Panel.tsx";
+import { Panel, type OfStep } from "./panel/Panel.tsx";
+import { isChoice } from "./panel/setup.ts";
 import { usePlaces } from "./places.ts";
 import { Question } from "./Question.tsx";
 import { RunButton } from "./RunButton.tsx";
@@ -19,6 +23,7 @@ import { Summary } from "./Summary.tsx";
 import { tabOf, type Row } from "./tabs/row.ts";
 import { bodyId, tabId, TabRow } from "./tabs/TabRow.tsx";
 import { useTerminal } from "./terminal/Terminal.tsx";
+import { Toast, useToast } from "./Toast.tsx";
 
 /** Where a new load of the page begins. Only this window of the browser knows it. */
 const LAST = "at";
@@ -175,6 +180,12 @@ type FlowProps = {
   hasTerminal: boolean;
 };
 
+/** What is open on the board. `from` is the card where a wire was pulled. */
+type Menu =
+  | { is: "step"; from: { step: string; result: string } | null; at: Point | null }
+  | { is: "data" }
+  | { is: "when"; from: { step: string; result: string }; to: string; at: Point };
+
 function Flow({ state, steps, runs, edits, looks, isOld, dock, hasTerminal }: FlowProps) {
   const byName = useMemo(() => new Map(steps.map((step) => [step.name, step])), [steps]);
   const pictures = usePictures(steps);
@@ -187,7 +198,14 @@ function Flow({ state, steps, runs, edits, looks, isOld, dock, hasTerminal }: Fl
   );
   const wires = same.wires(wiresOf(state));
   const placing = usePlaces(state, cards, wires);
-  const [chosen, choose] = useState<string | null>(null);
+  const [clicked, choose] = useState<string | null>(null);
+  /** A step that is on its way: a new one, or one that gets another name. */
+  const [next, setNext] = useState<{ name: string; tab: OfStep } | null>(null);
+  const isThere = next !== null && byName.has(next.name);
+  const chosen = isThere ? next.name : clicked;
+  const changes = useChanges(edits);
+  const [menu, setMenu] = useState<Menu | null>(null);
+  const [said, say] = useToast();
   const step = byName.get(chosen ?? "") ?? byName.get(firstOf(state) ?? "");
   const isFree = !isOld && !state.is_running_elsewhere && (state.run === null || state.run.is_light);
   const words = step && isFree ? runWords(state, step.name) : null;
@@ -196,6 +214,70 @@ function Flow({ state, steps, runs, edits, looks, isOld, dock, hasTerminal }: Fl
     : { words, isOff: runs.isSending, start: () => runs.start({ step: step!.name }) };
   // Here and not in the panel, which is a new one for each card.
   const terminal = useTerminal(hasTerminal);
+  const send = async (change: Change, at?: { from: string; at: Point } | null) => {
+    const why = await changes.send(change, at && placing.beside(at.from, at.at));
+    if (why === null && change.do === "rename") setNext({ name: change.name, tab: "Setup" });
+    return why;
+  };
+  // The panel is not drawn again just because this is a new one.
+  const sender = useRef(send);
+  sender.current = send;
+  const sendFromPanel = useMemo<Send>(() => (change) => sender.current(change), []);
+  const tell = async (change: Change) => say(await send(change));
+  /** From a menu, which goes away when it is done. */
+  const add = (tab: OfStep, at?: { from: string; at: Point } | null) => async (change: Change & { name: string }) => {
+    const why = await send(change, at);
+    if (why !== null) return why;
+    terminal.setOpen(false);
+    setNext({ name: change.name, tab });
+    setMenu(null);
+    return null;
+  };
+  const connect = (step: string, from: From): Change => ({ do: "connect", step, from });
+  const content = () => {
+    switch (menu?.is) {
+      case undefined:
+        return null;
+      case "step": {
+        const { from, at } = menu;
+        const isAnswer = from !== null && isChoice(byName.get(from.step) ?? { results: [] });
+        const place = from && at && { from: from.step, at };
+        return <NewStep from={from} isAnswer={isAnswer} folder={state.folder} add={add("Code", place)} />;
+      }
+      case "data":
+        return <NewData add={add("Result")} />;
+      case "when": {
+        const { from, to } = menu;
+        const pick = async (answer: string) => {
+          const why = await send(connect(to, { step: from.step, result: answer }));
+          if (why === null) setMenu(null);
+          return why;
+        };
+        return <When from={from.step} to={to} pick={pick} />;
+      }
+    }
+  };
+  const editing: Editing = {
+    onConnect: (from, to, at) => {
+      if (isChoice(byName.get(from.step)!)) setMenu({ is: "when", from, to, at });
+      else void tell(connect(to, from));
+    },
+    onPull: (from, at) => setMenu({ is: "step", from, at }),
+    onCut: ({ from, to, result, input, label }) =>
+      void tell({ do: "disconnect", step: to, input, from: { step: from, result: input === null ? label : result } }),
+    buttons: (
+      <>
+        <button type="button" aria-expanded={menu?.is === "step" && menu.from === null} onClick={() => setMenu({ is: "step", from: null, at: null })}>+ Step</button>
+        <button type="button" aria-expanded={menu?.is === "data"} onClick={() => setMenu({ is: "data" })}>+ Data</button>
+      </>
+    ),
+    menu: menu && {
+      at: "at" in menu ? menu.at : null,
+      from: "from" in menu ? menu.from : null,
+      content: content(),
+    },
+    onCloseMenu: () => setMenu(null),
+  };
   const seen = step && { ...step, times: state.looks, timesOfCode: looks };
   return (
     <>
@@ -223,8 +305,10 @@ function Flow({ state, steps, runs, edits, looks, isOld, dock, hasTerminal }: Fl
                 // Going somewhere else is no answer, so nothing runs.
                 if (runs.open) runs.close();
                 terminal.setOpen(false);
+                setNext(null);
                 choose(name);
               }}
+              editing={editing}
             />
           </div>
         }
@@ -236,15 +320,19 @@ function Flow({ state, steps, runs, edits, looks, isOld, dock, hasTerminal }: Fl
               <Panel
                 key={seen.name}
                 step={seen}
+                state={state}
                 runThis={runThis}
                 bar={bar}
                 terminal={terminal}
                 edits={edits}
+                changes={{ send: sendFromPanel, is: changes.is }}
+                first={isThere ? next.tab : null}
               />
             )
           )
         }
       />
+      <Toast said={said} />
     </>
   );
 }

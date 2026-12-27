@@ -2,7 +2,7 @@
 // a neighbour, and all others follow the wires. So a new step gets its place in the row, and
 // what was placed by hand moves along. Knows nothing of the page.
 
-import { sizeOf, type Card, type Wire } from "./cards.ts";
+import { heightOf, sizeOf, type Card, type Wire } from "./cards.ts";
 import { freePlace, nearestPlace, SQUARE, type Box, type Point } from "./grid.ts";
 
 /**
@@ -104,6 +104,19 @@ export function placing(layout: Layout, name: string, at: Point): Changes {
     }
   }
   return changes;
+}
+
+/** What to save for a new card that is fed by another one. Its first connection point comes to
+ * this point. */
+export function beside(layout: Layout, from: string, at: Point, isSnapping: boolean): Place {
+  const other = layout.cards.get(from)!;
+  const place = layout.places.get(from)!;
+  const squares = (pixels: number) => {
+    const far = pixels / SQUARE;
+    return (isSnapping ? Math.round(far) : Math.round(100 * far) / 100) + 0;
+  };
+  const across = at.x - place.x - sizeOf(other).width;
+  return { after: from, before: null, by: [squares(across), squares(at.y - heightOf(0) - place.y)] };
 }
 
 /** What to save so that every card stands on the grid again. */

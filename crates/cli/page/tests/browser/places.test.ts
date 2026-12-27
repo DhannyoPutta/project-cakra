@@ -149,13 +149,13 @@ for (const { name, start } of browsers) {
     await open(browser);
     await click(browser, '[data-card="numbered"]');
     await browser.js(`document.querySelector('[role="tab"][id$="Code"]').click() ?? 1`);
-    await until(browser, `document.querySelector(".body pre")?.textContent.includes("order by day")`);
+    await until(browser, `document.querySelector(".body .cm-content")?.textContent.includes("order by day")`);
     await browser.js(`${button("+")}.click() ?? 1`);
     const view = `document.querySelector(".world").style.transform`;
     const [before, places] = [await browser.js<string>(view), await placesIn(browser)];
 
     served.change("numbered.sql", (text) => text.replace("order by day", "order by day desc"));
-    await until(browser, `document.querySelector(".body pre").textContent.includes("day desc")`);
+    await until(browser, `document.querySelector(".body .cm-content").textContent.includes("day desc")`);
     // Half a sentence: the mistake shows, and the board is still there.
     const good = readFileSync(join(served.folder!, "numbered.sql"), "utf8");
     served.change("numbered.sql", () => "selec");
@@ -175,7 +175,7 @@ for (const { name, start } of browsers) {
       served.change("cakrawala.toml", () => project);
     }
     await until(browser, `document.querySelector(".mistakes") === null`);
-    await until(browser, `document.querySelector(".body pre").textContent.includes("day desc")`);
+    await until(browser, `document.querySelector(".body .cm-content").textContent.includes("day desc")`);
     assert.equal(await browser.js(view), before);
     assert.deepEqual(await placesIn(browser), places);
     served.change("numbered.sql", (text) => text.replace("day desc", "day"));

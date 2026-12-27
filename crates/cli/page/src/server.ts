@@ -1,6 +1,8 @@
 // Talks to `cakrawala board`. Everything needs the key, which comes with the address, after
 // the `#`, so that it gets into no log.
 
+import type { Place as CardPlace } from "./canvas/layout.ts";
+import type { Change } from "./change.ts";
 import { cleanPage } from "./clean.ts";
 import type { Place } from "./panel/dock.ts";
 import type { RunNow, State } from "./state.ts";
@@ -54,7 +56,7 @@ export const openKnown = (id: string) => post<{ at: number }>("/api/open", { id 
 export const closeTab = (at: number) => post("/api/close", { at });
 
 /** One part of a step, such as its rows. */
-export type Part = "rows" | "text" | "code" | "log" | "why";
+export type Part = "rows" | "text" | "code" | "section" | "log" | "why";
 
 /** The code of a step. `run` is how a program is started. Without a `version` it cannot be
  * changed here, and `why` says the reason. */
@@ -81,6 +83,9 @@ export type Server = {
   post<T>(path: string, body: object): Promise<T>;
   read<T>(step: string, part: Part, about: About, signal: AbortSignal): Promise<T>;
   saveCode(step: string, code: NewCode): Promise<Written>;
+  change(change: Change, place: CardPlace | null): Promise<void>;
+  /** The files of the project that can be data. */
+  dataFiles(): Promise<string[]>;
   /** A result as a file that the page can show. */
   fetchFile(step: string, result: string, signal: AbortSignal): Promise<Blob>;
   /** An address that shows a page once, in a frame without any rights. */
@@ -104,6 +109,8 @@ export function serverAt(at: number): Server {
     post: (path, body) => post(start + path, body),
     read: async (step, part, about, signal) => (await ask(pathOf(step, part, about), { signal })).json(),
     saveCode: (step, code) => post(`${start}/steps/${encodeURIComponent(step)}/code`, code),
+    change: async (change, place) => void (await post(`${start}/change`, { change, place })),
+    dataFiles: async () => (await ask(`${start}/data`)).json(),
     fetchFile: async (step, result, signal) => (await fileOf(step, result, signal)).blob(),
     openPage: async (step, result, signal) => {
       const page = await (await fileOf(step, result, signal)).text();

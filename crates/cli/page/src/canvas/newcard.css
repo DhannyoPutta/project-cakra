@@ -1,0 +1,69 @@
+.new-card {
+  display: grid;
+  gap: 9px;
+  justify-items: start;
+  width: 100%;
+}
+
+.new-card p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.new-card .line {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+}
+
+.new-card .line > span:first-child {
+  flex: none;
+  max-width: 60%;
+}
+
+.new-card .field {
+  flex: 1;
+}
+
+.field {
+  min-width: 0;
+  padding: 2px 8px;
+  border: var(--shapes-line) solid var(--colours-tagEdge);
+  border-radius: var(--shapes-roundButton);
+  background: var(--colours-well);
+  color: inherit;
+  font-size: var(--fonts-point);
+  line-height: 20px;
+}
+
+.field:not(.code) {
+  font-family: inherit;
+}
+
+.field[aria-invalid="true"] {
+  border-color: var(--colours-note);
+}
+
+.pick {
+  display: flex;
+  overflow: hidden;
+  border: var(--shapes-line) solid var(--colours-tagEdge);
+  border-radius: var(--shapes-roundButton);
+}
+
+.pick label {
+  position: relative;
+  padding: 3px 12px;
+  color: var(--colours-soft);
+  cursor: pointer;
+}
+
+.pick label[data-on] {
+  background: var(--colours-edge);
+  color: var(--colours-text);
+}
+
+.pick:has(:focus-visible) {
+  outline: var(--shapes-focus) solid var(--colours-main);
+}

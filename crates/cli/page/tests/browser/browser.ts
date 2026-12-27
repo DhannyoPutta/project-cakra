@@ -138,7 +138,7 @@ async function chrome(): Promise<Browser> {
     },
     async key(name, shift = false) {
       const codes: Record<string, number> = {
-        Backspace: 8, Tab: 9, Enter: 13, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40,
+        Backspace: 8, Delete: 46, Tab: 9, Enter: 13, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40,
         Shift: 16, F6: 117,
       };
       // The numbers of other signs are those of keys such as the arrows.
@@ -179,7 +179,7 @@ async function firefox(program: string): Promise<Browser> {
     return line.ask("input.performActions", { context, actions: [source] });
   };
   const keys: Record<string, string> = {
-    F6: "\uE036", Backspace: "\uE003",
+    F6: "\uE036", Backspace: "\uE003", Delete: "\uE017",
     Tab: "\uE004", Enter: "\uE007", Escape: "\uE00C", ArrowLeft: "\uE012", ArrowUp: "\uE013",
     ArrowRight: "\uE014", ArrowDown: "\uE015", Shift: "\uE008",
   };

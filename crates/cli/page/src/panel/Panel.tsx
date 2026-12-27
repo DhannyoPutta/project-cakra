@@ -2,18 +2,21 @@
 // run. Everything from the project is shown as text and never as HTML.
 
 import "./panel.css";
+import type { Changes, Send } from "../change.ts";
 import { Code, Saved, type Edits } from "../code/Code.tsx";
 import { useLoad } from "../load.ts";
 import { memo, useId, useRef, useState, type Pressed, type ReactNode } from "../react.ts";
 import { useServer } from "../at.ts";
-import { count, gradeOf, type Step } from "../state.ts";
+import { count, gradeOf, type State, type Step } from "../state.ts";
 import { Tag } from "../Tag.tsx";
 import { TerminalBody, type Terminal } from "../terminal/Terminal.tsx";
 import type { Bar } from "./Dock.tsx";
 import { Results } from "./Results.tsx";
+import { Setup } from "./Setup.tsx";
 
-const TABS = ["Result", "Code", "Output", "Why"] as const;
-type OfStep = (typeof TABS)[number];
+const TABS = ["Result", "Code", "Setup", "Output", "Why"] as const;
+const OF_DATA = ["Result", "Setup"] as const;
+export type OfStep = (typeof TABS)[number];
 /** The last one belongs to the project and not to the step. */
 type Tab = OfStep | "Terminal";
 
@@ -24,13 +27,23 @@ export type Seen = Step & { times: number; timesOfCode: number };
 /** Runs the step that is open. Nothing if there is nothing to run. */
 export type RunThis = { words: string; isOff: boolean; start: () => void } | null;
 
-type Props = { step: Seen; runThis: RunThis; bar: Bar; terminal: Terminal; edits: Edits };
+type Props = {
+  step: Seen;
+  state: State;
+  runThis: RunThis;
+  bar: Bar;
+  terminal: Terminal;
+  edits: Edits;
+  changes: Changes;
+  /** What is open at first. Nothing for what fits the step best. */
+  first: OfStep | null;
+};
 
-export function Panel({ step, runThis, bar, terminal, edits }: Props) {
+export function Panel({ step, state, runThis, bar, terminal, edits, changes, first }: Props) {
   const isData = step.kind === "data";
-  const tabs: readonly Tab[] = [...(isData ? ["Result" as const] : TABS), "Terminal"];
+  const tabs: readonly Tab[] = [...(isData ? OF_DATA : TABS), "Terminal"];
   // If it failed, the reason is what one looks for.
-  const [picked, pick] = useState<OfStep | null>(null);
+  const [picked, pick] = useState<OfStep | null>(first);
   const ofStep = picked ?? (step.standing.is === "failed" ? "Output" : "Result");
   const tab: Tab = terminal.isOpen ? "Terminal" : ofStep;
   const setTab = (tab: Tab) => {
@@ -78,6 +91,11 @@ export function Panel({ step, runThis, bar, terminal, edits }: Props) {
               <Saved edits={edits} step={step.name} />
             </p>
           )}
+          {tab === "Setup" && !bar.isHidden && (
+            <p className="about soft" role="status">
+              {{ saved: "Saved", saving: "Saving…", refused: "" }[changes.is]}
+            </p>
+          )}
           {bar.buttons}
         </span>
       </header>
@@ -93,22 +111,24 @@ export function Panel({ step, runThis, bar, terminal, edits }: Props) {
         >
           {tab === "Terminal"
             ? <TerminalBody terminal={terminal} onLeave={() => focusOn(tabs.length - 1)} />
-            : <Body tab={tab} step={step} runThis={runThis} edits={edits} />}
+            : <Body tab={tab} step={step} state={state} runThis={runThis} edits={edits} send={changes.send} />}
         </div>
       )}
     </section>
   );
 }
 
-type BodyProps = { tab: OfStep; step: Seen; runThis: RunThis; edits: Edits };
+type BodyProps = { tab: OfStep; step: Seen; state: State; runThis: RunThis; edits: Edits; send: Send };
 
 /** Not again for every size that the panel has while its edge is dragged. */
-const Body = memo(function Body({ tab, step, runThis, edits }: BodyProps) {
+const Body = memo(function Body({ tab, step, state, runThis, edits, send }: BodyProps) {
   switch (tab) {
     case "Result":
       return <Results step={step} runThis={runThis} />;
     case "Code":
       return <Code step={step.name} edits={edits} version={String(step.timesOfCode)} />;
+    case "Setup":
+      return <Setup step={step} state={state} send={send} />;
     case "Output":
       return <Output step={step} />;
     case "Why":

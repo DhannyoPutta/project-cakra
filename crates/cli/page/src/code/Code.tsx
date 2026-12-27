@@ -37,6 +37,10 @@ export function useEdits(server: Server) {
         }
         return edit;
       },
+      /** The step has another name now, or it is gone. */
+      forget(step: string): void {
+        all.current.delete(step);
+      },
       /** Saves everything. Gives the steps for which that is not possible now. */
       async flush(): Promise<string[]> {
         const done = [...all.current].map(async ([step, edit]) => ((await edit.flush()) ? [] : [step]));

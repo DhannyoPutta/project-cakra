@@ -25,6 +25,8 @@ export type Card = {
   results: readonly Port[];
   look: Look | null;
   foot: Foot;
+  /** Nothing leads into data. */
+  isData?: boolean;
 };
 
 /** What a card shows of its result: a single value, or a picture once it is there. One from an

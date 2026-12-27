@@ -10,15 +10,16 @@
 import "./canvas.css";
 import {
   useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
-  type Clicked, type CSSProperties, type Focused, type Pointed, type Pressed,
+  type Clicked, type CSSProperties, type Focused, type Pointed, type Pressed, type ReactNode,
 } from "../react.ts";
 import { CardFace } from "./CardFace.tsx";
-import { endsOf, sizeOf, type Card, type Wire } from "./cards.ts";
-import { detourOf, type Detour } from "./detour.ts";
+import { bendOf, endsOf, resultPoint, sizeOf, type Card, type Wire } from "./cards.ts";
+import { detourOf, pointsOf, type Detour } from "./detour.ts";
 import {
   isInside, levelWith, nearestPlace, snap, SQUARE, step, type Box, type Direction, type Point,
 } from "./grid.ts";
-import { moved, revealing, showingAll, toBoard, zoomed, type View } from "./view.ts";
+import { closedTo, startAt, wireAt, type Start } from "./pull.ts";
+import { moved, revealing, showingAll, toBoard, toWindow, zoomed, type View } from "./view.ts";
 import { turned } from "./wheel.ts";
 import { Wires } from "./Wires.tsx";
 
@@ -36,6 +37,29 @@ type Props = {
   /** Puts all cards in order, or takes that back. */
   tidyWords: string;
   onTidy: () => void;
+  /** Without it, wires can only be looked at. */
+  editing?: Editing;
+};
+
+/** What to do when somebody pulls a wire out of a card, or takes one away. */
+export type Editing = {
+  /** It was let go on a card, */
+  onConnect: (from: Start, to: string, at: Point) => void;
+  /** or on an empty place of the board. */
+  onPull: (from: Start, at: Point) => void;
+  onCut: (wire: Wire) => void;
+  /** At the left of the strip at the bottom. */
+  buttons: ReactNode;
+  menu: Menu | null;
+  onCloseMenu: () => void;
+};
+
+/** Lies above the board. Without a place, it is at the buttons. */
+export type Menu = {
+  at: Point | null;
+  /** The wire to it stays while it is open. */
+  from: Start | null;
+  content: ReactNode;
 };
 
 /** A card that is being dragged. */
@@ -47,6 +71,12 @@ type Held = {
   start: Point;
   pointer: Point;
 };
+
+/** A wire that is being pulled, with where the pointer was and is. */
+type Pulled = { from: Start; start: Point; pointer: Point };
+
+/** What is under the pointer. */
+type Over = "card" | "point" | "wire" | null;
 
 /** How far the pointer moves before a click becomes a drag, in pixels. */
 const UNSTEADY = 4;
@@ -78,16 +108,25 @@ const STILL = 150;
 const BUTTONS = 34;
 
 const NOWHERE = { x: 0, y: 0 };
+const NONE: ReadonlySet<string> = new Set();
+
+/** How far beside a wire one can click it, in pixels of the window. */
+const NEAR_WIRE = 7;
 
 export function Canvas({
   cards, wires, places, onPlace, chosen, onChoose, isSnapping, onSnap, tidyWords, onTidy,
+  editing,
 }: Props) {
   const frame = useRef<HTMLDivElement>(null);
   const glass = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>({ x: 0, y: 0, zoom: 1 });
   const [held, setHeld] = useState<Held | null>(null);
   const [isMoving, setMoving] = useState(false);
-  const [isOverCard, setOverCard] = useState(false);
+  const [pulled, setPulled] = useState<Pulled | null>(null);
+  const [clicked, setClicked] = useState<Wire | null>(null);
+  // It may be gone, or be another one now.
+  const picked = clicked && wires.includes(clicked) ? clicked : null;
+  const [over, setOver] = useState<Over>(null);
   /** Only somebody who uses the keyboard needs to see where the focus is. */
   const [usesPointer, setUsesPointer] = useState(false);
   const [said, say] = useState("");
@@ -125,6 +164,16 @@ export function Canvas({
     const point = toBoard(view, at);
     return [...boxes].findLast(([, box]) => isInside(point, box))?.[0] ?? null;
   };
+  const wireNear = (at: Point): Wire | null => {
+    const ways = wires.flatMap((wire): [Wire, Point[]][] => {
+      const ends = endsOf(wire, byName, (name) => boxes.get(name) ?? NOWHERE);
+      return ends ? [[wire, pointsOf(...ends, detours.get(wire) ?? null)]] : [];
+    });
+    return wireAt(toBoard(view, at), ways, NEAR_WIRE / view.zoom);
+  };
+  const pointAt = (at: Point) => (editing ? startAt(toBoard(view, at), byName, boxes, view.zoom) : null);
+  const whatIsAt = (at: Point): Over =>
+    pointAt(at) ? "point" : cardAt(at) !== null ? "card" : editing && wireNear(at) ? "wire" : null;
   const sizeOfFrame = () => {
     const { width, height } = frame.current!.getBoundingClientRect();
     return { width, height };
@@ -146,9 +195,20 @@ export function Canvas({
   };
   const drag = held && heldBox ? dragTo(heldBox, held.name, held.grip, held.pointer) : null;
   // The end of a drag comes from the browser, which needs what was drawn last.
-  const latest = useRef({ dragTo, held, onPlace });
+  const from = pulled?.from ?? null;
+  const closed = useMemo(
+    () => (from ? closedTo(from.step, cards, wires) : NONE),
+    [from?.step, cards, wires],
+  );
+  const endOf = (pointer: Point) => {
+    const card = cardAt(pointer);
+    return { card, isClosed: card !== null && closed.has(card), at: toBoard(view, pointer) };
+  };
+  const aim = pulled && endOf(pulled.pointer);
+  const target = aim && !aim.isClosed ? aim.card : null;
+  const latest = useRef({ dragTo, held: held ?? pulled, onPlace, endOf, editing });
   useLayoutEffect(() => {
-    latest.current = { dragTo, held, onPlace };
+    latest.current = { dragTo, held: held ?? pulled, onPlace, endOf, editing };
   });
 
   /** Until the user moves something, the board keeps showing all of it, also when cards grow. */
@@ -172,6 +232,23 @@ export function Canvas({
     return () => watch.disconnect();
   }, [boxes]);
 
+  // A card that is new and open at once should not have to be looked for. The others make room
+  // for it, so the board moves along: the one that feeds it stays where it was in the window,
+  // and the new one is where the wire was let go.
+  const known = useRef(boxes);
+  useLayoutEffect(() => {
+    const before = known.current;
+    known.current = boxes;
+    const box = chosen === null ? undefined : boxes.get(chosen);
+    if (!box || before.has(chosen!) || showsAll.current) return;
+    const from = wires.find(({ from, to }) => to === chosen && before.has(from))?.from;
+    const [old, now] = from === undefined ? [NOWHERE, NOWHERE] : [before.get(from)!, boxes.get(from)!];
+    setView((view) => {
+      const by = { x: (old.x - now.x) * view.zoom, y: (old.y - now.y) * view.zoom };
+      return revealing(moved(view, by), box, sizeAbove());
+    });
+  }, [boxes, chosen]);
+
   // React listens to the wheel without being allowed to stop the page from moving.
   useEffect(() => {
     const element = glass.current!;
@@ -192,7 +269,7 @@ export function Canvas({
     };
   }, []);
 
-  const isHolding = held !== null;
+  const isHolding = held !== null || pulled !== null;
   useEffect(() => {
     if (!isHolding) return;
     let before = performance.now();
@@ -219,7 +296,9 @@ export function Canvas({
     if (letGo.current || !event.isPrimary || event.button > 1) return;
     const { pointerId } = event;
     const start = inFrame(event);
-    const name = cardAt(start);
+    editing?.onCloseMenu();
+    const point = event.button === 0 ? pointAt(start) : null;
+    const name = point?.step ?? cardAt(start);
     const box = name === null ? undefined : boxes.get(name);
     // The middle button moves the board, also if it starts on a card.
     const takesCard = name !== null && box !== undefined && event.button === 0;
@@ -242,7 +321,9 @@ export function Canvas({
         showsAll.current = false;
         if (!takesCard) setMoving(true);
       }
-      if (takesCard) {
+      if (point) {
+        setPulled({ from: point, start, pointer });
+      } else if (takesCard) {
         setHeld({ name, grip, start, pointer });
       } else {
         const by = { x: pointer.x - before.x, y: pointer.y - before.y };
@@ -252,14 +333,23 @@ export function Canvas({
     };
     const drop = (event: PointerEvent) => {
       if (isOther(event)) return;
-      const { dragTo, onPlace } = latest.current;
-      if (takesCard && isDrag) {
+      const { dragTo, onPlace, endOf, editing } = latest.current;
+      if (point && isDrag) {
+        const { card, isClosed, at } = endOf(inFrame(event));
+        if (card === null) editing?.onPull(point, at);
+        else if (!isClosed) editing?.onConnect(point, card, at);
+      } else if (takesCard && isDrag) {
         // Where the pointer is now. What was drawn last can be a moment older.
         const { x, y } = dragTo(box, name, grip, inFrame(event)).landing;
         onPlace(name, { x, y });
         say(whereTo(name, { x, y }));
       } else if (takesCard && !isDrag) {
+        setClicked(null);
         onChoose(name);
+      } else if (!isDrag && event.button === 0) {
+        const wire = editing ? wireNear(start) : null;
+        setClicked(wire);
+        if (wire) say(`The wire from ${wire.from} to ${wire.to}. Delete removes it.`);
       }
       end();
     };
@@ -274,6 +364,7 @@ export function Canvas({
     const end = () => {
       letGo.current = null;
       setHeld(null);
+      setPulled(null);
       setMoving(false);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", drop);
@@ -315,6 +406,10 @@ export function Canvas({
       const x = { left: PER_KEY, right: -PER_KEY, up: 0, down: 0 }[direction];
       const y = { left: 0, right: 0, up: PER_KEY, down: -PER_KEY }[direction];
       look((view) => moved(view, { x, y }));
+    } else if (picked && (event.key === "Delete" || event.key === "Backspace")) {
+      editing?.onCut(picked);
+    } else if (picked && event.key === "Escape") {
+      setClicked(null);
     } else if (event.key === "+" || event.key === "=") {
       zoomBy(ZOOM_PER_KEY);
     } else if (event.key === "-") {
@@ -359,6 +454,11 @@ export function Canvas({
 
   const placeOf = (name: string): Point =>
     drag && name === held?.name ? drag.box : (boxes.get(name) ?? NOWHERE);
+  const startOf = ({ step, result }: Start): Point => {
+    const card = byName.get(step);
+    return card ? resultPoint(card, placeOf(step), result) : NOWHERE;
+  };
+  const menu = editing?.menu ?? null;
   const heldAt = drag?.box;
   // While the board only moves, nothing in it changes.
   const content = useMemo(
@@ -370,6 +470,7 @@ export function Canvas({
           placeOf={placeOf}
           detours={detours}
           chosen={chosen}
+          picked={picked}
           held={held && held.name}
         />
         {cards.map((card) => {
@@ -383,12 +484,14 @@ export function Canvas({
               y={y}
               isChosen={card.name === chosen}
               isHeld={isHeld}
+              isClosed={closed.has(card.name) && card.name !== from?.step}
+              isTarget={card.name === target}
             />
           );
         })}
       </>
     ),
-    [cards, wires, byName, boxes, chosen, heldAt?.x, heldAt?.y, held?.name],
+    [cards, wires, byName, boxes, chosen, picked, closed, from?.step, target, heldAt?.x, heldAt?.y, held?.name],
   );
 
   // The grid is a little larger than the window and moves by less than a strong square, so
@@ -410,14 +513,18 @@ export function Canvas({
       aria-describedby={help}
       data-pointer={usesPointer || undefined}
       data-changing={isChanging || held !== null || undefined}
-      onKeyDown={press}
+      onKeyDown={(event) => {
+        // What is typed into the menu is not for the board.
+        if (!(event.target as Element).closest(".on-board")) press(event);
+      }}
       onFocus={reveal}
       onClick={choose}
     >
       <p id={help} className="unseen">
         Tab goes to the next card, Enter shows it, and the arrow keys move it by one square, or
         by five with Shift. Escape cancels a drag. On the board itself, the arrow keys move the
-        view. Plus and minus zoom, 0 is the real size, and F shows all cards.
+        view. {editing && "Delete removes a wire that was clicked. The Setup tab of a step does it without a mouse. "}
+        Plus and minus zoom, 0 is the real size, and F shows all cards.
       </p>
       <div className="grid" data-far={square < SQUARE / 2 || undefined} style={grid} />
       <div
@@ -426,19 +533,24 @@ export function Canvas({
       >
         {drag && <Landing box={drag.landing} others={drag.others} />}
         {content}
+        {menu?.at && menu.from && <Pulling start={startOf(menu.from)} end={menu.at} />}
+        {pulled && aim && <Pulling start={startOf(pulled.from)} end={aim.at} />}
       </div>
       <div
         ref={glass}
         className="glass"
         aria-hidden="true"
-        data-over={isOverCard || undefined}
+        data-over={(pulled ? "point" : over) ?? undefined}
         data-holds={held !== null || isMoving || undefined}
         onPointerDown={takeHold}
-        onPointerMove={(event) => setOverCard(cardAt(inFrame(event)) !== null)}
+        onPointerMove={(event) => {
+          if (!letGo.current) setOver(whatIsAt(inFrame(event)));
+        }}
         // Or the browser takes the focus away again, or scrolls with the middle button.
         onMouseDown={(event) => event.preventDefault()}
       />
       <div className="corner">
+        {editing && <span className="left">{editing.buttons}</span>}
         <button
           type="button"
           onClick={() => {
@@ -460,6 +572,54 @@ export function Canvas({
       <p className="unseen" role="status">
         {said}
       </p>
+      {menu && (
+        <OnBoard at={menu.at && toWindow(view, menu.at)} onClose={editing!.onCloseMenu}>
+          {menu.content}
+        </OnBoard>
+      )}
+    </div>
+  );
+}
+
+/** The wire from a card to the pointer. */
+function Pulling({ start, end }: { start: Point; end: Point }) {
+  const bend = bendOf(start, end);
+  const way = `M${start.x} ${start.y}C${start.x + bend} ${start.y} ${end.x - bend} ${end.y} ${end.x} ${end.y}`;
+  return (
+    <svg className="wires pulled" aria-hidden="true">
+      <path d={way} />
+    </svg>
+  );
+}
+
+/** Air between a menu and the edge of the board. */
+const EDGE = 8;
+
+type OnBoardProps = { at: Point | null; onClose: () => void; children: ReactNode };
+
+/** A menu that stands at a point of the board and never outside of what can be seen. */
+function OnBoard({ at, onClose, children }: OnBoardProps) {
+  const place = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const menu = place.current!;
+    const { clientWidth, clientHeight } = menu.parentElement!;
+    const within = (wanted: number, own: number, space: number) =>
+      `${Math.max(EDGE, Math.min(wanted, space - own - EDGE))}px`;
+    const { x, y } = at ?? { x: 12, y: clientHeight - BUTTONS - 14 - menu.offsetHeight };
+    menu.style.left = within(x, menu.offsetWidth, clientWidth);
+    menu.style.top = within(y, menu.offsetHeight, clientHeight);
+  });
+  return (
+    <div
+      ref={place}
+      className="on-board"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        onClose();
+        place.current?.parentElement?.focus({ preventScroll: true });
+      }}
+    >
+      {children}
     </div>
   );
 }

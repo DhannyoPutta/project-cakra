@@ -61,6 +61,10 @@
   cursor: pointer;
 }
 
+.glass[data-over="point"] {
+  cursor: crosshair;
+}
+
 .glass[data-holds] {
   cursor: grabbing;
 }
@@ -97,6 +101,16 @@
 
 .wires path[data-on] {
   stroke: var(--colours-main);
+}
+
+.wires path[data-picked] {
+  stroke: var(--colours-text);
+  stroke-width: var(--shapes-lineWirePicked);
+}
+
+.wires.pulled path {
+  stroke: var(--colours-main);
+  stroke-dasharray: var(--shapes-dash);
 }
 
 .wires text {
@@ -145,12 +159,20 @@
   box-shadow: inset 0 0 0 var(--shapes-lineChosen) var(--colours-main);
 }
 
+.card[data-closed] {
+  opacity: 0.38;
+}
+
+.card[data-target] {
+  box-shadow: inset 0 0 0 var(--shapes-lineChosen) var(--colours-main);
+}
+
 .canvas:not([data-pointer]) .card:focus {
   outline: var(--shapes-focus) solid var(--colours-text);
   outline-offset: var(--shapes-focus);
 }
 
-.canvas[data-pointer] :focus,
+.canvas[data-pointer] .card:focus,
 .canvas[data-pointer]:focus {
   outline: none;
 }
@@ -306,6 +328,32 @@
   justify-content: end;
   /* Only the buttons take the mouse. */
   pointer-events: none;
+}
+
+.corner .left {
+  display: flex;
+  gap: 6px;
+  margin-right: auto;
+}
+
+/* A menu that belongs to a place of the board. */
+.on-board {
+  position: absolute;
+  z-index: 2;
+  display: grid;
+  gap: 9px;
+  justify-items: start;
+  width: 280px;
+  max-width: calc(100% - 16px);
+  max-height: calc(100% - 16px);
+  padding: 12px;
+  overflow: auto;
+  border: var(--shapes-line) solid var(--colours-edge);
+  border-radius: var(--shapes-roundPanel);
+  background: var(--colours-card);
+  box-shadow: 0 8px 24px var(--colours-shadow);
+  font-size: var(--fonts-calm);
+  user-select: text;
 }
 
 .corner button {

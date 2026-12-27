@@ -6,24 +6,17 @@ import { closeTab, fetchKnown, openKnown, type Known } from "../server.ts";
 import { Sign } from "../Sign.tsx";
 import { titleOf } from "../state.ts";
 import { theme } from "../theme.ts";
+import { Toast, useToast } from "../Toast.tsx";
 import { endsOf, markOf, type Tab } from "./row.ts";
 
 type Props = { tabs: Tab[]; at: number | null; onChoose: (at: number) => void };
-
-/** So long a sentence stays, in milliseconds. */
-const READ = 6000;
 
 export const tabId = (at: number) => `tab-${at}`;
 export const bodyId = (at: number) => `project-${at}`;
 
 export function TabRow({ tabs, at, onChoose }: Props) {
   const list = useRef<HTMLDivElement>(null);
-  const [said, say] = useState<string | null>(null);
-  useEffect(() => {
-    if (said === null) return;
-    const timer = setTimeout(() => say(null), READ);
-    return () => clearTimeout(timer);
-  }, [said]);
+  const [said, say] = useToast();
   useEffect(() => {
     list.current?.querySelector(`[aria-selected="true"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [at]);
@@ -71,7 +64,7 @@ export function TabRow({ tabs, at, onChoose }: Props) {
         })}
       </div>
       <Adder onSay={say} />
-      <p className="toast" role="status" data-empty={said === null || undefined}>{said}</p>
+      <Toast said={said} />
     </nav>
   );
 }

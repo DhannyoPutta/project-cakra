@@ -30,6 +30,14 @@ export type Result = {
 
 export type Place = { at: string; code: string };
 
+/** What can be changed about a step. Nothing for what this kind of step does not have. */
+export type Setup = {
+  /** `value` is as somebody would type it. */
+  settings: { name: string; value: string }[] | null;
+  /** The last two can only be changed in the project file. */
+  may: { network: boolean; gpu: boolean; everything: boolean; paths: string[] } | null;
+};
+
 export type Step = {
   name: string;
   /** `data`, or what it runs in. */
@@ -37,6 +45,7 @@ export type Step = {
   file: string | null;
   inputs: { name: string; from: string; result: string; type: string }[];
   results: Result[];
+  setup: Setup;
   /** Why the results are not what it would give now, if they are from an earlier run. */
   old: "changed" | "earlier" | "maybe" | null;
   rows: number | null;
@@ -356,6 +365,7 @@ export function cardOf(
     results: step.results.map(({ name }) => ({ name, shape: shapeOf(steps, step.name, name) })),
     look: lookOf(step, pictures),
     foot: footOf(step),
+    ...(step.kind === "data" && { isData: true }),
   };
 }
 

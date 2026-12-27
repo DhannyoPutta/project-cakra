@@ -4,7 +4,7 @@
 import type { Card, Wire } from "./canvas/cards.ts";
 import type { Point } from "./canvas/grid.ts";
 import {
-  isOnGrid, layoutOf, placing, snapping, type Changes, type Place, type Saved,
+  beside, isOnGrid, layoutOf, placing, snapping, type Changes, type Place, type Saved,
 } from "./canvas/layout.ts";
 import { tidy } from "./canvas/tidy.ts";
 import { useEffect, useMemo, useRef, useState } from "./react.ts";
@@ -14,6 +14,8 @@ import type { State } from "./state.ts";
 export type Placing = {
   places: ReadonlyMap<string, Point>;
   put: (name: string, at: Point) => void;
+  /** Where a new card goes that this one feeds. */
+  beside: (from: string, at: Point) => Place;
   isSnapping: boolean;
   snap: (isSnapping: boolean) => void;
   /** Whether tidying was the last thing, so that it can be taken back. */
@@ -93,6 +95,7 @@ export function usePlaces(state: State, cards: Card[], wires: Wire[]): Placing {
       setBefore(null);
       change(placing(layout, name, at));
     },
+    beside: (from, at) => beside(layout, from, at, isSnapping),
     isSnapping,
     snap: (isSnapping) => {
       setWantsSnap(isSnapping);

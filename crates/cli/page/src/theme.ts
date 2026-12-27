@@ -73,6 +73,8 @@ export const theme = {
     line: "1px",
     lineChosen: "2px",
     lineWire: "2px",
+    // One that was clicked.
+    lineWirePicked: "3.5px",
     /** Around a word on a wire. */
     lineRim: "5px",
     lineSign: "1.3px",

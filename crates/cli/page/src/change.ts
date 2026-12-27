@@ -1,0 +1,66 @@
+// Changes what the project file says. The program does it and keeps everything else in the file
+// as it is. If it would break something, it says why, and nothing is different.
+
+import { useRef, useState } from "./react.ts";
+import { useServer } from "./at.ts";
+import type { Edits } from "./code/Code.tsx";
+import type { Place } from "./canvas/layout.ts";
+
+export type NewKind = "sql" | "python" | "program";
+
+/** Where a wire begins. Of a choice, `result` is the answer. */
+export type From = { step: string; result: string | null };
+
+/** One thing that somebody did (`crates/engine/src/edit/steps.rs`). */
+export type Change =
+  | { do: "add_step"; name: string; kind: NewKind; from: From | null }
+  | { do: "add_data"; name: string; data: string }
+  | { do: "connect"; step: string; from: From }
+  | { do: "disconnect"; step: string; input: string | null; from: From }
+  | { do: "input"; step: string; input: string; name: string; from: From }
+  | { do: "rename"; step: string; name: string }
+  | { do: "delete"; step: string }
+  | { do: "give"; step: string; result: string | null; name: string; kind: string }
+  | { do: "give_not"; step: string; result: string }
+  | { do: "set"; step: string; setting: string | null; name: string; value: string }
+  | { do: "unset"; step: string; setting: string }
+  | { do: "may"; step: string; what: "network" | "gpu"; is_on: boolean }
+  | { do: "locate"; step: string; data: string };
+
+/** `place` is for the card of a new step. Gives why nothing was changed, or nothing if it was. */
+export type Send = (change: Change, place?: Place | null) => Promise<string | null>;
+
+export type Changes = {
+  send: Send;
+  /** How the last one went. */
+  is: "saved" | "saving" | "refused";
+};
+
+export function useChanges(edits: Edits): Changes {
+  const { change } = useServer();
+  const [is, setIs] = useState<Changes["is"]>("saved");
+  // One after the other, so that each is about what the one before left.
+  const last = useRef<Promise<unknown>>(Promise.resolve());
+  const waiting = useRef(0);
+  const send: Send = async (what, place = null) => {
+    waiting.current += 1;
+    setIs("saving");
+    const done = last.current.then(async () => {
+      // What is typed belongs to the step that has the name now.
+      const isGone = what.do === "rename" || what.do === "delete";
+      if (isGone && (await edits.flush()).includes(what.step)) {
+        return `The code of ${what.step} is not saved yet. Its Code tab says why.`;
+      }
+      await change(what, place);
+      if (isGone) edits.forget(what.step);
+      return null;
+    });
+    const answer = done.catch((error: unknown) => (error instanceof Error ? error.message : String(error)));
+    last.current = answer;
+    const why = await answer;
+    waiting.current -= 1;
+    if (waiting.current === 0) setIs(why === null ? "saved" : "refused");
+    return why;
+  };
+  return { send, is };
+}
