@@ -1995,6 +1995,111 @@ fn a_mistake_in_sql_is_said_in_a_few_words() {
 }
 
 #[test]
+fn the_project_is_changed_from_the_page() {
+    let demo = only_sql(
+        "[nodes.a]\ncode = \"a.sql\"\n",
+        &[
+            ("a.sql", "SELECT 1 AS n"),
+            ("more/numbers.csv", "n\n1\n"),
+            (".hidden/secret.csv", "n\n1\n"),
+            ("notes.md", "nothing"),
+        ],
+    );
+    let board = Board::start(&demo, false);
+    let change = |new: &Value| board.post("/api/at/1/change", new);
+    let done = |new: Value| {
+        let answer = change(&json!({ "change": new }));
+        assert_eq!(answer.status, 200, "{new}: {}", answer.json());
+    };
+    let folder = demo.folder.path();
+    let project = || common::read(&folder.join("cakrawala.toml"));
+
+    // A new step, there where the wire was let go.
+    let new = json!({
+        "change": { "do": "add_step", "name": "b", "kind": "sql", "from": { "step": "a", "result": null } },
+        "place": { "after": "a", "by": [4, 3] },
+    });
+    assert_eq!(change(&new).status, 200);
+    let state = until_seen(&board, "the new step", |state| {
+        state["order"]
+            .as_array()
+            .is_some_and(|order| order.len() == 2)
+    });
+    assert_eq!(
+        common::read(&folder.join("nodes/b.sql")),
+        "SELECT * FROM a\n"
+    );
+    assert_eq!(step(&state, "b")["inputs"][0]["from"], "a");
+    assert_eq!(state["places"]["b"]["by"], json!([4.0, 3.0]));
+    let there = change(&new);
+    assert_eq!(there.json()["message"], "There is a step `b` already");
+
+    // The place goes along, and so do those that stand next to it.
+    done(json!({ "do": "rename", "step": "a", "name": "first" }));
+    let state = until_seen(&board, "the new name", |state| state["order"][0] == "first");
+    assert_eq!(state["places"]["b"]["after"], "first");
+    assert_eq!(step(&state, "b")["inputs"][0]["name"], "a");
+
+    // Refused, with a reason for the user, and nothing is different.
+    let before = project();
+    let refused = change(&json!({ "change": { "do": "delete", "step": "first" } }));
+    assert_eq!(refused.json()["error"], "trouble");
+    let why = refused.json()["message"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(why.contains("`b` still uses `first`"), "{why}");
+    assert_eq!(project(), before);
+
+    let files = board.get("/api/at/1/data").json();
+    assert_eq!(files, json!(["more/numbers.csv"]));
+    done(json!({ "do": "add_data", "name": "numbers", "data": "more/numbers.csv" }));
+
+    done(json!({ "do": "delete", "step": "b" }));
+    let state = until_seen(&board, "that it is gone", |state| {
+        state["order"] == json!(["first", "numbers"])
+            || state["order"] == json!(["numbers", "first"])
+    });
+    assert_eq!(state["places"], json!({}));
+    assert!(!folder.join("layout").exists());
+
+    // Only what is known, and only for steps of this project.
+    for odd in [
+        json!({ "change": { "do": "run", "step": "first" } }),
+        json!({ "change": { "do": "delete", "step": "first", "file": "/etc/passwd" } }),
+        json!({ "change": { "do": "delete", "step": "first" }, "folder": "/" }),
+    ] {
+        assert_eq!(change(&odd).status, 422, "{odd}");
+    }
+    let outside = json!({ "do": "add_step", "name": "../x", "kind": "sql", "from": null });
+    assert_eq!(
+        change(&json!({ "change": outside })).json()["error"],
+        "trouble"
+    );
+}
+
+#[test]
+fn the_page_knows_what_a_step_may_do() {
+    let demo = only_sql(
+        "[nodes.a]\ncode = \"a.sql\"\n\
+         [nodes.said]\nrun = [\"echo\", \"{days}\", \"{word}\"]\ngives = \"txt\"\n\
+         settings = { days = 7, word = \"7\" }\nallow = [\"network\", \"/data\"]\n",
+        &[("a.sql", "SELECT 1 AS n")],
+    );
+    let board = Board::start(&demo, false);
+    let state = board.get("/api/at/1/state").json();
+    assert_eq!(
+        step(&state, "a")["setup"],
+        json!({ "settings": null, "may": null })
+    );
+    let expected = json!({
+        "settings": [{ "name": "days", "value": "7" }, { "name": "word", "value": "\"7\"" }],
+        "may": { "network": true, "gpu": false, "everything": false, "paths": ["/data"] },
+    });
+    assert_eq!(step(&state, "said")["setup"], expected);
+}
+
+#[test]
 fn code_is_changed_from_the_page() {
     let demo = only_sql(
         "[nodes.a]\ncode = \"a.sql\"\n\

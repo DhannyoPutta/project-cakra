@@ -12,6 +12,7 @@ use cakrawala_engine::choice::Answer;
 use cakrawala_engine::command::Type;
 use cakrawala_engine::complexity::Work;
 use cakrawala_engine::duck::Duck;
+use cakrawala_engine::edit;
 use cakrawala_engine::flow::{End, Event};
 use cakrawala_engine::ledger::{Ledger, Run};
 use cakrawala_engine::preflight::{Preflight, Unknown};
@@ -380,6 +381,7 @@ fn step(
         "file": file.map(visible),
         "inputs": inputs.collect::<Vec<_>>(),
         "results": gives.collect::<Vec<_>>(),
+        "setup": setup(node),
         "old": standing.filter(|_| seen.older.contains_key(name)).and_then(why_old),
         "rows": null,
         "looks": [],
@@ -404,6 +406,33 @@ fn step(
         }
     }
     step
+}
+
+/// What the page can change about a step, besides what leads into it and out of it. Nothing
+/// for what this kind of step does not have.
+fn setup(node: &Node) -> Value {
+    let command = match &node.kind {
+        Kind::Command(command) => Some(command),
+        _ => None,
+    };
+    let settings = command.map(|command| {
+        let settings = command.settings.iter();
+        let settings = settings.map(
+            |(name, setting)| json!({ "name": name, "value": visible(&edit::as_typed(setting)) }),
+        );
+        settings.collect::<Vec<_>>()
+    });
+    let may = command.map(|command| {
+        let allow = &command.allow;
+        json!({
+            "network": allow.network,
+            "gpu": allow.gpu,
+            // These are only in the project file.
+            "everything": allow.everything,
+            "paths": allow.paths.iter().map(|path| visible(path)).collect::<Vec<_>>(),
+        })
+    });
+    json!({ "settings": settings, "may": may })
 }
 
 /// How heavy a step is, or why nobody knows.

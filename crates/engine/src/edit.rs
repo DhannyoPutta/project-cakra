@@ -23,7 +23,7 @@ use crate::scout::Scout;
 use crate::shown::code_file;
 use crate::store::Store;
 
-pub use steps::{Change, From as WireStart, NewKind, Right, change};
+pub use steps::{Change, From as WireStart, NewKind, Right, as_typed, change};
 
 /// The longest code, in bytes. Nobody writes more by hand.
 const LONGEST: u64 = 4 * 1024 * 1024;

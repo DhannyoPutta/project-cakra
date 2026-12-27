@@ -1,10 +1,10 @@
 //! Reads one part of a step for the board: rows, text, a file, the code, what it printed and
 //! why it would run. Never more at once than a screen can use, however large it is.
 
-use std::collections::{BTreeMap, HashMap};
-use std::fs::File;
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
@@ -14,6 +14,7 @@ use cakrawala_engine::approval::{is_unseen, visible};
 use cakrawala_engine::command::Type;
 use cakrawala_engine::duck::{Duck, Start, Wanted};
 use cakrawala_engine::edit;
+use cakrawala_engine::history::LAYOUT;
 use cakrawala_engine::project::{Kind, Node, Project, quoted};
 use cakrawala_engine::run::Source;
 use cakrawala_engine::shown;
@@ -40,6 +41,54 @@ const LONGEST_TEXT: u64 = 256 * 1024;
 
 /// The longest value on a card.
 const ON_A_CARD: usize = 60;
+
+/// The endings of files that are mostly data.
+const DATA: &[&str] = &[
+    "csv", "tsv", "parquet", "json", "jsonl", "ndjson", "xlsx", "xls", "txt", "xml", "db",
+    "sqlite", "duckdb",
+];
+
+/// So many are offered, out of so many looked at. Any other can be typed.
+const MOST_FILES: usize = 200;
+const MOST_LOOKED_AT: usize = 5_000;
+
+/// The files of the project that can be data, from its folder on. Only names are read, and no
+/// link is followed.
+pub fn data_files(project: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut open = VecDeque::from([(project.to_owned(), String::new())]);
+    let mut looked_at = 0;
+    while let Some((folder, start)) = open.pop_front() {
+        for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+            looked_at += 1;
+            if looked_at > MOST_LOOKED_AT {
+                break;
+            }
+            let (Ok(kind), Ok(name)) = (entry.file_type(), entry.file_name().into_string()) else {
+                continue;
+            };
+            if name.starts_with('.') || name == LAYOUT || name == "node_modules" {
+                continue;
+            }
+            let ending = name
+                .rsplit_once('.')
+                .map(|(_, ending)| ending.to_lowercase());
+            let path = format!("{start}{name}");
+            if kind.is_dir() {
+                open.push_back((entry.path(), path + "/"));
+            } else if kind.is_file()
+                && ending.is_some_and(|ending| DATA.contains(&&ending[..]))
+                // It could not be written as it looks.
+                && visible(&path) == path
+            {
+                found.push(path);
+            }
+        }
+    }
+    found.sort_by_key(|path| (path.matches('/').count(), path.clone()));
+    found.truncate(MOST_FILES);
+    found
+}
 
 pub fn no_step(step: &str) -> No {
     let message = format!("there is no step `{}`", visible(step));

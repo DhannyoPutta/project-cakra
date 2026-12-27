@@ -28,7 +28,7 @@ use super::door::{self, Door, OF_A_RESULT, OF_THE_BOARD, RESULTS};
 use super::panel::Panel;
 use super::parts;
 use super::places::Place;
-use super::session::{Began, Moment, NewCode, Order, Session};
+use super::session::{Began, Moment, NewCode, NewShape, Order, Session};
 use super::tabs::Tabs;
 use super::terminal::{Heard as Said, NewSize, Place as Spot, Size};
 
@@ -116,6 +116,8 @@ pub fn all(tabs: Arc<Tabs>, door: Door) -> Router {
         .route("/stop", post(stop))
         .route("/light", post(light))
         .route("/places", post(places))
+        .route("/change", post(change))
+        .route("/data", get(data))
         .route("/terminal", get(terminal).post(open_terminal))
         .route("/terminal/keys", post(type_in_terminal))
         .route("/terminal/size", post(resize_terminal))
@@ -375,6 +377,20 @@ async fn stop(here: Here) -> Answer {
 #[serde(deny_unknown_fields)]
 struct Light {
     on: bool,
+}
+
+/// Changes the project file: steps, wires and what a step may do.
+async fn change(here: Here, given: Result<Json<NewShape>, JsonRejection>) -> Answer {
+    let new = body(given)?;
+    here.work(move |session: &Arc<Session>| session.change_project(&new))
+        .await?;
+    Ok(Json(json!({ "changed": true })))
+}
+
+/// The files of the project that can be data.
+async fn data(here: Here) -> Answer {
+    let find = |session: &Session| Ok(Json(json!(parts::data_files(&session.folder))));
+    here.read(find).await
 }
 
 /// Whether light SQL runs by itself.

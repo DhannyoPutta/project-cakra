@@ -14,7 +14,7 @@ use axum::http::StatusCode;
 use cakrawala_engine::complexity::Grade;
 use cakrawala_engine::computer;
 use cakrawala_engine::duck::Duck;
-use cakrawala_engine::edit::{self, NotWritten};
+use cakrawala_engine::edit::{self, Change, NotWritten};
 use cakrawala_engine::flow::{self, End, Event, NotRun, Plan, Report};
 use cakrawala_engine::guard::Guard;
 use cakrawala_engine::ledger::Ledger;
@@ -79,6 +79,15 @@ pub struct NewCode {
     before: String,
     /// A version that the user decided against. It stays in the history.
     other: Option<String>,
+}
+
+/// One change of the project file, and where the card of a new step goes.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewShape {
+    change: Change,
+    #[serde(default)]
+    place: Option<Place>,
 }
 
 /// Goes up with each change.
@@ -539,6 +548,48 @@ impl Session {
             }
             Err(NotWritten::Trouble(message)) => Err(conflict("trouble", plain(&message))),
         }
+    }
+
+    /// Changes the project file, and where the card is. The follower sees that like a change in
+    /// any other editor.
+    pub fn change_project(&self, new: &NewShape) -> Result<(), No> {
+        let NewShape { change, place } = new;
+        let trouble = |message: String| conflict("trouble", plain(&message));
+        let _alone = lock(&self.editing);
+        // So that nobody sees the one without the other.
+        let _placing = lock(&self.placing);
+        edit::change(&self.folder, change).map_err(trouble)?;
+        let seen = self.seen();
+        let cards = |name: &str| {
+            let cards = seen.iter().flat_map(|seen| seen.cards());
+            let others = cards.filter(|card| *card != name);
+            others.map(str::to_owned).collect::<Vec<_>>()
+        };
+        let placed = match change {
+            Change::AddStep { name, .. } | Change::AddData { name, .. } => {
+                let place = BTreeMap::from([(name.clone(), place.clone())]);
+                places::write(&self.folder, &place)
+            }
+            Change::Rename { step, name } if step != name => {
+                let cards = cards(step);
+                places::rename(
+                    &self.folder,
+                    step,
+                    Some(name),
+                    cards.iter().map(|card| &card[..]),
+                )
+            }
+            Change::Delete { step } => {
+                let cards = cards(step);
+                places::rename(&self.folder, step, None, cards.iter().map(|card| &card[..]))
+            }
+            _ => Ok(()),
+        };
+        // The change itself is done, and the card then stands where the wires lead.
+        if let Err(message) = placed {
+            eprintln!("{}", plain(&message));
+        }
+        Ok(())
     }
 
     /// Says yes for the user, if this is the question that is open now.

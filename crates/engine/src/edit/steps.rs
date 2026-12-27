@@ -19,7 +19,7 @@ use crate::allow::{ALLOW, GPU, NETWORK};
 use crate::approval::visible;
 use crate::branch::is_code;
 use crate::choice::Answer;
-use crate::command::{OUTPUT, Type, is_valid_name};
+use crate::command::{OUTPUT, Setting, Type, is_valid_name};
 use crate::files;
 use crate::history;
 use crate::manifest::{self, FILE, Input, Node};
@@ -1195,6 +1195,17 @@ fn mentioning(word: &str, old: &str, new: &str) -> String {
 }
 
 /// `7`, `0.50`, `true` and `"text"` as in the project file. Everything else is text.
+/// A setting as somebody types it, so that it stays the same if it is written again: the text
+/// `7` needs quotes, or it would be a number.
+pub fn as_typed(setting: &Setting) -> String {
+    let text = &setting.text;
+    let is_same = || matches!(read_value(text), Value::String(read) if read.value() == text);
+    match setting.kind == "text" && !is_same() {
+        true => Value::from(text).to_string(),
+        false => text.clone(),
+    }
+}
+
 fn read_value(text: &str) -> Value {
     let text = text.trim();
     match text.parse::<Value>() {

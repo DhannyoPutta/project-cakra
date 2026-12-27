@@ -218,6 +218,33 @@ pub fn write(project: &Path, changes: &BTreeMap<String, Option<Place>>) -> Resul
     Ok(())
 }
 
+/// Lets the place of a card go along when its step gets another name, or go when the step does.
+/// Those that stand next to it are told. `cards` are all others.
+pub fn rename<'a>(
+    project: &Path,
+    old: &'a str,
+    new: Option<&str>,
+    cards: impl Iterator<Item = &'a str>,
+) -> Result<(), String> {
+    let mut known = read(project, cards.chain([old])).known;
+    let mut changes = BTreeMap::from([(old.to_owned(), None)]);
+    let own = known.remove(old);
+    if let Some(new) = new {
+        let is_old = |name: &&mut String| **name == *old;
+        for (card, mut place) in known {
+            let names = [&mut place.after, &mut place.before].into_iter().flatten();
+            let mut names = names.filter(is_old).peekable();
+            if names.peek().is_some() {
+                names.for_each(|name| new.clone_into(name));
+                changes.insert(card, Some(place));
+            }
+        }
+        // Without one of its own, it must not get the one of an earlier step.
+        changes.insert(new.to_owned(), own);
+    }
+    write(project, &changes)
+}
+
 /// Nobody ever sees half of the text.
 pub fn replace(folder: &Path, path: &Path, text: &str) -> io::Result<()> {
     #[cfg(unix)]
@@ -262,6 +289,39 @@ mod tests {
         ] {
             assert_eq!(place(text).text(), text);
         }
+    }
+
+    #[test]
+    fn a_place_goes_along_with_a_new_name() {
+        let project = tempfile::tempdir().expect("folder");
+        let folder = project.path().join(FOLDER);
+        fs::create_dir(&folder).expect("folder");
+        let put = |name: &str, text: &str| fs::write(folder.join(name), text).expect("write");
+        let text = |name: &str| fs::read_to_string(folder.join(name)).ok();
+        put("a.toml", "after = \"z\"\nby = [4, 0]\n");
+        put("b.toml", "after = \"a\"\nby = [4, 1]\n");
+        put("c.toml", "before = \"b\"\nby = [4, 2]\n");
+        put("new.toml", "by = [9, 9]\n");
+
+        rename(project.path(), "a", Some("aux"), ["b", "c"].into_iter()).expect("renamed");
+        assert_eq!(text("a.toml"), None);
+        let own = text("aux-.toml").expect("there");
+        assert_eq!(own, "after = \"z\"\nby = [4, 0]\n");
+        assert_eq!(
+            text("b.toml").expect("there"),
+            "after = \"aux\"\nby = [4, 1]\n"
+        );
+        assert_eq!(
+            text("c.toml").expect("there"),
+            "before = \"b\"\nby = [4, 2]\n"
+        );
+
+        // It had none, so it gets none.
+        rename(project.path(), "d", Some("new"), ["b", "c"].into_iter()).expect("renamed");
+        assert_eq!(text("new.toml"), None);
+        rename(project.path(), "c", None, ["b"].into_iter()).expect("gone");
+        assert_eq!(text("c.toml"), None);
+        assert!(text("b.toml").is_some());
     }
 
     #[test]
