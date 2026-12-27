@@ -391,7 +391,7 @@ export function drawText(place: HTMLElement, { label, text, memory, hint, draw, 
     // Only what could change how the others are read. Many languages need the rest.
     highlightSpecialChars({ specialChars: /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\ufeff]/g }),
     EditorView.lineWrapping,
-    EditorView.contentAttributes.of({ "aria-label": label, spellcheck: "true" }),
+    EditorView.contentAttributes.of({ "aria-label": label }),
     lookOfText,
     written,
   ];
@@ -409,8 +409,12 @@ export function drawText(place: HTMLElement, { label, text, memory, hint, draw, 
     /** Something else than the text decides what it looks like, and that is different now. */
     drawAgain: () => view.dispatch({ effects: again.of(null) }),
     change: (how: (text: string, chosen: Place) => OneChange | null) => change(view, how),
-    /** After it was not shown for a while. */
-    measure: () => view.requestMeasure(),
+    /** After something else stood in its place. */
+    comeBack: () => {
+      view.requestMeasure();
+      view.focus();
+      view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main) });
+    },
     /** Gives what brings back the cursor. */
     end(): unknown {
       const memory: Memory = { file: label, state: view.state, top: view.scrollDOM.scrollTop };

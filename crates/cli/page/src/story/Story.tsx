@@ -14,9 +14,9 @@ import type { Read } from "../server.ts";
 import type { State } from "../state.ts";
 import { CardForm, type Form } from "../views/CardForm.tsx";
 import { EMPTY, finished, showsOf, type Shows } from "../views/views.ts";
-import { draw, isForTheBrowser, type Inset } from "./draw.ts";
+import { draw, webAddress, type Inset } from "./draw.ts";
 import { Insets, type Acting } from "./Insets.tsx";
-import { read as piecesOf, type Piece } from "./read.ts";
+import { read as piecesOf, type Piece, type Range } from "./read.ts";
 import { Tools } from "./Tools.tsx";
 import * as write from "./write.ts";
 
@@ -49,10 +49,10 @@ export function Story({ step, state, edits, version }: Props) {
   );
 }
 
-/** The story as it was in an earlier run. */
+/** The story as it was in an earlier run. It needs a key for each run and step. */
 export function Told({ step, state }: { step: string; state: State }) {
   const { read } = useServer();
-  const { value, problem } = useLoad(`story ${step}`, (signal) => read<Read>(step, "story", {}, signal));
+  const { value, problem } = useLoad("story", (signal) => read<Read>(step, "story", {}, signal));
   const place = useRef<HTMLDivElement>(null);
   const { shown, parts } = useDrawn(state);
   const text = value?.text ?? "";
@@ -70,7 +70,7 @@ export function Told({ step, state }: { step: string; state: State }) {
   if (text === "") return <Note>This step had no story in this run.</Note>;
   return (
     <div className="code-of-step story">
-      <div ref={place} className="editor" onClick={openLink} />
+      <div ref={place} className="editor" onMouseDownCapture={openLink} />
       <Insets {...parts} state={state} acting={null} />
     </div>
   );
@@ -112,8 +112,12 @@ function useDrawn(state: State) {
 /** Another page never gets to know this one, and nothing but web pages opens. */
 function openLink(event: Clicked) {
   if (!event.ctrlKey && !event.metaKey) return;
-  const address = (event.target as Element).closest<HTMLElement>("[data-address]")?.dataset.address;
-  if (address && isForTheBrowser(address)) window.open(address, "_blank", "noopener,noreferrer");
+  const address = webAddress((event.target as Element).closest<HTMLElement>("[data-address]")?.dataset.address ?? "");
+  if (address === null) return;
+  // The cursor would show the letters of the address, and nothing would be below the pointer.
+  event.preventDefault();
+  event.stopPropagation();
+  window.open(address, "_blank", "noopener,noreferrer");
 }
 
 /** A card that somebody works on. `inset` is the one that it is instead of. */
@@ -123,11 +127,23 @@ function Writing({ step, state, edit }: { step: string; state: State; edit: Type
   const server = useServer();
   const place = useRef<HTMLDivElement>(null);
   const { shown, parts } = useDrawn(state);
-  const [draft, setDraft] = useState<Draft | null>(null);
+  // It is still there after a look at another tab.
+  const [draft, showDraft] = useState(edit.draft as Draft | null);
+  const setDraft = (how: (draft: Draft | null) => Draft | null) => {
+    edit.draft = how(edit.draft as Draft | null);
+    showDraft(edit.draft as Draft | null);
+  };
   const [isSending, setSending] = useState(false);
   const [said, say] = useState<{ words: string; isWrong: boolean } | null>(null);
   const fail = (error: unknown) => say({ words: sentence((error as Error).message), isWrong: true });
 
+  /** Also if another tab shows by now. Then it goes to the end. */
+  const put = (how: (text: string, chosen: Range) => write.Edit) => {
+    if (shown.current) return void shown.current.change(how);
+    const { text } = edit;
+    const { from, to, insert } = how(text, { from: text.length, to: text.length });
+    edit.type(text.slice(0, from) + insert + text.slice(to));
+  };
   const addPictures = async (files: File[]) => {
     const pictures = files.filter(({ type }) => type.startsWith("image/"));
     if (pictures.length === 0) return say({ words: "Only pictures can go into a story.", isWrong: true });
@@ -135,7 +151,7 @@ function Writing({ step, state, edit }: { step: string; state: State; edit: Type
     try {
       for (const picture of pictures) {
         const path = await server.savePicture(step, picture);
-        shown.current?.change(write.picture(path));
+        put(write.picture(path));
       }
       say(null);
     } catch (error) {
@@ -179,8 +195,11 @@ function Writing({ step, state, edit }: { step: string; state: State; edit: Type
   }, [edit]);
   // Nothing happens if this is what was typed.
   useEffect(() => shown.current?.set(edit.text));
+  const hadDraft = useRef(false);
   useEffect(() => {
-    if (!draft) shown.current?.measure();
+    // Only now the text shows again, and can have the cursor.
+    if (hadDraft.current && !draft) shown.current?.comeBack();
+    hadDraft.current = draft !== null;
   }, [draft]);
 
   const change = (how: Parameters<Drawn["change"]>[0]) => {
@@ -200,8 +219,8 @@ function Writing({ step, state, edit }: { step: string; state: State; edit: Type
       const text = await server.writeCard(draft.inset?.text ?? "", finished(draft.shows));
       const old = draft.inset && placeOf(draft.inset);
       if (draft.inset && !old) return "This chart changed in the meantime. Press Cancel to see what it is now.";
-      setDraft(null);
       change(old ? () => write.changeCard(old, text) : write.card(text));
+      setDraft(() => null);
       return null;
     } catch (error) {
       return (error as Error).message;
@@ -215,13 +234,10 @@ function Writing({ step, state, edit }: { step: string; state: State; edit: Type
     isSending,
     write: (how) => setDraft((draft) => draft && { ...draft, shows: how(draft.shows) }),
     save,
-    drop: () => {
-      setDraft(null);
-      shown.current?.focus();
-    },
+    drop: () => setDraft(() => null),
   };
   const acting: Acting = {
-    onChange: (inset, card) => setDraft({ inset, shows: showsOf(card) }),
+    onChange: (inset, card) => setDraft(() => ({ inset, shows: showsOf(card) })),
     onDelete: (inset) => {
       const old = placeOf(inset);
       if (old) change((text) => write.without(text, old));
@@ -234,11 +250,11 @@ function Writing({ step, state, edit }: { step: string; state: State; edit: Type
         <Tools
           state={state}
           onChange={change}
-          onChart={() => setDraft({ inset: null, shows: EMPTY })}
+          onChart={() => setDraft(() => ({ inset: null, shows: EMPTY }))}
           onPictures={(files) => void addPictures(files)}
         />
         {said && <p className={said.isWrong ? "tone-note small" : "soft small"} role={said.isWrong ? "alert" : "status"}>{said.words}</p>}
-        <div ref={place} className="editor" onClick={openLink} />
+        <div ref={place} className="editor" onMouseDownCapture={openLink} />
       </div>
       <Insets {...parts} state={state} acting={acting} />
     </>

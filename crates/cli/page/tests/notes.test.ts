@@ -37,12 +37,14 @@ test("a story begins with plain words and with the values of now", () => {
     name: "total", kind: "sql", results: [{ name: "output", type: "parquet", shows: "rows" }], rows: 1,
     looks: [{ result: "output", value: "406" }], standing: { is: "up_to_date" },
   } as unknown as Step;
-  const none = { ...total, name: "none" };
+  const none = { ...total, name: "none", looks: [{ result: "output", value: "\u20661" }] } as unknown as Step;
+  const odd = { ...total, name: "odd" };
   const stories = {
     total: { text: "# Sum\n\nIt is **{total}** or {other}.\n", version: "1", trouble: null },
     none: { text: "```card\nvalue = \"total\"\n```\n", version: "2", trouble: null },
+    odd: { text: "\u202eback {none}", version: "4", trouble: null },
     gone: { text: "Its step is gone.", version: "3", trouble: null },
   };
   // One without words has nothing to say here, and one without a step has no place.
-  assert.deepEqual([...beginningsOf(stories, [total, none])], [["total", "Sum. It is 406 or {other}."]]);
+  assert.deepEqual([...beginningsOf(stories, [total, none, odd])], [["total", "Sum. It is 406 or {other}."], ["odd", "back 1"]]);
 });

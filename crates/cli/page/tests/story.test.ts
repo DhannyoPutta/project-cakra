@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { beginning, draw, isForTheBrowser } from "../src/story/draw.ts";
+import { beginning, draw, webAddress } from "../src/story/draw.ts";
 import { read, type Piece, type Range } from "../src/story/read.ts";
 import * as write from "../src/story/write.ts";
 import type { Edit } from "../src/story/write.ts";
@@ -86,6 +86,11 @@ test("a long story is read in a moment", () => {
   const odd = ["$a ", "`a ``b ", "a](b ", "[a ", "*a ", "```card\n```\n", "$$\n$$\n", "{a ", "a_ *b "];
   for (const one of odd) read(one.repeat(200_000 / one.length));
   read("*a ".repeat(30_000) + "b_ ".repeat(30_000));
+  const size = 250_000;
+  for (const one of [
+    `[a](${" ".repeat(size)}`, `https://a${".".repeat(size)}a`, "$$a$$".repeat(size / 5) + "b", "\\!".repeat(size / 2),
+    `${"-".repeat(size / 2)}${" ".repeat(size / 2)}a`,
+  ]) read(one);
   assert(performance.now() - start < 4_000, `${performance.now() - start}`);
 });
 
@@ -124,10 +129,25 @@ test("braces are only values if there is such a step", () => {
   assert.equal(shown("{x} {forecast} {x.y}"), "{x} <value 1> <value 2>");
 });
 
+test("more than a story needs stays a text", () => {
+  const { insets, marks } = drawn("![](a.png)\n".repeat(150) + "```card\n```\n".repeat(150));
+  assert.equal(insets.size, 200);
+  assert.equal(marks.filter((mark) => mark.is === "inset").length, 200);
+});
+
+test("a link says where it really goes", () => {
+  const about = (address: string) => drawn(`[a](${address})`).marks.flatMap((mark) => ("about" in mark && mark.about ? [mark.about] : []))[0]!;
+  assert.equal(about("https://a.example/x"), "Ctrl-click opens https://a.example/x");
+  // A sign that turns the letters around, and a letter that only looks like an `a`.
+  assert.equal(about("https://a.example/\u202egpj"), "Ctrl-click opens https://a.example/%E2%80%AEgpj");
+  assert.match(about("https://\u0430pple.example"), /opens https:\/\/xn--/);
+  assert.equal(webAddress("https://["), null);
+});
+
 test("only web pages and letters can be opened", () => {
-  for (const address of ["https://a.example", "http://a.example/x?y", "mailto:a@b.example"]) assert(isForTheBrowser(address), address);
+  for (const address of ["https://a.example", "http://a.example/x?y", "mailto:a@b.example"]) assert(webAddress(address), address);
   for (const address of ["javascript:alert(1)", "file:///etc/passwd", "//a.example", "data:text/html,x", "x", "", " https://a"]) {
-    assert(!isForTheBrowser(address), address);
+    assert.equal(webAddress(address), null, address);
     const looks = drawn(`[a](${address.trim()})`).marks.flatMap((mark) => ("look" in mark ? [mark.look] : []));
     if (address.trim() === address) assert(!looks.includes("link"), address);
   }
@@ -182,6 +202,19 @@ test("headings and lists change whole lines", () => {
   assert.equal(doing(write.list, "|"), "- |");
 });
 
+test("buttons work in an empty first line, and in a very long text", () => {
+  assert.equal(doing(write.heading, "|\ntext"), "# |\ntext");
+  assert.equal(doing(write.list, "|\ntext"), "- |\ntext");
+  assert.equal(doing(write.card("value = 1"), "|\ntext"), "```card\nvalue = 1\n```\n\n|text");
+  const start = performance.now();
+  for (const text of [`${"*".repeat(250_000)}a`, `${"a".repeat(250_000)} b`, `${"\n".repeat(250_000)}a`]) {
+    const end = { from: text.length, to: text.length };
+    write.bold(text, end);
+    write.picture("a.png")(text, end);
+  }
+  assert(performance.now() - start < 1_000, `${performance.now() - start}`);
+});
+
 test("links and equations choose what is missing", () => {
   assert.equal(doing(write.link, "see |docs| now"), "see [docs](|https://|) now");
   assert.equal(doing(write.link, "|https://a.example|"), "[|](https://a.example)");
@@ -199,6 +232,9 @@ test("a chart gets lines of its own", () => {
   const place = { from: 3, to: 3 + card.length };
   const change = write.changeCard(place, "value = 2");
   assert.equal(text.slice(0, change.from) + change.insert + text.slice(change.to), text.replace("1", "2"));
+  // What is on a card can have such marks too.
+  const other = 'text = """\n```sql\nSELECT 1\n```\n"""\n';
+  assert.equal(only(doing(write.card(other), "|")!, "card")[0]!.text, other);
   const gone = write.without(text, place);
   assert.equal(text.slice(0, gone.from) + gone.insert + text.slice(gone.to), "a\n\nb");
 });

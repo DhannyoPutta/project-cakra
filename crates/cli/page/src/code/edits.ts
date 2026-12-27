@@ -36,6 +36,8 @@ export class Edit {
   kept: { which: "mine" | "theirs"; other: string } | null = null;
   /** What the editor wants to have back when it is shown again, such as what Ctrl-Z needs. */
   memory: unknown = null;
+  /** What somebody began in a form next to the text, and did not put into it yet. */
+  draft: unknown = null;
   #listeners = new Set<() => void>();
   #disk: OnDisk | null = null;
   #hands: Hands;

@@ -3,9 +3,10 @@
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import type { Part } from "../../src/panel/areas.ts";
 import { browsers, nap, type Browser } from "./browser.ts";
 import { click, still, tab, text, until } from "./hands.ts";
-import { HOSTILE, putBack, runAll, serveProject, storyOf, writeCode, writeStory, type Served } from "./project.ts";
+import { arrange, HOSTILE, putBack, runAll, serveProject, storyOf, writeCode, writeStory, type Served } from "./project.ts";
 
 const STORY = ".story .cm-content";
 const CARD = `${STORY} .view-card`;
@@ -186,6 +187,52 @@ for (const { name, start } of browsers) {
     assert.equal((await inFile("total", (now) => !now.includes("card"))).trim(), "Before.");
   });
 
+  test(`${name}: what is not done yet stays while another tab shows`, async () => {
+    await writeStory(served.address, "total", "Before.\n");
+    await open("total");
+    await has(STORY, "Before.");
+    await press(".tools", "Chart");
+    await until(browser, `document.activeElement?.matches(".card-form .text")`);
+    await type("Half");
+    await click(browser, tab("Result"));
+    await until(browser, `!document.querySelector(".story")`);
+    await click(browser, tab("Story"));
+    await until(browser, `document.querySelector(".card-form .text")?.value === "Half"`);
+    // Without it, one goes on in the text.
+    await press(".card-form", "Cancel");
+    await until(browser, `document.activeElement?.matches("${STORY}")`);
+    // A picture is saved a little later, and goes to the end if nobody sees the text.
+    await paste(`Uint8Array.from(atob("${POINT}"), (letter) => letter.charCodeAt(0))`, "a.png");
+    await browser.js(`(document.querySelector(${JSON.stringify(tab("Result"))}).click(), 1)`);
+    await inFile("total", (now) => /^Before\.\n\n!\[\]\(pictures\/total-\d+\.png\)\s*$/.test(now));
+  });
+
+  test(`${name}: Ctrl and a click open a page, and never hand over this one`, async () => {
+    await writeStory(served.address, "total", "First.\n\nSee [the page](https://example.org/a).\n");
+    await open("total");
+    const link = `${STORY} [data-address]`;
+    await until(browser, `document.querySelector("${link}")`);
+    await browser.js(`(window.open = (...all) => void (window.opened = all.join(" ")), 1)`);
+    await click(browser, link);
+    assert.equal(await browser.js("window.opened"), undefined);
+    await browser.js(`(document.querySelector("${link}").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, ctrlKey: true })), 1)`);
+    assert.equal(await browser.js("window.opened"), "https://example.org/a _blank noopener,noreferrer");
+  });
+
+  test(`${name}: the story is there again after a mistake in the project`, async () => {
+    const { change } = served;
+    if (!change) return;
+    await writeStory(served.address, "total", "Here.\n");
+    await open("daily");
+    change("cakrawala.toml", (now) => now.replace("[nodes.total]", "[nodes.total"));
+    await until(browser, `document.body.textContent.includes("cakrawala.toml")`);
+    await click(browser, `[data-card="total"]`);
+    await click(browser, tab("Story"));
+    await nap(500);
+    change("cakrawala.toml", (now) => now.replace("[nodes.total\n", "[nodes.total]\n"));
+    await has(STORY, "Here.");
+  });
+
   test(`${name}: a pasted picture is a file of the project`, async () => {
     await writeStory(served.address, "total", "Look:\n");
     await open("total");
@@ -193,11 +240,11 @@ for (const { name, start } of browsers) {
     await goIn();
     await paste(`Uint8Array.from(atob("${POINT}"), (letter) => letter.charCodeAt(0))`, "../../evil.html");
     await until(browser, `document.querySelector("${STORY} img.picture")?.naturalWidth === 1`);
-    await inFile("total", (now) => now.trim() === "Look:\n\n![](pictures/total-1.png)");
+    await inFile("total", (now) => /^Look:\n\n!\[\]\(pictures\/total-\d+\.png\)\s*$/.test(now));
     // What is no picture is not taken.
     await paste(`"<script>"`, "page.png");
     await until(browser, `document.querySelector(".writing [role=alert]")`);
-    assert.equal((await storyOf(served.address, "total")).trim(), "Look:\n\n![](pictures/total-1.png)");
+    assert.equal((await storyOf(served.address, "total")).split("![]").length, 2);
   });
 
   test(`${name}: what somebody else writes shows, and never replaces what was typed`, async () => {
@@ -239,15 +286,27 @@ for (const { name, start } of browsers) {
     // Only what runs is a run.
     await writeCode(served.address, "total", "SELECT sum(cups)::INTEGER + 1 AS cups FROM daily\n");
     await runAll(served.address);
+    await writeStory(served.address, "total", "Later.\n");
+    await writeCode(served.address, "total", "SELECT sum(cups)::INTEGER + 2 AS cups FROM daily\n");
+    await runAll(served.address);
     await writeStory(served.address, "total", "As it is.\n");
+    // The runs and the story next to each other.
+    const parts: Part[] = [{ is: "tabs", tabs: ["Result", "Story"] }, { is: "tabs", tabs: ["History", "Views"] }];
+    await arrange(served.address, { is: "split", way: "column", sizes: [1, 1], parts: [{ is: "cards" }, { is: "split", way: "row", sizes: [1, 1], parts }] });
     await open("total");
     await has(STORY, "As it is.");
     await click(browser, tab("History"));
     await until(browser, `document.querySelector(".one-run")`);
-    await click(browser, ".history section:first-child li:nth-child(1) .one-run");
+    const look = (at: number) => click(browser, `.history section:first-child li:nth-child(${at}) .one-run`);
+    await look(1);
     await until(browser, `document.querySelector(".past-line")`);
-    await show("total");
-    await until(browser, `document.querySelector("${STORY}").textContent === "As it was."`);
+    await click(browser, `[data-card="total"]`);
+    await until(browser, `document.querySelector("${STORY}")?.textContent === "Later."`);
+    // The other story comes with the other run, and with the values of then.
+    await click(browser, tab("History"));
+    await until(browser, `document.querySelector(".one-run")`);
+    await look(2);
+    await until(browser, `document.querySelector("${STORY}")?.textContent === "As it was."`);
     assert.equal(await browser.js(`document.querySelector(".tools")`), null);
     assert.equal(await browser.js(`document.querySelector("${STORY}").isContentEditable`), false);
   });

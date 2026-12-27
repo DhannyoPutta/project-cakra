@@ -12,7 +12,7 @@ export const atOnce = flushSync;
 export const showIn = (place: Element, what: ReactNode, key: string) => createPortal(what, place, key);
 
 export {
-  Fragment, createContext, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState,
+  Component, Fragment, createContext, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState,
 } from "react";
 export type {
   CSSProperties,

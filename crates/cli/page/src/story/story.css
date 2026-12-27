@@ -126,6 +126,11 @@
   border-top: var(--shapes-line) solid var(--colours-edge);
 }
 
+/* A sign in it cannot turn around the text next to it. */
+.story .inset {
+  unicode-bidi: isolate;
+}
+
 .story .inset.block {
   padding: 4px 14px;
 }

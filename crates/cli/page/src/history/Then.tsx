@@ -119,7 +119,7 @@ function SetupThen({ step, state }: Props) {
 
 /** The story as it was, with the results of that run. */
 export const StoryThen = ({ step, state }: { step: string; state: Then }) => (
-  <InThen state={state}><Told step={step} state={state} /></InThen>
+  <InThen state={state}><Told key={`${state.past.id} ${step}`} step={step} state={state} /></InThen>
 );
 
 /** The views as they were, with the results of that run. */

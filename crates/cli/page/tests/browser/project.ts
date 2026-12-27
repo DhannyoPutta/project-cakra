@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import process from "node:process";
-import { usual } from "../../src/panel/areas.ts";
+import { usual, type Part } from "../../src/panel/areas.ts";
 import { nap } from "./browser.ts";
 
 /** What must be shown as it is. As HTML, it would set `window.isHtml` and be an element. */
@@ -556,8 +556,9 @@ async function write(address: string, what: string, text: string): Promise<void>
 
 /** The areas as they are at first. They are kept for the user, so a test before can have moved
  * them. */
-export const putBack = (address: string) =>
-  asker(address)("/api/areas", { is_hidden: false, areas: usual() });
+export const putBack = (address: string) => arrange(address, usual());
+
+export const arrange = (address: string, areas: Part) => asker(address)("/api/areas", { is_hidden: false, areas });
 
 async function untilState(address: string, isSo: (state: any) => boolean): Promise<void> {
   const ask = asker(address);

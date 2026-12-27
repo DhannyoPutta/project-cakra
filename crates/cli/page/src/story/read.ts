@@ -42,7 +42,7 @@ export function read(text: string): Piece[] {
       while (end < lines.length && !isEnd(lines[end]!.text.trim())) end += 1;
       return { isClosed: end < lines.length, line: Math.min(end, lines.length - 1) };
     };
-    const fence = /^(`{3,}|~{3,})(.*)$/.exec(bare);
+    const fence = /^(`{3,}|~{3,})(.*)$/s.exec(bare);
     if (fence && !(fence[1]!.startsWith("`") && fence[2]!.includes("`"))) {
       const [, marks, about] = fence as unknown as [string, string, string];
       const end = last((bare) => bare.startsWith(marks) && bare === marks[0]!.repeat(bare.length));
@@ -64,7 +64,7 @@ export function read(text: string): Piece[] {
       at = end.line;
       continue;
     }
-    pieces.push(...lineOf(line));
+    for (const piece of lineOf(line)) pieces.push(piece);
   }
   return pieces;
 }
@@ -83,7 +83,7 @@ function linesOf(text: string): Line[] {
 function lineOf(line: Line): Piece[] {
   const { from, to, text } = line;
   const inside = (after: number) => wordsOf(text, after).map((piece) => shifted(piece, from));
-  if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(text)) return [{ is: "rule", from, to }];
+  if (/^\s{0,3}[-*_]/.test(text) && /^([-*_])\1{2,}$/.test(text.replace(/\s+/g, ""))) return [{ is: "rule", from, to }];
   const heading = /^(#{1,6})(\s+|$)/.exec(text);
   if (heading) return [{ is: "heading", from, to, level: heading[1]!.length }, ...inside(heading[0].length)];
   const item = /^(\s*)([-*+]|\d{1,9}[.)])\s+/.exec(text);
@@ -106,7 +106,7 @@ function shifted(piece: Piece, by: number): Piece {
 
 const NAME = "[a-z][a-z0-9_]*";
 const VALUE = new RegExp(`^\\{(${NAME}(?:\\.${NAME})?)\\}`);
-const LINK = /^(!?)\[((?:\\.|[^[\]\\])*)\]\(\s*([^()\s]*)\s*\)/;
+const LINK = /^(!?)\[((?:\\.|[^[\]\\])*)\]\(\s*(?:([^()\s]+)\s*)?\)/s;
 const ADDRESS = /^https?:\/\/[^\s<>()[\]{}"'`]+/;
 const SIGN = /[!-/:-@[-`{-~]/;
 
@@ -127,6 +127,7 @@ function wordsOf(text: string, start: number): Piece[] {
     if (found === null) endless.add(what);
     return found;
   };
+  const bare = text.trim();
   let at = start;
   while (at < text.length) {
     const rest = text.slice(at);
@@ -146,7 +147,7 @@ function wordsOf(text: string, start: number): Piece[] {
       const length = isNone ? null : once(rest.startsWith("$$") ? "$$" : "$", () => equationAt(rest));
       if (length !== null) {
         const marks = rest.startsWith("$$") ? 2 : 1;
-        const isBlock = marks === 2 && text.trim() === rest.slice(0, length);
+        const isBlock = marks === 2 && bare.length === length && text.slice(0, at).trim() === "";
         const inner = rest.slice(marks, length - marks).trim();
         const whole = isBlock ? { from: 0, to: text.length } : { from: at, to: at + length };
         pieces.push({ is: "equation", ...whole, text: inner, isBlock });
@@ -157,13 +158,13 @@ function wordsOf(text: string, start: number): Piece[] {
     } else if (c === "[" || rest.startsWith("![")) {
       const [all, isPicture, words, address] = LINK.exec(rest) ?? [];
       if (all && isPicture) {
-        pieces.push({ is: "picture", from: at, to: at + all.length, words: words!, address: address! });
+        pieces.push({ is: "picture", from: at, to: at + all.length, words: words!, address: address ?? "" });
         at += all.length;
         continue;
       }
       if (all) {
         const inner = { from: at + 1, to: at + 1 + words!.length };
-        pieces.push({ is: "link", from: at, to: at + all.length, words: inner, address: address! });
+        pieces.push({ is: "link", from: at, to: at + all.length, words: inner, address: address ?? "" });
       }
       at += 1;
     } else if (c === "{") {
@@ -176,7 +177,10 @@ function wordsOf(text: string, start: number): Piece[] {
       at += size;
     } else if (c === "h" && !/\w/.test(text[at - 1] ?? "") && ADDRESS.test(rest)) {
       // The end of a sentence does not belong to it.
-      const address = ADDRESS.exec(rest)![0].replace(/[.,:;!?*_]+$/, "");
+      let address = ADDRESS.exec(rest)![0];
+      let end = address.length;
+      while (".,:;!?*_".includes(address[end - 1]!)) end -= 1;
+      address = address.slice(0, end);
       const whole = { from: at, to: at + address.length };
       pieces.push({ is: "link", ...whole, words: whole, address });
       at += address.length;

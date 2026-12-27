@@ -17,6 +17,7 @@ import { TerminalBody, type Terminal } from "../terminal/Terminal.tsx";
 import { isOfProject, openIn, type OfStep, type Tab } from "./areas.ts";
 import type { Bar } from "./Areas.tsx";
 import { Results } from "./Results.tsx";
+import { Safe } from "../Safe.tsx";
 import { Setup } from "./Setup.tsx";
 
 /** What a file with data has nothing for, and why. */
@@ -60,6 +61,10 @@ type Props = {
   open: Open;
 };
 
+/** Also another one after a look at the project, because a mistake there can be over then. */
+const storyOf = ({ timesOfCode }: Seen, story: State["stories"][string] | undefined) =>
+  `${timesOfCode} ${story?.version ?? ""} ${story?.trouble ?? ""}`;
+
 /** What there is for a step in an area with these tabs, and what shows. */
 export function shownIn({ kind }: Step, all: Tab[], order: Tab[]): { there: Tab[]; tabs: Tab[]; tab: Tab } {
   const there = kind === "data" ? all.filter((tab) => !(tab in NOT_OF_DATA)) : all;
@@ -93,7 +98,7 @@ export function Panel({ step, state, runThis, bar, order, pick, terminal, scratc
     if (tab === "Story") {
       return isThen(state)
         ? <StoryThen step={step.name} state={state} />
-        : <Story key={step.name} step={step.name} state={state} edits={telling} version={stories[step.name]?.version ?? ""} />;
+        : <Story key={step.name} step={step.name} state={state} edits={telling} version={storyOf(step, stories[step.name])} />;
     }
     if (isThen(state)) return <StepThen tab={tab} step={step} state={state} />;
     return <Body tab={tab} step={step} state={state} runThis={runThis} edits={edits} send={changes.send} open={open} />;
@@ -150,7 +155,7 @@ export function Panel({ step, state, runThis, bar, order, pick, terminal, scratc
           // So that the arrow keys can scroll it.
           tabIndex={tab === "Terminal" ? -1 : 0}
         >
-          {body()}
+          <Safe key={isOfProject(tab) ? tab : `${tab} ${step.name}`}>{body()}</Safe>
         </div>
       )}
     </section>

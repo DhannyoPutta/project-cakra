@@ -11,17 +11,25 @@ type Way = (text: string, chosen: Range) => Edit;
 const isAround = (text: string, { from, to }: Range, marks: string) =>
   text.slice(from - marks.length, from) === marks && text.slice(to, to + marks.length) === marks;
 
+/** Where the letters like this one begin that end here. */
+function startOf(text: string, to: number, letter: string): number {
+  let from = to;
+  while (from > 0 && text[from - 1] === letter) from -= 1;
+  return from;
+}
+
 /** Whether the marks around it are these ones, and not a part of longer ones. */
 function has(text: string, chosen: Range, marks: string): boolean {
   if (!isAround(text, chosen, marks)) return false;
-  const all = /\**$/.exec(text.slice(0, chosen.from))![0].length;
+  const all = chosen.from - startOf(text, chosen.from, "*");
   return marks === "**" ? all >= 2 : all % 2 === 1;
 }
 
 /** The word around the cursor, or what is chosen without the spaces at its ends. */
 function wordAt(text: string, { from, to }: Range): Range {
   if (from === to) {
-    const before = /[\p{L}\p{N}_]*$/u.exec(text.slice(0, from))![0].length;
+    // No word of people is longer.
+    const before = /(?<![\p{L}\p{N}_])[\p{L}\p{N}_]+$/u.exec(text.slice(Math.max(0, from - 100), from))?.[0].length ?? 0;
     const after = /^[\p{L}\p{N}_]*/u.exec(text.slice(to))![0].length;
     // Behind the last letter, one goes on to write.
     return after === 0 && before === 0 ? { from, to } : { from: from - before, to: to + after };
@@ -49,7 +57,7 @@ export const italic = inMarks("*");
 /** The whole lines. */
 function linesAt(text: string, { from, to }: Range): Range {
   const end = text.indexOf("\n", to);
-  return { from: text.lastIndexOf("\n", from - 1) + 1, to: end < 0 ? text.length : end };
+  return { from: text.slice(0, from).lastIndexOf("\n") + 1, to: end < 0 ? text.length : end };
 }
 
 /** Changes the beginning of each line, and keeps the cursor at the same letters. */
@@ -126,14 +134,19 @@ const block = (words: string): Way => (text, chosen) => {
   const isEmpty = text.slice(line.from, line.to).trim() === "";
   const { from, to } = isEmpty ? line : { from: line.to, to: line.to };
   const before = text.slice(0, from);
-  const breaks = before.trim() === "" ? "" : "\n".repeat(Math.max(0, 2 - /\n*$/.exec(before)![0].length));
+  const breaks = before.trim() === "" ? "" : "\n".repeat(Math.max(0, 2 - (from - startOf(text, from, "\n"))));
   const after = /^\n*/.exec(text.slice(to))![0].length;
   const insert = breaks + words + "\n".repeat(Math.max(0, 2 - after));
   const end = from + insert.length + Math.min(after, 2);
   return { from, to, insert, chosen: { from: end, to: end } };
 };
 
-const inFence = (card: string) => `\`\`\`card\n${card.trimEnd()}\n\`\`\``;
+/** A card can have such marks in its own text, so there are more of them around it. */
+function inFence(card: string): string {
+  const longest = Math.max(2, ...(card.match(/`+/g) ?? []).map((marks) => marks.length));
+  const marks = "`".repeat(longest + 1);
+  return `${marks}card\n${card.trimEnd()}\n${marks}`;
+}
 
 export const card = (text: string) => block(inFence(text));
 

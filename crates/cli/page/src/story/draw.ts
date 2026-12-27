@@ -9,6 +9,9 @@ export type Inset = Extract<Piece, { is: "value" | "equation" | "card" | "pictur
 
 export type Drawing = { marks: Mark[]; insets: ReadonlyMap<string, Inset> };
 
+/** A story from somebody else can have any number of them, and each one costs time. */
+const MOST = { value: 1000, equation: 1000, card: 100, picture: 100 };
+
 /** `chosen` is what is chosen in the text, or nothing if nobody works in it. The letters around
  * it show as they are, so that one can change them. */
 export function draw(pieces: readonly Piece[], chosen: Range | null, isValue: (name: string) => boolean): Drawing {
@@ -21,6 +24,7 @@ export function draw(pieces: readonly Piece[], chosen: Range | null, isValue: (n
   };
   const line = (from: number, look: string) => marks.push({ is: "line", from, look });
   const put = (piece: Inset, isBlock: boolean) => {
+    if (counts[piece.is] === MOST[piece.is]) return;
     const key = `${piece.is} ${(counts[piece.is] += 1)}`;
     insets.set(key, piece);
     const { from, to } = piece;
@@ -67,11 +71,11 @@ export function draw(pieces: readonly Piece[], chosen: Range | null, isValue: (n
         hide(to - piece.marks, to);
         break;
       case "link": {
-        const { words, address } = piece;
-        const isWeb = isForTheBrowser(address);
-        marks.push(isWeb
+        const { words } = piece;
+        const address = webAddress(piece.address);
+        marks.push(address !== null
           ? { is: "words", ...words, look: "link", about: `Ctrl-click opens ${address}`, address }
-          : { is: "words", ...words, look: "raw", about: address });
+          : { is: "words", ...words, look: "raw" });
         if (isTouched(piece) || words.from === words.to) break;
         hide(from, words.from);
         hide(words.to, to);
@@ -98,8 +102,15 @@ export function draw(pieces: readonly Piece[], chosen: Range | null, isValue: (n
   return { marks, insets };
 }
 
-/** Nothing else is ever opened, such as something that would run. */
-export const isForTheBrowser = (address: string) => /^(https?:\/\/|mailto:)[^\s]+$/i.test(address);
+/** The address as the browser reads it, in plain letters: others can look like another page.
+ * Nothing else is ever opened, such as something that would run. */
+export function webAddress(address: string): string | null {
+  if (!/^(https?:\/\/|mailto:)[^\s]+$/i.test(address) || !URL.canParse(address)) return null;
+  return new URL(address).href;
+}
+
+/** They turn the letters after them around, so that a text looks like another one. */
+const TURNING = /[\u202a-\u202e\u2066-\u2069]/g;
 
 /** So many letters are enough for the board. */
 const LONGEST = 160;
@@ -161,6 +172,6 @@ export function beginning(text: string, pieces: readonly Piece[], valueOf: (name
     words += text.slice(at, from) + instead;
     at = to;
   }
-  const whole = (words + text.slice(at)).replace(/\s+/g, " ").trim();
+  const whole = (words + text.slice(at)).replace(TURNING, "").replace(/\s+/g, " ").trim();
   return whole.length > LONGEST ? `${[...whole.slice(0, LONGEST)].slice(0, -1).join("").trimEnd()}…` : whole;
 }
