@@ -190,6 +190,22 @@ for (const { name, start } of browsers) {
     }
   });
 
+  test(`${name}: two projects with the same name show their folders`, async () => {
+    const served = await serveProject("SMALL");
+    if (!served.openAlso) return;
+    try {
+      await open(served.address);
+      await served.openAlso("other", project("Same", "SELECT 1 AS n"));
+      await until(browser, `${on} === "Same"`);
+      assert.deepEqual(await tabs(browser), ["<b>small</b>", "Same"]);
+      await served.openAlso("third", project("Same", "SELECT 2 AS n"));
+      await until(browser, `document.querySelectorAll(".tab-folder").length === 2`);
+      assert.deepEqual(await tabs(browser), ["<b>small</b>", "Same other", "Same third"]);
+    } finally {
+      served.close();
+    }
+  });
+
   test(`${name}: many projects at once still get their answers`, async () => {
     const served = await serveProject("SMALL");
     if (!served.openAlso) return;

@@ -62,6 +62,14 @@
   text-overflow: ellipsis;
 }
 
+.tab-folder {
+  max-width: 220px;
+  overflow: hidden;
+  color: var(--colours-soft);
+  font-size: var(--fonts-small);
+  text-overflow: ellipsis;
+}
+
 .project-tab .sign {
   flex: none;
   width: 24px;

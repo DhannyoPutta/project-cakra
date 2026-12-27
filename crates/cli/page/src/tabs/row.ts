@@ -3,6 +3,7 @@
 
 import type { Place } from "../panel/dock.ts";
 import type { Tone } from "../canvas/cards.ts";
+import { titleOf } from "../state.ts";
 
 export type Tab = {
   at: number;
@@ -50,4 +51,25 @@ export function markOf({ is }: Tab): { word: string; tone: Tone } | null {
     case null:
       return null;
   }
+}
+
+/** What tells the tabs with the same title apart: the end of the folder, as short as it can
+ * be. The others need nothing. */
+export function endsOf(tabs: Tab[]): Map<number, string> {
+  const ends = new Map<number, string>();
+  for (const tab of tabs) {
+    const others = tabs.filter((other) => other !== tab && titleOf(other) === titleOf(tab));
+    if (others.length === 0) continue;
+    const parts = tab.folder.split(/[/\\]/).length;
+    let count = 1;
+    while (count < parts && others.some((other) => lastOf(other.folder, count) === lastOf(tab.folder, count))) count++;
+    ends.set(tab.at, lastOf(tab.folder, count));
+  }
+  return ends;
+}
+
+/** The last parts of a path, as they are written there. */
+function lastOf(folder: string, count: number): string {
+  const cuts = [...folder.matchAll(/[/\\]/g)].map(({ index }) => index);
+  return count > cuts.length ? folder : folder.slice(cuts[cuts.length - count]! + 1);
 }

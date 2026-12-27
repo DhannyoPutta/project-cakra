@@ -6,7 +6,7 @@ import { closeTab, fetchKnown, openKnown, type Known } from "../server.ts";
 import { Sign } from "../Sign.tsx";
 import { titleOf } from "../state.ts";
 import { theme } from "../theme.ts";
-import { markOf, type Tab } from "./row.ts";
+import { endsOf, markOf, type Tab } from "./row.ts";
 
 type Props = { tabs: Tab[]; at: number | null; onChoose: (at: number) => void };
 
@@ -43,6 +43,7 @@ export function TabRow({ tabs, at, onChoose }: Props) {
       (error: Error) => say(error.message),
     );
   };
+  const ends = endsOf(tabs);
   return (
     <nav className="tabrow" aria-label="Open projects">
       <div ref={list} className="projects" role="tablist" onKeyDown={goOn}>
@@ -61,9 +62,10 @@ export function TabRow({ tabs, at, onChoose }: Props) {
                 onClick={() => onChoose(tab.at)}
               >
                 <span className="project-name">{titleOf(tab)}</span>
+                {ends.has(tab.at) && <span className="tab-folder code">{ends.get(tab.at)}</span>}
                 {mark && <small className={`tone-${mark.tone}`}>{mark.word}</small>}
               </button>
-              <Sign words={`Close ${titleOf(tab)}`} shape={theme.signs.close} onClick={() => close(tab)} />
+              <Sign words={["Close", titleOf(tab), ends.get(tab.at)].filter(Boolean).join(" ")} shape={theme.signs.close} onClick={() => close(tab)} />
             </div>
           );
         })}

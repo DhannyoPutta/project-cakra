@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { markOf, tabOf, type Row } from "../src/tabs/row.ts";
+import { endsOf, markOf, tabOf, type Row } from "../src/tabs/row.ts";
 
 const row = (tabs: number[], at: number, times: number): Row => ({
   tabs: tabs.map((at) => ({ at, name: `p${at}`, folder: `/p${at}`, is: null })),
@@ -42,4 +42,24 @@ test("a tab says in words what goes on", () => {
   assert.equal(markOf(tab), null);
   const words = (["running", "asks", "failed", "mistakes"] as const).map((is) => markOf({ ...tab, is })!.word);
   assert.deepEqual(words, ["running", "asks you", "failed", "has mistakes"]);
+});
+
+test("projects with the same name show the end of their folder, as much as tells them apart", () => {
+  const ends = (...tabs: [string | null, string][]) => {
+    const row = tabs.map(([name, folder], at) => ({ at, name, folder, is: null }));
+    const found = endsOf(row);
+    return row.map(({ at }) => found.get(at) ?? null);
+  };
+  assert.deepEqual(ends(["cafe", "/home/you/work/cafe"], ["cafe", "/home/you/downloads/cafe"], ["restock", "/home/you/work/restock"]), [
+    "work/cafe",
+    "downloads/cafe",
+    null,
+  ]);
+  // The folders have other names already.
+  assert.deepEqual(ends(["cafe", "/you/old"], ["cafe", "/you/new"]), ["old", "new"]);
+  assert.deepEqual(ends(["cafe", "/a/x/cafe"], ["cafe", "/b/x/cafe"], ["cafe", "/b/y/cafe"]), ["a/x/cafe", "b/x/cafe", "y/cafe"]);
+  assert.deepEqual(ends(["cafe", "/cafe"], ["cafe", "/you/cafe"]), ["/cafe", "you/cafe"]);
+  assert.deepEqual(ends(["cafe", "C:\\work\\cafe"], ["cafe", "D:\\work\\cafe"]), ["C:\\work\\cafe", "D:\\work\\cafe"]);
+  // One that cannot be read is called by its folder.
+  assert.deepEqual(ends([null, "/a/cafe"], ["cafe", "/b/cafe"]), ["a/cafe", "b/cafe"]);
 });
