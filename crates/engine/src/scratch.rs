@@ -627,6 +627,11 @@ fn is_plain_file(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|found| found.is_file())
 }
 
+/// Python ends its lines in another way on Windows. What it said of a mistake does not.
+fn with_plain_ends(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).replace("\r\n", "\n")
+}
+
 /// Its start, and a word about the rest if there is more.
 fn own_text(path: &Path, longest: u64) -> Option<String> {
     is_plain_file(path).then_some(())?;
@@ -634,7 +639,7 @@ fn own_text(path: &Path, longest: u64) -> Option<String> {
     let file = fs::File::open(path).ok()?;
     let has_more = file.metadata().ok()?.len() > longest;
     file.take(longest).read_to_end(&mut bytes).ok()?;
-    let mut text = String::from_utf8_lossy(&bytes).into_owned();
+    let mut text = with_plain_ends(&bytes);
     if has_more {
         text.push_str("\n… (the rest is not shown)");
     }
@@ -648,7 +653,7 @@ fn end_of(path: &Path) -> io::Result<String> {
     io::Seek::seek(&mut file, io::SeekFrom::Start(start))?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
-    let text = String::from_utf8_lossy(&bytes).into_owned();
+    let text = with_plain_ends(&bytes);
     if start == 0 {
         return Ok(text);
     }
@@ -658,4 +663,18 @@ fn end_of(path: &Path) -> io::Result<String> {
         _ => &text,
     };
     Ok(format!("… (the start is not shown)\n{rest}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mistake_is_said_once_also_with_the_lines_of_windows() {
+        let folder = tempfile::tempdir().expect("folder");
+        let log = folder.path().join("log");
+        fs::write(&log, "so far\r\nLine 1: a\r\nNameError: a\r\n").expect("write");
+        let printed = end_of(&log).expect("read");
+        assert_eq!(without_end(&printed, "Line 1: a\nNameError: a"), "so far\n");
+    }
 }
