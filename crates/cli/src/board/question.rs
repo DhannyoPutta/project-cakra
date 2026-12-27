@@ -239,7 +239,7 @@ mod tests {
         let nodes = node("get", "'curl', '-s', 'a b'", "allow = ['network']")
             + &node("key", "'sh', '', 'a`b'", "uses = ['.env']")
             + &node(
-                "all",
+                "free",
                 r#""a\u001B[2Kb", "--x\u202Ey""#,
                 "allow = ['everything']",
             )
@@ -255,7 +255,7 @@ mod tests {
         assert_eq!(
             lines,
             [
-                r"all | command<a\u{1b}[2Kb> option<--x\u{202e}y> | notice<can do everything you can, without the sandbox>",
+                r"free | command<a\u{1b}[2Kb> option<--x\u{202e}y> | notice<can do everything you can, without the sandbox>",
                 "get | command<curl> option<-s> `a b` | notice<uses the network, also other programs here>",
                 r"key | command<sh> `` `a\`b` | soft<sees only its own files> | notice<and reads .env, a hidden file, which can hold passwords>",
                 "s | read notice<.s.csv> | notice<a hidden file, which can hold passwords>",
