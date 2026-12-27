@@ -36,7 +36,8 @@ use crate::store::{if_exists, refuse_link};
 
 mod change;
 
-pub use change::{Change, change, rename};
+pub(crate) use change::rename_card;
+pub use change::{Change, change, rename, write_card};
 
 pub const FOLDER: &str = "views";
 const ENDING: &str = ".toml";
@@ -165,6 +166,25 @@ pub fn all(project: &Path, results: Option<&Results>) -> Vec<View> {
         Err(message) => View::broken(&name, None, message),
     });
     views.collect()
+}
+
+/// A card that is a text of its own, such as one in a story.
+pub fn card(text: &str, results: Option<&Results>) -> Card {
+    let broken = |line, message| Card {
+        line: 1,
+        mistake: Some(Mistake { line, message }),
+        shows: Shows::default(),
+    };
+    if text.len() as u64 > LONGEST {
+        return broken(None, "this card is too long".to_owned());
+    }
+    match Document::parse(text) {
+        Ok(document) => Reader { text, results }.card(document.as_table(), None),
+        Err(error) => {
+            let line = error.span().map(|span| line_at(text, span.start));
+            broken(line, error.message().trim().to_owned())
+        }
+    }
 }
 
 fn names(folder: &Path) -> impl Iterator<Item = String> + use<> {

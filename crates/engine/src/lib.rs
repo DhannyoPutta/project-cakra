@@ -72,6 +72,7 @@ pub mod span;
 mod sql;
 pub mod status;
 pub mod store;
+pub mod stories;
 mod tally;
 mod together;
 mod toll;

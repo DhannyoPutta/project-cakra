@@ -54,11 +54,15 @@ impl From<String> for NotWritten {
 }
 
 /// A file of the project that may be changed here.
-struct Place {
+pub(crate) struct Place {
     /// As the project calls it.
-    name: String,
+    pub name: String,
     /// Where it really is, which is inside the project too.
-    real: PathBuf,
+    pub real: PathBuf,
+    /// In bytes.
+    pub longest: u64,
+    /// What may not be in it, besides ends of lines and tabs.
+    pub is_odd: fn(char) -> bool,
 }
 
 /// The code of a step, or why it cannot be changed here.
@@ -76,8 +80,19 @@ pub fn write_code(
     other: Option<&str>,
 ) -> Result<String, NotWritten> {
     let place = place_of(folder, step)?;
-    let (now, is_windows) = read(&place)?;
-    if let Some(problem) = problem_with(text) {
+    write(folder, &place, text, before, other)
+}
+
+/// The same for any file that is there.
+pub(crate) fn write(
+    folder: &Path,
+    place: &Place,
+    text: &str,
+    before: &str,
+    other: Option<&str>,
+) -> Result<String, NotWritten> {
+    let (now, is_windows) = read(place)?;
+    if let Some(problem) = place.problem_with(text) {
         return Err(NotWritten::Trouble(format!("This text {problem}")));
     }
     let is_same = now.text == text;
@@ -98,7 +113,7 @@ pub fn write_code(
     let trouble = |error| format!("Could not write `{}`: {error}", visible(&place.name));
     let draft = draft(&place.real, &text).map_err(trouble)?;
     // The disk can have taken its time.
-    let (newest, _) = read(&place)?;
+    let (newest, _) = read(place)?;
     if newest.version != now.version {
         return Err(NotWritten::Changed(newest));
     }
@@ -204,16 +219,21 @@ fn place(folder: &Path, name: String) -> Result<Place, String> {
     if is_secret || real == inside.join(FILE) || !real.is_file() {
         return Err(format!("`{shown}` cannot be changed here"));
     }
-    Ok(Place { name, real })
+    Ok(Place {
+        name,
+        real,
+        longest: LONGEST,
+        is_odd: is_unseen,
+    })
 }
 
 /// What is in it, and whether its lines end as on Windows.
-fn read(place: &Place) -> Result<(CodeText, bool), String> {
+pub(crate) fn read(place: &Place) -> Result<(CodeText, bool), String> {
     let shown = visible(&place.name);
     let trouble = |error: io::Error| format!("Could not read `{shown}`: {error}");
     let mut bytes = Vec::new();
     let file = File::open(&place.real).map_err(trouble)?;
-    file.take(LONGEST + 1)
+    file.take(place.longest + 1)
         .read_to_end(&mut bytes)
         .map_err(trouble)?;
     let version = version_of(&bytes);
@@ -226,7 +246,7 @@ fn read(place: &Place) -> Result<(CodeText, bool), String> {
         return Err(elsewhere("has two kinds of line ends"));
     }
     let text = text.replace("\r\n", "\n");
-    if let Some(problem) = problem_with(&text) {
+    if let Some(problem) = place.problem_with(&text) {
         return Err(elsewhere(&problem));
     }
     let file = place.name.clone();
@@ -240,24 +260,26 @@ fn read(place: &Place) -> Result<(CodeText, bool), String> {
     ))
 }
 
-/// Why a text would not be shown in an editor as it is.
-fn problem_with(text: &str) -> Option<String> {
-    if text.len() as u64 > LONGEST {
-        return Some("is too long".to_owned());
+impl Place {
+    /// Why a text would not be shown in an editor as it is.
+    pub(crate) fn problem_with(&self, text: &str) -> Option<String> {
+        if text.len() as u64 > self.longest {
+            return Some("is too long".to_owned());
+        }
+        let is_odd = |c: char| c != '\n' && c != '\t' && (self.is_odd)(c);
+        let place = text.find(is_odd)?;
+        let line = text[..place].matches('\n').count() + 1;
+        Some(format!(
+            "has a character in line {line} that nobody can see"
+        ))
     }
-    let is_odd = |c: char| c != '\n' && c != '\t' && is_unseen(c);
-    let place = text.find(is_odd)?;
-    let line = text[..place].matches('\n').count() + 1;
-    Some(format!(
-        "has a character in line {line} that nobody can see"
-    ))
 }
 
-fn version_of(bytes: &[u8]) -> String {
+pub(crate) fn version_of(bytes: &[u8]) -> String {
     blake3::hash(bytes).to_string()
 }
 
-fn manifest_of(folder: &Path) -> Result<String, String> {
+pub(crate) fn manifest_of(folder: &Path) -> Result<String, String> {
     let is_far = crate::far::is_link(folder, Path::new(FILE));
     let inside =
         || Some(folder.join(FILE).canonicalize().ok()? == folder.canonicalize().ok()?.join(FILE));

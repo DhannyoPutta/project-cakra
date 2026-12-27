@@ -7,7 +7,7 @@
 //!   says for each run which one it was.
 //!
 //! These are the project file, the code that it names, where the user put the cards, and
-//! the views. Never data, nothing hidden such as `.env`, and nothing outside the project. What the project
+//! the views and stories. Never data, nothing hidden such as `.env`, and nothing outside the project. What the project
 //! names and is not here is in `left_out`.
 //!
 //! A version of one file that the user decided against, because it was changed in two places,
@@ -35,6 +35,7 @@ use crate::proposal::side;
 use crate::recipe::is_remote;
 use crate::scout::{self, Scout};
 use crate::store::{ROOT, Store, if_exists};
+use crate::stories;
 use crate::views;
 
 /// Where the user put the cards of the board, one file for each.
@@ -256,7 +257,8 @@ pub fn now(project: &Project) -> io::Result<Texts> {
         }
     }
     reader.add_places()?;
-    for name in views::files(&project.folder) {
+    let views = views::files(&project.folder);
+    for name in views.into_iter().chain(stories::files(&project.folder)) {
         let path = project.folder.join(&name);
         reader.add_file(name, &path, true)?;
     }

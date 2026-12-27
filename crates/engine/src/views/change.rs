@@ -118,10 +118,6 @@ const MISTAKE: &str = "This view has a mistake. Correct it in the file first";
 /// are, and say that there is no such step. One that cannot be written holds up no other.
 pub fn rename(project: &Path, old: &str, new: &str) -> Result<(), String> {
     let mut trouble = Ok(());
-    let renamed = |name: &str| {
-        let rest = name.strip_prefix(old)?;
-        (rest.is_empty() || rest.starts_with('.')).then(|| format!("{new}{rest}"))
-    };
     for View { name, mistake, .. } in all(project, None) {
         let Ok((mut file, text)) = open(project, &name, None) else {
             continue;
@@ -130,31 +126,64 @@ pub fn rename(project: &Path, old: &str, new: &str) -> Result<(), String> {
             continue;
         }
         let mut is_new = false;
-        let mut change = |value: &mut Value| {
-            if let Some(name) = value.as_str().and_then(renamed) {
-                replace(value, name.into());
-                is_new = true;
-            }
-        };
         for card in cards_of(&mut file)?.iter_mut() {
-            for key in ["value", "picture", "table"] {
-                card.get_mut(key)
-                    .and_then(Item::as_value_mut)
-                    .map(&mut change);
-            }
-            let layers = card.get_mut("draw").and_then(Item::as_array_mut);
-            for layer in layers.into_iter().flat_map(Array::iter_mut) {
-                let layer = layer.as_inline_table_mut();
-                layer
-                    .and_then(|layer| layer.get_mut("from"))
-                    .map(&mut change);
-            }
+            is_new |= rename_in(card, old, new);
         }
         if is_new {
             trouble = trouble.and(write(project, &name, &text, &file));
         }
     }
     trouble
+}
+
+/// The same for the text of one card, if it is different then.
+pub(crate) fn rename_card(text: &str, old: &str, new: &str) -> Option<String> {
+    let mut card = text.parse::<DocumentMut>().ok()?;
+    let is_new = super::card(text, None).mistake.is_none() && rename_in(&mut card, old, new);
+    is_new.then(|| card.to_string())
+}
+
+fn rename_in(card: &mut Table, old: &str, new: &str) -> bool {
+    let renamed = |name: &str| {
+        let rest = name.strip_prefix(old)?;
+        (rest.is_empty() || rest.starts_with('.')).then(|| format!("{new}{rest}"))
+    };
+    let mut is_new = false;
+    let mut change = |value: &mut Value| {
+        if let Some(name) = value.as_str().and_then(renamed) {
+            replace(value, name.into());
+            is_new = true;
+        }
+    };
+    for key in ["value", "picture", "table"] {
+        card.get_mut(key)
+            .and_then(Item::as_value_mut)
+            .map(&mut change);
+    }
+    let layers = card.get_mut("draw").and_then(Item::as_array_mut);
+    for layer in layers.into_iter().flat_map(Array::iter_mut) {
+        let layer = layer.as_inline_table_mut();
+        layer
+            .and_then(|layer| layer.get_mut("from"))
+            .map(&mut change);
+    }
+    is_new
+}
+
+/// The text of one card, with what is different written into the old one.
+pub fn write_card(old: &str, shows: &Shows, results: Option<&Results>) -> Result<String, String> {
+    let before = super::card(old, None);
+    if before.mistake.is_some() && !old.trim().is_empty() {
+        return Err("This card has a mistake. Correct it in the text first".to_owned());
+    }
+    let file = old.parse::<DocumentMut>();
+    let mut file = file.map_err(|error| sentence(error.message()))?;
+    fill(&mut file, &before.shows, shows);
+    let new = file.to_string();
+    match super::card(&new, results).mistake {
+        Some(mistake) => Err(sentence(&mistake.message)),
+        None => Ok(new),
+    }
 }
 
 fn path_of(project: &Path, view: &str) -> std::path::PathBuf {

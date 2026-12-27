@@ -17,6 +17,7 @@ use crate::project::Project;
 use crate::proposal::writing::{self, Edit, Edits};
 use crate::recipe::Data;
 use crate::store::{Store, if_exists};
+use crate::stories;
 use crate::views;
 
 /// How the folder with the files from before begins. No branch can have a name with a capital
@@ -64,6 +65,7 @@ impl Back {
             let is_ours = name == FILE
                 || is_in(name, LAYOUT)
                 || is_in(name, views::FOLDER)
+                || is_in(name, stories::FOLDER)
                 || named
                     .iter()
                     .any(|named| named == name || is_in(name, named));

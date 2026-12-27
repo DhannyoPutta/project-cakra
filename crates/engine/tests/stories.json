@@ -1,0 +1,18 @@
+[
+  { "text": "The busiest day will be {forecast.busiest}.", "renamed": "The busiest day will be {plan.busiest}." },
+  { "text": "{forecast} and {daily} and {forecast_two.a}", "renamed": "{plan} and {daily} and {forecast_two.a}" },
+  { "text": "**{forecast.busiest}** or *{forecast.busiest}*", "renamed": "**{plan.busiest}** or *{plan.busiest}*" },
+  { "text": "# {forecast.busiest}\n- {forecast.cups}\n> {forecast.cups}", "renamed": "# {plan.busiest}\n- {plan.cups}\n> {plan.cups}" },
+  { "text": "\\{forecast.busiest} is written like this, and \\\\{forecast.busiest}", "renamed": "\\{forecast.busiest} is written like this, and \\\\{plan.busiest}" },
+  { "text": "`{forecast.busiest}` and ``a ` {forecast}`` and ` {forecast}", "renamed": "`{forecast.busiest}` and ``a ` {forecast}`` and ` {plan}" },
+  { "text": "$x_{forecast}$ and $$y_{forecast}$$ then {forecast}", "renamed": "$x_{forecast}$ and $$y_{forecast}$$ then {plan}" },
+  { "text": "It costs $5 {forecast} and $6 more", "renamed": "It costs $5 {plan} and $6 more" },
+  { "text": "$$\nx_{forecast}\n$$\n{forecast}", "renamed": "$$\nx_{forecast}\n$$\n{plan}" },
+  { "text": "$$x_{forecast}\n+ y_{forecast}$$\n{forecast}", "renamed": "$$x_{forecast}\n+ y_{forecast}$$\n{plan}" },
+  { "text": "```\n{forecast}\n```\n{forecast}", "renamed": "```\n{forecast}\n```\n{plan}" },
+  { "text": "~~~~ sql\n{forecast}\n~~~\n```\n~~~~\n{forecast}", "renamed": "~~~~ sql\n{forecast}\n~~~\n```\n~~~~\n{plan}" },
+  { "text": "```\n{forecast} without an end", "renamed": "```\n{forecast} without an end" },
+  { "text": "[more](https://example.org/{forecast}) {forecast}", "renamed": "[more](https://example.org/{forecast}) {plan}" },
+  { "text": "{ forecast } {Forecast} {forecast.} {forecast.a.b} {forecast", "renamed": "{ forecast } {Forecast} {forecast.} {forecast.a.b} {forecast" },
+  { "text": "Größe: {forecast.busiest} €", "renamed": "Größe: {plan.busiest} €" }
+]

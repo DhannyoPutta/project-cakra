@@ -290,8 +290,10 @@ fn two_runs_are_compared() {
 fn bringing_a_run_back_writes_its_files_and_keeps_the_present_ones() {
     let demo = demo();
     demo.write("layout/x.toml", "after = \"start\"\nby = [4, 0]\n");
+    demo.write("stories/x.md", "As it is.");
     run(&demo);
     demo.write("nodes/x.sql", "SELECT a * 10 AS a FROM start");
+    demo.write("stories/x.md", "Ten times.");
     demo.write("views/week.toml", "title = \"This week\"\n");
     fs::remove_file(demo.folder.path().join("layout/x.toml")).expect("delete");
     run(&demo);
@@ -302,7 +304,8 @@ fn bringing_a_run_back_writes_its_files_and_keeps_the_present_ones() {
     let project = load(&demo);
     let now = present(&demo, Some(&project));
     let back = old.back(&demo, now);
-    assert_eq!(back.files(), (vec!["nodes/x.sql"], vec!["layout/x.toml"]));
+    let changed = vec!["nodes/x.sql", "stories/x.md"];
+    assert_eq!(back.files(), (changed, vec!["layout/x.toml"]));
     assert_eq!(back.stays, BTreeSet::from(["views/week.toml".to_owned()]));
     assert_eq!(back.missing, BTreeSet::new());
     let id = back.id();
@@ -316,6 +319,7 @@ fn bringing_a_run_back_writes_its_files_and_keeps_the_present_ones() {
         "after = \"start\"\nby = [4, 0]\n"
     );
     assert_eq!(read(&demo, "views/week.toml"), "title = \"This week\"\n");
+    assert_eq!(read(&demo, "stories/x.md"), "As it is.");
     let text = fs::read_to_string(before.join("nodes/x.sql")).expect("the version before");
     assert_eq!(text, "SELECT a * 20 AS a FROM start");
     assert!(before.ends_with("Run-1"), "{}", before.display());
@@ -332,7 +336,7 @@ fn bringing_a_run_back_writes_its_files_and_keeps_the_present_ones() {
     assert!(old.back(&demo, now).is_empty());
     let mine = Old::new(&demo, 3);
     let back = mine.back(&demo, now);
-    assert_eq!(back.files().0, ["nodes/x.sql"]);
+    assert_eq!(back.files().0, ["nodes/x.sql", "stories/x.md"]);
     back.write(demo.home.path(), now, &demo.store, &mut own)
         .expect("written");
     assert_eq!(read(&demo, "nodes/x.sql"), "SELECT a * 20 AS a FROM start");
