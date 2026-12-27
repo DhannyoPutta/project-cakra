@@ -112,6 +112,21 @@ fn a_story_goes_along_when_its_step_gets_another_name() {
 }
 
 #[test]
+fn a_new_name_never_hides_a_story_behind_an_older_one() {
+    let demo = shop();
+    demo.write("stories/daily.md", "Mine.");
+    demo.write("stories/days.md", "Of a step that is gone.");
+    let board = Board::start(&demo, true);
+    let rename = json!({ "change": { "do": "rename", "step": "daily", "name": "days" } });
+    let refused = board.post("/api/at/1/change", &rename).json();
+    let message = refused["message"].as_str().expect("why");
+    assert!(message.contains("stories/days.md"), "{message}");
+    let project = read(&demo.folder.path().join("cakrawala.toml"));
+    assert!(project.contains("[nodes.daily]"), "nothing is changed");
+    assert_eq!(read(&demo.folder.path().join("stories/daily.md")), "Mine.");
+}
+
+#[test]
 fn cards_of_a_story_are_read_and_written() {
     let demo = shop();
     let board = Board::start(&demo, true);

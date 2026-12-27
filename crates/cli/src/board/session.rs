@@ -699,6 +699,9 @@ impl Session {
         let _alone = lock(&self.editing);
         // So that nobody sees the one without the other.
         let _placing = lock(&self.placing);
+        if let Change::Rename { step, name } = change {
+            stories::may_rename(&self.folder, step, name).map_err(trouble)?;
+        }
         edit::change(&self.folder, change).map_err(trouble)?;
         let seen = self.seen();
         let cards = |name: &str| {
