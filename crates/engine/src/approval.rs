@@ -139,9 +139,13 @@ impl Approvals {
     }
 
     /// The question without any answer from before. `None` if there is nothing
-    /// to ask. Data that the user may give later counts too.
+    /// to ask. Data that the user may give later counts too. Of lines that somebody tries, it
+    /// has only what is new, because the rest is about the project and not about them.
     pub fn question(&self, project: &Project, has_sandbox: bool) -> io::Result<Option<Question>> {
-        let question = question(project, true, has_sandbox)?;
+        let question = match project.unsaved.is_empty() {
+            true => question(project, true, has_sandbox)?,
+            false => self.open(project, true, has_sandbox)?,
+        };
         Ok((!question.wants.is_empty()).then_some(question))
     }
 

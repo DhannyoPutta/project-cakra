@@ -83,6 +83,27 @@ fn a_yes_to_a_try_is_none_to_the_project() {
     }
 }
 
+/// The rest of the project was allowed before, and would only hide what is new.
+#[test]
+fn a_try_asks_only_about_its_own_lines() {
+    let nodes = "[nodes.b]\ncode = \"b.py\"\ninputs = [\"a\"]\ngives = \"value\"\n";
+    let demo = Demo::new(nodes, &[("b.py", "def run(a):\n    return 1\n")]);
+    let approvals = demo.approvals();
+    let project = project::load(demo.path()).expect("a valid project");
+    let asked = |project: &project::Project| {
+        let question = approvals.question(project, false).expect("read");
+        let question = question.expect("a question");
+        let steps = question.wants.iter().map(|want| want.node.clone());
+        (steps.collect::<Vec<_>>(), question)
+    };
+    let (steps, question) = asked(&project);
+    assert_eq!(steps, ["b"]);
+    let tried = scratch::load(demo.path(), Language::Python, "b + 1").expect("fine");
+    assert_eq!(asked(&tried.project).0, ["b", "scratchpad"]);
+    approvals.allow(&question).expect("remembered");
+    assert_eq!(asked(&tried.project).0, ["scratchpad"]);
+}
+
 /// A file of the project can have the name that the lines would get.
 #[test]
 fn the_lines_take_the_place_of_no_other_code() {
