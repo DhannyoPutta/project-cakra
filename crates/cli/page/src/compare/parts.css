@@ -1,0 +1,73 @@
+.box {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: var(--shapes-roundPanel);
+  background: var(--colours-card);
+}
+
+.parts .box h3 {
+  margin: 0;
+  font-weight: var(--fonts-strong);
+  overflow-wrap: anywhere;
+}
+
+.parts .lines {
+  margin: 0;
+  padding: 8px 0;
+  overflow-x: auto;
+  border-radius: var(--shapes-roundWell);
+  background: var(--colours-well);
+  white-space: pre;
+}
+
+.lines span[data-is] {
+  display: block;
+  min-width: max-content;
+  padding: 0 12px;
+}
+
+.lines i {
+  font-style: normal;
+}
+
+.lines [data-is="gone"] {
+  background: var(--colours-lineGone);
+}
+
+.lines [data-is="new"] {
+  background: var(--colours-lineNew);
+}
+
+.lines [data-is="cut"] {
+  color: var(--colours-soft);
+}
+
+.parts .few {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.parts .few table {
+  width: 100%;
+}
+
+.parts .few :is(th, td) {
+  position: static;
+  padding: 4px 0;
+  border: 0;
+  border-bottom: var(--shapes-line) solid var(--colours-gridStrong);
+  background: none;
+  text-align: left;
+}
+
+.parts .few th {
+  color: var(--colours-soft);
+  font-weight: var(--fonts-plain);
+}
+
+.parts .few :is(th, td):not(:first-child) {
+  padding-left: 18px;
+  text-align: right;
+}

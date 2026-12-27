@@ -4,10 +4,9 @@
 import { useServer } from "../at.ts";
 import { useFile, useLoad } from "../load.ts";
 import { sentence } from "../panel/Panel.tsx";
-import type { ReactNode } from "../react.ts";
-import {
-  isAllSame, nameOf, whenOf, type Changed, type Compared, type Line, type List, type Other, type Pair, type Value,
-} from "./history.ts";
+import { nameOf, type Changed, type Other } from "../compare/different.ts";
+import { Box, Different, Lines, Values, type Names } from "../compare/Parts.tsx";
+import { isAllSame, whenOf, type Compared, type List, type Pair } from "./history.ts";
 import type { History } from "./useHistory.ts";
 
 type Props = {
@@ -17,9 +16,6 @@ type Props = {
   /** Changes whenever the project can have changed. */
   version: string;
 };
-
-/** What the two are called above their values. */
-type Names = { before: string; now: string };
 
 export function Compare({ pair: { one, other }, list, history, version }: Props) {
   const { get } = useServer();
@@ -46,7 +42,7 @@ export function Compare({ pair: { one, other }, list, history, version }: Props)
     </select>
   );
   return (
-    <div className="history">
+    <div className="history parts">
       <div className="pair">
         {pick("The first run", one, false, (id) => history.compare({ one: id!, other }))}
         and
@@ -86,13 +82,6 @@ function Both({ compared, version, pair, names }: { compared: Compared; version:
   );
 }
 
-const Box = ({ title, children }: { title: ReactNode; children: ReactNode }) => (
-  <section className="box">
-    <h3>{title}</h3>
-    {children}
-  </section>
-);
-
 function File({ file, only, lines }: Changed) {
   const said = { before: "This file is only in the first one.", now: "This file is only in the second one." };
   return (
@@ -102,100 +91,15 @@ function File({ file, only, lines }: Changed) {
   );
 }
 
-const SIGNS = { same: " ", gone: "-", new: "+", cut: "" };
-const READ = { same: null, gone: "Only before: ", new: "Only now: ", cut: null };
-
-const Lines = ({ lines }: { lines: Line[] }) => (
-  <pre className="lines">
-    {lines.map(({ is, text }, i) => (
-      <span key={i} data-is={is}>
-        {is === "cut" ? "…" : <><i aria-hidden="true">{SIGNS[is]}</i> {READ[is] && <span className="unseen">{READ[is]}</span>}{text}</>}
-        {"\n"}
-      </span>
-    ))}
-  </pre>
-);
-
 type Shown = { other: Other; version: string; pair: Pair; names: Names };
 
 function Result({ other, version, pair, names }: Shown) {
-  const { is, words, notes, shows, lines, more = 0 } = other;
+  const { is, shows } = other;
   // Some pictures are texts too, and nobody wants to compare those by their lines.
   const isPicture = shows === "picture" && (is === "other" || is === "files" || is === "lines");
-  return (
-    <>
-      {isPicture && <Pictures other={other} version={version} pair={pair} names={names} />}
-      {is === "table" && <Rows other={other} names={names} />}
-      {is === "values" && (
-        <Values values={[{ step: other.step, result: other.result ?? "output", before: other.before!, now: other.now!, is_same: false }]} names={names} />
-      )}
-      {!isPicture && lines && <Lines lines={lines} />}
-      {!isPicture && more > 0 && lines && <p className="soft">{more.toLocaleString("en")} more lines are different.</p>}
-      {!isPicture && words && <p className="soft">{sentence(words)}</p>}
-      {notes.map((note, i) => <p key={i} className="soft">{sentence(note)}</p>)}
-    </>
-  );
+  const pictures = isPicture ? <Pictures other={other} version={version} pair={pair} names={names} /> : null;
+  return <Different other={other} names={names} pictures={pictures} />;
 }
-
-const cell = (value: string | null | undefined) => value ?? <span className="soft">empty</span>;
-
-/** Some of the rows that differ. A single column stands under the names of the two runs. */
-function Rows({ other: { key = [], columns = [], are_numbers = [], rows = [] }, names }: { other: Other; names: Names }) {
-  if (rows.length === 0) return null;
-  const isOne = columns.length === 1;
-  const classOf = (at: number) => (are_numbers[at] ? "number" : undefined);
-  return (
-    <div className="few">
-      <table>
-        <thead>
-          {!isOne && (
-            <tr>
-              {key.map((name) => <th key={name} />)}
-              {columns.map((name) => <th key={name} scope="colgroup" colSpan={2}>{name}</th>)}
-            </tr>
-          )}
-          <tr>
-            {key.map((name, i) => <th key={name} scope="col" className={classOf(i)}>{name}</th>)}
-            {columns.flatMap((name, i) => [names.before, names.now].map((run, side) => (
-              <th key={`${name} ${side}`} scope="col" className={classOf(key.length + i)} title={name}>{run}</th>
-            )))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row, i) => (
-            <tr key={i}>
-              {key.map((name, j) => <td key={name} className={classOf(j)}>{cell(row.key?.[j])}</td>)}
-              {columns.flatMap((name, j) => [row.before, row.now].map((cells, side) => (
-                <td key={`${name} ${side}`} className={classOf(key.length + j)}>
-                  {cells ? cell(cells[j]) : <span className="soft">no row</span>}
-                </td>
-              )))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-const Values = ({ values, names }: { values: Value[]; names: Names }) => (
-  <div className="few">
-    <table>
-      <thead>
-        <tr><th /><th scope="col">{names.before}</th><th scope="col">{names.now}</th></tr>
-      </thead>
-      <tbody>
-        {values.map((value) => (
-          <tr key={nameOf(value)}>
-            <th scope="row">{nameOf(value)}</th>
-            <td>{value.before}</td>
-            <td className={value.is_same ? undefined : "tone-note"}>{value.now}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  </div>
-);
 
 /** What a chart was and what it is. */
 function Pictures({ other, version, pair, names }: Shown) {

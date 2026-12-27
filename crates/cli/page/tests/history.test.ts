@@ -3,9 +3,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  backWords, byDay, howItWent, isAllSame, joined, longer, nameOf, roomWords, whenOf, whyNothingThen,
+  backWords, byDay, howItWent, isAllSame, joined, longer, roomWords, whenOf, whyNothingThen,
   type Back, type List, type Past, type Row,
 } from "../src/history/history.ts";
+import { nameOf } from "../src/compare/different.ts";
 import type { Standing } from "../src/state.ts";
 
 const NOW = new Date(2026, 11, 27, 22, 0);

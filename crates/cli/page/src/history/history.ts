@@ -1,6 +1,7 @@
 // The earlier runs of the project, as the server says them (`crates/cli/src/board/past.rs`),
 // and what stands about them on the page. Knows nothing of the page.
 
+import type { Changed, Other, Value } from "../compare/different.ts";
 import type { Grade, Piece, Result, Standing, State } from "../state.ts";
 import { count, large } from "../state.ts";
 
@@ -168,36 +169,10 @@ export function backWords(back: Back): string[] {
   ];
 }
 
-/** One line of a file. `cut` is where some are left out. */
-export type Line = { is: "same" | "gone" | "new" | "cut"; text: string };
-export type Changed = { file: string; only: "before" | "now" | null; lines: Line[] | null };
-export type Value = { step: string; result: string; before: string; now: string; is_same: boolean };
-type Cells = (string | null)[] | null;
-/** How a result differs. Which fields there are depends on `is`. */
-export type Other = {
-  step: string;
-  result: string | null;
-  shows: Result["shows"] | null;
-  is: string;
-  words: string;
-  notes: string[];
-  before?: string;
-  now?: string;
-  key?: string[];
-  columns?: string[];
-  are_numbers?: boolean[];
-  rows?: { key: Cells; before: Cells; now: Cells }[];
-  lines?: Line[];
-  more?: number;
-};
 export type Compared = { files: Changed[]; values: Value[]; results: Other[]; has_mistakes: boolean };
 
 /** Which two. Without `other`, it is the project now. */
 export type Pair = { one: number; other: number | null };
-
-/** The result of a step, if it has more than one, or else the step. */
-export const nameOf = ({ step, result }: { step: string; result: string | null }) =>
-  result === null || result === "output" ? step : `${step}.${result}`;
 
 export const isAllSame = ({ files, values, results }: Compared) =>
   files.length === 0 && results.length === 0 && values.every(({ is_same }) => is_same);
