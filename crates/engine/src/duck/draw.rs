@@ -104,6 +104,8 @@ pub(super) fn draw(wanted: &Drawing) -> Result<Drawn, Failure> {
     }
     let all = columns(&duckdb, &format!("FROM {from}"))?;
     let (across, kind) = pick(&all, &wanted.across, wanted)?;
+    // DuckDB cannot make milliseconds of these.
+    let has_nanoseconds = kind == "TIMESTAMP_NS";
     let kind = kind_of(kind);
     let mut numbers = Vec::new();
     for column in &wanted.columns {
@@ -123,7 +125,10 @@ pub(super) fn draw(wanted: &Drawing) -> Result<Drawn, Failure> {
     let (at, is_there) = match kind {
         Across::Day | Across::Time => (
             // Without a time zone, a day is the same day everywhere.
-            format!("CAST(epoch_ms({column}) AS DOUBLE)"),
+            match has_nanoseconds {
+                true => format!("CAST(epoch_ms(CAST({column} AS TIMESTAMP)) AS DOUBLE)"),
+                false => format!("CAST(epoch_ms({column}) AS DOUBLE)"),
+            },
             format!("{column} IS NOT NULL AND isfinite({column})"),
         ),
         Across::Number => (
@@ -140,10 +145,13 @@ pub(super) fn draw(wanted: &Drawing) -> Result<Drawn, Failure> {
         .enumerate()
         .map(|(i, number)| format!("{number} AS n{i}"))
         .collect();
-    let rows = format!(
+    let mut rows = format!(
         "SELECT {at} AS x, {} FROM {from} WHERE {is_there}",
         numbers.join(", ")
     );
+    if wanted.way == Way::Points {
+        rows = format!("SELECT * FROM ({rows}) WHERE n0 IS NOT NULL");
+    }
     // In a query of its own, because in the same one DuckDB would keep all rows in memory.
     let (all_rows, low, high) = match kind {
         Across::Word => {
@@ -182,10 +190,24 @@ pub(super) fn draw(wanted: &Drawing) -> Result<Drawn, Failure> {
                      {{'x': arg_max(x, n0), 'n': max(n0)}},
                      {{'x': max(x), 'n': arg_max(n0, x)}}
                  ]) AS one FROM parts WHERE n0 IS NOT NULL GROUP BY part
+                 -- A part without any number is a gap.
+                 UNION ALL
+                 SELECT {{'x': min(x), 'n': NULL}} FROM parts GROUP BY part HAVING count(n0) = 0
              )
              SELECT DISTINCT one.x AS x, one.n AS n FROM shape ORDER BY x, n"
         ),
     };
+    if wanted.way == Way::Bars {
+        let twice = format!("SELECT count(*) > count(DISTINCT x) FROM ({sql})");
+        if duckdb.query_row(&twice, [], |row| row.get(0))? {
+            return Err(Failure::new(format!(
+                "`{}` has several rows with the same `{}`, and there is one bar for each. \
+                 Add a step that adds them up",
+                visible(&wanted.called),
+                visible(across)
+            )));
+        }
+    }
     let mut statement = duckdb.prepare(&sql)?;
     let points = statement.query_map([], |row| {
         let at = match kind {
@@ -322,7 +344,7 @@ mod tests {
         assert_eq!(got.points, all);
         assert_eq!((got.all_rows, got.is_part), (3, false));
         let sql = "SELECT TIMESTAMP '1970-01-01 00:00:01' AS t, 'nan'::DOUBLE AS n";
-        let got = drawn(sql, Way::Points, "t", &["n"]).expect("points");
+        let got = drawn(sql, Way::Line, "t", &["n"]).expect("a line");
         assert_eq!(
             (got.across, &got.points[..]),
             (Across::Time, &[number(1000.0, None)][..])
@@ -408,6 +430,49 @@ mod tests {
             drawn(none, Way::Line, "x", &["n"]).expect("nothing").points,
             []
         );
+    }
+
+    #[test]
+    fn every_kind_of_time_can_be_drawn() {
+        for kind in ["TIMESTAMP_NS", "TIMESTAMP_S", "TIMESTAMP_MS", "TIMESTAMPTZ"] {
+            let sql = format!("SELECT '1970-01-01 00:00:02+00'::{kind} AS t, 1 AS n");
+            let got = drawn(&sql, Way::Line, "t", &["n"]);
+            let got = got.unwrap_or_else(|why| panic!("{kind}: {why}"));
+            let first = &got.points[..];
+            assert_eq!(first, [number(2000.0, 1.0)], "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_long_line_keeps_its_gap() {
+        let sql = "SELECT range AS x, CASE WHEN range NOT BETWEEN 2000 AND 8000 THEN 1 END AS n
+                   FROM range(10000)";
+        let got = drawn(sql, Way::Line, "x", &["n"]).expect("a line");
+        let is_gap = |(at, all): &(At, Vec<Option<f64>>)| {
+            all[0].is_none() && matches!(at, At::Number(at) if (2000.0..=8000.0).contains(at))
+        };
+        assert!(got.points.iter().any(is_gap));
+        assert!(got.points.len() <= 1000, "{}", got.points.len());
+    }
+
+    #[test]
+    fn two_bars_never_stand_on_the_same_place() {
+        let sql = "FROM (VALUES ('Ana', 90), ('Ana', 10), ('Bo', 20)) AS t(who, cups)";
+        let why = drawn(sql, Way::Bars, "who", &["cups"]).expect_err("twice");
+        assert_eq!(
+            why,
+            "`daily` has several rows with the same `who`, and there is one bar for each. Add a \
+             step that adds them up"
+        );
+        assert!(drawn(sql, Way::Points, "who", &["cups"]).is_ok());
+    }
+
+    #[test]
+    fn rows_without_a_number_are_no_points() {
+        let sql = "SELECT range AS x, CASE WHEN range % 50 = 0 THEN 1 END AS n FROM range(5000)";
+        let got = drawn(sql, Way::Points, "x", &["n"]).expect("points");
+        assert_eq!((got.points.len(), got.all_rows), (100, 100));
+        assert!(!got.is_part);
     }
 
     /// Such a file can be tiny. Rows without a place are not in the chart, but are read too.
