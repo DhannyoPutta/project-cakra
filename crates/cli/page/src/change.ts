@@ -22,7 +22,7 @@ export type Change =
   | { do: "delete"; step: string }
   | { do: "give"; step: string; result: string | null; name: string; kind: string }
   | { do: "give_not"; step: string; result: string }
-  | { do: "set"; step: string; setting: string | null; name: string; value: string }
+  | { do: "set"; step: string; setting: string | null; name: string; value: string | null }
   | { do: "unset"; step: string; setting: string }
   | { do: "may"; step: string; what: "network" | "gpu"; is_on: boolean }
   | { do: "locate"; step: string; data: string };

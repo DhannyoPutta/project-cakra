@@ -1,6 +1,8 @@
 // New steps, wires and the Setup tab.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { browsers, nap, type Browser } from "./browser.ts";
 import { click, tab, text, until } from "./hands.ts";
@@ -201,6 +203,14 @@ for (const { name, start } of browsers) {
     await lines("told", (text) => text.includes("days = 14"));
     await until(browser, `${is(".step [role=status]")}?.textContent === "Saved"`);
 
+    // Going away right after Enter does not send it once more, when the old name is gone.
+    await replace("Name of the setting", "span");
+    await browser.js(`document.activeElement.blur()`);
+    await lines("told", (text) => text.includes("span = 14") && text.includes("{span}"));
+    await until(browser, is(`input[aria-label="Value of span"]`));
+    await nap(300);
+    assert.equal(await browser.js(is(".setup [role=alert]")), null);
+
     await choose("Add an input", "second");
     await until(browser, is(`input[aria-label="Name of the input"]`));
     await replace("Name of the input", "rows");
@@ -213,6 +223,15 @@ for (const { name, start } of browsers) {
     await lines("told", (text) => text.includes(`gives = "csv"`));
     await browser.js(`${is(`.setup input[type="checkbox"]`)}.click()`);
     await lines("told", (text) => text.includes(`allow = ["network"]`));
+    // Somebody takes it back elsewhere, and the box says so.
+    if (served.change) {
+      const box = `${is(`.setup input[type="checkbox"]`)}.checked`;
+      await nap(1500);
+      assert.equal(await browser.js(box), true);
+      const file = readFileSync(join(served.folder!, "cakrawala.toml"), "utf8");
+      served.change("cakrawala.toml", () => file.replace(/allow = .*\n/, ""));
+      await until(browser, `!${box}`);
+    }
 
     // A name that is not possible: the reason, and nothing else is different.
     const before = await linesOf(served.address, "told");

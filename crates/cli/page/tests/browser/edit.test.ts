@@ -155,6 +155,41 @@ for (const { name, start } of browsers) {
     }
   });
 
+  test(`${name}: code of a step that is gone holds up no run`, async () => {
+    if (!served.change) return;
+    const run = async () => {
+      await click(browser, tab("Result"));
+      await until(browser, `document.querySelector(".body .go")`);
+      await click(browser, ".body .go");
+      await nap(700);
+    };
+    await writeCode(served.address, "first", "SELECT 1 AS n\n");
+    await writeCode(served.address, "second", "SELECT n + 1 AS n FROM first\n");
+    await open("second");
+    await until(browser, isSaved);
+    await clickIn();
+    await type(browser, ", 'mine'");
+    await writeCode(served.address, "second", "SELECT n + 2 AS n FROM first\n");
+    await until(browser, `document.querySelector(".choice")`);
+    // Two versions wait for an answer, and nobody should get the result of the wrong one.
+    await run();
+    assert.equal(await browser.js(`document.querySelector(".ask") !== null`), true);
+    await browser.key("Escape");
+
+    let whole = "";
+    served.change("cakrawala.toml", (text) => {
+      whole = text;
+      return text.replace(/\[nodes\.second\][^[]*(?:\[[^[]*)?(?=\[nodes\.told\])/, "");
+    });
+    await until(browser, `!document.querySelector('[data-card="second"]')`);
+    await writeCode(served.address, "first", "SELECT 41 + 1 AS n\n");
+    await click(browser, `[data-card="first"]`);
+    await run();
+    await until(browser, `document.querySelector(".body td")?.textContent === "42"`);
+    served.change("cakrawala.toml", () => whole);
+    await until(browser, `document.querySelector('[data-card="second"]')`);
+  });
+
   test(`${name}: a mistake can be corrected where it was made`, async () => {
     await writeCode(served.address, "first", "SELECT 1 AS n\n");
     await open("first");

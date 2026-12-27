@@ -187,13 +187,13 @@ type SettingsProps = { step: string; settings: { name: string; value: string }[]
 
 function Settings({ step, settings, act }: SettingsProps) {
   const [isAdding, setAdding] = useState(false);
-  const set = (setting: string | null, name: string, value: string) =>
+  const set = (setting: string | null, name: string, value: string | null) =>
     act({ do: "set", step, setting, name, value });
   return (
     <Row words="Settings">
       {settings.map(({ name, value }) => (
         <span key={name} className="one">
-          <Text words="Name of the setting" value={name} send={(next) => set(name, next, value)} />
+          <Text words="Name of the setting" value={name} send={(next) => set(name, next, null)} />
           =
           <Text words={`Value of ${name}`} value={value} canBeEmpty send={(next) => set(name, name, next)} />
           <Remove words={`Remove ${name}`} onClick={() => act({ do: "unset", step, setting: name })} />
@@ -308,6 +308,8 @@ function Lines({ step }: { step: Seen }) {
 /** What is typed stays until the project says something else. */
 function useDraft<T>(value: T): [T, (draft: T) => void, () => void] {
   const [draft, setDraft] = useState<{ of: T; is: T } | null>(null);
+  // For good. The project can say the same as before again, and then this is not what it says.
+  if (draft && draft.of !== value) setDraft(null);
   return [draft && draft.of === value ? draft.is : value, (is) => setDraft({ of: value, is }), () => setDraft(null)];
 }
 
@@ -323,19 +325,17 @@ type TextProps = {
 function Text({ words, value, isLong, canBeEmpty, send }: TextProps) {
   const [text, type, reset] = useDraft(value);
   const [isWrong, setWrong] = useState(false);
-  const sent = useRef<string | null>(null);
+  /** The page hears of a change a moment after it was made. Until then, it is not sent again. */
+  const sent = useRef<{ of: string; is: string } | null>(null);
   const commit = () => {
     const wanted = text.trim();
-    if (wanted === sent.current) return;
+    if (sent.current?.of === value && sent.current.is === wanted) return;
     if (wanted === value || (wanted === "" && !canBeEmpty)) {
       reset();
       return setWrong(false);
     }
-    sent.current = wanted;
-    void send(wanted).then((isDone) => {
-      setWrong(!isDone);
-      if (isDone) sent.current = null;
-    });
+    sent.current = { of: value, is: wanted };
+    void send(wanted).then((isDone) => setWrong(!isDone));
   };
   return (
     <input

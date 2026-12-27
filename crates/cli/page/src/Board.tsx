@@ -124,11 +124,13 @@ function Project({ at, ...rest }: ProjectProps) {
 
 function Whole({ state, dock, hasTerminal }: Omit<ProjectProps, "at">) {
   const edits = useEdits(useServer());
-  const runs = useRuns(state, edits.flush);
   // Whoever saves half a sentence in an editor should not lose the board for that moment.
   const good = useRef<State | null>(null);
   if (state.steps) good.current = withElsewhere(state);
   const shown = good.current;
+  // Code of a step that is gone holds up nothing. It is still there if the step comes back.
+  const isHere = (name: string) => good.current?.steps?.some((step) => step.name === name) ?? false;
+  const runs = useRuns(state, async () => (await edits.flush()).filter(isHere));
   return (
     <>
       <Summary state={{ ...state, name: state.name ?? shown?.name ?? null }}>
