@@ -294,6 +294,28 @@ fn data_and_what_is_hidden_or_outside_is_not_kept() {
     }
 }
 
+/// They explain a run and have no part in it.
+#[cfg(unix)]
+#[test]
+fn a_story_or_a_view_that_nobody_can_read_keeps_no_run_out_of_the_history() {
+    use std::os::unix::fs::PermissionsExt;
+    let demo = small();
+    demo.write("stories/x.md", "Mine.");
+    demo.write("views/week.toml", "title = \"Week\"\n");
+    for name in ["stories/x.md", "views/week.toml"] {
+        let path = demo.folder.path().join(name);
+        fs::set_permissions(path, fs::Permissions::from_mode(0o000)).expect("closed");
+    }
+    run(&demo);
+    let version = versions(&demo).pop().flatten().expect("a version");
+    let (texts, left_out) = read(&demo, &version);
+    assert!(texts.contains_key("nodes/x.sql"));
+    assert_eq!(
+        left_out,
+        serde_json::json!(["stories/x.md", "views/week.toml"])
+    );
+}
+
 /// A project can come with this folder already in it.
 #[test]
 fn what_is_wrong_under_the_right_name_is_replaced() {

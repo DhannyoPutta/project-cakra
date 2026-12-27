@@ -260,7 +260,10 @@ pub fn now(project: &Project) -> io::Result<Texts> {
     let views = views::files(&project.folder);
     for name in views.into_iter().chain(stories::files(&project.folder)) {
         let path = project.folder.join(&name);
-        reader.add_file(name, &path, true)?;
+        // They only explain a run, so one that nobody can read does not count against it.
+        if reader.add_file(name.clone(), &path, true).is_err() {
+            reader.left_out.insert(name);
+        }
     }
 
     Ok(Texts {
@@ -379,8 +382,9 @@ impl Reader<'_> {
             self.left_out.insert(name);
             return Ok(());
         }
+        let text = fs::read(path)?;
         self.bytes += size;
-        self.texts.insert(name, fs::read(path)?);
+        self.texts.insert(name, text);
         Ok(())
     }
 
