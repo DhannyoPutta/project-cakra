@@ -1,0 +1,518 @@
+//! Views: pages of cards that explain the results of a project. Each is a file in `views/`,
+//! which somebody can also write by hand:
+//!
+//! ```toml
+//! title = "This week"
+//!
+//! [[card]]
+//! title = "Next week"
+//! value = "forecast.busiest"
+//! note = "will be the busiest day"
+//! across = "date"
+//! draw = [
+//!   { line = "cups", from = "daily", name = "Sold" },
+//!   { line = "cups", from = "forecast.cups", name = "Forecast" },
+//! ]
+//! text = "Each coming day gets the average of the same weekday so far."
+//! ```
+//!
+//! A view only names results. It has no code, none of its texts is more than text, and no step
+//! ever runs because of it. A mistake in one card says its line and leaves the others alone.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, Read};
+use std::ops::Range;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+use toml_edit::{Document, Item, TableLike, Value};
+
+use crate::approval::visible;
+use crate::command::Type;
+use crate::problem::line_at;
+use crate::similar::{did_you_mean, similar};
+use crate::store::{if_exists, refuse_link};
+
+mod change;
+
+pub use change::{Change, change, rename};
+
+pub const FOLDER: &str = "views";
+const ENDING: &str = ".toml";
+
+/// The longest file, in bytes. Nobody writes more by hand.
+const LONGEST: u64 = 256 * 1024;
+const MOST_VIEWS: usize = 50;
+const MOST_CARDS: usize = 100;
+const MOST_LAYERS: usize = 10;
+/// Of a table on a card.
+const MOST_ROWS: usize = 100;
+
+const TITLE: &str = "title";
+const CARD: &str = "card";
+/// What a card can have, in the order in which it shows them.
+const KEYS: &[&str] = &[
+    TITLE, "value", "note", "across", "draw", "picture", "table", "rows", "text",
+];
+const LAYER_KEYS: &[&str] = &["line", "bars", "points", "band", "from", "name", "colour"];
+/// The skin says what they look like. Green, yellow and red are not here, because on the
+/// board they mean something.
+const COLOURS: &[&str] = &["blue", "orange", "teal", "purple", "grey"];
+
+/// The results of each step, by its name and then by theirs.
+pub type Results = BTreeMap<String, BTreeMap<String, Type>>;
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct View {
+    /// The name of its file without the ending.
+    pub name: String,
+    pub title: Option<String>,
+    /// Another one as soon as anything in the file is different.
+    pub version: String,
+    /// Why nothing of it can be shown.
+    pub mistake: Option<Mistake>,
+    pub cards: Vec<Card>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Card {
+    pub line: usize,
+    pub mistake: Option<Mistake>,
+    #[serde(flatten)]
+    pub shows: Shows,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Mistake {
+    pub line: Option<usize>,
+    pub message: String,
+}
+
+/// What is on a card. Results are named as in a wire, such as `forecast.cups`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Shows {
+    pub title: Option<String>,
+    /// The result that stands there in large letters.
+    pub value: Option<String>,
+    pub note: Option<String>,
+    /// The column that goes from left to right.
+    pub across: Option<String>,
+    pub draw: Vec<Layer>,
+    pub picture: Option<String>,
+    pub table: Option<String>,
+    pub rows: Option<usize>,
+    pub text: Option<String>,
+}
+
+/// One thing in a chart.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Layer {
+    pub way: Way,
+    /// One, or the lower and the upper one of a band.
+    pub columns: Vec<String>,
+    pub from: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub colour: Option<String>,
+    /// Where it is in the file.
+    #[serde(default)]
+    pub line: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Way {
+    Line,
+    Bars,
+    Points,
+    Band,
+}
+
+impl Way {
+    const ALL: &[Self] = &[Self::Line, Self::Bars, Self::Points, Self::Band];
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Line => "line",
+            Self::Bars => "bars",
+            Self::Points => "points",
+            Self::Band => "band",
+        }
+    }
+}
+
+/// All views of a project, by name. Without `results`, nobody checks what they name.
+pub fn all(project: &Path, results: Option<&Results>) -> Vec<View> {
+    let folder = project.join(FOLDER);
+    // It could lead anywhere.
+    match if_exists(refuse_link(&folder)) {
+        Ok(Some(())) => {}
+        Ok(None) => return Vec::new(),
+        Err(_) => {
+            return vec![View::broken(
+                FOLDER,
+                None,
+                "this folder is a link to elsewhere",
+            )];
+        }
+    }
+    let views = names(&folder).map(|name| match read(project, &name) {
+        Ok(text) => View::read(&name, &text, results),
+        Err(message) => View::broken(&name, None, message),
+    });
+    views.collect()
+}
+
+fn names(folder: &Path) -> impl Iterator<Item = String> + use<> {
+    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+    let names = entries.filter_map(|entry| entry.file_name().into_string().ok());
+    let mut names: Vec<String> = names
+        .filter_map(|name| Some(name.strip_suffix(ENDING)?.to_owned()))
+        .filter(|name| !name.is_empty() && !name.starts_with('.'))
+        .collect();
+    names.sort();
+    names.truncate(MOST_VIEWS);
+    names.into_iter()
+}
+
+/// The files of all views, from the folder of the project on. Never anything behind a link.
+pub(crate) fn files(project: &Path) -> Vec<String> {
+    let folder = project.join(FOLDER);
+    if !matches!(if_exists(refuse_link(&folder)), Ok(Some(()))) {
+        return Vec::new();
+    }
+    let files = names(&folder).map(|name| name + ENDING);
+    let is_file =
+        |file: &String| fs::symlink_metadata(folder.join(file)).is_ok_and(|found| found.is_file());
+    let files = files.filter(is_file);
+    files.map(|file| format!("{FOLDER}/{file}")).collect()
+}
+
+/// The text of a view with this name, which has to be the name of a file that was listed.
+fn read(project: &Path, name: &str) -> Result<String, String> {
+    let path = project.join(FOLDER).join(format!("{name}{ENDING}"));
+    let trouble = |error: io::Error| format!("this file cannot be read: {error}");
+    // Asked before it is opened. Something else than a file could never end.
+    if !fs::symlink_metadata(&path).map_err(trouble)?.is_file() {
+        return Err("this is no plain file".to_owned());
+    }
+    let mut bytes = Vec::new();
+    let file = fs::File::open(&path).map_err(trouble)?;
+    file.take(LONGEST + 1)
+        .read_to_end(&mut bytes)
+        .map_err(trouble)?;
+    if bytes.len() as u64 > LONGEST {
+        return Err("this file is too long for a view".to_owned());
+    }
+    String::from_utf8(bytes).map_err(|_| "this file is no text".to_owned())
+}
+
+fn version_of(text: &str) -> String {
+    blake3::hash(text.as_bytes()).to_string()
+}
+
+impl View {
+    fn broken(name: &str, line: Option<usize>, message: impl Into<String>) -> Self {
+        let message = message.into();
+        Self {
+            name: visible(name),
+            title: None,
+            version: String::new(),
+            mistake: Some(Mistake { line, message }),
+            cards: Vec::new(),
+        }
+    }
+
+    fn read(name: &str, text: &str, results: Option<&Results>) -> Self {
+        let version = version_of(text);
+        let broken = |line, message: String| Self {
+            version: version.clone(),
+            ..Self::broken(name, line, message)
+        };
+        if let Some(at) = text.lines().position(|line| line.starts_with("<<<<<<<")) {
+            let message = "two versions of this file were not merged yet".to_owned();
+            return broken(Some(at + 1), message);
+        }
+        let reader = Reader { text, results };
+        let line = |span: Option<Range<usize>>| span.map(|span| line_at(text, span.start));
+        // The mark that some editors put at the start is read, but not counted.
+        let document = match Document::parse(text) {
+            Ok(document) => document,
+            Err(error) => return broken(line(error.span()), error.message().trim().to_owned()),
+        };
+        let root = document.as_table();
+        let read = || -> Result<(Option<String>, Vec<Card>), Mistake> {
+            reader.only(root, &[TITLE, CARD], "a view")?;
+            let title = reader.text(root, TITLE)?;
+            let cards = match root.get(CARD) {
+                None => Vec::new(),
+                Some(Item::ArrayOfTables(cards)) => {
+                    let cards = cards.iter().take(MOST_CARDS);
+                    cards.map(|card| reader.card(card, card.span())).collect()
+                }
+                Some(item) => {
+                    return Err(reader.wrong(item.span(), "begin each card with `[[card]]`"));
+                }
+            };
+            Ok((title, cards))
+        };
+        match read() {
+            Ok((title, cards)) => Self {
+                name: visible(name),
+                title,
+                version,
+                mistake: None,
+                cards,
+            },
+            Err(Mistake { line, message }) => broken(line, message),
+        }
+    }
+}
+
+struct Reader<'a> {
+    text: &'a str,
+    results: Option<&'a Results>,
+}
+
+type Span = Option<Range<usize>>;
+
+impl Reader<'_> {
+    fn wrong(&self, span: Span, message: impl Into<String>) -> Mistake {
+        Mistake {
+            line: span.map(|span| line_at(self.text, span.start)),
+            message: message.into(),
+        }
+    }
+
+    fn only(&self, table: &dyn TableLike, known: &[&str], what: &str) -> Result<(), Mistake> {
+        let keys = table.iter().map(|(key, _)| key);
+        let Some(key) = keys.into_iter().find(|key| !known.contains(key)) else {
+            return Ok(());
+        };
+        let span = table.get_key_value(key).and_then(|(key, _)| key.span());
+        let meant = similar(key, known.iter().copied());
+        let all = || format!("It can have {}.", list(known));
+        let help = meant.map_or_else(all, did_you_mean);
+        Err(self.wrong(span, format!("{what} has no `{}`. {help}", visible(key))))
+    }
+
+    fn text(&self, table: &dyn TableLike, key: &str) -> Result<Option<String>, Mistake> {
+        let Some(item) = table.get(key) else {
+            return Ok(None);
+        };
+        match item.as_str() {
+            Some(text) if !text.trim().is_empty() => Ok(Some(text.to_owned())),
+            Some(_) => Err(self.wrong(item.span(), format!("`{key}` is empty"))),
+            None => Err(self.wrong(item.span(), format!("`{key}` must be text in quotes"))),
+        }
+    }
+
+    /// A mistake leaves what was read before it, so that its card still has its title.
+    fn card(&self, table: &dyn TableLike, span: Span) -> Card {
+        let mut shows = Shows::default();
+        let read = self.shows(table, &mut shows, span.clone());
+        Card {
+            line: span.map_or(1, |span| line_at(self.text, span.start)),
+            mistake: read.err(),
+            shows,
+        }
+    }
+
+    fn shows(&self, table: &dyn TableLike, card: &mut Shows, span: Span) -> Result<(), Mistake> {
+        // First, because it says which card has the mistake.
+        card.title = self.text(table, TITLE)?;
+        self.only(table, KEYS, "a card")?;
+        card.note = self.text(table, "note")?;
+        card.across = self.text(table, "across")?;
+        card.text = self.text(table, "text")?;
+        card.value = self.result(table, "value", |kind| {
+            let is_one = matches!(kind, Type::Value | Type::Choice);
+            (is_one || kind.is_table()).then_some(()).ok_or("a value")
+        })?;
+        card.picture = self.result(table, "picture", |kind| {
+            is_picture(kind).then_some(()).ok_or("a picture")
+        })?;
+        card.table = self.result(table, "table", |kind| {
+            kind.is_table().then_some(()).ok_or("a table")
+        })?;
+        if let Some(item) = table.get("rows") {
+            let rows = item
+                .as_integer()
+                .and_then(|rows| usize::try_from(rows).ok());
+            let rows = rows.filter(|rows| (1..=MOST_ROWS).contains(rows));
+            let message = || format!("`rows` must be a number from 1 to {MOST_ROWS}");
+            card.rows = Some(rows.ok_or_else(|| self.wrong(item.span(), message()))?);
+        }
+        if let Some(item) = table.get("draw") {
+            card.draw = self.draw(item)?;
+            if card.across.is_none() {
+                let message = "a chart needs `across`, the column that goes from left to right";
+                return Err(self.wrong(item.span(), message));
+            }
+        }
+        if card.is_empty() {
+            let message =
+                "this card is empty. Give it a `value`, `draw`, `picture`, `table` or `text`";
+            return Err(self.wrong(span, message));
+        }
+        Ok(())
+    }
+
+    fn draw(&self, item: &Item) -> Result<Vec<Layer>, Mistake> {
+        let odd = || {
+            self.wrong(
+                item.span(),
+                "`draw` must be a list, like `[{ line = \"cups\", from = \"daily\" }]`",
+            )
+        };
+        let layers = item.as_array().ok_or_else(odd)?;
+        if layers.is_empty() {
+            return Err(odd());
+        }
+        if layers.len() > MOST_LAYERS {
+            let message = format!("a chart can have {MOST_LAYERS} layers");
+            return Err(self.wrong(item.span(), message));
+        }
+        let read = |layer: &Value| {
+            let table = layer.as_inline_table().ok_or_else(odd)?;
+            self.layer(table, layer.span())
+        };
+        layers.iter().map(read).collect()
+    }
+
+    fn layer(&self, table: &dyn TableLike, span: Span) -> Result<Layer, Mistake> {
+        self.only(table, LAYER_KEYS, "a layer of a chart")?;
+        let mut ways = Way::ALL.iter().filter(|way| table.contains_key(way.key()));
+        let (Some(way), None) = (ways.next(), ways.next()) else {
+            let message = "each layer needs one of `line`, `bars`, `points` and `band`";
+            return Err(self.wrong(span, message));
+        };
+        let columns = match (way, table.get(way.key())) {
+            (Way::Band, Some(item)) => {
+                let both = item.as_array().into_iter().flatten();
+                let both: Vec<_> = both.map(|name| name.as_str().map(str::to_owned)).collect();
+                let both: Option<Vec<String>> = both.into_iter().collect();
+                let message = "`band` needs two columns, like `[\"low\", \"high\"]`";
+                let both = both.filter(|both| both.len() == 2);
+                both.ok_or_else(|| self.wrong(item.span(), message))?
+            }
+            _ => self.text(table, way.key())?.into_iter().collect(),
+        };
+        let from = self.result(table, "from", |kind| {
+            kind.is_table().then_some(()).ok_or("a table")
+        })?;
+        let from = from.ok_or_else(|| {
+            let message = "each layer needs `from`, the result that has its numbers";
+            self.wrong(span.clone(), message)
+        })?;
+        let colour = self.text(table, "colour")?;
+        if let Some(colour) = &colour
+            && !COLOURS.contains(&&colour[..])
+        {
+            let at = table.get("colour").and_then(Item::span);
+            let message = format!(
+                "there is no colour `{}` here. Use {}",
+                visible(colour),
+                list(COLOURS)
+            );
+            return Err(self.wrong(at, message));
+        }
+        Ok(Layer {
+            way: *way,
+            columns,
+            from,
+            name: self.text(table, "name")?,
+            colour,
+            line: span.map_or(1, |span| line_at(self.text, span.start)),
+        })
+    }
+
+    /// The name of a result that is there and of the right kind. `fits` gives what it should
+    /// have been.
+    fn result(
+        &self,
+        table: &dyn TableLike,
+        key: &str,
+        fits: impl Fn(&Type) -> Result<(), &'static str>,
+    ) -> Result<Option<String>, Mistake> {
+        let Some(name) = self.text(table, key)? else {
+            return Ok(None);
+        };
+        let Some(results) = self.results else {
+            return Ok(Some(name));
+        };
+        let wrong = |message: String| self.wrong(table.get(key).and_then(Item::span), message);
+        let kind = find(results, &name).map_err(&wrong)?;
+        fits(kind).map_err(|wanted| {
+            let is = kind.describe();
+            wrong(format!(
+                "`{}` is {is}, and this needs {wanted}",
+                visible(&name)
+            ))
+        })?;
+        Ok(Some(name))
+    }
+}
+
+impl Shows {
+    fn is_empty(&self) -> bool {
+        let names = [&self.value, &self.picture, &self.table, &self.text];
+        self.draw.is_empty() && names.iter().all(|name| name.is_none())
+    }
+}
+
+fn is_picture(kind: &Type) -> bool {
+    let endings = ["png", "jpg", "jpeg", "gif", "webp", "svg"];
+    matches!(kind, Type::File(ending) if endings.contains(&&ending[..]))
+}
+
+/// What kind of result this is. The name of a step alone is enough if it gives one.
+fn find<'a>(results: &'a Results, name: &str) -> Result<&'a Type, String> {
+    let (step, result) = match name.split_once('.') {
+        Some((step, result)) => (step, Some(result)),
+        None => (name, None),
+    };
+    let with_help = |message: String, meant: Option<String>| match meant {
+        Some(meant) => format!("{message}. {}", did_you_mean(&meant)),
+        None => message,
+    };
+    let gives = results.get(step).ok_or_else(|| {
+        let meant = similar(step, results.keys().map(|step| &step[..]));
+        let meant = meant.map(|step| match result {
+            Some(result) => format!("{step}.{result}"),
+            None => step.to_owned(),
+        });
+        with_help(format!("there is no step `{}`", visible(step)), meant)
+    })?;
+    let all = || gives.keys().map(|result| format!("{step}.{result}"));
+    match (result, gives.len()) {
+        (Some(result), _) => gives.get(result).ok_or_else(|| {
+            let meant = similar(result, gives.keys().map(|result| &result[..]));
+            let meant = meant.map(|result| format!("{step}.{result}"));
+            let message = format!("`{step}` gives no result `{}`", visible(result));
+            with_help(message, meant)
+        }),
+        (None, 1) => Ok(gives.values().next().expect("one")),
+        (None, 0) => Err(format!("`{step}` gives no result")),
+        (None, _) => {
+            let all: Vec<String> = all().collect();
+            let all: Vec<&str> = all.iter().map(|name| &name[..]).collect();
+            Err(format!(
+                "`{step}` gives several results. Name one of {}",
+                list(&all)
+            ))
+        }
+    }
+}
+
+fn list(names: &[&str]) -> String {
+    let quoted: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
+    match quoted.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => quoted.concat(),
+    }
+}

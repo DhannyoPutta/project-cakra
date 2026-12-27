@@ -7,6 +7,7 @@
 mod child;
 mod cost;
 mod crew;
+mod draw;
 mod guess;
 mod inside;
 mod kind;
@@ -22,6 +23,7 @@ mod weigh;
 pub mod worker;
 
 pub use child::Duck;
+pub use draw::{Across, At, Drawing, Drawn};
 pub use peek::{Start, Wanted};
 
 use serde::{Deserialize, Serialize};
@@ -63,13 +65,14 @@ enum Request {
         one_by_one: bool,
     },
     Peek(Wanted),
+    Draw(Drawing),
 }
 
 impl Request {
     fn uses_network(&self) -> bool {
         match self {
             Self::RemoteVersion(_) => true,
-            Self::Peek(_) => false,
+            Self::Peek(_) | Self::Draw(_) => false,
             Self::Weigh { steps, .. } => steps.iter().flat_map(|step| &step.inputs).any(is_on_web),
             Self::Run(jobs) => {
                 let steps = jobs.iter().flat_map(|job| &job.steps);
@@ -93,7 +96,7 @@ fn is_on_web(input: &JobInput) -> bool {
 }
 
 /// The worker's answer: a version for `RemoteVersion`, and `Weighed` as JSON for
-/// `Weigh`, or `Start` for `Peek`. `Run` answers with `None`.
+/// `Weigh`, `Start` for `Peek`, or `Drawn` for `Draw`. `Run` answers with `None`.
 type Reply = Result<Option<String>, Failure>;
 
 /// One line of JSON on the worker's standard output.

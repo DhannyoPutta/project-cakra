@@ -269,7 +269,7 @@ fn manifest_of(folder: &Path) -> Result<String, String> {
 
 /// The new text next to the old one, so that nobody ever sees half of it. A script stays a
 /// program.
-fn draft(path: &Path, text: &str) -> io::Result<NamedTempFile> {
+pub(crate) fn draft(path: &Path, text: &str) -> io::Result<NamedTempFile> {
     let permissions = fs::metadata(path)?.permissions();
     if permissions.readonly() {
         // Another file in its place would go around that.

@@ -1,0 +1,377 @@
+//! Changes views for the board. Only what changes is written again, so comments and the way
+//! somebody writes stay.
+
+use std::fs::{self, File};
+use std::io::{ErrorKind, Write};
+use std::path::Path;
+
+use serde::Deserialize;
+use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value};
+
+use super::{CARD, ENDING, FOLDER, KEYS, Layer, Results, Shows, TITLE, View, Way, all, read};
+use crate::edit::draft;
+use crate::files::is_device;
+use crate::proposal::side::with_ends_of;
+use crate::store::{if_exists, refuse_link};
+
+/// The longest name of a file made from a title.
+const LONGEST_NAME: usize = 40;
+
+/// One thing that somebody did on the board. `version` is the one that they saw.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Change {
+    AddView {
+        title: String,
+    },
+    DeleteView {
+        view: String,
+        version: String,
+    },
+    AddCard {
+        view: String,
+        shows: Shows,
+    },
+    /// `at` counts the cards from 0.
+    SetCard {
+        view: String,
+        version: String,
+        at: usize,
+        shows: Shows,
+    },
+    DeleteCard {
+        view: String,
+        version: String,
+        at: usize,
+    },
+}
+
+/// Does it, or says why nothing is different. Gives the name of the view.
+pub fn change(
+    project: &Path,
+    change: &Change,
+    results: Option<&Results>,
+) -> Result<String, String> {
+    match change {
+        Change::AddView { title } => add_view(project, title.trim()),
+        Change::DeleteView { view, version } => {
+            let (_, old) = open(project, view, Some(version))?;
+            if !View::read(view, &old, None).cards.is_empty() {
+                return Err("This view still has cards. Delete them first".to_owned());
+            }
+            let path = path_of(project, view);
+            fs::remove_file(path).map_err(|error| format!("Could not delete it: {error}"))?;
+            // Only if it is empty.
+            let _ = fs::remove_dir(project.join(FOLDER));
+            Ok(view.clone())
+        }
+        Change::AddCard { view, shows } => {
+            let (mut file, old) = open(project, view, None)?;
+            let cards = cards_of(&mut file)?;
+            let at = cards.len();
+            let mut card = Table::new();
+            card.decor_mut().set_prefix("\n");
+            fill(&mut card, &Shows::default(), shows);
+            cards.push(card);
+            save(project, view, &old, &file, Some(at), results)
+        }
+        Change::SetCard {
+            view,
+            version,
+            at,
+            shows,
+        } => {
+            let (mut file, old) = open(project, view, Some(version))?;
+            let before = View::read(view, &old, None);
+            let before = before.cards.get(*at).ok_or(NO_CARD)?;
+            if before.mistake.is_some() {
+                return Err("This card has a mistake. Correct it in the file first".to_owned());
+            }
+            let card = cards_of(&mut file)?.get_mut(*at).ok_or(NO_CARD)?;
+            fill(card, &before.shows, shows);
+            save(project, view, &old, &file, Some(*at), results)
+        }
+        Change::DeleteCard { view, version, at } => {
+            let (mut file, old) = open(project, view, Some(version))?;
+            let cards = cards_of(&mut file)?;
+            if *at >= cards.len() {
+                return Err(NO_CARD.to_owned());
+            }
+            cards.remove(*at);
+            save(project, view, &old, &file, None, results)
+        }
+    }
+}
+
+const NO_CARD: &str = "This card is not there any more";
+
+/// Lets views go along when a step gets another name. Those that cannot be read stay as they
+/// are, and say that there is no such step.
+pub fn rename(project: &Path, old: &str, new: &str) -> Result<(), String> {
+    let renamed = |name: &str| {
+        let rest = name.strip_prefix(old)?;
+        (rest.is_empty() || rest.starts_with('.')).then(|| format!("{new}{rest}"))
+    };
+    for View { name, mistake, .. } in all(project, None) {
+        let Ok((mut file, text)) = open(project, &name, None) else {
+            continue;
+        };
+        if mistake.is_some() {
+            continue;
+        }
+        let mut is_new = false;
+        let mut change = |value: &mut Value| {
+            if let Some(name) = value.as_str().and_then(renamed) {
+                replace(value, name.into());
+                is_new = true;
+            }
+        };
+        for card in cards_of(&mut file)?.iter_mut() {
+            for key in ["value", "picture", "table"] {
+                card.get_mut(key)
+                    .and_then(Item::as_value_mut)
+                    .map(&mut change);
+            }
+            let layers = card.get_mut("draw").and_then(Item::as_array_mut);
+            for layer in layers.into_iter().flat_map(Array::iter_mut) {
+                let layer = layer.as_inline_table_mut();
+                layer
+                    .and_then(|layer| layer.get_mut("from"))
+                    .map(&mut change);
+            }
+        }
+        if is_new {
+            write(project, &name, &text, &file)?;
+        }
+    }
+    Ok(())
+}
+
+fn path_of(project: &Path, view: &str) -> std::path::PathBuf {
+    project.join(FOLDER).join(format!("{view}{ENDING}"))
+}
+
+/// The file of a view that is there. The name came from the page, so it is only used if it is
+/// one of those that were listed.
+fn open(
+    project: &Path,
+    view: &str,
+    version: Option<&str>,
+) -> Result<(DocumentMut, String), String> {
+    let is_there = all(project, None).iter().any(|one| one.name == view);
+    if !is_there || !is_plain(view) {
+        return Err("This view is not there any more".to_owned());
+    }
+    let text = read(project, view)?;
+    if version.is_some_and(|version| version != super::version_of(&text)) {
+        return Err(
+            "Somebody changed this view in the meantime. Look at it again first".to_owned(),
+        );
+    }
+    let file = text.parse::<DocumentMut>();
+    let file =
+        file.map_err(|_| "This view has a mistake. Correct it in the file first".to_owned())?;
+    Ok((file, text))
+}
+
+/// Whether it can be a part of a path and is what it looks like.
+fn is_plain(view: &str) -> bool {
+    let is_fine = |c: char| !matches!(c, '/' | '\\' | ':') && !c.is_control();
+    crate::approval::visible(view) == view && view.chars().all(is_fine)
+}
+
+fn cards_of(file: &mut DocumentMut) -> Result<&mut ArrayOfTables, String> {
+    let cards = file
+        .entry(CARD)
+        .or_insert_with(|| Item::ArrayOfTables(ArrayOfTables::new()));
+    let cards = cards.as_array_of_tables_mut();
+    cards.ok_or_else(|| "This view has a mistake. Correct it in the file first".to_owned())
+}
+
+/// Checks the card that is new, if there is one, and only then writes.
+fn save(
+    project: &Path,
+    view: &str,
+    old: &str,
+    file: &DocumentMut,
+    at: Option<usize>,
+    results: Option<&Results>,
+) -> Result<String, String> {
+    let new = View::read(view, &file.to_string(), results);
+    if let Some(mistake) = new.mistake {
+        return Err(sentence(&mistake.message));
+    }
+    if let Some(at) = at {
+        let card = new.cards.get(at);
+        // The reader stops there.
+        let card = card.ok_or("There are too many cards in this view. Make another view")?;
+        if let Some(mistake) = &card.mistake {
+            return Err(sentence(&mistake.message));
+        }
+    }
+    write(project, view, old, file)?;
+    Ok(view.to_owned())
+}
+
+fn sentence(message: &str) -> String {
+    let mut letters = message.chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(letters).collect()
+}
+
+fn write(project: &Path, view: &str, old: &str, file: &DocumentMut) -> Result<(), String> {
+    let path = path_of(project, view);
+    let trouble = |error| format!("Could not write `{FOLDER}/{view}{ENDING}`: {error}");
+    let draft = draft(&path, &with_ends_of(old, file.to_string())).map_err(trouble)?;
+    // The disk can have taken its time.
+    if read(project, view)? != old {
+        return Err(
+            "Somebody changed this view in the meantime. Look at it again first".to_owned(),
+        );
+    }
+    draft.persist(&path).map_err(|error| trouble(error.error))?;
+    Ok(())
+}
+
+fn add_view(project: &Path, title: &str) -> Result<String, String> {
+    if title.is_empty() {
+        return Err("A view needs a title".to_owned());
+    }
+    let folder = project.join(FOLDER);
+    let trouble = |error| format!("Could not write in `{FOLDER}`: {error}");
+    if if_exists(refuse_link(&folder)).map_err(trouble)?.is_none() {
+        fs::create_dir(&folder).map_err(trouble)?;
+    }
+    let mut file = DocumentMut::new();
+    file[TITLE] = title.into();
+    let name = name_of(title);
+    for number in 1.. {
+        let name = match number {
+            1 => name.clone(),
+            number => format!("{name}_{number}"),
+        };
+        match File::create_new(path_of(project, &name)) {
+            Ok(mut new) => {
+                new.write_all(file.to_string().as_bytes())
+                    .map_err(trouble)?;
+                return Ok(name);
+            }
+            // Of any kind, also a link.
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(trouble(error)),
+        }
+    }
+    unreachable!("the numbers do not end")
+}
+
+/// The name of the file for a title, such as `this_week_at_the_cafe`.
+fn name_of(title: &str) -> String {
+    let mut name = String::new();
+    for c in title.chars().flat_map(char::to_lowercase) {
+        match c {
+            'a'..='z' | '0'..='9' => name.push(c),
+            'à'..='å' => name.push('a'),
+            'æ' => name.push_str("ae"),
+            'ç' => name.push('c'),
+            'è'..='ë' => name.push('e'),
+            'ì'..='ï' => name.push('i'),
+            'ñ' => name.push('n'),
+            'ò'..='ö' | 'ø' => name.push('o'),
+            'ù'..='ü' => name.push('u'),
+            'ý' | 'ÿ' => name.push('y'),
+            'ß' => name.push_str("ss"),
+            _ if name.is_empty() || name.ends_with('_') => {}
+            _ => name.push('_'),
+        }
+        if name.len() >= LONGEST_NAME {
+            break;
+        }
+    }
+    let name = name.trim_end_matches('_');
+    match name {
+        "" => "view".to_owned(),
+        name if is_device(name) => format!("{name}_view"),
+        name => name.to_owned(),
+    }
+}
+
+/// Writes into the card what is different.
+fn fill(card: &mut Table, old: &Shows, new: &Shows) {
+    let (old, new) = (values(old), values(new));
+    let mut is_longer = false;
+    for ((key, old), (_, new)) in old.into_iter().zip(new) {
+        if old.as_ref().map(ToString::to_string) == new.as_ref().map(ToString::to_string) {
+            continue;
+        }
+        match (new, card.get_mut(key).and_then(Item::as_value_mut)) {
+            (Some(new), Some(place)) => replace(place, new),
+            (Some(new), None) => {
+                card.insert(key, new.into());
+                is_longer = true;
+            }
+            (None, _) => drop(card.remove(key)),
+        }
+    }
+    if is_longer {
+        let place = |key: &str| KEYS.iter().position(|one| *one == key);
+        card.sort_values_by(|one, _, other, _| place(one.get()).cmp(&place(other.get())));
+    }
+}
+
+/// A comment behind the old one stays.
+fn replace(place: &mut Value, mut new: Value) {
+    *new.decor_mut() = place.decor().clone();
+    *place = new;
+}
+
+fn values(shows: &Shows) -> Vec<(&'static str, Option<Value>)> {
+    let text = |text: &Option<String>| {
+        let text = text.as_deref().map(str::trim);
+        text.filter(|text| !text.is_empty()).map(Value::from)
+    };
+    let rows = shows.rows.and_then(|rows| i64::try_from(rows).ok());
+    KEYS.iter()
+        .map(|key| {
+            let value = match *key {
+                TITLE => text(&shows.title),
+                "value" => text(&shows.value),
+                "note" => text(&shows.note),
+                "across" => text(&shows.across),
+                "draw" => (!shows.draw.is_empty()).then(|| layers(&shows.draw)),
+                "picture" => text(&shows.picture),
+                "table" => text(&shows.table),
+                "rows" => rows.map(Value::from),
+                "text" => text(&shows.text),
+                other => unreachable!("`{other}` is written nowhere"),
+            };
+            (*key, value)
+        })
+        .collect()
+}
+
+/// Each in a line of its own, so that Git shows a change of one as one line.
+fn layers(layers: &[Layer]) -> Value {
+    let mut all = Array::new();
+    for layer in layers {
+        let mut table = InlineTable::new();
+        let columns = layer.columns.iter().map(|column| &column[..]);
+        let columns = match layer.way {
+            Way::Band => Value::Array(columns.collect()),
+            _ => columns.collect::<String>().into(),
+        };
+        table.insert(layer.way.key(), columns);
+        table.insert("from", (&layer.from[..]).into());
+        for (key, text) in [("name", &layer.name), ("colour", &layer.colour)] {
+            let text = text.as_deref().map(str::trim);
+            if let Some(text) = text.filter(|text| !text.is_empty()) {
+                table.insert(key, text.into());
+            }
+        }
+        let mut layer = Value::InlineTable(table);
+        layer.decor_mut().set_prefix("\n  ");
+        all.push_formatted(layer);
+    }
+    all.set_trailing_comma(true);
+    all.set_trailing("\n");
+    Value::Array(all)
+}

@@ -17,6 +17,7 @@ use duckdb::Connection;
 use serde::{Deserialize, Serialize};
 
 use super::crew;
+use super::draw;
 use super::kind;
 use super::peek;
 use super::{Answer, Line, Reply, Request};
@@ -47,6 +48,7 @@ pub fn main() -> ExitCode {
         Request::Run(jobs) => run(&jobs),
         Request::RemoteVersion(address) => tell(0, remote_version(&address)),
         Request::Peek(wanted) => tell(0, peek::peek(&wanted).and_then(|start| as_json(&start))),
+        Request::Draw(wanted) => tell(0, draw::draw(&wanted).and_then(|drawn| as_json(&drawn))),
         Request::Weigh { steps, one_by_one } => {
             limit_memory();
             let begin = |step| say(&Line::Started(step));

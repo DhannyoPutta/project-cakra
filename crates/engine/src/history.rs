@@ -6,8 +6,8 @@
 //!   `{"format": 1, "files": {"nodes/a.sql": "HASH"}, "left_out": ["model.bin"]}`. The ledger
 //!   says for each run which one it was.
 //!
-//! These are the project file, the code that it names, and where the user put the cards. Never
-//! data, nothing hidden such as `.env`, and nothing outside the project. What the project
+//! These are the project file, the code that it names, where the user put the cards, and
+//! the views. Never data, nothing hidden such as `.env`, and nothing outside the project. What the project
 //! names and is not here is in `left_out`.
 //!
 //! A version of one file that the user decided against, because it was changed in two places,
@@ -29,6 +29,7 @@ use crate::project::{Kind, Node, Project};
 use crate::proposal::side;
 use crate::recipe::is_remote;
 use crate::store::{Store, if_exists};
+use crate::views;
 
 /// Where the user put the cards of the board, one file for each.
 pub const LAYOUT: &str = "layout";
@@ -83,6 +84,10 @@ pub(crate) fn keep(project: &Project, store: &Store) -> io::Result<String> {
         }
     }
     reader.add_places()?;
+    for name in views::files(&project.folder) {
+        let path = project.folder.join(&name);
+        reader.add_file(name, &path, true)?;
+    }
 
     let mut files = BTreeMap::new();
     for (name, text) in reader.texts {

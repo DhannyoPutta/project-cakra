@@ -82,6 +82,7 @@ mod uv_files;
 mod uv_places;
 mod uv_proxy;
 mod version;
+pub mod views;
 pub mod wallet;
 
 pub use problem::Problem;

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use serde::de::DeserializeOwned;
 
-use super::{Answer, Line, Reply, Request, Start, TOO_LONG, Wanted, Weighed};
+use super::{Answer, Drawing, Drawn, Line, Reply, Request, Start, TOO_LONG, Wanted, Weighed};
 use crate::budget::after;
 use crate::complexity::Work;
 use crate::computer;
@@ -258,8 +258,21 @@ impl Duck {
 
     /// Reads some rows of a table, and nothing else.
     pub fn peek(&self, wanted: Wanted, stop: &AtomicBool) -> Result<Start, Failure> {
+        self.look(&Request::Peek(wanted), stop)
+    }
+
+    /// Reads what one layer of a chart shows.
+    pub fn draw(&self, wanted: Drawing, stop: &AtomicBool) -> Result<Drawn, Failure> {
+        self.look(&Request::Draw(wanted), stop)
+    }
+
+    fn look<T: DeserializeOwned>(
+        &self,
+        request: &Request,
+        stop: &AtomicBool,
+    ) -> Result<T, Failure> {
         let mut result = None;
-        let ended = self.ask(&Request::Peek(wanted), stop, &mut |_, reply| {
+        let ended = self.ask(request, stop, &mut |_, reply| {
             result.get_or_insert(reply);
         });
         read_answer(result.unwrap_or(Err(ended)))

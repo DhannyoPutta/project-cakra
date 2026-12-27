@@ -72,6 +72,8 @@ fn each_run_remembers_the_project_and_the_same_is_kept_once() {
     demo.write("nodes/x.sql", "SELECT a + 1 AS a FROM start");
     demo.write("layout/x.toml", "after = \"start\"\nby = [4, 0]\n");
     demo.write("layout/README.md", "not a place");
+    demo.write("views/week.toml", "title = \"This week\"\n");
+    demo.write("views/README.md", "no view");
     run(&demo);
     demo.write("nodes/x.sql", "SELECT broken FROM start");
     assert_ne!(cakrawala(&demo, &["run"], "", true).code, Some(0));
@@ -89,13 +91,14 @@ fn each_run_remembers_the_project_and_the_same_is_kept_once() {
     let (second, _) = version(1);
     assert_eq!(second["nodes/x.sql"], "SELECT a + 1 AS a FROM start");
     assert_eq!(second["layout/x.toml"], "after = \"start\"\nby = [4, 0]\n");
-    assert_eq!(second.len(), 3);
+    assert_eq!(second["views/week.toml"], "title = \"This week\"\n");
+    assert_eq!(second.len(), 4);
     // A run that failed counts too, and nothing else is there.
     let (third, _) = version(2);
     assert_eq!(third["nodes/x.sql"], "SELECT broken FROM start");
     assert_eq!(versions.len(), 3);
     assert_eq!(list(&demo, "projects").len(), 3);
-    assert_eq!(list(&demo, "files").len(), 5);
+    assert_eq!(list(&demo, "files").len(), 6);
 }
 
 #[cfg(unix)]
