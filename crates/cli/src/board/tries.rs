@@ -54,8 +54,8 @@ struct All {
     tries: BTreeMap<u32, One>,
     /// Goes up with everything that begins, so that nothing old comes after something new.
     count: u64,
-    /// The look at the project that all of them were compared with.
-    looks: u64,
+    /// The highest number so far. A page can still know the try that had it.
+    highest: u32,
 }
 
 struct One {
@@ -72,6 +72,10 @@ struct One {
     /// What ran to its end last or was stopped by the user, so that the same does not run again
     /// and again.
     tried: Option<String>,
+    /// What went wrong when it ran, and with what. Another look finds no more of that.
+    failed: Option<(String, Mistake)>,
+    /// The look at the project that it was compared with.
+    looks: u64,
 }
 
 impl One {
@@ -85,7 +89,15 @@ impl One {
             look: None,
             run: None,
             tried: None,
+            failed: None,
+            looks: 0,
         }
+    }
+
+    /// What went wrong when it ran with this.
+    fn failed_with(&self, key: Option<&String>) -> Option<Mistake> {
+        let (failed, mistake) = self.failed.as_ref()?;
+        (Some(failed) == key).then(|| mistake.clone())
     }
 
     fn work(&self, id: u64) -> bool {
@@ -194,6 +206,8 @@ impl Tries {
             all.tries = kept
                 .map(|one| (one.id, One::new(one.language, one.text)))
                 .collect();
+            let last = all.tries.last_key_value().map(|(id, _)| *id);
+            all.highest = last.unwrap_or_default();
         }
         all
     }
@@ -223,6 +237,13 @@ impl Tries {
     /// Whether somebody waits for one of them.
     pub fn is_running(&self) -> bool {
         lock(&self.all).tries.values().any(|one| one.run.is_some())
+    }
+
+    /// Whether one of them can use all of the memory.
+    pub fn is_running_python(&self) -> bool {
+        let all = lock(&self.all);
+        let mut tries = all.tries.values();
+        tries.any(|one| one.language == Language::Python && one.run.is_some())
     }
 
     /// Takes all results away, before the board ends.
@@ -292,10 +313,7 @@ pub fn add(session: &Arc<Session>, new: &New) -> Result<Value, No> {
                 "There are {MOST} tries already. Delete one first."
             )));
         }
-        let id = all
-            .tries
-            .last_key_value()
-            .map_or(1, |(id, _)| id.saturating_add(1));
+        let id = all.highest.saturating_add(1);
         let one = One::new(new.language, String::new());
         let kept = Kept {
             id,
@@ -304,6 +322,7 @@ pub fn add(session: &Arc<Session>, new: &New) -> Result<Value, No> {
         };
         shelf::keep(&Store::new(&session.folder), &kept).map_err(|error| store_trouble(&error))?;
         all.tries.insert(id, one);
+        all.highest = id;
         id
     };
     session.say_news();
@@ -327,6 +346,8 @@ pub fn write(session: &Arc<Session>, id: u32, new: Text) -> Result<Value, No> {
         if one.language != new.language {
             // What the other language gave says nothing about this one.
             one.ran = None;
+            one.tried = None;
+            one.failed = None;
         }
         (one.language, one.text) = (new.language, new.text);
         one.edit += 1;
@@ -449,6 +470,7 @@ pub fn picture(session: &Session, id: u32, number: usize) -> Result<Found, No> {
     Ok(Found {
         path: path.ok_or_else(gone)?,
         kind: Type::File("png".to_owned()),
+        keep: Some(ran),
     })
 }
 
@@ -460,17 +482,12 @@ pub fn follow(session: &Arc<Session>) {
         return;
     }
     let ids: Vec<u32> = {
-        let mut all = session.tries.all(session);
-        if all.looks == looks {
-            return;
-        }
-        all.looks = looks;
-        let idle = all.tries.iter().filter(|(_, one)| one.run.is_none());
-        idle.map(|(id, _)| *id).collect()
+        let all = session.tries.all(session);
+        // One that runs is compared when it is done.
+        let old = all.tries.iter();
+        let old = old.filter(|(_, one)| one.run.is_none() && one.looks != looks);
+        old.map(|(id, _)| *id).collect()
     };
-    if ids.is_empty() {
-        return;
-    }
     for id in ids {
         // One that is gone needs nothing.
         let _ = start(session, id, Cause::News);
@@ -483,6 +500,8 @@ fn start(session: &Arc<Session>, id: u32, cause: Cause) -> Result<(), No> {
     let job = {
         // Not while the tries are held, because a run asks for both.
         let is_busy = is_click && session.is_running_for_someone();
+        // Before it reads anything. What changes later is new to it.
+        let looks = session.looks();
         let mut all = session.tries.all(session);
         if session.is_over.load(Ordering::SeqCst) {
             return Err(conflict("over", "the board is about to end"));
@@ -512,6 +531,7 @@ fn start(session: &Arc<Session>, id: u32, cause: Cause) -> Result<(), No> {
         if let Some(old) = one.look.take() {
             old.stop.store(true, Ordering::SeqCst);
         }
+        one.looks = looks;
         if !is_click {
             one.look = Some(Work {
                 id: number,
@@ -562,6 +582,9 @@ impl Job {
             said.mistake = Some(mistake(message));
         }
         self.end(Some(said));
+        if matches!(self.cause, Cause::Click(_)) {
+            follow(&self.session);
+        }
     }
 
     /// Changes the try, unless something newer took its place.
@@ -682,7 +705,12 @@ impl Job {
             Cause::News => {
                 let key = said.key.clone();
                 let runs = said.is_light && session.runs_light() && self.tried != key;
-                self.tell(|one| one.said = said.clone());
+                self.tell(|one| {
+                    if !runs {
+                        said.mistake = one.failed_with(key.as_ref());
+                    }
+                    one.said = said.clone();
+                });
                 if !runs {
                     return Ok(());
                 }
@@ -775,7 +803,10 @@ impl Job {
             Err(NotRun::Over(over)) => said.mistake = Some(mistake(&over.to_string())),
             Err(NotRun::Mistake(mistake)) => said.mistake = Some(mistake),
         }
-        self.tell(|one| one.tried.clone_from(&said.key));
+        self.tell(|one| {
+            one.tried.clone_from(&said.key);
+            one.failed = said.key.clone().zip(said.mistake.clone());
+        });
         Ok(())
     }
 }

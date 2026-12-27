@@ -848,6 +848,11 @@ impl Session {
     fn start(self: &Arc<Self>, cause: Cause) -> Result<oneshot::Receiver<Began>, No> {
         let stop = Arc::new(AtomicBool::new(false));
         let is_light = matches!(cause, Cause::Light);
+        // Not while `now` is held, because a try asks for both.
+        if !is_light && self.tries.is_running_python() {
+            let message = "A try in the scratchpad runs. Wait for its end, or stop it first.";
+            return Err(conflict("busy", message));
+        }
         {
             let mut now = lock(&self.now);
             // Looked at while `now` is held, so `leave` sees each run that got this far.

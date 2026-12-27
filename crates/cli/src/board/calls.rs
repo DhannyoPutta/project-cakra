@@ -792,12 +792,13 @@ async fn show_page(State(board): Shared, Path(code): Path<String>) -> Result<Res
 
 /// Sends a result as it is, and takes all rights from it.
 async fn send(found: parts::Found) -> Result<Response, No> {
-    let parts::Found { path, kind } = found;
+    let parts::Found { path, kind, keep } = found;
     let gone = |_| {
         let message = "this result is not there any more".to_owned();
         No(StatusCode::NOT_FOUND, "no_result", message)
     };
     let opened = tokio::task::spawn_blocking(move || {
+        let _keep = keep;
         let file = File::open(path)?;
         let length = file.metadata()?.len();
         std::io::Result::Ok((file, length))

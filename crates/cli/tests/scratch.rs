@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 mod common;
 
-use common::board::{Board, step};
+use common::board::Board;
 use common::{Demo, cakrawala, results};
 
 const PYPROJECT: &str = include_str!("python/pyproject.toml");
@@ -450,4 +450,151 @@ fn a_try_becomes_a_step_with_its_file_and_its_wires() {
     let ended = cakrawala(&demo, &["run"], "", true);
     assert_eq!(ended.code, Some(0), "{}", ended.errors);
     assert!(Path::new(&demo.folder.path().join("nodes/best.py")).exists());
+}
+
+/// A query of polars runs only when it is saved, and then a mistake in it was lost.
+#[test]
+fn a_table_that_cannot_be_made_or_saved_says_or_prints_so() {
+    let demo = demo();
+    let ended = cakrawala(&demo, &["run"], "", true);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    let board = Board::start_as_it_is(&demo, true);
+    let id = add(&board, "python");
+    write(&board, id, "python", "daily.lazy().select('nope')");
+    let ran = run(&board, id)["ran"].take();
+    let message = ran["mistake"]["message"].as_str().unwrap_or_default();
+    assert!(message.contains("nope"), "{ran:#}");
+
+    write(&board, id, "python", "daily.lazy().select('cups')");
+    run(&board, id);
+    assert_eq!(rows(&board, id), json!([["7"], ["5"]]));
+
+    // Nothing else can read these, but they can be printed.
+    let odd = "import polars as pl\npl.DataFrame({'odd': [object()]}, schema={'odd': pl.Object})";
+    write(&board, id, "python", odd);
+    let ran = run(&board, id)["ran"].take();
+    assert_eq!(
+        (&ran["mistake"], &ran["has_rows"]),
+        (&Value::Null, &json!(false)),
+        "{ran:#}"
+    );
+    assert!(
+        ran["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("odd"))
+    );
+}
+
+/// Or a page would show what somebody typed in the one that is gone.
+#[test]
+fn a_new_try_never_gets_the_number_of_one_that_is_gone() {
+    let demo = only_sql();
+    let board = Board::start(&demo, true);
+    let first = add(&board, "sql");
+    post(&board, &format!("/{first}/delete"), &json!({}));
+    assert_ne!(add(&board, "sql"), first);
+}
+
+/// Its result would look like one of the data that is there now.
+#[test]
+fn what_changes_during_a_try_makes_its_result_old() {
+    let demo = demo();
+    let ended = cakrawala(&demo, &["run"], "", true);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    let board = Board::start_as_it_is(&demo, true);
+    let id = add(&board, "python");
+    let text = "import time\nprint(daily.height)\ntime.sleep(8)";
+    write(&board, id, "python", text);
+    settled(&board, id);
+    post(&board, &format!("/{id}/run"), &json!({}));
+    board.until("runs", |state| one(state, id)["seconds"].is_number());
+    demo.write("sales.csv", "day,cups\nMon,3\n");
+    let state = board.until("ran", |state| !one(state, id)["ran"].is_null());
+    assert_eq!(one(&state, id)["ran"]["printed"], "2\n");
+    board.until("old", |state| {
+        let one = one(state, id);
+        one["is_known"] == true && one["ran"]["is_current"] == false
+    });
+}
+
+/// It said nothing any more after the next look at the project.
+#[test]
+fn a_mistake_of_a_query_stays_until_something_changes() {
+    let demo = only_sql();
+    let board = Board::start_as_it_is(&demo, true);
+    board.until("run", |state| {
+        state["steps"][1]["standing"]["is"] == "up_to_date"
+    });
+    let id = add(&board, "sql");
+    let text = "SELECT CAST(day AS INTEGER) AS n FROM daily";
+    write(&board, id, "sql", text);
+    let has_mistake = |state: &Value| {
+        let one = one(state, id);
+        let message = one["mistake"]["message"].as_str().unwrap_or_default();
+        message.contains("Mon") && one["is_running"] == false && one["seconds"].is_null()
+    };
+    let looks = board.until("wrong", has_mistake)["looks"].take();
+    let manifest = demo.folder.path().join("cakrawala.toml");
+    let text = fs::read_to_string(&manifest).expect("read");
+    let more = format!("{text}[nodes.more]\ndata = \"sales.csv\"\n");
+    fs::write(&manifest, more).expect("write");
+    board.until("looked again", |state| state["looks"] != looks);
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    let found = settled(&board, id);
+    let message = found["mistake"]["message"].as_str().unwrap_or_default();
+    assert!(message.contains("Mon"), "{found:#}");
+}
+
+/// Each of them can use all of the memory.
+#[test]
+fn a_run_waits_for_python_in_the_scratchpad() {
+    let demo = demo();
+    let board = Board::start(&demo, true);
+    let id = add(&board, "python");
+    write(&board, id, "python", "while True:\n    pass");
+    settled(&board, id);
+    post(&board, &format!("/{id}/run"), &json!({}));
+    board.until("runs", |state| one(state, id)["seconds"].is_number());
+    let reply = board.post("/api/at/1/run", &json!({ "step": "daily" }));
+    assert_ne!(reply.status, 200, "{}", reply.text());
+    assert_eq!(
+        reply.json()["message"],
+        "A try in the scratchpad runs. Wait for its end, or stop it first."
+    );
+    post(&board, &format!("/{id}/stop"), &json!({}));
+    settled(&board, id);
+    board.run(&json!({ "step": "daily" }));
+}
+
+#[test]
+fn sql_answers_again_after_a_visit_to_python() {
+    let demo = only_sql();
+    let board = Board::start_as_it_is(&demo, true);
+    board.until("run", |state| {
+        state["steps"][1]["standing"]["is"] == "up_to_date"
+    });
+    let id = add(&board, "sql");
+    write(&board, id, "sql", "FROM daily");
+    answered(&board, id);
+    write(&board, id, "python", "FROM daily");
+    assert_eq!(settled(&board, id)["ran"], Value::Null);
+    write(&board, id, "sql", "FROM daily");
+    answered(&board, id);
+}
+
+/// The state goes to the page with every change.
+#[test]
+fn only_so_much_of_a_long_text_is_shown() {
+    let demo = demo();
+    let board = Board::start(&demo, true);
+    let id = add(&board, "python");
+    let text = "for n in range(20000):\n    print('line', n)\n'long' * 20000";
+    write(&board, id, "python", text);
+    let ran = run(&board, id)["ran"].take();
+    let part = |name: &str| ran[name].as_str().expect("a text").to_owned();
+    let (printed, text) = (part("printed"), part("text"));
+    assert!(printed.len() < 40_000 && text.len() < 40_000);
+    assert!(printed.starts_with("… (the start is not shown)\nline "));
+    assert!(printed.ends_with("line 19999\n"));
+    assert!(text.ends_with("long\n… (the rest is not shown)"), "{text}");
 }

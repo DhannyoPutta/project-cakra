@@ -1,6 +1,7 @@
 //! Reads one part of a step for the board: rows, text, a file, the code, what it printed and
 //! why it would run. Never more at once than a screen can use, however large it is.
 
+use std::any::Any;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
@@ -272,6 +273,8 @@ pub fn text(session: &Session, step: &str, name: Option<&str>) -> Result<Value, 
 pub struct Found {
     pub path: PathBuf,
     pub kind: Type,
+    /// What has to live until the file is open, because its end deletes the file.
+    pub keep: Option<Arc<dyn Any + Send + Sync>>,
 }
 
 pub fn file(session: &Session, step: &str, name: Option<&str>) -> Result<Found, No> {
@@ -280,7 +283,11 @@ pub fn file(session: &Session, step: &str, name: Option<&str>) -> Result<Found, 
     // A table of ours is no file that others can read.
     match kind {
         Type::Folder | Type::Table => Err(no_result("this result is no file")),
-        kind => Ok(Found { path, kind }),
+        kind => Ok(Found {
+            path,
+            kind,
+            keep: None,
+        }),
     }
 }
 

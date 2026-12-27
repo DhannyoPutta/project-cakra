@@ -31,6 +31,12 @@ export function useTries({ tries }: Pick<State, "tries">, say: (said: string) =>
     return () => window.removeEventListener("beforeunload", warn);
   }, []);
 
+  // One that was deleted somewhere else has nothing to save any more.
+  useEffect(() => {
+    const gone = [...all.current.keys()].filter((id) => !tries.some((one) => one.id === id));
+    for (const id of gone) all.current.delete(id);
+  }, [tries]);
+
   const of = (one: Try): Typed => {
     let typed = all.current.get(one.id);
     if (!typed) {
