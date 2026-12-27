@@ -15,7 +15,7 @@ const past = (id: number, time = at(2026, 11, 27, 15, 41)): Past =>
 const row = (id: number, time?: number): Row => ({ ...past(id, time), is_now: false, changes: [], bad: [], values: [] });
 const room = { taken: "2 MB", stars: null, limit: "5 GB", is_over: false };
 const list = (ids: number[], has_more = false): List =>
-  ({ runs: ids.map((id) => row(id)), has_more, count: 9, is_whole: true, room });
+  ({ runs: ids.map((id) => row(id)), has_more, count: 9, was_cleared: false, is_whole: true, room });
 const ids = ({ runs }: List) => runs.map(({ id }) => id);
 
 test("a time says the day as one would say it", () => {

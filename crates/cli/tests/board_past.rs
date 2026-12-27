@@ -287,3 +287,17 @@ fn nothing_of_the_history_is_shown_before_the_yes() {
         assert_eq!(reply.status, 409, "{path}: {}", reply.text());
     }
 }
+
+#[test]
+fn an_empty_list_says_whether_there_were_runs() {
+    let demo = shop();
+    let board = Board::start(&demo, true);
+    assert_eq!(get(&board, "/history")["was_cleared"], false);
+    run(&demo);
+    let versions = demo.folder.path().join(".cakrawala/history/projects");
+    fs::remove_dir_all(versions).expect("delete");
+    let list = get(&board, "/history");
+    assert_eq!(list["runs"], json!([]));
+    assert_eq!(list["count"], 0);
+    assert_eq!(list["was_cleared"], true);
+}

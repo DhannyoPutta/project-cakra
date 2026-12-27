@@ -358,8 +358,30 @@ fn inside(value: &Json) -> String {
 pub struct Listed {
     pub past: Past,
     pub steps: Vec<PastStep>,
-    /// Nothing for the first run in the history.
-    pub before: Option<(Vec<PastStep>, Vec<Difference>)>,
+    pub before: Before,
+}
+
+/// What came before a run.
+#[derive(Debug, Clone)]
+pub enum Before {
+    /// It is the first one.
+    Nothing,
+    /// The history does not have the one before it any more.
+    Cleared,
+    /// The steps of the one before it, and what changed since then.
+    Run(Vec<PastStep>, Vec<Difference>),
+}
+
+/// Whether there ever was a run, also if nobody can look at it any more.
+pub fn has_run(ledger: &Ledger) -> rusqlite::Result<bool> {
+    Ok(!ledger.pasts(None, 1)?.is_empty())
+}
+
+/// How many runs somebody can still look at.
+pub fn count(store: &Store, ledger: &Ledger) -> rusqlite::Result<usize> {
+    let all = ledger.count_pasts()?.into_iter();
+    let there = all.filter(|(project, _)| Version::is_there(store, project));
+    Ok(there.map(|(_, count)| count).sum())
 }
 
 /// The runs that somebody can still look at, the newest first, from before the one with this
@@ -404,11 +426,18 @@ pub fn list(
     }
     let mut listed = Vec::new();
     for (at, (past, steps, version, text)) in sides.iter().enumerate().take(most) {
-        let before = sides.get(at + 1).map(|(_, old, before, before_text)| {
-            let mut found = differences((before.files(), before_text), (version.files(), text));
-            found.extend(new_data(old, steps, text));
-            (old.clone(), found)
-        });
+        let before = match sides.get(at + 1) {
+            Some((_, old, before, before_text)) => {
+                let before = (before.files(), &before_text[..]);
+                let mut found = differences(before, (version.files(), text));
+                found.extend(new_data(old, steps, text));
+                Before::Run(old.clone(), found)
+            }
+            None => match ledger.pasts(Some(past.id), 1).map_err(problem)?.is_empty() {
+                true => Before::Nothing,
+                false => Before::Cleared,
+            },
+        };
         listed.push(Listed {
             past: past.clone(),
             steps: steps.clone(),
@@ -455,16 +484,36 @@ pub enum Missing {
     /// There is no result in the first, or in the second.
     Before,
     Now,
+    /// Both gave something else, and neither is kept any more.
+    Both,
     Failed(String),
 }
 
 /// What the steps of a project gave, by their names.
 pub type Results = BTreeMap<String, BTreeMap<String, SavedResult>>;
 
+/// What a project gave.
+#[derive(Clone, Copy)]
+pub struct Gave<'a> {
+    pub project: &'a Project,
+    pub results: &'a Results,
+    /// The steps that had a result at the time, each with its key. Not all of them are in
+    /// `results`, because old ones go.
+    pub keys: &'a BTreeMap<String, String>,
+}
+
+/// The keys for `Gave`, from what the ledger knows of a run.
+pub fn keys(steps: &[PastStep]) -> BTreeMap<String, String> {
+    let steps = steps.iter().filter(|step| step.how.has_result());
+    steps
+        .map(|step| (step.node.clone(), step.key.clone()))
+        .collect()
+}
+
 /// What two projects gave. Steps that gave the same are left out.
 pub fn compare(
-    before: (&Project, &Results),
-    now: (&Project, &Results),
+    before: Gave<'_>,
+    now: Gave<'_>,
     comparing: &Comparing<'_>,
 ) -> Result<Vec<Other>, Failure> {
     let steps = |project: &Project| {
@@ -472,7 +521,7 @@ pub fn compare(
         let nodes = nodes.filter(|node| !matches!(node.kind, Kind::Data(_)));
         nodes.map(|node| node.name.clone()).collect::<Vec<_>>()
     };
-    let (old, new) = (steps(before.0), steps(now.0));
+    let (old, new) = (steps(before.project), steps(now.project));
     let gone = old.iter().filter(|step| !new.contains(step));
     let all: Vec<&String> = new.iter().chain(gone).collect();
     let threads = together::threads().min(all.len());
@@ -486,16 +535,19 @@ pub fn compare(
             }])
         };
         let is_in = |steps: &[String]| steps.contains(step);
-        let (had, has) = match (before.1.get(*step), now.1.get(*step)) {
+        let (had, has) = match (before.results.get(*step), now.results.get(*step)) {
             _ if !is_in(&new) => return one(Missing::Gone),
             _ if !is_in(&old) => return one(Missing::New),
-            // It runs inside another one, or it never ran.
-            (None, None) => return Ok(Vec::new()),
+            // It runs inside another one, or it never ran, or both had the same.
+            (None, None) if before.keys.get(*step) == now.keys.get(*step) => {
+                return Ok(Vec::new());
+            }
+            (None, None) => return one(Missing::Both),
             (None, _) => return one(Missing::Before),
             (_, None) => return one(Missing::Now),
             (Some(had), Some(has)) => (had, has),
         };
-        let has_order = has_order(before.0, step) || has_order(now.0, step);
+        let has_order = has_order(before.project, step) || has_order(now.project, step);
         let names: BTreeSet<&String> = had.keys().chain(has.keys()).collect();
         let is_one = names.len() == 1;
         let mut others = Vec::new();

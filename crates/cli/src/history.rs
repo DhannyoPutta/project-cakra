@@ -3,6 +3,7 @@
 
 pub mod facts;
 
+use std::collections::BTreeMap;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -15,7 +16,7 @@ use cakrawala_engine::ledger::{Ledger, Past};
 use cakrawala_engine::limits::Limits;
 use cakrawala_engine::past::back::{Back, Present};
 use cakrawala_engine::past::room::{self, Room};
-use cakrawala_engine::past::{self, Missing, Other, Results};
+use cakrawala_engine::past::{self, Gave, Missing, Other, Results};
 use cakrawala_engine::project::{self, Project, command};
 use cakrawala_engine::proposal::compare::Comparing;
 use cakrawala_engine::recipe::Data;
@@ -28,7 +29,7 @@ use crate::board::state::Seen;
 use crate::preflight::coloured;
 use crate::proposal::{Sides, compared_in_words, lines, listed};
 use crate::show::{self, To, count, plain, seconds, size, when};
-use crate::{ask, diff, engine, progress, wallet};
+use crate::{ask, diff, engine, progress, use_logins, wallet};
 
 /// Like the other screens that say how results differ. `main` turns the colours off if nobody
 /// sees them.
@@ -179,7 +180,16 @@ pub fn in_use(project: &Project, data: &Data, store: &Store, ledger: &Ledger) ->
 
 /// The project as it is now. Nothing if it has mistakes.
 fn present(folder: &Path) -> Option<Project> {
-    project::load_without_data(folder).ok()
+    let mut project = project::load_without_data(folder).ok()?;
+    use_logins(&mut project);
+    Some(project)
+}
+
+/// Whether this is the newest run and it goes on. Nobody knows that about the one of an agent.
+fn goes_on(past: &Past, store: &Store, ledger: &Ledger) -> bool {
+    let is_open = past.took.is_none() && past.before.is_none();
+    let newest = || ledger.pasts(None, 1).ok()?.pop().map(|past| past.id);
+    is_open && newest() == Some(past.id) && store.is_running()
 }
 
 fn all(folder: &Path, before: Option<i64>) -> Result<String, String> {
@@ -201,6 +211,9 @@ fn all(folder: &Path, before: Option<i64>) -> Result<String, String> {
     let Some(last) = rows.last() else {
         return Ok(match before {
             Some(_) => "There are no runs before that one".to_owned(),
+            None if past::has_run(&ledger).map_err(unreadable)? => {
+                "The history was cleared, and nothing has run since".to_owned()
+            }
             None => "This project has not run yet".to_owned(),
         });
     };
@@ -218,7 +231,8 @@ fn all(folder: &Path, before: Option<i64>) -> Result<String, String> {
             let title: String = first.chain(letters).collect();
             text += &format!("\n{}\n", TO.bold(title));
         }
-        text += &line(row, widest, time);
+        let is_running = goes_on(&row.past, &store, &ledger);
+        text += &line(row, widest, time, is_running);
     }
     if has_more {
         let older = command(&format!("history --before {}", last.past.id), folder);
@@ -229,7 +243,7 @@ fn all(folder: &Path, before: Option<i64>) -> Result<String, String> {
     Ok(text.trim_start_matches('\n').to_owned())
 }
 
-fn line(row: &Row, widest: usize, time: &str) -> String {
+fn line(row: &Row, widest: usize, time: &str, is_running: bool) -> String {
     let star = match row.past.has_star {
         true => TO.yellow("★").to_string(),
         false => " ".to_owned(),
@@ -238,7 +252,10 @@ fn line(row: &Row, widest: usize, time: &str) -> String {
     let changes: Vec<String> = row.changes.iter().map(colour).collect();
     let bad = row.bad.iter().map(|bad| TO.red(bad).to_string());
     let mut end = Vec::new();
-    end.extend(cost(&row.past));
+    match is_running {
+        true => end.push(TO.blue("running").to_string()),
+        false => end.extend(cost(&row.past)),
+    }
     if row.is_now {
         end.push(TO.grey("as it is now").to_string());
     }
@@ -301,15 +318,32 @@ struct Side<'a> {
     /// Nothing if it has mistakes.
     project: Option<&'a Project>,
     results: Results,
+    /// See `Gave`.
+    keys: BTreeMap<String, String>,
+    /// Whether the user allowed to look at its results.
+    is_shown: bool,
 }
 
 impl<'a> Side<'a> {
-    fn new(old: &'a Old, store: &Store) -> Result<Self, String> {
+    /// `is_trusted` is whether the user said yes to the project as it is now. While that has
+    /// mistakes, an earlier yes to the same counts.
+    fn new(old: &'a Old, folder: &Path, store: &Store, is_trusted: bool) -> Result<Self, String> {
+        let is_allowed = |project| {
+            let approved = ask::of_copy(project, folder);
+            approved.is_ok_and(|approved| approved.is_some())
+        };
+        let is_shown = is_trusted || old.project().is_some_and(is_allowed);
+        let (results, keys) = match is_shown {
+            true => (old.results(store), past::keys(&old.steps)),
+            false => Default::default(),
+        };
         Ok(Self {
             name: format!("run {}", old.past.id),
             texts: old.texts(store)?,
             project: old.project(),
-            results: old.results(store),
+            results,
+            keys,
+            is_shown,
         })
     }
 
@@ -322,16 +356,31 @@ impl<'a> Side<'a> {
             texts: facts::texts_now(folder, seen.project.as_ref(), like),
             project: seen.project.as_ref(),
             results: results.collect(),
+            keys: BTreeMap::new(),
+            is_shown: seen.is_trusted,
         }
+    }
+
+    fn gave(&self) -> Option<Gave<'_>> {
+        Some(Gave {
+            project: self.project?,
+            results: &self.results,
+            keys: &self.keys,
+        })
     }
 }
 
 fn one(folder: &Path, run: i64, with: Option<i64>) -> Result<String, String> {
     let (store, ledger) = open(folder)?;
     let old = Old::open(folder, &store, &ledger, run)?;
-    if let Some(project) = &present(folder) {
+    let is_trusted = match &present(folder) {
         // Results are of the data, and the project can be from somebody else.
-        ask::approval_to_look(project)?;
+        Some(project) => ask::approval_to_look(project).map(|_| true)?,
+        None => false,
+    };
+    if goes_on(&old.past, &store, &ledger) {
+        let more = "It is still running, so only the steps that ended are here.";
+        return Ok(format!("{}\n{}", about(&old), TO.yellow(more)));
     }
     let engine = engine()?;
     let stop = AtomicBool::new(false);
@@ -343,11 +392,12 @@ fn one(folder: &Path, run: i64, with: Option<i64>) -> Result<String, String> {
     };
     // Nothing may be deleted while it is read.
     let _in_use = store.in_use().map_err(unreadable)?;
-    let mine = Side::new(&old, &store)?;
+    let side = |old| Side::new(old, folder, &store, is_trusted);
+    let mine = side(&old)?;
     let sides = match (&with_other, &seen) {
         // The older one first.
-        (Some(other), _) if other.past.id < run => [Side::new(other, &store)?, mine],
-        (Some(other), _) => [mine, Side::new(other, &store)?],
+        (Some(other), _) if other.past.id < run => [side(other)?, mine],
+        (Some(other), _) => [mine, side(other)?],
         (None, Some(seen)) => {
             let now = Side::now(folder, seen, &mine.texts);
             [mine, now]
@@ -408,24 +458,29 @@ fn between([before, now]: [Side<'_>; 2], comparing: &Comparing<'_>) -> Result<St
         before: &only[0],
         now: &only[1],
     };
-    let changed = facts::changed(before.texts, now.texts);
-    let others = match (before.project, now.project) {
-        (Some(one), Some(other)) => {
-            let found = past::compare((one, &before.results), (other, &now.results), comparing);
+    let is_shown = before.is_shown && now.is_shown;
+    let has_mistakes = now.project.is_none();
+    let others = match before.gave().zip(now.gave()).filter(|_| is_shown) {
+        Some((one, other)) => {
+            let found = past::compare(one, other, comparing);
             found.map_err(|failure| failure.message)?
         }
-        _ => Vec::new(),
+        None => Vec::new(),
     };
-    if changed.is_empty() && others.is_empty() {
+    let changed = facts::changed(before.texts, now.texts);
+    if changed.is_empty() && others.is_empty() && (is_shown || has_mistakes) {
         return Ok(format!("\n{names}: nothing is different\n"));
     }
     let mut text = format!("\n{}\n", TO.bold(&names));
     for file in &changed {
         text += &format!("\n{}", of_file(file, sides));
     }
-    if now.project.is_none() {
+    if has_mistakes {
         let mistakes = "The project has mistakes now, so its results are not compared";
         text += &format!("\n{}\n", TO.yellow(mistakes));
+    } else if !is_shown {
+        let not = "The results are not compared, because nobody has allowed this project yet";
+        text += &format!("\n{}\n", TO.yellow(not));
     }
     let name = |other: &Other| match &other.output {
         Some(output) => visible(&format!("{}.{output}", other.step)),
@@ -460,6 +515,7 @@ pub fn missing(why: &Missing, sides: Sides<'_>) -> String {
         Missing::New => sides.now.to_owned(),
         Missing::Before => format!("has a result {}", sides.now),
         Missing::Now => format!("has a result {}", sides.before),
+        Missing::Both => "there is no result of either any more".to_owned(),
         Missing::Failed(why) => format!("could not be compared: {}", plain(why)),
     }
 }

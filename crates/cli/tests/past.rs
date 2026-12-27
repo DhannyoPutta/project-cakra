@@ -9,7 +9,7 @@ use cakrawala_engine::ledger::{How, Ledger, Past, PastStep};
 use cakrawala_engine::limits::Limits;
 use cakrawala_engine::past::back::{Back, Present};
 use cakrawala_engine::past::room::{self, Room};
-use cakrawala_engine::past::{self, Difference, Listed, Missing, Results};
+use cakrawala_engine::past::{self, Before, Difference, Gave, Listed, Missing, Results};
 use cakrawala_engine::project::{self, Project};
 use cakrawala_engine::proposal::compare::{Compared, Comparing};
 
@@ -54,13 +54,17 @@ fn list(demo: &Demo) -> Vec<Listed> {
 fn changes(demo: &Demo) -> Vec<Option<Vec<Difference>>> {
     let listed = list(demo).into_iter();
     listed
-        .map(|run| run.before.map(|(_, changes)| changes))
+        .map(|run| match run.before {
+            Before::Run(_, changes) => Some(changes),
+            Before::Nothing | Before::Cleared => None,
+        })
         .collect()
 }
 
 struct Old {
     past: Past,
     steps: Vec<PastStep>,
+    keys: BTreeMap<String, String>,
     version: Version,
     opened: history::Opened,
 }
@@ -72,8 +76,10 @@ impl Old {
         let version = Version::read(&demo.store, &past.project).expect("read");
         let version = version.expect("a version");
         let opened = version.open(&demo.store, demo.folder.path());
+        let steps = ledger.past_steps(id).expect("steps");
         Self {
-            steps: ledger.past_steps(id).expect("steps"),
+            keys: past::keys(&steps),
+            steps,
             opened: opened.expect("a project"),
             past,
             version,
@@ -91,6 +97,14 @@ impl Old {
             Some((step.node.clone(), saved.results))
         });
         found.collect()
+    }
+
+    fn gave<'a>(&'a self, results: &'a Results) -> Gave<'a> {
+        Gave {
+            project: self.project(),
+            results,
+            keys: &self.keys,
+        }
     }
 
     fn back(&self, demo: &Demo, now: Present<'_>) -> Back {
@@ -235,8 +249,8 @@ fn two_runs_are_compared() {
     let (engine, limits) = (duck(), Limits::default());
     let comparing = Comparing::new(&demo.store, &engine, limits, &KEEP_GOING);
     let compare = |had: &Results, has: &Results| {
-        let (one, other) = ((one.project(), had), (other.project(), has));
-        past::compare(one, other, &comparing).expect("compared")
+        let (before, now) = (one.gave(had), other.gave(has));
+        past::compare(before, now, &comparing).expect("compared")
     };
     let found = compare(&had, &has);
     // The other step gave the same total in another type, or the same.
@@ -256,6 +270,19 @@ fn two_runs_are_compared() {
     };
     assert_eq!(why("x"), Some(Missing::Before));
     assert_eq!(why("total"), Some(Missing::Now));
+
+    // Both are gone. That is not the same as no difference.
+    had.remove("total");
+    let found = compare(&had, &has);
+    let gone = found
+        .iter()
+        .map(|other| (&other.step[..], other.found.clone().err()));
+    let mut gone: Vec<_> = gone.collect();
+    gone.sort_by_key(|(step, _)| *step);
+    assert_eq!(
+        gone,
+        [("total", Some(Missing::Both)), ("x", Some(Missing::Before))]
+    );
 }
 
 #[test]
@@ -822,6 +849,32 @@ fn nothing_in_the_history_can_change_the_terminal() {
     assert!(list.contains("\\u{1b}[2Jb"), "{list}");
 }
 
+/// The results of both runs are of data, and nobody said yes to showing them.
+#[test]
+fn a_project_with_mistakes_compares_no_results_before_the_yes() {
+    let step = common::script("echo 5", "echo 5");
+    let node = format!("[nodes.a]\nrun = [{}]\ngives = \"value\"\n", step.run);
+    let demo = Demo::new(&node, &[step.file]);
+    run(&demo);
+    let other = common::script("echo 6", "echo 6");
+    demo.write(other.file.0, other.file.1);
+    run(&demo);
+    let manifest = read(&demo, "cakrawala.toml");
+    demo.write("cakrawala.toml", &format!("{manifest}\nwhat"));
+    let shown = |home: Option<&Path>| {
+        let mut command = common::command(&demo, &["history", "1", "--with", "2"], false);
+        if let Some(home) = home {
+            command.env("CAKRAWALA_HOME", home);
+        }
+        String::from_utf8(command.output().expect("run").stdout).expect("text")
+    };
+    let own = shown(None);
+    assert!(own.contains("5 → 6"), "{own}");
+    let home = tempfile::tempdir().expect("folder");
+    let foreign = shown(Some(home.path()));
+    assert!(!foreign.contains("5 → 6"), "{foreign}");
+}
+
 /// What the ledger knows of the steps of a run that broke off is only in its other list.
 #[test]
 fn a_star_keeps_a_run_that_broke_off() {
@@ -852,4 +905,44 @@ fn what_an_earlier_run_gave_stays_while_a_step_can_use_it() {
     let ended = cakrawala(&demo, &["run", "--out", "x=x.csv"], "", true);
     assert_eq!(ended.code, Some(0), "{}", ended.errors);
     assert_eq!(there(&demo, 1), ["total", "x"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_cleared_history_does_not_say_that_nothing_ran() {
+    let demo = demo();
+    run(&demo);
+    let answers = [("Delete them? [y/N] ", "y\n")];
+    let (code, screen) = common::in_a_terminal(&demo, &["clear", "--history"], &answers);
+    assert_eq!(code, Some(0), "{screen}");
+    let shown = cakrawala(&demo, &["history"], "", true).output;
+    let words = "The history was cleared, and nothing has run since";
+    assert!(shown.contains(words), "{shown}");
+    demo.write("nodes/x.sql", "SELECT a + 1 AS a FROM start");
+    run(&demo);
+    let shown = cakrawala(&demo, &["history"], "", true).output;
+    let words = "The run before this one is not in the history any more";
+    assert!(shown.contains(words), "{shown}");
+    assert!(!shown.contains("First run"), "{shown}");
+    assert_eq!(past::count(&demo.store, &ledger(&demo)).expect("count"), 1);
+}
+
+#[test]
+fn a_run_that_goes_on_did_not_break_off() {
+    let demo = demo();
+    run(&demo);
+    let db = demo.folder.path().join(".cakrawala/ledger.db");
+    let db = rusqlite::Connection::open(db).expect("ledger");
+    db.execute_batch("UPDATE past SET seconds = NULL")
+        .expect("change");
+    let shown = |arguments: &[&str]| cakrawala(&demo, arguments, "", true).output;
+    let runs = demo.store.runs().expect("a lock");
+    let list = shown(&["history"]);
+    assert!(list.contains("running"), "{list}");
+    assert!(!list.contains("broke off"), "{list}");
+    let one = shown(&["history", "1"]);
+    assert!(one.contains("It is still running"), "{one}");
+    drop(runs);
+    let list = shown(&["history"]);
+    assert!(list.contains("broke off"), "{list}");
 }

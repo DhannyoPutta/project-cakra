@@ -1,7 +1,7 @@
 //! The earlier runs of a project for the page: the list, one of them as the project was then,
 //! two of them next to each other, and bringing one back.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -13,7 +13,7 @@ use cakrawala_engine::limits::Limits;
 use cakrawala_engine::lines::{self, Line};
 use cakrawala_engine::past::back::{Back, Present};
 use cakrawala_engine::past::room::{self, Room};
-use cakrawala_engine::past::{self, Missing, Other, Results};
+use cakrawala_engine::past::{self, Gave, Missing, Other, Results};
 use cakrawala_engine::project::{self, Kind, Project};
 use cakrawala_engine::proposal::compare::Comparing;
 use cakrawala_engine::recipe::is_remote;
@@ -50,6 +50,8 @@ pub struct Looked {
     past: Past,
     version: Version,
     pub seen: Arc<Seen>,
+    /// The steps that had a result, see `past::Gave`.
+    keys: BTreeMap<String, String>,
     folder: TempDir,
 }
 
@@ -109,6 +111,8 @@ pub fn list(session: &Session, before: Option<i64>) -> Result<Value, No> {
         most: PATIENCE,
     };
     let found = facts::list(seen.project.as_ref(), before, &ledger, reads).map_err(trouble)?;
+    let was_cleared =
+        before.is_none() && found.rows.is_empty() && past::has_run(&ledger).map_err(unreadable)?;
     let is_whole = found.rows.iter().all(|row| row.values.is_some());
     let rows = found.rows.iter().map(|row| {
         let mut run = about(&row.past);
@@ -124,7 +128,8 @@ pub fn list(session: &Session, before: Option<i64>) -> Result<Value, No> {
     Ok(json!({
         "runs": rows.collect::<Vec<_>>(),
         "has_more": found.has_more,
-        "count": ledger.count_pasts().map_err(unreadable)?,
+        "count": past::count(&store, &ledger).map_err(unreadable)?,
+        "was_cleared": was_cleared,
         "is_whole": is_whole,
         "room": room(&store, &ledger),
     }))
@@ -227,6 +232,10 @@ fn look(session: &Session, now: &Seen, id: i64) -> Result<Arc<Looked>, No> {
         version,
         opened,
     } = old;
+    let keys = match is_trusted {
+        true => past::keys(&steps),
+        false => BTreeMap::new(),
+    };
     let project = opened.project.map_err(|_| {
         trouble(format!(
             "the project had mistakes in run {id}, so there is nothing to show"
@@ -251,6 +260,7 @@ fn look(session: &Session, now: &Seen, id: i64) -> Result<Arc<Looked>, No> {
         past,
         version,
         seen: Arc::new(seen),
+        keys,
         folder: opened.folder,
     });
     let mut open = lock(&session.pasts);
@@ -339,6 +349,7 @@ pub fn state(session: &Session, id: i64) -> Result<Value, No> {
 struct Side {
     texts: Texts,
     seen: Arc<Seen>,
+    keys: BTreeMap<String, String>,
     is_past: bool,
 }
 
@@ -354,7 +365,16 @@ impl Side {
         Ok(Self {
             texts: texts.collect::<Result<_, No>>()?,
             seen: Arc::clone(&looked.seen),
+            keys: looked.keys.clone(),
             is_past: true,
+        })
+    }
+
+    fn gave<'a>(&'a self, results: &'a Results) -> Option<Gave<'a>> {
+        Some(Gave {
+            project: self.seen.project.as_ref()?,
+            results,
+            keys: &self.keys,
         })
     }
 
@@ -379,20 +399,17 @@ pub fn compare(session: &Session, one: i64, other: Option<i64>) -> Result<Value,
         None => Side {
             texts: facts::texts_now(&session.folder, now.project.as_ref(), &before.texts),
             seen: Arc::clone(&now),
+            keys: BTreeMap::new(),
             is_past: false,
         },
     };
     let _in_use = store.in_use();
     let sides = [before.results(session), after.results(session)];
-    let projects = before
-        .seen
-        .project
-        .as_ref()
-        .zip(after.seen.project.as_ref());
-    let others = projects.map(|(had, has)| {
+    let others = before.gave(&sides[0]).zip(after.gave(&sides[1]));
+    let others = others.map(|(had, has)| {
         let limits = Limits::default();
         let comparing = Comparing::new(&store, &session.engine, limits, &session.is_over);
-        past::compare((had, &sides[0]), (has, &sides[1]), &comparing)
+        past::compare(had, has, &comparing)
     });
     let others = others
         .transpose()
@@ -440,7 +457,7 @@ fn missing(why: &Missing) -> &'static str {
         Missing::Gone => "gone",
         Missing::New => "new",
         Missing::Before => "nothing_before",
-        Missing::Now => "nothing_now",
+        Missing::Now | Missing::Both => "nothing_now",
         Missing::Failed(_) => "failed",
     }
 }
@@ -449,8 +466,9 @@ fn why_missing(why: &Missing) -> String {
     match why {
         Missing::Gone => "This step is not there any more".to_owned(),
         Missing::New => "This step is new".to_owned(),
-        Missing::Before => "The first one has no result any more".to_owned(),
+        Missing::Before => "The first one has no result".to_owned(),
         Missing::Now => "The second one has no result".to_owned(),
+        Missing::Both => "Neither has a result any more".to_owned(),
         Missing::Failed(why) => format!("This could not be compared: {}", plain(why)),
     }
 }

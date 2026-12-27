@@ -12,7 +12,7 @@ use cakrawala_engine::approval::{visible, visible_line};
 use cakrawala_engine::duck::Duck;
 use cakrawala_engine::history::{self, LAYOUT, Opened, Version};
 use cakrawala_engine::ledger::{How, Ledger, Outcome, Past, PastStep};
-use cakrawala_engine::past::{self, Difference, Listed, Results};
+use cakrawala_engine::past::{self, Before, Difference, Listed, Results};
 use cakrawala_engine::project::Project;
 use cakrawala_engine::proposal::compare::Compared;
 use cakrawala_engine::recipe::Data;
@@ -112,8 +112,13 @@ fn changes(run: &Listed) -> Vec<Vec<Piece>> {
         let text = format!("What you had before you brought back run {back}");
         return vec![vec![Piece::plain(text)]];
     }
-    let Some((_, found)) = &run.before else {
-        return vec![vec![Piece::plain("First run")]];
+    let found = match &run.before {
+        Before::Run(_, found) => found,
+        Before::Nothing => return vec![vec![Piece::plain("First run")]],
+        Before::Cleared => {
+            let text = "The run before this one is not in the history any more";
+            return vec![vec![Piece::new(text, Is::Soft)]];
+        }
     };
     let mut changes: Vec<Vec<Piece>> = found.iter().take(MOST).map(in_words).collect();
     let more = found.len().saturating_sub(MOST);
@@ -234,7 +239,10 @@ fn values(run: &Listed, reads: Reads<'_>, until: Instant) -> Option<Vec<Moved>> 
     if !reads.is_trusted || run.past.before.is_some() {
         return Some(Vec::new());
     }
-    let before = run.before.as_ref().map(|(steps, _)| &steps[..]);
+    let before = match &run.before {
+        Before::Run(steps, _) => Some(&steps[..]),
+        Before::Nothing | Before::Cleared => None,
+    };
     let mut moved = Vec::new();
     let mut same = Vec::new();
     for step in &run.steps {

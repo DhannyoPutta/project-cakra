@@ -25,7 +25,8 @@ export function HistoryTab({ history, state }: Props) {
   if (!list) return null;
   if (pair) return <Compare pair={pair} list={list} history={history} version={String(state.looks)} />;
   if (list.runs.length === 0) {
-    return <p className="soft">Every run is listed here, with what changed since the one before. This project has not run yet.</p>;
+    const why = list.was_cleared ? "The history was cleared, and nothing has run since." : "This project has not run yet.";
+    return <p className="soft">Every run is listed here, with what changed since the one before. {why}</p>;
   }
   return <Runs list={list} history={history} isRunning={isRunning || state.is_running_elsewhere} />;
 }

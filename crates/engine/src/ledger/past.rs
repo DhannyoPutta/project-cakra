@@ -157,10 +157,23 @@ impl Ledger {
         found.collect()
     }
 
-    pub fn count_pasts(&self) -> rusqlite::Result<usize> {
-        let count = self.db()?;
-        let count = count.query_row("SELECT count(*) FROM past", [], |row| row.get::<_, i64>(0))?;
-        Ok(usize::try_from(count).unwrap_or(0))
+    /// How many runs there were of each version of the project.
+    pub(crate) fn count_pasts(&self) -> rusqlite::Result<Vec<(String, usize)>> {
+        let find = "SELECT project, count(*) FROM past GROUP BY project";
+        let mut find = self.db()?.prepare(find)?;
+        let found = find.query_map([], |row| {
+            let count: i64 = row.get(1)?;
+            Ok((row.get(0)?, usize::try_from(count).unwrap_or(0)))
+        })?;
+        found.collect()
+    }
+
+    /// Takes one out of the list again, because what it is about did not happen.
+    pub(crate) fn forget_past(&mut self, id: i64) -> rusqlite::Result<()> {
+        let change = self.change()?;
+        change.execute("DELETE FROM past_steps WHERE past = ?", [id])?;
+        change.execute("DELETE FROM past WHERE id = ?", [id])?;
+        change.commit()
     }
 
     pub fn past(&self, id: i64) -> rusqlite::Result<Option<Past>> {

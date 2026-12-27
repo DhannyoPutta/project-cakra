@@ -40,6 +40,8 @@ export type List = {
   has_more: boolean;
   /** How many there are in all. */
   count: number;
+  /** There were runs, and nobody can look at them any more. */
+  was_cleared: boolean;
   /** Whether there was time to read all values. */
   is_whole: boolean;
   room: Room;
