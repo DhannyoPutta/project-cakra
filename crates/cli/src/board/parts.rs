@@ -111,7 +111,7 @@ pub fn no_step(step: &str) -> No {
     No(StatusCode::NOT_FOUND, "no_step", message)
 }
 
-fn no_result(message: impl Into<String>) -> No {
+pub fn no_result(message: impl Into<String>) -> No {
     No(StatusCode::NOT_FOUND, "no_result", message.into())
 }
 
@@ -127,7 +127,7 @@ pub struct Scene<'a> {
 }
 
 impl Scene<'_> {
-    fn seen(&self) -> Option<Arc<Seen>> {
+    pub fn seen(&self) -> Option<Arc<Seen>> {
         self.past.cloned().or_else(|| self.session.seen())
     }
 

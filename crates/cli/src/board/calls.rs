@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use axum::body::{Body, Bytes};
-use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection, StringRejection};
+use axum::extract::rejection::{
+    BytesRejection, JsonRejection, PathRejection, QueryRejection, StringRejection,
+};
 use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, Query, State};
 use axum::handler::Handler;
 use axum::http::request::Parts;
@@ -19,6 +21,7 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router, middleware};
 use cakrawala_engine::command::Type;
+use cakrawala_engine::stories::LARGEST_PICTURE;
 use cakrawala_engine::views;
 use futures_util::stream::{self, Stream, StreamExt};
 use serde::Deserialize;
@@ -32,6 +35,7 @@ use super::past;
 use super::places::Place;
 use super::proposals;
 use super::session::{Began, Moment, NewCode, NewShape, Order, Session};
+use super::stories;
 use super::tabs::Tabs;
 use super::terminal::{Heard as Said, NewSize, Page as Listener, Place as Spot, Size};
 use super::tries::{self, Click};
@@ -155,6 +159,20 @@ pub fn all(tabs: Arc<Tabs>, door: Door) -> Router {
             "/steps/{step}/code",
             get(code).post(write_code.layer(DefaultBodyLimit::max(LONGEST_CODE))),
         )
+        .route(
+            "/steps/{step}/story",
+            get(story).post(write_story.layer(DefaultBodyLimit::max(LONGEST_CODE))),
+        )
+        .route(
+            "/steps/{step}/story/pictures",
+            post(add_picture.layer(DefaultBodyLimit::max(2 * LARGEST_PICTURE))),
+        )
+        .route("/stories/pictures/{name}", get(picture_of_story))
+        .route(
+            "/stories/cards",
+            post(cards.layer(DefaultBodyLimit::max(LONGEST_CODE))),
+        )
+        .route("/stories/card", post(card))
         .route("/steps/{step}/section", get(section))
         .route("/steps/{step}/log", get(log))
         .route("/steps/{step}/why", get(why));
@@ -826,6 +844,69 @@ async fn write_code(
 ) -> Answer {
     let new = body(given)?;
     here.work(move |session| session.write_code(&step, &new))
+        .await
+        .map(Json)
+}
+
+/// The text that explains a step.
+async fn story(
+    here: Here,
+    Path(OfStep { step }): Path<OfStep>,
+    given: Result<Query<Which>, QueryRejection>,
+) -> Answer {
+    let Which { past, .. } = query(given)?;
+    here.read(move |session| stories::read(session, &step, past))
+        .await
+        .map(Json)
+}
+
+async fn write_story(
+    here: Here,
+    Path(OfStep { step }): Path<OfStep>,
+    given: Result<Json<NewCode>, JsonRejection>,
+) -> Answer {
+    let new = body(given)?;
+    here.work(move |session| session.write_story(&step, &new))
+        .await
+        .map(Json)
+}
+
+/// Saves a picture that somebody pasted, and gives where it is.
+async fn add_picture(
+    here: Here,
+    Path(OfStep { step }): Path<OfStep>,
+    given: Result<Bytes, BytesRejection>,
+) -> Answer {
+    let bytes = given.map_err(|error| No(error.status(), "bad_question", error.body_text()))?;
+    here.work(move |session| stories::save_picture(session, &step, &bytes))
+        .await
+        .map(Json)
+}
+
+#[derive(Deserialize)]
+struct OfPicture {
+    name: String,
+}
+
+async fn picture_of_story(
+    here: Here,
+    Path(OfPicture { name }): Path<OfPicture>,
+) -> Result<Response, No> {
+    let find = move |session: &Session| stories::picture(session, &name);
+    send(here.read(find).await?).await
+}
+
+/// Reads the cards of a story, without the file, because it can be behind.
+async fn cards(here: Here, given: Result<Json<stories::Texts>, JsonRejection>) -> Answer {
+    let asked = body(given)?;
+    here.read(move |session| stories::cards(session, &asked))
+        .await
+        .map(Json)
+}
+
+async fn card(here: Here, given: Result<Json<stories::Card>, JsonRejection>) -> Answer {
+    let new = body(given)?;
+    here.read(move |session| stories::card(session, &new))
         .await
         .map(Json)
 }

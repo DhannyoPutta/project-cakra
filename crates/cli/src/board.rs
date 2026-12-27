@@ -19,6 +19,7 @@ mod proposals;
 mod question;
 mod session;
 pub mod state;
+mod stories;
 mod tabs;
 mod terminal;
 mod tries;

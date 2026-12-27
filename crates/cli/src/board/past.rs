@@ -2,6 +2,7 @@
 //! two of them next to each other, and bringing one back.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -18,6 +19,7 @@ use cakrawala_engine::project::{self, Kind, Project};
 use cakrawala_engine::proposal::compare::Comparing;
 use cakrawala_engine::recipe::is_remote;
 use cakrawala_engine::store::Store;
+use cakrawala_engine::stories;
 use cakrawala_engine::views;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -58,6 +60,13 @@ pub struct Looked {
     /// How often somebody had looked at the project by then. After another look, the run can
     /// have ended, a result can be gone, and the data can be another one.
     looks: u64,
+}
+
+impl Looked {
+    /// The folder with the project as it was.
+    pub fn project(&self) -> PathBuf {
+        self.folder.path().join("project")
+    }
 }
 
 /// Those that the page looked at last, the newest first.
@@ -331,7 +340,7 @@ pub fn state(session: &Session, id: i64) -> Result<Value, No> {
             }
         }
     }
-    let folder = looked.folder.path().join("project");
+    let folder = looked.project();
     let outputs = seen.project.as_ref().map(|project| &project.outputs);
     let places = places::read(&folder, seen.cards());
     for (field, value) in [
@@ -347,6 +356,7 @@ pub fn state(session: &Session, id: i64) -> Result<Value, No> {
         ("placed", 0.into()),
         ("proposals", proposals::none()),
         ("views", json!(views::all(&folder, outputs))),
+        ("stories", json!(stories::beginnings(&folder))),
         (
             "light",
             json!({ "is_on": false, "next": [], "trouble": null, "hint": null }),

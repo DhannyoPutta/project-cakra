@@ -15,6 +15,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use cakrawala_engine::project;
 use cakrawala_engine::store::Store;
+use cakrawala_engine::stories;
 use cakrawala_engine::views;
 
 use super::places;
@@ -49,7 +50,7 @@ pub type Signs = BTreeMap<PathBuf, Sign>;
 #[derive(Clone)]
 struct Look {
     files: Signs,
-    /// Of the cards, and the views.
+    /// Of the cards, the views and the stories.
     places: Signs,
     /// What agents propose. All of it is in the user's own folder.
     proposals: Signs,
@@ -59,7 +60,7 @@ struct Look {
 impl Look {
     fn new(session: &Session) -> Self {
         let mut places = Signs::new();
-        for folder in [places::FOLDER, views::FOLDER] {
+        for folder in [places::FOLDER, views::FOLDER, stories::FOLDER] {
             // A link there is never used, so nobody has to know what is behind it.
             ask_about(&mut places, session.folder.join(folder), session, false);
         }

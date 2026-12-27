@@ -25,6 +25,7 @@ use cakrawala_engine::run::Context;
 use cakrawala_engine::shown;
 use cakrawala_engine::status;
 use cakrawala_engine::store::{SavedResult, Store};
+use cakrawala_engine::stories::{self, Beginning};
 use cakrawala_engine::views::{self, View};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -66,7 +67,7 @@ pub struct Session {
     looking: Mutex<()>,
     /// The same for the proposals of agents.
     reading: Mutex<proposals::Known>,
-    /// The same for the places of the cards, and for the views.
+    /// The same for the places of the cards, for the views and for the stories.
     placing: Mutex<()>,
     /// The same for what the page changes in the project.
     editing: Mutex<()>,
@@ -120,6 +121,8 @@ struct Now {
     /// How often the page moved cards. It then knows which state has what it did.
     placed: u64,
     views: Vec<View>,
+    /// How the story of each step begins.
+    stories: BTreeMap<String, Beginning>,
     /// What agents propose, as the page gets it.
     proposals: Value,
     /// The results of the steps that ended since that look.
@@ -410,6 +413,7 @@ impl Session {
         state["places"] = json!(now.places.known);
         state["placed"] = now.placed.into();
         state["views"] = json!(now.views);
+        state["stories"] = json!(now.stories);
         state["proposals"] = match &now.proposals {
             // Nobody looked yet.
             Value::Null => proposals::none(),
@@ -551,9 +555,11 @@ impl Session {
         let placing = lock(&self.placing);
         let places = places::read(&self.folder, seen.cards());
         let views = self.views(&seen);
+        let stories = stories::beginnings(&self.folder);
         self.change(true, |now| {
             now.places = places;
             now.views = views;
+            now.stories = stories;
             if let Some(name) = seen.shape["name"].as_str() {
                 now.name = Some(name.to_owned());
             }
@@ -580,15 +586,17 @@ impl Session {
         self.seen().is_some_and(|seen| seen.is_trusted)
     }
 
-    /// Only where the cards are and what is in the views, which needs no look at anything else.
+    /// Only where the cards are and what is in the views and stories, which needs no look at anything else.
     pub fn read_places(&self) {
         if let Some(seen) = self.seen() {
             let _alone = lock(&self.placing);
             let places = places::read(&self.folder, seen.cards());
             let views = self.views(&seen);
+            let stories = stories::beginnings(&self.folder);
             self.change(true, |now| {
                 now.places = places;
                 now.views = views;
+                now.stories = stories;
             });
         }
     }
@@ -659,14 +667,28 @@ impl Session {
             before,
             other,
         } = new;
-        match edit::write_code(&self.folder, step, text, before, other.as_deref()) {
-            Ok(version) => Ok(json!({ "version": version, "now": null })),
-            Err(NotWritten::Changed(now)) => {
-                let now = json!({ "text": now.text, "version": now.version });
-                Ok(json!({ "version": null, "now": now }))
-            }
-            Err(NotWritten::Trouble(message)) => Err(conflict("trouble", plain(&message))),
-        }
+        answer_of(edit::write_code(
+            &self.folder,
+            step,
+            text,
+            before,
+            other.as_deref(),
+        ))
+    }
+
+    /// The same for the story of a step.
+    pub fn write_story(&self, step: &str, new: &NewCode) -> Result<Value, No> {
+        let NewCode {
+            text,
+            before,
+            other,
+        } = new;
+        let written = {
+            let _alone = lock(&self.placing);
+            stories::write(&self.folder, step, text, before, other.as_deref())
+        };
+        self.read_places();
+        answer_of(written)
     }
 
     /// Changes the project file, and where the card is. The follower sees that like a change in
@@ -690,8 +712,10 @@ impl Session {
                 places::write(&self.folder, &place)
             }
             Change::Rename { step, name } if step != name => {
-                if let Err(message) = views::rename(&self.folder, step, name) {
-                    eprintln!("{}", plain(&message));
+                for rename in [views::rename, stories::rename] {
+                    if let Err(message) = rename(&self.folder, step, name) {
+                        eprintln!("{}", plain(&message));
+                    }
                 }
                 let cards = cards(step);
                 places::rename(
@@ -1313,6 +1337,18 @@ impl Going {
             // Before that, it looks at the data and weighs.
             "has_started": !self.steps.is_empty(),
         })
+    }
+}
+
+/// What the page gets for a text that it wrote.
+fn answer_of(written: Result<String, NotWritten>) -> Result<Value, No> {
+    match written {
+        Ok(version) => Ok(json!({ "version": version, "now": null })),
+        Err(NotWritten::Changed(now)) => {
+            let now = json!({ "text": now.text, "version": now.version });
+            Ok(json!({ "version": null, "now": now }))
+        }
+        Err(NotWritten::Trouble(message)) => Err(conflict("trouble", plain(&message))),
     }
 }
 
