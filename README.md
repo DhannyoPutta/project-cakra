@@ -128,6 +128,8 @@ The Views tab is a page that explains your results, with charts, single values, 
 
 The History tab lists every run, with what you changed before it and how the results moved. Click one to see the whole board as it was then, compare it with the project now, or bring it back. Nothing runs for that. Old results may take 5 GB in each project, and then those go first that are quick to make again. A star keeps a run for good. In a terminal, `cakrawala history` does the same.
 
+If an agent proposes a change, a yellow line at the top says so. The Proposals tab shows what it would do to the weight, the results and your files. You tick the steps that you want and take them, or refuse. [More about agents](#work-with-an-ai-agent) is below.
+
 You can also keep using your own editor. After you save a file, the board shows the change automatically. Light SQL on files of your computer runs again right away, without a click. Python, programs, databases and all that is heavier wait for one. The switch "Run light SQL automatically" turns that off, and is remembered for each project.
 
 Cards can be moved. Where you put them is kept in `layout/` in the project, and "Tidy up" forgets it again.
@@ -147,13 +149,13 @@ cakrawala wallet --data 20GB --time 30min    # how much its steps may read, and 
 cakrawala wallet                             # what it did with that. --close ends it
 ```
 
-When the agent is done, it proposes its version:
+When the agent is done, it proposes its version. You find it on the board, or in a terminal:
 
 ```sh
 cakrawala proposal                           # all of them
 cakrawala proposal faster                    # one: the grade before and after, which results differ, the code
 ```
 
-There you take all of it, some of its steps or nothing. With `--refuse "the zones are missing"`, the proposal is gone for good, and the agent reads your reason. The versions of your files from before are kept in `.cakrawala/before/`.
+You take all of it, some of its steps or nothing. With `--refuse "the zones are missing"`, the proposal is gone for good, and the agent reads your reason. The versions of your files from before are kept in `.cakrawala/before/`.
 
 The agent sees up to 20 rows of a result at a time, and the company behind it receives them. With `cakrawala mcp --no-rows` it sees none. A step that reads a hidden file such as `.env` runs for an agent only as you approved it, and what it prints stays with you, but the agent can see the rows of its result and of the steps after it. If it wants to start a new program, or read a web address or file that you have not allowed, it has to wait for `cakrawala approve --branch NAME`. An agent that can also use a terminal can go around all of this, so take that away from it if you want the limits to hold.

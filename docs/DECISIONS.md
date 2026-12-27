@@ -694,9 +694,9 @@ Known limits: the list at the top of `crates/engine/src/sandbox/mod.rs`. Someone
 - **Results are compared on all rows, without their order.** Whole numbers and texts have to be exactly the same. Numbers with a fraction may differ by a trillionth of themselves, or a millionth for `FLOAT`, because sums get other last digits in every run, and the screen says when that happened. It also says when the rows have another order, if the step asks for one, gets it from a step before it, or is a program. A column that names each row is looked for, so that the screen can show examples of what differs. A step that differs on every run is not compared, and the screen says so.
 - **Texts are compared by lines**, and the screen shows the first ten that differ. The agent hears only how many. If the answer of a choice turns around, the screen names the steps that would run or would be skipped.
 - Nothing runs for a proposal. A result that is missing in the project or the branch is not compared, and one between two steps is only named. If a new step has no result, the screen says that nobody knows whether it works. The screen says how many were compared.
-- **Only a person at a terminal can take it.** With `some`, the user picks steps, and what those need comes along. A step that the user changed too cannot be taken, and the screen shows what still can. After a part was taken, only the results of the rest are shown. The screen warns if a step of the user would stop working, or uses a file that changes.
+- **Only a person can take it**, at a terminal or, since D45, on the board. With `some`, the user picks steps, and what those need comes along. A step that the user changed too cannot be taken, and the screen shows what still can. After a part was taken, only the results of the rest are shown. The screen warns if a step of the user would stop working, or uses a file that changes.
 - **Nothing of the user is lost.** Old versions of changed files are kept in `.cakrawala/before/NAME`, and no file is deleted. A step that the agent took out only loses its entry in the project file. Line ends, comments and the right of a file to start as a program stay as they should be, and a new right is shown. The last line on the screen is the command that brings the old version back, and a step that was put back is offered again. A file that the user saves while a proposal is taken stops that, and is kept. If taking is stopped halfway, the next look at the proposal and the next `run` say so, and taking it again finishes it.
-- **`cakrawala proposal NAME --refuse` deletes a proposal for good**, with a reason if the user gives one. The branch stays. The agent reads the reason, and cannot propose the same again, also not under another name. The newest 20 are remembered for each project. Refusing needs a terminal too. A plain no only closes the question.
+- **`cakrawala proposal NAME --refuse` deletes a proposal for good**, with a reason if the user gives one. The branch stays. The agent reads the reason, and cannot propose the same again, also not under another name. The newest 20 are remembered for each project. Refusing needs a person too. A plain no only closes the question.
 - Taking a proposal is no yes to its programs. `run` asks as always.
 
 Known limits:
@@ -738,7 +738,7 @@ Agreed with the owner before step 3 was built. The first screen was agreed from 
 - **Five parts, each useful alone:** look and run, edit, scratchpad, views, and proposals of agents.
 - **The files are the only truth.** The board reads and writes the same `cakrawala.toml`, `.sql` and `.py` files as any editor, and follows what changes outside. If both changed the same file, it shows both versions and never overwrites one silently. Of its own, it keeps only where the cards are.
 - **Light SQL runs by itself.** Grades change while you type. A light SQL step on local files runs without a click. Everything heavier waits for one, and so does every Python step, program and database. A switch turns this off.
-- **Nothing runs before the yes of D10**, not even light SQL. For your own project, that yes can be a click on the board. For the branch of an agent and for a wallet, it stays in the terminal. Known limit: an agent that controls your browser could click it, as one with a terminal can already type it.
+- **Nothing runs before the yes of D10**, not even light SQL. For your own project, that yes can be a click on the board. For the branch of an agent and for a wallet, it stays in the terminal. What an agent proposes can also be taken on the board (D45). Known limit: an agent that controls your browser could click it, as one with a terminal can already type it.
 - **`cakrawala board` opens the board in your browser.** It listens on this computer only, and each session has a secret key. There is no app with a browser of its own (D34).
 - **Closing the tab stops nothing.** A run goes on until it is done, or until `cakrawala board` ends.
 - **The screen:** the grade is at the top, the cards are in the middle, and the clicked card is below with its result, code, output and why it would run. The button at the top runs everything that is out of date, the one of a card runs that step and what it needs.
@@ -945,4 +945,18 @@ Agreed to by the owner from a drawing, as part 3.7. Settles what D37 left open. 
 - **Before the yes of D10, no result of it is shown**, because a project from somebody else can bring a history of its own. On the board, nothing at all is. Where a file may be written is checked again for each one.
 - **What an old version would do is asked again** if the user has not allowed it since.
 - **Known limits:** what a step printed is not kept. Runs from before this have less to show. If a project has mistakes already when the board opens it, its old versions can only be reached with `cakrawala history`. The list has the runs of this computer only. Touch and screen readers were not tried.
+- **Packages:** none.
+
+### D45. Proposals of agents on the board (27 December 2026)
+Agreed to by the owner from a drawing, as part 3.5. Changes D29 and D32, which let only a terminal answer a proposal.
+
+- **A yellow line at the top says that an agent proposes something**, and the steps that would change have a yellow frame. Both stay until there is an answer.
+- **A tab of its own shows what it would do**, with the facts of `cakrawala proposal`: the grade and work before and after, how each result differs, the changed lines, and what the project would newly do on this computer. The one sentence from the agent is in quotes, and the board says that nothing else is from the agent.
+- **Each step has a tick.** Without one, it stays as it is. What a picked step needs comes along, and the board says why.
+- **One click takes it.** The click only counts for exactly what was shown. If the agent or the user changed anything since, nothing is written, and the board shows it anew. A button does nothing for a moment after its content changed, so that a second click cannot answer what nobody has read.
+- **It is no yes to its programs.** Something that starts a program or reads a new file is named before it is taken, and asked about before it runs, as in D10.
+- **Old versions are kept as in D29**, and the board shows the line that brings them back.
+- **Refusing is for good**, with a reason if somebody gives one.
+- **Before the yes of D10, no proposal is shown**, and a board that was started by an agent answers none.
+- **Known limits:** an agent that controls your browser could click it (D32). If only some steps are picked, the results are still those of all steps, and the board says so. A view that an agent wrote in its branch does not come with a proposal yet. Of a picture that differs, the board says only that. Touch and screen readers were not tried.
 - **Packages:** none.
