@@ -61,8 +61,13 @@ for (const { name, start } of browsers) {
     const before = await boxOf(browser, ".area");
     const cards = await boxOf(browser, ".canvas");
     assert(Math.abs(cards.height * 2 - before.height * 3) < 6, "three parts to two");
+    // What the next picture shows. The page looks at the size before that, and so before this.
+    const card = `Math.round(document.querySelector("[data-card]").getBoundingClientRect().y)`;
+    await browser.js(`(new ResizeObserver(() => (window.drawn = ${card})).observe(document.querySelector(".canvas")), 1)`);
     await drag(browser, ".edge", (x, y) => [x, y - 90]);
     await until(browser, `Math.abs(${height} - ${before.height + 90}) < 2`);
+    await nap(200);
+    assert.equal(await browser.js("window.drawn"), await browser.js(card), "the cards are at their place at once");
     assert(Math.abs((await boxOf(browser, ".canvas")).height - (cards.height - 90)) < 2);
     await browser.js(`(document.querySelector(".edge").focus(), 1)`);
     await browser.key("ArrowDown");

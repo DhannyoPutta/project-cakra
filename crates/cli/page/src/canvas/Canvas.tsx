@@ -9,7 +9,7 @@
 
 import "./canvas.css";
 import {
-  useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
+  atOnce, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
   type Clicked, type CSSProperties, type Focused, type Pointed, type Pressed, type ReactNode,
 } from "../react.ts";
 import { CardFace } from "./CardFace.tsx";
@@ -247,7 +247,8 @@ export function Canvas({
     const measure = () => frame.current!.getBoundingClientRect();
     // If the board gets another place in the same moment, its size does not fit to that yet.
     settle(settled.current?.place ?? measure());
-    const watch = new ResizeObserver(() => settle(measure()));
+    // Or the next picture would still have the cards where they were.
+    const watch = new ResizeObserver(() => atOnce(() => settle(measure())));
     watch.observe(frame.current!);
     return () => watch.disconnect();
   }, [boxes]);
