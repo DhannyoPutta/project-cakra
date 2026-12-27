@@ -124,6 +124,8 @@ You can build and change a project here too. Pull a wire from the edge of a card
 
 To try something first, open the Scratchpad tab. Write a few lines of SQL or Python there and use any result by the name of its step. Light SQL answers while you type, Python runs when you click. Nothing in the project changes, and what you typed stays on your computer. If you want to keep it, "Make it a step" writes the file and connects it.
 
+The Views tab is a page that explains your results, with charts, single values, pictures, tables and text. "+ Card" adds one, and you see it while you choose. Nothing runs again when you change a view. Each one is a small file in `views/`, which you or an AI can also write by hand.
+
 You can also keep using your own editor. After you save a file, the board shows the change automatically. Light SQL on files of your computer runs again right away, without a click. Python, programs, databases and all that is heavier wait for one. The switch "Run light SQL automatically" turns that off, and is remembered for each project.
 
 Cards can be moved. Where you put them is kept in `layout/` in the project, and "Tidy up" forgets it again.

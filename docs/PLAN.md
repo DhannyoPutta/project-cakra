@@ -184,7 +184,7 @@ What it does and why is in D32. The look is in D14 and D15.
 | 3.1 (built) | Look and run: `cakrawala board`, with cards on a grid, wires, grades, progress and results. Changes made in another editor show at once | The café example runs from the board with the same results and grades as from the command line. A web page from elsewhere cannot reach it, and neither can a result that is a page |
 | 3.2 (built) | Edit: the code drawer, new cards, drawing wires. Built around the café example (D40) | A project made on the board only is the same as one written by hand. A file that changed in both places is never lost |
 | 3.3 (built) | Scratchpad, which reads any result and feeds nothing until it becomes a step (D42) | Trying something changes no step and no result |
-| 3.4 | Views in `views/`, with our own components (D19). Before it: OpenUI and json-render on the same screen, and the format agreed | Changing a view runs nothing |
+| 3.4 (built) | Views in `views/`, with our own components (D19, D43) | Changing a view runs nothing |
 | 3.5 | Proposals and views of agents on the board (D29) | A proposal can be compared and taken without the terminal |
 | 3.6 | Stories: a text for each step, for whoever wants to explain things, on a layer above the board (D36). A mockup first | Writing one runs nothing. A chart in it shows the newest result without anybody doing something |
 | 3.7 | History: past runs as they were, compared and brought back (D37). A mockup first | A run that took an hour is shown, compared and brought back after ten other tries, and nothing runs again |
@@ -205,7 +205,7 @@ Subboards as tools, ComfyUI, more cloud executors, 3D. Plan this once people are
 ### Later, without a step yet
 Skins and icon sets: people can change all colours, fonts, shapes and icons of the board (asked for by the owner on 23 December 2026). To make that possible, the board of step 3 takes all of these from one theme file, and nothing is written into the parts themselves. The first skin is dark, after a colour scheme the owner likes: page `#282828`, cards `#181818`, lines `#363636`, blue `#3987e5` for data and the selected step, orange `#d95926` only for the heaviest, and grey for the rest. What a skin may not remove is the meaning: the grade, the type of a connection point and whether a step failed always also show as text or shape.
 
-Freedom in how things look, and our own set of visual components (asked for by the owner on 23 December 2026, who named OpenUI as an example of a library that could help). The direction is decided in D19. What a project file says about a view is not, and has to be agreed before step 3 is built.
+Freedom in how things look, and our own set of visual components (asked for by the owner on 23 December 2026, who named OpenUI as an example of a library that could help). The direction is decided in D19, and what a file says about a view in D43.
 
 A switch for exact repeats: the project runs on one core, so even sums of floating-point numbers and ties come out the same each time. In a small test this took 1.6 to 4 times longer.
 

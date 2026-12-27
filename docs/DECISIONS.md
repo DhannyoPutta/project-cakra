@@ -902,3 +902,32 @@ Agreed to by the owner from a drawing, as part 3.3. Adds to D32 and D40.
 - **Python begins with nothing each time**, so there is no hidden state as in a notebook. A run of the project waits as long as Python runs here, because each of them can use all of the memory.
 - **Known limits:** Python here cannot import files of the project, and `global` is refused. Of a long text, only 32 kB are shown. There can be 50 tries. Not in `cakrawala` on the command line, and not for R and other programs.
 - **Packages:** none. The page grows by 4 kB, compressed.
+
+### D43. Views and their files (27 December 2026)
+Agreed to by the owner from a drawing, with the format of the file, as part 3.4. Settles what D19 and D32 left open.
+
+- **A view is a page of cards** that explains the results. It has a tab next to the scratchpad. A card shows, always in this order: a title, one large value with a note, a chart, a picture, a table and a text. All but one of them can be left out.
+- **Each view is one file in `views/`**, such as `views/week.toml`, which a person or an AI can write by hand as well as the board:
+
+  ```toml
+  title = "This week at the café"
+
+  [[card]]
+  title = "Next week"
+  value = "forecast.busiest"
+  note = "will be the busiest day"
+  across = "date"
+  draw = [
+    { line = "cups", from = "daily", name = "Sold" },
+    { line = "cups", from = "forecast.cups", name = "Forecast" },
+  ]
+  text = "Each coming day gets the average of the same weekday so far."
+  ```
+
+- **A chart is made of layers:** `line`, `bars`, `points` or `band`, which takes two columns, as in `band = ["low", "high"]`. `across` is the column from left to right. `colour` can be blue, orange, teal, purple or grey. Green, yellow and red are left out, because on the board they mean something. `picture` shows a result that is a picture, and `table` one that is a table, with `rows` rows.
+- **A view only names results.** It has no code and no addresses, all of its texts are shown as plain text, and no step ever runs because of it. If a result is missing or out of date, the card says so.
+- **A mistake says its line and stays on its card.** The other cards are shown.
+- **The board keeps what somebody wrote by hand**, with comments. It changes only the card that was changed, and never overwrites a file that is different by then. The views are a part of the history (D37), and a step that gets a new name gets it in the views too.
+- **Our own reader and our own charts.** OpenUI and json-render were tried on the same screen (`spikes/08-views`). Each would add 115 kB or more to the page, and the limit was 60. Ours adds 9 kB with the charts.
+- **A chart of many rows is made from fewer points.** Of a line, each part keeps its first, last, lowest and highest value. Of points, a sample is shown, and the card says so.
+- **Known limits:** 400 bars, 100 words from left to right, 10 layers in a chart, 100 cards in a view and 50 views. No chart from a table of more than 50 million rows, or from a CSV result above 256 MB. Cards cannot be moved with the pointer yet, only in the file. A page that a step made (D19) cannot be a card yet.
