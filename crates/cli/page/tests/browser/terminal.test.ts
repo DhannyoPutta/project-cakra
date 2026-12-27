@@ -137,7 +137,7 @@ for (const { name, start } of browsers) {
       await browser.key("F6");
       await until(browser, `document.activeElement === ${shown(tab("Terminal"))}`);
       await browser.key("ArrowLeft");
-      await until(browser, `${shown(tab("Why"))}.ariaSelected === "true"`);
+      await until(browser, `${shown(tab("Scratchpad"))}.ariaSelected === "true"`);
       await browser.key("ArrowRight");
       await until(browser, shown(".xterm"));
       assert.equal(await browser.js(`document.activeElement === ${shown(tab("Terminal"))}`), true);
