@@ -120,6 +120,27 @@ for (const { name, start } of browsers) {
     await until(browser, `document.querySelector(".one-run")`);
   });
 
+  test(`${name}: the question about a run does not come after somebody left it`, async () => {
+    await open();
+    await look(2);
+    await browser.js(`(() => {
+      const real = window.fetch;
+      window.fetch = async (...all) => {
+        const reply = await real(...all);
+        if (String(all[0]).includes("/back")) {
+          await new Promise((done) => setTimeout(done, 400));
+          setTimeout(() => (window.isAnswered = 1), 200);
+        }
+        return reply;
+      };
+      return 1;
+    })()`);
+    await press(LINE, "Bring it back");
+    await press(LINE, "Back to now");
+    await until(browser, "window.isAnswered");
+    assert.equal(await browser.js(`document.querySelector(".ask") === null`), true);
+  });
+
   test(`${name}: a star and the limit are kept`, async () => {
     await open();
     const isOn = `document.querySelector('${run(2)} .star').ariaPressed === "true"`;

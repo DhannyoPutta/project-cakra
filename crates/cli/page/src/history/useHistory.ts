@@ -22,7 +22,9 @@ export function useHistory(say: (said: string) => void, flush: () => Promise<str
   const [problem, setProblem] = useState<string | null>(null);
   const [then, setThen] = useState<Then | null>(null);
   const [pair, compare] = useState<Pair | null>(null);
-  const [asked, setAsked] = useState<Back | null>(null);
+  const [answered, setAsked] = useState<Back | null>(null);
+  // The answer can come after somebody left the run, or while another one is shown.
+  const asked = then && answered?.run.id === then.past.id ? answered : null;
   const [isSending, setSending] = useState(false);
   /** Only the last click counts, however long the answers take. */
   const looking = useRef<AbortController | null>(null);
