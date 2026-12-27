@@ -1,0 +1,29 @@
+[[part]]
+show = "title"
+text = "Next week at the café"
+
+[[part]]
+show = "value"
+from = "shopping"
+label = "litres of milk"
+
+[[part]]
+show = "value"
+from = "forecast.busiest"
+label = "is the busiest day"
+
+[[part]]
+show = "line"
+from = "daily"
+x = "date"
+y = "cups"
+colour = "blue"
+
+[[part]]
+show = "table"
+from = "daily"
+rows = 5
+
+[[part]]
+show = "words"
+text = "Weekends sell most."

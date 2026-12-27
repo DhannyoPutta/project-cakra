@@ -1,0 +1,65 @@
+{
+  "root": "all",
+  "elements": {
+    "all": {
+      "type": "Stack",
+      "props": {},
+      "children": [
+        "p0",
+        "p1",
+        "p2",
+        "p3",
+        "p4",
+        "p5"
+      ]
+    },
+    "p0": {
+      "type": "Title",
+      "props": {
+        "text": "Next week at the café"
+      },
+      "children": []
+    },
+    "p1": {
+      "type": "Value",
+      "props": {
+        "from": "shopping",
+        "label": "litres of milk"
+      },
+      "children": []
+    },
+    "p2": {
+      "type": "Value",
+      "props": {
+        "from": "forecast.busiest",
+        "label": "is the busiest day"
+      },
+      "children": []
+    },
+    "p3": {
+      "type": "Line",
+      "props": {
+        "from": "daily",
+        "x": "date",
+        "y": "cups",
+        "colour": "blue"
+      },
+      "children": []
+    },
+    "p4": {
+      "type": "Table",
+      "props": {
+        "from": "daily",
+        "rows": 5
+      },
+      "children": []
+    },
+    "p5": {
+      "type": "Words",
+      "props": {
+        "text": "Weekends sell most."
+      },
+      "children": []
+    }
+  }
+}

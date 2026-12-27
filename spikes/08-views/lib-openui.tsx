@@ -1,0 +1,10 @@
+import React from "react"; import { z } from "zod/v4";
+import { createLibrary, defineComponent, Renderer } from "@openuidev/react-lang"; import * as P from "./parts";
+const d = (name: string, props: any, component: any) => defineComponent({ name, description: name, props, component });
+const Title = d("Title", z.object({ text: z.string() }), ({ props }: any) => <P.Title {...props} />), Words = d("Words", z.object({ text: z.string() }), ({ props }: any) => <P.Words {...props} />);
+const Value = d("Value", z.object({ from: z.string(), label: z.string() }), ({ props }: any) => <P.Value {...props} />);
+const Line = d("Line", z.object({ from: z.string(), x: z.string(), y: z.string(), colour: z.enum(["blue","orange"]).optional() }), ({ props }: any) => <P.Line {...props} />);
+const Table = d("Table", z.object({ from: z.string(), rows: z.number().optional() }), ({ props }: any) => <P.Table {...props} />);
+const Stack = d("Stack", z.object({ children: z.array(z.union([Title, Words, Value, Line, Table].map((c: any) => c.ref) as any)) }), ({ props, renderNode }: any) => <div>{renderNode(props.children)}</div>);
+const library = createLibrary({ components: [Stack, Title, Words, Value, Line, Table], root: "Stack" } as any);
+export const View = ({ text, onErrors }: any) => <Renderer response={text} library={library} isStreaming={false} onError={onErrors} />;

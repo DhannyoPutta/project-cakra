@@ -1,0 +1,7 @@
+root = Stack([p0, p1, p2, p3, p4, p5])
+p0 = Title("Next week at the café")
+p1 = Value("shopping", "litres of milk")
+p2 = Value("forecast.busiest", "is the busiest day")
+p3 = Line("daily", "date", "cups", "blue")
+p4 = Table("daily", 5)
+p5 = Words("Weekends sell most.")
