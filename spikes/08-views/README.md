@@ -28,6 +28,6 @@ Run on 27 December 2026 in Chrome and Firefox on Linux: json-render 0.24.0, Open
 
 - With a result that does not exist, both libraries still show the other parts. The trial of our own reader showed nothing at all, so ours needs a fence around each part.
 - json-render also passes on a wrong property and only reports it.
-- When it is installed, OpenUI sends its maker which system it is installed on, unless that is turned off. Nothing is sent from the page. It was installed here without its scripts.
+- When it is installed, OpenUI sends its maker a report without a name, unless that is turned off (its own README says so). From the page nothing is sent. It was installed here without its scripts.
 - Not tested: how well an AI writes either format, Safari, and views that change while they are read.
 - The libraries were built from the files here with esbuild. `parts.tsx` has made-up numbers.
