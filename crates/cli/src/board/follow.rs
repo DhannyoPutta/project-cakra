@@ -198,10 +198,15 @@ pub fn records(session: &Session) -> Signs {
 
 /// Nobody hears of them before the yes.
 fn proposals(session: &Session) -> Signs {
-    let signs = session
-        .is_trusted()
-        .then(|| proposals::signs(&session.folder));
-    let signs = signs.into_iter().flatten().map(|path| {
+    match session.is_trusted() {
+        true => signs_of(proposals::signs(&session.folder)),
+        false => Signs::new(),
+    }
+}
+
+/// How these files are right now.
+pub fn signs_of(files: Vec<PathBuf>) -> Signs {
+    let signs = files.into_iter().map(|path| {
         let found = fs::symlink_metadata(&path).ok();
         (path, sign(found.as_ref()))
     });

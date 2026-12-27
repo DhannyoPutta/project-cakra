@@ -8,7 +8,7 @@ use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-use cakrawala_engine::approval::{Want, visible};
+use cakrawala_engine::approval::{Approved, Want, visible};
 use cakrawala_engine::branch::Branch;
 use cakrawala_engine::changes::name_of_file;
 use cakrawala_engine::ledger::Ledger;
@@ -25,7 +25,7 @@ use console::{Alignment, measure_text_width, pad_str, truncate_str};
 
 use crate::preflight::{before_a_run, grade_of};
 use crate::show::{To, count, number, plain, size, when};
-use crate::{approve, ask, diff, engine, own_program, progress, show, wallet};
+use crate::{approve, ask, diff, engine, own_program, progress, show, use_logins, wallet};
 
 const TO: To = To::Errors;
 
@@ -82,29 +82,56 @@ pub fn interrupted(folder: &Path) -> Vec<Interrupted> {
     all
 }
 
-/// The files that `half` left changed, and a line that says how to undo that. In it, `them`
-/// are the versions from before.
-fn left(folder: &Path, own: &Project, half: &Interrupted, them: &str) -> (String, String) {
-    let named = |files: &[&String]| {
-        let files: Vec<&str> = files.iter().map(|name| &name[..]).collect();
-        listed(&files)
-    };
+/// What `half` left changed, and how to undo that.
+pub struct Left {
+    /// Every file that is as in the proposal, for people.
+    pub files: Vec<String>,
+    /// Those of them to delete, because they were not there before.
+    pub new: Vec<String>,
+    /// Where the versions of the others are, and the command that brings them back.
+    pub before: Option<(PathBuf, Option<String>)>,
+}
+
+pub fn left(folder: &Path, own: &Project, half: &Interrupted) -> Left {
     let (new, old): (Vec<&String>, Vec<&String>) = half
         .changed
         .iter()
         .partition(|name| half.new.contains(name));
-    let delete = format!("delete {}", named(&new));
     let around = std::path::absolute(&own.folder).unwrap_or_default();
     let place = half.before.strip_prefix(around);
     let place = place.unwrap_or(&half.before);
     let copy = copy_back(folder, own, place, &old, false);
-    let copy = To::Output.yellow(copy);
-    let how = match (old.is_empty(), new.is_empty()) {
-        (true, _) => format!("To undo that, {delete}"),
-        (false, true) => format!("To get {them}: {copy}"),
-        (false, false) => format!("To get {them}, {delete} and run: {copy}"),
+    Left {
+        files: half.changed.clone(),
+        new: new.into_iter().cloned().collect(),
+        before: (!old.is_empty()).then(|| (place.to_owned(), copy)),
+    }
+}
+
+/// The files that are left, and a line that says how to undo that. In it, `them` are the
+/// versions from before.
+fn undo_left(left: &Left, them: &str) -> (String, String) {
+    let named = |files: &[String]| {
+        let files: Vec<&str> = files.iter().map(|name| &name[..]).collect();
+        listed(&files)
     };
-    (named(&half.changed.iter().collect::<Vec<_>>()), how)
+    let delete = format!("delete {}", named(&left.new));
+    let how = match (&left.before, left.new.is_empty()) {
+        (None, _) => format!("To undo that, {delete}"),
+        (Some((_, Some(copy))), true) => format!("To get {them}: {}", To::Output.yellow(copy)),
+        (Some((_, Some(copy))), false) => {
+            let copy = To::Output.yellow(copy);
+            format!("To get {them}, {delete} and run: {copy}")
+        }
+        (Some((place, None)), true) => {
+            format!("To get {them}, copy what is in {}", plain(&place.display()))
+        }
+        (Some((place, None)), false) => {
+            let place = plain(&place.display());
+            format!("To get {them}, {delete} and copy what is in {place}")
+        }
+    };
+    (named(&left.files), how)
 }
 
 fn say_half(half: &Interrupted) {
@@ -351,7 +378,7 @@ pub fn refuse(
                 1 => ("is still the one", "it back"),
                 _ => ("are still those", "them back"),
             };
-            let (files, how) = left(folder, own, half, them);
+            let (files, how) = undo_left(&left(folder, own, half), them);
             format!(" {files} {are} from {name}, because taking it did not get to its end.\n{how}")
         })
         .collect();
@@ -782,13 +809,16 @@ fn some(
     }
     let names = listed(&taken);
     let is_all = taken.len() == steps.len();
-    let (before, _) = proposal.prices();
-    let since = against.since();
-    let (now, mistakes) = match is_all {
-        true if since.by_user.is_empty() && since.partly.is_empty() => {
-            (proposal.prices().1.clone(), Vec::new())
+    // Both from the same moment, or the difference would not be that of the proposal.
+    let (before, now, mistakes) = match is_all && !against.since().is_any() {
+        true => {
+            let (before, now) = proposal.prices();
+            (before.clone(), now.clone(), Vec::new())
         }
-        _ => weigh(folder, own, &merged, &proposal.name)?,
+        false => {
+            let (now, mistakes) = weigh(folder, own, &merged, &proposal.name)?;
+            (weigh_own(folder, own)?, now, mistakes)
+        }
     };
     if let Some((step, mistake)) = mistakes.first() {
         return Err(format!(
@@ -797,7 +827,7 @@ fn some(
             indented(mistake)
         ));
     }
-    text += &prices(before, &now, &format!("with {names}"));
+    text += &prices(&before, &now, &format!("with {names}"));
     if !is_all {
         text += "\n  The results above are for all of it. This part was not compared.\n";
     }
@@ -821,7 +851,7 @@ pub struct Taken {
     /// How many of them were.
     pub old: usize,
     /// Where the versions from before are, and the command that brings them back.
-    pub before: Option<(PathBuf, String)>,
+    pub before: Option<(PathBuf, Option<String>)>,
     /// Whether the agent has proposed something else in the meantime.
     pub is_other: bool,
 }
@@ -880,7 +910,7 @@ fn take(
     // The command is the last thing in its line, so that all after the `:` can be copied.
     let delete = match new.is_empty() {
         true => String::new(),
-        false => format!(", delete {} and run", listed(&new)),
+        false => format!(", delete {} and", listed(&new)),
     };
     let kept = match &taken.before {
         Some((place, copy)) => {
@@ -888,18 +918,23 @@ fn take(
                 1 => ("version from before is", "it"),
                 _ => ("versions from before are", "them"),
             };
-            format!(
-                "\nYour {is} in {}/\nTo get {them} back{delete}: {}",
-                place.display(),
-                To::Output.yellow(copy)
-            )
+            let place = plain(&place.display());
+            let back = match copy {
+                Some(copy) => {
+                    let run = if new.is_empty() { "" } else { " run" };
+                    format!("{delete}{run}: {}", To::Output.yellow(copy))
+                }
+                None if new.is_empty() => ", copy what is in there".to_owned(),
+                None => format!("{delete} copy what is in there"),
+            };
+            format!("\nYour {is} in {place}/\nTo get {them} back{back}")
         }
         None if !new.is_empty() => format!("\nTo undo this, delete {}", listed(&new)),
         None => String::new(),
     };
     // What came before that is in another folder.
     let earlier = half.iter().map(|half| {
-        let (files, how) = left(folder, own, half, "that back too");
+        let (files, how) = undo_left(&left(folder, own, half), "that back too");
         format!("\n{files} changed already when taking it did not get to its end.\n{how}")
     });
     let earlier: String = earlier.collect();
@@ -915,14 +950,14 @@ fn take(
 
 /// The command that brings the versions from before back. `place` has them and nothing else,
 /// and is a path in the project like `files`. Without `with_rights`, what can be started as a
-/// program stays as it is.
+/// program stays as it is. Nothing if a shell could take it for something else.
 fn copy_back(
     folder: &Path,
     own: &Project,
     place: &Path,
     files: &[&String],
     with_rights: bool,
-) -> String {
+) -> Option<String> {
     let there = |file: &&String| own.folder.join(file);
     let is_read_only = |file: &&String| {
         let found = std::fs::metadata(there(file));
@@ -958,7 +993,7 @@ fn copy_back(
         })
     };
     let is_each = files.len() == 1 || !cfg!(windows) && files.iter().any(is_linked);
-    match cfg!(windows) {
+    let command = match cfg!(windows) {
         windows if is_each && files.iter().all(is_plain) => {
             let program = match windows {
                 true if is_forced => "xcopy /Y /R".to_owned(),
@@ -982,7 +1017,18 @@ fn copy_back(
             path(&place.join(".")),
             quoted(&folder.display().to_string())
         ),
-    }
+    };
+    let places = [folder, place].map(|place| place.display().to_string());
+    let can_be_typed = |place: &String| can_be_typed(place, cfg!(windows));
+    places.iter().all(can_be_typed).then_some(command)
+}
+
+/// Whether a shell takes this in quotes as it is, also when somebody pastes it.
+fn can_be_typed(text: &str, is_windows: bool) -> bool {
+    // PowerShell ends a text at each of these quotes, and it and the older one put something
+    // else in the place of the others.
+    let is_odd = |c: char| c.is_control() || is_windows && "$`%\"“”„".contains(c);
+    !text.chars().any(is_odd)
 }
 
 /// How heavy the project would be with some of the steps, and the steps that would not
@@ -993,32 +1039,50 @@ pub fn weigh(
     merged: &Merged,
     name: &str,
 ) -> Result<(Price, Vec<(String, String)>), String> {
-    let project = &merged.project;
-    let stop = AtomicBool::new(false);
-    let unusable = |error: std::io::Error| format!("could not use the saved results: {error}");
-    let engine = engine()?;
     // It knows most of the steps, and what the user said yes to. If the agent has none any
     // more, the project has to do.
     let branch = Branch::open(folder, name).ok();
     let place = branch.as_ref().map_or(folder, |branch| branch.folder());
     let news = ask::approvals()?
-        .news_of_branch(own, place, project)
+        .news_of_branch(own, place, &merged.project)
         .map_err(|error| format!("could not find out what is new: {error}"))?;
     let store = branch
         .as_ref()
         .map_or_else(|| Store::new(folder), Branch::store);
+    let approved = match news.is_empty() {
+        true => ask::approval_to_look(own).ok(),
+        false => None,
+    };
+    weigh_in(&merged.project, &store, approved)
+}
+
+/// The price of the project as it is now.
+pub fn weigh_own(folder: &Path, own: &Project) -> Result<Price, String> {
+    let approved = ask::approval_to_look(own).ok();
+    weigh_in(own, &Store::new(folder), approved).map(|(price, _)| price)
+}
+
+/// Without `approved`, nothing is asked that needs a yes.
+fn weigh_in(
+    project: &Project,
+    store: &Store,
+    approved: Option<Approved>,
+) -> Result<(Price, Vec<(String, String)>), String> {
+    let stop = AtomicBool::new(false);
+    let unusable = |error: std::io::Error| format!("could not use the saved results: {error}");
+    let engine = engine()?;
     let _in_use = store.in_use().map_err(unusable)?;
-    let found = match (news.is_empty(), ask::approval_to_look(own)) {
-        (true, Ok(approved)) => {
-            let mut ledger = Ledger::open(&store).map_err(unusable)?;
+    let found = match approved {
+        Some(approved) => {
+            let mut ledger = Ledger::open(store).map_err(unusable)?;
             if let Some(computer) = ask::computer() {
                 ledger = ledger.on(computer);
             }
-            let data = progress::look(project, &store, &engine, &approved, &stop, None);
-            before_a_run(project, &approved, &data, &store, &ledger, &engine, &stop)
+            let data = progress::look(project, store, &engine, &approved, &stop, None);
+            before_a_run(project, &approved, &data, store, &ledger, &engine, &stop)
                 .map_err(unusable)?
         }
-        _ => weighing::look(project, None, false, None, &engine, &stop),
+        None => weighing::look(project, None, false, None, &engine, &stop),
     };
     let broken = found.steps.iter().filter_map(|(step, work)| match work {
         Err(Unknown::Broken(why)) => Some(((*step).to_owned(), why.clone())),
@@ -1604,36 +1668,62 @@ fn rows_of(rows: u64) -> String {
     }
 }
 
-/// What the project would do on this computer that it does not do now, and whether there is a
-/// sandbox.
-pub fn news(own: &Project, merged: &Merged) -> Result<(Vec<Want>, bool), String> {
+/// What a project would do on this computer that it does not do now.
+pub struct News {
+    /// Cakrawala asks about these before anything of it happens.
+    pub wants: Vec<Want>,
+    /// Programs with other code that nobody is asked about, because the user knows the program.
+    pub other_code: Vec<String>,
+    pub has_sandbox: bool,
+}
+
+pub fn news(own: &Project, merged: &Merged) -> Result<News, String> {
     let unclear = |error: std::io::Error| format!("could not find out what is new: {error}");
     let has_sandbox = cakrawala_engine::guard::Guard::new(own_program()?).has_sandbox()?;
     let approvals = ask::approvals()?;
+    // Without them, nobody would hear that it asks another database.
+    let mut there = merged.project.clone();
+    use_logins(&mut there);
     let before = approvals.question(own, has_sandbox).map_err(unclear)?;
-    let now = approvals
-        .question(&merged.project, has_sandbox)
-        .map_err(unclear)?;
+    let now = approvals.question(&there, has_sandbox).map_err(unclear)?;
     let before = before.map(|question| question.wants).unwrap_or_default();
-    let mut news = now.map(|question| question.wants).unwrap_or_default();
-    news.retain(|want| !before.contains(want));
-    Ok((news, has_sandbox))
+    let mut wants = now.map(|question| question.wants).unwrap_or_default();
+    wants.retain(|want| !before.contains(want));
+    let mut other_code = merged.other_code(own);
+    other_code.retain(|step| !wants.iter().any(|want| want.node == *step));
+    Ok(News {
+        wants,
+        other_code,
+        has_sandbox,
+    })
 }
 
 fn allows(own: &Project, merged: &Merged) -> Result<String, String> {
-    let (news, has_sandbox) = news(own, merged)?;
-    if news.is_empty() {
-        return Ok(String::new());
+    let News {
+        wants,
+        other_code,
+        has_sandbox,
+    } = news(own, merged)?;
+    let mark = TO.yellow("!");
+    let mut text = String::new();
+    if !other_code.is_empty() {
+        let steps: Vec<&str> = other_code.iter().map(|step| &step[..]).collect();
+        let runs = if steps.len() == 1 { "runs" } else { "run" };
+        text += &format!(
+            "\n  {mark} The code of {} is different, and {runs} without another question.\n",
+            listed(&steps)
+        );
     }
-    let mut text = format!(
-        "\n  {} With this, your project would do this on your computer:\n",
-        TO.yellow("!")
-    );
-    text += &ask::wants(&news, has_sandbox, false);
-    if !has_sandbox {
+    if !wants.is_empty() {
+        text += &format!("\n  {mark} With this, your project would do this on your computer:\n");
+        text += &ask::wants(&wants, has_sandbox, false);
+    }
+    if !text.is_empty() && !has_sandbox {
         text += &ask::no_sandbox();
     }
-    text.push('\n');
+    if !wants.is_empty() || !text.is_empty() && !has_sandbox {
+        text.push('\n');
+    }
     Ok(text)
 }
 
@@ -1667,4 +1757,24 @@ fn width_of(rows: &[Vec<String>]) -> Vec<usize> {
         cells.map(|cell| measure_text_width(cell)).max()
     };
     (0..columns).map(|at| of_column(at).unwrap_or(0)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::can_be_typed;
+
+    #[test]
+    fn a_command_is_only_offered_if_every_shell_takes_it_as_it_is() {
+        for plain in ["/home/sari/my work", "C:\\Users\\Sari\\it's fine (2)"] {
+            assert!(
+                can_be_typed(plain, true) && can_be_typed(plain, false),
+                "{plain}"
+            );
+        }
+        for odd in ["C:\\$(calc)", "C:\\`calc`", "C:\\%TEMP%", "C:\\a” ; calc"] {
+            assert!(!can_be_typed(odd, true), "{odd}");
+            assert!(can_be_typed(odd, false), "{odd}");
+        }
+        assert!(!can_be_typed("/home/sari/a\nb", false));
+    }
 }

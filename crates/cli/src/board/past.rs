@@ -43,8 +43,9 @@ const MOST_OPEN: usize = 4;
 /// How many lines to show around a change.
 const AROUND: usize = 2;
 
-/// The most lines of all files that are shown together.
-pub const MOST_LINES: usize = 2000;
+/// The most lines of one file that are shown, and of all files together.
+const MOST_LINES: usize = 2000;
+pub const MOST_LINES_OF_ALL: usize = 10_000;
 
 /// An earlier run, as the page looks at it.
 pub struct Looked {
@@ -511,7 +512,7 @@ fn values(session: &Session, before: &Seen, sides: &[Results; 2]) -> Vec<Value> 
 
 /// The files with their changed lines and a few around them.
 fn in_lines(files: &[Changed]) -> Vec<Value> {
-    let mut left = MOST_LINES;
+    let mut left = MOST_LINES_OF_ALL;
     let files = files.iter().map(|file| {
         let only = match (&file.before, &file.now) {
             (Some(_), None) => Some("before"),
@@ -520,7 +521,7 @@ fn in_lines(files: &[Changed]) -> Vec<Value> {
         };
         let sides = [&file.before, &file.now].map(|text| facts::lines(text.as_deref()));
         let lines = match &sides {
-            [Some(before), Some(now)] => Some(changed_lines(before, now, &mut left)),
+            [Some(before), Some(now)] => Some(changed_lines(before, now, &mut left).0),
             _ => None,
         };
         json!({ "file": visible(&file.file), "only": only, "lines": lines })
@@ -528,21 +529,30 @@ fn in_lines(files: &[Changed]) -> Vec<Value> {
     files.collect()
 }
 
-/// `is` is `cut` where lines are left out.
-pub fn changed_lines(before: &[String], now: &[String], left: &mut usize) -> Vec<Value> {
+/// `is` is `cut` where lines are left out that are the same. If the file is too long, the last
+/// one is `more`, and also gives how many lines differ that nobody sees. `left` is how many
+/// can be shown of all files.
+pub fn changed_lines(before: &[String], now: &[String], left: &mut usize) -> (Vec<Value>, usize) {
     let lines = lines::compare(before, now);
     let is_change = |line: &Line<'_>| !matches!(line, Line::Same(_));
     let mut shown: Vec<Value> = Vec::new();
+    let mut room = MOST_LINES.min(*left);
+    *left -= room;
+    let mut unseen = 0;
     for (at, line) in lines.iter().enumerate() {
         let near = at.saturating_sub(AROUND)..lines.len().min(at + AROUND + 1);
         let is_near = lines[near].iter().any(is_change);
-        if !is_near || *left == 0 {
+        if room == 0 {
+            unseen += usize::from(is_change(line));
+            continue;
+        }
+        if !is_near {
             if shown.last().is_none_or(|last| last["is"] != "cut") {
                 shown.push(json!({ "is": "cut", "text": "" }));
             }
             continue;
         }
-        *left -= 1;
+        room -= 1;
         let (is, text) = match line {
             Line::Same(text) => ("same", text),
             Line::Gone(text) => ("gone", text),
@@ -550,7 +560,16 @@ pub fn changed_lines(before: &[String], now: &[String], left: &mut usize) -> Vec
         };
         shown.push(json!({ "is": is, "text": visible_line(text) }));
     }
-    shown
+    *left += room;
+    if unseen > 0 {
+        let are = if unseen == 1 { "is" } else { "are" };
+        let text = format!(
+            "{} {are} different",
+            crate::show::count(unseen, "more line")
+        );
+        shown.push(json!({ "is": "more", "text": text }));
+    }
+    (shown, unseen)
 }
 
 /// What bringing a run back would do. `id` says which question it is.

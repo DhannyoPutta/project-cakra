@@ -8,7 +8,7 @@ use std::collections::hash_map::RandomState;
 use std::fs::{self, File};
 use std::hash::{BuildHasher, Hasher};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use crate::approval::Approvals;
@@ -45,6 +45,11 @@ pub(crate) fn alone(place: &Path) -> io::Result<File> {
 pub(crate) fn code(project_folder: &Path) -> io::Result<Option<String>> {
     let code = Store::new(project_folder).read_small(CODE, 1024)?;
     Ok(code.filter(|code| !code.is_empty()))
+}
+
+/// The file with that code.
+pub(crate) fn file(project_folder: &Path) -> PathBuf {
+    Store::new(project_folder).root().join(CODE)
 }
 
 /// The code for a new decision about the project. If an earlier one still counts,

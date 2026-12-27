@@ -163,6 +163,58 @@ impl About {
     }
 }
 
+/// What a list says about a proposal. It has no copy of the files, so it can stay in memory.
+#[derive(Debug)]
+pub struct Outline {
+    pub name: String,
+    /// As in `Proposal::id`.
+    pub id: String,
+    pub made: SystemTime,
+    about: About,
+    /// Its nodes in run order. Nothing if it does not fit to the project any more.
+    nodes: Option<Vec<String>>,
+}
+
+impl Outline {
+    /// Whether this can be different later although nobody touched the proposal.
+    pub fn can_change(&self) -> bool {
+        self.nodes.is_none()
+    }
+}
+
+/// The steps that each of them would change in the project as it is now, as in
+/// `Against::steps`. Nothing where nobody can say it.
+pub fn open_steps(all: &[Outline], own: &Project) -> Result<Vec<Option<Vec<String>>>, String> {
+    let now = Side::read(own)?;
+    let own: Vec<&String> = own.nodes.iter().map(|node| &node.name).collect();
+    let all = all.iter().map(|outline| {
+        let nodes = outline.nodes.as_ref()?;
+        let base = outline.about.base_for(&now);
+        let nodes = nodes.iter().chain(own.iter().copied());
+        Some(open_in(&outline.about.there, &base, &now, nodes))
+    });
+    Ok(all.collect())
+}
+
+/// Those of `nodes` that would change, without those that are taken already.
+fn open_in<'a>(
+    there: &Side,
+    base: &Side,
+    now: &Side,
+    nodes: impl Iterator<Item = &'a String>,
+) -> Vec<String> {
+    let mut changed = there.changed(base);
+    let open = there.changed(now);
+    changed.retain(|name| open.contains(name));
+    let mut steps: Vec<String> = Vec::new();
+    for name in nodes {
+        if changed.contains(name) && !steps.contains(name) {
+            steps.push(name.clone());
+        }
+    }
+    steps
+}
+
 #[derive(Debug)]
 pub struct Proposal {
     pub name: String,
@@ -210,7 +262,7 @@ pub(crate) fn looks(project: &Project) -> BTreeMap<String, String> {
 }
 
 /// The files that change when an agent proposes something, or when a proposal is taken or
-/// refused.
+/// refused. Also the one that says which project this is, because the proposals belong to it.
 pub fn signs(home: &Path, project_folder: &Path) -> io::Result<Vec<PathBuf>> {
     let folders = if_exists(fs::read_dir(folder_of(home, project_folder)?))?;
     let folders = folders.into_iter().flatten().flatten();
@@ -221,6 +273,7 @@ pub fn signs(home: &Path, project_folder: &Path) -> io::Result<Vec<PathBuf>> {
         .map(|entry| entry.path().join(ABOUT));
     let mut signs: Vec<PathBuf> = abouts.collect();
     signs.extend(taking::notes(home, project_folder)?);
+    signs.push(binding::file(project_folder));
     Ok(signs)
 }
 
@@ -314,6 +367,21 @@ pub struct Since {
     pub partly: Vec<String>,
     /// Those with other data.
     pub data: Vec<String>,
+}
+
+impl Since {
+    pub fn is_any(&self) -> bool {
+        let Self {
+            taken,
+            taken_older,
+            by_user,
+            partly,
+            data,
+        } = self;
+        [taken, taken_older, by_user, partly, data]
+            .iter()
+            .any(|steps| !steps.is_empty())
+    }
 }
 
 /// Why some steps cannot be taken.
@@ -454,6 +522,20 @@ impl Proposal {
         blake3::hash(&all.unwrap_or_default()).to_string()
     }
 
+    pub fn outline(self) -> Outline {
+        let nodes = self.there.as_ref().ok().map(|there| {
+            let nodes = there.nodes.iter();
+            nodes.map(|node| node.name.clone()).collect()
+        });
+        Outline {
+            id: self.id(),
+            made: self.made(),
+            name: self.name,
+            about: self.about,
+            nodes,
+        }
+    }
+
     pub fn results(&self) -> &Results {
         &self.about.results
     }
@@ -550,19 +632,16 @@ pub struct Against<'a> {
 impl Against<'_> {
     /// The steps that would change, in run order, and then those that would go.
     pub fn steps(&self) -> Vec<String> {
-        let side = &self.about.there;
-        // Those that are taken already are as in the project.
-        let mut changed = side.changed(&self.base);
-        let open = side.changed(&self.now);
-        changed.retain(|name| open.contains(name));
         let nodes = self.there.nodes.iter().chain(&self.own.nodes);
-        let mut steps: Vec<String> = Vec::new();
-        for name in nodes.map(|node| &node.name) {
-            if changed.contains(name) && !steps.contains(name) {
-                steps.push(name.clone());
-            }
-        }
-        steps
+        let nodes = nodes.map(|node| &node.name);
+        open_in(&self.about.there, &self.base, &self.now, nodes)
+    }
+
+    /// Another one as soon as anything in the project is different, also what the proposal
+    /// does not touch.
+    pub fn own_id(&self) -> String {
+        let own = serde_json::to_vec(&(&self.now, looks(self.own)));
+        blake3::hash(&own.unwrap_or_default()).to_string()
     }
 
     /// Those of `steps` that a result of the proposal comes from, which can be the step
@@ -771,6 +850,34 @@ impl Merged {
     /// The steps that are taken.
     pub fn taken(&self) -> &BTreeSet<String> {
         &self.taken
+    }
+
+    /// The programs that would run other code than now, or that are new. `own` is the project
+    /// as it is now. A yes is about a program and what it reaches, and not about its code.
+    pub fn other_code(&self, own: &Project) -> Vec<String> {
+        let is_changed = |name: &str| {
+            // Whether it can be started is said for itself, and changes no code.
+            let mut edits = self.edits.iter().filter(|edit| !edit.has_same_bytes());
+            edits.any(|edit| Path::new(&edit.path).starts_with(name))
+        };
+        let nodes = self.project.nodes.iter().filter(|node| {
+            let Kind::Command(command) = &node.kind else {
+                return false;
+            };
+            let before = own.nodes.iter().find(|before| before.name == node.name);
+            let is_same = before.is_some_and(|before| match &before.kind {
+                Kind::Command(before) => {
+                    (&before.run, &before.python) == (&command.run, &command.python)
+                }
+                _ => false,
+            });
+            let names = side::names(&self.project.folder, node);
+            !is_same
+                || names
+                    .iter()
+                    .any(|name| is_changed(name.trim_end_matches('/')))
+        });
+        nodes.map(|node| node.name.clone()).collect()
     }
 
     /// Every file that would change, for people.

@@ -3,7 +3,7 @@
 use cakrawala_engine::proposal::compare::{Compared, Counts, Lines, Nearly, Table};
 use serde_json::{Value, json};
 
-use crate::proposal::only_spaces;
+use crate::proposal::{listed, only_spaces};
 use crate::show::count;
 
 /// `is` says what else there is: `table` has `columns` and `rows`, `lines` has `lines`, and
@@ -12,14 +12,14 @@ pub fn shape(compared: &Compared) -> Value {
     let one = |is: &str, words: &str| json!({ "is": is, "words": words, "notes": [] });
     match compared {
         Compared::Same(_) => one("same", "The same"),
-        Compared::Nearly(found) => one("nearly", nearly(found)),
+        Compared::Nearly(found) => one("nearly", &nearly(found)),
         Compared::Values(before, now) => values(before, now),
         Compared::Table(table) => self::table(table),
         Compared::Lines(lines) => self::lines(lines),
         Compared::Files { counts, unseen } => {
             let unseen = unseen
                 .iter()
-                .map(|unseen| format!("{} is different too", unseen.name));
+                .map(|unseen| format!("{} is different too", named(&unseen.name)));
             json!({
                 "is": "files",
                 "words": in_words(*counts, "file"),
@@ -35,14 +35,39 @@ pub fn values(before: &str, now: &str) -> Value {
     json!({ "is": "values", "words": "", "notes": [], "before": before, "now": now })
 }
 
-fn nearly(found: &Nearly) -> &'static str {
-    match found {
-        Nearly { order: true, .. } => "The same rows in another order",
-        Nearly {
-            last_digits: true, ..
-        } => "The same except for the last digits of some numbers",
-        _ => "The same, only written in another way",
+fn nearly(found: &Nearly) -> String {
+    let all = [
+        (
+            found.order,
+            "The same rows in another order",
+            "in another order",
+        ),
+        (
+            found.last_digits,
+            "The same except for the last digits of some numbers",
+            "with other last digits in some numbers",
+        ),
+        (
+            found.written,
+            "The same, only written in another way",
+            "written in another way",
+        ),
+    ];
+    let all: Vec<_> = all.iter().filter(|(is_so, ..)| *is_so).collect();
+    match all[..] {
+        [] => "The same".to_owned(),
+        [(_, alone, _)] => (*alone).to_owned(),
+        _ => {
+            let parts: Vec<&str> = all.iter().map(|(.., part)| *part).collect();
+            format!("The same, but {}", listed(&parts))
+        }
     }
+}
+
+/// A name in a sentence for the page, which sees by the `these` that it is one. One in the
+/// name would end it, so the page gets another character and puts it back.
+fn named(name: &str) -> String {
+    format!("`{}`", name.replace('`', "\u{e000}"))
 }
 
 /// Such as `8 of 9 rows are different, 2 are new`.
@@ -74,18 +99,26 @@ fn in_words(counts: Counts, thing: &str) -> String {
 
 fn table(table: &Table) -> Value {
     let mut notes = Vec::new();
-    let named = |names: &[String]| names.join(", ");
+    let all_named = |names: &[String]| {
+        let names: Vec<String> = names.iter().map(|name| named(name)).collect();
+        names.join(", ")
+    };
     if !table.columns_gone.is_empty() {
         notes.push(format!(
             "Columns that are gone: {}",
-            named(&table.columns_gone)
+            all_named(&table.columns_gone)
         ));
     }
     if !table.columns_new.is_empty() {
-        notes.push(format!("New columns: {}", named(&table.columns_new)));
+        notes.push(format!("New columns: {}", all_named(&table.columns_new)));
     }
     for (name, before, now) in &table.types {
-        notes.push(format!("{name} was {before} and is {now}"));
+        notes.push(format!("{} was {before} and is {now}", named(name)));
+    }
+    if table.may_be_close > 0 {
+        let rows = usize::try_from(table.may_be_close).unwrap_or(usize::MAX);
+        let rows = count(rows, "row");
+        notes.push(format!("Up to {rows} may differ only in the last digits"));
     }
     for (is_so, note) in [
         (table.is_moved, "The columns are in another order"),
@@ -108,7 +141,7 @@ fn table(table: &Table) -> Value {
         let others = table.others.iter();
         let others = others.map(|(name, rows)| {
             let rows = count(usize::try_from(*rows).unwrap_or(usize::MAX), "row");
-            format!("{name} in {rows}")
+            format!("{} in {rows}", named(name))
         });
         let mut others = others.collect::<Vec<_>>().join(", ");
         if table.more_others > 0 {
@@ -124,6 +157,8 @@ fn table(table: &Table) -> Value {
     json!({
         "is": "table",
         "words": in_words(table.rows, "row"),
+        // How many rows both have.
+        "all": [table.rows.before, table.rows.now],
         "notes": notes,
         "key": table.key,
         "columns": table.columns,

@@ -1,7 +1,9 @@
 //! A small client that starts `cakrawala mcp` as an agent program does, and speaks the
 //! protocol with it line by line.
 
+use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant, SystemTime};
@@ -287,4 +289,29 @@ pub fn is_free_soon(demo: &Demo) {
 pub fn leave(demo: &Demo, left: u64, time: Duration) {
     let used = wallet(demo).state().map_or(0, |state| state.data_used);
     fill(demo, used + left, time);
+}
+
+/// Where the note about taking `name` is, if the computer went off in the middle.
+pub fn note_of(demo: &Demo, name: &str) -> PathBuf {
+    let folder = demo.folder.path().canonicalize().expect("a folder");
+    let place = blake3::hash(folder.as_os_str().as_encoded_bytes()).to_string();
+    demo.home.path().join("taking").join(place).join(name)
+}
+
+/// What is left behind when the computer goes off while `name` is taken. Each file has its
+/// text before, unless it is new, and its text after. Returns where the note is.
+pub fn leave_a_note(demo: &Demo, name: &str, files: &[(&str, Option<&str>, &str)]) -> PathBuf {
+    let hash = |text: &str| json!({"hash": blake3::hash(text.as_bytes()).to_string()});
+    let mut known = serde_json::Map::new();
+    for (file, before, now) in files {
+        known.insert((*file).to_owned(), json!([[before.map(hash)], [hash(now)]]));
+        if let Some(before) = before {
+            demo.write(&format!(".cakrawala/before/{name}-2/{file}"), before);
+        }
+    }
+    let note = json!({"name": name, "before": format!("{name}-2"), "files": known});
+    let place = note_of(demo, name);
+    fs::create_dir_all(place.parent().expect("a folder")).expect("create");
+    fs::write(&place, note.to_string()).expect("write");
+    place
 }

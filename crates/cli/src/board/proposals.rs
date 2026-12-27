@@ -8,26 +8,29 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::http::StatusCode;
 use cakrawala_engine::approval::visible;
-use cakrawala_engine::changes::Change;
+use cakrawala_engine::changes::{Change, name_of_file};
 use cakrawala_engine::past::back::RUN;
 use cakrawala_engine::programs::Text;
 use cakrawala_engine::project::{self, Project};
 use cakrawala_engine::proposal::compare::Compared;
 use cakrawala_engine::proposal::refusal::LONGEST;
 use cakrawala_engine::proposal::{
-    self, Against, End, Interrupted, Merged, NotCompared, Price, Proposal, Refused, Since,
+    self, Against, End, Interrupted, Merged, NotCompared, Outline, Price, Proposal, Refused, Since,
+    open_steps,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::calls::No;
-use super::past::{MOST_LINES, changed_lines};
+use super::follow::{self, Signs};
+use super::past::{MOST_LINES_OF_ALL, changed_lines};
 use super::session::{Session, conflict};
 use super::state::{Seen, shows};
 use super::{compared, question};
 use crate::approve::{NO_LINE, NO_LONGER_STARTS, NOW_STARTS, ONLY_ENDS};
 use crate::proposal::{
-    because, cannot, find, free, halves, listed, news, not_compared, weigh, write,
+    News, because, cannot, find, free, halves, left, listed, news, not_compared, weigh, weigh_own,
+    write,
 };
 use crate::show::{plain, size};
 use crate::{ask, use_logins, wallet};
@@ -58,20 +61,32 @@ pub fn none() -> Value {
     json!({ "all": [], "halves": [], "trouble": null })
 }
 
+/// The proposals as they were read last. Reading one copies all of its files, and the project
+/// is looked at far more often than an agent proposes something.
+#[derive(Default)]
+pub struct Known(Option<(Of, Vec<Outline>)>);
+
+/// What the proposals were read for: their files, and the data that the project misses.
+type Of = (Signs, Vec<String>);
+
 /// Those that wait for an answer, the newest first, and what was taken only in part.
 /// `trouble` says why nobody knows.
-pub fn waiting(seen: &Seen, folder: &Path) -> Value {
+pub fn waiting(seen: &Seen, folder: &Path, known: &mut Known) -> Value {
     let found = match &seen.project {
         None => Err(has_mistakes()),
         Some(_) if !seen.is_trusted => Err(asks_first()),
-        Some(own) => all(own),
+        Some(own) => all(own, folder, known),
     };
     let (all, trouble) = match found {
         Ok(all) => (all, None),
         Err(No(_, _, why)) => (Vec::new(), Some(why)),
     };
-    // A project can have mistakes because of one, so these come in any case.
-    let halves = halves(folder).unwrap_or_default();
+    // A project can have mistakes because of one, so these also come then.
+    let is_asked = seen.project.is_some() && !seen.is_trusted;
+    let halves = match is_asked {
+        true => Vec::new(),
+        false => halves(folder).unwrap_or_default(),
+    };
     json!({
         "all": all,
         "halves": halves.iter().map(half).collect::<Vec<_>>(),
@@ -79,32 +94,46 @@ pub fn waiting(seen: &Seen, folder: &Path) -> Value {
     })
 }
 
-fn all(own: &Project) -> Result<Vec<Value>, No> {
-    let home = ask::home().map_err(trouble)?;
-    let (all, damaged) = Proposal::all(&home, own).map_err(unreadable)?;
-    let all = all.iter().filter_map(|proposal| {
-        let steps = match proposal.against(own) {
-            Ok(against) => against.steps(),
-            Err(_) => Vec::new(),
-        };
+fn all(own: &Project, folder: &Path, known: &mut Known) -> Result<Vec<Value>, No> {
+    let missing = own.missing_data().into_iter();
+    let of = (
+        follow::signs_of(signs(folder)),
+        missing.map(str::to_owned).collect(),
+    );
+    // Taken out, so that nothing stays if this ends early.
+    let before = known.0.take().filter(|(before, _)| *before == of);
+    let (outlines, damaged) = match before {
+        Some((_, outlines)) => (outlines, Vec::new()),
+        None => {
+            let home = ask::home().map_err(trouble)?;
+            let (all, damaged) = Proposal::all(&home, own).map_err(unreadable)?;
+            (all.into_iter().map(Proposal::outline).collect(), damaged)
+        }
+    };
+    let steps = open_steps(&outlines, own).map_err(trouble)?;
+    let all = outlines.iter().zip(&steps).filter_map(|(outline, steps)| {
         // One that is taken already is only waiting to be deleted.
-        let is_taken = steps.is_empty() && proposal.against(own).is_ok();
+        let is_taken = steps.as_ref().is_some_and(Vec::is_empty);
         (!is_taken).then(|| {
             json!({
-                "name": proposal.name,
-                "id": proposal.id(),
-                "at": at(proposal.made()),
-                "steps": steps,
+                "name": outline.name,
+                "id": outline.id,
+                "at": at(outline.made),
+                "steps": steps.as_deref().unwrap_or_default(),
                 "is_damaged": false,
             })
         })
     });
-    let damaged = damaged.iter().map(|name| {
+    let damaged_ones = damaged.iter().map(|name| {
         json!({
             "name": visible(name), "id": "", "at": null, "steps": [], "is_damaged": true,
         })
     });
-    Ok(all.chain(damaged).collect())
+    let all = all.chain(damaged_ones).collect();
+    if damaged.is_empty() && !outlines.iter().any(Outline::can_change) {
+        known.0 = Some((of, outlines));
+    }
+    Ok(all)
 }
 
 fn at(time: SystemTime) -> u64 {
@@ -173,63 +202,103 @@ pub fn show(session: &Session, name: &str, take: Option<&[String]>) -> Result<Va
         return Err(no_proposal(name));
     }
     let picked = Picked::new(&against, &steps, take);
-    let since = against.since();
+    let mut since = against.since();
     let is_all = picked.is_all(&steps);
-    let (price, mistakes) = match &picked.merged {
-        Some(merged) if !is_all || is_other(&since) => {
-            weigh(&session.folder, own, merged, name).map_err(trouble)?
+    // The prices from when it was made only say something about all of it, and about the
+    // project as it was then.
+    let (before, now, mistakes) = match &picked.merged {
+        Some(merged) if !is_all || since.is_any() => {
+            let (now, mistakes) = weigh(&session.folder, own, merged, name).map_err(trouble)?;
+            let before = weigh_own(&session.folder, own).map_err(trouble)?;
+            (before, now, mistakes)
         }
-        _ => (proposal.prices().1.clone(), Vec::new()),
+        _ => {
+            let (before, now) = proposal.prices();
+            (before.clone(), now.clone(), Vec::new())
+        }
     };
+    // Those of an interrupted one were not the user.
+    if halves_of(session, name).is_empty() {
+        since.by_user.append(&mut since.partly);
+    }
     // Some steps alone can be a project that does not work. All of them were tried by the
     // agent, and what the user changed since is said.
     let is_broken = !is_all && !mistakes.is_empty();
     if let Some(merged) = picked.merged.as_ref().filter(|_| !is_broken) {
-        shown["id"] = id(&proposal, merged).into();
+        shown["id"] = id(&proposal, merged, &against).into();
     }
     let mistakes = mistakes
         .iter()
         .map(|(step, why)| json!({ "step": step, "why": plain(why) }));
     shown["mistakes"] = mistakes.collect();
     shown["is_all"] = is_all.into();
-    shown["before"] = weight(proposal.prices().0);
-    shown["now"] = weight(&price);
-    shown["steps"] = picked.rows(&against, own, &steps, proposal.prices());
+    shown["before"] = weight(&before);
+    shown["now"] = weight(&now);
+    shown["steps"] = picked.rows(&against, own, &steps, (&before, &now));
     shown["reasons"] = json!(picked.reasons);
     shown["since"] = json!(sentences(&since));
     shown["results"] = results(&against, own);
     shown["between"] = json!(against.results().between);
     if let Some(merged) = &picked.merged {
-        let (news, has_sandbox) = news(own, merged).map_err(trouble)?;
-        shown["rights"] = match news.is_empty() {
+        let news = news(own, merged).map_err(trouble)?;
+        shown["rights"] = match news.wants.is_empty() {
             true => Value::Null,
-            false => question::rights(&news, has_sandbox),
+            false => question::rights(&news.wants, news.has_sandbox),
         };
+        shown["code"] = code(&news);
         shown["files"] = files(&merged.changes(), &proposal.place());
         shown["others"] = merged
             .others
             .iter()
-            .map(|(step, file)| json!({ "step": step, "file": plain(file) }))
+            .map(|(step, file)| json!({ "step": step, "file": name_of_file(&plain(file)) }))
             .collect();
         shown["stay"] = json!(merged.stay);
     }
     Ok(shown)
 }
 
-/// Whether what was worked out for the proposal is no longer true for the project.
-fn is_other(since: &Since) -> bool {
-    !since.by_user.is_empty() || !since.partly.is_empty()
+/// The programs with other code that nobody asks about again.
+fn code(news: &News) -> Value {
+    if news.other_code.is_empty() {
+        return Value::Null;
+    }
+    let notice = (!news.has_sandbox).then(|| ask::without_sandbox().map(|piece| piece.text));
+    json!({ "steps": news.other_code, "notice": notice.map(|pieces| pieces.concat()) })
 }
 
-/// Another one as soon as anything is different of what the user saw.
-fn id(proposal: &Proposal, merged: &Merged) -> String {
+/// Another one as soon as anything is different of what the user saw. A change in another step
+/// can break it, or make the result a different one.
+fn id(proposal: &Proposal, merged: &Merged, against: &Against<'_>) -> String {
     let taken: Vec<&String> = merged.taken().iter().collect();
-    let all = json!([proposal.id(), merged.id(), taken]).to_string();
+    let all = json!([proposal.id(), merged.id(), taken, against.own_id()]).to_string();
     blake3::hash(all.as_bytes()).to_string()
+}
+
+fn halves_of(session: &Session, name: &str) -> Vec<Interrupted> {
+    let mut halves = halves(&session.folder).unwrap_or_default();
+    halves.retain(|half| half.name == name);
+    halves
+}
+
+/// What was changed already when taking it did not get to its end. The versions from before
+/// are then in another place than those of today.
+fn earlier(session: &Session, own: &Project, halves: &[Interrupted]) -> Value {
+    let halves = halves.iter().map(|half| {
+        let left = left(&session.folder, own, half);
+        let (place, command) = left.before.unzip();
+        json!({
+            "files": left.files,
+            "new": left.new,
+            "place": place.map(|place| plain(&place.display())),
+            "command": command.flatten(),
+        })
+    });
+    halves.collect()
 }
 
 /// The steps that somebody picked.
 struct Picked {
+    wanted: Vec<String>,
     /// Nothing if they cannot be taken together, or if there are none.
     merged: Option<Merged>,
     /// Each step that comes along, behind the one that needs it.
@@ -266,6 +335,7 @@ impl Picked {
         };
         let (merged, along) = found.unzip();
         Self {
+            wanted,
             merged,
             along: along.unwrap_or_default(),
             free,
@@ -303,11 +373,16 @@ impl Picked {
             };
             let needed = self.along.iter().filter(|(_, needed)| needed == step);
             let needed: BTreeSet<&String> = needed.map(|(by, _)| by).collect();
+            // Also those that do not fit together, or nobody would know what to change.
+            let is_picked = match &self.merged {
+                Some(merged) => merged.taken().contains(step),
+                None => self.wanted.contains(step),
+            };
             let columns = results.columns.iter().find(|other| other.step == *step);
             json!({
                 "name": step,
                 "is": is,
-                "is_picked": self.merged.as_ref().is_some_and(|merged| merged.taken().contains(step)),
+                "is_picked": is_picked,
                 "is_free": is_free,
                 "why_not": why_not.as_ref().map(because),
                 "needed_by": needed,
@@ -401,17 +476,14 @@ fn sentences(since: &Since) -> Vec<Value> {
         }
     };
     add(&since.taken, false, |steps| {
-        format!(
-            "You took {steps} already. The weight and the results are compared with how it was before that."
-        )
+        format!("You took {steps} already. The results are compared with how it was before that.")
     });
     add(&since.taken_older, false, |steps| {
         format!(
-            "You took an earlier version of {steps}. The weight and the results are compared with how it was before that."
+            "You took an earlier version of {steps}. The results are compared with how it was before that."
         )
     });
-    let by_user: Vec<String> = since.by_user.iter().chain(&since.partly).cloned().collect();
-    add(&by_user, true, |steps| {
+    add(&since.by_user, true, |steps| {
         format!("You changed {steps} since. The results are compared with how it was before that.")
     });
     add(&since.data, true, |steps| {
@@ -423,7 +495,7 @@ fn sentences(since: &Since) -> Vec<Value> {
 /// The files with their changed lines. `place` has them, for whoever wants to read one that
 /// cannot be shown.
 fn files(changes: &[Change], place: &Path) -> Value {
-    let mut left = MOST_LINES;
+    let mut left = MOST_LINES_OF_ALL;
     let files = changes.iter().map(|change| {
         let Change {
             name, before, now, ..
@@ -453,11 +525,17 @@ fn files(changes: &[Change], place: &Path) -> Value {
                 });
                 None
             }
-            (Some(before), Some(now)) => Some(changed_lines(&before, &now, &mut left)),
-            (None, Some(now)) => {
-                notes
-                    .push("The one before cannot be shown. This is all of the new one.".to_owned());
-                Some(changed_lines(&[], &now, &mut left))
+            (before, Some(now)) => {
+                if before.is_none() {
+                    let note = "The one before cannot be shown. This is all of the new one.";
+                    notes.push(note.to_owned());
+                }
+                let before = before.unwrap_or_default();
+                let (lines, unseen) = changed_lines(&before, &now, &mut left);
+                if unseen > 0 {
+                    notes.push(look("has more changes than fit here"));
+                }
+                Some(lines)
             }
             (_, None) => {
                 notes.push(match now {
@@ -521,28 +599,33 @@ pub fn take(session: &Session, name: &str, wanted: &Wanted) -> Result<Value, No>
         let own = present(session)?;
         let proposal = find(&own, name).map_err(trouble)?;
         let proposal = proposal.ok_or_else(|| no_proposal(name))?;
-        let (merged, is_all, is_other) = {
+        let (merged, is_all, id) = {
             let against = proposal.against(&own).map_err(|_| has_changed())?;
             let steps = against.steps();
             let (merged, _) = against.with(&wanted.steps).map_err(|_| has_changed())?;
             let is_all = steps.iter().all(|step| merged.taken().contains(step));
-            (merged, is_all, is_other(&against.since()))
+            let id = id(&proposal, &merged, &against);
+            (merged, is_all, id)
         };
-        if merged.taken().is_empty() || id(&proposal, &merged) != wanted.id {
+        if merged.taken().is_empty() || id != wanted.id {
             return Err(has_changed());
         }
-        if !is_all || is_other {
+        if !is_all {
             let (_, mistakes) = weigh(&session.folder, &own, &merged, name).map_err(trouble)?;
-            if let Some((step, why)) = mistakes.first().filter(|_| !is_all) {
+            if let Some((step, why)) = mistakes.first() {
                 let message = format!("{step} would not work with only these steps: {why}");
                 return Err(trouble(message));
             }
         }
-        write(&session.folder, &own, proposal, &merged, is_all).map_err(trouble)
+        // Before the note about it is gone.
+        let halves = halves_of(session, name);
+        let earlier = earlier(session, &own, &halves);
+        let taken = write(&session.folder, &own, proposal, &merged, is_all).map_err(trouble)?;
+        Ok((taken, earlier))
     });
     // Also after a refusal, because the page then has an old one.
     session.look();
-    let taken = taken?;
+    let (taken, earlier) = taken?;
     let before = taken.before.map(|(place, copy)| {
         json!({ "place": plain(&place.display()), "command": copy, "files": taken.old })
     });
@@ -550,6 +633,7 @@ pub fn take(session: &Session, name: &str, wanted: &Wanted) -> Result<Value, No>
         "files": taken.files,
         "new": taken.new,
         "before": before,
+        "earlier": earlier,
         "is_other": taken.is_other,
     }))
 }
@@ -568,6 +652,7 @@ pub fn refuse(session: &Session, name: &str, unwanted: &Unwanted) -> Result<Valu
     let own = present(session)?;
     let proposal = find(&own, name).map_err(trouble)?;
     let proposal = proposal.ok_or_else(|| no_proposal(name))?;
+    let earlier = earlier(session, &own, &halves_of(session, name));
     let is_same = proposal.id() == unwanted.id;
     let is_done = is_same
         && proposal
@@ -575,7 +660,7 @@ pub fn refuse(session: &Session, name: &str, unwanted: &Unwanted) -> Result<Valu
             .map_err(|error| trouble(format!("could not delete the proposal: {error}")))?;
     session.read_proposals();
     match is_done {
-        true => Ok(json!({})),
+        true => Ok(json!({ "earlier": earlier })),
         false => {
             let message = "Your agent has just proposed something else under this name, so nothing was refused.";
             Err(conflict("changed", message))

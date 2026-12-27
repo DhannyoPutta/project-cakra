@@ -37,7 +37,7 @@ const REMOTE_SCHEMES: &[&str] = &["http", "https", "s3"];
 pub(crate) type Outputs = BTreeMap<String, BTreeMap<String, Type>>;
 
 /// A project with no known problems.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Project {
     /// Where its steps are, and where they run.
     pub folder: PathBuf,

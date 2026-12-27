@@ -6,8 +6,13 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
 
+use cakrawala_engine::approval::Approvals;
+use cakrawala_engine::branch::Branch;
+use cakrawala_engine::database::logins::Logins;
+use cakrawala_engine::database::{self, Brand, Login, Password};
+use cakrawala_engine::project;
 use cakrawala_engine::wallet::{Limits, Wallet};
-use common::agent::{Client, NEWEST, taxi};
+use common::agent::{Client, NEWEST, leave_a_note, taxi};
 use common::board::{Board, step};
 use common::{Demo, cakrawala, read};
 use serde_json::{Value, json};
@@ -320,6 +325,279 @@ fn a_board_that_an_agent_started_answers_nothing() {
     assert_eq!(file(&demo, "nodes/by_zone.sql"), BY_ZONE);
 }
 
+/// What the user does in the meantime is no work of the proposal.
+#[test]
+fn the_weight_is_about_the_proposal_only() {
+    let demo = demo();
+    let _client = propose(&demo, &[("nodes/by_zone.sql", OTHER_ZONE)]);
+    let board = Board::start(&demo, true);
+    waits(&board);
+    let first = get(&board, "");
+    let more =
+        format!("{PROJECT}\n[nodes.pairs]\ncode = \"nodes/pairs.sql\"\ninputs = [\"trips\"]\n");
+    demo.write(
+        "nodes/pairs.sql",
+        "SELECT a.fare\nFROM trips a CROSS JOIN trips b CROSS JOIN trips c\n",
+    );
+    demo.write("cakrawala.toml", &more);
+    board.until("the new step", |state| {
+        state["steps"].to_string().contains("pairs")
+    });
+    let shown = get(&board, "");
+    assert!(shown["since"].to_string().contains("You changed pairs"));
+    assert_ne!(shown["now"]["work"], first["now"]["work"], "{shown:#}");
+    assert_eq!(shown["before"], shown["now"], "{shown:#}");
+}
+
+/// Another step can break because of it, and nobody has said that yet.
+#[test]
+fn a_change_anywhere_in_the_project_needs_another_look() {
+    let demo = demo();
+    let _client = propose(&demo, &[("nodes/by_zone.sql", OTHER_ZONE)]);
+    let board = Board::start(&demo, true);
+    waits(&board);
+    let shown = get(&board, "");
+    let wanted = json!({ "steps": ["by_zone"], "id": shown["id"] });
+    demo.write("nodes/dearest.sql", OTHER_DEAREST);
+    assert_eq!(post(&board, "take", &wanted).1["error"], "changed");
+    assert_eq!(file(&demo, "nodes/by_zone.sql"), BY_ZONE);
+    board.until("the change", |state| {
+        step(state, "dearest")["standing"]["is"] == "would_run"
+    });
+    let shown = get(&board, "");
+    let wanted = json!({ "steps": ["by_zone"], "id": shown["id"] });
+    assert_eq!(post(&board, "take", &wanted).0, 200);
+}
+
+/// Otherwise the ticks are gone, and a click takes one away that nobody sees.
+#[test]
+fn steps_that_do_not_fit_together_stay_ticked() {
+    let demo = demo();
+    let more = PROJECT
+        .replace(
+            "[nodes.by_zone]\ncode = \"nodes/by_zone.sql\"\ninputs = [\"long_trips\"]\n",
+            "[nodes.by_zone]\ncode = \"nodes/by_zone.sql\"\ninputs = [\"long_trips\"]\ngives = \"choice\"\n",
+        )
+        .replace(
+            "[nodes.dearest]\n",
+            "[nodes.dearest]\nafter = [\"by_zone.yes\"]\n",
+        );
+    let _client = propose(
+        &demo,
+        &[
+            (
+                "nodes/by_zone.sql",
+                "SELECT count(*) > 1 AS yes\nFROM long_trips\n",
+            ),
+            ("cakrawala.toml", &more),
+        ],
+    );
+    let board = Board::start(&demo, true);
+    waits(&board);
+    let shown = get(&board, "?take=dearest");
+    assert_eq!(shown["id"], Value::Null, "{shown:#}");
+    assert_eq!(row(&shown, "dearest")["is_picked"], true);
+    assert_eq!(row(&shown, "by_zone")["is_picked"], false);
+    assert!(
+        shown["reasons"].to_string().contains("does not fit"),
+        "{shown:#}"
+    );
+}
+
+const HALF: &[(&str, Option<&str>, &str)] = &[
+    ("nodes/by_zone.sql", Some(BY_ZONE), OTHER_ZONE),
+    ("nodes/dearest.sql", Some(DEAREST), OTHER_DEAREST),
+];
+
+/// A proposal that was taken only in part, because the computer went off.
+fn half_taken() -> (Demo, Client) {
+    let demo = demo();
+    let files = HALF.iter().map(|(file, _, now)| (*file, *now));
+    let client = propose(&demo, &files.collect::<Vec<_>>());
+    demo.write("nodes/by_zone.sql", OTHER_ZONE);
+    leave_a_note(&demo, "faster", HALF);
+    (demo, client)
+}
+
+/// The versions from before are then in two places.
+#[test]
+fn the_way_back_from_an_interrupted_one_is_said_once_more() {
+    let (demo, _client) = half_taken();
+    let board = Board::start(&demo, true);
+    waits(&board);
+    assert_eq!(
+        board.state()["proposals"]["halves"]
+            .as_array()
+            .map(Vec::len),
+        Some(1)
+    );
+    let shown = get(&board, "");
+    assert!(
+        !shown["since"].to_string().contains("You changed"),
+        "{shown:#}"
+    );
+    let wanted = json!({ "steps": ["dearest"], "id": shown["id"] });
+    let (status, done) = post(&board, "take", &wanted);
+    assert_eq!(status, 200, "{done}");
+    is_earlier(&done);
+}
+
+#[test]
+fn refusing_an_interrupted_one_says_what_stays() {
+    let (demo, _client) = half_taken();
+    let board = Board::start(&demo, true);
+    let id = waits(&board)["id"].clone();
+    let (status, done) = post(&board, "refuse", &json!({ "id": id, "why": null }));
+    assert_eq!(status, 200, "{done}");
+    is_earlier(&done);
+    assert_eq!(file(&demo, "nodes/by_zone.sql"), OTHER_ZONE);
+}
+
+fn is_earlier(done: &Value) {
+    let earlier = &done["earlier"][0];
+    assert_eq!(earlier["files"], json!(["nodes/by_zone.sql"]), "{done:#}");
+    assert_eq!(earlier["new"], json!([]));
+    let command = earlier["command"].as_str().expect("a command");
+    assert!(command.contains("faster-2"), "{command}");
+}
+
+/// Two rows that differ are not a whole table.
+#[test]
+fn a_table_says_how_many_rows_both_have() {
+    let demo = demo();
+    let fares = "SELECT fare\nFROM long_trips\n";
+    demo.write("nodes/dearest.sql", fares);
+    let ended = cakrawala(&demo, &["run"], "", true);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    let _client = propose(&demo, &[("nodes/dearest.sql", OTHER_DEAREST)]);
+    let board = Board::start(&demo, true);
+    waits(&board);
+    let result = get(&board, "")["results"][0].clone();
+    assert_eq!(result["is"], "table", "{result:#}");
+    assert!(result["all"][0].as_u64() > Some(1), "{result:#}");
+    assert_eq!(result["all"][1], 1);
+}
+
+/// Nobody should take lines for unchanged that are only too many.
+#[test]
+fn what_is_too_long_to_show_is_said() {
+    let demo = demo();
+    let long = (0..2100).map(|line| format!("-- {line}\n"));
+    let long = format!("{}{OTHER_ZONE}", long.collect::<String>());
+    let files = [
+        ("nodes/by_zone.sql", &long[..]),
+        ("nodes/dearest.sql", OTHER_DEAREST),
+    ];
+    let _client = propose(&demo, &files);
+    let board = Board::start(&demo, true);
+    waits(&board);
+    let shown = get(&board, "");
+    let files = shown["files"].as_array().expect("files");
+    let of = |name: &str| {
+        let found = files.iter().find(|file| file["file"] == name);
+        found.expect("a file").clone()
+    };
+    let by_zone = of("nodes/by_zone.sql");
+    let last = by_zone["lines"].as_array().and_then(|lines| lines.last());
+    let last = last.expect("a line");
+    assert_eq!(last["is"], "more");
+    assert_eq!(last["text"], "102 more lines are different");
+    let notes = by_zone["notes"].to_string();
+    assert!(notes.contains("Look at it yourself"), "{notes}");
+    // The other files have room of their own.
+    let dearest = of("nodes/dearest.sql")["lines"].to_string();
+    assert!(dearest.contains("max(fare) + 1"), "{dearest}");
+}
+
+/// The user said yes to the program and not to this code, so nothing asks again.
+#[test]
+fn other_code_of_a_known_program_is_named() {
+    let demo = demo();
+    let script = common::script("echo 5", "echo 5");
+    let more = format!(
+        "{PROJECT}\n[nodes.known]\nrun = [{}]\ngives = \"value\"\n",
+        script.run
+    );
+    demo.write(script.file.0, script.file.1);
+    demo.write("cakrawala.toml", &more);
+    common::approve(&demo);
+    let mut client = Client::start(&demo, NEWEST);
+    client.done("start_branch", json!({"name": "faster"}));
+    let file = json!({"branch": "faster", "path": script.file.0, "text": "echo 6"});
+    client.done("write_file", file);
+    client.done("propose", json!({"branch": "faster", "why": "More."}));
+    let board = Board::start(&demo, true);
+    waits(&board);
+    let shown = get(&board, "");
+    assert_eq!(shown["rights"], Value::Null, "{shown:#}");
+    assert_eq!(shown["code"]["steps"], json!(["known"]));
+    let has_sandbox = common::guard().has_sandbox().expect("known");
+    assert_eq!(shown["code"]["notice"].is_null(), has_sandbox);
+}
+
+/// The user signed in to it for another project.
+#[test]
+fn a_new_database_is_a_new_right() {
+    let demo = demo();
+    let login = Login {
+        brand: Brand::ClickHouse,
+        address: "http://127.0.0.1:1".to_owned(),
+        database: "shop".to_owned(),
+        user: "sari".to_owned(),
+        password: Password::new("hunter2"),
+        limits: database::Limits::default(),
+    };
+    let logins = Logins::new(demo.home.path());
+    logins.set("shop", &login).expect("saved");
+    let more = format!(
+        "{PROJECT}\n[connections.shop]\ntype = \"clickhouse\"\n\n[nodes.orders]\ncode = \"nodes/orders.sql\"\nconnection = \"shop\"\n"
+    );
+    let mut client = Client::start(&demo, NEWEST);
+    client.done("start_branch", json!({"name": "faster"}));
+    for (path, text) in [
+        ("nodes/orders.sql", "SELECT 1 AS one"),
+        ("cakrawala.toml", &more),
+    ] {
+        let file = json!({"branch": "faster", "path": path, "text": text});
+        client.done("write_file", file);
+    }
+    let folder = demo.folder.path();
+    let own = project::load(folder).expect("valid");
+    let branch = Branch::open(folder, "faster").expect("a branch");
+    let mut branch = branch.load().expect("valid");
+    branch.use_logins(&logins);
+    let approvals = Approvals::new(demo.home.path());
+    let news = approvals.news_of_branch(&own, &branch.folder, &branch);
+    let news = news.expect("readable");
+    approvals.allow_in_branch(&branch, &news).expect("allowed");
+    client.done("propose", json!({"branch": "faster", "why": "More."}));
+    let board = Board::start(&demo, true);
+    waits(&board);
+    let shown = get(&board, "");
+    let rights = shown["rights"].to_string();
+    assert!(
+        rights.contains("ClickHouse") && rights.contains("sari"),
+        "{shown:#}"
+    );
+}
+
+/// Before the yes, nobody knows from whom the files are.
+#[test]
+fn an_interrupted_one_is_not_said_before_the_yes() {
+    let (demo, _client) = half_taken();
+    let script = common::script("echo 5", "echo 5");
+    demo.write(script.file.0, script.file.1);
+    let more = format!(
+        "{PROJECT}\n[nodes.new]\nrun = [{}]\ngives = \"value\"\n",
+        script.run
+    );
+    demo.write("cakrawala.toml", &more);
+    let board = Board::start_as_it_is(&demo, false);
+    let state = board.state();
+    assert!(state["question"].is_object(), "{state:#}");
+    assert_eq!(state["proposals"]["halves"], json!([]));
+}
+
 #[test]
 fn a_proposal_that_does_not_exist_is_no_mistake_of_ours() {
     let demo = demo();
@@ -352,7 +630,9 @@ fn agent_of_the_page() {
     let mut client = Client::of(command, NEWEST);
     for offer in given["offers"].as_array().expect("offers") {
         let branch = &offer["name"];
-        client.done("start_branch", json!({ "name": branch }));
+        if offer["again"] != true {
+            client.done("start_branch", json!({ "name": branch }));
+        }
         for (path, text) in offer["files"].as_object().expect("files") {
             let file = json!({ "branch": branch, "path": path, "text": text });
             client.done("write_file", file);

@@ -65,7 +65,7 @@ pub struct Session {
     /// Held while someone looks, so that an older look never replaces a newer one.
     looking: Mutex<()>,
     /// The same for the proposals of agents.
-    reading: Mutex<()>,
+    reading: Mutex<proposals::Known>,
     /// The same for the places of the cards, and for the views.
     placing: Mutex<()>,
     /// The same for what the page changes in the project.
@@ -595,11 +595,11 @@ impl Session {
 
     /// What agents propose, next to the project as it was seen last.
     pub fn read_proposals(&self) {
-        let _alone = lock(&self.reading);
+        let mut known = lock(&self.reading);
         let Some(seen) = self.seen() else {
             return;
         };
-        let proposals = proposals::waiting(&seen, &self.folder);
+        let proposals = proposals::waiting(&seen, &self.folder, &mut known);
         if lock(&self.now).proposals != proposals {
             self.change(true, |now| now.proposals = proposals);
         }
