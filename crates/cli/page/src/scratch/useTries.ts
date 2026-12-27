@@ -63,7 +63,13 @@ export function useTries({ tries }: Pick<State, "tries">, say: (said: string) =>
     const typed = all.current.get(id);
     // Or it would run what was there before the last keys.
     if (typed && !(await typed.flush())) throw new Refusal("trouble", typed.trouble!);
-    await post(`/tries/${id}/run`, { allow });
+    try {
+      await post(`/tries/${id}/run`, { allow });
+    } catch (error) {
+      // The answer to a question would start nothing now.
+      setWanted(null);
+      throw error;
+    }
   };
 
   const asking = tries.find(({ id }) => id === wanted?.id);
