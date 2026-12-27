@@ -1,5 +1,6 @@
 //! What is known about a step while it runs, and how that looks in a terminal.
 
+#[cfg(unix)]
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -18,6 +19,7 @@ use common::{Demo, KEEP_GOING, Script, approved, cakrawala, duck, guard, lines, 
 
 /// Reading this takes longer than nothing is shown, also when all of it is in memory. It takes no
 /// room on the disk. The Macs of GitHub read only about 55 MB of it in a second.
+#[cfg(unix)]
 const LARGE: u64 = if cfg!(target_os = "macos") {
     2_000_000_000
 } else {

@@ -11,7 +11,9 @@ use serde_json::Value;
 
 mod common;
 
-use common::{Demo, FREE, cakrawala};
+#[cfg(unix)]
+use common::FREE;
+use common::{Demo, cakrawala};
 
 const MANIFEST: &str = "[nodes.start]\ndata = \"start.csv\"\n\
                         [nodes.x]\ncode = \"nodes/x.sql\"\ninputs = [\"start\"]\n";
