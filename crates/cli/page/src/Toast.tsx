@@ -1,6 +1,7 @@
 // A sentence at the bottom of the window that goes away after a moment.
 
 import "./toast.css";
+import { Named } from "./Named.tsx";
 import { useEffect, useState } from "./react.ts";
 
 /** So long it stays, in milliseconds. */
@@ -18,5 +19,5 @@ export function useToast(): [string | null, (said: string | null) => void] {
 }
 
 export const Toast = ({ said }: { said: string | null }) => (
-  <p className="toast" role="status" data-empty={said === null || undefined}>{said}</p>
+  <p className="toast" role="status" data-empty={said === null || undefined}>{said !== null && <Named text={said} />}</p>
 );

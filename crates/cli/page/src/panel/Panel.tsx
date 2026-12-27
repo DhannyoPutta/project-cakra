@@ -27,6 +27,9 @@ export type Seen = Step & { times: number; timesOfCode: number };
 /** Runs the step that is open. Nothing if there is nothing to run. */
 export type RunThis = { words: string; isOff: boolean; start: () => void } | null;
 
+/** Shows another step. */
+export type Open = (step: string, tab: OfStep) => void;
+
 type Props = {
   step: Seen;
   state: State;
@@ -37,9 +40,10 @@ type Props = {
   changes: Changes;
   /** What is open at first. Nothing for what fits the step best. */
   first: OfStep | null;
+  open: Open;
 };
 
-export function Panel({ step, state, runThis, bar, terminal, edits, changes, first }: Props) {
+export function Panel({ step, state, runThis, bar, terminal, edits, changes, first, open }: Props) {
   const isData = step.kind === "data";
   const tabs: readonly Tab[] = [...(isData ? OF_DATA : TABS), "Terminal"];
   // If it failed, the reason is what one looks for.
@@ -111,24 +115,24 @@ export function Panel({ step, state, runThis, bar, terminal, edits, changes, fir
         >
           {tab === "Terminal"
             ? <TerminalBody terminal={terminal} onLeave={() => focusOn(tabs.length - 1)} />
-            : <Body tab={tab} step={step} state={state} runThis={runThis} edits={edits} send={changes.send} />}
+            : <Body tab={tab} step={step} state={state} runThis={runThis} edits={edits} send={changes.send} open={open} />}
         </div>
       )}
     </section>
   );
 }
 
-type BodyProps = { tab: OfStep; step: Seen; state: State; runThis: RunThis; edits: Edits; send: Send };
+type BodyProps = { tab: OfStep; step: Seen; state: State; runThis: RunThis; edits: Edits; send: Send; open: Open };
 
 /** Not again for every size that the panel has while its edge is dragged. */
-const Body = memo(function Body({ tab, step, state, runThis, edits, send }: BodyProps) {
+const Body = memo(function Body({ tab, step, state, runThis, edits, send, open }: BodyProps) {
   switch (tab) {
     case "Result":
-      return <Results step={step} runThis={runThis} />;
+      return <Results step={step} state={state} runThis={runThis} />;
     case "Code":
       return <Code step={step.name} edits={edits} version={String(step.timesOfCode)} />;
     case "Setup":
-      return <Setup step={step} state={state} send={send} />;
+      return <Setup step={step} state={state} send={send} open={open} />;
     case "Output":
       return <Output step={step} />;
     case "Why":

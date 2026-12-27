@@ -11,14 +11,14 @@ import type { Point } from "./canvas/grid.ts";
 import { NewData, NewStep, When } from "./canvas/NewCard.tsx";
 import { useEffect, useMemo, useRef, useState } from "./react.ts";
 import { Dock, useDock, type Docked } from "./panel/Dock.tsx";
-import { Panel, type OfStep } from "./panel/Panel.tsx";
+import { Panel, type OfStep, type Open } from "./panel/Panel.tsx";
 import { isChoice } from "./panel/setup.ts";
 import { usePlaces } from "./places.ts";
 import { Question } from "./Question.tsx";
 import { RunButton } from "./RunButton.tsx";
 import { useRuns, type Runs } from "./runs.ts";
 import { follow, serverAt } from "./server.ts";
-import { cardOf, firstOf, runWords, wiresOf, withElsewhere, withRun, type State, type Step } from "./state.ts";
+import { cardOf, firstOf, leftOf, runWords, wiresOf, withElsewhere, withRun, type State, type Step } from "./state.ts";
 import { Summary } from "./Summary.tsx";
 import { tabOf, type Row } from "./tabs/row.ts";
 import { bodyId, tabId, TabRow } from "./tabs/TabRow.tsx";
@@ -217,14 +217,24 @@ function Flow({ state, steps, runs, edits, looks, isOld, dock, hasTerminal }: Fl
   // Here and not in the panel, which is a new one for each card.
   const terminal = useTerminal(hasTerminal);
   const send = async (change: Change, at?: { from: string; at: Point } | null) => {
+    const before = state;
     const why = await changes.send(change, at && placing.beside(at.from, at.at));
-    if (why === null && change.do === "rename") setNext({ name: change.name, tab: "Setup" });
+    if (why === null && change.do === "rename") {
+      setNext({ name: change.name, tab: "Setup" });
+      say(leftOf(before, change.step));
+    }
     return why;
   };
   // The panel is not drawn again just because this is a new one.
   const sender = useRef(send);
   sender.current = send;
   const sendFromPanel = useMemo<Send>(() => (change) => sender.current(change), []);
+  const show = useRef<Open>(() => {});
+  show.current = (name, tab) => {
+    terminal.setOpen(false);
+    setNext({ name, tab });
+  };
+  const open = useMemo<Open>(() => (name, tab) => show.current(name, tab), []);
   const tell = async (change: Change) => say(await send(change));
   /** From a menu, which goes away when it is done. */
   const add = (tab: OfStep, at?: { from: string; at: Point } | null) => async (change: Change & { name: string }) => {
@@ -329,6 +339,7 @@ function Flow({ state, steps, runs, edits, looks, isOld, dock, hasTerminal }: Fl
                 edits={edits}
                 changes={{ send: sendFromPanel, is: changes.is }}
                 first={isThere ? next.tab : null}
+                open={open}
               />
             )
           )

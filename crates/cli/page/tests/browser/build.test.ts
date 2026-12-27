@@ -107,11 +107,11 @@ for (const { name, start } of browsers) {
       }
       const [before, edge] = [await placeOf("first"), await top()];
       await writeCode(served.address, "second", "SELECT 1 AS n\n");
-      await until(browser, `document.body.textContent.includes("never reads it")`);
+      await until(browser, `document.body.textContent.includes("does not use it yet")`);
       await stays("a warning", before, "first");
       assert.notEqual(await top(), edge, "the warning takes no room, so this tests nothing");
       await writeCode(served.address, "second", "SELECT n + 1 AS n FROM first\n");
-      await until(browser, `!document.body.textContent.includes("never reads it")`);
+      await until(browser, `!document.body.textContent.includes("does not use it yet")`);
       await stays("no warning", before, "first");
     }
   });
@@ -192,16 +192,18 @@ for (const { name, start } of browsers) {
           && start.y > out.top && start.y < out.bottom && end.y > to.top && end.y < to.bottom);
         return { x: (one.start.x + one.end.x) / 2, y: (one.start.y + one.end.y) / 2 };
       })()`);
-    const cut = async (from: string, to: string) => {
+    const cut = async (from: string, to: string, byButton = false) => {
       const { x, y } = await middle(from, to);
       await browser.mouse("move", x, y);
       await until(browser, `${is(".glass")}.dataset.over === "wire"`);
       await browser.mouse("down", x, y);
       await browser.mouse("up", x, y);
       await until(browser, is(".wires path[data-picked]"));
-      await browser.key("Delete");
+      await until(browser, is(".cut-wire"));
+      if (byButton) await click(browser, ".cut-wire");
+      else await browser.key("Delete");
     };
-    await cut("second", "told");
+    await cut("second", "told", true);
     await until(browser, `!(${wire("second", "told")})`);
     assert.doesNotMatch(await linesOf(served.address, "told"), /second|inputs/);
 
@@ -284,6 +286,8 @@ for (const { name, start } of browsers) {
     await browser.key("Enter");
     await until(browser, is(card("weekly")));
     assert.equal(await text(browser, ".step h2"), "weekly");
+    // Its file does not move, and that is said.
+    await until(browser, `[...document.querySelectorAll(".toast")].some((one) => one.textContent === "Renamed. Its code is still in nodes/by_week.sql.")`);
     assert.equal(await browser.js(`${is(tab("Setup"))}.ariaSelected`), "true");
     assert.match(await linesOf(served.address, "weekly"), /code = "nodes\/by_week\.sql"/);
 
@@ -291,10 +295,11 @@ for (const { name, start } of browsers) {
     await click(browser, card("first"));
     await click(browser, tab("Setup"));
     await press("Delete step");
+    // Nothing is asked that would be refused.
     await until(browser, is(".setup .plain"));
+    assert.match(await text(browser, ".setup"), /still needs? first\. Take it out of the code of/);
     await click(browser, ".setup .plain");
-    await until(browser, is(".setup [role=alert]"));
-    assert.match(await text(browser, ".setup [role=alert]"), /still use `first`/);
+    await until(browser, `${is(tab("Code"))}.ariaSelected === "true" && ${is(".step h2")}.textContent !== "first"`);
 
     await click(browser, card("weekly"));
     await click(browser, tab("Setup"));

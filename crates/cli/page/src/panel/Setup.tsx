@@ -5,19 +5,20 @@ import "./setup.css";
 import { useServer } from "../at.ts";
 import type { Change, Send } from "../change.ts";
 import { useLoad } from "../load.ts";
+import { Named } from "../Named.tsx";
 import { useRef, useState, type ReactNode } from "../react.ts";
 import { Sign } from "../Sign.tsx";
-import type { State } from "../state.ts";
+import { beforeDeleting, readersOf, type State } from "../state.ts";
 import { theme } from "../theme.ts";
-import { Note, sentence, type Seen } from "./Panel.tsx";
+import { Note, sentence, type Open, type Seen } from "./Panel.tsx";
 import { sourcesOf, typesFor, type Source } from "./setup.ts";
 
-type Props = { step: Seen; state: State; send: Send };
+type Props = { step: Seen; state: State; send: Send; open: Open };
 
 /** Sends it, and shows below why nothing was changed. Gives whether it was. */
 type Do = (change: Change) => Promise<boolean>;
 
-export function Setup({ step, state, send }: Props) {
+export function Setup({ step, state, send, open }: Props) {
   const [why, setWhy] = useState<string | null>(null);
   const act: Do = async (change) => {
     const why = await send(change);
@@ -46,7 +47,7 @@ export function Setup({ step, state, send }: Props) {
           {may && <May step={step.name} may={may} act={act} />}
         </>
       )}
-      <Whole step={step} isData={isData} act={act} />
+      <Whole step={step} state={state} isData={isData} act={act} show={open} />
     </div>
   );
 }
@@ -239,7 +240,10 @@ function May({ step, may, act }: MayProps) {
   );
 }
 
-function Whole({ step, isData, act }: { step: Seen; isData: boolean; act: Do }) {
+type WholeProps = { step: Seen; state: State; isData: boolean; act: Do; show: Open };
+
+function Whole({ step, state, isData, act, show }: WholeProps) {
+  const readers = readersOf(state, step.name);
   const [open, setOpen] = useState<"rename" | "delete" | "file" | null>(null);
   const what = isData ? "data" : "step";
   const toggle = (one: typeof open, words: ReactNode) => (
@@ -263,7 +267,8 @@ function Whole({ step, isData, act }: { step: Seen; isData: boolean; act: Do }) 
           />
         </Row>
       )}
-      {open === "delete" && (
+      {open === "delete" && readers.length > 0 && <Needed step={step.name} state={state} readers={readers} show={show} />}
+      {open === "delete" && readers.length === 0 && (
         <Row words="">
           <span>
             Delete <span className="code">{step.name}</span> from the project?{" "}
@@ -285,6 +290,25 @@ function Whole({ step, isData, act }: { step: Seen; isData: boolean; act: Do }) 
       )}
       {open === "file" && <Lines step={step} />}
     </>
+  );
+}
+
+type NeededProps = { step: string; state: State; readers: ReturnType<typeof readersOf>; show: Open };
+
+/** Instead of a question that would be refused. */
+function Needed({ step, state, readers, show }: NeededProps) {
+  const first = readers.find(
+    ({ name, isRead }) => isRead && state.steps!.some((one) => one.name === name && one.file !== null),
+  );
+  return (
+    <Row words="">
+      <span><Named text={beforeDeleting(step, readers)} /></span>
+      {first && (
+        <button type="button" className="plain" onClick={() => show(first.name, "Code")}>
+          Open the code of {first.name}
+        </button>
+      )}
+    </Row>
   );
 }
 

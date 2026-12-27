@@ -2,8 +2,10 @@
 
 import type { ReactNode } from "./react.ts";
 import { BANDS, marksOf, type Mark } from "./scale.ts";
-import { HEAVIEST, large, openOf, titleOf, type Overall, type State, type Step } from "./state.ts";
+import { HEAVIEST, large, openOf, placeOf, titleOf, type Overall, type State, type Step } from "./state.ts";
+import { Named } from "./Named.tsx";
 import { Tag } from "./Tag.tsx";
+
 
 /** `children` stand at the right of the grade. */
 export function Summary({ state, children }: { state: State; children?: ReactNode }) {
@@ -19,10 +21,11 @@ export function Summary({ state, children }: { state: State; children?: ReactNod
         {children}
       </div>
       {trouble && <p className="tone-extreme">{trouble}</p>}
-      {warnings.map(({ file, line, message }, index) => (
+      {warnings.map((warning, index) => (
         <p key={index} className="small">
           <span className="tone-note">!</span>{" "}
-          <span className="code">{line === null ? file : `${file}:${line}`}</span> {message}
+          {placeOf(warning) && <><span className="code">{placeOf(warning)}</span> </>}
+          <Named text={warning.message.replace(/^warning: /, "")} />
         </p>
       ))}
       {overall && steps && <Scale steps={steps} heaviest={overall.heaviest?.step ?? null} />}
