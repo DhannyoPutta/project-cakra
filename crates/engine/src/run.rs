@@ -1028,6 +1028,7 @@ impl<'a> Run<'a> {
             watched: command.for_each.is_none().then(|| Watched {
                 watch: &self.used.watch,
                 inputs: &given.reads,
+                is_uv: false,
             }),
             usage: self.used.per_gb.map(|_| &usage),
             so_far: self.used.per_gb.map(|per_gb| SoFar::new(load, per_gb)),

@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use crate::budget::Budget;
 use crate::netrc::Netrc;
-use crate::program::{self, Program};
+use crate::program::{self, Program, Watched};
 use crate::progress::Watch;
 use crate::project::Project;
 use crate::run::Failure;
@@ -101,7 +101,7 @@ pub(crate) fn packages(
         words("export --quiet --locked --no-default-groups --no-emit-project --no-header");
     export.extend(words("--no-annotate --no-build"));
     export.extend(in_group(group));
-    let list = uv(project, folder, home, &export, &[], stop).map_err(|failure| {
+    let list = uv(project, folder, home, &export, &[], None, stop).map_err(|failure| {
         failure.told(|message| does_not_fit(message).unwrap_or_else(|| message.to_owned()))
     })?;
     if let Some(line) = list.lines().find(|line| is_local(line)) {
@@ -115,7 +115,7 @@ pub(crate) fn packages(
     let find = |more: &str| {
         let arguments = words(&format!("python find --system {more}"));
         // `--quiet` would leave out the answer.
-        let answer = uv(project, folder, home, &arguments, &[], stop)?;
+        let answer = uv(project, folder, home, &arguments, &[], None, stop)?;
         match answer.trim() {
             "" => Err(Failure::new("`uv` did not say which Python it uses")),
             answer => Ok(answer.to_owned()),
@@ -181,7 +181,7 @@ impl Packages {
             fs::remove_dir_all(to)
                 .map_err(|error| format!("could not clear half installed packages: {error}"))?;
         }
-        let mut sync = words("sync --quiet --locked --no-default-groups --no-install-project");
+        let mut sync = words("sync --locked --no-default-groups --no-install-project");
         // Compiling them starts Python too.
         sync.extend(words("--no-build --no-compile-bytecode --python"));
         sync.push(self.python.clone().into());
@@ -189,7 +189,16 @@ impl Packages {
         let place = std::path::absolute(to).map_err(|error| error.to_string())?;
         let place = [("UV_PROJECT_ENVIRONMENT", place.into())];
         let copy = uv_files::copy(from, &project.data_folder)?;
-        uv(project, copy.folder.path(), &self.home, &sync, &place, stop).map_err(|failure| {
+        uv(
+            project,
+            copy.folder.path(),
+            &self.home,
+            &sync,
+            &place,
+            Some(watch),
+            stop,
+        )
+        .map_err(|failure| {
             failure.told(|message| needs_building(message).unwrap_or_else(|| message.to_owned()))
         })?;
         fs::write(to.join(COMPLETE), "")
@@ -282,6 +291,7 @@ fn uv(
     home: &Path,
     arguments: &[OsString],
     environment: &[(&str, OsString)],
+    watch: Option<&Watch>,
     stop: &AtomicBool,
 ) -> Result<String, Failure> {
     // A branch is a folder in the project. What is around it is the project's too.
@@ -326,13 +336,18 @@ fn uv(
         stdout: Some(&printed),
         log: &output.path().join("log"),
         cache: None,
-        watched: None,
+        watched: watch.map(|watch| Watched {
+            watch,
+            inputs: &[],
+            is_uv: true,
+        }),
         usage: None,
         so_far: None,
     }
     .run(&Budget::without_limits(stop))
     .map_err(|failure| {
         failure.told(|message| {
+            let message = &without_steps(message);
             let message = match uv_proxy::led_away(message) {
                 Some(message) => message,
                 None => netrc.explain(program::without_passwords(message)),
@@ -342,6 +357,23 @@ fn uv(
     })?;
     let printed = fs::read_to_string(&printed);
     Ok(printed.map_err(|error| format!("could not read what uv printed: {error}"))?)
+}
+
+/// Without what uv says about its work before something goes wrong.
+fn without_steps(message: &str) -> String {
+    const STEPS: &[&str] = &[
+        "Using CPython ",
+        "Creating virtual environment ",
+        "Resolved ",
+        "Downloading ",
+        "Downloaded ",
+        "Prepared ",
+        "Installed ",
+        "+ ",
+    ];
+    let is_step = |line: &&str| STEPS.iter().any(|step| line.trim_start().starts_with(step));
+    let lines: Vec<&str> = message.split('\n').filter(|line| !is_step(line)).collect();
+    lines.join("\n")
 }
 
 /// The folder for what uv downloads, on the disk that the user chose for that.
@@ -374,6 +406,15 @@ fn is_local(line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_problem_is_not_hidden_behind_the_work_before_it() {
+        let said = "it failed (exit status: 1)\n  Resolved 14 packages in 3ms\n  Downloading polars (49.7MiB)\n  error: Failed to fetch: `https://example.com/polars.whl`\n  Caused by: no space left";
+        assert_eq!(
+            without_steps(said),
+            "it failed (exit status: 1)\n  error: Failed to fetch: `https://example.com/polars.whl`\n  Caused by: no space left"
+        );
+    }
 
     #[test]
     fn packages_without_a_fixed_version_are_recognised() {

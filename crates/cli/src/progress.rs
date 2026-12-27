@@ -170,7 +170,9 @@ impl<'a> Progress<'a> {
                 let seconds = since.elapsed().as_secs();
                 if progress.gets_packages {
                     let word = TO.blue("getting Python packages");
-                    return format!("{dots} {name:<width$}  {word}  {seconds:>3} s");
+                    let more = downloads(progress)
+                        .map_or(String::new(), |more| format!("  {}", TO.grey(more)));
+                    return format!("{dots} {name:<width$}  {word}  {seconds:>3} s{more}");
                 }
                 let word = TO.blue("running  ");
                 let rest = running(seconds, progress);
@@ -279,6 +281,16 @@ pub fn says(progress: &engine::Progress) -> Option<String> {
         (Some(line), _) => Some(plain(&line.replace('\t', " "))),
         (None, bytes) => Some(format!("read all {}", size(bytes? as f64))),
     }
+}
+
+/// Which packages of a step are on their way.
+pub fn downloads(progress: &engine::Progress) -> Option<String> {
+    let (name, bytes) = progress.downloads.first()?;
+    let more = match progress.downloads.len() - 1 {
+        0 => String::new(),
+        more => format!(", and {more} more"),
+    };
+    Some(format!("downloading {name}, {}{more}", size(*bytes as f64)))
 }
 
 /// Looks at all data, and shows how far that is. Only what takes a while is

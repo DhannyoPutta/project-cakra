@@ -137,6 +137,8 @@ pub struct Watched<'a> {
     pub watch: &'a Watch,
     /// The files it reads, apart from `stdin`.
     pub inputs: &'a [PathBuf],
+    /// Whether it is uv, which gets the packages for a step.
+    pub is_uv: bool,
 }
 
 /// Finds a program by name on this computer, or by path in the project.
@@ -303,7 +305,13 @@ impl Program<'_> {
         let watched = self.watched.as_ref()?;
         // Without it, only the position in this file is not known.
         let stdin = stdin.and_then(|(path, file)| Some((*path, file.try_clone().ok()?)));
-        Some(Eyes::new(watched.watch, self.log, watched.inputs, stdin))
+        Some(Eyes::new(
+            watched.watch,
+            watched.is_uv,
+            self.log,
+            watched.inputs,
+            stdin,
+        ))
     }
 
     fn start(

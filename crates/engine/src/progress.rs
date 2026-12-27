@@ -28,6 +28,8 @@ pub struct Progress {
     pub printed: Option<String>,
     /// Whether the Python packages of the step are not there yet.
     pub gets_packages: bool,
+    /// Those that `uv` downloads now, the largest first, with how many bytes each has.
+    pub downloads: Vec<(String, u64)>,
 }
 
 impl Progress {
@@ -247,6 +249,8 @@ struct Watched {
     seen: Progress,
     /// How many of its programs wait for their packages.
     getting: usize,
+    /// What they download now.
+    downloads: Vec<(String, u64)>,
 }
 
 impl Watch {
@@ -266,6 +270,7 @@ impl Watch {
         };
         Progress {
             gets_packages: watched.getting > 0,
+            downloads: watched.downloads.clone(),
             ..seen
         }
     }
@@ -274,6 +279,29 @@ impl Watch {
     pub fn gets_packages(&self) -> Getting<'_> {
         self.lock().getting += 1;
         Getting(self)
+    }
+
+    /// A line that uv says, such as `Downloading polars (49.7MiB)` and later
+    /// ` Downloaded polars`. It says so only about large ones.
+    fn hear_of_download(&self, line: &str) {
+        let is_name = |name: &str| {
+            let is_plain = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
+            !name.is_empty() && name.len() <= 100 && name.chars().all(is_plain)
+        };
+        let downloads = &mut self.lock().downloads;
+        if let Some(name) = line.strip_prefix("Downloaded ") {
+            downloads.retain(|(other, _)| other != name);
+        } else if let Some((name, size)) = line
+            .strip_prefix("Downloading ")
+            .and_then(|rest| rest.strip_suffix(')')?.split_once(" ("))
+            && let Some(bytes) = binary_size(size)
+            // The last line is looked at again and again.
+            && is_name(name)
+            && !downloads.iter().any(|(other, _)| other == name)
+        {
+            downloads.push((name.to_owned(), bytes));
+            downloads.sort_by_key(|(_, bytes)| std::cmp::Reverse(*bytes));
+        }
     }
 
     /// From now on, files are counted.
@@ -297,8 +325,22 @@ pub(crate) struct Getting<'a>(&'a Watch);
 
 impl Drop for Getting<'_> {
     fn drop(&mut self) {
-        self.0.lock().getting -= 1;
+        let mut watched = self.0.lock();
+        watched.getting -= 1;
+        if watched.getting == 0 {
+            watched.downloads.clear();
+        }
     }
+}
+
+/// `49.7MiB`, as uv writes it, in bytes.
+fn binary_size(text: &str) -> Option<u64> {
+    let start = text.find(|c: char| c.is_ascii_alphabetic())?;
+    let (number, unit) = text.split_at(start);
+    let units = ["B", "KiB", "MiB", "GiB"];
+    let times = units.iter().position(|other| *other == unit)?;
+    let bytes = number.parse::<f64>().ok()? * 1024_f64.powi(times as i32);
+    Some(bytes as u64)
 }
 
 /// How often to look at a program.
@@ -307,6 +349,7 @@ const PAUSE: Duration = Duration::from_millis(250);
 /// Looks at one program from outside while it runs.
 pub(crate) struct Eyes<'a> {
     watch: &'a Watch,
+    is_uv: bool,
     last: Instant,
     log: Log,
     printed: Guess,
@@ -314,15 +357,18 @@ pub(crate) struct Eyes<'a> {
 }
 
 impl<'a> Eyes<'a> {
-    /// `stdin` is the same open file that the program reads, with its path.
+    /// `stdin` is the same open file that the program reads, with its path. `is_uv` says that
+    /// it gets the packages for a step, and is not the step.
     pub fn new(
         watch: &'a Watch,
+        is_uv: bool,
         log: &Path,
         inputs: &[PathBuf],
         stdin: Option<(&Path, File)>,
     ) -> Self {
         Self {
             watch,
+            is_uv,
             last: Instant::now(),
             log: Log::new(log),
             printed: Guess::default(),
@@ -338,6 +384,13 @@ impl<'a> Eyes<'a> {
             return;
         }
         self.last = now;
+        if self.is_uv {
+            let _ = self.log.look(&mut |line| {
+                self.watch.hear_of_download(line);
+                false
+            });
+            return;
+        }
         let printed = &mut self.printed;
         let _ = self.log.look(&mut |line| match count_in(line) {
             Some((done, total, of)) => printed.see(now, of, done, total),
@@ -353,6 +406,7 @@ impl<'a> Eyes<'a> {
             read: self.inputs.read(),
             printed: self.log.last.clone(),
             gets_packages: false,
+            downloads: Vec::new(),
         };
         self.watch.lock().seen = seen;
     }
@@ -757,6 +811,33 @@ mod tests {
 
     fn at(start: Instant, seconds: f64) -> Instant {
         start + Duration::from_secs_f64(seconds)
+    }
+
+    #[test]
+    fn downloads_come_and_go_with_what_uv_says() {
+        let watch = Watch::default();
+        let getting = watch.gets_packages();
+        for line in [
+            "Resolved 14 packages in 3ms",
+            "Downloading numpy (15.0MiB)",
+            "Downloading polars-runtime-32 (49.7MiB)",
+            "Downloading polars-runtime-32 (49.7MiB)",
+            "Downloading small (12.0KiB)",
+            "Downloading <b>odd</b> (3.0MiB)",
+            "Downloading odd (a lot)",
+            "Downloaded numpy",
+        ] {
+            watch.hear_of_download(line);
+        }
+        let named = |name: &str, bytes| (name.to_owned(), bytes);
+        let left = [
+            named("polars-runtime-32", 52_114_227),
+            named("small", 12_288),
+        ];
+        assert_eq!(watch.now().downloads, left);
+        assert!(watch.now().gets_packages);
+        drop(getting);
+        assert_eq!(watch.now(), Progress::default());
     }
 
     #[test]
