@@ -878,3 +878,14 @@ Asked for as part 3.2. The owner agreed to it from a drawing. Adds to D32.
 - **Known limits:** the Setup tab has no `packages`, `for_each`, `reuse`, `connection` or words of a program yet. They are written by hand. Without that, the café example was made on the board only, and its project file is the same as the one written by hand. A program without a file of its own, a file over 4 MB and one with two kinds of line ends are changed in another editor. Touch and screen readers were not tried.
 - **Packages:** CodeMirror 6 with its languages for SQL, Python, R and the shell, as agreed in D34. All have the MIT licence. The page grows from 211 to 363 kB, compressed.
 
+### D41. Tabs that can stand anywhere (27 December 2026)
+Asked for by the owner, who wants to move tabs as in VS Code, and agreed to from a drawing. Changes the panel of D32.
+
+- **Each tab of a step, and the terminal, can be dragged** to an edge of an area, where it gets an area of its own, or into another row of tabs. Dragging a whole row moves all of its tabs. The cards always stay on the page. It stays one window: no tab becomes a window of its own.
+- **All areas are about the card that was clicked.** Only the terminal is about the project. After a click on another card, the area with the result shows the result again, and the others keep the tab that was open.
+- **The arrangement is the same for all projects** and is kept in the user's own folder, in `board.json`. A button puts everything back. An arrangement from before this is forgotten once.
+- **Two projects can show side by side.** Only the window knows which ones, until it is closed. More than two would leave too little room for each.
+- **Everything works without dragging**, through a small menu: the button with three dots, the right mouse button, or the menu key.
+- **Tabs in a row always have the same order**, so there is no sorting by hand.
+- **Known limits:** an area cannot reach below or next to all the others at once, only next to one of them. On a touch screen, projects are moved with the menu only. Touch and screen readers were not tried.
+- **Packages:** none. The page grows from 360 to 364 kB, compressed.

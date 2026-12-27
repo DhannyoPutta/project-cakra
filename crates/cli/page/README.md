@@ -6,11 +6,11 @@ What `cakrawala board` shows in the browser. The server behind it is in [`../src
 - `src/react.ts` is the only file that knows React.
 - `src/server.ts` is the only file that talks to the program. `src/state.ts` turns what it says into cards and wires.
 - `src/runs.ts` starts, stops and allows, and knows which question is open. `src/Question.tsx` shows it. A yes counts only for the text that was on the screen, and the server checks that again.
-- `src/panel/` is the lower part, with the result, the code, the output and why.
+- `src/panel/` is what stands next to the cards. `Areas.tsx` puts the areas on the page, `Panel.tsx` is one of them, with the result, the code, the output and why. `areas.ts` only calculates where each tab is and goes.
 - `src/code/` is the editor for the code of a step. `codemirror.ts` is the only file that knows CodeMirror, and `edit.ts` decides when to save and what to do if somebody else changed the file.
 - `src/change.ts` sends changes of steps and wires. The program writes them into the project file, and the page then shows what that file says.
-- `src/terminal/` is the terminal in the panel. `xterm.ts` is the only file that knows xterm.js, and `shell.ts` only calculates.
-- `src/tabs/` is the row of open projects. `src/at.ts` gives each part of the page the project that it belongs to.
+- `src/terminal/` is the terminal in its tab. `xterm.ts` is the only file that knows xterm.js, and `shell.ts` only calculates.
+- `src/tabs/` is the row of open projects, and `sides.ts` says which two show if they stand next to each other. `src/hold.ts` follows the pointer whenever something is dragged there or between the areas. `src/at.ts` gives each part of the page the project that it belongs to.
 - `src/canvas/` is the board. `grid.ts`, `view.ts`, `wheel.ts`, `cards.ts`, `tidy.ts`, `layout.ts` (cards moved by hand) and `detour.ts` (wires around cards) only calculate and know nothing of the page.
 - `dist/` is the finished page, as one file, and the rule for which script and styles it may use. It is committed, and the program contains it. After a change run `just page`. `just check` says if that was forgotten.
 - `try/` is a page with made-up cards, only for trying and testing.

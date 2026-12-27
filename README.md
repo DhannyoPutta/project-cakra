@@ -118,7 +118,7 @@ cakrawala board examples/cafe
 
 This opens the project in your browser. Each step is a card with its grade, and a wire goes from a step to the ones that need its result. Click a card to see its result, code, output and why it would run. The button at the top right runs everything that is out of date.
 
-The panel with the chosen step can be made larger or smaller at its edge, moved to the right side, and hidden with the P key. The board remembers that for all your projects.
+Result, Code, Setup and the other tabs can stand where you want them. Drag a tab to the edge of an area to put it there, for example the code next to the result, or into another row of tabs. The lines between the areas make them larger or smaller. The button with three dots does the same without dragging, and puts everything back. The P key hides all of them. The board remembers this for all your projects.
 
 You can build and change a project here too. Pull a wire from the edge of a card to an empty place for a new step, or to another card to connect the two. "+ Data" adds a file of the project. The Code tab changes the code of a step and saves it automatically. The Setup tab changes its name, inputs, results, settings and what it may do, and shows the lines in `cakrawala.toml` that this makes. They are the same as if you had written them yourself.
 
@@ -126,9 +126,9 @@ You can also keep using your own editor. After you save a file, the board shows 
 
 Cards can be moved. Where you put them is kept in `layout/` in the project, and "Tidy up" forgets it again.
 
-Several projects can be open in one window, each as a tab. While the board is open, type `cakrawala board FOLDER` in another terminal to add one. The + has the projects that you opened before. Closing one of these tabs stops nothing: what runs goes on, and the + opens it again.
+Several projects can be open in one window, each as a tab. While the board is open, type `cakrawala board FOLDER` in another terminal to add one. The + has the projects that you opened before. Closing one of these tabs stops nothing: what runs goes on, and the + opens it again. Drag a project's tab to the left or right half of the window to see two projects side by side.
 
-With `cakrawala board --terminal`, the panel also has a terminal for each project: your own shell, in its folder. It is off otherwise, because it can do everything that you can, and so could anyone who gets the address of the board. F6 leaves it with the keyboard.
+With `cakrawala board --terminal`, there is also a terminal for each project: your own shell, in its folder. It is off otherwise, because it can do everything that you can, and so could anyone who gets the address of the board. F6 leaves it with the keyboard.
 
 The board listens on this computer only, and its address has a secret key that is new each time. Closing the window stops nothing either. To end the board, press Ctrl-C in the terminal.
 
