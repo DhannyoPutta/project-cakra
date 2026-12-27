@@ -40,7 +40,7 @@ const drag = async (browser: Browser, where: string, to: (x: number, y: number) 
 /** The tabs of each area, and which one is open. */
 const areas = `[...document.querySelectorAll(".area")].map((area) => [...area.querySelectorAll('[role="tab"]')]
   .map((tab) => (tab.ariaSelected === "true" ? "*" : "") + tab.dataset.tab).join(" ")).join(" | ")`;
-const ALONE = "*Result Code Setup Output Why Scratchpad Views Terminal";
+const ALONE = "*Result Code Setup Output Why Scratchpad Views History Terminal";
 /** The size of the area with all tabs. */
 const height = `document.querySelector(".area").offsetHeight`;
 const isHidden = `document.querySelector(".room").dataset.hidden !== undefined`;
@@ -101,18 +101,18 @@ for (const { name, start } of browsers) {
     });
     // A small movement is only a click.
     await drag(browser, tab("Setup"), (x, y) => [x + 3, y + 3]);
-    assert.equal(await browser.js(areas), "Result Code *Setup Output Why Scratchpad Views Terminal");
+    assert.equal(await browser.js(areas), "Result Code *Setup Output Why Scratchpad Views History Terminal");
     await click(browser, tab("Result"));
 
     await drag(browser, tab("Code"), toLeft);
-    await until(browser, `${areas} === "*Code | *Result Setup Output Why Scratchpad Views Terminal"`);
+    await until(browser, `${areas} === "*Code | *Result Setup Output Why Scratchpad Views History Terminal"`);
     assert.equal(await browser.js(over), 0);
     // Nothing else began anew.
     assert.equal(await browser.js(`window.canvas === document.querySelector(".canvas")`), true);
     assert.equal(await browser.js(`window.table === document.querySelectorAll(".body")[1]`), true);
     const row = await boxOf(browser, tab("Code"));
     await drag(browser, tab("Setup"), () => [row.x + 90, row.y + 10]);
-    await until(browser, `${areas} === "Code *Setup | *Result Output Why Scratchpad Views Terminal"`);
+    await until(browser, `${areas} === "Code *Setup | *Result Output Why Scratchpad Views History Terminal"`);
     await click(browser, tab("Code"));
 
     // A drag that was taken back or goes nowhere is no click on the tab either.
@@ -126,11 +126,11 @@ for (const { name, start } of browsers) {
         await browser.mouse("move", box.x + 5, box.y + 5);
       });
       await nap(50);
-      assert.equal(await browser.js(areas), "*Code Setup | *Result Output Why Scratchpad Views Terminal", `after ${key}: ${await browser.js(areas)}`);
+      assert.equal(await browser.js(areas), "*Code Setup | *Result Output Why Scratchpad Views History Terminal", `after ${key}: ${await browser.js(areas)}`);
     }
     // And the next one is one again.
     await click(browser, tab("Setup"));
-    assert.equal(await browser.js(areas), "Code *Setup | *Result Output Why Scratchpad Views Terminal");
+    assert.equal(await browser.js(areas), "Code *Setup | *Result Output Why Scratchpad Views History Terminal");
     await click(browser, tab("Code"));
 
     // What was typed and not sent yet comes along, also when another tab of the area leaves.
@@ -149,23 +149,23 @@ for (const { name, start } of browsers) {
     assert(await browser.js(typed), "Setup went to the others");
     await click(browser, tab("Result"));
     await drag(browser, tab("Setup"), () => [row.x + 90, row.y + 10]);
-    await until(browser, `${areas} === "Code *Setup | *Result Output Why Scratchpad Views Terminal"`);
+    await until(browser, `${areas} === "Code *Setup | *Result Output Why Scratchpad Views History Terminal"`);
     await click(browser, tab("Code"));
 
     // All of them follow the cards.
     const seen = await browser.js(zoom);
     await click(browser, `[data-card="total"]`);
     await until(browser, `document.querySelector(".cm-content")?.textContent.includes("from numbered")`);
-    assert.equal(await browser.js(areas), "*Code Setup | *Result Output Why Scratchpad Views Terminal");
+    assert.equal(await browser.js(areas), "*Code Setup | *Result Output Why Scratchpad Views History Terminal");
     assert.deepEqual(await browser.js(`[...document.querySelectorAll(".step h2")].map((name) => name.textContent)`), ["total", "total"]);
     assert.equal(await browser.js(zoom), seen);
     // Data has no code, but its other tabs are there.
     await click(browser, `[data-card="sales"]`);
-    await until(browser, `${areas} === "*Setup | *Result Scratchpad Views Terminal"`);
+    await until(browser, `${areas} === "*Setup | *Result Scratchpad Views History Terminal"`);
 
     await nap(KEPT);
     await open(browser);
-    assert.equal(await browser.js(areas), "*Code Setup | *Result Output Why Scratchpad Views Terminal", "it is there again the next time");
+    assert.equal(await browser.js(areas), "*Code Setup | *Result Output Why Scratchpad Views History Terminal", "it is there again the next time");
     // The line between the two moves only them.
     const [first] = await browser.js<number[]>(`[...document.querySelectorAll(".area")].map((area) => area.offsetWidth)`);
     await drag(browser, `.edge[aria-orientation="vertical"]`, (x, y) => [x - 80, y]);
@@ -204,11 +204,11 @@ for (const { name, start } of browsers) {
     await until(browser, `document.activeElement.ariaLabel === "Move Code"`);
     await openMenu("Code");
     await press("On the left");
-    await until(browser, `${areas} === "*Code | *Result Setup Output Why Scratchpad Views Terminal"`);
+    await until(browser, `${areas} === "*Code | *Result Setup Output Why Scratchpad Views History Terminal"`);
     assert.equal(await browser.js(`document.activeElement.dataset.tab`), "Code");
     await openMenu("Result");
     await press("Together with Code");
-    await until(browser, `${areas} === "*Result Code | *Setup Output Why Scratchpad Views Terminal"`);
+    await until(browser, `${areas} === "*Result Code | *Setup Output Why Scratchpad Views History Terminal"`);
     await openMenu("Setup");
     await press("Put everything back");
     await until(browser, `document.querySelectorAll(".area").length === 1`);
