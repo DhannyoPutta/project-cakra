@@ -10,6 +10,9 @@
 //! data, nothing hidden such as `.env`, and nothing outside the project. What the project
 //! names and is not here is in `left_out`.
 //!
+//! A version of one file that the user decided against, because it was changed in two places,
+//! is a project with only that file. No run names it.
+//!
 //! Whoever reads this has to compare the hashes, because a project can come with this folder.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -87,10 +90,26 @@ pub(crate) fn keep(project: &Project, store: &Store) -> io::Result<String> {
         store.keep(FILES, &hash, &text)?;
         files.insert(name, hash);
     }
+    keep_list(store, files, reader.left_out)
+}
+
+/// Keeps one text of a file that somebody decided against. No run belongs to it.
+pub(crate) fn keep_text(store: &Store, name: &str, text: &str) -> io::Result<()> {
+    let hash = blake3::hash(text.as_bytes()).to_string();
+    store.keep(FILES, &hash, text.as_bytes())?;
+    let files = BTreeMap::from([(name.to_owned(), hash)]);
+    keep_list(store, files, BTreeSet::new()).map(|_| ())
+}
+
+fn keep_list(
+    store: &Store,
+    files: BTreeMap<String, String>,
+    left_out: BTreeSet<String>,
+) -> io::Result<String> {
     let kept = Kept {
         format: 1,
         files,
-        left_out: reader.left_out,
+        left_out,
     };
     let kept = serde_json::to_vec(&kept)?;
     let hash = blake3::hash(&kept).to_string();

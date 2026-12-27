@@ -19,6 +19,7 @@ pub mod database;
 mod disk;
 pub mod doctor;
 pub mod duck;
+pub mod edit;
 pub mod export;
 mod extra;
 mod far;
