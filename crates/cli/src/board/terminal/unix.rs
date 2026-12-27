@@ -179,9 +179,14 @@ mod tests {
             columns: 80,
             rows: 24,
         };
-        let shell = || start(&folder, size).expect("a shell");
-        let (mut first, _output, mut keys) = shell();
-        let (other, _other_output, _other_keys) = shell();
+        // On macOS a shell can only end when somebody has read what it said.
+        let shell = || {
+            let (screen, mut output, keys) = start(&folder, size).expect("a shell");
+            thread::spawn(move || io::copy(&mut output, &mut io::sink()));
+            (screen, keys)
+        };
+        let (mut first, mut keys) = shell();
+        let (other, _other_keys) = shell();
         keys.write_all(b"exit\r").expect("write");
         first.wait();
         first.end();

@@ -1607,7 +1607,9 @@ fn closing_a_tab_stops_nothing_and_ctrl_c_ends_all() {
     let nodes = format!("[nodes.x]\n{FREE}run = [{}]\ngives = \"txt\"\n", step.run);
     let other = beside(&demo, "other", &nodes, &[step.file]);
     let project = cakrawala_engine::project::load(&other).expect("a project");
-    common::say_yes(demo.home.path(), &project, true).expect("approve");
+    // Not every Mac has one.
+    let has_sandbox = common::guard().has_sandbox().expect("known");
+    common::say_yes(demo.home.path(), &project, has_sandbox).expect("approve");
     let board = Board::start(&demo, false);
     let path = other.to_str().expect("text");
     cakrawala(&demo, &["board", "--no-open", path], "", false);
