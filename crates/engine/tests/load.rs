@@ -1565,7 +1565,9 @@ fn a_link_to_another_computer_is_refused_and_not_followed() {
 
     // Nothing has this name, and asking for it would take seconds.
     let far = r"\\cakrawala.invalid\share";
-    let nodes = "[nodes.d]\ndata = \"d.csv\"\n[nodes.a]\ncode = \"a.sql\"\ninputs = [\"d\"]\n";
+    let nodes = "[nodes.d]\ndata = \"d.csv\"\n[nodes.a]\ncode = \"a.sql\"\ninputs = [\"d\"]\n\
+        [nodes.p]\nrun = [\"tool\", \"{s}\", \"--file=after-is.sh\"]\ngives = \"txt\"\n\
+        settings = { s = \"in-setting.sh\" }\n";
     let make = || {
         let folder = tempfile::tempdir().expect("temporary folder");
         fs::write(
@@ -1589,6 +1591,8 @@ fn a_link_to_another_computer_is_refused_and_not_followed() {
         ("d.csv", false, is_far),
         ("a.sql", false, is_far),
         ("uv.toml", false, is_far),
+        ("in-setting.sh", false, is_far),
+        ("after-is.sh", false, is_far),
         (".cakrawala", true, is_far),
         (".cakrawala/keys", true, is_ours),
         (".cakrawala/keys/x.json", false, is_ours),

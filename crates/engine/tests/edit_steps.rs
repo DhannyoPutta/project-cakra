@@ -1,9 +1,11 @@
 //! Changing the project file from the board. What a person wrote around it stays.
 
 use std::fs;
+use std::path::Path;
 
-use cakrawala_engine::edit::{Change, change};
-use cakrawala_engine::project;
+use cakrawala_engine::command::Setting;
+use cakrawala_engine::edit::{self, Change, as_typed, change};
+use cakrawala_engine::project::{self, Kind};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -541,7 +543,7 @@ fn an_input_gets_another_name_or_source() {
     );
     assert_eq!(
         why,
-        "nodes/shopping.sql still reads `forecast`. Take it out of the code first."
+        "nodes/shopping.sql still reads `forecast`. Write `ahead` in the code first."
     );
     refused(
         &cafe,
@@ -594,4 +596,219 @@ fn other_ways_to_write_a_project_stay() {
         &cafe,
         json!({ "do": "add_data", "name": "sales", "data": "sales.csv" }),
     );
+}
+
+/// A step that got another name keeps its file, and nobody else may write into it.
+#[test]
+fn a_new_step_never_shares_the_code_of_another_one() {
+    let cafe = cafe();
+    done(
+        &cafe,
+        json!({ "do": "rename", "step": "daily", "name": "daily_old" }),
+    );
+    let new = json!({ "do": "add_step", "name": "daily", "kind": "sql", "from": { "step": "daily_old" } });
+    let (_, lines) = done(&cafe, new);
+    assert_eq!(lines[2], "code = \"nodes/daily_2.sql\"");
+    assert_eq!(text(&cafe, "nodes/daily.sql"), "SELECT cups FROM sales\n");
+    let code = text(&cafe, "nodes/daily_2.sql");
+    assert_eq!(code, "SELECT * FROM daily_old\n");
+    // The words of a program name its file too.
+    let new = json!({ "do": "add_step", "name": "draw_it", "kind": "program", "from": null });
+    done(&cafe, new);
+    done(
+        &cafe,
+        json!({ "do": "rename", "step": "draw_it", "name": "other" }),
+    );
+    let new = json!({ "do": "add_step", "name": "draw_it", "kind": "program", "from": null });
+    let (_, lines) = done(&cafe, new);
+    assert!(lines[2].contains("nodes/draw_it_2."), "{lines:?}");
+}
+
+#[test]
+fn a_step_can_give_more_than_before() {
+    let cafe = cafe();
+    // A program that was made on the board. What it prints stays its first result.
+    let new = json!({ "do": "add_step", "name": "made", "kind": "program", "from": null });
+    done(&cafe, new);
+    let give = |step: &str, name: &str, kind: &str| json!({ "do": "give", "step": step, "result": null, "name": name, "kind": kind });
+    let (_, lines) = done(&cafe, give("made", "plot", "png"));
+    assert!(lines[0].ends_with("\"{plot}\"]"), "{lines:?}");
+    assert_eq!(lines[1], "gives = { output = \"txt\", plot = \"png\" }");
+
+    // Whoever read the only result goes on reading that one, by the same name.
+    let from = json!({ "step": "daily" });
+    let new = json!({ "do": "add_step", "name": "guess", "kind": "python", "from": from });
+    done(&cafe, new);
+    let new =
+        json!({ "do": "add_step", "name": "reads", "kind": "sql", "from": { "step": "guess" } });
+    done(&cafe, new);
+    let (_, lines) = done(&cafe, give("guess", "plot", "png"));
+    assert!(
+        lines.contains(&"inputs = { guess = \"guess.output\" }".to_owned()),
+        "{lines:?}"
+    );
+    assert_eq!(text(&cafe, "nodes/reads.sql"), "SELECT * FROM guess\n");
+}
+
+#[test]
+fn a_setting_can_get_another_name_alone() {
+    let setting = "settings = { days = 7, sep = \"\\t\", rate = 1e-5 }";
+    let manifest = MANIFEST.replace("settings = { days = 7, city = \"Solo\" }", setting);
+    let cafe = cafe_with(&manifest);
+    for (old, new, line) in [
+        ("sep", "between", "between = \"\\t\""),
+        ("rate", "part", "part = 1e-5"),
+    ] {
+        let change =
+            json!({ "do": "set", "step": "forecast", "setting": old, "name": new, "value": null });
+        let (_, lines) = done(&cafe, change);
+        assert!(lines[0].contains(line), "{lines:?}");
+    }
+    // One without a value is no setting.
+    let change =
+        json!({ "do": "set", "step": "forecast", "setting": null, "name": "more", "value": null });
+    refused(&cafe, change);
+}
+
+/// What is shown of a setting comes back as the same setting.
+#[test]
+fn a_setting_is_the_same_after_it_was_typed_again() {
+    for text in [
+        "Solo",
+        "7",
+        "true",
+        "1e-5",
+        "\t",
+        "a\nb",
+        "\"",
+        "a \\ b",
+        "",
+        " a ",
+        "\u{202e}x",
+        "a\u{a0}b",
+        "'",
+        "{}",
+        "2026-11-01",
+    ] {
+        let setting = Setting {
+            text: text.to_owned(),
+            kind: "text",
+        };
+        let typed = as_typed(&setting);
+        assert!(!typed.contains(['\t', '\n', '\u{202e}']), "{typed}");
+        let cafe = cafe();
+        let change = json!({ "do": "set", "step": "forecast", "setting": "city", "name": "city", "value": typed });
+        try_to(&cafe, change).unwrap_or_else(|why| panic!("{text:?}: {why}"));
+        let project = project::load(cafe.path()).expect("a project");
+        let node = project.nodes.iter().find(|node| node.name == "forecast");
+        let Kind::Command(command) = &node.expect("there").kind else {
+            panic!("it is a program");
+        };
+        assert_eq!(command.settings["city"], setting, "{typed}");
+    }
+}
+
+#[test]
+fn a_project_with_mistakes_can_be_repaired_and_not_broken_more() {
+    // Two wires lead nowhere, and one step reads what it does not get.
+    let more = "\n[nodes.lost]\ncode = \"nodes/one.sql\"\ninputs = [\"nobody\"]\n\
+        [nodes.lost_too]\ncode = \"nodes/one.sql\"\ninputs = [\"nobody_else\"]\n\
+        [nodes.open]\ncode = \"nodes/open.sql\"\n";
+    let cafe = cafe_with(&(MANIFEST.to_owned() + more));
+    fs::write(cafe.path().join("nodes/one.sql"), "SELECT 1\n").expect("write");
+    fs::write(cafe.path().join("nodes/open.sql"), "SELECT * FROM daily\n").expect("write");
+    let repair = json!({ "do": "connect", "step": "open", "from": { "step": "daily" } });
+    try_to(&cafe, repair).expect("one mistake less");
+
+    // A mistake in some SQL does not hide that this would break a wire.
+    let cafe = cafe_with(MANIFEST);
+    fs::write(cafe.path().join("nodes/daily.sql"), "SELECT FROM (\n").expect("write");
+    let why = refused(
+        &cafe,
+        json!({ "do": "give_not", "step": "forecast", "result": "cups" }),
+    );
+    assert!(why.contains("cups"), "{why}");
+}
+
+#[test]
+fn a_reason_names_the_file_that_it_is_about() {
+    let cafe = cafe_with("[project]\nname = \"x\"\nformat = 1\n");
+    fs::remove_file(cafe.path().join("pyproject.toml")).expect("removed");
+    let new = json!({ "do": "add_step", "name": "a", "kind": "python", "from": null });
+    let why = refused(&cafe, new);
+    assert!(why.starts_with("pyproject.toml: is missing"), "{why}");
+}
+
+/// Nothing in the project names a file there, so it loads. A new step is the first to look.
+#[cfg(windows)]
+#[test]
+fn new_code_is_not_put_on_another_computer() {
+    let cafe = tempfile::tempdir().expect("folder");
+    let manifest = "[project]\nname = \"x\"\nformat = 1\n";
+    fs::write(cafe.path().join("cakrawala.toml"), manifest).expect("write");
+    let far = r"\\cakrawala.invalid\share";
+    if let Err(error) = std::os::windows::fs::symlink_dir(far, cafe.path().join("nodes")) {
+        eprintln!("not tested, because links cannot be made here: {error}");
+        return;
+    }
+    let clock = std::time::Instant::now();
+    let new = json!({ "do": "add_step", "name": "a", "kind": "sql", "from": null });
+    let why = try_to(&cafe, new).expect_err("refused");
+    assert!(why.contains("is a link to another computer"), "{why}");
+    assert!(clock.elapsed().as_secs() < 2);
+    assert_eq!(text(&cafe, "cakrawala.toml"), manifest);
+}
+
+/// The example is written by hand, and the board writes the same lines. What it cannot
+/// write yet is the group of packages.
+#[test]
+fn the_cafe_can_be_made_on_the_board() {
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/cafe");
+    let cafe = cafe_with("[project]\nname = \"cafe\"\nformat = 1\n");
+    fs::remove_dir_all(cafe.path().join("nodes")).expect("delete");
+    fs::create_dir_all(cafe.path().join("data")).expect("create");
+    for file in ["data/sales.csv", "pyproject.toml", "uv.lock"] {
+        fs::copy(example.join(file), cafe.path().join(file)).expect("copy");
+    }
+    let wire = |step: &str, result: Value| json!({ "step": step, "result": result });
+    let add = |name: &str, kind: &str, from: Value| json!({ "do": "add_step", "name": name, "kind": kind, "from": from });
+    let give = |step: &str, result: Value, name: &str, kind: &str| json!({ "do": "give", "step": step, "result": result, "name": name, "kind": kind });
+    let cups = || wire("forecast", json!("cups"));
+    for change in [
+        json!({ "do": "add_data", "name": "sales", "data": "data/sales.csv" }),
+        add("daily", "sql", wire("sales", Value::Null)),
+        add("forecast", "python", wire("daily", Value::Null)),
+        json!({ "do": "set", "step": "forecast", "setting": null, "name": "days", "value": "7" }),
+        give("forecast", json!("output"), "cups", "parquet"),
+        give("forecast", Value::Null, "busiest", "value"),
+        add("chart", "python", wire("daily", Value::Null)),
+        json!({ "do": "connect", "step": "chart", "from": cups() }),
+        json!({ "do": "input", "step": "chart", "input": "cups", "name": "forecast", "from": cups() }),
+        json!({ "do": "connect", "step": "chart", "from": wire("forecast", json!("busiest")) }),
+        give("chart", json!("output"), "picture", "png"),
+        add("shopping", "sql", cups()),
+    ] {
+        try_to(&cafe, change.clone()).unwrap_or_else(|why| panic!("{change}: {why}"));
+    }
+    let rename = json!({ "do": "input", "step": "shopping", "input": "cups", "name": "forecast", "from": cups() });
+    assert_eq!(
+        refused(&cafe, rename.clone()),
+        "nodes/shopping.sql still reads `cups`. Write `forecast` in the code first."
+    );
+    for step in ["daily", "forecast", "chart", "shopping"] {
+        let code = edit::read_code(&example, step).expect("code").text;
+        let before = edit::read_code(cafe.path(), step).expect("code").version;
+        edit::write_code(cafe.path(), step, &code, &before, None).expect("written");
+    }
+    try_to(&cafe, rename).expect("the code has the new name");
+    let by_hand = fs::read_to_string(example.join("cakrawala.toml")).expect("text");
+    let plain: Vec<&str> = by_hand
+        .lines()
+        .filter(|line| !line.starts_with('#') && !line.starts_with("packages"))
+        .collect();
+    assert_eq!(
+        text(&cafe, "cakrawala.toml").trim(),
+        plain.join("\n").trim()
+    );
+    project::load(cafe.path()).expect("loads");
 }

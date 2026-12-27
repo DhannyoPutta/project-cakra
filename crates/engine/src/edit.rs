@@ -167,6 +167,8 @@ fn script_of(folder: &Path, node: &Node) -> Result<String, String> {
     let named = recipe::words(command).map(|word| files::with_slashes(&word));
     let mut scripts: Vec<String> = named
         .filter(|name| is_code(name) && files::inside(name).is_ok() && name != FILE)
+        // Windows asks the other computer as soon as anyone looks.
+        .filter(|name| !crate::far::is_link(folder, Path::new(name)))
         .filter(|name| folder.join(name).is_file())
         .collect();
     scripts.dedup();

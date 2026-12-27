@@ -650,6 +650,12 @@ pub fn with_slashes(argument: &str) -> String {
     }
 }
 
+/// Whether both name the same file of a project. On Windows and on most Macs, `A` is `a`.
+pub fn is_same(one: &str, other: &str) -> bool {
+    let parts = |path: &str| Some(inside(path).ok()?.join("/").to_lowercase());
+    parts(one).is_some_and(|one| Some(one) == parts(other))
+}
+
 /// The parts of a path that stays in the folder where it starts, on every system.
 /// Links are another matter: they do not show in the path.
 pub fn inside(path: &str) -> Result<Vec<&str>, String> {

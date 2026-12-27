@@ -16,7 +16,7 @@ use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
 use super::{Place, draft, manifest_of, place};
 use crate::allow::{ALLOW, GPU, NETWORK};
-use crate::approval::visible;
+use crate::approval::{is_unseen, visible};
 use crate::branch::is_code;
 use crate::choice::Answer;
 use crate::command::{OUTPUT, Setting, Type, is_valid_name};
@@ -90,12 +90,13 @@ pub enum Change {
         step: String,
         result: String,
     },
-    /// The same for a setting. `value` is as in the project file, or plain text.
+    /// The same for a setting. `value` is as [`as_typed`] writes it, or plain text.
     Set {
         step: String,
         setting: Option<String>,
         name: String,
-        value: String,
+        /// Nothing if only the name is new.
+        value: Option<String>,
     },
     Unset {
         step: String,
@@ -196,21 +197,24 @@ fn check(
             step,
             input: Some(input),
             ..
-        }
-        | Change::Input { step, input, .. } => Some((step, input)),
+        } => Some((step, input, "Take it out of the code first.".to_owned())),
+        Change::Input {
+            step, input, name, ..
+        } => Some((step, input, format!("Write `{name}` in the code first."))),
         _ => None,
     };
-    if let Some((step, input)) = taken {
+    if let Some((step, input, what)) = taken {
         let node = nodes.iter().find(|node| node.name == *step);
         let code = node.and_then(|node| code_file(&node.kind));
         if code == Some(&problem.file[..]) {
             let file = visible(&problem.file);
-            return Err(format!(
-                "{file} still reads `{input}`. Take it out of the code first."
-            ));
+            return Err(format!("{file} still reads `{input}`. {what}"));
         }
     }
-    Err(problem.message.clone())
+    Err(match problem.file == FILE {
+        true => problem.message.clone(),
+        false => format!("{}: {}", visible(&problem.file), problem.message),
+    })
 }
 
 fn write(folder: &Path, old: &str, new: &str) -> Result<(), String> {
@@ -254,6 +258,10 @@ impl NewCode {
         let Self { name, text } = self;
         let trouble = |error: io::Error| format!("Could not write `{name}`: {error}");
         files::inside(&name)?;
+        // Before anything looks at it. Windows would tell another computer who the user is.
+        if crate::far::is_link(folder, Path::new(&name)) {
+            return Err(format!("`{name}` {}", crate::far::LINK));
+        }
         if is_there(&folder.join(&name)).map_err(trouble)? {
             let Place { .. } = place(folder, name)?;
             return Ok(Made {
@@ -269,7 +277,7 @@ impl NewCode {
         if is_there(&around).map_err(trouble)? {
             let real = around.canonicalize().map_err(trouble)?;
             let inside = folder.canonicalize().map_err(trouble)?;
-            if crate::far::is_link(folder, Path::new(CODE)) || real != inside.join(CODE) {
+            if real != inside.join(CODE) {
                 return Err(format!(
                     "`{CODE}` is a link, so no new code can be put there"
                 ));
@@ -341,7 +349,7 @@ impl Edit {
                 setting,
                 name,
                 value,
-            } => self.set(step, setting.as_deref(), name, value),
+            } => self.set(step, setting.as_deref(), name, value.as_deref()),
             Change::Unset { step, setting } => {
                 self.node(step)?;
                 let settings = self.table(step)?.get_mut(SETTINGS);
@@ -426,7 +434,15 @@ impl Edit {
             NewKind::Program if cfg!(windows) => "ps1",
             NewKind::Program => "sh",
         };
-        let file = format!("{CODE}/{name}.{ending}");
+        // A step that had this name before can still use that file.
+        let named: BTreeSet<String> = self.nodes.iter().flat_map(project::named_by).collect();
+        let files = [String::new()]
+            .into_iter()
+            .chain((2..).map(|number| format!("_{number}")))
+            .map(|more| format!("{CODE}/{name}{more}.{ending}"));
+        let is_free = |file: &String| !named.iter().any(|named| files::is_same(named, file));
+        let mut free = files.filter(is_free);
+        let file = free.next().unwrap_or_default();
         let mut what: Vec<(&str, Value)> = Vec::new();
         let text = match kind {
             NewKind::Sql => {
@@ -593,9 +609,7 @@ impl Edit {
             .chain((2..).map(|number| format!("{name}_{number}")));
         let free = names.find(is_free).unwrap_or_default();
         // A script finds it behind the others.
-        let has_script = command.is_some_and(|command| {
-            command.python.is_none() && command.run.iter().any(|word| is_code(word))
-        });
+        let has_script = is_script(&node.kind);
 
         let table = self.table(step)?;
         if table.get(INPUTS).is_none() {
@@ -809,8 +823,10 @@ impl Edit {
         kind: &str,
     ) -> Result<(), String> {
         check_name(name)?;
+        let has_script = is_script(&self.node(step)?.kind);
         let (gives, is_sql) = match &self.node(step)?.kind {
-            Kind::Command(command) => (command.gives.clone(), false),
+            // One that says nothing about it gives a table.
+            Kind::Command(command) => (command.outputs(), false),
             Kind::Sql { .. } | Kind::Remote(_) => (single(false), true),
             Kind::Data(_) => return Err(format!("`{step}` is data")),
         };
@@ -843,6 +859,7 @@ impl Edit {
             }
             return Ok(());
         }
+        let only = gives.keys().next().filter(|_| gives.len() == 1).cloned();
         if is_text {
             let mut named = InlineTable::new();
             for (name, kind) in gives {
@@ -860,9 +877,22 @@ impl Edit {
             None => drop(named.insert(name, Item::Value(kind.into()))),
         }
         format_inline(table.get_mut(GIVES));
-        let Some(result) = result.filter(|result| *result != name) else {
-            return Ok(());
+        let Some(result) = result else {
+            // A script is told where to write it. What it prints stays the other one.
+            if has_script && let Some(run) = table.get_mut(RUN).and_then(Item::as_array_mut) {
+                push(run, &format!("{{{name}}}"));
+            }
+            // Whoever read the only one has to say now which one that is.
+            return match only {
+                Some(only) => {
+                    self.point_to(|text| (text == step).then(|| format!("{step}.{only}")))
+                }
+                None => Ok(()),
+            };
         };
+        if result == name {
+            return Ok(());
+        }
         self.mention(step, result, name)?;
         let old = format!("{step}.{result}");
         self.point_to(|text| (text == old).then(|| format!("{step}.{name}")))
@@ -882,7 +912,7 @@ impl Edit {
         step: &str,
         setting: Option<&str>,
         name: &str,
-        value: &str,
+        value: Option<&str>,
     ) -> Result<(), String> {
         check_name(name)?;
         let Kind::Command(command) = &self.node(step)?.kind else {
@@ -891,8 +921,8 @@ impl Edit {
         if setting != Some(name) && command.settings.contains_key(name) {
             return Err(format!("`{step}` has a setting `{name}` already"));
         }
-        let is_script = command.python.is_none() && command.run.iter().any(|word| is_code(word));
-        let value = read_value(value);
+        let is_script = is_script(&self.node(step)?.kind);
+        let value = value.map(read_value);
         let table = self.table(step)?;
         if table.get(SETTINGS).is_none() {
             table.insert(SETTINGS, Item::Value(InlineTable::new().into()));
@@ -906,9 +936,15 @@ impl Edit {
                 }
                 rename_key(settings, setting, name);
                 let old = settings.get_mut(name).and_then(Item::as_value_mut);
-                put(old.ok_or_else(|| odd(SETTINGS, step))?, value);
+                let old = old.ok_or_else(|| odd(SETTINGS, step))?;
+                if let Some(value) = value {
+                    put(old, value);
+                }
             }
-            None => drop(settings.insert(name, Item::Value(value))),
+            None => {
+                let value = value.ok_or_else(|| format!("`{name}` needs a value"))?;
+                settings.insert(name, Item::Value(value));
+            }
         }
         format_inline(table.get_mut(SETTINGS));
         match setting {
@@ -991,6 +1027,16 @@ struct Source {
     text: String,
     /// The usual name of an input for it, and what it brings. Nothing if a step only waits.
     input: Option<(String, Type)>,
+}
+
+/// Whether it starts a script of the project, which gets everything as words.
+fn is_script(kind: &Kind) -> bool {
+    match kind {
+        Kind::Command(command) => {
+            command.python.is_none() && command.run.iter().any(|word| is_code(word))
+        }
+        _ => false,
+    }
 }
 
 fn single(is_choice: bool) -> BTreeMap<String, Type> {
@@ -1196,14 +1242,22 @@ fn mentioning(word: &str, old: &str, new: &str) -> String {
 
 /// `7`, `0.50`, `true` and `"text"` as in the project file. Everything else is text.
 /// A setting as somebody types it, so that it stays the same if it is written again: the text
-/// `7` needs quotes, or it would be a number.
+/// `7` needs quotes, or it would be a number. What nobody can see is written out.
 pub fn as_typed(setting: &Setting) -> String {
     let text = &setting.text;
     let is_same = || matches!(read_value(text), Value::String(read) if read.value() == text);
-    match setting.kind == "text" && !is_same() {
-        true => Value::from(text).to_string(),
-        false => text.clone(),
+    if setting.kind != "text" || (!text.contains(is_unseen) && is_same()) {
+        return text.clone();
     }
+    let mut typed = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' | '\\' => typed.extend(['\\', c]),
+            c if is_unseen(c) => typed += &format!("\\U{:08X}", u32::from(c)),
+            c => typed.push(c),
+        }
+    }
+    typed + "\""
 }
 
 fn read_value(text: &str) -> Value {

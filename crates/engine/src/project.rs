@@ -362,13 +362,22 @@ fn load_from(
             format!("could not read it in `{folder}`: {error}"),
         )]
     })?;
-    load_text(&text, folder, project, replaced, reader, scout)
+    load_text(&text, folder, project, replaced, reader, scout, false)
 }
 
 /// What would be wrong with the project if this was in its project file. Nothing is written.
+/// A mistake never hides one in a wire.
 pub(crate) fn problems_with(folder: &Path, text: &str) -> Vec<Problem> {
     let scout = Scout::default();
-    let loaded = load_text(text, folder, None, &Replaced::new(), Brand::read, scout);
+    let loaded = load_text(
+        text,
+        folder,
+        None,
+        &Replaced::new(),
+        Brand::read,
+        scout,
+        true,
+    );
     loaded.err().unwrap_or_default()
 }
 
@@ -379,6 +388,7 @@ fn load_text(
     replaced: &Replaced,
     reader: remote::Reader,
     scout: Scout,
+    wants_all: bool,
 ) -> Result<Project, Vec<Problem>> {
     let data_folder = project.unwrap_or(folder);
     let (mut manifest, mut problems) = manifest::parse(text);
@@ -476,8 +486,9 @@ fn load_text(
     if project.is_some() {
         complete(&mut manifest.nodes, data_folder, &mut problems);
     }
-    // A broken node would only cause misleading follow-up errors here.
-    if problems.is_empty() {
+    // A broken node would only cause misleading follow-up errors here. Whoever compares two
+    // texts needs them, because each counts in both.
+    if problems.is_empty() || wants_all {
         check_wires(&manifest.nodes, &outputs, &missing, &mut problems);
     }
     if !problems.is_empty() {
@@ -549,7 +560,7 @@ pub fn files(folder: &Path) -> Vec<PathBuf> {
 }
 
 /// The files and folders on this computer that a node names.
-fn named_by(node: &Node) -> Vec<String> {
+pub(crate) fn named_by(node: &Node) -> Vec<String> {
     let mut named: Vec<String> = Vec::new();
     match &node.kind {
         Kind::Data(location) => named.push(location.clone()),
@@ -559,7 +570,7 @@ fn named_by(node: &Node) -> Vec<String> {
             named.extend(command.python.iter().map(|python| python.code.clone()));
             named.extend(command.uses.iter().cloned());
             // Nobody can tell which words are files. The others are just never there.
-            let words = command.run.iter().map(|word| files::with_slashes(word));
+            let words = recipe::words(command).map(|word| files::with_slashes(&word));
             named.extend(words.filter(|word| files::inside(word).is_ok()));
         }
     }
