@@ -2266,7 +2266,9 @@ fn code_is_changed_from_the_page() {
     let long = "-".repeat(1024 * 1024);
     let long = json!({ "text": long, "before": code("a")["version"] });
     assert_eq!(write(&long).status, 200);
-    let endless = json!({ "text": "-".repeat(33 * 1024 * 1024), "before": "" });
+    // Only a little too long. The board does not read on, and on a Mac the answer is lost if
+    // much is still on its way.
+    let endless = json!({ "text": "-".repeat(32 * 1024 * 1024), "before": "" });
     assert_eq!(write(&endless).status, 413);
 }
 
