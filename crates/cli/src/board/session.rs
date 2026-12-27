@@ -215,6 +215,13 @@ struct About {
 }
 
 impl Now {
+    /// Takes over a look at the project. What ran well by itself can run once more from this
+    /// moment on, or a result that is lost right after it would stay away.
+    fn see(&mut self, seen: Arc<Seen>) {
+        self.tried.steps.retain(|step| seen.light.contains(step));
+        self.seen = Some(seen);
+    }
+
     /// Takes over what a look found. `older` are the steps that had ended when it began. It
     /// can have missed the others.
     fn take(&mut self, mut glances: HashMap<String, Value>, older: &BTreeSet<String>) {
@@ -506,7 +513,7 @@ impl Session {
         let seen = Arc::new(Seen::broken(&self.folder, is_trusted));
         self.change(true, |now| {
             now.looks += 1;
-            now.seen = Some(seen);
+            now.see(seen);
         });
     }
 
@@ -523,7 +530,7 @@ impl Session {
             if let Some(name) = seen.shape["name"].as_str() {
                 now.name = Some(name.to_owned());
             }
-            now.seen = Some(Arc::clone(&seen));
+            now.see(Arc::clone(&seen));
             now.take(glances, &older);
             change(now);
         });
@@ -794,8 +801,6 @@ impl Session {
         if !may_run {
             return;
         }
-        // What went well can run once more, if its result is lost.
-        now.tried.steps.retain(|step| seen.light.contains(step));
         let is_same = now.tried.files == *files;
         let has_waited = now.tried.again.is_some_and(|again| again <= Instant::now());
         if seen.light.is_empty() {
@@ -1257,6 +1262,16 @@ mod tests {
         assert_eq!(now.fresh.keys().collect::<Vec<_>>(), ["during"]);
         assert_eq!(now.glances["before"], json!({ "rows": 2 }));
         assert_eq!(now.glances["during"], json!({ "rows": 1 }));
+    }
+
+    /// Not only the next time that somebody asks for files. Its result can be lost before.
+    #[test]
+    fn what_ran_well_by_itself_can_run_again_from_the_same_look_on() {
+        let mut now = Now::default();
+        now.tried.steps = BTreeSet::from(["a".to_owned()]);
+        // Nothing in there would run.
+        now.see(Arc::new(Seen::broken(Path::new("/p"), true)));
+        assert!(now.tried.steps.is_empty() && now.seen.is_some());
     }
 
     /// The light run is the newer one, so what it did well is no longer a failure.
