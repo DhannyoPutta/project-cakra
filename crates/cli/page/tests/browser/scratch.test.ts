@@ -153,6 +153,7 @@ for (const { name, start } of browsers) {
     await has(FOOT, "Delete this try?");
     await press(FOOT, "Keep it");
     await press(TRY, "Delete");
+    await has(FOOT, "Delete this try?");
     await press(FOOT, "Delete");
     await until(browser, `document.querySelectorAll(".try").length === ${many - 1}`);
   });
