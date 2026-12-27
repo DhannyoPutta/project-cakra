@@ -274,6 +274,88 @@ fn a_changed_card_leaves_the_rest_of_the_file_as_it_was() {
 }
 
 #[test]
+fn comments_inside_a_chart_stay() {
+    let old = "[[card]]
+across = \"date\"
+draw = [
+  { line = \"cups\", from = \"daily\" }, # what we sold
+  # the till counts these
+  { bars = \"till\", from = \"daily\" }, # till
+  { line = \"cups\", from = \"forecast.cups\" }, # the guess
+]
+";
+    let project = project(&[("week.toml", old)]);
+    let mut card = serde_json::to_value(&all(&project)[0].cards[0].shows).expect("json");
+    let set = |card: &Value| {
+        let what = json!({ "do": "set_card", "view": "week", "at": 0, "shows": card });
+        change(&project, what).expect("changed");
+        week(&project)
+    };
+    // Another name, another way to draw, and one more.
+    card["draw"][0]["name"] = json!("Sold");
+    card["draw"][1]["way"] = json!("points");
+    let more = json!({ "way": "line", "columns": ["tea"], "from": "daily" });
+    card["draw"].as_array_mut().expect("list").push(more);
+    let new = old
+        .replace(
+            "from = \"daily\" }, # what",
+            "from = \"daily\", name = \"Sold\" }, # what",
+        )
+        .replace("bars =", "points =")
+        .replace(
+            "# the guess\n",
+            "# the guess\n  { line = \"tea\", from = \"daily\" },\n",
+        );
+    assert_eq!(set(&card), new);
+    // The comments of the others stay when one goes.
+    card["draw"].as_array_mut().expect("list").remove(1);
+    let gone = "  # the till counts these\n  { points = \"till\", from = \"daily\" }, # till\n";
+    let new = new.replace(gone, "");
+    assert_eq!(set(&card), new);
+    card["draw"].as_array_mut().expect("list").pop();
+    let new = new.replace("  { line = \"tea\", from = \"daily\" },\n", "");
+    assert_eq!(set(&card), new);
+}
+
+#[test]
+fn a_view_with_a_mistake_is_not_deleted() {
+    let text = "titel = \"T\"\n[[card]]\ntext = \"a\"\n";
+    let project = project(&[("week.toml", text)]);
+    let why = change(&project, json!({ "do": "delete_view", "view": "week" }));
+    let broken = "This view has a mistake. Correct it in the file first".to_owned();
+    assert_eq!(why, Err(broken));
+    assert_eq!(week(&project), text);
+}
+
+#[test]
+fn there_is_no_view_that_nobody_sees() {
+    let project = project(&[]);
+    for number in 0..50 {
+        let title = format!("a{number}");
+        change(&project, json!({ "do": "add_view", "title": title })).expect("added");
+    }
+    change(&project, json!({ "do": "add_view", "title": "z" })).expect_err("too many");
+    assert!(!project.path().join("views/z.toml").exists());
+}
+
+#[test]
+fn a_view_that_cannot_be_written_holds_up_no_other() {
+    let project = project(&[("a.toml", WEEK), ("week.toml", WEEK)]);
+    let first = project.path().join("views/a.toml");
+    let set = |is_locked: bool| {
+        let mut rights = fs::metadata(&first).expect("file").permissions();
+        #[allow(clippy::permissions_set_readonly_false, reason = "a file of this test")]
+        rights.set_readonly(is_locked);
+        fs::set_permissions(&first, rights).expect("set");
+    };
+    set(true);
+    let why = views::rename(project.path(), "daily", "days").expect_err("one stays");
+    set(false);
+    assert!(why.contains("views/a.toml"), "{why}");
+    assert!(week(&project).contains("from = \"days\""));
+}
+
+#[test]
 fn a_card_is_added_and_deleted() {
     let project = project(&[("week.toml", WEEK)]);
     let shows = json!({

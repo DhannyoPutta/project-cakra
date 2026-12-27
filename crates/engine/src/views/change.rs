@@ -8,7 +8,10 @@ use std::path::Path;
 use serde::Deserialize;
 use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value};
 
-use super::{CARD, ENDING, FOLDER, KEYS, Layer, Results, Shows, TITLE, View, Way, all, read};
+use super::{
+    CARD, ENDING, FOLDER, KEYS, Layer, MOST_VIEWS, Results, Shows, TITLE, View, Way, all, names,
+    read,
+};
 use crate::edit::draft;
 use crate::files::is_device;
 use crate::proposal::side::with_ends_of;
@@ -56,7 +59,12 @@ pub fn change(
         Change::AddView { title } => add_view(project, title.trim()),
         Change::DeleteView { view, version } => {
             let (_, old) = open(project, view, Some(version))?;
-            if !View::read(view, &old, None).cards.is_empty() {
+            let now = View::read(view, &old, None);
+            // It can have cards that were not read.
+            if now.mistake.is_some() {
+                return Err(MISTAKE.to_owned());
+            }
+            if !now.cards.is_empty() {
                 return Err("This view still has cards. Delete them first".to_owned());
             }
             let path = path_of(project, view);
@@ -104,10 +112,12 @@ pub fn change(
 }
 
 const NO_CARD: &str = "This card is not there any more";
+const MISTAKE: &str = "This view has a mistake. Correct it in the file first";
 
 /// Lets views go along when a step gets another name. Those that cannot be read stay as they
-/// are, and say that there is no such step.
+/// are, and say that there is no such step. One that cannot be written holds up no other.
 pub fn rename(project: &Path, old: &str, new: &str) -> Result<(), String> {
+    let mut trouble = Ok(());
     let renamed = |name: &str| {
         let rest = name.strip_prefix(old)?;
         (rest.is_empty() || rest.starts_with('.')).then(|| format!("{new}{rest}"))
@@ -141,10 +151,10 @@ pub fn rename(project: &Path, old: &str, new: &str) -> Result<(), String> {
             }
         }
         if is_new {
-            write(project, &name, &text, &file)?;
+            trouble = trouble.and(write(project, &name, &text, &file));
         }
     }
-    Ok(())
+    trouble
 }
 
 fn path_of(project: &Path, view: &str) -> std::path::PathBuf {
@@ -171,8 +181,7 @@ fn open(
         );
     }
     let file = text.parse::<DocumentMut>();
-    let file =
-        file.map_err(|_| "This view has a mistake. Correct it in the file first".to_owned())?;
+    let file = file.map_err(|_| MISTAKE.to_owned())?;
     Ok((file, text))
 }
 
@@ -187,7 +196,7 @@ fn cards_of(file: &mut DocumentMut) -> Result<&mut ArrayOfTables, String> {
         .entry(CARD)
         .or_insert_with(|| Item::ArrayOfTables(ArrayOfTables::new()));
     let cards = cards.as_array_of_tables_mut();
-    cards.ok_or_else(|| "This view has a mistake. Correct it in the file first".to_owned())
+    cards.ok_or_else(|| MISTAKE.to_owned())
 }
 
 /// Checks the card that is new, if there is one, and only then writes.
@@ -244,6 +253,12 @@ fn add_view(project: &Path, title: &str) -> Result<String, String> {
     if if_exists(refuse_link(&folder)).map_err(trouble)?.is_none() {
         fs::create_dir(&folder).map_err(trouble)?;
     }
+    // One more would be shown nowhere.
+    if names(&folder).count() >= MOST_VIEWS {
+        return Err(format!(
+            "A project can have {MOST_VIEWS} views. Delete one first"
+        ));
+    }
     let mut file = DocumentMut::new();
     file[TITLE] = title.into();
     let name = name_of(title);
@@ -299,9 +314,16 @@ fn name_of(title: &str) -> String {
 
 /// Writes into the card what is different.
 fn fill(card: &mut Table, old: &Shows, new: &Shows) {
+    let is_done = card
+        .get_mut("draw")
+        .and_then(Item::as_array_mut)
+        .is_some_and(|place| fill_layers(place, &old.draw, &new.draw));
     let (old, new) = (values(old), values(new));
     let mut is_longer = false;
     for ((key, old), (_, new)) in old.into_iter().zip(new) {
+        if key == "draw" && is_done {
+            continue;
+        }
         if old.as_ref().map(ToString::to_string) == new.as_ref().map(ToString::to_string) {
             continue;
         }
@@ -351,29 +373,138 @@ fn values(shows: &Shows) -> Vec<(&'static str, Option<Value>)> {
         .collect()
 }
 
+/// Changes only the layers that are different, so that comments stay. Does nothing if all of
+/// them have to be written again.
+fn fill_layers(place: &mut Array, old: &[Layer], new: &[Layer]) -> bool {
+    let ends = |text: Option<&toml_edit::RawString>| {
+        text.and_then(toml_edit::RawString::as_str)
+            .is_some_and(|text| text.contains('\n'))
+    };
+    let is_in_lines =
+        ends(Some(place.trailing())) || place.iter().any(|layer| ends(layer.decor().prefix()));
+    let is_whole = place.len() == old.len() && !new.is_empty();
+    if !is_whole || (!is_in_lines && old.len() != new.len()) {
+        return false;
+    }
+    let mut old = old.to_vec();
+    while old.len() > new.len() {
+        // The first one that is not there any more.
+        let at = old
+            .iter()
+            .zip(new)
+            .position(|(old, new)| !is_same(old, new));
+        let at = at.unwrap_or(new.len());
+        old.remove(at);
+        remove(place, at);
+    }
+    for (at, layer) in new.iter().enumerate() {
+        match old.get(at) {
+            Some(old) if is_same(old, layer) => {}
+            Some(_) => {
+                if let Some(one) = place.get_mut(at) {
+                    fill_layer(one, layer);
+                }
+            }
+            None => push(place, layer),
+        }
+    }
+    true
+}
+
+/// Wherever they are in the file.
+fn is_same(one: &Layer, other: &Layer) -> bool {
+    let what = |layer: &Layer| table_of(layer).to_string();
+    what(one) == what(other)
+}
+
+fn fill_layer(place: &mut Value, layer: &Layer) {
+    let new = table_of(layer);
+    let is_way = place
+        .as_inline_table()
+        .is_some_and(|old| old.contains_key(layer.way.key()));
+    let Some(old) = place.as_inline_table_mut().filter(|_| is_way) else {
+        return replace(place, Value::InlineTable(new));
+    };
+    for key in ["name", "colour"] {
+        if !new.contains_key(key) {
+            old.remove(key);
+        }
+    }
+    for (key, value) in new {
+        match old.get_mut(&key) {
+            Some(now) if now.to_string().trim() == value.to_string().trim() => {}
+            Some(now) => replace(now, value),
+            None => {
+                // The space before the bracket belongs to the last one.
+                if let Some((_, last)) = old.iter_mut().last() {
+                    last.decor_mut().set_suffix("");
+                }
+                old.insert(key, value.decorated(" ", " "));
+            }
+        }
+    }
+}
+
+/// What stands behind a layer in its line belongs to the next one for TOML, and for people to
+/// the layer.
+fn remove(place: &mut Array, at: usize) {
+    let text = |raw: Option<&toml_edit::RawString>| {
+        let text = raw.and_then(toml_edit::RawString::as_str);
+        text.unwrap_or_default().to_owned()
+    };
+    let gone = place.remove(at);
+    let before = text(gone.decor().prefix());
+    let behind = match place.get(at) {
+        Some(next) => text(next.decor().prefix()),
+        None => text(Some(place.trailing())),
+    };
+    let line = before.split('\n').next().unwrap_or_default();
+    let rest = behind.find('\n').map_or("", |at| &behind[at..]);
+    let both = format!("{line}{rest}");
+    match place.get_mut(at) {
+        Some(next) => next.decor_mut().set_prefix(both),
+        None => place.set_trailing(both),
+    }
+}
+
+/// Behind all others and their comments, in a line of its own.
+fn push(place: &mut Array, layer: &Layer) {
+    let before = place.trailing().as_str().unwrap_or_default().to_owned();
+    let mut one = Value::InlineTable(table_of(layer));
+    one.decor_mut()
+        .set_prefix(format!("{}\n  ", before.trim_end()));
+    place.push_formatted(one);
+    place.set_trailing_comma(true);
+    place.set_trailing("\n");
+}
+
 /// Each in a line of its own, so that Git shows a change of one as one line.
 fn layers(layers: &[Layer]) -> Value {
     let mut all = Array::new();
     for layer in layers {
-        let mut table = InlineTable::new();
-        let columns = layer.columns.iter().map(|column| &column[..]);
-        let columns = match layer.way {
-            Way::Band => Value::Array(columns.collect()),
-            _ => columns.collect::<String>().into(),
-        };
-        table.insert(layer.way.key(), columns);
-        table.insert("from", (&layer.from[..]).into());
-        for (key, text) in [("name", &layer.name), ("colour", &layer.colour)] {
-            let text = text.as_deref().map(str::trim);
-            if let Some(text) = text.filter(|text| !text.is_empty()) {
-                table.insert(key, text.into());
-            }
-        }
-        let mut layer = Value::InlineTable(table);
+        let mut layer = Value::InlineTable(table_of(layer));
         layer.decor_mut().set_prefix("\n  ");
         all.push_formatted(layer);
     }
     all.set_trailing_comma(true);
     all.set_trailing("\n");
     Value::Array(all)
+}
+
+fn table_of(layer: &Layer) -> InlineTable {
+    let mut table = InlineTable::new();
+    let columns = layer.columns.iter().map(|column| &column[..]);
+    let columns = match layer.way {
+        Way::Band => Value::Array(columns.collect()),
+        _ => columns.collect::<String>().into(),
+    };
+    table.insert(layer.way.key(), columns);
+    table.insert("from", (&layer.from[..]).into());
+    for (key, text) in [("name", &layer.name), ("colour", &layer.colour)] {
+        let text = text.as_deref().map(str::trim);
+        if let Some(text) = text.filter(|text| !text.is_empty()) {
+            table.insert(key, text.into());
+        }
+    }
+    table
 }
