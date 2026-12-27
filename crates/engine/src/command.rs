@@ -298,6 +298,23 @@ pub fn parts(argument: &str) -> Vec<Part<'_>> {
     parts
 }
 
+/// A text as an argument, so that `parts` gives it back and takes nothing in it for a mention.
+pub(crate) fn escaped(text: &str) -> String {
+    let mut argument = String::new();
+    let mut left = text;
+    while let Some(start) = left.find('{') {
+        let length = mention(&left[start..]).map(|(_, length)| length);
+        let end = start + length.unwrap_or(1);
+        argument += &left[..start];
+        match length {
+            Some(_) => argument += &format!("{{{}}}", &left[start..end]),
+            None => argument.push('{'),
+        }
+        left = &left[end..];
+    }
+    argument + left
+}
+
 /// The mention at the start of `text`, and its length with the braces.
 fn mention(text: &str) -> Option<(Mention<'_>, usize)> {
     let inside = text.strip_prefix('{')?;
@@ -325,6 +342,31 @@ mod tests {
             }) => format!("<{name}:{format}>"),
         };
         parts(argument).into_iter().map(show).collect()
+    }
+
+    #[test]
+    fn a_text_with_braces_stays_as_it_is() {
+        let all = [
+            "x",
+            "",
+            "{",
+            "{a}",
+            "{{a}}",
+            "{{{a}}}",
+            "{a.csv}{b}",
+            "{print $1}",
+            "{{",
+            "}{a}{",
+            "é{a}é",
+        ];
+        for text in all {
+            let argument = escaped(text);
+            let parts = parts(&argument).into_iter().map(|part| match part {
+                Part::Text(text) => text.to_owned(),
+                Part::Mention(mention) => panic!("{mention:?} in {argument}"),
+            });
+            assert_eq!(parts.collect::<String>(), text, "{argument}");
+        }
     }
 
     #[test]

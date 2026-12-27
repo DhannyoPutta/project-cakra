@@ -1,5 +1,5 @@
 // A page only for trying and testing the canvas, with made-up cards. `?cards=200` says how
-// many. It is not part of Cakrawala.
+// many, and `&knobs` gives them values to change. It is not part of Cakrawala.
 
 import "../src/page.css";
 import "./try.css";
@@ -9,8 +9,9 @@ import { show, useState } from "../src/react.ts";
 import { dress } from "../src/theme.ts";
 import { madeUp } from "./made-up.ts";
 
-const cards = Number(new URLSearchParams(location.search).get("cards") ?? 6);
-const flow = madeUp(cards);
+const asked = new URLSearchParams(location.search);
+const flow = madeUp(Number(asked.get("cards") ?? 6), asked.has("knobs"));
+const nothing = () => {};
 
 function Try() {
   const [places, setPlaces] = useState(flow.places);
@@ -26,6 +27,7 @@ function Try() {
       onChoose={choose}
       isSnapping={isSnapping}
       onSnap={setSnapping}
+      turning={asked.has("knobs") ? { onTurn: nothing, onMore: nothing } : undefined}
       tidyWords="Tidy up"
       onTidy={() => setPlaces(flow.places)}
     />

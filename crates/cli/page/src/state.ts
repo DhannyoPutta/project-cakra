@@ -2,6 +2,7 @@
 // becomes cards and wires. Knows nothing of the page.
 
 import type { Card, Foot, Look, Shape, Tone, Wire } from "./canvas/cards.ts";
+import type { Knob } from "./knobs/knobs.ts";
 import type { Place as CardPlace } from "./canvas/layout.ts";
 import type { Proposals } from "./proposals/proposals.ts";
 import type { Try } from "./scratch/tries.ts";
@@ -41,6 +42,8 @@ export type Setup = {
   settings: { name: string; value: string }[] | null;
   /** The last two can only be changed in the project file. */
   may: { network: boolean; gpu: boolean; everything: boolean; paths: string[] } | null;
+  /** What its code or its command line says that it takes. */
+  knobs: Knob[];
 };
 
 export type Step = {
@@ -382,10 +385,12 @@ export function firstOf({ steps, overall }: State): string | null {
 const NEW = "not run yet";
 
 /** The last line of a card: how it stands, in a few words. */
-export function footOf({ standing, rows, results, mistake }: Step): Foot {
+export function footOf({ standing, rows, results, mistake, old }: Step): Foot {
   const plain = (text: string): Foot => ({ mark: "", tone: null, text });
   if (mistake) return { mark: "", tone: "extreme", text: mistake.short };
-  if (standing.brief) return plain(standing.brief);
+  // Its result is there, and is not what it would give now.
+  const isOld = old === "changed" && standing.is === "would_run";
+  if (standing.brief) return isOld ? { mark: "", tone: "note", text: standing.brief } : plain(standing.brief);
   switch (standing.is) {
     case "data":
       return plain(rows === null ? "data" : count(rows, "row"));
@@ -458,6 +463,7 @@ export function cardOf(
     work: step.weight && { text: step.weight.work, isGuess: step.weight.by === "guess" },
     inputs: [...inputs].map(([name, shape]) => ({ name, shape })),
     results: step.results.map(({ name }) => ({ name, shape: shapeOf(steps, step.name, name) })),
+    knobs: step.setup.knobs,
     look: lookOf(step, pictures),
     foot: footOf(step),
     ...(step.kind === "data" && { isData: true }),

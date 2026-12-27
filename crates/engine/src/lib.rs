@@ -35,6 +35,7 @@ pub mod guess;
 mod hide;
 pub mod history;
 mod installed;
+pub mod knobs;
 pub mod ledger;
 pub mod limits;
 pub mod lines;

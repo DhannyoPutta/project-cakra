@@ -155,7 +155,7 @@ function choice() {
   const table = (name: string) => ({ name, shape: "table" as const });
   const card = (name: string, inputs: string[]): Card => ({
     name, kind: "sql", grade: null, growth: null, work: null, inputs: inputs.map(table),
-    results: [table("output")], look: null, foot: { mark: "", tone: null, text: "not run yet" },
+    results: [table("output")], knobs: [], look: null, foot: { mark: "", tone: null, text: "not run yet" },
   });
   const wire = (from: string, to: string, label: string | null = null): Wire => ({
     from, to, label, result: "output", input: label === null ? from : null,

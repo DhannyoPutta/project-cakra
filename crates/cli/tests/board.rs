@@ -2286,11 +2286,19 @@ fn the_page_knows_what_a_step_may_do() {
     let state = board.get("/api/at/1/state").json();
     assert_eq!(
         step(&state, "a")["setup"],
-        json!({ "settings": null, "may": null })
+        json!({ "settings": null, "may": null, "knobs": [] })
     );
+    // Nothing but the project file says anything about them.
+    let set = |name: &str, takes: &str, value: &str| {
+        json!({
+            "name": name, "takes": takes, "options": null, "value": value, "usual": null,
+            "is_set": true, "can_go_back": false, "is_extra": true,
+        })
+    };
     let expected = json!({
         "settings": [{ "name": "days", "value": "7" }, { "name": "word", "value": "\"7\"" }],
         "may": { "network": true, "gpu": false, "everything": false, "paths": ["/data"] },
+        "knobs": [set("days", "number", "7"), set("word", "text", "7")],
     });
     assert_eq!(step(&state, "said")["setup"], expected);
 }

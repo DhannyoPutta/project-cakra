@@ -5,6 +5,7 @@ import "./board.css";
 import { Here, useServer } from "./at.ts";
 import type { Card, Wire } from "./canvas/cards.ts";
 import { saveAll, useEdits, type Edits } from "./code/Code.tsx";
+import { useTurns } from "./knobs/turns.ts";
 import { useChanges, type Change, type From, type Send } from "./change.ts";
 import { Canvas, type Editing } from "./canvas/Canvas.tsx";
 import type { Point } from "./canvas/grid.ts";
@@ -26,8 +27,8 @@ import { Halves, ProposalsLine, ProposalsTab } from "./proposals/ProposalsTab.ts
 import { useProposals, type Proposing } from "./proposals/useProposals.ts";
 import { RunButton } from "./RunButton.tsx";
 import { useRuns, type Runs } from "./runs.ts";
-import { follow, serverAt, type Server } from "./server.ts";
-import { cardOf, firstOf, leftOf, runWords, wiresOf, withElsewhere, withRun, type State, type Step } from "./state.ts";
+import { follow, Refusal, serverAt, type Server } from "./server.ts";
+import { cardOf, firstOf, large, leftOf, runWords, wiresOf, withElsewhere, withRun, type State, type Step } from "./state.ts";
 import { beginningsOf, useTelling } from "./story/onBoard.ts";
 import { Scratchpad } from "./scratch/Scratchpad.tsx";
 import { useTries } from "./scratch/useTries.ts";
@@ -186,7 +187,13 @@ function Whole({ state, arranging, hasTerminal }: Omit<ProjectProps, "at">) {
   const shown = good.current;
   // Code of a step that is gone holds up nothing. It is still there if the step comes back.
   const isHere = (name: string) => good.current?.steps?.some((step) => step.name === name) ?? false;
-  const flush = async () => (await edits.flush()).filter(isHere);
+  /** What was changed on the cards a moment ago. */
+  const settling = useRef<() => Promise<string | null>>(async () => null);
+  const flush = async () => {
+    const why = await settling.current();
+    if (why !== null) throw new Refusal("trouble", `A change was refused, so nothing ran. ${large(why)}.`);
+    return (await edits.flush()).filter(isHere);
+  };
   const runs = useRuns(state, flush);
   const [said, say] = useToast();
   const save = () => saveAll([edits, telling], isHere);
@@ -232,6 +239,7 @@ function Whole({ state, arranging, hasTerminal }: Omit<ProjectProps, "at">) {
           proposals={state.proposals}
           proposing={proposing}
           toTab={toTab}
+          settling={settling}
         />
       )}
       <Toast said={said} />
@@ -275,6 +283,8 @@ type FlowProps = {
   proposing: Proposing;
   /** Opens a tab from above the cards. */
   toTab: { current: (tab: OfProject) => void };
+  /** Waits until the project file has all changes. Gives why one was refused, or nothing. */
+  settling: { current: () => Promise<string | null> };
 };
 
 /** What is open on the board. `from` is the card where a wire was pulled. */
@@ -283,8 +293,17 @@ type Menu =
   | { is: "data" }
   | { is: "when"; from: { step: string; result: string }; to: string; at: Point };
 
-function Flow({ state, looks, runs, edits, telling, tries, views, stories, isOld, arranging, hasTerminal, history, proposals, proposing, toTab }: FlowProps) {
+function Flow({ state: seenState, looks, runs, edits, telling, tries, views, stories, isOld, arranging, hasTerminal, history, proposals, proposing, toTab, settling }: FlowProps) {
   const { then } = history;
+  const changes = useChanges(useMemo(() => [edits, telling], [edits, telling]));
+  const [said, say] = useToast();
+  const turns = useTurns(seenState.steps ?? NO_STEPS, looks, changes.send, say);
+  settling.current = async () => {
+    const refused = await turns.settled();
+    return (await changes.settled()) ?? refused;
+  };
+  const stepsNow = turns.apply(seenState.steps ?? NO_STEPS);
+  const state = stepsNow === seenState.steps ? seenState : { ...seenState, steps: stepsNow };
   const marks = useMemo(() => marksOf(proposals.all), [proposals]);
   const now = useCards(state, useServer(), marks);
   const old = useCards(then, history.server);
@@ -303,9 +322,7 @@ function Flow({ state, looks, runs, edits, telling, tries, views, stories, isOld
   const [next, setNext] = useState<{ name: string; tab: OfStep } | null>(null);
   const isThere = next !== null && byName.has(next.name);
   const chosen = isThere ? next.name : clicked;
-  const changes = useChanges(useMemo(() => [edits, telling], [edits, telling]));
   const [menu, setMenu] = useState<Menu | null>(null);
-  const [said, say] = useToast();
   const step = byName.get(chosen ?? "") ?? byName.get(firstOf(state) ?? "") ?? byName.get(firstOf(then ?? state) ?? "");
   const isFree = !then && !isOld && !state.is_running_elsewhere && (state.run === null || state.run.is_light);
   const words = step && isFree ? runWords(state, step.name) : null;
@@ -349,6 +366,11 @@ function Flow({ state, looks, runs, edits, telling, tries, views, stories, isOld
     setNext({ name: other, tab });
   };
   const open = useMemo<Open>(() => (name, tab) => show.current(name, tab), []);
+  /** Also if the panel is hidden. */
+  const showTab: Open = (name, tab) => {
+    arranging.change((now) => (now.is_hidden ? { ...now, is_hidden: false } : now));
+    open(name, tab);
+  };
   const tell = async (change: Change) => say(await send(change));
   /** From a menu, which goes away when it is done. */
   const add = (tab: OfStep, at?: { from: string; at: Point } | null) => async (change: Change & { name: string }) => {
@@ -437,10 +459,7 @@ function Flow({ state, looks, runs, edits, telling, tries, views, stories, isOld
                 stories: told,
                 isOn: isTelling,
                 onTurn: setTelling,
-                onOpen: (name) => {
-                  arranging.change((now) => (now.is_hidden ? { ...now, is_hidden: false } : now));
-                  open(name, "Story");
-                },
+                onOpen: (name) => showTab(name, "Story"),
               }}
               chosen={step?.name ?? null}
               onChoose={(name) => {
@@ -452,6 +471,7 @@ function Flow({ state, looks, runs, edits, telling, tries, views, stories, isOld
                 choose(name);
               }}
               editing={then ? undefined : editing}
+              turning={then ? undefined : { onTurn: turns.turn, onMore: (name) => showTab(name, "Setup") }}
             />
           </div>
         }
@@ -482,7 +502,7 @@ function Flow({ state, looks, runs, edits, telling, tries, views, stories, isOld
               edits={edits}
               telling={telling}
               stories={then?.stories ?? stories}
-              changes={{ send: sendFromPanel, is: changes.is }}
+              changes={{ send: sendFromPanel, turn: turns.turn, is: changes.is }}
               open={open}
             />
           )

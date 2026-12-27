@@ -1,6 +1,7 @@
 // What a card and a wire are, how large a card is and where its connection points lie.
 // Knows nothing of the page.
 
+import { isChanged, NO_VALUE, shownOf, type Knob } from "../knobs/knobs.ts";
 import { SQUARE, type Point, type Size } from "./grid.ts";
 
 /** The shape of a connection point. */
@@ -23,6 +24,8 @@ export type Card = {
   work: { text: string; isGuess: boolean } | null;
   inputs: readonly Port[];
   results: readonly Port[];
+  /** What can be changed about it without its code. */
+  knobs: readonly Knob[];
   look: Look | null;
   foot: Foot;
   /** What stands above it, in a frame around it. */
@@ -62,6 +65,19 @@ const PICTURE = 4 * SQUARE;
 const NARROWEST = 6 * SQUARE;
 const WIDEST = 13 * SQUARE;
 const NARROWEST_PICTURE = 9 * SQUARE;
+const WIDEST_KNOBS = 15 * SQUARE;
+
+/** A value that can be changed, and the air between two of them. */
+export const KNOB = 30;
+export const BETWEEN_KNOBS = 5;
+/** The line that says how many more there are. */
+export const MORE = 20;
+/** Above the first and below the last, at least. */
+const AROUND_KNOBS = 8;
+/** Beside them, on a card. */
+export const BESIDE_KNOBS = 10;
+/** Around the name in one of them. */
+const IN_KNOB = 18;
 
 /** The width of a character in each line, about. What is longer is cut with a sign. */
 const OF_HEAD = 7.5;
@@ -92,12 +108,98 @@ export function sizeOf(card: Card): Size {
     ...points.map((point) => point.name.length * OF_POINT),
   );
   const isPicture = card.look !== null && "picture" in card.look;
-  const wide = Math.ceil((longest + SIDES) / SQUARE) * SQUARE;
+  const whole = (length: number) => Math.ceil(length / SQUARE) * SQUARE;
+  const wide = Math.min(WIDEST, whole(longest + SIDES));
+  const knobs = shownOf(card.knobs).shown.map((knob) => knob.name.length * OF_POINT + IN_KNOB + widthOfKnob(knob));
+  const wideOfKnobs = Math.min(WIDEST_KNOBS, whole(Math.max(0, ...knobs) + (knobs.length && 2 * BESIDE_KNOBS)));
   return {
-    width: Math.min(WIDEST, Math.max(isPicture ? NARROWEST_PICTURE : NARROWEST, wide)),
-    height: FIRST_POINT + points.length * SQUARE + heightOfLook(card.look) + BELOW_POINTS,
+    width: Math.max(isPicture ? NARROWEST_PICTURE : NARROWEST, wide, wideOfKnobs),
+    height: FIRST_POINT + points.length * SQUARE + heightOfKnobs(card) + heightOfLook(card.look) + BELOW_POINTS,
   };
 }
+
+/** How wide the part with the value is. It has room for a few more digits, so that the card does
+ * not change with every click. */
+export function widthOfKnob({ takes, value, options }: Knob): number {
+  const wide = (text: string) => Math.ceil(text.length * OF_POINT);
+  const own = wide(value ?? NO_VALUE);
+  switch (takes) {
+    case "whole":
+    case "number":
+      return 44 + Math.min(100, Math.max(40, own + 8));
+    case "text":
+      return Math.min(140, Math.max(60, own + 10));
+    case "switch":
+      return value === null ? 85 : 56;
+    case "one_of":
+      return Math.min(140, Math.max(own, ...options!.map(wide)) + 28);
+  }
+}
+
+/** The part of a card with what can be changed. */
+export function heightOfKnobs({ knobs }: Pick<Card, "knobs">): number {
+  if (knobs.length === 0) return 0;
+  return Math.ceil((heightOfLines(knobs) + 2 * AROUND_KNOBS) / SQUARE) * SQUARE;
+}
+
+function heightOfLines(knobs: readonly Knob[]): number {
+  const { shown, more } = shownOf(knobs);
+  return shown.length * (KNOB + BETWEEN_KNOBS) - BETWEEN_KNOBS + (more > 0 ? MORE : 0);
+}
+
+/** Where that part begins, below the top of the card, and the first line in it. */
+export function topOfKnobs(card: Pick<Card, "inputs" | "results" | "knobs">): { part: number; first: number } {
+  const points = card.inputs.length + card.results.length;
+  // As far below the last connection point as the last line of a card without them.
+  const part = FIRST_POINT + (points + 1) * SQUARE - FOOT;
+  const edge = 1;
+  return { part, first: part + edge + (heightOfKnobs(card) - edge - heightOfLines(card.knobs)) / 2 };
+}
+
+/** An arrow, a tick or the sign of a menu in the line of a value, and its corner in the card. */
+export type Sign = { is: "less" | "greater" | "hide" | "tick"; isChanged: boolean; x: number; y: number };
+
+/** The side of a sign, and of what one clicks to have less or more. */
+export const SIGN = 11;
+const ARROW = 22;
+
+/** Where the signs of all lines are, because a card has one drawing for all of them. They are
+ * at the same place as those of the real fields. */
+export function signsOf(card: Card): Sign[] {
+  const { width } = sizeOf(card);
+  const right = width - BESIDE_KNOBS - 2;
+  const { first } = topOfKnobs(card);
+  return shownOf(card.knobs).shown.flatMap((knob, i): Sign[] => {
+    const y = first + i * (KNOB + BETWEEN_KNOBS) + (KNOB - SIGN) / 2;
+    const sign = (is: Sign["is"], x: number) => ({ is, isChanged: isChanged(knob), x, y });
+    const side = (ARROW - SIGN) / 2;
+    switch (knob.takes) {
+      case "whole":
+      case "number":
+        return [sign("less", right - widthOfKnob(knob) + side), sign("greater", right - ARROW + side)];
+      case "one_of":
+        return [sign("hide", right - 6 - SIGN)];
+      case "switch":
+        return knob.value === "true" ? [sign("tick", right - 8 - SIGN)] : [];
+      case "text":
+        return [];
+    }
+  });
+}
+
+/** Whether the name or the value of a line may be longer than there is room for. */
+export function isLongKnob(card: Card, knob: Knob): { name: boolean; value: boolean } {
+  const wide = widthOfKnob(knob);
+  const beside = { whole: 50, number: 50, text: 6, one_of: 26, switch: 0 }[knob.takes];
+  const isLonger = (text: string, room: number) => text.length * OF_POINT > room;
+  return {
+    name: isLonger(knob.name, sizeOf(card).width - 2 * BESIDE_KNOBS - IN_KNOB - wide),
+    value: isLonger(knob.value ?? NO_VALUE, wide - beside),
+  };
+}
+
+/** The last line of a card, with its edge. */
+const FOOT = 27;
 
 /** Whether the last line has room for the work too. If not, how the step stands matters more. */
 export function hasRoom(card: Card): boolean {

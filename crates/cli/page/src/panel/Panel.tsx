@@ -7,6 +7,7 @@ import type { Changes, Send } from "../change.ts";
 import { Code, Saved, type Edits } from "../code/Code.tsx";
 import { isThen } from "../history/history.ts";
 import { StepThen, StoryThen } from "../history/Then.tsx";
+import type { Turn } from "../knobs/knobs.ts";
 import { useLoad } from "../load.ts";
 import { memo, useId, useRef, type Pressed, type ReactNode } from "../react.ts";
 import { useServer } from "../at.ts";
@@ -57,7 +58,7 @@ type Props = {
   /** What somebody types as stories, and how they begin. */
   telling: Edits;
   stories: State["stories"];
-  changes: Changes;
+  changes: Pick<Changes, "send" | "is"> & { turn: Turn };
   open: Open;
 };
 
@@ -101,7 +102,7 @@ export function Panel({ step, state, runThis, bar, order, pick, terminal, scratc
         : <Story key={step.name} step={step.name} state={state} edits={telling} version={storyOf(step, stories[step.name])} />;
     }
     if (isThen(state)) return <StepThen tab={tab} step={step} state={state} />;
-    return <Body tab={tab} step={step} state={state} runThis={runThis} edits={edits} send={changes.send} open={open} />;
+    return <Body tab={tab} step={step} state={state} runThis={runThis} edits={edits} send={changes.send} turn={changes.turn} open={open} />;
   };
   return (
     <section className="panel step" aria-label={isFirst ? step.name : isOfProject(tab) ? tab : `${tab} of ${step.name}`}>
@@ -162,17 +163,17 @@ export function Panel({ step, state, runThis, bar, order, pick, terminal, scratc
   );
 }
 
-type BodyProps = { tab: Exclude<OfStep, "Story">; step: Seen; state: State; runThis: RunThis; edits: Edits; send: Send; open: Open };
+type BodyProps = { tab: Exclude<OfStep, "Story">; step: Seen; state: State; runThis: RunThis; edits: Edits; send: Send; turn: Turn; open: Open };
 
 /** Not again for every size that the area has while its edge is dragged. */
-const Body = memo(function Body({ tab, step, state, runThis, edits, send, open }: BodyProps) {
+const Body = memo(function Body({ tab, step, state, runThis, edits, send, turn, open }: BodyProps) {
   switch (tab) {
     case "Result":
       return <Results step={step} state={state} runThis={runThis} />;
     case "Code":
       return <Code step={step.name} edits={edits} version={String(step.timesOfCode)} />;
     case "Setup":
-      return <Setup step={step} state={state} send={send} open={open} />;
+      return <Setup step={step} state={state} send={send} turn={turn} open={open} />;
     case "Output":
       return <Output step={step} />;
     case "Why":

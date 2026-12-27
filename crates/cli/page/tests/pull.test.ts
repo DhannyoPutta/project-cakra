@@ -10,7 +10,7 @@ import type { State, Step } from "../src/state.ts";
 const port = (name: string) => ({ name, shape: "table" as const });
 const card = (name: string, results: string[], isData = false): Card => ({
   name, kind: "sql", grade: null, growth: null, work: null, inputs: [], results: results.map(port),
-  look: null, foot: { mark: "", tone: null, text: "" }, isData,
+  knobs: [], look: null, foot: { mark: "", tone: null, text: "" }, isData,
 });
 const wire = (from: string, to: string): Wire => ({ from, result: "output", to, input: from, label: null });
 const cards = [card("data", ["output"], true), card("a", ["one", "two"]), card("b", ["output"]), card("c", ["output"])];

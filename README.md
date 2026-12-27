@@ -122,6 +122,16 @@ Result, Code, Setup and the other tabs can stand where you want them. Drag a tab
 
 You can build and change a project here too. Pull a wire from the edge of a card to an empty place for a new step, or to another card to connect the two. "+ Data" adds a file of the project. The Code tab changes the code of a step and saves it automatically. The Setup tab changes its name, inputs, results, settings and what it may do, and shows the lines in `cakrawala.toml` that this makes. They are the same as if you had written them yourself.
 
+Values that a step takes are on its card, so you can try others without touching the code. If the function of a Python step begins like this, its card has a number with arrows, a menu and a box to tick:
+
+```python
+from typing import Literal
+
+def run(sales, days: int = 7, average: Literal["mean", "median"] = "mean", holidays: bool = False):
+```
+
+So give `run` a parameter for everything that somebody may want to change, with the value that is right most of the time. What you change goes into `cakrawala.toml`, and the code stays as it is. The options of a script with `argparse` work too, and so do those in the command line of any other program.
+
 To try something first, open the Scratchpad tab. Write a few lines of SQL or Python there and use any result by the name of its step. Light SQL answers while you type, Python runs when you click. Nothing in the project changes, and what you typed stays on your computer. If you want to keep it, "Make it a step" writes the file and connects it.
 
 The Views tab is a page that explains your results, with charts, single values, pictures, tables and text. "+ Card" adds one, and you see it while you choose. Nothing runs again when you change a view. Each one is a small file in `views/`, which you or an AI can also write by hand.

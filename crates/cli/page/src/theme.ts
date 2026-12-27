@@ -91,6 +91,8 @@ export const theme = {
     /** Around a word on a wire. */
     lineRim: "5px",
     lineSign: "1.3px",
+    // In the line of a value on a card. As thin as a sign of 16 that is 11 wide.
+    lineSignSmall: "0.89px",
     focus: "2px",
     dash: "5 4",
     // The line of weights, and the mark of a step on it.
@@ -150,6 +152,10 @@ export const theme = {
     star: "m8 1.8l1.9 3.9l4.3 .6l-3.1 3l.7 4.3l-3.8 -2l-3.8 2l.7 -4.3l-3.1 -3l4.3 -.6z",
     hide: "m3.5 6l4.5 4.5l4.5-4.5",
     show: "m3.5 10l4.5-4.5l4.5 4.5",
+    // Beside a number.
+    less: "m12 2.5v11l-9-5.5z",
+    greater: "m4 2.5v11l9-5.5z",
+    tick: "m3 8.5l3.4 3.4l6.6-7.6",
   },
 } as const;
 

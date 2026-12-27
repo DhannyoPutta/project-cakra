@@ -2,12 +2,19 @@
 //
 // Browsers sort everything that is clipped, moved or scaled by itself, in every frame. With
 // 200 cards that took longer than all the rest. So a card clips only what is too long, its
-// connection points are one drawing without a scale, and only a held card has a transform.
+// connection points are one drawing without a scale, the signs of its values are another, and
+// only a held card has a transform.
 
 import { memo } from "../react.ts";
 import { theme } from "../theme.ts";
+import { KnobLine } from "../knobs/KnobLine.tsx";
+import { shownOf, type Turn } from "../knobs/knobs.ts";
 import { Clock } from "./Clock.tsx";
-import { hasRoom, heightOf, heightOfLook, isLong, sizeOf, type Card, type Port } from "./cards.ts";
+import {
+  hasRoom, heightOf, heightOfKnobs, heightOfLook, isLong, isLongKnob, SIGN, signsOf, sizeOf, topOfKnobs, widthOfKnob,
+  type Card, type Port,
+} from "./cards.ts";
+import type { Point as At } from "./grid.ts";
 
 type Props = {
   card: Card;
@@ -70,6 +77,18 @@ export const CardFace = memo(function CardFace({ card, x, y, isChosen, isHeld, i
           <Point key={side + port.name} port={port} x={at} y={heightOf(index)} />
         ))}
       </svg>
+      {card.knobs.length > 0 && (
+        <span className="knobs" aria-hidden="true" style={{ top: topOfKnobs(card).part, height: heightOfKnobs(card) }}>
+          <Knobs card={card} />
+        </span>
+      )}
+      {card.knobs.length > 0 && (
+        <svg className="knob-signs" aria-hidden="true">
+          {signsOf(card).map(({ is, isChanged, x, y }) => (
+            <path key={`${x} ${y}`} data-is={is} data-changed={isChanged || undefined} d={`M${x} ${y}${SMALLER[is]}`} />
+          ))}
+        </svg>
+      )}
       {look && "value" in look && (
         <span
           className={`look ${cut("head", look.value, look.value.length)}`}
@@ -103,6 +122,55 @@ export const CardFace = memo(function CardFace({ card, x, y, isChosen, isHeld, i
         )}
       </span>
     </button>
+  );
+});
+
+/** The signs as small as they are in a line. A path that is scaled by the browser is one more
+ * thing that it sorts. */
+const smaller = (sign: string) => sign.replace(/\d*\.?\d+/g, (length) => String((Number(length) * SIGN) / 16));
+const SMALLER = {
+  less: smaller(theme.signs.less),
+  greater: smaller(theme.signs.greater),
+  hide: smaller(theme.signs.hide),
+  tick: smaller(theme.signs.tick),
+};
+
+/** What can be changed about a step. Without `turn`, it is only a drawing. */
+function Knobs({ card, turn, onMore }: { card: Card; turn?: Turn; onMore?: (name: string) => void }) {
+  const { shown, more } = shownOf(card.knobs);
+  const words = `${more} more`;
+  return (
+    <span className="lines">
+      {shown.map((knob) => (
+        <KnobLine
+          key={knob.name}
+          knob={knob}
+          width={widthOfKnob(knob)}
+          isLong={turn ? undefined : isLongKnob(card, knob)}
+          turn={turn && ((value) => turn(card.name, knob.name, value))}
+        />
+      ))}
+      {more > 0 && (onMore
+        ? <button type="button" className="more" onClick={() => onMore(card.name)}>{words}</button>
+        : <span className="more">{words}</span>)}
+    </span>
+  );
+}
+
+type KnobsOnTopProps = { card: Card; at: At; turn: Turn; onMore: (name: string) => void };
+
+/** The real ones, exactly above those that the card shows. */
+export const KnobsOnTop = memo(function KnobsOnTop({ card, at, turn, onMore }: KnobsOnTopProps) {
+  return (
+    <div
+      className="knobs"
+      data-knobs={card.name}
+      role="group"
+      aria-label={`Settings of ${card.name}`}
+      style={{ left: at.x, top: at.y + topOfKnobs(card).part, width: sizeOf(card).width, height: heightOfKnobs(card) }}
+    >
+      <Knobs card={card} turn={turn} onMore={onMore} />
+    </div>
   );
 });
 

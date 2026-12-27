@@ -143,7 +143,9 @@ fn a_new_step_reads_what_the_wire_brings() {
     );
     assert_eq!(
         text(&cafe, "nodes/said.py"),
-        "def run(busiest):\n    return busiest\n"
+        "# To try other values without changing the code, give `run` a parameter for each, such as\n\
+         # `days: int = 7`. You can then change them on the card of this step.\n\
+         def run(busiest):\n    return busiest\n"
     );
     // If there is only one, its name is not needed.
     let from = json!({ "step": "daily", "result": "output" });

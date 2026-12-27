@@ -157,6 +157,16 @@ test("the button at the top never says that all is well when it is not", () => {
   assert.deepEqual(runAllWords(state), { words: "Run 2 steps", isOff: false });
 });
 
+test("a result that is out of date is something to notice, and a step that never ran is not", () => {
+  const state = cafeState();
+  const daily = state.steps!.find(({ name }) => name === "daily")!;
+  daily.standing = { is: "would_run", word: "would run", more: "setting `days` was 7, is now 9", brief: "days changed" };
+  daily.old = "changed";
+  assert.deepEqual(find(state, "daily").foot, { mark: "", tone: "note", text: "days changed" });
+  daily.old = null;
+  assert.deepEqual(find(state, "daily").foot, { mark: "", tone: null, text: "days changed" });
+});
+
 test("a card has few words for why its step would run", () => {
   const state = cafeState();
   const daily = state.steps!.find(({ name }) => name === "daily")!;

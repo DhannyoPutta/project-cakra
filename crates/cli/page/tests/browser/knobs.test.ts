@@ -1,0 +1,238 @@
+// Values that somebody changes on a card or in the Setup tab, without touching the code.
+
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { browsers, nap, type Browser } from "./browser.ts";
+import { still, text, until } from "./hands.ts";
+import { allow, codeOf, HOSTILE, linesOf, putBack, serveProject, type Served } from "./project.ts";
+
+const card = (name: string) => `[data-card="${name}"]`;
+const above = (name: string) => `.above [data-knobs="${name}"]`;
+const is = (selector: string) => `document.querySelector(${JSON.stringify(selector)})`;
+const field = (step: string, name: string) => `${above(step)} [aria-label="Value of ${name}"]`;
+
+for (const { name, start } of browsers) {
+  let browser: Browser;
+  let served: Served;
+  before(async () => {
+    served = await serveProject("KNOBS");
+    browser = await start();
+    await putBack(served.address);
+    await browser.open("about:blank", 1500, 1100);
+    await browser.open(served.address, 1500, 1100);
+    await until(browser, is(card("forecast")));
+    await browser.js(`[...document.querySelectorAll(".corner button")].find((one) => one.textContent === "100%").click()`);
+    await still(browser);
+  });
+  after(async () => {
+    await browser.close();
+    served.close();
+  });
+
+  const lines = async (step: string, isSo: (text: string) => boolean) => {
+    for (let tries = 0; ; tries += 1) {
+      const now = await linesOf(served.address, step);
+      if (isSo(now)) return now;
+      assert(tries < 100, now);
+      await nap(50);
+    }
+  };
+  const click = async (browser: Browser, where: string) => {
+    const { x, y } = await browser.js<{ x: number; y: number }>(
+      `(({ x, y, width, height }) => ({ x: x + width / 2, y: y + height / 2 }))(${is(where)}.getBoundingClientRect())`,
+    );
+    await browser.mouse("move", x, y);
+    await browser.mouse("down", x, y);
+    await browser.mouse("up", x, y);
+  };
+  /** The pointer goes to the head of a card, which brings its real fields. */
+  const goTo = async (step: string) => {
+    await browser.js(`${is(card(step))}.focus()`);
+    await still(browser);
+    const { x, y } = await browser.js<{ x: number; y: number }>(
+      `(({ x, y }) => ({ x: x + 20, y: y + 15 }))(${is(card(step))}.getBoundingClientRect())`,
+    );
+    await browser.mouse("move", x - 1, y);
+    await browser.mouse("move", x, y);
+    await until(browser, is(above(step)));
+  };
+  const type = async (words: string) => {
+    for (const letter of words) await browser.key(letter);
+  };
+  const choose = (where: string, value: string) =>
+    browser.js(`(() => {
+      const field = ${is(where)};
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(field, ${JSON.stringify(value)});
+      field.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
+
+  test(`${name}: a card shows what its code takes, exactly where the real fields are`, async () => {
+    const drawn = await browser.js<string[]>(`[...${is(card("forecast"))}.querySelectorAll(".knob")].map((one) => one.textContent)`);
+    assert.deepEqual(drawn, ["days7", "averagemean", "round_to0.1", "skip_holidaysoff", `title${HOSTILE.replaceAll(`"`, "'")}`, "citynot set"]);
+    assert.equal(await browser.js(`window.isHtml`), undefined);
+    await goTo("forecast");
+    const boxes = (where: string, what: string) => browser.js<number[][]>(
+      `[...${is(where)}.querySelectorAll(${JSON.stringify(what)})].filter((one) => getComputedStyle(one.closest("svg") ?? one).opacity !== "0").map((one) => {
+        const { x, y, width, height } = one.getBoundingClientRect();
+        return [x, y, width, height].map((length) => Math.round(length * 10) / 10);
+      })`,
+    );
+    const rows = await boxes(card("forecast"), ".knob, .knob-value");
+    assert.equal(rows.length, 12);
+    assert.deepEqual(await boxes(above("forecast"), ".knob, .knob-value"), rows);
+    // The card has all of its signs in one drawing.
+    const signs = await boxes(card("forecast"), ".knob-signs path");
+    assert.equal(signs.length, 5);
+    assert.deepEqual(await boxes(above("forecast"), "svg path"), signs);
+  });
+
+  test(`${name}: a card clips only what is too long, and has no drawing for each sign`, async () => {
+    // The browser sorts each of these again in every frame, and 200 cards would be slow.
+    const [clipped, drawings] = await browser.js<[string[], number]>(`(() => {
+      const card = ${is(card("forecast"))};
+      return [
+        [...card.querySelectorAll(".knobs *")].filter((one) => getComputedStyle(one).overflowX !== "visible" && one.closest("svg") === null).map((one) => one.textContent),
+        card.querySelectorAll(".knobs svg").length + card.querySelectorAll("svg.knob-signs").length,
+      ];
+    })()`);
+    assert.deepEqual(clipped, [HOSTILE.replaceAll(`"`, "'")]);
+    assert.equal(drawings, 1);
+  });
+
+  test(`${name}: arrows, typing, a menu and a box change only the project file`, async () => {
+    const code = await codeOf(served.address, "forecast");
+    await goTo("forecast");
+    const more = `${above("forecast")} [aria-label="More days"]`;
+    await click(browser, more);
+    await click(browser, more);
+    await click(browser, more);
+    // It shows at once, also on the card itself.
+    assert.equal(await browser.js(`${is(field("forecast", "days"))}.value`), "10");
+    assert.equal(await text(browser, `${card("forecast")} .knob[data-changed]`), "days10");
+    await lines("forecast", (text) => text.includes("settings = { days = 10 }"));
+
+    await click(browser, field("forecast", "round_to"));
+    await browser.key("ArrowUp");
+    await type("0.25");
+    // Away from the card, and what is typed stays.
+    const { x, y } = await browser.js<{ x: number; y: number }>(
+      `(({ x, y }) => ({ x: x + 6, y: y + 6 }))(${is(".glass")}.getBoundingClientRect())`,
+    );
+    await browser.mouse("move", x, y);
+    await nap(50);
+    assert.equal(await browser.js(`${is(field("forecast", "round_to"))}.value`), "0.25");
+    await browser.key("Enter");
+    await lines("forecast", (text) => text.includes("round_to = 0.25"));
+
+    await goTo("forecast");
+    await choose(field("forecast", "average"), "=median");
+    await click(browser, field("forecast", "skip_holidays"));
+    await lines("forecast", (text) => text.includes(`average = "median"`) && text.includes("skip_holidays = true"));
+    assert.equal(await codeOf(served.address, "forecast"), code);
+
+    // What the code says anyway does not have to be written.
+    await choose(field("forecast", "average"), "=mean");
+    await click(browser, field("forecast", "skip_holidays"));
+    await click(browser, field("forecast", "days"));
+    await browser.key("Backspace");
+    await browser.key("Enter");
+    await lines("forecast", (text) => text.includes("settings = { round_to = 0.25 }"));
+    assert.equal(await browser.js(`${is(field("forecast", "days"))}.value`), "7");
+  });
+
+  test(`${name}: what does not fit is refused and goes away again`, async () => {
+    await goTo("forecast");
+    await click(browser, field("forecast", "days"));
+    await type("soon");
+    await browser.key("Enter");
+    await until(browser, `[...document.querySelectorAll(".toast")].some((one) => one.textContent.includes("days is a whole number, such as 7"))`);
+    assert.equal(await browser.js(`${is(field("forecast", "days"))}.value`), "7");
+    assert.doesNotMatch(await linesOf(served.address, "forecast"), /days/);
+    await type("9");
+    await browser.key("Escape");
+    assert.equal(await browser.js(`${is(field("forecast", "days"))}.value`), "7");
+  });
+
+  test(`${name}: nothing runs with the old value if the new one was refused`, async () => {
+    await allow(served.address);
+    // The page hears of the yes a moment later.
+    await nap(1500);
+    await goTo("forecast");
+    await click(browser, field("forecast", "days"));
+    await type("7.5");
+    // The click takes the focus out of the field, which sends it.
+    await click(browser, ".top .go");
+    await until(browser, `${is(".ask")}?.textContent.startsWith("A change was refused, so nothing ran.")`);
+    assert.match(await text(browser, ".ask"), /`days` is a whole number, such as 7/);
+    assert.doesNotMatch(await text(browser, ".top"), /Running|failed/);
+    // A box that just came takes no clicks yet.
+    await nap(1000);
+    await click(browser, ".ask button");
+    await until(browser, `!${is(".ask")}`);
+  });
+
+  test(`${name}: what only the code knows is not set again when its field is empty`, async () => {
+    await goTo("forecast");
+    await click(browser, field("forecast", "city"));
+    await type("Solo");
+    await browser.key("Enter");
+    await lines("forecast", (text) => text.includes(`city = "Solo"`));
+    await browser.key("Backspace");
+    await browser.key("Enter");
+    await lines("forecast", (text) => !text.includes("city"));
+  });
+
+  test(`${name}: the options of a script are changed in its command line`, async () => {
+    await goTo("report");
+    await click(browser, `${above("report")} [aria-label="More --days"]`);
+    await click(browser, field("report", "--quiet"));
+    const now = await lines("report", (text) => text.includes("--quiet") && text.includes(`"8"`));
+    assert.match(now, /run = \["python", "report.py", "\{numbers\}", "--days", "8", "--quiet"\]/);
+  });
+
+  test(`${name}: a card with many shows ten, and the Setup tab all of them`, async () => {
+    await goTo("many");
+    assert.equal(await browser.js(`${is(above("many"))}.querySelectorAll(".knob").length`), 10);
+    await click(browser, `${above("many")} .more`);
+    await until(browser, is(`.setup [aria-label="Value of n13"]`));
+    await click(browser, `.setup [aria-label="More n13"]`);
+    await click(browser, `.setup [aria-label="More n1"]`);
+    await lines("many", (text) => text.includes("n13 = 14") && text.includes("n1 = 2"));
+    await browser.js(`[...document.querySelectorAll(".setup .link")].find((one) => one.textContent.startsWith("Put all back")).click()`);
+    await lines("many", (text) => !text.includes("settings"));
+    await until(browser, `![...document.querySelectorAll(".setup .link")].some((one) => one.textContent.startsWith("Put all back"))`);
+  });
+
+  test(`${name}: a card is still dragged by its values, and they go along`, async () => {
+    await goTo("forecast");
+    const top = () => browser.js<number>(`${is(card("forecast"))}.offsetTop`);
+    const before = await top();
+    const { x, y } = await browser.js<{ x: number; y: number }>(
+      `(({ x, y }) => ({ x, y }))(${is(`${card("forecast")} .knob-name`)}.getBoundingClientRect())`,
+    );
+    await browser.mouse("move", x + 5, y + 5);
+    await browser.mouse("down", x + 5, y + 5);
+    await browser.mouse("move", x + 5, y + 60);
+    await browser.mouse("move", x + 5, y + 165);
+    await until(browser, `!${is(above("forecast"))}`);
+    await browser.mouse("up", x + 5, y + 165);
+    await still(browser);
+    assert.notEqual(await top(), before);
+    await goTo("forecast");
+    const [real, drawn] = await browser.js<[number, number]>(
+      `[${is(`${above("forecast")} .knob`)}, ${is(`${card("forecast")} .knob`)}].map((one) => Math.round(one.getBoundingClientRect().y))`,
+    );
+    assert.equal(real, drawn);
+  });
+
+  test(`${name}: keys in a field are not for the board`, async () => {
+    await goTo("forecast");
+    const before = await browser.js(`${is(".world")}.style.transform`);
+    await click(browser, field("forecast", "title"));
+    await type("f0+");
+    await browser.key("ArrowLeft");
+    assert.equal(await browser.js(`${is(".world")}.style.transform`), before);
+    await browser.key("Escape");
+  });
+
+}

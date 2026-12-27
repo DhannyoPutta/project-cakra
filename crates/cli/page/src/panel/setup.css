@@ -95,3 +95,14 @@
 .setup .lines pre {
   margin: 4px 0 0;
 }
+
+/* The same as on a card, in a line of text. */
+.setup .knob {
+  height: 26px;
+  padding: 0;
+}
+
+.setup .knob :is(.knob-value, .knob-arrow, .knob-text, select) {
+  height: 24px;
+  line-height: 24px;
+}

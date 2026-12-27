@@ -12,7 +12,8 @@ import {
   atOnce, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
   type Clicked, type CSSProperties, type Focused, type Pointed, type Pressed, type ReactNode,
 } from "../react.ts";
-import { CardFace } from "./CardFace.tsx";
+import type { Turn } from "../knobs/knobs.ts";
+import { CardFace, KnobsOnTop } from "./CardFace.tsx";
 import { bendOf, endsOf, resultPoint, sizeOf, type Card, type Wire } from "./cards.ts";
 import { detourOf, pointsOf, type Detour } from "./detour.ts";
 import {
@@ -43,6 +44,15 @@ type Props = {
   telling?: Telling;
   /** Without it, wires can only be looked at. */
   editing?: Editing;
+  /** Without it, the values on the cards can only be looked at. */
+  turning?: Turning;
+};
+
+/** What to do when somebody changes a value on a card. */
+export type Turning = {
+  onTurn: Turn;
+  /** Somebody wants to see all values of a step, because the card does not show them all. */
+  onMore: (name: string) => void;
 };
 
 /** The layer that shows how the story of each card begins. */
@@ -129,10 +139,11 @@ const NEAR_WIRE = 7;
 
 export function Canvas({
   cards, wires, places, onPlace, chosen, onChoose, isSnapping, onSnap, tidyWords, onTidy,
-  telling, editing,
+  telling, editing, turning,
 }: Props) {
   const frame = useRef<HTMLDivElement>(null);
   const glass = useRef<HTMLDivElement>(null);
+  const above = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>({ x: 0, y: 0, zoom: 1 });
   const [held, setHeld] = useState<Held | null>(null);
   const [isMoving, setMoving] = useState(false);
@@ -141,6 +152,9 @@ export function Canvas({
   // It may be gone, or be another one now.
   const picked = clicked && wires.includes(clicked) ? clicked : null;
   const [over, setOver] = useState<Over>(null);
+  /** The card under the pointer, and the one in which somebody types. Only these have real fields. */
+  const [near, setNear] = useState<string | null>(null);
+  const [typedIn, setTypedIn] = useState<string | null>(null);
   /** Only somebody who uses the keyboard needs to see where the focus is. */
   const [usesPointer, setUsesPointer] = useState(false);
   const [said, say] = useState("");
@@ -194,6 +208,9 @@ export function Canvas({
     return wireAt(toBoard(view, at), ways, NEAR_WIRE / view.zoom);
   };
   const pointAt = (at: Point) => (editing ? startAt(toBoard(view, at), byName, boxes, view.zoom) : null);
+  const seeNear = (at: Point) => {
+    if (turning) setNear(cardAt(at));
+  };
   const whatIsAt = (at: Point): Over =>
     pointAt(at) ? "point" : cardAt(at) !== null ? "card" : noteAt(at) !== null ? "note" : editing && wireNear(at) ? "wire" : null;
   const sizeOfFrame = () => {
@@ -302,7 +319,7 @@ export function Canvas({
 
   // React listens to the wheel without being allowed to stop the page from moving.
   useEffect(() => {
-    const element = glass.current!;
+    const elements = [glass.current!, above.current!];
     const turn = (event: WheelEvent) => {
       event.preventDefault();
       // Firefox counts in lines only for those who ask for that first.
@@ -313,9 +330,9 @@ export function Canvas({
       const at = inFrame(event);
       look((view) => turned(view, all, at));
     };
-    element.addEventListener("wheel", turn, { passive: false });
+    for (const element of elements) element.addEventListener("wheel", turn, { passive: false });
     return () => {
-      element.removeEventListener("wheel", turn);
+      for (const element of elements) element.removeEventListener("wheel", turn);
       letGo.current?.();
     };
   }, []);
@@ -347,6 +364,7 @@ export function Canvas({
     if (letGo.current || !event.isPrimary || event.button > 1) return;
     const { pointerId } = event;
     const start = inFrame(event);
+    seeNear(start);
     editing?.onCloseMenu();
     const point = event.button === 0 ? pointAt(start) : null;
     const name = point?.step ?? cardAt(start);
@@ -575,8 +593,8 @@ export function Canvas({
       data-pointer={usesPointer || undefined}
       data-changing={isChanging || held !== null || undefined}
       onKeyDown={(event) => {
-        // What is typed into the menu is not for the board.
-        if (!(event.target as Element).closest(".on-board")) press(event);
+        // What is typed into a menu or a field is not for the board.
+        if (!(event.target as Element).closest(".on-board, .above")) press(event);
       }}
       onFocus={reveal}
       onClick={choose}
@@ -614,11 +632,27 @@ export function Canvas({
         data-holds={held !== null || isMoving || undefined}
         onPointerDown={takeHold}
         onPointerMove={(event) => {
-          if (!letGo.current) setOver(whatIsAt(inFrame(event)));
+          if (letGo.current) return;
+          setOver(whatIsAt(inFrame(event)));
+          seeNear(inFrame(event));
         }}
         // Or the browser takes the focus away again, or scrolls with the middle button.
         onMouseDown={(event) => event.preventDefault()}
       />
+      <div
+        ref={above}
+        className="above"
+        style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }}
+        onPointerDown={() => editing?.onCloseMenu()}
+        onFocus={(event) => setTypedIn(knobsAt(event.target))}
+        onBlur={(event) => setTypedIn(knobsAt(event.relatedTarget))}
+      >
+        {/* What is held moves away from under them. */}
+        {turning && !isHolding && cards.map((card) =>
+          (card.name === near || card.name === typedIn) && card.knobs.length > 0 && (
+            <KnobsOnTop key={card.name} card={card} at={boxes.get(card.name)!} turn={turning.onTurn} onMore={turning.onMore} />
+          ))}
+      </div>
       <div className="corner">
         {editing && <span className="left">{editing.buttons}</span>}
         {onPlace && (
@@ -749,6 +783,10 @@ function Landing({ box, others }: { box: Box; others: Box[] }) {
     </>
   );
 }
+
+/** The card whose values these are. */
+const knobsAt = (target: EventTarget | null): string | null =>
+  (target instanceof Element ? target.closest("[data-knobs]") : null)?.getAttribute("data-knobs") ?? null;
 
 /** The card that was hit, if any. */
 function nameAt(target: EventTarget): string | null {

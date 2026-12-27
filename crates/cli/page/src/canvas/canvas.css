@@ -46,7 +46,7 @@
 }
 
 /* Layers of their own, but only while something moves. */
-.canvas[data-changing] :is(.grid, .world, .wires.held, .card[data-held]) {
+.canvas[data-changing] :is(.grid, .world, .above, .wires.held, .card[data-held]) {
   will-change: transform;
 }
 
@@ -269,7 +269,7 @@
   justify-content: flex-end;
 }
 
-.points {
+:is(.points, .knob-signs) {
   position: absolute;
   top: 0;
   left: 0;
@@ -286,6 +286,87 @@
   fill: none;
   stroke: var(--colours-card);
   stroke-width: var(--shapes-line);
+}
+
+.knob-signs path {
+  fill: none;
+  stroke: var(--colours-soft);
+  stroke-width: var(--shapes-lineSignSmall);
+}
+
+.knob-signs [data-changed] {
+  stroke: var(--colours-text);
+}
+
+.knob-signs :is([data-is="less"], [data-is="greater"]) {
+  fill: var(--colours-soft);
+  stroke: none;
+}
+
+.knob-signs [data-is="tick"] {
+  stroke: var(--colours-onMain);
+}
+
+.knobs {
+  position: absolute;
+  display: grid;
+  align-content: center;
+  padding: 0 10px;
+}
+
+.card .knobs {
+  right: 1px;
+  left: 1px;
+  padding: 0 9px;
+  border-top: var(--shapes-line) solid var(--colours-edge);
+}
+
+.knobs .lines {
+  display: grid;
+  gap: 5px;
+}
+
+.knobs .more {
+  height: 20px;
+  margin-top: -5px;
+  padding: 0 10px;
+  border: 0;
+  background: none;
+  color: var(--colours-soft);
+  font: inherit;
+  font-size: var(--fonts-small);
+  line-height: 24px;
+  text-align: left;
+}
+
+/* Above the glass, and only what can be changed takes the mouse. A card can be dragged by the
+   rest of the line. */
+.above {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  font-size: var(--fonts-point);
+  transform-origin: 0 0;
+}
+
+.above .knobs {
+  /* As thick as the line above them on the card. */
+  border-top: var(--shapes-line) solid transparent;
+  pointer-events: none;
+}
+
+.above .knobs :is(button, input, select) {
+  pointer-events: auto;
+}
+
+.above .more {
+  cursor: pointer;
+}
+
+.above .more:hover {
+  color: var(--colours-text);
 }
 
 .look {

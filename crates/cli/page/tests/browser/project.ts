@@ -1,6 +1,6 @@
 // Small projects on the real board, started from the source of the program.
 //
-// BOARD_SMALL, BOARD_ASKING, BOARD_HEAVY, BOARD_PAGE, BOARD_EDIT, BOARD_BUILD, BOARD_TRY,
+// BOARD_SMALL, BOARD_ASKING, BOARD_HEAVY, BOARD_PAGE, BOARD_EDIT, BOARD_BUILD, BOARD_KNOBS, BOARD_TRY,
 // BOARD_VIEW, BOARD_PAST, BOARD_OFFER and BOARD_STORY can name ones that are served already, for
 // browsers on another system.
 
@@ -175,6 +175,52 @@ gives = "txt"
   "second.sql": "SELECT n + 1 AS n FROM first\n",
   "many.sql": "SELECT count(*) > 10 FROM numbers\n",
   "told.sh": "echo $1\n",
+};
+
+/** A step for each way in which code says what it takes. Nothing in it runs. */
+const KNOBS: Files = {
+  "cakrawala.toml": `[project]
+name = "knobs"
+format = 1
+
+[nodes.numbers]
+data = "numbers.csv"
+
+[nodes.forecast]
+code = "forecast.py"
+inputs = ["numbers"]
+
+[nodes.last]
+code = "last.sql"
+inputs = ["forecast"]
+
+[nodes.report]
+run = ["python", "report.py", "{numbers}", "--days", "7"]
+inputs = ["numbers"]
+gives = "txt"
+
+[nodes.many]
+code = "many.py"
+inputs = ["numbers"]
+`,
+  "numbers.csv": "n\n1\n2\n",
+  "forecast.py": `from typing import Literal
+
+def run(numbers, days: int = 7, average: Literal["mean", "median"] = "mean", round_to: float = 0.1, skip_holidays: bool = False, title: str = "${HOSTILE.replaceAll(`"`, "'")}", city: str | None = None):
+    return numbers
+`,
+  "last.sql": "SELECT * FROM forecast\n",
+  "report.py": `import argparse
+
+parser = argparse.ArgumentParser()
+parser.add_argument("numbers")
+parser.add_argument("--days", type=int, default=5)
+parser.add_argument("--quiet", action="store_true")
+print(parser.parse_args().days)
+`,
+  "many.py": `def run(numbers, ${Array.from({ length: 13 }, (_, i) => `n${i + 1}: int = ${i + 1}`).join(", ")}):\n    return numbers\n`,
+  "pyproject.toml": '[project]\nname = "p"\nversion = "0"\nrequires-python = ">=3.10"\n',
+  "uv.lock": 'version = 1\nrevision = 3\nrequires-python = ">=3.10"\n\n[[package]]\nname = "p"\nversion = "0"\nsource = { virtual = "." }\n',
 };
 
 /** For the scratchpad. Python needs uv, but no packages. */
@@ -402,7 +448,7 @@ inputs = ["daily"]
   "stories/total.md": "All days together.\n",
 };
 
-const PROJECTS = { SMALL, ASKING, HEAVY, PAGE, EDIT, BUILD, TRY, VIEW, PAST, OFFER, STORY };
+const PROJECTS = { SMALL, ASKING, HEAVY, PAGE, EDIT, BUILD, KNOBS, TRY, VIEW, PAST, OFFER, STORY };
 
 export type Served = {
   address: string;
@@ -578,11 +624,17 @@ async function untilState(address: string, isSo: (state: any) => boolean): Promi
   }
 }
 
-/** Says yes to what the project asks, runs everything, and waits until it is over. */
-export async function allowAndRun(address: string): Promise<void> {
+/** Says yes to what the project asks. */
+export async function allow(address: string): Promise<void> {
   const ask = asker(address);
   await untilState(address, ({ question }) => question !== null);
   await ask("/api/at/1/allow", { id: (await ask("/api/at/1/state")).question.id });
+}
+
+/** Says yes to what the project asks, runs everything, and waits until it is over. */
+export async function allowAndRun(address: string): Promise<void> {
+  await allow(address);
+  const ask = asker(address);
   await ask("/api/at/1/run", {});
   await untilState(address, ({ run, steps }) =>
     run === null && steps.every(({ standing }: any) => standing.ran_at || standing.is === "data"));

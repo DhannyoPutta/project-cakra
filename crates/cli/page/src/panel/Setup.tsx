@@ -4,6 +4,9 @@
 import "./setup.css";
 import { useServer } from "../at.ts";
 import type { Change, Send } from "../change.ts";
+import { widthOfKnob } from "../canvas/cards.ts";
+import { hintOf, isChanged, type Knob, type Turn } from "../knobs/knobs.ts";
+import { Value } from "../knobs/KnobLine.tsx";
 import { useLoad } from "../load.ts";
 import { Named } from "../Named.tsx";
 import { useRef, useState, type ReactNode } from "../react.ts";
@@ -13,12 +16,12 @@ import { theme } from "../theme.ts";
 import { Note, sentence, type Open, type Seen } from "./Panel.tsx";
 import { sourcesOf, typesFor, type Source } from "./setup.ts";
 
-type Props = { step: Seen; state: State; send: Send; open: Open };
+type Props = { step: Seen; state: State; send: Send; turn: Turn; open: Open };
 
 /** Sends it, and shows below why nothing was changed. Gives whether it was. */
 type Do = (change: Change) => Promise<boolean>;
 
-export function Setup({ step, state, send, open }: Props) {
+export function Setup({ step, state, send, turn, open }: Props) {
   const [why, setWhy] = useState<string | null>(null);
   const act: Do = async (change) => {
     const why = await send(change);
@@ -26,7 +29,7 @@ export function Setup({ step, state, send, open }: Props) {
     return why === null;
   };
   const isData = step.kind === "data";
-  const { settings, may } = step.setup;
+  const { settings, may, knobs } = step.setup;
   return (
     <div className="setup">
       {why && <p className="tone-note" role="alert">Not changed. {sentence(why)}</p>}
@@ -43,7 +46,7 @@ export function Setup({ step, state, send, open }: Props) {
         <>
           <Gets step={step} state={state} act={act} />
           <Gives step={step} act={act} />
-          {settings && <Settings step={step.name} settings={settings} act={act} />}
+          {settings && <Settings step={step.name} settings={settings} knobs={knobs} turn={turn} act={act} />}
           {may && <May step={step.name} may={may} act={act} />}
         </>
       )}
@@ -184,15 +187,33 @@ function NewResult({ give, onDone }: { give: (name: string, kind: string) => Pro
   );
 }
 
-type SettingsProps = { step: string; settings: { name: string; value: string }[]; act: Do };
+type SettingsProps = {
+  step: string;
+  settings: { name: string; value: string }[];
+  knobs: Knob[];
+  turn: Turn;
+  act: Do;
+};
 
-function Settings({ step, settings, act }: SettingsProps) {
+function Settings({ step, settings, knobs, turn, act }: SettingsProps) {
   const [isAdding, setAdding] = useState(false);
   const set = (setting: string | null, name: string, value: string | null) =>
     act({ do: "set", step, setting, name, value });
+  // Those that the code names have the name that is there, and cannot be taken away.
+  const named = knobs.filter(({ is_extra }) => !is_extra);
+  const own = settings.filter(({ name }) => !named.some((knob) => knob.name === name));
+  const back = named.filter((knob) => isChanged(knob) && knob.can_go_back);
   return (
     <Row words="Settings">
-      {settings.map(({ name, value }) => (
+      {named.map((knob) => (
+        <span key={`knob ${knob.name}`} className="one" title={hintOf(knob)}>
+          <span className="code">{knob.name}</span>
+          <span className="knob" data-changed={isChanged(knob) || undefined}>
+            <Value knob={knob} width={widthOfKnob(knob)} turn={(value) => turn(step, knob.name, value)} />
+          </span>
+        </span>
+      ))}
+      {own.map(({ name, value }) => (
         <span key={name} className="one">
           <Text words="Name of the setting" value={name} send={(next) => set(name, next, null)} />
           =
@@ -215,6 +236,11 @@ function Settings({ step, settings, act }: SettingsProps) {
           />
         )}
       />
+      {back.length > 0 && (
+        <button type="button" className="link" onClick={() => back.forEach(({ name }) => turn(step, name, null))}>
+          Put all back to what the code says
+        </button>
+      )}
     </Row>
   );
 }

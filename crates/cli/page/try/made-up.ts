@@ -3,6 +3,7 @@
 
 import { sizeOf, type Card, type Port, type Tone, type Wire } from "../src/canvas/cards.ts";
 import { SQUARE, type Point } from "../src/canvas/grid.ts";
+import type { Knob } from "../src/knobs/knobs.ts";
 import { chance } from "../tests/chance.ts";
 
 const NAMES = ["orders", "daily", "forecast", "clean", "join_customers", "report", "weekly"];
@@ -20,11 +21,19 @@ const PORTS: Port[] = [
   { name: "picture", shape: "file" },
 ];
 
+const KNOBS: Knob[] = ([
+  ["days", "whole", "7"], ["share", "number", "0.25"], ["with_weekends", "switch", "true"],
+  ["method", "one_of", "mean"], ["title", "text", "Sales of the week"], ["lowest", "number", "1.5"],
+] as const).map(([name, takes, value], i) => ({
+  name, takes, value, usual: value, options: takes === "one_of" ? ["mean", "median"] : null,
+  is_set: i % 2 === 0, can_go_back: true, is_extra: false,
+}));
+
 /** Cards in one column, from top to bottom. */
 const PER_COLUMN = 10;
 const AIR = 3 * SQUARE;
 
-export function madeUp(count: number): {
+export function madeUp(count: number, hasKnobs = false): {
   cards: Card[];
   wires: Wire[];
   places: Map<string, Point>;
@@ -63,6 +72,7 @@ export function madeUp(count: number): {
       work: isData ? null : { text: `${1 + random(900)} MB`, isGuess: random(3) === 0 },
       inputs,
       results: isData ? PORTS.slice(0, 1) : PORTS.slice(0, 1 + random(3)),
+      knobs: hasKnobs && !isData ? KNOBS : [],
       look: !isData && random(5) === 0 ? { value: String(random(100)), isOld: false } : null,
       foot: { mark: "✓", tone: "light", text: `${random(9000)} rows` },
     };

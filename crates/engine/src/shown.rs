@@ -4,13 +4,15 @@
 
 use std::fs::File;
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::export;
+use crate::far;
 use crate::ledger::Ledger;
 use crate::project::{Kind, Node, Project};
 use crate::recipe::{Recipes, format_of, is_remote};
 use crate::run::{Source, recipe_of};
+use crate::scout::Scout;
 use crate::store::{Saved, SavedResult, Store};
 
 /// The longest code, in bytes. Nobody writes more by hand.
@@ -82,19 +84,28 @@ pub fn code_file(kind: &Kind) -> Option<&str> {
 /// The code of a step. Nothing if it has none in the project, or if it is hidden.
 pub fn code(project: &Project, node: &Node) -> Option<String> {
     let path = code_file(&node.kind)?;
-    // Nobody asked the user about what is out there.
-    let scout = &project.scout;
-    let full = project.folder.join(path);
-    let hidden = scout.hidden(&project.folder, path).ok()?;
-    let outside = scout.outside(&full, &project.folder).ok()?;
-    if !hidden.is_empty() || !outside.is_empty() {
-        return None;
-    }
+    let full = in_project(&project.folder, &project.scout, path)?;
     match &node.kind {
         Kind::Sql { .. } => Some(project.code.get(&node.name)?.text.clone()),
         Kind::Remote(_) => Some(project.remote_code.get(&node.name)?.text.clone()),
         _ => read(&full).ok().flatten(),
     }
+}
+
+/// Any file of a project as text. Nothing if it is hidden, outside, too long or no text.
+pub(crate) fn text(folder: &Path, scout: &Scout, path: &str) -> Option<String> {
+    read(&in_project(folder, scout, path)?).ok().flatten()
+}
+
+/// Where it is. Nobody asked the user about what is out there.
+fn in_project(folder: &Path, scout: &Scout, path: &str) -> Option<PathBuf> {
+    if far::is_link(folder, Path::new(path)) {
+        return None;
+    }
+    let full = folder.join(path);
+    let hidden = scout.hidden(folder, path).ok()?;
+    let outside = scout.outside(&full, folder).ok()?;
+    (hidden.is_empty() && outside.is_empty()).then_some(full)
 }
 
 /// Nothing if it is too long, or something else than a file, which could never end.

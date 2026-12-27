@@ -8,7 +8,7 @@ const card: Card = {
   name: "forecast", kind: "python", grade: { word: "Light", tone: "light" },
   growth: "O(n)", work: { text: "14 MB", isGuess: false },
   inputs: [table("daily")], results: [table("cups"), { name: "busiest", shape: "value" }],
-  look: null, foot: { mark: "", tone: null, text: "" },
+  knobs: [], look: null, foot: { mark: "", tone: null, text: "" },
 };
 
 test("a card is a whole number of squares, however long its names are", () => {

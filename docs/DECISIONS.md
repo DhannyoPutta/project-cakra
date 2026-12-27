@@ -1001,3 +1001,19 @@ Agreed to by the owner from a drawing. Goes on with D45, and settles what D43 an
 - **An agent can read the views and stories of a project that it works on**, whole and up to 256 KB each, as it reads code. Hidden files stay hidden.
 - **Known limits:** pictures of a story do not come along. If a taken step no longer gives a column that a view of the user draws, only that view says so.
 - **Packages:** none.
+
+### D49. Values of a step on its card (28 December 2026)
+Asked for by the owner with a picture of ComfyUI, and agreed to from a drawing. One can try other values without touching the code. Adds to D12 and D40.
+
+- **What a program names up front is meant to be changed**, and shows on its card: the parameters of `run` in Python, the options of a script with `argparse`, and the options in the command line of any other program. A number somewhere inside the code is not meant for that, so the board does not offer it.
+- **Nothing runs to find them.** The names, types and first values are read from the text of the code. A parameter of a type that nobody can type in, such as a table, does not show.
+- **A number has arrows and a field, a `Literal` a menu, and yes or no a box to tick.** An arrow goes by the last digit of the value in the code: from 7 by 1, from 0.25 by 0.01.
+- **The code stays as it is.** For Python steps, only values that differ from it are written, into `settings` in `cakrawala.toml`. For scripts and programs, the option in the command line changes. If somebody goes back to what the code says, it is taken out again.
+- **Grey is what the code says**, and what somebody chose has the normal colour. The Setup tab has the same values, and one button that puts all back.
+- **Nothing runs before a click.** The step and what comes after it are out of date. Going back to an earlier value brings its old result back.
+- **Another command line needs another yes before it runs** (D10), because it could do something else. The values of a Python step do not.
+- **A new Python step says in a comment how that works**, so that people learn to write their steps this way.
+- **What is not sure is not offered.** Of a program that is no Python script, only options with a number, or with `=` and a value, show. An option of a script that is shortened or joined with others, such as `-d9`, does not show. If something else in the code can change a first value, the card says "not set" and not a value that may be wrong.
+- **If a value is refused, Run starts nothing**, so nobody gets a result of the old value by mistake.
+- **Known limits:** options of `click` and `typer` do not show, and neither do steps in SQL. A parameter shows only if its name can be one in `settings`, so without capital letters. A card shows ten values, and the Setup tab all of them. Options that only matter together with another one are not grey. "Make this a setting" for values inside existing code comes later.
+- **Packages:** none.

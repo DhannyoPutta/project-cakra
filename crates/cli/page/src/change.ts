@@ -24,6 +24,8 @@ export type Change =
   | { do: "give_not"; step: string; result: string }
   | { do: "set"; step: string; setting: string | null; name: string; value: string | null }
   | { do: "unset"; step: string; setting: string }
+  /** Without a value, it is what the code says. */
+  | { do: "turn"; step: string; name: string; value: string | null }
   | { do: "may"; step: string; what: "network" | "gpu"; is_on: boolean }
   | { do: "locate"; step: string; data: string };
 
@@ -32,6 +34,8 @@ export type Send = (change: Change, place?: Place | null) => Promise<string | nu
 
 export type Changes = {
   send: Send;
+  /** When all that is on its way is done. Gives why something of it was refused, or nothing. */
+  settled: () => Promise<string | null>;
   /** How the last one went. */
   is: "saved" | "saving" | "refused";
 };
@@ -41,7 +45,7 @@ export function useChanges(edits: Edits[]): Changes {
   const { change } = useServer();
   const [is, setIs] = useState<Changes["is"]>("saved");
   // One after the other, so that each is about what the one before left.
-  const last = useRef<Promise<unknown>>(Promise.resolve());
+  const last = useRef<Promise<string | null>>(Promise.resolve(null));
   const waiting = useRef(0);
   const send: Send = async (what, place = null) => {
     waiting.current += 1;
@@ -62,5 +66,10 @@ export function useChanges(edits: Edits[]): Changes {
     if (waiting.current === 0) setIs(why === null ? "saved" : "refused");
     return why;
   };
-  return { send, is };
+  const settled = async () => {
+    let refused: string | null = null;
+    while (waiting.current > 0) refused = (await last.current) ?? refused;
+    return refused;
+  };
+  return { send, is, settled };
 }

@@ -19,12 +19,14 @@ use crate::allow::{ALLOW, GPU, NETWORK};
 use crate::approval::{is_unseen, visible};
 use crate::branch::is_code;
 use crate::choice::Answer;
-use crate::command::{OUTPUT, Setting, Type, is_valid_name};
+use crate::command::{OUTPUT, Setting, Type, escaped, is_valid_name};
 use crate::files;
 use crate::history;
+use crate::knobs::{At, Finder, Knob, Takes, Words};
 use crate::manifest::{self, FILE, Input, Node};
 use crate::project::{self, Kind};
 use crate::proposal::side::with_ends_of;
+use crate::scout::Scout;
 use crate::shown::code_file;
 use crate::store::Store;
 
@@ -101,6 +103,13 @@ pub enum Change {
     Unset {
         step: String,
         setting: String,
+    },
+    /// Another value for something that the step takes, as [`knobs`] finds it. Nothing for what
+    /// its code says.
+    Turn {
+        step: String,
+        name: String,
+        value: Option<String>,
     },
     May {
         step: String,
@@ -188,6 +197,7 @@ fn write_with(
     let file = file.map_err(|_| format!("{FILE} cannot be read as it is now. Correct it first"))?;
     let nodes = manifest::parse(&old).0.nodes;
     let mut edit = Edit {
+        folder: folder.to_owned(),
         file,
         nodes,
         code: None,
@@ -351,7 +361,14 @@ fn is_there(path: &Path) -> io::Result<bool> {
     }
 }
 
+/// Stands above the first lines of a new Python step.
+const HOW_TO_SET: &str = "\
+# To try other values without changing the code, give `run` a parameter for each, such as
+# `days: int = 7`. You can then change them on the card of this step.
+";
+
 struct Edit {
+    folder: PathBuf,
     file: DocumentMut,
     /// As they were before.
     nodes: Vec<Node>,
@@ -400,6 +417,7 @@ impl Edit {
                 self.tidy(step, SETTINGS)?;
                 self.unmention(step, setting)
             }
+            Change::Turn { step, name, value } => self.turn(step, name, value.as_deref()),
             Change::May { step, what, is_on } => self.may(step, *what, *is_on),
             Change::Locate { step, data } => {
                 let table = self.table(step)?;
@@ -500,13 +518,14 @@ impl Edit {
             }
             NewKind::Python => {
                 what.push(("code", (&file[..]).into()));
-                match input {
+                let code = match input {
                     Some((input, kind)) if kind.is_table() || *kind == Type::Value => {
                         format!("def run({input}):\n    return {input}\n")
                     }
                     Some((input, _)) => format!("def run({input}):\n    return {input}.name\n"),
                     None => "def run():\n    return \"hello\"\n".to_owned(),
-                }
+                };
+                format!("{HOW_TO_SET}{code}")
             }
             NewKind::Program => {
                 let start: &[&str] = match cfg!(windows) {
@@ -1005,6 +1024,53 @@ impl Edit {
         }
     }
 
+    fn turn(&mut self, step: &str, name: &str, value: Option<&str>) -> Result<(), String> {
+        let node = self.node(step)?;
+        let knobs = Finder::default().find(&self.folder, &Scout::default(), node);
+        let mut knobs = knobs.into_iter();
+        let knob = knobs.find(|knob| knob.name == name);
+        let knob = knob.ok_or_else(|| format!("`{step}` has no setting `{}`", visible(name)))?;
+        let value = knob.fitting(value)?;
+        match knob.at.clone() {
+            At::Setting { kinds } => match value {
+                Some(value) => {
+                    let value = value_for(&knob, &kinds, &value);
+                    let table = self.table(step)?;
+                    if table.get(SETTINGS).is_none() {
+                        table.insert(SETTINGS, Item::Value(InlineTable::new().into()));
+                    }
+                    let settings = table.get_mut(SETTINGS).and_then(Item::as_table_like_mut);
+                    let settings = settings.ok_or_else(|| odd(SETTINGS, step))?;
+                    match settings.get_mut(name).and_then(Item::as_value_mut) {
+                        Some(old) => put(old, value),
+                        None => drop(settings.insert(name, Item::Value(value))),
+                    }
+                    format_inline(table.get_mut(SETTINGS));
+                    Ok(())
+                }
+                None => {
+                    let settings = self.table(step)?.get_mut(SETTINGS);
+                    if let Some(settings) = settings.and_then(Item::as_table_like_mut) {
+                        settings.remove(name);
+                        self.tidy(step, SETTINGS)?;
+                    }
+                    Ok(())
+                }
+            },
+            At::Words { words, is_script } => {
+                let run = self.table(step)?.get_mut(RUN).and_then(Item::as_array_mut);
+                write_option(
+                    run.ok_or_else(|| odd(RUN, step))?,
+                    name,
+                    words,
+                    is_script,
+                    value.as_deref(),
+                );
+                Ok(())
+            }
+        }
+    }
+
     fn may(&mut self, step: &str, what: Right, is_on: bool) -> Result<(), String> {
         let word = match what {
             Right::Network => NETWORK,
@@ -1304,6 +1370,82 @@ pub fn as_typed(setting: &Setting) -> String {
         }
     }
     typed + "\""
+}
+
+/// What fits this one, as a value of the right kind.
+fn value_for(knob: &Knob, kinds: &[&str], value: &str) -> Value {
+    let is_text = match &knob.takes {
+        Takes::OneOf(all) => {
+            let at = all.iter().position(|one| one == value);
+            // Without a word about it, the text in the project file stays one.
+            at.and_then(|at| kinds.get(at))
+                .is_none_or(|kind| *kind == "text")
+        }
+        takes => *takes == Takes::Text,
+    };
+    if is_text {
+        return value.into();
+    }
+    match read_value(value) {
+        // The code asked for one with a point. If it says nothing, the one that is there may
+        // have to stay whole.
+        Value::Integer(whole) if knob.takes == Takes::Number && kinds != ["integer"] => {
+            (*whole.value() as f64).into()
+        }
+        value => value,
+    }
+}
+
+/// Changes an option in a command line, or takes it out.
+fn write_option(run: &mut Array, name: &str, words: Words, is_script: bool, value: Option<&str>) {
+    let whole = |value: &str| format!("{name}={}", escaped(value));
+    let set = |run: &mut Array, at: usize, text: String| {
+        if let Some(old) = run.get_mut(at) {
+            put(old, text.into());
+        }
+    };
+    let is_negative = |text: &str| text.starts_with('-');
+    let was_negative = |at: usize| run.get(at).and_then(Value::as_str).is_some_and(is_negative);
+    // It would look like another option. A short name of an unknown program would take the `=`
+    // for a part of the value, and one that has such a value already can do it.
+    let joins = |at: usize| (is_script || name.starts_with("--")) && !was_negative(at);
+    match (words, value) {
+        (Words::Next(at), Some(value)) if is_negative(value) && joins(at) => {
+            set(run, at - 1, whole(value));
+            remove_at(run, at);
+        }
+        (Words::Next(at), Some(value)) => set(run, at, escaped(value)),
+        (Words::Next(at), None) => {
+            remove_at(run, at);
+            remove_at(run, at - 1);
+        }
+        (Words::Whole(at), Some(value)) => {
+            let word = run.get(at).and_then(Value::as_str).unwrap_or_default();
+            // It can have a shorter name there.
+            let own = word.split_once('=').map_or(name, |(own, _)| own).to_owned();
+            set(run, at, format!("{own}={}", escaped(value)));
+        }
+        (Words::Whole(at), None) => remove_at(run, at),
+        (Words::New, Some(value)) if value.starts_with('-') => push(run, &whole(value)),
+        (Words::New, Some(value)) => {
+            push(run, name);
+            push(run, &escaped(value));
+        }
+        (Words::New, None) => {}
+        (Words::Flag { on, off, is_at }, value) => {
+            let word = match value {
+                Some("true") => Some(on),
+                Some(_) => off,
+                None => None,
+            };
+            match (word, is_at) {
+                (Some(word), Some(at)) => set(run, at, word),
+                (Some(word), None) => push(run, &word),
+                (None, Some(at)) => remove_at(run, at),
+                (None, None) => {}
+            }
+        }
+    }
 }
 
 fn read_value(text: &str) -> Value {

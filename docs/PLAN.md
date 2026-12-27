@@ -188,6 +188,7 @@ What it does and why is in D32. The look is in D14 and D15.
 | 3.5 (built) | Proposals of agents on the board, also of views and stories (D29, D45, D48) | A proposal can be compared and taken without the terminal |
 | 3.6 (built) | Stories: a text for each step, for whoever wants to explain things, on a layer above the board (D36, D46, D47) | Writing one runs nothing. A chart in it shows the newest result without anybody doing something |
 | 3.7 (built) | History: past runs as they were, compared and brought back (D37, D44) | A run that took an hour is shown, compared and brought back after ten other tries, and nothing runs again |
+| 3.8 (built) | Values that a step takes, changed on its card and without touching its code (D49) | Another value is tried with two clicks, and the code is the same as before |
 
 Recording for the history comes right after 3.1, before 3.2, because what was not recorded cannot be shown later.
 

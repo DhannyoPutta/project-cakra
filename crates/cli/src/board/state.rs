@@ -14,6 +14,7 @@ use cakrawala_engine::complexity::Work;
 use cakrawala_engine::duck::Duck;
 use cakrawala_engine::edit;
 use cakrawala_engine::flow::{End, Event};
+use cakrawala_engine::knobs::{Finder, Knob, Takes};
 use cakrawala_engine::ledger::{How, Ledger, PastStep, Run};
 use cakrawala_engine::preflight::{Preflight, Unknown};
 use cakrawala_engine::progress::Progress;
@@ -296,11 +297,13 @@ fn shape(
 ) -> Value {
     let question = seen.question.as_ref();
     let question = question.map(|asked| question::shape(project, asked));
+    let mut finder = Finder::default();
     let steps = project.nodes.iter().map(|node| {
+        let knobs = finder.of(project, node);
         let standing = standings.into_iter().flatten();
         let standing = standing.filter(|(name, _)| *name == node.name);
         let standing = standing.map(|(_, standing)| standing).next();
-        step(project, node, found, standing, seen)
+        step(project, node, found, standing, seen, &knobs)
     });
     json!({
         "name": visible(&project.name),
@@ -413,6 +416,7 @@ fn step(
     found: &Preflight<'_>,
     standing: Option<&Standing>,
     seen: &Seen,
+    knobs: &[Knob],
 ) -> Value {
     let name = &node.name[..];
     let inputs = node.inputs.iter().map(|input| {
@@ -446,7 +450,7 @@ fn step(
         "file": file.map(visible),
         "inputs": inputs.collect::<Vec<_>>(),
         "results": gives.collect::<Vec<_>>(),
-        "setup": setup(node),
+        "setup": setup(node, knobs),
         "old": standing.filter(|_| seen.older.contains_key(name)).and_then(why_old),
         "rows": null,
         "looks": [],
@@ -475,7 +479,7 @@ fn step(
 
 /// What the page can change about a step, besides what leads into it and out of it. Nothing
 /// for what this kind of step does not have.
-fn setup(node: &Node) -> Value {
+fn setup(node: &Node, knobs: &[Knob]) -> Value {
     let command = match &node.kind {
         Kind::Command(command) => Some(command),
         _ => None,
@@ -496,7 +500,28 @@ fn setup(node: &Node) -> Value {
             "paths": allow.paths.iter().map(|path| visible(path)).collect::<Vec<_>>(),
         })
     });
-    json!({ "settings": settings, "may": may })
+    let knobs: Vec<Value> = knobs.iter().map(knob).collect();
+    json!({ "settings": settings, "may": may, "knobs": knobs })
+}
+
+fn knob(knob: &Knob) -> Value {
+    let (takes, options) = match &knob.takes {
+        Takes::Whole => ("whole", None),
+        Takes::Number => ("number", None),
+        Takes::Switch => ("switch", None),
+        Takes::Text => ("text", None),
+        Takes::OneOf(all) => ("one_of", Some(all)),
+    };
+    json!({
+        "name": knob.name,
+        "takes": takes,
+        "options": options,
+        "value": knob.value,
+        "usual": knob.usual,
+        "is_set": knob.is_set,
+        "can_go_back": knob.can_go_back,
+        "is_extra": knob.is_extra,
+    })
 }
 
 /// How heavy a step is, or why nobody knows.

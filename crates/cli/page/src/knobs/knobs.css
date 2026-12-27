@@ -1,0 +1,164 @@
+/* The drawing on a card and the real one above it have the same classes, so that nothing moves
+   when one takes the place of the other. */
+.knob {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  height: 30px;
+  padding: 0 1px 0 9px;
+  border: var(--shapes-line) solid var(--colours-edge);
+  border-radius: var(--shapes-round);
+  background: var(--colours-well);
+  color: var(--colours-soft);
+  font-family: var(--fonts-code);
+  font-size: var(--fonts-point);
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+/* What somebody chose. The rest is from the code. */
+:is(.knob, .knob-value)[data-changed] {
+  color: var(--colours-text);
+}
+
+.knob:focus-within {
+  border-color: var(--colours-main);
+}
+
+.knob-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.knob-value {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 26px;
+}
+
+.knob-arrow {
+  display: grid;
+  flex: none;
+  width: 22px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--shapes-roundWell);
+  background: none;
+  color: var(--colours-soft);
+  place-items: center;
+}
+
+button.knob-arrow {
+  cursor: pointer;
+}
+
+button.knob-arrow:hover {
+  background: var(--colours-hover);
+  color: var(--colours-text);
+}
+
+.knob-value svg {
+  width: 11px;
+  height: 11px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: var(--shapes-lineSign);
+  pointer-events: none;
+}
+
+.knob-value svg[data-solid] {
+  fill: currentColor;
+  stroke: none;
+}
+
+.knob-text {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  height: 26px;
+  padding: 0 3px;
+  border: 0;
+  outline: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: 26px;
+  text-align: center;
+}
+
+.knob-text::placeholder {
+  color: var(--colours-soft);
+  opacity: 1;
+}
+
+.knob-choice > :is(select, .knob-one) {
+  width: 100%;
+  height: 26px;
+  padding: 0 22px 0 4px;
+  border: 0;
+  border-radius: var(--shapes-roundWell);
+  outline: none;
+  appearance: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: 26px;
+  text-align: right;
+  text-align-last: right;
+}
+
+.knob-choice > select {
+  cursor: pointer;
+}
+
+.knob-choice option {
+  background: var(--colours-card);
+  color: var(--colours-text);
+}
+
+.knob-choice svg {
+  position: absolute;
+  right: 6px;
+}
+
+.knob-switch {
+  gap: 8px;
+  justify-content: flex-end;
+  padding-right: 6px;
+}
+
+label.knob-switch {
+  cursor: inherit;
+}
+
+.knob-switch > :is(input, .knob-box) {
+  box-sizing: border-box;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  border: var(--shapes-line) solid var(--colours-tagEdge);
+  border-radius: var(--shapes-roundWell);
+  appearance: none;
+  background: var(--colours-card);
+  cursor: pointer;
+}
+
+.knob-switch > :is(input:checked, .knob-box[data-on]) {
+  border-color: var(--colours-main);
+  background: var(--colours-main);
+}
+
+.knob-switch svg {
+  position: absolute;
+  right: 8px;
+  color: var(--colours-onMain);
+  opacity: 0;
+}
+
+.knob-switch > :is(input:checked, .knob-box[data-on]) + svg {
+  opacity: 1;
+}

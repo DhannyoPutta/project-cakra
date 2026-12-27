@@ -181,10 +181,10 @@ pub fn brief(standing: &Standing) -> Option<String> {
             Why::Failed(_) | Why::Over(_) => return None,
             Why::Changed(comparison) => {
                 let first = comparison.changed.first()?;
-                let how = match first.how.starts_with("was ") {
-                    true => "changed",
-                    false => &first.how,
-                };
+                // The code may have had a value for a setting that is new in the project file.
+                let is_changed =
+                    first.how.starts_with("was ") || first.what.starts_with("setting ");
+                let how = if is_changed { "changed" } else { &first.how };
                 format!("{} {how}", thing(&first.what))
             }
         },
@@ -449,6 +449,11 @@ mod tests {
         for (standing, expected) in [
             (
                 changed("setting `days`", "was 7, is now 14"),
+                "days changed",
+            ),
+            (
+                // The code had a value for it.
+                changed("setting `days`", "is new"),
                 "days changed",
             ),
             (

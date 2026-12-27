@@ -1,5 +1,6 @@
-//! Reads the text of a Python file into a small tree of our own. Only this file and
-//! `scratch/python.rs` use Ruff's parser, because its makers may change that at any time.
+//! Reads the text of a Python file into a small tree of our own. Only this file,
+//! `scratch/python.rs` and `knobs/python.rs` use Ruff's parser, because its makers may change
+//! that at any time.
 //!
 //! A file can come from a stranger. The parser calls itself for everything that is nested,
 //! and would end the whole program when the stack is full. So the pieces of the text are
