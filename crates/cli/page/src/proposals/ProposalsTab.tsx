@@ -340,7 +340,7 @@ const LONGEST = 500;
 
 function Answered({ done, onClose }: { done: Done; onClose: () => void }) {
   const place = useRef<HTMLElement>(null);
-  useEffect(() => place.current!.scrollIntoView({ block: "nearest" }), [done]);
+  useEffect(() => { place.current!.scrollIntoView({ block: "nearest" }); }, [done]);
   const isTaken = done.is === "taken";
   return (
     <section ref={place} className="box" role="status">

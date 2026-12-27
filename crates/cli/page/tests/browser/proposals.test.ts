@@ -165,6 +165,9 @@ for (const { name, start } of browsers) {
     await press(".answer", "Take 1 step");
     await has(`${HERE} [role="status"]`, "total.sql changed.");
     await has(`${HERE} .command`, "total.sql");
+    // In newer versions of Chrome, scrolling gives something back.
+    await press(`${HERE} [role="status"]`, "Close");
+    await until(browser, `document.querySelector(".proposals") && !document.querySelector('.proposals [role="status"]')`);
     assert((await codeOf(served.address, "total")).startsWith(MEDIAN));
     assert(!(await codeOf(served.address, "best")).includes("min(day)"));
     // The rest still waits.

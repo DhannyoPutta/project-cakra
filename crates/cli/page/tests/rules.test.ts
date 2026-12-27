@@ -33,6 +33,10 @@ test("colours, fonts, shapes and icons are only in the theme", () => {
   for (const pattern of LOOKS) assert.deepEqual(find(pattern, "theme.ts"), []);
 });
 
+test("no effect gives back what scrolling returns, because React would call it", () => {
+  assert.deepEqual(find(/Effect\(\(\) => [^{]*\.scroll\w*\(/, "react.ts"), []);
+});
+
 test("every name from the theme exists", async () => {
   const { theme } = await import("../src/theme.ts");
   const used = files.flatMap(({ text }) => [...text.matchAll(/var\(--(colours|fonts|shapes)-(\w+)/g)]);
