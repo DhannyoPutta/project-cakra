@@ -57,8 +57,10 @@ export function markOf({ is }: Tab): { word: string; tone: Tone } | null {
  * be. The others need nothing. */
 export function endsOf(tabs: Tab[]): Map<number, string> {
   const ends = new Map<number, string>();
+  // Titles that only have other spaces look the same.
+  const seen = (tab: Tab) => titleOf(tab).trim().replace(/\s+/g, " ");
   for (const tab of tabs) {
-    const others = tabs.filter((other) => other !== tab && titleOf(other) === titleOf(tab));
+    const others = tabs.filter((other) => other !== tab && seen(other) === seen(tab));
     if (others.length === 0) continue;
     const parts = tab.folder.split(/[/\\]/).length;
     let count = 1;

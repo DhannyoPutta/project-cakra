@@ -28,6 +28,13 @@
   gap: 12px;
   font-size: var(--fonts-calm);
   overflow-wrap: anywhere;
+  /* Two spaces are something else than one. */
+  white-space: pre-wrap;
+}
+
+/* Letters that go from right to left stay within their word. */
+.wants span {
+  unicode-bidi: isolate;
 }
 
 .ask .wants p {

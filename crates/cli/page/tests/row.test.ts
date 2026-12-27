@@ -60,6 +60,8 @@ test("projects with the same name show the end of their folder, as much as tells
   assert.deepEqual(ends(["cafe", "/a/x/cafe"], ["cafe", "/b/x/cafe"], ["cafe", "/b/y/cafe"]), ["a/x/cafe", "b/x/cafe", "y/cafe"]);
   assert.deepEqual(ends(["cafe", "/cafe"], ["cafe", "/you/cafe"]), ["/cafe", "you/cafe"]);
   assert.deepEqual(ends(["cafe", "C:\\work\\cafe"], ["cafe", "D:\\work\\cafe"]), ["C:\\work\\cafe", "D:\\work\\cafe"]);
+  // Nobody sees how many spaces there are.
+  assert.deepEqual(ends(["my cafe", "/a/one"], ["my  cafe ", "/a/two"]), ["one", "two"]);
   // One that cannot be read is called by its folder.
   assert.deepEqual(ends([null, "/a/cafe"], ["cafe", "/b/cafe"]), ["a/cafe", "b/cafe"]);
 });

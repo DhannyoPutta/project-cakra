@@ -151,7 +151,7 @@ for (const { name, start } of browsers) {
     if (!served.openAlso) return;
     try {
       await open(served.address);
-      const get = `run = ["bash", "-c", ${JSON.stringify(HOSTILE.replaceAll('"', "'"))}, "two words"]\nallow = ["network"]\ngives = "txt"`;
+      const get = `run = ["bash", "-c", ${JSON.stringify(HOSTILE.replaceAll('"', "'"))}, "two  words", "\u05d0", "\u05d1"]\nallow = ["network"]\ngives = "txt"`;
       await served.openAlso("other", {
         "cakrawala.toml": `[project]\nname = "Same"\nformat = 1\n\n[nodes.first]\n${get}\n\n[nodes.second]\nrun = ["bash", "a.sh"]\ngives = "txt"\n`,
         "a.sh": "echo a\n",
@@ -168,7 +168,13 @@ for (const { name, start } of browsers) {
       const words = await browser.js<[string, string][]>(
         `[...${wants}.querySelectorAll('[role="listitem"]')[0].querySelectorAll(".code span")].map((word) => [word.textContent, getComputedStyle(word).color])`,
       );
-      assert.deepEqual(words.map(([word]) => word), ["bash", "-c", `\`${HOSTILE.replaceAll('"', "'")}\``, "`two words`"]);
+      assert.deepEqual(words.map(([word]) => word), ["bash", "-c", `\`${HOSTILE.replaceAll('"', "'")}\``, "`two  words`", "\u05d0", "\u05d1"]);
+      // Two spaces are not one, and letters that go from right to left change no order.
+      assert((await browser.js<string>(`${wants}.innerText`)).includes("two  words"));
+      const [first, second] = await browser.js<number[]>(
+        `[...${wants}.querySelectorAll('[role="listitem"]')[0].querySelectorAll(".code span")].slice(-2).map((word) => word.getBoundingClientRect().left)`,
+      );
+      assert(first! < second!, `${first} ${second}`);
       const [command, option, one, two] = words.map(([, colour]) => colour);
       assert.equal(new Set([command, option, one]).size, 3);
       assert.equal(one, two);
