@@ -86,6 +86,8 @@ for (const { name, start } of browsers) {
     assert.equal(await text(browser, `${TRY} td:last-child`), HOSTILE);
     assert.equal(await browser.js("window.isHtml"), undefined);
     assert.equal(await browser.js(`document.querySelector("${TRY} .go")`), null, "there is nothing to click");
+    // Ctrl-Z takes back all that was typed without a pause.
+    await nap(600);
     // A mistake says where it is, and the last answer stays.
     await type("x");
     await has(TRY, "Line 2: There is no result `dailyx`. Did you mean `daily`?");
@@ -149,6 +151,8 @@ for (const { name, start } of browsers) {
 
     await another();
     await type("SELECT 1");
+    // Its answer moves the buttons.
+    await has(FOOT, "1 row, not saved.");
     await press(TRY, "Delete");
     await has(FOOT, "Delete this try?");
     await press(FOOT, "Keep it");
