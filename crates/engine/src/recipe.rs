@@ -514,7 +514,16 @@ fn command(project: &Project, command: &Command, data: &Data) -> Result<Recipe, 
     if let Some(input) = &command.for_each {
         recipe.add("for each", input.clone());
     }
-    for (path, hash) in command_files(folder, command, heed)? {
+    let unsaved = command.python.as_ref();
+    let unsaved = unsaved.and_then(|python| project.unsaved.get_key_value(&python.code));
+    let files = match unsaved {
+        Some((path, code)) => {
+            let hash = blake3::hash(code.text.as_bytes()).to_string();
+            BTreeMap::from([(path.clone(), hash)])
+        }
+        None => command_files(folder, command, heed)?,
+    };
+    for (path, hash) in files {
         recipe.add(&format!("file {path}"), hash);
     }
     // Many programs do without what they cannot have, for example without the

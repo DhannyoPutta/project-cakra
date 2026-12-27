@@ -31,6 +31,7 @@ use super::places::Place;
 use super::session::{Began, Moment, NewCode, NewShape, Order, Session};
 use super::tabs::Tabs;
 use super::terminal::{Heard as Said, NewSize, Page as Listener, Place as Spot, Size};
+use super::tries::{self, Click};
 
 /// The longest question, in bytes. All of them are short.
 const LONGEST: usize = 64 * 1024;
@@ -118,6 +119,18 @@ pub fn all(tabs: Arc<Tabs>, door: Door) -> Router {
         .route("/places", post(places))
         .route("/change", post(change))
         .route("/data", get(data))
+        .route("/tries", post(add_try))
+        .route(
+            "/tries/{id}",
+            post(write_try.layer(DefaultBodyLimit::max(LONGEST_CODE))),
+        )
+        .route("/tries/{id}/delete", post(delete_try))
+        .route("/tries/{id}/run", post(run_try))
+        .route("/tries/{id}/stop", post(stop_try))
+        .route("/tries/{id}/allow", post(allow_try))
+        .route("/tries/{id}/step", post(make_step))
+        .route("/tries/{id}/rows", get(rows_of_try))
+        .route("/tries/{id}/picture", get(picture_of_try))
         .route("/terminal", get(terminal).post(open_terminal))
         .route("/terminal/keys", post(type_in_terminal))
         .route("/terminal/size", post(resize_terminal))
@@ -643,6 +656,101 @@ async fn file(
 ) -> Result<Response, No> {
     let Which { result } = query(given)?;
     let find = move |session: &Session| parts::file(session, &step, result.as_deref());
+    send(here.read(find).await?).await
+}
+
+#[derive(Deserialize)]
+struct OfTry {
+    id: u32,
+}
+
+async fn add_try(here: Here, given: Result<Json<tries::New>, JsonRejection>) -> Answer {
+    let new = body(given)?;
+    here.work(move |session| tries::add(session, &new))
+        .await
+        .map(Json)
+}
+
+async fn write_try(
+    here: Here,
+    Path(OfTry { id }): Path<OfTry>,
+    given: Result<Json<tries::Text>, JsonRejection>,
+) -> Answer {
+    let new = body(given)?;
+    here.work(move |session| tries::write(session, id, new))
+        .await
+        .map(Json)
+}
+
+async fn delete_try(here: Here, Path(OfTry { id }): Path<OfTry>) -> Answer {
+    here.work(move |session| tries::delete(session, id))
+        .await
+        .map(Json)
+}
+
+/// Answers at once. What comes out is in the state.
+async fn run_try(
+    here: Here,
+    Path(OfTry { id }): Path<OfTry>,
+    given: Result<Json<Click>, JsonRejection>,
+) -> Answer {
+    let click = body(given)?;
+    here.work(move |session| tries::run(session, id, click))
+        .await
+        .map(Json)
+}
+
+async fn stop_try(here: Here, Path(OfTry { id }): Path<OfTry>) -> Answer {
+    here.work(move |session| tries::stop(session, id))
+        .await
+        .map(Json)
+}
+
+async fn allow_try(
+    here: Here,
+    Path(OfTry { id }): Path<OfTry>,
+    given: Result<Json<Allow>, JsonRejection>,
+) -> Answer {
+    let Allow { id: asked } = body(given)?;
+    here.work(move |session| tries::allow(session, id, &asked))
+        .await
+        .map(Json)
+}
+
+async fn make_step(
+    here: Here,
+    Path(OfTry { id }): Path<OfTry>,
+    given: Result<Json<tries::Name>, JsonRejection>,
+) -> Answer {
+    let new = body(given)?;
+    here.work(move |session| tries::make_step(session, id, &new))
+        .await
+        .map(Json)
+}
+
+async fn rows_of_try(
+    here: Here,
+    Path(OfTry { id }): Path<OfTry>,
+    given: Result<Query<Page>, QueryRejection>,
+) -> Answer {
+    let Page { from, most, .. } = query(given)?;
+    here.read(move |session| tries::rows(session, id, from, most))
+        .await
+        .map(Json)
+}
+
+#[derive(Deserialize)]
+struct Number {
+    number: usize,
+}
+
+async fn picture_of_try(
+    here: Here,
+    Path(OfTry { id }): Path<OfTry>,
+    given: Result<Query<Number>, QueryRejection>,
+) -> Result<Response, No> {
+    let Number { number } = query(given)?;
+    let find = move |session: &Session| tries::picture(session, id, number);
     send(here.read(find).await?).await
 }
 

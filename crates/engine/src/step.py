@@ -55,6 +55,10 @@ def main(job):
     note = Note(job, loaded)
     note.write()
     note.count_loading()
+    if job.get("tries"):
+        [given] = job["gives"].values()
+        Shown(Path(given["path"])).all(run(**arguments))
+        return
     returned = run(**arguments)
     save(returned, {name: to for name, to in job["gives"].items() if name not in paths})
     note.write(processor_time())
@@ -368,6 +372,83 @@ def write(name, value, given):
         )
 
 
+# So many characters of a text and so many pictures are shown of what somebody tries.
+LONGEST = 100_000
+MOST = 20
+
+
+class Shown:
+    """Shows what a few lines gave that are not a step yet, whatever it is."""
+
+    def __init__(self, folder):
+        self.folder = folder
+
+    def all(self, value):
+        ends = self.value(value)
+        figures = self.figures(value)
+        for number, figure in enumerate(figures[:MOST], start=1):
+            figure.savefig(self.folder / f"picture-{number}.png", format="png", dpi=144)
+        if figures and ends in ("nothing", "other"):
+            ends = "drawn"
+        self.note({"ends": ends})
+
+    def note(self, note):
+        (self.folder / "note.json").write_text(json.dumps(note), encoding="utf-8")
+
+    def value(self, value):
+        if value is None:
+            return "nothing"
+        if (drawn := self.drawn(value)) is not None:
+            return drawn
+        if (table := as_table(value)) is not None:
+            try:
+                write_table("it", table, str(self.folder / "table.parquet"))
+                return "table"
+            except Exception:
+                # Such as one with lists of many kinds. It can still be printed.
+                pass
+        one = plain(value)
+        text = value if isinstance(value, str) else repr(value)
+        (self.folder / "text.txt").write_text(text[:LONGEST], encoding="utf-8", errors="replace")
+        return "value" if isinstance(one, VALUES) else "other"
+
+    def drawn(self, value):
+        if self.is_figure(value):
+            return "figure"
+        return "axes" if self.is_figure(getattr(value, "figure", None)) else None
+
+    def is_figure(self, value):
+        figure = sys.modules.get("matplotlib.figure")
+        return figure is not None and isinstance(value, figure.Figure)
+
+    def figures(self, value):
+        figures = [value] if self.is_figure(value) else []
+        if not figures and self.is_figure(getattr(value, "figure", None)):
+            figures = [value.figure]
+        pyplot = sys.modules.get("matplotlib.pyplot")
+        for number in pyplot.get_fignums() if pyplot else []:
+            figure = pyplot.figure(number)
+            if all(figure is not other for other in figures):
+                figures.append(figure)
+        return figures
+
+
+def as_table(value):
+    """A table, also out of one column. Nothing if it is something else."""
+    package, what = type(value).__module__.split(".")[0], type(value).__name__
+    if (package, what) in (("polars", "Series"), ("pandas", "Series")):
+        value = value.to_frame()
+    if package == "pandas" and what in ("DataFrame", "Series"):
+        # Parquet wants texts as names, and `write_table` would make a column out of these.
+        value = value.rename(columns=str)
+    is_known = {
+        "polars": ("DataFrame", "LazyFrame", "Series"),
+        "pandas": ("DataFrame", "Series"),
+        "pyarrow": ("Table",),
+    }
+    return value if what in is_known.get(package, ()) else None
+
+
 def plain(value):
     """The number, text or date inside something of NumPy, Polars or pandas."""
     if not hasattr(value, "item"):
@@ -436,10 +517,35 @@ def explain(error, project):
     return "".join(lines).replace(str(project / "x")[:-1], "")
 
 
+def say_mistake(error, job):
+    """The same for lines that are not a step yet, with the number that each of them has for
+    the user."""
+    lines = job["tries"]["lines"]
+    typed = job["tries"]["typed"].split("\n")
+    code = Path(job["code"]).resolve()
+    own = []
+    for frame in traceback.extract_tb(error.__traceback__):
+        if Path(frame.filename).resolve() == code and 0 < frame.lineno <= len(lines):
+            own.append(lines[frame.lineno - 1])
+    what = [str(error)] if isinstance(error, Mistake) else traceback.format_exception_only(type(error), error)
+    message = "".join(what).strip()
+    # The one that failed comes from inside a function if there are several.
+    own = [number for number in own if number]
+    way = [f"Line {number}: {typed[number - 1].strip()}" for number in own]
+    text = "\n".join([*way, message])
+    [given] = job["gives"].values()
+    shown = Shown(Path(given["path"]))
+    shown.note({"ends": "nothing", "mistake": text, "line": own[-1] if own else None})
+    return text
+
+
 if __name__ == "__main__":
+    job = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     try:
-        main(json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")))
-    except Mistake as mistake:
-        sys.exit(str(mistake))
+        main(job)
     except Exception as error:
+        if job.get("tries"):
+            sys.exit(say_mistake(error, job))
+        if isinstance(error, Mistake):
+            sys.exit(str(error))
         sys.exit(explain(error, Path.cwd()))

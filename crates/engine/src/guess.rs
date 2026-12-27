@@ -26,7 +26,7 @@ mod strange;
 mod tables;
 #[cfg(test)]
 mod tests;
-mod tree;
+pub(crate) mod tree;
 mod turns;
 mod value;
 mod walk;
@@ -272,12 +272,15 @@ pub(crate) fn read(about: About, left: &mut usize) -> Result<Told, Untold> {
     };
     let most = MOST.min(*left);
     // Everything of the tree is gone before this ends. Taking it apart needs the stack too.
-    let reader = thread::Builder::new()
-        .stack_size(STACK)
-        .spawn(move || walk::read(&about, most));
-    let Some((told, looked_at)) = reader.ok().and_then(|reader| reader.join().ok()) else {
+    let Some((told, looked_at)) = with_room(move || walk::read(&about, most)) else {
         return Err(too_much);
     };
     *left = left.saturating_sub(looked_at);
     told
+}
+
+/// Does something with a tree where its stack is large enough. Nothing if that broke.
+pub(crate) fn with_room<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let worker = thread::Builder::new().stack_size(STACK).spawn(work);
+    worker.ok()?.join().ok()
 }

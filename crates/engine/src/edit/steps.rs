@@ -142,6 +142,43 @@ pub struct From {
 
 /// Does it, or says why not. Then nothing is different.
 pub fn change(folder: &Path, change: &Change) -> Result<(), String> {
+    write_with(folder, Some(change), |edit| edit.apply(change))
+}
+
+/// A step out of what somebody tried.
+pub(crate) struct Tried<'a> {
+    pub name: &'a str,
+    pub ending: &'a str,
+    pub text: String,
+    /// What the project file says about it, besides where its code is.
+    pub what: Vec<(&'a str, Value)>,
+}
+
+/// Adds it with its code in a new file, as [`change`] does.
+pub(crate) fn add_tried(folder: &Path, tried: Tried<'_>) -> Result<(), String> {
+    write_with(folder, None, |edit| {
+        let Tried {
+            name,
+            ending,
+            text,
+            what,
+        } = tried;
+        edit.check_new(name)?;
+        // What is in a file already is other code.
+        let is_new = |file: &String| matches!(is_there(&folder.join(file)), Ok(false));
+        let file = edit.free_file(name, ending, is_new);
+        let code = [("code", Value::from(&file[..]))].into_iter();
+        let what: Vec<_> = code.chain(what).collect();
+        edit.code = Some(NewCode { name: file, text });
+        edit.add(name, &what)
+    })
+}
+
+fn write_with(
+    folder: &Path,
+    change: Option<&Change>,
+    work: impl FnOnce(&mut Edit) -> Result<(), String>,
+) -> Result<(), String> {
     let old = manifest_of(folder)?;
     let file = old.parse::<DocumentMut>();
     let file = file.map_err(|_| format!("{FILE} cannot be read as it is now. Correct it first"))?;
@@ -151,12 +188,12 @@ pub fn change(folder: &Path, change: &Change) -> Result<(), String> {
         nodes,
         code: None,
     };
-    edit.apply(change)?;
+    work(&mut edit)?;
     let new = with_ends_of(&old, edit.file.to_string());
     let code = edit.code.take();
     let made = code.map(|code| code.make(folder)).transpose()?;
     let written = check(folder, change, &edit.nodes, &old, &new).and_then(|()| {
-        if let Change::Delete { .. } = change {
+        if let Some(Change::Delete { .. }) = change {
             // Its comments go too, and nobody can press Ctrl-Z here.
             let kept = history::keep_text(&Store::new(folder), FILE, &old);
             kept.map_err(|error| format!("Could not keep what was deleted: {error}"))?;
@@ -174,7 +211,7 @@ pub fn change(folder: &Path, change: &Change) -> Result<(), String> {
 /// Whether the project has more mistakes with the new text than with the old one.
 fn check(
     folder: &Path,
-    change: &Change,
+    change: Option<&Change>,
     nodes: &[Node],
     old: &str,
     new: &str,
@@ -193,14 +230,14 @@ fn check(
     };
     let problem = now.iter().find(is_new).unwrap_or(&now[0]);
     let taken = match change {
-        Change::Disconnect {
+        Some(Change::Disconnect {
             step,
             input: Some(input),
             ..
-        } => Some((step, input, "Take it out of the code first.".to_owned())),
-        Change::Input {
+        }) => Some((step, input, "Take it out of the code first.".to_owned())),
+        Some(Change::Input {
             step, input, name, ..
-        } => Some((step, input, format!("Write `{name}` in the code first."))),
+        }) => Some((step, input, format!("Write `{name}` in the code first."))),
         _ => None,
     };
     if let Some((step, input, what)) = taken {
@@ -423,6 +460,19 @@ impl Edit {
         Ok(())
     }
 
+    /// A file for the code of a new step, that no other step names. One that had this name
+    /// before can still use its file.
+    fn free_file(&self, name: &str, ending: &str, fits: impl Fn(&String) -> bool) -> String {
+        let named: BTreeSet<String> = self.nodes.iter().flat_map(project::named_by).collect();
+        let files = [String::new()]
+            .into_iter()
+            .chain((2..).map(|number| format!("_{number}")))
+            .map(|more| format!("{CODE}/{name}{more}.{ending}"));
+        let is_free = |file: &String| !named.iter().any(|named| files::is_same(named, file));
+        let mut free = files.filter(|file| is_free(file) && fits(file));
+        free.next().unwrap_or_default()
+    }
+
     fn add_step(&mut self, name: &str, kind: NewKind, from: Option<&From>) -> Result<(), String> {
         self.check_new(name)?;
         let from = from.map(|from| self.source(from)).transpose()?;
@@ -434,15 +484,7 @@ impl Edit {
             NewKind::Program if cfg!(windows) => "ps1",
             NewKind::Program => "sh",
         };
-        // A step that had this name before can still use that file.
-        let named: BTreeSet<String> = self.nodes.iter().flat_map(project::named_by).collect();
-        let files = [String::new()]
-            .into_iter()
-            .chain((2..).map(|number| format!("_{number}")))
-            .map(|more| format!("{CODE}/{name}{more}.{ending}"));
-        let is_free = |file: &String| !named.iter().any(|named| files::is_same(named, file));
-        let mut free = files.filter(is_free);
-        let file = free.next().unwrap_or_default();
+        let file = self.free_file(name, ending, |_| true);
         let mut what: Vec<(&str, Value)> = Vec::new();
         let text = match kind {
             NewKind::Sql => {

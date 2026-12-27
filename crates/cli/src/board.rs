@@ -18,6 +18,7 @@ mod session;
 mod state;
 mod tabs;
 mod terminal;
+mod tries;
 
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};

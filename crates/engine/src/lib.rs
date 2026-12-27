@@ -62,6 +62,7 @@ mod remote;
 pub mod run;
 pub mod sandbox;
 mod scout;
+pub mod scratch;
 pub mod settings;
 mod sha256;
 pub mod shown;

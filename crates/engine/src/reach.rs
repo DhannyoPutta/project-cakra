@@ -106,13 +106,15 @@ pub(crate) struct Reach {
 }
 
 impl Reach {
-    /// Everything but the program and the inputs.
+    /// Everything but the program and the inputs. With `is_unsaved`, the code of the step is
+    /// in no file of the project, and comes later with [`Self::code`].
     pub fn new(
         sandbox: Sandbox,
         project: &Path,
         data_folder: &Path,
         command: &Command,
         installed: &Installed,
+        is_unsaved: bool,
     ) -> Result<Self, String> {
         let real = project.canonicalize();
         let mut reach = Self {
@@ -131,10 +133,14 @@ impl Reach {
             })?;
             reach.allowed.push(real);
         }
+        let python = command.python.as_ref();
+        let unsaved = python.filter(|_| is_unsaved).map(|python| &python.code);
         for path in recipe::named_files(project, command) {
-            reach.own(&path)?;
+            if unsaved != Some(&path) {
+                reach.own(&path)?;
+            }
         }
-        if let Some(python) = &command.python {
+        if let Some(python) = python.filter(|_| !is_unsaved) {
             // Python looks for its files in the list of names.
             let real = reach.real(&reach.project.join(&python.code), &python.code)?;
             reach.list.extend(real.parent().map(Path::to_owned));
@@ -203,6 +209,14 @@ impl Reach {
     /// The folder with the packages of a Python step.
     pub fn packages(&mut self, folder: &Path) -> Result<(), String> {
         self.real(folder, "the packages").map(|_| ())
+    }
+
+    /// The code of a step, where Cakrawala wrote it for this run.
+    pub fn code(&mut self, file: &Path) -> Result<(), String> {
+        let real = self.real(file, "the code")?;
+        // Python looks for it in the list of names.
+        self.list.extend(real.parent().map(Path::to_owned));
+        Ok(())
     }
 
     /// An input or another file that Cakrawala hands to the step. The user has

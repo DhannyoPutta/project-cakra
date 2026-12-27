@@ -416,7 +416,10 @@ fn about(
         folder: project.folder.clone(),
         scout: project.scout.clone(),
     };
-    let code = place.read(path)?;
+    let code = match project.unsaved.get(path) {
+        Some(code) => code.text.clone().into_bytes(),
+        None => place.read(path)?,
+    };
     let takes = |name: &&str| {
         if command.for_each.as_deref() == Some(name) {
             return Takes::File;

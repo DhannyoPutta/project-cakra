@@ -94,6 +94,8 @@ const STACK_BYTES: usize = 64 * 1024 * 1024;
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Reads {
     pub tables: Vec<Place>,
+    /// Where those of them begin that get another name there, as in `daily AS d`.
+    pub renamed: BTreeSet<usize>,
     pub unsafe_functions: Vec<Place>,
     /// Ways to look around in DuckDB itself: `current_setting` or `SHOW`.
     pub refused: Vec<Place>,
@@ -283,6 +285,9 @@ fn collect(value: &Value, local: &[String], reads: &mut Reads) {
             // another step.
             let is_qualified = parts[..2].iter().any(|part| !part.is_empty());
             if is_qualified || !local.contains(&name) {
+                reads
+                    .renamed
+                    .extend(offset.filter(|_| !part("alias").is_empty()));
                 reads.tables.push(Place { name, offset });
             }
         }

@@ -435,7 +435,7 @@ fn setup(node: &Node) -> Value {
 }
 
 /// How heavy a step is, or why nobody knows.
-fn weigh(step: &mut Value, name: &str, work: &Result<Work, Unknown>, found: &Preflight<'_>) {
+pub fn weigh(step: &mut Value, name: &str, work: &Result<Work, Unknown>, found: &Preflight<'_>) {
     let load = found.load();
     let place =
         |place: &guess::Place| json!({ "at": guess::at(place), "code": visible(&place.code) });

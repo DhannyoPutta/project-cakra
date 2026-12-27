@@ -1,5 +1,5 @@
-//! Reads the text of a Python file into a small tree of our own. The only file that uses
-//! Ruff's parser, because its makers may change that at any time.
+//! Reads the text of a Python file into a small tree of our own. Only this file and
+//! `scratch/python.rs` use Ruff's parser, because its makers may change that at any time.
 //!
 //! A file can come from a stranger. The parser calls itself for everything that is nested,
 //! and would end the whole program when the stack is full. So the pieces of the text are
@@ -8,14 +8,15 @@
 use std::rc::Rc;
 
 use ruff_python_ast as ast;
+use ruff_python_ast::ModModule;
 use ruff_python_ast::token::TokenKind;
-use ruff_python_parser::{Mode, ParseError, ParseErrorType, lexer, parse_module};
+use ruff_python_parser::{Mode, ParseError, ParseErrorType, Parsed, lexer, parse_module};
 use ruff_text_size::{Ranged, TextSize};
 
 use super::Why;
 
 /// Longer files are not read, in bytes. Nobody writes a step like that by hand.
-pub(super) const LONGEST: usize = 512 * 1024;
+pub(crate) const LONGEST: usize = 512 * 1024;
 /// Python itself refuses more than 200 brackets inside each other, and 100 blocks. This
 /// also counts what is nested without brackets, such as `not not x` or `a + b + c`.
 pub(super) const DEEPEST: usize = 1_000;
@@ -287,15 +288,26 @@ pub(super) fn read(path: &str, bytes: &[u8]) -> Result<File, (Why, Option<usize>
         return Err((Why::NotText, Some(line)));
     }
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
-    let starts = text.match_indices('\n').map(|(place, _)| place + 1);
-    let lines = Lines([0].into_iter().chain(starts).collect());
+    let parsed = parse(&text)?;
+    let body = Lines::new(&text).body(parsed.suite());
+    Ok(File {
+        path: path.to_owned(),
+        body,
+        lines: lines_of(&text),
+    })
+}
+
+/// What the parser makes of a text in which every line ends as `\n`, or why it cannot, with
+/// the line. This needs the stack of [`super::with_room`].
+pub(crate) fn parse(text: &str) -> Result<Parsed<ModModule>, (Why, Option<usize>)> {
+    let lines = Lines::new(text);
     // Nobody finds a mistake on the empty lines at the end.
     let last = TextSize::of(text.trim_end());
     let not_python = |error: ParseError| {
         let line = lines.of(error.location.start().min(last));
         (Why::NotPython(in_a_sentence(&error.error)), Some(line))
     };
-    check_depth(&text).map_err(|odd| match odd {
+    check_depth(text).map_err(|odd| match odd {
         Odd::Deep(at) => (Why::TooDeep, Some(lines.of(at))),
         // The parser knows why, and what comes before that place is not too deep for it.
         Odd::Broken(end) => {
@@ -311,13 +323,7 @@ pub(super) fn read(path: &str, bytes: &[u8]) -> Result<File, (Why, Option<usize>
             }
         }
     })?;
-    let parsed = parse_module(&text).map_err(not_python)?;
-    let body = lines.body(parsed.suite());
-    Ok(File {
-        path: path.to_owned(),
-        body,
-        lines: lines_of(&text),
-    })
+    parse_module(text).map_err(not_python)
 }
 
 fn lines_of(text: &str) -> Vec<String> {
@@ -462,6 +468,11 @@ fn check_depth(text: &str) -> Result<(), Odd> {
 struct Lines(Vec<usize>);
 
 impl Lines {
+    fn new(text: &str) -> Self {
+        let starts = text.match_indices('\n').map(|(place, _)| place + 1);
+        Self([0].into_iter().chain(starts).collect())
+    }
+
     fn of(&self, place: TextSize) -> usize {
         let place = place.to_usize();
         self.0.partition_point(|start| *start <= place)

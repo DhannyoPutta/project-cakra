@@ -36,6 +36,7 @@ use super::parts::{self, Glances};
 use super::places::{self, Place, Places};
 use super::state::{self, Live, Seen};
 use super::terminal::Terminal;
+use super::tries::{self, Tries};
 use crate::ask::{self, Asks};
 use crate::heavy::{self, Before, Heavy, Reply};
 use crate::show::plain;
@@ -52,6 +53,7 @@ pub struct Session {
     pub folder: PathBuf,
     pub engine: Duck,
     pub terminal: Arc<Terminal>,
+    pub tries: Tries,
     now: Mutex<Now>,
     /// Says that something changed, but not what.
     news: watch::Sender<()>,
@@ -301,6 +303,7 @@ impl Session {
             folder,
             engine: engine()?,
             terminal: Arc::new(terminal),
+            tries: Tries::default(),
             now: Mutex::new(now),
             news,
             is_quiet: AtomicBool::new(false),
@@ -352,6 +355,7 @@ impl Session {
 
     /// Everything the page needs.
     pub fn state(&self) -> Option<Value> {
+        let tries = self.tries.shown();
         let now = lock(&self.now);
         let mut state = now.seen.as_ref()?.shape.clone();
         let steps = state["steps"].as_array_mut();
@@ -383,6 +387,7 @@ impl Session {
         state["last_run"] = now.last.summary.clone();
         state["asks"] = now.last.asks.clone();
         state["looks"] = now.looks.into();
+        state["tries"] = tries;
         state["places"] = json!(now.places.known);
         state["placed"] = now.placed.into();
         let unread = now.light.trouble.clone().map(Trouble::from);
@@ -438,6 +443,45 @@ impl Session {
 
     pub fn is_running(&self) -> bool {
         lock(&self.now).run.is_some()
+    }
+
+    /// The same without what runs by itself.
+    pub fn is_running_for_someone(&self) -> bool {
+        let now = lock(&self.now);
+        now.is_elsewhere || now.run.as_ref().is_some_and(|run| !run.is_light)
+    }
+
+    /// Whether light SQL may start here without a click.
+    pub fn runs_light(&self) -> bool {
+        let is_on = lock(&self.now).light.is_on && !self.is_quiet.load(Ordering::SeqCst);
+        is_on && may_start_by_itself().is_ok()
+    }
+
+    pub fn looks(&self) -> u64 {
+        lock(&self.now).looks
+    }
+
+    /// Something changed that is not kept in here.
+    pub fn say_news(&self) {
+        self.change(true, |_| {});
+    }
+
+    /// Adds a step to the project, and its card where the wires lead. `make` writes the
+    /// project file.
+    pub fn add_step(
+        &self,
+        name: &str,
+        make: impl FnOnce(&Path) -> Result<(), String>,
+    ) -> Result<(), No> {
+        let _alone = lock(&self.editing);
+        let _placing = lock(&self.placing);
+        make(&self.folder).map_err(|message| conflict("trouble", plain(&message)))?;
+        // Where a card with this name stood before says nothing about the new one.
+        let place = BTreeMap::from([(name.to_owned(), None)]);
+        if let Err(message) = places::write(&self.folder, &place) {
+            eprintln!("{}", plain(&message));
+        }
+        Ok(())
     }
 
     /// Finds out whether another program runs steps of the project.
@@ -633,11 +677,14 @@ impl Session {
     pub fn leave(&self) {
         self.is_over.store(true, Ordering::SeqCst);
         self.stop();
+        self.tries.stop();
         self.terminal.end();
         let until = Instant::now() + PATIENCE;
-        while lock(&self.now).run.is_some() && Instant::now() < until {
+        let works = || lock(&self.now).run.is_some() || self.tries.is_working();
+        while works() && Instant::now() < until {
             thread::sleep(Duration::from_millis(20));
         }
+        self.tries.forget_results();
     }
 
     /// Whether light SQL runs by itself from now on. Remembers that for this project.
@@ -717,11 +764,17 @@ impl Session {
             && now.waiting == 0
             && now.last.asks.is_null()
             && !now.last.is_untold
+            && !self.tries.is_running()
             && self.terminal.end_if_idle();
         if is_idle {
             self.is_over.store(true, Ordering::SeqCst);
         }
         is_idle
+    }
+
+    /// Compares the scratchpad with the last look, if it was not yet.
+    pub fn follow_tries(self: &Arc<Self>) {
+        tries::follow(self);
     }
 
     /// Runs light SQL that is out of date. `files` are those of the last look.

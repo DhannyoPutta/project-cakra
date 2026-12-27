@@ -34,7 +34,7 @@ const PYTHON_WORDS: &[&str] = &[
 const REMOTE_SCHEMES: &[&str] = &["http", "https", "s3"];
 
 /// The results of each node, by node name and then by result name.
-type Outputs = BTreeMap<String, BTreeMap<String, Type>>;
+pub(crate) type Outputs = BTreeMap<String, BTreeMap<String, Type>>;
 
 /// A project with no known problems.
 #[derive(Debug)]
@@ -71,6 +71,18 @@ pub struct Project {
     pub(crate) conditions: Conditions,
     /// How to look around for the question that this was loaded for.
     pub(crate) scout: Scout,
+    /// Code that is in no file, by the path that its step names.
+    pub(crate) unsaved: BTreeMap<String, Unsaved>,
+}
+
+/// Code that somebody only tries.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Unsaved {
+    pub text: String,
+    /// The line of what the user typed that each of its lines was. For Python only.
+    pub lines: Vec<Option<usize>>,
+    /// That, for its mistakes. For Python only.
+    pub typed: String,
 }
 
 impl Project {
@@ -119,6 +131,15 @@ impl Project {
                 *save = true;
             }
         }
+        self.merged = merge::merged(&self.nodes, &self.code, |_| false);
+    }
+
+    /// Leaves out every node that these do not need. What stays runs as if there was nothing
+    /// else.
+    pub(crate) fn only(&mut self, targets: &[String]) {
+        let needed = self.needed(targets).into_iter().map(str::to_owned);
+        let needed: BTreeSet<String> = needed.collect();
+        self.nodes.retain(|node| needed.contains(&node.name));
         self.merged = merge::merged(&self.nodes, &self.code, |_| false);
     }
 
@@ -362,7 +383,36 @@ fn load_from(
             format!("could not read it in `{folder}`: {error}"),
         )]
     })?;
-    load_text(&text, folder, project, replaced, reader, scout, false)
+    let unsaved = BTreeMap::new();
+    load_text(
+        &text, folder, project, replaced, reader, scout, unsaved, false,
+    )
+}
+
+/// The project with one more step at the end, whose code is only here. Its folder stays as it
+/// is. `add` changes the text of the project file.
+pub(crate) fn load_with_unsaved(
+    folder: &Path,
+    add: impl FnOnce(&str) -> Option<String>,
+    path: &str,
+    code: Unsaved,
+) -> Result<Project, Vec<Problem>> {
+    let read = |error: std::io::Error| vec![Problem::new(FILE, None, error.to_string())];
+    let text = std::fs::read_to_string(folder.join(FILE)).map_err(read)?;
+    let text =
+        add(&text).ok_or_else(|| vec![Problem::new(FILE, None, "it cannot be read".to_owned())])?;
+    let unsaved = BTreeMap::from([(path.to_owned(), code)]);
+    let (nothing, scout) = (Replaced::new(), Scout::default());
+    load_text(
+        &text,
+        folder,
+        None,
+        &nothing,
+        Brand::read,
+        scout,
+        unsaved,
+        false,
+    )
 }
 
 /// What would be wrong with the project if this was in its project file. Nothing is written.
@@ -376,11 +426,16 @@ pub(crate) fn problems_with(folder: &Path, text: &str) -> Vec<Problem> {
         &Replaced::new(),
         Brand::read,
         scout,
+        BTreeMap::new(),
         true,
     );
     loaded.err().unwrap_or_default()
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each says something else about the same load"
+)]
 fn load_text(
     text: &str,
     folder: &Path,
@@ -388,6 +443,7 @@ fn load_text(
     replaced: &Replaced,
     reader: remote::Reader,
     scout: Scout,
+    unsaved: BTreeMap<String, Unsaved>,
     wants_all: bool,
 ) -> Result<Project, Vec<Problem>> {
     let data_folder = project.unwrap_or(folder);
@@ -440,7 +496,9 @@ fn load_text(
             Kind::Command(command) => {
                 check_command_files(folder, node, command, &mut problems);
                 if let Some(python) = &command.python {
-                    check_code_file(folder, node, &python.code, &scout, &mut problems);
+                    if !unsaved.contains_key(&python.code) {
+                        check_code_file(folder, node, &python.code, &scout, &mut problems);
+                    }
                     pythons.push((&node.name[..], python));
                 }
                 (command.outputs(), None)
@@ -473,7 +531,11 @@ fn load_text(
         let Some(path) = path else {
             continue;
         };
-        let Some(text) = check_code_file(folder, node, path, &scout, &mut problems) else {
+        let text = match unsaved.get(path) {
+            Some(code) => Some(code.text.clone()),
+            None => check_code_file(folder, node, path, &scout, &mut problems),
+        };
+        let Some(text) = text else {
             continue;
         };
         if let Some(checked) = check_sql(node, path, text, &parser, &mut problems) {
@@ -532,6 +594,7 @@ fn load_text(
             .collect(),
         conditions,
         scout,
+        unsaved,
     })
 }
 

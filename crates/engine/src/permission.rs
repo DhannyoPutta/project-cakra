@@ -83,7 +83,9 @@ pub fn permissions(project: &Project) -> io::Result<Vec<Asked>> {
         let found = match &node.kind {
             Kind::Command(command) => {
                 let mut found = allowed(&command.allow);
-                for path in named_files(&project.folder, command) {
+                // Code that is in no file of the project is not hidden in one.
+                let files = named_files(&project.folder, command);
+                for path in files.filter(|path| !project.unsaved.contains_key(path)) {
                     for hidden in hidden_file(project, &path)? {
                         // An argument can be in `uses` too.
                         if !found.contains(&hidden) {

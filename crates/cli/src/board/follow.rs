@@ -88,6 +88,7 @@ impl Follower {
             self.known = Some((now.clone(), now.clone()));
             session.look();
             session.run_light(&now.files);
+            session.follow_tries();
             return pause;
         };
         // A file that still changes is left alone, or a long download would be read all the
@@ -113,6 +114,7 @@ impl Follower {
         }
         if is_still {
             session.run_light(&now.files);
+            session.follow_tries();
         }
         pause
     }

@@ -30,7 +30,7 @@ use crate::problem::{Problem, line_at};
 use crate::program::{self, Program, Watched};
 use crate::programs::Checked;
 use crate::progress::Watch;
-use crate::project::{Input, Kind, Node, Project};
+use crate::project::{Input, Kind, Node, Project, Unsaved};
 use crate::python;
 use crate::reach::Reach;
 use crate::recipe::{self, Data, Recipe, Recipes};
@@ -131,6 +131,9 @@ pub trait Counts: Sync {
     /// counts them, with loading.
     fn did(&self, step: &str, paid: f64);
 }
+
+/// The folder in a draft with code that is in no file of the project.
+const CODE: &str = "code";
 
 /// One piece of SQL and everything it may touch.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -431,7 +434,7 @@ pub fn node(
 /// A SQL node that is ready for the engine.
 pub(crate) struct Query {
     pub job: Job,
-    draft: Draft,
+    pub draft: Draft,
 }
 
 pub(crate) fn recipe_of<'a>(recipes: &'a Recipes, node: &str) -> Result<&'a Recipe, String> {
@@ -584,7 +587,7 @@ impl<'a> Run<'a> {
     }
 
     /// Says where in the SQL the mistake is.
-    fn explain(&self, failure: Failure) -> Broken {
+    pub(crate) fn explain(&self, failure: Failure) -> Broken {
         if failure.why != Why::Mistake {
             return self.broken(failure);
         }
@@ -608,12 +611,16 @@ impl<'a> Run<'a> {
 
     /// Runs a program with `cut`, and keeps nothing but what it used.
     pub fn on_a_piece(&self, command: &Command) -> Result<(), Failure> {
-        let draft = self.draft()?;
-        let given = self.given(command, None, &draft)?;
-        let saved = self.saved_inputs(None, &draft)?;
+        self.leave_in(command, &self.draft()?)
+    }
+
+    /// Runs a program and leaves all that it gives in the draft.
+    pub fn leave_in(&self, command: &Command, draft: &Draft) -> Result<(), Failure> {
+        let given = self.given(command, None, draft)?;
+        let saved = self.saved_inputs(None, draft)?;
         let load = self.load(&given, &saved, None);
         let spent = OnceLock::new();
-        let ended = self.command(command, given, &saved, &draft, load, &spent);
+        let ended = self.command(command, given, &saved, draft, load, &spent);
         let failure = ended.as_ref().err();
         // Nobody asks what it gave.
         let nothing = Failure::stopped();
@@ -778,6 +785,7 @@ impl<'a> Run<'a> {
             &self.project.data_folder,
             command,
             installed,
+            self.unsaved(command).is_some(),
         )?;
         reach.program(program)?;
         if command.python.is_some()
@@ -786,6 +794,12 @@ impl<'a> Run<'a> {
             reach.packages(packages)?;
         }
         Ok(Some(reach))
+    }
+
+    /// Its code and the name of that, if it is in no file.
+    fn unsaved(&self, command: &Command) -> Option<(&'a String, &'a Unsaved)> {
+        let python = command.python.as_ref()?;
+        self.project.unsaved.get_key_value(&python.code)
     }
 
     /// What to add to the project file, if a program missed a file in its copy.
@@ -868,8 +882,24 @@ impl<'a> Run<'a> {
         let settings: BTreeMap<_, _> = settings
             .map(|(name, value)| (name, json!({ "kind": value.kind, "text": value.text })))
             .collect();
+        let to_write = |error| format!("could not write to `.cakrawala`: {error}");
+        // Whoever tries something gets to see it, whatever it is.
+        let mut tries = serde_json::Value::Null;
+        let mut code = PathBuf::from(&python.code);
+        if let Some((name, unsaved)) = self.unsaved(command) {
+            let folder = draft.file(CODE);
+            code = folder.join(name);
+            std::fs::create_dir(&folder)
+                .and_then(|()| std::fs::write(&code, &unsaved.text))
+                .map_err(to_write)?;
+            tries = json!({ "lines": unsaved.lines, "typed": unsaved.typed });
+        }
+        let code = code
+            .to_str()
+            .ok_or("the path of the project is not valid text")?;
         let job = json!({
-            "code": python.code,
+            "code": code,
+            "tries": tries,
             "uses": command.uses,
             "inputs": inputs,
             "settings": settings,
@@ -880,7 +910,7 @@ impl<'a> Run<'a> {
         let place = draft.file("step.json");
         std::fs::write(&runner, python::RUNNER)
             .and_then(|()| std::fs::write(&place, job.to_string()))
-            .map_err(|error| format!("could not write to `.cakrawala`: {error}"))?;
+            .map_err(to_write)?;
         // Without packages of the user and without writing `__pycache__`.
         Ok(vec!["-s".into(), "-B".into(), runner.into(), place.into()])
     }
@@ -994,6 +1024,9 @@ impl<'a> Run<'a> {
             if command.python.is_some() {
                 reach.input(&draft.file("step.py"), Belongs::ToStore)?;
                 reach.input(&draft.file("step.json"), Belongs::ToStore)?;
+                if let Some((name, _)) = self.unsaved(command) {
+                    reach.code(&draft.file(CODE).join(name))?;
+                }
             }
             let results = draft.file(RESULTS);
             let memory = self.budget.memory();

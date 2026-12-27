@@ -171,6 +171,16 @@ pub fn rows(
             shown::table_in(&result).map_err(no_result)?
         }
     };
+    rows_of(session, source, from, most)
+}
+
+/// Some rows of a table. Nothing may delete it meanwhile.
+pub fn rows_of(
+    session: &Session,
+    source: Source,
+    from: usize,
+    most: Option<usize>,
+) -> Result<Value, No> {
     let wanted = Wanted {
         source,
         columns: Vec::new(),
@@ -223,7 +233,7 @@ fn read_part(file: &mut File, is_end: bool) -> io::Result<Option<(String, bool)>
 }
 
 /// Without colours and without what a terminal would obey.
-fn shown_text(text: &str) -> String {
+pub fn shown_text(text: &str) -> String {
     strip_ansi_codes(&harmless(text)).into_owned()
 }
 
