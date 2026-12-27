@@ -122,6 +122,8 @@ Result, Code, Setup and the other tabs can stand where you want them. Drag a tab
 
 You can build and change a project here too. Pull a wire from the edge of a card to an empty place for a new step, or to another card to connect the two. "+ Data" adds a file of the project. The Code tab changes the code of a step and saves it automatically. The Setup tab changes its name, inputs, results, settings and what it may do, and shows the lines in `cakrawala.toml` that this makes. They are the same as if you had written them yourself.
 
+To try something first, open the Scratchpad tab. Write a few lines of SQL or Python there and use any result by the name of its step. Light SQL answers while you type, Python runs when you click. Nothing in the project changes, and what you typed stays on your computer. If you want to keep it, "Make it a step" writes the file and connects it.
+
 You can also keep using your own editor. After you save a file, the board shows the change automatically. Light SQL on files of your computer runs again right away, without a click. Python, programs, databases and all that is heavier wait for one. The switch "Run light SQL automatically" turns that off, and is remembered for each project.
 
 Cards can be moved. Where you put them is kept in `layout/` in the project, and "Tidy up" forgets it again.

@@ -183,7 +183,7 @@ What it does and why is in D32. The look is in D14 and D15.
 |---|---|---|
 | 3.1 (built) | Look and run: `cakrawala board`, with cards on a grid, wires, grades, progress and results. Changes made in another editor show at once | The café example runs from the board with the same results and grades as from the command line. A web page from elsewhere cannot reach it, and neither can a result that is a page |
 | 3.2 (built) | Edit: the code drawer, new cards, drawing wires. Built around the café example (D40) | A project made on the board only is the same as one written by hand. A file that changed in both places is never lost |
-| 3.3 | Scratchpad, which reads any result and feeds nothing until it becomes a step | Trying something changes no step and no result |
+| 3.3 (built) | Scratchpad, which reads any result and feeds nothing until it becomes a step (D42) | Trying something changes no step and no result |
 | 3.4 | Views in `views/`, with our own components (D19). Before it: OpenUI and json-render on the same screen, and the format agreed | Changing a view runs nothing |
 | 3.5 | Proposals and views of agents on the board (D29) | A proposal can be compared and taken without the terminal |
 | 3.6 | Stories: a text for each step, for whoever wants to explain things, on a layer above the board (D36). A mockup first | Writing one runs nothing. A chart in it shows the newest result without anybody doing something |

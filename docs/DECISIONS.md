@@ -889,3 +889,16 @@ Asked for by the owner, who wants to move tabs as in VS Code, and agreed to from
 - **Tabs in a row always have the same order**, so there is no sorting by hand.
 - **Known limits:** an area cannot reach below or next to all the others at once, only next to one of them. On a touch screen, projects are moved with the menu only. Touch and screen readers were not tried.
 - **Packages:** none. The page grows from 360 to 364 kB, compressed.
+
+### D42. A scratchpad for trying lines (27 December 2026)
+Agreed to by the owner from a drawing, as part 3.3. Adds to D32 and D40.
+
+- **It is a tab next to the terminal**, and belongs to the project and not to a step. It can be moved like the others (D41). Each try is a few lines of SQL or Python with their result below.
+- **A try reads any result of the project by its name**, and `forecast.cups` for one of several. What it reads has to be there already: a try never runs a step.
+- **Trying changes nothing.** No step, no file and no result of the project is different afterwards, and the status and the record of runs do not know about it. What was typed is kept in `.cakrawala/scratch`, only on this computer. The results are gone when the board ends.
+- **The same rules hold as for a step:** weighed before it runs, the same sandbox, the same limits, the same question before heavy work. Light SQL answers while somebody types, if light SQL runs automatically (D32). Python always waits for a click, because its weight is only a guess.
+- **A yes to a try is only for tries.** It is kept apart from the yes to the project (D10), so a step that comes later with the same name is asked about.
+- **"Make it a step" writes the file and the wires** as one would by hand, and the try is gone then. For Python it has to have run once, so that it is clear what the step gives.
+- **Python begins with nothing each time**, so there is no hidden state as in a notebook. A run of the project waits as long as Python runs here, because each of them can use all of the memory.
+- **Known limits:** Python here cannot import files of the project, and `global` is refused. Of a long text, only 32 kB are shown. There can be 50 tries. Not in `cakrawala` on the command line, and not for R and other programs.
+- **Packages:** none. The page grows by 4 kB, compressed.
