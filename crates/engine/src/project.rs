@@ -1160,9 +1160,8 @@ fn warnings(nodes: &[Node], code: &BTreeMap<String, Code>, outputs: &Outputs) ->
         unread.dedup_by_key(|input| &input.name);
         warnings.extend(unread.into_iter().map(|input| {
             let (name, input, line) = (&node.name, &input.name, input.line);
-            let message = format!(
-                "warning: node `{name}` lists the input `{input}`, but {path} never reads it"
-            );
+            let message =
+                format!("warning: `{name}` gets `{input}`, but {path} does not use it yet");
             Problem::new(FILE, line, message)
         }));
         let Some(star) = &code.star else { continue };

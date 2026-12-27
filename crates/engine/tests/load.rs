@@ -208,9 +208,7 @@ fn an_input_the_sql_never_reads_is_a_warning() {
     let warnings: Vec<String> = project.warnings.iter().map(ToString::to_string).collect();
     assert_eq!(
         warnings,
-        [
-            "cakrawala.toml:9: warning: node `clean` lists the input `trips`, but clean.sql never reads it"
-        ]
+        ["cakrawala.toml:9: warning: `clean` gets `trips`, but clean.sql does not use it yet"]
     );
 }
 
