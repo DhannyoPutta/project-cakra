@@ -1501,6 +1501,28 @@ fn a_proposal_that_was_taken_only_in_part_is_said() {
     }
 }
 
+/// An earlier run is written in the same way.
+#[test]
+fn a_run_that_came_back_only_in_part_is_said() {
+    let demo = demo();
+    let files = [
+        ("nodes/by_zone.sql", Some(BY_ZONE), OTHER),
+        (
+            "nodes/dearest.sql",
+            Some(DEAREST),
+            "SELECT 1 AS top FROM long_trips\n",
+        ),
+    ];
+    leave_a_note(&demo, "Run-3", &files);
+    demo.write("nodes/by_zone.sql", OTHER);
+    for said in half(&demo) {
+        let start = "! Bringing back run 3 did not get to its end: nodes/by_zone.sql changed, \
+                     but not nodes/dearest.sql.\n  \
+                     Bring it back again, or copy your versions from before back: ";
+        assert!(said.starts_with(start), "{said}");
+    }
+}
+
 /// The agent never touched that step, so nobody can have taken it.
 #[test]
 fn a_change_that_the_user_undoes_was_not_taken() {

@@ -73,11 +73,15 @@ pub struct Kept {
     pub before: Stock,
     /// The versions of the project that earlier runs belong to, with all their texts.
     pub history: Stock,
+    /// The results of runs that the user gave a star, if no step uses them now.
+    pub stars: Stock,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Leftovers {
     pub results: Pile,
+    /// How many earlier runs had one of these results.
+    pub pasts: usize,
     pub packages: Pile,
     /// What runs left behind that did not end by themselves.
     pub drafts: Pile,
@@ -147,15 +151,23 @@ impl Leftovers {
         });
         let looks: BTreeSet<PathBuf> = looks.collect();
 
+        let stars = ledger.keys_with_star().map_err(io::Error::other)?;
         let mut found = Self::default();
         let mut results = BTreeSet::new();
+        let mut starred = BTreeSet::new();
+        let mut old = BTreeSet::new();
         for path in store.everything("keys")? {
             let key = path.file_stem().and_then(|key| key.to_str());
-            match key.filter(|key| keys.contains(*key)) {
-                Some(_) => results.extend(store.results_of(&path)),
-                None => found.records.add(path)?,
+            match key {
+                Some(key) if keys.contains(key) => results.extend(store.results_of(&path)),
+                Some(key) if stars.contains(key) => starred.extend(store.results_of(&path)),
+                key => {
+                    old.extend(key.map(str::to_owned));
+                    found.records.add(path)?;
+                }
             }
         }
+        found.pasts = ledger.pasts_with(&old).map_err(io::Error::other)?;
         // A branch says itself what it uses, so nothing in it has to be looked at.
         let mut of_branches = BTreeSet::new();
         for path in store.keys_of_branches()? {
@@ -165,9 +177,13 @@ impl Leftovers {
             if results.contains(&path) {
                 continue;
             }
-            match of_branches.contains(&path) {
-                true => found.kept.branches.bytes += Stock::of(&path).bytes,
-                false => found.results.add(path)?,
+            if of_branches.contains(&path) {
+                found.kept.branches.bytes += Stock::of(&path).bytes;
+            } else if starred.contains(&path) {
+                let bytes = Stock::of(&path).bytes;
+                found.kept.stars.add(Stock { number: 1, bytes });
+            } else {
+                found.results.add(path)?;
             }
         }
         for path in store.everything("python")? {
@@ -226,14 +242,35 @@ impl Leftovers {
         Ok(self)
     }
 
-    /// Adds what the project was in earlier runs. Nobody can look back at them then.
-    pub fn with_history(mut self, store: &Store) -> io::Result<Self> {
+    /// Adds what the project was in earlier runs. Nobody can look back at them then. Those of
+    /// runs with a star stay.
+    pub fn with_history(mut self, store: &Store, ledger: &Ledger) -> io::Result<Self> {
         self.kept.history = Stock::default();
+        let stars = ledger.versions_with_star().map_err(io::Error::other)?;
+        let mut needed = BTreeSet::new();
         for path in Self::versions(store) {
-            self.versions.add(path)?;
+            let hash = path.file_stem().and_then(|hash| hash.to_str());
+            let hash = hash.filter(|hash| stars.contains(*hash));
+            let version = match hash {
+                Some(hash) => history::Version::read(store, hash)?,
+                None => None,
+            };
+            let Some(version) = version else {
+                self.versions.add(path)?;
+                continue;
+            };
+            self.kept.history.add(Stock {
+                number: 1,
+                bytes: Stock::of(&path).bytes,
+            });
+            needed.extend(version.files().values().cloned());
         }
         for path in Self::of_history(store, history::FILES) {
-            self.texts.add(path)?;
+            let name = path.file_name().and_then(|name| name.to_str());
+            match name.is_some_and(|name| needed.contains(name)) {
+                true => self.kept.history.bytes += Stock::of(&path).bytes,
+                false => self.texts.add(path)?,
+            }
         }
         Ok(self)
     }
@@ -307,7 +344,7 @@ fn is_closed(path: &Path) -> bool {
 }
 
 /// How much space deleting this gives back. Never follows a link.
-fn size(path: &Path) -> io::Result<u64> {
+pub(crate) fn size(path: &Path) -> io::Result<u64> {
     count(path, false)
 }
 

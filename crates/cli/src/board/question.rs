@@ -41,7 +41,7 @@ fn row(want: &Want, has_sandbox: bool) -> Value {
     })
 }
 
-fn pieces(pieces: &[Piece]) -> Vec<Value> {
+pub fn pieces(pieces: &[Piece]) -> Vec<Value> {
     let piece = |piece: &Piece| {
         let is = match piece.is {
             Is::Plain => "plain",
@@ -49,6 +49,7 @@ fn pieces(pieces: &[Piece]) -> Vec<Value> {
             Is::Option => "option",
             Is::Notice => "notice",
             Is::Soft => "soft",
+            Is::Name => "name",
         };
         json!({ "text": piece.text, "is": is })
     };

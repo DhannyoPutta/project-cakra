@@ -19,6 +19,10 @@ use crate::scout::Scout;
 use crate::store::{Store, if_exists};
 use crate::views;
 
+/// How the folder with the files from before begins. No branch can have a name with a capital
+/// letter.
+pub const RUN: &str = "Run-";
+
 /// What would be written.
 pub struct Back {
     past: Past,
@@ -145,8 +149,7 @@ impl Back {
                 "nothing was changed, because the project as it is now could not be kept: {why}"
             )
         })?;
-        // No branch can have a name with a capital letter.
-        edits.write(&format!("Run-{}", self.past.id), store, &alone, |_| ())
+        edits.write(&format!("{RUN}{}", self.past.id), store, &alone, |_| ())
     }
 
     /// Puts the project as it is now into the list of runs, unless it is there already.

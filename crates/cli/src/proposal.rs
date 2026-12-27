@@ -12,6 +12,7 @@ use cakrawala_engine::approval::visible;
 use cakrawala_engine::branch::Branch;
 use cakrawala_engine::changes::name_of_file;
 use cakrawala_engine::ledger::Ledger;
+use cakrawala_engine::past::back::RUN;
 use cakrawala_engine::preflight::{self as weighing, Unknown};
 use cakrawala_engine::project::{Project, command, quoted};
 use cakrawala_engine::proposal::compare::{Compared, Counts, Lines, Nearly, Table};
@@ -113,11 +114,15 @@ fn say_half(half: &Interrupted) {
         true => String::new(),
         false => format!(", and delete {}", named(&half.new)),
     };
+    // An earlier run that came back is written in the same way.
+    let (what, again) = match half.name.strip_prefix(RUN) {
+        Some(run) => (format!("Bringing back run {run}"), "Bring it back"),
+        None => (format!("Taking {}", half.name), "Take it"),
+    };
     eprintln!(
-        "{} Taking {} did not get to its end: {} changed, but not {}.\n  \
-         Take it again, or copy your versions from before back: {}{delete}\n",
+        "{} {what} did not get to its end: {} changed, but not {}.\n  \
+         {again} again, or copy your versions from before back: {}{delete}\n",
         TO.yellow("!"),
-        half.name,
         named(&half.changed),
         named(&half.same),
         plain(&half.before.display())
@@ -1178,9 +1183,19 @@ fn one(end: &End, room: usize) -> (String, Vec<String>) {
         }
         Err(why) => return (yellow(not_compared(&end.step, why)), Vec::new()),
     };
+    compared_in_words(compared, room, YOURS)
+}
+
+/// How one result differs, and the lines below that.
+pub fn compared_in_words(
+    compared: &Compared,
+    room: usize,
+    sides: Sides<'_>,
+) -> (String, Vec<String>) {
+    let yellow = |text: String| TO.yellow(text).to_string();
     match compared {
         Compared::Same(rows) => (same(*rows, false), Vec::new()),
-        Compared::Table(table) => of_table(table, room),
+        Compared::Table(table) => of_table(table, room, sides),
         Compared::Nearly(found) => (nearly(found), Vec::new()),
         Compared::Values(before, now) => (format!("{before} → {}", TO.yellow(now)), Vec::new()),
         Compared::Lines(lines) => of_lines(lines, room),
@@ -1190,7 +1205,7 @@ fn one(end: &End, room: usize) -> (String, Vec<String>) {
                 let what = if unseen.is_folder { "folder" } else { "file" };
                 yellow(format!("the {hidden}{what} {} differs", unseen.name))
             });
-            (counted(*counts, "file"), unseen.collect())
+            (counted(*counts, "file", sides), unseen.collect())
         }
         Compared::Other => (yellow("not the same".to_owned()), Vec::new()),
         Compared::OtherKind => (yellow("another kind of result".to_owned()), Vec::new()),
@@ -1306,7 +1321,19 @@ fn not_compared(end: &str, why: &NotCompared) -> String {
 }
 
 /// Such as `265 rows, of which 3 differ`.
-fn counted(counts: Counts, thing: &str) -> String {
+/// How to call the two sides of a comparison, behind what only one of them has.
+#[derive(Clone, Copy)]
+pub struct Sides<'a> {
+    pub before: &'a str,
+    pub now: &'a str,
+}
+
+const YOURS: Sides<'_> = Sides {
+    before: "only in yours",
+    now: "only in the proposal",
+};
+
+fn counted(counts: Counts, thing: &str, sides: Sides<'_>) -> String {
     let mut parts = Vec::new();
     if counts.changed > 0 {
         let differ = if counts.changed == 1 {
@@ -1322,7 +1349,7 @@ fn counted(counts: Counts, thing: &str) -> String {
     let (gone, added) = (counts.gone(), counts.added());
     if added > 0 {
         parts.push(
-            TO.yellow(format!("{} only in the proposal", whole(added)))
+            TO.yellow(format!("{} {}", whole(added), sides.now))
                 .to_string(),
         );
     }
@@ -1337,13 +1364,13 @@ fn counted(counts: Counts, thing: &str) -> String {
         parts => format!("{all}, of which {}", parts.join(" and ")),
     };
     if gone > 0 {
-        let text_ = format!("{} only in yours", whole(gone));
+        let text_ = format!("{} {}", whole(gone), sides.before);
         text += &format!(", and {}", TO.yellow(text_));
     }
     text
 }
 
-fn of_table(table: &Table, room: usize) -> (String, Vec<String>) {
+fn of_table(table: &Table, room: usize, sides: Sides<'_>) -> (String, Vec<String>) {
     let mut below = Vec::new();
     if table.may_be_close > 0 {
         let most = whole(table.may_be_close);
@@ -1392,13 +1419,13 @@ fn of_table(table: &Table, room: usize) -> (String, Vec<String>) {
         below.push(unknown.to_string());
     }
     if table.examples.is_empty() {
-        return (counted(table.rows, "row"), below);
+        return (counted(table.rows, "row", sides), below);
     }
     // Whatever is wider than the terminal would go on at the start of a line, where only our
     // own words are.
     let mut rows = Vec::new();
     for most in [usize::MAX, 40, 30, 20, 15, 10] {
-        rows = in_rows(table, most);
+        rows = in_rows(table, most, sides);
         if width_of(&rows).iter().map(|width| width + 2).sum::<usize>() <= room.saturating_add(2) {
             break;
         }
@@ -1426,12 +1453,12 @@ fn of_table(table: &Table, room: usize) -> (String, Vec<String>) {
         let text = "some of the other rows are the same except for the last digits";
         below.push(TO.yellow(text).to_string());
     }
-    (counted(table.rows, "row"), below)
+    (counted(table.rows, "row", sides), below)
 }
 
 /// The examples of a table below the names of their columns. Texts have at most this many
 /// characters.
-fn in_rows(table: &Table, most: usize) -> Vec<Vec<String>> {
+fn in_rows(table: &Table, most: usize, sides: Sides<'_>) -> Vec<Vec<String>> {
     let (of_key, of_columns) = table.are_numbers.split_at(table.key.len());
     let names = table.key.iter().chain(&table.columns);
     let mut rows = vec![names.map(|name| short(name, most, 0)).collect::<Vec<_>>()];
@@ -1461,11 +1488,11 @@ fn in_rows(table: &Table, most: usize) -> Vec<Vec<String>> {
             }
             (Some(before), None) => {
                 row.extend(alone(before));
-                TO.grey("only in yours").to_string()
+                TO.grey(sides.before).to_string()
             }
             (_, now) => {
                 row.extend(alone(now.as_deref().unwrap_or_default()));
-                TO.grey("only in the proposal").to_string()
+                TO.grey(sides.now).to_string()
             }
         };
         row.push(place);
@@ -1566,7 +1593,7 @@ fn allows(own: &Project, merged: &Merged) -> Result<String, String> {
 }
 
 /// Such as `a, b and c`.
-fn listed(names: &[&str]) -> String {
+pub fn listed(names: &[&str]) -> String {
     match names {
         [] => String::new(),
         [one] => (*one).to_owned(),
@@ -1575,7 +1602,7 @@ fn listed(names: &[&str]) -> String {
 }
 
 /// Each row in a line, with its cells under those of the others.
-fn lines(rows: &[Vec<String>], indent: usize) -> String {
+pub fn lines(rows: &[Vec<String>], indent: usize) -> String {
     let widths = width_of(rows);
     let mut text = String::new();
     for row in rows {

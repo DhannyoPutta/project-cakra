@@ -156,11 +156,36 @@ impl Approvals {
             && self.open(project, true, has_sandbox)?.wants.is_empty())
     }
 
+    /// The same for what the project in `folder` was once, which is a copy somewhere else.
+    /// If the user said yes to all of it for that folder, its data can be looked at. Nothing
+    /// of a copy may run.
+    pub fn of_copy(
+        &self,
+        copy: &Project,
+        folder: &Path,
+        has_sandbox: bool,
+    ) -> io::Result<Option<Approved>> {
+        let known = self.known(folder)?;
+        let question = question(copy, true, has_sandbox)?;
+        let is_approved = question.wants.is_empty()
+            || known.is_some() && Self::without(question, known, has_sandbox).wants.is_empty();
+        Ok(is_approved.then(|| Approved::without_asking(&self.home)))
+    }
+
     /// The question without what the user said yes to.
     fn open(&self, project: &Project, gets_data: bool, has_sandbox: bool) -> io::Result<Question> {
-        let mut question = question(project, gets_data, has_sandbox)?;
-        let Some(known) = self.known_of(project)? else {
-            return Ok(question);
+        let question = question(project, gets_data, has_sandbox)?;
+        let known = self.known_of(project)?;
+        Ok(Self::without(question, known, has_sandbox))
+    }
+
+    fn without(
+        mut question: Question,
+        known: Option<BTreeSet<String>>,
+        has_sandbox: bool,
+    ) -> Question {
+        let Some(known) = known else {
+            return question;
         };
         // Without a sandbox, each program can do everything the user can. So the user has to
         // know each, and a yes to the same ones in a sandbox is none.
@@ -173,7 +198,7 @@ impl Approvals {
             let mut asked = want.asked();
             is_unknown(want) || asked.any(|asked| !allowed.iter().any(|known| known.covers(&asked)))
         });
-        Ok(question)
+        question
     }
 
     /// What a branch reaches and the user said yes to neither for its project, which has
@@ -553,7 +578,7 @@ pub fn visible(text: &str) -> String {
 
 /// The same for a line of a file, with all of its spaces. Whoever shows it has to break it
 /// before the terminal does.
-pub(crate) fn visible_line(text: &str) -> String {
+pub fn visible_line(text: &str) -> String {
     with_spaces(text, usize::MAX)
 }
 

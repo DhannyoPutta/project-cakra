@@ -2,6 +2,7 @@
 //! one to the next.
 
 pub mod back;
+pub mod room;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -22,7 +23,7 @@ use crate::proposal::results::has_order;
 use crate::proposal::side;
 use crate::recipe::{self, Data, Key, Recipes};
 use crate::run::{Context, Engine, Failure};
-use crate::store::{Saved, Store};
+use crate::store::{Saved, SavedResult, Store};
 use crate::together;
 
 /// How every step of the project stands after a run, also those that the run was not about.
@@ -457,10 +458,13 @@ pub enum Missing {
     Failed(String),
 }
 
+/// What the steps of a project gave, by their names.
+pub type Results = BTreeMap<String, BTreeMap<String, SavedResult>>;
+
 /// What two projects gave. Steps that gave the same are left out.
 pub fn compare(
-    before: (&Project, &BTreeMap<String, Saved>),
-    now: (&Project, &BTreeMap<String, Saved>),
+    before: (&Project, &Results),
+    now: (&Project, &Results),
     comparing: &Comparing<'_>,
 ) -> Result<Vec<Other>, Failure> {
     let steps = |project: &Project| {
@@ -489,7 +493,7 @@ pub fn compare(
             (None, None) => return Ok(Vec::new()),
             (None, _) => return one(Missing::Before),
             (_, None) => return one(Missing::Now),
-            (Some(had), Some(has)) => (&had.results, &has.results),
+            (Some(had), Some(has)) => (had, has),
         };
         let has_order = has_order(before.0, step) || has_order(now.0, step);
         let names: BTreeSet<&String> = had.keys().chain(has.keys()).collect();

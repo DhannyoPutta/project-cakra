@@ -1,6 +1,7 @@
 //! Remembers each run of the project as a whole: which version of the project it was, and
 //! what every step had at its end, also those that did not have to run.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{OptionalExtension, Row, params};
@@ -211,6 +212,61 @@ impl Ledger {
         )?;
         change.commit()?;
         Ok(changed > 0)
+    }
+
+    /// The results that the steps have now, as far as the last run knew.
+    pub(crate) fn used_now(&self) -> rusqlite::Result<BTreeSet<String>> {
+        let mut keys = BTreeSet::new();
+        let Some(last) = self.pasts(None, 1)?.pop() else {
+            // Before the first run of its kind, so nobody knows which ones are old.
+            return self.texts("SELECT key FROM runs");
+        };
+        for step in self.past_steps(last.id)? {
+            self.still_used(&step.node, &mut keys, &mut BTreeSet::new())?;
+            keys.insert(step.key);
+        }
+        Ok(keys)
+    }
+
+    /// The results of the runs that the user wants to keep for good.
+    pub(crate) fn keys_with_star(&self) -> rusqlite::Result<BTreeSet<String>> {
+        self.texts(
+            "SELECT past_steps.key FROM past_steps JOIN past ON past.id = past_steps.past
+             WHERE past.star AND past_steps.key != ''",
+        )
+    }
+
+    /// The versions of the project that these belong to.
+    pub(crate) fn versions_with_star(&self) -> rusqlite::Result<BTreeSet<String>> {
+        self.texts("SELECT project FROM past WHERE star")
+    }
+
+    /// How many runs had one of these results.
+    pub(crate) fn pasts_with(&self, keys: &BTreeSet<String>) -> rusqlite::Result<usize> {
+        let find = "SELECT past, key FROM past_steps WHERE how IN ('done', 'same', 'earlier')";
+        let mut find = self.db()?.prepare(find)?;
+        let mut rows = find.query([])?;
+        let mut pasts = BTreeSet::new();
+        while let Some(row) = rows.next()? {
+            if keys.contains(row.get_ref(1)?.as_str()?) {
+                pasts.insert(row.get::<_, i64>(0)?);
+            }
+        }
+        Ok(pasts.len())
+    }
+
+    /// How long it took to make each result, when that took longest.
+    pub(crate) fn seconds_of_keys(&self) -> rusqlite::Result<BTreeMap<String, f64>> {
+        let find = "SELECT key, max(seconds) FROM runs WHERE outcome = 'done' GROUP BY key";
+        let mut find = self.db()?.prepare(find)?;
+        let found = find.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        found.collect()
+    }
+
+    fn texts(&self, find: &str) -> rusqlite::Result<BTreeSet<String>> {
+        let mut find = self.db()?.prepare(find)?;
+        let found = find.query_map([], |row| row.get(0))?;
+        found.collect()
     }
 }
 

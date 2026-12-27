@@ -41,7 +41,7 @@ use super::tries::{self, Tries};
 use crate::ask::{self, Asks};
 use crate::heavy::{self, Before, Heavy, Reply};
 use crate::show::plain;
-use crate::{connect, engine, own_program, preflight, progress, use_logins};
+use crate::{connect, engine, history, own_program, preflight, progress, use_logins};
 
 /// How long to wait for the end of a run before we leave. What still works then ends with
 /// us.
@@ -1192,13 +1192,14 @@ impl Session {
             .filter_map(|(step, end)| Some((step.clone(), state::ended_badly(step, end)?)));
         // The work is done, so a file that cannot be deleted now is no failure.
         let _ = store.sweep(in_use);
+        let freed = history::make_room(&store);
         Ok(Last {
             summary: json!({
                 "step": order.step,
                 "words": progress::summary(&report.ends, &steps, clock.elapsed()),
                 "is_good": steps.iter().all(is_good),
                 "was_stopped": stop.load(Ordering::Relaxed),
-                "notice": notice(&report),
+                "notice": notice(&report).or(freed),
             }),
             steps: bad.collect(),
             good: steps

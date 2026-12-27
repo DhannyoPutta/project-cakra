@@ -6,6 +6,7 @@ mod connect;
 mod diff;
 mod guess;
 mod heavy;
+mod history;
 mod mcp;
 mod preflight;
 mod progress;
@@ -83,6 +84,8 @@ enum Command {
         #[arg(default_value = ".")]
         folder: PathBuf,
     },
+    /// Look back at earlier runs, compare them, and bring one back
+    History(history::Options),
     /// Allow a project to run programs, without running it
     Approve {
         /// Look at what an agent wants to do in this branch
@@ -197,6 +200,7 @@ fn main() -> ExitCode {
             with(&folder, |project| trial::attempt(&folder, project, &step))
         }
         Command::Wallet(options) => wallet::main(&options),
+        Command::History(options) => history::main(options),
         Command::Proposal {
             name,
             folder,

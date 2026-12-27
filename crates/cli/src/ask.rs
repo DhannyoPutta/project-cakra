@@ -88,6 +88,13 @@ pub fn approval(project: &Project, answer: bool) -> Result<Approved, String> {
     }
 }
 
+/// For looking at the data of what the project in this folder was once. Nothing if the user has
+/// not said yes to all that it did.
+pub fn of_copy(copy: &Project, folder: &Path) -> Result<Option<Approved>, String> {
+    let approved = approvals()?.of_copy(copy, folder, has_sandbox(copy)?);
+    approved.map_err(|error| problem(&error))
+}
+
 /// The same for looking at a project without running it. One web file alone is
 /// not asked about before a run, but here nobody expects the internet to be used.
 pub fn approval_to_look(project: &Project) -> Result<Approved, String> {
@@ -133,6 +140,11 @@ pub fn asks(project: &Project) -> Result<Asks, String> {
         Some(_) if is_approved(project)? => Asks::Approved,
         Some(question) => Asks::This(question),
     })
+}
+
+/// Whether there is nothing left to ask, so that its data and results can be shown.
+pub fn is_trusted(project: &Project) -> bool {
+    matches!(asks(project), Ok(Asks::Nothing | Asks::Approved))
 }
 
 /// Remembers a yes to all that is in the question.
@@ -207,6 +219,8 @@ pub enum Is {
     /// What to notice before saying yes.
     Notice,
     Soft,
+    /// Of a file, a step or a setting.
+    Name,
 }
 
 /// A part of a question. Its text can be shown as it is.
@@ -226,7 +240,7 @@ impl Piece {
         Self::new(text, Is::Plain)
     }
 
-    fn in_colour(&self) -> String {
+    pub fn in_colour(&self) -> String {
         let (to, text) = (To::Errors, &self.text);
         match self.is {
             Is::Plain => text.clone(),
@@ -234,6 +248,7 @@ impl Piece {
             Is::Option => to.purple(text).to_string(),
             Is::Notice => to.yellow(text).to_string(),
             Is::Soft => to.grey(text).to_string(),
+            Is::Name => to.bold(text).to_string(),
         }
     }
 }

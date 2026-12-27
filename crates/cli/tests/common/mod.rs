@@ -271,9 +271,10 @@ pub fn answering_with(
     answers: &[(&str, &str)],
     meanwhile: &mut dyn FnMut(usize),
 ) -> (Option<i32>, String, usize) {
-    // A proposal asks nothing if somebody else reads its screen.
-    let is_proposal = command.get_args().any(|word| word == "proposal");
-    let output = |screen: &std::os::fd::OwnedFd| match is_proposal {
+    // These ask nothing if somebody else reads their screen.
+    let needs_screen = |word| word == "proposal" || word == "history";
+    let is_shown = command.get_args().any(needs_screen);
+    let output = |screen: &std::os::fd::OwnedFd| match is_shown {
         true => screen.try_clone().expect("clone").into(),
         false => Stdio::null(),
     };

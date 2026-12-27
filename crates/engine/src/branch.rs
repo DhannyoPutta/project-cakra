@@ -287,13 +287,7 @@ impl Branch {
 
     /// The same for an agent.
     pub(crate) fn load_for(&self, scout: Scout) -> Result<Project, Vec<Problem>> {
-        let mut problems = Vec::new();
-        self.find_links(&self.folder, "", &mut problems);
-        if !problems.is_empty() {
-            problems.sort();
-            return Err(problems);
-        }
-        let mut project = project::load_branch(&self.folder, &self.project, scout)?;
+        let mut project = self.load_as_it_is(scout)?;
         for node in &mut project.nodes {
             // The saved result is the one that the user has. Asking or running
             // again would compare the steps on something else.
@@ -304,6 +298,17 @@ impl Branch {
             }
         }
         Ok(project)
+    }
+
+    /// With everything that the project file says about running again.
+    pub(crate) fn load_as_it_is(&self, scout: Scout) -> Result<Project, Vec<Problem>> {
+        let mut problems = Vec::new();
+        self.find_links(&self.folder, "", &mut problems);
+        if !problems.is_empty() {
+            problems.sort();
+            return Err(problems);
+        }
+        project::load_branch(&self.folder, &self.project, scout)
     }
 
     /// Where a file of the branch is, or will be. The path is as in a project file.

@@ -529,16 +529,35 @@ pub fn glance(
         .iter()
         .filter(|(_, result)| has_glance(&result.kind))
     {
-        let id = id(name, result);
-        let before = lock(known).get(&id).cloned();
-        let glance = before.or_else(|| {
-            let glance = look_at(name, result, engine, stop)?;
-            lock(known).insert(id, glance.clone());
-            Some(glance)
-        });
-        glances.extend(glance);
+        glances.extend(glance_at(name, result, engine, known, stop));
     }
     together(&glances)
+}
+
+/// The same for one result: `rows`, and `look` with a `value`. Nothing if it could not be
+/// read.
+pub fn glance_at(
+    name: &str,
+    result: &SavedResult,
+    engine: &Duck,
+    known: &Mutex<Glances>,
+    stop: &AtomicBool,
+) -> Option<Value> {
+    if !has_glance(&result.kind) {
+        return None;
+    }
+    let id = id(name, result);
+    let before = lock(known).get(&id).cloned();
+    before.or_else(|| {
+        let glance = look_at(name, result, engine, stop)?;
+        lock(known).insert(id, glance.clone());
+        Some(glance)
+    })
+}
+
+/// Whether nobody has to wait for that.
+pub fn is_known(name: &str, result: &SavedResult, known: &Mutex<Glances>) -> bool {
+    !has_glance(&result.kind) || lock(known).contains_key(&id(name, result))
 }
 
 fn together<'a>(glances: impl IntoIterator<Item = &'a Value>) -> Value {

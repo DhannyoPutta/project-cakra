@@ -13,6 +13,8 @@
 //! A version of one file that the user decided against, because it was changed in two places,
 //! is a project with only that file. No run names it.
 //!
+//! `past` says how two of them differ, and brings one back.
+//!
 //! Whoever reads this has to compare the hashes, because a project can come with this folder.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -134,7 +136,7 @@ impl Version {
         }
         let copy = Branch::copy_at(&to, project_folder).map_err(problem)?;
         Ok(Opened {
-            project: copy.load_for(Scout::without_data()),
+            project: copy.load_as_it_is(Scout::without_data()),
             _folder: folder,
         })
     }

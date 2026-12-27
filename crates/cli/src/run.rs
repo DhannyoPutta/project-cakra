@@ -30,6 +30,7 @@ use cakrawala_engine::status;
 use cakrawala_engine::store::{Draft, Store};
 
 use crate::heavy::{self, Before, Heavy, Reply};
+use crate::history;
 use crate::preflight;
 use crate::progress::{self, Progress};
 use crate::proposal;
@@ -140,6 +141,9 @@ fn run(options: &Options) -> Result<ExitCode, String> {
     let code = run_with(options, &store);
     // The work is done, so a file that cannot be deleted now is no failure.
     let _ = store.sweep(in_use);
+    if let Some(freed) = history::make_room(&store) {
+        eprintln!("{freed}");
+    }
     code
 }
 

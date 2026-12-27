@@ -8,14 +8,16 @@ use cakrawala_engine::history::{self, Version};
 use cakrawala_engine::ledger::{How, Ledger, Past, PastStep};
 use cakrawala_engine::limits::Limits;
 use cakrawala_engine::past::back::{Back, Present};
-use cakrawala_engine::past::{self, Difference, Listed, Missing};
+use cakrawala_engine::past::room::{self, Room};
+use cakrawala_engine::past::{self, Difference, Listed, Missing, Results};
 use cakrawala_engine::project::{self, Project};
 use cakrawala_engine::proposal::compare::{Compared, Comparing};
-use cakrawala_engine::store::Saved;
+
+use cakrawala_engine::store::SavedResult;
 
 mod common;
 
-use common::{Demo, KEEP_GOING, cakrawala, duck, only, rows};
+use common::{Demo, KEEP_GOING, cakrawala, duck, rows};
 
 const MANIFEST: &str = "[nodes.start]\ndata = \"start.csv\"\n\
                         [nodes.x]\ncode = \"nodes/x.sql\"\ninputs = [\"start\"]\nsave = true\n\
@@ -82,11 +84,11 @@ impl Old {
         self.opened.project.as_ref().expect("valid")
     }
 
-    fn results(&self, demo: &Demo) -> BTreeMap<String, Saved> {
+    fn results(&self, demo: &Demo) -> Results {
         let steps = self.steps.iter();
         let found = steps.filter_map(|step| {
             let saved = past::saved(&demo.store, step, Some(self.project())).expect("read")?;
-            Some((step.node.clone(), saved))
+            Some((step.node.clone(), saved.results))
         });
         found.collect()
     }
@@ -94,6 +96,11 @@ impl Old {
     fn back(&self, demo: &Demo, now: Present<'_>) -> Back {
         Back::new(&self.past, &self.version, self.project(), now, &demo.store).expect("a plan")
     }
+}
+
+fn alone(results: &BTreeMap<String, SavedResult>) -> &SavedResult {
+    assert_eq!(results.len(), 1);
+    &results["output"]
 }
 
 fn load(demo: &Demo) -> Project {
@@ -201,8 +208,8 @@ fn an_old_run_is_there_as_it_was() {
     assert_eq!(project.data_folder, demo.folder.path());
     assert!(!project.folder.starts_with(demo.folder.path()));
     let results = old.results(&demo);
-    assert_eq!(rows(only(&results["x"]), "a"), ["1", "2"]);
-    assert_eq!(rows(only(&results["total"]), "total"), ["3"]);
+    assert_eq!(rows(&alone(&results["x"]).path, "a"), ["1", "2"]);
+    assert_eq!(rows(&alone(&results["total"]).path, "total"), ["3"]);
     let same = |demo: &Demo, may: &dyn Fn(&str) -> bool| {
         past::same_data(project, &old.steps, &demo.store, &duck(), may, &KEEP_GOING)
     };
@@ -227,7 +234,7 @@ fn two_runs_are_compared() {
     let (had, has) = (one.results(&demo), other.results(&demo));
     let (engine, limits) = (duck(), Limits::default());
     let comparing = Comparing::new(&demo.store, &engine, limits, &KEEP_GOING);
-    let compare = |had: &BTreeMap<String, Saved>, has: &BTreeMap<String, Saved>| {
+    let compare = |had: &Results, has: &Results| {
         let (one, other) = ((one.project(), had), (other.project(), has));
         past::compare(one, other, &comparing).expect("compared")
     };
@@ -471,4 +478,255 @@ fn copy(from: &Path, to: &Path) {
         let entry = entry.expect("entry");
         fs::copy(entry.path(), to.join(entry.file_name())).expect("copy");
     }
+}
+
+/// A step whose result takes about 2 MB, and another one for each number.
+fn large(number: u32) -> String {
+    format!("SELECT i, hash(i + {number}) AS a FROM range(250000) AS r(i)")
+}
+
+fn results(demo: &Demo) -> usize {
+    let folder = demo.folder.path().join(".cakrawala/results");
+    fs::read_dir(folder).expect("results").count()
+}
+
+/// The steps whose result is still there.
+fn there(demo: &Demo, run: i64) -> Vec<String> {
+    let steps = ledger(demo).past_steps(run).expect("steps").into_iter();
+    let is_there = |step: &PastStep| {
+        past::saved(&demo.store, step, None)
+            .expect("read")
+            .is_some()
+    };
+    steps.filter(is_there).map(|step| step.node).collect()
+}
+
+#[test]
+fn old_results_go_when_they_take_too_much_and_the_quick_ones_first() {
+    let demo = Demo::new(
+        "[nodes.a]\ncode = \"a.sql\"\nsave = true\n[nodes.b]\ncode = \"b.sql\"\nsave = true\n",
+        &[("a.sql", &large(1)), ("b.sql", &large(1000))],
+    );
+    run(&demo);
+    demo.write("a.sql", &large(2));
+    demo.write("b.sql", &large(2000));
+    run(&demo);
+    demo.write("a.sql", &large(3));
+    demo.write("b.sql", &large(3000));
+    run(&demo);
+    assert_eq!(results(&demo), 6);
+    let db = demo.folder.path().join(".cakrawala/ledger.db");
+    let db = rusqlite::Connection::open(db).expect("ledger");
+    db.execute_batch(
+        "UPDATE runs SET seconds = 100 WHERE node = 'a'; UPDATE runs SET seconds = 1 WHERE node = 'b';",
+    )
+    .expect("change");
+    let room = Room::look(&demo.store, &ledger(&demo)).expect("room");
+    let each = room.bytes / 4;
+    assert!(each > 1_000_000, "{room:?}");
+    assert_eq!(room.stars, 0);
+
+    // Enough for three of the four.
+    let set = |bytes: u64| {
+        let limit = format!("--limit={bytes}B");
+        let ended = cakrawala(&demo, &["history", &limit], "", true);
+        assert_eq!(ended.code, Some(0), "{}", ended.errors);
+        ended.output
+    };
+    let output = set(each * 7 / 2);
+    assert!(output.contains("The next run deletes"), "{output}");
+    assert_eq!(results(&demo), 6);
+    demo.write("start", "");
+    let ended = cakrawala(&demo, &["run"], "", true);
+    let said = "Results of earlier runs took more than ";
+    assert!(ended.errors.contains(said), "{}", ended.errors);
+    assert_eq!(results(&demo), 5);
+    // The other one of the two that are as quick.
+    let b = [1, 2].map(|run| there(&demo, run).contains(&"b".to_owned()));
+    assert_eq!(b.iter().filter(|there| **there).count(), 1);
+
+    // A star keeps all of a run, and what the project uses now never goes.
+    assert!(ledger(&demo).star(1, true).expect("a star"));
+    let kept = there(&demo, 1);
+    set(1);
+    let ended = cakrawala(&demo, &["run"], "", true);
+    assert!(
+        ended.errors.contains("2 steps unchanged"),
+        "{}",
+        ended.errors
+    );
+    assert_eq!(there(&demo, 1), kept);
+    assert_eq!(there(&demo, 2), Vec::<String>::new());
+    assert_eq!(there(&demo, 3), ["a", "b"]);
+    let room = Room::look(&demo.store, &ledger(&demo)).expect("room");
+    assert_eq!(room.bytes, room.stars);
+    // The runs are still in the list, and nothing is said twice.
+    assert_eq!(list(&demo).len(), 3);
+    let ended = cakrawala(&demo, &["run"], "", true);
+    assert!(!ended.errors.contains(said), "{}", ended.errors);
+}
+
+#[test]
+fn there_can_be_no_limit() {
+    let demo = demo();
+    assert_eq!(room::limit(&demo.store), Some(5_000_000_000));
+    for (limit, expected) in [("20GB", Some(20_000_000_000)), ("none", None)] {
+        room::set_limit(&demo.store, limit).expect("a limit");
+        assert_eq!(room::limit(&demo.store), expected);
+    }
+    for wrong in ["", "3", "many", "-1GB"] {
+        assert!(room::set_limit(&demo.store, wrong).is_err(), "{wrong}");
+    }
+    assert_eq!(room::limit(&demo.store), None);
+    // Somebody else could have written anything there.
+    demo.write(".cakrawala/history-limit", "\u{0}what");
+    assert_eq!(room::limit(&demo.store), Some(5_000_000_000));
+}
+
+#[cfg(unix)]
+#[test]
+fn clearing_keeps_what_has_a_star() {
+    let demo = demo();
+    run(&demo);
+    for more in 1..=2 {
+        demo.write("nodes/x.sql", &format!("SELECT a + {more} AS a FROM start"));
+        run(&demo);
+    }
+    assert!(ledger(&demo).star(1, true).expect("a star"));
+    let shown = cakrawala(&demo, &["clear", "--history"], "", true).output;
+    for words in [
+        "2 old results",
+        "1 earlier run then keeps its code, but not all of its results",
+        "2 versions of the project",
+        "2 results",
+        "of runs with a star",
+    ] {
+        assert!(shown.contains(words), "{words}: {shown}");
+    }
+    let answers = [("Delete the first two lists? [y/N] ", "y\n")];
+    let (code, screen) = common::in_a_terminal(&demo, &["clear", "--history"], &answers);
+    assert_eq!(code, Some(0), "{screen}");
+    assert_eq!(there(&demo, 1), ["total", "x"]);
+    assert_eq!(there(&demo, 2), Vec::<String>::new());
+    let listed = list(&demo);
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].past.id, 1);
+    // All of its texts are still there.
+    let old = Old::new(&demo, 1);
+    assert_eq!(old.project().code["x"].text, "SELECT a FROM start");
+}
+
+#[test]
+fn the_command_lists_and_compares() {
+    let demo = demo();
+    let nothing = cakrawala(&demo, &["history"], "", true);
+    assert_eq!(nothing.output, "This project has not run yet\n");
+    run(&demo);
+    demo.write("nodes/x.sql", "SELECT a * 10 AS a FROM start");
+    run(&demo);
+    let shown = cakrawala(&demo, &["history"], "", true).output;
+    for words in [
+        "Today\n  2  ",
+        "nodes/x.sql changed",
+        "light, as it is now\n",
+        "total: 3 → 30",
+        "First run",
+        "total: 3\n",
+        "Results of earlier runs take ",
+        " of 5 GB\n",
+    ] {
+        assert!(shown.contains(words), "{words}: {shown}");
+    }
+    let shown = cakrawala(&demo, &["history", "1"], "", true).output;
+    for words in [
+        "Run 1  today",
+        "x      done",
+        "run 1 → now",
+        "  - SELECT a FROM start\n  + SELECT a * 10 AS a FROM start\n",
+        "total  3 → 30",
+        "To bring it back: cakrawala history 1 --back",
+    ] {
+        assert!(shown.contains(words), "{words}: {shown}");
+    }
+    // The older one comes first, whichever was named first.
+    for words in [
+        ["history", "1", "--with", "2"],
+        ["history", "2", "--with", "1"],
+    ] {
+        let shown = cakrawala(&demo, &words, "", true).output;
+        assert!(shown.contains("run 1 → run 2"), "{shown}");
+        assert!(!shown.contains("To bring it back"), "{shown}");
+    }
+
+    for (words, why) in [
+        (&["history", "9"][..], "there is no run 9"),
+        (&["history", "9", "--star"], "there is no run 9"),
+        (&["history", "nine"], "is not the number of a run"),
+        (&["history", "--limit", "3"], "must be a number and a unit"),
+    ] {
+        let ended = cakrawala(&demo, words, "", true);
+        assert_eq!(ended.code, Some(1), "{words:?}");
+        assert!(ended.errors.contains(why), "{}", ended.errors);
+    }
+    let ended = cakrawala(&demo, &["history", "1", "--star"], "", true);
+    assert!(
+        ended.output.contains("Run 1 has a star"),
+        "{}",
+        ended.output
+    );
+    let shown = cakrawala(&demo, &["history"], "", true).output;
+    assert!(shown.contains("★"), "{shown}");
+    // Nobody is there to say yes.
+    let shown = cakrawala(&demo, &["history", "1", "--back"], "y\n", true).output;
+    assert!(shown.contains("Nothing was changed"), "{shown}");
+    assert_eq!(read(&demo, "nodes/x.sql"), "SELECT a * 10 AS a FROM start");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_run_comes_back_after_a_yes() {
+    let demo = demo();
+    run(&demo);
+    demo.write("nodes/x.sql", "SELECT a * 10 AS a FROM start");
+    run(&demo);
+    let back = |answer| {
+        let answers = [("Bring it back? [y/N] ", answer)];
+        common::in_a_terminal(&demo, &["history", "1", "--back"], &answers)
+    };
+    let (code, screen) = back("n\n");
+    assert_eq!(code, Some(0), "{screen}");
+    assert_eq!(read(&demo, "nodes/x.sql"), "SELECT a * 10 AS a FROM start");
+    let (code, screen) = back("y\n");
+    assert_eq!(code, Some(0), "{screen}");
+    assert!(
+        screen.contains("2 saved results fit again, so nothing has to run"),
+        "{screen}"
+    );
+    assert_eq!(read(&demo, "nodes/x.sql"), "SELECT a FROM start");
+    // The run of before is the same version, so it is not kept twice.
+    assert_eq!(list(&demo).len(), 2);
+    let ended = cakrawala(&demo, &["history", "1", "--back"], "", true).output;
+    assert!(ended.contains("nothing to bring back"), "{ended}");
+}
+
+/// Its results are of data, and nobody said yes to showing them.
+#[test]
+fn a_project_from_somebody_else_shows_no_results_in_its_history() {
+    let step = common::script("echo 5", "echo 5");
+    let node = format!("[nodes.a]\nrun = [{}]\ngives = \"value\"\n", step.run);
+    let demo = Demo::new(&node, &[step.file]);
+    run(&demo);
+    let home = tempfile::tempdir().expect("folder");
+    let shown = |home: Option<&Path>| {
+        let mut command = common::command(&demo, &["history"], true);
+        if let Some(home) = home {
+            command.env("CAKRAWALA_HOME", home);
+        }
+        String::from_utf8(command.output().expect("run").stdout).expect("text")
+    };
+    let own = shown(None);
+    assert!(own.contains("a: 5"), "{own}");
+    let foreign = shown(Some(home.path()));
+    assert!(foreign.contains("First run"), "{foreign}");
+    assert!(!foreign.contains("a: 5"), "{foreign}");
 }

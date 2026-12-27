@@ -45,7 +45,7 @@ pub fn clear(folder: &Path, project: &Project, also: Also) -> Result<(), String>
                 false => Ok(found),
             })
             .and_then(|found| match also.history {
-                true => found.with_history(&store),
+                true => found.with_history(&store, &ledger),
                 false => Ok(found),
             })
             .map_err(problem)?;
@@ -61,7 +61,7 @@ pub fn clear(folder: &Path, project: &Project, also: Also) -> Result<(), String>
                 false => "",
             }
         );
-        if let Some(kept) = kept(&shown.kept) {
+        if let Some(kept) = kept(&shown.kept, also.history) {
             println!("\n{kept}");
         }
         return Ok(());
@@ -72,6 +72,9 @@ pub fn clear(folder: &Path, project: &Project, also: Also) -> Result<(), String>
     if !shown.is_all_used() {
         lists += 1;
         println!("Not used by this project any more:\n\n{}\n", list(&shown));
+        if shown.pasts > 0 {
+            println!("{}\n", without_results(shown.pasts));
+        }
     }
     if !shown.used_caches.paths.is_empty() {
         lists += 1;
@@ -89,7 +92,7 @@ pub fn clear(folder: &Path, project: &Project, also: Also) -> Result<(), String>
         };
         println!("Without this, you cannot look back at earlier runs:\n\n{list}\n");
     }
-    let kept = kept(&shown.kept);
+    let kept = kept(&shown.kept, also.history);
     if let Some(kept) = &kept {
         println!("{kept}\n");
     }
@@ -141,8 +144,20 @@ fn list(found: &Leftovers) -> String {
     ])
 }
 
+const STAR: &str = "To keep those of a run, give it a star first: cakrawala history NUMBER --star";
+
+/// What changes for the history when the old results go.
+fn without_results(pasts: usize) -> String {
+    match pasts {
+        1 => format!("1 earlier run then keeps its code, but not all of its results.\n{STAR}"),
+        _ => format!(
+            "{pasts} earlier runs then keep their code, but not all of their results.\n{STAR}"
+        ),
+    }
+}
+
 /// What nobody deletes here, or nothing if there is nothing of that kind.
-fn kept(kept: &Kept) -> Option<String> {
+fn kept(kept: &Kept, only_stars: bool) -> Option<String> {
     let branches = ["branch of an agent", "branches of an agent"];
     let versions = ["old version of a file", "old versions of files"];
     let row = |stock: Stock, names, more| (stock.number, names, stock.bytes, more);
@@ -150,10 +165,14 @@ fn kept(kept: &Kept) -> Option<String> {
         row(kept.packages, PACKAGES, ""),
         row(kept.branches, branches, ""),
         row(kept.before, versions, ".cakrawala/before"),
+        row(kept.stars, ["result", "results"], "of runs with a star"),
         row(
             kept.history,
             VERSIONS,
-            "for earlier runs; goes with `--history`",
+            match only_stars {
+                true => "of runs with a star",
+                false => "for earlier runs; goes with `--history`",
+            },
         ),
     ]);
     (!list.is_empty()).then(|| format!("Kept, because it is still needed:\n\n{list}"))
@@ -215,13 +234,13 @@ mod tests {
     fn what_stays_is_a_list_of_its_own() {
         let stock = |number, bytes| Stock { number, bytes };
         let mut all = Kept::default();
-        assert_eq!(kept(&all), None);
+        assert_eq!(kept(&all, false), None);
         all.packages = stock(2, 170_000_000);
         all.branches = stock(3, 12_000_000);
         all.before = stock(4, 80_000);
         let start = "Kept, because it is still needed:\n\n";
         assert_eq!(
-            kept(&all).expect("some"),
+            kept(&all, false).expect("some"),
             format!(
                 "{start}  2 sets of Python packages  170 MB\n  3 branches of an agent      12 MB\n  \
                  4 old versions of files     80 kB  .cakrawala/before"
