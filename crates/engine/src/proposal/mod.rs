@@ -18,10 +18,11 @@ pub mod refusal;
 pub(crate) mod results;
 pub(crate) mod side;
 mod taking;
+pub(crate) mod writing;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -34,7 +35,7 @@ use crate::branch::{Branch, Start, check_name};
 use crate::changes::{Change, name_of_file};
 use crate::complexity::{Grade, Growth};
 use crate::feeds;
-use crate::files::{self, Belongs, Content};
+use crate::files::{self, Belongs};
 use crate::manifest::FILE;
 use crate::moved;
 use crate::preflight::Preflight;
@@ -42,14 +43,16 @@ use crate::problem::Problem;
 use crate::project::{Kind, Project};
 use crate::recipe;
 use crate::scout::Scout;
-use crate::store::{self, ROOT, Store, create_private, if_exists};
+use crate::store::{self, Store, create_private, if_exists};
 use crate::version::Text;
 
 use refusal::Alone;
 pub use results::{End, NotCompared, OtherColumns, Results};
 use side::{Conflict, Side};
 pub use taking::{Interrupted, interrupted};
-use taking::{Note, Planned};
+#[cfg(test)]
+use writing::put_new;
+use writing::{Edit, Edits, write_new};
 
 /// Raise this when `proposal.json` or the folder looks different. Older ones are gone
 /// then.
@@ -720,33 +723,6 @@ pub struct Merged {
     edits: Vec<Edit>,
 }
 
-/// A file that would change.
-struct Edit {
-    path: String,
-    /// Nothing if it is new.
-    before: Option<Vec<u8>>,
-    now: Vec<u8>,
-    /// Whether it can be started as a program before, if that counts and is known.
-    could_start: Option<bool>,
-    /// Whether it can after this. Nothing if that stays.
-    starts: Option<bool>,
-}
-
-impl Edit {
-    fn has_same_bytes(&self) -> bool {
-        self.before.as_ref() == Some(&self.now)
-    }
-
-    fn planned(&self) -> Planned {
-        let before = self.before.as_ref();
-        Planned {
-            path: self.path.clone(),
-            before: before.map(|bytes| Content::of(bytes, self.could_start)),
-            now: Content::of(&self.now, self.starts.or(self.could_start)),
-        }
-    }
-}
-
 impl Merged {
     /// Every file that would change, for people.
     pub fn changes(&self) -> Vec<Change> {
@@ -793,109 +769,17 @@ impl Merged {
         &self,
         own: &Project,
         name: &str,
-        mut before_file: impl FnMut(usize),
+        before_file: impl FnMut(usize),
     ) -> Result<(Vec<String>, PathBuf), String> {
-        let problem = |error: io::Error| format!("nothing was changed: {error}");
+        let edits = Edits {
+            home: &self.home,
+            folder: &own.folder,
+            all: &self.edits,
+            again: "Look at the proposal again",
+        };
         let store = Store::new(&own.folder);
-        let _alone = store.alone().map_err(problem)?.ok_or(
-            "nothing was changed, because this project is running now; try again when that has ended",
-        )?;
-        let mut places = Vec::new();
-        for edit in &self.edits {
-            let place = self.place(own, edit);
-            places.push(place.map_err(|why| format!("nothing was changed: {why}"))?);
-        }
-        // Everything that needs room on the disk comes first, also what is needed to go
-        // back.
-        let draft = store.draft().map_err(problem)?;
-        let new = |number: usize| draft.file(&format!("new-{number}"));
-        let old = |number: usize| draft.file(&format!("old-{number}"));
-        for (number, (edit, place)) in self.edits.iter().zip(&places).enumerate() {
-            write_new(&new(number), &edit.now).map_err(problem)?;
-            if let Some(before) = &edit.before {
-                write_new(&old(number), before).map_err(problem)?;
-                let rights = fs::metadata(place).map_err(problem)?.permissions();
-                for path in [new(number), old(number)] {
-                    fs::set_permissions(path, rights.clone()).map_err(problem)?;
-                }
-            }
-            if let Some(starts) = edit.starts {
-                files::let_start(&new(number), starts).map_err(problem)?;
-            }
-        }
-        let before = store
-            .own_folder(&format!("{BEFORE}/{name}"))
-            .map_err(problem)?;
-        let kept = self.edits.iter().filter_map(|edit| {
-            let old = edit.before.as_ref()?;
-            let place = before.join(&edit.path);
-            let done = write_new(&place, old).and_then(|()| match edit.could_start {
-                Some(true) => files::let_start(&place, true),
-                _ => Ok(()),
-            });
-            Some(done)
-        });
-        let files: Vec<Planned> = self.edits.iter().map(Edit::planned).collect();
-        let kept = kept.collect::<io::Result<Vec<()>>>();
-        let noted = kept.and_then(|_| Note::leave(&self.home, &own.folder, name, &before, &files));
-        let note = match noted {
-            Ok(note) => note,
-            Err(error) => {
-                // Nobody should take half of them for the versions from before.
-                let _ = store::remove(&before);
-                return Err(problem(error));
-            }
-        };
-
-        let change = |number: usize| {
-            let edit = &self.edits[number];
-            let place = &places[number];
-            let folder = place.parent().map_or(Ok(()), fs::create_dir_all);
-            let problem =
-                |error: io::Error| format!("could not write `{}`: {error}", visible(&edit.path));
-            folder.map_err(problem)?;
-            // All that came before took a while, and the user can have saved something.
-            if self.place(own, edit)? != *place {
-                return Err(format!(
-                    "`{}` leads somewhere else now",
-                    visible(&edit.path)
-                ));
-            }
-            match &edit.before {
-                Some(_) => moved::rename(&new(number), place),
-                None => put_new(&new(number), place),
-            }
-            .map_err(problem)
-        };
-        for number in 0..self.edits.len() {
-            before_file(number);
-            let Err(what) = change(number) else {
-                continue;
-            };
-            let undone = (0..number).rev().map(|number| {
-                let (edit, place) = (&self.edits[number], &places[number]);
-                // What the user saved there since then is theirs.
-                let is_ours = if_exists(fs::read(place))?.is_some_and(|now| now == edit.now);
-                match &edit.before {
-                    _ if !is_ours => Ok(()),
-                    Some(_) => moved::rename(&old(number), place),
-                    None => store::remove(place),
-                }
-            });
-            let undone = undone.collect::<io::Result<Vec<()>>>();
-            return Err(match undone {
-                Ok(_) => {
-                    let _ = store::remove(&note);
-                    let _ = store::remove(&before);
-                    format!("nothing was changed: {what}")
-                }
-                Err(_) => format!(
-                    "{what}. Some files are changed; your versions from before are in {}",
-                    before.display()
-                ),
-            });
-        }
-        let _ = store::remove(&note);
+        let alone = edits.alone(&store)?;
+        let before = edits.write(name, &store, &alone, before_file)?;
         // The agent can go on in the same branch. If this fails, it needs a new one.
         if let Ok(branch) = Branch::open(&own.folder, name) {
             let _ = branch.begin_again(&self.id, &self.there, &self.taken);
@@ -903,62 +787,6 @@ impl Merged {
         let names = self.edits.iter().map(|edit| edit.path.clone());
         Ok((names.collect(), before))
     }
-
-    /// Where a file of the user really is, or why it cannot change. It has to be as it was
-    /// shown.
-    fn place(&self, own: &Project, edit: &Edit) -> Result<PathBuf, String> {
-        let shown = visible(&edit.path);
-        let refuse = |why: &str| format!("`{shown}` {why}");
-        let parts = files::inside(&edit.path).map_err(|why| refuse(&why))?;
-        if parts[0].eq_ignore_ascii_case(ROOT) {
-            return Err(refuse("belongs to Cakrawala"));
-        }
-        let problem = |error: io::Error| refuse(&format!("cannot be looked at: {error}"));
-        let folder = own.folder.canonicalize().map_err(problem)?;
-        let path = folder.join(parts.join("/"));
-        // The part of the way that is there already, without links.
-        let there = path.ancestors().find(|place| place.exists());
-        let there = there.unwrap_or(&folder);
-        let real = there.canonicalize().map_err(problem)?;
-        if !real.starts_with(&folder) || real.starts_with(folder.join(ROOT)) {
-            return Err(refuse("leads out of the project"));
-        }
-        let rest = path.strip_prefix(there).unwrap_or(Path::new(""));
-        let real = match rest.as_os_str().is_empty() {
-            true => real,
-            false => real.join(rest),
-        };
-        let now = if_exists(fs::read(&real)).map_err(problem)?;
-        let starts = if_exists(fs::metadata(&real)).map_err(problem)?;
-        let starts = starts.as_ref().and_then(files::starts);
-        let is_same_right = edit.could_start.is_none() || edit.could_start == starts;
-        match now == edit.before && is_same_right {
-            true => Ok(real),
-            false => Err(refuse(
-                "changed in the meantime. Look at the proposal again",
-            )),
-        }
-    }
-}
-
-/// Gives a new file its place. What the user made there in this moment stays.
-fn put_new(new: &Path, place: &Path) -> io::Result<()> {
-    match fs::hard_link(new, place) {
-        // The other name goes away with the draft.
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(error),
-        // Not every disk can do that.
-        Err(_) => moved::rename(new, place),
-    }
-}
-
-fn write_new(path: &Path, content: &[u8]) -> io::Result<()> {
-    if let Some(folder) = path.parent() {
-        fs::create_dir_all(folder)?;
-    }
-    let mut file = fs::File::create_new(path)?;
-    file.write_all(content)?;
-    file.sync_all()
 }
 
 #[cfg(test)]
