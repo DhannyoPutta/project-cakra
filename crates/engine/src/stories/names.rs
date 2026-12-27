@@ -1,6 +1,7 @@
 //! What a story names. The board reads the same text in `page/src/story/read.ts`, and
 //! `tests/stories.json` has the cases that both have to read alike.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 use crate::command::is_valid_name;
@@ -81,6 +82,18 @@ impl<'a> Fence<'a> {
 /// in equations or in addresses.
 fn values(line: &str) -> Vec<(Range<usize>, &str)> {
     let mut found = Vec::new();
+    // What has no end further on, so that nobody looks for it again and again.
+    let mut endless = BTreeSet::new();
+    let mut once = |what: String, find: &dyn Fn() -> Option<usize>| {
+        if endless.contains(&what) {
+            return None;
+        }
+        let end = find();
+        if end.is_none() {
+            endless.insert(what);
+        }
+        end
+    };
     let mut at = 0;
     while let Some(c) = line[at..].chars().next() {
         let rest = &line[at..];
@@ -91,12 +104,22 @@ fn values(line: &str) -> Vec<(Range<usize>, &str)> {
             }
             '`' => {
                 let marks = rest.len() - rest.trim_start_matches('`').len();
-                marks + code_until(&rest[marks..], marks).unwrap_or(0)
+                let end = once("`".repeat(marks), &|| code_until(&rest[marks..], marks));
+                marks + end.unwrap_or(0)
             }
-            '$' => equation(rest).unwrap_or(1),
-            ']' if rest.starts_with("](") => rest.find(')').map_or(1, |end| end + 1),
+            // A space behind it says nothing about the next one.
+            '$' if rest[1..].starts_with(char::is_whitespace) => 1,
+            '$' => {
+                let marks = if rest.starts_with("$$") { "$$" } else { "$" };
+                once(marks.to_owned(), &|| equation(rest)).unwrap_or(1)
+            }
+            ']' if rest.starts_with("](") => {
+                let end = once(")".to_owned(), &|| rest.find(')'));
+                end.map_or(1, |end| end + 1)
+            }
             '{' => {
-                let name = rest[1..].split_once('}').map(|(name, _)| name);
+                let end = once("}".to_owned(), &|| rest.find('}'));
+                let name = end.map(|end| &rest[1..end]);
                 match name.filter(|name| is_name(name)) {
                     Some(name) => {
                         found.push((at + 1..at + 1 + name.len(), name));
@@ -132,9 +155,6 @@ fn equation(text: &str) -> Option<usize> {
         return rest.find("$$").map(|end| end + 4);
     }
     let inside = &text[1..];
-    if inside.starts_with(char::is_whitespace) {
-        return None;
-    }
     let ends = |(at, _): &(usize, &str)| {
         let before = &inside[..*at];
         let is_free = !before.is_empty() && !before.ends_with(char::is_whitespace);

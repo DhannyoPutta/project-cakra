@@ -195,6 +195,25 @@ fn a_new_name_of_a_step_takes_its_story_along() {
 }
 
 #[test]
+fn a_strange_story_keeps_nobody_waiting() {
+    let project = project();
+    let start = std::time::Instant::now();
+    for (at, odd) in ["$a ", "`a ``b ", "a](b ", "{a ", "$$\n$$\n", "```\n```\n"]
+        .iter()
+        .enumerate()
+    {
+        put(
+            &project,
+            &format!("s{at}.md"),
+            &odd.repeat(200_000 / odd.len()),
+        );
+    }
+    stories::rename(project.path(), "forecast", "plan").expect("renamed");
+    let took = start.elapsed();
+    assert!(took.as_secs() < 10, "{took:?}");
+}
+
+#[test]
 fn cards_in_a_story_go_along_too() {
     let card = "```card\n# mine\nacross = \"date\" # when\ndraw = [\n  { line = \"cups\", from = \"forecast.cups\" },\n]\n```\n";
     let project = project();
