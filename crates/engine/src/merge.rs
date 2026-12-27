@@ -168,8 +168,12 @@ pub(crate) fn merged(
             // Inside another step, nobody could tell how far this one is.
             && node.limits.is_empty()
             && readers.iter().all(|reader| {
-                code.get(&reader.name).is_some_and(|code| !code.needs_saved)
-                    && !reader.has_several_sources()
+                let inputs = reader.inputs.iter();
+                let mut inputs = inputs.filter(|input| input.node == node.name);
+                code.get(&reader.name).is_some_and(|code| {
+                    // Or it would be taken along by nobody, and never run.
+                    !code.needs_saved && inputs.all(|input| code.reads.contains_key(&input.name))
+                }) && !reader.has_several_sources()
             });
         if !is_free {
             continue;

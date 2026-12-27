@@ -192,22 +192,25 @@ fn a_misspelled_input_is_one_problem() {
     assert_eq!(
         read("\"trips\", \"zones\"", "FROM trip, places"),
         [
-            "cakrawala.toml:10: node `clean` lists the input `zones`, but clean.sql never reads it",
             "clean.sql:1: reads `places`, which is not in the inputs of node `clean` (cakrawala.toml:8)",
             "clean.sql:1: reads `trip`, which is not an input of `clean`. Did you mean `trips`?",
         ]
     );
 }
 
+/// Whoever connects two steps on the board writes the SQL after that. The step gives the same
+/// with that input and without it.
 #[test]
-fn an_input_the_sql_never_reads_is_a_problem() {
-    let found = problems(
-        "[nodes.trips]\ndata = \"t.csv\"\n[nodes.clean]\ncode = \"clean.sql\"\ninputs = [\n  \"trips\",\n]\n",
-        &[("t.csv", "a\n1\n"), ("clean.sql", "SELECT 1")],
-    );
+fn an_input_the_sql_never_reads_is_a_warning() {
+    let nodes = "[nodes.trips]\ndata = \"t.csv\"\n[nodes.clean]\ncode = \"clean.sql\"\ninputs = [\n  \"trips\",\n]\n";
+    let files = [("t.csv", "a\n1\n"), ("clean.sql", "SELECT 1")];
+    let project = load(&format!("{HEADER}{nodes}"), &files).expect("valid");
+    let warnings: Vec<String> = project.warnings.iter().map(ToString::to_string).collect();
     assert_eq!(
-        found,
-        ["cakrawala.toml:9: node `clean` lists the input `trips`, but clean.sql never reads it"]
+        warnings,
+        [
+            "cakrawala.toml:9: warning: node `clean` lists the input `trips`, but clean.sql never reads it"
+        ]
     );
 }
 

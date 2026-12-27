@@ -1025,7 +1025,7 @@ fn check_packages(
     }
 }
 
-/// The inputs in the manifest and the tables in the SQL must be the same set.
+/// Every table in the SQL must be an input. The other way round, there is only a warning.
 fn check_sql(
     node: &Node,
     path: &str,
@@ -1075,7 +1075,6 @@ fn check_sql(
             unknown.push(table);
         }
     }
-    let mut reported = HashSet::new();
     for table in unknown {
         let unread = declared.iter().filter(|name| !used.contains_key(**name));
         let meant = similar(&table.name, unread.copied());
@@ -1089,24 +1088,10 @@ fn check_sql(
                 table.name, node.name, node.line
             ),
         };
-        // One mistake is one problem, so nothing is said about the input itself.
-        reported.extend(meant);
         problems.push(Problem {
             meant: meant.map(str::to_owned),
             ..Problem::new(path, line(table.offset), message)
         });
-    }
-    for input in &node.inputs {
-        if !used.contains_key(&input.name) && reported.insert(&input.name[..]) {
-            problems.push(Problem::new(
-                FILE,
-                input.line,
-                format!(
-                    "node `{}` lists the input `{}`, but {path} never reads it",
-                    node.name, input.name
-                ),
-            ));
-        }
     }
     Some(Code {
         varies: reads.varies.into_iter().map(|place| place.name).collect(),
@@ -1119,6 +1104,10 @@ fn check_sql(
     })
 }
 
+/// What runs, but probably not as somebody meant it.
+///
+/// An input that the SQL never reads can be forgotten, or somebody has just connected it.
+///
 /// Nobody can see which columns a Python function uses. So a step that hands it
 /// every column of a data file makes DuckDB read and save all of them.
 fn warnings(nodes: &[Node], code: &BTreeMap<String, Code>, outputs: &Outputs) -> Vec<Problem> {
@@ -1136,6 +1125,17 @@ fn warnings(nodes: &[Node], code: &BTreeMap<String, Code>, outputs: &Outputs) ->
             Kind::Command(_) | Kind::Remote(_) => continue,
         };
         let code = &code[&node.name];
+        // One with several sources is there once for each.
+        let mut unread: Vec<&Input> = node.inputs.iter().collect();
+        unread.retain(|input| !code.reads.contains_key(&input.name));
+        unread.dedup_by_key(|input| &input.name);
+        warnings.extend(unread.into_iter().map(|input| {
+            let (name, input, line) = (&node.name, &input.name, input.line);
+            let message = format!(
+                "warning: node `{name}` lists the input `{input}`, but {path} never reads it"
+            );
+            Problem::new(FILE, line, message)
+        }));
         let Some(star) = &code.star else { continue };
         let hands_on = |input: &Input| {
             star.tables.contains(&input.name) && has_every_column.contains(&input.node)

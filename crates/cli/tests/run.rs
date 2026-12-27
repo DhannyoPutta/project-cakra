@@ -779,3 +779,25 @@ fn a_typed_file_is_read_as_it_was_written() {
         ]
     );
 }
+
+/// Nobody takes `a` along then, so it has to run by itself.
+#[test]
+fn an_input_that_the_sql_does_not_read_changes_nothing() {
+    let demo = Demo::new(
+        "[nodes.a]\ncode = \"a.sql\"\n\
+         [nodes.b]\ncode = \"b.sql\"\ninputs = [\"a\"]\n\
+         [nodes.c]\ncode = \"c.sql\"\ninputs = [\"a\", \"b\"]\n",
+        &[
+            ("a.sql", "SELECT 1 AS n"),
+            ("b.sql", "SELECT 2 AS n"),
+            ("c.sql", "SELECT n + 1 AS n FROM b"),
+        ],
+    );
+    let ended = common::cakrawala(&demo, &["run"], "", true);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    let ended = common::cakrawala(&demo, &["status"], "", true);
+    let lines = common::lines(&ended.output);
+    for step in ["a", "c"] {
+        assert!(lines[step].contains("up to date"), "{}", ended.output);
+    }
+}
