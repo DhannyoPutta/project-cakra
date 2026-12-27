@@ -93,6 +93,15 @@ pub(super) fn draw(wanted: &Drawing) -> Result<Drawn, Failure> {
     for database in sources.saved.values() {
         check_saved(&duckdb, database)?;
     }
+    // Both write down how many rows they have, so this reads nothing. It comes first, because
+    // what follows reads all of them, also the ones that have no place in the chart.
+    if matches!(wanted.source, Source::Saved(_) | Source::Parquet(_)) {
+        let count = format!("SELECT count(*) FROM {from}");
+        let rows: u64 = duckdb.query_row(&count, [], |row| row.get(0))?;
+        if rows > MOST_ROWS {
+            return Err(too_large(wanted));
+        }
+    }
     let all = columns(&duckdb, &format!("FROM {from}"))?;
     let (across, kind) = pick(&all, &wanted.across, wanted)?;
     let kind = kind_of(kind);
@@ -399,6 +408,14 @@ mod tests {
             drawn(none, Way::Line, "x", &["n"]).expect("nothing").points,
             []
         );
+    }
+
+    /// Such a file can be tiny. Rows without a place are not in the chart, but are read too.
+    #[test]
+    fn a_table_that_takes_too_long_is_refused_before_it_is_read() {
+        let sql = "SELECT NULL::INTEGER AS x, 1::TINYINT AS n FROM range(50000001)";
+        let why = drawn(sql, Way::Line, "x", &["n"]).expect_err("too large");
+        assert!(why.contains("too large"), "{why}");
     }
 
     #[test]
