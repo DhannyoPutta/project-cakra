@@ -67,7 +67,8 @@ for (const { name, start } of browsers) {
       window.fewest = Math.min(window.fewest, ${rows});
     }).observe(document.querySelector(".body"), { childList: true, subtree: true })), 1`);
     const at = `document.querySelector(".body").scrollTop`;
-    const before = await browser.js<number>(at);
+    // Not at the very end, which moves when a line above gets another height.
+    const before = await browser.js<number>(`(${at} -= 100, ${at})`);
     assert(before > 0);
     served.change?.("numbered.sql", (text) => `${text}-- once more\n`);
     await runAll(served.address);
