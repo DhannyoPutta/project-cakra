@@ -854,3 +854,11 @@ Asked for by the owner, who chose a real terminal over one with only our own com
 - **An exception to the rule against `unsafe`:** Rust cannot start a program in a console without a window on Windows. `crates/cli/src/board/terminal/windows.rs` asks Windows directly. It is one small file, and is read separately from the rest.
 - **The shell** is the one in `SHELL` on Linux and macOS, and Windows PowerShell on Windows, by its complete path, so that no file in a project can take its place.
 - **Known limits:** a shell can run something by itself when it starts, such as `git` for its prompt, and the settings of git in a folder can name another program. So opening a terminal in the project of a stranger is as risky as going there with `cd`. Some keys belong to the browser, such as Ctrl-W. F6 leaves the terminal, because Tab is a key that shells need. It was not tried with a screen reader. On Windows, some programs do not work in a project on a network drive or in WSL (an address that starts with `\\`), and the shell does not start in a folder with a path of more than about 258 letters. Windows has to be 10 (1809) or newer.
+
+### D39. Colours in the question before a run (27 December 2026)
+Asked for by the owner: one should see which word is a command and which are its parameters. Adds to D23.
+
+- **In a line that starts a program, the command is teal and bold, options are purple, and all other words stay white.** A line below says what these colours mean. It is the same on the board and in the terminal. Without colours, the words are the same.
+- **Yellow keeps its meaning**, "notice this", such as the network or a hidden file.
+- **An option is a word that begins with `-`**, up to `--`, and that is no number. Programs can read their words in another way, so the colours only help with reading. What is asked, and what a yes counts for, does not depend on them.
+- **The question on the board says which folder it is about.** Tabs with the same name show the end of their folder, as much as tells them apart.
