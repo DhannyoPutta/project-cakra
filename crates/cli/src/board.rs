@@ -2,6 +2,7 @@
 //! everything with Ctrl-C. What it answers is in `board/calls.rs`, and who may ask in
 //! `board/door.rs`.
 
+mod areas;
 mod browser;
 mod calls;
 mod door;
@@ -10,7 +11,6 @@ mod known;
 mod light;
 mod mailbox;
 mod mistake;
-mod panel;
 mod parts;
 mod places;
 mod question;

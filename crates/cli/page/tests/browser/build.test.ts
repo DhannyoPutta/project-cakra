@@ -192,7 +192,7 @@ for (const { name, start } of browsers) {
           && start.y > out.top && start.y < out.bottom && end.y > to.top && end.y < to.bottom);
         return { x: (one.start.x + one.end.x) / 2, y: (one.start.y + one.end.y) / 2 };
       })()`);
-    const cut = async (from: string, to: string, byButton = false) => {
+    const pick = async (from: string, to: string) => {
       const { x, y } = await middle(from, to);
       await browser.mouse("move", x, y);
       await until(browser, `${is(".glass")}.dataset.over === "wire"`);
@@ -200,15 +200,29 @@ for (const { name, start } of browsers) {
       await browser.mouse("up", x, y);
       await until(browser, is(".wires path[data-picked]"));
       await until(browser, is(".cut-wire"));
-      if (byButton) await click(browser, ".cut-wire");
-      else await browser.key("Delete");
     };
-    await cut("second", "told", true);
+    // Its button stays in sight, also when the middle of the wire is not.
+    await pick("second", "told");
+    await browser.js(`(${is(".canvas")}.focus(), 1)`);
+    const isInside = `(() => {
+      const [button, board, strip] = [".cut-wire", ".glass", ".corner"].map((one) => document.querySelector(one).getBoundingClientRect());
+      return button.top > board.top && button.bottom < strip.top && button.left > board.left && button.right < board.right;
+    })()`;
+    assert.equal(await browser.js(isInside), true);
+    for (const way of ["ArrowUp", "ArrowDown", "ArrowDown", "ArrowLeft", "ArrowRight", "ArrowRight"]) {
+      for (let i = 0; i < 12; i += 1) await browser.key(way);
+      await until(browser, isInside, `inside after ${way}`);
+    }
+    await click(browser, ".cut-wire");
     await until(browser, `!(${wire("second", "told")})`);
     assert.doesNotMatch(await linesOf(served.address, "told"), /second|inputs/);
 
     // Its code would not work any more, so the reason is said, and the wire stays.
-    await cut("first", "second");
+    await browser.js(`(${is(".canvas")}.focus(), 1)`);
+    await browser.key("f");
+    await nap(300);
+    await pick("first", "second");
+    await browser.key("Delete");
     await until(browser, `[...document.querySelectorAll(".toast")].some((one) => one.textContent.includes("second.sql still reads"))`);
     assert.match(await linesOf(served.address, "second"), /inputs = \["first"\]/);
   });

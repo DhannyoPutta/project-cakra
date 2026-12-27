@@ -3,7 +3,8 @@
   display: flex;
   gap: 4px;
   align-items: flex-end;
-  margin-bottom: -12px;
+  grid-row: 1;
+  min-width: 0;
 }
 
 .projects {

@@ -1,7 +1,7 @@
 //! The calls of the board, as HTTP and JSON. Each does one thing with the session or reads
 //! one part of a step. Who may call is decided in `door.rs`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::convert::Infallible;
 use std::fs::File;
 use std::io::Read;
@@ -19,18 +19,18 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router, middleware};
 use cakrawala_engine::command::Type;
-use futures_util::stream::{self, Stream};
+use futures_util::stream::{self, Stream, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
+use super::areas::Arrangement;
 use super::door::{self, Door, OF_A_RESULT, OF_THE_BOARD, RESULTS};
-use super::panel::Panel;
 use super::parts;
 use super::places::Place;
 use super::session::{Began, Moment, NewCode, NewShape, Order, Session};
 use super::tabs::Tabs;
-use super::terminal::{Heard as Said, NewSize, Place as Spot, Size};
+use super::terminal::{Heard as Said, NewSize, Page as Listener, Place as Spot, Size};
 
 /// The longest question, in bytes. All of them are short.
 const LONGEST: usize = 64 * 1024;
@@ -139,7 +139,7 @@ pub fn all(tabs: Arc<Tabs>, door: Door) -> Router {
         .route("/api/known", get(known))
         .route("/api/open", post(open))
         .route("/api/close", post(close))
-        .route("/api/panel", post(panel))
+        .route("/api/areas", post(areas))
         .route(
             "/api/page",
             post(page).layer(DefaultBodyLimit::max(LONGEST_PAGE)),
@@ -249,65 +249,88 @@ async fn state(here: Here) -> Answer {
 struct Seen {
     /// The tab that the page shows. Without it, only the row of tabs is told.
     at: Option<u32>,
+    /// The one that stands next to it.
+    beside: Option<u32>,
 }
 
-/// What a page heard already.
-#[derive(Default)]
-struct Heard {
-    tabs: Option<Value>,
-    moment: Moment,
-    /// Whether a pause is due.
-    is_news: bool,
+/// A project that the page shows, and what the page heard of it already.
+struct Followed {
+    session: Arc<Session>,
+    heard: Moment,
+    /// What the events about it are called.
+    state: &'static str,
+    run: &'static str,
 }
 
 /// `tabs` with all of them, whenever one changed for the row on top. And about the project
 /// that the page shows: `state` with everything, whenever something else than progress
-/// changed, and `run` with the steps of the run while it goes on. Whoever is slow gets only
-/// the newest.
+/// changed, and `run` with the steps of the run while it goes on. The same about the one next
+/// to it, with other names, because a browser has room for few such streams. Whoever is slow
+/// gets only the newest.
 async fn changes(
     State(board): Shared,
     given: Result<Query<Seen>, QueryRejection>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, No> {
-    let Seen { at } = query(given)?;
+    let Seen { at, beside } = query(given)?;
     let tabs = Arc::clone(&board.tabs);
     let listens = tabs.listen();
+    let shown = [
+        (at, "state", "run"),
+        (
+            beside.filter(|_| beside != at),
+            "state beside",
+            "run beside",
+        ),
+    ];
     // One that was just closed has no news.
-    let session = at.and_then(|at| tabs.session(at).ok());
+    let followed = shown.into_iter().filter_map(|(at, state, run)| {
+        Some(Followed {
+            session: tabs.session(at?).ok()?,
+            heard: Moment::default(),
+            state,
+            run,
+        })
+    });
+    let followed: VecDeque<_> = followed.collect();
     let page = tabs.page();
-    let start = (tabs, session, listens, Heard::default(), page);
+    let row = None::<Value>;
+    let start = (tabs, followed, listens, row, false, page);
     let events = stream::unfold(start, |all| async move {
-        let (tabs, session, mut listens, mut last, page) = all;
-        if last.is_news {
+        let (tabs, mut followed, mut listens, mut heard, is_news, page) = all;
+        if is_news {
             tokio::time::sleep(PAUSE).await;
         }
         loop {
             // From here on, another change is noticed.
             listens.borrow_and_update();
             let row = tabs.shown();
-            let news = if last.tabs.as_ref() != Some(&row) {
-                last.tabs = Some(row.clone());
-                Some(("tabs", row))
-            } else if let Some(session) = &session {
-                let now = session.moment();
-                let news = if now.state != last.moment.state {
-                    session.state().map(|state| ("state", state))
-                } else if now.run != last.moment.run {
-                    session.run_now().map(|run| ("run", run))
-                } else {
-                    None
-                };
-                if news.is_some() {
-                    last.moment = now;
-                }
-                news
+            let news = if heard.as_ref() == Some(&row) {
+                followed.iter_mut().enumerate().find_map(|(i, one)| {
+                    let now = one.session.moment();
+                    let news = if now.state != one.heard.state {
+                        one.session.state().map(|state| (one.state, state))
+                    } else if now.run != one.heard.run {
+                        one.session.run_now().map(|run| (one.run, run))
+                    } else {
+                        None
+                    }?;
+                    one.heard = now;
+                    Some((news, Some(i)))
+                })
             } else {
-                None
+                heard = Some(row.clone());
+                Some((("tabs", row), None))
             };
-            if let Some((name, data)) = news {
-                last.is_news = name != "tabs";
+            if let Some(((name, data), told)) = news {
+                // The other one first the next time, or it could wait for as long as this one
+                // has news.
+                if let Some(one) = told.and_then(|i| followed.remove(i)) {
+                    followed.push_back(one);
+                }
                 // A text without line breaks, so this is one line.
                 let event = Event::default().event(name).data(data.to_string());
-                return Some((Ok(event), (tabs, session, listens, last, page)));
+                let is_news = told.is_some();
+                return Some((Ok(event), (tabs, followed, listens, heard, is_news, page)));
             }
             listens.changed().await.ok()?;
         }
@@ -434,18 +457,42 @@ async fn resize_terminal(here: Here, given: Result<Json<NewSize>, JsonRejection>
 struct Since {
     shell: Option<u32>,
     from: Option<u64>,
+    /// The tab of a project whose shell shows too, and where the page is there.
+    beside: Option<u32>,
+    beside_shell: Option<u32>,
+    beside_from: Option<u64>,
 }
 
 /// What the shell says, from where the page is, each time with the place after it. A page that
-/// is slow misses what is not kept any more, and then starts again.
+/// is slow misses what is not kept any more, and then starts again. The same about a second
+/// shell, with another name, because a browser has room for few such streams.
 async fn terminal(
     here: Here,
     given: Result<Query<Since>, QueryRejection>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, No> {
-    let Since { shell, from } = query(given)?;
-    let place = shell.zip(from).map(|(shell, from)| Spot { shell, from });
-    let page = here.session.terminal.listen(place)?;
-    let events = stream::unfold(page, |mut page| async move {
+    let since = query(given)?;
+    let spot = |shell: Option<u32>, from: Option<u64>| {
+        shell.zip(from).map(|(shell, from)| Spot { shell, from })
+    };
+    let page = here
+        .session
+        .terminal
+        .listen(spot(since.shell, since.from))?;
+    // One that was just closed says nothing.
+    let beside = since.beside.and_then(|at| here.board.tabs.session(at).ok());
+    let beside = beside.map(|session| {
+        let place = spot(since.beside_shell, since.beside_from);
+        session.terminal.listen(place)
+    });
+    let beside = beside.transpose()?.map(|page| heard(page, "said beside"));
+    // They take turns, so one that says a lot does not keep the other one waiting.
+    let events = stream::select(heard(page, "said"), stream::iter(beside).flatten());
+    Ok(Sse::new(events).keep_alive(KeepAlive::default()))
+}
+
+/// What a shell says, as events with this name.
+fn heard(page: Listener, name: &'static str) -> impl Stream<Item = Result<Event, Infallible>> {
+    stream::unfold(page, move |mut page| async move {
         let Said {
             place,
             bytes,
@@ -463,16 +510,15 @@ async fn terminal(
             "is_past": is_past,
             "is_over": is_over,
         });
-        let event = Event::default().event("said").data(data.to_string());
+        let event = Event::default().event(name).data(data.to_string());
         Some((Ok(event), page))
-    });
-    Ok(Sse::new(events).keep_alive(KeepAlive::default()))
+    })
 }
 
-async fn panel(State(board): Shared, given: Result<Json<Panel>, JsonRejection>) -> Answer {
-    let panel = body(given)?;
+async fn areas(State(board): Shared, given: Result<Json<Arrangement>, JsonRejection>) -> Answer {
+    let arrangement = body(given)?;
     let tabs = Arc::clone(&board.tabs);
-    work(move || tabs.put_panel(panel)).await?;
+    work(move || tabs.put_areas(arrangement)).await?;
     Ok(Json(json!({ "put": true })))
 }
 

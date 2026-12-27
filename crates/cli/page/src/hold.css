@@ -1,0 +1,37 @@
+/* Where something goes when it is let go. */
+.target {
+  position: absolute;
+  z-index: 2;
+  display: grid;
+  border: var(--shapes-lineChosen) dashed var(--colours-main);
+  border-radius: var(--shapes-roundPanel);
+  background: var(--colours-target);
+  pointer-events: none;
+  place-items: center;
+}
+
+/* What is being moved, at the pointer. */
+.in-hand {
+  position: absolute;
+  z-index: 3;
+  max-width: 260px;
+  padding: 3px 10px;
+  overflow: hidden;
+  border-radius: var(--shapes-round);
+  background: var(--colours-edge);
+  box-shadow: 0 4px 14px var(--colours-shadow);
+  font-size: var(--fonts-calm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.target.half {
+  top: 0;
+  bottom: 0;
+  width: 50%;
+}
+
+.target.half[data-to="right"] {
+  right: 0;
+}

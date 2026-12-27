@@ -4,9 +4,10 @@
 import type { Place as CardPlace } from "./canvas/layout.ts";
 import type { Change } from "./change.ts";
 import { cleanPage } from "./clean.ts";
-import type { Place } from "./panel/dock.ts";
+import type { Arrangement } from "./panel/areas.ts";
 import type { RunNow, State } from "./state.ts";
 import type { Row } from "./tabs/row.ts";
+import { Ears } from "./terminal/ears.ts";
 import type { Said, Size, Spot } from "./terminal/shell.ts";
 
 const key = new URLSearchParams(location.hash.slice(1)).get("key") ?? "";
@@ -45,8 +46,8 @@ async function post<T>(path: string, body: object): Promise<T> {
   return (await ask(path, { method: "POST", headers, body: JSON.stringify(body) })).json();
 }
 
-/** Remembers where the panel is, for all projects. */
-export const keepPanel = (place: Place) => post("/api/panel", place);
+/** Remembers where the areas are, for all projects. */
+export const keepArrangement = (arrangement: Arrangement) => post("/api/areas", arrangement);
 
 /** A project that was open before. Only the server knows which folder `id` stands for. */
 export type Known = { id: string; name: string; folder: string };
@@ -92,8 +93,8 @@ export type Server = {
   openPage(step: string, result: string, signal: AbortSignal): Promise<string>;
   /** Starts the shell of the project, or goes on with the one that is there. */
   openShell(size: Size): Promise<{ shell: number }>;
-  /** What the shell says from there on, until the signal. */
-  hearShell(from: Spot | null, signal: AbortSignal): AsyncGenerator<Said>;
+  /** Tells what the shell says from there on, until the signal or until the line ends. */
+  hearShell(from: Spot | null, hear: (said: Said) => Promise<void>, signal: AbortSignal): Promise<void>;
 };
 
 /** What can be asked about the project of one tab. */
@@ -119,35 +120,60 @@ export function serverAt(at: number): Server {
       return (await answer.json()).path;
     },
     openShell: (size) => post(`${start}/terminal`, size),
-    hearShell: async function* (from, signal) {
-      const query = from ? `?shell=${from.shell}&from=${from.from}` : "";
-      const answer = await ask(`${start}/terminal${query}`, { signal });
-      for await (const { data } of events(answer.body!)) yield JSON.parse(data);
-    },
+    hearShell: (spot, hear, signal) => ears.hear({ at, spot }, hear, signal),
   };
 }
 
-/** `run` is only what changes while a run goes on. */
-export type News = { row: Row } | { state: State } | { run: RunNow } | { lost: string };
+/** At most two projects show. Another one is on its way out. */
+const ears = new Ears(async ([one, beside], signal) => {
+  const query = new URLSearchParams();
+  const add = (start: string, spot: Spot | null) => {
+    if (spot === null) return;
+    query.set(`${start}shell`, String(spot.shell));
+    query.set(`${start}from`, String(spot.from));
+  };
+  add("", one!.spot);
+  if (beside) {
+    query.set("beside", String(beside.at));
+    add("beside_", beside.spot);
+  }
+  const answer = await ask(`/api/at/${one!.at}/terminal?${query}`, { signal });
+  return (async function* () {
+    for await (const { name, data } of events(answer.body!)) {
+      yield { at: name === "said" ? one!.at : beside!.at, said: JSON.parse(data) };
+    }
+  })();
+});
+
+/** What changed, of which project. `run` is only what changes while a run goes on. */
+export type News =
+  | { row: Row }
+  | { at: number; state: State }
+  | { at: number; run: RunNow }
+  | { lost: string };
 
 /** How long to wait before trying again, in milliseconds. */
 const AGAIN = 1000;
 
 /** Tells about every change until the signal, and keeps trying if the server is gone. All
- * about the project `at`, and of the others only what the row of tabs shows. A browser has
- * room for few such streams, so there is one for all of them. */
+ * about the one or two projects that show, and of the others only what the row of tabs shows.
+ * A browser has room for few such streams, so there is one for all of them. */
 export async function follow(
-  at: number | null,
+  [at, beside]: number[],
   hear: (news: News) => void,
   signal: AbortSignal,
 ): Promise<void> {
+  const shown = [at === undefined ? [] : `at=${at}`, beside === undefined ? [] : `beside=${beside}`].flat();
+  const path = ["/api/changes", ...(shown.length > 0 ? [shown.join("&")] : [])].join("?");
   while (!signal.aborted) {
     try {
-      const answer = await ask(at === null ? "/api/changes" : `/api/changes?at=${at}`, { signal });
+      const answer = await ask(path, { signal });
       for await (const { name, data } of events(answer.body!)) {
         if (name === "tabs") hear({ row: JSON.parse(data) });
-        if (name === "state") hear({ state: JSON.parse(data) });
-        if (name === "run") hear({ run: JSON.parse(data) });
+        if (name === "state") hear({ at: at!, state: JSON.parse(data) });
+        if (name === "run") hear({ at: at!, run: JSON.parse(data) });
+        if (name === "state beside") hear({ at: beside!, state: JSON.parse(data) });
+        if (name === "run beside") hear({ at: beside!, run: JSON.parse(data) });
       }
       throw new Error("the stream ended");
     } catch (error) {

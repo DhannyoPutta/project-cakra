@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { browsers, type Browser } from "./browser.ts";
+import { browsers, nap, type Browser } from "./browser.ts";
 import { click, still, tab, text, until } from "./hands.ts";
 import { HOSTILE, serveProject } from "./project.ts";
 
@@ -117,6 +117,111 @@ for (const { name, start } of browsers) {
       await until(browser, `document.querySelector(".board").textContent.includes("No project is open")`);
       await click(browser, `[aria-label="Open another project"]`);
       await until(browser, `document.querySelectorAll(".menu button").length === 2`);
+    } finally {
+      served.close();
+    }
+  });
+
+  test(`${name}: two projects stand next to each other, and both go on`, async () => {
+    const served = await serveProject("SMALL");
+    if (!served.openAlso) return;
+    try {
+      await open(served.address);
+      await served.openAlso("other", project("Other", "SELECT 'mine' AS n"));
+      await until(browser, `${on} === "Other" && ${shown(`[data-card="first"]`)}`);
+      const at = await browser.js<{ x: number; y: number }>(
+        `(({ x, y }) => ({ x: x + 30, y: y + 16 }))(document.querySelector('${tabOf("2")}').getBoundingClientRect())`,
+      );
+      await browser.js(`(window.canvas = ${shown(".canvas")}, 1)`);
+      await browser.mouse("move", at.x, at.y);
+      await browser.mouse("down", at.x, at.y);
+      await browser.mouse("move", 900, 300);
+      await browser.mouse("move", 1200, 500);
+      await until(browser, `document.querySelector(".target")?.textContent === "On the right"`);
+      await browser.mouse("up", 1200, 500);
+      const both = `[...document.querySelectorAll(".project:not([hidden])")]`;
+      await until(browser, `${both}.length === 2 && ${both}.every((one) => one.querySelector("[data-card]"))`);
+      assert.deepEqual(
+        await browser.js(`[...document.querySelectorAll(".project-tab[data-on] .project-name")].map((tab) => tab.textContent)`),
+        ["<b>small</b>", "Other"],
+      );
+      // It is still the same one, only somewhere else.
+      assert.equal(await browser.js(`window.canvas === document.querySelector("#project-2 .canvas")`), true);
+      assert(await browser.js(`document.querySelector("#project-2").getBoundingClientRect().left > 700`));
+      assert.equal(await browser.js(`Math.max(document.documentElement.scrollHeight - innerHeight, document.documentElement.scrollWidth - innerWidth)`), 0);
+
+      // Each hears its own news. Until then, the cards look for their places in half the width.
+      await nap(300);
+      await click(browser, `#project-1 [data-card="numbered"]`);
+      await click(browser, `#project-1 ${tab("Code")}`);
+      await until(browser, `document.querySelector("#project-1 .cm-content")`);
+      served.change!("numbered.sql", (text) => `${text}-- changed here\n`);
+      await until(browser, `document.querySelector("#project-1 .cm-content")?.textContent.includes("changed here")`);
+      await until(browser, `document.querySelector('#project-2 [data-card="second"]').textContent.includes("✓")`);
+      // The arrangement is the same in both, so one key hides both.
+      const hidden = `document.querySelectorAll(".room[data-hidden]").length`;
+      await click(browser, `#project-2 [data-card="first"]`);
+      for (const at of [1, 2]) {
+        await browser.js(`(document.querySelector('#project-${at} [data-tab="Code"]').focus(), 1)`);
+        await browser.key("p");
+        await until(browser, `${hidden} === 2`);
+        assert.equal(await browser.js(`document.activeElement.closest(".project")?.id + " " + document.activeElement.ariaLabel`), `project-${at} Show (P)`);
+        await browser.key("p");
+        await until(browser, `${hidden} === 0`);
+      }
+
+      // A new load of the page has both again.
+      await open(served.address);
+      await until(browser, `${both}.length === 2 && ${both}.every((one) => one.querySelector("[data-card]"))`);
+      // Without a mouse, the menu of the tab brings it back.
+      await browser.js(`(document.querySelector('${tabOf("2")}').focus(), document.activeElement.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })), 1)`);
+      await until(browser, `document.activeElement.matches(".popup")`);
+      assert.equal(await text(browser, ".popup button"), "Show on the left");
+      await browser.js(`(document.querySelector(".popup button").focus(), 1)`);
+      await browser.key("Enter");
+      await until(browser, `${both}.length === 1 && ${on} === "Other"`);
+      assert.equal(await browser.js("document.activeElement.id"), "tab-2");
+    } finally {
+      served.close();
+    }
+  });
+
+  test(`${name}: the last project of a side says that it still runs, and its menu goes with it`, async () => {
+    const served = await serveProject("ASKING");
+    if (!served.openAlso) return;
+    try {
+      await open(served.address);
+      await served.openAlso("other", {
+        "cakrawala.toml": `[project]\nname = "Other"\nformat = 1\n\n[nodes.first]\nrun = ["bash", "first.sh"]\ngives = "txt"\n`,
+        "first.sh": "sleep 30\n",
+      });
+      await until(browser, `${on} === "Other" && ${shown(`[data-card="first"]`)}`);
+      const menu = `(document.querySelector('${tabOf("2")}').dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })), 1)`;
+      await browser.js(menu);
+      await until(browser, `document.querySelector(".popup")`);
+      await browser.js(`(document.querySelectorAll(".popup button")[1].click(), 1)`);
+      await until(browser, `document.querySelectorAll(".tabrow").length === 2`);
+      // The question of the other one is no reason that P does nothing here.
+      await click(browser, "#project-1 .top .go");
+      await until(browser, `document.querySelector("#project-1 .ask .body")`);
+      await browser.js(`(document.querySelector('#project-2 [data-tab="Why"]').focus(), 1)`);
+      await browser.key("p");
+      await until(browser, `document.querySelector("#project-2 .room[data-hidden]")`);
+      assert(await browser.js(`document.querySelector("#project-1 .ask .body") !== null`));
+      await browser.key("p");
+      await until(browser, `!document.querySelector("#project-2 .room[data-hidden]")`);
+
+      await click(browser, "#project-2 .top .go");
+      await until(browser, `document.querySelector("#project-2 .ask .wants")`);
+      await until(browser, `document.querySelector("#project-2 .ask .go:not([disabled])")`);
+      await click(browser, "#project-2 .ask .go");
+      await until(browser, `document.querySelector('${tabOf("2")}').textContent.includes("running")`);
+      await browser.js(menu);
+      await until(browser, `document.querySelector(".popup")`);
+      await browser.js(`(document.querySelector('[aria-label="Close Other"]').click(), 1)`);
+      await until(browser, `document.querySelectorAll(".tabrow").length === 1`);
+      await until(browser, `[...document.querySelectorAll(".toast")].some((one) => one.textContent.startsWith("Other is still running"))`);
+      assert.equal(await browser.js(`document.querySelector(".popup")`), null);
     } finally {
       served.close();
     }

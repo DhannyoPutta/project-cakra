@@ -1,4 +1,4 @@
-// What has to be answered before something runs, in place of the chosen card. No button has
+// What has to be answered before something runs, in place of the largest area. No button has
 // the focus at first, so that nobody says yes by pressing Enter once too often.
 
 import { Fragment, useEffect, useRef, useState, type Pressed, type ReactNode } from "./react.ts";
@@ -19,8 +19,8 @@ export function Question({ open, runs }: { open: Open; runs: Runs }) {
     return () => {
       // Back to where one was, unless one went somewhere else.
       if (!isOnNothing() || project.hidden) return;
-      // A hidden panel has only its row.
-      const panel = project.querySelector(".step .body") ?? project.querySelector(".dock .hide");
+      // Hidden areas have only a row.
+      const panel = project.querySelector(".step .body") ?? project.querySelector(".area .hide");
       const next = before?.isConnected ? before : panel;
       if (next instanceof HTMLElement) next.focus();
     };

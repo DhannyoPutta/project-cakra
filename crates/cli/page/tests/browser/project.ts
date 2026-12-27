@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import process from "node:process";
+import { usual } from "../../src/panel/areas.ts";
 import { nap } from "./browser.ts";
 
 /** What must be shown as it is. As HTML, it would set `window.isHtml` and be an element. */
@@ -293,9 +294,10 @@ export async function writeCode(address: string, step: string, text: string): Pr
   await ask(path, { text, before: (await ask(path)).version });
 }
 
-/** The panel as it is at first. It is kept for the user, so a test before can have moved it. */
+/** The areas as they are at first. They are kept for the user, so a test before can have moved
+ * them. */
 export const putBack = (address: string) =>
-  asker(address)("/api/panel", { side: "bottom", is_hidden: false, height: 280, width: 420 });
+  asker(address)("/api/areas", { is_hidden: false, areas: usual() });
 
 async function untilState(address: string, isSo: (state: any) => boolean): Promise<void> {
   const ask = asker(address);

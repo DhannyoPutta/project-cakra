@@ -219,6 +219,38 @@ fn beside(demo: &Demo) -> std::path::PathBuf {
     folder
 }
 
+/// A browser has room for few streams, so two that show at once share one.
+#[test]
+fn two_of_them_can_be_heard_together() {
+    let demo = small();
+    let board = Board::start_with_terminal(&demo);
+    beside(&demo);
+    open(&board, 1);
+    open(&board, 2);
+    enter(&board, 2, "echo \"ear$(echo lier)\"");
+    let (_, last) = until(&board, &of(2), "earlier");
+    let (shell, from) = (&last["shell"], &last["from"]);
+    let both = format!("{}?beside=2&beside_shell={shell}&beside_from={from}", of(1));
+    let (sender, heard) = std::sync::mpsc::channel();
+    let events = board.events(&both);
+    std::thread::spawn(move || events.into_iter().try_for_each(|event| sender.send(event)));
+    enter(&board, 1, "echo \"fi$(echo rst)\"");
+    enter(&board, 2, "echo \"sec$(echo ond)\"");
+    let mut said = [String::new(), String::new()];
+    while !said[0].contains("first") || !said[1].contains("second") {
+        let (name, news) = heard.recv_timeout(LONG / 2).expect("both of them");
+        let which = usize::from(name == "said beside");
+        said[which] += news["text"].as_str().expect("a text");
+    }
+    assert!(!said[0].contains("second") && !said[1].contains("first"));
+    assert!(!said[1].contains("earlier"), "{}", said[1]);
+
+    // The second one closes, and the first one goes on.
+    board.post("/api/close", &json!({ "at": 2 }));
+    enter(&board, 1, "echo \"la$(echo ter)\"");
+    until(&board, &format!("{}?beside=2", of(1)), "later");
+}
+
 #[test]
 fn each_project_has_its_own_and_a_closed_tab_keeps_it() {
     let demo = small();

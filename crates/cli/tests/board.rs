@@ -1230,26 +1230,30 @@ fn the_switch_is_remembered_outside_of_the_project() {
 }
 
 #[test]
-fn the_panel_is_remembered_for_the_user_and_not_in_the_project() {
+fn the_areas_are_remembered_for_the_user_and_not_in_the_project() {
     let demo = small();
     let board = Board::start(&demo, false);
-    let panel = json!({ "side": "right", "is_hidden": true, "height": 200, "width": 500 });
-    assert_eq!(board.tabs()["panel"]["side"], "bottom");
-    assert_eq!(board.post("/api/panel", &panel).status, 200);
+    let cards = json!({ "is": "cards" });
+    let code = json!({ "is": "tabs", "tabs": ["Code", "Setup"] });
+    let split =
+        |parts: Value| json!({ "is": "split", "way": "row", "parts": parts, "sizes": [2.5, 1.0] });
+    let arrangement = json!({ "is_hidden": true, "areas": split(json!([cards, code])) });
+    assert_eq!(board.tabs()["arrangement"]["is_hidden"], false);
+    assert_eq!(board.post("/api/areas", &arrangement).status, 200);
     for (field, value) in [
-        ("side", json!("left")),
-        ("height", json!(-1)),
-        ("height", json!(1.5)),
+        ("is_hidden", json!("no")),
+        ("areas", split(json!([cards, cards]))),
+        ("areas", split(json!([code, code]))),
         ("path", json!("../x")),
     ] {
-        let mut wrong = panel.clone();
+        let mut wrong = arrangement.clone();
         wrong[field] = value;
-        assert_eq!(board.post("/api/panel", &wrong).status, 422, "{wrong}");
+        assert_eq!(board.post("/api/areas", &wrong).status, 422, "{wrong}");
     }
-    assert_eq!(board.tabs()["panel"], panel);
+    assert_eq!(board.tabs()["arrangement"], arrangement);
     drop(board);
     let board = Board::start_as_it_is(&demo, false);
-    assert_eq!(board.tabs()["panel"], panel);
+    assert_eq!(board.tabs()["arrangement"], arrangement);
     assert!(demo.home.path().join("board.json").exists());
     assert!(!demo.folder.path().join("board.json").exists());
 }
@@ -1386,6 +1390,28 @@ fn projects_of_different_tabs_do_not_mix() {
     assert_eq!(heard.next().expect("news").0, "tabs");
     let (name, state) = heard.next().expect("news");
     assert_eq!((&name[..], &state["name"]), ("state", &json!("other")));
+
+    // Two that stand next to each other come in one stream, each under its own name.
+    let mut heard = board
+        .events("/api/changes?at=2&beside=1")
+        .filter(|(name, _)| name != "tabs");
+    let both = [heard.next().expect("news"), heard.next().expect("news")];
+    let both = both.map(|(name, state)| (name, state["name"].clone()));
+    assert_eq!(
+        both,
+        [
+            ("state".to_owned(), json!("other")),
+            ("state beside".to_owned(), json!("demo")),
+        ]
+    );
+    demo.write("a.sql", "SELECT 5 AS n");
+    assert!(heard.any(|(name, _)| name == "state beside"));
+    // The same one twice is only one, and one that is gone has no news.
+    for beside in [2, 9] {
+        let path = format!("/api/changes?at=2&beside={beside}");
+        let mut heard = board.events(&path).filter(|(name, _)| name != "tabs");
+        assert_eq!(heard.next().expect("news").0, "state", "{path}");
+    }
 
     for at in ["0", "3", "-1", "x", "1%2F..%2F2"] {
         let reply = board.get(&format!("/api/at/{at}/state"));

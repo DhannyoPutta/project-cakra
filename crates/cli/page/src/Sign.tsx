@@ -1,6 +1,7 @@
 // A small button with only a sign on it. Its words show under the pointer.
 
 import "./sign.css";
+import type { ClickedButton } from "./react.ts";
 
 type Props = {
   className?: string;
@@ -8,7 +9,7 @@ type Props = {
   shape: string;
   /** For one that opens something: whether that is open. */
   isOpen?: boolean;
-  onClick: () => void;
+  onClick: (event: ClickedButton) => void;
 };
 
 export function Sign({ className = "", words, shape, isOpen, onClick }: Props) {

@@ -113,10 +113,12 @@
 }
 
 .body .go {
+  max-width: 100%;
   margin-top: 12px;
+  white-space: normal;
 }
 
-/* One row for everything, and it is what one takes to move the panel. */
+/* One row for everything, and it is what one takes to move all of its tabs. */
 .step header {
   display: flex;
   flex: none;
@@ -146,6 +148,13 @@
   white-space: nowrap;
 }
 
+/* Each area says it, so it is quiet. */
+.step .who {
+  color: var(--colours-soft);
+  font-size: var(--fonts-point);
+  font-weight: var(--fonts-plain);
+}
+
 .end {
   display: flex;
   gap: 10px;
@@ -161,6 +170,13 @@
 /* The card says it too. */
 @container (width < 620px) {
   .about {
+    display: none;
+  }
+}
+
+/* The card that is chosen says it too, and the tabs stay in one row. */
+@container (width < 340px) {
+  .step .who {
     display: none;
   }
 }
@@ -189,12 +205,12 @@
 }
 
 /* It is about the whole project. */
-.tabs .apart {
+.tabs .apart:not(:first-child) {
   position: relative;
   margin-left: 17px;
 }
 
-.tabs .apart::before {
+.tabs .apart:not(:first-child)::before {
   content: "";
   position: absolute;
   top: 11px;

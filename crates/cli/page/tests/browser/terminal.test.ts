@@ -1,4 +1,4 @@
-// The terminal in the panel, with a real shell.
+// The terminal in its tab, with a real shell.
 
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
@@ -55,7 +55,49 @@ for (const { name, start } of browsers) {
     }
   });
 
-  test(`${name}: a shell runs in the panel and stays while other things show`, async () => {
+  test(`${name}: the terminals of two projects show at once, and need one line to the server`, async () => {
+    const served = await serveProject("SMALL", false, true);
+    if (!served.openAlso) return;
+    try {
+      await open(browser, served);
+      await browser.js(`(window.lines = new Set(), window.ask = window.fetch, window.fetch = (path, options) => {
+        const isLine = /[/]terminal[?]/.test(path) && options?.method !== "POST";
+        if (isLine) {
+          window.lines.add(path);
+          options.signal.addEventListener("abort", () => window.lines.delete(path));
+        }
+        return window.ask(path, options);
+      }, 1)`);
+      await openTerminal(browser);
+      await served.openAlso("other", { "cakrawala.toml": `[project]\nname = "Other"\nformat = 1\n\n[nodes.first]\ncode = "a.sql"\n`, "a.sql": "select 1 as n" });
+      await until(browser, shown(`[data-card="first"]`));
+      await browser.js(`(document.querySelector("#tab-2").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })), 1)`);
+      await until(browser, `document.querySelector(".popup")`);
+      await browser.js(`(document.querySelectorAll(".popup button")[1].click(), 1)`);
+      await until(browser, `document.querySelectorAll(".tabrow").length === 2`);
+      const there = (at: number, words: string) =>
+        `[...(document.querySelector("#project-${at} .xterm-rows")?.children ?? [])].some((row) => row.textContent.replaceAll("\\u00a0", " ").trimEnd().endsWith(${JSON.stringify(words)}))`;
+      for (const at of [2, 1]) {
+        await click(browser, `#project-${at} ${tab("Terminal")}`);
+        await until(browser, `document.activeElement.closest("#project-${at} .xterm")`);
+        // What is typed before the shell is there goes nowhere.
+        await until(browser, `document.querySelector("#project-${at} .xterm-rows").textContent.trim() !== ""`);
+        await enter(browser, `echo "in$(echo side) ${at}"`);
+        await until(browser, there(at, `inside ${at}`));
+      }
+      // The first one still says what comes, although the other one was used last.
+      await click(browser, `#project-2 ${tab("Terminal")}`);
+      await enter(browser, `(sleep 1; echo "la$(echo ter)") &`);
+      await click(browser, `#project-1 ${tab("Terminal")}`);
+      await until(browser, there(2, "later"));
+      assert.equal(await browser.js("window.lines.size"), 1);
+      assert.equal(await browser.js(there(1, "later")), false);
+    } finally {
+      served.close();
+    }
+  });
+
+  test(`${name}: a shell runs in its tab and stays while other things show`, async () => {
     const served = await serveProject("SMALL", false, true);
     try {
       await open(browser, served);
@@ -99,7 +141,7 @@ for (const { name, start } of browsers) {
       await browser.key("ArrowRight");
       await until(browser, shown(".xterm"));
       assert.equal(await browser.js(`document.activeElement === ${shown(tab("Terminal"))}`), true);
-      // P is a letter there, and does not hide the panel.
+      // P is a letter there, and hides nothing.
       await click(browser, ".screen");
       await until(browser, `document.activeElement.matches(".xterm-helper-textarea")`);
       await browser.key("p");
@@ -143,7 +185,7 @@ for (const { name, start } of browsers) {
       const typed = await browser.js<string>(`${lines}.find((line) => line.includes('echo "cl'))`);
       assert(/[$#%>] echo "cl/.test(typed), typed);
 
-      // Asked while the panel shows something else.
+      // Asked while its area shows something else.
       write("later.sh", `sleep 1; printf '\\033[6n'; echo while\n`);
       await enter(browser, "bash later.sh");
       await click(browser, tab("Code"));
@@ -228,7 +270,7 @@ for (const { name, start } of browsers) {
       const title = `${shown(".step h2")}.textContent`;
       const before = await browser.js<string>(title);
       await until(browser, isInside);
-      // The panel shows the step that fails.
+      // The board shows the step that fails.
       served.change!("total.sql", () => "SELECT error('no') AS n FROM numbered");
       served.runInTerminal!();
       await until(browser, `${title} === "total" && ${shown(".xterm")}`);
@@ -244,7 +286,7 @@ for (const { name, start } of browsers) {
     }
   });
 
-  test(`${name}: programs know the size, also after the panel changed`, async () => {
+  test(`${name}: programs know the size, also after its area changed`, async () => {
     if (IS_ELSEWHERE) return;
     const served = await serveProject("SMALL", false, true);
     try {

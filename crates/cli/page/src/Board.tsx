@@ -1,5 +1,5 @@
-// The whole page: the tabs on top, and for each project its grade, its cards and the chosen
-// card.
+// The whole page: the tabs on top, and for each project its grade, its cards and what there is
+// about the chosen card. Two projects can stand next to each other.
 
 import "./board.css";
 import { Here, useServer } from "./at.ts";
@@ -10,8 +10,9 @@ import { Canvas, type Editing } from "./canvas/Canvas.tsx";
 import type { Point } from "./canvas/grid.ts";
 import { NewData, NewStep, When } from "./canvas/NewCard.tsx";
 import { useEffect, useMemo, useRef, useState } from "./react.ts";
-import { Dock, useDock, type Docked } from "./panel/Dock.tsx";
-import { Panel, type OfStep, type Open } from "./panel/Panel.tsx";
+import { nextStep, orderOf, picking, withoutTerminal, type OfStep, type Seen, type Tab } from "./panel/areas.ts";
+import { Areas, useArrangement, type Arranging } from "./panel/Areas.tsx";
+import { Panel, shownIn, type Open } from "./panel/Panel.tsx";
 import { isChoice } from "./panel/setup.ts";
 import { usePlaces } from "./places.ts";
 import { Question } from "./Question.tsx";
@@ -20,48 +21,57 @@ import { useRuns, type Runs } from "./runs.ts";
 import { follow, serverAt } from "./server.ts";
 import { cardOf, firstOf, leftOf, runWords, wiresOf, withElsewhere, withRun, type State, type Step } from "./state.ts";
 import { Summary } from "./Summary.tsx";
-import { tabOf, type Row } from "./tabs/row.ts";
+import { endsOf, type Row } from "./tabs/row.ts";
+import { put, read, settled, showing, type Sides } from "./tabs/sides.ts";
 import { bodyId, tabId, TabRow } from "./tabs/TabRow.tsx";
+import { useMoving } from "./tabs/moving.tsx";
 import { useTerminal } from "./terminal/Terminal.tsx";
 import { Toast, useToast } from "./Toast.tsx";
 
 /** Where a new load of the page begins. Only this window of the browser knows it. */
-const LAST = "at";
+const LAST = "sides";
 
-type Shown = { row: Row | null; at: number | null };
+type Shown = { row: Row | null; sides: Sides };
 
 export function Board() {
-  const [{ row, at }, setShown] = useState<Shown>(() => ({
+  const [{ row, sides }, setShown] = useState<Shown>(() => ({
     row: null,
-    at: Number(sessionStorage.getItem(LAST)) || null,
+    sides: read(sessionStorage.getItem(LAST)),
   }));
   const [states, setStates] = useState<ReadonlyMap<number, State>>(new Map());
   const [lost, setLost] = useState<string | null>(null);
+  // As a text, because only another project is a reason to listen anew.
+  const shown = sides.all.map(({ on }) => on).join(" ");
   useEffect(() => {
     const stop = new AbortController();
-    const change = (how: (state: State | undefined) => State | undefined) =>
+    const change = (at: number, how: (state: State | undefined) => State | undefined) =>
       setStates((states) => {
-        const next = how(states.get(at!));
-        return next ? new Map(states).set(at!, next) : states;
+        const next = how(states.get(at));
+        return next ? new Map(states).set(at, next) : states;
       });
-    void follow(at, (news) => {
+    void follow(shown === "" ? [] : shown.split(" ").map(Number), (news) => {
       if ("lost" in news) return setLost(news.lost);
       setLost(null);
       if ("row" in news) {
         const { row } = news;
-        setShown((shown) => ({ row, at: tabOf(shown.row, row, shown.at) }));
+        setShown((shown) => ({ row, sides: settled(shown.sides, shown.row, row) }));
         // One that opens again starts anew.
         const isOpen = ([at]: [number, State]) => row.tabs.some((tab) => tab.at === at);
         setStates((states) => ([...states].every(isOpen) ? states : new Map([...states].filter(isOpen))));
-      } else if ("state" in news) change(() => news.state);
-      else change((state) => state && withRun(state, news.run));
+      } else if ("state" in news) change(news.at, () => news.state);
+      else change(news.at, (state) => state && withRun(state, news.run));
     }, stop.signal);
     return () => stop.abort();
-  }, [at]);
+  }, [shown]);
   useEffect(() => {
-    if (at !== null) sessionStorage.setItem(LAST, String(at));
-  }, [at]);
+    if (row) sessionStorage.setItem(LAST, JSON.stringify(sides));
+  }, [row, sides]);
 
+  const change = (how: (sides: Sides) => Sides) =>
+    setShown((shown) => {
+      const sides = how(shown.sides);
+      return sides === shown.sides ? shown : { ...shown, sides };
+    });
   return (
     <main className="board">
       {lost && (
@@ -70,48 +80,79 @@ export function Board() {
         </p>
       )}
       {row && (
-        <Tabs row={row} at={at} states={states} onChoose={(at) => setShown(({ row }) => ({ row, at }))} />
+        <Projects row={row} sides={sides} states={states} change={change} />
       )}
       {!row && !lost && <p className="soft">Looking at the project…</p>}
     </main>
   );
 }
 
-type TabsProps = {
+type ProjectsProps = {
   row: Row;
-  at: number | null;
+  sides: Sides;
   states: ReadonlyMap<number, State>;
-  onChoose: (at: number) => void;
+  change: (how: (sides: Sides) => Sides) => void;
 };
 
-function Tabs({ row, at, states, onChoose }: TabsProps) {
-  const dock = useDock(row.panel);
+function Projects({ row, sides, states, change }: ProjectsProps) {
+  const arranging = useArrangement(row.arrangement);
+  const place = useRef<HTMLDivElement>(null);
+  const moving = useMoving(place, sides, (at, to) => change((sides) => put(sides, at, to, row)));
+  const [said, say] = useToast();
+  // Without any project, the + is still there.
+  const all = sides.all.length > 0 ? sides.all : [{ tabs: [], on: 0 }];
+  const ends = endsOf(row.tabs);
+  const use = (index: number) =>
+    change((sides) => (sides.active === index || !sides.all[index] ? sides : { ...sides, active: index }));
   return (
-    <>
-      <TabRow tabs={row.tabs} at={at} onChoose={onChoose} />
-      {row.tabs.map((tab, index) => (
-        <div
-          key={tab.at}
-          className="project"
-          role="tabpanel"
-          id={bodyId(tab.at)}
-          aria-labelledby={tabId(tab.at)}
-          hidden={tab.at !== at}
-          data-first={index === 0 || undefined}
-        >
-          {states.has(tab.at)
-            ? <Project at={tab.at} state={states.get(tab.at)!} dock={dock} hasTerminal={row.has_terminal} />
-            : <p className="panel soft">Looking at the project…</p>}
-        </div>
+    <div ref={place} className="sides" data-two={all.length > 1 || undefined}>
+      {all.map(({ tabs, on }, index) => (
+        <TabRow
+          key={`row ${index}`}
+          tabs={row.tabs.filter(({ at }) => tabs.includes(at))}
+          ends={ends}
+          at={on}
+          column={index + 1}
+          onChoose={(at) => change((sides) => showing(sides, at))}
+          onUse={() => use(index)}
+          onSay={say}
+          moving={moving}
+        />
       ))}
+      {/* All of them next to each other, so that none begins anew on the other side. */}
+      {row.tabs.map((tab) => {
+        const index = all.findIndex(({ tabs }) => tabs.includes(tab.at));
+        const side = all[index];
+        if (!side) return null;
+        return (
+          <div
+            key={tab.at}
+            className="project"
+            role="tabpanel"
+            id={bodyId(tab.at)}
+            aria-labelledby={tabId(tab.at)}
+            hidden={side.on !== tab.at}
+            data-first={side.tabs[0] === tab.at || undefined}
+            style={{ gridColumn: index + 1 }}
+            onPointerDownCapture={() => use(index)}
+            onFocusCapture={() => use(index)}
+          >
+            {states.has(tab.at)
+              ? <Project at={tab.at} state={states.get(tab.at)!} arranging={arranging} hasTerminal={row.has_terminal} />
+              : <p className="panel soft">Looking at the project…</p>}
+          </div>
+        );
+      })}
       {row.tabs.length === 0 && (
         <p className="panel soft">No project is open. Press + to open one.</p>
       )}
-    </>
+      {moving.shown}
+      <Toast said={said} />
+    </div>
   );
 }
 
-type ProjectProps = { at: number; state: State; dock: Docked; hasTerminal: boolean };
+type ProjectProps = { at: number; state: State; arranging: Arranging; hasTerminal: boolean };
 
 function Project({ at, ...rest }: ProjectProps) {
   const server = useMemo(() => serverAt(at), [at]);
@@ -122,7 +163,7 @@ function Project({ at, ...rest }: ProjectProps) {
   );
 }
 
-function Whole({ state, dock, hasTerminal }: Omit<ProjectProps, "at">) {
+function Whole({ state, arranging, hasTerminal }: Omit<ProjectProps, "at">) {
   const edits = useEdits(useServer());
   // Whoever saves half a sentence in an editor should not lose the board for that moment.
   const good = useRef<State | null>(null);
@@ -145,7 +186,7 @@ function Whole({ state, dock, hasTerminal }: Omit<ProjectProps, "at">) {
           edits={edits}
           looks={state.looks}
           isOld={state.steps === null}
-          dock={dock}
+          arranging={arranging}
           hasTerminal={hasTerminal}
         />
       )}
@@ -178,7 +219,7 @@ type FlowProps = {
   looks: number;
   /** Whether the project has mistakes since then. */
   isOld: boolean;
-  dock: Docked;
+  arranging: Arranging;
   hasTerminal: boolean;
 };
 
@@ -188,7 +229,7 @@ type Menu =
   | { is: "data" }
   | { is: "when"; from: { step: string; result: string }; to: string; at: Point };
 
-function Flow({ state, steps, runs, edits, looks, isOld, dock, hasTerminal }: FlowProps) {
+function Flow({ state, steps, runs, edits, looks, isOld, arranging, hasTerminal }: FlowProps) {
   const byName = useMemo(() => new Map(steps.map((step) => [step.name, step])), [steps]);
   const pictures = usePictures(steps);
   const same = useSame();
@@ -214,8 +255,17 @@ function Flow({ state, steps, runs, edits, looks, isOld, dock, hasTerminal }: Fl
   const runThis = words === null
     ? null
     : { words, isOff: runs.isSending, start: () => runs.start({ step: step!.name }) };
-  // Here and not in the panel, which is a new one for each card.
+  // Here and not in its area, which can become another one.
   const terminal = useTerminal(hasTerminal);
+  const name = step?.name ?? null;
+  const [seen, setSeen] = useState<Seen & { of: string | null }>({ of: name, picked: [], before: [] });
+  if (seen.of !== name) {
+    setSeen({ of: name, ...nextStep(seen, isThere ? next.tab : null) });
+  }
+  const pick = (tab: Tab, tabs: Tab[]) => {
+    terminal.takesFocus.current = tab === "Terminal";
+    setSeen((seen) => ({ ...seen, ...picking(seen, tab, tabs) }));
+  };
   const send = async (change: Change, at?: { from: string; at: Point } | null) => {
     const before = state;
     const why = await changes.send(change, at && placing.beside(at.from, at.at));
@@ -225,14 +275,15 @@ function Flow({ state, steps, runs, edits, looks, isOld, dock, hasTerminal }: Fl
     }
     return why;
   };
-  // The panel is not drawn again just because this is a new one.
+  // What an area shows is not drawn again just because this is a new one.
   const sender = useRef(send);
   sender.current = send;
   const sendFromPanel = useMemo<Send>(() => (change) => sender.current(change), []);
   const show = useRef<Open>(() => {});
-  show.current = (name, tab) => {
-    terminal.setOpen(false);
-    setNext({ name, tab });
+  show.current = (other, tab) => {
+    if (other === name) return pick(tab, [tab]);
+    terminal.takesFocus.current = false;
+    setNext({ name: other, tab });
   };
   const open = useMemo<Open>(() => (name, tab) => show.current(name, tab), []);
   const tell = async (change: Change) => say(await send(change));
@@ -240,7 +291,7 @@ function Flow({ state, steps, runs, edits, looks, isOld, dock, hasTerminal }: Fl
   const add = (tab: OfStep, at?: { from: string; at: Point } | null) => async (change: Change & { name: string }) => {
     const why = await send(change, at);
     if (why !== null) return why;
-    terminal.setOpen(false);
+    terminal.takesFocus.current = false;
     setNext({ name: change.name, tab });
     setMenu(null);
     return null;
@@ -290,7 +341,8 @@ function Flow({ state, steps, runs, edits, looks, isOld, dock, hasTerminal }: Fl
     },
     onCloseMenu: () => setMenu(null),
   };
-  const seen = step && { ...step, times: state.looks, timesOfCode: looks };
+  const order = orderOf(seen, step?.standing.is === "failed");
+  const shown = step && { ...step, times: state.looks, timesOfCode: looks };
   return (
     <>
       {placing.trouble && (
@@ -298,9 +350,11 @@ function Flow({ state, steps, runs, edits, looks, isOld, dock, hasTerminal }: Fl
           The places of the cards could not be saved: {placing.trouble}
         </p>
       )}
-      <Dock
-        dock={dock}
-        isAsking={runs.open !== null}
+      <Areas
+        arranging={arranging}
+        openOf={(tabs) => (step ? shownIn(step, tabs, order).tab : tabs[0]!)}
+        onMoved={(tab) => pick(tab, [tab])}
+        question={runs.open && <Question open={runs.open} runs={runs} />}
         cards={
           <div className="middle" data-old={isOld || undefined}>
             <Canvas
@@ -316,7 +370,8 @@ function Flow({ state, steps, runs, edits, looks, isOld, dock, hasTerminal }: Fl
               onChoose={(name) => {
                 // Going somewhere else is no answer, so nothing runs.
                 if (runs.open) runs.close();
-                terminal.setOpen(false);
+                terminal.takesFocus.current = false;
+                setSeen((seen) => ({ ...seen, ...withoutTerminal(seen) }));
                 setNext(null);
                 choose(name);
               }}
@@ -324,24 +379,20 @@ function Flow({ state, steps, runs, edits, looks, isOld, dock, hasTerminal }: Fl
             />
           </div>
         }
-        panel={(bar) =>
-          runs.open ? (
-            <Question open={runs.open} runs={runs} />
-          ) : (
-            seen && (
-              <Panel
-                key={seen.name}
-                step={seen}
-                state={state}
-                runThis={runThis}
-                bar={bar}
-                terminal={terminal}
-                edits={edits}
-                changes={{ send: sendFromPanel, is: changes.is }}
-                first={isThere ? next.tab : null}
-                open={open}
-              />
-            )
+        area={(bar) =>
+          shown && (
+            <Panel
+              step={shown}
+              state={state}
+              runThis={runThis}
+              bar={bar}
+              order={order}
+              pick={pick}
+              terminal={terminal}
+              edits={edits}
+              changes={{ send: sendFromPanel, is: changes.is }}
+              open={open}
+            />
           )
         }
       />

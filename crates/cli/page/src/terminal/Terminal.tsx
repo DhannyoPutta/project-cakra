@@ -24,15 +24,10 @@ export type Terminal = ReturnType<typeof useTerminal>;
 
 /** One for each project. */
 export function useTerminal(isOn: boolean) {
-  const [isOpen, turn] = useState(false);
   const kept = useRef<Kept | null>(null);
-  // Only when someone opened it, or was in it. The panel is a new one for each step, and what
-  // is typed for the board must not end up here.
+  // Only when someone opened it, or was in it. What is typed for the board must not end up
+  // here.
   const takesFocus = useRef(false);
-  const setOpen = (isOpen: boolean) => {
-    takesFocus.current = isOpen;
-    turn(isOpen);
-  };
   useEffect(
     () => () => {
       kept.current?.screen.end();
@@ -40,7 +35,7 @@ export function useTerminal(isOn: boolean) {
     },
     [],
   );
-  return { isOn, isOpen, setOpen, kept, takesFocus };
+  return { isOn, kept, takesFocus };
 }
 
 export function TerminalBody({ terminal, onLeave }: { terminal: Terminal; onLeave: () => void }) {
@@ -63,12 +58,15 @@ function Shell({ terminal, onLeave }: { terminal: Terminal; onLeave: () => void 
   useEffect(() => {
     const kept = (terminal.kept.current ??= make());
     kept.leave = () => leave.current();
-    // Whoever goes through the tabs with the arrow keys is not taken away from them.
-    if (document.activeElement?.matches(":focus-visible")) terminal.takesFocus.current = false;
-    const end = connect(kept, place.current!, server, setProblem, terminal.takesFocus.current);
+    return connect(kept, place.current!, server, setProblem);
+  }, [terminal.kept, server]);
+  // It can also be asked for when it is there already.
+  useEffect(() => {
+    if (!terminal.takesFocus.current) return;
     terminal.takesFocus.current = false;
-    return end;
-  }, [terminal.kept, terminal.takesFocus, server]);
+    // Whoever goes through the tabs with the arrow keys is not taken away from them.
+    if (!document.activeElement?.matches(":focus-visible")) terminal.kept.current!.screen.focus();
+  });
   useLayoutEffect(() => {
     const here = place.current!;
     // Before it leaves the page, because then the focus is gone.
@@ -107,7 +105,6 @@ function connect(
   place: HTMLElement,
   server: Server,
   setProblem: (problem: string | null) => void,
-  takesFocus: boolean,
 ): () => void {
   const { screen } = kept;
   const fail = (error: Error) => setProblem(error.message);
@@ -139,7 +136,7 @@ function connect(
         if (kept.spot === null) await open(size);
         else tellSize(size);
         setProblem(null);
-        for await (const said of server.hearShell(kept.spot, signal)) {
+        await server.hearShell(kept.spot, async (said) => {
           const { shell, from, text, is_start, is_past, is_over } = said;
           // At once, or it would come twice after a quick change of tabs.
           kept.spot = { shell, from };
@@ -147,7 +144,7 @@ function connect(
           await screen.write(bytesOf(text), is_start, is_past);
           if (is_over && !kept.isOver) screen.say("The shell has ended. Press Enter to start a new one.");
           kept.isOver = is_over;
-        }
+        }, signal);
       } catch (error) {
         if (signal.aborted) return;
         fail(error as Error);
@@ -187,7 +184,6 @@ function connect(
   const observer = new ResizeObserver(look);
   observer.observe(place);
   document.addEventListener("visibilitychange", look);
-  if (takesFocus) screen.focus();
   return () => {
     observer.disconnect();
     document.removeEventListener("visibilitychange", look);

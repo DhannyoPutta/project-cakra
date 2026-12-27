@@ -6,17 +6,29 @@ import { closeTab, fetchKnown, openKnown, type Known } from "../server.ts";
 import { Sign } from "../Sign.tsx";
 import { titleOf } from "../state.ts";
 import { theme } from "../theme.ts";
-import { Toast, useToast } from "../Toast.tsx";
-import { endsOf, markOf, type Tab } from "./row.ts";
+import type { Moving } from "./moving.tsx";
+import { markOf, type Tab } from "./row.ts";
 
-type Props = { tabs: Tab[]; at: number | null; onChoose: (at: number) => void };
+type Props = {
+  tabs: Tab[];
+  /** What tells those with the same title apart, also from the ones in the other row. */
+  ends: ReadonlyMap<number, string>;
+  at: number;
+  /** The first or the second, if two projects show. */
+  column: number;
+  onChoose: (at: number) => void;
+  /** Somebody does something here, so the next project opens here too. */
+  onUse: () => void;
+  /** Not said here, because this row goes away with its last project. */
+  onSay: (said: string | null) => void;
+  moving: Moving;
+};
 
 export const tabId = (at: number) => `tab-${at}`;
 export const bodyId = (at: number) => `project-${at}`;
 
-export function TabRow({ tabs, at, onChoose }: Props) {
+export function TabRow({ tabs, ends, at, column, onChoose, onUse, onSay, moving }: Props) {
   const list = useRef<HTMLDivElement>(null);
-  const [said, say] = useToast();
   useEffect(() => {
     list.current?.querySelector(`[aria-selected="true"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [at]);
@@ -32,13 +44,12 @@ export function TabRow({ tabs, at, onChoose }: Props) {
   };
   const close = (tab: Tab) => {
     closeTab(tab.at).then(
-      () => say(tab.is === "running" ? `${titleOf(tab)} is still running. Press + to open it again.` : null),
-      (error: Error) => say(error.message),
+      () => onSay(tab.is === "running" ? `${titleOf(tab)} is still running. Press + to open it again.` : null),
+      (error: Error) => onSay(error.message),
     );
   };
-  const ends = endsOf(tabs);
   return (
-    <nav className="tabrow" aria-label="Open projects">
+    <nav className="tabrow" aria-label="Open projects" style={{ gridColumn: column }} onFocusCapture={onUse} onPointerDownCapture={onUse}>
       <div ref={list} className="projects" role="tablist" onKeyDown={goOn}>
         {tabs.map((tab) => {
           const mark = markOf(tab);
@@ -53,6 +64,8 @@ export function TabRow({ tabs, at, onChoose }: Props) {
                 aria-controls={bodyId(tab.at)}
                 tabIndex={isOn ? 0 : -1}
                 onClick={() => onChoose(tab.at)}
+                onPointerDown={(event) => moving.take(event, tab)}
+                onContextMenu={(event) => moving.openMenu(event, tab)}
               >
                 <span className="project-name">{titleOf(tab)}</span>
                 {ends.has(tab.at) && <span className="tab-folder code">{ends.get(tab.at)}</span>}
@@ -63,8 +76,7 @@ export function TabRow({ tabs, at, onChoose }: Props) {
           );
         })}
       </div>
-      <Adder onSay={say} />
-      <Toast said={said} />
+      <Adder onSay={onSay} />
     </nav>
   );
 }

@@ -1,0 +1,10 @@
+.popup {
+  top: 0;
+  width: 290px;
+}
+
+.popup .last {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: var(--shapes-line) solid var(--colours-edge);
+}

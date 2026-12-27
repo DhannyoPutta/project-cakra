@@ -1,0 +1,83 @@
+.room {
+  position: relative;
+  flex: 1 1 0;
+  /* While everything in it still has the size from before, the page must not scroll for that. */
+  overflow: clip;
+}
+
+.of-cards,
+.area {
+  position: absolute;
+  display: flex;
+}
+
+.of-cards > *,
+.area > * {
+  flex: 1;
+  min-width: 0;
+}
+
+.edge {
+  position: absolute;
+  z-index: 1;
+  display: grid;
+  user-select: none;
+  place-items: center;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.edge[aria-orientation="vertical"] {
+  cursor: ew-resize;
+}
+
+.edge:focus-visible {
+  outline: none;
+}
+
+.edge i {
+  width: 44px;
+  height: 3px;
+  border-radius: var(--shapes-roundWell);
+  background: var(--colours-tagEdge);
+}
+
+.edge[aria-orientation="vertical"] i {
+  width: 3px;
+  height: 44px;
+}
+
+.edge:is(:hover, :focus-visible, :active) i {
+  background: var(--colours-main);
+}
+
+.edge:focus-visible i {
+  outline: var(--shapes-focus) solid var(--colours-main);
+}
+
+.room[data-held] {
+  user-select: none;
+}
+
+.signs {
+  display: flex;
+  gap: 2px;
+}
+
+.next-to {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  padding: 1px 2px 1px 8px;
+  font-size: var(--fonts-calm);
+}
+
+.next-to span {
+  margin-right: auto;
+}
+
+.next-to .sign {
+  display: grid;
+  width: 30px;
+  padding: 0;
+}

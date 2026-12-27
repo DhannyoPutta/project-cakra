@@ -12,10 +12,10 @@ use cakrawala_engine::branch;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
+use super::areas::Arrangement;
 use super::calls::No;
 use super::follow;
 use super::known;
-use super::panel::Panel;
 use super::session::{Session, conflict, lock};
 use crate::ask;
 use crate::proposal;
@@ -28,7 +28,7 @@ pub struct Tabs {
     open: Mutex<Open>,
     /// Held while one opens, so that the same project never opens twice.
     opening: Mutex<()>,
-    panel: Mutex<Panel>,
+    arrangement: Mutex<Arrangement>,
     /// Whether the user wants terminals on the board.
     has_terminal: bool,
     /// Says that something changed in one of them, but not what.
@@ -59,11 +59,11 @@ struct Tab {
 
 impl Tabs {
     pub fn new(has_terminal: bool) -> Self {
-        let panel = ask::home().map(|home| Panel::read(&home));
+        let arrangement = ask::home().map(|home| Arrangement::read(&home));
         Self {
             open: Mutex::default(),
             opening: Mutex::default(),
-            panel: Mutex::new(panel.unwrap_or_default()),
+            arrangement: Mutex::new(arrangement.unwrap_or_default()),
             has_terminal,
             news: watch::Sender::new(()),
             pages: AtomicUsize::new(0),
@@ -178,7 +178,7 @@ impl Tabs {
         json!({
             "tabs": tabs.collect::<Vec<_>>(),
             "wanted": { "at": open.wanted.0, "times": open.wanted.1 },
-            "panel": *lock(&self.panel),
+            "arrangement": *lock(&self.arrangement),
             "has_terminal": self.has_terminal,
         })
     }
@@ -214,13 +214,13 @@ impl Tabs {
         self.open(&found.ok_or_else(gone)?.folder).map_err(trouble)
     }
 
-    /// Remembers where the user put the panel, for all projects. Only the page that did it
+    /// Remembers how the user arranged the page, for all projects. Only the page that did it
     /// has to know.
-    pub fn put_panel(&self, panel: Panel) -> Result<(), No> {
-        let mut now = lock(&self.panel);
-        let written = ask::home().and_then(|home| panel.write(&home));
+    pub fn put_areas(&self, arrangement: Arrangement) -> Result<(), No> {
+        let mut now = lock(&self.arrangement);
+        let written = ask::home().and_then(|home| arrangement.write(&home));
         written.map_err(|message| conflict("trouble", plain(&message)))?;
-        *now = panel;
+        *now = arrangement;
         Ok(())
     }
 

@@ -1,8 +1,12 @@
 // The only file that knows React. Everything else takes it from here, so that it can be
 // replaced in one place (D34).
 
-import { StrictMode, createElement, type ReactNode } from "react";
+import { StrictMode, createElement, type MouseEvent as OfMouse, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+
+/** Shows the change at once, before the browser draws. */
+export const atOnce = flushSync;
 
 export {
   Fragment, createContext, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState,
@@ -15,6 +19,8 @@ export type {
   PointerEvent as Pointed,
   ReactNode,
 } from "react";
+
+export type ClickedButton = OfMouse<HTMLButtonElement>;
 
 /** Shows something in a place of the page, and keeps it up to date. */
 export function show(what: ReactNode, place: Element): void {

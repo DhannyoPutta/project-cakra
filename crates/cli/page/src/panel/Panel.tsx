@@ -1,24 +1,27 @@
-// The panel next to the cards: the chosen card with its result, code, output and why it would
-// run. Everything from the project is shown as text and never as HTML.
+// One area next to the cards: its tabs, and what the open one says about the chosen card, such
+// as its result, its code or why it would run. Everything from the project is shown as text
+// and never as HTML.
 
 import "./panel.css";
 import type { Changes, Send } from "../change.ts";
 import { Code, Saved, type Edits } from "../code/Code.tsx";
 import { useLoad } from "../load.ts";
-import { memo, useId, useRef, useState, type Pressed, type ReactNode } from "../react.ts";
+import { memo, useId, useRef, type Pressed, type ReactNode } from "../react.ts";
 import { useServer } from "../at.ts";
 import { count, gradeOf, type State, type Step } from "../state.ts";
 import { Tag } from "../Tag.tsx";
 import { TerminalBody, type Terminal } from "../terminal/Terminal.tsx";
-import type { Bar } from "./Dock.tsx";
+import { openIn, type OfStep, type Tab } from "./areas.ts";
+import type { Bar } from "./Areas.tsx";
 import { Results } from "./Results.tsx";
 import { Setup } from "./Setup.tsx";
 
-const TABS = ["Result", "Code", "Setup", "Output", "Why"] as const;
-const OF_DATA = ["Result", "Setup"] as const;
-export type OfStep = (typeof TABS)[number];
-/** The last one belongs to the project and not to the step. */
-type Tab = OfStep | "Terminal";
+/** What a file with data has nothing for, and why. */
+const NOT_OF_DATA: Partial<Record<Tab, string>> = {
+  Code: "a file with data, so it has no code",
+  Output: "a file with data. It does not run, so it prints nothing",
+  Why: "a file with data, so it never has to run",
+};
 
 /** A step, and how often the project was looked at when it was like this. While the project has
  * mistakes, the step is the last good one, and only its code is newer. */
@@ -35,40 +38,48 @@ type Props = {
   state: State;
   runThis: RunThis;
   bar: Bar;
+  /** What was open last comes first. */
+  order: Tab[];
+  /** Opens a tab in the area with these. */
+  pick: (tab: Tab, tabs: Tab[]) => void;
   terminal: Terminal;
   edits: Edits;
   changes: Changes;
-  /** What is open at first. Nothing for what fits the step best. */
-  first: OfStep | null;
   open: Open;
 };
 
-export function Panel({ step, state, runThis, bar, terminal, edits, changes, first, open }: Props) {
-  const isData = step.kind === "data";
-  const tabs: readonly Tab[] = [...(isData ? OF_DATA : TABS), "Terminal"];
-  // If it failed, the reason is what one looks for.
-  const [picked, pick] = useState<OfStep | null>(first);
-  const ofStep = picked ?? (step.standing.is === "failed" ? "Output" : "Result");
-  const tab: Tab = terminal.isOpen ? "Terminal" : ofStep;
-  const setTab = (tab: Tab) => {
-    terminal.setOpen(tab === "Terminal");
-    if (tab !== "Terminal") pick(tab);
-  };
+/** What there is for a step in an area with these tabs, and what shows. */
+export function shownIn({ kind }: Step, all: Tab[], order: Tab[]): { there: Tab[]; tabs: Tab[]; tab: Tab } {
+  const there = kind === "data" ? all.filter((tab) => !(tab in NOT_OF_DATA)) : all;
+  const tabs = there.length > 0 ? there : all;
+  return { there, tabs, tab: openIn(tabs, order)! };
+}
+
+export function Panel({ step, state, runThis, bar, order, pick, terminal, edits, changes, open }: Props) {
+  const { there, tabs, tab } = shownIn(step, bar.tabs, order);
   const id = useId();
   const list = useRef<HTMLDivElement>(null);
   const goOn = (event: Pressed) => {
     const by = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
     if (by === undefined) return;
     const next = (tabs.indexOf(tab) + by + tabs.length) % tabs.length;
-    setTab(tabs[next]!);
+    pick(tabs[next]!, bar.tabs);
     focusOn(next);
   };
   const focusOn = (tab: number) =>
     list.current!.querySelectorAll<HTMLElement>("[role=tab]")[tab]!.focus();
+  // It stands before the tabs if there is only this row.
+  const isFirst = bar.isAlone || bar.isHidden;
+  const name = <h2 className={isFirst ? "code" : "code who"}>{step.name}</h2>;
+  const body = () => {
+    if (there.length === 0) return <Note><span className="code">{step.name}</span> is {NOT_OF_DATA[tab]}.</Note>;
+    if (tab === "Terminal") return <TerminalBody terminal={terminal} onLeave={() => focusOn(tabs.indexOf(tab))} />;
+    return <Body tab={tab} step={step} state={state} runThis={runThis} edits={edits} send={changes.send} open={open} />;
+  };
   return (
-    <section className="panel step" aria-label={step.name}>
+    <section className="panel step" aria-label={isFirst ? step.name : tab === "Terminal" ? tab : `${tab} of ${step.name}`}>
       <header onPointerDown={bar.onPointerDown} onClick={bar.onClick}>
-        <h2 className="code">{step.name}</h2>
+        {isFirst && name}
         {!bar.isHidden && (
           <div ref={list} className="tabs" role="tablist" onKeyDown={goOn}>
             {tabs.map((name) => (
@@ -78,10 +89,13 @@ export function Panel({ step, state, runThis, bar, terminal, edits, changes, fir
                 type="button"
                 role="tab"
                 id={`${id}-${name}`}
+                data-tab={name}
                 aria-selected={name === tab}
                 aria-controls={`${id}-body`}
                 tabIndex={name === tab ? 0 : -1}
-                onClick={() => setTab(name)}
+                onClick={() => pick(name, bar.tabs)}
+                onPointerDown={(event) => bar.onTakeTab(event, name)}
+                onContextMenu={(event) => bar.onMenu(event, name)}
               >
                 {name}
               </button>
@@ -89,8 +103,8 @@ export function Panel({ step, state, runThis, bar, terminal, edits, changes, fir
           </div>
         )}
         <span className="end">
-          <About step={step} />
-          {tab === "Code" && !bar.isHidden && (
+          {(isFirst || bar.tabs.includes("Result")) && <About step={step} />}
+          {tab === "Code" && there.length > 0 && !bar.isHidden && (
             <p className="about soft" role="status">
               <Saved edits={edits} step={step.name} />
             </p>
@@ -100,12 +114,13 @@ export function Panel({ step, state, runThis, bar, terminal, edits, changes, fir
               {{ saved: "Saved", saving: "Saving…", refused: "" }[changes.is]}
             </p>
           )}
-          {bar.buttons}
+          {!isFirst && tab !== "Terminal" && name}
+          {bar.buttons(tab)}
         </span>
       </header>
       {!bar.isHidden && (
         <div
-          key={tab === "Terminal" ? "terminal" : "step"}
+          key={tab === "Terminal" ? "terminal" : `of ${step.name}`}
           className={tab === "Terminal" ? "body terminal" : "body"}
           role="tabpanel"
           id={`${id}-body`}
@@ -113,9 +128,7 @@ export function Panel({ step, state, runThis, bar, terminal, edits, changes, fir
           // So that the arrow keys can scroll it.
           tabIndex={tab === "Terminal" ? -1 : 0}
         >
-          {tab === "Terminal"
-            ? <TerminalBody terminal={terminal} onLeave={() => focusOn(tabs.length - 1)} />
-            : <Body tab={tab} step={step} state={state} runThis={runThis} edits={edits} send={changes.send} open={open} />}
+          {body()}
         </div>
       )}
     </section>
@@ -124,7 +137,7 @@ export function Panel({ step, state, runThis, bar, terminal, edits, changes, fir
 
 type BodyProps = { tab: OfStep; step: Seen; state: State; runThis: RunThis; edits: Edits; send: Send; open: Open };
 
-/** Not again for every size that the panel has while its edge is dragged. */
+/** Not again for every size that the area has while its edge is dragged. */
 const Body = memo(function Body({ tab, step, state, runThis, edits, send, open }: BodyProps) {
   switch (tab) {
     case "Result":

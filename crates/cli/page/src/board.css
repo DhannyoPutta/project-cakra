@@ -6,6 +6,20 @@
   padding: 8px 16px 16px;
 }
 
+/* The rows of tabs, and below each the project that shows. */
+.sides {
+  position: relative;
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.sides[data-two] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 12px;
+}
+
 /* The others are there too, as they were left. */
 .project[hidden] {
   display: none;
@@ -13,7 +27,7 @@
 
 .project {
   display: flex;
-  flex: 1;
+  grid-row: 2;
   flex-direction: column;
   gap: 12px;
 }
