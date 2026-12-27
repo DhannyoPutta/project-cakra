@@ -4,6 +4,7 @@
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use super::BEFORE;
 use super::taking::{Note, Planned};
@@ -11,6 +12,9 @@ use crate::approval::visible;
 use crate::files::{self, Content};
 use crate::moved;
 use crate::store::{self, ROOT, Store, if_exists};
+
+/// How long to wait until nobody reads the results any more.
+const PATIENCE: Duration = Duration::from_secs(5);
 
 /// A file that would change.
 pub(crate) struct Edit {
@@ -39,6 +43,26 @@ impl Edit {
     }
 }
 
+/// Says what all of these would do together: it is another id as soon as one file is
+/// different, before or after.
+pub(crate) fn id(edits: &[Edit]) -> String {
+    let mut hasher = blake3::Hasher::new();
+    for edit in edits {
+        let before = edit.before.as_deref().unwrap_or_default();
+        for part in [edit.path.as_bytes(), before, &edit.now] {
+            hasher.update(&(part.len() as u64).to_le_bytes());
+            hasher.update(part);
+        }
+        let starts = match edit.starts {
+            None => 0,
+            Some(false) => 1,
+            Some(true) => 2,
+        };
+        hasher.update(&[u8::from(edit.before.is_some()), starts]);
+    }
+    hasher.finalize().to_string()
+}
+
 pub(crate) struct Edits<'a> {
     /// The user's own folder.
     pub home: &'a Path,
@@ -50,15 +74,25 @@ pub(crate) struct Edits<'a> {
 }
 
 impl Edits<'_> {
-    /// Nothing else may use the store until the end.
+    /// Nothing else may use the store until the end. Waits a little for whoever only looks at
+    /// it, such as the board.
     pub fn alone(&self, store: &Store) -> Result<File, String> {
-        let alone = store
-            .alone()
-            .map_err(|error| format!("nothing was changed: {error}"))?;
-        alone.ok_or_else(|| {
-            "nothing was changed, because this project is running now; try again when that has ended"
-                .to_owned()
-        })
+        let until = Instant::now() + PATIENCE;
+        loop {
+            let alone = store
+                .alone()
+                .map_err(|error| format!("nothing was changed: {error}"))?;
+            if let Some(alone) = alone {
+                return Ok(alone);
+            }
+            if store.is_running() {
+                return Err("nothing was changed, because this project is running now; try again when that has ended".to_owned());
+            }
+            if Instant::now() > until {
+                return Err("nothing was changed, because the results of this project are being used right now; try again in a moment".to_owned());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// Changes the files, and returns where the versions from before are. If one cannot be

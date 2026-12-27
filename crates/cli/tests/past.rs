@@ -492,8 +492,11 @@ fn nothing_is_written_through_a_link() {
     symlink(&moved, &nodes).expect("link");
     let now = present(&demo, Some(&project));
     let back = old.back(&demo, now);
-    let done = back.write(demo.home.path(), now, &demo.store, &mut ledger(&demo));
-    done.expect_err("it leads out of the project");
+    assert_eq!(back.files(), (vec![], vec![]));
+    let missing = ["nodes/total.sql", "nodes/x.sql"].map(str::to_owned);
+    assert_eq!(back.missing, BTreeSet::from(missing));
+    back.write(demo.home.path(), now, &demo.store, &mut ledger(&demo))
+        .expect("there is nothing to write");
     let text = fs::read_to_string(moved.join("x.sql")).expect("read");
     assert_eq!(text, "SELECT 7 AS a");
 }
@@ -849,6 +852,44 @@ fn nothing_in_the_history_can_change_the_terminal() {
     assert!(list.contains("\\u{1b}[2Jb"), "{list}");
 }
 
+/// With mistakes, nobody knows what the project may read. A version that somebody made up can
+/// name a file that is a link.
+#[cfg(unix)]
+#[test]
+fn a_project_with_mistakes_shows_nothing_from_outside() {
+    use std::os::unix::fs::symlink;
+    let demo = demo();
+    run(&demo);
+    let outside = tempfile::tempdir().expect("folder");
+    let secret = outside.path().join("key.sql");
+    fs::write(&secret, "SECRET").expect("write");
+    let x = demo.folder.path().join("nodes/x.sql");
+    fs::remove_file(&x).expect("delete");
+    symlink(&secret, &x).expect("link");
+    let manifest = read(&demo, "cakrawala.toml");
+    demo.write("cakrawala.toml", &format!("{manifest}\nwhat"));
+    let ended = cakrawala(&demo, &["history", "1"], "", false);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    assert!(!ended.output.contains("SECRET"), "{}", ended.output);
+
+    // And nothing of it gets into the history.
+    let old = Old::new(&demo, 1);
+    let back = old.back(&demo, present(&demo, None));
+    assert_eq!(back.missing, BTreeSet::from(["nodes/x.sql".to_owned()]));
+    back.write(
+        demo.home.path(),
+        present(&demo, None),
+        &demo.store,
+        &mut ledger(&demo),
+    )
+    .expect("written");
+    let kept = demo.folder.path().join(".cakrawala/history/files");
+    for entry in fs::read_dir(kept).expect("read") {
+        let text = fs::read(entry.expect("entry").path()).expect("read");
+        assert_ne!(text, b"SECRET");
+    }
+}
+
 /// The results of both runs are of data, and nobody said yes to showing them.
 #[test]
 fn a_project_with_mistakes_compares_no_results_before_the_yes() {
@@ -905,6 +946,111 @@ fn what_an_earlier_run_gave_stays_while_a_step_can_use_it() {
     let ended = cakrawala(&demo, &["run", "--out", "x=x.csv"], "", true);
     assert_eq!(ended.code, Some(0), "{}", ended.errors);
     assert_eq!(there(&demo, 1), ["total", "x"]);
+}
+
+#[test]
+fn a_file_comes_back_however_the_project_writes_its_name() {
+    let demo = Demo::new(
+        "[nodes.x]\ncode = \"./nodes/x.sql\"\n",
+        &[("nodes/x.sql", "SELECT 1 AS a")],
+    );
+    run(&demo);
+    demo.write("nodes/x.sql", "SELECT 2 AS a");
+    let project = load(&demo);
+    let old = Old::new(&demo, 1);
+    let back = old.back(&demo, present(&demo, Some(&project)));
+    assert_eq!(back.files().0, ["nodes/x.sql"]);
+    assert_eq!(back.missing, BTreeSet::new());
+}
+
+/// The question can be open for a long time.
+#[cfg(unix)]
+#[test]
+fn what_changed_during_the_question_does_not_come_back_by_halves() {
+    let demo = demo();
+    run(&demo);
+    demo.write("nodes/x.sql", "SELECT 7 AS a");
+    let mut change = |_| demo.write("nodes/total.sql", "SELECT 8 AS total FROM x");
+    let mut command = common::command(&demo, &["history", "1", "--back"], true);
+    let answers = [("Bring it back? [y/N] ", "y\n")];
+    let (code, screen, _) = common::answering_with(&mut command, &answers, &mut change);
+    assert_eq!(code, Some(1), "{screen}");
+    let why = "nothing was changed, because the project has changed since";
+    assert!(screen.contains(why), "{screen}");
+    assert_eq!(read(&demo, "nodes/x.sql"), "SELECT 7 AS a");
+    assert_eq!(read(&demo, "nodes/total.sql"), "SELECT 8 AS total FROM x");
+    assert_eq!(list(&demo).len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_program_comes_back_with_its_right_to_start() {
+    use std::os::unix::fs::PermissionsExt;
+    let demo = Demo::new(
+        "[nodes.a]\nrun = [\"./tool.sh\"]\ngives = \"value\"\n",
+        &[("tool.sh", "#!/bin/sh\necho 5\n")],
+    );
+    let tool = demo.folder.path().join("tool.sh");
+    fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).expect("change");
+    run(&demo);
+    fs::remove_file(&tool).expect("delete");
+    let old = Old::new(&demo, 1);
+    let now = present(&demo, None);
+    old.back(&demo, now)
+        .write(demo.home.path(), now, &demo.store, &mut ledger(&demo))
+        .expect("written");
+    let mode = fs::metadata(&tool).expect("there").permissions().mode();
+    assert_eq!(mode & 0o100, 0o100, "{mode:o}");
+}
+
+/// The board reads results all the time, but never for long.
+#[test]
+fn bringing_back_waits_for_whoever_only_looks() {
+    let demo = demo();
+    run(&demo);
+    demo.write("nodes/x.sql", "SELECT 7 AS a");
+    let old = Old::new(&demo, 1);
+    let project = load(&demo);
+    let now = present(&demo, Some(&project));
+    let looks = demo.store.in_use().expect("a lock").expect("free");
+    let ends = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        drop(looks);
+    });
+    old.back(&demo, now)
+        .write(demo.home.path(), now, &demo.store, &mut ledger(&demo))
+        .expect("written");
+    ends.join().expect("ended");
+
+    // Steps that run can take hours, so nobody waits for them.
+    demo.write("nodes/x.sql", "SELECT 7 AS a");
+    let _uses = demo.store.in_use().expect("a lock");
+    let _runs = demo.store.runs().expect("a lock");
+    let back = old.back(&demo, now);
+    let done = back.write(demo.home.path(), now, &demo.store, &mut ledger(&demo));
+    let why = done.expect_err("it runs");
+    assert!(why.contains("is running now"), "{why}");
+}
+
+#[cfg(unix)]
+#[test]
+fn nothing_is_in_the_list_if_nothing_came_back() {
+    use std::os::unix::fs::PermissionsExt;
+    let demo = demo();
+    run(&demo);
+    demo.write("nodes/x.sql", "SELECT 7 AS a");
+    let old = Old::new(&demo, 1);
+    let project = load(&demo);
+    let now = present(&demo, Some(&project));
+    let back = old.back(&demo, now);
+    let nodes = demo.folder.path().join("nodes");
+    let may = |mode| fs::set_permissions(&nodes, fs::Permissions::from_mode(mode));
+    may(0o555).expect("change");
+    let done = back.write(demo.home.path(), now, &demo.store, &mut ledger(&demo));
+    may(0o755).expect("change");
+    done.expect_err("nobody may write there");
+    assert_eq!(read(&demo, "nodes/x.sql"), "SELECT 7 AS a");
+    assert_eq!(list(&demo).len(), 1);
 }
 
 #[cfg(unix)]

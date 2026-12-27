@@ -9,13 +9,13 @@ use std::time::{Duration, SystemTime};
 
 use super::steps_now;
 use crate::approval::visible;
+use crate::files;
 use crate::history::{self, LAYOUT, Texts, Version};
 use crate::ledger::{Ledger, NewPast, Past};
-use crate::manifest::FILE;
+use crate::manifest::{FILE, Kind};
 use crate::project::Project;
-use crate::proposal::writing::{Edit, Edits};
+use crate::proposal::writing::{self, Edit, Edits};
 use crate::recipe::Data;
-use crate::scout::Scout;
 use crate::store::{Store, if_exists};
 use crate::views;
 
@@ -53,7 +53,7 @@ impl Back {
         store: &Store,
     ) -> Result<Self, String> {
         let named = history::names(old);
-        let scout = Scout::default();
+        let programs = programs(old);
         let mut edits = Vec::new();
         let mut missing = version.left_out().clone();
         // The project file is the last, so that nothing names a file that is not there yet.
@@ -67,9 +67,8 @@ impl Back {
                 || named
                     .iter()
                     .any(|named| named == name || is_in(name, named));
-            let is_hidden = name.split('/').any(|part| part.starts_with('.'))
-                || scout.is_hidden_place(now.folder, name).unwrap_or(true);
-            if !is_ours || is_hidden {
+            let is_hidden = name.split('/').any(|part| part.starts_with('.'));
+            if !is_ours || is_hidden || history::leads_away(now.folder, name) {
                 missing.insert(name.clone());
                 continue;
             }
@@ -78,12 +77,14 @@ impl Back {
             let before = before.map_err(|error| format!("could not read `{shown}`: {error}"))?;
             let text = version.text(store, name)?;
             if before.as_ref() != Some(&text) {
+                // The history does not keep this right. One that is still there keeps its own.
+                let starts = (before.is_none() && programs.contains(name)).then_some(true);
                 edits.push(Edit {
                     path: name.clone(),
                     before,
                     now: text,
                     could_start: None,
-                    starts: None,
+                    starts,
                 });
             }
         }
@@ -115,16 +116,7 @@ impl Back {
 
     /// Says which question this answers: it is another one as soon as a file is different.
     pub fn id(&self) -> String {
-        let mut hasher = blake3::Hasher::new();
-        for edit in &self.edits {
-            let before = edit.before.as_deref().unwrap_or_default();
-            for part in [edit.path.as_bytes(), before, &edit.now] {
-                hasher.update(&(part.len() as u64).to_le_bytes());
-                hasher.update(part);
-            }
-            hasher.update(&[u8::from(edit.before.is_some())]);
-        }
-        hasher.finalize().to_string()
+        writing::id(&self.edits)
     }
 
     /// Writes the files. Returns where the versions from before are. All of them are written,
@@ -144,16 +136,27 @@ impl Back {
         };
         let alone = edits.alone(store)?;
         let kept = self.keep(now, store, ledger);
-        kept.map_err(|why| {
+        let kept = kept.map_err(|why| {
             format!(
                 "nothing was changed, because the project as it is now could not be kept: {why}"
             )
         })?;
-        edits.write(&format!("{RUN}{}", self.past.id), store, &alone, |_| ())
+        let written = edits.write(&format!("{RUN}{}", self.past.id), store, &alone, |_| ());
+        if let (Err(_), Some(kept)) = (&written, kept) {
+            // Nothing came back, so nothing was before that.
+            let _ = ledger.forget_past(kept);
+        }
+        written
     }
 
-    /// Puts the project as it is now into the list of runs, unless it is there already.
-    fn keep(&self, now: Present<'_>, store: &Store, ledger: &mut Ledger) -> Result<(), String> {
+    /// Puts the project as it is now into the list of runs, unless it is there already. Gives
+    /// its number there.
+    fn keep(
+        &self,
+        now: Present<'_>,
+        store: &Store,
+        ledger: &mut Ledger,
+    ) -> Result<Option<i64>, String> {
         let texts = match now.project {
             Some(project) => history::now(project).map_err(|error| error.to_string())?,
             // With mistakes, nobody knows what belongs to it. So at least what changes.
@@ -178,7 +181,7 @@ impl Back {
         let problem = |error: rusqlite::Error| error.to_string();
         let last = ledger.pasts(None, 1).map_err(problem)?.pop();
         if last.is_some_and(|last| last.project == version) {
-            return Ok(());
+            return Ok(None);
         }
         let steps = now
             .project
@@ -193,8 +196,20 @@ impl Back {
         let id = ledger.begin_past(&new).map_err(problem)?;
         ledger
             .end_past(id, Duration::ZERO, None, &steps)
-            .map_err(problem)
+            .map_err(problem)?;
+        Ok(Some(id))
     }
+}
+
+/// The files of the project that its steps start as programs. Each ran, so it had the right to.
+fn programs(project: &Project) -> BTreeSet<String> {
+    let nodes = project.nodes.iter();
+    let programs = nodes.filter_map(|node| match &node.kind {
+        Kind::Command(command) => command.run.first().filter(|word| word.contains('/')),
+        _ => None,
+    });
+    let programs = programs.filter_map(|word| Some(files::inside(word).ok()?.join("/")));
+    programs.collect()
 }
 
 /// Whether a file is in this folder of the project.

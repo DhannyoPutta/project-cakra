@@ -283,6 +283,8 @@ pub fn leads_away(folder: &Path, name: &str) -> bool {
 pub(crate) fn names(project: &Project) -> BTreeSet<String> {
     let nodes = project.nodes.iter();
     let names = nodes.flat_map(|node| side::names(&project.folder, node));
+    // As `Reader::add` writes them, and not as the project file does, such as `./a.sql`.
+    let names = names.filter_map(|name| Some(files::inside(&name).ok()?.join("/")));
     names.collect()
 }
 

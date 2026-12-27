@@ -554,20 +554,16 @@ fn bring_back(folder: &Path, run: i64) -> Result<String, String> {
     let home = ask::home()?;
     let now = present(folder);
     let engine = engine()?;
-    let data = now.as_ref().filter(|project| ask::is_trusted(project));
-    let data = data.and_then(|project| {
-        let approved = ask::approval(project, false).ok()?;
-        let stop = AtomicBool::new(false);
-        Some(progress::look(
-            project, &store, &engine, &approved, &stop, None,
-        ))
-    });
-    let present = Present {
-        folder,
-        project: now.as_ref(),
-        data: data.as_ref(),
+    let plan = |now: Option<&Project>| {
+        // What it gave is only known, and only kept, when it is about to change.
+        let present = Present {
+            folder,
+            project: now,
+            data: None,
+        };
+        Back::new(&old.past, &old.version, project, present, &store)
     };
-    let back = Back::new(&old.past, &old.version, project, present, &store)?;
+    let back = plan(now.as_ref())?;
     if back.is_empty() {
         return Ok(format!(
             "The project is the same as in run {run}, so there is nothing to bring back"
@@ -604,6 +600,29 @@ fn bring_back(folder: &Path, run: i64) -> Result<String, String> {
     if !ask::yes() {
         return Ok("Nothing was changed".to_owned());
     }
+    // The question can have been open for a while. What nobody has seen is not changed.
+    let asked = back.id();
+    let now = present(folder);
+    let back = plan(now.as_ref())?;
+    if back.id() != asked {
+        let again = command(&format!("history {run} --back"), folder);
+        return Err(format!(
+            "nothing was changed, because the project has changed since. Look at it again: {again}"
+        ));
+    }
+    let data = now.as_ref().filter(|project| ask::is_trusted(project));
+    let data = data.and_then(|project| {
+        let approved = ask::approval(project, false).ok()?;
+        let stop = AtomicBool::new(false);
+        Some(progress::look(
+            project, &store, &engine, &approved, &stop, None,
+        ))
+    });
+    let present = Present {
+        folder,
+        project: now.as_ref(),
+        data: data.as_ref(),
+    };
     back.write(&home, present, &store, &mut ledger)?;
     let kept = ledger.pasts(None, 1).map_err(unreadable)?.pop();
     let undo = kept.filter(|kept| kept.before.is_some()).map(|kept| {
