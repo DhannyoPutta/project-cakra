@@ -5,6 +5,7 @@ use std::io::{self, ErrorKind};
 use std::path::Path;
 use std::time::SystemTime;
 
+use cakrawala_engine::approval::visible;
 use cakrawala_engine::choice::Said;
 use cakrawala_engine::ledger::{Ledger, Outcome, Run};
 use cakrawala_engine::project::{Kind, Project, Reuse};
@@ -152,6 +153,54 @@ pub fn short(why: &Why) -> String {
             format!("{} {how}{more}", first.what)
         }
     }
+}
+
+/// The same for a card, which has room for about three words. Nothing if [`words`] fit.
+pub fn brief(standing: &Standing) -> Option<String> {
+    let waits = |steps: &[&str]| match steps {
+        [one] => format!("waits for {}", visible(one)),
+        many => format!("waits for {} steps", many.len()),
+    };
+    Some(match standing {
+        Standing::Inside(steps) => match &steps[..] {
+            [one] => format!("inside {}", visible(one)),
+            many => format!("inside {} steps", many.len()),
+        },
+        Standing::MayRun(steps, _) => {
+            waits(&steps.iter().map(|step| &step[..]).collect::<Vec<_>>())
+        }
+        Standing::IfSaid(said, _) => {
+            waits(&said.iter().map(|said| &said.choice[..]).collect::<Vec<_>>())
+        }
+        Standing::WouldRun(why) => match why {
+            Why::NeverFinished => "not run yet".to_owned(),
+            Why::EveryTime | Why::Asks => "runs every time".to_owned(),
+            Why::TooOld(_) => "answer is old".to_owned(),
+            Why::Stopped(_) => "was stopped".to_owned(),
+            Why::ResultGone => "result is gone".to_owned(),
+            Why::Failed(_) | Why::Over(_) => return None,
+            Why::Changed(comparison) => {
+                let first = comparison.changed.first()?;
+                let how = match first.how.starts_with("was ") {
+                    true => "changed",
+                    false => &first.how,
+                };
+                format!("{} {how}", thing(&first.what))
+            }
+        },
+        _ => return None,
+    })
+}
+
+/// `setting `days`` is `days`, and `nodes/daily.sql` is `daily.sql`.
+fn thing(what: &str) -> &str {
+    let named = what.split('`').nth(1).filter(|name| !name.is_empty());
+    let name = match what {
+        "the server, database and user" => "database",
+        "what kind of step it is" => "kind",
+        what => named.unwrap_or_else(|| what.trim_start_matches("the ")),
+    };
+    name.rsplit('/').next().unwrap_or(name)
 }
 
 pub fn why(project: &Project, name: &str) -> Result<String, String> {
@@ -377,4 +426,51 @@ pub fn last(folder: &Path, project: &Project, name: &str) -> Result<Option<Last>
         log: store.open_log(name).map_err(&problem)?,
         instead,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_card_gets_few_words() {
+        let changed = |what: &str, how: &str| {
+            let change = Change {
+                what: what.to_owned(),
+                how: how.to_owned(),
+                because: Vec::new(),
+            };
+            Standing::WouldRun(Why::Changed(Comparison {
+                changed: vec![change],
+                ..Comparison::default()
+            }))
+        };
+        let steps = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect();
+        for (standing, expected) in [
+            (
+                changed("setting `days`", "was 7, is now 14"),
+                "days changed",
+            ),
+            (
+                changed("nodes/shopping.sql", "changed"),
+                "shopping.sql changed",
+            ),
+            (changed("result `cups`", "is new"), "cups is new"),
+            (changed("the packages", "changed"), "packages changed"),
+            (
+                changed("the server, database and user", "changed"),
+                "database changed",
+            ),
+            (Standing::Inside(steps(&["shopping"])), "inside shopping"),
+            (Standing::Inside(steps(&["a", "b"])), "inside 2 steps"),
+            (
+                Standing::MayRun(steps(&["forecast"]), Comparison::default()),
+                "waits for forecast",
+            ),
+            (Standing::WouldRun(Why::NeverFinished), "not run yet"),
+        ] {
+            assert_eq!(brief(&standing).as_deref(), Some(expected));
+        }
+        assert_eq!(brief(&Standing::Data), None);
+    }
 }

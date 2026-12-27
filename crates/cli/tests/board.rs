@@ -1914,6 +1914,28 @@ fn a_run_in_a_terminal_is_seen_while_it_goes_on() {
     assert_eq!(state["is_running_elsewhere"], false);
 }
 
+/// A card has room for about three words.
+#[test]
+fn a_card_says_in_a_few_words_why_its_step_would_run() {
+    let demo = only_sql(
+        "[nodes.a]\ncode = \"nodes/a.sql\"\nsave = true\n\
+         [nodes.b]\ncode = \"b.sql\"\ninputs = [\"a\"]\n",
+        &[
+            ("nodes/a.sql", "SELECT 1 AS n"),
+            ("b.sql", "SELECT n + 1 AS n FROM a"),
+        ],
+    );
+    let board = Board::start(&demo, false);
+    let brief = |state: &Value, name: &str| step(state, name)["standing"]["brief"].clone();
+    assert_eq!(brief(&board.state(), "a"), "not run yet");
+    assert_eq!(brief(&board.run(&json!({})), "a"), Value::Null);
+    demo.write("nodes/a.sql", "SELECT 2 AS n");
+    let state = until_seen(&board, "new code", |state| {
+        brief(state, "a") == "a.sql changed"
+    });
+    assert_eq!(brief(&state, "b"), "a changed");
+}
+
 #[test]
 fn an_earlier_result_stays_until_there_is_a_new_one() {
     let nodes = "[nodes.a]\ncode = \"a.sql\"\nsave = true\n\

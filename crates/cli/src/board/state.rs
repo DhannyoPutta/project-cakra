@@ -536,6 +536,7 @@ fn standing(project: &Project, name: &str, standing: &Standing) -> Value {
     };
     let (word, more) = status::words(project, name, standing);
     let mut shown = plainly(is, word, &more);
+    shown["brief"] = json!(status::brief(standing));
     let run = match standing {
         Standing::UpToDate(run, _) => run.as_ref(),
         Standing::WouldRun(Why::Failed(run) | Why::Over(run)) => {
@@ -589,7 +590,10 @@ impl Live {
                     true => "getting Python packages",
                     false => "running",
                 };
-                let more = progress::says(progress).filter(|_| progress.count.is_none());
+                let more = match progress.gets_packages {
+                    true => progress::downloads(progress),
+                    false => progress::says(progress).filter(|_| progress.count.is_none()),
+                };
                 let mut shown = plainly("running", word, &more.unwrap_or_default());
                 shown["seconds"] = json!(since.elapsed().as_secs_f64());
                 shown["progress"] = json!(progress.count.as_ref().map(|count| {
