@@ -77,12 +77,12 @@ pub fn is_tight(store: &Store) -> bool {
 }
 
 /// Deletes results of earlier runs if they take more than the limit, but none that is
-/// `in_use`. Does nothing while something else uses the store: the next run looks again.
+/// `in_use`. Does nothing while steps run: the next run looks again.
 pub fn make(store: &Store, ledger: &Ledger, in_use: &InUse) -> io::Result<Option<Freed>> {
     let Some(most) = limit(store) else {
         return Ok(None);
     };
-    let Some(_alone) = store.alone()? else {
+    let Some(_alone) = store.alone_soon()? else {
         return Ok(None);
     };
     let old = Old::look(store, ledger, in_use)?;

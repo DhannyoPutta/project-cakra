@@ -1087,7 +1087,7 @@ impl Session {
                 "A run is already in progress in a terminal.".to_owned(),
             ));
         }
-        let _runs = store.runs().map_err(store_problem)?;
+        let runs = store.runs().map_err(store_problem)?;
         let settings = ask::settings().map_err(trouble)?;
         let mut project = load()?;
         let targets: Vec<String> = order.step.iter().cloned().collect();
@@ -1225,6 +1225,8 @@ impl Session {
             .iter()
             .filter(|(_, end)| !is_light || matches!(end, End::Failed(..) | End::Over(..)))
             .filter_map(|(step, end)| Some((step.clone(), state::ended_badly(step, end)?)));
+        // Nothing runs from here on, or making room would not wait for whoever looks.
+        drop(runs);
         // The work is done, so a file that cannot be deleted now is no failure.
         let _ = store.sweep(in_use);
         let used = history::in_use(&project, &data, &store, &ledger);

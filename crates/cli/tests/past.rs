@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
+use cakrawala_engine::clear::InUse;
 use cakrawala_engine::history::{self, Version};
 use cakrawala_engine::ledger::{How, Ledger, Past, PastStep};
 use cakrawala_engine::limits::Limits;
@@ -637,6 +638,31 @@ fn only_results_go_to_make_room() {
     // What is no result keeps no other one from going.
     assert_eq!(there(&demo, 1), Vec::<String>::new());
     assert_eq!(there(&demo, 2), ["total", "x"]);
+}
+
+/// The board reads results after each run too.
+#[test]
+fn making_room_waits_for_whoever_only_looks() {
+    let demo = demo();
+    run(&demo);
+    demo.write("nodes/x.sql", "SELECT a + 1 AS a FROM start");
+    run(&demo);
+    demo.write(".cakrawala/history-limit", "1B");
+    let ledger = ledger(&demo);
+    let make = || room::make(&demo.store, &ledger, &InUse::default()).expect("made");
+
+    // Steps that run can take hours, so nobody waits for them.
+    let looks = demo.store.in_use().expect("a lock").expect("free");
+    let runs = demo.store.runs().expect("a lock");
+    assert!(make().is_none());
+    drop(runs);
+    let ends = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        drop(looks);
+    });
+    assert!(make().is_some());
+    ends.join().expect("ended");
+    assert_eq!(there(&demo, 1), Vec::<String>::new());
 }
 
 /// Before the yes, nothing that a project brought with it is deleted either.

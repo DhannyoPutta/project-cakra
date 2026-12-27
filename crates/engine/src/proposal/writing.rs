@@ -4,7 +4,6 @@
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
 
 use super::BEFORE;
 use super::taking::{Note, Planned};
@@ -12,9 +11,6 @@ use crate::approval::visible;
 use crate::files::{self, Content};
 use crate::moved;
 use crate::store::{self, ROOT, Store, if_exists};
-
-/// How long to wait until nobody reads the results any more.
-const PATIENCE: Duration = Duration::from_secs(5);
 
 /// A file that would change.
 pub(crate) struct Edit {
@@ -77,22 +73,16 @@ impl Edits<'_> {
     /// Nothing else may use the store until the end. Waits a little for whoever only looks at
     /// it, such as the board.
     pub fn alone(&self, store: &Store) -> Result<File, String> {
-        let until = Instant::now() + PATIENCE;
-        loop {
-            let alone = store
-                .alone()
-                .map_err(|error| format!("nothing was changed: {error}"))?;
-            if let Some(alone) = alone {
-                return Ok(alone);
+        let alone = store
+            .alone_soon()
+            .map_err(|error| format!("nothing was changed: {error}"))?;
+        alone.ok_or_else(|| {
+            match store.is_running() {
+                true => "nothing was changed, because this project is running now; try again when that has ended",
+                false => "nothing was changed, because the results of this project are being used right now; try again in a moment",
             }
-            if store.is_running() {
-                return Err("nothing was changed, because this project is running now; try again when that has ended".to_owned());
-            }
-            if Instant::now() > until {
-                return Err("nothing was changed, because the results of this project are being used right now; try again in a moment".to_owned());
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+            .to_owned()
+        })
     }
 
     /// Changes the files, and returns where the versions from before are. If one cannot be

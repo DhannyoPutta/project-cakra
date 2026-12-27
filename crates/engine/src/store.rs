@@ -16,7 +16,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tempfile::{NamedTempFile, TempDir};
@@ -30,6 +30,9 @@ use crate::recipe::{Key, Recipe};
 
 /// Held together by everybody who runs steps of the project.
 const RUNNING: &str = "running.lock";
+
+/// How long to wait until nobody looks at the results any more.
+const PATIENCE: Duration = Duration::from_secs(5);
 
 /// The folder of ours in a project.
 pub(crate) const ROOT: &str = ".cakrawala";
@@ -512,6 +515,19 @@ impl Store {
     pub fn alone(&self) -> io::Result<Option<File>> {
         let file = self.lock_file("lock")?;
         held(file.try_lock()).map(|held| held.then_some(file))
+    }
+
+    /// The same, but waits a little for whoever only looks at the results, such as the board.
+    /// Steps that run can take hours, so nobody waits for them.
+    pub fn alone_soon(&self) -> io::Result<Option<File>> {
+        let until = Instant::now() + PATIENCE;
+        loop {
+            let alone = self.alone()?;
+            if alone.is_some() || self.is_running() || Instant::now() > until {
+                return Ok(alone);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// Says that steps of the project run, until the file is dropped. `in_use` does not say
