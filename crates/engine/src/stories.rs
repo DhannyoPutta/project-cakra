@@ -34,6 +34,11 @@ pub const LARGEST_PICTURE: usize = 20 * 1024 * 1024;
 /// So many characters of each story are next to the cards.
 const BEGINNING: usize = 1_000;
 
+/// More stories than anybody writes, and what all of them together can have in bytes. A project
+/// from somebody else can bring any number, and they are read again after each change.
+const MOST: usize = 1_000;
+const LONGEST_TOGETHER: u64 = 16 * 1024 * 1024;
+
 /// How a story begins.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Beginning {
@@ -97,8 +102,18 @@ pub fn write(
 /// How the story of each step begins. Also of those that are no steps any more, because the
 /// project can have mistakes at the moment.
 pub fn beginnings(project: &Path) -> BTreeMap<String, Beginning> {
+    let mut left = LONGEST_TOGETHER;
     let begin = |step: String| {
-        let beginning = match read_file(project, &step) {
+        let place = place(project, &step).real;
+        let length = fs::symlink_metadata(place).map_or(0, |found| found.len());
+        let story = match length <= left {
+            true => read_file(project, &step),
+            false => Err(format!(
+                "All stories together can have at most {} MB",
+                LONGEST_TOGETHER / 1024 / 1024
+            )),
+        };
+        let beginning = match story {
             Ok(story) => Beginning {
                 text: story.text.chars().take(BEGINNING).collect(),
                 version: story.version,
@@ -109,6 +124,7 @@ pub fn beginnings(project: &Path) -> BTreeMap<String, Beginning> {
                 ..Beginning::default()
             },
         };
+        left -= length.min(left).min(LONGEST);
         (step, beginning)
     };
     steps(project).into_iter().map(begin).collect()
@@ -119,6 +135,23 @@ pub(crate) fn files(project: &Path) -> Vec<String> {
     let places = steps(project).into_iter().map(|step| place(project, &step));
     let plain = places.filter(|place| is_file(&place.real).unwrap_or(false));
     plain.map(|place| place.name).collect()
+}
+
+/// Whether a step can get a new name together with its story. Of a step that is gone, the story
+/// can still be there, and would then stand in the place of this one.
+pub fn may_rename(project: &Path, old: &str, new: &str) -> Result<(), String> {
+    if !is_valid_name(old) || !is_valid_name(new) || old == new {
+        return Ok(());
+    }
+    let is_there = |step: &str| fs::symlink_metadata(place(project, step).real).is_ok();
+    match is_there(old) && is_there(new) {
+        true => Err(format!(
+            "`{}` is there already, from an earlier step. Choose another name, or move that file \
+             away first",
+            place(project, new).name
+        )),
+        false => Ok(()),
+    }
 }
 
 /// Gives the story of a step its new name, and lets all others name the new one. One that
@@ -218,6 +251,11 @@ pub fn picture(project: &Path, name: &str) -> Result<(PathBuf, &'static str), St
     if !is_file(&path).map_err(|_| gone())? {
         return Err(gone());
     }
+    let length = fs::symlink_metadata(&path).map_or(0, |found| found.len());
+    if length > LARGEST_PICTURE as u64 {
+        let most = LARGEST_PICTURE / 1024 / 1024;
+        return Err(format!("`{}` has more than {most} MB", visible(name)));
+    }
     let mut start = Vec::new();
     let file = File::open(&path).map_err(|_| gone())?;
     file.take(16).read_to_end(&mut start).map_err(|_| gone())?;
@@ -291,6 +329,7 @@ fn steps(project: &Path) -> Vec<String> {
     };
     let mut steps: Vec<String> = names.filter_map(step).collect();
     steps.sort();
+    steps.truncate(MOST);
     steps
 }
 
@@ -301,7 +340,14 @@ fn read_file(project: &Path, step: &str) -> Result<CodeText, String> {
     check_folder(&project.join(FOLDER))?;
     // Asked before it is opened. Something else than a file could never end.
     match if_exists(is_file(&place.real)).map_err(trouble)? {
-        Some(true) => Ok(edit::read(&place)?.0),
+        Some(true) => {
+            let mut story = edit::read(&place)?.0;
+            // Some programs on Windows begin a file with this mark. It is no part of the text.
+            if story.text.starts_with('\u{feff}') {
+                story.text.remove(0);
+            }
+            Ok(story)
+        }
         Some(false) => Err(format!("`{}` is no plain file", place.name)),
         None => Ok(CodeText {
             file: place.name,

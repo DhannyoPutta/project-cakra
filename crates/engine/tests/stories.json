@@ -14,5 +14,12 @@
   { "text": "```\n{forecast} without an end", "renamed": "```\n{forecast} without an end" },
   { "text": "[more](https://example.org/{forecast}) {forecast}", "renamed": "[more](https://example.org/{forecast}) {plan}" },
   { "text": "{ forecast } {Forecast} {forecast.} {forecast.a.b} {forecast", "renamed": "{ forecast } {Forecast} {forecast.} {forecast.a.b} {forecast" },
-  { "text": "Größe: {forecast.busiest} €", "renamed": "Größe: {plan.busiest} €" }
+  { "text": "Größe: {forecast.busiest} €", "renamed": "Größe: {plan.busiest} €" },
+  { "text": "![{forecast} by day](pictures/a.png) {forecast}", "renamed": "![{forecast} by day](pictures/a.png) {plan}" },
+  { "text": "![{forecast} by day] {forecast}", "renamed": "![{plan} by day] {plan}" },
+  { "text": "```card\nvalue = \"forecast.busiest\"\n", "renamed": "```card\nvalue = \"forecast.busiest\"\n" },
+  { "text": "https://example.org/\\{forecast} and \\{forecast}", "renamed": "https://example.org/\\{plan} and \\{forecast}" },
+  { "text": "```\u2028\n{forecast}\n```\n{forecast}", "renamed": "```\u2028\n{forecast}\n```\n{plan}" },
+  { "text": "$\ufeff{forecast}$ {forecast}", "renamed": "$\ufeff{plan}$ {plan}" },
+  { "text": "{forecast {forecast}} {{forecast}", "renamed": "{forecast {plan}} {{plan}" }
 ]

@@ -198,9 +198,18 @@ fn a_new_name_of_a_step_takes_its_story_along() {
 fn a_strange_story_keeps_nobody_waiting() {
     let project = project();
     let start = std::time::Instant::now();
-    for (at, odd) in ["$a ", "`a ``b ", "a](b ", "{a ", "$$\n$$\n", "```\n```\n"]
-        .iter()
-        .enumerate()
+    for (at, odd) in [
+        "$a ",
+        "`a ``b ",
+        "a](b ",
+        "{a ",
+        "$$\n$$\n",
+        "```\n```\n",
+        "![](  ",
+        "https://a. ",
+    ]
+    .iter()
+    .enumerate()
     {
         put(
             &project,
@@ -208,6 +217,8 @@ fn a_strange_story_keeps_nobody_waiting() {
             &odd.repeat(200_000 / odd.len()),
         );
     }
+    // The same with an end, but a far one.
+    put(&project, "far.md", &format!("{}}}", "{".repeat(200_000)));
     stories::rename(project.path(), "forecast", "plan").expect("renamed");
     let took = start.elapsed();
     assert!(took.as_secs() < 10, "{took:?}");
@@ -241,6 +252,55 @@ fn a_story_that_is_there_already_is_not_replaced() {
     assert_eq!(file(&project, "forecast.md").as_deref(), Some("Old."));
     let other = file(&project, "plan.md").expect("there");
     assert_eq!(other, "Of a step that was deleted. {plan}");
+}
+
+#[test]
+fn a_new_name_is_only_free_if_no_other_story_has_it() {
+    let project = project();
+    let may = || stories::may_rename(project.path(), "forecast", "plan");
+    put(&project, "plan.md", "Of a step that was deleted.");
+    may().expect("this story has a step again");
+    put(&project, "forecast.md", "Old.");
+    let trouble = may().expect_err("refused");
+    assert!(trouble.contains("`stories/plan.md`"), "{trouble}");
+    fs::remove_file(project.path().join("stories/plan.md")).expect("remove");
+    may().expect("free");
+}
+
+#[test]
+fn a_mark_that_some_programs_put_in_front_is_no_part_of_a_story() {
+    let project = project();
+    put(
+        &project,
+        "forecast.md",
+        "\u{feff}```card\nvalue = \"forecast\"\n```\n{forecast}",
+    );
+    let story = stories::read(project.path(), "forecast").expect("story");
+    assert!(story.text.starts_with("```card"));
+    write(&project, "# Mine", &story.version).expect("written");
+    put(
+        &project,
+        "sales.md",
+        "\u{feff}```card\nvalue = \"forecast\"\n```\n{forecast}",
+    );
+    stories::rename(project.path(), "forecast", "plan").expect("renamed");
+    let sales = file(&project, "sales.md").expect("there");
+    assert_eq!(sales, "```card\nvalue = \"plan\"\n```\n{plan}");
+}
+
+#[test]
+fn very_many_stories_are_not_all_read() {
+    let project = project();
+    let long = "a".repeat(250 * 1024);
+    for at in 0..1_100 {
+        let text = if at < 80 { &long[..] } else { "short" };
+        put(&project, &format!("s{at:04}.md"), text);
+    }
+    let all = stories::beginnings(project.path());
+    assert_eq!(all.len(), 1_000);
+    assert_eq!(all["s0000"].trouble, None);
+    let trouble = all["s0999"].trouble.as_deref().expect("too much");
+    assert!(trouble.contains("16 MB"), "{trouble}");
 }
 
 #[test]
@@ -301,6 +361,12 @@ fn only_pictures_of_the_stories_are_shown() {
     fs::write(pictures.join("deep/a.png"), PNG).expect("write");
     let picture = |name: &str| stories::picture(project.path(), name);
     assert!(picture("My photo.PNG").is_ok());
+    let huge = fs::File::create(pictures.join("huge.png")).expect("create");
+    std::io::Write::write_all(&mut &huge, PNG).expect("write");
+    huge.set_len(stories::LARGEST_PICTURE as u64 + 1)
+        .expect("longer");
+    let trouble = picture("huge.png").expect_err("too large");
+    assert!(trouble.contains("20 MB"), "{trouble}");
     for name in [
         "fake.png",
         ".hidden.png",

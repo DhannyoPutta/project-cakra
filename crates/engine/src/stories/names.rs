@@ -7,24 +7,31 @@ use std::ops::Range;
 use crate::command::is_valid_name;
 use crate::views;
 
+/// What JavaScript takes for a space, because the page reads the same text.
+fn is_space(c: char) -> bool {
+    c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}')
+}
+
 /// The text with another name for a step, in values and in cards.
 pub fn renamed(text: &str, old: &str, new: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut lines = text.split_inclusive('\n').peekable();
     while let Some(line) = lines.next() {
-        let bare = line.trim();
+        let bare = line.trim_matches(is_space);
         if let Some(fence) = Fence::opens(bare) {
             out.push_str(line);
             let mut inside = String::new();
             let mut end = None;
             for line in lines.by_ref() {
-                if fence.is_closed_by(line.trim()) {
+                if fence.is_closed_by(line.trim_matches(is_space)) {
                     end = Some(line);
                     break;
                 }
                 inside.push_str(line);
             }
-            let card = (fence.about == "card").then(|| views::rename_card(&inside, old, new));
+            // Without an end, it is only code.
+            let is_card = fence.about == "card" && end.is_some();
+            let card = is_card.then(|| views::rename_card(&inside, old, new));
             out.push_str(&card.flatten().unwrap_or(inside));
             out.push_str(end.unwrap_or_default());
             continue;
@@ -35,7 +42,7 @@ pub fn renamed(text: &str, old: &str, new: &str) -> String {
             out.push_str(line);
             for line in lines.by_ref() {
                 out.push_str(line);
-                if line.trim().ends_with("$$") {
+                if line.trim_matches(is_space).ends_with("$$") {
                     break;
                 }
             }
@@ -69,7 +76,7 @@ impl<'a> Fence<'a> {
         let is_one = marks.len() >= 3 && !(mark == '`' && about.contains('`'));
         is_one.then(|| Self {
             marks,
-            about: about.trim(),
+            about: about.trim_matches(is_space),
         })
     }
 
@@ -79,7 +86,7 @@ impl<'a> Fence<'a> {
 }
 
 /// Every `{step}` and `{step.result}` of a line, and where its name is. None of those in code,
-/// in equations or in addresses.
+/// in equations, in addresses or in what a picture is called.
 fn values(line: &str) -> Vec<(Range<usize>, &str)> {
     let mut found = Vec::new();
     // What has no end further on, so that nobody looks for it again and again.
@@ -108,7 +115,7 @@ fn values(line: &str) -> Vec<(Range<usize>, &str)> {
                 marks + end.unwrap_or(0)
             }
             // A space behind it says nothing about the next one.
-            '$' if rest[1..].starts_with(char::is_whitespace) => 1,
+            '$' if rest[1..].starts_with(is_space) => 1,
             '$' => {
                 let marks = if rest.starts_with("$$") { "$$" } else { "$" };
                 once(marks.to_owned(), &|| equation(rest)).unwrap_or(1)
@@ -117,17 +124,15 @@ fn values(line: &str) -> Vec<(Range<usize>, &str)> {
                 let end = once(")".to_owned(), &|| rest.find(')'));
                 end.map_or(1, |end| end + 1)
             }
-            '{' => {
-                let end = once("}".to_owned(), &|| rest.find('}'));
-                let name = end.map(|end| &rest[1..end]);
-                match name.filter(|name| is_name(name)) {
-                    Some(name) => {
-                        found.push((at + 1..at + 1 + name.len(), name));
-                        name.len() + 2
-                    }
-                    None => 1,
+            '!' if rest.starts_with("![") => picture(rest).unwrap_or(1),
+            'h' if !line[..at].ends_with(is_word) => address(rest).unwrap_or(1),
+            '{' => match value(rest) {
+                Some(name) => {
+                    found.push((at + 1..at + 1 + name.len(), name));
+                    name.len() + 2
                 }
-            }
+                None => 1,
+            },
             c => c.len_utf8(),
         };
         at += length;
@@ -157,13 +162,58 @@ fn equation(text: &str) -> Option<usize> {
     let inside = &text[1..];
     let ends = |(at, _): &(usize, &str)| {
         let before = &inside[..*at];
-        let is_free = !before.is_empty() && !before.ends_with(char::is_whitespace);
+        let is_free = !before.is_empty() && !before.ends_with(is_space);
         let is_own = !before.ends_with('\\');
         let is_money = inside[at + 1..].starts_with(|c: char| c.is_ascii_digit());
         is_free && is_own && !is_money
     };
     let (end, _) = inside.match_indices('$').find(ends)?;
     Some(end + 2)
+}
+
+/// The name in the braces that begin here. Looks no further than a name can be.
+fn value(text: &str) -> Option<&str> {
+    let inside = &text[1..];
+    let is_own = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "_.".contains(c);
+    let end = inside.find(|c| !is_own(c))?;
+    let name = &inside[..end];
+    (inside[end..].starts_with('}') && is_name(name)).then_some(name)
+}
+
+/// How long the picture is that begins here: `![words](address)`.
+fn picture(text: &str) -> Option<usize> {
+    let mut at = 2;
+    loop {
+        match text[at..].chars().next()? {
+            ']' => break,
+            '[' => return None,
+            '\\' => at += 1 + text[at + 1..].chars().next()?.len_utf8(),
+            c => at += c.len_utf8(),
+        }
+    }
+    let inside = text[at..].strip_prefix("](")?;
+    let address = inside.trim_start_matches(is_space);
+    let end = address.find(|c| is_space(c) || "()".contains(c))?;
+    let rest = address[end..].trim_start_matches(is_space);
+    rest.starts_with(')').then(|| text.len() - rest.len() + 1)
+}
+
+/// How long the web address is that begins here, without the end of a sentence.
+fn address(text: &str) -> Option<usize> {
+    let start = ["https://", "http://"]
+        .iter()
+        .find(|start| text.starts_with(**start))?;
+    let is_end = |c: char| is_space(c) || "<>()[]{}\"'`".contains(c);
+    let rest = &text[start.len()..];
+    let own = &rest[..rest.find(is_end).unwrap_or(rest.len())];
+    let whole = &text[..start.len() + own.len()];
+    let bare = whole.trim_end_matches(|c| ".,:;!?*_".contains(c));
+    (!own.is_empty()).then_some(bare.len())
+}
+
+/// What JavaScript means by a letter of a word.
+fn is_word(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
 }
 
 fn is_name(text: &str) -> bool {
