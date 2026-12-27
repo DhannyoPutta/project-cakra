@@ -358,6 +358,16 @@
 
 .corner button {
   pointer-events: auto;
+}
+
+/* Its lower edge is in the middle above the wire. */
+.cut-wire {
+  position: absolute;
+  z-index: 1;
+  white-space: nowrap;
+}
+
+:is(.corner button, .cut-wire) {
   padding: 3px 9px;
   border: var(--shapes-line) solid var(--colours-tagEdge);
   border-radius: var(--shapes-roundButton);

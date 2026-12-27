@@ -227,26 +227,27 @@ export function Canvas({
   useLayoutEffect(() => {
     const all = [...boxes.values()];
     const cards = JSON.stringify([...boxes]);
-    const settle = () => {
-      const place = frame.current!.getBoundingClientRect();
+    const settle = (place: DOMRect) => {
       // Nothing fits into a board that is not shown, and it gets its size again later.
       if (place.width === 0) return;
       const old = settled.current;
       settled.current = { place, cards };
       const by = old ? old.place.top - place.top : 0;
-      const isOnlyTop = by !== 0 && old!.place.bottom === place.bottom && old!.place.width === place.width;
+      const isPushed = by !== 0 && old!.place.width === place.width;
       const isSame = by === 0 && old?.place.height === place.height && old.place.width === place.width;
       if (isSame && old!.cards === cards) return;
       setView((view) => {
         // A warning above came or went. No card moves away from under the pointer for that.
         const same = by === 0 ? view : moved(view, { x: 0, y: by });
         if (!showsAll.current) return same;
-        const canStay = isOnlyTop && old!.cards === cards && showsEach(same, all, sizeAbove());
+        const canStay = isPushed && old!.cards === cards && showsEach(same, all, sizeAbove());
         return canStay ? same : showingAll(all, sizeAbove());
       });
     };
-    settle();
-    const watch = new ResizeObserver(settle);
+    const measure = () => frame.current!.getBoundingClientRect();
+    // If the board gets another place in the same moment, its size does not fit to that yet.
+    settle(settled.current?.place ?? measure());
+    const watch = new ResizeObserver(() => settle(measure()));
     watch.observe(frame.current!);
     return () => watch.disconnect();
   }, [boxes]);
@@ -485,6 +486,14 @@ export function Canvas({
     const card = byName.get(step);
     return card ? resultPoint(card, placeOf(step), result) : NOWHERE;
   };
+  const middleOf = (wire: Wire): Point => {
+    const ends = endsOf(wire, byName, placeOf);
+    if (!ends) return NOWHERE;
+    // The two in the middle are the ends of a straight part, or of the whole wire.
+    const points = pointsOf(...ends, detours.get(wire) ?? null);
+    const [a, b] = [points[points.length / 2 - 1]!, points[points.length / 2]!];
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  };
   const menu = editing?.menu ?? null;
   const heldAt = drag?.box;
   // While the board only moves, nothing in it changes.
@@ -599,6 +608,9 @@ export function Canvas({
       <p className="unseen" role="status">
         {said}
       </p>
+      {picked && editing && !isHolding && (
+        <CutHere at={toWindow(view, middleOf(picked))} onCut={() => editing.onCut(picked)} />
+      )}
       {menu && (
         <OnBoard at={menu.at && toWindow(view, menu.at)} onClose={editing!.onCloseMenu}>
           {menu.content}
@@ -619,8 +631,33 @@ function Pulling({ start, end }: { start: Point; end: Point }) {
   );
 }
 
+/** So far above a wire its button is, in pixels. */
+const ABOVE = 12;
+
+/** The button of a wire that was clicked. The middle of a long wire can be out of sight, and then
+ * the button is at the edge that is closest. */
+function CutHere({ at, onCut }: { at: Point; onCut: () => void }) {
+  const place = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const { offsetWidth, offsetHeight, parentElement } = place.current!;
+    const { clientWidth, clientHeight } = parentElement!;
+    place.current!.style.left = inside(at.x - offsetWidth / 2, offsetWidth, clientWidth);
+    // Not over the buttons of the board, or a click meant for them would remove the wire.
+    place.current!.style.top = inside(at.y - ABOVE - offsetHeight, offsetHeight, clientHeight - BUTTONS);
+  });
+  return (
+    <button ref={place} type="button" className="cut-wire" onClick={onCut}>
+      Remove wire
+    </button>
+  );
+}
+
 /** Air between a menu and the edge of the board. */
 const EDGE = 8;
+
+/** As near to where it is wanted as there is room. */
+const inside = (wanted: number, own: number, space: number) =>
+  `${Math.max(EDGE, Math.min(wanted, space - own - EDGE))}px`;
 
 type OnBoardProps = { at: Point | null; onClose: () => void; children: ReactNode };
 
@@ -630,11 +667,9 @@ function OnBoard({ at, onClose, children }: OnBoardProps) {
   useLayoutEffect(() => {
     const menu = place.current!;
     const { clientWidth, clientHeight } = menu.parentElement!;
-    const within = (wanted: number, own: number, space: number) =>
-      `${Math.max(EDGE, Math.min(wanted, space - own - EDGE))}px`;
     const { x, y } = at ?? { x: 12, y: clientHeight - BUTTONS - 14 - menu.offsetHeight };
-    menu.style.left = within(x, menu.offsetWidth, clientWidth);
-    menu.style.top = within(y, menu.offsetHeight, clientHeight);
+    menu.style.left = inside(x, menu.offsetWidth, clientWidth);
+    menu.style.top = inside(y, menu.offsetHeight, clientHeight);
   });
   return (
     <div
