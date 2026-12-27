@@ -287,8 +287,10 @@ gives = "svg"
   "total.sql": "SELECT sum(cups)::INTEGER AS cups FROM daily\n",
 };
 
+type Offer = { name: string; why: string; runs: boolean; again?: boolean; files: (now: Files) => Files };
+
 /** What an agent proposes in `OFFER`. What it says tries to be HTML. */
-const OFFERS = [
+const OFFERS: Offer[] = [
   {
     name: "robust",
     why: `The median is calmer. ${HOSTILE}`,
@@ -308,6 +310,15 @@ const OFFERS = [
     }),
   },
 ];
+
+/** The same agent changes its mind. */
+export const OTHER_OFFER: Offer = {
+  name: "robust",
+  why: "The median is calmer. I also left out the empty days.",
+  runs: true,
+  again: true,
+  files: () => ({ "best.sql": `SELECT min(day) AS day, '${HOSTILE}' AS note FROM daily WHERE cups > 0\n` }),
+};
 
 /** Something for an agent to change. */
 const OFFER: Files = {
@@ -349,8 +360,8 @@ export type Served = {
   runInTerminal: (() => () => void) | null;
   /** Opens another project from a second terminal, for the same user. Gives its folder. */
   openAlso: ((name: string, files: Files) => Promise<string>) | null;
-  /** Proposes `OFFERS`, as an agent does it. */
-  propose: (() => Promise<void>) | null;
+  /** Proposes `OFFERS` or others, as an agent does it. */
+  propose: ((offers?: Offer[]) => Promise<void>) | null;
   close: () => void;
 };
 
@@ -428,8 +439,8 @@ export async function serveProject(
     if (code !== 0) throw new Error(`${name} did not open`);
     return folder;
   };
-  const propose = async () => {
-    const offers = OFFERS.map((offer) => ({ ...offer, files: offer.files(files) }));
+  const propose = async (all = OFFERS) => {
+    const offers = all.map((offer) => ({ ...offer, files: offer.files(files) }));
     const OFFER = JSON.stringify({ folder, home: env["CAKRAWALA_HOME"], offers });
     // Cargo tells what it starts where DuckDB is, and starts this instead of the program.
     const runner = JSON.stringify([await buildAgent(root), "agent_of_the_page", "--exact", "--ignored"]);

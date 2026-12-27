@@ -2,8 +2,9 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { listed, uncoded } from "../src/names.ts";
 import {
-  agoOf, alongWords, changesOf, filesOf, halfWords, hasMore, marksOf, resultWords, stayWords, stepWords, takenWords, toggled,
+  agoOf, alongWords, changesOf, codeWords, earlierWords, filesOf, halfWords, hasMore, marksOf, noRightsWords, resultWords, stayWords, stepWords, takenWords, toggled,
   topWords, workWords, type FileOf, type ResultOf, type StepOf, type Waiting, type Weight,
 } from "../src/proposals/proposals.ts";
 
@@ -60,6 +61,8 @@ test("a result says how it differs in one line", () => {
     ({ step: "a", result: null, shows: "rows", is, words, notes: [], tone: "note", ...more });
   assert.equal(resultWords(result("same", "The same")), "is the same");
   assert.equal(resultWords(result("other", "a different picture", { shows: "picture" })), "is a different picture");
+  assert.equal(resultWords(result("other", "Another kind of result")), "is another kind of result");
+  assert.equal(resultWords(result("other", "Not the same")), "is not the same");
   assert.equal(resultWords(result("values", "", { before: "19", now: "18" })), "19 → 18");
   assert.equal(resultWords(result("table", "1 of 7 rows is different")), ": 1 of 7 rows is different");
   assert.equal(resultWords(result("not_compared", "new, so there is nothing to compare")), "is new, so there is nothing to compare");
@@ -68,10 +71,12 @@ test("a result says how it differs in one line", () => {
 
 test("a table with a single number is a number", () => {
   const rows = [{ key: [], before: ["9"], now: null }, { key: [], before: null, now: ["4"] }];
-  const one: ResultOf = { step: "a", result: null, shows: "rows", is: "table", words: "1 of 1 row is new, 1 is gone", notes: [], tone: "note", columns: ["cups"], rows, more: 0 };
+  const one: ResultOf = { step: "a", result: null, shows: "rows", is: "table", words: "1 of 1 row is new, 1 is gone", notes: [], tone: "note", columns: ["cups"], rows, more: 0, all: [1, 1] };
   assert.equal(resultWords(one), "9 → 4");
   assert(!hasMore(one));
-  assert(hasMore({ ...one, more: 2 }));
+  // Two rows of many are no single number.
+  assert(hasMore({ ...one, all: [100, 100] }));
+  assert.equal(resultWords({ ...one, all: [100, 100] }), ": 1 of 1 row is new, 1 is gone");
   assert.equal(resultWords({ ...one, columns: ["cups", "day"] }), ": 1 of 1 row is new, 1 is gone");
   // An empty value has no words of its own here.
   assert(hasMore({ ...one, rows: [rows[0]!, { key: [], before: null, now: [null] }] }));
@@ -90,19 +95,47 @@ test("each changed file stands once, below the first step that brings it", () =>
 });
 
 test("a click takes a step out or puts it back", () => {
-  const steps = [step("a"), step("b"), step("c", { is_free: false })];
-  assert.deepEqual(toggled(steps, null, "a"), ["b"]);
-  assert.deepEqual(toggled(steps, ["b"], "a"), ["b", "a"]);
-  assert.deepEqual(toggled(steps, ["b"], "b"), []);
+  assert.deepEqual(toggled([], "a"), ["a"]);
+  assert.deepEqual(toggled(["b"], "a"), ["b", "a"]);
+  assert.deepEqual(toggled(["a", "b"], "a"), ["b"]);
 });
 
 test("after taking it, the way back is said", () => {
   const before = { place: "old", command: "cp", files: 1 };
-  assert.deepEqual(takenWords({ files: ["a", "b"], new: ["b"], before, is_other: false }), [
+  assert.deepEqual(takenWords({ files: ["a", "b"], new: ["b"], before, earlier: [], is_other: false }), [
     "`a` and `b` changed.", "Your version from before is in `old`.", "To undo this, delete `b`, and copy the rest back:",
   ]);
-  assert.deepEqual(takenWords({ files: ["b"], new: ["b"], before: null, is_other: false }), ["`b` changed.", "To undo this, delete `b`."]);
-  assert.deepEqual(takenWords({ files: ["a"], new: [], before, is_other: false }).at(-1), "To undo this, copy it back in a terminal:");
+  assert.deepEqual(takenWords({ files: ["b"], new: ["b"], before: null, earlier: [], is_other: false }), ["`b` changed.", "To undo this, delete `b`."]);
+  assert.deepEqual(takenWords({ files: ["a"], new: [], before, earlier: [], is_other: false }).at(-1), "To undo this, copy it back in a terminal:");
+});
+
+test("what was left from an interrupted one is said too", () => {
+  const one = { files: ["a.sql", "b.sql"], new: ["b.sql"], place: "old", command: "cp" };
+  assert.deepEqual(earlierWords(one, false), [
+    "`a.sql` and `b.sql` changed already when taking it did not get to its end.",
+    "Your version from before that is in `old`.", "To undo that too, delete `b.sql`, and copy the rest back:",
+  ]);
+  assert.deepEqual(earlierWords({ files: ["a"], new: [], place: "old", command: null }, true), [
+    "`a` is still the one of your agent, because taking it did not get to its end.",
+    "Your version from before that is in `old`.", "To undo that, copy it back.",
+  ]);
+});
+
+test("nobody knows the new rights of steps that cannot be taken", () => {
+  assert.equal(noRightsWords([step("a", { is_picked: false })]), "Tick a step to see them.");
+  assert.equal(noRightsWords([step("a")]), "Nobody knows, because these steps do not fit together.");
+  assert.equal(noRightsWords([step("a", { is_picked: false, is_free: false })]), "No step can be taken now.");
+});
+
+test("other code of a known program is said", () => {
+  assert.equal(codeWords(["a"]), "The code of `a` is different. It runs without another question.");
+  assert.equal(codeWords(["a", "b"]), "The code of `a` and `b` is different. They run without another question.");
+});
+
+test("a backtick in a name does not end it", () => {
+  const text = listed(["a` b `c", "d"]);
+  assert.equal(text.split("`").length, 5);
+  assert.deepEqual(text.split("`").map(uncoded), ["", "a` b `c", " and ", "d", ""]);
 });
 
 test("what was written only in part says how to go on", () => {

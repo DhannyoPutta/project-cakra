@@ -16,16 +16,18 @@
 .parts .lines {
   margin: 0;
   padding: 8px 0;
-  overflow-x: auto;
   border-radius: var(--shapes-roundWell);
   background: var(--colours-well);
-  white-space: pre;
 }
 
+/* Long lines go on below, so that nobody misses their end. */
 .lines span[data-is] {
   display: block;
-  min-width: max-content;
-  padding: 0 12px;
+  padding: 0 12px 0 calc(12px + 2ch);
+  overflow-wrap: anywhere;
+  text-indent: -2ch;
+  unicode-bidi: isolate;
+  white-space: pre-wrap;
 }
 
 .lines i {
@@ -42,6 +44,10 @@
 
 .lines [data-is="cut"] {
   color: var(--colours-soft);
+}
+
+.lines [data-is="more"] {
+  color: var(--colours-note);
 }
 
 .parts .few {

@@ -6,17 +6,18 @@ import { nameOf } from "../compare/different.ts";
 import { Box, Different, Lines } from "../compare/Parts.tsx";
 import { useLoad } from "../load.ts";
 import { Named } from "../Named.tsx";
+import { coded } from "../names.ts";
 import { sentence } from "../panel/Panel.tsx";
 import { Pieces, useReady, WantRows } from "../Question.tsx";
-import { useEffect, useRef, useState, type ReactNode } from "../react.ts";
+import { useEffect, useRef, useState } from "../react.ts";
 import { count, large } from "../state.ts";
 import { Tag } from "../Tag.tsx";
 import {
-  agoOf, alongWords, changesOf, filesOf, halfWords, hasMore, isWhole, resultWords, stayWords, stepWords, takenWords,
-  topWords, workWords, type About, type FileOf, type Half, type ResultOf, type Rights, type Shown, type StepOf, type Taken, type Waiting,
-  type Weight,
+  agoOf, alongWords, changesOf, codeWords, earlierWords, filesOf, halfWords, hasMore, isWhole, noRightsWords, resultWords,
+  stayWords, stepWords, takenWords, topWords, workWords, type About, type FileOf, type Half, type ResultOf, type Shown, type StepOf,
+  type Waiting, type Weight,
 } from "./proposals.ts";
-import type { Proposing } from "./useProposals.ts";
+import type { Done, Proposing } from "./useProposals.ts";
 
 /** At the top of the project, so that nobody misses it. */
 export function ProposalsLine({ all, onLook }: { all: Waiting[]; onLook: () => void }) {
@@ -40,23 +41,28 @@ export const Halves = ({ halves }: { halves: Half[] }) => halves.map((half) => (
 type Props = { proposing: Proposing; trouble: string | null; version: string };
 
 export function ProposalsTab({ proposing, trouble, version }: Props) {
-  const { all, shown, pick, done, forget } = proposing;
-  const name = all.length > 1 ? (
-    <select className="field code" aria-label="Proposal" value={shown!.name} onChange={(event) => pick(event.target.value)}>
-      {all.map(({ name }) => <option key={name} value={name}>{name}</option>)}
-    </select>
-  ) : <h2 className="code">{shown?.name}</h2>;
+  const { all, shown, pick, look, isOther, done, forget } = proposing;
+  useEffect(() => {
+    if (shown !== null && !isOther) look(shown);
+  }, [shown?.name]);
   return (
     <div className="proposals parts">
-      {done && <Done done={done} onClose={forget} />}
+      {done && <Answered done={done} onClose={forget} />}
       {trouble && <p className="tone-note">{sentence(trouble)}</p>}
-      {shown?.is_damaged && (
-        <>
-          <div className="from">{name}</div>
-          <p>This proposal is damaged, so nobody can see what it would change. Ask your agent to propose it again.</p>
-        </>
+      {shown && (
+        <div className="from">
+          {all.length > 1 ? (
+            <select className="field code" aria-label="Proposal" value={shown.name} onChange={(event) => pick(event.target.value)}>
+              {all.map(({ name }) => <option key={name} value={name}>{name}</option>)}
+            </select>
+          ) : <h2 className="code">{shown.name}</h2>}
+          {shown.at !== null && <span className="soft">from your agent, <Ago at={shown.at} /></span>}
+        </div>
       )}
-      {shown && !shown.is_damaged && <One key={shown.name} name={name} proposing={proposing} waiting={shown} version={version} />}
+      {shown?.is_damaged && (
+        <p>This proposal is damaged, so nobody can see what it would change. Ask your agent to propose it again.</p>
+      )}
+      {shown && !shown.is_damaged && <One key={shown.name} proposing={proposing} waiting={shown} version={version} />}
       {!shown && !done && !trouble && (
         <p className="soft">
           No proposal is waiting. An agent works on a copy of your project, and what it wants to change stands here until you take or refuse it.
@@ -66,21 +72,18 @@ export function ProposalsTab({ proposing, trouble, version }: Props) {
   );
 }
 
-type OneProps = { name: ReactNode; proposing: Proposing; waiting: Waiting; version: string };
+type OneProps = { proposing: Proposing; waiting: Waiting; version: string };
 
-function One({ name, proposing, waiting: { id }, version }: OneProps) {
-  const { fetch, wanted } = proposing;
+function One({ proposing, waiting, version }: OneProps) {
+  const { fetch, wanted, isOther, look } = proposing;
+  const { id } = waiting;
   const what = JSON.stringify([id, wanted]);
   // The old one stays until the new one is there, and must not be answered in that time.
   const { value, problem } = useLoad(JSON.stringify([what, version]), async (signal) => ({ what, shown: await fetch(signal) }));
-  if (!value) return <><div className="from">{name}</div>{problem && <p className="soft">{sentence(problem)}</p>}</>;
+  if (!value) return problem && <p className="soft">{sentence(problem)}</p>;
   const { shown } = value;
   return (
     <>
-      <div className="from">
-        {name}
-        <span className="soft">from your agent, <Ago at={shown.at} /></span>
-      </div>
       {shown.why !== "" && (
         <div className="said">
           <blockquote>“{shown.why}”</blockquote>
@@ -89,8 +92,35 @@ function One({ name, proposing, waiting: { id }, version }: OneProps) {
       )}
       {shown.trouble && <p className="tone-note lines-of-text">{shown.trouble}</p>}
       {isWhole(shown) && <Whole about={shown} proposing={proposing} />}
-      <Answer key={id} shown={shown} proposing={proposing} isFresh={value.what === what} />
+      {isOther
+        ? <Again onLook={() => look(waiting)} />
+        : <Answer key={id} shown={shown} proposing={proposing} isFresh={value.what === what} />}
     </>
+  );
+}
+
+/** In the place of the answer, because whoever read the old one has not seen the new one. */
+function Again({ onLook }: { onLook: () => void }) {
+  const place = useRef<HTMLElement>(null);
+  // The answer went away, perhaps with the keyboard.
+  useEffect(() => {
+    if (document.activeElement === document.body) toBody(place.current!);
+  }, []);
+  return (
+    <section ref={place} className="box again" role="status">
+      <p className="tone-note">Your agent changed this proposal since you looked at it.</p>
+      <button
+        type="button" className="plain"
+        onClick={(event) => {
+          const body = bodyOf(event.currentTarget);
+          body?.focus({ preventScroll: true });
+          body?.scrollTo({ top: 0 });
+          onLook();
+        }}
+      >
+        Look at it again
+      </button>
+    </section>
   );
 }
 
@@ -108,7 +138,7 @@ function Ago({ at }: { at: number }) {
 const NAMES = { before: "Before", now: "With this" };
 
 function Whole({ about, proposing }: { about: About; proposing: Proposing }) {
-  const { steps, since, results, between, is_all, mistakes, reasons, rights, files = [], others = [], stay = [] } = about;
+  const { name, steps, since, results, between, is_all, mistakes, reasons, rights, files = [], others = [], stay = [] } = about;
   const { of, rest } = filesOf(steps, files);
   const more = results.filter(hasMore);
   const stays = stayWords(stay);
@@ -119,11 +149,11 @@ function Whole({ about, proposing }: { about: About; proposing: Proposing }) {
         <Box title="Weight"><Weights before={about.before} now={about.now} /></Box>
         <Box title="Results">
           {results.map((one) => <p key={nameOf(one)}><Result one={one} /></p>)}
-          {between.length > 0 && <p className="tone-note"><Named text={`Not compared, because other steps go on from ${between.length === 1 ? "it" : "them"}: ${between.map((step) => `\`${step}\``).join(", ")}`} /></p>}
+          {between.length > 0 && <p className="tone-note"><Named text={`Not compared, because other steps go on from ${between.length === 1 ? "it" : "them"}: ${between.map(coded).join(", ")}`} /></p>}
           {results.length + between.length === 0 && <p className="soft">None changes.</p>}
           {!is_all && results.length > 0 && <p className="soft small">This is with all steps. With fewer, it can be different.</p>}
         </Box>
-        <Box title="New rights"><NewRights rights={rights} /></Box>
+        <Box title="New rights"><NewRights about={about} /></Box>
       </div>
       {rights && (
         <Box title="What it would do newly">
@@ -134,7 +164,7 @@ function Whole({ about, proposing }: { about: About; proposing: Proposing }) {
         </Box>
       )}
       {steps.map((step) => (
-        <Step key={step.name} step={step} files={of.get(step.name) ?? []} onTick={() => proposing.tick(about, step.name)} />
+        <Step key={step.name} step={step} files={of.get(step.name) ?? []} onTick={() => proposing.tick(name, step.name)} />
       ))}
       {rest.map((file) => <Box key={file.file} title={<FileName file={file} />}><Changed file={file} /></Box>)}
       {more.length > 0 && (
@@ -147,7 +177,7 @@ function Whole({ about, proposing }: { about: About; proposing: Proposing }) {
         </div>
       )}
       {others.map(({ step, file }) => (
-        <p key={`${step} ${file}`} className="tone-note"><Named text={`Your step \`${step}\` uses \`${file}\` too, so this changes it.`} /></p>
+        <p key={`${step} ${file}`} className="tone-note"><Named text={`Your step ${coded(step)} uses ${coded(file)} too, so this changes it.`} /></p>
       ))}
       {stays && <p className="tone-note"><Named text={stays} /></p>}
       {reasons.map((reason) => <p key={reason} className="tone-note lines-of-text">{reason}</p>)}
@@ -187,20 +217,25 @@ function Result({ one }: { one: ResultOf }) {
   return <span className={tone}><span className="code">{nameOf(one)}</span>{words.startsWith(":") ? "" : " "}{words}</span>;
 }
 
-function NewRights({ rights }: { rights: Rights | null | undefined }) {
-  if (rights === undefined) return <p className="soft">Tick a step to see them.</p>;
-  if (rights === null) {
-    return (
-      <>
-        <p>None</p>
-        <p className="soft">It starts no new program and reads no new file.</p>
-      </>
-    );
-  }
+function NewRights({ about: { rights, steps, code } }: { about: About }) {
+  if (rights === undefined) return <p className="soft">{noRightsWords(steps)}</p>;
+  // Without anything that holds a program back, its code can do more than what stands here.
+  const isFree = code?.notice != null;
   return (
     <>
-      <p className="tone-note">{count(rights.rows.length, "new thing")} that it would do on your computer</p>
-      <p className="soft">Cakrawala asks you before it does that.</p>
+      {rights !== null ? (
+        <>
+          <p className="tone-note">{count(rights.rows.length, "new thing")} that it would do on your computer</p>
+          <p className="soft">Cakrawala asks you before it does that.</p>
+        </>
+      ) : isFree ? <p>No new program</p> : (
+        <>
+          <p>None</p>
+          <p className="soft">It starts no new program and reads no new file.</p>
+        </>
+      )}
+      {code && <p className={isFree ? "tone-note" : "soft"}><Named text={codeWords(code.steps)} /></p>}
+      {code?.notice && <p className="tone-note">{code.notice}</p>}
     </>
   );
 }
@@ -239,12 +274,14 @@ const Changed = ({ file: { lines, notes } }: { file: FileOf }) => (
   </>
 );
 
+const bodyOf = (from: Element) => from.closest<HTMLElement>("[role=tabpanel]");
+
 /** Goes to the body of the tab before a button with the focus goes away. */
-const toBody = (from: Element) => from.closest<HTMLElement>("[role=tabpanel]")?.focus({ preventScroll: true });
+const toBody = (from: Element) => bodyOf(from)?.focus({ preventScroll: true });
 
 function Answer({ shown, proposing, isFresh }: { shown: Shown; proposing: Proposing; isFresh: boolean }) {
-  const { take, refuse, isSending } = proposing;
-  const [reason, setReason] = useState<string | null>(null);
+  const { take, refuse, isSending, why: reason } = proposing;
+  const setReason = (why: string | null) => proposing.setWhy(shown.name, why);
   // Neither the first click nor a second one answers what nobody has read.
   const isReady = useReady(JSON.stringify([shown.proposal, shown.id, reason === null]));
   const isOff = isSending || !isReady || !isFresh;
@@ -301,17 +338,25 @@ function Answer({ shown, proposing, isFresh }: { shown: Shown; proposing: Propos
 /** As in `crates/engine/src/proposal/refusal.rs`. */
 const LONGEST = 500;
 
-function Done({ done, onClose }: { done: Taken & { name: string }; onClose: () => void }) {
-  const { name, before, is_other } = done;
+function Answered({ done, onClose }: { done: Done; onClose: () => void }) {
   const place = useRef<HTMLElement>(null);
   useEffect(() => place.current!.scrollIntoView({ block: "nearest" }), [done]);
+  const isTaken = done.is === "taken";
   return (
     <section ref={place} className="box" role="status">
-      <h3><span className="tone-light">✓</span> Taken from <span className="code">{name}</span></h3>
-      {takenWords(done).map((words) => <p key={words}><Named text={words} /></p>)}
-      {before && <pre className="lines command">{before.command}</pre>}
-      {is_other && <p className="tone-note">Your agent has proposed something else under this name in the meantime.</p>}
+      {isTaken ? <h3><span className="tone-light">✓</span> Taken from <span className="code">{done.name}</span></h3>
+        : <h3><span className="code">{done.name}</span> is refused</h3>}
+      {isTaken && <WayBack words={takenWords(done)} command={done.before?.command} />}
+      {done.earlier.map((one, i) => <WayBack key={i} words={earlierWords(one, !isTaken)} command={one.command} />)}
+      {isTaken && done.is_other && <p className="tone-note">Your agent has proposed something else under this name in the meantime.</p>}
       <div><button type="button" className="link" onClick={onClose}>Close</button></div>
     </section>
   );
 }
+
+const WayBack = ({ words, command }: { words: string[]; command: string | null | undefined }) => (
+  <>
+    {words.map((line) => <p key={line}><Named text={line} /></p>)}
+    {command && <pre className="lines command">{command}</pre>}
+  </>
+);

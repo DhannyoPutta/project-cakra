@@ -48,6 +48,7 @@
 
 .proposals .code {
   font-size: var(--fonts-point);
+  unicode-bidi: isolate;
 }
 
 .proposals .from .code {
@@ -102,6 +103,10 @@
 
 .answer {
   align-items: center;
+}
+
+.again {
+  justify-items: start;
 }
 
 .proposals :is(.go, .plain) {

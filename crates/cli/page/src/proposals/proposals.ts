@@ -2,7 +2,8 @@
 // stands about it on the page. Knows nothing of the page.
 
 import type { Line, Other } from "../compare/different.ts";
-import { listed, whenOf } from "../history/history.ts";
+import { whenOf } from "../history/history.ts";
+import { coded, listed } from "../names.ts";
 import type { FirstQuestion, Grade } from "../state.ts";
 import { count, large } from "../state.ts";
 
@@ -94,6 +95,9 @@ export type About = Start & {
   /** Steps of the user with a file that would change. */
   others?: { step: string; file: string }[];
   stay?: string[];
+  /** Programs that the user knows, and that would run other code than now. `notice` says what
+   * they can do if nothing holds them back. */
+  code?: { steps: string[]; notice: string | null } | null;
 };
 
 export type Rights = Pick<FirstQuestion, "rows" | "rest">;
@@ -103,10 +107,21 @@ export type Shown = Start | About;
 
 export const isWhole = (shown: Shown): shown is About => "steps" in shown;
 
+/** What was changed already when taking a proposal did not get to its end. */
+export type Earlier = {
+  files: string[];
+  /** Those of them that were not there before. */
+  new: string[];
+  place: string | null;
+  /** Nothing if a shell could take it for something else. */
+  command: string | null;
+};
+
 export type Taken = {
   files: string[];
   new: string[];
-  before: { place: string; command: string; files: number } | null;
+  before: { place: string; command: string | null; files: number } | null;
+  earlier: Earlier[];
   /** The agent proposed something else in the meantime. */
   is_other: boolean;
 };
@@ -192,9 +207,9 @@ export function alongWords({ needed_by, is_picked }: StepOf): string | null {
 
 /** The two values, if the result is a single one. A table without a key has the row of then and
  * the row of now below each other. */
-function valuesOf({ is, before, now, columns = [], rows = [], more = 0 }: ResultOf): [string, string] | null {
+function valuesOf({ is, before, now, columns = [], rows = [], all = [0, 0] }: ResultOf): [string, string] | null {
   if (is === "values") return [before!, now!];
-  if (is !== "table" || columns.length !== 1 || rows.length !== 2 || more > 0) return null;
+  if (is !== "table" || columns.length !== 1 || rows.length !== 2 || all.some((many) => many !== 1)) return null;
   const [then, next] = [rows.find((row) => row.now === null), rows.find((row) => row.before === null)];
   const [one, other] = [then?.before?.[0], next?.now?.[0]];
   const hasKey = rows.some(({ key }) => key !== null && key.length > 0);
@@ -203,19 +218,20 @@ function valuesOf({ is, before, now, columns = [], rows = [], more = 0 }: Result
 
 /** What to say about a result behind its name, in one line. */
 export function resultWords(result: ResultOf): string {
-  const { is, words, shows } = result;
+  const { is, words } = result;
+  const small = `${words.slice(0, 1).toLowerCase()}${words.slice(1)}`;
   const values = valuesOf(result);
   if (values) return values.join(" → ");
   switch (is) {
     case "same":
       return "is the same";
     case "other":
-      return shows === "picture" ? "is a different picture" : "is not the same";
+      return `is ${small}`;
     case "not_compared":
       // These go on with the name in front of them.
       return /^(new|gone)\b/.test(words) ? `is ${words}` : words;
     default:
-      return `: ${words.slice(0, 1).toLowerCase()}${words.slice(1)}`;
+      return `: ${small}`;
   }
 }
 
@@ -237,20 +253,48 @@ export function filesOf(steps: StepOf[], files: FileOf[]): { of: Map<string, Fil
   return { of, rest: [...left] };
 }
 
-/** The steps that somebody wants after a click on one of them. */
-export function toggled(steps: StepOf[], wanted: string[] | null, name: string): string[] {
-  const now = wanted ?? steps.filter(({ is_free }) => is_free).map(({ name }) => name);
-  return now.includes(name) ? now.filter((one) => one !== name) : [...now, name];
+/** The steps that somebody left out, after a click on one of them. */
+export const toggled = (off: string[], name: string): string[] =>
+  off.includes(name) ? off.filter((one) => one !== name) : [...off, name];
+
+/** What there is to say about new rights if nobody knows them. */
+export function noRightsWords(steps: StepOf[]): string {
+  if (steps.some(({ is_picked }) => is_picked)) return "Nobody knows, because these steps do not fit together.";
+  return steps.some(({ is_free }) => is_free) ? "Tick a step to see them." : "No step can be taken now.";
 }
+
+/** Programs with other code, which nobody is asked about again. */
+export const codeWords = (steps: string[]): string =>
+  `The code of ${listed(steps)} is different. ${steps.length === 1 ? "It runs" : "They run"} without another question.`;
 
 /** What there is to say after some were taken. */
 export function takenWords({ files, new: added, before }: Taken): string[] {
   const are = (many: number) => (many === 1 ? "is" : "are");
   return [
     `${listed(files)} changed.`,
-    ...(before ? [`Your ${before.files === 1 ? "version" : "versions"} from before ${are(before.files)} in \`${before.place}\`.`] : []),
-    ...(added.length > 0 ? [`To undo this, delete ${listed(added)}${before ? ", and copy the rest back:" : "."}`]
-      : before ? [`To undo this, copy ${before.files === 1 ? "it" : "them"} back in a terminal:`] : []),
+    ...(before ? [`Your ${before.files === 1 ? "version" : "versions"} from before ${are(before.files)} in ${coded(before.place)}.`] : []),
+    ...undoWords("To undo this", added, before && before.command, before ? before.files : 0),
+  ];
+}
+
+/** Ends with a colon if there is a command to show. */
+function undoWords(start: string, added: string[], command: string | null, files: number): string[] {
+  const end = command === null ? "." : ":";
+  if (added.length > 0) return [`${start}, delete ${listed(added)}${files > 0 ? `, and copy the rest back${end}` : "."}`];
+  if (files === 0) return [];
+  return [`${start}, copy ${files === 1 ? "it" : "them"} back${command === null ? "." : " in a terminal:"}`];
+}
+
+export function earlierWords({ files, new: added, place, command }: Earlier, isRefused: boolean): string[] {
+  const isOne = files.length === 1;
+  const what = isRefused
+    ? `${listed(files)} ${isOne ? "is still the one" : "are still those"} of your agent, because taking it did not get to its end.`
+    : `${listed(files)} changed already when taking it did not get to its end.`;
+  const left = files.length - added.length;
+  return [
+    what,
+    ...(place === null ? [] : [`Your ${left === 1 ? "version" : "versions"} from before that ${left === 1 ? "is" : "are"} in ${coded(place)}.`]),
+    ...undoWords("To undo that too".replace(isRefused ? " too" : "", ""), added, command, left),
   ];
 }
 
@@ -258,7 +302,7 @@ export function stayWords(stay: string[]): string | null {
   if (stay.length === 0) return null;
   const MOST = 5;
   const more = stay.length > MOST ? ` and ${stay.length - MOST} more` : "";
-  const names = more ? stay.slice(0, MOST).map((name) => `\`${name}\``).join(", ") : listed(stay);
+  const names = more ? stay.slice(0, MOST).map(coded).join(", ") : listed(stay);
   const [are, stays] = stay.length === 1 ? ["is", "stays"] : ["are", "stay"];
   return `${names}${more} ${are} not in the proposal, but ${stays} in your project, so results can be different.`;
 }

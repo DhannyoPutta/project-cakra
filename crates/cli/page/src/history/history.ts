@@ -2,6 +2,7 @@
 // and what stands about them on the page. Knows nothing of the page.
 
 import type { Changed, Other, Value } from "../compare/different.ts";
+import { listed } from "../names.ts";
 import type { Grade, Piece, Result, Standing, State } from "../state.ts";
 import { count, large } from "../state.ts";
 
@@ -147,9 +148,6 @@ export type Back = {
   fits: string | null;
   is_empty: boolean;
 };
-
-export const listed = (names: string[]) =>
-  names.map((name) => `\`${name}\``).join(", ").replace(/, ([^,]*)$/, " and $1");
 
 /** What will be different, with names in `these`. */
 export function backWords(back: Back): string[] {

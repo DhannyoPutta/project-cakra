@@ -2,6 +2,7 @@
 // Everything stands in something with the class `parts`.
 
 import "./parts.css";
+import { Named } from "../Named.tsx";
 import { sentence } from "../panel/Panel.tsx";
 import type { ReactNode } from "../react.ts";
 import { nameOf, type Line, type Other, type Value } from "./different.ts";
@@ -16,14 +17,14 @@ export const Box = ({ title, children }: { title: ReactNode; children: ReactNode
   </section>
 );
 
-const SIGNS = { same: " ", gone: "-", new: "+", cut: "" };
-const READ = { same: null, gone: "Only before: ", new: "Only now: ", cut: null };
+const SIGNS = { same: " ", gone: "-", new: "+", cut: "…", more: "…" };
+const READ = { same: null, gone: "Only before: ", new: "Only now: ", cut: null, more: null };
 
 export const Lines = ({ lines }: { lines: Line[] }) => (
   <pre className="lines">
     {lines.map(({ is, text }, i) => (
       <span key={i} data-is={is}>
-        {is === "cut" ? "…" : <><i aria-hidden="true">{SIGNS[is]}</i> {READ[is] && <span className="unseen">{READ[is]}</span>}{text}</>}
+        <i aria-hidden="true">{SIGNS[is]}</i> {READ[is] && <span className="unseen">{READ[is]}</span>}{text}
         {"\n"}
       </span>
     ))}
@@ -44,7 +45,7 @@ export function Different({ other, names, pictures = null }: { other: Other; nam
       {isShown && lines && <Lines lines={lines} />}
       {isShown && more > 0 && lines && <p className="soft">{more.toLocaleString("en")} more lines are different.</p>}
       {isShown && words && <p className="soft">{sentence(words)}</p>}
-      {notes.map((note, i) => <p key={i} className="soft">{sentence(note)}</p>)}
+      {notes.map((note, i) => <p key={i} className="soft"><Named text={sentence(note)} /></p>)}
     </>
   );
 }

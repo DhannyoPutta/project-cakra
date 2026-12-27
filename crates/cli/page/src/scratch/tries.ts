@@ -2,6 +2,7 @@
 // about it. Knows nothing of the page.
 
 import type { Tone } from "../canvas/cards.ts";
+import { listed } from "../names.ts";
 import { count, large, type Asks, type FirstQuestion, type Step } from "../state.ts";
 
 export type Language = "sql" | "python";
@@ -171,9 +172,6 @@ export function weightOf({ text, weight, unknown, mistake, needs, is_known, lang
   if (mistake !== null && language === "sql") return null;
   return is_known || unknown ? { word: "weight unknown", tone: "note", rest: "" } : null;
 }
-
-const listed = (names: string[]) =>
-  names.map((name) => `\`${name}\``).join(", ").replace(/, ([^,]*)$/, " and $1");
 
 export const readsOf = ({ reads }: Pick<Try, "reads">): string => (reads.length > 0 ? `Reads ${listed(reads)}. ` : "");
 
