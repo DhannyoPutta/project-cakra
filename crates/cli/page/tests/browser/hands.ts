@@ -15,10 +15,19 @@ export const text = (browser: Browser, where: string) =>
   browser.js<string>(`document.querySelector(${JSON.stringify(where)})?.textContent ?? ""`);
 
 export async function click(browser: Browser, where: string) {
-  const { x, y } = await browser.js<{ x: number; y: number }>(
+  const measure = () => browser.js<{ x: number; y: number }>(
     `(({ x, y, width }) => ({ x: x + width / 2, y: y + 12 }))(
       document.querySelector(${JSON.stringify(where)}).getBoundingClientRect())`,
   );
+  // A row that just became narrower wraps one moment later, and what is in it moves.
+  let place = await measure();
+  for (let tries = 0; tries < 20; tries += 1) {
+    await nap(40);
+    const before = place;
+    place = await measure();
+    if (place.x === before.x && place.y === before.y) break;
+  }
+  const { x, y } = place;
   await browser.mouse("move", x, y);
   await browser.mouse("down", x, y);
   await browser.mouse("up", x, y);
