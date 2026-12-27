@@ -24,6 +24,7 @@ use crate::ask::{self, Is, Piece};
 use crate::board::parts::{Glances, glance_at, is_known};
 use crate::proposal::listed;
 use crate::show::{count, plain, seconds};
+use crate::use_logins;
 
 /// How many changes and values one line names.
 const MOST: usize = 4;
@@ -213,7 +214,7 @@ pub fn in_a_word(step: &PastStep) -> (&'static str, String) {
         How::Skipped => ("skipped", format!("needs {}", visible(&step.more))),
         How::LeftOut => {
             let said = past::said(&step.more);
-            let more = said.map(|said| format!("{} said {}", said.choice, said.answer));
+            let more = said.map(|said| format!("{} said {}", visible(&said.choice), said.answer));
             ("skipped", more.unwrap_or_default())
         }
         How::NotRun => ("not run", nothing()),
@@ -287,7 +288,8 @@ fn glances(
             continue;
         };
         let text = match (glance["look"]["value"].as_str(), glance["rows"].as_u64()) {
-            (Some(value), _) => (value.to_owned(), true),
+            // For the terminal too, and a value can have any sign in it.
+            (Some(value), _) => (visible(value), true),
             (None, Some(1)) => ("1 row".to_owned(), false),
             (None, Some(rows)) => (format!("{rows} rows"), false),
             (None, None) => continue,
@@ -315,7 +317,11 @@ impl Old {
             format!("what the project was in run {id} is not in the history any more")
         })?;
         let steps = ledger.past_steps(id).map_err(|error| problem(&error))?;
-        let opened = version.open(store, folder)?;
+        let mut opened = version.open(store, folder)?;
+        if let Ok(project) = &mut opened.project {
+            // Otherwise nobody would hear that it wants a database.
+            use_logins(project);
+        }
         Ok(Self {
             past,
             steps,
@@ -368,7 +374,10 @@ pub fn texts_now(folder: &Path, now: Option<&Project>, like: &Texts) -> Texts {
         let files = texts.files.into_iter();
         return files.filter(|(file, _)| is_shown(file)).collect();
     }
-    let files = like.keys();
+    // Somebody can have made up the names, and nobody was asked about what is behind them.
+    let files = like
+        .keys()
+        .filter(|file| !history::leads_away(folder, file));
     let files = files.filter_map(|file| Some((file.clone(), fs::read(folder.join(file)).ok()?)));
     files.collect()
 }

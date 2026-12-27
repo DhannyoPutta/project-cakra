@@ -33,7 +33,7 @@ use crate::problem::Problem;
 use crate::project::{Kind, Node, Project};
 use crate::proposal::side;
 use crate::recipe::is_remote;
-use crate::scout::Scout;
+use crate::scout::{self, Scout};
 use crate::store::{ROOT, Store, if_exists};
 use crate::views;
 
@@ -265,6 +265,18 @@ pub fn now(project: &Project) -> io::Result<Texts> {
         files: reader.texts,
         left_out: reader.left_out,
     })
+}
+
+/// Whether a path of the project leads to something hidden or out of it, also through a link
+/// and also if nothing is there. If nobody can say, it counts as such.
+pub fn leads_away(folder: &Path, name: &str) -> bool {
+    let is_outside = || {
+        let inside = folder.canonicalize()?;
+        let real = scout::place(&inside.join(name))?;
+        let is_hidden = Scout::default().is_hidden_place(folder, name)?;
+        Ok::<_, io::Error>(is_hidden || !real.starts_with(&inside))
+    };
+    is_outside().unwrap_or(true)
 }
 
 /// The names under which `now` looks for code, whether it is there or not.

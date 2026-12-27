@@ -794,6 +794,34 @@ fn a_project_from_somebody_else_shows_no_results_in_its_history() {
     assert!(!foreign.contains("a: 5"), "{foreign}");
 }
 
+/// A value or the answer of a choice can come from somebody else, with signs that change what
+/// a terminal shows.
+#[test]
+fn nothing_in_the_history_can_change_the_terminal() {
+    let demo = demo();
+    demo.write(
+        "nodes/total.sql",
+        "SELECT 'a' || chr(27) || '[2Jb' AS total",
+    );
+    run(&demo);
+    let db = demo.folder.path().join(".cakrawala/ledger.db");
+    let db = rusqlite::Connection::open(db).expect("ledger");
+    let changed = db
+        .execute(
+            "UPDATE past_steps SET how = 'left out', more = ? WHERE node = 'x'",
+            ["\u{1b}[2Jpick yes"],
+        )
+        .expect("change");
+    assert_eq!(changed, 1);
+    for arguments in [&["history"][..], &["history", "1"]] {
+        let ended = cakrawala(&demo, arguments, "", true);
+        assert_eq!(ended.code, Some(0), "{}", ended.errors);
+        assert!(!ended.output.contains('\u{1b}'), "{:?}", ended.output);
+    }
+    let list = cakrawala(&demo, &["history"], "", true).output;
+    assert!(list.contains("\\u{1b}[2Jb"), "{list}");
+}
+
 /// What the ledger knows of the steps of a run that broke off is only in its other list.
 #[test]
 fn a_star_keeps_a_run_that_broke_off() {

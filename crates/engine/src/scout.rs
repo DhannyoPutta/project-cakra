@@ -238,7 +238,7 @@ impl Scout {
 
 /// Where a path leads, also if nothing is there. Then it is the place where something
 /// would be, also behind a link.
-fn place(path: &Path) -> io::Result<PathBuf> {
+pub(crate) fn place(path: &Path) -> io::Result<PathBuf> {
     place_with(path, &mut { MOST_LINKS })
 }
 
