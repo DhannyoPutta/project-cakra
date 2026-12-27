@@ -126,6 +126,7 @@ fn of_program(program: &Program, folder: &Path) -> String {
         node: step.clone(),
         kind: Way::Program,
         what,
+        each: None,
         arguments: own(!program.is_python).to_vec(),
         settings: match program.is_python {
             true => Vec::new(),

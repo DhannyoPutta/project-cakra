@@ -296,6 +296,19 @@ fn answering_to(
     meanwhile: &mut dyn FnMut(usize),
     output: impl FnOnce(&std::os::fd::OwnedFd) -> Stdio,
 ) -> (Option<i32>, String, usize) {
+    let (code, screen, asked) = in_colour(command, answers, meanwhile, output);
+    let screen = console::strip_ansi_codes(&screen).into_owned();
+    (code, screen, asked)
+}
+
+/// The same with the colours.
+#[cfg(unix)]
+pub fn in_colour(
+    command: &mut Command,
+    answers: &[(&str, &str)],
+    meanwhile: &mut dyn FnMut(usize),
+    output: impl FnOnce(&std::os::fd::OwnedFd) -> Stdio,
+) -> (Option<i32>, String, usize) {
     use std::io::Read;
 
     use nix::fcntl::{FcntlArg, FdFlag, fcntl};
@@ -342,7 +355,6 @@ fn answering_to(
     }
     let code = child.wait().expect("wait").code();
     let screen = String::from_utf8_lossy(&screen).replace("\r\n", "\n");
-    let screen = console::strip_ansi_codes(&screen).into_owned();
     (code, screen, asked)
 }
 

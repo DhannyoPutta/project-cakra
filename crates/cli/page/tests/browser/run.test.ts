@@ -107,8 +107,8 @@ for (const { name, start } of browsers) {
     try {
       await open(browser, served);
       await press(browser, "Run 3 steps");
-      await until(browser, `document.querySelector(".ask pre")`);
-      assert((await text(browser, ".ask pre")).includes("slow.sh"));
+      await until(browser, `document.querySelector(".ask .wants")`);
+      assert((await text(browser, ".ask .wants")).includes("slow.sh"));
       assert.deepEqual(await buttons(browser, ".ask"), ["Allow", "Do not allow"]);
 
       // Enter by accident is no yes. Escape is a no, and one is back where one was.
@@ -124,7 +124,7 @@ for (const { name, start } of browsers) {
       // From the panel of a card. What it needs runs too, and the rest does not.
       await click(browser, `[data-card="last"]`);
       await press(browser, "Run last and what it needs");
-      await until(browser, `document.querySelector(".ask pre")`);
+      await until(browser, `document.querySelector(".ask .wants")`);
       if (served.change) {
         const network = (text: string) =>
           text.replace(`run = ["bash", "slow.sh"]`, `run = ["bash", "slow.sh"]\nallow = ["network"]`);
@@ -134,7 +134,7 @@ for (const { name, start } of browsers) {
         await until(browser, `document.querySelector(".ask").textContent.includes("did not count")`);
         // The second half of a double click must not say yes to what nobody has read.
         await click(browser, ".ask .go");
-        assert((await text(browser, ".ask pre")).includes("use the network"));
+        assert((await text(browser, ".ask .wants")).includes("uses the network"));
         await nap(700);
         await stands(browser, "slow", "not run yet");
       }
@@ -185,8 +185,8 @@ run = ["bash", "more.sh"]
 gives = "txt"
 `);
       await press(browser, "Run 3 steps");
-      await until(browser, `document.querySelector(".ask pre")`);
-      assert((await text(browser, ".ask pre")).includes("more.sh"));
+      await until(browser, `document.querySelector(".ask .wants")`);
+      assert((await text(browser, ".ask .wants")).includes("more.sh"));
       assert(!(await text(browser, ".ask")).includes("did not count"), "nobody said yes before");
     } finally {
       served.close();

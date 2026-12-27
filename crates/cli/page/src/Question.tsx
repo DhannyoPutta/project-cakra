@@ -1,8 +1,9 @@
 // What has to be answered before something runs, in place of the chosen card. No button has
 // the focus at first, so that nobody says yes by pressing Enter once too often.
 
-import { useEffect, useRef, useState, type Pressed, type ReactNode } from "./react.ts";
+import { Fragment, useEffect, useRef, useState, type Pressed, type ReactNode } from "./react.ts";
 import type { Open, Runs } from "./runs.ts";
+import type { FirstQuestion, Piece } from "./state.ts";
 
 const isOnNothing = () =>
   document.activeElement === null || document.activeElement === document.body;
@@ -39,9 +40,13 @@ export function Question({ open, runs }: { open: Open; runs: Runs }) {
       {open.is === "first" && open.hasChanged && (
         <p className="tone-note">The project changed and now asks for something else, so your yes did not count.</p>
       )}
-      <pre className="body" tabIndex={0}>
-        {open.is === "heavy" ? open.asks.text : open.text}
-      </pre>
+      {open.is === "first" ? (
+        <Wants question={open.question} />
+      ) : (
+        <pre className="body" tabIndex={0}>
+          {open.is === "heavy" ? open.asks.text : open.text}
+        </pre>
+      )}
       <div className="buttons">
         <Answers key={keyOf(open)} open={open} runs={runs} />
       </div>
@@ -49,9 +54,79 @@ export function Question({ open, runs }: { open: Open; runs: Runs }) {
   );
 }
 
+/** What the project wants to do, a row for each. */
+function Wants({ question }: { question: FirstQuestion }) {
+  const { name, folder, rows, rest } = question;
+  const isUsed = ({ is }: Meaning) => rows.some((row) => row.is_command && row.words.some((word) => word.is === is));
+  const meanings = LEGEND.filter(isUsed);
+  return (
+    <div className="body wants" tabIndex={0}>
+      <p className="soft code place">{folder}</p>
+      <p>
+        <strong>{name}</strong> wants to do this on your computer:
+      </p>
+      <div className="rows" role="list">
+        {rows.map(({ step, is_command, words, below, notes }, i) => (
+          <div key={i} role="listitem">
+            <strong>{step}</strong>
+            <div>
+              <p className={is_command ? "code" : undefined}>
+                <Pieces pieces={words} between={is_command ? " " : ""} />
+              </p>
+              {below.map((line, i) => (
+                <p key={i} className="soft">{line}</p>
+              ))}
+            </div>
+            <div>
+              {notes.map((note, i) => (
+                <p key={i}>
+                  <Pieces pieces={note} />
+                </p>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+      {meanings.length > 0 && (
+        <p className="soft legend">
+          {meanings.map(({ is, word, means }) => (
+            <span key={is}>
+              <span className={`code is-${is}`}>{word}</span> {means}
+            </span>
+          ))}
+        </p>
+      )}
+      <div>
+        {rest.map((line, i) => (
+          <p key={i}>
+            <Pieces pieces={line} />
+          </p>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+type Meaning = { is: Piece["is"]; word: string; means: string };
+
+const LEGEND: Meaning[] = [
+  { is: "command", word: "command", means: "what is started" },
+  { is: "option", word: "--option", means: "how it should work" },
+  { is: "plain", word: "parameter", means: "what it works with" },
+];
+
+function Pieces({ pieces, between = "" }: { pieces: Piece[]; between?: string }) {
+  return pieces.map(({ text, is }, i) => (
+    <Fragment key={i}>
+      {i > 0 && between}
+      <span className={`is-${is}`}>{text}</span>
+    </Fragment>
+  ));
+}
+
 /** Another question has other buttons, also if they are at the same place. */
 const keyOf = (open: Open) =>
-  open.is === "first" ? open.id : open.is === "heavy" ? open.asks.id : open.is;
+  open.is === "first" ? open.question.id : open.is === "heavy" ? open.asks.id : open.is;
 
 /** So long the buttons of a new question do nothing, in milliseconds. A second click on a
  * button that was there before must not answer what nobody has read. */

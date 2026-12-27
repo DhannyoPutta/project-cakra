@@ -4,14 +4,14 @@
 import { useEffect, useRef, useState } from "./react.ts";
 import { useServer } from "./at.ts";
 import { Refusal } from "./server.ts";
-import type { Asks, State } from "./state.ts";
+import type { Asks, FirstQuestion, State } from "./state.ts";
 
 /** Everything that is out of date, or one step and what it needs. */
 export type Order = { step: string | null };
 
 /** What has to be answered or read before anything goes on. */
 export type Open =
-  | { is: "first"; id: string; text: string; hasChanged: boolean }
+  | { is: "first"; question: FirstQuestion; hasChanged: boolean }
   | { is: "heavy"; asks: Asks }
   | { is: "trouble"; text: string };
 
@@ -97,7 +97,7 @@ export function useRuns(state: State): Runs {
 
   const open = (): Open | null => {
     if (trouble !== null) return { is: "trouble", text: trouble };
-    if (wanted && question && shown) return { is: "first", ...shown, hasChanged };
+    if (wanted && question && shown) return { is: "first", question: shown, hasChanged };
     if (asks && run === null && asks.id !== closed) return { is: "heavy", asks };
     return null;
   };

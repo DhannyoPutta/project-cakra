@@ -312,13 +312,16 @@ fn before_the_yes_it_says_what_it_can_and_nothing_runs() {
         .skip(2)
         .filter_map(|line| line.split_whitespace().next());
     assert_eq!(state["order"], json!(names.collect::<Vec<_>>()));
-    let text = state["question"]["text"].as_str().expect("a question");
-    assert!(
-        text.starts_with("demo wants to do this on your computer:\n"),
-        "{text}"
+    let question = &state["question"];
+    assert_eq!(question["name"], "demo");
+    assert_eq!(question["folder"], state["folder"]);
+    let row = &question["rows"][0];
+    assert_eq!(row["step"], "busiest");
+    assert_eq!(
+        row["words"],
+        json!([{ "text": "python", "is": "command" }, { "text": "nodes/busiest.py", "is": "plain" }])
     );
-    assert!(text.contains("busiest  run nodes/busiest.py"), "{text}");
-    assert!(!text.contains('\u{1b}'), "{text:?}");
+    assert!(!question.to_string().contains("\\u001b"), "{question}");
     assert_same_grades(&demo, &state);
     for name in ["daily", "busiest", "many"] {
         assert_eq!(step(&state, name)["standing"]["is"], "asks_first");
@@ -363,8 +366,11 @@ fn a_yes_counts_only_for_the_question_that_was_shown() {
     let state = board.state();
     let new = &state["question"]["id"];
     assert_ne!(*new, old);
-    let text = state["question"]["text"].as_str().expect("text");
-    assert!(text.contains("use the network"), "{text}");
+    let note = &state["question"]["rows"][0]["notes"][0][0];
+    assert_eq!(
+        *note,
+        json!({ "text": "uses the network, also other programs here", "is": "notice" })
+    );
     let allowed = allow(new);
     assert_eq!(allowed.status, 200, "{}", allowed.text());
     let state = board.state();

@@ -23,7 +23,7 @@ use cakrawala_engine::store::{SavedResult, Store};
 use console::strip_ansi_codes;
 use serde_json::{Value, json};
 
-use super::{light, mistake};
+use super::{light, mistake, question};
 use crate::ask::{self, Asks};
 use crate::heavy::{self, Heavy};
 use crate::preflight::{self, Compared};
@@ -228,10 +228,8 @@ fn shape(
     standings: Option<&Vec<(String, Standing)>>,
     seen: &Seen,
 ) -> Value {
-    let question = seen.question.as_ref().map(|question| {
-        let text = ask::text(&project.name, question);
-        json!({ "id": question.id(), "text": strip_ansi_codes(&text) })
-    });
+    let question = seen.question.as_ref();
+    let question = question.map(|asked| question::shape(project, asked));
     let steps = project.nodes.iter().map(|node| {
         let standing = standings.into_iter().flatten();
         let standing = standing.filter(|(name, _)| *name == node.name);

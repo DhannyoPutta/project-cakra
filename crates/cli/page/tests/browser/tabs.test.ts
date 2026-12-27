@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { browsers, type Browser } from "./browser.ts";
 import { click, tab, text, until } from "./hands.ts";
-import { serveProject } from "./project.ts";
+import { HOSTILE, serveProject } from "./project.ts";
 
 const project = (name: string, sql: string) => ({
   "cakrawala.toml": `[project]\nname = "${name}"\nformat = 1\n\n[nodes.first]\ncode = "a.sql"\nsave = true\n\n[nodes.second]\ncode = "b.sql"\ninputs = ["first"]\nsave = true\n`,
@@ -137,10 +137,54 @@ for (const { name, start } of browsers) {
       const runs = `[...document.querySelectorAll(".project:not([hidden]) .step button")].find((button) => button.textContent === "Run first")`;
       await until(browser, runs);
       await browser.js(`(${runs}.focus(), ${runs}.click(), 1)`);
-      await until(browser, shown(".ask pre"));
+      await until(browser, shown(".ask .wants"));
       await browser.key("Escape");
       await until(browser, `${shown(".ask")} === null`);
       assert.equal(await browser.js(`document.activeElement === ${shown(".step .body")}`), true);
+    } finally {
+      served.close();
+    }
+  });
+
+  test(`${name}: a question says of which folder, and shows what is a command`, async () => {
+    const served = await serveProject("SMALL");
+    if (!served.openAlso) return;
+    try {
+      await open(served.address);
+      const get = `run = ["bash", "-c", ${JSON.stringify(HOSTILE.replaceAll('"', "'"))}, "two words"]\nallow = ["network"]\ngives = "txt"`;
+      await served.openAlso("other", {
+        "cakrawala.toml": `[project]\nname = "Same"\nformat = 1\n\n[nodes.first]\n${get}\n\n[nodes.second]\nrun = ["bash", "a.sh"]\ngives = "txt"\n`,
+        "a.sh": "echo a\n",
+      });
+      await until(browser, `${on} === "Same" && ${shown(`[data-card="first"]`)}`);
+      const press = async () => {
+        await until(browser, shown(".tag"));
+        await browser.js(`([...document.querySelectorAll(".project:not([hidden]) button")].find((button) => button.textContent === "Run 2 steps").click(), 1)`);
+        await until(browser, shown(".wants"));
+      };
+      await press();
+      const wants = shown(".wants");
+      assert((await browser.js<string>(`${wants}.querySelector(".place").textContent`)).endsWith("/other"));
+      const words = await browser.js<[string, string][]>(
+        `[...${wants}.querySelectorAll('[role="listitem"]')[0].querySelectorAll(".code span")].map((word) => [word.textContent, getComputedStyle(word).color])`,
+      );
+      assert.deepEqual(words.map(([word]) => word), ["bash", "-c", `\`${HOSTILE.replaceAll('"', "'")}\``, "`two words`"]);
+      const [command, option, one, two] = words.map(([, colour]) => colour);
+      assert.equal(new Set([command, option, one]).size, 3);
+      assert.equal(one, two);
+      assert.equal(await browser.js("window.isHtml"), undefined);
+      const all = await browser.js<string>(`${wants}.innerText`);
+      for (const part of ["uses the network", "sees only its own files", "what is started", "how it should work", "You are asked again"]) {
+        assert(all.includes(part), `${part} in ${all}`);
+      }
+      // Nothing is cut off at the side, also in a narrow window.
+      for (const width of [1440, 420]) {
+        await browser.open("about:blank", width, 900);
+        await browser.open(served.address, width, 900);
+        await until(browser, `${on} === "Same" && ${shown(`[data-card="first"]`)}`);
+        await press();
+        assert(await browser.js(`${wants}.scrollWidth <= ${wants}.clientWidth`), `${width}`);
+      }
     } finally {
       served.close();
     }

@@ -35,6 +35,9 @@ export const theme = {
     heavy: "#e8794c",
     extreme: "#e5554f",
     note: "#e0b93f",
+    // In a line that starts a program: which one, and its options.
+    command: "#55b8b8",
+    option: "#b98ae0",
     // Behind pages that a step made, which mostly expect white.
     paper: "#ffffff",
     tag: "#262626",

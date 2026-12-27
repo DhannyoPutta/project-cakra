@@ -61,6 +61,8 @@ pub struct Want {
     pub node: String,
     pub kind: Way,
     pub what: String,
+    /// How often a program runs, if that is more than once.
+    pub each: Option<String>,
     /// The program and its arguments, or nothing.
     pub arguments: Vec<String>,
     /// The settings that appear in the arguments.
@@ -322,6 +324,7 @@ fn question(project: &Project, gets_data: bool, has_sandbox: bool) -> io::Result
             node: node.name.clone(),
             kind,
             what,
+            each: None,
             arguments: Vec::new(),
             settings: Vec::new(),
             asks: Vec::new(),
@@ -363,22 +366,23 @@ fn question(project: &Project, gets_data: bool, has_sandbox: bool) -> io::Result
             Kind::Command(command) => {
                 // It gets files of the project, and can read more of them than it says.
                 local = true;
-                let mut what = match &command.python {
+                let what = match &command.python {
                     Some(python) => format!("run {}", python.code),
                     None => "run a program".to_owned(),
                 };
-                if let Some(input) = &command.for_each {
+                let each = command.for_each.as_ref().map(|input| {
                     let sources = node.inputs.iter().filter(|found| found.name == *input);
                     let folders: Vec<&str> = sources
                         .map(|input| project.data_location(input).unwrap_or(&input.node))
                         .collect();
-                    what += &format!(", once for each file in {}", folders.join(" or "));
-                }
+                    format!("once for each file in {}", folders.join(" or "))
+                });
                 let settings = command.settings.iter();
                 let settings = settings.filter(|_| command.python.is_none());
                 let line = line_of_program(&node.name, command);
                 question.programs.insert(node.name.clone(), line);
                 question.wants.push(Want {
+                    each,
                     arguments: command.run.clone(),
                     settings: settings
                         .map(|(name, value)| (name.clone(), value.text.clone()))
@@ -409,6 +413,7 @@ fn question(project: &Project, gets_data: bool, has_sandbox: bool) -> io::Result
             node: node.name.clone(),
             kind: Way::Web,
             what: format!("read {location} {how}{risk}"),
+            each: None,
             arguments: Vec::new(),
             settings: Vec::new(),
             asks: vec![match is_local {
@@ -443,6 +448,7 @@ fn packages() -> Want {
         node: "packages".to_owned(),
         kind: Way::Packages,
         what: String::new(),
+        each: None,
         arguments: Vec::new(),
         settings: Vec::new(),
         asks: Vec::new(),

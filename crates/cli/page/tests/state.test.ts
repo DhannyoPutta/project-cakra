@@ -234,7 +234,7 @@ test("while another program runs, only what can run now may be running", () => {
 test("light SQL that waits for a yes says so, if there is any", () => {
   const state = cafeState();
   assert.equal(needsYes(state), false);
-  state.question = { id: "1", text: "?" };
+  state.question = { id: "1", name: "cafe", folder: "/cafe", rows: [], rest: [] };
   assert.equal(needsYes(state), true);
   assert.equal(needsYes({ ...state, light: { ...state.light, is_on: false } }), false);
   assert.equal(needsYes({ ...state, steps: state.steps!.filter(({ kind }) => kind !== "sql") }), false);

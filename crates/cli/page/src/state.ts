@@ -81,6 +81,25 @@ export type Run = {
   has_started: boolean;
 };
 
+/** A part of the first question. `is` says which colour it has. */
+export type Piece = { text: string; is: "plain" | "command" | "option" | "notice" | "soft" };
+
+/** What the project asks before its first run (`crates/cli/src/board/question.rs`). */
+export type FirstQuestion = {
+  id: string;
+  name: string;
+  folder: string;
+  rows: {
+    step: string;
+    /** Whether the words are those of a command, and not ours. */
+    is_command: boolean;
+    words: Piece[];
+    below: string[];
+    notes: Piece[][];
+  }[];
+  rest: Piece[][];
+};
+
 /** The question about heavy steps. */
 export type Asks = {
   id: string;
@@ -102,7 +121,7 @@ export type State = {
   trouble: string | null;
   overall: Overall | null;
   /** What the project asks before its first run. */
-  question: { id: string; text: string } | null;
+  question: FirstQuestion | null;
   /** Whether light SQL runs by itself, and what is in its way. */
   light: { is_on: boolean; trouble: string | null; hint: string | null };
   asks: Asks | null;

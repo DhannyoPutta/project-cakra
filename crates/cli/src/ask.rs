@@ -196,28 +196,98 @@ fn visible_user(want: &Want) -> Option<(&str, &str)> {
     place.rsplit_once(", as ")
 }
 
+/// What a part of a question is. Its colour says so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Is {
+    Plain,
+    /// The program that is started.
+    Command,
+    /// How that should work.
+    Option,
+    /// What to notice before saying yes.
+    Notice,
+    Soft,
+}
+
+/// A part of a question. Its text can be shown as it is.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Piece {
+    pub text: String,
+    pub is: Is,
+}
+
+impl Piece {
+    pub fn new(text: impl Into<String>, is: Is) -> Self {
+        let text = text.into();
+        Self { text, is }
+    }
+
+    pub fn plain(text: impl Into<String>) -> Self {
+        Self::new(text, Is::Plain)
+    }
+
+    fn in_colour(&self) -> String {
+        let (to, text) = (To::Errors, &self.text);
+        match self.is {
+            Is::Plain => text.clone(),
+            Is::Command => to.teal(text).to_string(),
+            Is::Option => to.purple(text).to_string(),
+            Is::Notice => to.yellow(text).to_string(),
+            Is::Soft => to.grey(text).to_string(),
+        }
+    }
+}
+
+/// What each word is in a line that starts a program.
+pub fn words(arguments: &[String]) -> Vec<Is> {
+    let mut has_ended = false;
+    let word = |(place, word): (usize, &String)| {
+        // A number can begin like an option.
+        let after = word.strip_prefix('-').and_then(|rest| rest.chars().next());
+        let is_option = after.is_some_and(|c| !c.is_ascii_digit() && c != '.');
+        match place {
+            0 => Is::Command,
+            _ if is_option && !has_ended => {
+                // Behind this one, there are no more options.
+                has_ended = word == "--";
+                Is::Option
+            }
+            _ => Is::Plain,
+        }
+    };
+    arguments.iter().enumerate().map(word).collect()
+}
+
 /// Where a question to a database goes is not in the project, so it stands out. So does
 /// the name of a hidden file, and a server for packages.
-fn what(want: &Want) -> String {
-    let to = To::Errors;
+pub fn what(want: &Want) -> Vec<Piece> {
+    let notice = |text: &str| Piece::new(visible(text), Is::Notice);
     if let Some((server, user)) = visible_user(want) {
         let start = want.what.split(" at ").next().unwrap_or_default();
-        let (server, user) = (visible(server), visible(user));
-        return format!(
-            "{} at {}, as {}",
-            visible(start),
-            to.yellow(server),
-            to.yellow(user)
-        );
+        return vec![
+            Piece::plain(format!("{} at ", visible(start))),
+            notice(server),
+            Piece::plain(", as "),
+            notice(user),
+        ];
     }
     match &want.asks[..] {
         [Permission::Hidden { written, .. }] if want.kind == Way::File => {
-            format!("read {}", to.yellow(visible(written)))
+            vec![Piece::plain("read "), notice(written)]
         }
         [Permission::PackagesFrom { server }] => {
-            format!("get Python packages from {}", to.yellow(visible(server)))
+            vec![Piece::plain("get Python packages from "), notice(server)]
         }
-        _ => visible(&want.what),
+        _ => vec![Piece::plain(visible(&want.what))],
+    }
+}
+
+/// The same for the terminal, where the line of a program is below it.
+fn what_in_colour(want: &Want) -> String {
+    let what: String = what(want).iter().map(Piece::in_colour).collect();
+    match &want.each {
+        Some(each) => format!("{what}, {}", visible(each)),
+        None => what,
     }
 }
 
@@ -225,7 +295,9 @@ fn what(want: &Want) -> String {
 pub fn text(name: &str, question: &Question) -> String {
     let mut text = format!("{} wants to do this on your computer:\n", visible(name));
     text += &wants(&question.wants, question.has_sandbox, false);
-    if let Some(lines) = its_own(question) {
+    text += &legend(&question.wants);
+    let is_own = |want: &Want| want.asks.is_empty();
+    if let Some(lines) = its_own(question, is_own) {
         text.push('\n');
         for line in lines {
             text += &format!("\n  {}", To::Errors.grey(line));
@@ -234,19 +306,42 @@ pub fn text(name: &str, question: &Question) -> String {
     text.push_str("\n\n");
     // Without a sandbox, a changed program is asked about again.
     if question.runs_programs() && question.has_sandbox {
-        text += "A yes counts from now on, also when this code changes.\n";
+        text += &format!("{COUNTS}\n");
     }
-    text += "You are asked again if it wants something new.";
+    text += AGAIN;
     if question.runs_programs() && !question.has_sandbox {
         text += &no_sandbox();
     }
     text
 }
 
-/// What "sees only its own files" means, if some line says that. A program that is no Python
-/// step can also read each file of the project that its arguments name.
-fn its_own(question: &Question) -> Option<[&'static str; 2]> {
-    let is_own = |want: &&Want| want.kind == Way::Program && want.asks.is_empty();
+pub const COUNTS: &str = "A yes counts from now on, also when this code changes.";
+pub const AGAIN: &str = "You are asked again if it wants something new.";
+
+/// What the colours in the lines of programs mean, if there are any.
+fn legend(wants: &[Want]) -> String {
+    let to = To::Errors;
+    if !to.has_colours() || wants.iter().all(|want| want.arguments.is_empty()) {
+        return String::new();
+    }
+    let words = LEGEND.map(|(word, is, means)| {
+        let word = Piece::new(word, is).in_colour();
+        format!("{word} {}", to.grey(means))
+    });
+    format!("\n\n  {}", words.join("   "))
+}
+
+const LEGEND: [(&str, Is, &str); 3] = [
+    ("command", Is::Command, "what is started"),
+    ("--option", Is::Option, "how it should work"),
+    ("parameter", Is::Plain, "what it works with"),
+];
+
+/// What "sees only its own files" means, if some line says that, which `is_own` decides. A
+/// program that is no Python step can also read each file of the project that its arguments
+/// name.
+pub fn its_own(question: &Question, is_own: fn(&Want) -> bool) -> Option<[&'static str; 2]> {
+    let is_own = |want: &&Want| want.kind == Way::Program && is_own(want);
     let mut own = question.wants.iter().filter(is_own).peekable();
     if !question.has_sandbox || own.peek().is_none() {
         return None;
@@ -270,11 +365,11 @@ pub fn wants(wants: &[Want], has_sandbox: bool, is_bold: bool) -> String {
     let more: Vec<String> = wants.iter().map(|want| more(want, has_sandbox)).collect();
     // Only what has something next to it has to be as wide as the others.
     let whats = wants.iter().zip(&more).filter(|(_, more)| !more.is_empty());
-    let whats = whats.map(|(want, _)| measure_text_width(&what(want)));
+    let whats = whats.map(|(want, _)| measure_text_width(&what_in_colour(want)));
     let whats = whats.max().unwrap_or(0);
     let mut text = String::new();
     for (want, more) in wants.iter().zip(&more) {
-        let mut what = what(want);
+        let mut what = what_in_colour(want);
         if !more.is_empty() {
             let missing = whats.saturating_sub(measure_text_width(&what));
             what += &" ".repeat(missing + 2);
@@ -286,7 +381,9 @@ pub fn wants(wants: &[Want], has_sandbox: bool, is_bold: bool) -> String {
         };
         text += &format!("\n  {name}  {what}{more}");
         if !want.arguments.is_empty() {
-            let arguments: Vec<String> = want.arguments.iter().map(|text| quoted(text)).collect();
+            let words = words(&want.arguments).into_iter().zip(&want.arguments);
+            let arguments = words.map(|(is, text)| Piece::new(quoted(text), is).in_colour());
+            let arguments: Vec<String> = arguments.collect();
             text += &format!("\n  {:<names$}  {}", "", arguments.join(" "));
         }
         for (setting, value) in &want.settings {
@@ -294,18 +391,29 @@ pub fn wants(wants: &[Want], has_sandbox: bool, is_bold: bool) -> String {
             text += &format!("\n  {:<names$}  {{{setting}}} is {value}", "");
         }
     }
-    let users = wants
-        .iter()
-        .filter_map(|want| Some(visible(visible_user(want)?.1)));
-    let users: BTreeSet<String> = users.collect();
+    let users = users(wants);
     if !users.is_empty() {
         text.push('\n');
     }
     for user in users {
-        let user = to.yellow(user);
-        text += &format!("\nIt can read everything that {user} can read there.");
+        text.push('\n');
+        text.extend(can_read(user).iter().map(Piece::in_colour));
     }
     text
+}
+
+/// As whom it asks databases.
+pub fn users(wants: &[Want]) -> BTreeSet<String> {
+    let users = wants.iter().filter_map(visible_user);
+    users.map(|(_, user)| visible(user)).collect()
+}
+
+pub fn can_read(user: String) -> [Piece; 3] {
+    [
+        Piece::plain("It can read everything that "),
+        Piece::new(user, Is::Notice),
+        Piece::plain(" can read there."),
+    ]
 }
 
 /// What stands out next to a want.
@@ -323,21 +431,27 @@ fn more(want: &Want, has_sandbox: bool) -> String {
     }
 }
 
-const HIDDEN: &str = "a hidden file, which can hold passwords";
+pub const OWN: &str = "sees only its own files";
+pub const HIDDEN: &str = "a hidden file, which can hold passwords";
 
-/// What a program may do, for someone who decides about it.
-pub fn may(asks: &[Permission], has_sandbox: bool) -> String {
-    let mut words = Vec::new();
+/// What a program may do: such as `use`, and what it uses.
+pub fn deeds(asks: &[Permission]) -> Vec<(&'static str, String)> {
+    let mut deeds = Vec::new();
     for asked in asks {
-        words.push(match asked {
-            Permission::Network => "use the network, also other programs here".to_owned(),
-            Permission::Gpu => "use the graphics card".to_owned(),
+        deeds.push(match asked {
+            Permission::Network => ("use", "the network, also other programs here".to_owned()),
+            Permission::Gpu => ("use", "the graphics card".to_owned()),
             Permission::Read { written, .. } => match asked.leads_to() {
-                Some(place) => format!("read {}, which is {}", visible(written), visible(&place)),
-                None => format!("read {}", visible(written)),
+                Some(place) => (
+                    "read",
+                    format!("{}, which is {}", visible(written), visible(&place)),
+                ),
+                None => ("read", visible(written)),
             },
-            Permission::Everything => "do everything you can, without the sandbox".to_owned(),
-            Permission::Hidden { written, .. } => format!("read {}, {HIDDEN}", visible(written)),
+            Permission::Everything => ("do", "everything you can, without the sandbox".to_owned()),
+            Permission::Hidden { written, .. } => {
+                ("read", format!("{}, {HIDDEN}", visible(written)))
+            }
             // No program asks for these.
             Permission::Data { .. }
             | Permission::Web { .. }
@@ -347,10 +461,17 @@ pub fn may(asks: &[Permission], has_sandbox: bool) -> String {
             | Permission::PackagesFrom { .. } => continue,
         });
     }
+    deeds
+}
+
+/// The same for someone who decides about it.
+fn may(asks: &[Permission], has_sandbox: bool) -> String {
+    let words = deeds(asks).into_iter();
+    let words: Vec<String> = words.map(|(verb, what)| format!("{verb} {what}")).collect();
     match &words[..] {
         // Without a sandbox that is not true.
         [] if !has_sandbox => String::new(),
-        [] => To::Errors.grey("sees only its own files").to_string(),
+        [] => To::Errors.grey(OWN).to_string(),
         [one] => To::Errors.yellow(format!("and {one}")).to_string(),
         all => To::Errors.yellow(all.join(", ")).to_string(),
     }
@@ -358,11 +479,16 @@ pub fn may(asks: &[Permission], has_sandbox: bool) -> String {
 
 /// Goes right before the question.
 pub fn no_sandbox() -> String {
-    let (mark, start) = (
-        To::Errors.yellow("!"),
-        To::Errors.yellow("This computer has no sandbox."),
-    );
-    format!("\n\n{mark} {start} These programs can do everything you can.")
+    let [start, rest] = without_sandbox();
+    let mark = To::Errors.yellow("!");
+    format!("\n\n{mark} {}{}", start.in_colour(), rest.in_colour())
+}
+
+pub fn without_sandbox() -> [Piece; 2] {
+    [
+        Piece::new("This computer has no sandbox.", Is::Notice),
+        Piece::plain(" These programs can do everything you can."),
+    ]
 }
 
 #[cfg(test)]
@@ -407,6 +533,29 @@ mod tests {
              \n\
              ! This computer has no sandbox. These programs can do everything you can."
         );
+    }
+
+    #[test]
+    fn each_word_of_a_command_is_known_for_what_it_is() {
+        use Is::{Command, Option, Plain};
+        let words = |line: &str| {
+            let line: Vec<String> = line.split(' ').map(str::to_owned).collect();
+            super::words(&line)
+        };
+        assert_eq!(
+            words("curl --silent https://a.example -o {out}"),
+            [Command, Option, Plain, Option, Plain]
+        );
+        // Numbers, and the short name for what comes in.
+        assert_eq!(
+            words("-x --size=2 -5 -.5 - -9"),
+            [Command, Option, Plain, Plain, Plain, Plain]
+        );
+        assert_eq!(
+            words("rm -f -- -name --"),
+            [Command, Option, Option, Plain, Plain]
+        );
+        assert!(super::words(&[]).is_empty());
     }
 
     #[test]

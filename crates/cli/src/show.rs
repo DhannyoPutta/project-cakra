@@ -55,6 +55,16 @@ impl To {
         self.style().color256(221).apply_to(text)
     }
 
+    /// The program in a line that starts one.
+    pub fn teal<T>(self, text: T) -> StyledObject<T> {
+        self.style().color256(73).bold().apply_to(text)
+    }
+
+    /// An option in such a line.
+    pub fn purple<T>(self, text: T) -> StyledObject<T> {
+        self.style().color256(140).apply_to(text)
+    }
+
     pub fn bold<T>(self, text: T) -> StyledObject<T> {
         self.style().bold().apply_to(text)
     }
@@ -73,7 +83,7 @@ impl To {
         width.filter(|width| *width > 0).unwrap_or(100)
     }
 
-    fn has_colours(self) -> bool {
+    pub fn has_colours(self) -> bool {
         match self {
             Self::Output => console::colors_enabled(),
             Self::Errors => console::colors_enabled_stderr(),

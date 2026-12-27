@@ -78,6 +78,35 @@ fn it_lists_what_each_step_may_do() {
     assert!(!shown.contains("weather"), "{shown}");
 }
 
+/// Which is the command, which are its options, and what is only a parameter.
+#[test]
+fn each_word_of_a_command_has_its_colour() {
+    let nodes = "[nodes.get]\nrun = [\"curl\", \"--silent\", \"https://a.example\"]\ngives = \"txt\"\nallow = [\"network\"]\n";
+    let demo = Demo::new(nodes, &[]);
+    let nobody = |_: &std::os::fd::OwnedFd| std::process::Stdio::null();
+    let mut approve = command(&demo, &["approve"], false);
+    let asked = [("[y/N] ", "n\n")];
+    let (_, shown, _) = common::in_colour(&mut approve, &asked, &mut |_| {}, nobody);
+    let teal = |text: &str| format!("\u{1b}[38;5;73m\u{1b}[1m{text}\u{1b}[0m");
+    let purple = |text: &str| format!("\u{1b}[38;5;140m{text}\u{1b}[0m");
+    contains(
+        &shown,
+        &format!(
+            "\n       {} {} `https://a.example`\n",
+            teal("`curl`"),
+            purple("`--silent`")
+        ),
+    );
+    // What the colours mean is below, and only here.
+    contains(&shown, &format!("\n  {} ", teal("command")));
+    contains(&shown, &format!("   {} ", purple("--option")));
+    let mut approve = command(&demo, &["approve"], false);
+    approve.env("CLICOLOR", "0");
+    let (_, shown, _) = common::in_colour(&mut approve, &asked, &mut |_| {}, nobody);
+    contains(&shown, "\n       `curl` `--silent` `https://a.example`\n");
+    assert!(!shown.contains("--option"), "{shown}");
+}
+
 const ITS_OWN: &str = "Its own files: ";
 const COUNTS: &str = "A yes counts from now on, also when this code changes.\n";
 
