@@ -2971,4 +2971,39 @@ mod in_a_terminal {
         assert!(!part.contains("not known yet"), "{part}");
         assert_eq!(in_project(&demo, "nodes/named.sql"), named);
     }
+
+    /// A page is picked by its file, and nothing has to run for it.
+    #[test]
+    fn a_view_and_a_story_can_be_taken_alone() {
+        let demo = demo();
+        let story = "The highest fare.\n";
+        demo.write("stories/dearest.md", story);
+        let view = "[[card]]\ntable = \"by_zone\"\n";
+        let other = "SELECT max(fare) + 1 AS fare\nFROM long_trips\n";
+        let pages = [
+            ("nodes/dearest.sql", other),
+            ("views/week.toml", view),
+            ("stories/dearest.md", "The highest fare, and one more.\n"),
+        ];
+        propose(&mut agent(&demo, &pages));
+        let list = cakrawala(&demo, &["proposal"], "", false).output;
+        assert!(
+            list.contains("1 step, 1 view and 1 story changed, "),
+            "{list}"
+        );
+        let answers = [
+            ("Take it? [y/N/some]", "some\n"),
+            ("Which of them?", "views/other.toml\n"),
+            (
+                "There is no views/other.toml in this proposal.",
+                "views/week.toml\n",
+            ),
+            ("Take views/week.toml? [y/N]", "y\n"),
+        ];
+        let screen = take(&demo, &answers);
+        assert!(screen.contains("+ table = \"by_zone\""), "{screen}");
+        assert_eq!(in_project(&demo, "views/week.toml"), view);
+        assert_eq!(in_project(&demo, "nodes/dearest.sql"), DEAREST);
+        assert_eq!(in_project(&demo, "stories/dearest.md"), story);
+    }
 }

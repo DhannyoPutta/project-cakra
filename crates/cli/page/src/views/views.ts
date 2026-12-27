@@ -68,6 +68,25 @@ export function showsOf({ title, value, note, across, draw, picture, table, rows
 
 export const isSame = (one: Shows, other: Shows) => JSON.stringify(showsOf(one)) === JSON.stringify(showsOf(other));
 
+/** What two versions of a page have next to each other, without the cards that both have. A card
+ * with the same title is the same one, and the rest is new or gone. */
+export type Pair = { before: Card | null; now: Card | null };
+
+export function differing(before: Card[], now: Card[]): Pair[] {
+  const left = [...before];
+  const pull = (is: (card: Card) => boolean): Card | null => {
+    const at = left.findIndex(is);
+    return at < 0 ? null : left.splice(at, 1)[0]!;
+  };
+  // First all that are the same, so that none of them is taken for the earlier one of another.
+  const open = now.filter((card) => pull((one) => isSame(one, card)) === null);
+  const pairs = open.map((card): Pair => ({
+    before: pull((one) => one.title === card.title),
+    now: card,
+  }));
+  return [...pairs, ...left.map((card): Pair => ({ before: card, now: null }))];
+}
+
 /** Where a card is now that was at this place. Somebody can have changed the file since then.
  * Nothing if it is gone or not clear. */
 export function placeOf(cards: Shows[], at: number, before: Shows): number | null {
@@ -88,6 +107,9 @@ export function sourceOf(from: string, steps: Step[]): Source | null {
   const step = steps.find((step) => step.name === name);
   return step ? { step, result } : null;
 }
+
+/** The step in a name such as `forecast.cups`. */
+export const stepOf = (from: string): string => split(from)[0];
 
 function split(from: string): [string, string | null] {
   const dot = from.indexOf(".");

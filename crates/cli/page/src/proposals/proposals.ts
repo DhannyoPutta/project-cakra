@@ -6,6 +6,7 @@ import { whenOf } from "../history/history.ts";
 import { coded, listed } from "../names.ts";
 import type { FirstQuestion, Grade } from "../state.ts";
 import { count, large } from "../state.ts";
+import { differing, type View } from "../views/views.ts";
 
 /** One that waits for an answer. */
 export type Waiting = {
@@ -13,7 +14,7 @@ export type Waiting = {
   /** Another one as soon as the agent proposes something else under this name. */
   id: string;
   at: number | null;
-  /** The steps that would change. */
+  /** The steps that would change, and then the views and stories, by their files. */
   steps: string[];
   is_damaged: boolean;
 };
@@ -40,6 +41,7 @@ export type Weight = {
   mostly: string | null;
 };
 
+/** A step, or a view or a story, which has its file as the name. */
 export type StepOf = {
   name: string;
   is: "changed" | "new" | "gone";
@@ -52,6 +54,8 @@ export type StepOf = {
   work: [before: string | null, now: string | null];
   columns_gone: string[] | null;
   columns_new: string[] | null;
+  /** Only of a view. */
+  view: { before: View | null; now: View } | null;
 };
 
 export type FileOf = {
@@ -179,8 +183,54 @@ export function workWords(before: Weight, now: Weight): string | null {
   return large(words);
 }
 
+type Kind = "step" | "view" | "story";
+
+/** What it is, and its name for people. No step has a slash in its name. */
+export function kindOf(name: string): { kind: Kind; title: string } {
+  const [folder, file] = name.split("/");
+  if (file === undefined) return { kind: "step", title: name };
+  if (folder === "views") return { kind: "view", title: file.replace(/\.toml$/, "") };
+  // The dash is there where Windows does not take the name of the step alone.
+  return { kind: "story", title: file.replace(/-?\.md$/, "") };
+}
+
+/** Such as `2 steps and 1 view`. */
+export function counted(names: string[]): string {
+  const many = (kind: Kind) => names.filter((name) => kindOf(name).kind === kind).length;
+  const [steps, views, stories] = [many("step"), many("view"), many("story")];
+  const all = [
+    ...(steps > 0 ? [count(steps, "step")] : []),
+    ...(views > 0 ? [count(views, "view")] : []),
+    ...(stories > 0 ? [stories === 1 ? "1 story" : `${stories.toLocaleString("en")} stories`] : []),
+  ];
+  return all.join(", ").replace(/, ([^,]*)$/, " and $1");
+}
+
+/** How one names it in a sentence. */
+function calledOf(name: string): string {
+  const { kind, title } = kindOf(name);
+  return kind === "step" ? coded(name) : kind === "view" ? `the view ${coded(title)}` : `the story of ${coded(title)}`;
+}
+
+function viewWords({ before, now }: { before: View | null; now: View }): string {
+  if (before === null) return `a new view with ${count(now.cards.length, "card")}`;
+  const pairs = differing(before.cards, now.cards);
+  const many = (is: string, what: (pair: (typeof pairs)[number]) => boolean) => {
+    const found = pairs.filter(what).length;
+    return found === 0 ? [] : [is === "new" ? `${found} new ${found === 1 ? "card" : "cards"}` : `${count(found, "card")} ${is}`];
+  };
+  const parts = [
+    ...many("new", (pair) => pair.before === null),
+    ...many("changed", (pair) => pair.before !== null && pair.now !== null),
+    ...many("gone", (pair) => pair.now === null),
+  ];
+  return parts.length === 0 ? "view changed" : `view, ${parts.join(", ")}`;
+}
+
 /** What happens to a step, behind its name. */
-export function stepWords({ is, files, used_by }: StepOf): string {
+export function stepWords({ name, is, files, used_by, view }: StepOf): string {
+  if (view) return viewWords(view);
+  if (kindOf(name).kind === "story") return is === "new" ? "a new story" : "story changed";
   const what = is === "new" ? "a new step"
     : is === "gone" ? "goes away"
     : files.length > 0 ? "code changed" : "setup changed";
@@ -202,7 +252,8 @@ export function changesOf({ work: [before, now], columns_gone, columns_new }: St
 /** Why a step cannot be left out. Nothing if somebody picked it. */
 export function alongWords({ needed_by, is_picked }: StepOf): string | null {
   if (!is_picked || needed_by.length === 0) return null;
-  return `It comes along, because ${listed(needed_by)} ${needed_by.length === 1 ? "needs" : "need"} it.`;
+  const by = needed_by.map(calledOf).join(", ").replace(/, ([^,]*)$/, " and $1");
+  return `It comes along, because ${by} ${needed_by.length === 1 ? "needs" : "need"} it.`;
 }
 
 /** The two values, if the result is a single one. A table without a key has the row of then and

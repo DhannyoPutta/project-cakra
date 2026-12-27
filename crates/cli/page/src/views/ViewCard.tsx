@@ -11,7 +11,7 @@ import type { State, Step } from "../state.ts";
 import { Chart } from "./Chart.tsx";
 import type { Drawn, Series } from "./chart.ts";
 import {
-  COLOURS, isThere, isWhole, sourceOf, usedBy, valueOf, versionOf, type Colour, type Layer, type Shows, type Source,
+  COLOURS, isThere, isWhole, sourceOf, stepOf, usedBy, valueOf, versionOf, type Colour, type Layer, type Shows, type Source,
 } from "./views.ts";
 
 export const HUES: Record<Colour, string> = {
@@ -32,9 +32,13 @@ type Props = {
   state: State;
   /** What to say about something wrong in the card, with the line if it is in a file. */
   acts?: ReactNode;
+  /** The steps that a proposal changes. What is not there or wrong now can be there after it. */
+  coming?: ReadonlySet<string>;
 };
 
-export function ViewCard({ shows, state, acts }: Props) {
+const NONE: ReadonlySet<string> = new Set();
+
+export function ViewCard({ shows, state, acts, coming = NONE }: Props) {
   const steps = state.steps ?? [];
   const { title, value, note, across, draw, picture, table, rows, text } = shows;
   const layers = draw.filter(isWhole);
@@ -46,11 +50,11 @@ export function ViewCard({ shows, state, acts }: Props) {
         {acts}
       </div>
       {value !== null
-        ? <From name={value} steps={steps}>{(source) => <Value source={source} name={value} note={note} />}</From>
+        ? <From name={value} steps={steps} coming={coming}>{(source) => <Value source={source} name={value} note={note} coming={coming} />}</From>
         : note && <p className="soft">{note}</p>}
-      {layers.length > 0 && across !== null && <Layers layers={layers} across={across} title={title ?? "without a title"} state={state} />}
-      {picture !== null && <From name={picture} steps={steps}>{(source) => <Picture source={source} state={state} />}</From>}
-      {table !== null && <From name={table} steps={steps}>{(source) => <Few source={source} most={rows ?? ROWS} state={state} />}</From>}
+      {layers.length > 0 && across !== null && <Layers layers={layers} across={across} title={title ?? "without a title"} state={state} coming={coming} />}
+      {picture !== null && <From name={picture} steps={steps} coming={coming}>{(source) => <Picture source={source} state={state} />}</From>}
+      {table !== null && <From name={table} steps={steps} coming={coming}>{(source) => <Few source={source} most={rows ?? ROWS} state={state} />}</From>}
       {text && <p className="says">{text}</p>}
     </>
   );
@@ -72,15 +76,33 @@ function Age({ steps, shows }: { steps: Step[]; shows: Shows }) {
   );
 }
 
+type FromProps = { name: string; steps: Step[]; coming: ReadonlySet<string>; children: (source: Source) => ReactNode };
+
 /** Something from a result, or that it is not there yet. */
-function From({ name, steps, children }: { name: string; steps: Step[]; children: (source: Source) => ReactNode }) {
+function From({ name, steps, coming, children }: FromProps) {
   const source = sourceOf(name, steps);
+  if (!source && isComing(name, coming)) return <Soon name={name} />;
   if (!source) return <Wrong message={`there is no step \`${name}\``} />;
-  if (!isThere(source)) return <None names={[name]} steps={steps} />;
+  if (!isThere(source)) return <None names={[name]} steps={steps} coming={coming} />;
   return children(source);
 }
 
-function None({ names, steps }: { names: string[]; steps: Step[] }) {
+const isComing = (name: string, coming: ReadonlySet<string>) => coming.has(stepOf(name));
+
+/** `why` is what is in the way now. */
+const Soon = ({ name, why }: { name: string; why?: string }) => (
+  <p className="soft">
+    <Named
+      text={why === undefined
+        ? `\`${stepOf(name)}\` comes with this proposal, and has a result after the next run.`
+        : `${large(sentence(why))} This proposal changes \`${stepOf(name)}\`, so that can be different after the next run.`}
+    />
+  </p>
+);
+
+function None({ names, steps, coming = NONE }: { names: string[]; steps: Step[]; coming?: ReadonlySet<string> }) {
+  const next = names.find((name) => sourceOf(name, steps) === null && isComing(name, coming));
+  if (next !== undefined) return <Soon name={next} />;
   const inner = names.filter((name) => sourceOf(name, steps)?.step.standing.is === "inside");
   const all = inner.length > 0 ? inner : names;
   const listed = all.map((name) => `\`${name}\``).join(" and ");
@@ -104,9 +126,12 @@ export const Wrong = ({ line, message }: { line?: number | null; message: string
 
 const large = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
 
-function Value({ source, name, note }: { source: Source; name: string; note: string | null }) {
+type ValueProps = { source: Source; name: string; note: string | null; coming: ReadonlySet<string> };
+
+function Value({ source, name, note, coming }: ValueProps) {
   const found = valueOf(source);
   if (found === "soon") return null;
+  if ("why" in found && isComing(name, coming)) return <Soon name={name} why={`\`${name}\` ${found.why}`} />;
   if ("why" in found) return <Wrong message={`\`${name}\` ${found.why}`} />;
   return (
     <p className="large soft">
@@ -115,10 +140,10 @@ function Value({ source, name, note }: { source: Source; name: string; note: str
   );
 }
 
-type LayersProps = { layers: Layer[]; across: string; title: string; state: State };
+type LayersProps = { layers: Layer[]; across: string; title: string; state: State; coming: ReadonlySet<string> };
 
 /** All layers come together, because they share one scale. */
-function Layers({ layers, across, title, state }: LayersProps) {
+function Layers({ layers, across, title, state, coming }: LayersProps) {
   const { read } = useServer();
   const steps = state.steps ?? [];
   const sources = layers.map(({ from }) => sourceOf(from, steps));
@@ -149,9 +174,12 @@ function Layers({ layers, across, title, state }: LayersProps) {
       return drawn ? [{ way: now.way, name: nameOf(now, layers), colour: HUES[colourOf(now, i)], drawn }] : [];
     });
   }, [value, looks]);
-  if (missing.length > 0) return <None names={[...new Set(missing)]} steps={steps} />;
+  if (missing.length > 0) return <None names={[...new Set(missing)]} steps={steps} coming={coming} />;
   if (!value) return <div className="chart" />;
   const wrong = value.findIndex(({ problem }) => problem !== undefined);
+  // It can need a column that only the new code gives.
+  const { from } = layers[wrong] ?? value[wrong]?.layer ?? { from: "" };
+  if (wrong >= 0 && isComing(from, coming)) return <Soon name={from} why={value[wrong]!.problem!} />;
   // The line of now. Something above it in the file can be longer since then.
   if (wrong >= 0) return <Wrong line={(layers[wrong] ?? value[wrong]!.layer).line} message={value[wrong]!.problem!} />;
   const part = series.find(({ drawn }) => drawn.is_part);

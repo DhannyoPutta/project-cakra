@@ -35,6 +35,10 @@ pub(super) fn propose(agent: &Arc<Agent>, asking: &Asking, mut arguments: Argume
         // Nobody should read "the same" as an answer about these.
         .with_list("changed_but_not_compared", between)
         .with_list("other_columns", columns)
+        .with_list(
+            "views_and_stories",
+            proposal.pages().map(|page| text(page)).collect(),
+        )
         .with("next", said(format!("ask the user to run: {next}"))))
 }
 
@@ -49,7 +53,7 @@ fn refused(branch: &str, why: NoProposal) -> Map {
             .with("refused", said("needs the user"))
             .with_list("needs_user", needs(&all)),
         NoProposal::NoChange => problem(
-            format!("`{branch}` has the same steps as the project"),
+            format!("`{branch}` has the same steps as the project, and the same views and stories"),
             "change something in the branch first",
         ),
         NoProposal::Refused { branch: other, why } => problem(
@@ -61,9 +65,12 @@ fn refused(branch: &str, why: NoProposal) -> Map {
         )
         .with_some("reason", why.map(|why| words_of_user(&why))),
         NoProposal::UserChanged { step, file } => problem(
-            format!(
-                "the user changed `{file}` after `{branch}` began, and you changed it for {step} too"
-            ),
+            match step == file {
+                true => format!("the user changed `{file}` after `{branch}` began, and so did you"),
+                false => format!(
+                    "the user changed `{file}` after `{branch}` began, and you changed it for {step} too"
+                ),
+            },
             "start a new branch from their version, and do your change again there",
         ),
         NoProposal::FileExists { step, file } => problem(

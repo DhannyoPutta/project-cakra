@@ -9,11 +9,14 @@ import { Named } from "../Named.tsx";
 import { coded } from "../names.ts";
 import { sentence } from "../panel/Panel.tsx";
 import { Pieces, useReady, WantRows } from "../Question.tsx";
-import { useEffect, useRef, useState } from "../react.ts";
-import { count, large } from "../state.ts";
+import { useEffect, useRef, useState, type ReactNode } from "../react.ts";
+import { count, large, type State } from "../state.ts";
 import { Tag } from "../Tag.tsx";
+import "../views/views.css";
+import { ViewCard, Wrong } from "../views/ViewCard.tsx";
+import { differing, stepOf, usedBy, type Card, type View } from "../views/views.ts";
 import {
-  agoOf, alongWords, changesOf, codeWords, earlierWords, filesOf, halfWords, hasMore, isWhole, noRightsWords, resultWords,
+  agoOf, alongWords, changesOf, codeWords, counted, earlierWords, filesOf, halfWords, hasMore, isWhole, kindOf, noRightsWords, resultWords,
   stayWords, stepWords, takenWords, topWords, workWords, type About, type FileOf, type Half, type ResultOf, type Shown, type StepOf,
   type Waiting, type Weight,
 } from "./proposals.ts";
@@ -38,9 +41,9 @@ export const Halves = ({ halves }: { halves: Half[] }) => halves.map((half) => (
   </section>
 ));
 
-type Props = { proposing: Proposing; trouble: string | null; version: string };
+type Props = { proposing: Proposing; trouble: string | null; version: string; state: State };
 
-export function ProposalsTab({ proposing, trouble, version }: Props) {
+export function ProposalsTab({ proposing, trouble, version, state }: Props) {
   const { all, shown, pick, look, isOther, done, forget } = proposing;
   useEffect(() => {
     if (shown !== null && !isOther) look(shown);
@@ -62,7 +65,7 @@ export function ProposalsTab({ proposing, trouble, version }: Props) {
       {shown?.is_damaged && (
         <p>This proposal is damaged, so nobody can see what it would change. Ask your agent to propose it again.</p>
       )}
-      {shown && !shown.is_damaged && <One key={shown.name} proposing={proposing} waiting={shown} version={version} />}
+      {shown && !shown.is_damaged && <One key={shown.name} proposing={proposing} waiting={shown} version={version} state={state} />}
       {!shown && !done && !trouble && (
         <p className="soft">
           No proposal is waiting. An agent works on a copy of your project, and what it wants to change stands here until you take or refuse it.
@@ -72,9 +75,9 @@ export function ProposalsTab({ proposing, trouble, version }: Props) {
   );
 }
 
-type OneProps = { proposing: Proposing; waiting: Waiting; version: string };
+type OneProps = { proposing: Proposing; waiting: Waiting; version: string; state: State };
 
-function One({ proposing, waiting, version }: OneProps) {
+function One({ proposing, waiting, version, state }: OneProps) {
   const { fetch, wanted, isOther, look } = proposing;
   const { id } = waiting;
   const what = JSON.stringify([id, wanted]);
@@ -91,7 +94,7 @@ function One({ proposing, waiting, version }: OneProps) {
         </div>
       )}
       {shown.trouble && <p className="tone-note lines-of-text">{shown.trouble}</p>}
-      {isWhole(shown) && <Whole about={shown} proposing={proposing} />}
+      {isWhole(shown) && <Whole about={shown} proposing={proposing} state={state} />}
       {isOther
         ? <Again onLook={() => look(waiting)} />
         : <Answer key={id} shown={shown} proposing={proposing} isFresh={value.what === what} />}
@@ -137,11 +140,12 @@ function Ago({ at }: { at: number }) {
 
 const NAMES = { before: "Before", now: "With this" };
 
-function Whole({ about, proposing }: { about: About; proposing: Proposing }) {
+function Whole({ about, proposing, state }: { about: About; proposing: Proposing; state: State }) {
   const { name, steps, since, results, between, is_all, mistakes, reasons, rights, files = [], others = [], stay = [] } = about;
   const { of, rest } = filesOf(steps, files);
   const more = results.filter(hasMore);
   const stays = stayWords(stay);
+  const coming = new Set(steps.filter(({ is, is_picked }) => is_picked && is !== "gone").map(({ name }) => name));
   return (
     <>
       {since.map(({ text, is_notice }) => <p key={text} className={is_notice ? "tone-note" : "soft"}>{text}</p>)}
@@ -164,8 +168,13 @@ function Whole({ about, proposing }: { about: About; proposing: Proposing }) {
         </Box>
       )}
       {steps.map((step) => (
-        <Step key={step.name} step={step} files={of.get(step.name) ?? []} onTick={() => proposing.tick(name, step.name)} />
+        <Step key={step.name} step={step} files={of.get(step.name) ?? []} onTick={() => proposing.tick(name, step.name)}>
+          {step.view && <Sides {...step.view} state={state} coming={coming} />}
+        </Step>
       ))}
+      {steps.some(({ name }) => kindOf(name).kind !== "step") && (
+        <p className="soft">A view and a story run nothing, so they add no weight and no rights. Without the tick, they stay as they are.</p>
+      )}
       {rest.map((file) => <Box key={file.file} title={<FileName file={file} />}><Changed file={file} /></Box>)}
       {more.length > 0 && (
         <div className="came">
@@ -240,26 +249,70 @@ function NewRights({ about: { rights, steps, code } }: { about: About }) {
   );
 }
 
-function Step({ step, files, onTick }: { step: StepOf; files: FileOf[]; onTick: () => void }) {
-  const { name, is_picked, is_free, needed_by } = step;
+type StepProps = { step: StepOf; files: FileOf[]; onTick: () => void; children: ReactNode };
+
+/** A view shows its cards, and its lines only if somebody wants to see them. */
+function Step({ step, files, onTick, children }: StepProps) {
+  const { name, is_picked, is_free, needed_by, view } = step;
+  const { kind, title } = kindOf(name);
   const along = alongWords(step);
+  const changed = files.map((file) => (
+    <div key={file.file} className="file">
+      {files.length > 1 && <p className="soft small"><FileName file={file} /></p>}
+      <Changed file={file} />
+    </div>
+  ));
   return (
-    <section className="box" aria-label={name} data-off={!is_picked || undefined}>
+    <section className="box" aria-label={kind === "step" ? name : `The ${kind} ${title}`} data-off={!is_picked || undefined}>
       <label className="tick">
         <input type="checkbox" checked={is_picked} disabled={!is_free || (is_picked && needed_by.length > 0)} onChange={onTick} />
-        <b className="code">{name}</b>
+        <b className="code">{title}</b>
         <span className="soft"><Named text={stepWords(step)} /></span>
         {!is_free && <span className="tone-note">cannot be taken</span>}
       </label>
       {along && <p className="soft"><Named text={along} /></p>}
       {changesOf(step).map((words) => <p key={words} className="soft"><Named text={words} /></p>)}
-      {files.map((file) => (
-        <div key={file.file} className="file">
-          {files.length > 1 && <p className="soft small"><FileName file={file} /></p>}
-          <Changed file={file} />
+      {children}
+      {view && changed.length > 0 ? <details><summary>Lines of <span className="code">{name}</span></summary>{changed}</details> : changed}
+    </section>
+  );
+}
+
+type SidesProps = { before: View | null; now: View; state: State; coming: ReadonlySet<string> };
+
+/** The cards of a view that differ, as they are and as they would be. */
+function Sides({ before, now, state, coming }: SidesProps) {
+  const pairs = differing(before?.cards ?? [], now.cards);
+  const titleOf = ({ title, name }: View) => title ?? name;
+  const isRenamed = before !== null && titleOf(before) !== titleOf(now);
+  const showsChanged = pairs.some(({ now }) => now !== null && usedBy(now).some((name) => coming.has(stepOf(name))));
+  const card = (one: Card | null) =>
+    one === null ? <p className="soft">No such card.</p>
+      : one.mistake ? <Wrong {...one.mistake} />
+      : <ViewCard shows={one} state={state} coming={coming} />;
+  return (
+    <div className="views">
+      {isRenamed && <p className="soft">The title was “{titleOf(before)}” and is now “{titleOf(now)}”.</p>}
+      {before?.mistake && <Wrong {...before.mistake} />}
+      {!isRenamed && before && !before.mistake && pairs.length === 0 && (
+        <p className="soft">It has the same cards. Only their order or something else in the file is different.</p>
+      )}
+      {pairs.map((pair, i) => (
+        <div key={i} className="sides">
+          {before && (
+            <section aria-label="Before">
+              <h4>Before</h4>
+              {card(pair.before)}
+            </section>
+          )}
+          <section aria-label="With this">
+            <h4>With this</h4>
+            {card(pair.now)}
+          </section>
         </div>
       ))}
-    </section>
+      {showsChanged && <p className="soft small">The cards show the results that you have now. They change with the next run.</p>}
+    </div>
   );
 }
 
@@ -285,7 +338,7 @@ function Answer({ shown, proposing, isFresh }: { shown: Shown; proposing: Propos
   // Neither the first click nor a second one answers what nobody has read.
   const isReady = useReady(JSON.stringify([shown.proposal, shown.id, reason === null]));
   const isOff = isSending || !isReady || !isFresh;
-  const many = isWhole(shown) ? shown.steps.filter(({ is_picked }) => is_picked).length : 0;
+  const picked = isWhole(shown) ? shown.steps.filter(({ is_picked }) => is_picked).map(({ name }) => name) : [];
   if (reason !== null) {
     return (
       <form
@@ -326,7 +379,7 @@ function Answer({ shown, proposing, isFresh }: { shown: Shown; proposing: Propos
             void take(shown);
           }}
         >
-          {many === 0 ? "Take it" : `Take ${count(many, "step")}`}
+          {picked.length === 0 ? "Take it" : `Take ${counted(picked)}`}
         </button>
       )}
       <button type="button" className="plain" disabled={isOff} onClick={() => setReason("")}>Refuse…</button>

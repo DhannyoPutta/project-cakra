@@ -358,8 +358,7 @@ impl Picked {
     ) -> Value {
         let results = against.results();
         let rows = steps.iter().map(|step| {
-            let is_own = own.nodes.iter().any(|node| node.name == *step);
-            let is = match (is_own, against.keeps(step)) {
+            let is = match (against.is_there(step), against.keeps(step)) {
                 (false, _) => "new",
                 (true, false) => "gone",
                 (true, true) => "changed",
@@ -391,6 +390,9 @@ impl Picked {
                 "work": [work(before, step), work(now, step)],
                 "columns_gone": columns.map(|columns| &columns.gone),
                 "columns_new": columns.map(|columns| &columns.new),
+                "view": against.view(step).map(|(before, now)| {
+                    json!({ "before": before, "now": now })
+                }),
             })
         });
         rows.collect()

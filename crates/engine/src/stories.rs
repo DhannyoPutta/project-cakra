@@ -137,6 +137,12 @@ pub(crate) fn files(project: &Path) -> Vec<String> {
     plain.map(|place| place.name).collect()
 }
 
+/// The step that a story is about, by its file from the folder of the project on.
+pub(crate) fn step_of(file: &str) -> Option<&str> {
+    let name = file.strip_prefix(FOLDER)?.strip_prefix('/')?;
+    step_in(name)
+}
+
 /// Whether a step can get a new name together with its story. Of a step that is gone, the story
 /// can still be there, and would then stand in the place of this one.
 pub fn may_rename(project: &Path, old: &str, new: &str) -> Result<(), String> {
@@ -321,16 +327,19 @@ fn steps(project: &Path) -> Vec<String> {
     }
     let entries = fs::read_dir(folder).into_iter().flatten().flatten();
     let names = entries.filter_map(|entry| entry.file_name().into_string().ok());
-    let step = |name: String| {
-        let name = name.strip_suffix(ENDING)?;
-        let step = name.strip_suffix('-').unwrap_or(name);
-        let is_right = is_valid_name(step) && is_device(step) == name.ends_with('-');
-        is_right.then(|| step.to_owned())
-    };
-    let mut steps: Vec<String> = names.filter_map(step).collect();
+    let names = names.filter_map(|name| step_in(&name).map(str::to_owned));
+    let mut steps: Vec<String> = names.collect();
     steps.sort();
     steps.truncate(MOST);
     steps
+}
+
+/// The step in the name of a file, if it is one that `place` gives.
+fn step_in(name: &str) -> Option<&str> {
+    let name = name.strip_suffix(ENDING)?;
+    let step = name.strip_suffix('-').unwrap_or(name);
+    let is_right = is_valid_name(step) && is_device(step) == name.ends_with('-');
+    is_right.then_some(step)
 }
 
 /// `step` has a valid name, whether it is there or not.

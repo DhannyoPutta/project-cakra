@@ -36,6 +36,13 @@ for (const { name, start } of browsers) {
     await click(browser, "#pressed");
     await browser.js(`(document.querySelector("#pressed")?.removeAttribute("id"), 1)`);
   };
+  /** The box of a step, also one far below. */
+  const tick = async (name: string) => {
+    const box = `${step(name)} input`;
+    await until(browser, `document.querySelector('${box}:enabled')`);
+    await browser.js(`(document.querySelector('${box}').scrollIntoView({ block: "center" }), 1)`);
+    await click(browser, box);
+  };
   const has = async (where: string, words: string) => {
     for (let tries = 0; ; tries += 1) {
       const now = await text(browser, where);
@@ -100,6 +107,36 @@ for (const { name, start } of browsers) {
     await has(`${HERE} .wants`, "echo hello");
     await has(step("said"), "a new step");
     await has(HERE, "[nodes.said]");
+  });
+
+  test(`${name}: a view shows its cards before and with the proposal, and a story its lines`, async () => {
+    await open();
+    await choose("louder");
+    const week = step("The view week");
+    const side = (row: number, name: string) => `${week} .sides:nth-of-type(${row}) [aria-label="${name}"]`;
+    await has(week, "view, 1 new card, 1 card changed");
+    await has(side(1, "Before"), "All cups");
+    await has(side(1, "With this"), "Cups on average");
+    await has(side(2, "Before"), "No such card.");
+    await has(side(2, "With this"), HOSTILE);
+    await until(browser, `document.querySelector('${side(2, "With this")} svg')`);
+    await has(week, "Lines of views/week.toml");
+    await has(step("The view words"), "a new view with 1 card");
+    // The step comes only with this, so nothing is wrong with the card.
+    await has(step("The view words"), "said comes with this proposal, and has a result after the next run.");
+    await has(step("The story total"), "story changed");
+    await has(`${step("The story total")} [data-is="gone"]`, "All days together.");
+    await has(`${step("The story total")} [data-is="new"]`, HOSTILE);
+    await has(HERE, "A view and a story run nothing");
+    await has(".answer", "Take 1 step, 2 views and 1 story");
+    assert.equal(await browser.js("window.isHtml"), undefined);
+    assert.equal(await browser.js(`document.querySelector("from-project")`), null);
+    // The new step goes, and the view that shows it brings it back.
+    await tick("said");
+    await has(step("said"), "It comes along, because the view words needs it.");
+    await tick("The view words");
+    await has(".answer", "Take 1 view and 1 story");
+    await has(`${HERE} .facts`, "It starts no new program and reads no new file.");
   });
 
   test(`${name}: choosing another proposal leaves the keyboard where it is`, async () => {
@@ -190,5 +227,19 @@ for (const { name, start } of browsers) {
     await has(`${HERE} blockquote`, "It says more.");
     assert.equal(await browser.js(`document.querySelector('[data-card="best"] .mark') === null`), true);
     assert(!(await codeOf(served.address, "best")).includes("min(day)"));
+  });
+
+  test(`${name}: a view is taken without the rest, and stands in its tab`, async () => {
+    await open();
+    await choose("louder");
+    await tick("said");
+    await tick("The view words");
+    await tick("The story total");
+    await press(".answer", "Take 1 view");
+    await has(`${HERE} [role="status"]`, "views/week.toml changed.");
+    await click(browser, tab("Views"));
+    await has(".views .cards", "Cups on average");
+    await has(".views .cards", HOSTILE);
+    assert.equal(await browser.js("window.isHtml"), undefined);
   });
 }

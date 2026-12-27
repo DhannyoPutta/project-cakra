@@ -101,6 +101,54 @@
   min-width: 0;
 }
 
+.proposals .views {
+  gap: 8px;
+  justify-items: stretch;
+}
+
+.sides {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 8px;
+}
+
+.sides > section {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  min-width: 0;
+  max-width: 620px;
+  padding: 10px 14px 12px;
+  border-radius: var(--shapes-roundWell);
+  background: var(--colours-well);
+}
+
+.sides h4 {
+  margin: 0;
+  color: var(--colours-soft);
+  font-size: var(--fonts-point);
+  font-weight: var(--fonts-plain);
+}
+
+.proposals details {
+  display: grid;
+  min-width: 0;
+}
+
+.proposals summary {
+  justify-self: start;
+  color: var(--colours-soft);
+  cursor: pointer;
+}
+
+.proposals summary:hover {
+  color: var(--colours-text);
+}
+
+.proposals details[open] summary {
+  margin-bottom: 6px;
+}
+
 .answer {
   align-items: center;
 }

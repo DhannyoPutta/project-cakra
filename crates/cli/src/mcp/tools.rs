@@ -16,6 +16,7 @@ use cakrawala_engine::guess::Cause;
 use cakrawala_engine::paid::{Dearest, Heaviest};
 use cakrawala_engine::preflight::{TooMuch, Unknown, What};
 use cakrawala_engine::project::{Kind, Node, Project, command};
+use cakrawala_engine::proposal::pages;
 use cakrawala_engine::status::Standing;
 use cakrawala_engine::wallet::Refused;
 use serde_json::{Map as Object, Value, json};
@@ -107,7 +108,16 @@ pub fn all(rows: bool) -> Vec<Tool> {
         Tool {
             name: "write_file",
             description: "Writes a whole file of a branch, also a new one. A file that was \
-                there is replaced. `look` with `file` shows what is in it now.",
+                there is replaced. `look` with `file` shows what is in it now. Two kinds of \
+                files run nothing and only explain. `stories/STEP.md` is Markdown about a \
+                step: `{step.result}` is the newest value of a result, and `$...$` an \
+                equation. `views/NAME.toml` is a page of cards: a `title`, and for each card \
+                `[[card]]` with any of `title`, `value`, `note`, `across`, `draw`, `picture`, \
+                `table`, `rows` and `text`. `value`, `picture` and `table` name a result, such as \
+                `step.result`. `across` is a column, and `draw` a list such as \
+                `[{ line = \"cups\", from = \"daily\", name = \"Sold\" }]`, also with `bars`, \
+                `points` or `band`. Deleting one of these files in the branch changes nothing \
+                in the project.",
             takes: json!({
                 "branch": text("The name of the branch"),
                 "path": text("As in the project file, such as `nodes/by_zone.sql`"),
@@ -615,6 +625,16 @@ fn write_file(_: &Arc<Agent>, asking: &Asking, mut arguments: Arguments) -> Answ
             said("preflight, because the branch has a mistake now"),
         ));
     };
+    if pages::is_file_of_one(&path) {
+        let mistakes = pages::mistakes(&project, &path);
+        let next = match mistakes.is_empty() {
+            true => "propose, if this is all",
+            false => "repair it",
+        };
+        return Ok(map
+            .with_list("mistakes", mistakes.iter().map(|one| text(one)).collect())
+            .with("next", said(next)));
+    }
     let used_by = asking.used_by(&project, &path);
     let next = match used_by.is_empty() && path != PROJECT_FILE {
         true => "no step uses it yet: name it in cakrawala.toml",

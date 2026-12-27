@@ -4,9 +4,11 @@
 use std::collections::BTreeMap;
 
 use super::{Found, Need, branch_name, in_use};
+use crate::approval::visible;
 use crate::branch::Branch;
 use crate::project::Project;
 use crate::proposal::compare::Comparing;
+use crate::proposal::pages::{self, is_page};
 use crate::proposal::refusal::{Alone, Refusal, Refusals};
 use crate::proposal::results::{self, Columns, Known};
 use crate::proposal::side::{Conflict, Side};
@@ -21,7 +23,7 @@ const LONGEST: usize = 500;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoProposal {
     NeedsUser(Vec<Need>),
-    /// The branch and the project have the same steps.
+    /// The branch and the project have the same steps, views and stories.
     NoChange,
     /// The user refused exactly this already, maybe in another branch.
     Refused {
@@ -90,7 +92,24 @@ impl super::Asking {
         let there = agent.access_of_branch(own, branch, &frozen.project)?;
         let (base, own_side) = (branch.base()?, Side::read(own)?);
         let side = Side::read(&frozen.project)?;
-        let changed = side.changed(&base.side);
+        let mut changed = side.changed(&base.side);
+        // What the user has already.
+        let is_other = side.changed(&own_side);
+        changed.retain(|name| !is_page(name) || is_other.contains(name));
+        // The copy is without them, and the agent has to hear that.
+        if let Some((page, why)) = pages::odd(branch.folder(), &scout).first() {
+            let page = visible(page);
+            return Err(NoProposal::Because(format!(
+                "`{page}` has a mistake: {why}"
+            )));
+        }
+        for page in changed.iter().filter(|name| is_page(name)) {
+            if let Some(mistake) = pages::mistakes(&frozen.project, page).first() {
+                return Err(NoProposal::Because(format!(
+                    "`{page}` has a mistake: {mistake}"
+                )));
+            }
+        }
         if changed.is_empty() {
             return Err(NoProposal::NoChange);
         }

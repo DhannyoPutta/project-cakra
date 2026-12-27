@@ -644,3 +644,249 @@ fn agent_of_the_page() {
         client.done("propose", json!({ "branch": branch, "why": offer["why"] }));
     }
 }
+
+const WEEK: &str = "title = \"Week\"\n\n[[card]]\ntitle = \"Dearest\"\nvalue = \"dearest\"\n";
+/// The same with one more card.
+const OTHER_WEEK: &str = "title = \"Week\"\n\n[[card]]\ntitle = \"Dearest\"\nvalue = \"dearest\"\n\n[[card]]\ntitle = \"Zones\"\ntable = \"by_zone\"\n";
+
+/// Views and stories explain the results, so an agent can bring them along. Each has a tick.
+#[test]
+fn a_view_and_a_story_are_taken_like_a_step() {
+    let demo = demo();
+    demo.write("views/week.toml", WEEK);
+    demo.write("stories/dearest.md", "The highest fare.\n");
+    demo.write("stories/by_zone.md", "Mine.\n");
+    let _client = propose(
+        &demo,
+        &[
+            ("nodes/dearest.sql", OTHER_DEAREST),
+            ("views/week.toml", OTHER_WEEK),
+            ("stories/dearest.md", "The highest fare, and one more.\n"),
+        ],
+    );
+    let board = Board::start(&demo, true);
+    let all = ["dearest", "stories/dearest.md", "views/week.toml"];
+    assert_eq!(waits(&board)["steps"], json!(all));
+    let shown = get(&board, "");
+    assert_eq!(shown["since"], json!([]));
+    let week = row(&shown, "views/week.toml");
+    assert_eq!(week["is"], "changed");
+    assert_eq!(week["files"], json!(["views/week.toml"]));
+    let cards = |side: &str| week["view"][side]["cards"].as_array().map(Vec::len);
+    assert_eq!([cards("before"), cards("now")], [Some(1), Some(2)]);
+    assert_eq!(week["view"]["now"]["cards"][1]["table"], "by_zone");
+    assert_eq!(row(&shown, "stories/dearest.md")["view"], Value::Null);
+    assert_eq!(row(&shown, "dearest")["view"], Value::Null);
+    // They run nothing, so nothing else is about them.
+    assert_eq!(shown["results"].as_array().map(Vec::len), Some(1));
+    assert_eq!(shown["rights"], Value::Null);
+
+    // Without the tick, they stay as they are.
+    let one = get(&board, "?take=views/week.toml");
+    assert_eq!(one["is_all"], false);
+    assert_eq!(one["before"], one["now"]);
+    let wanted = json!({ "steps": ["views/week.toml"], "id": one["id"] });
+    let (status, done) = post(&board, "take", &wanted);
+    assert_eq!(status, 200, "{done}");
+    assert_eq!(done["files"], json!(["views/week.toml"]));
+    assert_eq!(file(&demo, "views/week.toml"), OTHER_WEEK);
+    assert_eq!(file(&demo, "nodes/dearest.sql"), DEAREST);
+    assert_eq!(file(&demo, "stories/dearest.md"), "The highest fare.\n");
+    let place = done["before"]["place"].as_str().expect("a place");
+    assert_eq!(file(&demo, &format!("{place}/views/week.toml")), WEEK);
+    assert_eq!(
+        waits(&board)["steps"],
+        json!(["dearest", "stories/dearest.md"])
+    );
+
+    let rest = get(&board, "");
+    let wanted = json!({ "steps": ["dearest", "stories/dearest.md"], "id": rest["id"] });
+    assert_eq!(post(&board, "take", &wanted).0, 200);
+    let story = file(&demo, "stories/dearest.md");
+    assert_eq!(story, "The highest fare, and one more.\n");
+    assert_eq!(file(&demo, "stories/by_zone.md"), "Mine.\n");
+    assert_eq!(board.state()["proposals"]["all"], json!([]));
+}
+
+#[test]
+fn a_view_brings_the_new_step_that_it_shows() {
+    let demo = demo();
+    let manifest = format!(
+        "{PROJECT}\n[nodes.cheapest]\ncode = \"nodes/cheapest.sql\"\ninputs = [\"long_trips\"]\n"
+    );
+    let _client = propose(
+        &demo,
+        &[
+            (
+                "nodes/cheapest.sql",
+                "SELECT min(fare) AS fare\nFROM long_trips\n",
+            ),
+            ("cakrawala.toml", &manifest),
+            ("views/fares.toml", "[[card]]\nvalue = \"cheapest\"\n"),
+            ("stories/cheapest.md", "The lowest fare.\n"),
+        ],
+    );
+    let board = Board::start(&demo, true);
+    waits(&board);
+    for page in ["views/fares.toml", "stories/cheapest.md"] {
+        let shown = get(&board, &format!("?take={page}"));
+        let step = row(&shown, "cheapest");
+        assert_eq!(step["is_picked"], true, "{page}");
+        assert_eq!(step["needed_by"], json!([page]));
+        assert_eq!(row(&shown, page)["is"], "new");
+    }
+}
+
+#[test]
+fn a_view_of_the_user_is_never_overwritten() {
+    let demo = demo();
+    demo.write("views/week.toml", WEEK);
+    let _client = propose(
+        &demo,
+        &[
+            ("nodes/dearest.sql", OTHER_DEAREST),
+            ("views/week.toml", OTHER_WEEK),
+            ("views/other.toml", WEEK),
+            ("stories/dearest.md", "New.\n"),
+        ],
+    );
+    demo.write("views/week.toml", "title = \"My week\"\n");
+    demo.write("views/other.toml", "title = \"Mine too\"\n");
+    let board = Board::start(&demo, true);
+    waits(&board);
+    let shown = get(&board, "");
+    for name in ["views/week.toml", "views/other.toml"] {
+        let page = row(&shown, name);
+        assert_eq!(page["is_free"], false);
+        let why = page["why_not"].as_str().expect("a reason");
+        let expected = format!("You and the agent both changed {name}, so it cannot be taken.");
+        assert_eq!(why, expected);
+    }
+    let wanted = json!({ "steps": ["dearest", "stories/dearest.md"], "id": shown["id"] });
+    assert_eq!(post(&board, "take", &wanted).0, 200);
+    assert_eq!(file(&demo, "views/week.toml"), "title = \"My week\"\n");
+    assert_eq!(file(&demo, "stories/dearest.md"), "New.\n");
+}
+
+/// What the agent does not touch or deletes is no change, also if the user goes on with it.
+#[test]
+fn only_what_the_agent_wrote_is_proposed() {
+    let demo = demo();
+    demo.write("views/week.toml", WEEK);
+    demo.write("stories/dearest.md", "Mine.\n");
+    let mut client = Client::start(&demo, NEWEST);
+    client.done("start_branch", json!({"name": "faster"}));
+    let branch = demo.folder.path().join(".cakrawala/branches/faster");
+    std::fs::remove_file(branch.join("views/week.toml")).expect("deleted");
+    client.refused("propose", json!({"branch": "faster", "why": "Less."}));
+    // Another step is not explained by it.
+    for (path, text) in [
+        ("stories/nobody.md", "Who?\n"),
+        ("nodes/dearest.sql", OTHER_DEAREST),
+    ] {
+        let file = json!({"branch": "faster", "path": path, "text": text});
+        client.done("write_file", file);
+    }
+    client.done("propose", json!({"branch": "faster", "why": "More."}));
+    demo.write("stories/dearest.md", "Mine, and longer.\n");
+    demo.write("views/new.toml", WEEK);
+    let board = Board::start(&demo, true);
+    assert_eq!(waits(&board)["steps"], json!(["dearest"]));
+    assert_eq!(get(&board, "")["since"], json!([]));
+}
+
+/// Its story stays with the user, who can still want it.
+#[test]
+fn a_step_with_a_story_can_go_away() {
+    let demo = demo();
+    demo.write("stories/dearest.md", "The highest fare.\n");
+    let (start, _) = PROJECT
+        .split_once("[nodes.dearest]")
+        .expect("the last step");
+    let _client = propose(&demo, &[("cakrawala.toml", start)]);
+    let board = Board::start(&demo, true);
+    assert_eq!(waits(&board)["steps"], json!(["dearest"]));
+    let shown = get(&board, "");
+    let wanted = json!({ "steps": ["dearest"], "id": shown["id"] });
+    assert_eq!(post(&board, "take", &wanted).0, 200);
+    assert!(!file(&demo, "cakrawala.toml").contains("dearest"));
+    assert_eq!(file(&demo, "stories/dearest.md"), "The highest fare.\n");
+}
+
+/// Nobody proposes that, also if the user goes on with it before or after.
+#[test]
+fn a_view_that_the_agent_deleted_never_comes_back_as_its_own() {
+    let demo = demo();
+    demo.write("views/week.toml", WEEK);
+    let mut client = Client::start(&demo, NEWEST);
+    client.done("start_branch", json!({"name": "faster"}));
+    let branch = demo.folder.path().join(".cakrawala/branches/faster");
+    std::fs::remove_file(branch.join("views/week.toml")).expect("deleted");
+    demo.write("views/week.toml", OTHER_WEEK);
+    let file = json!({"branch": "faster", "path": "nodes/dearest.sql", "text": OTHER_DEAREST});
+    client.done("write_file", file);
+    let done = client.done("propose", json!({"branch": "faster", "why": "More."}));
+    assert_eq!(done["views_and_stories"], Value::Null, "{done}");
+    let board = Board::start(&demo, true);
+    assert_eq!(waits(&board)["steps"], json!(["dearest"]));
+    for text in ["title = \"My week\"\n", WEEK] {
+        demo.write("views/week.toml", text);
+        let shown = get(&board, "");
+        let steps = shown["steps"].as_array().map(Vec::len);
+        assert_eq!(steps, Some(1), "{shown:#}");
+    }
+}
+
+/// The name would look like another one, or could not be ticked.
+#[test]
+fn a_view_with_an_odd_name_is_not_left_out_in_silence() {
+    let demo = demo();
+    let mut client = Client::start(&demo, NEWEST);
+    client.done("start_branch", json!({"name": "faster"}));
+    for name in ["my week", "we\u{200b}ek", "we\u{202e}ek", "a,b"] {
+        let path = format!("views/{name}.toml");
+        let written = json!({"branch": "faster", "path": path, "text": WEEK});
+        let written = client.done("write_file", written);
+        let mistake = written["mistakes"][0].as_str().expect("a mistake");
+        assert!(mistake.starts_with("nobody can take"), "{mistake}");
+        let why = json!({"branch": "faster", "why": "A view."});
+        let refused = client.refused("propose", why).to_string();
+        assert!(refused.contains("another name"), "{refused}");
+        let branch = demo.folder.path().join(".cakrawala/branches/faster");
+        std::fs::remove_file(branch.join(path)).expect("deleted");
+    }
+}
+
+/// It hears of a mistake when it writes the file, because no step finds it.
+#[test]
+fn an_agent_reads_stories_whole_and_hears_of_mistakes_in_views() {
+    let demo = demo();
+    let story: String = (0..40).map(|line| format!("Line {line}.\n")).collect();
+    demo.write("stories/dearest.md", &story);
+    let mut client = Client::start(&demo, NEWEST);
+    let begun = client.done("start_branch", json!({"name": "faster"}));
+    assert!(
+        begun["files"].to_string().contains("stories/dearest.md"),
+        "{begun}"
+    );
+    let look = client.done(
+        "look",
+        json!({"branch": "faster", "file": "stories/dearest.md"}),
+    );
+    assert!(look.to_string().contains("Line 39."), "{look}");
+    let write = |client: &mut Client, text: &str| {
+        let file = json!({"branch": "faster", "path": "views/week.toml", "text": text});
+        client.done("write_file", file)
+    };
+    let wrong = write(&mut client, "[[card]]\nvalue = \"deerest\"\n");
+    assert_eq!(
+        wrong["mistakes"],
+        json!(["line 2: there is no step `deerest`. Did you mean `dearest`?"])
+    );
+    let refused = client.refused("propose", json!({"branch": "faster", "why": "A view."}));
+    assert!(refused.to_string().contains("views/week.toml"), "{refused}");
+    let fine = write(&mut client, WEEK);
+    assert_eq!(fine["mistakes"], Value::Null, "{fine}");
+    let done = client.done("propose", json!({"branch": "faster", "why": "A view."}));
+    assert_eq!(done["views_and_stories"], json!(["views/week.toml"]));
+}

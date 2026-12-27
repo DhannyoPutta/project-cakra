@@ -16,6 +16,7 @@ use cakrawala_engine::past::back::RUN;
 use cakrawala_engine::preflight::{self as weighing, Unknown};
 use cakrawala_engine::project::{Project, command, quoted};
 use cakrawala_engine::proposal::compare::{Compared, Counts, Lines, Nearly, Table};
+use cakrawala_engine::proposal::pages::is_page;
 use cakrawala_engine::proposal::refusal::LONGEST;
 use cakrawala_engine::proposal::{
     self, Against, End, Interrupted, Merged, NotCompared, Price, Proposal, Refused, Results, Since,
@@ -171,7 +172,7 @@ pub fn all(folder: &Path, own: &Project) -> Result<String, String> {
         let (steps, results) = match proposal.against(own) {
             Ok(against) if against.steps().is_empty() => ("taken".to_owned(), String::new()),
             Ok(against) => (
-                format!("{} changed", count(against.steps().len(), "step")),
+                format!("{} changed", kinds(&against.steps())),
                 in_short(&against.results(), to),
             ),
             Err(_) => (
@@ -219,6 +220,21 @@ pub fn all(folder: &Path, own: &Project) -> Result<String, String> {
         text += &format!("\nLook at one: {next}");
     }
     Ok(text.trim_end().to_owned())
+}
+
+/// How many steps, views and stories these are, such as `2 steps and 1 view`.
+fn kinds(names: &[String]) -> String {
+    let stories = names.iter().filter(|name| name.starts_with("stories/"));
+    let stories = stories.count();
+    let views = names.iter().filter(|name| is_page(name)).count() - stories;
+    let story = if stories == 1 { "story" } else { "stories" };
+    let all = [(names.len() - views - stories, "step"), (views, "view")];
+    let all = all.iter().filter(|(many, _)| *many > 0);
+    let mut all: Vec<String> = all.map(|(many, thing)| count(*many, thing)).collect();
+    if stories > 0 {
+        all.push(format!("{stories} {story}"));
+    }
+    listed(&all.iter().map(|one| &one[..]).collect::<Vec<_>>())
 }
 
 /// What came out of comparing, for the end of a line. It never sounds as if more was
@@ -480,7 +496,7 @@ pub fn show(
     let mut text = format!("{}: {}  {made}\n\n", plain(&own.name), TO.bold(name));
     let (before, now) = proposal.prices();
     text += &prices(before, now, "with this");
-    text += &format!("\n{}", of_steps(&proposal, &against, own, &steps));
+    text += &format!("\n{}", of_steps(&proposal, &against, &steps));
     let needs = |end: &End| needs_others(end, &against.causes(&end.step, &steps), &free);
     text += &of_results(&against.results(), &needs);
     text += &of_since(&since);
@@ -776,7 +792,11 @@ fn some(
     shown: Option<&str>,
     half: &[&Interrupted],
 ) -> Result<String, String> {
-    eprintln!("\nWhich steps? Write their names with a space between them.");
+    let which = match steps.iter().any(|name| is_page(name)) {
+        true => "Which of them",
+        false => "Which steps",
+    };
+    eprintln!("\n{which}? Write their names with a space between them.");
     eprintln!("You can pick: {}", free.join(", "));
     let picked = loop {
         eprint!("Take: ");
@@ -789,7 +809,8 @@ fn some(
         match picked.iter().find(|name| !steps.contains(name)) {
             Some(other) => {
                 let other = plain(other);
-                eprintln!("\nThere is no step {other} in this proposal.");
+                let step = if is_page(&other) { "" } else { "step " };
+                eprintln!("\nThere is no {step}{other} in this proposal.");
             }
             None => break picked,
         }
@@ -1122,7 +1143,11 @@ pub fn because(why: &Refused) -> String {
                 true => format!("{step} in cakrawala.toml"),
                 false => file.clone(),
             };
+            let step = if step == file { "it" } else { step };
             format!("You and the agent both changed {what}, so {step} cannot be taken.")
+        }
+        Refused::FileExists(step, file) if step == file => {
+            format!("{file} cannot be taken, because you have a file with that name.")
         }
         Refused::FileExists(step, file) => format!(
             "{step} cannot be taken: it makes {file}, and you have a file with that name that no step uses."
@@ -1164,12 +1189,7 @@ fn prices(before: &Price, now: &Price, title: &str) -> String {
 }
 
 /// The steps that change, and those that get something else because of that.
-fn of_steps(
-    proposal: &Proposal,
-    against: &Against<'_>,
-    own: &Project,
-    changed: &[String],
-) -> String {
+fn of_steps(proposal: &Proposal, against: &Against<'_>, changed: &[String]) -> String {
     let (before, now) = proposal.prices();
     let weight = |price: &Price, step: &str| {
         price.steps.get(step).map(|weight| match weight {
@@ -1190,7 +1210,7 @@ fn of_steps(
     let mut seen = BTreeSet::new();
     let steps = changed.iter().chain(same).filter(|step| seen.insert(*step));
     let rows = steps.map(|step| {
-        let is_own = own.nodes.iter().any(|node| &node.name == step);
+        let is_own = against.is_there(step);
         let (before, now) = (weight(before, step), weight(now, step));
         let word = match (changed.contains(step), is_own, against.keeps(step)) {
             (false, ..) => "same code".to_owned(),

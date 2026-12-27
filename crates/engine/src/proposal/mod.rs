@@ -14,6 +14,7 @@
 //! can have changed.
 
 pub mod compare;
+pub mod pages;
 pub mod refusal;
 pub(crate) mod results;
 pub(crate) mod side;
@@ -46,6 +47,8 @@ use crate::scout::Scout;
 use crate::store::{self, Store, create_private, if_exists};
 use crate::version::Text;
 
+use crate::views::View;
+use pages::is_page;
 use refusal::Alone;
 pub use results::{End, NotCompared, OtherColumns, Results};
 use side::{Conflict, Side};
@@ -182,15 +185,19 @@ impl Outline {
     }
 }
 
-/// The steps that each of them would change in the project as it is now, as in
+/// The steps, views and stories that each of them would change in the project as it is now, as in
 /// `Against::steps`. Nothing where nobody can say it.
 pub fn open_steps(all: &[Outline], own: &Project) -> Result<Vec<Option<Vec<String>>>, String> {
+    if all.is_empty() {
+        return Ok(Vec::new());
+    }
     let now = Side::read(own)?;
     let own: Vec<&String> = own.nodes.iter().map(|node| &node.name).collect();
     let all = all.iter().map(|outline| {
         let nodes = outline.nodes.as_ref()?;
         let base = outline.about.base_for(&now);
         let nodes = nodes.iter().chain(own.iter().copied());
+        let nodes = nodes.chain(outline.about.there.pages());
         Some(open_in(&outline.about.there, &base, &now, nodes))
     });
     Ok(all.collect())
@@ -472,7 +479,7 @@ impl Proposal {
                 },
             };
             let is_whole = match &there {
-                Ok(there) => Side::read(there).is_ok_and(|side| side == about.there),
+                Ok(there) => Side::read(there).is_ok_and(|side| side.fits(&about.there)),
                 // It can also be fine and not fit to the project any more.
                 Err(_) => about.there.is_in(&to),
             };
@@ -538,6 +545,13 @@ impl Proposal {
 
     pub fn results(&self) -> &Results {
         &self.about.results
+    }
+
+    /// The views and stories that it brings.
+    pub fn pages(&self) -> impl Iterator<Item = &String> {
+        let About { base, there, .. } = &self.about;
+        let changed = there.changed(&base.side);
+        there.pages().filter(move |page| changed.contains(*page))
     }
 
     /// The price before and with it, from when it was made.
@@ -630,10 +644,11 @@ pub struct Against<'a> {
 }
 
 impl Against<'_> {
-    /// The steps that would change, in run order, and then those that would go.
+    /// The steps that would change, in run order, then those that would go, and then the views
+    /// and stories.
     pub fn steps(&self) -> Vec<String> {
         let nodes = self.there.nodes.iter().chain(&self.own.nodes);
-        let nodes = nodes.map(|node| &node.name);
+        let nodes = nodes.map(|node| &node.name).chain(self.about.there.pages());
         open_in(&self.about.there, &self.base, &self.now, nodes)
     }
 
@@ -670,16 +685,29 @@ impl Against<'_> {
         files.map(|file| name_of_file(&visible(file))).collect()
     }
 
-    /// Whether the project would have this step.
+    /// Whether the project would have this step, view or story.
     pub fn keeps(&self, step: &str) -> bool {
-        self.there.nodes.iter().any(|node| node.name == step)
+        self.about.there.has(step)
+    }
+
+    /// Whether the project has it now.
+    pub fn is_there(&self, step: &str) -> bool {
+        self.now.has(step)
+    }
+
+    /// A view as it is now and as it would be. Nothing for a story and a step.
+    pub fn view(&self, file: &str) -> Option<(Option<View>, View)> {
+        let now = pages::view(self.there, file)?;
+        Some((pages::view(self.own, file), now))
     }
 
     /// What happened to the project since this was proposed. What was compared did not have
     /// that yet.
     pub fn since(&self) -> Since {
         let open = self.about.there.changed(&self.now);
+        // No result comes from a view or a story.
         let changed = self.now.changed(&self.about.own).into_iter();
+        let changed = changed.filter(|step| !is_page(step));
         let (open, same): (Vec<_>, Vec<_>) = changed.partition(|step| open.contains(step));
         // Of the other steps, the user only undid an own change.
         let proposed = self.about.there.changed(&self.base);
@@ -713,6 +741,23 @@ impl Against<'_> {
         }
     }
 
+    /// The steps of the proposal that give what a view among `taken` shows, or what a story is
+    /// about, if the project does not have that yet. Each with that view or story.
+    fn shown_by(&self, taken: &BTreeSet<String>) -> Vec<(String, String)> {
+        let changed = self.about.there.changed(&self.base);
+        let pages = taken.iter().filter(|name| is_page(name));
+        let all = pages.flat_map(|page| {
+            let missing = pages::shows(self.there, page).into_iter();
+            let missing = missing.filter(|name| !pages::gives(self.own, name));
+            missing.map(move |name| {
+                let step = name.split('.').next().unwrap_or(&name).to_owned();
+                (page.clone(), step)
+            })
+        });
+        let is_new = |(_, step): &(String, String)| changed.contains(step) && !taken.contains(step);
+        all.filter(is_new).collect()
+    }
+
     /// The project as it would be with these steps, and which steps come along because
     /// another one needs them: first that one, then what it needs.
     pub fn with(&self, steps: &[String]) -> Result<(Merged, Vec<(String, String)>), Refused> {
@@ -721,7 +766,12 @@ impl Against<'_> {
         let mut taken: BTreeSet<String> = steps.iter().cloned().collect();
         let mut along = Vec::new();
         loop {
-            let more = side.needs(base, there, &taken);
+            let mut more = side.needs(base, there, &taken);
+            for (page, step) in self.shown_by(&taken) {
+                if more.iter().all(|(_, needed)| *needed != step) {
+                    more.push((page, step));
+                }
+            }
             if more.is_empty() {
                 break;
             }
@@ -770,12 +820,14 @@ impl Against<'_> {
         let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
         let own_file = read(&own.folder, FILE)?;
         let connections = side.connections_of(&taken);
+        // Views and stories are files of their own.
+        let nodes: BTreeSet<String> = taken.iter().filter(|it| !is_page(it)).cloned().collect();
         let new_file = side::put_together(
             &text(&own_file),
             &text(&read(from, FILE)?),
             base,
             &connections,
-            &taken,
+            &nodes,
         )?;
         // The last one, so that nothing names a file that is not there yet.
         edits.push(Edit {

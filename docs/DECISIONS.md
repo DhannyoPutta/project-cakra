@@ -960,7 +960,7 @@ Agreed to by the owner from a drawing, as part 3.5. Changes D29 and D32, which l
 - **Old versions are kept as in D29**, and the board shows the line that brings them back.
 - **Refusing is for good**, with a reason if somebody gives one.
 - **Before the yes of D10, no proposal is shown**, and a board that was started by an agent answers none.
-- **Known limits:** an agent that controls your browser could click it (D32). If only some steps are picked, the results are still those of all steps, and the board says so. A view that an agent wrote in its branch does not come with a proposal yet. Of a picture that differs, the board says only that. Touch and screen readers were not tried.
+- **Known limits:** an agent that controls your browser could click it (D32). If only some steps are picked, the results are still those of all steps, and the board says so. Of a picture that differs, the board says only that. Touch and screen readers were not tried.
 - **Packages:** none.
 
 ### D46. Stories on the board (27 December 2026)
@@ -974,7 +974,7 @@ Agreed to by the owner from a drawing, as part 3.6. Settles the mockup and the f
 - **A step that gets a new name takes its story along**, and the other stories then use the new name too. A story without text has no file. What a deleted step had stays in the folder, and a step cannot take its name as long as both have a story.
 - **Nothing that somebody wrote is lost.** Saving works as for code (D40): if the file changed in the meantime, both versions show and the user chooses. Stories are a part of the history (D37), and an earlier run shows the ones that it had.
 - **What a project says is shown as text**, never as HTML. Links open only with Ctrl and a click, and only web pages and mail. Pointing at one shows where it really goes.
-- **Known limits:** equations showed as they are written until D47. A deleted picture stays in its folder. Pictures are not in the history. Spelling is not checked, because some browsers send the text to their makers for that. A password that somebody types into a story is in the history too, as with code (D37). A story that an agent wrote in its branch does not come with a proposal yet. Touch and screen readers were not tried.
+- **Known limits:** equations showed as they are written until D47. A deleted picture stays in its folder. Pictures are not in the history. Spelling is not checked, because some browsers send the text to their makers for that. A password that somebody types into a story is in the history too, as with code (D37). Touch and screen readers were not tried.
 - **Packages:** none.
 
 ### D47. KaTeX draws equations (28 December 2026)
@@ -986,3 +986,18 @@ Agreed to by the owner from pictures of both candidates. Settles what D46 left o
 - **It cannot define commands**, such as with `\def` or `\newcommand`, and has at most 2,000 letters. In a test, a short one that defines a command held up the page for more than five minutes.
 - **If something is wrong, its text and the reason show.** On the board, where a story only begins, equations stay text.
 - **Packages:** `katex`, with the MIT licence. Its letters have the SIL Open Font License, which allows packing them into a program if its text comes along. Both texts are in the page. The page grows from 1.3 to 2.0 MB, or from 402 to 748 kB compressed.
+
+### D48. Views and stories in proposals (28 December 2026)
+Agreed to by the owner from a drawing. Goes on with D45, and settles what D43 and D46 left open.
+
+- **An agent can propose a view or a story too**, alone or with steps. It writes `views/NAME.toml` or `stories/STEP.md` in its branch, like any other file.
+- **Each has a tick of its own**, on the board and in the terminal, where one picks it by its file. Without the tick, it stays as it is.
+- **The board shows a view as cards**, before and with the proposal next to each other, and only those that differ. The lines of the file are one click away. A story shows its changed lines.
+- **The cards show the results of now**, because taking a proposal runs nothing. If a card has nothing to show and the proposal changes its step, it says why, and that this can be different after the next run.
+- **A view brings the step that it shows**, and a story the step that it is about, if the project does not have it yet.
+- **What the user wrote is never overwritten.** If both changed the same view or story, it cannot be taken, and the rest still can. A view or story that the agent deletes stays, because a missing file can also be an accident.
+- **A view with a mistake cannot be proposed.** The agent hears of it with the line when it writes the file. The same goes for a view whose name has spaces, commas or invisible characters, because it could look like another one.
+- **They run nothing**, so they change no weight, no rights and no result, and the board does not call what is compared outdated because of them.
+- **An agent can read the views and stories of a project that it works on**, whole and up to 256 KB each, as it reads code. Hidden files stay hidden.
+- **Known limits:** pictures of a story do not come along. If a taken step no longer gives a column that a view of the user draws, only that view says so.
+- **Packages:** none.

@@ -4,14 +4,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { listed, uncoded } from "../src/names.ts";
 import {
-  agoOf, alongWords, changesOf, codeWords, earlierWords, filesOf, halfWords, hasMore, marksOf, noRightsWords, resultWords, stayWords, stepWords, takenWords, toggled,
+  agoOf, alongWords, changesOf, codeWords, counted, earlierWords, filesOf, halfWords, hasMore, kindOf, marksOf, noRightsWords, resultWords, stayWords, stepWords, takenWords, toggled,
   topWords, workWords, type FileOf, type ResultOf, type StepOf, type Waiting, type Weight,
 } from "../src/proposals/proposals.ts";
+import { differing, EMPTY, type Card, type View } from "../src/views/views.ts";
 
 const waiting = (name: string, steps: string[], is_damaged = false): Waiting => ({ name, id: name, at: 1, steps, is_damaged });
 const step = (name: string, more: Partial<StepOf> = {}): StepOf => ({
   name, is: "changed", is_picked: true, is_free: true, needed_by: [], used_by: [], files: [`${name}.sql`],
-  work: [null, null], columns_gone: null, columns_new: null, ...more,
+  work: [null, null], columns_gone: null, columns_new: null, view: null, ...more,
 });
 const file = (name: string): FileOf => ({ file: name, is_project: name === "cakrawala.toml", is_new: false, lines: [], notes: [] });
 
@@ -54,6 +55,37 @@ test("a step says what happens to it and who uses it", () => {
   assert.deepEqual(changesOf(step("a", { work: ["2 MB", "2 MB"], columns_gone: [], columns_new: [] })), []);
   assert.equal(alongWords(step("a", { needed_by: ["b"] })), "It comes along, because `b` needs it.");
   assert.equal(alongWords(step("a")), null);
+});
+
+test("views and stories have words of their own", () => {
+  const card = (title: string | null, value = "a"): Card => ({ ...EMPTY, title, value, line: 1, mistake: null });
+  const view = (...cards: Card[]): View => ({ name: "week", title: null, version: "", mistake: null, cards });
+  const words = (before: View | null, now: View) => stepWords(step("views/week.toml", { view: { before, now } }));
+  assert.equal(words(null, view(card("x"))), "a new view with 1 card");
+  assert.equal(words(view(card("x")), view(card("x"), card("y"))), "view, 1 new card");
+  assert.equal(words(view(card("x"), card("y"), card("z")), view(card("x", "b"))), "view, 1 card changed, 2 cards gone");
+  assert.equal(words(view(card("x")), view(card("x"))), "view changed");
+  assert.equal(stepWords(step("stories/total.md")), "story changed");
+  assert.equal(stepWords(step("stories/total.md", { is: "new" })), "a new story");
+  assert.deepEqual(kindOf("stories/con-.md"), { kind: "story", title: "con" });
+  assert.deepEqual(kindOf("views/week-.toml"), { kind: "view", title: "week-" });
+  assert.equal(counted(["a"]), "1 step");
+  assert.equal(counted(["a", "b", "views/week.toml"]), "2 steps and 1 view");
+  assert.equal(counted(["views/week.toml", "stories/a.md", "stories/b.md"]), "1 view and 2 stories");
+  assert.equal(
+    alongWords(step("a", { needed_by: ["b", "views/week.toml", "stories/a.md"] })),
+    "It comes along, because `b`, the view `week` and the story of `a` need it.",
+  );
+});
+
+test("the same cards of two views are left out, and others stand next to each other", () => {
+  const card = (title: string | null, value: string): Card => ({ ...EMPTY, title, value, line: 1, mistake: null });
+  const [a, b, c, d] = [card("x", "a"), card("x", "b"), card(null, "c"), card(null, "d")];
+  assert.deepEqual(differing([a, b], [b, a]), []);
+  // Two cards can have one title. The one that stayed is not taken for the earlier one.
+  assert.deepEqual(differing([a, b], [b, { ...a, value: "e" }]), [{ before: a, now: { ...a, value: "e" } }]);
+  assert.deepEqual(differing([c], [d, a]), [{ before: c, now: d }, { before: null, now: a }]);
+  assert.deepEqual(differing([a, c], []), [{ before: a, now: null }, { before: c, now: null }]);
 });
 
 test("a result says how it differs in one line", () => {

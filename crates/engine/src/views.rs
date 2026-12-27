@@ -212,6 +212,13 @@ pub(crate) fn files(project: &Path) -> Vec<String> {
     files.map(|file| format!("{FOLDER}/{file}")).collect()
 }
 
+/// The name of a view, by its file from the folder of the project on.
+pub(crate) fn name_of(file: &str) -> Option<&str> {
+    let name = file.strip_prefix(FOLDER)?.strip_prefix('/')?;
+    let name = name.strip_suffix(ENDING)?;
+    (!name.contains('/')).then_some(name)
+}
+
 /// The text of a view with this name, which has to be the name of a file that was listed.
 fn read(project: &Path, name: &str) -> Result<String, String> {
     let path = project.join(FOLDER).join(format!("{name}{ENDING}"));

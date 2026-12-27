@@ -158,6 +158,6 @@ cakrawala proposal                           # all of them
 cakrawala proposal faster                    # one: the grade before and after, which results differ, the code
 ```
 
-You take all of it, some of its steps or nothing. With `--refuse "the zones are missing"`, the proposal is gone for good, and the agent reads your reason. The versions of your files from before are kept in `.cakrawala/before/`.
+An agent can also write views and stories, which you take or leave like a step. You take all of it, some of its steps or nothing. With `--refuse "the zones are missing"`, the proposal is gone for good, and the agent reads your reason. The versions of your files from before are kept in `.cakrawala/before/`.
 
 The agent sees up to 20 rows of a result at a time, and the company behind it receives them. With `cakrawala mcp --no-rows` it sees none. A step that reads a hidden file such as `.env` runs for an agent only as you approved it, and what it prints stays with you, but the agent can see the rows of its result and of the steps after it. If it wants to start a new program, or read a web address or file that you have not allowed, it has to wait for `cakrawala approve --branch NAME`. An agent that can also use a terminal can go around all of this, so take that away from it if you want the limits to hold.

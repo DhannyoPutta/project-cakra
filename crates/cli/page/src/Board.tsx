@@ -478,7 +478,7 @@ function Flow({ state, looks, runs, edits, telling, tries, views, stories, isOld
               history={<HistoryTab history={history} state={state} />}
               proposals={then
                 ? <p className="soft">A proposal is about the project as it is now. Click Back to now to see it.</p>
-                : <ProposalsTab proposing={proposing} trouble={proposals.trouble} version={String(looks)} />}
+                : <ProposalsTab proposing={proposing} trouble={proposals.trouble} version={String(looks)} state={state} />}
               edits={edits}
               telling={telling}
               stories={then?.stories ?? stories}

@@ -350,7 +350,15 @@ const OFFERS: Offer[] = [
     // It has a new program, which only the user can allow.
     runs: false,
     files: (now: Files): Files => ({
-      "cakrawala.toml": `${now["cakrawala.toml"]}\n[nodes.said]\nrun = ["echo", "hello"]\ngives = "txt"\n`,
+      "cakrawala.toml": `${now["cakrawala.toml"]}\n[nodes.said]\nrun = ["echo", "hello"]\ngives = "value"\n`,
+      "views/week.toml": `${now["views/week.toml"]!.replace("All cups", "Cups on average")}
+[[card]]
+title = ${JSON.stringify(`Each day ${HOSTILE}`)}
+across = "day"
+draw = [{ line = "cups", from = "daily" }]
+`,
+      "views/words.toml": `[[card]]\ntitle = "What it says"\nvalue = "said"\n`,
+      "stories/total.md": `The average of all days. ${HOSTILE}\n`,
     }),
   },
 ];
@@ -390,6 +398,8 @@ inputs = ["daily"]
   "daily.sql": "SELECT day, cups FROM sales ORDER BY day\n",
   "total.sql": "SELECT avg(cups)::INTEGER AS cups FROM daily\n",
   "best.sql": `SELECT max(day) AS day, '${HOSTILE}' AS note FROM daily\n`,
+  "views/week.toml": `title = "Week"\n\n[[card]]\ntitle = "Cups"\nvalue = "total"\nnote = "All cups"\n`,
+  "stories/total.md": "All days together.\n",
 };
 
 const PROJECTS = { SMALL, ASKING, HEAVY, PAGE, EDIT, BUILD, TRY, VIEW, PAST, OFFER, STORY };

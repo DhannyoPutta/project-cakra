@@ -30,11 +30,13 @@ use crate::manifest::FILE;
 use crate::moved;
 use crate::problem::Problem;
 use crate::project::{self, Kind, Project, Reuse};
+use crate::proposal::pages;
 use crate::proposal::side::{self, Side};
 use crate::python::FOR_PYTHON;
 use crate::recipe::{self, Data};
 use crate::scout::Scout;
 use crate::store::{self, ROOT, Store, held, if_exists, refuse_link};
+use crate::stories;
 
 /// Raise this when the folder of a branch looks different.
 const VERSION: u32 = 4;
@@ -383,7 +385,9 @@ impl Branch {
         self.path(path)?;
         let is_cut = text.len() > LONGEST_TEXT;
         let not_text = |_| format!("`{shown}` is not a text");
-        if !is_code(path) {
+        // Nobody can change a story who only knows how it begins.
+        let is_text = is_code(path) || stories::step_of(path).is_some();
+        if !is_text {
             // It can be cut in the middle of a letter.
             let whole = match std::str::from_utf8(&text) {
                 Err(error) if is_cut && error.error_len().is_none() => error.valid_up_to(),
@@ -526,7 +530,7 @@ impl Branch {
         ))
     }
 
-    /// Copies every file that the project or branch names.
+    /// Copies every file that the project or branch names, with its views and stories.
     pub(crate) fn take_files_of(&self, project: &Project) -> Result<(), String> {
         let mut names = BTreeSet::from([FILE.to_owned()]);
         for node in &project.nodes {
@@ -552,6 +556,7 @@ impl Branch {
             files::copy(&from, &to, Belongs::ToUser, &mut |_| project.scout.go_on())
                 .map_err(|error| could_not(error.to_string()))?;
         }
+        pages::copy(project, &self.folder);
         Ok(())
     }
 

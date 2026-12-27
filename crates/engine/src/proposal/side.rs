@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 use toml_edit::{Decor, DocumentMut, Item, Table, TableLike, Value};
 
+use super::pages::{self, is_page};
 use crate::approval::visible;
 use crate::files::{self, Belongs, Content};
 use crate::manifest::FILE;
@@ -34,7 +35,8 @@ pub(crate) struct Side {
     comments: BTreeMap<String, String>,
     /// Each file that a node names, also those in folders.
     files: BTreeMap<String, Content>,
-    /// The files of each node, and its connection.
+    /// The files of each node, and its connection. A view and a story are here too, with their
+    /// own file as the name.
     parts: BTreeMap<String, Parts>,
 }
 
@@ -108,6 +110,21 @@ impl Side {
             }
             side.parts.insert(node.name.clone(), parts);
         }
+        for page in pages::of(project) {
+            // No step needs it, so one that cannot be read is only left out.
+            let Ok(found) = contents(project, &page) else {
+                continue;
+            };
+            // Nobody starts a text.
+            let found = found.into_iter();
+            side.files
+                .extend(found.map(|(file, content)| (file, content.without_starts())));
+            let parts = Parts {
+                files: BTreeSet::from([page.clone()]),
+                connection: None,
+            };
+            side.parts.insert(page, parts);
+        }
         Ok(side)
     }
 
@@ -127,9 +144,27 @@ impl Side {
             })
     }
 
-    /// The nodes that are not as in `base`, also those that only one of them has.
+    /// The views and stories.
+    pub fn pages(&self) -> impl Iterator<Item = &String> {
+        self.parts.keys().filter(|name| is_page(name))
+    }
+
+    /// Whether this is what was saved as `saved`. An older one has no views and stories.
+    pub fn fits(mut self, saved: &Self) -> bool {
+        if saved.pages().next().is_none() {
+            let pages: Vec<String> = self.pages().cloned().collect();
+            pages.iter().for_each(|page| drop(self.parts.remove(page)));
+            self.files.retain(|file, _| saved.files.contains_key(file));
+        }
+        self == *saved
+    }
+
+    /// The nodes that are not as in `base`, also those that only one of them has, and the views
+    /// and stories. Of these, one that only `base` has counts for nothing: nobody proposes to
+    /// delete it, and the user keeps it.
     pub fn changed(&self, base: &Self) -> BTreeSet<String> {
         let names = self.nodes.keys().chain(base.nodes.keys());
+        let names = names.chain(self.pages());
         let names: BTreeSet<&String> = names.collect();
         let is_changed = |name: &&&String| {
             let is_other = |one: &Self, other: &Self| {
@@ -206,8 +241,9 @@ impl Side {
         parts.filter_map(|parts| parts.connection.clone()).collect()
     }
 
+    /// Whether it has this step, view or story.
     pub fn has(&self, node: &str) -> bool {
-        self.nodes.contains_key(node)
+        self.nodes.contains_key(node) || is_page(node) && self.parts.contains_key(node)
     }
 
     /// The files of these nodes that are not as in `base`.
@@ -773,6 +809,33 @@ mod tests {
 
     fn take(own: &str, from: &str, nodes: &[&str]) -> String {
         put_together(own, from, &base(), &BTreeSet::new(), &set_of(nodes)).expect("fits")
+    }
+
+    /// Proposals from before views and stories were a part of them are not damaged because of it.
+    #[test]
+    fn an_older_side_without_views_is_still_the_same() {
+        let folder = tempfile::tempdir().expect("folder");
+        std::fs::create_dir(folder.path().join("views")).expect("a folder");
+        let text = OWN.split("[nodes.near.limits]").next().expect("a start");
+        for (file, text) in [
+            ("cakrawala.toml", text),
+            ("trips.csv", "a\n1\n"),
+            ("near.sql", "SELECT a FROM trips\n"),
+            ("views/week.toml", "title = \"Week\"\n"),
+        ] {
+            std::fs::write(folder.path().join(file), text).expect("write");
+        }
+        let project = crate::project::load(folder.path()).expect("valid");
+        let read = || Side::read(&project).expect("readable");
+        assert_eq!(read().pages().collect::<Vec<_>>(), ["views/week.toml"]);
+        let mut older = read();
+        older.parts.remove("views/week.toml");
+        older.files.remove("views/week.toml");
+        assert!(read().fits(&older) && read().fits(&read()));
+        // One that knows of some was made with all of them.
+        let parts = Parts::default();
+        older.parts.insert("views/other.toml".to_owned(), parts);
+        assert!(!read().fits(&older));
     }
 
     #[test]
