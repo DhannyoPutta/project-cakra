@@ -77,6 +77,8 @@ impl Look {
 struct Follower {
     /// How it was at the last look at the project, and when it was last asked.
     known: Option<(Look, Look)>,
+    /// How long it took to ask the last time.
+    took: Duration,
 }
 
 impl Follower {
@@ -90,7 +92,8 @@ impl Follower {
         }
         let now = Look::new(session);
         session.look_elsewhere();
-        let pause = (clock.elapsed() * SHARE).clamp(PAUSE, LONGEST_PAUSE);
+        let took = clock.elapsed();
+        let pause = pause_after(took, std::mem::replace(&mut self.took, took));
         let Some((mut looked, before)) = self.known.take() else {
             // From before the first look. What changes while it goes on is then seen.
             self.known = Some((now.clone(), now.clone()));
@@ -283,9 +286,25 @@ fn add(signs: &mut Signs, file: PathBuf, follows_links: bool) {
     }
 }
 
+/// How long to wait after asking took so long, now and the time before. The shorter one counts,
+/// because anything else on the computer can hold up one of them.
+fn pause_after(took: Duration, before: Duration) -> Duration {
+    (took.min(before) * SHARE).clamp(PAUSE, LONGEST_PAUSE)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_slow_moment_of_the_computer_makes_nobody_wait() {
+        let [quick, slow] = [2, 60].map(Duration::from_millis);
+        assert_eq!(pause_after(slow, quick), PAUSE);
+        assert_eq!(pause_after(quick, slow), PAUSE);
+        // But if it always takes long, it is asked less often.
+        assert_eq!(pause_after(slow, slow), slow * SHARE);
+        assert_eq!(pause_after(slow * 100, slow * 100), LONGEST_PAUSE);
+    }
 
     #[test]
     fn nothing_behind_a_link_is_asked_about() {
