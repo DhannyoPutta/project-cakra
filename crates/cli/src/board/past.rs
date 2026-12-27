@@ -53,6 +53,9 @@ pub struct Looked {
     /// The steps that had a result, see `past::Gave`.
     keys: BTreeMap<String, String>,
     folder: TempDir,
+    /// How often somebody had looked at the project by then. After another look, the run can
+    /// have ended, a result can be gone, and the data can be another one.
+    looks: u64,
 }
 
 /// Those that the page looked at last, the newest first.
@@ -185,7 +188,10 @@ pub fn open(session: &Session, id: i64) -> Result<Arc<Looked>, No> {
     let now = trusted(session)?;
     let known = {
         let open = lock(&session.pasts);
-        open.iter().find(|looked| looked.past.id == id).cloned()
+        let looks = session.looks();
+        let mut open = open.iter();
+        open.find(|looked| looked.past.id == id && looked.looks == looks)
+            .cloned()
     };
     match known {
         Some(known) => Ok(known),
@@ -195,6 +201,8 @@ pub fn open(session: &Session, id: i64) -> Result<Arc<Looked>, No> {
 
 /// Looks at an earlier run again, because its results can be gone since.
 fn look(session: &Session, now: &Seen, id: i64) -> Result<Arc<Looked>, No> {
+    // Before everything else, so that nothing newer counts as seen.
+    let looks = session.looks();
     let store = Store::new(&session.folder);
     let ledger = ledger(&store)?;
     if ledger.past(id).map_err(unreadable)?.is_none() {
@@ -262,6 +270,7 @@ fn look(session: &Session, now: &Seen, id: i64) -> Result<Arc<Looked>, No> {
         seen: Arc::new(seen),
         keys,
         folder: opened.folder,
+        looks,
     });
     let mut open = lock(&session.pasts);
     open.retain(|other| other.past.id != id);

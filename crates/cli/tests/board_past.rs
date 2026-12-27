@@ -180,6 +180,29 @@ fn two_runs_are_compared() {
     assert_eq!(same["values"][0]["is_same"], true);
 }
 
+/// The page can have one open while somebody runs the project again.
+#[test]
+fn an_earlier_run_does_not_keep_what_is_gone() {
+    let demo = two_runs();
+    let board = Board::start(&demo, true);
+    board.until("seen", |state| {
+        step(state, "total")["looks"][0]["value"] == "120"
+    });
+    let found = get(&board, "/history/compare?one=1&other=2");
+    assert_eq!(found["results"][0]["is"], "table", "{found:#}");
+    let daily = file(&demo, "nodes/daily.sql");
+    demo.write("nodes/daily.sql", &daily.replace("* 10", "* 100"));
+    demo.write(".cakrawala/history-limit", "1B");
+    run(&demo);
+    board.until("run again", |state| {
+        step(state, "total")["looks"][0]["value"] == "1200"
+    });
+    let found = get(&board, "/history/compare?one=1&other=2");
+    assert_eq!(found["results"][0]["step"], "daily", "{found:#}");
+    let words = "Neither has a result any more";
+    assert!(found["results"].to_string().contains(words), "{found:#}");
+}
+
 #[test]
 fn a_star_and_the_limit_are_kept() {
     let demo = two_runs();
