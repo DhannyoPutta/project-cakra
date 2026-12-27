@@ -2,13 +2,13 @@
 
 import { useFile, useLoad } from "../load.ts";
 import { useServer } from "../at.ts";
-import { large, noResultYet, type Result, type Step } from "../state.ts";
+import { ageOf, large, noResultYet, SOON, waitsForRun, type Result, type State, type Step } from "../state.ts";
 import { Note, sentence, versionOf, type RunThis, type Seen } from "./Panel.tsx";
 import { Table } from "./Table.tsx";
 
 type Props = { step: Seen; result: Result };
 
-export function Results({ step, runThis }: { step: Seen; runThis: RunThis }) {
+export function Results({ step, state, runThis }: { step: Seen; state: State; runThis: RunThis }) {
   const there = step.results.filter(({ is_there }) => is_there);
   const mistake = step.mistake && <pre className="tone-extreme">{step.mistake.message}</pre>;
   if (there.length > 0) {
@@ -17,18 +17,16 @@ export function Results({ step, runThis }: { step: Seen; runThis: RunThis }) {
   }
   const old = step.results.filter(({ is_old }) => is_old);
   const { is } = step.standing;
+  const age = ageOf(step);
   // What goes on now matters more than how old the result is.
-  const isQuiet = step.mistake === null && (is === "would_run" || is === "may_run");
+  const isQuiet = step.mistake === null && (is === "would_run" || is === "may_run") && !waitsForRun(state, step);
   return (
     <>
       {mistake}
-      {!step.mistake && !(isQuiet && step.old) && <Note>{whyNothing(step)}</Note>}
-      {step.old && (
+      {!step.mistake && !(isQuiet && step.old) && <Note>{waitsForRun(state, step) ?? whyNothing(step, old.length > 0)}</Note>}
+      {age && (
         <p className="soft">
-          <span className="tone-note">{step.old === "maybe" ? "May be out of date." : "Out of date."}</span>{" "}
-          {step.old === "changed"
-            ? "This result is from before your last change."
-            : "This result is from an earlier run."}
+          <span className="tone-note">{age.word}</span> {age.why}
         </p>
       )}
       {runThis && !step.mistake && (
@@ -64,11 +62,13 @@ function All({ step, results }: { step: Seen; results: Result[] }) {
   ));
 }
 
-function whyNothing(step: Step): string {
+function whyNothing(step: Step, hasOld: boolean): string {
   const { standing } = step;
   switch (standing.is) {
     case "failed":
-      return "It failed, so there is no result. See Output.";
+      return hasOld
+        ? "It failed. Output says why. This is the result from before."
+        : "It failed, so there is no result. Output says why.";
     case "running": {
       const { progress } = standing;
       // Without a count, `more` can be the last line that it printed.
@@ -80,7 +80,7 @@ function whyNothing(step: Step): string {
     case "elsewhere":
       return "It may be running in a terminal. The result appears here.";
     case "waiting":
-      return "It runs in a moment. The result appears here.";
+      return SOON;
     case "up_to_date":
       return "It is done. The result appears here.";
     case "stopped":

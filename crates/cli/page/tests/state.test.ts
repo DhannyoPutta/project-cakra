@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { hasRoom, sizeOf } from "../src/canvas/cards.ts";
 import { kindOf } from "../src/panel/kinds.ts";
-import { firstOf, runAllWords, titleOf, noResultYet, needsYes, openOf, runWords, withElsewhere, withRun, type Standing, type State } from "../src/state.ts";
+import { ageOf, beforeDeleting, firstOf, leftOf, readersOf, runAllWords, waitsForRun, titleOf, noResultYet, placeOf, needsYes, openOf, runWords, withElsewhere, withRun, type Standing, type State } from "../src/state.ts";
 import { cafe, cafeState } from "./cafe.ts";
 
 const find = (state: State, name: string) =>
@@ -155,6 +155,68 @@ test("the button at the top never says that all is well when it is not", () => {
   state.run.is_light = true;
   state.overall!.would_run = 2;
   assert.deepEqual(runAllWords(state), { words: "Run 2 steps", isOff: false });
+});
+
+test("a card has few words for why its step would run", () => {
+  const state = cafeState();
+  const daily = state.steps!.find(({ name }) => name === "daily")!;
+  daily.standing = { is: "may_run", word: "may run", more: "if the result of a changes", brief: "waits for a" };
+  assert.deepEqual(find(state, "daily").foot, { mark: "", tone: null, text: "waits for a" });
+});
+
+test("a step says that it waits for another run, and whether it starts then", () => {
+  const state = cafeState();
+  const step = state.steps!.find(({ name }) => name === "daily")!;
+  step.standing = { is: "would_run", word: "would run", more: "" };
+  state.light.next = ["daily"];
+  assert.equal(waitsForRun(state, step), null);
+  state.run = { step: null, is_light: false, seconds: 1, is_stopping: false, has_started: true };
+  assert.equal(waitsForRun(state, step), "Another run is still going. This step starts after it.");
+  // Only the server knows what starts, such as not if something it needs is not there.
+  state.light.next = [];
+  assert.equal(waitsForRun(state, step), "Another run is still going. You can run this step after it.");
+  // Before it starts, a run does not say what is in it. It can be the one for this step.
+  const before = (run: string | null) => waitsForRun({ ...state, run: { ...state.run!, step: run, has_started: false } }, step);
+  for (const run of [null, "daily", "chart"]) assert.equal(before(run), "It runs in a moment. The result appears here.", String(run));
+  assert.equal(before("sales"), "Another run is still going. You can run this step after it.");
+  step.standing.is = "running";
+  assert.equal(waitsForRun(state, step), null);
+});
+
+test("an old result says so, also when its new code has a mistake", () => {
+  const step = cafeState().steps!.find(({ name }) => name === "daily")!;
+  assert.equal(ageOf(step), null);
+  assert.equal(ageOf({ ...step, old: "maybe" })!.word, "May be out of date.");
+  const failed = { ...step, old: "changed" as const, standing: { is: "failed", word: "failed", more: "" } as Standing };
+  // It says "This is the result from before".
+  assert.equal(ageOf(failed), null);
+  const mistake = { short: "no column called n", message: "all of it" };
+  assert.deepEqual(ageOf({ ...failed, mistake }), { word: "Out of date.", why: "This result is from before your last change." });
+});
+
+test("a warning says where, unless it is about a wire", () => {
+  const warning = (message: string, line: number | null = 4) => placeOf({ file: "cakrawala.toml", line, message });
+  assert.equal(warning("warning: no step uses the connection `shop`"), "cakrawala.toml:4");
+  assert.equal(warning("could not be read", null), "cakrawala.toml");
+  assert.equal(warning("warning: `clean` gets `trips`, but clean.sql does not use it yet"), null);
+});
+
+test("who needs a step, and what keeps its old name", () => {
+  const wire = (from: string, to: string, input: string | null) => ({ from, result: "output", to, input, answer: null });
+  const wires = [wire("a", "b", "a"), wire("a", "b", null), wire("a", "c", null), wire("a", "d", "rows"), wire("b", "a", "b")];
+  assert.deepEqual(readersOf({ wires }, "a"), [
+    { name: "b", isRead: true }, { name: "c", isRead: false }, { name: "d", isRead: true },
+  ]);
+  // Only what reads it has it in its code.
+  assert.equal(
+    beforeDeleting("a", readersOf({ wires }, "a")),
+    "`b`, `c` and `d` still need `a`. Take it out of the code of `b` and `d`, and remove the wires. Then you can delete it.",
+  );
+  assert.equal(beforeDeleting("a", [{ name: "c", isRead: false }]), "`c` still needs `a`. Remove the wire. Then you can delete it.");
+  const [step] = cafeState().steps!;
+  const steps = [{ ...step!, name: "a", kind: "sql", file: "nodes/a.sql" }];
+  assert.equal(leftOf({ wires, steps }, "a"), "Renamed. `b` still calls it `a`, and its code is still in `nodes/a.sql`.");
+  assert.equal(leftOf({ wires: [], steps: [{ ...steps[0]!, file: "other.sql" }] }, "a"), null);
 });
 
 test("progress changes only the steps that run", () => {

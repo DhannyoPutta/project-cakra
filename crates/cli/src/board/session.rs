@@ -387,8 +387,12 @@ impl Session {
         state["placed"] = now.placed.into();
         let unread = now.light.trouble.clone().map(Trouble::from);
         let trouble = unread.as_ref().or(now.light_trouble.as_ref());
+        let next = now.seen.as_ref().map(|seen| &seen.light);
+        let next = next.filter(|_| now.light.is_on && trouble.is_none());
         state["light"] = json!({
             "is_on": now.light.is_on,
+            // What starts without a click as soon as nothing else runs.
+            "next": next.cloned().unwrap_or_default(),
             "trouble": trouble.map(|trouble| plain(&trouble.text)),
             "hint": trouble.and_then(|trouble| trouble.hint.as_ref()).map(plain),
         });

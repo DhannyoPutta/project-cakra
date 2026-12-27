@@ -12,6 +12,8 @@ export type Standing = {
     | "waiting" | "running" | "elsewhere" | "failed" | "stopped" | "skipped" | "not_run" | "cannot_run";
   word: string;
   more: string;
+  /** The same in about three words, if it is long. */
+  brief?: string | null;
   message?: string;
   ran_at?: number;
   seconds?: number;
@@ -132,7 +134,8 @@ export type State = {
   /** What the project asks before its first run. */
   question: FirstQuestion | null;
   /** Whether light SQL runs by itself, and what is in its way. */
-  light: { is_on: boolean; trouble: string | null; hint: string | null };
+  /** `next` are the steps that start without a click as soon as nothing else runs. */
+  light: { is_on: boolean; trouble: string | null; hint: string | null; next: string[] };
   asks: Asks | null;
   run: Run | null;
   /** Whether another program runs steps of the project, such as one in a terminal. */
@@ -153,6 +156,83 @@ export type State = {
 /** Light SQL may be there soon by itself, so whoever waits for Python has to know better. */
 export function noResultYet({ kind }: Pick<Step, "kind">): string {
   return kind === "python" ? "No result yet. Python steps start only when you click Run." : "No result yet.";
+}
+
+/** What to say about a result that is not from the step as it is now. Nothing after a failure,
+ * because the words about that say it already. They are not there if a mistake is shown. */
+export function ageOf({ old, mistake, standing }: Pick<Step, "old" | "mistake" | "standing">): { word: string; why: string } | null {
+  if (!old || (standing.is === "failed" && !mistake)) return null;
+  return {
+    word: old === "maybe" ? "May be out of date." : "Out of date.",
+    why: old === "changed" ? "This result is from before your last change." : "This result is from an earlier run.",
+  };
+}
+
+/** What to say about a step without a result while something else runs. Nothing if nothing
+ * else does. */
+export function waitsForRun(state: State, { name, standing }: Step): string | null {
+  const { run, light, is_running_elsewhere } = state;
+  if (standing.is !== "would_run" && standing.is !== "may_run") return null;
+  if (!is_running_elsewhere && (run === null || run.is_light)) return null;
+  // It looks at the data first, and only then says which steps are in it.
+  if (run && !run.has_started && (run.step === null || needsOf(state, run.step).has(name))) return SOON;
+  const startsItself = light.next.includes(name);
+  return `Another run is still going. ${startsItself ? "This step starts after it." : "You can run this step after it."}`;
+}
+
+export const SOON = "It runs in a moment. The result appears here.";
+
+/** A step and all that it needs. */
+function needsOf({ wires }: Pick<State, "wires">, step: string): Set<string> {
+  const needs = new Set([step]);
+  for (const need of needs) {
+    for (const { from, to } of wires ?? []) if (to === need) needs.add(from);
+  }
+  return needs;
+}
+
+/** Where to look for what a warning is about. Not for a wire that nothing reads, because both of
+ * its steps are named and it can be changed right on the board. */
+export function placeOf({ file, line, message }: Mistake): string | null {
+  if (/^warning: `[^`]+` gets `/.test(message)) return null;
+  return line === null ? file : `${file}:${line}`;
+}
+
+/** The steps that need this one. `isRead` is whether they read a result, and do not only wait. */
+export function readersOf({ wires }: Pick<State, "wires">, step: string): { name: string; isRead: boolean }[] {
+  const readers = new Map<string, boolean>();
+  for (const { from, to, input } of wires ?? []) {
+    if (from === step) readers.set(to, (readers.get(to) ?? false) || input !== null);
+  }
+  return [...readers].map(([name, isRead]) => ({ name, isRead }));
+}
+
+/** What has to happen before a step can be deleted that others need. */
+export function beforeDeleting(step: string, readers: ReturnType<typeof readersOf>): string {
+  const list = (some: { name: string }[]) =>
+    some.map(({ name }) => `\`${name}\``).join(", ").replace(/, ([^,]*)$/, " and $1");
+  const isMany = readers.length > 1;
+  // Something that only waits has nothing in its code.
+  const inCode = readers.filter(({ isRead }) => isRead);
+  const wires = isMany ? "the wires" : "the wire";
+  return [
+    `${list(readers)} still ${isMany ? "need" : "needs"} \`${step}\`.`,
+    inCode.length > 0 ? `Take it out of the code of ${list(inCode)}, and remove ${wires}.` : `Remove ${wires}.`,
+    "Then you can delete it.",
+  ].join(" ");
+}
+
+/** What still has the old name of a step after it got a new one, or nothing. */
+export function leftOf({ wires, steps }: Pick<State, "wires" | "steps">, old: string): string | null {
+  const inputs = (wires ?? []).filter(({ from, input }) => from === old && input === old);
+  const readers = [...new Set(inputs.map(({ to }) => `\`${to}\``))];
+  const file = steps?.find(({ name, kind }) => name === old && kind !== "data")?.file ?? null;
+  const isFileOld = file?.split("/").at(-1)?.split(".")[0] === old;
+  const parts = [
+    readers.length > 0 && `${readers.join(" and ")} still ${readers.length === 1 ? "calls" : "call"} it \`${old}\``,
+    isFileOld && `its code is still in \`${file}\``,
+  ].filter(Boolean);
+  return parts.length === 0 ? null : `Renamed. ${large(parts.join(", and "))}.`;
 }
 
 /** The first step that can be heavier than what is known of it, and why. */
@@ -291,6 +371,7 @@ const NEW = "not run yet";
 export function footOf({ standing, rows, results, mistake }: Step): Foot {
   const plain = (text: string): Foot => ({ mark: "", tone: null, text });
   if (mistake) return { mark: "", tone: "extreme", text: mistake.short };
+  if (standing.brief) return plain(standing.brief);
   switch (standing.is) {
     case "data":
       return plain(rows === null ? "data" : count(rows, "row"));

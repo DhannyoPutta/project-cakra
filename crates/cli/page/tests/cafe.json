@@ -12,6 +12,7 @@
  "light": {
   "hint": null,
   "is_on": true,
+  "next": [],
   "trouble": null
  },
  "looks": 1,

@@ -1139,6 +1139,18 @@ fn only_light_sql_runs_by_itself() {
     until_seen(&board, "the new value", |state| {
         step_looks(state, "half") == [json!({ "result": "output", "value": "15.0" })]
     });
+
+    // While something else runs, the board says what starts after it, and what does not.
+    let run = board.post("/api/at/1/run", &json!({ "step": "program" }));
+    assert_eq!(run.status, 200, "{}", run.text());
+    demo.write("total.sql", "SELECT sum(n) * 20 AS n FROM sales");
+    until_seen(&board, "what comes next", |state| {
+        !state["run"].is_null() && state["light"]["next"] == json!(["half", "total"])
+    });
+    let off = board.post("/api/at/1/light", &json!({ "on": false }));
+    assert_eq!(off.status, 200, "{}", off.text());
+    assert_eq!(board.state()["light"]["next"], json!([]));
+    assert_eq!(board.post("/api/at/1/stop", &json!({})).status, 200);
 }
 
 #[test]
