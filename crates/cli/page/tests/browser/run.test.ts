@@ -128,6 +128,8 @@ for (const { name, start } of browsers) {
       if (served.change) {
         const network = (text: string) =>
           text.replace(`run = ["bash", "slow.sh"]`, `run = ["bash", "slow.sh"]\nallow = ["network"]`);
+        // The yes has to come before the board looks at the project again.
+        await until(browser, `document.querySelector(".ask .go").disabled === false`);
         served.change("cakrawala.toml", network);
         await press(browser, "Allow");
         // That yes was for another question.
