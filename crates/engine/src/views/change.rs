@@ -158,8 +158,10 @@ fn open(
     view: &str,
     version: Option<&str>,
 ) -> Result<(DocumentMut, String), String> {
+    // A link is listed too, as a mistake with the name of the folder.
+    let is_link = refuse_link(&project.join(FOLDER)).is_err();
     let is_there = all(project, None).iter().any(|one| one.name == view);
-    if !is_there || !is_plain(view) {
+    if is_link || !is_there || !is_plain(view) {
         return Err("This view is not there any more".to_owned());
     }
     let text = read(project, view)?;

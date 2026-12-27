@@ -449,6 +449,12 @@ fn nothing_behind_a_link_is_read_or_written() {
     change(&folder, json!({ "do": "add_view", "title": "a" })).expect_err("refused");
     change(&folder, card).expect_err("refused");
     views::rename(folder.path(), "daily", "days").expect("nothing to do");
+    // The mistake about the folder has the same name as this file.
+    let far = outside.path().join("views.toml");
+    fs::write(&far, "title = \"far\"\n").expect("write");
+    let card = json!({ "do": "add_card", "view": "views", "shows": { "text": "a" } });
+    change(&folder, card).expect_err("refused");
+    assert_eq!(fs::read_to_string(&far).expect("read"), "title = \"far\"\n");
     let names = fs::read_dir(outside.path()).expect("folder").count();
-    assert_eq!(names, 1);
+    assert_eq!(names, 2);
 }
