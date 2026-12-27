@@ -182,7 +182,7 @@ What it does and why is in D32. The look is in D14 and D15.
 | | Build | Done when |
 |---|---|---|
 | 3.1 | Look and run: `cakrawala board`, with cards on a grid, wires, grades, progress and results. Changes made in another editor show at once | The café example runs from the board with the same results and grades as from the command line. A web page from elsewhere cannot reach it, and neither can a result that is a page |
-| 3.2 | Edit: the code drawer, new cards, drawing wires. Built around a real piece of the owner's work, picked before it starts | A project made on the board only is the same as one written by hand. A file that changed in both places is never lost |
+| 3.2 | Edit: the code drawer, new cards, drawing wires. Built around the café example | A project made on the board only is the same as one written by hand. A file that changed in both places is never lost |
 | 3.3 | Scratchpad, which reads any result and feeds nothing until it becomes a step | Trying something changes no step and no result |
 | 3.4 | Views in `views/`, with our own components (D19). Before it: OpenUI and json-render on the same screen, and the format agreed | Changing a view runs nothing |
 | 3.5 | Proposals and views of agents on the board (D29) | A proposal can be compared and taken without the terminal |
@@ -191,7 +191,7 @@ What it does and why is in D32. The look is in D14 and D15.
 
 Recording for the history comes right after 3.1, before 3.2, because what was not recorded cannot be shown later.
 
-**Gate:** you choose it over Jupyter for two weeks of your own work.
+**Gate:** each part passes its "done when". Until 27 December 2026 the gate was two weeks of the owner's own work in place of Jupyter. The owner dropped that.
 
 ### Step 4: lasso
 2D map, selection files, live grades. **Gate:** lasso, close, reopen, run headless: same rows.
