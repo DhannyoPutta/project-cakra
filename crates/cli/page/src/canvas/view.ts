@@ -64,3 +64,29 @@ export function revealing(view: View, box: Box, size: Size): View {
   const y = by(start.y, box.height * view.zoom, size.height);
   return x === 0 && y === 0 ? view : moved(view, { x, y });
 }
+
+/** How far the board moves so that most cards stay where they are in the window. One that is
+ * new or goes can move all others, because their places follow from each other. */
+export function shiftOfMost(before: ReadonlyMap<string, Point>, now: ReadonlyMap<string, Point>): Point {
+  const counts = new Map<string, { by: Point; times: number }>();
+  let all = 0;
+  for (const [name, { x, y }] of now) {
+    const old = before.get(name);
+    if (!old) continue;
+    all += 1;
+    const by = { x: old.x - x, y: old.y - y };
+    const key = `${by.x} ${by.y}`;
+    const found = counts.get(key) ?? { by, times: 0 };
+    found.times += 1;
+    counts.set(key, found);
+  }
+  const most = [...counts.values()].find(({ times }) => times > all / 2);
+  return most?.by ?? { x: 0, y: 0 };
+}
+
+/** Whether every box can be seen as a whole. */
+export const showsEach = (view: View, boxes: readonly Box[], size: Size): boolean =>
+  boxes.every((box) => {
+    const { x, y } = toWindow(view, box);
+    return x >= 0 && y >= 0 && x + box.width * view.zoom <= size.width && y + box.height * view.zoom <= size.height;
+  });

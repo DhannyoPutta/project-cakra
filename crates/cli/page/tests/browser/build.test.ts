@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { browsers, nap, type Browser } from "./browser.ts";
 import { click, tab, text, until } from "./hands.ts";
-import { codeOf, linesOf, putBack, serveProject, type Served } from "./project.ts";
+import { codeOf, linesOf, putBack, serveProject, writeCode, type Served } from "./project.ts";
 
 type At = { x: number; y: number };
 
@@ -85,6 +85,36 @@ for (const { name, start } of browsers) {
   };
   const press = (words: string) =>
     browser.js(`[...document.querySelectorAll("button")].find((button) => button.textContent === ${JSON.stringify(words)} && button.offsetParent).click()`);
+
+  test(`${name}: cards stay under the pointer when a warning comes`, async () => {
+    const placeOf = (step: string) =>
+      browser.js<At>(`(({ x, y }) => ({ x, y }))(${is(card(step))}.getBoundingClientRect())`);
+    const top = () => browser.js<number>(`${is(".glass")}.getBoundingClientRect().y`);
+    const stays = async (what: string, before: At, step: string) => {
+      // Whatever moves on its way there has arrived.
+      await nap(400);
+      const now = await placeOf(step);
+      assert(Math.hypot(now.x - before.x, now.y - before.y) < 1, `${what}: ${JSON.stringify({ before, now })}`);
+    };
+    for (const isMoved of [false, true]) {
+      if (isMoved) {
+        const { x, y } = await emptyPlace();
+        await browser.mouse("move", x, y);
+        await browser.mouse("down", x, y);
+        await browser.mouse("move", x - 40, y - 25);
+        await browser.mouse("up", x - 40, y - 25);
+        await nap(400);
+      }
+      const [before, edge] = [await placeOf("first"), await top()];
+      await writeCode(served.address, "second", "SELECT 1 AS n\n");
+      await until(browser, `document.body.textContent.includes("never reads it")`);
+      await stays("a warning", before, "first");
+      assert.notEqual(await top(), edge, "the warning takes no room, so this tests nothing");
+      await writeCode(served.address, "second", "SELECT n + 1 AS n FROM first\n");
+      await until(browser, `!document.body.textContent.includes("never reads it")`);
+      await stays("no warning", before, "first");
+    }
+  });
 
   test(`${name}: a wire that ends in an empty place makes a new step`, async () => {
     const place = await emptyPlace();
@@ -270,8 +300,19 @@ for (const { name, start } of browsers) {
     await click(browser, tab("Setup"));
     await press("Delete step");
     await until(browser, is(".setup .plain"));
+    const places = () =>
+      browser.js<[string, number, number][]>(`[...document.querySelectorAll("[data-card]")].map((card) => {
+        const { x, y } = card.getBoundingClientRect();
+        return [card.dataset.card, x, y];
+      })`);
+    const before = await places();
     await click(browser, ".setup .plain");
     await until(browser, `!${is(card("weekly"))}`);
+    await nap(400);
+    const now = await places();
+    // The others close up, but most of them do not move in the window.
+    const still = now.filter(([name, x, y]) => before.some((old) => old[0] === name && Math.hypot(old[1] - x, old[2] - y) < 1));
+    assert(still.length > now.length / 2, JSON.stringify({ before, now }));
   });
 
   test(`${name}: data of the project is offered, with a name for it`, async () => {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  LARGEST, revealing, showingAll, SMALLEST, toBoard, toWindow, zoomed,
+  LARGEST, revealing, shiftOfMost, showingAll, showsEach, SMALLEST, toBoard, toWindow, zoomed,
 } from "../src/canvas/view.ts";
 import { turned, type Turn } from "../src/canvas/wheel.ts";
 import { chance } from "./chance.ts";
@@ -48,6 +48,24 @@ test("a card outside the window is brought into it, and one inside moves nothing
   assert.equal(revealing(START, inside, size), START);
   assert.deepEqual(revealing(START, { ...inside, x: 1500 }, size), { x: -620, y: 0, zoom: 1 });
   assert.deepEqual(revealing(START, { ...inside, y: -80 }, size), { x: 0, y: 100, zoom: 1 });
+});
+
+test("most cards stay where they are when others come, go or are moved", () => {
+  const at = (...all: [string, number, number][]) => new Map(all.map(([name, x, y]) => [name, { x, y }]));
+  const before = at(["a", 0, 0], ["b", 200, 0], ["c", 400, 0], ["d", 400, 90]);
+  assert.deepEqual(shiftOfMost(before, at(["a", 0, 60], ["b", 200, 60], ["c", 400, 60], ["new", 400, 0])), { x: 0, y: -60 });
+  assert.deepEqual(shiftOfMost(before, at(["a", 30, 0], ["b", 200, 0], ["c", 400, 0], ["d", 400, 90])), { x: 0, y: 0 });
+  // Nobody knows which ones matter if each goes somewhere else, as with "Tidy up".
+  assert.deepEqual(shiftOfMost(before, at(["a", 30, 0], ["b", 200, 10], ["c", 400, 0], ["d", 400, 70])), { x: 0, y: 0 });
+  assert.deepEqual(shiftOfMost(before, new Map()), { x: 0, y: 0 });
+});
+
+test("each card is seen as a whole or not", () => {
+  const box = { x: 10, y: 10, width: 100, height: 50 };
+  const size = { width: 120, height: 60 };
+  assert.equal(showsEach(START, [box], size), true);
+  assert.equal(showsEach({ ...START, y: 1 }, [box], size), false);
+  assert.equal(showsEach({ ...START, x: -11 }, [box], size), false);
 });
 
 test("the wheel of a mouse zooms", () => {

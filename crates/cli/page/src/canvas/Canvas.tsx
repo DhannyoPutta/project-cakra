@@ -19,7 +19,7 @@ import {
   isInside, levelWith, nearestPlace, snap, SQUARE, step, type Box, type Direction, type Point,
 } from "./grid.ts";
 import { closedTo, startAt, wireAt, type Start } from "./pull.ts";
-import { moved, revealing, showingAll, toBoard, toWindow, zoomed, type View } from "./view.ts";
+import { moved, revealing, shiftOfMost, showingAll, showsEach, toBoard, toWindow, zoomed, type View } from "./view.ts";
 import { turned } from "./wheel.ts";
 import { Wires } from "./Wires.tsx";
 
@@ -222,25 +222,52 @@ export function Canvas({
     showsAll.current = false;
     setView(change);
   };
+  /** Where the board was in the page, and which cards it showed then. */
+  const settled = useRef<{ place: DOMRect; cards: string } | null>(null);
   useLayoutEffect(() => {
-    // Nothing fits into a board that is not shown, and it gets its size again later.
-    const again = () => showsAll.current && sizeOfFrame().width > 0 && seeAll();
-    again();
-    // Also when the window gets another size.
-    const watch = new ResizeObserver(again);
+    const all = [...boxes.values()];
+    const cards = JSON.stringify([...boxes]);
+    const settle = () => {
+      const place = frame.current!.getBoundingClientRect();
+      // Nothing fits into a board that is not shown, and it gets its size again later.
+      if (place.width === 0) return;
+      const old = settled.current;
+      settled.current = { place, cards };
+      const by = old ? old.place.top - place.top : 0;
+      const isOnlyTop = by !== 0 && old!.place.bottom === place.bottom && old!.place.width === place.width;
+      const isSame = by === 0 && old?.place.height === place.height && old.place.width === place.width;
+      if (isSame && old!.cards === cards) return;
+      setView((view) => {
+        // A warning above came or went. No card moves away from under the pointer for that.
+        const same = by === 0 ? view : moved(view, { x: 0, y: by });
+        if (!showsAll.current) return same;
+        const canStay = isOnlyTop && old!.cards === cards && showsEach(same, all, sizeAbove());
+        return canStay ? same : showingAll(all, sizeAbove());
+      });
+    };
+    settle();
+    const watch = new ResizeObserver(settle);
     watch.observe(frame.current!);
     return () => watch.disconnect();
   }, [boxes]);
 
-  // A card that is new and open at once should not have to be looked for. The others make room
-  // for it, so the board moves along: the one that feeds it stays where it was in the window,
-  // and the new one is where the wire was let go.
+  // Cards make room for a new one, and close up when one goes. The board moves along, so that
+  // most of them stay where they were in the window. A card that is new and open at once should
+  // not have to be looked for: the one that feeds it stays, and the new one is where the wire
+  // was let go.
   const known = useRef(boxes);
   useLayoutEffect(() => {
     const before = known.current;
     known.current = boxes;
     const box = chosen === null ? undefined : boxes.get(chosen);
-    if (!box || before.has(chosen!) || showsAll.current) return;
+    if (showsAll.current) return;
+    if (!box || before.has(chosen!)) {
+      // Whoever drags a card wants it to move.
+      if (before.size === boxes.size && [...boxes.keys()].every((name) => before.has(name))) return;
+      const { x, y } = shiftOfMost(before, boxes);
+      if (x !== 0 || y !== 0) setView((view) => moved(view, { x: x * view.zoom, y: y * view.zoom }));
+      return;
+    }
     const from = wires.find(({ from, to }) => to === chosen && before.has(from))?.from;
     const [old, now] = from === undefined ? [NOWHERE, NOWHERE] : [before.get(from)!, boxes.get(from)!];
     setView((view) => {
