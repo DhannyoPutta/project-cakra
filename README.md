@@ -126,6 +126,8 @@ To try something first, open the Scratchpad tab. Write a few lines of SQL or Pyt
 
 The Views tab is a page that explains your results, with charts, single values, pictures, tables and text. "+ Card" adds one, and you see it while you choose. Nothing runs again when you change a view. Each one is a small file in `views/`, which you or an AI can also write by hand.
 
+The Story tab of a step is for explaining it. Write as in any text editor: headings, lists, links and pictures look as they will while you type. "Value" and "Chart" put in a result, which stays up to date automatically. The button "Stories" on the board shows how each story begins, below its card. A story is an ordinary Markdown file in `stories/`, and writing one runs nothing.
+
 The History tab lists every run, with what you changed before it and how the results moved. Click one to see the whole board as it was then, compare it with the project now, or bring it back. Nothing runs for that. Old results may take 5 GB in each project, and then those go first that are quick to make again. A star keeps a run for good. In a terminal, `cakrawala history` does the same.
 
 If an agent proposes a change, a yellow line at the top says so. The Proposals tab shows what it would do to the weight, the results and your files. You tick the steps that you want and take them, or refuse. [More about agents](#work-with-an-ai-agent) is below.

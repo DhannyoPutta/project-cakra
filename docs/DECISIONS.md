@@ -962,3 +962,17 @@ Agreed to by the owner from a drawing, as part 3.5. Changes D29 and D32, which l
 - **Before the yes of D10, no proposal is shown**, and a board that was started by an agent answers none.
 - **Known limits:** an agent that controls your browser could click it (D32). If only some steps are picked, the results are still those of all steps, and the board says so. A view that an agent wrote in its branch does not come with a proposal yet. Of a picture that differs, the board says only that. Touch and screen readers were not tried.
 - **Packages:** none.
+
+### D46. Stories on the board (27 December 2026)
+Agreed to by the owner from a drawing, as part 3.6. Settles the mockup and the format that D36 left open.
+
+- **The Story tab** of a step is an editor. Headings, bold, lists, links, values, charts and pictures look as they will while one types, and the signs of Markdown show only around the cursor. Buttons above it write them for those who do not know the signs.
+- **The file** is `stories/STEP.md`, ordinary Markdown in UTF-8, at most 256 KB. `{forecast.busiest}` is the newest value of a result. A fenced block ` ```card ` holds one card, written as in a view (D43). `$...$` and `$$...$$` are equations. Other programs show the values and charts as their text.
+- **Values and charts show the newest result, and say so if it is out of date.** Nothing runs because of a story. A chart is made and changed with the form of the views, so nobody has to write its text.
+- **Pictures** are pasted, dropped or chosen, and saved as `stories/pictures/STEP-1.png` and so on: PNG, JPEG, GIF and WebP up to 20 MB, which our program recognizes by their content and not by their name. One that is not in that folder is not shown, because one from the internet would tell a stranger who opened the project.
+- **A button on the board shows how each story begins**, in a box below its card. A click on it opens the whole story.
+- **A step that gets a new name takes its story along**, and the other stories then use the new name too. A story without text has no file. What a deleted step had stays in the folder.
+- **Nothing that somebody wrote is lost.** Saving works as for code (D40): if the file changed in the meantime, both versions show and the user chooses. Stories are a part of the history (D37), and an earlier run shows the ones that it had.
+- **What a project says is shown as text**, never as HTML. Links open only with Ctrl and a click, and only web pages and mail.
+- **Known limits:** equations show as they are written, until a package for them is agreed. A deleted picture stays in its folder. Pictures are not in the history. A story that an agent wrote in its branch does not come with a proposal yet. Touch and screen readers were not tried.
+- **Packages:** none.
