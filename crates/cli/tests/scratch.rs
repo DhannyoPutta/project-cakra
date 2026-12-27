@@ -97,8 +97,24 @@ fn add(board: &Board, language: &str) -> u64 {
 }
 
 fn write(board: &Board, id: u64, language: &str, text: &str) {
+    type_in(board, id, language, text);
+    // Where nothing holds a program back, the first one is asked about.
+    if language == "python" && !has_sandbox() {
+        let asked = settled(board, id)["question"]["id"].take();
+        if !asked.is_null() {
+            post(board, &format!("/{id}/allow"), &json!({ "id": asked }));
+            board.until("looked again", |state| one(state, id)["question"].is_null());
+        }
+    }
+}
+
+fn type_in(board: &Board, id: u64, language: &str, text: &str) {
     let text = json!({ "language": language, "text": text });
     post(board, &format!("/{id}"), &text);
+}
+
+fn has_sandbox() -> bool {
+    common::guard().has_sandbox().expect("known")
 }
 
 fn one(state: &Value, id: u64) -> &Value {
@@ -307,6 +323,32 @@ fn python_waits_for_a_click_and_shows_a_table_and_what_it_prints() {
     assert_eq!(ran["mistake"], mistake);
 
     assert_eq!((files(&demo), results(&demo)), (before, saved));
+}
+
+/// Not after each change, or nobody could try anything.
+#[test]
+fn python_is_asked_about_once_where_nothing_holds_it_back() {
+    let demo = demo();
+    let ended = cakrawala(&demo, &["run"], "", true);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    let board = Board::start_as_it_is(&demo, true);
+    let id = add(&board, "python");
+    type_in(&board, id, "python", "1 + 1");
+    let found = run(&board, id);
+    if !has_sandbox() {
+        assert_eq!(found["ran"], Value::Null, "{found:#}");
+        let wrong = json!({ "id": "another" });
+        let refusal = refused(&board, &format!("/{id}/allow"), &wrong);
+        assert!(refusal.contains("asks for something else"), "{refusal}");
+        let yes = json!({ "id": found["question"]["id"] });
+        post(&board, &format!("/{id}/allow"), &yes);
+        run(&board, id);
+    }
+    type_in(&board, id, "python", "1 + 2");
+    assert_eq!(run(&board, id)["ran"]["text"], "3");
+    let other = add(&board, "python");
+    type_in(&board, other, "python", "1 + 3");
+    assert_eq!(run(&board, other)["ran"]["text"], "4");
 }
 
 #[test]
