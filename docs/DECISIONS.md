@@ -872,6 +872,8 @@ Asked for as part 3.2. The owner agreed to it from a drawing. Adds to D32.
 - **A change that would give the project a new mistake is refused with the reason.** A project that has mistakes already can still be repaired step by step.
 - **Deleting a step leaves its code where it is**, and says so. New code goes into `nodes/`, and never into a file that is there already.
 - **An input that the SQL does not read is a warning and no mistake**, so that one can connect a step first and write the SQL then. For the SQL of another database it stays a mistake.
+- **A step that others need cannot be deleted**, and the board says who needs it before one tries. A new name for a step leaves the names of inputs and of its file, and that is said too.
+- **After choosing between two versions, one can still take the other one**, until somebody types. The rest of the history can only be opened with part 3.7.
 - **What is allowed with a click** is the internet and the graphics card. Paths and `everything` are written by hand, because they open much more. The yes of D10 is asked again after each change of that kind.
 - **Known limits:** the Setup tab has no `packages`, `for_each`, `reuse`, `connection` or words of a program yet. They are written by hand. Without that, the café example was made on the board only, and its project file is the same as the one written by hand. A program without a file of its own, a file over 4 MB and one with two kinds of line ends are changed in another editor. Touch and screen readers were not tried.
 - **Packages:** CodeMirror 6 with its languages for SQL, Python, R and the shell, as agreed in D34. All have the MIT licence. The page grows from 211 to 363 kB, compressed.
