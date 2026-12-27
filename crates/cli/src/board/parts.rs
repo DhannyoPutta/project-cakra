@@ -13,6 +13,7 @@ use axum::http::StatusCode;
 use cakrawala_engine::approval::{is_unseen, visible};
 use cakrawala_engine::command::Type;
 use cakrawala_engine::duck::{Duck, Start, Wanted};
+use cakrawala_engine::edit;
 use cakrawala_engine::project::{Kind, Node, Project, quoted};
 use cakrawala_engine::run::Source;
 use cakrawala_engine::shown;
@@ -229,24 +230,47 @@ fn asks_first() -> No {
     conflict("asks_first", "Allow this project first.")
 }
 
+/// The code of a step, with its `version` if it can be changed here, or `why` not. `run` is how
+/// a program is started. A project with mistakes has it too, or nobody could correct them.
 pub fn code(session: &Session, step: &str) -> Result<Value, No> {
-    let seen = find(session, step)?;
-    let (project, node) = node(&seen, step).ok_or_else(|| no_step(step))?;
-    if let Kind::Data(_) = node.kind {
+    let seen = session.seen();
+    let node = seen.as_ref().and_then(|seen| node(seen, step));
+    if let Some((_, node)) = node
+        && let Kind::Data(_) = node.kind
+    {
         return Err(no_result("this is data and has no code"));
     }
-    let program = match &node.kind {
+    let run = node.and_then(|(_, node)| match &node.kind {
         Kind::Command(command) if command.python.is_none() => {
             let words: Vec<String> = command.run.iter().map(|word| quoted(word)).collect();
             Some(words.join(" "))
         }
         _ => None,
+    });
+    let why = match edit::read_code(&session.folder, step) {
+        Ok(edit::CodeText {
+            file,
+            text,
+            version,
+        }) => {
+            return Ok(json!({
+                "run": run, "file": visible(&file), "text": text, "version": version, "why": null,
+            }));
+        }
+        Err(why) => why,
     };
-    let text = program.or_else(|| shown::code(project, node));
-    let text = text.ok_or_else(|| {
-        no_result("its code is not shown, because it is hidden, outside the project or not text")
-    })?;
-    Ok(json!({ "file": shown::code_file(&node.kind).map(visible), "text": shown_code(&text) }))
+    let (project, node) = node.ok_or_else(|| no_step(step))?;
+    let text = match run {
+        Some(_) => None,
+        None => Some(shown::code(project, node).ok_or_else(|| {
+            no_result(
+                "its code is not shown, because it is hidden, outside the project or not text",
+            )
+        })?),
+    };
+    let text = text.map(|text| shown_code(&text));
+    let file = shown::code_file(&node.kind).map(visible);
+    Ok(json!({ "run": run, "file": file, "text": text, "version": null, "why": plain(&why) }))
 }
 
 /// `text` is nothing if there is nothing to read, and `instead` says why.

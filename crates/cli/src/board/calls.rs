@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use axum::body::{Body, Bytes};
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection, StringRejection};
 use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, Query, State};
+use axum::handler::Handler;
 use axum::http::request::Parts;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -27,7 +28,7 @@ use super::door::{self, Door, OF_A_RESULT, OF_THE_BOARD, RESULTS};
 use super::panel::Panel;
 use super::parts;
 use super::places::Place;
-use super::session::{Began, Moment, Order, Session};
+use super::session::{Began, Moment, NewCode, Order, Session};
 use super::tabs::Tabs;
 use super::terminal::{Heard as Said, NewSize, Place as Spot, Size};
 
@@ -36,6 +37,10 @@ const LONGEST: usize = 64 * 1024;
 
 /// The longest result that is shown as a page.
 const LONGEST_PAGE: usize = 32 * 1024 * 1024;
+
+/// The longest new code of a step together with the version that is not used. The engine takes
+/// less, and says so in better words.
+const LONGEST_CODE: usize = 32 * 1024 * 1024;
 
 /// How many parts are read at the same time. Each can start DuckDB.
 const AT_ONCE: usize = 4;
@@ -117,7 +122,10 @@ pub fn all(tabs: Arc<Tabs>, door: Door) -> Router {
         .route("/steps/{step}/rows", get(rows))
         .route("/steps/{step}/text", get(text))
         .route("/steps/{step}/file", get(file))
-        .route("/steps/{step}/code", get(code))
+        .route(
+            "/steps/{step}/code",
+            get(code).post(write_code.layer(DefaultBodyLimit::max(LONGEST_CODE))),
+        )
         .route("/steps/{step}/log", get(log))
         .route("/steps/{step}/why", get(why));
     Router::new()
@@ -532,6 +540,17 @@ async fn text(
 
 async fn code(here: Here, Path(OfStep { step }): Path<OfStep>) -> Answer {
     here.read(move |session| parts::code(session, &step))
+        .await
+        .map(Json)
+}
+
+async fn write_code(
+    here: Here,
+    Path(OfStep { step }): Path<OfStep>,
+    given: Result<Json<NewCode>, JsonRejection>,
+) -> Answer {
+    let new = body(given)?;
+    here.work(move |session| session.write_code(&step, &new))
         .await
         .map(Json)
 }

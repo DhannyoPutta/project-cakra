@@ -14,6 +14,7 @@ use axum::http::StatusCode;
 use cakrawala_engine::complexity::Grade;
 use cakrawala_engine::computer;
 use cakrawala_engine::duck::Duck;
+use cakrawala_engine::edit::{self, NotWritten};
 use cakrawala_engine::flow::{self, End, Event, NotRun, Plan, Report};
 use cakrawala_engine::guard::Guard;
 use cakrawala_engine::ledger::Ledger;
@@ -60,11 +61,24 @@ pub struct Session {
     looking: Mutex<()>,
     /// The same for the places of the cards.
     placing: Mutex<()>,
+    /// The same for what the page changes in the project.
+    editing: Mutex<()>,
     /// And for the switch, so that the page and its file never say different things.
     switching: Mutex<()>,
     glances: Mutex<Glances>,
     /// Whether the program ends. Then nothing new starts.
     pub is_over: AtomicBool,
+}
+
+/// What the page wrote for a step.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewCode {
+    text: String,
+    /// The version of the code that was changed.
+    before: String,
+    /// A version that the user decided against. It stays in the history.
+    other: Option<String>,
 }
 
 /// Goes up with each change.
@@ -283,6 +297,7 @@ impl Session {
             is_quiet: AtomicBool::new(false),
             looking: Mutex::default(),
             placing: Mutex::default(),
+            editing: Mutex::default(),
             switching: Mutex::default(),
             glances: Mutex::default(),
             is_over: AtomicBool::new(false),
@@ -505,6 +520,25 @@ impl Session {
         });
         written.map_err(|message| conflict("trouble", plain(&message)))?;
         Ok(placed)
+    }
+
+    /// Writes new code for a step. If the file changed in the meantime, it gives what is in it
+    /// now, and nothing is written. The follower sees the change like one of any other editor.
+    pub fn write_code(&self, step: &str, new: &NewCode) -> Result<Value, No> {
+        let _alone = lock(&self.editing);
+        let NewCode {
+            text,
+            before,
+            other,
+        } = new;
+        match edit::write_code(&self.folder, step, text, before, other.as_deref()) {
+            Ok(version) => Ok(json!({ "version": version, "now": null })),
+            Err(NotWritten::Changed(now)) => {
+                let now = json!({ "text": now.text, "version": now.version });
+                Ok(json!({ "version": null, "now": now }))
+            }
+            Err(NotWritten::Trouble(message)) => Err(conflict("trouble", plain(&message))),
+        }
     }
 
     /// Says yes for the user, if this is the question that is open now.

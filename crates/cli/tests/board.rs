@@ -1993,3 +1993,94 @@ fn a_mistake_in_sql_is_said_in_a_few_words() {
         step(state, "a")["mistake"].is_null()
     });
 }
+
+#[test]
+fn code_is_changed_from_the_page() {
+    let demo = only_sql(
+        "[nodes.a]\ncode = \"a.sql\"\n\
+         [nodes.told]\nrun = [\"bash\", \"told.sh\"]\ngives = \"txt\"\n\
+         [nodes.said]\nrun = [\"echo\", \"hello you\"]\ngives = \"txt\"\n",
+        &[("a.sql", "SELECT 1 AS n"), ("told.sh", "echo told\n")],
+    );
+    let board = Board::start(&demo, false);
+    let code = |step: &str| board.get(&format!("/api/at/1/steps/{step}/code")).json();
+    let write = |new: &Value| board.post("/api/at/1/steps/a/code", new);
+
+    // Before the yes too, because one has to be able to correct what one would allow.
+    let first = code("a");
+    assert_eq!(first["why"], Value::Null);
+    let new = json!({ "text": "SELECT 2 AS n", "before": first["version"] });
+    let written = write(&new).json();
+    assert_eq!(written["now"], Value::Null, "{written}");
+    let file = demo.folder.path().join("a.sql");
+    assert_eq!(common::read(&file), "SELECT 2 AS n");
+    assert_eq!(code("a")["version"], written["version"]);
+
+    // Two at once: the second one hears what is there, and writes nothing.
+    let new = json!({ "text": "SELECT 3 AS n", "before": first["version"] });
+    let refused = write(&new).json();
+    assert_eq!(refused["version"], Value::Null);
+    assert_eq!(refused["now"]["text"], "SELECT 2 AS n");
+    assert_eq!(common::read(&file), "SELECT 2 AS n");
+    let new = json!({
+        "text": "SELECT 3 AS n",
+        "before": refused["now"]["version"],
+        "other": "SELECT 2 AS n",
+    });
+    assert_eq!(write(&new).status, 200);
+    assert_eq!(common::read(&file), "SELECT 3 AS n");
+
+    // The board sees it like any other change, also a mistake, which can be corrected here.
+    let broken = json!({ "text": "SELECT 1 +", "before": code("a")["version"] });
+    let broken = write(&broken).json();
+    until_seen(&board, "a mistake", |state| {
+        !state["mistakes"].is_null() || !step(state, "a")["mistake"].is_null()
+    });
+    assert_eq!(code("a")["text"], "SELECT 1 +");
+    let good = json!({ "text": "SELECT 4 AS n\n", "before": broken["version"] });
+    assert_eq!(write(&good).status, 200);
+    until_seen(&board, "no mistake", |state| {
+        state["mistakes"].is_null() && step(state, "a")["mistake"].is_null()
+    });
+
+    let told = code("told");
+    assert_eq!(told["run"], "bash told.sh");
+    assert_eq!(
+        (&told["file"], &told["text"]),
+        (&json!("told.sh"), &json!("echo told\n"))
+    );
+    assert!(told["version"].is_string());
+    let said = code("said");
+    assert_eq!(said["run"], "echo 'hello you'");
+    assert_eq!(
+        (&said["text"], &said["version"]),
+        (&Value::Null, &Value::Null)
+    );
+    assert!(said["why"].is_string());
+
+    let odd = json!({ "text": "x", "before": "", "file": "/etc/passwd" });
+    assert_eq!(write(&odd).status, 422);
+    let nobody = board.post("/api/at/1/steps/nobody/code", &new);
+    assert_eq!(nobody.json()["error"], "trouble");
+    // More than fits into other questions, but not without an end.
+    let long = "-".repeat(1024 * 1024);
+    let long = json!({ "text": long, "before": code("a")["version"] });
+    assert_eq!(write(&long).status, 200);
+    let endless = json!({ "text": "-".repeat(33 * 1024 * 1024), "before": "" });
+    assert_eq!(write(&endless).status, 413);
+}
+
+/// The project does not load, but its code can be read and corrected.
+#[test]
+fn code_is_changed_while_the_project_has_mistakes() {
+    let demo = small();
+    demo.write("a.sql", "SELECT 1 AS n; SELECT 2");
+    let board = Board::start(&demo, false);
+    let code = board.get("/api/at/1/steps/a/code").json();
+    assert_eq!(code["text"], "SELECT 1 AS n; SELECT 2");
+    let new = json!({ "text": "SELECT 1 AS n", "before": code["version"] });
+    assert_eq!(board.post("/api/at/1/steps/a/code", &new).status, 200);
+    board.until("no mistake", |state| {
+        state["mistakes"].is_null() && step(state, "a")["mistake"].is_null()
+    });
+}
