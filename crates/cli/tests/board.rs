@@ -2146,6 +2146,100 @@ fn the_project_is_changed_from_the_page() {
     );
 }
 
+/// Views name results. Whoever changes one, the page has it soon, and nothing runs for it.
+#[test]
+fn views_are_read_and_changed_and_their_charts_are_drawn() {
+    let demo = cafe();
+    demo.write(
+        "views/week.toml",
+        "title = \"This week\"\n\n# by Ana\n[[card]]\nacross = \"date\"\n\
+         draw = [{ bars = \"cups\", from = \"daily\" }]\n\n[[card]]\nvalue = \"dayly\"\n",
+    );
+    let board = Board::start(&demo, true);
+    let state = board.state();
+    let view = &state["views"][0];
+    assert_eq!(
+        (&view["name"], &view["title"]),
+        (&json!("week"), &json!("This week"))
+    );
+    assert_eq!(view["cards"][0]["draw"][0]["from"], "daily");
+    let mistake = &view["cards"][1]["mistake"];
+    assert_eq!(mistake["line"], 9);
+    assert_eq!(
+        mistake["message"],
+        "there is no step `dayly`. Did you mean `daily`?"
+    );
+
+    let bars = "/api/at/1/steps/daily/drawn?way=bars&across=date&column=cups";
+    assert_eq!(board.get(bars).json()["error"], "no_result");
+    board.run(&json!({ "step": "daily" }));
+    let drawn = board.get(bars).json();
+    let day = 1_796_083_200_000.0;
+    assert_eq!(
+        drawn,
+        json!({
+            "across": "day", "all_rows": 2, "is_part": false,
+            "points": [[day, [7.0]], [day + 86_400_000.0, [5.0]]],
+        })
+    );
+    // Data can be drawn too.
+    let sales = board.get("/api/at/1/steps/sales/drawn?way=points&across=date&column=cups");
+    assert_eq!(sales.json()["all_rows"], 3);
+    let wrong = board.get("/api/at/1/steps/daily/drawn?way=line&across=date&column=cupps");
+    let wrong = wrong.json();
+    assert_eq!(
+        wrong["message"],
+        "`daily` has no column `cupps`. Did you mean `cups`?"
+    );
+    for odd in [
+        "way=pie&across=date&column=cups",
+        "way=band&across=date&column=cups",
+    ] {
+        let odd = board.get(&format!("/api/at/1/steps/daily/drawn?{odd}"));
+        assert_eq!(odd.json()["error"], "bad_question");
+    }
+
+    let folder = demo.folder.path();
+    let week = || common::read(&folder.join("views/week.toml"));
+    let version = view["version"].clone();
+    let set = json!({
+        "do": "set_card", "view": "week", "version": version, "at": 1,
+        "shows": { "value": "busiest.day" },
+    });
+    let answer = board.post("/api/at/1/views", &set);
+    assert_eq!(answer.json(), json!({ "view": "week" }));
+    assert!(week().contains("# by Ana\n") && week().ends_with("value = \"busiest.day\"\n"));
+    let state = board.state();
+    assert_eq!(state["views"][0]["cards"][1]["mistake"], Value::Null);
+    // The page of somebody else still has the old one.
+    let late = board.post("/api/at/1/views", &set).json();
+    assert_eq!(late["error"], "trouble");
+
+    let looks = state["looks"].clone();
+    demo.write("views/more.toml", "title = \"More\"\n");
+    let state = until_seen(&board, "another view", |state| {
+        state["views"]
+            .as_array()
+            .is_some_and(|views| views.len() == 2)
+    });
+    assert_eq!(state["looks"], looks);
+    let new = json!({ "do": "add_view", "title": "../../Mine" });
+    assert_eq!(board.post("/api/at/1/views", &new).json()["view"], "mine");
+    let odd = json!({ "do": "add_view", "title": "a", "file": "/etc/passwd" });
+    assert_eq!(board.post("/api/at/1/views", &odd).status, 422);
+
+    let rename = json!({ "change": { "do": "rename", "step": "daily", "name": "days" } });
+    assert_eq!(board.post("/api/at/1/change", &rename).status, 200);
+    assert!(week().contains("from = \"days\""), "{}", week());
+    let state = until_seen(&board, "the new name", |state| {
+        state["order"]
+            .as_array()
+            .is_some_and(|all| all.contains(&json!("days")))
+    });
+    assert_eq!(state["views"][1]["name"], "more");
+    assert_eq!(state["views"][2]["cards"][0]["mistake"], Value::Null);
+}
+
 /// A project from a stranger can have any name in it. It is no path for us.
 #[test]
 fn a_step_with_the_name_of_a_path_takes_no_file_along() {

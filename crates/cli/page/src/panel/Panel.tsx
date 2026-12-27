@@ -45,6 +45,7 @@ type Props = {
   terminal: Terminal;
   /** What stands in the scratchpad. */
   scratchpad: ReactNode;
+  views: ReactNode;
   edits: Edits;
   changes: Changes;
   open: Open;
@@ -57,7 +58,7 @@ export function shownIn({ kind }: Step, all: Tab[], order: Tab[]): { there: Tab[
   return { there, tabs, tab: openIn(tabs, order)! };
 }
 
-export function Panel({ step, state, runThis, bar, order, pick, terminal, scratchpad, edits, changes, open }: Props) {
+export function Panel({ step, state, runThis, bar, order, pick, terminal, scratchpad, views, edits, changes, open }: Props) {
   const { there, tabs, tab } = shownIn(step, bar.tabs, order);
   const id = useId();
   const list = useRef<HTMLDivElement>(null);
@@ -77,6 +78,7 @@ export function Panel({ step, state, runThis, bar, order, pick, terminal, scratc
     if (there.length === 0) return <Note><span className="code">{step.name}</span> is {NOT_OF_DATA[tab]}.</Note>;
     if (tab === "Terminal") return <TerminalBody terminal={terminal} onLeave={() => focusOn(tabs.indexOf(tab))} />;
     if (tab === "Scratchpad") return scratchpad;
+    if (tab === "Views") return views;
     return <Body tab={tab} step={step} state={state} runThis={runThis} edits={edits} send={changes.send} open={open} />;
   };
   return (

@@ -15,6 +15,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use cakrawala_engine::project;
 use cakrawala_engine::store::Store;
+use cakrawala_engine::views;
 
 use super::places;
 use super::session::Session;
@@ -47,6 +48,7 @@ pub type Signs = BTreeMap<PathBuf, Sign>;
 #[derive(Clone)]
 struct Look {
     files: Signs,
+    /// Of the cards, and the views.
     places: Signs,
     records: Signs,
 }
@@ -54,9 +56,10 @@ struct Look {
 impl Look {
     fn new(session: &Session) -> Self {
         let mut places = Signs::new();
-        let layout = session.folder.join(places::FOLDER);
-        // A link there is never used, so nobody has to know what is behind it.
-        ask_about(&mut places, layout, session, false);
+        for folder in [places::FOLDER, views::FOLDER] {
+            // A link there is never used, so nobody has to know what is behind it.
+            ask_about(&mut places, session.folder.join(folder), session, false);
+        }
         Self {
             files: files(session),
             places,

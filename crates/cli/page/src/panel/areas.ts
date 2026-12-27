@@ -3,7 +3,7 @@
 
 const OF_STEP = ["Result", "Code", "Setup", "Output", "Why"] as const;
 /** These belong to the project and not to the step. */
-const OF_PROJECT = ["Scratchpad", "Terminal"] as const;
+const OF_PROJECT = ["Scratchpad", "Views", "Terminal"] as const;
 /** Always in this order, wherever they stand. */
 export const TABS = [...OF_STEP, ...OF_PROJECT] as const;
 export type Tab = (typeof TABS)[number];

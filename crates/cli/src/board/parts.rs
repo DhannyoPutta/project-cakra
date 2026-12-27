@@ -13,14 +13,16 @@ use std::time::SystemTime;
 use axum::http::StatusCode;
 use cakrawala_engine::approval::{is_unseen, visible};
 use cakrawala_engine::command::Type;
-use cakrawala_engine::duck::{Duck, Start, Wanted};
+use cakrawala_engine::duck::{Drawing, Duck, Start, Wanted};
 use cakrawala_engine::edit;
 use cakrawala_engine::history::LAYOUT;
 use cakrawala_engine::project::{Kind, Node, Project, quoted};
 use cakrawala_engine::run::Source;
 use cakrawala_engine::shown;
 use cakrawala_engine::store::{SavedResult, Store};
+use cakrawala_engine::views::Way;
 use console::strip_ansi_codes;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::calls::No;
@@ -156,23 +158,67 @@ pub fn rows(
     from: usize,
     most: Option<usize>,
 ) -> Result<Value, No> {
-    let seen = find(session, step)?;
     let store = Store::new(&session.folder);
     // Nothing may be deleted while it is read. Data is not ours.
     let _in_use = (!session.results(step).is_empty()).then(|| store.in_use());
-    let source = match node(&seen, step) {
+    rows_of(session, table_of(session, step, name)?, from, most)
+}
+
+fn table_of(session: &Session, step: &str, name: Option<&str>) -> Result<Source, No> {
+    let seen = find(session, step)?;
+    match node(&seen, step) {
         Some((project, node)) if let Kind::Data(location) = &node.kind => {
             if !seen.may_show(step) {
                 return Err(asks_first());
             }
-            shown::table_at(project, location).map_err(no_result)?
+            shown::table_at(project, location).map_err(no_result)
         }
         _ => {
             let result = result(session, step, name, Type::is_table)?;
-            shown::table_in(&result).map_err(no_result)?
+            shown::table_in(&result).map_err(no_result)
         }
+    }
+}
+
+/// Which layer of a chart to read from a table.
+#[derive(Deserialize)]
+pub struct Layer {
+    result: Option<String>,
+    way: Way,
+    across: String,
+    column: String,
+    /// The upper one of a band.
+    upper: Option<String>,
+}
+
+pub fn drawn(session: &Session, step: &str, layer: Layer) -> Result<Value, No> {
+    let Layer {
+        result,
+        way,
+        across,
+        column,
+        upper,
+    } = layer;
+    if (way == Way::Band) != upper.is_some() {
+        let message = "only a band has two columns".to_owned();
+        return Err(No(StatusCode::BAD_REQUEST, "bad_question", message));
+    }
+    let store = Store::new(&session.folder);
+    let _in_use = (!session.results(step).is_empty()).then(|| store.in_use());
+    let drawing = Drawing {
+        source: table_of(session, step, result.as_deref())?,
+        called: match result {
+            Some(result) => format!("{step}.{result}"),
+            None => step.to_owned(),
+        },
+        way,
+        across,
+        columns: [Some(column), upper].into_iter().flatten().collect(),
     };
-    rows_of(session, source, from, most)
+    let drawn = session.engine.draw(drawing, &session.is_over);
+    drawn
+        .map(|drawn| json!(drawn))
+        .map_err(|failure| trouble(failure.message))
 }
 
 /// Some rows of a table. Nothing may delete it meanwhile.

@@ -1,0 +1,175 @@
+// What a view is (`crates/engine/src/views.rs`), and what it needs from the project. Knows
+// nothing of the page.
+
+import { kindOf } from "../panel/kinds.ts";
+import type { State, Step } from "../state.ts";
+
+export const WAYS = ["line", "bars", "points", "band"] as const;
+export type Way = (typeof WAYS)[number];
+
+/** In the order in which the layers of a chart get them. */
+export const COLOURS = ["blue", "orange", "teal", "purple", "grey"] as const;
+export type Colour = (typeof COLOURS)[number];
+
+/** Where something is wrong in the file, and what. */
+export type Wrong = { line: number | null; message: string };
+
+export type Layer = {
+  way: Way;
+  /** One, or the lower and the upper one of a band. */
+  columns: string[];
+  /** A step, or one of its results, such as `forecast.cups`. */
+  from: string;
+  name: string | null;
+  colour: Colour | null;
+  line?: number;
+};
+
+export type Shows = {
+  title: string | null;
+  value: string | null;
+  note: string | null;
+  across: string | null;
+  draw: Layer[];
+  picture: string | null;
+  table: string | null;
+  rows: number | null;
+  text: string | null;
+};
+
+export type Card = Shows & { line: number; mistake: Wrong | null };
+
+export type View = {
+  /** Of its file, without the ending. */
+  name: string;
+  title: string | null;
+  version: string;
+  mistake: Wrong | null;
+  cards: Card[];
+};
+
+/** One thing that somebody did (`crates/engine/src/views/change.rs`). */
+export type Change =
+  | { do: "add_view"; title: string }
+  | { do: "delete_view"; view: string; version: string }
+  | { do: "add_card"; view: string; shows: Shows }
+  | { do: "set_card"; view: string; version: string; at: number; shows: Shows }
+  | { do: "delete_card"; view: string; version: string; at: number };
+
+export const EMPTY: Shows = {
+  title: null, value: null, note: null, across: null, draw: [], picture: null, table: null, rows: null, text: null,
+};
+
+/** Without where it stands in the file. */
+export function showsOf({ title, value, note, across, draw, picture, table, rows, text }: Shows): Shows {
+  const layer = ({ way, columns, from, name, colour }: Layer): Layer => ({ way, columns, from, name, colour });
+  return { title, value, note, across, draw: draw.map(layer), picture, table, rows, text };
+}
+
+const same = (one: Shows, other: Shows) => JSON.stringify(showsOf(one)) === JSON.stringify(showsOf(other));
+
+/** Where a card is now that was at this place. Somebody can have changed the file since then.
+ * Nothing if it is gone or not clear. */
+export function placeOf(cards: Shows[], at: number, before: Shows): number | null {
+  if (cards[at] && same(cards[at], before)) return at;
+  const all = cards.flatMap((card, i) => (same(card, before) ? [i] : []));
+  return all.length === 1 ? all[0]! : null;
+}
+
+export type Source = {
+  step: Step;
+  /** As the server calls the result. Nothing if the step gives only one. */
+  result: string | null;
+};
+
+/** The step and the result that a name means. */
+export function sourceOf(from: string, steps: Step[]): Source | null {
+  const [name, result] = split(from);
+  const step = steps.find((step) => step.name === name);
+  return step ? { step, result } : null;
+}
+
+function split(from: string): [string, string | null] {
+  const dot = from.indexOf(".");
+  return dot < 0 ? [from, null] : [from.slice(0, dot), from.slice(dot + 1)];
+}
+
+/** Whether there is a result to show now. */
+export function isThere({ step, result }: Source): boolean {
+  if (step.kind === "data") return true;
+  const own = step.results.filter(({ name }) => result === null || name === result);
+  return own.some(({ is_there, is_old }) => is_there || is_old);
+}
+
+/** All that a card shows, by name. */
+export const usedBy = ({ value, picture, table, draw }: Shows): string[] => [
+  ...new Set([value, picture, table, ...draw.map(({ from }) => from)].filter((name) => name !== null && name !== "") as string[]),
+];
+
+/** Changes whenever the result of the step can be another one. A run that goes on changes
+ * nothing yet. */
+export const versionOf = ({ name, kind, old, rows, results, standing }: Step, { looks }: Pick<State, "looks">) =>
+  JSON.stringify([name, kind === "data" ? looks : [standing.ran_at ?? standing.is, old, rows, results]]);
+
+/** The large value: a result that is one, or a table with only one. */
+export function valueOf({ step, result }: Source): { value: string | null } | { why: string } | "soon" {
+  const name = result ?? step.results[0]?.name;
+  const look = step.looks.find((look) => look.result === name);
+  if (look) return { value: look.value ?? null };
+  const isTable = step.results.some((own) => own.name === name && own.shows === "rows");
+  const isSeen = step.rows !== null;
+  return isTable && isSeen ? { why: "is a table. A large value needs one row with one column" } : "soon";
+}
+
+export type Fits = "value" | "table" | "picture";
+
+/** What can be chosen for one place on a card, as it is written in the file. */
+export function sourcesFor(fits: Fits, steps: Step[]): string[] {
+  return steps
+    // SQL that runs inside another step has no result of its own.
+    .filter(({ standing }) => standing.is !== "inside")
+    .flatMap(({ name, results }) =>
+      results
+        .filter(({ shows, type }) => {
+          const isValue = type === "value" || type === "choice";
+          if (fits === "value") return isValue || shows === "rows";
+          return shows === (fits === "table" ? "rows" : "picture");
+        })
+        .map((result) => (results.length === 1 ? name : `${name}.${result.name}`)),
+    );
+}
+
+export type Column = { name: string; type: string };
+
+/** The columns to begin with: time from left to right, and the first number that is not it. */
+export function firstColumns(columns: Column[]): { across: string | null; number: string | null } {
+  const isTime = ({ type }: Column) => /^(DATE|TIMESTAMP)/.test(type);
+  const isNumber = ({ type }: Column) => kindOf(type).isNumber;
+  const across = columns.find(isTime) ?? columns.find((one) => !isNumber(one)) ?? columns[0];
+  const number = columns.find((one) => one !== across && isNumber(one)) ?? columns.find(isNumber);
+  return { across: across?.name ?? null, number: number?.name ?? null };
+}
+
+/** Whether a layer says enough to be drawn. */
+export const isWhole = ({ way, columns, from }: Layer) =>
+  from !== "" && columns.length === (way === "band" ? 2 : 1) && columns.every((column) => column !== "");
+
+/** Without what nobody finished, so that the file has only what says something. */
+export function finished(shows: Shows): Shows {
+  const text = (text: string | null) => (text === null || text.trim() === "" ? null : text);
+  const draw = shows.draw.filter(isWhole);
+  return {
+    title: text(shows.title),
+    value: text(shows.value),
+    note: text(shows.note),
+    across: draw.length === 0 ? null : text(shows.across),
+    draw: draw.map((layer) => ({ ...layer, name: text(layer.name) })),
+    picture: text(shows.picture),
+    table: text(shows.table),
+    rows: text(shows.table) === null ? null : shows.rows,
+    text: text(shows.text),
+  };
+}
+
+export const saysNothing = ({ value, draw, picture, table, text }: Shows) =>
+  value === null && draw.length === 0 && picture === null && table === null && text === null;

@@ -25,6 +25,7 @@ use cakrawala_engine::run::Context;
 use cakrawala_engine::shown;
 use cakrawala_engine::status;
 use cakrawala_engine::store::{SavedResult, Store};
+use cakrawala_engine::views::{self, View};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio::sync::{oneshot, watch};
@@ -61,7 +62,7 @@ pub struct Session {
     is_quiet: AtomicBool,
     /// Held while someone looks, so that an older look never replaces a newer one.
     looking: Mutex<()>,
-    /// The same for the places of the cards.
+    /// The same for the places of the cards, and for the views.
     placing: Mutex<()>,
     /// The same for what the page changes in the project.
     editing: Mutex<()>,
@@ -112,6 +113,7 @@ struct Now {
     places: Places,
     /// How often the page moved cards. It then knows which state has what it did.
     placed: u64,
+    views: Vec<View>,
     /// The results of the steps that ended since that look.
     fresh: BTreeMap<String, Results>,
     /// What a card shows of each result, by the name of the step.
@@ -397,6 +399,7 @@ impl Session {
         state["tries"] = tries;
         state["places"] = json!(now.places.known);
         state["placed"] = now.placed.into();
+        state["views"] = json!(now.views);
         let unread = now.light.trouble.clone().map(Trouble::from);
         let trouble = unread.as_ref().or(now.light_trouble.as_ref());
         let next = now.seen.as_ref().map(|seen| &seen.light);
@@ -525,8 +528,10 @@ impl Session {
         let glances = known(&lock(&self.glances));
         let placing = lock(&self.placing);
         let places = places::read(&self.folder, seen.cards());
+        let views = self.views(&seen);
         self.change(true, |now| {
             now.places = places;
+            now.views = views;
             if let Some(name) = seen.shape["name"].as_str() {
                 now.name = Some(name.to_owned());
             }
@@ -552,13 +557,37 @@ impl Session {
         self.seen().is_some_and(|seen| seen.is_trusted)
     }
 
-    /// Only where the cards are, which needs no look at anything else.
+    /// Only where the cards are and what is in the views, which needs no look at anything else.
     pub fn read_places(&self) {
         if let Some(seen) = self.seen() {
             let _alone = lock(&self.placing);
             let places = places::read(&self.folder, seen.cards());
-            self.change(true, |now| now.places = places);
+            let views = self.views(&seen);
+            self.change(true, |now| {
+                now.places = places;
+                now.views = views;
+            });
         }
+    }
+
+    /// While the project has mistakes, nobody knows which results there are.
+    fn views(&self, seen: &Seen) -> Vec<View> {
+        let project = seen.project.as_ref();
+        views::all(&self.folder, project.map(|project| &project.outputs))
+    }
+
+    /// Changes one view and gives its name.
+    pub fn change_view(&self, change: &views::Change) -> Result<String, No> {
+        let seen = self.seen();
+        let project = seen.as_ref().and_then(|seen| seen.project.as_ref());
+        let results = project.map(|project| &project.outputs);
+        let changed = {
+            let _alone = lock(&self.placing);
+            views::change(&self.folder, change, results)
+        };
+        // Also after a refusal, because the page then has an old one.
+        self.read_places();
+        changed.map_err(|message| conflict("trouble", plain(&message)))
     }
 
     /// Writes where cards are. Nothing for a card means that it follows the wires again. Gives
@@ -626,6 +655,9 @@ impl Session {
                 places::write(&self.folder, &place)
             }
             Change::Rename { step, name } if step != name => {
+                if let Err(message) = views::rename(&self.folder, step, name) {
+                    eprintln!("{}", plain(&message));
+                }
                 let cards = cards(step);
                 places::rename(
                     &self.folder,

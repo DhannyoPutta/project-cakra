@@ -22,6 +22,8 @@ import { follow, serverAt } from "./server.ts";
 import { cardOf, firstOf, leftOf, runWords, wiresOf, withElsewhere, withRun, type State, type Step } from "./state.ts";
 import { Scratchpad } from "./scratch/Scratchpad.tsx";
 import { useTries } from "./scratch/useTries.ts";
+import { useViews } from "./views/useViews.ts";
+import { Views } from "./views/Views.tsx";
 import { Summary } from "./Summary.tsx";
 import { endsOf, type Row } from "./tabs/row.ts";
 import { put, read, settled, showing, type Sides } from "./tabs/sides.ts";
@@ -188,6 +190,7 @@ function Whole({ state, arranging, hasTerminal }: Omit<ProjectProps, "at">) {
           edits={edits}
           looks={state.looks}
           tries={state.tries}
+          views={state.views}
           isOld={state.steps === null}
           arranging={arranging}
           hasTerminal={hasTerminal}
@@ -221,6 +224,7 @@ type FlowProps = {
   /** How often somebody looked, also at the mistakes since then. */
   looks: number;
   tries: State["tries"];
+  views: State["views"];
   /** Whether the project has mistakes since then. */
   isOld: boolean;
   arranging: Arranging;
@@ -233,7 +237,7 @@ type Menu =
   | { is: "data" }
   | { is: "when"; from: { step: string; result: string }; to: string; at: Point };
 
-function Flow({ state, steps, runs, edits, looks, tries, isOld, arranging, hasTerminal }: FlowProps) {
+function Flow({ state, steps, runs, edits, looks, tries, views, isOld, arranging, hasTerminal }: FlowProps) {
   const byName = useMemo(() => new Map(steps.map((step) => [step.name, step])), [steps]);
   const pictures = usePictures(steps);
   const same = useSame();
@@ -260,6 +264,7 @@ function Flow({ state, steps, runs, edits, looks, tries, isOld, arranging, hasTe
     ? null
     : { words, isOff: runs.isSending, start: () => runs.start({ step: step!.name }) };
   const trying = useTries({ tries }, say);
+  const viewing = useViews(views, say);
   // Here and not in its area, which can become another one.
   const terminal = useTerminal(hasTerminal);
   const name = step?.name ?? null;
@@ -404,6 +409,7 @@ function Flow({ state, steps, runs, edits, looks, tries, isOld, arranging, hasTe
                   onStep={(name) => setNext({ name, tab: "Result" })}
                 />
               }
+              views={<Views viewing={viewing} state={state} chosen={step?.name ?? null} />}
               edits={edits}
               changes={{ send: sendFromPanel, is: changes.is }}
               open={open}

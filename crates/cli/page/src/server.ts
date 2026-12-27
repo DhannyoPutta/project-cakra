@@ -58,7 +58,7 @@ export const openKnown = (id: string) => post<{ at: number }>("/api/open", { id 
 export const closeTab = (at: number) => post("/api/close", { at });
 
 /** One part of a step, such as its rows. */
-export type Part = "rows" | "text" | "code" | "section" | "log" | "why";
+export type Part = "rows" | "drawn" | "text" | "code" | "section" | "log" | "why";
 
 /** The code of a step. `run` is how a program is started. Without a `version` it cannot be
  * changed here, and `why` says the reason. */

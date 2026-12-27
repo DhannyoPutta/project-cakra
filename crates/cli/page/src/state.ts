@@ -4,6 +4,7 @@
 import type { Card, Foot, Look, Shape, Tone, Wire } from "./canvas/cards.ts";
 import type { Place as CardPlace } from "./canvas/layout.ts";
 import type { Try } from "./scratch/tries.ts";
+import type { View } from "./views/views.ts";
 
 export type Grade = "light" | "medium" | "heavy" | "extreme";
 
@@ -145,6 +146,8 @@ export type State = {
   steps: Step[] | null;
   /** What somebody tries in the scratchpad. */
   tries: Try[];
+  /** The pages of cards that explain the results. */
+  views: View[];
   /** The cards that were moved by hand. */
   places: { [card: string]: CardPlace };
   /** How often the page moved cards. */

@@ -47,6 +47,12 @@ export const theme = {
     differs: "#e0b93f22",
     // Behind pages that a step made, which mostly expect white.
     paper: "#ffffff",
+    // What a chart draws. Apart from each other for every kind of eye, on a card.
+    seriesBlue: "#3987e5",
+    seriesOrange: "#e8794c",
+    seriesTeal: "#1f9e8f",
+    seriesPurple: "#a04a9c",
+    seriesGrey: "#8a8a8a",
     tag: "#262626",
     tagEdge: "#5a5a5a",
   },
@@ -84,6 +90,8 @@ export const theme = {
     lineScale: "2px",
     mark: "9px",
     lineMark: "2px",
+    lineSeries: "1.8px",
+    point: "5px",
     roundMark: "50%",
     roundButton: "6px",
     roundTag: "3px",

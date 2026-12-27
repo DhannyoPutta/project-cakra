@@ -1,7 +1,7 @@
 // Small projects on the real board, started from the source of the program.
 //
-// BOARD_SMALL, BOARD_ASKING, BOARD_HEAVY, BOARD_PAGE, BOARD_EDIT, BOARD_BUILD and BOARD_TRY can name ones that are served already, for
-// browsers on another system.
+// BOARD_SMALL, BOARD_ASKING, BOARD_HEAVY, BOARD_PAGE, BOARD_EDIT, BOARD_BUILD, BOARD_TRY
+// and BOARD_VIEW can name ones that are served already, for browsers on another system.
 
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -196,7 +196,60 @@ save = true
   "uv.lock": 'version = 1\nrevision = 3\nrequires-python = ">=3.10"\n\n[[package]]\nname = "p"\nversion = "0"\nsource = { virtual = "." }\n',
 };
 
-const PROJECTS = { SMALL, ASKING, HEAVY, PAGE, EDIT, BUILD, TRY };
+/** Has a view with every kind of card. Its texts try to be HTML too. */
+const VIEW: Files = {
+  "cakrawala.toml": `[project]
+name = "view"
+format = 1
+
+[nodes.sales]
+data = "sales.csv"
+
+[nodes.daily]
+code = "daily.sql"
+inputs = ["sales"]
+save = true
+
+[nodes.total]
+code = "total.sql"
+inputs = ["daily"]
+`,
+  "sales.csv": `day,cups\n${Array.from({ length: 28 }, (_, i) => `2026-11-${String(i + 1).padStart(2, "0")},${i + 1}\n`).join("")}`,
+  "daily.sql": `SELECT day, cups, cups - 1 AS low, cups + 1 AS high, '${HOSTILE}' AS note FROM sales ORDER BY day\n`,
+  "total.sql": "SELECT sum(cups)::INTEGER AS cups FROM daily\n",
+  "views/week.toml": `# Who changes this file on the board leaves this line alone.
+title = '${HOSTILE}'
+
+[[card]]
+title = "Sold"
+value = "total"
+note = '${HOSTILE}'
+across = "day"
+draw = [
+  { band = ["low", "high"], from = "daily", name = "Likely" },
+  { line = "cups", from = "daily", name = '${HOSTILE}' },
+]
+text = '${HOSTILE}'
+
+[[card]]
+title = "Days"
+table = "daily"
+rows = 3
+
+[[card]]
+title = "Wrong name"
+value = "totl"
+
+[[card]]
+title = "Wrong column"
+across = "day"
+draw = [
+  { bars = "cupps", from = "daily" },
+]
+`,
+};
+
+const PROJECTS = { SMALL, ASKING, HEAVY, PAGE, EDIT, BUILD, TRY, VIEW };
 
 export type Served = {
   address: string;

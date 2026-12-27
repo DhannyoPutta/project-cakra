@@ -10,6 +10,7 @@ What `cakrawala board` shows in the browser. The server behind it is in [`../src
 - `src/code/` is the editor for the code of a step. `codemirror.ts` is the only file that knows CodeMirror, and `edit.ts` decides when to save and what to do if somebody else changed the file.
 - `src/change.ts` sends changes of steps and wires. The program writes them into the project file, and the page then shows what that file says.
 - `src/scratch/` is the scratchpad. `tries.ts` only calculates and sends what is typed, `useTries.ts` knows what somebody can do with a try, and `Scratchpad.tsx` shows them.
+- `src/views/` is the tab with the views, which are files in `views/` of the project. `views.ts` and `chart.ts` only calculate, `Chart.tsx` draws a chart without any package, `ViewCard.tsx` is one card, and `CardForm.tsx` makes and changes one.
 - `src/terminal/` is the terminal in its tab. `xterm.ts` is the only file that knows xterm.js, and `shell.ts` only calculates.
 - `src/tabs/` is the row of open projects, and `sides.ts` says which two show if they stand next to each other. `src/hold.ts` follows the pointer whenever something is dragged there or between the areas. `src/at.ts` gives each part of the page the project that it belongs to.
 - `src/canvas/` is the board. `grid.ts`, `view.ts`, `wheel.ts`, `cards.ts`, `tidy.ts`, `layout.ts` (cards moved by hand) and `detour.ts` (wires around cards) only calculate and know nothing of the page.
@@ -26,7 +27,7 @@ Needs Node 24 or later. First `npm ci`, then:
 | `npm run test:browser` | Tests with a real mouse, wheel and keyboard in Chrome, and in Firefox if `FIREFOX` names it. `CHROME` can name another browser, such as Edge |
 | `npm run speed` | Measures how evenly 200 cards move |
 
-`PAGE` names a page of `try/` that is served already, and `BOARD_SMALL`, `BOARD_ASKING`, `BOARD_HEAVY`, `BOARD_EDIT`, `BOARD_BUILD`, `BOARD_TRY` and `BOARD_TERMINAL` boards of the test projects (`tests/browser/project.ts`), for a browser on another system.
+`PAGE` names a page of `try/` that is served already, and `BOARD_SMALL`, `BOARD_ASKING`, `BOARD_HEAVY`, `BOARD_EDIT`, `BOARD_BUILD`, `BOARD_TRY`, `BOARD_VIEW` and `BOARD_TERMINAL` boards of the test projects (`tests/browser/project.ts`), for a browser on another system.
 
 Texts from a project are always shown as text and never as HTML.
 

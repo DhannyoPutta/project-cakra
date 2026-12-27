@@ -19,6 +19,7 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router, middleware};
 use cakrawala_engine::command::Type;
+use cakrawala_engine::views;
 use futures_util::stream::{self, Stream, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -118,6 +119,7 @@ pub fn all(tabs: Arc<Tabs>, door: Door) -> Router {
         .route("/light", post(light))
         .route("/places", post(places))
         .route("/change", post(change))
+        .route("/views", post(change_view))
         .route("/data", get(data))
         .route("/tries", post(add_try))
         .route(
@@ -135,6 +137,7 @@ pub fn all(tabs: Arc<Tabs>, door: Door) -> Router {
         .route("/terminal/keys", post(type_in_terminal))
         .route("/terminal/size", post(resize_terminal))
         .route("/steps/{step}/rows", get(rows))
+        .route("/steps/{step}/drawn", get(drawn))
         .route("/steps/{step}/text", get(text))
         .route("/steps/{step}/file", get(file))
         .route(
@@ -424,6 +427,14 @@ async fn change(here: Here, given: Result<Json<NewShape>, JsonRejection>) -> Ans
     Ok(Json(json!({ "changed": true })))
 }
 
+/// Changes one view, and gives the name of its file.
+async fn change_view(here: Here, given: Result<Json<views::Change>, JsonRejection>) -> Answer {
+    let change = body(given)?;
+    let change = move |session: &Arc<Session>| session.change_view(&change);
+    let view = here.work(change).await?;
+    Ok(Json(json!({ "view": view })))
+}
+
 /// The files of the project that can be data.
 async fn data(here: Here) -> Answer {
     let find = |session: &Session| Ok(Json(json!(parts::data_files(&session.folder))));
@@ -602,6 +613,18 @@ async fn rows(
     let Page { result, from, most } = query(given)?;
     let read = move |session: &Session| parts::rows(session, &step, result.as_deref(), from, most);
     here.read(read).await.map(Json)
+}
+
+/// One layer of a chart.
+async fn drawn(
+    here: Here,
+    Path(OfStep { step }): Path<OfStep>,
+    given: Result<Query<parts::Layer>, QueryRejection>,
+) -> Answer {
+    let layer = query(given)?;
+    here.read(move |session| parts::drawn(session, &step, layer))
+        .await
+        .map(Json)
 }
 
 async fn text(
