@@ -128,6 +128,7 @@ pub fn all(tabs: Arc<Tabs>, door: Door) -> Router {
             "/steps/{step}/code",
             get(code).post(write_code.layer(DefaultBodyLimit::max(LONGEST_CODE))),
         )
+        .route("/steps/{step}/section", get(section))
         .route("/steps/{step}/log", get(log))
         .route("/steps/{step}/why", get(why));
     Router::new()
@@ -567,6 +568,12 @@ async fn write_code(
 ) -> Answer {
     let new = body(given)?;
     here.work(move |session| session.write_code(&step, &new))
+        .await
+        .map(Json)
+}
+
+async fn section(here: Here, Path(OfStep { step }): Path<OfStep>) -> Answer {
+    here.read(move |session| parts::section(session, &step))
         .await
         .map(Json)
 }

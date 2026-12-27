@@ -107,6 +107,46 @@ pub fn write_code(
     Ok(version_of(text.as_bytes()))
 }
 
+/// What the project file says about a step, with the comments in front of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Section {
+    pub file: &'static str,
+    /// Where it begins, counted from 1.
+    pub line: usize,
+    pub text: String,
+}
+
+pub fn section(folder: &Path, step: &str) -> Result<Section, String> {
+    let text = manifest_of(folder)?;
+    let nodes = manifest::parse(&text).0.nodes;
+    let node = nodes.iter().find(|node| node.name == step);
+    let node = node.ok_or_else(|| format!("There is no step `{}`", visible(step)))?;
+    let lines: Vec<&str> = text.lines().collect();
+    let is_comment = |line: &&str| line.trim_start().starts_with('#');
+    let start = node.line.saturating_sub(1).min(lines.len());
+    let above = lines[..start].iter().rev().copied();
+    let first = start - above.take_while(is_comment).count();
+    // A table inside of this one belongs to it.
+    let inner = format!("[nodes.{step}.");
+    let is_next = |(at, line): (usize, &&str)| {
+        let line = line.trim_start();
+        let is_table = line.starts_with('[') && !line.starts_with(&inner);
+        is_table || nodes.iter().any(|other| other.line == at + 1)
+    };
+    let mut rest = lines.iter().enumerate().skip(start + 1);
+    let next = rest.position(is_next).map(|far| start + 1 + far);
+    let mut end = next.unwrap_or(lines.len());
+    // What is in front of the next one is about that one.
+    while next.is_some() && end > start + 1 && is_comment(&lines[end - 1]) {
+        end -= 1;
+    }
+    Ok(Section {
+        file: FILE,
+        line: first + 1,
+        text: lines[first..end].join("\n").trim_end().to_owned(),
+    })
+}
+
 /// Finds the file with the code of a step, from the project file alone.
 fn place_of(folder: &Path, step: &str) -> Result<Place, String> {
     let nodes = manifest::parse(&manifest_of(folder)?).0.nodes;

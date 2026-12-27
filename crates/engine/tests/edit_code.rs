@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use cakrawala_engine::edit::{NotWritten, read_code, write_code};
+use cakrawala_engine::edit::{NotWritten, Section, read_code, section, write_code};
 use tempfile::TempDir;
 
 const MANIFEST: &str = "[project]\nname = \"demo\"\nformat = 1\n
@@ -41,6 +41,30 @@ fn kept(demo: &TempDir) -> Vec<String> {
         .collect();
     kept.sort();
     kept
+}
+
+#[test]
+fn the_lines_of_a_step_in_the_project_file_are_found() {
+    let demo = demo();
+    let text = "[project]\nname = \"demo\"\nformat = 1\n\n\
+        # Adds up.\n# Twice.\n[nodes.a]\ncode = \"a.sql\" # here\n# inside\ninputs = [\n  \"b\",\n]\n\
+        [nodes.a.settings]\ndays = 7\n\n# About b.\n[nodes.b]\ndata = \"b.csv\"\n\n# The end.\n\
+        [connections.x]\nkind = \"postgres\"\n";
+    fs::write(demo.path().join("cakrawala.toml"), text).expect("write");
+    let of = |step: &str| section(demo.path(), step);
+    let a = "# Adds up.\n# Twice.\n[nodes.a]\ncode = \"a.sql\" # here\n# inside\ninputs = [\n  \"b\",\n]\n\
+        [nodes.a.settings]\ndays = 7";
+    let expected = |line, text: &str| Section {
+        file: "cakrawala.toml",
+        line,
+        text: text.to_owned(),
+    };
+    assert_eq!(of("a"), Ok(expected(5, a)));
+    assert_eq!(
+        of("b"),
+        Ok(expected(16, "# About b.\n[nodes.b]\ndata = \"b.csv\""))
+    );
+    assert_eq!(of("c"), Err("There is no step `c`".to_owned()));
 }
 
 #[test]

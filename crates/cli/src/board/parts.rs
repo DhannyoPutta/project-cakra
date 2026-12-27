@@ -42,6 +42,13 @@ const LONGEST_TEXT: u64 = 256 * 1024;
 /// The longest value on a card.
 const ON_A_CARD: usize = 60;
 
+/// What the project file says about a step, also while it has mistakes.
+pub fn section(session: &Session, step: &str) -> Result<Value, No> {
+    let section = edit::section(&session.folder, step).map_err(trouble)?;
+    let text = shown_code(&section.text);
+    Ok(json!({ "file": section.file, "line": section.line, "text": text }))
+}
+
 /// The endings of files that are mostly data.
 const DATA: &[&str] = &[
     "csv", "tsv", "parquet", "json", "jsonl", "ndjson", "xlsx", "xls", "txt", "xml", "db",

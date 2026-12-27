@@ -2040,6 +2040,14 @@ fn the_project_is_changed_from_the_page() {
     assert_eq!(state["places"]["b"]["after"], "first");
     assert_eq!(step(&state, "b")["inputs"][0]["name"], "a");
 
+    let lines = board.get("/api/at/1/steps/b/section").json();
+    assert_eq!(lines["file"], "cakrawala.toml");
+    let text = lines["text"].as_str().unwrap_or_default();
+    assert!(
+        text.starts_with("[nodes.b]\ncode = \"nodes/b.sql\""),
+        "{text}"
+    );
+
     // Refused, with a reason for the user, and nothing is different.
     let before = project();
     let refused = change(&json!({ "change": { "do": "delete", "step": "first" } }));
