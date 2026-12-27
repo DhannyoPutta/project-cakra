@@ -12,8 +12,11 @@ const PACKED = [
   "@codemirror/autocomplete", "@codemirror/commands", "@codemirror/lang-python", "@codemirror/lang-sql",
   "@codemirror/language", "@codemirror/legacy-modes", "@codemirror/state", "@codemirror/streamparser",
   "@codemirror/view", "@lezer/common", "@lezer/highlight", "@lezer/lr", "@lezer/python",
-  "@marijn/find-cluster-break", "crelt", "style-mod", "w3c-keyname",
+  "@marijn/find-cluster-break", "crelt", "katex", "style-mod", "w3c-keyname",
 ];
+
+/** Letters with a licence of their own, which the package leaves out. */
+const LETTERS = join(import.meta.dirname, "licences/katex-fonts.txt");
 
 function licences(): string {
   const byText = new Map<string, string[]>();
@@ -22,8 +25,17 @@ function licences(): string {
     const text = readFileSync(file, "utf8").trim();
     byText.set(text, [...(byText.get(text) ?? []), name]);
   }
+  byText.set(readFileSync(LETTERS, "utf8").trim(), ["the letters of katex"]);
   return [...byText].map(([text, names]) => `${names.join(", ")}:\n\n${text}`).join("\n\n");
 }
+
+/** The page brings the letters itself (`story/equations.ts`), so the styles load none. */
+const noLetters: Plugin = {
+  name: "no-letters",
+  enforce: "pre",
+  transform: (code, file) =>
+    file.endsWith("/katex.css") ? { code: code.replace(/@font-face\s*{[^}]*}/g, ""), map: null } : null,
+};
 
 const oneFile: Plugin = {
   name: "one-file",
@@ -52,6 +64,6 @@ const oneFile: Plugin = {
 };
 
 export default defineConfig({
-  plugins: [oneFile],
+  plugins: [noLetters, oneFile],
   build: { modulePreload: false, cssCodeSplit: false, assetsInlineLimit: 0 },
 });

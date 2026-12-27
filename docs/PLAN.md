@@ -186,7 +186,7 @@ What it does and why is in D32. The look is in D14 and D15.
 | 3.3 (built) | Scratchpad, which reads any result and feeds nothing until it becomes a step (D42) | Trying something changes no step and no result |
 | 3.4 (built) | Views in `views/`, with our own components (D19, D43) | Changing a view runs nothing |
 | 3.5 (built, without views) | Proposals and views of agents on the board (D29, D45) | A proposal can be compared and taken without the terminal |
-| 3.6 (built, equations show as text) | Stories: a text for each step, for whoever wants to explain things, on a layer above the board (D36, D46) | Writing one runs nothing. A chart in it shows the newest result without anybody doing something |
+| 3.6 (built) | Stories: a text for each step, for whoever wants to explain things, on a layer above the board (D36, D46, D47) | Writing one runs nothing. A chart in it shows the newest result without anybody doing something |
 | 3.7 (built) | History: past runs as they were, compared and brought back (D37, D44) | A run that took an hour is shown, compared and brought back after ten other tries, and nothing runs again |
 
 Recording for the history comes right after 3.1, before 3.2, because what was not recorded cannot be shown later.

@@ -3,12 +3,13 @@
 import { useServer } from "../at.ts";
 import { useFile, useLoad } from "../load.ts";
 import { sentence } from "../panel/Panel.tsx";
-import { showIn, useRef } from "../react.ts";
+import { showIn, useLayoutEffect, useRef, useState } from "../react.ts";
 import type { State, Step } from "../state.ts";
 import { useActs } from "../views/Acts.tsx";
 import { ViewCard, Wrong } from "../views/ViewCard.tsx";
 import { isThere, showsOf, sourceOf, valueOf, type Card } from "../views/views.ts";
 import type { Inset } from "./draw.ts";
+import { drawEquation } from "./equations.ts";
 
 type OfCard = Extract<Inset, { is: "card" }>;
 
@@ -37,7 +38,7 @@ export function Insets({ places, insets, state, acting }: Props) {
         case "value":
           return <Value name={inset.name} steps={state.steps ?? []} />;
         case "equation":
-          return <span className="equation" data-text>{inset.text}</span>;
+          return <Equation text={inset.text} isBlock={inset.isBlock} />;
         case "picture":
           return <Picture words={inset.words} address={inset.address} />;
         case "card":
@@ -119,6 +120,19 @@ function Value({ name, steps }: { name: string; steps: Step[] }) {
     <span className="value" title={`From ${name}`}>
       <b>{found.value ?? "empty"}</b>
       {step.old && <span className="tone-note small"> {step.old === "maybe" ? "may be out of date" : "out of date"}</span>}
+    </span>
+  );
+}
+
+/** If it cannot be drawn, its text and why. */
+function Equation({ text, isBlock }: { text: string; isBlock: boolean }) {
+  const place = useRef<HTMLSpanElement>(null);
+  const [wrong, setWrong] = useState<string | null>(null);
+  useLayoutEffect(() => setWrong(drawEquation(place.current!, text, isBlock)), [text, isBlock]);
+  return (
+    <span className="equation" data-text>
+      <span ref={place} />
+      {wrong && <><span className="code">{text}</span> <span className="tone-extreme">It cannot be drawn: {wrong}.</span></>}
     </span>
   );
 }

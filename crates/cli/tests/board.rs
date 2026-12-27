@@ -217,12 +217,22 @@ fn the_page_brings_everything_and_may_run_only_its_own_script() {
     assert_eq!(reply.status, 200);
     let page = reply.text();
     assert!(page.contains("<div id=\"page\">"), "{page}");
-    assert!(
-        !page.contains(" src=") && !page.contains(" href="),
-        "it loads something else"
-    );
+    // Our code can have such words in a text. The policy below is about what it loads.
+    let (before, script) = page.split_once("<script type=\"module\">").expect("ours");
+    let (_, after) = script.rsplit_once("</script>").expect("its end");
+    for part in [before, after] {
+        assert!(!part.contains("<script"), "another script: {part}");
+        assert!(
+            !part.contains(" src=") && !part.contains(" href="),
+            "it loads something else"
+        );
+    }
     assert!(!page.contains(&board.key));
     let policy = reply.header("content-security-policy").expect("a policy");
+    assert!(
+        !policy.contains("http"),
+        "it can load from elsewhere: {policy}"
+    );
     for what in ["script-src", "style-src"] {
         let rule = policy.split("; ").find(|rule| rule.starts_with(what));
         let rule = rule.unwrap_or_else(|| panic!("no {what}: {policy}"));

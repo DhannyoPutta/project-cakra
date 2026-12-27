@@ -974,5 +974,15 @@ Agreed to by the owner from a drawing, as part 3.6. Settles the mockup and the f
 - **A step that gets a new name takes its story along**, and the other stories then use the new name too. A story without text has no file. What a deleted step had stays in the folder, and a step cannot take its name as long as both have a story.
 - **Nothing that somebody wrote is lost.** Saving works as for code (D40): if the file changed in the meantime, both versions show and the user chooses. Stories are a part of the history (D37), and an earlier run shows the ones that it had.
 - **What a project says is shown as text**, never as HTML. Links open only with Ctrl and a click, and only web pages and mail. Pointing at one shows where it really goes.
-- **Known limits:** equations show as they are written, until a package for them is agreed. A deleted picture stays in its folder. Pictures are not in the history. Spelling is not checked, because some browsers send the text to their makers for that. A password that somebody types into a story is in the history too, as with code (D37). A story that an agent wrote in its branch does not come with a proposal yet. Touch and screen readers were not tried.
+- **Known limits:** equations showed as they are written until D47. A deleted picture stays in its folder. Pictures are not in the history. Spelling is not checked, because some browsers send the text to their makers for that. A password that somebody types into a story is in the history too, as with code (D37). A story that an agent wrote in its branch does not come with a proposal yet. Touch and screen readers were not tried.
 - **Packages:** none.
+
+### D47. KaTeX draws equations (28 December 2026)
+Agreed to by the owner from pictures of both candidates. Settles what D46 left open. KaTeX draws the equations of LaTeX, and nothing else of it.
+
+- **KaTeX and not Temml**, because it brings its own letters. So an equation looks the same on every computer. Temml would add 0.2 MB instead of 0.6 MB, and uses the fonts of the computer.
+- **The letters are in the page**, and the page gives them to the browser itself. So nothing is loaded, and no rule about what the page may load had to change.
+- **An equation can only be an equation.** Links, pictures and names for parts of the page are off.
+- **It cannot define commands**, such as with `\def` or `\newcommand`, and has at most 2,000 letters. In a test, a short one that defines a command held up the page for more than five minutes.
+- **If something is wrong, its text and the reason show.** On the board, where a story only begins, equations stay text.
+- **Packages:** `katex`, with the MIT licence. Its letters have the SIL Open Font License, which allows packing them into a program if its text comes along. Both texts are in the page. The page grows from 1.3 to 2.0 MB, or from 402 to 748 kB compressed.

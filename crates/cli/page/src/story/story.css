@@ -65,7 +65,7 @@
   font-style: italic;
 }
 
-.story :is(.is-code, .is-raw, .is-code-block, .equation) {
+.story :is(.is-code, .is-raw, .is-code-block) {
   font-family: var(--fonts-code);
   font-size: var(--fonts-point);
 }
@@ -138,6 +138,18 @@
 .story .inset.block:has(.equation) {
   padding-block: 8px;
   text-align: center;
+}
+
+/* A long one can be scrolled, and nothing of it covers the text around it. */
+.story .inset.block .equation {
+  display: block;
+  overflow: auto hidden;
+  contain: paint;
+}
+
+.story .equation .katex-display {
+  margin: 0;
+  padding-block: 4px;
 }
 
 /* As wide as the text. */

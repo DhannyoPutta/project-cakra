@@ -92,7 +92,9 @@ for (const { name, start } of browsers) {
     await has(`${STORY} .value b`, "406");
     await until(browser, `document.querySelector("${CARD} path.a-line")`);
     assert.equal(await text(browser, `${CARD} h3`), HOSTILE);
-    assert.equal(await text(browser, `${STORY} .equation`), "\\frac{a}{b}");
+    // A drawing, and for screen readers the same in MathML.
+    await until(browser, `document.querySelector("${STORY} .equation .mfrac")`);
+    assert.equal(await browser.js(`document.querySelectorAll("${STORY} .equation mfrac").length`), 1);
     assert.equal(await browser.js("window.isHtml"), undefined);
     assert.equal(await browser.js(`document.querySelector(".story from-project")`), null);
     // Nothing is loaded from elsewhere, and nothing opens but a page.
@@ -142,7 +144,7 @@ for (const { name, start } of browsers) {
     await click(browser, equation);
     await until(browser, `${raw} === "$$a^2$$"`);
     // What comes of it stays below what one writes.
-    assert.equal(await text(browser, equation), "a^2");
+    assert.equal(await browser.js(`document.querySelectorAll("${equation} .katex-html .msupsub").length`), 1);
     await click(browser, `${STORY} .cm-line`);
     await until(browser, `${raw} === ""`);
     for (const key of ["ArrowDown", "ArrowDown"]) await browser.key(key);
@@ -154,6 +156,29 @@ for (const { name, start } of browsers) {
     await has(CARD, "there is no step totl. Did you mean total?");
     await click(browser, `${CARD} .soft`);
     await until(browser, `${raw}.includes("totl")`);
+  });
+
+  test(`${name}: an equation has its own letters, says what is wrong, and does nothing else`, async () => {
+    const equation = `${STORY} .equation`;
+    const count = (what: string) => browser.js(`document.querySelectorAll("${equation} ${what}").length`);
+    const hostile = "\\href{https://example.org}{a} \\includegraphics{https://example.org/a.png} \\htmlId{x}{b} \\text{<img src=x>}";
+    // One like this would hold up the page for minutes.
+    const frozen = `$$\\def\\a{${"x".repeat(1000)}}${"\\a".repeat(400)}$$`;
+    await writeStory(served.address, "total", `One $\\sum_{i=1}^n x_i$ and $$\\int_0^1 x\\,dx$$ here.\n\n$$${hostile}$$\n\n$$\\frac{a$$\n\n$$\\nonsense x$$\n\n${frozen}\n`);
+    await open("total");
+    await until(browser, `document.querySelectorAll("${equation}").length === 6`);
+    // The letters come with the page. Without them, others would stand there.
+    const fonts = `[...document.fonts].filter(({ family, status }) => family.includes("KaTeX") && status === "loaded").length`;
+    assert.equal(await browser.js(fonts), 20);
+    assert.equal(await browser.js(`document.fonts.check("16px KaTeX_Math")`), true);
+    assert.equal(await count(":is(a, img, #x)"), 0);
+    const said = await text(browser, STORY);
+    assert(said.includes("It cannot be drawn: something is missing at its end, such as a }."), said);
+    assert(said.includes("It cannot be drawn: \\nonsense is not known."), said);
+    assert(said.includes("\\frac{a"), said);
+    assert(said.includes("It cannot be drawn: \\def cannot be used here."), said);
+    const outside = `performance.getEntriesByType("resource").filter(({ name }) => !name.startsWith(location.origin) && !name.startsWith("blob:")).length`;
+    assert.equal(await browser.js(outside), 0);
   });
 
   test(`${name}: a chart is made, changed and deleted without its text`, async () => {
