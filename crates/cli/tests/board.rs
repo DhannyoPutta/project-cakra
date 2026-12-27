@@ -2189,7 +2189,9 @@ fn code_is_changed_from_the_page() {
     assert!(told["version"].is_string());
     let said = code("said");
     // It is read here before the yes, so nothing in it may look like something else.
-    assert_eq!(said["run"], "echo 'hello \\u{202e}you'");
+    let quote = if cfg!(windows) { '"' } else { '\'' };
+    let run = format!("echo {quote}hello \\u{{202e}}you{quote}");
+    assert_eq!(said["run"], run);
     assert_eq!(
         (&said["text"], &said["version"]),
         (&Value::Null, &Value::Null)
