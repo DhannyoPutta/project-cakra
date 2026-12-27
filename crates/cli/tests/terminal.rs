@@ -443,12 +443,18 @@ fn only_one_page_hears_something_as_new_and_only_when_it_is_said() {
     drop((first, second));
     std::thread::sleep(Duration::from_millis(500));
     let line = if cfg!(windows) {
-        "1..9000 | % { \"line $_ of many\" }; echo \"al$(echo one)\""
+        "1..9000 | % { \"line $_ of many\" }; echo \"al$(echo one)\"; echo x > said"
     } else {
-        "seq -f 'line %.0f of many' 9000; echo \"al$(echo one)\""
+        "seq -f 'line %.0f of many' 9000; echo \"al$(echo one)\"; echo x > said"
     };
     enter(&board, 1, line);
-    std::thread::sleep(Duration::from_secs(if cfg!(windows) { 6 } else { 2 }));
+    // A shell can need long for so many lines.
+    let since = Instant::now();
+    while !demo.folder.path().join("said").exists() {
+        assert!(since.elapsed() < LONG, "it never ended");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_secs(1));
     let mut third = board.events(&of(1));
     assert_eq!(heard(&mut third, "alone"), (0, 1));
     enter(&board, 1, "echo \"n$(echo ow)\"");
