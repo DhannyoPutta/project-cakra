@@ -299,7 +299,7 @@ pub fn code(session: &Session, step: &str) -> Result<Value, No> {
     let run = node.and_then(|(_, node)| match &node.kind {
         Kind::Command(command) if command.python.is_none() => {
             let words: Vec<String> = command.run.iter().map(|word| quoted(word)).collect();
-            Some(words.join(" "))
+            Some(shown_code(&words.join(" ")))
         }
         _ => None,
     });

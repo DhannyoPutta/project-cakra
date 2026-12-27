@@ -160,7 +160,7 @@ pub fn read<'a>(project: &Path, cards: impl Iterator<Item = &'a str>) -> Places 
             return places;
         }
     };
-    for card in cards {
+    for card in cards.filter(|card| is_valid_name(card)) {
         let name = file_of(card);
         let path = folder.join(&name);
         let read = || -> Result<Option<Place>, String> {
@@ -189,6 +189,10 @@ pub fn read<'a>(project: &Path, cards: impl Iterator<Item = &'a str>) -> Places 
 
 /// Writes new places, and deletes the files of cards that follow the wires again.
 pub fn write(project: &Path, changes: &BTreeMap<String, Option<Place>>) -> Result<(), String> {
+    // The project file can have any name in it, and this one becomes the name of a file.
+    if !changes.keys().all(|card| is_valid_name(card)) {
+        return Err("this cannot be the name of a step".to_owned());
+    }
     for place in changes.values().flatten() {
         place.check()?;
     }
@@ -315,6 +319,12 @@ mod tests {
             text("c.toml").expect("there"),
             "before = \"b\"\nby = [4, 2]\n"
         );
+
+        let outside = project.path().join("outside.toml");
+        fs::write(&outside, "").expect("write");
+        rename(project.path(), "../outside", None, ["b"].into_iter()).expect_err("no name");
+        rename(project.path(), "../outside", Some("x"), ["b"].into_iter()).expect_err("no name");
+        assert!(outside.exists());
 
         // It had none, so it gets none.
         rename(project.path(), "d", Some("new"), ["b", "c"].into_iter()).expect("renamed");

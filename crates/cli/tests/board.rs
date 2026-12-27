@@ -2086,6 +2086,30 @@ fn the_project_is_changed_from_the_page() {
     );
 }
 
+/// A project from a stranger can have any name in it. It is no path for us.
+#[test]
+fn a_step_with_the_name_of_a_path_takes_no_file_along() {
+    let demo = only_sql(
+        "[nodes.a]\ncode = \"a.sql\"\n[nodes.\"../../victim\"]\ncode = \"a.sql\"\n",
+        &[
+            ("a.sql", "SELECT 1 AS n"),
+            ("layout/a.toml", "by = [1, 1]\n"),
+        ],
+    );
+    let victim = demo.folder.path().parent().expect("a folder");
+    let victim = victim.join("victim.toml");
+    std::fs::write(&victim, "").expect("write");
+    let board = Board::start(&demo, false);
+    for change in [
+        json!({ "do": "rename", "step": "../../victim", "name": "b" }),
+        json!({ "do": "delete", "step": "../../victim" }),
+    ] {
+        board.post("/api/at/1/change", &json!({ "change": change }));
+        assert!(victim.exists(), "{change}");
+    }
+    std::fs::remove_file(&victim).expect("remove");
+}
+
 #[test]
 fn the_page_knows_what_a_step_may_do() {
     let demo = only_sql(
@@ -2112,7 +2136,7 @@ fn code_is_changed_from_the_page() {
     let demo = only_sql(
         "[nodes.a]\ncode = \"a.sql\"\n\
          [nodes.told]\nrun = [\"bash\", \"told.sh\"]\ngives = \"txt\"\n\
-         [nodes.said]\nrun = [\"echo\", \"hello you\"]\ngives = \"txt\"\n",
+         [nodes.said]\nrun = [\"echo\", \"hello \u{202e}you\"]\ngives = \"txt\"\n",
         &[("a.sql", "SELECT 1 AS n"), ("told.sh", "echo told\n")],
     );
     let board = Board::start(&demo, false);
@@ -2164,7 +2188,8 @@ fn code_is_changed_from_the_page() {
     );
     assert!(told["version"].is_string());
     let said = code("said");
-    assert_eq!(said["run"], "echo 'hello you'");
+    // It is read here before the yes, so nothing in it may look like something else.
+    assert_eq!(said["run"], "echo 'hello \\u{202e}you'");
     assert_eq!(
         (&said["text"], &said["version"]),
         (&Value::Null, &Value::Null)

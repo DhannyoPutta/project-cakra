@@ -417,9 +417,8 @@ fn setup(node: &Node) -> Value {
     };
     let settings = command.map(|command| {
         let settings = command.settings.iter();
-        let settings = settings.map(
-            |(name, setting)| json!({ "name": name, "value": visible(&edit::as_typed(setting)) }),
-        );
+        let settings = settings
+            .map(|(name, setting)| json!({ "name": name, "value": edit::as_typed(setting) }));
         settings.collect::<Vec<_>>()
     });
     let may = command.map(|command| {
