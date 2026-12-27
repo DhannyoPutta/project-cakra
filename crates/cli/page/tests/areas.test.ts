@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   evened, goalAt, laid, moved, named, nextStep, openIn, orderOf, picking, resized, tabsOf, TABS, usual, whole,
-  withoutTerminal, type Part, type Seen, type Tab,
+  onlyOfStep, type Part, type Seen, type Tab,
 } from "../src/panel/areas.ts";
 
 const room = { x: 0, y: 0, width: 1400, height: 712 };
@@ -17,14 +17,14 @@ const drawn = (part: Part): string =>
 
 test("a tab goes next to an area or into its row, and what is empty goes away", () => {
   const next = moved(usual(), ["Code"], { beside: "Result", side: "left" });
-  assert.equal(drawn(next), "[# / [Code | Result Setup Output Why Terminal]]");
+  assert.equal(drawn(next), "[# / [Code | Result Setup Output Why Scratchpad Terminal]]");
   // It joins the row at its usual place.
   const both = moved(next, ["Setup"], { into: "Code" });
-  assert.equal(drawn(both), "[# / [Code Setup | Result Output Why Terminal]]");
+  assert.equal(drawn(both), "[# / [Code Setup | Result Output Why Scratchpad Terminal]]");
   assert.equal(drawn(moved(both, ["Code", "Setup"], { into: "Why" })), drawn(usual()));
   // Of the same way as the split around it, so it is one split.
   const below = moved(both, ["Terminal"], { beside: "cards", side: "top" });
-  assert.equal(drawn(below), "[Terminal / # / [Code Setup | Result Output Why]]");
+  assert.equal(drawn(below), "[Terminal / # / [Code Setup | Result Output Why Scratchpad]]");
   assert.deepEqual(below.is === "split" && below.sizes, [1.2, 1.8, 2]);
   // All of them at once, as when the whole row is dragged.
   assert.equal(drawn(moved(usual(), [...TABS], { beside: "cards", side: "right" })), `[# | ${TABS.join(" ")}]`);
@@ -34,7 +34,7 @@ test("a tab goes next to an area or into its row, and what is empty goes away", 
 
 test("a tab that came to the board later has a place in what was kept before", () => {
   const old: Part = { is: "split", way: "row", parts: [{ is: "tabs", tabs: ["Code"] }, { is: "cards" }, { is: "tabs", tabs: ["Result", "Why"] }], sizes: [1, 1, 1] };
-  assert.equal(drawn(whole(old)), "[Code | # | Result Setup Output Why Terminal]");
+  assert.equal(drawn(whole(old)), "[Code | # | Result Setup Output Why Scratchpad Terminal]");
   assert.equal(drawn(whole({ is: "cards" })), drawn(usual()));
   const now = usual();
   assert.equal(whole(now), now);
@@ -62,7 +62,7 @@ test("everything fills the room and nothing is too small to use", () => {
 
 test("a line moves only what is on both sides of it", () => {
   const part = moved(moved(usual(), ["Code"], { beside: "Result", side: "left" }), ["Terminal"], { beside: "Result", side: "right" });
-  assert.equal(drawn(part), "[# / [Code | Result Setup Output Why | Terminal]]");
+  assert.equal(drawn(part), "[# / [Code | Result Setup Output Why Scratchpad | Terminal]]");
   const widths = (part: Part) => laid(part, room).leaves.slice(1).map(({ box }) => box.width);
   assert.deepEqual(widths(part), [688, 344, 344]);
   const first = laid(part, room).edges[1];
@@ -112,7 +112,7 @@ test("each area shows what was open there last", () => {
   const open = (seen: Seen) => [left, right].map((tabs) => openIn(tabs, orderOf(seen, false)));
   let now = picking(picking(picking(seen, "Code", left), "Setup", left), "Terminal", right);
   assert.deepEqual(open(now), ["Setup", "Terminal"]);
-  assert.deepEqual(open(nextStep(withoutTerminal(now), null)), ["Setup", "Result"]);
+  assert.deepEqual(open(nextStep(onlyOfStep(now), null)), ["Setup", "Result"]);
   // Whoever is in the terminal stays there when another step shows without a click.
   assert.deepEqual(open(nextStep(now, null)), ["Setup", "Terminal"]);
   assert.deepEqual(open(nextStep(now, "Code")), ["Code", "Result"]);

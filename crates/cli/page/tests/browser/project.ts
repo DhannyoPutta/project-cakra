@@ -1,6 +1,6 @@
 // Small projects on the real board, started from the source of the program.
 //
-// BOARD_SMALL, BOARD_ASKING, BOARD_HEAVY, BOARD_PAGE, BOARD_EDIT and BOARD_BUILD can name ones that are served already, for
+// BOARD_SMALL, BOARD_ASKING, BOARD_HEAVY, BOARD_PAGE, BOARD_EDIT, BOARD_BUILD and BOARD_TRY can name ones that are served already, for
 // browsers on another system.
 
 import { spawn } from "node:child_process";
@@ -176,7 +176,27 @@ gives = "txt"
   "told.sh": "echo $1\n",
 };
 
-const PROJECTS = { SMALL, ASKING, HEAVY, PAGE, EDIT, BUILD };
+/** For the scratchpad. Python needs uv, but no packages. */
+const TRY: Files = {
+  "cakrawala.toml": `[project]
+name = "try"
+format = 1
+
+[nodes.sales]
+data = "sales.csv"
+
+[nodes.daily]
+code = "daily.sql"
+inputs = ["sales"]
+save = true
+`,
+  "sales.csv": `day,cups\n${Array.from({ length: 30 }, (_, i) => `${i + 1},${i % 7}\n`).join("")}`,
+  "daily.sql": `SELECT day, cups, '${HOSTILE}' AS note FROM sales ORDER BY day\n`,
+  "pyproject.toml": '[project]\nname = "p"\nversion = "0"\nrequires-python = ">=3.10"\n',
+  "uv.lock": 'version = 1\nrevision = 3\nrequires-python = ">=3.10"\n\n[[package]]\nname = "p"\nversion = "0"\nsource = { virtual = "." }\n',
+};
+
+const PROJECTS = { SMALL, ASKING, HEAVY, PAGE, EDIT, BUILD, TRY };
 
 export type Served = {
   address: string;

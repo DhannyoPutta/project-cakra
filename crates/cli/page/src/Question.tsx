@@ -8,7 +8,9 @@ import type { FirstQuestion, Piece } from "./state.ts";
 const isOnNothing = () =>
   document.activeElement === null || document.activeElement === document.body;
 
-export function Question({ open, runs }: { open: Open; runs: Runs }) {
+type Answering = Pick<Runs, "allow" | "answer" | "close" | "isSending">;
+
+export function Question({ open, runs }: { open: Open; runs: Answering }) {
   const place = useRef<HTMLElement>(null);
   useEffect(() => {
     // If the focus was in the panel, that is gone by now, and the focus is on nothing.
@@ -132,7 +134,7 @@ const keyOf = (open: Open) =>
  * button that was there before must not answer what nobody has read. */
 const PAUSE = 600;
 
-function Answers({ open, runs }: { open: Open; runs: Runs }) {
+function Answers({ open, runs }: { open: Open; runs: Answering }) {
   const { allow, answer, close, isSending } = runs;
   const [isReady, setReady] = useState(false);
   useEffect(() => {

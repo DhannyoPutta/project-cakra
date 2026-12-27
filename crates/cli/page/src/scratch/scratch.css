@@ -1,0 +1,117 @@
+.tries {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  font-size: var(--fonts-calm);
+}
+
+.tries p {
+  margin: 0;
+}
+
+.try {
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  border: var(--shapes-line) solid var(--colours-edge);
+  border-radius: var(--shapes-round);
+}
+
+.try > :is(p, pre) {
+  margin: 0;
+  padding: 8px 12px 0;
+}
+
+.try > .line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 42px;
+  padding: 7px 12px;
+}
+
+.try .acts {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  margin-left: auto;
+}
+
+.try .pick label {
+  padding: 2px 10px;
+}
+
+.try :is(.go, .plain) {
+  margin: 0;
+  padding-block: 3px;
+}
+
+.try .typed {
+  padding: 8px 0 0;
+  background: var(--colours-well);
+}
+
+.try .cm-editor .cm-gutters {
+  background: none;
+}
+
+.gave {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  padding: 10px 12px 4px;
+  overflow-x: auto;
+}
+
+.gave pre {
+  margin: 0;
+}
+
+/* Not at once, because with light SQL the new one is there in a moment. */
+.gave[data-old] {
+  opacity: 0.55;
+  transition: opacity 0.2s 0.6s;
+}
+
+/* This one does not stay on top, because the tries scroll together. */
+.gave th {
+  position: static;
+}
+
+.gave .picture {
+  max-height: 420px;
+}
+
+.make {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+}
+
+.make label {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.make p {
+  flex-basis: 100%;
+}
+
+.tries .link {
+  padding: 2px 0;
+  border: 0;
+  border-radius: var(--shapes-roundWell);
+  background: none;
+  color: var(--colours-soft);
+  font: inherit;
+  cursor: pointer;
+}
+
+.tries .link:hover {
+  color: var(--colours-text);
+}

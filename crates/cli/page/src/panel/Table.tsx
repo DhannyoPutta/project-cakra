@@ -6,7 +6,7 @@ import { count, type Result } from "../state.ts";
 import { kindOf } from "./kinds.ts";
 import { Note, sentence, versionOf, type Seen } from "./Panel.tsx";
 
-type Rows = {
+export type Rows = {
   columns: { name: string; type: string }[];
   more_columns: number;
   rows: (string | null)[][];
@@ -66,7 +66,16 @@ export function Table({ step, result }: { step: Seen; result: Result }) {
   }, [table, problem]);
 
   if (!table) return problem ? <Note>{sentence(problem)}</Note> : null;
-  const { columns, more_columns, rows } = table;
+  return (
+    <>
+      <Grid table={table} />
+      <div ref={end} />
+      {problem && <Note>{sentence(problem)}</Note>}
+    </>
+  );
+}
+
+export function Grid({ table: { columns, more_columns, rows } }: { table: Rows }) {
   const kinds = columns.map(({ type }) => kindOf(type));
   return (
     <>
@@ -94,8 +103,6 @@ export function Table({ step, result }: { step: Seen; result: Result }) {
           ))}
         </tbody>
       </table>
-      <div ref={end} />
-      {problem && <Note>{sentence(problem)}</Note>}
     </>
   );
 }

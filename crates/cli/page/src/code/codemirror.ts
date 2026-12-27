@@ -78,11 +78,13 @@ type Hands = {
   type: (text: string) => void;
   /** Whoever is used to it presses Ctrl-S. */
   save: () => void;
+  /** Ctrl-Enter, where the lines can be run from here. */
+  run?: () => void;
 };
 
 export type Editor = ReturnType<typeof edit>;
 
-export function edit(place: HTMLElement, { file, text, memory, type, save }: Hands) {
+export function edit(place: HTMLElement, { file, text, memory, type, save, run }: Hands) {
   mirrored ??= mirror(document.head);
   const isOurs = (change: Transaction) => change.annotation(Transaction.remote) === true;
   const extensions: Extension = [
@@ -94,6 +96,7 @@ export function edit(place: HTMLElement, { file, text, memory, type, save }: Han
     EditorView.contentAttributes.of({ "aria-label": `${file}. Escape and then Tab leaves it` }),
     keymap.of([
       { key: "Mod-s", run: () => (save(), true) },
+      ...(run ? [{ key: "Mod-Enter", run: () => (run(), true) }] : []),
       ...defaultKeymap,
       ...historyKeymap,
       indentWithTab,

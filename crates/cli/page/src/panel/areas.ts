@@ -1,11 +1,16 @@
 // How the cards and the tabs of a step share the room: which tabs stand together, where, and
 // how large. Knows nothing of the page.
 
-/** Always in this order, wherever they stand. The last one belongs to the project and not to
- * the step. */
-export const TABS = ["Result", "Code", "Setup", "Output", "Why", "Terminal"] as const;
+const OF_STEP = ["Result", "Code", "Setup", "Output", "Why"] as const;
+/** These belong to the project and not to the step. */
+const OF_PROJECT = ["Scratchpad", "Terminal"] as const;
+/** Always in this order, wherever they stand. */
+export const TABS = [...OF_STEP, ...OF_PROJECT] as const;
 export type Tab = (typeof TABS)[number];
-export type OfStep = Exclude<Tab, "Terminal">;
+export type OfStep = (typeof OF_STEP)[number];
+
+export const isOfProject = (tab: Tab): tab is (typeof OF_PROJECT)[number] =>
+  OF_PROJECT.some((one) => one === tab);
 
 export type Side = "left" | "right" | "top" | "bottom";
 
@@ -290,17 +295,17 @@ export const picking = ({ picked, before }: Seen, tab: Tab, tabs: Tab[]): Seen =
   before,
 });
 
-/** Another step is there, and `first` is what to open for it. The terminal is not about the
- * step, so whoever works in it keeps it. */
+/** Another step is there, and `first` is what to open for it. The terminal and the scratchpad
+ * are not about the step, so whoever works in one keeps it. */
 export const nextStep = (seen: Seen, first: OfStep | null): Seen => ({
-  picked: first ? [first] : seen.picked.filter((tab) => tab === "Terminal"),
+  picked: first ? [first] : seen.picked.filter(isOfProject),
   before: orderOf(seen, false),
 });
 
-/** The user wants to see a step, also if the terminal stands there now. */
-export const withoutTerminal = (seen: Seen): Seen => ({
+/** The user wants to see a step, also if something of the project stands there now. */
+export const onlyOfStep = (seen: Seen): Seen => ({
   ...seen,
-  picked: seen.picked.filter((tab) => tab !== "Terminal"),
+  picked: seen.picked.filter((tab) => !isOfProject(tab)),
 });
 
 /** What one looks for first. If it failed, that is the reason. */

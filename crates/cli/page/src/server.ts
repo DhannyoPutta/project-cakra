@@ -5,6 +5,7 @@ import type { Place as CardPlace } from "./canvas/layout.ts";
 import type { Change } from "./change.ts";
 import { cleanPage } from "./clean.ts";
 import type { Arrangement } from "./panel/areas.ts";
+import type { Rows } from "./panel/Table.tsx";
 import type { RunNow, State } from "./state.ts";
 import type { Row } from "./tabs/row.ts";
 import { Ears } from "./terminal/ears.ts";
@@ -91,6 +92,10 @@ export type Server = {
   fetchFile(step: string, result: string, signal: AbortSignal): Promise<Blob>;
   /** An address that shows a page once, in a frame without any rights. */
   openPage(step: string, result: string, signal: AbortSignal): Promise<string>;
+  /** Some rows of the table that a try gave last. */
+  readTried(id: number, about: { from: number; most: number }, signal: AbortSignal): Promise<Rows>;
+  /** A picture of it, counted from 1. */
+  fetchTried(id: number, number: number, signal: AbortSignal): Promise<Blob>;
   /** Starts the shell of the project, or goes on with the one that is there. */
   openShell(size: Size): Promise<{ shell: number }>;
   /** Tells what the shell says from there on, until the signal or until the line ends. */
@@ -119,6 +124,10 @@ export function serverAt(at: number): Server {
       const answer = await ask("/api/page", { method: "POST", headers, body: cleanPage(page), signal });
       return (await answer.json()).path;
     },
+    readTried: async (id, { from, most }, signal) =>
+      (await ask(`${start}/tries/${id}/rows?from=${from}&most=${most}`, { signal })).json(),
+    fetchTried: async (id, number, signal) =>
+      (await ask(`${start}/tries/${id}/picture?number=${number}`, { signal })).blob(),
     openShell: (size) => post(`${start}/terminal`, size),
     hearShell: (spot, hear, signal) => ears.hear({ at, spot }, hear, signal),
   };

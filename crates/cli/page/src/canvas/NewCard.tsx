@@ -131,7 +131,7 @@ const Group = ({ words, children }: { words: ReactNode; children: ReactNode }) =
 type NameProps = { value: string; onType: (name: string) => void; isFirst?: boolean };
 
 /** What cannot be in a name is changed while it is typed, so that nobody has to read a rule. */
-const Name = ({ value, onType, isFirst }: NameProps) => (
+export const Name = ({ value, onType, isFirst }: NameProps) => (
   <input
     className="field code"
     value={value}
@@ -150,7 +150,7 @@ type PickProps<T extends string> = {
   isFirst?: boolean;
 };
 
-function Pick<T extends string>({ words, all, picked, onPick, isFirst }: PickProps<T>) {
+export function Pick<T extends string>({ words, all, picked, onPick, isFirst }: PickProps<T>) {
   const group = useId();
   return (
     <span className="pick" role="radiogroup" aria-label={words}>

@@ -3,6 +3,7 @@
 
 import type { Card, Foot, Look, Shape, Tone, Wire } from "./canvas/cards.ts";
 import type { Place as CardPlace } from "./canvas/layout.ts";
+import type { Try } from "./scratch/tries.ts";
 
 export type Grade = "light" | "medium" | "heavy" | "extreme";
 
@@ -142,6 +143,8 @@ export type State = {
   is_running_elsewhere: boolean;
   last_run: { words: string; is_good: boolean; was_stopped: boolean; notice: string | null } | null;
   steps: Step[] | null;
+  /** What somebody tries in the scratchpad. */
+  tries: Try[];
   /** The cards that were moved by hand. */
   places: { [card: string]: CardPlace };
   /** How often the page moved cards. */

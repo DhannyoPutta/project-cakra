@@ -10,7 +10,7 @@ import { Canvas, type Editing } from "./canvas/Canvas.tsx";
 import type { Point } from "./canvas/grid.ts";
 import { NewData, NewStep, When } from "./canvas/NewCard.tsx";
 import { useEffect, useMemo, useRef, useState } from "./react.ts";
-import { nextStep, orderOf, picking, withoutTerminal, type OfStep, type Seen, type Tab } from "./panel/areas.ts";
+import { nextStep, orderOf, picking, onlyOfStep, type OfStep, type Seen, type Tab } from "./panel/areas.ts";
 import { Areas, useArrangement, type Arranging } from "./panel/Areas.tsx";
 import { Panel, shownIn, type Open } from "./panel/Panel.tsx";
 import { isChoice } from "./panel/setup.ts";
@@ -20,6 +20,8 @@ import { RunButton } from "./RunButton.tsx";
 import { useRuns, type Runs } from "./runs.ts";
 import { follow, serverAt } from "./server.ts";
 import { cardOf, firstOf, leftOf, runWords, wiresOf, withElsewhere, withRun, type State, type Step } from "./state.ts";
+import { Scratchpad } from "./scratch/Scratchpad.tsx";
+import { useTries } from "./scratch/useTries.ts";
 import { Summary } from "./Summary.tsx";
 import { endsOf, type Row } from "./tabs/row.ts";
 import { put, read, settled, showing, type Sides } from "./tabs/sides.ts";
@@ -185,6 +187,7 @@ function Whole({ state, arranging, hasTerminal }: Omit<ProjectProps, "at">) {
           runs={runs}
           edits={edits}
           looks={state.looks}
+          tries={state.tries}
           isOld={state.steps === null}
           arranging={arranging}
           hasTerminal={hasTerminal}
@@ -217,6 +220,7 @@ type FlowProps = {
   edits: Edits;
   /** How often somebody looked, also at the mistakes since then. */
   looks: number;
+  tries: State["tries"];
   /** Whether the project has mistakes since then. */
   isOld: boolean;
   arranging: Arranging;
@@ -229,7 +233,7 @@ type Menu =
   | { is: "data" }
   | { is: "when"; from: { step: string; result: string }; to: string; at: Point };
 
-function Flow({ state, steps, runs, edits, looks, isOld, arranging, hasTerminal }: FlowProps) {
+function Flow({ state, steps, runs, edits, looks, tries, isOld, arranging, hasTerminal }: FlowProps) {
   const byName = useMemo(() => new Map(steps.map((step) => [step.name, step])), [steps]);
   const pictures = usePictures(steps);
   const same = useSame();
@@ -255,6 +259,7 @@ function Flow({ state, steps, runs, edits, looks, isOld, arranging, hasTerminal 
   const runThis = words === null
     ? null
     : { words, isOff: runs.isSending, start: () => runs.start({ step: step!.name }) };
+  const trying = useTries({ tries }, say);
   // Here and not in its area, which can become another one.
   const terminal = useTerminal(hasTerminal);
   const name = step?.name ?? null;
@@ -354,7 +359,10 @@ function Flow({ state, steps, runs, edits, looks, isOld, arranging, hasTerminal 
         arranging={arranging}
         openOf={(tabs) => (step ? shownIn(step, tabs, order).tab : tabs[0]!)}
         onMoved={(tab) => pick(tab, [tab])}
-        question={runs.open && <Question open={runs.open} runs={runs} />}
+        question={
+          runs.open ? <Question open={runs.open} runs={runs} />
+          : trying.open && <Question open={trying.open} runs={trying.answering} />
+        }
         cards={
           <div className="middle" data-old={isOld || undefined}>
             <Canvas
@@ -371,7 +379,7 @@ function Flow({ state, steps, runs, edits, looks, isOld, arranging, hasTerminal 
                 // Going somewhere else is no answer, so nothing runs.
                 if (runs.open) runs.close();
                 terminal.takesFocus.current = false;
-                setSeen((seen) => ({ ...seen, ...withoutTerminal(seen) }));
+                setSeen((seen) => ({ ...seen, ...onlyOfStep(seen) }));
                 setNext(null);
                 choose(name);
               }}
@@ -389,6 +397,13 @@ function Flow({ state, steps, runs, edits, looks, isOld, arranging, hasTerminal 
               order={order}
               pick={pick}
               terminal={terminal}
+              scratchpad={
+                <Scratchpad
+                  state={{ ...state, tries }}
+                  tries={trying}
+                  onStep={(name) => setNext({ name, tab: "Result" })}
+                />
+              }
               edits={edits}
               changes={{ send: sendFromPanel, is: changes.is }}
               open={open}

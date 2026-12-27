@@ -11,7 +11,7 @@ import { useServer } from "../at.ts";
 import { count, gradeOf, type State, type Step } from "../state.ts";
 import { Tag } from "../Tag.tsx";
 import { TerminalBody, type Terminal } from "../terminal/Terminal.tsx";
-import { openIn, type OfStep, type Tab } from "./areas.ts";
+import { isOfProject, openIn, type OfStep, type Tab } from "./areas.ts";
 import type { Bar } from "./Areas.tsx";
 import { Results } from "./Results.tsx";
 import { Setup } from "./Setup.tsx";
@@ -43,6 +43,8 @@ type Props = {
   /** Opens a tab in the area with these. */
   pick: (tab: Tab, tabs: Tab[]) => void;
   terminal: Terminal;
+  /** What stands in the scratchpad. */
+  scratchpad: ReactNode;
   edits: Edits;
   changes: Changes;
   open: Open;
@@ -55,7 +57,7 @@ export function shownIn({ kind }: Step, all: Tab[], order: Tab[]): { there: Tab[
   return { there, tabs, tab: openIn(tabs, order)! };
 }
 
-export function Panel({ step, state, runThis, bar, order, pick, terminal, edits, changes, open }: Props) {
+export function Panel({ step, state, runThis, bar, order, pick, terminal, scratchpad, edits, changes, open }: Props) {
   const { there, tabs, tab } = shownIn(step, bar.tabs, order);
   const id = useId();
   const list = useRef<HTMLDivElement>(null);
@@ -74,10 +76,11 @@ export function Panel({ step, state, runThis, bar, order, pick, terminal, edits,
   const body = () => {
     if (there.length === 0) return <Note><span className="code">{step.name}</span> is {NOT_OF_DATA[tab]}.</Note>;
     if (tab === "Terminal") return <TerminalBody terminal={terminal} onLeave={() => focusOn(tabs.indexOf(tab))} />;
+    if (tab === "Scratchpad") return scratchpad;
     return <Body tab={tab} step={step} state={state} runThis={runThis} edits={edits} send={changes.send} open={open} />;
   };
   return (
-    <section className="panel step" aria-label={isFirst ? step.name : tab === "Terminal" ? tab : `${tab} of ${step.name}`}>
+    <section className="panel step" aria-label={isFirst ? step.name : isOfProject(tab) ? tab : `${tab} of ${step.name}`}>
       <header onPointerDown={bar.onPointerDown} onClick={bar.onClick}>
         {isFirst && name}
         {!bar.isHidden && (
@@ -85,7 +88,7 @@ export function Panel({ step, state, runThis, bar, order, pick, terminal, edits,
             {tabs.map((name) => (
               <button
                 key={name}
-                className={name === "Terminal" ? "apart" : undefined}
+                className={name === tabs.find(isOfProject) ? "apart" : undefined}
                 type="button"
                 role="tab"
                 id={`${id}-${name}`}
@@ -114,13 +117,13 @@ export function Panel({ step, state, runThis, bar, order, pick, terminal, edits,
               {{ saved: "Saved", saving: "Saving…", refused: "" }[changes.is]}
             </p>
           )}
-          {!isFirst && tab !== "Terminal" && name}
+          {!isFirst && !isOfProject(tab) && name}
           {bar.buttons(tab)}
         </span>
       </header>
       {!bar.isHidden && (
         <div
-          key={tab === "Terminal" ? "terminal" : `of ${step.name}`}
+          key={isOfProject(tab) ? tab : `of ${step.name}`}
           className={tab === "Terminal" ? "body terminal" : "body"}
           role="tabpanel"
           id={`${id}-body`}

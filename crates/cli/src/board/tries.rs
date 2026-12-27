@@ -15,13 +15,14 @@ use std::time::{Duration, Instant};
 use axum::http::StatusCode;
 use cakrawala_engine::command::Type;
 use cakrawala_engine::computer;
+use cakrawala_engine::duck::Wanted;
 use cakrawala_engine::flow::Plan;
 use cakrawala_engine::guard::Guard;
 use cakrawala_engine::ledger::Ledger;
 use cakrawala_engine::preflight::Unknown;
 use cakrawala_engine::programs::Checked;
 use cakrawala_engine::recipe;
-use cakrawala_engine::run::Context;
+use cakrawala_engine::run::{Context, Source};
 use cakrawala_engine::scratch::shelf::{self, Kept};
 use cakrawala_engine::scratch::{self, Attempt, Ends, Language, Mistake, NotRun, Outcome};
 use cakrawala_engine::status;
@@ -126,6 +127,8 @@ struct Ran {
     id: u64,
     key: String,
     took: Duration,
+    /// How many its table has, if that could be counted.
+    rows: Option<u64>,
     outcome: Outcome,
 }
 
@@ -267,6 +270,7 @@ impl One {
                 "is_current": is_known && said.key.as_ref() == Some(&ran.key),
                 "seconds": ran.took.as_secs_f64(),
                 "has_rows": ran.outcome.table.is_some(),
+                "rows": ran.rows,
                 "pictures": ran.outcome.pictures.len(),
                 "text": ran.outcome.text.as_deref().map(shown_text),
                 "printed": shown_text(&ran.outcome.printed),
@@ -739,10 +743,24 @@ impl Job {
         });
         match attempt.run(context, recipes) {
             Ok(outcome) => {
+                let took = clock.elapsed();
+                let count = |source: &Source| {
+                    let wanted = Wanted {
+                        source: source.clone(),
+                        columns: Vec::new(),
+                        skip: 0,
+                        rows: 1,
+                        counts: true,
+                        characters: 1,
+                    };
+                    self.session.engine.peek(wanted, &self.stop).ok()?.all_rows
+                };
+                let rows = outcome.table.as_ref().and_then(count);
                 let ran = Arc::new(Ran {
                     id: self.number,
                     key: said.key.clone().unwrap_or_default(),
-                    took: clock.elapsed(),
+                    took,
+                    rows,
                     outcome,
                 });
                 // Also if the text is another one by now. Then it says so.

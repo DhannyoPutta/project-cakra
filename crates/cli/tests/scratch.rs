@@ -150,6 +150,7 @@ fn light_sql_answers_while_somebody_types_and_changes_nothing() {
     let found = answered(&board, id);
     assert_eq!(rows(&board, id), json!([["7"]]));
     assert_eq!(found["reads"], json!(["daily"]));
+    assert_eq!(found["ran"]["rows"], 1);
     assert_eq!(found["weight"]["grade"], "light");
     assert_eq!(
         (&found["is_light"], &found["mistake"]),
