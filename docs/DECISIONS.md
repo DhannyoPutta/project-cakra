@@ -320,6 +320,7 @@ The owner agreed to the screens, the names `--in` and `--out`, and the setting `
 | `cakrawala log <node>` | Prints everything the last run of a step printed |
 | `cakrawala approve` | Asks the question of D10 without running |
 | `cakrawala connect <name>` | Sets up a database that a project needs, once per computer (D24) |
+| `cakrawala history` | Lists earlier runs, compares them, and brings one back (D44) |
 | `cakrawala clear` | Deletes results and packages the project does not use any more, after asking, and lists what it keeps: packages, branches, old versions of files and what the project was in earlier runs. With `--caches`, also what its steps keep for their next run (D28). With `--history`, also what the project was in earlier runs (D37) |
 
 **`--in` and `--out` make a project work in a pipe:** `cat may.csv | cakrawala run --in trips --out by_zone | sort`.
@@ -837,7 +838,7 @@ The recording was agreed and built on 26 December 2026. Showing it comes later, 
 - **The format:** `.cakrawala/history/files/HASH` is a text, each one once. `.cakrawala/history/projects/HASH.json` is `{"format": 1, "files": {"PATH": "HASH"}}`, once for each different project. The ledger has the hash of the project next to each run, and an older Cakrawala then does not open that ledger any more.
 - **What is in it:** the project file, the code that it names, and where the cards are. Never data, nothing hidden, and nothing behind a link that leads out of the project. Files over 4 MB and what does not look like code by its name are not in it either. `left_out` names them, so that nobody thinks an old version is complete.
 - **When:** as the first step of a run starts. A run in which nothing had to run leaves nothing. Runs of agents in their branches are not recorded, because a branch goes away.
-- **Deleting it:** `cakrawala clear --history` shows how much it is and asks. `clear` alone keeps it, but still deletes old results, which are then missing in the history. Part 3.7 settles what stays.
+- **Deleting it:** `cakrawala clear --history` shows how much it is and asks. `clear` alone keeps it, but still deletes old results, which are then missing in the history. Those of a run with a star stay (D44).
 - **Known limits:** a password that somebody typed into code or into the project file is kept until the history is deleted. What is code shows only in its name, so data in a file such as `dump.sql` is kept too, if a step names it in `uses` and no node says that it is data. A file that is saved in the moment between checking it and starting the first step can be recorded in its newer version.
 
 ### D38. A terminal on the board (27 December 2026)
@@ -873,7 +874,7 @@ Asked for as part 3.2. The owner agreed to it from a drawing. Adds to D32.
 - **Deleting a step leaves its code where it is**, and says so. New code goes into `nodes/`, and never into a file that is there already.
 - **An input that the SQL does not read is a warning and no mistake**, so that one can connect a step first and write the SQL then. For the SQL of another database it stays a mistake.
 - **A step that others need cannot be deleted**, and the board says who needs it before one tries. A new name for a step leaves the names of inputs and of its file, and that is said too.
-- **After choosing between two versions, one can still take the other one**, until somebody types. The rest of the history can only be opened with part 3.7.
+- **After choosing between two versions, one can still take the other one**, until somebody types. Older versions are in the history (D44).
 - **What is allowed with a click** is the internet and the graphics card. Paths and `everything` are written by hand, because they open much more. The yes of D10 is asked again after each change of that kind.
 - **Known limits:** the Setup tab has no `packages`, `for_each`, `reuse`, `connection` or words of a program yet. They are written by hand. Without that, the café example was made on the board only, and its project file is the same as the one written by hand. A program without a file of its own, a file over 4 MB and one with two kinds of line ends are changed in another editor. Touch and screen readers were not tried.
 - **Packages:** CodeMirror 6 with its languages for SQL, Python, R and the shell, as agreed in D34. All have the MIT licence. The page grows from 211 to 363 kB, compressed.
@@ -931,3 +932,17 @@ Agreed to by the owner from a drawing, with the format of the file, as part 3.4.
 - **Our own reader and our own charts.** OpenUI and json-render were tried on the same screen (`spikes/08-views`). Each would add 115 kB or more to the page, and the limit was 60. Ours adds 9 kB with the charts.
 - **A chart of many rows is made from fewer points.** Of a line, each part keeps its first, last, lowest and highest value. Of points, a sample is shown, and the card says so.
 - **Known limits:** 400 bars, only one for each place, 100 words from left to right, 10 layers in a chart, 100 cards in a view and 50 views. No chart from a table of more than 50 million rows, or from a CSV result above 256 MB. Cards cannot be moved with the pointer yet, only in the file. A page that a step made (D19) cannot be a card yet.
+
+### D44. Looking at the history (27 December 2026)
+Agreed to by the owner from a drawing, as part 3.7. Settles what D37 left open. It is the same in the terminal, as `cakrawala history`.
+
+- **The list has a tab of its own**, next to the views. Each run is one line: when it was, what changed since the one before, how its values moved, how long it took and how heavy it was.
+- **A click shows the project as it was then** on the same board: its cards, code, results and views. A yellow line says so. Nothing runs and nothing can be changed there. The project of now is not touched, and light SQL goes on in it.
+- **Data is not kept**, so a data card only shows rows if the file is still the same. Otherwise it says why it shows none.
+- **Two runs can be compared**, or one and the project now: the lines of the files on the left, and the rows, pictures and values on the right.
+- **Bringing back writes the old files**, after a question that names them and says which results fit again. What is there now becomes a version in the list first. A file that the old run did not have stays. If something changes while the question is open, nothing is written.
+- **Results of earlier runs may take 5 GB in each project.** Above that, those go first that are quick to make again. A star keeps the results of a run, also from `cakrawala clear`. The limit is kept in `.cakrawala`, so it holds only on this computer.
+- **Before the yes of D10, no result of it is shown**, because a project from somebody else can bring a history of its own. On the board, nothing at all is. Where a file may be written is checked again for each one.
+- **What an old version would do is asked again** if the user has not allowed it since.
+- **Known limits:** what a step printed is not kept. Runs from before this have less to show. If a project has mistakes already when the board opens it, its old versions can only be reached with `cakrawala history`. The list has the runs of this computer only. Touch and screen readers were not tried.
+- **Packages:** none.

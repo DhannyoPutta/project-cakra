@@ -126,6 +126,8 @@ To try something first, open the Scratchpad tab. Write a few lines of SQL or Pyt
 
 The Views tab is a page that explains your results, with charts, single values, pictures, tables and text. "+ Card" adds one, and you see it while you choose. Nothing runs again when you change a view. Each one is a small file in `views/`, which you or an AI can also write by hand.
 
+The History tab lists every run, with what you changed before it and how the results moved. Click one to see the whole board as it was then, compare it with the project now, or bring it back. Nothing runs for that. Old results may take 5 GB in each project, and then those go first that are quick to make again. A star keeps a run for good. In a terminal, `cakrawala history` does the same.
+
 You can also keep using your own editor. After you save a file, the board shows the change automatically. Light SQL on files of your computer runs again right away, without a click. Python, programs, databases and all that is heavier wait for one. The switch "Run light SQL automatically" turns that off, and is remembered for each project.
 
 Cards can be moved. Where you put them is kept in `layout/` in the project, and "Tidy up" forgets it again.
