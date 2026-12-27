@@ -152,6 +152,18 @@ for (const { name, start } of browsers) {
       assert((await lines(browser))[0]!.includes(kept));
       assert.equal(await browser.js(leave), false);
       assert((await codeOf(served.address, "first")).includes(kept));
+      // The other one is one click away, and so is this one again.
+      const other = kept === "mine" ? "theirs" : "mine";
+      for (const one of [other, kept]) {
+        await click(browser, ".kept .plain");
+        await inFile("first", (text) => text.includes(one));
+        await until(browser, `document.querySelector("${CODE} .cm-line").textContent.includes("${one}")`);
+        await until(browser, isSaved);
+      }
+      await clickIn();
+      await type(browser, " ");
+      assert.equal(await browser.js(`document.querySelector(".kept")`), null);
+      await until(browser, isSaved);
     }
   });
 

@@ -124,6 +124,16 @@ for (const which of ["mine", "theirs"] as const) {
     assert.equal(disk.text, kept);
     assert.equal(edit.text, kept);
     assert.equal(edit.standing.is, "saved");
+
+    // The user can still decide otherwise, and back, until somebody types.
+    for (const [now, before] of [[other, kept], [kept, other]]) {
+      assert.equal(edit.kept?.other, now);
+      await edit.takeOther();
+      assert.deepEqual([disk.text, edit.text, disk.sent.at(-1)!.other], [now, now, before]);
+    }
+    assert.equal(edit.kept?.which, which);
+    edit.type("more");
+    assert.equal(edit.kept, null);
   });
 }
 
@@ -159,6 +169,38 @@ test("what could not be saved stays, and is tried again", async () => {
     assert.deepEqual(edit.standing, { is: "changed", theirs, why: "The disk is full" });
     assert.equal(edit.text, "mine");
   }
+});
+
+test("if the other version cannot be taken now, the one that is there is not lost", async () => {
+  const { disk, edit } = file("a");
+  edit.type("mine");
+  disk.text = "theirs";
+  await edit.flush();
+  await edit.keep("mine");
+  disk.error = new Error("gone");
+  await edit.takeOther();
+  assert.equal(edit.text, "mine");
+  assert.deepEqual(edit.standing, { is: "trouble", why: "`cakrawala board` does not answer." });
+  assert.deepEqual(edit.kept, { which: "mine", other: "theirs" });
+  disk.error = null;
+  await edit.takeOther();
+  assert.deepEqual([disk.text, disk.sent.at(-1)!.other, edit.standing.is], ["theirs", "mine", "saved"]);
+
+  // Somebody typed in the meantime. The next save has the version that goes with it.
+  await edit.takeOther();
+  let open = () => {};
+  disk.gate = new Promise((done) => (open = done));
+  disk.error = new Error("gone");
+  const taking = edit.takeOther();
+  edit.type("theirs and more");
+  open();
+  await taking;
+  disk.error = disk.gate = null;
+  assert(await edit.flush());
+  assert.deepEqual([disk.text, disk.sent.at(-1)!.other], ["theirs and more", "mine"]);
+  edit.type("later");
+  await edit.flush();
+  assert.equal(disk.sent.at(-1)!.other, null);
 });
 
 test("lines that only one of two texts has", () => {

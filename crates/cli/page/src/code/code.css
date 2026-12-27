@@ -54,3 +54,10 @@
   border: var(--shapes-line) solid var(--colours-edge);
   border-radius: var(--shapes-roundWell);
 }
+
+.kept {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}

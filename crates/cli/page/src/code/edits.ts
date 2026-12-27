@@ -32,6 +32,8 @@ export class Edit {
   /** How it was when it could last be changed here. */
   last: Read | null = null;
   standing: Standing = { is: "saved" };
+  /** What the user just decided, until somebody types again. `other` is the text that went. */
+  kept: { which: "mine" | "theirs"; other: string } | null = null;
   /** What the editor wants to have back when it is shown again, such as what Ctrl-Z needs. */
   memory: unknown = null;
   #listeners = new Set<() => void>();
@@ -39,6 +41,8 @@ export class Edit {
   #hands: Hands;
   #timer: ReturnType<typeof setTimeout> | null = null;
   #saving: Promise<void> | null = null;
+  /** A version that the user decided against, and that did not get into the history yet. */
+  #owed: string | null = null;
   /** Goes up with each save, before and after it. */
   #saves = 0;
 
@@ -58,6 +62,7 @@ export class Edit {
 
   type(text: string): void {
     this.text = text;
+    this.kept = null;
     if (this.standing.is === "changed") return;
     if (!this.isUnsaved && !this.#saving) return this.#stand({ is: "saved" });
     this.#stand({ is: "saving" });
@@ -78,7 +83,10 @@ export class Edit {
       } else if (!this.isUnsaved) {
         this.#disk = { text, version };
         this.text = text;
-        if (isNew) this.#stand({ is: "saved" });
+        if (isNew) {
+          this.kept = null;
+          this.#stand({ is: "saved" });
+        }
       } else if (isNew) {
         this.#meet({ text, version });
       } else if (this.standing.is === "trouble") {
@@ -104,10 +112,30 @@ export class Edit {
     const [mine, disk] = [this.text, this.#disk];
     this.#disk = theirs;
     if (which === "theirs") this.text = theirs.text;
-    await this.#save(which === "mine" ? theirs.text : mine, (why) => {
+    const other = which === "mine" ? theirs.text : mine;
+    this.kept = { which, other };
+    await this.#save(other, (why) => {
       // Then the question is still open, and nothing is lost.
       [this.text, this.#disk] = [mine, disk];
+      this.kept = null;
       this.standing = { is: "changed", theirs, why };
+    });
+  }
+
+  /** The other answer, right after the first one. The text that goes now is kept as well. */
+  async takeOther(): Promise<void> {
+    const { kept } = this;
+    if (!kept || this.isUnsaved || this.standing.is === "changed" || this.#saving) return;
+    const { which, other } = kept;
+    const now = this.text;
+    this.text = other;
+    this.kept = { which: which === "mine" ? "theirs" : "mine", other: now };
+    await this.#save(now, (why) => {
+      this.standing = { is: "trouble", why };
+      if (this.text === other) [this.text, this.kept] = [now, kept];
+      // Somebody typed in the meantime, so it goes along with that.
+      else this.#owed = now;
+      if (this.isUnsaved) this.#wait(AGAIN);
     });
   }
 
@@ -122,6 +150,7 @@ export class Edit {
 
   #meet(theirs: OnDisk): void {
     this.#stopWaiting();
+    this.kept = null;
     if (theirs.text === this.text) {
       this.#disk = theirs;
       this.#stand({ is: "saved" });
@@ -138,7 +167,7 @@ export class Edit {
     this.#timer = null;
   }
 
-  #save(other: string | null = null, undo?: (why: string) => void): Promise<void> {
+  #save(other = this.#owed, undo?: (why: string) => void): Promise<void> {
     this.#stopWaiting();
     const { text } = this;
     this.#saves += 1;
@@ -147,6 +176,7 @@ export class Edit {
       try {
         const written = await this.#hands.save({ text, before: this.#disk!.version, other });
         if (written.version !== null) {
+          this.#owed = null;
           this.#disk = { text, version: written.version };
           this.standing = this.isUnsaved ? { is: "saving" } : { is: "saved" };
           if (this.isUnsaved) this.#wait(QUIET);

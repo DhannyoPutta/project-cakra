@@ -91,7 +91,7 @@ export function Code({ step, edits, version }: Props) {
           <Trouble standing={standing} />
           {standing.is === "changed"
             ? <Choice edit={edit} file={file} theirs={standing.theirs.text} />
-            : <Write key={file} edit={edit} file={file} />}
+            : <><Kept edit={edit} /><Write key={file} edit={edit} file={file} /></>}
         </>
       ) : (
         <>
@@ -109,6 +109,19 @@ function Trouble({ standing }: { standing: Standing }) {
   return (
     <p className="tone-note" role="alert">
       Not saved. {sentence(why)}
+    </p>
+  );
+}
+
+/** After the user chose a version. */
+function Kept({ edit }: { edit: Edit }) {
+  if (!edit.kept) return null;
+  return (
+    <p className="kept">
+      Kept the version from the {edit.kept.which === "mine" ? "board" : "file"}.{" "}
+      <button type="button" className="plain" onClick={() => void edit.takeOther()}>
+        Take the other one instead
+      </button>
     </p>
   );
 }
@@ -161,7 +174,7 @@ function Choice({ edit, file, theirs }: { edit: Edit; file: string; theirs: stri
         {version("Here on the board", mine, onlyMine, keep("mine", "go"))}
         {version("In the file", theirs, onlyTheirs, keep("theirs", "plain"))}
       </div>
-      <p className="soft">The other one stays in the history of the project.</p>
+      <p className="soft">You can still take the other one afterwards.</p>
     </div>
   );
 }
