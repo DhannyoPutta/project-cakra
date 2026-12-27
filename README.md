@@ -120,7 +120,9 @@ This opens the project in your browser. Each step is a card with its grade, and 
 
 The panel with the chosen step can be made larger or smaller at its edge, moved to the right side, and hidden with the P key. The board remembers that for all your projects.
 
-Keep using your own editor. After you save a file, the board shows the change automatically. Light SQL on files of your computer runs again right away, without a click. Python, programs, databases and all that is heavier wait for one. The switch "Run light SQL automatically" turns that off, and is remembered for each project.
+You can build and change a project here too. Pull a wire from the edge of a card to an empty place for a new step, or to another card to connect the two. "+ Data" adds a file of the project. The Code tab changes the code of a step and saves it automatically. The Setup tab changes its name, inputs, results, settings and what it may do, and shows the lines in `cakrawala.toml` that this makes. They are the same as if you had written them yourself.
+
+You can also keep using your own editor. After you save a file, the board shows the change automatically. Light SQL on files of your computer runs again right away, without a click. Python, programs, databases and all that is heavier wait for one. The switch "Run light SQL automatically" turns that off, and is remembered for each project.
 
 Cards can be moved. Where you put them is kept in `layout/` in the project, and "Tidy up" forgets it again.
 

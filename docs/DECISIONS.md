@@ -862,3 +862,17 @@ Asked for by the owner: one should see which word is a command and which are its
 - **Yellow keeps its meaning**, "notice this", such as the network or a hidden file.
 - **An option is a word that begins with `-`**, up to `--`, and that is no number. Programs can read their words in another way, so the colours only help with reading. What is asked, and what a yes counts for, does not depend on them.
 - **The question on the board says which folder it is about.** Tabs with the same name show the end of their folder, as much as tells them apart.
+
+### D40. Changing a project on the board (27 December 2026)
+Asked for as part 3.2. The owner agreed to it from a drawing. Adds to D32.
+
+- **Code is changed in the panel and saved automatically**, a moment after the last key. Ctrl-Z takes it back, also after it was saved. A run waits until everything typed is saved.
+- **Nothing that somebody wrote is lost.** Each save says which version it changed. If another editor changed the same file in the meantime, nothing is written, both versions are shown, and the user chooses. The other one is kept in the history.
+- **New steps, data and wires write the lines that one would write by hand** into `cakrawala.toml`, and nowhere else. Comments and the order of everything else stay. The Setup tab shows these lines.
+- **A change that would give the project a new mistake is refused with the reason.** A project that has mistakes already can still be repaired step by step.
+- **Deleting a step leaves its code where it is**, and says so. New code goes into `nodes/`, and never into a file that is there already.
+- **An input that the SQL does not read is a warning and no mistake**, so that one can connect a step first and write the SQL then. For the SQL of another database it stays a mistake.
+- **What is allowed with a click** is the internet and the graphics card. Paths and `everything` are written by hand, because they open much more. The yes of D10 is asked again after each change of that kind.
+- **Known limits:** the Setup tab has no `packages`, `for_each`, `reuse`, `connection` or words of a program yet. They are written by hand. Without that, the café example was made on the board only, and its project file is the same as the one written by hand. A program without a file of its own, a file over 4 MB and one with two kinds of line ends are changed in another editor. Touch and screen readers were not tried.
+- **Packages:** CodeMirror 6 with its languages for SQL, Python, R and the shell, as agreed in D34. All have the MIT licence. The page grows from 211 to 363 kB, compressed.
+
