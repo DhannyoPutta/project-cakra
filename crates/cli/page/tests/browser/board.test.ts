@@ -78,8 +78,8 @@ for (const { name, start } of browsers) {
     assert.deepEqual(await browser.js(days), Array.from({ length: ROWS }, (_, i) => i + 1));
 
     await click(browser, tab("Code"));
-    await until(browser, `document.querySelector(".body pre")`);
-    assert((await text(browser, ".body pre")).startsWith(`-- ${HOSTILE}`));
+    await until(browser, `document.querySelector(".body .cm-content")`);
+    assert((await text(browser, ".body .cm-content")).startsWith(`-- ${HOSTILE}`));
     await click(browser, tab("Output"));
     await until(browser, `document.querySelector(".body").textContent.includes("took")`);
     // With the keyboard to the next one.

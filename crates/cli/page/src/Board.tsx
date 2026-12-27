@@ -4,6 +4,7 @@
 import "./board.css";
 import { Here, useServer } from "./at.ts";
 import type { Card, Wire } from "./canvas/cards.ts";
+import { useEdits, type Edits } from "./code/Code.tsx";
 import { Canvas } from "./canvas/Canvas.tsx";
 import { useEffect, useMemo, useRef, useState } from "./react.ts";
 import { Dock, useDock, type Docked } from "./panel/Dock.tsx";
@@ -117,7 +118,8 @@ function Project({ at, ...rest }: ProjectProps) {
 }
 
 function Whole({ state, dock, hasTerminal }: Omit<ProjectProps, "at">) {
-  const runs = useRuns(state);
+  const edits = useEdits(useServer());
+  const runs = useRuns(state, edits.flush);
   // Whoever saves half a sentence in an editor should not lose the board for that moment.
   const good = useRef<State | null>(null);
   if (state.steps) good.current = withElsewhere(state);
@@ -133,6 +135,8 @@ function Whole({ state, dock, hasTerminal }: Omit<ProjectProps, "at">) {
           state={shown}
           steps={shown.steps!}
           runs={runs}
+          edits={edits}
+          looks={state.looks}
           isOld={state.steps === null}
           dock={dock}
           hasTerminal={hasTerminal}
@@ -162,13 +166,16 @@ type FlowProps = {
   state: State;
   steps: Step[];
   runs: Runs;
+  edits: Edits;
+  /** How often somebody looked, also at the mistakes since then. */
+  looks: number;
   /** Whether the project has mistakes since then. */
   isOld: boolean;
   dock: Docked;
   hasTerminal: boolean;
 };
 
-function Flow({ state, steps, runs, isOld, dock, hasTerminal }: FlowProps) {
+function Flow({ state, steps, runs, edits, looks, isOld, dock, hasTerminal }: FlowProps) {
   const byName = useMemo(() => new Map(steps.map((step) => [step.name, step])), [steps]);
   const pictures = usePictures(steps);
   const same = useSame();
@@ -189,7 +196,7 @@ function Flow({ state, steps, runs, isOld, dock, hasTerminal }: FlowProps) {
     : { words, isOff: runs.isSending, start: () => runs.start({ step: step!.name }) };
   // Here and not in the panel, which is a new one for each card.
   const terminal = useTerminal(hasTerminal);
-  const seen = step && { ...step, times: state.looks };
+  const seen = step && { ...step, times: state.looks, timesOfCode: looks };
   return (
     <>
       {placing.trouble && (
@@ -225,7 +232,16 @@ function Flow({ state, steps, runs, isOld, dock, hasTerminal }: FlowProps) {
           runs.open ? (
             <Question open={runs.open} runs={runs} />
           ) : (
-            seen && <Panel key={seen.name} step={seen} runThis={runThis} bar={bar} terminal={terminal} />
+            seen && (
+              <Panel
+                key={seen.name}
+                step={seen}
+                runThis={runThis}
+                bar={bar}
+                terminal={terminal}
+                edits={edits}
+              />
+            )
           )
         }
       />

@@ -9,6 +9,10 @@ import { defineConfig, type Plugin } from "vite";
 /** What is packed into the page. Its licence asks that this text goes along with it. */
 const PACKED = [
   "react", "react-dom", "scheduler", "@xterm/xterm", "@xterm/addon-fit", "@xterm/addon-webgl",
+  "@codemirror/autocomplete", "@codemirror/commands", "@codemirror/lang-python", "@codemirror/lang-sql",
+  "@codemirror/language", "@codemirror/legacy-modes", "@codemirror/state", "@codemirror/streamparser",
+  "@codemirror/view", "@lezer/common", "@lezer/highlight", "@lezer/lr", "@lezer/python",
+  "@marijn/find-cluster-break", "crelt", "style-mod", "w3c-keyname",
 ];
 
 function licences(): string {

@@ -32,7 +32,8 @@ export type Runs = {
   close: () => void;
 };
 
-export function useRuns(state: State): Runs {
+/** `save` saves what is typed, and gives the steps for which that is not possible. */
+export function useRuns(state: State, save: () => Promise<string[]>): Runs {
   const { question, asks, run } = state;
   const { post } = useServer();
   /** What waits for the first yes. */
@@ -82,6 +83,12 @@ export function useRuns(state: State): Runs {
     setChanged(false);
   };
   const go = async (order: Order, heavy?: { id: string; allow: boolean }) => {
+    // Or it would run what was there before the last keys.
+    const [unsaved] = await save();
+    if (unsaved !== undefined) {
+      setWanted(null);
+      return setTrouble(`The code of ${unsaved} is not saved yet, so nothing ran. Its Code tab says why.`);
+    }
     try {
       const began = await post<{ started: boolean }>("/run", { ...order, heavy });
       setWanted(null);

@@ -1,0 +1,56 @@
+/* The editor scrolls itself, so that the numbers of the lines stay. */
+.body:has(> .code-of-step) {
+  display: flex;
+  overflow: hidden;
+  padding: 0;
+}
+
+.code-of-step {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding-top: 10px;
+  overflow: auto;
+}
+
+.code-of-step > :is(p, pre) {
+  flex: none;
+  margin: 0;
+  padding: 0 14px 6px;
+}
+
+.editor {
+  flex: 1;
+  min-height: 60px;
+}
+
+.choice {
+  display: grid;
+  gap: 10px;
+  padding: 0 14px 12px;
+  font-size: var(--fonts-calm);
+}
+
+.choice :is(p, .go) {
+  margin: 0;
+}
+
+.both {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 14px;
+}
+
+.both section {
+  min-width: 0;
+}
+
+.version {
+  max-height: 240px;
+  margin: 4px 0 10px;
+  overflow: auto;
+  border: var(--shapes-line) solid var(--colours-edge);
+  border-radius: var(--shapes-roundWell);
+}

@@ -56,12 +56,31 @@ export const closeTab = (at: number) => post("/api/close", { at });
 /** One part of a step, such as its rows. */
 export type Part = "rows" | "text" | "code" | "log" | "why";
 
+/** The code of a step. `run` is how a program is started. Without a `version` it cannot be
+ * changed here, and `why` says the reason. */
+export type Read = {
+  run: string | null;
+  file: string | null;
+  text: string | null;
+  version: string | null;
+  why: string | null;
+};
+
+/** `other` is a version that the user decided against. */
+export type NewCode = { text: string; before: string; other: string | null };
+
+/** Nothing was written if there is something else in the file `now`. */
+export type Written =
+  | { version: string; now: null }
+  | { version: null; now: { text: string; version: string } };
+
 type About = Record<string, string | number>;
 
 export type Server = {
   /** Asks for something to be done. */
   post<T>(path: string, body: object): Promise<T>;
   read<T>(step: string, part: Part, about: About, signal: AbortSignal): Promise<T>;
+  saveCode(step: string, code: NewCode): Promise<Written>;
   /** A result as a file that the page can show. */
   fetchFile(step: string, result: string, signal: AbortSignal): Promise<Blob>;
   /** An address that shows a page once, in a frame without any rights. */
@@ -84,6 +103,7 @@ export function serverAt(at: number): Server {
   return {
     post: (path, body) => post(start + path, body),
     read: async (step, part, about, signal) => (await ask(pathOf(step, part, about), { signal })).json(),
+    saveCode: (step, code) => post(`${start}/steps/${encodeURIComponent(step)}/code`, code),
     fetchFile: async (step, result, signal) => (await fileOf(step, result, signal)).blob(),
     openPage: async (step, result, signal) => {
       const page = await (await fileOf(step, result, signal)).text();

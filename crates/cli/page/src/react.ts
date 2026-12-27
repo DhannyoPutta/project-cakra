@@ -5,7 +5,7 @@ import { StrictMode, createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 
 export {
-  Fragment, createContext, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
+  Fragment, createContext, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState,
 } from "react";
 export type {
   CSSProperties,

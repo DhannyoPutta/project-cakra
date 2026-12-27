@@ -4,6 +4,9 @@ declare module "node:test" {
   export function test(name: string, body: Body): void;
   export function before(body: Body): void;
   export function after(body: Body): void;
+  export const mock: {
+    timers: { enable(what: { apis: string[] }): void; tick(time: number): void; reset(): void };
+  };
 }
 declare module "node:assert/strict" {
   const assert: {

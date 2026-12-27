@@ -45,7 +45,9 @@ test("every name from the theme exists", async () => {
 
 test("each package is used in one place only", () => {
   const found = find(/(from|import) "(?!\.{1,2}\/)/, "react.ts");
-  assert.deepEqual(found.filter((line) => !/^terminal\/xterm\.ts:\d+ .*"@xterm\//.test(line)), []);
+  const isAllowed = (line: string) =>
+    /^terminal\/xterm\.ts:\d+ .*"@xterm\//.test(line) || /^code\/codemirror\.ts:\d+ .*"@(codemirror|lezer)\//.test(line);
+  assert.deepEqual(found.filter((line) => !isAllowed(line)), []);
 });
 
 test("nothing from a project is ever read as HTML", () => {

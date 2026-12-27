@@ -38,6 +38,13 @@ export const theme = {
     // In a line that starts a program: which one, and its options.
     command: "#55b8b8",
     option: "#b98ae0",
+    // In the code of a step. Calm ones, because a grade is never meant.
+    codeWord: "#5b9dec",
+    codeText: "#4fae62",
+    codeNumber: "#b98ae0",
+    lineNumber: "#6a6a6a",
+    // A line that only one of two versions has.
+    differs: "#e0b93f22",
     // Behind pages that a step made, which mostly expect white.
     paper: "#ffffff",
     tag: "#262626",

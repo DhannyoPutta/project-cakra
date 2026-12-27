@@ -1,6 +1,6 @@
 // Small projects on the real board, started from the source of the program.
 //
-// BOARD_SMALL, BOARD_ASKING and BOARD_HEAVY can name ones that are served already, for
+// BOARD_SMALL, BOARD_ASKING, BOARD_HEAVY, BOARD_PAGE and BOARD_EDIT can name ones that are served already, for
 // browsers on another system.
 
 import { spawn } from "node:child_process";
@@ -112,7 +112,34 @@ gives = "html"
   "report.sh": "cat <<'END'\n<p>nothing</p>\nEND\n",
 };
 
-const PROJECTS = { SMALL, ASKING, HEAVY, PAGE };
+/** For changing code. The program needs nothing, because it never runs. */
+const EDIT: Files = {
+  "cakrawala.toml": `[project]
+name = "edit"
+format = 1
+
+[nodes.first]
+code = "nodes/first.sql"
+save = true
+
+[nodes.second]
+code = "nodes/second.sql"
+inputs = ["first"]
+
+[nodes.told]
+run = ["bash", "nodes/told.sh"]
+gives = "txt"
+
+[nodes.said]
+run = ["echo", "hello"]
+gives = "txt"
+`,
+  "nodes/first.sql": "SELECT 1 AS n\n",
+  "nodes/second.sql": "SELECT n + 1 AS n FROM first\n",
+  "nodes/told.sh": "echo told\n",
+};
+
+const PROJECTS = { SMALL, ASKING, HEAVY, PAGE, EDIT };
 
 export type Served = {
   address: string;
@@ -141,7 +168,10 @@ export async function serveProject(
   const place = mkdtempSync(join(tmpdir(), "cakrawala-board-"));
   const folder = join(place, name.toLowerCase());
   mkdirSync(folder);
-  for (const [name, text] of Object.entries(files)) writeFileSync(join(folder, name), text);
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(folder, name)), { recursive: true });
+    writeFileSync(join(folder, name), text);
+  }
   const manifest = join(folder, "cakrawala.toml");
   // Nothing can run until the switch is off.
   if (!runsLight) writeFileSync(manifest, "[project");
@@ -211,6 +241,17 @@ function asker(address: string) {
 }
 
 export const turnLight = (address: string, on: boolean) => asker(address)("/api/at/1/light", { on });
+
+/** What is in the file with the code of a step. */
+export const codeOf = async (address: string, step: string): Promise<string> =>
+  (await asker(address)(`/api/at/1/steps/${step}/code`)).text;
+
+/** Changes it like another editor. */
+export async function writeCode(address: string, step: string, text: string): Promise<void> {
+  const path = `/api/at/1/steps/${step}/code`;
+  const ask = asker(address);
+  await ask(path, { text, before: (await ask(path)).version });
+}
 
 /** The panel as it is at first. It is kept for the user, so a test before can have moved it. */
 export const putBack = (address: string) =>

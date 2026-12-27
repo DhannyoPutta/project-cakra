@@ -48,7 +48,7 @@ for (const { name, start } of browsers) {
       assert.deepEqual(await tabs(browser), ["<b>small</b>"]);
       await click(browser, `[data-card="numbered"]`);
       await click(browser, tab("Code"));
-      await until(browser, `${shown(".body pre")}?.textContent.includes("numbered") || ${shown(".body pre")}`);
+      await until(browser, `${shown(".body .cm-content")}?.textContent.includes("numbered") || ${shown(".body .cm-content")}`);
       await served.openAlso("other", project("Other", "SELECT 'mine' AS n"));
       // The page goes there by itself.
       await until(browser, `${on} === "Other" && ${shown(`[data-card="first"]`)}`);
@@ -56,7 +56,7 @@ for (const { name, start } of browsers) {
       assert.equal(await browser.js(`document.querySelectorAll(".project:not([hidden])").length`), 1);
       await click(browser, `.project:not([hidden]) [data-card="first"]`);
       await click(browser, `.project:not([hidden]) ${tab("Code")}`);
-      await until(browser, `${shown(".body pre")}?.textContent.includes("mine")`);
+      await until(browser, `${shown(".body .cm-content")}?.textContent.includes("mine")`);
 
       await click(browser, tabOf("1"));
       await until(browser, `${on} === "<b>small</b>"`);
@@ -66,7 +66,7 @@ for (const { name, start } of browsers) {
       assert(!(await browser.js<string>(`${shown(".body")}.textContent`)).includes("mine"));
       // It hears its own news again.
       served.change!("numbered.sql", (text) => `${text}-- changed here\n`);
-      await until(browser, `${shown(".body pre")}?.textContent.includes("changed here")`);
+      await until(browser, `${shown(".body .cm-content")}?.textContent.includes("changed here")`);
 
       // With the keyboard to the next one, and a new load stays there.
       await browser.js(`(document.querySelector('${tabOf("1")}').focus(), 1)`);
@@ -226,7 +226,7 @@ for (const { name, start } of browsers) {
         await until(browser, `${on} === "Project number ${n}" && ${shown(`[data-card="first"]`)}`);
         await click(browser, `.project:not([hidden]) [data-card="first"]`);
         await click(browser, `.project:not([hidden]) ${tab("Code")}`);
-        await until(browser, `${shown(".body pre")}?.textContent === "SELECT ${n} AS n"`);
+        await until(browser, `${shown(".body .cm-content")}?.textContent === "SELECT ${n} AS n"`);
       }
       const over = `document.documentElement.scrollWidth - innerWidth`;
       assert.equal(await browser.js(over), 0);

@@ -180,7 +180,7 @@ fn read(place: &Place) -> Result<(CodeText, bool), String> {
     }
     let text = text.replace("\r\n", "\n");
     if let Some(problem) = problem_with(&text) {
-        return Err(elsewhere(problem));
+        return Err(elsewhere(&problem));
     }
     let file = place.name.clone();
     Ok((
@@ -194,13 +194,16 @@ fn read(place: &Place) -> Result<(CodeText, bool), String> {
 }
 
 /// Why a text would not be shown in an editor as it is.
-fn problem_with(text: &str) -> Option<&'static str> {
+fn problem_with(text: &str) -> Option<String> {
     if text.len() as u64 > LONGEST {
-        return Some("is too long");
+        return Some("is too long".to_owned());
     }
     let is_odd = |c: char| c != '\n' && c != '\t' && is_unseen(c);
-    text.contains(is_odd)
-        .then_some("has characters that nobody can see")
+    let place = text.find(is_odd)?;
+    let line = text[..place].matches('\n').count() + 1;
+    Some(format!(
+        "has a character in line {line} that nobody can see"
+    ))
 }
 
 fn version_of(bytes: &[u8]) -> String {

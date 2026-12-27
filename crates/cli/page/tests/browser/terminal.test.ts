@@ -64,7 +64,7 @@ for (const { name, start } of browsers) {
       await until(browser, says("inside é"));
       // The step is still the one that was chosen, and its other tabs are there.
       await click(browser, tab("Code"));
-      await until(browser, `${shown(".body pre")} && !${shown(".xterm")}`);
+      await until(browser, `${shown(".body .cm-content")} && !${shown(".xterm")}`);
       await openTerminal(browser);
       await until(browser, says("inside é"));
       await enter(browser, `echo "a$(echo gain)"`);

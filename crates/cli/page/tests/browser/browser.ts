@@ -34,11 +34,14 @@ class Line {
   #socket: WebSocket;
   #waiting = new Map<number, { done: (answer: Json) => void; fail: (why: Error) => void }>();
   #next = 0;
+  /** What the browser tells without a question. */
+  onEvent: (method: string) => void = () => {};
 
   private constructor(socket: WebSocket) {
     this.#socket = socket;
     socket.onmessage = (message) => {
       const answer = JSON.parse(String(message.data)) as Json;
+      if (answer.id === undefined) return this.onEvent(String(answer.method));
       const waiting = this.#waiting.get(Number(answer.id));
       this.#waiting.delete(Number(answer.id));
       if (answer.error) waiting?.fail(new Error(JSON.stringify(answer)));
@@ -100,6 +103,11 @@ async function chrome(): Promise<Browser> {
   const line = await Line.to(String(tab.webSocketDebuggerUrl));
   // A window that nobody uses can lose the focus at any moment.
   await line.ask("Emulation.setFocusEmulationEnabled", { enabled: true });
+  // Yes, leave the page. The tests know what they do.
+  line.onEvent = (method) => {
+    if (method === "Page.javascriptDialogOpening") void line.ask("Page.handleJavaScriptDialog", { accept: true });
+  };
+  await line.ask("Page.enable");
   let held = 0;
   return {
     name: "Chrome",
@@ -130,7 +138,7 @@ async function chrome(): Promise<Browser> {
     },
     async key(name, shift = false) {
       const codes: Record<string, number> = {
-        Tab: 9, Enter: 13, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40,
+        Backspace: 8, Tab: 9, Enter: 13, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40,
         Shift: 16, F6: 117,
       };
       // The numbers of other signs are those of keys such as the arrows.
@@ -161,7 +169,8 @@ async function firefox(program: string): Promise<Browser> {
     "--headless", "--no-remote", "--remote-debugging-port=0", "--profile", "HOME",
   ]);
   const line = await Line.to(`${address}/session`);
-  await line.ask("session.new", { capabilities: {} });
+  const unhandledPromptBehavior = { default: "accept" };
+  await line.ask("session.new", { capabilities: { alwaysMatch: { unhandledPromptBehavior } } });
   // The first tab belongs to Firefox itself, and tests may not touch it.
   const { context } = await line.ask("browsingContext.create", { type: "tab" });
   const act = (type: string, id: string, actions: Json[]) => {
@@ -170,7 +179,7 @@ async function firefox(program: string): Promise<Browser> {
     return line.ask("input.performActions", { context, actions: [source] });
   };
   const keys: Record<string, string> = {
-    F6: "\uE036",
+    F6: "\uE036", Backspace: "\uE003",
     Tab: "\uE004", Enter: "\uE007", Escape: "\uE00C", ArrowLeft: "\uE012", ArrowUp: "\uE013",
     ArrowRight: "\uE014", ArrowDown: "\uE015", Shift: "\uE008",
   };

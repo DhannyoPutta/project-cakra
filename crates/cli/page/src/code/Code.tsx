@@ -1,0 +1,183 @@
+// The code of a step, to read and to change. It is saved a moment after the last key.
+
+import "./code.css";
+import { useServer } from "../at.ts";
+import { useLoad } from "../load.ts";
+import { useEffect, useMemo, useReducer, useRef, type ReactNode } from "../react.ts";
+import { Refusal, type Read, type Server } from "../server.ts";
+import { Note, sentence } from "../panel/Panel.tsx";
+import { edit as editor, showCode, type Editor } from "./codemirror.ts";
+import { differing, Edit, type Standing } from "./edits.ts";
+
+export type Edits = ReturnType<typeof useEdits>;
+
+/** What was typed in each step of a project. It stays while the panel shows something else. */
+export function useEdits(server: Server) {
+  const all = useRef(new Map<string, Edit>());
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      if (![...all.current.values()].some((edit) => edit.isUnsaved)) return;
+      // The browser asks whether to leave. Until the answer, it is mostly saved.
+      event.preventDefault();
+      for (const edit of all.current.values()) void edit.flush();
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, []);
+  return useMemo(
+    () => ({
+      of(step: string): Edit {
+        let edit = all.current.get(step);
+        if (!edit) {
+          edit = new Edit({
+            save: (code) => server.saveCode(step, code),
+            isAnswer: (error) => error instanceof Refusal,
+          });
+          all.current.set(step, edit);
+        }
+        return edit;
+      },
+      /** Saves everything. Gives the steps for which that is not possible now. */
+      async flush(): Promise<string[]> {
+        const done = [...all.current].map(async ([step, edit]) => ((await edit.flush()) ? [] : [step]));
+        return (await Promise.all(done)).flat();
+      },
+    }),
+    [server],
+  );
+}
+
+/** Follows what happens to the code of a step. */
+export function useEdit(edits: Edits, step: string): Edit {
+  const [, again] = useReducer((times: number) => times + 1, 0);
+  const edit = edits.of(step);
+  useEffect(() => edit.listen(again), [edit]);
+  return edit;
+}
+
+type Props = {
+  step: string;
+  edits: Edits;
+  /** Changes whenever the file can have changed. */
+  version: string;
+};
+
+export function Code({ step, edits, version }: Props) {
+  const { read } = useServer();
+  const edit = useEdit(edits, step);
+  const { value, problem } = useLoad(`code ${step} ${version}`, async (signal) => {
+    const take = edit.reading();
+    const code = await read<Read>(step, "code", {}, signal);
+    take(code);
+    return code;
+  });
+  // What was typed stays also when the file cannot be read any more.
+  const isHere = edit.isUnsaved || (value !== null && value.version !== null && edit.last !== null);
+  const code = isHere ? edit.last : value;
+  if (!code) return problem === null ? null : <Note>{sentence(problem)}</Note>;
+  const { run, text, why } = code;
+  const file = code.file ?? step;
+  const { standing } = edit;
+  return (
+    <div className="code-of-step">
+      {run !== null && <pre className="run">{run}</pre>}
+      {code.file && !(isHere && standing.is === "changed") && <p className="soft small code">{file}</p>}
+      {isHere ? (
+        <>
+          <Trouble standing={standing} />
+          {standing.is === "changed"
+            ? <Choice edit={edit} file={file} theirs={standing.theirs.text} />
+            : <Write key={file} edit={edit} file={file} />}
+        </>
+      ) : (
+        <>
+          {why && <Note>{sentence(why)}</Note>}
+          {text !== null && <pre>{text}</pre>}
+        </>
+      )}
+    </div>
+  );
+}
+
+function Trouble({ standing }: { standing: Standing }) {
+  const why = standing.is === "trouble" || standing.is === "changed" ? standing.why : null;
+  if (!why) return null;
+  return (
+    <p className="tone-note" role="alert">
+      Not saved. {sentence(why)}
+    </p>
+  );
+}
+
+function Write({ edit, file }: { edit: Edit; file: string }) {
+  const place = useRef<HTMLDivElement>(null);
+  const shown = useRef<Editor | null>(null);
+  useEffect(() => {
+    const one = editor(place.current!, {
+      file,
+      text: edit.text,
+      memory: edit.memory,
+      type: (text) => edit.type(text),
+      save: () => void edit.flush(),
+    });
+    shown.current = one;
+    return () => {
+      edit.memory = one.end();
+      shown.current = null;
+      void edit.flush();
+    };
+  }, [edit, file]);
+  // Nothing happens if this is what was typed.
+  useEffect(() => shown.current?.set(edit.text));
+  return <div ref={place} className="editor" />;
+}
+
+/** The file was changed in two places. */
+function Choice({ edit, file, theirs }: { edit: Edit; file: string; theirs: string }) {
+  const mine = edit.text;
+  const [onlyMine, onlyTheirs] = useMemo(() => differing(mine, theirs), [mine, theirs]);
+  const version = (title: string, text: string, marked: ReadonlySet<number>, button: ReactNode) => (
+    <section>
+      <p className="soft">{title}</p>
+      <Shown file={file} text={text} marked={marked} />
+      {button}
+    </section>
+  );
+  const keep = (which: "mine" | "theirs", className: string) => (
+    <button type="button" className={className} onClick={() => void edit.keep(which)}>
+      Keep this one
+    </button>
+  );
+  return (
+    <div className="choice">
+      <p className="tone-note" role="alert">
+        <span className="code">{file}</span> was also changed outside of the board. Which one should stay?
+      </p>
+      <div className="both">
+        {version("Here on the board", mine, onlyMine, keep("mine", "go"))}
+        {version("In the file", theirs, onlyTheirs, keep("theirs", "plain"))}
+      </div>
+      <p className="soft">The other one stays in the history of the project.</p>
+    </div>
+  );
+}
+
+function Shown({ file, text, marked }: { file: string; text: string; marked: ReadonlySet<number> }) {
+  const place = useRef<HTMLDivElement>(null);
+  useEffect(() => showCode(place.current!, file, text, marked), [file, text, marked]);
+  return <div ref={place} className="version" />;
+}
+
+/** In a word, for the row on top. */
+export function Saved({ edits, step }: { edits: Edits; step: string }) {
+  const { last, standing } = useEdit(edits, step);
+  if (!last) return null;
+  switch (standing.is) {
+    case "saved":
+      return <span>Saved</span>;
+    case "saving":
+      return <span>Saving…</span>;
+    default:
+      return <span className="tone-note">Not saved</span>;
+  }
+}

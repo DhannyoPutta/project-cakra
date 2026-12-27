@@ -2,6 +2,7 @@
 // run. Everything from the project is shown as text and never as HTML.
 
 import "./panel.css";
+import { Code, Saved, type Edits } from "../code/Code.tsx";
 import { useLoad } from "../load.ts";
 import { memo, useId, useRef, useState, type Pressed, type ReactNode } from "../react.ts";
 import { useServer } from "../at.ts";
@@ -16,15 +17,16 @@ type OfStep = (typeof TABS)[number];
 /** The last one belongs to the project and not to the step. */
 type Tab = OfStep | "Terminal";
 
-/** A step, and how often the project was looked at when it was like this. */
-export type Seen = Step & { times: number };
+/** A step, and how often the project was looked at when it was like this. While the project has
+ * mistakes, the step is the last good one, and only its code is newer. */
+export type Seen = Step & { times: number; timesOfCode: number };
 
 /** Runs the step that is open. Nothing if there is nothing to run. */
 export type RunThis = { words: string; isOff: boolean; start: () => void } | null;
 
-type Props = { step: Seen; runThis: RunThis; bar: Bar; terminal: Terminal };
+type Props = { step: Seen; runThis: RunThis; bar: Bar; terminal: Terminal; edits: Edits };
 
-export function Panel({ step, runThis, bar, terminal }: Props) {
+export function Panel({ step, runThis, bar, terminal, edits }: Props) {
   const isData = step.kind === "data";
   const tabs: readonly Tab[] = [...(isData ? ["Result" as const] : TABS), "Terminal"];
   // If it failed, the reason is what one looks for.
@@ -71,6 +73,11 @@ export function Panel({ step, runThis, bar, terminal }: Props) {
         )}
         <span className="end">
           <About step={step} />
+          {tab === "Code" && !bar.isHidden && (
+            <p className="about soft" role="status">
+              <Saved edits={edits} step={step.name} />
+            </p>
+          )}
           {bar.buttons}
         </span>
       </header>
@@ -86,20 +93,22 @@ export function Panel({ step, runThis, bar, terminal }: Props) {
         >
           {tab === "Terminal"
             ? <TerminalBody terminal={terminal} onLeave={() => focusOn(tabs.length - 1)} />
-            : <Body tab={tab} step={step} runThis={runThis} />}
+            : <Body tab={tab} step={step} runThis={runThis} edits={edits} />}
         </div>
       )}
     </section>
   );
 }
 
+type BodyProps = { tab: OfStep; step: Seen; runThis: RunThis; edits: Edits };
+
 /** Not again for every size that the panel has while its edge is dragged. */
-const Body = memo(function Body({ tab, step, runThis }: { tab: OfStep; step: Seen; runThis: RunThis }) {
+const Body = memo(function Body({ tab, step, runThis, edits }: BodyProps) {
   switch (tab) {
     case "Result":
       return <Results step={step} runThis={runThis} />;
     case "Code":
-      return <Code step={step} />;
+      return <Code step={step.name} edits={edits} version={String(step.timesOfCode)} />;
     case "Output":
       return <Output step={step} />;
     case "Why":
@@ -128,22 +137,6 @@ export const versionOf = ({ name, times, standing: { is, more, message, ran_at }
   JSON.stringify([name, times, is, is === "running" ? "" : more, message, ran_at, results]);
 
 export const Note = ({ children }: { children: ReactNode }) => <p className="soft">{children}</p>;
-
-function Code({ step }: { step: Seen }) {
-  type Read = { file: string | null; text: string };
-  const { read } = useServer();
-  const { value, problem } = useLoad(`code ${versionOf(step)}`, (signal) =>
-    read<Read>(step.name, "code", {}, signal),
-  );
-  if (problem) return <Note>{sentence(problem)}</Note>;
-  if (!value) return null;
-  return (
-    <>
-      {value.file && <p className="soft small code">{value.file}</p>}
-      <pre>{value.text}</pre>
-    </>
-  );
-}
 
 function Output({ step }: { step: Seen }) {
   type Read = { when: string | null; text: string | null; has_more: boolean; instead: string | null };
