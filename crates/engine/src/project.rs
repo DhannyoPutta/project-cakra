@@ -350,7 +350,6 @@ fn load_from(
     reader: remote::Reader,
     scout: Scout,
 ) -> Result<Project, Vec<Problem>> {
-    let data_folder = project.unwrap_or(folder);
     if is_link_outside(folder, FILE, &scout) {
         let message = format!("this {LINK_OUTSIDE}");
         return Err(vec![Problem::new(FILE, None, message)]);
@@ -363,7 +362,26 @@ fn load_from(
             format!("could not read it in `{folder}`: {error}"),
         )]
     })?;
-    let (mut manifest, mut problems) = manifest::parse(&text);
+    load_text(&text, folder, project, replaced, reader, scout)
+}
+
+/// What would be wrong with the project if this was in its project file. Nothing is written.
+pub(crate) fn problems_with(folder: &Path, text: &str) -> Vec<Problem> {
+    let scout = Scout::default();
+    let loaded = load_text(text, folder, None, &Replaced::new(), Brand::read, scout);
+    loaded.err().unwrap_or_default()
+}
+
+fn load_text(
+    text: &str,
+    folder: &Path,
+    project: Option<&Path>,
+    replaced: &Replaced,
+    reader: remote::Reader,
+    scout: Scout,
+) -> Result<Project, Vec<Problem>> {
+    let data_folder = project.unwrap_or(folder);
+    let (mut manifest, mut problems) = manifest::parse(text);
     if problems.is_empty() {
         replace(&mut manifest.nodes, replaced, &mut problems);
     }

@@ -4,6 +4,8 @@
 //! rid of them. Other editors can change the same files. So each change says which text it
 //! is about, and nothing is ever overwritten that nobody has seen.
 
+mod steps;
+
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -20,6 +22,8 @@ use crate::recipe;
 use crate::scout::Scout;
 use crate::shown::code_file;
 use crate::store::Store;
+
+pub use steps::{Change, From as WireStart, NewKind, Right, change};
 
 /// The longest code, in bytes. Nobody writes more by hand.
 const LONGEST: u64 = 4 * 1024 * 1024;

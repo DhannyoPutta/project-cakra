@@ -501,7 +501,7 @@ pub(crate) fn put_together(
 
 /// `text` with the line ends of `own`, and with the mark that some editors put at the
 /// start. What was parsed has none of both.
-fn with_ends_of(own: &str, text: String) -> String {
+pub(crate) fn with_ends_of(own: &str, text: String) -> String {
     const MARK: char = '\u{feff}';
     let mut text = text.replace("\r\n", "\n");
     let windows = own.matches("\r\n").count();
