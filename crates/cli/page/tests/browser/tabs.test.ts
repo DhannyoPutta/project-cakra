@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { browsers, type Browser } from "./browser.ts";
-import { click, tab, text, until } from "./hands.ts";
+import { click, still, tab, text, until } from "./hands.ts";
 import { HOSTILE, serveProject } from "./project.ts";
 
 const project = (name: string, sql: string) => ({
@@ -224,6 +224,7 @@ for (const { name, start } of browsers) {
       for (let n = 2; n <= many; n += 1) {
         await click(browser, tabOf(String(n)));
         await until(browser, `${on} === "Project number ${n}" && ${shown(`[data-card="first"]`)}`);
+        await still(browser);
         await click(browser, `.project:not([hidden]) [data-card="first"]`);
         await click(browser, `.project:not([hidden]) ${tab("Code")}`);
         await until(browser, `${shown(".body .cm-content")}?.textContent === "SELECT ${n} AS n"`);

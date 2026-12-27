@@ -24,4 +24,17 @@ export async function click(browser: Browser, where: string) {
   await browser.mouse("up", x, y);
 }
 
+/** Until the cards of the project that shows are where they stay. */
+export async function still(browser: Browser) {
+  const places = `[...document.querySelectorAll(".project:not([hidden]) [data-card]")].map((card) => {
+    const { x, y } = card.getBoundingClientRect();
+    return [x, y].join();
+  }).join(" ")`;
+  for (let [before, now] = ["", " "]; before !== now; ) {
+    before = now;
+    await nap(150);
+    now = await browser.js<string>(places);
+  }
+}
+
 export const tab = (name: string) => `[role="tab"][id$="${name}"]`;
