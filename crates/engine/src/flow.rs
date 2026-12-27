@@ -16,10 +16,11 @@ use crate::command::Command;
 use crate::complexity::Grade;
 use crate::gate::Gate;
 use crate::history;
-use crate::ledger::{self, Ledger, MadeOf, Measurement, NewRun, Outcome};
+use crate::ledger::{self, Ledger, MadeOf, Measurement, NewPast, NewRun, Outcome};
 use crate::limits::Over;
 use crate::manifest::FILE;
 use crate::paid;
+use crate::past;
 use crate::preflight::{Now, Preflight};
 use crate::problem::Problem;
 use crate::progress::{Progress, Watch};
@@ -119,6 +120,8 @@ pub struct Report {
     pub measured: BTreeMap<String, Vec<Measurement>>,
     /// What the project was, as `history` keeps it. Only if a step ran.
     pub project: Option<String>,
+    /// The number of this run in the ledger, under the same condition.
+    pub past: Option<i64>,
     /// Why that could not be kept.
     pub not_kept: Option<String>,
     /// Why the ledger is not complete, if it is not.
@@ -140,6 +143,8 @@ pub struct Plan<'a> {
     /// The user is asked from this grade on, and these queries are weighed only when
     /// their inputs are there.
     late: Option<(Grade, BTreeSet<String>)>,
+    /// How heavy each step is, as far as that is known.
+    grades: BTreeMap<&'a str, Grade>,
 }
 
 impl<'a> Plan<'a> {
@@ -168,7 +173,17 @@ impl<'a> Plan<'a> {
             data,
             held: BTreeMap::new(),
             late: None,
+            grades: BTreeMap::new(),
         }
+    }
+
+    /// Tells how heavy the steps are, for the history.
+    pub fn knows(&mut self, found: &Preflight<'a>) {
+        let known = found.steps.iter();
+        let known = known.filter_map(|(step, work)| Some((*step, work.as_ref().ok()?)));
+        self.grades = known
+            .map(|(step, work)| (step, work.amount().grade()))
+            .collect();
     }
 
     /// The user is asked about steps from this grade on. That happens before the run, so
@@ -235,7 +250,7 @@ impl<'a> Plan<'a> {
         self.steps().any(|step| step == name)
     }
 
-    fn runs(&self, node: &Node) -> bool {
+    pub(crate) fn runs(&self, node: &Node) -> bool {
         !matches!(node.kind, Kind::Data(_)) && self.data.runs_inside(&node.name).is_empty()
     }
 
@@ -328,6 +343,9 @@ pub fn run(
     // Looked up when the first step starts, because a run that has nothing to do
     // does not need it.
     let mut per_gb: Option<Option<Duration>> = None;
+    let clock = Instant::now();
+    let began = SystemTime::now();
+    let mut started: BTreeSet<&str> = BTreeSet::new();
     let (send, receive) = mpsc::channel();
     thread::scope(|scope| {
         loop {
@@ -362,6 +380,7 @@ pub fn run(
                             continue;
                         }
                         watches.insert(&node.name, watch);
+                        started.insert(&node.name);
                         tell(Event::Started(&node.name));
                         None
                     }
@@ -387,7 +406,18 @@ pub fn run(
                 // A branch goes away, and then nobody can look at its runs.
                 if !plan.project.is_branch() {
                     match history::keep(plan.project, context.store) {
-                        Ok(project) => report.project = Some(project),
+                        Ok(project) => {
+                            let new = NewPast {
+                                project: &project,
+                                started: began,
+                                given: !plan.project.given.is_empty(),
+                                before: None,
+                            };
+                            let past = ledger.begin_past(&new);
+                            report.past = past.as_ref().ok().copied();
+                            note(&mut report, past.map(|_| ()));
+                            report.project = Some(project);
+                        }
                         Err(error) => report.not_kept = Some(error.to_string()),
                     }
                 }
@@ -429,6 +459,12 @@ pub fn run(
             }
         }
     });
+    if let Some(past) = report.past {
+        let steps = past::steps(plan, context, ledger, &report);
+        let grade = past::grade(&started, &plan.grades, &report);
+        let ended = steps.and_then(|steps| ledger.end_past(past, clock.elapsed(), grade, &steps));
+        note(&mut report, ended);
+    }
     report
 }
 
@@ -777,6 +813,7 @@ fn record(
         given: plan.uses_given(name),
         items: &items,
         project: report.project.as_deref(),
+        past: report.past,
     };
     let measured = used.measured.into_inner().unwrap_or_default();
     let added = match (made_of, ledger.computer().cloned()) {

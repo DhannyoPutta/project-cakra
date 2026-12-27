@@ -624,7 +624,7 @@ fn read(path: &Path, name: &str) -> Result<String, String> {
 }
 
 /// The message repeats nothing of the file, because that could be a password.
-fn parse(text: &str) -> Result<DocumentMut, String> {
+pub(crate) fn parse(text: &str) -> Result<DocumentMut, String> {
     text.parse().map_err(|_| format!("{FILE} is no valid TOML"))
 }
 
@@ -710,7 +710,7 @@ fn comments_of_value(value: &Value, found: &mut Vec<String>) {
     }
 }
 
-fn plain_table(document: &DocumentMut, part: &str) -> BTreeMap<String, Json> {
+pub(crate) fn plain_table(document: &DocumentMut, part: &str) -> BTreeMap<String, Json> {
     let table = document.get(part).and_then(Item::as_table_like);
     let entries = table.into_iter().flat_map(|table| table.iter());
     entries

@@ -98,6 +98,52 @@ const VERSIONS: &[&str] = &[
     "
     ALTER TABLE runs ADD COLUMN project TEXT;
 ",
+    // Which steps ran together, and what every other step had at that time. Runs from before
+    // are put together by their times: a step starts right after another one ends.
+    "
+    CREATE TABLE past (
+        id INTEGER PRIMARY KEY,
+        project TEXT NOT NULL,
+        started INTEGER NOT NULL,
+        seconds REAL,  -- empty while it goes on, or if it broke off
+        grade TEXT,
+        given INTEGER NOT NULL,
+        star INTEGER NOT NULL,
+        before INTEGER  -- nothing ran, and this one was brought back right after
+    );
+    CREATE TABLE past_steps (
+        past INTEGER NOT NULL,
+        node TEXT NOT NULL,
+        key TEXT NOT NULL,
+        how TEXT NOT NULL,
+        more TEXT NOT NULL,
+        PRIMARY KEY (past, node)
+    ) STRICT, WITHOUT ROWID;
+    ALTER TABLE runs ADD COLUMN past INTEGER;
+    CREATE INDEX runs_by_past ON runs (past, node);
+    WITH timed AS (
+        SELECT id, project, started, lag(project) OVER (ORDER BY id) AS last,
+               max(started + seconds * 1000) OVER
+                   (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS ended
+        FROM runs WHERE project IS NOT NULL
+    ), numbered AS (
+        SELECT id, sum(project IS NOT last OR started > ended + 5000) OVER (ORDER BY id) AS past
+        FROM timed
+    )
+    UPDATE runs SET past = numbered.past FROM numbered WHERE numbered.id = runs.id;
+    INSERT INTO past
+        SELECT past, min(project), min(started),
+               (max(started + seconds * 1000) - min(started)) / 1000, NULL, max(given), 0, NULL
+        FROM runs WHERE past IS NOT NULL GROUP BY past;
+    INSERT INTO past_steps
+        SELECT id, node, key, 'earlier', '' FROM (
+            SELECT past.id AS id, runs.node AS node, runs.key AS key, max(runs.id)
+            FROM past JOIN runs ON runs.outcome = 'done' AND NOT runs.given
+                AND runs.id < (SELECT min(first.id) FROM runs AS first WHERE first.past = past.id)
+            WHERE NOT EXISTS (SELECT 1 FROM runs AS own
+                              WHERE own.past = past.id AND own.node = runs.node)
+            GROUP BY past.id, runs.node);
+",
 ];
 
 /// How the names of the files end that SQLite puts next to a database.
@@ -366,7 +412,7 @@ mod tests {
 
     use super::*;
     use crate::ledger::tests::add;
-    use crate::ledger::{Ledger, Outcome};
+    use crate::ledger::{How, Ledger, Outcome};
 
     /// How Cakrawala made a ledger before it measured anything. A copy, because
     /// this can never change.
@@ -477,6 +523,56 @@ mod tests {
         });
         drop(in_use);
         assert_eq!(files(&store), ["ledger.db"]);
+    }
+
+    /// The ledger said which version of the project each step ran in before it said which
+    /// steps ran together.
+    #[test]
+    fn steps_that_ran_together_are_put_together_in_an_older_one() {
+        let (_folder, store) = project(&format!(
+            "{VERSION_1}{}{}{} PRAGMA user_version = 4;
+             INSERT INTO runs VALUES
+                (1, 'a', 'a0', 1000, 1, 'done', '', NULL, 0, NULL),
+                (2, 'a', 'a1', 50000, 2, 'done', '', NULL, 0, 'one'),
+                (3, 'b', 'b1', 52010, 1, 'failed', 'why', NULL, 0, 'one'),
+                (4, 'b', 'b1', 90000, 1, 'done', '', NULL, 0, 'one'),
+                (5, 'a', 'a2', 91100, 1, 'done', '', NULL, 0, 'two');",
+            VERSIONS[1], VERSIONS[2], VERSIONS[3]
+        ));
+        let ledger = Ledger::open(&store).expect("open");
+        assert_eq!(ledger.notice(), None);
+        let pasts = ledger.pasts(None, 10).expect("read");
+        let found = pasts
+            .iter()
+            .map(|past| (past.id, &past.project[..], past.took));
+        let took = |seconds| Some(Duration::from_millis(seconds));
+        assert_eq!(
+            found.collect::<Vec<_>>(),
+            [
+                (3, "two", took(1000)),
+                (2, "one", took(1000)),
+                (1, "one", took(3010))
+            ]
+        );
+        let steps = |id| {
+            let steps = ledger.past_steps(id).expect("read").into_iter();
+            let mut steps: Vec<_> = steps.map(|step| (step.node, step.key, step.how)).collect();
+            steps.sort_by(|one, other| one.0.cmp(&other.0));
+            steps
+        };
+        let step = |node: &str, key: &str, how| (node.to_owned(), key.to_owned(), how);
+        assert_eq!(
+            steps(1),
+            [step("a", "a1", How::Done), step("b", "b1", How::Failed)]
+        );
+        assert_eq!(
+            steps(2),
+            [step("a", "a1", How::Earlier), step("b", "b1", How::Done)]
+        );
+        assert_eq!(
+            steps(3),
+            [step("a", "a2", How::Done), step("b", "b1", How::Earlier)]
+        );
     }
 
     #[test]

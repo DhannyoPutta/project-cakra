@@ -7,6 +7,7 @@
 mod computer;
 mod measured;
 mod open;
+mod past;
 mod yardstick;
 
 use std::collections::BTreeSet;
@@ -19,6 +20,8 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 pub use computer::Computer;
 pub use measured::{Ended, MadeOf, Measurement};
 pub(crate) use open::FILE;
+pub(crate) use past::NewPast;
+pub use past::{How, Past, PastStep};
 
 use crate::limits::Over;
 use crate::recipe::{Recipe, Recipes};
@@ -89,6 +92,8 @@ pub(crate) struct NewRun<'a> {
     pub items: &'a [String],
     /// What the project was, as `history` keeps it.
     pub project: Option<&'a str>,
+    /// The run of the project that this belongs to.
+    pub past: Option<i64>,
 }
 
 impl Ledger {
@@ -321,21 +326,21 @@ fn add_run(
     if let (Outcome::Over(_), Some(computer)) = (run.outcome, computer) {
         outcome += &format!(" {}", seal_of(computer, new.node, &run.key, &outcome));
     }
-    let started = run.started.duration_since(UNIX_EPOCH).unwrap_or_default();
     change.execute(
         "INSERT INTO runs (node, key, started, seconds, outcome, message, packages, given,
-                           project)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                           project, past)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         params![
             new.node,
             run.key,
-            i64::try_from(started.as_millis()).unwrap_or(i64::MAX),
+            millis(run.started),
             run.took.as_secs_f64(),
             outcome,
             run.message,
             new.packages,
             new.given,
             new.project,
+            new.past,
         ],
     )?;
     let id = change.last_insert_rowid();
@@ -344,6 +349,12 @@ fn add_run(
         add.execute(params![id, item])?;
     }
     Ok(id)
+}
+
+/// Since 1970.
+fn millis(time: SystemTime) -> i64 {
+    let since = time.duration_since(UNIX_EPOCH).unwrap_or_default();
+    i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
 }
 
 fn to_run(row: &Row<'_>) -> rusqlite::Result<Run> {
@@ -383,6 +394,7 @@ mod tests {
             given: false,
             items: &[],
             project: None,
+            past: None,
         }
     }
 

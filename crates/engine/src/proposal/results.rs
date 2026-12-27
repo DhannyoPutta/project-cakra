@@ -335,7 +335,7 @@ fn varies(project: &Project, step: &str) -> bool {
 
 /// Whether the order of the rows counts for a step: it asks for one, or gets it from a step
 /// before it. Of a program nobody knows that.
-fn has_order(project: &Project, step: &str) -> bool {
+pub(crate) fn has_order(project: &Project, step: &str) -> bool {
     let mut open = vec![step];
     let mut seen = BTreeSet::new();
     while let Some(step) = open.pop() {

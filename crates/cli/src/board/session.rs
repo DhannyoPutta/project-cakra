@@ -1095,6 +1095,7 @@ impl Session {
         let found = found.map_err(store_problem)?;
         let guessed = found.with_guesses();
         let mut plan = Plan::new(&project, &data, &targets);
+        plan.knows(&guessed);
         let standings = status::all(&project, &data, &store, &ledger).ok();
         let mut held = BTreeSet::new();
         if is_light {

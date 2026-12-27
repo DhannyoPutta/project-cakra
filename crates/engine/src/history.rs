@@ -17,18 +17,22 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use tempfile::TempDir;
 
-use crate::branch::is_code;
+use crate::approval::visible;
+use crate::branch::{Branch, is_code};
 use crate::files;
 use crate::manifest::FILE;
+use crate::problem::Problem;
 use crate::project::{Kind, Node, Project};
 use crate::proposal::side;
 use crate::recipe::is_remote;
-use crate::store::{Store, if_exists};
+use crate::scout::Scout;
+use crate::store::{ROOT, Store, if_exists};
 use crate::views;
 
 /// Where the user put the cards of the board, one file for each.
@@ -45,12 +49,141 @@ const LARGEST: u64 = 4_000_000;
 const MOST_BYTES: u64 = 64_000_000;
 const MOST_FILES: usize = 2000;
 
-#[derive(Serialize)]
+/// The longest list of files, in bytes.
+const LONGEST_LIST: u64 = 8_000_000;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Kept {
     format: u32,
     files: BTreeMap<String, String>,
-    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     left_out: BTreeSet<String>,
+}
+
+/// What the project was in an earlier run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Version {
+    kept: Kept,
+}
+
+impl Version {
+    /// Nothing if it is not there any more, or not what its name says.
+    pub fn read(store: &Store, hash: &str) -> io::Result<Option<Self>> {
+        let name = format!("{hash}.json");
+        let Some(text) = checked(store, PROJECTS, &name, hash, LONGEST_LIST)? else {
+            return Ok(None);
+        };
+        let kept: Option<Kept> = serde_json::from_slice(&text).ok();
+        let kept = kept.filter(|kept| kept.format == 1);
+        // A project can come with this folder, and these names become files.
+        let kept = kept.filter(|kept| kept.files.keys().all(|name| is_name(name)));
+        Ok(kept.map(|kept| Self { kept }))
+    }
+
+    /// Whether there seems to be one. Much faster than `read`.
+    pub fn is_there(store: &Store, hash: &str) -> bool {
+        path_in(store, PROJECTS, &format!("{hash}.json"), hash)
+            .is_some_and(|path| fs::symlink_metadata(path).is_ok_and(|found| found.is_file()))
+    }
+
+    /// Its files, each with a hash of what is in it.
+    pub fn files(&self) -> &BTreeMap<String, String> {
+        &self.kept.files
+    }
+
+    /// What the project named and is not in the history.
+    pub fn left_out(&self) -> &BTreeSet<String> {
+        &self.kept.left_out
+    }
+
+    /// What was in one of its files.
+    pub fn text(&self, store: &Store, file: &str) -> Result<Vec<u8>, String> {
+        let shown = visible(file);
+        let hash = self.kept.files.get(file);
+        let hash = hash.ok_or_else(|| format!("`{shown}` was not there at that time"))?;
+        let text = checked(store, FILES, hash, hash, LARGEST);
+        let text = text.map_err(|error| format!("could not read `{shown}`: {error}"))?;
+        text.ok_or_else(|| format!("the text of `{shown}` is not in the history any more"))
+    }
+
+    /// The project as it was then, with the data of today, in a folder of its own. It is only
+    /// for looking: some of its files can be empty, see `left_out`.
+    pub fn open(&self, store: &Store, project_folder: &Path) -> Result<Opened, String> {
+        let problem = |error: io::Error| format!("could not put it together: {error}");
+        let folder = tempfile::tempdir().map_err(problem)?;
+        let to = folder.path().join("project");
+        let write = |name: &str, text: &[u8]| {
+            let path = to.join(name);
+            fs::create_dir_all(path.parent().unwrap_or(&to))?;
+            // On some systems two names can be the same file.
+            fs::File::create_new(path)?.write_all(text)
+        };
+        for name in self.kept.files.keys() {
+            write(name, &self.text(store, name)?).map_err(problem)?;
+        }
+        for name in &self.kept.left_out {
+            let is_folder = name.ends_with('/');
+            let name = name.trim_end_matches('/');
+            // Without it, nobody could look at the rest.
+            if is_name(name) {
+                let _ = match is_folder {
+                    true => fs::create_dir_all(to.join(name)),
+                    false => write(name, b""),
+                };
+            }
+        }
+        let copy = Branch::copy_at(&to, project_folder).map_err(problem)?;
+        Ok(Opened {
+            project: copy.load_for(Scout::without_data()),
+            _folder: folder,
+        })
+    }
+}
+
+/// A project from the history. Its folder goes away with this.
+pub struct Opened {
+    pub project: Result<Project, Vec<Problem>>,
+    _folder: TempDir,
+}
+
+/// Whether a file of a project can have this name, as `keep` writes it.
+fn is_name(name: &str) -> bool {
+    let parts = files::inside(name).unwrap_or_default();
+    !parts.is_empty() && parts.join("/") == name && !parts[0].eq_ignore_ascii_case(ROOT)
+}
+
+/// Where something of the history is. Nothing if the hash is none, or if a link is in the
+/// way, because nothing of ours is behind it.
+fn path_in(store: &Store, folder: &str, name: &str, hash: &str) -> Option<PathBuf> {
+    blake3::Hash::from_hex(hash).ok()?;
+    let mut place = store.root().to_owned();
+    for part in folder.split('/') {
+        place.push(part);
+        let found = fs::symlink_metadata(&place).ok()?;
+        if !found.is_dir() {
+            return None;
+        }
+    }
+    Some(place.join(name))
+}
+
+/// Reads something whose name is its hash.
+fn checked(
+    store: &Store,
+    folder: &str,
+    name: &str,
+    hash: &str,
+    most: u64,
+) -> io::Result<Option<Vec<u8>>> {
+    let Some(path) = path_in(store, folder, name, hash) else {
+        return Ok(None);
+    };
+    let found = if_exists(fs::symlink_metadata(&path))?;
+    if !found.is_some_and(|found| found.is_file() && found.len() <= most) {
+        return Ok(None);
+    }
+    let text = fs::read(path)?;
+    Ok((blake3::hash(&text).to_string() == hash).then_some(text))
 }
 
 struct Reader<'a> {
@@ -62,8 +195,44 @@ struct Reader<'a> {
     bytes: u64,
 }
 
+/// The files of a project with what is in them, and what is not looked at.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Texts {
+    pub files: BTreeMap<String, Vec<u8>>,
+    pub left_out: BTreeSet<String>,
+}
+
+impl Texts {
+    /// Each file with a hash of what is in it.
+    pub fn hashes(&self) -> BTreeMap<String, String> {
+        let files = self.files.iter();
+        let hashes = files.map(|(name, text)| (name.clone(), blake3::hash(text).to_string()));
+        hashes.collect()
+    }
+
+    /// Under which name `keep` keeps this.
+    pub fn hash(&self) -> io::Result<String> {
+        Ok(list(self.hashes(), self.left_out.clone())?.0)
+    }
+
+    pub(crate) fn keep(self, store: &Store) -> io::Result<String> {
+        let mut files = BTreeMap::new();
+        for (name, text) in self.files {
+            let hash = blake3::hash(&text).to_string();
+            store.keep(FILES, &hash, &text)?;
+            files.insert(name, hash);
+        }
+        keep_list(store, files, self.left_out)
+    }
+}
+
 /// Keeps the project as it is now, and returns under which name.
 pub(crate) fn keep(project: &Project, store: &Store) -> io::Result<String> {
+    now(project)?.keep(store)
+}
+
+/// All that the history keeps of a project, as it is now.
+pub fn now(project: &Project) -> io::Result<Texts> {
     let data = project.nodes.iter().filter_map(|node| match &node.kind {
         Kind::Data(location) if !is_remote(location) => {
             project.data_folder.join(location).canonicalize().ok()
@@ -89,13 +258,17 @@ pub(crate) fn keep(project: &Project, store: &Store) -> io::Result<String> {
         reader.add_file(name, &path, true)?;
     }
 
-    let mut files = BTreeMap::new();
-    for (name, text) in reader.texts {
-        let hash = blake3::hash(&text).to_string();
-        store.keep(FILES, &hash, &text)?;
-        files.insert(name, hash);
-    }
-    keep_list(store, files, reader.left_out)
+    Ok(Texts {
+        files: reader.texts,
+        left_out: reader.left_out,
+    })
+}
+
+/// The names under which `now` looks for code, whether it is there or not.
+pub(crate) fn names(project: &Project) -> BTreeSet<String> {
+    let nodes = project.nodes.iter();
+    let names = nodes.flat_map(|node| side::names(&project.folder, node));
+    names.collect()
 }
 
 /// Keeps one text of a file that somebody decided against. No run belongs to it.
@@ -111,16 +284,24 @@ fn keep_list(
     files: BTreeMap<String, String>,
     left_out: BTreeSet<String>,
 ) -> io::Result<String> {
+    let (hash, kept) = list(files, left_out)?;
+    // The last, so that all it names is there.
+    store.keep(PROJECTS, &format!("{hash}.json"), &kept)?;
+    Ok(hash)
+}
+
+/// A version as it is written down, and its name.
+fn list(
+    files: BTreeMap<String, String>,
+    left_out: BTreeSet<String>,
+) -> io::Result<(String, Vec<u8>)> {
     let kept = Kept {
         format: 1,
         files,
         left_out,
     };
     let kept = serde_json::to_vec(&kept)?;
-    let hash = blake3::hash(&kept).to_string();
-    // The last, so that all it names is there.
-    store.keep(PROJECTS, &format!("{hash}.json"), &kept)?;
-    Ok(hash)
+    Ok((blake3::hash(&kept).to_string(), kept))
 }
 
 /// Whether it is the code of the step itself, whatever its name ends with.

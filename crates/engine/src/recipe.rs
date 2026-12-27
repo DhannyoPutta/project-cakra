@@ -51,6 +51,15 @@ pub struct Recipe {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Key(String);
 
+impl Key {
+    /// One that was written down. Nothing if it is no hash, because it becomes the name of a
+    /// file.
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        blake3::Hash::from_hex(text).ok()?;
+        Some(Self(text.to_owned()))
+    }
+}
+
 impl fmt::Display for Key {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)

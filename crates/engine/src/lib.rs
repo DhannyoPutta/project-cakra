@@ -46,6 +46,7 @@ pub mod minder;
 pub mod moved;
 mod netrc;
 pub mod paid;
+pub mod past;
 pub mod permission;
 mod piece;
 pub mod preflight;

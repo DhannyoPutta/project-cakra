@@ -239,6 +239,7 @@ fn run_with(options: &Options, store: &Store) -> Result<ExitCode, String> {
     let guessed = found.with_guesses();
     eprintln!("{}\n", preflight::on_one_line(&guessed));
     let mut plan = Plan::new(&project, &data, &targets);
+    plan.knows(&guessed);
     let mut heavy = Vec::new();
     // How long the user thought about it.
     let mut asked = Duration::ZERO;

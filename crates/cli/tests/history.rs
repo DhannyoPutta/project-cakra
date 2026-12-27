@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
+use cakrawala_engine::complexity::Grade;
+use cakrawala_engine::ledger::{How, Ledger};
 use rusqlite::Connection;
 use serde_json::Value;
 
@@ -99,6 +101,127 @@ fn each_run_remembers_the_project_and_the_same_is_kept_once() {
     assert_eq!(versions.len(), 3);
     assert_eq!(list(&demo, "projects").len(), 3);
     assert_eq!(list(&demo, "files").len(), 6);
+}
+
+/// Two steps after each other, and one that needs neither.
+fn three() -> Demo {
+    Demo::new(
+        "[nodes.start]\ndata = \"start.csv\"\n\
+         [nodes.x]\ncode = \"x.sql\"\ninputs = [\"start\"]\nsave = true\n\
+         [nodes.y]\ncode = \"y.sql\"\ninputs = [\"x\"]\n\
+         [nodes.z]\ncode = \"z.sql\"\ninputs = [\"start\"]\n",
+        &[
+            ("start.csv", "a\n1\n"),
+            ("x.sql", "SELECT a FROM start"),
+            ("y.sql", "SELECT a FROM x"),
+            ("z.sql", "SELECT a * 5 AS a FROM start"),
+        ],
+    )
+}
+
+fn ledger(demo: &Demo) -> Ledger {
+    Ledger::open(&demo.store).expect("a ledger")
+}
+
+/// How each step stood at the end of this run, and its key.
+fn stood(demo: &Demo, past: i64) -> BTreeMap<String, (How, String)> {
+    let steps = ledger(demo).past_steps(past).expect("steps").into_iter();
+    steps
+        .map(|step| (step.node, (step.how, step.key)))
+        .collect()
+}
+
+fn hows(demo: &Demo, past: i64) -> Vec<(String, How)> {
+    let steps = stood(demo, past).into_iter();
+    steps.map(|(step, (how, _))| (step, how)).collect()
+}
+
+fn all(found: [How; 4]) -> Vec<(String, How)> {
+    let steps = ["start", "x", "y", "z"].map(str::to_owned);
+    steps.into_iter().zip(found).collect()
+}
+
+#[test]
+fn a_run_knows_what_every_step_had_at_its_end() {
+    let demo = three();
+    // The other steps never ran.
+    let ended = cakrawala(&demo, &["run", "--out", "y=y.csv"], "", true);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    run(&demo);
+    // Nothing runs, so it is no run.
+    run(&demo);
+    demo.write("x.sql", "SELECT a + 1 AS a FROM start");
+    demo.write("z.sql", "SELECT a + 2 AS a FROM start");
+    let ended = cakrawala(&demo, &["run", "--out", "y=y.csv"], "", true);
+    assert_eq!(ended.code, Some(0), "{}", ended.errors);
+    demo.write("x.sql", "SELECT broken FROM start");
+    assert_ne!(cakrawala(&demo, &["run"], "", true).code, Some(0));
+
+    let pasts = ledger(&demo).pasts(None, 10).expect("runs");
+    assert_eq!(
+        pasts.iter().map(|past| past.id).collect::<Vec<_>>(),
+        [4, 3, 2, 1]
+    );
+    assert!(pasts.iter().all(|past| past.took.is_some() && !past.given));
+    assert!(
+        pasts
+            .iter()
+            .all(|past| past.grade == Some(Grade::Light) && past.before.is_none())
+    );
+    assert_eq!(
+        hows(&demo, 1),
+        all([How::Read, How::Done, How::Done, How::Never])
+    );
+    assert_eq!(
+        hows(&demo, 2),
+        all([How::Read, How::Same, How::Same, How::Done])
+    );
+    // Its query was changed, and this run was not about it.
+    assert_eq!(
+        hows(&demo, 3),
+        all([How::Read, How::Done, How::Done, How::Earlier])
+    );
+    assert_eq!(stood(&demo, 3)["z"].1, stood(&demo, 2)["z"].1);
+    assert_eq!(
+        hows(&demo, 4),
+        all([How::Read, How::Failed, How::Skipped, How::Done])
+    );
+    let steps = ledger(&demo).past_steps(4).expect("steps");
+    let step = |name: &str| steps.iter().find(|step| step.node == name).expect("a step");
+    assert_eq!(step("y").more, "x");
+    let (_, _, why) = step("x").ran.as_ref().expect("it ran");
+    assert!(why.contains("broken"), "{why}");
+    let page = ledger(&demo).pasts(Some(3), 1).expect("runs");
+    assert_eq!(page.iter().map(|past| past.id).collect::<Vec<_>>(), [2]);
+}
+
+/// Such as after a power failure.
+#[test]
+fn a_run_that_broke_off_still_knows_the_steps_that_ended() {
+    let demo = three();
+    run(&demo);
+    let db = Connection::open(demo.folder.path().join(".cakrawala/ledger.db")).expect("ledger");
+    db.execute_batch("DELETE FROM past_steps; UPDATE past SET seconds = NULL;")
+        .expect("change");
+    assert_eq!(ledger(&demo).pasts(None, 1).expect("runs")[0].took, None);
+    assert_eq!(
+        hows(&demo, 1),
+        all([How::Read, How::Done, How::Done, How::Done])[1..]
+    );
+}
+
+#[test]
+fn a_run_can_get_a_star() {
+    let demo = small();
+    run(&demo);
+    let mut ledger = ledger(&demo);
+    let star = |ledger: &Ledger| ledger.past(1).expect("read").expect("a run").has_star;
+    assert!(!star(&ledger));
+    assert!(ledger.star(1, true).expect("write"));
+    assert!(star(&ledger));
+    assert!(ledger.star(1, false).expect("write"));
+    assert!(!star(&ledger));
+    assert!(!ledger.star(2, true).expect("write"));
 }
 
 #[cfg(unix)]
