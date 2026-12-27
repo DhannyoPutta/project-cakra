@@ -2,7 +2,7 @@
 //! protocol with it line by line.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::process::{Child, ChildStdin, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -37,7 +37,10 @@ impl Client {
     }
 
     pub fn start_with(demo: &Demo, version: &'static str, arguments: &[&str]) -> Self {
-        let mut command = command(demo, arguments, false);
+        Self::of(command(demo, arguments, false), version)
+    }
+
+    pub fn of(mut command: Command, version: &'static str) -> Self {
         let mut child = command.stdin(Stdio::piped()).spawn().expect("start");
         let (send, lines) = mpsc::channel();
         let output = BufReader::new(child.stdout.take().expect("output"));

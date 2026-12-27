@@ -25,6 +25,7 @@ use tempfile::TempDir;
 
 use super::calls::No;
 use super::places;
+use super::proposals;
 use super::question::pieces;
 use super::session::{Session, conflict, lock};
 use super::state::{self, Seen, shows};
@@ -43,7 +44,7 @@ const MOST_OPEN: usize = 4;
 const AROUND: usize = 2;
 
 /// The most lines of all files that are shown together.
-const MOST_LINES: usize = 2000;
+pub const MOST_LINES: usize = 2000;
 
 /// An earlier run, as the page looks at it.
 pub struct Looked {
@@ -343,6 +344,7 @@ pub fn state(session: &Session, id: i64) -> Result<Value, No> {
         ("tries", json!([])),
         ("places", json!(places.known)),
         ("placed", 0.into()),
+        ("proposals", proposals::none()),
         ("views", json!(views::all(&folder, outputs))),
         (
             "light",
@@ -527,7 +529,7 @@ fn in_lines(files: &[Changed]) -> Vec<Value> {
 }
 
 /// `is` is `cut` where lines are left out.
-fn changed_lines(before: &[String], now: &[String], left: &mut usize) -> Vec<Value> {
+pub fn changed_lines(before: &[String], now: &[String], left: &mut usize) -> Vec<Value> {
     let lines = lines::compare(before, now);
     let is_change = |line: &Line<'_>| !matches!(line, Line::Same(_));
     let mut shown: Vec<Value> = Vec::new();

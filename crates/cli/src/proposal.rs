@@ -8,7 +8,7 @@ use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-use cakrawala_engine::approval::visible;
+use cakrawala_engine::approval::{Want, visible};
 use cakrawala_engine::branch::Branch;
 use cakrawala_engine::changes::name_of_file;
 use cakrawala_engine::ledger::Ledger;
@@ -29,7 +29,7 @@ use crate::{approve, ask, diff, engine, own_program, progress, show, wallet};
 
 const TO: To = To::Errors;
 
-fn find(own: &Project, name: &str) -> Result<Option<Proposal>, String> {
+pub fn find(own: &Project, name: &str) -> Result<Option<Proposal>, String> {
     Proposal::open(&ask::home()?, &own.folder, name).map_err(unreadable)
 }
 
@@ -65,15 +65,17 @@ fn unreadable(error: std::io::Error) -> String {
     format!("could not read the proposals: {error}")
 }
 
-/// Says which ones were taken only in part, because the computer went off, and returns
-/// them. Everything else can go on.
+/// Those that were taken only in part, because the computer went off.
+pub fn halves(folder: &Path) -> Result<Vec<Interrupted>, String> {
+    proposal::interrupted(&ask::home()?, folder).map_err(unreadable)
+}
+
+/// Says which ones were taken only in part, and returns them. Everything else can go on.
 pub fn interrupted(folder: &Path) -> Vec<Interrupted> {
-    let all = ask::home()
-        .and_then(|home| proposal::interrupted(&home, folder).map_err(unreadable))
-        .unwrap_or_else(|why| {
-            eprintln!("{why}\n");
-            Vec::new()
-        });
+    let all = halves(folder).unwrap_or_else(|why| {
+        eprintln!("{why}\n");
+        Vec::new()
+    });
     for half in &all {
         say_half(half);
     }
@@ -512,7 +514,7 @@ pub fn show(
 
 /// The steps that can be taken alone, with what they need, and why the others cannot. `why`
 /// is the reason why not all can be taken together.
-fn free(against: &Against<'_>, steps: &[String], why: &Refused) -> (Vec<String>, Vec<Refused>) {
+pub fn free(against: &Against<'_>, steps: &[String], why: &Refused) -> (Vec<String>, Vec<Refused>) {
     let alone = steps.iter().map(|step| {
         let done = against.with(std::slice::from_ref(step));
         (step, done.err())
@@ -810,6 +812,52 @@ fn some(
     }
 }
 
+/// What was written when a proposal was taken.
+pub struct Taken {
+    /// Every file that changed, for people.
+    pub files: Vec<String>,
+    /// Those of them that were not there before.
+    pub new: Vec<String>,
+    /// How many of them were.
+    pub old: usize,
+    /// Where the versions from before are, and the command that brings them back.
+    pub before: Option<(PathBuf, String)>,
+    /// Whether the agent has proposed something else in the meantime.
+    pub is_other: bool,
+}
+
+/// Writes the files. `is_all` says whether nothing is left of the proposal after that.
+pub fn write(
+    folder: &Path,
+    own: &Project,
+    proposal: Proposal,
+    merged: &Merged,
+    is_all: bool,
+) -> Result<Taken, String> {
+    let (files, before) = merged.take(own, &proposal.name)?;
+    // If it cannot be deleted, it only says that it is taken.
+    let is_other = proposal.settle(own, merged, is_all).unwrap_or(false);
+    let (old, new): (Vec<&String>, Vec<&String>) =
+        files.iter().partition(|name| before.join(name).exists());
+    let with_rights = merged
+        .changes()
+        .iter()
+        .any(|change| change.starts.is_some());
+    let place = before.strip_prefix(&own.folder).ok();
+    let place = place.filter(|_| !old.is_empty()).map(|place| {
+        let copy = copy_back(folder, own, place, &old, with_rights);
+        (place.to_owned(), copy)
+    });
+    let named = |name: &String| name_of_file(&plain(name));
+    Ok(Taken {
+        old: old.len(),
+        new: new.into_iter().map(named).collect(),
+        files: files.iter().map(named).collect(),
+        before: place,
+        is_other,
+    })
+}
+
 fn take(
     folder: &Path,
     own: &Project,
@@ -819,43 +867,35 @@ fn take(
     is_all: bool,
     half: &[&Interrupted],
 ) -> Result<String, String> {
-    let (files, before) = merged.take(own, &proposal.name)?;
     let again = command(&format!("proposal {}", proposal.name), folder);
-    // If it cannot be deleted, it only says that it is taken.
-    let more = match proposal.settle(own, merged, is_all) {
-        Ok(true) => format!(
+    let taken = write(folder, own, proposal, merged, is_all)?;
+    let more = match taken.is_other {
+        true => format!(
             "\n{} The agent has proposed something else in the meantime: {again}",
             TO.yellow("!")
         ),
-        _ => String::new(),
+        false => String::new(),
     };
-    let old = files.iter().filter(|name| before.join(name).exists());
-    let old: Vec<&String> = old.collect();
-    let named = |name: &String| name_of_file(&plain(name));
-    let new = files.iter().filter(|name| !old.contains(name)).map(named);
-    let new: Vec<String> = new.collect();
-    let new: Vec<&str> = new.iter().map(|name| &name[..]).collect();
-    let changes = merged.changes();
-    let with_rights = changes.iter().any(|change| change.starts.is_some());
+    let new: Vec<&str> = taken.new.iter().map(|name| &name[..]).collect();
     // The command is the last thing in its line, so that all after the `:` can be copied.
     let delete = match new.is_empty() {
         true => String::new(),
         false => format!(", delete {} and run", listed(&new)),
     };
-    let kept = match before.strip_prefix(&own.folder) {
-        Ok(place) if !old.is_empty() => {
-            let (is, them) = match old.len() {
+    let kept = match &taken.before {
+        Some((place, copy)) => {
+            let (is, them) = match taken.old {
                 1 => ("version from before is", "it"),
                 _ => ("versions from before are", "them"),
             };
             format!(
                 "\nYour {is} in {}/\nTo get {them} back{delete}: {}",
                 place.display(),
-                To::Output.yellow(copy_back(folder, own, place, &old, with_rights))
+                To::Output.yellow(copy)
             )
         }
-        _ if !new.is_empty() => format!("\nTo undo this, delete {}", listed(&new)),
-        _ => String::new(),
+        None if !new.is_empty() => format!("\nTo undo this, delete {}", listed(&new)),
+        None => String::new(),
     };
     // What came before that is in another folder.
     let earlier = half.iter().map(|half| {
@@ -863,8 +903,7 @@ fn take(
         format!("\n{files} changed already when taking it did not get to its end.\n{how}")
     });
     let earlier: String = earlier.collect();
-    let files: Vec<String> = files.iter().map(named).collect();
-    let files: Vec<&str> = files.iter().map(|name| &name[..]).collect();
+    let files: Vec<&str> = taken.files.iter().map(|name| &name[..]).collect();
     let is = if what.contains(" and ") { "are" } else { "is" };
     Ok(format!(
         "{} {is} {}: {} changed{kept}{earlier}{more}",
@@ -948,7 +987,7 @@ fn copy_back(
 
 /// How heavy the project would be with some of the steps, and the steps that would not
 /// work any more.
-fn weigh(
+pub fn weigh(
     folder: &Path,
     own: &Project,
     merged: &Merged,
@@ -998,7 +1037,7 @@ fn not_now(why: &Refused) -> String {
 }
 
 /// Why something cannot be taken, and what helps.
-fn cannot(why: &Refused) -> String {
+pub fn cannot(why: &Refused) -> String {
     let because = because(why);
     match why {
         Refused::YouChanged(..) => format!("{because}\n{AGAIN}"),
@@ -1012,7 +1051,7 @@ fn cannot(why: &Refused) -> String {
     }
 }
 
-fn because(why: &Refused) -> String {
+pub fn because(why: &Refused) -> String {
     match why {
         Refused::YouChanged(step, file) => {
             let what = match file == "cakrawala.toml" {
@@ -1268,7 +1307,7 @@ fn same(rows: Option<u64>, last_digits: bool) -> String {
 
 const LAST_DIGITS: &str = "except for the last digits";
 
-fn not_compared(end: &str, why: &NotCompared) -> String {
+pub fn not_compared(end: &str, why: &NotCompared) -> String {
     let named = |step: &str| {
         if step == end {
             "it".to_owned()
@@ -1565,8 +1604,9 @@ fn rows_of(rows: u64) -> String {
     }
 }
 
-/// What the project would do on this computer that it does not do now.
-fn allows(own: &Project, merged: &Merged) -> Result<String, String> {
+/// What the project would do on this computer that it does not do now, and whether there is a
+/// sandbox.
+pub fn news(own: &Project, merged: &Merged) -> Result<(Vec<Want>, bool), String> {
     let unclear = |error: std::io::Error| format!("could not find out what is new: {error}");
     let has_sandbox = cakrawala_engine::guard::Guard::new(own_program()?).has_sandbox()?;
     let approvals = ask::approvals()?;
@@ -1577,6 +1617,11 @@ fn allows(own: &Project, merged: &Merged) -> Result<String, String> {
     let before = before.map(|question| question.wants).unwrap_or_default();
     let mut news = now.map(|question| question.wants).unwrap_or_default();
     news.retain(|want| !before.contains(want));
+    Ok((news, has_sandbox))
+}
+
+fn allows(own: &Project, merged: &Merged) -> Result<String, String> {
+    let (news, has_sandbox) = news(own, merged)?;
     if news.is_empty() {
         return Ok(String::new());
     }

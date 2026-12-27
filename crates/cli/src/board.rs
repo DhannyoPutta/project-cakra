@@ -15,6 +15,7 @@ mod mistake;
 pub mod parts;
 mod past;
 mod places;
+mod proposals;
 mod question;
 mod session;
 pub mod state;

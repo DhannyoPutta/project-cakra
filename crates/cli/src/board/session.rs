@@ -36,6 +36,7 @@ use super::light::{self, Switch};
 use super::parts::{self, Glances};
 use super::past;
 use super::places::{self, Place, Places};
+use super::proposals;
 use super::state::{self, Live, Seen};
 use super::terminal::Terminal;
 use super::tries::{self, Tries};
@@ -63,6 +64,8 @@ pub struct Session {
     is_quiet: AtomicBool,
     /// Held while someone looks, so that an older look never replaces a newer one.
     looking: Mutex<()>,
+    /// The same for the proposals of agents.
+    reading: Mutex<()>,
     /// The same for the places of the cards, and for the views.
     placing: Mutex<()>,
     /// The same for what the page changes in the project.
@@ -117,6 +120,8 @@ struct Now {
     /// How often the page moved cards. It then knows which state has what it did.
     placed: u64,
     views: Vec<View>,
+    /// What agents propose, as the page gets it.
+    proposals: Value,
     /// The results of the steps that ended since that look.
     fresh: BTreeMap<String, Results>,
     /// What a card shows of each result, by the name of the step.
@@ -320,6 +325,7 @@ impl Session {
             news,
             is_quiet: AtomicBool::new(false),
             looking: Mutex::default(),
+            reading: Mutex::default(),
             placing: Mutex::default(),
             editing: Mutex::default(),
             switching: Mutex::default(),
@@ -404,6 +410,11 @@ impl Session {
         state["places"] = json!(now.places.known);
         state["placed"] = now.placed.into();
         state["views"] = json!(now.views);
+        state["proposals"] = match &now.proposals {
+            // Nobody looked yet.
+            Value::Null => proposals::none(),
+            found => found.clone(),
+        };
         let unread = now.light.trouble.clone().map(Trouble::from);
         let trouble = unread.as_ref().or(now.light_trouble.as_ref());
         let next = now.seen.as_ref().map(|seen| &seen.light);
@@ -551,6 +562,7 @@ impl Session {
             change(now);
         });
         drop(placing);
+        self.read_proposals();
         // This starts DuckDB for each table, so nobody waits for it.
         let is_new = parts::glance_at_all(&seen, &self.engine, &self.glances, &self.is_over);
         if is_new {
@@ -578,6 +590,18 @@ impl Session {
                 now.places = places;
                 now.views = views;
             });
+        }
+    }
+
+    /// What agents propose, next to the project as it was seen last.
+    pub fn read_proposals(&self) {
+        let _alone = lock(&self.reading);
+        let Some(seen) = self.seen() else {
+            return;
+        };
+        let proposals = proposals::waiting(&seen, &self.folder);
+        if lock(&self.now).proposals != proposals {
+            self.change(true, |now| now.proposals = proposals);
         }
     }
 

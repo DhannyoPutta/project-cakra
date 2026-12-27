@@ -72,6 +72,13 @@ impl Board {
         Self::begin(command(demo, &["board", "--no-open"], approved))
     }
 
+    /// As an agent program starts it.
+    pub fn start_from_an_agent(demo: &Demo) -> Self {
+        let mut command = command(demo, &["board", "--no-open"], false);
+        command.env("CLAUDE_CODE_CHILD_SESSION", "1");
+        Self::begin(command)
+    }
+
     /// These words, and programs from this folder first.
     #[cfg(unix)]
     pub fn start_with(demo: &Demo, words: &[&str], programs: &std::path::Path) -> Self {

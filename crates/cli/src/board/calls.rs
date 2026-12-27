@@ -30,6 +30,7 @@ use super::door::{self, Door, OF_A_RESULT, OF_THE_BOARD, RESULTS};
 use super::parts;
 use super::past;
 use super::places::Place;
+use super::proposals;
 use super::session::{Began, Moment, NewCode, NewShape, Order, Session};
 use super::tabs::Tabs;
 use super::terminal::{Heard as Said, NewSize, Page as Listener, Place as Spot, Size};
@@ -143,6 +144,9 @@ pub fn all(tabs: Arc<Tabs>, door: Door) -> Router {
         .route("/history/{id}", get(past_state))
         .route("/history/{id}/star", post(star))
         .route("/history/{id}/back", get(ask_back).post(bring_back))
+        .route("/proposals/{name}", get(proposal))
+        .route("/proposals/{name}/take", post(take_proposal))
+        .route("/proposals/{name}/refuse", post(refuse_proposal))
         .route("/steps/{step}/rows", get(rows))
         .route("/steps/{step}/drawn", get(drawn))
         .route("/steps/{step}/text", get(text))
@@ -696,6 +700,63 @@ async fn bring_back(
     let (id, Allow { id: asked }) = (run_in(path)?, body(given)?);
     here.first_look().await;
     here.work(move |session| past::bring_back(session, id, &asked))
+        .await
+        .map(Json)
+}
+
+#[derive(Deserialize)]
+struct OfProposal {
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct Take {
+    /// The names of steps with commas between them, or nothing for all that can be taken.
+    take: Option<String>,
+}
+
+/// The name of a proposal in the address, or what is wrong with it.
+fn name_in(path: Result<Path<OfProposal>, PathRejection>) -> Result<String, No> {
+    let why = |error: PathRejection| No(error.status(), "bad_question", error.body_text());
+    path.map(|Path(OfProposal { name })| name).map_err(why)
+}
+
+/// What an agent proposes, and what taking these steps of it would do.
+async fn proposal(
+    here: Here,
+    path: Result<Path<OfProposal>, PathRejection>,
+    given: Result<Query<Take>, QueryRejection>,
+) -> Answer {
+    let (name, Take { take }) = (name_in(path)?, query(given)?);
+    let take = take.map(|take| {
+        let steps = take.split(',').filter(|step| !step.is_empty());
+        steps.map(str::to_owned).collect::<Vec<_>>()
+    });
+    here.read(move |session| proposals::show(session, &name, take.as_deref()))
+        .await
+        .map(Json)
+}
+
+async fn take_proposal(
+    here: Here,
+    path: Result<Path<OfProposal>, PathRejection>,
+    given: Result<Json<proposals::Wanted>, JsonRejection>,
+) -> Answer {
+    let (name, wanted) = (name_in(path)?, body(given)?);
+    here.first_look().await;
+    here.work(move |session| proposals::take(session, &name, &wanted))
+        .await
+        .map(Json)
+}
+
+async fn refuse_proposal(
+    here: Here,
+    path: Result<Path<OfProposal>, PathRejection>,
+    given: Result<Json<proposals::Unwanted>, JsonRejection>,
+) -> Answer {
+    let (name, unwanted) = (name_in(path)?, body(given)?);
+    here.first_look().await;
+    here.work(move |session| proposals::refuse(session, &name, &unwanted))
         .await
         .map(Json)
 }

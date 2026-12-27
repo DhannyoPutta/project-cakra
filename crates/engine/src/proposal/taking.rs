@@ -92,6 +92,11 @@ fn folder_of(home: &Path, project_folder: &Path) -> io::Result<PathBuf> {
     Ok(home.join(TAKING).join(binding::place(project_folder)?))
 }
 
+/// The notes about a project.
+pub(super) fn notes(home: &Path, project_folder: &Path) -> io::Result<Vec<PathBuf>> {
+    places(&folder_of(home, project_folder)?)
+}
+
 /// The place of every note.
 fn places(folder: &Path) -> io::Result<Vec<PathBuf>> {
     let Some(found) = if_exists(fs::read_dir(folder))? else {

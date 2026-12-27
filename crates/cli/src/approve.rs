@@ -225,8 +225,8 @@ pub fn of_changes(changes: &[Change], why: &str, folder: &Path) -> String {
     text
 }
 
-const NOW_STARTS: &str = "It can be started as a program now.";
-const NO_LONGER_STARTS: &str = "It can no longer be started as a program.";
-const ONLY_ENDS: &str = "Only the line ends of this file are different.";
-const NO_LINE: &str =
+pub const NOW_STARTS: &str = "It can be started as a program now.";
+pub const NO_LONGER_STARTS: &str = "It can no longer be started as a program.";
+pub const ONLY_ENDS: &str = "Only the line ends of this file are different.";
+pub const NO_LINE: &str =
     "Something in this file is different that no line shows, such as the end of its last line.";

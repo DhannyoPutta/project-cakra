@@ -209,6 +209,21 @@ pub(crate) fn looks(project: &Project) -> BTreeMap<String, String> {
     looks.collect()
 }
 
+/// The files that change when an agent proposes something, or when a proposal is taken or
+/// refused.
+pub fn signs(home: &Path, project_folder: &Path) -> io::Result<Vec<PathBuf>> {
+    let folders = if_exists(fs::read_dir(folder_of(home, project_folder)?))?;
+    let folders = folders.into_iter().flatten().flatten();
+    // One that is not ready yet has a name with a dot.
+    let is_ready = |entry: &fs::DirEntry| !entry.file_name().to_string_lossy().starts_with('.');
+    let abouts = folders
+        .filter(is_ready)
+        .map(|entry| entry.path().join(ABOUT));
+    let mut signs: Vec<PathBuf> = abouts.collect();
+    signs.extend(taking::notes(home, project_folder)?);
+    Ok(signs)
+}
+
 /// Whether there is a proposal of a branch with this name.
 pub(crate) fn is_there(home: &Path, project_folder: &Path, name: &str) -> io::Result<bool> {
     let folder = folder_of(home, project_folder)?.join(name);
@@ -425,6 +440,20 @@ impl Proposal {
         self.copy.path().join(FILES)
     }
 
+    /// Where its files stay until it is taken or refused. The agent can put another proposal
+    /// there.
+    pub fn place(&self) -> PathBuf {
+        self.folder.join(FILES)
+    }
+
+    /// Says which proposal this is: another one of the same agent has another id, also under
+    /// the same name. Taking a part of it changes nothing here.
+    pub fn id(&self) -> String {
+        let about = &self.about;
+        let all = serde_json::to_vec(&(&self.name, about.made, &about.why, &about.there));
+        blake3::hash(&all.unwrap_or_default()).to_string()
+    }
+
     pub fn results(&self) -> &Results {
         &self.about.results
     }
@@ -551,6 +580,15 @@ impl Against<'_> {
     pub fn results(&self) -> Results {
         let results = &self.about.results;
         results.of_open(self.own, self.there, &self.steps())
+    }
+
+    /// The files that this step brings, each with the name that `Merged::changes` gives it.
+    /// Two steps can bring the same one.
+    pub fn files_of(&self, step: &str) -> BTreeSet<String> {
+        let step = BTreeSet::from([step.to_owned()]);
+        let files = self.about.there.files_to_take(&self.base, &step);
+        let files = files.into_iter();
+        files.map(|file| name_of_file(&visible(file))).collect()
     }
 
     /// Whether the project would have this step.
@@ -724,6 +762,17 @@ pub struct Merged {
 }
 
 impl Merged {
+    /// Says what taking this would write: it is another id as soon as one file of the
+    /// proposal or of the project is different.
+    pub fn id(&self) -> String {
+        writing::id(&self.edits)
+    }
+
+    /// The steps that are taken.
+    pub fn taken(&self) -> &BTreeSet<String> {
+        &self.taken
+    }
+
     /// Every file that would change, for people.
     pub fn changes(&self) -> Vec<Change> {
         // Only of whole lines: SQL and Python also end a comment at a single `\r` in the

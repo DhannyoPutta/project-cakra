@@ -18,6 +18,7 @@ use cakrawala_engine::store::Store;
 use cakrawala_engine::views;
 
 use super::places;
+use super::proposals;
 use super::session::Session;
 use crate::ask;
 
@@ -50,6 +51,8 @@ struct Look {
     files: Signs,
     /// Of the cards, and the views.
     places: Signs,
+    /// What agents propose. All of it is in the user's own folder.
+    proposals: Signs,
     records: Signs,
 }
 
@@ -63,6 +66,7 @@ impl Look {
         Self {
             files: files(session),
             places,
+            proposals: proposals(session),
             records: records(session),
         }
     }
@@ -98,22 +102,33 @@ impl Follower {
         // time.
         let has_new_files = has_changed(&looked.files, &before.files, &now.files);
         let has_new_places = has_changed(&looked.places, &before.places, &now.places);
+        let has_new_proposals = has_changed(&looked.proposals, &before.proposals, &now.proposals);
         // Our own runs change them all the time, and look by themselves.
         let has_new_records =
             !was_running && has_changed(&looked.records, &before.records, &now.records);
         let looks = has_new_files || has_new_records;
         if looks {
             looked = now.clone();
-        } else if has_new_places {
-            looked.places.clone_from(&now.places);
+        } else {
+            if has_new_places {
+                looked.places.clone_from(&now.places);
+            }
+            if has_new_proposals {
+                looked.proposals.clone_from(&now.proposals);
+            }
         }
         let is_still = looked.files == now.files;
         // Before the look, so that one that ends in a mistake is not tried again and again.
         self.known = Some((looked, now.clone()));
         if looks {
             session.look_at_change(&now.files, &now.records);
-        } else if has_new_places {
-            session.read_places();
+        } else {
+            if has_new_places {
+                session.read_places();
+            }
+            if has_new_proposals {
+                session.read_proposals();
+            }
         }
         if is_still {
             session.run_light(&now.files);
@@ -179,6 +194,18 @@ pub fn records(session: &Session) -> Signs {
         }
     }
     signs
+}
+
+/// Nobody hears of them before the yes.
+fn proposals(session: &Session) -> Signs {
+    let signs = session
+        .is_trusted()
+        .then(|| proposals::signs(&session.folder));
+    let signs = signs.into_iter().flatten().map(|path| {
+        let found = fs::symlink_metadata(&path).ok();
+        (path, sign(found.as_ref()))
+    });
+    signs.collect()
 }
 
 fn sign(found: Option<&fs::Metadata>) -> Sign {

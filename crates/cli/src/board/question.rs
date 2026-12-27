@@ -19,6 +19,24 @@ pub fn shape(project: &Project, question: &Question) -> Value {
     })
 }
 
+/// What a project would do newly, as the rows of a question, and what is true of all of it.
+pub fn rights(wants: &[Want], has_sandbox: bool) -> Value {
+    let rows = wants.iter().map(|want| row(want, has_sandbox));
+    let mut rest: Vec<Vec<Piece>> = Vec::new();
+    rest.extend(
+        ask::users(wants)
+            .into_iter()
+            .map(|user| ask::can_read(user).into()),
+    );
+    if !has_sandbox && wants.iter().any(|want| want.kind == Way::Program) {
+        rest.push(ask::without_sandbox().into());
+    }
+    json!({
+        "rows": rows.collect::<Vec<_>>(),
+        "rest": rest.iter().map(|line| pieces(line)).collect::<Vec<_>>(),
+    })
+}
+
 /// One thing that the project wants to do.
 fn row(want: &Want, has_sandbox: bool) -> Value {
     let line = line_of_program(want);
