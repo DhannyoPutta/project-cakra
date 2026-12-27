@@ -401,12 +401,17 @@ class Shown:
         if (drawn := self.drawn(value)) is not None:
             return drawn
         if (table := as_table(value)) is not None:
+            if type(table).__name__ == "LazyFrame":
+                # The query runs only now, and its mistakes are those of the user.
+                table = table.collect()
+            file = self.folder / "table.parquet"
             try:
-                write_table("it", table, str(self.folder / "table.parquet"))
+                write_table("it", table, str(file))
                 return "table"
             except Exception:
                 # Such as one with lists of many kinds. It can still be printed.
-                pass
+                file.unlink(missing_ok=True)
+                value = table
         one = plain(value)
         text = value if isinstance(value, str) else repr(value)
         (self.folder / "text.txt").write_text(text[:LONGEST], encoding="utf-8", errors="replace")

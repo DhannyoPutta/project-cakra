@@ -4,7 +4,7 @@
 use std::io;
 
 use super::Language;
-use crate::store::{Store, remove};
+use crate::store::{Store, if_exists, refuse_link, remove};
 
 const FOLDER: &str = "scratch";
 
@@ -26,6 +26,9 @@ fn name(id: u32, language: Language) -> String {
 /// All that are there. A project can come with anything in this folder, so what is no small
 /// file with such a name does not count.
 pub fn all(store: &Store) -> Vec<Kept> {
+    if refuse_link(store.root()).is_err() {
+        return Vec::new();
+    }
     let files = store.everything(FOLDER).unwrap_or_default();
     let names = files.iter().filter_map(|file| file.file_name()?.to_str());
     let kept = names.filter_map(|name| {
@@ -66,9 +69,11 @@ pub fn forget(store: &Store, id: u32) -> io::Result<()> {
 
 fn forget_one(store: &Store, id: u32, language: Language) -> io::Result<()> {
     let folder = store.root().join(FOLDER);
-    // It could lead anywhere.
-    if crate::store::if_exists(crate::store::refuse_link(&folder))?.is_none() {
-        return Ok(());
+    // They could lead anywhere.
+    for folder in [store.root(), &folder] {
+        if if_exists(refuse_link(folder))?.is_none() {
+            return Ok(());
+        }
     }
     remove(&folder.join(name(id, language)))
 }
@@ -139,5 +144,14 @@ mod tests {
         assert!(forget(&store, 1).is_err());
         assert!(keep(&store, &one(1, Language::Sql, "")).is_err());
         assert!(outside.path().join("1.sql").exists());
+        // The folder around it can be one too.
+        std::fs::remove_dir_all(store.root()).expect("gone");
+        std::fs::create_dir(outside.path().join(FOLDER)).expect("a folder");
+        let own = outside.path().join(FOLDER).join("1.sql");
+        std::fs::write(&own, "a secret").expect("write");
+        std::os::unix::fs::symlink(outside.path(), store.root()).expect("link");
+        assert_eq!(all(&store), []);
+        assert!(forget(&store, 1).is_err());
+        assert!(own.exists());
     }
 }

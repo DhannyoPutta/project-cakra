@@ -150,7 +150,8 @@ fn take_apart(text: &str, parsed: &Parsed<ModModule>, results: &Results) -> Resu
         }
     }
     let last = parsed.suite().last().and_then(|last| match last {
-        Stmt::Expr(last) => Some((place(&*last.value), &*last.value)),
+        // Of the whole line, with the brackets that can stand around the value.
+        Stmt::Expr(last) => Some((place(last), &*last.value)),
         _ => None,
     });
     let inside = inside_texts(parsed);
@@ -694,6 +695,26 @@ mod tests {
         assert_eq!(
             numbers[..6],
             [Some(1), None, Some(1), Some(2), Some(3), Some(4)]
+        );
+    }
+
+    /// Long chains stand in brackets.
+    #[test]
+    fn a_last_value_in_brackets_is_returned_with_them() {
+        for (text, wanted) in [
+            ("(daily)", "    return (daily)\n"),
+            (
+                "(\n    daily\n    .head(3)\n)",
+                "    return (\n        daily\n        .head(3)\n    )\n",
+            ),
+        ] {
+            let code = lines(text).to_run(false).text;
+            assert_eq!(code, format!("def run(daily):\n{wanted}"));
+        }
+        let code = lines("(\n    f(daily)\n)").to_keep(false, Ends::Figure("picture"));
+        assert_eq!(
+            code,
+            "def run(daily, picture):\n    (\n        f(daily)\n    ).savefig(picture)\n"
         );
     }
 

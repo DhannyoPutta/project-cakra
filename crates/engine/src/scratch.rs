@@ -17,11 +17,11 @@ use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, Value};
 use crate::approval::visible;
 use crate::command::{OUTPUT, Type};
 use crate::edit;
+use crate::files;
 use crate::limits::Over;
 use crate::problem::Problem;
 use crate::program;
 use crate::project::{self, Kind, Outputs as Results, Project, Unsaved};
-use crate::python::PROJECT_FILE;
 use crate::recipe::Recipes;
 use crate::run::{Context, Failure, Run, Source, Used, Why};
 use crate::similar::{did_you_mean, similar};
@@ -37,7 +37,9 @@ const NAME: &str = "scratchpad";
 const SHOWN: &str = "shown";
 
 /// So much is kept of a text that the lines gave or printed, in bytes.
-const LONGEST_TEXT: u64 = 256 * 1024;
+const LONGEST_TEXT: u64 = 32 * 1024;
+/// The same for what the runner says about them.
+const LONGEST_NOTE: u64 = 256 * 1024;
 const MOST_PICTURES: usize = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -188,8 +190,9 @@ pub struct Attempt {
 pub fn load(folder: &Path, language: Language, text: &str) -> Result<Attempt, Mistake> {
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let broken = |_| Mistake::new(None, "The project has mistakes. Correct those first.");
-    let results = project::load(folder).map_err(broken)?.outputs;
-    let step = free_name(&results);
+    let project = project::load(folder).map_err(broken)?;
+    let step = free_name(&project);
+    let results = project.outputs;
     let path = format!("{step}.{}", language.ending());
     let mut table = Table::new();
     table.insert("code", (&path[..]).into());
@@ -205,7 +208,9 @@ pub fn load(folder: &Path, language: Language, text: &str) -> Result<Attempt, Mi
         }
         Language::Python => {
             let lines = python::read(&text, &results)?;
-            let packages = Packages::of(folder, &lines);
+            let listed = project::listed_packages(folder);
+            let listed = listed.map_err(|why| Mistake::new(None, why))?;
+            let packages = Packages::of(&listed, &lines);
             wants_pandas = packages.wants_pandas;
             let run = lines.to_run(wants_pandas);
             table.insert("gives", InlineTable::from_iter([(SHOWN, "folder")]).into());
@@ -304,10 +309,18 @@ pub fn make_step(
     .map_err(mistake)
 }
 
-fn free_name(results: &Results) -> String {
+/// One that is neither a step nor the code of one.
+fn free_name(project: &Project) -> String {
+    let files: Vec<String> = project.nodes.iter().flat_map(project::named_by).collect();
+    let is_code = |name: &str| {
+        let mut own = [Language::Sql, Language::Python]
+            .into_iter()
+            .map(|language| format!("{name}.{}", language.ending()));
+        own.any(|own| files.iter().any(|file| files::is_same(file, &own)))
+    };
     let more = (2..).map(|number| format!("{NAME}_{number}"));
     let mut names = [NAME.to_owned()].into_iter().chain(more);
-    let free = names.find(|name| !results.contains_key(name));
+    let free = names.find(|name| !project.outputs.contains_key(name) && !is_code(name));
     free.unwrap_or_default()
 }
 
@@ -349,9 +362,8 @@ struct Packages {
 impl Packages {
     /// The group that has the most of what the lines import. Mostly that is none, because the
     /// packages for all steps are always there.
-    fn of(folder: &Path, lines: &python::Lines) -> Self {
-        let file = fs::read_to_string(folder.join(PROJECT_FILE)).unwrap_or_default();
-        let file: DocumentMut = file.parse().unwrap_or_default();
+    fn of(listed: &str, lines: &python::Lines) -> Self {
+        let file: DocumentMut = listed.parse().unwrap_or_default();
         let names = |list: Option<&Item>| -> Vec<String> {
             let list = list.and_then(Item::as_array).into_iter().flatten();
             list.filter_map(Value::as_str).map(package_name).collect()
@@ -543,7 +555,7 @@ impl Attempt {
     /// What a program left, also if it failed.
     fn outcome(&self, draft: Draft, ended: Result<(), Failure>) -> Result<Outcome, NotRun> {
         let folder = draft.result(SHOWN, &Type::Folder);
-        let note: Note = own_text(&folder.join("note.json"))
+        let note: Note = own_text(&folder.join("note.json"), LONGEST_NOTE)
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default();
         let mistake = match ended {
@@ -570,7 +582,8 @@ impl Attempt {
         Ok(Outcome {
             table: table.map(|path| Source::Parquet(path.to_string_lossy().into_owned())),
             pictures: pictures.filter(is_there).collect(),
-            text: own_text(&folder.join("text.txt")).map(|text| program::without_passwords(&text)),
+            text: own_text(&folder.join("text.txt"), LONGEST_TEXT)
+                .map(|text| program::without_passwords(&text)),
             printed: match &mistake {
                 // It is said already.
                 Some(mistake) => without_end(&printed, &mistake.message),
@@ -614,12 +627,18 @@ fn is_plain_file(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|found| found.is_file())
 }
 
-fn own_text(path: &Path) -> Option<String> {
+/// Its start, and a word about the rest if there is more.
+fn own_text(path: &Path, longest: u64) -> Option<String> {
     is_plain_file(path).then_some(())?;
     let mut bytes = Vec::new();
     let file = fs::File::open(path).ok()?;
-    file.take(LONGEST_TEXT).read_to_end(&mut bytes).ok()?;
-    Some(String::from_utf8_lossy(&bytes).into_owned())
+    let has_more = file.metadata().ok()?.len() > longest;
+    file.take(longest).read_to_end(&mut bytes).ok()?;
+    let mut text = String::from_utf8_lossy(&bytes).into_owned();
+    if has_more {
+        text.push_str("\n… (the rest is not shown)");
+    }
+    Some(text)
 }
 
 /// The end of what it printed, from the start of a line on.
@@ -630,8 +649,13 @@ fn end_of(path: &Path) -> io::Result<String> {
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
     let text = String::from_utf8_lossy(&bytes).into_owned();
-    Ok(match text.split_once('\n') {
-        Some((_, rest)) if start > 0 => rest.to_owned(),
-        _ => text,
-    })
+    if start == 0 {
+        return Ok(text);
+    }
+    let rest = match text.split_once('\n') {
+        Some((_, rest)) if !rest.is_empty() => rest,
+        // One line without an end.
+        _ => &text,
+    };
+    Ok(format!("… (the start is not shown)\n{rest}"))
 }

@@ -1053,6 +1053,17 @@ fn text_of(path: &Path) -> Result<Option<String>, String> {
     }
 }
 
+/// What lists the packages, or nothing if it is not there. Also before the user agreed to
+/// anything.
+pub(crate) fn listed_packages(folder: &Path) -> Result<String, String> {
+    if is_link_outside(folder, PROJECT_FILE, &Scout::default()) {
+        return Err(format!("`{PROJECT_FILE}` {LINK_OUTSIDE}"));
+    }
+    let text = text_of(&folder.join(PROJECT_FILE));
+    let text = text.map_err(|why| format!("`{PROJECT_FILE}` cannot be read: {why}"))?;
+    Ok(text.unwrap_or_default())
+}
+
 /// Whether the packages of the Python steps are written down. A file that is missing is
 /// one problem, however many steps need it.
 fn check_packages(

@@ -165,7 +165,11 @@ pub(crate) fn add_tried(folder: &Path, tried: Tried<'_>) -> Result<(), String> {
         } = tried;
         edit.check_new(name)?;
         // What is in a file already is other code.
-        let is_new = |file: &String| matches!(is_there(&folder.join(file)), Ok(false));
+        let is_new = |file: &String| {
+            // Before anything looks at it, as in `NewCode::make`, which then says why not.
+            crate::far::is_link(folder, Path::new(file))
+                || matches!(is_there(&folder.join(file)), Ok(false))
+        };
         let file = edit.free_file(name, ending, is_new);
         let code = [("code", Value::from(&file[..]))].into_iter();
         let what: Vec<_> = code.chain(what).collect();

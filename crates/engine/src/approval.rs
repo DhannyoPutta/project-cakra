@@ -53,6 +53,8 @@ pub struct Question {
     programs: BTreeMap<String, String>,
     /// The folder.
     project: PathBuf,
+    /// Whether it is about lines that somebody tries, and not about the project.
+    is_try: bool,
 }
 
 /// One thing a project wants to do.
@@ -146,14 +148,14 @@ impl Approvals {
     /// Whether the user said yes to all that is in `question`.
     pub fn is_approved(&self, project: &Project, has_sandbox: bool) -> io::Result<bool> {
         // Whoever never said yes to the project did not say it to a web address either.
-        Ok(self.known(&project.folder)?.is_some()
+        Ok(self.known_of(project)?.is_some()
             && self.open(project, true, has_sandbox)?.wants.is_empty())
     }
 
     /// The question without what the user said yes to.
     fn open(&self, project: &Project, gets_data: bool, has_sandbox: bool) -> io::Result<Question> {
         let mut question = question(project, gets_data, has_sandbox)?;
-        let Some(known) = self.known(&project.folder)? else {
+        let Some(known) = self.known_of(project)? else {
             return Ok(question);
         };
         // Without a sandbox, each program can do everything the user can. So the user has to
@@ -202,18 +204,41 @@ impl Approvals {
     /// Remembers that the user said yes to these for a branch. It can have changed since
     /// they were shown, so nothing else counts.
     pub fn allow_in_branch(&self, branch: &Project, shown: &[Want]) -> io::Result<()> {
-        let _alone = binding::alone(&self.place(&branch.folder)?)?;
+        let place = self.place(&branch.folder)?;
+        let _alone = binding::alone(&place)?;
         let mut lines = self.known(&branch.folder)?.unwrap_or_default();
         for asked in shown.iter().flat_map(Want::asked) {
             lines.insert(line(&asked)?);
         }
-        self.remember(&branch.folder, lines)
+        self.remember(&place, &branch.folder, lines)
+    }
+
+    /// What the user said yes to that counts for this. A yes to lines that somebody tries is
+    /// none to the project, or it could come later with a step that looks the same.
+    fn known_of(&self, project: &Project) -> io::Result<Option<BTreeSet<String>>> {
+        let own = self.known(&project.folder)?;
+        if project.unsaved.is_empty() {
+            return Ok(own);
+        }
+        let tried = self.known_in(&self.place_of_tries(&project.folder)?, &project.folder)?;
+        Ok(match (own, tried) {
+            (Some(own), Some(tried)) => Some(own.into_iter().chain(tried).collect()),
+            (own, tried) => own.or(tried),
+        })
     }
 
     /// What the user said yes to, if it was to this project.
     fn known(&self, project_folder: &Path) -> io::Result<Option<BTreeSet<String>>> {
+        self.known_in(&self.place(project_folder)?, project_folder)
+    }
+
+    fn known_in(
+        &self,
+        place: &Path,
+        project_folder: &Path,
+    ) -> io::Result<Option<BTreeSet<String>>> {
         let code = binding::code(project_folder)?;
-        let Some(known) = self.read(project_folder)? else {
+        let Some(known) = if_exists(fs::read_to_string(place))? else {
             return Ok(None);
         };
         let mut lines = known.lines();
@@ -233,19 +258,24 @@ impl Approvals {
 
     /// The code of the project that was approved in this place.
     pub(crate) fn code(&self, project_folder: &Path) -> io::Result<Option<String>> {
-        let known = self.read(project_folder)?;
-        Ok(known.and_then(|known| known.lines().next().map(str::to_owned)))
+        first_line(&self.place(project_folder)?)
     }
 
-    fn read(&self, project_folder: &Path) -> io::Result<Option<String>> {
-        if_exists(fs::read_to_string(self.place(project_folder)?))
+    /// The same for lines that somebody tried there.
+    pub(crate) fn code_of_tries(&self, project_folder: &Path) -> io::Result<Option<String>> {
+        first_line(&self.place_of_tries(project_folder)?)
     }
 
     /// Remembers that the user said yes to all of this, and to nothing that it does not
     /// show. An earlier yes still counts.
     pub fn allow(&self, question: &Question) -> io::Result<Approved> {
-        let _alone = binding::alone(&self.place(&question.project)?)?;
-        let mut lines = self.known(&question.project)?.unwrap_or_default();
+        let place = match question.is_try {
+            true => self.place_of_tries(&question.project)?,
+            false => self.place(&question.project)?,
+        };
+        let _alone = binding::alone(&place)?;
+        let known = self.known_in(&place, &question.project)?;
+        let mut lines = known.unwrap_or_default();
         for want in &question.wants {
             for asked in want.asked() {
                 lines.insert(line(&asked)?);
@@ -255,14 +285,18 @@ impl Approvals {
                 lines.extend(question.programs.get(&want.node).cloned());
             }
         }
-        self.remember(&question.project, lines)?;
+        self.remember(&place, &question.project, lines)?;
         Ok(Approved::without_asking(&self.home))
     }
 
     /// Only for who holds `binding::alone`.
-    fn remember(&self, project_folder: &Path, lines: BTreeSet<String>) -> io::Result<()> {
+    fn remember(
+        &self,
+        place: &Path,
+        project_folder: &Path,
+        lines: BTreeSet<String>,
+    ) -> io::Result<()> {
         let code = binding::settle(&self.home, project_folder)?;
-        let place = self.place(project_folder)?;
         let lines: Vec<String> = [code].into_iter().chain(lines).collect();
         fs::write(place, lines.join("\n"))
     }
@@ -272,6 +306,17 @@ impl Approvals {
         let name = binding::place(project_folder)?;
         Ok(self.home.join("approved").join(name))
     }
+
+    /// The same for lines that somebody tries.
+    fn place_of_tries(&self, project_folder: &Path) -> io::Result<PathBuf> {
+        let name = binding::place(project_folder)?;
+        Ok(self.home.join("tried").join(name))
+    }
+}
+
+fn first_line(file: &Path) -> io::Result<Option<String>> {
+    let text = if_exists(fs::read_to_string(file))?;
+    Ok(text.and_then(|text| text.lines().next().map(str::to_owned)))
 }
 
 fn line(asked: &Asked) -> io::Result<String> {
@@ -311,6 +356,7 @@ fn question(project: &Project, gets_data: bool, has_sandbox: bool) -> io::Result
         has_sandbox,
         programs: BTreeMap::new(),
         project: project.folder.clone(),
+        is_try: !project.unsaved.is_empty(),
     };
     let permissions = permissions(project)?;
     // A file that the user gives counts too, but not one that could come later if there is

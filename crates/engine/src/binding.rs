@@ -63,7 +63,9 @@ pub(crate) fn settle_with(
         let is_same = |known: Option<String>| known.as_ref() == Some(&code);
         // The approval first. If it knows the code, a wallet that nobody can read
         // is no reason to stop.
-        if is_same(Approvals::new(home).code(project_folder)?)
+        let approvals = Approvals::new(home);
+        if is_same(approvals.code(project_folder)?)
+            || is_same(approvals.code_of_tries(project_folder)?)
             || is_same(Programs::new(home).code(project_folder)?)
             || is_same(in_wallet()?)
         {

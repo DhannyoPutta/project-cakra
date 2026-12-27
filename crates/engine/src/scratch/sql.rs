@@ -15,6 +15,7 @@ pub(super) fn read(text: &str, results: &Results) -> Result<(String, Wires), Mis
         let line = error.offset.map(|offset| line_at(text, offset));
         Mistake::new(line, error.message)
     })?;
+    let reserved = parser.reserved_words().unwrap_or_default();
     let mut wires = Wires::default();
     // By where they are.
     let mut changes: BTreeMap<usize, (usize, String)> = BTreeMap::new();
@@ -45,6 +46,7 @@ pub(super) fn read(text: &str, results: &Results) -> Result<(String, Wires), Mis
         // Its columns are still called by the short name.
         let new = match reads.renamed.contains(&start) {
             true => new,
+            false if reserved.contains(result) => format!("{new} AS \"{result}\""),
             false => format!("{new} AS {result}"),
         };
         changes.insert(start, (end, new));
@@ -87,6 +89,7 @@ mod tests {
         };
         BTreeMap::from([
             ("daily".to_owned(), table(&["output"])),
+            ("shop".to_owned(), table(&["order", "total"])),
             ("forecast".to_owned(), table(&["cups", "notes"])),
         ])
     }
@@ -112,6 +115,7 @@ mod tests {
                 "WITH forecast_cups AS (FROM daily) FROM forecast_cups, forecast_cups_ AS cups",
             ),
             ("SELECT 1", "SELECT 1"),
+            ("FROM shop.\"order\"", "FROM shop_order AS \"order\""),
         ] {
             let (code, _) = read(text, &results()).expect(text);
             assert_eq!(code, wanted);
