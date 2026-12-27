@@ -54,12 +54,12 @@ export function Compare({ pair: { one, other }, list, history, version }: Props)
         <button type="button" className="link" onClick={() => history.compare(null)}>All runs</button>
       </div>
       {problem && <p className="soft">{sentence(problem)}</p>}
-      {value && <Both compared={value} pair={{ one, other }} names={{ before: nameFor(one), now: nameFor(other) }} />}
+      {value && <Both version={version} compared={value} pair={{ one, other }} names={{ before: nameFor(one), now: nameFor(other) }} />}
     </div>
   );
 }
 
-function Both({ compared, pair, names }: { compared: Compared; pair: Pair; names: Names }) {
+function Both({ compared, version, pair, names }: { compared: Compared; version: string; pair: Pair; names: Names }) {
   const { files, values, results, has_mistakes } = compared;
   if (isAllSame(compared) && !has_mistakes) return <p>Nothing is different, and the results are the same.</p>;
   return (
@@ -74,7 +74,7 @@ function Both({ compared, pair, names }: { compared: Compared; pair: Pair; names
           <div className="came">
             {results.map((other) => (
               <Box key={nameOf(other)} title={<span className="code">{nameOf(other)}</span>}>
-                <Result other={other} pair={pair} names={names} />
+                <Result other={other} version={version} pair={pair} names={names} />
               </Box>
             ))}
             {values.length > 0 && <Box title="Values"><Values values={values} names={names} /></Box>}
@@ -116,18 +116,21 @@ const Lines = ({ lines }: { lines: Line[] }) => (
   </pre>
 );
 
-function Result({ other, pair, names }: { other: Other; pair: Pair; names: Names }) {
+type Shown = { other: Other; version: string; pair: Pair; names: Names };
+
+function Result({ other, version, pair, names }: Shown) {
   const { is, words, notes, shows, lines, more = 0 } = other;
-  const isPicture = shows === "picture" && (is === "other" || is === "files");
+  // Some pictures are texts too, and nobody wants to compare those by their lines.
+  const isPicture = shows === "picture" && (is === "other" || is === "files" || is === "lines");
   return (
     <>
-      {isPicture && <Pictures other={other} pair={pair} names={names} />}
+      {isPicture && <Pictures other={other} version={version} pair={pair} names={names} />}
       {is === "table" && <Rows other={other} names={names} />}
       {is === "values" && (
         <Values values={[{ step: other.step, result: other.result ?? "output", before: other.before!, now: other.now!, is_same: false }]} names={names} />
       )}
-      {lines && <Lines lines={lines} />}
-      {more > 0 && lines && <p className="soft">{more.toLocaleString("en")} more lines are different.</p>}
+      {!isPicture && lines && <Lines lines={lines} />}
+      {!isPicture && more > 0 && lines && <p className="soft">{more.toLocaleString("en")} more lines are different.</p>}
       {!isPicture && words && <p className="soft">{sentence(words)}</p>}
       {notes.map((note, i) => <p key={i} className="soft">{sentence(note)}</p>)}
     </>
@@ -195,18 +198,20 @@ const Values = ({ values, names }: { values: Value[]; names: Names }) => (
 );
 
 /** What a chart was and what it is. */
-function Pictures({ other, pair, names }: { other: Other; pair: Pair; names: Names }) {
+function Pictures({ other, version, pair, names }: Shown) {
   return (
     <div className="pictures">
-      <Picture other={other} run={pair.one} name={names.before} />
-      <Picture other={other} run={pair.other} name={names.now} />
+      <Picture other={other} version={version} run={pair.one} name={names.before} />
+      <Picture other={other} version={version} run={pair.other} name={names.now} />
     </div>
   );
 }
 
-function Picture({ other: { step, result }, run, name }: { other: Other; run: number | null; name: string }) {
+type Drawn = { other: Other; version: string; run: number | null; name: string };
+
+function Picture({ other: { step, result }, version, run, name }: Drawn) {
   const server = useServer();
-  const { address, problem } = useFile(JSON.stringify([step, result, run]), (signal) =>
+  const { address, problem } = useFile(JSON.stringify([step, result, run, version]), (signal) =>
     (run === null ? server : server.asOf(run)).fetchFile(step, result, signal),
   );
   return (

@@ -275,7 +275,13 @@ save = true
 [nodes.total]
 code = "total.sql"
 inputs = ["daily"]
+
+[nodes.drawn]
+run = ["bash", "drawn.sh", "{total}"]
+inputs = ["total"]
+gives = "svg"
 `,
+  "drawn.sh": `echo "<svg xmlns='http://www.w3.org/2000/svg'><text y='20'>$(cksum < "$1")</text></svg>"\n`,
   "sales.csv": "day,cups\n1,3\n2,4\n3,5\n",
   "daily.sql": `SELECT day, cups, '${HOSTILE}' AS note FROM sales ORDER BY day\n`,
   "total.sql": "SELECT sum(cups)::INTEGER AS cups FROM daily\n",
@@ -418,7 +424,8 @@ export async function allowAndRun(address: string): Promise<void> {
   await untilState(address, ({ question }) => question !== null);
   await ask("/api/at/1/allow", { id: (await ask("/api/at/1/state")).question.id });
   await ask("/api/at/1/run", {});
-  await untilState(address, ({ run, steps }) => run === null && steps.every(({ standing }: any) => standing.ran_at));
+  await untilState(address, ({ run, steps }) =>
+    run === null && steps.every(({ standing }: any) => standing.ran_at || standing.is === "data"));
 }
 
 /** Runs everything, and waits until it is over. */

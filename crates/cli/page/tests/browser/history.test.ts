@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { browsers, nap, type Browser } from "./browser.ts";
 import { click, still, tab, text, until } from "./hands.ts";
-import { codeOf, HOSTILE, putBack, runAll, serveProject, writeCode, type Served } from "./project.ts";
+import { allowAndRun, codeOf, HOSTILE, putBack, runAll, serveProject, writeCode, type Served } from "./project.ts";
 
 const LINE = ".past-line";
 const TOTAL = `[data-card="total"]`;
@@ -18,14 +18,14 @@ for (const { name, start } of browsers) {
   before(async () => {
     served = await serveProject("PAST");
     await putBack(served.address);
-    await runAll(served.address);
+    await allowAndRun(served.address);
     await writeCode(served.address, "daily", OTHER);
     await runAll(served.address);
     browser = await start();
   });
   after(async () => {
-    await browser.close();
-    served.close();
+    await browser?.close();
+    served?.close();
   });
 
   const open = async () => {
@@ -168,5 +168,21 @@ for (const { name, start } of browsers) {
     await press(".ask", "Bring it back");
     await until(browser, `!document.querySelector("${LINE}")`);
     assert.equal(await codeOf(served.address, "daily"), mine);
+  });
+
+  test(`${name}: a picture next to an older one is the one of now`, async () => {
+    await writeCode(served.address, "daily", OTHER);
+    await runAll(served.address);
+    await open();
+    // The first one of all, because it has a picture.
+    await look(await browser.js<number>(`document.querySelectorAll(".one-run").length`));
+    await press(LINE, "Compare with now");
+    const now = `document.querySelector(".came figure:last-child img")?.src`;
+    await until(browser, now);
+    const before = await browser.js<string>(now);
+    await writeCode(served.address, "daily", OTHER.replace("* 10", "* 30"));
+    await runAll(served.address);
+    await has(".came", "360");
+    await until(browser, `${now} && ${now} !== ${JSON.stringify(before)}`);
   });
 }
