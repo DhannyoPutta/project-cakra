@@ -243,8 +243,10 @@ for (const { name, start } of browsers) {
       await browser.key("x");
       await until(browser, note);
       await browser.js("(globalThis.fetch = real, 1)");
-      await enter(browser, "clear");
+      await enter(browser, `echo "ba$(echo ck)"`);
       await until(browser, `!${note}`);
+      // What is typed before the shell asks again stands beside what comes next.
+      await until(browser, `((all) => all.includes("back") && all.at(-1) !== "back")(${lines}.filter((line) => line !== ""))`);
 
       const turn = (state: string) => browser.js(
         `(Object.defineProperty(document, "visibilityState", { value: "${state}", configurable: true }), document.dispatchEvent(new Event("visibilitychange")), 1)`,
