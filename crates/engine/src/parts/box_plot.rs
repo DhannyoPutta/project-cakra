@@ -46,7 +46,8 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
     if rows.is_empty() {
         return Ok(Figure::nothing(NOTHING));
     }
-    // The lines end at the last number within one and a half times the box, as everywhere.
+    // The lines end at the last number within one and a half times the box, as everywhere, but
+    // not inside of it.
     let near = format!(
         "WITH rows AS (SELECT p, n FROM ({}) WHERE n IS NOT NULL), boxes AS (
              SELECT p, count(*) AS c, quantile_cont(n, 0.25) AS a, quantile_cont(n, 0.5) AS m,
@@ -62,8 +63,8 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
     let mut boxes = reading.all(
         &format!(
             "{near} SELECT p, any_value(c), any_value(a), any_value(m), any_value(b),
-                    coalesce(min(n) FILTER (is_near), any_value(a)),
-                    coalesce(max(n) FILTER (is_near), any_value(b)),
+                    least(min(n) FILTER (is_near), any_value(a)),
+                    greatest(max(n) FILTER (is_near), any_value(b)),
                     count(*) FILTER (NOT is_near)
              FROM near GROUP BY p ORDER BY p"
         ),
@@ -198,5 +199,19 @@ mod tests {
         let many = "SELECT i AS g, 1 AS n FROM range(31) AS r(i)";
         let why = figure(many, "box_plot, of = \"n\", by = \"g\"").expect_err("too many");
         assert!(why.contains("there is room for 30"), "{why}");
+    }
+
+    /// With few rows, the quarter lies between two numbers, and the next one may be far away.
+    #[test]
+    fn a_line_never_ends_inside_the_box() {
+        for (sql, high) in [
+            ("FROM (VALUES (0), (0), (0), (1), (100)) AS t(n)", 1.0),
+            ("FROM (VALUES (1), (1), (1), (10)) AS t(n)", 3.25),
+        ] {
+            let got = figure(sql, "box_plot, of = \"n\"").expect("a box");
+            let one = &boxes(&got)[0];
+            assert!(one.low <= one.from && one.to <= one.high, "{one:?}");
+            assert_eq!(one.high, high, "{sql}");
+        }
     }
 }
