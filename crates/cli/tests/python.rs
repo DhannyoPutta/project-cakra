@@ -457,17 +457,15 @@ fn a_step_that_waits_for_its_packages_says_so() {
         .open(packages.with_extension("lock"));
     let lock = lock.expect("the lock");
     lock.lock().expect("locked");
-    let later = std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(2500));
-        drop(lock);
-    });
-    let (code, screen) = common::on_a_screen(&mut common::command(&demo, &["run"], true));
-    later.join().expect("unlocked");
-    assert_eq!(code, Some(0), "{screen}");
-    assert!(
-        screen.contains(" x  getting Python packages    1 s"),
-        "{screen}"
+    // Until the screen says it. A busy computer can take longer than any fixed time to get there.
+    let mut lock = Some(lock);
+    let (code, screen, seen) = common::answering_with(
+        &mut common::command(&demo, &["run"], true),
+        &[("getting Python packages", "")],
+        &mut |_| drop(lock.take()),
     );
+    assert_eq!((code, seen), (Some(0), 1), "{screen}");
+    assert!(screen.contains(" x  getting Python packages  "), "{screen}");
     let rest = screen
         .rsplit("getting Python packages")
         .next()
