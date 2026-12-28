@@ -50,16 +50,12 @@ pub(super) const PART: Part = Part {
 
 /// More classes are too small to read on a card.
 const MOST_CLASSES: u64 = 20;
-/// The longest name of a class, in characters. Nobody reads more, but two may only differ later.
-const LONGEST: usize = 1000;
-
 fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
     let (truth, predicted) = (reading.column("truth")?, reading.column("predicted")?);
-    let as_words = |column: &str| format!("left(CAST({column} AS VARCHAR), {LONGEST})");
     let both = format!(
         "SELECT {} AS t, {} AS p FROM {}",
-        as_words(&truth.sql()),
-        as_words(&predicted.sql()),
+        truth.words(),
+        predicted.words(),
         reading.from()
     );
     let (rows, empty, classes) = reading.one(
@@ -240,6 +236,17 @@ mod tests {
             panic!("no words")
         };
         assert_eq!(words[9..], ["9", "10"]);
+    }
+
+    /// A model often gives 1.0 where the table says 1.
+    #[test]
+    fn the_same_number_is_the_same_class() {
+        let sql = "SELECT i % 2 AS t, (i % 2)::DOUBLE AS p FROM range(4) AS r(i)";
+        let got =
+            figure(sql, "confusion_matrix, truth = \"t\", predicted = \"p\"").expect("a matrix");
+        let names: Vec<&str> = cells(&got).iter().map(|cell| &cell.name[..]).collect();
+        assert_eq!(names[0], "0, and predicted so");
+        assert_eq!(names.len(), 4);
     }
 
     #[test]

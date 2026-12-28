@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::table::{MOST_ROWS, is_number, tables, too_large};
+use super::table::{MOST_ROWS, tables, too_large};
 use crate::approval::visible;
 use crate::run::{Failure, Source};
 use crate::views::Way;
@@ -16,8 +16,6 @@ const PARTS: u64 = MOST / 4;
 /// More bars than this are thinner than a line.
 const MOST_BARS: u64 = 400;
 const MOST_WORDS: u64 = 100;
-/// The longest word, in characters.
-const LONGEST_WORD: usize = 100;
 
 /// What to read.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -67,33 +65,13 @@ pub(super) fn draw(wanted: &Drawing) -> Result<Drawn, Failure> {
     let table = &tables[0];
     let from = &table.from;
     let across = table.column(&wanted.across)?;
-    // DuckDB cannot make milliseconds of these.
-    let has_nanoseconds = across.kind == "TIMESTAMP_NS";
-    let kind = kind_of(&across.kind);
+    let kind = across.across();
     let mut numbers = Vec::new();
     for column in &wanted.columns {
         numbers.push(table.numbers(column)?);
     }
-    let column = across.sql();
+    let (at, is_there) = across.place();
     let across = &across.name[..];
-    let (at, is_there) = match kind {
-        Across::Day | Across::Time => (
-            // Without a time zone, a day is the same day everywhere.
-            match has_nanoseconds {
-                true => format!("CAST(epoch_ms(CAST({column} AS TIMESTAMP)) AS DOUBLE)"),
-                false => format!("CAST(epoch_ms({column}) AS DOUBLE)"),
-            },
-            format!("{column} IS NOT NULL AND isfinite({column})"),
-        ),
-        Across::Number => (
-            format!("CAST({column} AS DOUBLE)"),
-            format!("isfinite(CAST({column} AS DOUBLE))"),
-        ),
-        Across::Word => (
-            format!("left(CAST({column} AS VARCHAR), {LONGEST_WORD})"),
-            format!("{column} IS NOT NULL"),
-        ),
-    };
     let numbers: Vec<String> = numbers
         .iter()
         .enumerate()
@@ -190,15 +168,6 @@ fn in_parts(rows: &str, low: f64, high: f64) -> String {
         false => "0".to_owned(),
     };
     format!("WITH parts AS (SELECT *, {part} AS part FROM ({rows}))")
-}
-
-fn kind_of(kind: &str) -> Across {
-    match kind {
-        "DATE" => Across::Day,
-        kind if kind.starts_with("TIMESTAMP") => Across::Time,
-        kind if is_number(kind) => Across::Number,
-        _ => Across::Word,
-    }
 }
 
 fn too_many(wanted: &Drawing, across: &str, rows: u64, what: &str) -> Failure {

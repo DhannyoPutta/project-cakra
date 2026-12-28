@@ -2,6 +2,7 @@
 
 use duckdb::Connection;
 
+use super::draw::Across;
 use super::worker::{Sources, check_saved, columns, open};
 use crate::approval::visible;
 use crate::run::{Failure, Source};
@@ -11,6 +12,10 @@ use crate::similar::{did_you_mean, similar};
 pub(crate) const MOST_ROWS: u64 = 50_000_000;
 /// The same for text files, in bytes, because these are slower to read.
 const LONGEST_FILE: u64 = 256 * 1024 * 1024;
+/// The longest word below a chart, in characters.
+const LONGEST_WORD: usize = 100;
+/// The longest name of a group. Nobody reads more, but two may only differ later.
+const LONGEST_NAME: usize = 1000;
 
 /// A table that can be read.
 #[derive(Debug, Clone, PartialEq)]
@@ -119,6 +124,55 @@ impl Table {
 impl Column {
     pub fn sql(&self) -> String {
         super::worker::name(&self.name)
+    }
+
+    /// Its values as names. The same number is the same name, also if one table says 1 and
+    /// another one 1.0.
+    pub fn words(&self) -> String {
+        let column = self.sql();
+        let words = format!("left(CAST({column} AS VARCHAR), {LONGEST_NAME})");
+        if !matches!(self.kind.as_str(), "FLOAT" | "DOUBLE") && !self.kind.starts_with("DECIMAL(") {
+            return words;
+        }
+        format!(
+            "CASE WHEN abs({column}) < 1e15 AND {column} = floor({column}) \
+             THEN CAST(CAST({column} AS BIGINT) AS VARCHAR) ELSE {words} END"
+        )
+    }
+
+    /// What it is from left to right.
+    pub fn across(&self) -> Across {
+        match &self.kind[..] {
+            "DATE" => Across::Day,
+            kind if kind.starts_with("TIMESTAMP") => Across::Time,
+            kind if is_number(kind) => Across::Number,
+            _ => Across::Word,
+        }
+    }
+
+    /// Where a value stands from left to right, as a number or a word, and whether it stands
+    /// anywhere at all.
+    pub fn place(&self) -> (String, String) {
+        let column = self.sql();
+        match self.across() {
+            Across::Day | Across::Time => (
+                // Without a time zone, a day is the same day everywhere. DuckDB cannot make
+                // milliseconds of nanoseconds.
+                match self.kind == "TIMESTAMP_NS" {
+                    true => format!("CAST(epoch_ms(CAST({column} AS TIMESTAMP)) AS DOUBLE)"),
+                    false => format!("CAST(epoch_ms({column}) AS DOUBLE)"),
+                },
+                format!("{column} IS NOT NULL AND isfinite({column})"),
+            ),
+            Across::Number => (
+                format!("CAST({column} AS DOUBLE)"),
+                format!("isfinite(CAST({column} AS DOUBLE))"),
+            ),
+            Across::Word => (
+                format!("left(CAST({column} AS VARCHAR), {LONGEST_WORD})"),
+                format!("{column} IS NOT NULL"),
+            ),
+        }
     }
 }
 
