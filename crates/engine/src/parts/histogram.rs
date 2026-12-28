@@ -1,0 +1,428 @@
+//! How often which numbers come.
+
+use super::figure::{Axis, Bar, Body, Chart, Colour, Figure, Mark, Rule, Said, Series};
+use super::reading::{Reading, counted, plain};
+use super::{Group, Part, Setting, Takes};
+use crate::run::Failure;
+
+pub(super) const PART: Part = Part {
+    name: "histogram",
+    title: "Histogram",
+    group: Group::Spread,
+    about: "How often which numbers come in one column, with one bar for each range. Take it to \
+            see where most values are, and whether there are two peaks or a long tail.",
+    settings: &[
+        Setting {
+            name: "from",
+            about: "the result with the rows",
+            takes: Takes::Table,
+            is_needed: true,
+        },
+        Setting {
+            name: "of",
+            about: "the column with the numbers",
+            takes: Takes::Numbers,
+            is_needed: true,
+        },
+        Setting {
+            name: "bins",
+            about: "how many bars. They are equally wide and go from the smallest number to the \
+                    largest. Without it, the bars have round ends, and a long tail is only counted",
+            takes: Takes::Whole { from: 1, to: 200 },
+            is_needed: false,
+        },
+    ],
+    example: r#"show = { part = "histogram", from = "visits", of = "minutes" }"#,
+    count,
+};
+
+/// Fewer bars than this say little, and more are hard to tell apart.
+const FEWEST: f64 = 5.0;
+const MOST: f64 = 30.0;
+
+/// What the numbers are like, before anything is counted.
+struct Ends {
+    rows: u64,
+    least: f64,
+    most: f64,
+    median: f64,
+    /// From the smallest number of the middle half to its largest.
+    middle: f64,
+    /// Nearly all are between these two.
+    low: f64,
+    high: f64,
+    is_whole: bool,
+}
+
+/// Where the bars begin and end. Always one more than there are bars.
+struct Bins {
+    edges: Vec<f64>,
+}
+
+fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
+    let numbers = reading.numbers("of")?;
+    let rows = format!("SELECT {numbers} AS n FROM {}", reading.from());
+    let rows = format!("SELECT n FROM ({rows}) WHERE n IS NOT NULL");
+    let all = reading.one(&format!("SELECT count(*) FROM ({rows})"), |row| row.get(0))?;
+    if all == 0 {
+        return Ok(Figure::nothing(
+            "There is nothing to draw yet, because no row has a number.",
+        ));
+    }
+    reading.refuse_large(all)?;
+    let ends = reading.one(
+        &format!(
+            "SELECT count(*), min(n), max(n),
+                    quantile_cont(n, [0.005, 0.25, 0.5, 0.75, 0.995])::DOUBLE[5]::VARCHAR,
+                    bool_and(n = floor(n))
+             FROM ({rows})"
+        ),
+        |row| {
+            let quantiles: String = row.get(3)?;
+            let quantiles = quantiles.trim_matches(['[', ']']).split(", ");
+            let q: Vec<f64> = quantiles.filter_map(|one| one.parse().ok()).collect();
+            let at = |i: usize| q.get(i).copied().unwrap_or_default();
+            Ok(Ends {
+                rows: row.get(0)?,
+                least: row.get(1)?,
+                most: row.get(2)?,
+                median: at(2),
+                middle: at(3) - at(1),
+                low: at(0),
+                high: at(4),
+                is_whole: row.get(4)?,
+            })
+        },
+    )?;
+    let bins = match reading.whole("bins") {
+        Some(count) => Bins::even(&ends, count),
+        None => Bins::round(&ends),
+    };
+    let counts = bins.count(reading, &rows)?;
+    let (first, last) = (bins.edges[0], bins.edges[bins.edges.len() - 1]);
+    let (below, above) = reading.one(
+        &format!(
+            "SELECT count(*) FILTER (n < {first:?}), count(*) FILTER (n > {last:?}) FROM ({rows})"
+        ),
+        |row| Ok((row.get::<_, u64>(0)?, row.get::<_, u64>(1)?)),
+    )?;
+
+    let column = &reading.column("of")?.name;
+    let mut about = vec![column.clone(), counted(ends.rows, "row", "rows")];
+    // Nobody may take a part for all of it.
+    if below > 0 {
+        about.push(format!(
+            "{} below {} not shown",
+            counted(below, "row", "rows"),
+            plain(first)
+        ));
+    }
+    if above > 0 {
+        about.push(format!(
+            "{} above {} not shown",
+            counted(above, "row", "rows"),
+            plain(last)
+        ));
+    }
+    let bars = counts
+        .iter()
+        .zip(bins.edges.windows(2))
+        .map(|(&count, edges)| Bar {
+            from: edges[0],
+            to: edges[1],
+            value: count as f64,
+            said: vec![Said::share("Rows", count, ends.rows, "of all")],
+        });
+    let median = Rule {
+        is_upright: true,
+        at: ends.median,
+        name: "half is below".to_owned(),
+    };
+    Ok(Figure {
+        about: about.join(", "),
+        body: Body::Chart(Chart {
+            across: Axis::Number {
+                from: Some(first),
+                to: Some(last),
+            },
+            up: Axis::Number {
+                from: Some(0.0),
+                to: None,
+            },
+            series: vec![Series {
+                name: column.clone(),
+                colour: Colour::Main,
+            }],
+            marks: vec![
+                Mark::Bars {
+                    series: 0,
+                    bars: bars.collect(),
+                },
+                Mark::Rule(median),
+            ],
+        }),
+        now: vec![
+            Said::number("Median", ends.median),
+            Said::number("Smallest", ends.least),
+            Said::number("Largest", ends.most),
+        ],
+    })
+}
+
+impl Bins {
+    /// All equally wide, from the smallest number to the largest, as in NumPy.
+    fn even(ends: &Ends, count: u64) -> Self {
+        // If all numbers are the same, there still is a bar around them.
+        let (from, to) = match ends.least == ends.most {
+            true => (ends.least - 0.5, ends.most + 0.5),
+            false => (ends.least, ends.most),
+        };
+        // Halves, because the whole way can be more than a number can be.
+        let step = (to / 2.0 - from / 2.0) / count as f64;
+        let edge = |i: u64| match i == count {
+            true => to,
+            false => (from / 2.0 + step * i as f64) * 2.0,
+        };
+        Self {
+            edges: (0..=count).map(edge).collect(),
+        }
+    }
+
+    /// With round ends. A tail of a few rows far away is left out, because it would press all of
+    /// the others into one bar.
+    fn round(ends: &Ends) -> Self {
+        if ends.least == ends.most || !(ends.most - ends.least).is_finite() {
+            let bars = if ends.least == ends.most { 1.0 } else { MOST };
+            return Self::even(ends, bars as u64);
+        }
+        let nearly = ends.high - ends.low;
+        let is_far = |end: f64, near: f64| nearly > 0.0 && (end - near).abs() > nearly / 2.0;
+        let low = if is_far(ends.least, ends.low) {
+            ends.low
+        } else {
+            ends.least
+        };
+        let high = if is_far(ends.most, ends.high) {
+            ends.high
+        } else {
+            ends.most
+        };
+        let span = high - low;
+        // The rule of Freedman and Diaconis: narrower for more rows, wider for a wider middle.
+        let wanted = match ends.middle > 0.0 {
+            true => 2.0 * ends.middle / (ends.rows as f64).cbrt(),
+            false => span / FEWEST,
+        };
+        let wanted = wanted.clamp(span / MOST, span / FEWEST);
+        // There is nothing between two whole numbers.
+        let step = match ends.is_whole {
+            true => round_up(wanted).max(1.0).ceil(),
+            false => round_up(wanted),
+        };
+        // A bar begins at its edge, so the largest number needs one that ends behind it.
+        let first = (low / step + 1e-9).floor();
+        let last = match high < ends.most || !ends.is_whole {
+            true => (high / step - 1e-9).ceil().max(first + 1.0),
+            false => (high / step + 1e-9).floor() + 1.0,
+        };
+        let count = (last - first) as u64;
+        // Not 0.30000000000000004.
+        let edge = |i: u64| {
+            let edge = (first + i as f64) * step;
+            format!("{edge:.13e}").parse().unwrap_or(edge)
+        };
+        Self {
+            edges: (0..=count).map(edge).collect(),
+        }
+    }
+
+    /// How many rows are in each. An edge belongs to the bar that begins there, and the last one
+    /// to the last bar.
+    fn count(&self, reading: &Reading<'_>, rows: &str) -> Result<Vec<u64>, Failure> {
+        let bins = self.edges.len() - 1;
+        let (first, last) = (self.edges[0], self.edges[bins]);
+        let edges: Vec<String> = self
+            .edges
+            .iter()
+            .map(|edge| format!("{edge:?}::DOUBLE"))
+            .collect();
+        let edges = edges.join(", ");
+        // Halves, because the whole way can be more than a number can be. Dividing can end just
+        // beside an edge, so the edges themselves decide.
+        let sql = format!(
+            "WITH near AS (
+                 SELECT n, least(greatest(CAST(floor(
+                     (n / 2 - {first:?}::DOUBLE / 2) / ({last:?}::DOUBLE / 2 - {first:?}::DOUBLE / 2) * {bins}
+                 ) AS INTEGER), 0), {bins} - 1) AS i
+                 FROM ({rows}) WHERE n BETWEEN {first:?}::DOUBLE AND {last:?}::DOUBLE
+             ), edges AS MATERIALIZED (SELECT [{edges}] AS e)
+             SELECT CASE WHEN n < e[i + 1] AND i > 0 THEN i - 1
+                         WHEN n >= e[i + 2] AND i < {bins} - 1 THEN i + 1
+                         ELSE i END AS bin, count(*)
+             FROM near, edges GROUP BY bin"
+        );
+        let mut counts = vec![0; bins];
+        for (bin, count) in reading.all(&sql, |row| Ok((row.get::<_, usize>(0)?, row.get(1)?)))? {
+            counts[bin] = count;
+        }
+        Ok(counts)
+    }
+}
+
+/// The next of 1, 2, 2.5 and 5, or ten times these.
+fn round_up(wanted: f64) -> f64 {
+    let power = 10_f64.powf(wanted.log10().floor());
+    let units = [1.0, 2.0, 2.5, 5.0, 10.0];
+    let units = units.map(|unit| unit * power);
+    let fits = units
+        .into_iter()
+        .find(|unit| *unit >= wanted * (1.0 - 1e-9));
+    fits.unwrap_or(wanted)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::parts::testing::{bars, chart, close, expected, figure, numbers, why_nothing};
+    use crate::parts::{Axis, Figure, Mark, Val};
+
+    fn counts(figure: &Figure) -> Vec<f64> {
+        bars(figure).iter().map(|bar| bar.value).collect()
+    }
+
+    fn edges(figure: &Figure) -> Vec<f64> {
+        let bars = bars(figure);
+        let last = bars.last().map(|bar| bar.to);
+        bars.iter().map(|bar| bar.from).chain(last).collect()
+    }
+
+    fn median(figure: &Figure) -> f64 {
+        match &figure.now[0].value {
+            Val::Number(median) => *median,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn it_counts_like_numpy() {
+        for (name, of, bins) in [
+            ("histogram", "minutes", 12),
+            ("histogram_on_edges", "n", 10),
+        ] {
+            let (sql, says) = expected(name);
+            let got =
+                figure(&sql, &format!("histogram, of = \"{of}\", bins = {bins}")).expect(name);
+            assert_eq!(counts(&got), numbers(&says["counts"]), "{name}");
+            let edges = edges(&got);
+            let same = edges
+                .iter()
+                .zip(numbers(&says["edges"]))
+                .all(|(one, other)| close(*one, other));
+            assert!(same, "{name}: {edges:?}");
+            assert!(
+                close(median(&got), says["median"].as_f64().expect("median")),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn it_has_round_ends_and_every_row_in_one_bar() {
+        let (sql, _) = expected("histogram");
+        let got = figure(&sql, "histogram, of = \"minutes\"").expect("a histogram");
+        let edges = edges(&got);
+        assert!((6..=31).contains(&edges.len()), "{edges:?}");
+        let step = edges[1] - edges[0];
+        assert!([0.5, 1.0].iter().any(|one| close(*one, step)), "{edges:?}");
+        assert!(counts(&got).iter().sum::<f64>() <= 300.0);
+    }
+
+    #[test]
+    fn whole_numbers_get_bars_with_whole_ends() {
+        let got = figure(
+            "SELECT range % 6 AS n FROM range(60)",
+            "histogram, of = \"n\"",
+        )
+        .expect("a histogram");
+        assert_eq!(edges(&got), [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+        assert_eq!(counts(&got), [10.0; 6]);
+    }
+
+    /// One wrong number would press all of the others into one bar.
+    #[test]
+    fn a_far_tail_is_counted_and_not_drawn() {
+        let sql = "SELECT CASE WHEN range = 0 THEN 1000000 WHEN range = 1 THEN -500000 ELSE range % 20 END AS n
+                   FROM range(2000)";
+        let got = figure(sql, "histogram, of = \"n\"").expect("a histogram");
+        assert_eq!(counts(&got).iter().sum::<f64>(), 1998.0);
+        assert_eq!(
+            got.about,
+            "n, 2,000 rows, 1 row below 0 not shown, 1 row above 20 not shown"
+        );
+        // Whoever asks for a number of bars gets all of it.
+        let all = figure(sql, "histogram, of = \"n\", bins = 4").expect("a histogram");
+        assert_eq!(counts(&all).iter().sum::<f64>(), 2000.0);
+    }
+
+    #[test]
+    fn a_table_with_little_in_it_is_no_mistake() {
+        let none = figure("SELECT 1.5 AS n WHERE false", "histogram, of = \"n\"").expect("nothing");
+        assert_eq!(
+            why_nothing(&none),
+            "There is nothing to draw yet, because no row has a number."
+        );
+        let empty = "SELECT NULL::DOUBLE AS n UNION ALL SELECT 'nan'::DOUBLE UNION ALL SELECT 'inf'::DOUBLE";
+        assert!(
+            why_nothing(&figure(empty, "histogram, of = \"n\"").expect("nothing"))
+                .starts_with("There is")
+        );
+        for sql in ["SELECT 7 AS n", "SELECT -7.5 AS n FROM range(3)"] {
+            let one = figure(sql, "histogram, of = \"n\"").expect(sql);
+            assert_eq!(bars(&one).len(), 1, "{sql}");
+            assert!(bars(&one)[0].value >= 1.0, "{sql}");
+        }
+    }
+
+    #[test]
+    fn negative_and_very_large_numbers_have_their_place() {
+        let got = figure(
+            "SELECT (range - 50) / 10 AS n FROM range(101)",
+            "histogram, of = \"n\"",
+        )
+        .expect("some");
+        assert_eq!(counts(&got).iter().sum::<f64>(), 101.0);
+        let sql = "FROM (VALUES (-1.7e308), (0.0), (1.7e308)) AS t(n)";
+        let got = figure(sql, "histogram, of = \"n\"").expect("some");
+        assert_eq!(counts(&got).iter().sum::<f64>(), 3.0);
+        assert!(edges(&got).is_sorted());
+    }
+
+    #[test]
+    fn a_line_shows_where_half_of_them_are() {
+        let got =
+            figure("SELECT range AS n FROM range(101)", "histogram, of = \"n\"").expect("some");
+        let rule = chart(&got).marks.iter().find_map(|mark| match mark {
+            Mark::Rule(rule) => Some(rule),
+            _ => None,
+        });
+        assert_eq!(
+            rule.map(|rule| (rule.at, rule.is_upright)),
+            Some((50.0, true))
+        );
+        assert!(matches!(
+            chart(&got).up,
+            Axis::Number {
+                from: Some(0.0),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn a_wrong_column_is_said() {
+        let why = figure("SELECT 'a' AS word", "histogram, of = \"word\"").expect_err("no numbers");
+        assert_eq!(why, "`word` in `t` has no numbers");
+        let why =
+            figure("SELECT 1 AS minutes", "histogram, of = \"minuts\"").expect_err("no column");
+        assert_eq!(why, "`t` has no column `minuts`. Did you mean `minutes`?");
+    }
+}

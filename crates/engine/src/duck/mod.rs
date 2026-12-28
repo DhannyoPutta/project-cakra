@@ -8,6 +8,7 @@ mod child;
 mod cost;
 mod crew;
 mod draw;
+mod figure;
 mod guess;
 mod inside;
 mod kind;
@@ -19,13 +20,14 @@ mod sample;
 mod scope;
 mod sift;
 mod size;
-mod table;
+pub(crate) mod table;
 mod texts;
 mod weigh;
 pub mod worker;
 
 pub use child::Duck;
 pub use draw::{Across, At, Drawing, Drawn};
+pub use figure::Showing;
 pub use peek::{Start, Wanted};
 pub use sift::{Filter, Listed, Listing, Sift, Sort};
 
@@ -69,6 +71,7 @@ enum Request {
     },
     Peek(Wanted),
     Draw(Drawing),
+    Show(Showing),
     List(Listing),
 }
 
@@ -76,7 +79,7 @@ impl Request {
     fn uses_network(&self) -> bool {
         match self {
             Self::RemoteVersion(_) => true,
-            Self::Peek(_) | Self::Draw(_) | Self::List(_) => false,
+            Self::Peek(_) | Self::Draw(_) | Self::Show(_) | Self::List(_) => false,
             Self::Weigh { steps, .. } => steps.iter().flat_map(|step| &step.inputs).any(is_on_web),
             Self::Run(jobs) => {
                 let steps = jobs.iter().flat_map(|job| &job.steps);
@@ -100,7 +103,8 @@ fn is_on_web(input: &JobInput) -> bool {
 }
 
 /// The worker's answer: a version for `RemoteVersion`, and `Weighed` as JSON for
-/// `Weigh`, `Start` for `Peek`, `Drawn` for `Draw`, or `Listed` for `List`. `Run` answers with `None`.
+/// `Weigh`, `Start` for `Peek`, `Drawn` for `Draw`, `Figure` for `Show`, or
+/// `Listed` for `List`. `Run` answers with `None`.
 type Reply = Result<Option<String>, Failure>;
 
 /// One line of JSON on the worker's standard output.

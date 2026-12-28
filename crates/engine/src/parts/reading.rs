@@ -1,0 +1,127 @@
+//! What a part has at hand to count: its tables, its settings and DuckDB.
+
+use std::collections::BTreeMap;
+
+use duckdb::Connection;
+
+use super::{Given, Show, Takes, find};
+use crate::duck::table::{Column, MOST_ROWS, Table, too_large};
+use crate::run::Failure;
+
+pub(crate) struct Reading<'a> {
+    pub duckdb: &'a Connection,
+    /// By the setting that names each.
+    pub tables: BTreeMap<&'static str, Table>,
+    pub show: &'a Show,
+}
+
+impl Reading<'_> {
+    /// The table that most parts have only one of.
+    pub fn table(&self) -> &Table {
+        self.tables.values().next().expect("a part has a table")
+    }
+
+    /// What a query reads from. Larger ones than a chart can be made of are refused first.
+    pub fn from(&self) -> &str {
+        &self.table().from
+    }
+
+    /// The column that a setting names. It is needed, so it is there.
+    pub fn column(&self, setting: &str) -> Result<&Column, Failure> {
+        self.table()
+            .column(self.show.text(setting).unwrap_or_default())
+    }
+
+    /// The same for one with numbers, as DuckDB reads it.
+    pub fn numbers(&self, setting: &str) -> Result<String, Failure> {
+        self.table()
+            .numbers(self.show.text(setting).unwrap_or_default())
+    }
+
+    pub fn whole(&self, setting: &str) -> Option<u64> {
+        match self.show.settings.get(setting) {
+            Some(Given::Number(number)) => Some(*number as u64),
+            _ => None,
+        }
+    }
+
+    /// The word that somebody chose, or the first one.
+    pub fn word(&self, setting: &str) -> &str {
+        let first = || {
+            let setting = find(&self.show.part)?.setting(setting)?;
+            match setting.takes {
+                Takes::OneOf { words } => words.first().copied(),
+                _ => None,
+            }
+        };
+        self.show.text(setting).or_else(first).unwrap_or_default()
+    }
+
+    pub fn one<T>(
+        &self,
+        sql: &str,
+        read: impl FnOnce(&duckdb::Row<'_>) -> duckdb::Result<T>,
+    ) -> Result<T, Failure> {
+        Ok(self.duckdb.query_row(sql, [], read)?)
+    }
+
+    pub fn all<T>(
+        &self,
+        sql: &str,
+        read: impl FnMut(&duckdb::Row<'_>) -> duckdb::Result<T>,
+    ) -> Result<Vec<T>, Failure> {
+        let mut statement = self.duckdb.prepare(sql)?;
+        let rows = statement.query_map([], read)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Refuses a table with too many rows. Those with a known number were refused before.
+    pub fn refuse_large(&self, rows: u64) -> Result<(), Failure> {
+        match rows > MOST_ROWS {
+            true => Err(too_large(&self.table().called)),
+            false => Ok(()),
+        }
+    }
+}
+
+/// `1,200 rows`
+pub(super) fn counted(count: u64, one: &str, many: &str) -> String {
+    format!(
+        "{} {}",
+        with_commas(count),
+        if count == 1 { one } else { many }
+    )
+}
+
+fn with_commas(count: u64) -> String {
+    let digits = count.to_string();
+    let mut all = String::new();
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            all.push(',');
+        }
+        all.push(digit);
+    }
+    all
+}
+
+/// A number in a sentence of ours, with as few digits as it needs.
+pub(super) fn plain(number: f64) -> String {
+    let rounded: f64 = format!("{number:.6e}").parse().unwrap_or(number);
+    rounded.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_have_commas() {
+        assert_eq!(counted(1, "row", "rows"), "1 row");
+        assert_eq!(counted(0, "row", "rows"), "0 rows");
+        assert_eq!(counted(1_234_567, "row", "rows"), "1,234,567 rows");
+        assert_eq!(counted(100_000, "row", "rows"), "100,000 rows");
+        assert_eq!(plain(0.1 + 0.2), "0.3");
+        assert_eq!(plain(10.0), "10");
+    }
+}

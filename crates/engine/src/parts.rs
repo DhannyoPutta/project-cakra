@@ -1,0 +1,243 @@
+//! The library of ready-made parts for a card, such as a histogram:
+//!
+//! ```toml
+//! show = { part = "histogram", from = "visits", of = "minutes" }
+//! ```
+//!
+//! [`ALL`] is the only list of them. The reader of the files, the form on the board, the list
+//! for people and agents, and the counting all go by it. A part names columns and has settings,
+//! and all of these are only data. DuckDB counts, and what comes out is a [`Figure`], which the
+//! page draws without knowing which part it is.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::command::Type;
+use crate::duck::table::Table;
+use crate::run::Failure;
+
+mod confusion_matrix;
+mod figure;
+mod histogram;
+mod reading;
+#[cfg(test)]
+mod testing;
+
+pub use figure::{
+    Axis, Bar, Body, Cell, Chart, Colour, Figure, Mark, Rule, Said, Series, Tone, Val,
+};
+pub(crate) use reading::Reading;
+
+/// Every part, in the order in which people see them.
+pub const ALL: &[Part] = &[histogram::PART, confusion_matrix::PART];
+
+/// A ready-made part.
+#[derive(Debug, Serialize)]
+pub struct Part {
+    /// What stands in the file.
+    pub name: &'static str,
+    /// What people call it.
+    pub title: &'static str,
+    pub group: Group,
+    /// What it shows and when to take it, in one or two sentences.
+    pub about: &'static str,
+    pub settings: &'static [Setting],
+    /// How it is written in a file.
+    pub example: &'static str,
+    #[serde(skip)]
+    count: fn(&Reading<'_>) -> Result<Figure, Failure>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Group {
+    Spread,
+    Model,
+}
+
+/// Something that a part takes.
+#[derive(Debug, Serialize)]
+pub struct Setting {
+    pub name: &'static str,
+    pub about: &'static str,
+    pub takes: Takes,
+    /// Without it, there is nothing to show.
+    pub is_needed: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum Takes {
+    /// A result that is a table.
+    Table,
+    /// A column with numbers.
+    Numbers,
+    /// A column with anything.
+    Column,
+    /// A whole number between these two.
+    Whole { from: u64, to: u64 },
+    /// One of these words. The first one counts if nobody says anything.
+    OneOf { words: &'static [&'static str] },
+}
+
+/// What somebody gave for a setting.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Given {
+    Yes(bool),
+    Number(f64),
+    Text(String),
+}
+
+/// A part on a card, with its settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Show {
+    pub part: String,
+    #[serde(default)]
+    pub settings: BTreeMap<String, Given>,
+    /// Where it is in the file.
+    #[serde(default)]
+    pub line: usize,
+}
+
+pub fn find(name: &str) -> Option<&'static Part> {
+    ALL.iter().find(|part| part.name == name)
+}
+
+impl Part {
+    pub fn setting(&self, name: &str) -> Option<&'static Setting> {
+        self.settings.iter().find(|setting| setting.name == name)
+    }
+}
+
+impl Takes {
+    /// Whether a result with this type fits, and nothing if it takes no result.
+    pub fn fits(self, kind: &Type) -> Option<bool> {
+        matches!(self, Self::Table).then(|| kind.is_table())
+    }
+
+    /// What is wrong with a value, as the end of a sentence that begins with its name. Nothing
+    /// was given if it is of a kind that no setting takes.
+    pub fn refuse(self, given: Option<&Given>) -> Result<(), String> {
+        let is_text = matches!(given, Some(Given::Text(text)) if !text.trim().is_empty());
+        match self {
+            Self::Table if is_text => Ok(()),
+            Self::Table => Err("must be the name of a result, in quotes".to_owned()),
+            Self::Numbers | Self::Column if is_text => Ok(()),
+            Self::Numbers | Self::Column => {
+                Err("must be the name of a column, in quotes".to_owned())
+            }
+            Self::Whole { from, to } => match given {
+                Some(Given::Number(number))
+                    if number.fract() == 0.0 && (from as f64..=to as f64).contains(number) =>
+                {
+                    Ok(())
+                }
+                _ => Err(format!("must be a whole number from {from} to {to}")),
+            },
+            Self::OneOf { words } => match given {
+                Some(Given::Text(word)) if words.contains(&&word[..]) => Ok(()),
+                _ => Err(format!("must be {}", either(words))),
+            },
+        }
+    }
+}
+
+/// `"row"`, `"column"` or `"all"`.
+fn either(words: &[&str]) -> String {
+    let quoted: Vec<String> = words.iter().map(|word| format!("`\"{word}\"`")).collect();
+    match quoted.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+        _ => quoted.concat(),
+    }
+}
+
+impl Show {
+    pub fn text(&self, name: &str) -> Option<&str> {
+        match self.settings.get(name) {
+            Some(Given::Text(text)) => Some(text),
+            _ => None,
+        }
+    }
+
+    /// The results that it reads, each with the setting that names it.
+    pub fn results(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        let settings = find(&self.part).map_or(&[][..], |part| part.settings);
+        let tables = settings.iter().filter(|one| one.takes == Takes::Table);
+        tables.filter_map(|one| Some((one.name, self.text(one.name)?)))
+    }
+
+    /// What is wrong with it. Somebody who does not write a file by hand can send anything.
+    pub fn check(&self) -> Result<&'static Part, String> {
+        let part = find(&self.part).ok_or_else(|| format!("there is no part `{}`", self.part))?;
+        for (name, given) in &self.settings {
+            let setting = part.setting(name);
+            let setting = setting.ok_or_else(|| format!("`{}` has no `{name}`", part.name))?;
+            let refused = setting.takes.refuse(Some(given));
+            refused.map_err(|why| format!("`{name}` {why}"))?;
+        }
+        let mut needed = part.settings.iter().filter(|setting| setting.is_needed);
+        match needed.find(|setting| !self.settings.contains_key(setting.name)) {
+            Some(missing) => Err(missing_one(part, missing)),
+            None => Ok(part),
+        }
+    }
+}
+
+/// What to say if something is not there that has to be.
+pub(crate) fn missing_one(part: &Part, setting: &Setting) -> String {
+    format!(
+        "`{}` needs `{}`, {}",
+        part.name, setting.name, setting.about
+    )
+}
+
+/// Counts what a part shows. `tables` are those of [`Show::results`], in that order.
+pub(crate) fn count(
+    duckdb: &duckdb::Connection,
+    tables: Vec<Table>,
+    show: &Show,
+) -> Result<Figure, Failure> {
+    let part = show.check().map_err(Failure::new)?;
+    let names = show.results().map(|(setting, _)| setting);
+    let tables = names.zip(tables).collect();
+    (part.count)(&Reading {
+        duckdb,
+        tables,
+        show,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The list is what an AI goes by, so nothing in it may be missing or wrong.
+    #[test]
+    fn every_part_has_an_example_that_can_be_read() {
+        for part in ALL {
+            let example: toml_edit::DocumentMut = part.example.parse().expect(part.name);
+            let table = example["show"].as_inline_table().expect(part.name);
+            assert_eq!(table["part"].as_str(), Some(part.name));
+            for setting in part.settings {
+                let is_there = table.contains_key(setting.name);
+                assert!(
+                    is_there || !setting.is_needed,
+                    "{} {}",
+                    part.name,
+                    setting.name
+                );
+                assert!(
+                    !setting.about.ends_with('.'),
+                    "{} {}",
+                    part.name,
+                    setting.name
+                );
+            }
+            assert!(part.about.ends_with('.'), "{}", part.name);
+            assert_eq!(ALL.iter().filter(|one| one.name == part.name).count(), 1);
+        }
+    }
+}

@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 use serde::de::DeserializeOwned;
 
 use super::{
-    Answer, Drawing, Drawn, Line, Listed, Listing, Reply, Request, Start, TOO_LONG, Wanted, Weighed,
+    Answer, Drawing, Drawn, Line, Listed, Listing, Reply, Request, Showing, Start, TOO_LONG,
+    Wanted, Weighed,
 };
 use crate::budget::after;
 use crate::complexity::Work;
@@ -22,6 +23,7 @@ use crate::disk::Scale;
 use crate::few::{self, Few};
 use crate::limits::{Limit, Over};
 use crate::minder;
+use crate::parts::Figure;
 use crate::run::{Counting, Engine, Failure, Job, Step, Why, Worked};
 use crate::usage::{LOOK_AT_DISK, LOOK_AT_WORK, closing, worked_by, worked_in_all};
 
@@ -266,6 +268,11 @@ impl Duck {
     /// Reads what one layer of a chart shows.
     pub fn draw(&self, wanted: Drawing, stop: &AtomicBool) -> Result<Drawn, Failure> {
         self.look(&Request::Draw(wanted), stop)
+    }
+
+    /// Counts what a ready-made part shows.
+    pub fn show(&self, wanted: Showing, stop: &AtomicBool) -> Result<Figure, Failure> {
+        self.look(&Request::Show(wanted), stop)
     }
 
     /// Reads which values a column has.

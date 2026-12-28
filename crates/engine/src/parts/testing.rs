@@ -1,0 +1,133 @@
+//! Lets the tests of the parts count on small tables, and compare with well-known packages.
+
+use std::sync::LazyLock;
+
+use serde_json::Value;
+use toml_edit::DocumentMut;
+
+use super::{Bar, Body, Cell, Chart, Figure, Given, Mark, Show, count};
+use crate::duck::table::{Column, Table};
+
+/// What `tests/parts/expected.py` wrote.
+static EXPECTED: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../tests/parts/expected.json")).expect("expected.json")
+});
+
+/// Data and what a package says about it.
+pub fn expected(name: &str) -> (String, &'static Value) {
+    let one = &EXPECTED[name];
+    let columns = one["columns"].as_object().expect("columns");
+    let rows = columns
+        .values()
+        .next()
+        .and_then(Value::as_array)
+        .expect("a column")
+        .len();
+    let columns = columns.iter().map(|(name, values)| {
+        let values = values.as_array().expect("values").iter();
+        let values: Vec<String> = values
+            .map(|value| match value {
+                Value::String(text) => format!("'{}'", text.replace('\'', "''")),
+                Value::Null => "NULL".to_owned(),
+                Value::Number(number) => format!("{number}::DOUBLE"),
+                other => other.to_string(),
+            })
+            .collect();
+        format!("([{}])[i + 1] AS \"{name}\"", values.join(", "))
+    });
+    let sql = format!(
+        "SELECT {} FROM range({rows}) AS r(i)",
+        columns.collect::<Vec<_>>().join(", ")
+    );
+    (sql, &one["says"])
+}
+
+pub fn numbers(value: &Value) -> Vec<f64> {
+    let all = value.as_array().expect("a list").iter();
+    all.map(|one| one.as_f64().expect("a number")).collect()
+}
+
+/// The settings are written as in a file, without the result.
+pub fn figure(sql: &str, show: &str) -> Result<Figure, String> {
+    let (part, settings) = show.split_once(',').unwrap_or((show, ""));
+    let text = format!("x = {{ {settings} }}");
+    let text: DocumentMut = text.parse().expect("settings");
+    let settings = text["x"].as_inline_table().expect("a table").iter();
+    let settings = settings.map(|(key, value)| {
+        let number = value
+            .as_integer()
+            .map(|one| one as f64)
+            .or_else(|| value.as_float());
+        let given = match (value.as_str(), value.as_bool(), number) {
+            (Some(text), ..) => Given::Text(text.to_owned()),
+            (_, Some(yes), _) => Given::Yes(yes),
+            (.., Some(number)) => Given::Number(number),
+            _ => panic!("{value}"),
+        };
+        (key.to_owned(), given)
+    });
+    let from = ("from".to_owned(), Given::Text("t".to_owned()));
+    let show = Show {
+        part: part.to_owned(),
+        settings: settings.chain([from]).collect(),
+        line: 0,
+    };
+    let duckdb = duckdb::Connection::open_in_memory().expect("open");
+    duckdb
+        .execute_batch(&format!("CREATE TABLE t AS {sql}"))
+        .expect("a table");
+    let mut columns = duckdb
+        .prepare("SELECT column_name, column_type FROM (DESCRIBE t)")
+        .expect("columns");
+    let columns = columns
+        .query_map([], |row| {
+            Ok(Column {
+                name: row.get(0)?,
+                kind: row.get(1)?,
+            })
+        })
+        .expect("columns");
+    let table = Table {
+        called: "t".to_owned(),
+        from: "t".to_owned(),
+        columns: columns.map(|column| column.expect("a column")).collect(),
+    };
+    count(&duckdb, vec![table], &show).map_err(|failure| failure.message)
+}
+
+pub fn chart(figure: &Figure) -> &Chart {
+    match &figure.body {
+        Body::Chart(chart) => chart,
+        other => panic!("{other:?}"),
+    }
+}
+
+pub fn why_nothing(figure: &Figure) -> &str {
+    match &figure.body {
+        Body::Nothing { why } => why,
+        other => panic!("{other:?}"),
+    }
+}
+
+pub fn bars(figure: &Figure) -> &[Bar] {
+    let mut marks = chart(figure).marks.iter();
+    let bars = marks.find_map(|mark| match mark {
+        Mark::Bars { bars, .. } => Some(bars),
+        _ => None,
+    });
+    bars.expect("bars")
+}
+
+pub fn cells(figure: &Figure) -> &[Cell] {
+    let mut marks = chart(figure).marks.iter();
+    let cells = marks.find_map(|mark| match mark {
+        Mark::Cells { cells } => Some(cells),
+        _ => None,
+    });
+    cells.expect("cells")
+}
+
+/// Nearly the same, as far as adding up in another order goes.
+pub fn close(one: f64, other: f64) -> bool {
+    (one - other).abs() <= 1e-9 * one.abs().max(other.abs()).max(1.0)
+}
