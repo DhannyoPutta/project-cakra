@@ -89,9 +89,9 @@ const IN_KNOB = 18;
 
 /** The width of a character in each line, about. What is longer is cut with a sign. */
 const OF_HEAD = 7.5;
-const OF_KIND = 6.5;
+const OF_KIND = 6.8;
 const OF_POINT = 7.6;
-const OF_GROWTH = 7.3;
+const OF_GROWTH = 7.6;
 /** Between two texts in one line. */
 const BETWEEN = 8;
 const SIDES = 22;
