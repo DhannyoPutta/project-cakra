@@ -4,7 +4,7 @@ use super::bars::{NOTHING, series_of};
 use super::figure::{Axis, Body, Chart, Colour, Figure, Kind, Line, Mark, Rule, Series};
 use super::reading::{Reading, counted};
 use super::rows::{Rows, Scale, TAKE_IF_MANY, Wanted, described, rows};
-use super::{FROM, Group, Part, Setting, Show, Takes};
+use super::{FROM, Group, Part, Setting, Show, Takes, look};
 use crate::approval::visible;
 use crate::duck::draw::{MOST, band, shape};
 use crate::run::Failure;
@@ -52,6 +52,7 @@ pub(super) const PART: Part = Part {
         ),
     ],
     example: r#"show = { part = "line", from = "daily", across = "day", of = "cups", by = "city" }"#,
+    looks: &[look::AXES, look::LINES],
     clash,
     count,
 };

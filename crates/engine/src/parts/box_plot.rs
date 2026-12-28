@@ -4,7 +4,7 @@ use super::bars::NOTHING;
 use super::figure::{Axis, Body, Chart, Figure, Mark, Said, Series, Spread, Val};
 use super::reading::{Reading, counted};
 use super::rows::{Wanted, rows};
-use super::{FROM, Group, NO_CLASH, Part, Setting, Takes};
+use super::{FROM, Group, NO_CLASH, Part, Setting, Takes, look};
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
@@ -24,6 +24,7 @@ pub(super) const PART: Part = Part {
         ),
     ],
     example: r#"show = { part = "box_plot", from = "visits", of = "minutes", by = "day" }"#,
+    looks: &[look::AXES, &["order"]],
     clash: NO_CLASH,
     count,
 };

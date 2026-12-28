@@ -6,7 +6,7 @@ use super::figure::{
 };
 use super::reading::{Reading, counted};
 use super::rows::{Rows, Scale, Wanted, parts};
-use super::{FROM, Group, NO_CLASH, Part, Setting, Takes};
+use super::{FROM, Group, NO_CLASH, Part, Setting, Takes, look};
 use crate::duck::draw::Across;
 use crate::run::Failure;
 
@@ -45,6 +45,7 @@ pub(super) const PART: Part = Part {
         ),
     ],
     example: r#"show = { part = "points", from = "daily", across = "temperature", of = "cups", trend = true }"#,
+    looks: &[look::AXES, look::POINTS],
     clash: NO_CLASH,
     count,
 };

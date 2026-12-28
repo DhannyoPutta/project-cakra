@@ -27,10 +27,12 @@ use std::ops::Range;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value as Json};
 use toml_edit::{Document, Item, TableLike, Value};
 
 use crate::approval::visible;
 use crate::command::Type;
+use crate::parts::look::{self, Step};
 use crate::parts::{self, Given, Show, Takes};
 use crate::problem::{Problem, line_at};
 use crate::similar::{did_you_mean, similar};
@@ -56,9 +58,11 @@ const TITLE: &str = "title";
 const CARD: &str = "card";
 /// Which one a `show` is. Everything else in it is a setting.
 const PART: &str = "part";
+/// How the chart of a card looks, where it is not as usual.
+const STYLE: &str = "style";
 /// What a card can have, in the order in which it shows them.
 const KEYS: &[&str] = &[
-    TITLE, "value", "note", "across", "draw", "show", "picture", "table", "rows", "text",
+    TITLE, "value", "note", "across", "draw", "show", "picture", "table", "rows", "text", STYLE,
 ];
 const LAYER_KEYS: &[&str] = &["line", "bars", "points", "band", "from", "name", "colour"];
 const ELSEWHERE: &str = "this folder is a link to elsewhere";
@@ -112,6 +116,16 @@ pub struct Shows {
     pub table: Option<String>,
     pub rows: Option<usize>,
     pub text: Option<String>,
+    pub style: Option<Style>,
+}
+
+/// How a chart looks, as [`look`] describes it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Style {
+    /// The result of a step that says it, such as `style.look`.
+    Named(String),
+    Own(Map<String, Json>),
 }
 
 /// One thing in a chart.
@@ -333,6 +347,63 @@ fn given(item: &Item) -> Option<Given> {
         .or_else(|| number().map(Given::Number))
 }
 
+/// The same as JSON has it. A day becomes text.
+fn json_of(item: &Item) -> Option<Json> {
+    match item {
+        Item::None => None,
+        Item::Value(value) => Some(json_of_value(value)),
+        Item::Table(table) => Some(json_of_table(table)),
+        Item::ArrayOfTables(all) => {
+            let all = all.iter().map(|table| json_of_table(table));
+            Some(Json::Array(all.collect()))
+        }
+    }
+}
+
+fn json_of_table(table: &dyn TableLike) -> Json {
+    let all = table.iter();
+    let all = all.filter_map(|(name, item)| Some((name.to_owned(), json_of(item)?)));
+    Json::Object(all.collect())
+}
+
+fn json_of_value(value: &Value) -> Json {
+    match value {
+        Value::String(text) => text.value().as_str().into(),
+        Value::Integer(number) => (*number.value()).into(),
+        // Nothing for one that is infinite, which no setting takes.
+        Value::Float(number) => (*number.value()).into(),
+        Value::Boolean(yes) => (*yes.value()).into(),
+        Value::Datetime(day) => day.value().to_string().into(),
+        Value::Array(all) => Json::Array(all.iter().map(json_of_value).collect()),
+        Value::InlineTable(table) => json_of_table(table),
+    }
+}
+
+/// Where this is in the file, or else the closest around it.
+fn place_of(item: &Item, path: &[Step]) -> Span {
+    let Some((step, rest)) = path.split_first() else {
+        return item.span();
+    };
+    let inside = match step {
+        Step::Name(name) => {
+            let table = item.as_table_like();
+            let found = table.and_then(|table| table.get_key_value(name));
+            found.and_then(|(key, item)| place_of(item, rest).or_else(|| key.span()))
+        }
+        Step::Place(at) => match item {
+            Item::ArrayOfTables(all) => all.get(*at).and_then(|table| {
+                let table = Item::Table(table.clone());
+                place_of(&table, rest)
+            }),
+            _ => item.as_array().and_then(|all| {
+                let value = Item::Value(all.get(*at)?.clone());
+                place_of(&value, rest)
+            }),
+        },
+    };
+    inside.or_else(|| item.span())
+}
+
 struct Reader<'a> {
     text: &'a str,
     results: Option<&'a Results>,
@@ -422,11 +493,38 @@ impl Reader<'_> {
                 return Err(self.wrong(item.span(), message));
             }
         }
+        if let Some(item) = table.get(STYLE) {
+            card.style = Some(self.style(table, item, card)?);
+        }
         if card.is_empty() {
             let message = "this card is empty. Give it a `value`, `draw`, `show`, `picture`, `table` or `text`";
             return Err(self.wrong(span, message));
         }
         Ok(())
+    }
+
+    fn style(&self, table: &dyn TableLike, item: &Item, card: &Shows) -> Result<Style, Mistake> {
+        if card.draw.is_empty() && card.show.is_none() {
+            let message = "`style` is about a chart, and this card has no `draw` or `show`";
+            return Err(self.wrong(item.span(), message));
+        }
+        if item.is_str() {
+            let name = self.result(table, STYLE, |kind| match kind {
+                Type::File(ending) if ending == "json" => Ok(()),
+                _ => Err("JSON"),
+            })?;
+            return Ok(Style::Named(name.unwrap_or_default()));
+        }
+        let Some(Json::Object(own)) = json_of(item) else {
+            let message =
+                "`style` must be a table like `{ height = 240 }`, or name a result that is JSON";
+            return Err(self.wrong(item.span(), message));
+        };
+        let part = card.show.as_ref().and_then(|show| parts::find(&show.part));
+        match look::check_for(&own, part) {
+            Ok(()) => Ok(Style::Own(own)),
+            Err(wrong) => Err(self.wrong(place_of(item, &wrong.path), wrong.message)),
+        }
     }
 
     /// A ready-made part. The list in `parts` says what each one takes.
@@ -581,6 +679,22 @@ impl Reader<'_> {
 }
 
 impl Shows {
+    /// Every result that the card names, for whoever has to know what it needs.
+    pub fn results(&self) -> Vec<&str> {
+        let style = match &self.style {
+            Some(Style::Named(name)) => Some(name),
+            _ => None,
+        };
+        let alone = [&self.value, &self.picture, &self.table].into_iter();
+        let alone = alone.filter_map(Option::as_ref).chain(style);
+        let layers = self.draw.iter().map(|layer| &layer.from);
+        let mut all: Vec<&str> = layers.chain(alone).map(String::as_str).collect();
+        if let Some(show) = &self.show {
+            all.extend(show.results().map(|(_, name)| name));
+        }
+        all
+    }
+
     fn is_empty(&self) -> bool {
         let names = [&self.value, &self.picture, &self.table, &self.text];
         self.draw.is_empty() && self.show.is_none() && names.iter().all(|name| name.is_none())

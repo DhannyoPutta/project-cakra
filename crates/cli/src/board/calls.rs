@@ -161,6 +161,7 @@ pub fn all(tabs: Arc<Tabs>, door: Door) -> Router {
         .route("/steps/{step}/values", post(values))
         .route("/steps/{step}/drawn", get(drawn))
         .route("/steps/{step}/text", get(text))
+        .route("/steps/{step}/style", get(style))
         .route("/steps/{step}/file", get(file))
         .route(
             "/steps/{step}/code",
@@ -911,6 +912,21 @@ async fn text(
     let read = move |session: &Session| {
         past::scene(session, past, |scene| {
             parts::text(scene, &step, result.as_deref())
+        })
+    };
+    here.read(read).await.map(Json)
+}
+
+/// How a chart looks, if a step says it.
+async fn style(
+    here: Here,
+    Path(OfStep { step }): Path<OfStep>,
+    given: Result<Query<Which>, QueryRejection>,
+) -> Answer {
+    let Which { result, past } = query(given)?;
+    let read = move |session: &Session| {
+        past::scene(session, past, |scene| {
+            parts::look(scene, &step, result.as_deref())
         })
     };
     here.read(read).await.map(Json)

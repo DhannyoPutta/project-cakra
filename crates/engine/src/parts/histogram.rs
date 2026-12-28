@@ -2,7 +2,7 @@
 
 use super::figure::{Axis, Bin, Body, Chart, Figure, Kind, Mark, Rule, Said, Series};
 use super::reading::{Reading, counted, plain};
-use super::{Group, NO_CLASH, Part, Setting, Takes};
+use super::{Group, NO_CLASH, Part, Setting, Takes, look};
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
@@ -33,6 +33,7 @@ pub(super) const PART: Part = Part {
         },
     ],
     example: r#"show = { part = "histogram", from = "visits", of = "minutes" }"#,
+    looks: &[look::AXES, &["values"]],
     clash: NO_CLASH,
     count,
 };

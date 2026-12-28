@@ -6,11 +6,12 @@ use std::io::{ErrorKind, Write};
 use std::path::Path;
 
 use serde::Deserialize;
+use serde_json::{Map, Value as Json};
 use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
 use super::{
-    CARD, ENDING, FOLDER, KEYS, Layer, MOST_VIEWS, PART, Results, Shows, TITLE, View, Way, all,
-    names, read,
+    CARD, ENDING, FOLDER, KEYS, Layer, MOST_VIEWS, PART, Results, STYLE, Shows, Style, TITLE, View,
+    Way, all, names, read,
 };
 use crate::edit::draft;
 use crate::files::is_device;
@@ -156,7 +157,7 @@ fn rename_in(card: &mut Table, old: &str, new: &str) -> bool {
             is_new = true;
         }
     };
-    for key in ["value", "picture", "table"] {
+    for key in ["value", "picture", "table", STYLE] {
         card.get_mut(key)
             .and_then(Item::as_value_mut)
             .map(&mut change);
@@ -361,6 +362,9 @@ fn fill(card: &mut Table, old: &Shows, new: &Shows) {
         .get_mut("show")
         .and_then(Item::as_table_like_mut)
         .is_some_and(|place| fill_show(place, old.show.as_ref(), new.show.as_ref()));
+    if old.style != new.style {
+        fill_style(card, old.style.as_ref(), new.style.as_ref());
+    }
     let (old, new) = (values(old), values(new));
     let mut is_longer = false;
     for ((key, old), (_, new)) in old.into_iter().zip(new) {
@@ -397,27 +401,97 @@ fn values(shows: &Shows) -> Vec<(&'static str, Option<Value>)> {
         text.filter(|text| !text.is_empty()).map(Value::from)
     };
     let rows = shows.rows.and_then(|rows| i64::try_from(rows).ok());
-    KEYS.iter()
-        .map(|key| {
-            let value = match *key {
-                TITLE => text(&shows.title),
-                "value" => text(&shows.value),
-                "note" => text(&shows.note),
-                "across" => text(&shows.across),
-                "draw" => (!shows.draw.is_empty()).then(|| layers(&shows.draw)),
-                "show" => shows
-                    .show
-                    .as_ref()
-                    .map(|show| Value::InlineTable(show_of(show))),
-                "picture" => text(&shows.picture),
-                "table" => text(&shows.table),
-                "rows" => rows.map(Value::from),
-                "text" => text(&shows.text),
-                other => unreachable!("`{other}` is written nowhere"),
-            };
-            (*key, value)
-        })
-        .collect()
+    // The style has its own way.
+    let keys = KEYS.iter().filter(|key| **key != STYLE);
+    keys.map(|key| {
+        let value = match *key {
+            TITLE => text(&shows.title),
+            "value" => text(&shows.value),
+            "note" => text(&shows.note),
+            "across" => text(&shows.across),
+            "draw" => (!shows.draw.is_empty()).then(|| layers(&shows.draw)),
+            "show" => shows
+                .show
+                .as_ref()
+                .map(|show| Value::InlineTable(show_of(show))),
+            "picture" => text(&shows.picture),
+            "table" => text(&shows.table),
+            "rows" => rows.map(Value::from),
+            "text" => text(&shows.text),
+            other => unreachable!("`{other}` is written nowhere"),
+        };
+        (*key, value)
+    })
+    .collect()
+}
+
+fn fill_style(card: &mut Table, old: Option<&Style>, new: Option<&Style>) {
+    if let (Some(Style::Own(old)), Some(Style::Own(new))) = (old, new)
+        && let Some(place) = card.get_mut(STYLE).and_then(Item::as_table_like_mut)
+    {
+        fill_table(place, old, new);
+        return;
+    }
+    // Also what was a table and is a name now has another place in the file.
+    card.remove(STYLE);
+    match new {
+        Some(Style::Named(name)) => drop(card.insert(STYLE, name.trim().into())),
+        Some(Style::Own(own)) if !own.is_empty() => {
+            let mut table = Table::new();
+            fill_table(&mut table, &Map::new(), own);
+            table.decor_mut().set_prefix("\n");
+            card.insert(STYLE, Item::Table(table));
+        }
+        _ => {}
+    }
+}
+
+/// Writes only what is different, also in the tables inside.
+fn fill_table(place: &mut dyn TableLike, old: &Map<String, Json>, new: &Map<String, Json>) {
+    for key in old.keys().filter(|key| !new.contains_key(*key)) {
+        place.remove(key);
+    }
+    for (key, value) in new {
+        let before = old.get(key);
+        if before == Some(value) {
+            continue;
+        }
+        let now = place.get_mut(key);
+        if let (Some(Json::Object(before)), Json::Object(value)) = (before, value)
+            && let Some(inner) = now.and_then(Item::as_table_like_mut)
+        {
+            fill_table(inner, before, value);
+            continue;
+        }
+        let Some(value) = toml_of(value) else {
+            continue;
+        };
+        match place.get_mut(key) {
+            Some(Item::Value(now)) => replace(now, value),
+            Some(now) => *now = Item::Value(value),
+            None => drop(place.insert(key, Item::Value(value))),
+        }
+    }
+}
+
+/// Nothing for `null`, which TOML does not have.
+fn toml_of(value: &Json) -> Option<Value> {
+    Some(match value {
+        Json::Null => return None,
+        Json::Bool(yes) => (*yes).into(),
+        Json::Number(number) => value_of(&Given::Number(number.as_f64()?)),
+        Json::String(text) => text.as_str().into(),
+        Json::Array(all) => Value::Array(all.iter().filter_map(toml_of).collect()),
+        Json::Object(all) => {
+            let mut table = InlineTable::new();
+            for (key, value) in all {
+                if let Some(value) = toml_of(value) {
+                    table.insert(key, value);
+                }
+            }
+            Value::InlineTable(table)
+        }
+    })
 }
 
 /// Changes only the settings that are different. Does nothing if it is another part now, or none.

@@ -4,7 +4,7 @@ use super::bars::NOTHING;
 use super::figure::{Axis, Body, Chart, Figure, Length, Mark, Said, Series};
 use super::reading::{Reading, counted};
 use super::rows::{TAKE, described, number_of};
-use super::{FROM, Group, Part, Setting, Show, Takes};
+use super::{FROM, Group, Part, Setting, Show, Takes, look};
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
@@ -29,6 +29,7 @@ pub(super) const PART: Part = Part {
         ),
     ],
     example: r#"show = { part = "ranking", from = "sales", by = "drink", of = "cups" }"#,
+    looks: &[look::LYING],
     clash,
     count,
 };

@@ -3,7 +3,7 @@
 use super::figure::{Answers, Axis, Body, Chart, Colour, Figure, Line, Mark, Said, Series};
 use super::reading::Reading;
 use super::rows::{Parts, Rows, Wanted, names, parts};
-use super::{FROM, Group, NO_CLASH, Part, Setting, Takes};
+use super::{FROM, Group, NO_CLASH, Part, Setting, Takes, look};
 use crate::approval::visible;
 use crate::duck::worker::quote;
 use crate::run::Failure;
@@ -40,6 +40,7 @@ pub(super) const PART: Part = Part {
         ),
     ],
     example: r#"show = { part = "roc_curve", from = "guesses", truth = "came_back", score = "score", by = "model" }"#,
+    looks: &[look::AXES, &["thick", "dashes"]],
     clash: NO_CLASH,
     count,
 };

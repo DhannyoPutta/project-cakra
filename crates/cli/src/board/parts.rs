@@ -17,7 +17,7 @@ use cakrawala_engine::complexity::Grade;
 use cakrawala_engine::duck::{Drawing, Duck, Listing, Showing, Sift, Start, Wanted};
 use cakrawala_engine::edit;
 use cakrawala_engine::history::LAYOUT;
-use cakrawala_engine::parts::Show;
+use cakrawala_engine::parts::{Show, look};
 use cakrawala_engine::project::{Kind, Node, Project, quoted};
 use cakrawala_engine::run::{JobInput, Source, Step};
 use cakrawala_engine::shown;
@@ -492,6 +492,25 @@ pub fn text(scene: Scene<'_>, step: &str, name: Option<&str>) -> Result<Value, N
         text.truncate(text.trim_end().len());
     }
     Ok(json!({ "text": text, "has_more": has_more }))
+}
+
+/// How a chart looks, as a step says it. It is only data, and the page gets nothing that is not
+/// in the list of what can be set.
+pub fn look(scene: Scene<'_>, step: &str, name: Option<&str>) -> Result<Value, No> {
+    let is_json = |kind: &Type| matches!(kind, Type::File(ending) if ending == "json");
+    let result = result(scene, step, name, is_json)?;
+    if !is_json(&result.kind) {
+        return Err(no_result("this result is no JSON"));
+    }
+    let mut text = String::new();
+    let read = File::open(&result.path)
+        .and_then(|file| file.take(look::LONGEST + 1).read_to_string(&mut text));
+    read.map_err(|error| trouble(error.to_string()))?;
+    let own = |why: String| trouble(format!("`{}` {why}", visible(step)));
+    if text.len() as u64 > look::LONGEST {
+        return Err(own("is too long to say how a chart looks".to_owned()));
+    }
+    look::read(&text).map(Value::Object).map_err(own)
 }
 
 /// A result as a file.

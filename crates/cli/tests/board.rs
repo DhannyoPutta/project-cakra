@@ -2220,6 +2220,39 @@ fn the_project_is_changed_from_the_page() {
     );
 }
 
+/// A step can say how a chart looks. The page gets only what can be set.
+#[test]
+fn the_look_of_a_chart_comes_from_a_step() {
+    let demo = Demo::new(
+        "[nodes.style]\ncode = \"style.py\"\ngives = { good = \"json\", odd = \"json\", long = \"json\", note = \"txt\" }\n",
+        &[(
+            "style.py",
+            "def run():\n    names = {str(i): 'x' * 1000 for i in range(400)}\n    \
+             return {'good': {'colours': {'Sat': 'orange'}}, 'odd': {'lines': [{'at': 'x'}]}, \
+             'long': {'names': names}, 'note': 'hi'}\n",
+        )],
+    );
+    demo.write("pyproject.toml", PYPROJECT);
+    demo.write("uv.lock", LOCK);
+    let board = Board::start(&demo, true);
+    let ask = |name: &str| board.get(&format!("/api/at/1/steps/style/style?result={name}"));
+    assert_eq!(ask("good").json()["error"], "no_result");
+    board.run(&json!({ "step": "style" }));
+    assert_eq!(
+        ask("good").json(),
+        json!({ "colours": { "Sat": "orange" } })
+    );
+    assert_eq!(
+        ask("odd").json()["message"],
+        "`style` cannot be used, in `lines[0].at`: `at` must be a number"
+    );
+    assert_eq!(
+        ask("long").json()["message"],
+        "`style` is too long to say how a chart looks"
+    );
+    assert_eq!(ask("note").json()["error"], "no_result");
+}
+
 /// A ready-made part names its results itself, so the page asks for all of it at once.
 #[test]
 fn a_ready_made_part_is_counted_for_the_page() {

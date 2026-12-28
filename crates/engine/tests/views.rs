@@ -43,6 +43,7 @@ fn results() -> Results {
             ]),
         ),
         ("draw", of(&[("picture", Type::File("png".to_owned()))])),
+        ("style", of(&[("look", Type::File("json".to_owned()))])),
         ("clean", BTreeMap::new()),
     ];
     let steps = steps.into_iter();
@@ -104,11 +105,11 @@ fn a_view_is_read_with_the_place_of_each_card() {
                     { "way": "band", "columns": ["low", "high"], "from": "forecast.cups",
                       "name": null, "colour": "orange", "line": 11 },
                 ],
-                "show": null, "picture": null, "table": null, "rows": null, "text": null,
+                "show": null, "style": null, "picture": null, "table": null, "rows": null, "text": null,
             },
             {
                 "line": 15, "mistake": null, "title": null, "value": null, "note": null,
-                "across": null, "draw": [], "show": null, "picture": null, "table": "shopping", "rows": 5,
+                "across": null, "draw": [], "show": null, "style": null, "picture": null, "table": "shopping", "rows": 5,
                 "text": null,
             },
         ])
@@ -138,7 +139,7 @@ fn a_mistake_says_its_line_and_leaves_the_other_cards_alone() {
             "size = 3",
             4,
             "a card has no `size`. It can have `title`, `value`, `note`, `across`, `draw`, \
-             `show`, `picture`, `table`, `rows` and `text`.",
+             `show`, `picture`, `table`, `rows`, `text` and `style`.",
         ),
         ("title = 3", 4, "`title` must be text in quotes"),
         ("text = \" \"", 4, "`text` is empty"),
@@ -336,6 +337,166 @@ fn a_part_goes_along_when_its_step_gets_another_name() {
     let project = project(&[("week.toml", PART)]);
     views::rename(project.path(), "daily", "days").expect("renamed");
     assert_eq!(week(&project), PART.replace("\"daily\"", "\"days\""));
+}
+
+const STYLED: &str = "[[card]]
+title = \"How long people wait\"
+show = { part = \"bars\", from = \"daily\", across = \"day\" }
+[card.style] # as in the shop
+colours.Sat = \"orange\" # the busy one
+up = { to = 8, name = \"minutes\" }
+# Agreed in May
+lines = [
+  { at = 5, name = \"goal\" },
+]
+
+[[card]]
+text = \"Next\"
+";
+
+fn set_first(project: &TempDir, card: &Value) -> String {
+    let what = json!({ "do": "set_card", "view": "week", "at": 0, "shows": card });
+    change(project, what).expect("changed");
+    week(project)
+}
+
+#[test]
+fn a_look_is_read_and_only_what_is_different_is_written() {
+    let project = project(&[("week.toml", STYLED)]);
+    let first = all(&project)[0].cards[0].clone();
+    assert_eq!(first.mistake, None);
+    let mut card = serde_json::to_value(&first.shows).expect("json");
+    let look = json!({
+        "colours": { "Sat": "orange" },
+        "up": { "to": 8, "name": "minutes" },
+        "lines": [{ "at": 5, "name": "goal" }],
+    });
+    assert_eq!(card["style"], look);
+    assert_eq!(set_first(&project, &card), STYLED);
+    card["note"] = json!("minutes");
+    card["style"]["colours"]["Sun"] = json!("#c58af9");
+    card["style"]["up"]["to"] = json!(9.5);
+    let now = set_first(&project, &card);
+    let wanted = STYLED
+        .replace("day\" }\n", "day\" }\nnote = \"minutes\"\n")
+        .replace("to = 8", "to = 9.5")
+        .replace(
+            "the busy one\n",
+            "the busy one\ncolours.Sun = \"#c58af9\"\n",
+        );
+    // A note stands above the chart in the file.
+    let wanted = wanted
+        .replace("note = \"minutes\"\n", "")
+        .replace("show = {", "note = \"minutes\"\nshow = {");
+    assert_eq!(now, wanted);
+    card["style"]["colours"]
+        .as_object_mut()
+        .expect("table")
+        .remove("Sun");
+    card["style"]["up"]["to"] = json!(8);
+    card["note"] = Value::Null;
+    assert_eq!(set_first(&project, &card), STYLED);
+    card["style"] = Value::Null;
+    let none = set_first(&project, &card);
+    assert!(
+        !none.contains("style") && none.contains("[[card]]\ntext"),
+        "{none}"
+    );
+    card["style"] = json!("style.look");
+    let named = set_first(&project, &card);
+    assert!(named.contains("style = \"style.look\"\n"), "{named}");
+    card["style"] = look;
+    let own = set_first(&project, &card);
+    assert_eq!(
+        all(&project)[0].cards[0].shows.style,
+        first.shows.style,
+        "{own}"
+    );
+    assert_eq!(
+        all(&project)[0].cards[1].shows.text.as_deref(),
+        Some("Next")
+    );
+    // What the reader would not take is not written.
+    card["style"]["height"] = json!("tall");
+    let what = json!({ "do": "set_card", "view": "week", "at": 0, "shows": card });
+    let why = change(&project, what).expect_err("no height");
+    assert!(why.contains("`height` must be a number"), "{why}");
+    assert_eq!(week(&project), own);
+}
+
+#[test]
+fn a_look_can_come_from_a_step() {
+    let named = |style: &str| {
+        format!(
+            "[[card]]\nshow = {{ part = \"bars\", from = \"daily\", across = \"day\" }}\nstyle = {style}\n"
+        )
+    };
+    let project = project(&[("week.toml", &named("\"style\""))]);
+    let card = all(&project)[0].cards[0].clone();
+    assert_eq!(card.mistake, None);
+    assert_eq!(card.shows.results(), ["style", "daily"]);
+    views::rename(project.path(), "style", "looks").expect("renamed");
+    assert_eq!(week(&project), named("\"looks\""));
+}
+
+#[test]
+fn a_mistake_in_a_look_says_its_line() {
+    let chart = "show = { part = \"bars\", from = \"daily\", across = \"day\" }\n";
+    let ranking = chart.replace("bars", "ranking").replace("across", "by");
+    for (card, line, message) in [
+        (
+            format!("{chart}[card.style]\ngrid = true\ncolours.Sat = \"pink\""),
+            5,
+            "`Sat` must be a colour",
+        ),
+        (
+            format!(
+                "{chart}[card.style]\ngrid = true\nlines = [\n  {{ at = 1 }},\n  {{ name = \"x\" }},\n]"
+            ),
+            7,
+            "each of `lines` needs either `at`",
+        ),
+        (
+            format!("{chart}[[card.style.lines]]\nat = 1\n[[card.style.lines]]\nat = \"x\""),
+            6,
+            "`at` must be a number",
+        ),
+        (
+            format!("{chart}[card.style]\ncolour = \"red\""),
+            4,
+            "a style has no `colour`. Did you mean `colours`?",
+        ),
+        (
+            format!("{ranking}style = {{ up = {{ to = 1 }} }}"),
+            3,
+            "`ranking` does not take `up`. It takes `colours`, `names`, `order` and `format`",
+        ),
+        (
+            format!("{chart}style = 3"),
+            3,
+            "`style` must be a table like",
+        ),
+        (
+            format!("{chart}style = \"draw.picture\""),
+            3,
+            "`draw.picture` is a `png` file, and this needs JSON",
+        ),
+        (
+            "text = \"x\"\nstyle = { grid = false }".to_owned(),
+            3,
+            "`style` is about a chart",
+        ),
+        (
+            format!("{chart}style = {{ up = {{ to = inf }} }}"),
+            3,
+            "`to` must be a number",
+        ),
+    ] {
+        let view = one(&format!("[[card]]\n{card}\n"));
+        let mistake = view.cards[0].mistake.clone().expect(&card);
+        assert_eq!(mistake.line, Some(line), "{card}\n{}", mistake.message);
+        assert!(mistake.message.starts_with(message), "{}", mistake.message);
+    }
 }
 
 #[test]

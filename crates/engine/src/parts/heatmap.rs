@@ -6,7 +6,7 @@ use super::reading::Reading;
 use super::rows::{
     Parts, Rows, TAKE, Wanted, described, names, number_of, parts, position, too_many,
 };
-use super::{FROM, Group, Part, Setting, Show, Takes};
+use super::{FROM, Group, Part, Setting, Show, Takes, look};
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
@@ -35,6 +35,7 @@ pub(super) const PART: Part = Part {
         TAKE,
     ],
     example: r#"show = { part = "heatmap", from = "sales", across = "hour", by = "weekday", of = "cups" }"#,
+    looks: &[look::CELLS],
     clash,
     count,
 };

@@ -3,7 +3,7 @@
 use super::figure::{Axis, Body, Chart, Figure, Mark, Series, Stand};
 use super::reading::Reading;
 use super::rows::{Rows, Scale, TAKE, Wanted, described, rows};
-use super::{FROM, Group, Part, Setting, Show, Takes};
+use super::{FROM, Group, Part, Setting, Show, Takes, look};
 use crate::duck::draw::MOST_BARS;
 use crate::run::Failure;
 
@@ -43,6 +43,7 @@ pub(super) const PART: Part = Part {
         ),
     ],
     example: r#"show = { part = "bars", from = "sales", across = "day", by = "drink", of = "cups", groups = "stacked" }"#,
+    looks: &[look::AXES, look::GROUPS],
     clash,
     count,
 };

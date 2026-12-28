@@ -24,6 +24,7 @@ mod figure;
 mod heatmap;
 mod histogram;
 mod line;
+pub mod look;
 mod numbers;
 mod points;
 mod ranking;
@@ -68,6 +69,8 @@ pub struct Part {
     pub settings: &'static [Setting],
     /// How it is written in a file.
     pub example: &'static str,
+    /// What of its look can be changed, from [`look::ALL`].
+    pub looks: &'static [&'static [&'static str]],
     /// What is wrong with settings that do not fit to each other.
     #[serde(skip)]
     clash: fn(&Show) -> Option<&'static str>,
@@ -173,6 +176,10 @@ pub fn find(name: &str) -> Option<&'static Part> {
 }
 
 impl Part {
+    pub fn takes_look(&self, name: &str) -> bool {
+        self.looks.iter().any(|some| some.contains(&name))
+    }
+
     pub fn setting(&self, name: &str) -> Option<&'static Setting> {
         self.settings.iter().find(|setting| setting.name == name)
     }
@@ -324,6 +331,10 @@ mod tests {
                 );
             }
             assert!(part.about.ends_with('.'), "{}", part.name);
+            for look in part.looks.concat() {
+                let is_known = look::ALL.iter().any(|field| field.name == look);
+                assert!(is_known, "{} {look}", part.name);
+            }
             assert_eq!(ALL.iter().filter(|one| one.name == part.name).count(), 1);
         }
     }

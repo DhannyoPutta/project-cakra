@@ -5,7 +5,7 @@ use super::figure::{Body, Change, Figure, Kind, Large, Said, Trail, Val};
 use super::line::{ends, points};
 use super::reading::{Reading, counted};
 use super::rows::{Rows, Scale, TAKE, TAKE_IF_MANY, Wanted, described, number_of, rows};
-use super::{FROM, Group, NO_CLASH, Part, Setting, Takes};
+use super::{FROM, Group, NO_CLASH, Part, Setting, Takes, look};
 use crate::run::Failure;
 
 const ACROSS: Setting = Setting::needed(
@@ -23,6 +23,7 @@ pub(super) const WITH_CHANGE: Part = Part {
             this week against last week.",
     settings: &[FROM, ACROSS, OF, TAKE_IF_MANY],
     example: r#"show = { part = "number_with_change", from = "weekly", across = "week", of = "cups" }"#,
+    looks: &[look::NUMBER],
     clash: NO_CLASH,
     count: |reading| newest(reading, false),
 };
@@ -35,6 +36,7 @@ pub(super) const WITH_LINE: Part = Part {
             somebody looks at every day.",
     settings: &[FROM, ACROSS, OF, TAKE_IF_MANY],
     example: r#"show = { part = "number_with_line", from = "daily", across = "day", of = "cups" }"#,
+    looks: &[look::NUMBER],
     clash: NO_CLASH,
     count: |reading| newest(reading, true),
 };
@@ -51,6 +53,7 @@ pub(super) const PROGRESS: Part = Part {
         Setting::needed("goal", Takes::Number, "the number to reach, above zero"),
     ],
     example: r#"show = { part = "progress", from = "daily", of = "cups", goal = 5000 }"#,
+    looks: &[look::NUMBER],
     clash: |show| {
         let is_wrong =
             matches!(show.settings.get("goal"), Some(super::Given::Number(goal)) if *goal <= 0.0);

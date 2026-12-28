@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use super::figure::{Axis, Body, Cell, Chart, Colour, Figure, Mark, Said, Series, Tone, Val};
 use super::reading::{Reading, counted};
-use super::{Group, NO_CLASH, Part, Setting, Takes};
+use super::{Group, NO_CLASH, Part, Setting, Takes, look};
 use crate::approval::visible;
 use crate::run::Failure;
 
@@ -45,6 +45,7 @@ pub(super) const PART: Part = Part {
         },
     ],
     example: r#"show = { part = "confusion_matrix", from = "guesses", truth = "drink", predicted = "guess" }"#,
+    looks: &[look::CLASSES],
     clash: NO_CLASH,
     count,
 };
