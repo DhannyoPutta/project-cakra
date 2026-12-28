@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { browsers, nap, type Browser } from "./browser.ts";
-import { click, still, tab, text, until } from "./hands.ts";
+import { click, refusing, still, tab, text, until } from "./hands.ts";
 import { allowAndRun, codeOf, HOSTILE, putBack, runAll, serveProject, writeCode, type Served } from "./project.ts";
 
 const LINE = ".past-line";
@@ -189,6 +189,52 @@ for (const { name, start } of browsers) {
     await press(".ask", "Bring it back");
     await until(browser, `!document.querySelector("${LINE}")`);
     assert.equal(await codeOf(served.address, "daily"), mine);
+  });
+
+  test(`${name}: a project that has a mistake from the start can go back to an earlier run`, async () => {
+    const before = await codeOf(served.address, "daily");
+    await writeCode(served.address, "daily", `${before.trim()}; SELECT 2\n`);
+    // The first page can still see the project as it was before.
+    for (let times = 0; times < 2; times += 1) {
+      await browser.open("about:blank", 1400, 1000);
+      await browser.open(served.address, 1400, 1000);
+      await until(browser, `document.querySelector(".mistakes")`);
+    }
+    await has(".mistakes h2", "The project has a mistake");
+    await has(".mistakes", "Repair the file in your editor");
+    await has(".mistakes", "The cards appear as soon as it is right.");
+    assert.doesNotMatch(await text(browser, ".mistakes"), /`|\bnode\b/);
+    await has(".project-tab", "1 mistake");
+    assert.equal(await browser.js(`document.querySelector('[aria-label="The whole project"]')`), null);
+    assert.equal(await browser.js(`document.querySelector("h1").textContent.length > 0`), true);
+    const tabs = await browser.js<string[]>(`[...document.querySelectorAll(".step [role=tab]")].map((one) => one.textContent)`);
+    assert.deepEqual(tabs, ["Scratchpad", "Views", "History", "Proposals", "Terminal"]);
+    for (const one of tabs) {
+      await click(browser, tab(one));
+      await until(browser, `document.querySelector(".step .body").textContent !== ""`, one);
+      assert.equal(await browser.js(`document.querySelector(".step .body").textContent.includes("went wrong")`), false, one);
+    }
+    // What goes wrong is said here too.
+    await refusing(browser, "/tries$", "Not now.");
+    await click(browser, tab("Scratchpad"));
+    await browser.js(`(document.querySelector(".tries .more").click(), 1)`);
+    await until(browser, `[...document.querySelectorAll(".toast")].some((one) => one.textContent === "Not now.")`);
+    await browser.js("(window.isRefusing = false, 1)");
+    // An earlier run has cards, and without it there are none again.
+    await click(browser, tab("History"));
+    await until(browser, `document.querySelector(".one-run")`);
+    await look(2);
+    await until(browser, `document.querySelector('${TOTAL}')`);
+    await press(LINE, "Back to now");
+    await until(browser, `!document.querySelector("[data-card]") && document.querySelector(".mistakes")`);
+    await until(browser, `document.activeElement.matches('[role="tab"]')`);
+    // It comes back, and with it all cards.
+    await look(2);
+    await press(LINE, "Bring it back");
+    await press(".ask", "Bring it back");
+    await until(browser, `!document.querySelector("${LINE}") && !document.querySelector(".mistakes")`);
+    await until(browser, `document.querySelector('${TOTAL}')`);
+    await until(browser, `document.querySelectorAll(".step [role=tab]").length > 5`);
   });
 
   test(`${name}: a picture next to an older one is the one of now`, async () => {

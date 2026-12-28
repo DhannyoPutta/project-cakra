@@ -248,6 +248,26 @@
   font-size: var(--fonts-title);
 }
 
+.mistakes li > .code:first-child {
+  margin-right: 4px;
+}
+
+.mistakes ul + .soft {
+  margin: 8px 0 0;
+}
+
+/* The tabs of a project without cards take the room that is there. */
+.bare {
+  display: flex;
+  flex: 1 1 0;
+  min-height: 420px;
+}
+
+.bare > .panel {
+  flex: 1;
+  min-width: 0;
+}
+
 .mistakes ul {
   margin: 0;
   padding: 0;

@@ -3,7 +3,7 @@
 
 import type { Arrangement } from "../panel/areas.ts";
 import type { Tone } from "../canvas/cards.ts";
-import { titleOf } from "../state.ts";
+import { count, titleOf } from "../state.ts";
 
 export type Tab = {
   at: number;
@@ -12,6 +12,8 @@ export type Tab = {
   folder: string;
   /** What goes on in it, if somebody should know. */
   is: "running" | "asks" | "failed" | "mistakes" | null;
+  /** How many the project has. */
+  mistakes: number;
 };
 
 export type Row = {
@@ -24,7 +26,7 @@ export type Row = {
   has_terminal: boolean;
 };
 
-export function markOf({ is }: Tab): { word: string; tone: Tone } | null {
+export function markOf({ is, mistakes }: Tab): { word: string; tone: Tone } | null {
   switch (is) {
     case "running":
       return { word: "running", tone: "medium" };
@@ -33,7 +35,7 @@ export function markOf({ is }: Tab): { word: string; tone: Tone } | null {
     case "failed":
       return { word: "failed", tone: "extreme" };
     case "mistakes":
-      return { word: "has mistakes", tone: "extreme" };
+      return { word: count(mistakes, "mistake"), tone: "extreme" };
     case null:
       return null;
   }

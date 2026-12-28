@@ -6,7 +6,7 @@ import { endsOf, markOf, type Row } from "../src/tabs/row.ts";
 import { none, put, read, settled, showing, waysOf, type Sides } from "../src/tabs/sides.ts";
 
 const row = (tabs: number[], at: number, times: number): Row => ({
-  tabs: tabs.map((at) => ({ at, name: `p${at}`, folder: `/p${at}`, is: null })),
+  tabs: tabs.map((at) => ({ at, name: `p${at}`, folder: `/p${at}`, is: null, mistakes: 0 })),
   wanted: { at, times },
   arrangement: { is_hidden: false, areas: { is: "cards" } },
   has_terminal: false,
@@ -78,13 +78,14 @@ test("two projects stand next to each other", () => {
 test("a tab says in words what goes on", () => {
   const tab = row([1], 1, 1).tabs[0]!;
   assert.equal(markOf(tab), null);
-  const words = (["running", "asks", "failed", "mistakes"] as const).map((is) => markOf({ ...tab, is })!.word);
-  assert.deepEqual(words, ["running", "asks you", "failed", "has mistakes"]);
+  const words = (["running", "asks", "failed", "mistakes"] as const).map((is) => markOf({ ...tab, is, mistakes: 1 })!.word);
+  assert.deepEqual(words, ["running", "asks you", "failed", "1 mistake"]);
+  assert.equal(markOf({ ...tab, is: "mistakes", mistakes: 3 })!.word, "3 mistakes");
 });
 
 test("projects with the same name show the end of their folder, as much as tells them apart", () => {
   const ends = (...tabs: [string | null, string][]) => {
-    const row = tabs.map(([name, folder], at) => ({ at, name, folder, is: null }));
+    const row = tabs.map(([name, folder], at) => ({ at, name, folder, is: null, mistakes: 0 }));
     const found = endsOf(row);
     return row.map(({ at }) => found.get(at) ?? null);
   };

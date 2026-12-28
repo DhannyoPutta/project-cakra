@@ -97,6 +97,29 @@ for (const { name, start } of browsers) {
     }
   });
 
+  test(`${name}: a project with a mistake is repaired in its terminal, which stays when the cards come`, async () => {
+    const served = await serveProject("SMALL", false, true);
+    if (!served.openAlso) return;
+    try {
+      await open(browser, served);
+      await served.openAlso("other", {
+        "cakrawala.toml": `[project]\nname = "Other"\nformat = 1\n\n[nodes.first]\ncode = "a.sql"\n\n[nodes.second]\ncode = "b.sql"\ninputs = ["frist"]\n`,
+        "a.sql": "select 1 as n",
+        "b.sql": "select n from first",
+      });
+      await until(browser, shown(".mistakes"));
+      assert.match(await text(browser, ".project:not([hidden]) .mistakes"), /in your editor or in the Terminal below/);
+      await openTerminal(browser);
+      await enter(browser, `echo "in$(echo side)"; sed -i.old s/frist/first/ cakrawala.toml`);
+      await until(browser, `${shown(`[data-card="second"]`)} && !${shown(".mistakes")}`);
+      await until(browser, says("inside"));
+      await enter(browser, `echo "a$(echo gain)"`);
+      await until(browser, says("again"));
+    } finally {
+      served.close();
+    }
+  });
+
   test(`${name}: a shell runs in its tab and stays while other things show`, async () => {
     const served = await serveProject("SMALL", false, true);
     try {

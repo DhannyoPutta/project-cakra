@@ -11,10 +11,12 @@ import { useChanges, type Change, type From, type Send } from "./change.ts";
 import { Canvas, type Editing } from "./canvas/Canvas.tsx";
 import type { Point } from "./canvas/grid.ts";
 import { NewData, NewStep, When } from "./canvas/NewCard.tsx";
-import { useEffect, useMemo, useRef, useState } from "./react.ts";
-import { nextStep, orderOf, picking, onlyOfStep, tabsWith, type OfProject, type OfStep, type Seen, type Tab } from "./panel/areas.ts";
-import { Areas, useArrangement, type Arranging } from "./panel/Areas.tsx";
-import { Panel, shownIn, type Open } from "./panel/Panel.tsx";
+import { Named } from "./Named.tsx";
+import { onBoard } from "./names.ts";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "./react.ts";
+import { nextStep, OF_PROJECT, orderOf, picking, onlyOfStep, tabsWith, type OfProject, type OfStep, type Seen, type Tab } from "./panel/areas.ts";
+import { Areas, useArrangement, type Arranging, type Bar } from "./panel/Areas.tsx";
+import { Panel, sentence, shownIn, type Open } from "./panel/Panel.tsx";
 import { isChoice } from "./panel/setup.ts";
 import { placesOf, usePlaces } from "./places.ts";
 import { Question } from "./Question.tsx";
@@ -29,7 +31,7 @@ import { useProposals, type Proposing } from "./proposals/useProposals.ts";
 import { RunButton } from "./RunButton.tsx";
 import { useRuns, type Runs } from "./runs.ts";
 import { follow, Refusal, serverAt, type Server } from "./server.ts";
-import { cardOf, firstOf, large, leftOf, runWords, wiresOf, withElsewhere, withRun, type State, type Step } from "./state.ts";
+import { cardOf, firstOf, large, leftOf, placeOf, runWords, titleOf, wiresOf, withElsewhere, withRun, type State, type Step } from "./state.ts";
 import { beginningsOf, useTelling } from "./story/onBoard.ts";
 import { Scratchpad } from "./scratch/Scratchpad.tsx";
 import { useTries } from "./scratch/useTries.ts";
@@ -203,6 +205,9 @@ function Whole({ state, arranging, hasTerminal }: Omit<ProjectProps, "at">) {
   const { then } = history;
   const proposing = useProposals(state.proposals, say, save);
   const toTab = useRef((_: OfProject) => {});
+  // With a mistake there is no grade to show.
+  const hasTop = state.steps || state.run || state.trouble || !state.mistakes;
+  const name = state.name ?? shown?.name ?? null;
   return (
     <>
       {then ? (
@@ -216,17 +221,21 @@ function Whole({ state, arranging, hasTerminal }: Omit<ProjectProps, "at">) {
         />
       ) : (
         <>
-          <Summary state={{ ...state, name: state.name ?? shown?.name ?? null }}>
-            {(state.steps || state.run) && <RunButton state={state} runs={runs} />}
-          </Summary>
-          {state.mistakes && <Mistakes state={state} hasCards={shown !== null} />}
+          {hasTop && (
+            <Summary state={{ ...state, name }}>
+              {(state.steps || state.run) && <RunButton state={state} runs={runs} />}
+            </Summary>
+          )}
+          {state.mistakes && (
+            <Mistakes mistakes={state.mistakes} title={hasTop ? null : titleOf({ ...state, name })} hasCards={shown !== null} hasTerminal={hasTerminal} />
+          )}
           <Halves halves={state.proposals.halves} />
           <ProposalsLine all={state.proposals.all} onLook={() => toTab.current("Proposals")} />
         </>
       )}
-      {shown && (
+      {(shown || state.mistakes) && (
         <Flow
-          state={shown}
+          state={shown ?? state}
           runs={runs}
           edits={edits}
           telling={telling}
@@ -250,18 +259,35 @@ function Whole({ state, arranging, hasTerminal }: Omit<ProjectProps, "at">) {
   );
 }
 
-function Mistakes({ state, hasCards }: { state: State; hasCards: boolean }) {
+type MistakesProps = {
+  mistakes: NonNullable<State["mistakes"]>;
+  /** Of the project, if nothing else on the page has it. The tab shows it. */
+  title: string | null;
+  hasCards: boolean;
+  hasTerminal: boolean;
+};
+
+function Mistakes({ mistakes, title, hasCards, hasTerminal }: MistakesProps) {
+  const isOne = new Set(mistakes.map(({ file }) => file)).size === 1;
   return (
     <section className="panel mistakes">
-      <h2 className="tone-extreme">The project has mistakes</h2>
+      {title !== null && <h1 className="unseen">{title}</h1>}
+      <h2 className="tone-extreme">The project has {mistakes.length === 1 ? "a mistake" : "mistakes"}</h2>
       <ul>
-        {state.mistakes!.map(({ file, line, message }, index) => (
+        {mistakes.map((mistake, index) => (
           <li key={index}>
-            <span className="code">{line === null ? file : `${file}:${line}`}</span> {message}
+            <span className="code">{placeOf(mistake)}</span> <Named text={sentence(onBoard(mistake.message))} />
           </li>
         ))}
       </ul>
-      {hasCards && <p className="soft">The cards show the project as it was before.</p>}
+      <p className="soft">
+        {hasCards ? "The cards show the project as it was before." : (
+          <>
+            Repair the {isOne ? "file" : "files"} in your editor{hasTerminal && " or in the Terminal below"}.{" "}
+            The cards appear as soon as {isOne ? "it is" : "they are"} right.
+          </>
+        )}
+      </p>
     </section>
   );
 }
@@ -431,8 +457,56 @@ function Flow({ state: seenState, looks, runs, edits, telling, tries, views, sto
     },
     onCloseMenu: () => setMenu(null),
   };
+  // Nobody knows its cards, only that there is a mistake.
+  const isBare = isOld && !then && seenState.steps === null;
   const order = orderOf(seen, step?.standing.is === "failed");
-  const shown = step && { ...step, times: then ? `run ${then.past.id}` : state.looks, timesOfCode: looks };
+  // Going back to an earlier run is what helps most then.
+  if (isBare) order.push("History");
+  const shown = step ? { ...step, times: then ? `run ${then.past.id}` : state.looks, timesOfCode: looks } : null;
+  const question = history.asked ? <AskBack back={history.asked} history={history} />
+    : runs.open ? <Question open={runs.open} runs={runs} />
+    : trying.open ? <Question open={trying.open} runs={trying.answering} />
+    : null;
+  const area = (bar: Bar) => (
+    <Panel
+      step={shown}
+      state={then ?? state}
+      runThis={runThis}
+      bar={bar}
+      order={order}
+      pick={pick}
+      terminal={terminal}
+      scratchpad={then ? <p className="soft">The scratchpad works with the project as it is now. Click Back to now to use it.</p> :
+        <Scratchpad
+          state={{ ...state, tries }}
+          tries={trying}
+          onStep={(name) => setNext({ name, tab: "Result" })}
+        />
+      }
+      views={then
+        ? <ViewsThen key={then.past.id} state={then} />
+        : <Views viewing={viewing} state={state} chosen={step?.name ?? null} />}
+      history={<HistoryTab history={history} state={state} />}
+      proposals={then
+        ? <p className="soft">A proposal is about the project as it is now. Click Back to now to see it.</p>
+        : <ProposalsTab proposing={proposing} trouble={proposals.trouble} version={String(looks)} state={state} />}
+      edits={edits}
+      telling={telling}
+      stories={then?.stories ?? stories}
+      changes={{ send: sendFromPanel, turn: turns.turn, is: changes.is }}
+      open={open}
+    />
+  );
+  const wasThen = useRef(false);
+  if (then) wasThen.current = true;
+  if (isBare) {
+    return (
+      <>
+        <Bare wasThen={wasThen}>{question ?? area(ONLY_PROJECT)}</Bare>
+        <Toast said={said} />
+      </>
+    );
+  }
   return (
     <>
       {placing.trouble && (
@@ -444,11 +518,7 @@ function Flow({ state: seenState, looks, runs, edits, telling, tries, views, sto
         arranging={arranging}
         openOf={(tabs) => (step ? shownIn(step, tabs, order).tab : tabs[0]!)}
         onMoved={(tab) => pick(tab, [tab])}
-        question={
-          history.asked ? <AskBack back={history.asked} history={history} />
-          : runs.open ? <Question open={runs.open} runs={runs} />
-          : trying.open && <Question open={trying.open} runs={trying.answering} />
-        }
+        question={question}
         cards={
           <div className="middle" data-old={(isOld && !then) || undefined}>
             <Canvas
@@ -481,42 +551,36 @@ function Flow({ state: seenState, looks, runs, edits, telling, tries, views, sto
             />
           </div>
         }
-        area={(bar) =>
-          shown && (
-            <Panel
-              step={shown}
-              state={then ?? state}
-              runThis={runThis}
-              bar={bar}
-              order={order}
-              pick={pick}
-              terminal={terminal}
-              scratchpad={then ? <p className="soft">The scratchpad works with the project as it is now. Click Back to now to use it.</p> :
-                <Scratchpad
-                  state={{ ...state, tries }}
-                  tries={trying}
-                  onStep={(name) => setNext({ name, tab: "Result" })}
-                />
-              }
-              views={then
-                ? <ViewsThen key={then.past.id} state={then} />
-                : <Views viewing={viewing} state={state} chosen={step?.name ?? null} />}
-              history={<HistoryTab history={history} state={state} />}
-              proposals={then
-                ? <p className="soft">A proposal is about the project as it is now. Click Back to now to see it.</p>
-                : <ProposalsTab proposing={proposing} trouble={proposals.trouble} version={String(looks)} state={state} />}
-              edits={edits}
-              telling={telling}
-              stories={then?.stories ?? stories}
-              changes={{ send: sendFromPanel, turn: turns.turn, is: changes.is }}
-              open={open}
-            />
-          )
-        }
+        area={(bar) => shown && area(bar)}
       />
       <Toast said={said} />
     </>
   );
+}
+
+/** The row of a project without cards. There is nothing beside it, so it cannot be moved. */
+const ONLY_PROJECT: Bar = {
+  tabs: [...OF_PROJECT],
+  isAlone: true,
+  isHidden: false,
+  onPointerDown: () => {},
+  onClick: () => {},
+  onTakeTab: () => {},
+  onMenu: () => {},
+  buttons: () => null,
+};
+
+/** The tabs of a project without cards. */
+function Bare({ wasThen, children }: { wasThen: { current: boolean }; children: ReactNode }) {
+  const place = useRef<HTMLDivElement>(null);
+  // The button that leaves an earlier run is gone, and so is what had the focus after it.
+  useLayoutEffect(() => {
+    if (wasThen.current && document.activeElement === document.body) {
+      place.current!.querySelector<HTMLElement>(`[aria-selected="true"]`)?.focus();
+    }
+    wasThen.current = false;
+  }, []);
+  return <div ref={place} className="bare">{children}</div>;
 }
 
 /** The cards and wires of a state, which is nothing while no earlier run shows. `server` has

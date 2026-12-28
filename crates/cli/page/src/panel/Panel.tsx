@@ -40,7 +40,8 @@ export type RunThis = { words: string; isOff: boolean; start: () => void } | nul
 export type Open = (step: string, tab: OfStep) => void;
 
 type Props = {
-  step: Seen;
+  /** Nothing while nobody knows the steps. Then only the tabs of the project are there. */
+  step: Seen | null;
   state: State;
   runThis: RunThis;
   bar: Bar;
@@ -67,8 +68,8 @@ const storyOf = ({ timesOfCode }: Seen, story: State["stories"][string] | undefi
   `${timesOfCode} ${story?.version ?? ""} ${story?.trouble ?? ""}`;
 
 /** What there is for a step in an area with these tabs, and what shows. */
-export function shownIn({ kind }: Step, all: Tab[], order: Tab[]): { there: Tab[]; tabs: Tab[]; tab: Tab } {
-  const there = kind === "data" ? all.filter((tab) => !(tab in NOT_OF_DATA)) : all;
+export function shownIn(step: Step | null, all: Tab[], order: Tab[]): { there: Tab[]; tabs: Tab[]; tab: Tab } {
+  const there = step?.kind === "data" ? all.filter((tab) => !(tab in NOT_OF_DATA)) : all;
   const tabs = there.length > 0 ? there : all;
   return { there, tabs, tab: openIn(tabs, order)! };
 }
@@ -88,14 +89,15 @@ export function Panel({ step, state, runThis, bar, order, pick, terminal, scratc
     list.current!.querySelectorAll<HTMLElement>("[role=tab]")[tab]!.focus();
   // It stands before the tabs if there is only this row.
   const isFirst = bar.isAlone || bar.isHidden;
-  const name = <h2 className={isFirst ? "code" : "code who"}>{step.name}</h2>;
+  const name = step && <h2 className={isFirst ? "code" : "code who"}>{step.name}</h2>;
   const body = () => {
-    if (there.length === 0) return <Note><span className="code">{step.name}</span> is {NOT_OF_DATA[tab]}.</Note>;
+    if (step && there.length === 0) return <Note><span className="code">{step.name}</span> is {NOT_OF_DATA[tab]}.</Note>;
     if (tab === "Terminal") return <TerminalBody terminal={terminal} onLeave={() => focusOn(tabs.indexOf(tab))} />;
     if (tab === "Scratchpad") return scratchpad;
     if (tab === "Views") return views;
     if (tab === "History") return history;
     if (tab === "Proposals") return proposals;
+    if (!step) return null;
     if (tab === "Story") {
       return isThen(state)
         ? <StoryThen step={step.name} state={state} />
@@ -105,7 +107,7 @@ export function Panel({ step, state, runThis, bar, order, pick, terminal, scratc
     return <Body tab={tab} step={step} state={state} runThis={runThis} edits={edits} send={changes.send} turn={changes.turn} open={open} />;
   };
   return (
-    <section className="panel step" aria-label={isFirst ? step.name : isOfProject(tab) ? tab : `${tab} of ${step.name}`}>
+    <section className="panel step" aria-label={step && isFirst ? step.name : step && !isOfProject(tab) ? `${tab} of ${step.name}` : tab}>
       <header onPointerDown={bar.onPointerDown} onClick={bar.onClick}>
         {isFirst && name}
         {!bar.isHidden && (
@@ -131,8 +133,8 @@ export function Panel({ step, state, runThis, bar, order, pick, terminal, scratc
           </div>
         )}
         <span className="end">
-          {!isThen(state) && (isFirst || bar.tabs.includes("Result")) && <About step={step} />}
-          {(tab === "Code" || tab === "Story") && !isThen(state) && there.length > 0 && !bar.isHidden && (
+          {step && !isThen(state) && (isFirst || bar.tabs.includes("Result")) && <About step={step} />}
+          {step && (tab === "Code" || tab === "Story") && !isThen(state) && there.length > 0 && !bar.isHidden && (
             <p className="about soft" role="status">
               <Saved edits={tab === "Code" ? edits : telling} step={step.name} />
             </p>
@@ -148,7 +150,7 @@ export function Panel({ step, state, runThis, bar, order, pick, terminal, scratc
       </header>
       {!bar.isHidden && (
         <div
-          key={isOfProject(tab) ? tab : `of ${step.name}`}
+          key={isOfProject(tab) ? tab : `of ${step?.name}`}
           className={tab === "Terminal" ? "body terminal" : "body"}
           role="tabpanel"
           id={`${id}-body`}
@@ -156,7 +158,7 @@ export function Panel({ step, state, runThis, bar, order, pick, terminal, scratc
           // So that the arrow keys can scroll it.
           tabIndex={tab === "Terminal" ? -1 : 0}
         >
-          <Safe key={isOfProject(tab) ? tab : `${tab} ${step.name}`}>{body()}</Safe>
+          <Safe key={isOfProject(tab) ? tab : `${tab} ${step?.name}`}>{body()}</Safe>
         </div>
       )}
     </section>

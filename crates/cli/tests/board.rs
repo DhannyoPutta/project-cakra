@@ -594,6 +594,11 @@ fn mistakes_in_the_project_come_by_line() {
     );
     assert!(check.errors.starts_with(&line), "{line}\n{}", check.errors);
     assert_eq!(state["steps"], Value::Null);
+    let tab = &board.tabs()["tabs"][0];
+    assert_eq!(
+        (&tab["is"], &tab["mistakes"]),
+        (&json!("mistakes"), &json!(1))
+    );
     let refused = board.post("/api/at/1/run", &json!({}));
     assert_eq!(refused.json()["error"], "mistakes");
 

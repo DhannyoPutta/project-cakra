@@ -840,6 +840,8 @@ impl Session {
     pub fn brief(&self) -> Value {
         let now = lock(&self.now);
         let shape = now.seen.as_ref().map(|seen| &seen.shape);
+        let mistakes = shape.and_then(|shape| shape["mistakes"].as_array());
+        let mistakes = mistakes.map_or(0, Vec::len);
         let has_failed = || {
             let shape = shape?;
             let mut steps = shape["steps"].as_array()?.iter();
@@ -857,7 +859,7 @@ impl Session {
             Some("running")
         } else if !now.last.asks.is_null() {
             Some("asks")
-        } else if shape.is_some_and(|shape| !shape["mistakes"].is_null()) {
+        } else if mistakes > 0 {
             Some("mistakes")
         } else {
             has_failed().unwrap_or(false).then_some("failed")
@@ -866,6 +868,7 @@ impl Session {
             "name": now.name,
             "folder": plain(&self.folder.display().to_string()),
             "is": is,
+            "mistakes": mistakes,
         })
     }
 

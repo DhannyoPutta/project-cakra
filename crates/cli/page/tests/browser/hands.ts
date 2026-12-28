@@ -11,6 +11,20 @@ export async function until(browser: Browser, code: string, what = code) {
   }
 }
 
+/** While `window.isRefusing`, the board says no with these words to what the page sends to a path
+ * like this. Only its own server has the proof, so the answer takes that from a real one. */
+export const refusing = (browser: Browser, path: string, message: string) =>
+  browser.js(`(() => {
+    const real = window.fetch;
+    window.fetch = async (path, options) => {
+      if (!window.isRefusing || options?.method !== "POST" || !new RegExp(${JSON.stringify(path)}).test(path)) return real(path, options);
+      const { headers } = await real("/api/nothing", { headers: options.headers });
+      return new Response(JSON.stringify({ error: "trouble", message: ${JSON.stringify(message)} }), { status: 409, headers });
+    };
+    window.isRefusing = true;
+    return 1;
+  })()`);
+
 export const text = (browser: Browser, where: string) =>
   browser.js<string>(`document.querySelector(${JSON.stringify(where)})?.textContent ?? ""`);
 
