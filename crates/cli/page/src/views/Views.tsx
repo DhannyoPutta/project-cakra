@@ -4,6 +4,9 @@
 import "./views.css";
 import { Named } from "../Named.tsx";
 import { sentence } from "../panel/Panel.tsx";
+import { Button } from "../parts/Button.tsx";
+import { TextField } from "../parts/Field.tsx";
+import { List } from "../parts/List.tsx";
 import { useState } from "../react.ts";
 import type { State } from "../state.ts";
 import { useActs } from "./Acts.tsx";
@@ -29,7 +32,7 @@ export function Views({ viewing, state, chosen }: Props) {
     return (
       <div className="views">
         <p className="soft">A view is a page that explains your results, with charts, large values and a few words.</p>
-        {isNew ? newView : <button type="button" className="link" onClick={() => setNew(true)}>+ New view</button>}
+        {isNew ? newView : <Button kind="text" onClick={() => setNew(true)}>+ New view</Button>}
       </div>
     );
   }
@@ -49,16 +52,14 @@ export function Views({ viewing, state, chosen }: Props) {
     <div className="views">
       <div className="bar">
         {views.length > 1 ? (
-          <select className="field" aria-label="View" value={shown.name} onChange={(event) => viewing.pick(event.target.value)}>
-            {views.map((view) => <option key={view.name} value={view.name}>{titleOf(view)}</option>)}
-          </select>
+          <List words="View" value={shown.name} all={views.map((view) => ({ value: view.name, words: titleOf(view) }))} onPick={viewing.pick} />
         ) : <h2>{titleOf(shown)}</h2>}
         {isNew ? newView : (
           <>
-            {!mistake && <button type="button" className="link" onClick={() => viewing.begin(shown, null)}>+ Card</button>}
-            <button type="button" className="link" onClick={() => setNew(true)}>+ View</button>
+            {!mistake && <Button kind="text" onClick={() => viewing.begin(shown, null)}>+ Card</Button>}
+            <Button kind="text" onClick={() => setNew(true)}>+ View</Button>
             {!mistake && cards.length === 0 && (
-              <button type="button" className="link" disabled={viewing.isSending} onClick={() => void viewing.deleteView(shown)}>Delete this view</button>
+              <Button kind="text" isOff={viewing.isSending} onClick={() => void viewing.deleteView(shown)}>Delete this view</Button>
             )}
           </>
         )}
@@ -117,13 +118,9 @@ function NewView({ viewing, onDone }: { viewing: Viewing; onDone: () => void }) 
         void viewing.addView(title).then((why) => (why === null ? onDone() : setWhy(why)));
       }}
     >
-      <label>
-        <span>Title</span>
-        <input className="field" value={title} autoFocus autoComplete="off" onChange={(event) => setTitle(event.target.value)} />
-      </label>
-      <button type="submit" className="go" aria-disabled={isEmpty || viewing.isSending || undefined}>Add view</button>
-      <button type="button" className="link" onClick={onDone}>Cancel</button>
-      {why && <p className="tone-note small" role="alert"><Named text={sentence(why)} /></p>}
+      <TextField words="Title of the view" hint="Title of the view" value={title} isFirst wrong={why && <Named text={sentence(why)} />} onType={setTitle} />
+      <Button kind="main" isSend isOff={isEmpty || viewing.isSending}>Add view</Button>
+      <Button kind="text" onClick={onDone}>Cancel</Button>
     </form>
   );
 }

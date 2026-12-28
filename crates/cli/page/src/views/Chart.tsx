@@ -1,5 +1,6 @@
 // A chart, drawn by ourselves, because the look is ours and a skin changes it later.
 
+import "./chart.css";
 import { useLayoutEffect, useMemo, useRef, useState, type Pressed } from "../react.ts";
 import { nearest, plotOf, type Mark, type Plot, type Series } from "./chart.ts";
 

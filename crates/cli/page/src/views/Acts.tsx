@@ -1,8 +1,8 @@
 // What one can do with a card, behind three dots, so that it does not stand in the way of what
 // is on it.
 
+import { Button, Sign } from "../parts/Button.tsx";
 import { useState, type ReactNode } from "../react.ts";
-import { Sign } from "../Sign.tsx";
 import { theme } from "../theme.ts";
 
 type Props = {
@@ -25,32 +25,33 @@ export function useActs({ name, about, onChange, onDelete, isSending = false }: 
     <Sign
       className="more"
       words={`More about ${name}`}
-      shape={theme.signs.more}
+      sign={theme.signs.more}
+      isLow
       isOpen={open !== null}
       onClick={() => setOpen(open === null ? "acts" : null)}
     />
   );
   const below = open === "acts" ? (
-    <div className="acts small">
-      {onChange && <button type="button" className="link" autoFocus onClick={onChange}>Change</button>}
-      <button type="button" className="link" onClick={() => setOpen("delete")}>Delete</button>
+    <div className="acts">
+      {onChange && <Button isLow isFirst onClick={onChange}>Change</Button>}
+      <Button isLow onClick={() => setOpen("delete")}>Delete</Button>
     </div>
   ) : open === "delete" ? (
-    <div className="acts small">
+    <div className="acts">
       <span>Delete this card?</span>
-      <button
-        type="button"
-        className="plain"
-        autoFocus
-        disabled={isSending}
+      <Button
+        kind="main"
+        isLow
+        isFirst
+        isOff={isSending}
         onClick={() => {
           setOpen(null);
           onDelete();
         }}
       >
         Delete
-      </button>
-      <button type="button" className="link" onClick={() => setOpen(null)}>Keep it</button>
+      </Button>
+      <Button isLow onClick={() => setOpen(null)}>Keep it</Button>
     </div>
   ) : null;
   return { more, below };

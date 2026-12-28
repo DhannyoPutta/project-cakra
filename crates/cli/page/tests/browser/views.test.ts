@@ -5,7 +5,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { browsers, nap, type Browser } from "./browser.ts";
-import { click, tab, text, until } from "./hands.ts";
+import { choose as pickFrom, click, tab, text, until } from "./hands.ts";
 import { HOSTILE, putBack, serveProject, type Served } from "./project.ts";
 
 const card = (at: number) => `.views .view-card:nth-child(${at})`;
@@ -50,14 +50,7 @@ for (const { name, start } of browsers) {
     await nap(150);
     await click(browser, where);
   };
-  /** As if somebody had chosen it. The list itself belongs to the system. */
-  const choose = (words: string, value: string) =>
-    browser.js(`(() => {
-      const it = document.querySelector(${JSON.stringify(`.card-form select[aria-label="${words}"]`)});
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(it, ${JSON.stringify(value)});
-      it.dispatchEvent(new Event("change", { bubbles: true }));
-      return it.value;
-    })()`);
+  const choose = (words: string, value: string) => pickFrom(browser, `.card-form .part-list[aria-label="${words}"]`, value);
   const text1 = () => text(browser, card1);
   const has = async (where: string, words: string) => {
     for (let tries = 0; ; tries += 1) {
@@ -114,7 +107,7 @@ for (const { name, start } of browsers) {
     await browser.key("Enter");
     await has(".views", "This view is empty.");
     await press(".views", "+ Card");
-    await until(browser, `document.activeElement?.matches(".card-form .text")`);
+    await until(browser, `document.activeElement?.matches(".card-form .text input")`);
     await type("Cups");
     await press(".card-form", "+ Line, bars, points or band");
     // It begins with time and the first number, and shows at once.
@@ -123,7 +116,7 @@ for (const { name, start } of browsers) {
     await until(browser, `document.querySelector(".two .view-card svg path:not([class])")`);
     await click(browser, tab("Scratchpad"));
     await click(browser, tab("Views"));
-    assert.equal(await browser.js(`document.querySelector(".card-form .text").value`), "Cups");
+    assert.equal(await browser.js(`document.querySelector(".card-form .text input").value`), "Cups");
     await press(".card-form", "Add card");
     await until(browser, `!document.querySelector(".card-form")`);
     await has(`${LAST} h3`, "Cups");
@@ -135,7 +128,7 @@ for (const { name, start } of browsers) {
 
     await see(`${LAST} .more`);
     await press(LAST, "Change");
-    await until(browser, `document.activeElement?.matches(".card-form .text")`);
+    await until(browser, `document.activeElement?.matches(".card-form .text input")`);
     await browser.key("End");
     await type(" sold");
     await choose("Table", "daily");
@@ -180,17 +173,23 @@ for (const { name, start } of browsers) {
       const chart = 'across = "day"\ndraw = [\n  { line = "High", from = "daily" },\n]';
       const wrong = 'across = "day"\ndraw = [{ line = "cupps", from = "daily" }]';
       writeFileSync(file("m.toml"), card("One") + card("Two", chart) + card("Three", 'table = "part"') + card("Four", wrong));
-      const count = `document.querySelectorAll('.views select[aria-label="View"] option').length`;
+      const VIEWS = '.views .part-list[aria-label="View"]';
+      const options = ".part-lines [role=option]";
+      const list = async () => {
+        await until(browser, `document.querySelector('${VIEWS}')`);
+        await click(browser, VIEWS);
+        await until(browser, `document.querySelector("${options}")`);
+        const count = await browser.js<number>(`document.querySelectorAll("${options}").length`);
+        await browser.key("Escape");
+        return count;
+      };
+      const counts = async (many: number) => {
+        for (let tries = 0; (await list()) !== many; tries += 1) assert(tries < 50, `never ${many} views`);
+      };
       await open();
-      await until(browser, `${count} === 2`);
+      await counts(2);
       await open();
-      const pick = (value: string) =>
-        browser.js(`(() => {
-          const it = document.querySelector('.views select[aria-label="View"]');
-          Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(it, ${JSON.stringify(value)});
-          it.dispatchEvent(new Event("change", { bubbles: true }));
-          return it.value;
-        })()`);
+      const pick = (value: string) => pickFrom(browser, VIEWS, value);
       // The first one of the list is open. One that comes before it does not take its place.
       await has(`${LAST} h3`, "Four");
       await has(card3, "part runs inside other steps and has no result of its own.");
@@ -199,7 +198,7 @@ for (const { name, start } of browsers) {
       await press(card1, "Delete");
       await has(card1, "Delete this card?");
       writeFileSync(file("april.toml"), card("April"));
-      await until(browser, `${count} === 3`);
+      await counts(3);
       await has(card1, "Delete this card?");
       // Another card at the same place is another question.
       const text = readFileSync(file("m.toml"), "utf8");
@@ -217,9 +216,9 @@ for (const { name, start } of browsers) {
       // A column in other letters is the same one, and stays as it was written.
       await see(`${card3} .more`);
       await press(card3, "Change");
-      await until(browser, `document.querySelector('.card-form select[aria-label="Column"]')`);
+      await until(browser, `document.querySelector('.card-form .part-list[aria-label="Column"]')`);
       await until(browser, `document.querySelector(".two .view-card path.a-line")`);
-      await until(browser, `document.activeElement?.matches(".card-form .text")`);
+      await until(browser, `document.activeElement?.matches(".card-form .text input")`);
       await browser.key("End");
       await type("!");
       await press(".card-form", "Save card");

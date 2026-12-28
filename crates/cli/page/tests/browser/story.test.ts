@@ -186,7 +186,7 @@ for (const { name, start } of browsers) {
     await open("total");
     await has(STORY, "Before.");
     await press(".tools", "Chart");
-    await until(browser, `document.activeElement?.matches(".card-form .text")`);
+    await until(browser, `document.activeElement?.matches(".card-form .text input")`);
     await type("Cups");
     await press(".card-form", "+ Line, bars, points or band");
     await until(browser, `document.querySelector(".two .view-card path.a-line")`);
@@ -197,7 +197,7 @@ for (const { name, start } of browsers) {
 
     await press(CARD, "More about the card Cups");
     await press(CARD, "Change");
-    await until(browser, `document.activeElement?.matches(".card-form .text")`);
+    await until(browser, `document.activeElement?.matches(".card-form .text input")`);
     await browser.key("End");
     await type(" sold");
     await press(".card-form", "Save card");
@@ -217,12 +217,12 @@ for (const { name, start } of browsers) {
     await open("total");
     await has(STORY, "Before.");
     await press(".tools", "Chart");
-    await until(browser, `document.activeElement?.matches(".card-form .text")`);
+    await until(browser, `document.activeElement?.matches(".card-form .text input")`);
     await type("Half");
     await click(browser, tab("Result"));
     await until(browser, `!document.querySelector(".story")`);
     await click(browser, tab("Story"));
-    await until(browser, `document.querySelector(".card-form .text")?.value === "Half"`);
+    await until(browser, `document.querySelector(".card-form .text input")?.value === "Half"`);
     // Without it, one goes on in the text.
     await press(".card-form", "Cancel");
     await until(browser, `document.activeElement?.matches("${STORY}")`);

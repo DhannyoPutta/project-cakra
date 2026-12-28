@@ -1,0 +1,27 @@
+main {
+  padding: 24px;
+  background: var(--colours-panel);
+  font-size: var(--fonts-calm);
+  line-height: var(--fonts-line);
+}
+
+section {
+  padding-bottom: 24px;
+}
+
+h2 {
+  margin: 0 0 12px;
+  font-size: var(--fonts-title);
+}
+
+section > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 24px;
+  align-items: start;
+  margin-bottom: 16px;
+}
+
+output {
+  color: var(--colours-soft);
+}

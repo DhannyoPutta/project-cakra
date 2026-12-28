@@ -1,0 +1,125 @@
+.part-button {
+  display: inline-flex;
+  flex: none;
+  gap: var(--gaps-s);
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  height: var(--heights-row);
+  margin: 0;
+  padding: 0 var(--gaps-m);
+  border: var(--shapes-line) solid transparent;
+  border-radius: var(--shapes-roundButton);
+  background: none;
+  color: inherit;
+  font-family: inherit;
+  font-size: var(--fonts-calm);
+  font-weight: var(--fonts-plain);
+  line-height: var(--fonts-line);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.part-button[data-low] {
+  height: var(--heights-low);
+  padding: 0 var(--gaps-s);
+  font-size: var(--fonts-small);
+}
+
+.part-button[data-kind="main"] {
+  background: var(--colours-main);
+  color: var(--colours-onMain);
+  font-weight: var(--fonts-strong);
+}
+
+.part-button[data-kind="main"]:hover {
+  background: var(--colours-mainHover);
+}
+
+.part-button[data-kind="plain"] {
+  border-color: var(--colours-tagEdge);
+  background: var(--colours-card);
+}
+
+.part-button[data-kind="plain"]:hover {
+  background: var(--colours-hover);
+}
+
+/* Its words stand on the edge of what is above and below it, and not the room around them. */
+.part-button[data-kind="text"] {
+  margin: 0 calc(-1 * var(--gaps-xs));
+  border: 0;
+  padding: 0 var(--gaps-xs);
+  color: var(--colours-medium);
+}
+
+.part-button[data-kind="text"]:hover {
+  color: var(--colours-linkHover);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.part-button[data-kind="sign"] {
+  width: var(--heights-row);
+  padding: 0;
+  color: var(--colours-soft);
+}
+
+.part-button[data-kind="sign"][data-low] {
+  width: var(--heights-low);
+}
+
+.part-button[data-kind="sign"]:is(:hover, [aria-expanded="true"]) {
+  background: var(--colours-hover);
+  color: var(--colours-text);
+}
+
+.part-button[data-kind="sign"][aria-pressed="true"] {
+  background: var(--colours-target);
+  color: var(--colours-medium);
+}
+
+.part-button[aria-disabled="true"],
+.part-button[aria-disabled="true"]:hover {
+  border-color: transparent;
+  background: var(--colours-off);
+  color: var(--colours-onOff);
+  font-weight: var(--fonts-plain);
+  text-decoration: none;
+  cursor: default;
+}
+
+.part-button[data-kind="text"][aria-disabled="true"] {
+  background: none;
+}
+
+.part-shape {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: var(--shapes-lineSign);
+}
+
+.part-working {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: var(--shapes-lineMark) solid currentColor;
+  border-right-color: transparent;
+  border-radius: var(--shapes-roundMark);
+  animation: part-working 1s linear infinite;
+}
+
+@keyframes part-working {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .part-working {
+    animation: none;
+  }
+}

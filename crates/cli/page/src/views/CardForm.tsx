@@ -6,8 +6,12 @@ import { useLoad } from "../load.ts";
 import { Named } from "../Named.tsx";
 import { sentence } from "../panel/Panel.tsx";
 import type { Rows } from "../panel/Table.tsx";
+import { Button, Sign } from "../parts/Button.tsx";
+import { LongField, NumberField, TextField } from "../parts/Field.tsx";
+import { List, type Choice } from "../parts/List.tsx";
 import { useEffect, useRef, useState, type ReactNode } from "../react.ts";
 import type { State } from "../state.ts";
+import { theme } from "../theme.ts";
 import { colourOf, HUES, ROWS, ViewCard } from "./ViewCard.tsx";
 import {
   COLOURS, fillColumns, finished, firstColumns, isThere, saysNothing, sourceOf, sourcesFor, valueOf, versionOf, WAYS,
@@ -90,9 +94,9 @@ export function CardForm({ form, state, chosen }: Props) {
               onDelete={() => set({ draw: shows.draw.filter((_, i) => i !== at) })}
             />
           ))}
-          <button type="button" className="link" disabled={tables.length === 0} onClick={addLayer}>
+          <Button kind="text" isOff={tables.length === 0} onClick={addLayer}>
             {shows.draw.length === 0 ? "+ Line, bars, points or band" : "+ Another line, bars, points or band"}
-          </button>
+          </Button>
         </Row>
         {shows.draw.length > 0 && (
           <Row words="Across">
@@ -107,31 +111,16 @@ export function CardForm({ form, state, chosen }: Props) {
         <Row words="Table">
           <Choose words="Table" fits="table" state={state} value={shows.table} onPick={(table) => set({ table })} />
           {shows.table !== null && (
-            <label className="rows-of">
-              <input
-                className="field"
-                type="number"
-                min={1}
-                max={100}
-                value={shows.rows ?? ROWS}
-                onChange={({ target }) => {
-                  const rows = Math.round(target.valueAsNumber);
-                  set({ rows: Number.isNaN(rows) ? null : Math.max(1, Math.min(100, rows)) });
-                }}
-              />
-              rows
-            </label>
+            <NumberField className="rows-of" words="Rows" unit="rows" from={1} to={100} value={shows.rows ?? ROWS} onType={(rows) => set({ rows: Math.round(rows) })} />
           )}
         </Row>
         <Row words="Text">
-          <textarea className="field" aria-label="Text" rows={3} value={shows.text ?? ""} onChange={(event) => set({ text: event.target.value || null })} />
+          <LongField className="wide" words="Text" value={shows.text ?? ""} onType={(text) => set({ text: text || null })} />
         </Row>
         <Row words="">
-          <button type="submit" className="go" aria-disabled={isNothing || form.isSending || undefined}>
-            {form.isNew ? "Add card" : "Save card"}
-          </button>
-          <button type="button" className="link" onClick={form.drop}>Cancel</button>
-          {why && <p className="tone-note small" role="alert"><Named text={sentence(why)} /></p>}
+          <Button kind="main" isSend isOff={isNothing || form.isSending}>{form.isNew ? "Add card" : "Save card"}</Button>
+          <Button onClick={form.drop}>Cancel</Button>
+          {why && <p className="tone-note" role="alert"><Named text={sentence(why)} /></p>}
         </Row>
       </form>
       <section className="view-card" aria-label="What it looks like">
@@ -152,15 +141,7 @@ const Row = ({ words, children }: { words: string; children: ReactNode }) => (
 type TextProps = { words: string; hint?: string; value: string | null; onType: (text: string | null) => void; isFirst?: boolean };
 
 const Text = ({ words, hint, value, onType, isFirst }: TextProps) => (
-  <input
-    className="field text"
-    aria-label={words}
-    placeholder={hint}
-    value={value ?? ""}
-    autoFocus={isFirst}
-    autoComplete="off"
-    onChange={(event) => onType(event.target.value || null)}
-  />
+  <TextField className="text" words={words} hint={hint} value={value ?? ""} isFirst={isFirst} onType={(text) => onType(text || null)} />
 );
 
 type SelectProps = {
@@ -173,13 +154,12 @@ type SelectProps = {
 };
 
 /** What was chosen stays, also if it is not there now. */
-const Select = ({ words, value, all, none, onPick }: SelectProps) => (
-  <select className="field code" aria-label={words} value={value ?? ""} onChange={(event) => onPick(event.target.value || null)}>
-    {none !== undefined && <option value="">{none}</option>}
-    {value !== null && value !== "" && !all.includes(value) && <option value={value}>{value}</option>}
-    {all.map((one) => <option key={one} value={one}>{one}</option>)}
-  </select>
-);
+function Select({ words, value, all, none, onPick }: SelectProps) {
+  const choices: Choice[] = all.map((one) => ({ value: one }));
+  if (value !== null && value !== "" && !all.includes(value)) choices.unshift({ value });
+  if (none !== undefined) choices.unshift({ value: "", words: none });
+  return <List isCode words={words} value={value ?? ""} all={choices} onPick={(one) => onPick(one || null)} />;
+}
 
 type ChooseProps = { words: string; fits: Fits; state: State; value: string | null; onPick: (one: string | null) => void };
 
@@ -237,19 +217,24 @@ function OneLayer({ layer, at, tables, state, onChange, onColumns, onDelete }: L
   );
   return (
     <div className="layer" role="group" aria-label={`${WORDS[way]} ${at + 1}`}>
-      <select className="field" aria-label="How it is drawn" value={way} onChange={({ target }) => onChange((layer) => ({ ...layer, way: target.value as Way }))}>
-        {WAYS.map((way) => <option key={way} value={way}>{WORDS[way]}</option>)}
-      </select>
-      {way === "band" ? <>from {column(0, "Lower column")} to {column(1, "Upper column")} in</> : <>of {column(0, "Column")} from</>}
-      <Select words="Table" value={from} all={tables} onPick={pickTable} />
-      <span className="hue">
-        <i style={{ background: HUES[colour] }} />
-        <select className="field" aria-label="Colour" value={colour} onChange={({ target }) => onChange((layer) => ({ ...layer, colour: target.value as Colour }))}>
-          {COLOURS.map((one) => <option key={one} value={one}>{one}</option>)}
-        </select>
-      </span>
-      <Text words="Name in the chart" hint="name" value={name} onType={(name) => onChange((layer) => ({ ...layer, name }))} />
-      <button type="button" className="link" aria-label={`Remove ${WORDS[way].toLowerCase()} ${at + 1}`} onClick={onDelete}>Remove</button>
+      <div>
+        <List
+          words="How it is drawn"
+          value={way}
+          all={WAYS.map((way) => ({ value: way, words: WORDS[way] }))}
+          onPick={(way) => onChange((layer) => ({ ...layer, way: way as Way }))}
+        />
+        {way === "band" ? <>from {column(0, "Lower column")} to {column(1, "Upper column")} in</> : <>of {column(0, "Column")} from</>}
+        <Select words="Table" value={from} all={tables} onPick={pickTable} />
+        <List
+          words="Colour"
+          value={colour}
+          all={COLOURS.map((one) => ({ value: one, colour: HUES[one] }))}
+          onPick={(colour) => onChange((layer) => ({ ...layer, colour: colour as Colour }))}
+        />
+        <Text words="Name in the chart" hint="name" value={name} onType={(name) => onChange((layer) => ({ ...layer, name }))} />
+      </div>
+      <Sign words={`Remove ${WORDS[way].toLowerCase()} ${at + 1}`} sign={theme.signs.close} onClick={onDelete} />
     </div>
   );
 }
@@ -260,7 +245,7 @@ type ColumnProps = { words: string; value: string; known: Column[] | null; onPic
 const ColumnOf = ({ words, value, known, onPick }: ColumnProps) =>
   known
     ? <Select words={words} value={value} all={known.map(({ name }) => name)} onPick={(name) => onPick(name ?? "")} />
-    : <input className="field code short" aria-label={words} placeholder="column" value={value} spellCheck={false} onChange={(event) => onPick(event.target.value)} />;
+    : <TextField isCode className="short" words={words} hint="column" value={value} onType={onPick} />;
 
 function Across({ from, state, value, onPick }: { from: string; state: State; value: string | null; onPick: (name: string | null) => void }) {
   const known = useColumns(from, state);

@@ -1,9 +1,10 @@
 .views {
   display: grid;
-  gap: 12px;
+  gap: var(--gaps-m);
   align-content: start;
   justify-items: start;
   font-size: var(--fonts-calm);
+  line-height: var(--fonts-line);
 }
 
 .views p {
@@ -13,34 +14,37 @@
 .views .bar {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 14px;
+  gap: var(--gaps-s) var(--gaps-l);
   align-items: center;
 }
 
 .views .bar h2 {
+  margin: 0;
   font-size: var(--fonts-size);
 }
 
 .views .cards {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
-  gap: 12px;
+  gap: var(--gaps-m);
   width: 100%;
 }
 
 .views .view-card {
   display: grid;
-  gap: 6px;
+  gap: var(--gaps-s);
   align-content: start;
   min-width: 0;
   max-width: 620px;
-  padding: 12px 14px;
+  padding: var(--gaps-m) var(--gaps-l);
   border-radius: var(--shapes-roundPanel);
   background: var(--colours-card);
 }
 
+/* An edge that takes no room, so that its words stand as high as those beside it. */
 .views .wrong-card {
-  border: var(--shapes-line) solid var(--colours-extreme);
+  outline: var(--shapes-line) solid var(--colours-extreme);
+  outline-offset: calc(-1 * var(--shapes-line));
 }
 
 .views .wrong {
@@ -49,9 +53,9 @@
 
 .views .title-line {
   display: flex;
-  gap: 10px;
+  gap: var(--gaps-s);
   align-items: baseline;
-  min-height: 20px;
+  min-height: var(--fonts-line);
 }
 
 .views .title-line h3 {
@@ -61,23 +65,22 @@
   overflow-wrap: anywhere;
 }
 
+/* Higher than the line that it stands in, and makes that no higher. */
 .views .more {
-  flex: none;
   align-self: flex-start;
-  width: 24px;
-  height: 20px;
-  margin-right: -6px;
+  margin-block: calc((var(--fonts-line) - var(--heights-low)) / 2);
+  margin-right: calc(-1 * var(--gaps-xs));
 }
 
 .views .view-card .acts {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 14px;
+  gap: var(--gaps-s);
   align-items: center;
 }
 
 .views .large b {
-  margin-right: 4px;
+  margin-right: var(--gaps-xs);
   color: var(--colours-text);
   font-size: var(--fonts-look);
   font-weight: var(--fonts-strong);
@@ -88,98 +91,6 @@
   color: var(--colours-soft);
   overflow-wrap: anywhere;
   white-space: pre-line;
-}
-
-.views .chart {
-  min-width: 0;
-  /* So that nothing moves when it is drawn. */
-  min-height: 152px;
-}
-
-.views .chart svg {
-  display: block;
-  touch-action: pan-y;
-}
-
-.views .chart text {
-  fill: var(--colours-soft);
-  font-size: var(--fonts-tag);
-}
-
-.views .chart .across {
-  stroke: var(--colours-gridStrong);
-  stroke-width: var(--shapes-line);
-}
-
-.views .chart .pointer {
-  stroke: var(--colours-soft);
-  stroke-width: var(--shapes-line);
-}
-
-.views .chart circle {
-  stroke: var(--colours-card);
-  stroke-width: var(--shapes-lineChosen);
-}
-
-.views .chart :is(.a-line, .dots) {
-  fill: none;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: var(--shapes-lineSeries);
-}
-
-.views .chart .dots {
-  stroke-opacity: 0.75;
-  stroke-width: var(--shapes-point);
-}
-
-.views .chart .wash {
-  fill-opacity: 0.22;
-}
-
-.views .now {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 12px;
-  margin-top: 6px;
-  font-variant-numeric: tabular-nums;
-}
-
-.views .now b {
-  color: var(--colours-text);
-  font-weight: var(--fonts-plain);
-}
-
-.which {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 14px;
-  margin: 4px 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.which i {
-  display: inline-block;
-  width: 12px;
-  height: 3px;
-  margin-right: 5px;
-  border-radius: var(--shapes-lineChosen);
-  vertical-align: middle;
-}
-
-.which i:is([data-way="bars"], [data-way="band"]) {
-  height: 9px;
-}
-
-.which i[data-way="band"] {
-  opacity: 0.4;
-}
-
-.which i[data-way="points"] {
-  width: 6px;
-  height: 6px;
-  border-radius: var(--shapes-roundMark);
 }
 
 .views .few {
@@ -193,12 +104,12 @@
 
 .views .few :is(th, td) {
   position: static;
-  padding: 4px 0;
+  padding: var(--gaps-xs) 0;
   background: none;
 }
 
 .views .few :is(th, td):not(:first-child) {
-  padding-left: 18px;
+  padding-left: var(--gaps-l);
 }
 
 .views .few th {
@@ -214,50 +125,16 @@
   max-height: 420px;
 }
 
-/* A button in the middle of text. */
-.views .link {
-  padding: 2px 0;
-  border: 0;
-  border-radius: var(--shapes-roundWell);
-  background: none;
-  color: var(--colours-soft);
-  font: inherit;
-  cursor: pointer;
-}
-
-.views .link:hover {
-  color: var(--colours-text);
-}
-
-.views .bar .link {
-  color: var(--colours-medium);
-}
-
-.views :is(.go, .plain) {
-  margin: 0;
-  padding-block: 3px;
-}
-
 .new-view {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 12px;
-  align-items: center;
-}
-
-.new-view label {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-}
-
-.new-view p {
-  flex-basis: 100%;
+  gap: var(--gaps-s) var(--gaps-m);
+  align-items: start;
 }
 
 .views.two {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
-  gap: 18px;
+  gap: var(--gaps-l);
   justify-items: stretch;
 }
 
@@ -267,7 +144,7 @@
 
 .card-form {
   display: grid;
-  gap: 9px;
+  gap: var(--gaps-m);
   align-content: start;
   min-width: 0;
 }
@@ -275,35 +152,34 @@
 .card-form .row {
   display: grid;
   grid-template-columns: 84px minmax(0, 1fr);
-  align-items: baseline;
+}
+
+/* On one line with the fields beside it, also where these need several rows. */
+.card-form .row > .soft {
+  line-height: var(--heights-row);
 }
 
 .card-form .row > div,
-.card-form .layer {
+.card-form .layer > div {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 8px;
+  gap: var(--gaps-s);
   align-items: center;
   min-width: 0;
 }
 
 .card-form .layer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--gaps-s);
+  align-items: start;
   width: 100%;
+  margin-bottom: var(--gaps-s);
   color: var(--colours-soft);
 }
 
-.card-form .field {
-  color: var(--colours-text);
-}
-
-/* As wide as what is chosen, where the browser can do that. */
-.card-form select.field {
-  field-sizing: content;
-  max-width: 100%;
-}
-
 .card-form .text {
-  flex: 1 1 110px;
+  flex: 1 1 96px;
   max-width: 320px;
 }
 
@@ -311,29 +187,6 @@
   width: 96px;
 }
 
-.card-form textarea {
+.card-form .wide {
   width: 100%;
-  resize: vertical;
-}
-
-.card-form .rows-of {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-}
-
-.card-form .rows-of input {
-  width: 62px;
-}
-
-.card-form .hue {
-  display: inline-flex;
-  gap: 5px;
-  align-items: center;
-}
-
-.card-form .hue i {
-  width: 10px;
-  height: 10px;
-  border-radius: var(--shapes-roundMark);
 }

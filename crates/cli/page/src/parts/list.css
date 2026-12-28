@@ -1,0 +1,109 @@
+.part-list {
+  display: inline-flex;
+  flex: none;
+  gap: var(--gaps-s);
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  height: var(--heights-row);
+  margin: 0;
+  padding: 0 var(--gaps-s);
+  border: var(--shapes-line) solid var(--colours-tagEdge);
+  border-radius: var(--shapes-roundButton);
+  background: var(--colours-well);
+  color: var(--colours-text);
+  font-size: var(--fonts-calm);
+  line-height: var(--fonts-line);
+  text-align: left;
+  cursor: pointer;
+}
+
+.part-list:not(.code) {
+  font-family: inherit;
+}
+
+.part-list:hover {
+  background: var(--colours-hover);
+}
+
+.part-list[data-low] {
+  height: var(--heights-low);
+  font-size: var(--fonts-small);
+}
+
+/* Like a field that somebody types into. */
+.part-list:is(:focus-visible, [aria-expanded="true"]) {
+  border-color: var(--colours-main);
+  outline: var(--shapes-line) solid var(--colours-main);
+  outline-offset: 0;
+}
+
+.part-list[aria-disabled="true"] {
+  border-color: var(--colours-edge);
+  background: var(--colours-fieldOff);
+  color: var(--colours-onOff);
+  cursor: default;
+}
+
+.part-list > span,
+.part-lines span:last-child {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.part-list > .part-shape {
+  color: var(--colours-soft);
+}
+
+:is(.part-list, .part-lines) i {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: var(--shapes-roundMark);
+}
+
+.part-lines {
+  position: fixed;
+  inset: auto;
+  max-width: min(420px, calc(100vw - var(--gaps-l)));
+  margin: 0;
+  padding: var(--gaps-xs);
+  overflow: hidden auto;
+  border: var(--shapes-line) solid var(--colours-tagEdge);
+  border-radius: var(--shapes-roundPanel);
+  background: var(--colours-card);
+  box-shadow: 0 6px 18px var(--colours-shadow);
+  color: var(--colours-text);
+  font-size: var(--fonts-calm);
+  line-height: var(--heights-item);
+}
+
+.part-lines:not(.code) {
+  font-family: var(--fonts-text);
+}
+
+.part-lines [role="option"] {
+  display: flex;
+  gap: var(--gaps-s);
+  align-items: center;
+  height: var(--heights-item);
+  padding: 0 var(--gaps-m) 0 var(--gaps-s);
+  border-radius: var(--shapes-roundItem);
+  cursor: pointer;
+}
+
+.part-lines [data-at] {
+  background: var(--colours-picked);
+}
+
+.part-lines .part-shape {
+  color: var(--colours-medium);
+}
+
+.part-lines .part-gap {
+  flex: none;
+  width: 16px;
+}

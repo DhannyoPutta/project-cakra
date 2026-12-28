@@ -25,8 +25,16 @@ export const theme = {
     target: "#3987e522",
     // Text on it.
     onMain: "#0c1420",
-    // A button that cannot be used now.
+    mainHover: "#4b95ee",
+    // Behind what is picked in a list or a row of choices.
+    picked: "#3987e533",
+    // A button that cannot be used now, and its words.
     off: "#333333",
+    onOff: "#8a8a8a",
+    // The same for a field.
+    fieldOff: "#242424",
+    // In an empty field, what belongs there.
+    hint: "#8f8f8f",
     // Under the pointer.
     hover: "#2a2a2a",
     // The same on the page itself.
@@ -39,6 +47,10 @@ export const theme = {
     heavy: "#e8794c",
     extreme: "#e5554f",
     note: "#e0b93f",
+    // Words that can be pressed, under the pointer.
+    linkHover: "#82b5f2",
+    // A sentence about something wrong. Lighter than its edge, so that small letters are easy to read.
+    wrong: "#f07a75",
     // In a line that starts a program: which one, and its options.
     command: "#55b8b8",
     option: "#b98ae0",
@@ -81,9 +93,31 @@ export const theme = {
     // The largest one in a story.
     heading: "17px",
     tag: "12.5px",
+    // From one line to the next, for calm and for small words.
+    line: "20px",
+    lineSmall: "18px",
     strong: "600",
     medium: "500",
     plain: "400",
+  },
+  // The room between things. There are no others.
+  gaps: {
+    xs: "4px",
+    s: "8px",
+    m: "12px",
+    l: "16px",
+    xl: "24px",
+    xxl: "32px",
+  },
+  // How high things are that stand in a row.
+  heights: {
+    // Buttons and fields, and the same in tight rows.
+    row: "30px",
+    low: "24px",
+    // One line of a list or menu.
+    item: "28px",
+    // A name with its tabs.
+    bar: "38px",
   },
   shapes: {
     round: "6px",
@@ -110,6 +144,8 @@ export const theme = {
     roundMark: "50%",
     roundButton: "6px",
     roundTag: "3px",
+    // One line of a list or menu, within its panel.
+    roundItem: "4px",
   },
   // What programs in the terminal call by these names. Those with a meaning look the same as
   // on the cards.
@@ -163,6 +199,7 @@ export const theme = {
     // Beside a number.
     less: "m12 2.5v11l-9-5.5z",
     greater: "m4 2.5v11l9-5.5z",
+    search: "m2.5 7a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0-9 0zm8 3.5l3.5 3.5",
     tick: "m3 8.5l3.4 3.4l6.6-7.6",
     // Beside the name of a column.
     filter: "m2 3h12l-4.7 5.6v4.6l-2.6-1.4v-3.2z",
@@ -171,7 +208,7 @@ export const theme = {
 
 /** Makes the theme known to the styles, as `--colours-page` and so on. */
 export function dress(place: HTMLElement): void {
-  for (const group of ["colours", "fonts", "shapes"] as const) {
+  for (const group of ["colours", "fonts", "gaps", "heights", "shapes"] as const) {
     for (const [name, value] of Object.entries(theme[group])) {
       place.style.setProperty(`--${group}-${name}`, value);
     }

@@ -1,0 +1,119 @@
+.part-field {
+  display: inline-grid;
+  gap: var(--gaps-xs);
+  width: 180px;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--colours-text);
+  font-size: var(--fonts-calm);
+  line-height: var(--fonts-line);
+}
+
+.part-box {
+  display: flex;
+  gap: var(--gaps-s);
+  align-items: center;
+  min-width: 0;
+  height: var(--heights-row);
+  padding: 0 var(--gaps-s);
+  border: var(--shapes-line) solid var(--colours-tagEdge);
+  border-radius: var(--shapes-roundButton);
+  background: var(--colours-well);
+  cursor: text;
+}
+
+.part-box[data-low] {
+  height: var(--heights-low);
+  font-size: var(--fonts-small);
+}
+
+/* The edge says where one types, twice as thick as before. */
+.part-box:focus-within {
+  border-color: var(--colours-main);
+  outline: var(--shapes-line) solid var(--colours-main);
+}
+
+.part-box[data-wrong] {
+  border-color: var(--colours-extreme);
+}
+
+.part-box[data-wrong]:focus-within {
+  outline-color: var(--colours-extreme);
+}
+
+.part-box[data-off] {
+  border-color: var(--colours-edge);
+  background: var(--colours-fieldOff);
+  color: var(--colours-onOff);
+  cursor: default;
+}
+
+.part-box :is(input, textarea) {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.part-box :is(input, textarea):not(.code) {
+  font-family: inherit;
+}
+
+.part-box ::placeholder {
+  color: var(--colours-hint);
+  opacity: 1;
+}
+
+.part-box[data-long] {
+  height: auto;
+  padding: 0;
+}
+
+.part-box textarea {
+  display: block;
+  padding: var(--gaps-xs) var(--gaps-s);
+  resize: vertical;
+}
+
+/* It has signs of its own for less and more, and Escape empties a search. */
+.part-box input[type="number"] {
+  appearance: textfield;
+}
+
+.part-box input::-webkit-inner-spin-button,
+.part-box input::-webkit-search-cancel-button {
+  appearance: none;
+  display: none;
+}
+
+.part-box > .part-shape,
+.part-box .part-unit {
+  color: var(--colours-soft);
+}
+
+.part-box .part-turns {
+  display: flex;
+  flex: none;
+  margin-right: calc(-1 * var(--gaps-xs));
+}
+
+.part-box .part-turns .part-button + .part-button {
+  margin-left: calc(-1 * var(--gaps-xs));
+}
+
+.part-box .part-turns .part-button[aria-disabled="true"] {
+  background: none;
+}
+
+.part-why {
+  color: var(--colours-wrong);
+  font-size: var(--fonts-small);
+  line-height: var(--fonts-lineSmall);
+}

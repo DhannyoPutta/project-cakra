@@ -60,4 +60,14 @@ export async function still(browser: Browser) {
   }
 }
 
+/** Chooses from a list of the library, with real clicks. */
+export async function choose(browser: Browser, list: string, value: string) {
+  await browser.js(`(document.querySelector(${JSON.stringify(list)}).scrollIntoView({ block: "center" }), 1)`);
+  await click(browser, list);
+  const line = `.part-lines [data-value=${JSON.stringify(value)}]`;
+  await until(browser, `document.querySelector(${JSON.stringify(line)})`, `${value} in ${list}`);
+  await click(browser, line);
+  await until(browser, `document.querySelector(${JSON.stringify(list)})?.dataset.value === ${JSON.stringify(value)}`, `${value} chosen in ${list}`);
+}
+
 export const tab = (name: string) => `[role="tab"][id$="${name}"]`;
