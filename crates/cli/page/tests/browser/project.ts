@@ -1,7 +1,7 @@
 // Small projects on the real board, started from the source of the program.
 //
 // BOARD_SMALL, BOARD_ASKING, BOARD_HEAVY, BOARD_PAGE, BOARD_EDIT, BOARD_BUILD, BOARD_KNOBS, BOARD_TRY,
-// BOARD_VIEW, BOARD_PAST, BOARD_OFFER and BOARD_STORY can name ones that are served already, for
+// BOARD_VIEW, BOARD_PAST, BOARD_OFFER, BOARD_STORY and BOARD_TABLE can name ones that are served already, for
 // browsers on another system.
 
 import { spawn } from "node:child_process";
@@ -448,7 +448,31 @@ inputs = ["daily"]
   "stories/total.md": "All days together.\n",
 };
 
-const PROJECTS = { SMALL, ASKING, HEAVY, PAGE, EDIT, BUILD, KNOBS, TRY, VIEW, PAST, OFFER, STORY };
+/** Tables to sort and filter. One is so large that this is no light work. */
+const TABLE: Files = {
+  "cakrawala.toml": `[project]
+name = "table"
+format = 1
+
+[nodes.visits]
+data = "visits.csv"
+
+[nodes.few]
+code = "few.sql"
+inputs = ["visits"]
+save = true
+
+[nodes.large]
+code = "large.sql"
+save = true
+`,
+  "visits.csv": `id,day,shop,visitors,note\n${Array.from({ length: 600 }, (_, i) =>
+    `${10001 + i},2026-0${1 + (i % 6)}-${10 + (i % 18)},${["Harbour", '"Old Town"', "airport", ""][i % 4]},${((i * 7919) % 600) * 10_000},text ${i}\n`).join("")}`,
+  "few.sql": `SELECT 1 AS n, '${HOSTILE}' AS "${HOSTILE.replaceAll('"', '""')}" UNION ALL SELECT 2, 'other'\n`,
+  "large.sql": "SELECT 1 AS a, 'x' AS b, range AS c FROM range(40000000)\n",
+};
+
+const PROJECTS = { SMALL, ASKING, HEAVY, PAGE, EDIT, BUILD, KNOBS, TRY, VIEW, PAST, OFFER, STORY, TABLE };
 
 export type Served = {
   address: string;
@@ -634,8 +658,13 @@ export async function allow(address: string): Promise<void> {
 /** Says yes to what the project asks, runs everything, and waits until it is over. */
 export async function allowAndRun(address: string): Promise<void> {
   await allow(address);
+  await runEach(address);
+}
+
+/** Runs every step that has something to do. */
+export async function runEach(address: string): Promise<void> {
   const ask = asker(address);
-  await ask("/api/at/1/run", {});
+  if ((await ask("/api/at/1/state")).overall?.would_run !== 0) await ask("/api/at/1/run", {});
   await untilState(address, ({ run, steps }) =>
     run === null && steps.every(({ standing }: any) => standing.ran_at || standing.is === "data"));
 }

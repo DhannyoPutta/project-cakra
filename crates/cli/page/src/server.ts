@@ -5,8 +5,9 @@ import type { Place as CardPlace } from "./canvas/layout.ts";
 import type { Change } from "./change.ts";
 import { cleanPage } from "./clean.ts";
 import type { Arrangement } from "./panel/areas.ts";
+import type { questionOf } from "./panel/sift.ts";
 import type { Rows } from "./panel/Table.tsx";
-import type { RunNow, State } from "./state.ts";
+import type { Grade, RunNow, State } from "./state.ts";
 import type { Row } from "./tabs/row.ts";
 import { Ears } from "./terminal/ears.ts";
 import type { Card, Shows } from "./views/views.ts";
@@ -43,9 +44,9 @@ async function ask(path: string, options: RequestInit = {}): Promise<Response> {
   throw new Refusal(no.error ?? "trouble", no.message ?? `the board answered ${answer.status}`);
 }
 
-async function post<T>(path: string, body: object): Promise<T> {
+async function post<T>(path: string, body: object, signal?: AbortSignal): Promise<T> {
   const headers = { "Content-Type": "application/json" };
-  return (await ask(path, { method: "POST", headers, body: JSON.stringify(body) })).json();
+  return (await ask(path, { method: "POST", headers, body: JSON.stringify(body), signal })).json();
 }
 
 /** Remembers where the areas are, for all projects. */
@@ -81,6 +82,15 @@ export type Written =
 
 type About = Record<string, string | number>;
 
+/** How heavy it is to read all of a table. The grade is not there if nobody knows. */
+export type Asks = { words: string; grade: Grade | null; work: string | null };
+
+/** `knows` is whether the user knows how heavy it is. If not, the answer can be only that. */
+type OfTable = { result: string; knows: boolean };
+
+/** Each with how often it is there. No list if there are too many. */
+export type Values = [string | null, number][] | null;
+
 export type Server = {
   /** Asks for something to be done. */
   post<T>(path: string, body: object): Promise<T>;
@@ -90,6 +100,14 @@ export type Server = {
    * its steps can be asked for there. */
   asOf(run: number): Server;
   read<T>(step: string, part: Part, about: About, signal: AbortSignal): Promise<T>;
+  /** The rows of a table in another order, or only some of them. */
+  sifted(
+    step: string,
+    about: OfTable & { from: number; most?: number; sift: ReturnType<typeof questionOf> },
+    signal: AbortSignal,
+  ): Promise<Rows | { asks: Asks }>;
+  /** Which values a column has. */
+  values(step: string, about: OfTable & { column: string }, signal: AbortSignal): Promise<{ values: Values } | { asks: Asks }>;
   saveCode(step: string, code: NewCode): Promise<Written>;
   saveStory(step: string, story: NewCode): Promise<Written>;
   /** What is on the cards with these texts. */
@@ -134,6 +152,8 @@ export function serverAt(at: number, past?: number): Server {
     get: async (path, about = {}, signal) => (await ask(start + path + queryOf(about), { signal })).json(),
     asOf: (run) => serverAt(at, run),
     read: async (step, part, about, signal) => (await ask(pathOf(step, part, about), { signal })).json(),
+    sifted: (step, about, signal) => post(`${start}/steps/${encodeURIComponent(step)}/rows`, { ...about, past }, signal),
+    values: (step, about, signal) => post(`${start}/steps/${encodeURIComponent(step)}/values`, { ...about, past }, signal),
     saveCode: (step, code) => post(`${start}/steps/${encodeURIComponent(step)}/code`, code),
     saveStory: (step, story) => post(`${start}/steps/${encodeURIComponent(step)}/story`, story),
     readCards: async (texts, signal) => {

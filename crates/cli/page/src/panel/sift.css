@@ -1,0 +1,227 @@
+.sifted {
+  /* As wide as the table, so that the line above it can stay where it is. */
+  width: max-content;
+  min-width: 100%;
+}
+
+.sift-bar {
+  position: sticky;
+  /* Up to the edge, as the first line of the table. */
+  top: -12px;
+  left: 0;
+  z-index: 2;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  box-sizing: border-box;
+  /* This unit does not know about the scrollbar. */
+  width: calc(100cqw - 16px);
+  height: 44px;
+  margin-top: -10px;
+  background: var(--colours-panel);
+  font-size: var(--fonts-calm);
+}
+
+.sift-bar .field {
+  flex: none;
+  width: 190px;
+}
+
+.sift-bar ~ table th {
+  top: 32px;
+}
+
+.chips {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  overflow-x: auto;
+  list-style: none;
+  scrollbar-width: none;
+}
+
+.chips li {
+  display: flex;
+  flex: none;
+  align-items: center;
+  max-width: 340px;
+  height: 28px;
+  padding: 0 2px 0 9px;
+  border: var(--shapes-line) solid var(--colours-main);
+  border-radius: var(--shapes-roundButton);
+  background: var(--colours-target);
+}
+
+.chips li > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chips .sign {
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+
+.chips .sign svg {
+  width: 12px;
+  height: 12px;
+}
+
+.sift-bar .many {
+  flex: none;
+  margin-left: auto;
+  font-size: var(--fonts-small);
+}
+
+.sift-ask,
+.sift-trouble {
+  position: sticky;
+  /* Below the search, or nobody would see it further down. */
+  top: 32px;
+  left: 0;
+  z-index: 1;
+  background: var(--colours-panel);
+}
+
+.sift-ask {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  box-sizing: border-box;
+  width: calc(100cqw - 16px);
+  padding: 4px 0 12px;
+  font-size: var(--fonts-calm);
+}
+
+.sift-ask p {
+  margin: 0;
+}
+
+.sift-ask .quiet {
+  padding: 5px 12px;
+  border: var(--shapes-line) solid var(--colours-tagEdge);
+  border-radius: var(--shapes-roundButton);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.sift-ask .quiet:hover {
+  background: var(--colours-hover);
+}
+
+/* The name of a column sorts, and the sign beside it filters. */
+.column {
+  display: flex;
+  align-items: center;
+}
+
+.number .column {
+  justify-content: flex-end;
+}
+
+.column > .order {
+  padding: 2px 0;
+  border: 0;
+  border-radius: var(--shapes-roundWell);
+  background: none;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.column > .order:hover {
+  background: var(--colours-hover);
+}
+
+.column i {
+  display: inline-block;
+  width: 14px;
+  color: var(--colours-medium);
+  font-style: normal;
+  text-align: center;
+}
+
+.column .sign {
+  width: 22px;
+  height: 24px;
+}
+
+.column .sign svg {
+  width: 13px;
+  height: 13px;
+}
+
+.column .sign.is-on {
+  color: var(--colours-medium);
+}
+
+/* So that the numbers stand below the name, and not below the sign. */
+.sifted :is(th, td) {
+  padding-right: 26px;
+}
+
+.sift-bar ~ table td.number {
+  padding-right: 62px;
+}
+
+.sift-bar ~ table th.number small {
+  padding-right: 36px;
+}
+
+.filter-of {
+  font-size: var(--fonts-calm);
+}
+
+.popup:has(.filter-of) {
+  width: 250px;
+  max-height: 100%;
+}
+
+.filter-of label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 3px 8px;
+}
+
+.values-of label:first-child {
+  margin-bottom: 4px;
+  padding-bottom: 6px;
+  border-bottom: var(--shapes-line) solid var(--colours-edge);
+}
+
+.values-of span + span {
+  margin-left: auto;
+}
+
+.values-of label > span:first-of-type {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.filter-of input[type="checkbox"] {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--colours-main);
+}
+
+.ends label > span {
+  flex: none;
+  width: 44px;
+}
+
+.ends .field {
+  min-width: 0;
+  flex: 1;
+}

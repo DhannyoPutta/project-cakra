@@ -158,6 +158,8 @@ export const theme = {
     less: "m12 2.5v11l-9-5.5z",
     greater: "m4 2.5v11l9-5.5z",
     tick: "m3 8.5l3.4 3.4l6.6-7.6",
+    // Beside the name of a column.
+    filter: "m2 3h12l-4.7 5.6v4.6l-2.6-1.4v-3.2z",
   },
 } as const;
 

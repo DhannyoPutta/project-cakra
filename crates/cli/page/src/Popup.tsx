@@ -19,12 +19,20 @@ export function Popup({ title, x, y, opener, onClose, children }: Props) {
   const place = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const menu = place.current!;
-    const { clientWidth, clientHeight } = menu.offsetParent!;
-    const within = (at: number, size: number, room: number) => `${Math.max(0, Math.min(at, room - size))}px`;
-    menu.style.left = within(x, menu.offsetWidth, clientWidth);
-    menu.style.top = within(y, menu.offsetHeight, clientHeight);
-    menu.focus();
+    const put = () => {
+      if (!menu.offsetParent) return;
+      const { clientWidth, clientHeight } = menu.offsetParent;
+      const within = (at: number, size: number, room: number) => `${Math.max(0, Math.min(at, room - size))}px`;
+      menu.style.left = within(x, menu.offsetWidth, clientWidth);
+      menu.style.top = within(y, menu.offsetHeight, clientHeight);
+    };
+    put();
+    // What is in it can come later.
+    const watch = new ResizeObserver(put);
+    watch.observe(menu);
+    return () => watch.disconnect();
   }, [x, y]);
+  useLayoutEffect(() => place.current!.focus(), [x, y]);
   const isLeft = (to: Node) =>
     !place.current!.contains(to) && !(opener.hasAttribute("aria-expanded") && opener.contains(to));
   const close = useRef(onClose);
