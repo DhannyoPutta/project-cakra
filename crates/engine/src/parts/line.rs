@@ -3,7 +3,7 @@
 use super::bars::{NOTHING, series_of};
 use super::figure::{Axis, Body, Chart, Colour, Figure, Kind, Line, Mark, Rule, Series};
 use super::reading::{Reading, counted};
-use super::rows::{Rows, Scale, TAKE_IF_MANY, Wanted, described, rows};
+use super::rows::{DAY, Rows, Scale, TAKE_IF_MANY, Wanted, described, rows};
 use super::{FROM, Group, Part, Setting, Show, Takes, look};
 use crate::approval::visible;
 use crate::duck::draw::{MOST, band, shape};
@@ -232,6 +232,11 @@ fn events(
         Kind::Words { words } => super::rows::position(at, words),
         _ if at.across() == reading.column("across")?.across() || is_time_too(at, across) => {
             let (place, is_there) = at.place();
+            // On an axis of days, a moment belongs to its day, also to the last one.
+            let place = match across.kind {
+                Kind::Time { is_day: true } => format!("floor({place} / {DAY:?}) * {DAY:?}"),
+                _ => place,
+            };
             format!("CASE WHEN {is_there} THEN {place} END")
         }
         _ => {
@@ -409,5 +414,44 @@ mod tests {
             assert!(why_nothing(&got).starts_with("There is nothing"));
         }
         assert!(figure(one, "line, across = \"g\", of = \"n\"").is_ok());
+    }
+
+    /// Rare groups become one line, so their rows meet though each group has only one.
+    #[test]
+    fn many_groups_without_a_word_say_why_rows_meet() {
+        let sql = "SELECT i // 7 AS x, i AS n, 'g' || i % 7 AS g FROM range(14) AS r(i)";
+        let show = "line, across = \"x\", of = \"n\", by = \"g\"";
+        let why = figure(sql, show).expect_err("they meet");
+        assert_eq!(
+            why,
+            "`g` in `t` has more values than there are colours, so the rare ones become one, with \
+             several rows at the same `x`. Say with `take` what to show of them, such as \
+             `take = \"sum\"`"
+        );
+        let got = figure(sql, &format!("{show}, take = \"sum\"")).expect("lines");
+        assert_eq!(chart(&got).series[4].name, "3 others");
+        let twice = "SELECT 1 AS x, i AS n, 'g' || i % 7 AS g FROM range(14) AS r(i)";
+        let why = figure(twice, show).expect_err("twice");
+        assert!(
+            why.starts_with("`t` has several rows with the same `x`"),
+            "{why}"
+        );
+    }
+
+    #[test]
+    fn an_event_during_the_last_day_is_there() {
+        let sql = "SELECT DATE '2026-01-01' + i::INTEGER AS day, i AS n FROM range(10) AS r(i)";
+        let events = "FROM (VALUES (TIMESTAMP '2026-01-10 15:00:00'), (TIMESTAMP '2026-01-11 00:00:00')) AS t(day)";
+        let show = "line, across = \"day\", of = \"n\", with = \"e\"";
+        let got = figure_with(sql, events, show).expect("a line");
+        let rules: Vec<f64> = chart(&got)
+            .marks
+            .iter()
+            .filter_map(|mark| match mark {
+                Mark::Rule(rule) => Some(rule.at),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rules, [lines(&got)[0].points[9].0]);
     }
 }

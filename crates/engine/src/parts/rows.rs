@@ -9,6 +9,8 @@ use crate::duck::table::Column;
 use crate::duck::worker::quote;
 use crate::run::Failure;
 
+/// In milliseconds, as places in time are.
+pub(super) const DAY: f64 = 86_400_000.0;
 /// There are so many colours that everybody can tell apart. More groups become one.
 const MOST_GROUPS: usize = 5;
 /// Of more names than this, nobody needs the exact number.
@@ -324,21 +326,35 @@ impl Rows {
 
     /// Refuses several rows at one place, if nobody said what to take of them.
     pub fn refuse_twice(&self, reading: &Reading<'_>, across: &str) -> Result<(), Failure> {
-        let is_twice: bool = reading.one(
+        let last = self.groups.len().saturating_sub(1);
+        let (is_twice, is_twice_before): (bool, bool) = reading.one(
             &format!(
-                "SELECT count(*) > count(DISTINCT (s, p)) FROM ({})",
+                "SELECT count(*) > count(DISTINCT (s, p)),
+                        count(*) FILTER (s < {last}) > count(DISTINCT (s, p)) FILTER (s < {last})
+                 FROM ({})",
                 self.placed()
             ),
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
         if !is_twice {
             return Ok(());
         }
+        let across = visible(&reading.column(across)?.name);
+        let table = visible(&reading.table().called);
+        let help = "Say with `take` what to show of them, such as `take = \"sum\"`";
+        // The last group can be made of several, and then its rows meet though they are fine.
+        if !is_twice_before && reading.has("by") {
+            let by = reading.column("by")?;
+            if names(reading, by)?.len() > MOST_GROUPS {
+                return Err(Failure::new(format!(
+                    "`{}` in `{table}` has more values than there are colours, so the rare ones \
+                     become one, with several rows at the same `{across}`. {help}",
+                    visible(&by.name)
+                )));
+            }
+        }
         Err(Failure::new(format!(
-            "`{}` has several rows with the same `{}`. Say with `take` what to show of them, such \
-             as `take = \"sum\"`",
-            visible(&reading.table().called),
-            visible(&reading.column(across)?.name)
+            "`{table}` has several rows with the same `{across}`. {help}"
         )))
     }
 }
