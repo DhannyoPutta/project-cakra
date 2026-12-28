@@ -6,21 +6,13 @@ import { useFile, useLoad } from "../load.ts";
 import { Named } from "../Named.tsx";
 import { Note, sentence } from "../panel/Panel.tsx";
 import { Grid, type Rows } from "../panel/Table.tsx";
+import { Figure } from "../parts/chart/Figure.tsx";
 import { useMemo, type ReactNode } from "../react.ts";
 import type { State, Step } from "../state.ts";
-import { Chart } from "./Chart.tsx";
-import type { Drawn, Series } from "./chart.ts";
+import { figureOf, type Drawn, type Layered } from "./layers.ts";
 import {
-  COLOURS, isThere, isWhole, sourceOf, stepOf, usedBy, valueOf, versionOf, type Colour, type Layer, type Shows, type Source,
+  COLOURS, isThere, isWhole, sourceOf, stepOf, tablesOf, usedBy, valueOf, versionOf, type Colour, type Layer, type Show, type Shows, type Source,
 } from "./views.ts";
-
-export const HUES: Record<Colour, string> = {
-  blue: "var(--colours-seriesBlue)",
-  orange: "var(--colours-seriesOrange)",
-  teal: "var(--colours-seriesTeal)",
-  purple: "var(--colours-seriesPurple)",
-  grey: "var(--colours-seriesGrey)",
-};
 
 export const colourOf = ({ colour }: Layer, index: number): Colour => colour ?? COLOURS[index % COLOURS.length]!;
 
@@ -40,8 +32,11 @@ const NONE: ReadonlySet<string> = new Set();
 
 export function ViewCard({ shows, state, acts, coming = NONE }: Props) {
   const steps = state.steps ?? [];
-  const { title, value, note, across, draw, picture, table, rows, text } = shows;
+  const { title, value, note, across, draw, show, picture, table, rows, text } = shows;
   const layers = draw.filter(isWhole);
+  const called = title ?? "without a title";
+  // With a large value, the note says what that is.
+  const hasNote = note !== null && value === null;
   return (
     <>
       <div className="title-line">
@@ -51,8 +46,9 @@ export function ViewCard({ shows, state, acts, coming = NONE }: Props) {
       </div>
       {value !== null
         ? <From name={value} steps={steps} coming={coming}>{(source) => <Value source={source} name={value} note={note} coming={coming} />}</From>
-        : note && <p className="soft">{note}</p>}
-      {layers.length > 0 && across !== null && <Layers layers={layers} across={across} title={title ?? "without a title"} state={state} coming={coming} />}
+        : note && <p className="soft about">{note}</p>}
+      {layers.length > 0 && across !== null && <Layers layers={layers} across={across} title={called} hasNote={hasNote} state={state} coming={coming} />}
+      {show !== null && <Part show={show} title={called} hasNote={hasNote} state={state} coming={coming} />}
       {picture !== null && <From name={picture} steps={steps} coming={coming}>{(source) => <Picture source={source} state={state} />}</From>}
       {table !== null && <From name={table} steps={steps} coming={coming}>{(source) => <Few source={source} most={rows ?? ROWS} state={state} />}</From>}
       {text && <p className="says">{text}</p>}
@@ -140,10 +136,11 @@ function Value({ source, name, note, coming }: ValueProps) {
   );
 }
 
-type LayersProps = { layers: Layer[]; across: string; title: string; state: State; coming: ReadonlySet<string> };
+type ChartProps = { title: string; hasNote: boolean; state: State; coming: ReadonlySet<string> };
+type LayersProps = ChartProps & { layers: Layer[]; across: string };
 
 /** All layers come together, because they share one scale. */
-function Layers({ layers, across, title, state, coming }: LayersProps) {
+function Layers({ layers, across, title, hasNote, state, coming }: LayersProps) {
   const { read } = useServer();
   const steps = state.steps ?? [];
   const sources = layers.map(({ from }) => sourceOf(from, steps));
@@ -167,32 +164,40 @@ function Layers({ layers, across, title, state, coming }: LayersProps) {
   );
   // What is typed into a form changes no numbers, so nothing is read again for it.
   const looks = JSON.stringify(layers.map(({ name, colour }) => [name, colour]));
-  const series = useMemo((): Series[] => {
+  const figure = useMemo(() => {
     const all = value ?? [];
-    return all.flatMap(({ key, layer, drawn }, i) => {
+    return figureOf(all.flatMap(({ key, layer, drawn }, i): Layered[] => {
       const now = layers[i] && keyOf(layers[i]) === key ? layers[i] : layer;
-      return drawn ? [{ way: now.way, name: nameOf(now, layers), colour: HUES[colourOf(now, i)], drawn }] : [];
-    });
+      return drawn ? [{ way: now.way, name: nameOf(now, layers), colour: colourOf(now, i), drawn }] : [];
+    }), across);
   }, [value, looks]);
   if (missing.length > 0) return <None names={[...new Set(missing)]} steps={steps} coming={coming} />;
-  if (!value) return <div className="chart" />;
+  if (!value) return <div className="no-chart" />;
   const wrong = value.findIndex(({ problem }) => problem !== undefined);
   // It can need a column that only the new code gives.
   const { from } = layers[wrong] ?? value[wrong]?.layer ?? { from: "" };
   if (wrong >= 0 && isComing(from, coming)) return <Soon name={from} why={value[wrong]!.problem!} />;
   // The line of now. Something above it in the file can be longer since then.
   if (wrong >= 0) return <Wrong line={(layers[wrong] ?? value[wrong]!.layer).line} message={value[wrong]!.problem!} />;
-  const part = series.find(({ drawn }) => drawn.is_part);
-  return (
-    <>
-      <Chart series={series} title={title} />
-      {part && (
-        <p className="small soft">
-          {`Shows ${part.drawn.points.length.toLocaleString("en")} of ${part.drawn.all_rows.toLocaleString("en")} points.`}
-        </p>
-      )}
-    </>
-  );
+  return <Figure figure={figure} title={title} hasNote={hasNote} />;
+}
+
+/** A ready-made part. The engine knows what it needs, and gives something that can be drawn. */
+function Part({ show, title, hasNote, state, coming }: ChartProps & { show: Show }) {
+  const server = useServer();
+  const steps = state.steps ?? [];
+  const names = tablesOf(show);
+  const sources = names.map((name) => sourceOf(name, steps));
+  const missing = names.filter((_, i) => !sources[i] || !isThere(sources[i]));
+  const versions = sources.map((source) => source && versionOf(source.step, state));
+  const what = JSON.stringify([missing.length, show.part, show.settings, versions]);
+  const { value: figure, problem } = useLoad(what, (signal) =>
+    missing.length > 0 ? Promise.resolve(null) : server.figure({ part: show.part, settings: show.settings }, signal));
+  if (missing.length > 0) return <None names={missing} steps={steps} coming={coming} />;
+  const next = names.find((name) => isComing(name, coming));
+  if (problem && next !== undefined) return <Soon name={next} why={problem} />;
+  if (problem) return <Wrong line={show.line} message={problem} />;
+  return figure ? <Figure figure={figure} title={title} hasNote={hasNote} /> : <div className="no-chart" />;
 }
 
 /** The name in the file, or what tells it from the others. */

@@ -1,0 +1,230 @@
+.part-figure {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--gaps-s);
+  min-width: 0;
+}
+
+.part-figure p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* As close to the title as a second line of it. */
+.part-figure .part-about {
+  margin-top: calc(-1 * var(--gaps-s));
+}
+
+.part-chart {
+  min-width: 0;
+}
+
+.part-answers {
+  position: relative;
+  border-radius: var(--shapes-roundWell);
+  touch-action: pan-y;
+}
+
+.part-answers:focus-visible {
+  outline: var(--shapes-focus) solid var(--colours-main);
+  outline-offset: var(--gaps-xs);
+}
+
+.part-answers svg {
+  display: block;
+  overflow: visible;
+}
+
+.part-answers .part-over {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.part-answers text {
+  fill: var(--colours-soft);
+  font-size: var(--fonts-tag);
+  font-variant-numeric: tabular-nums;
+}
+
+.part-answers text[data-clear="true"] {
+  fill: var(--colours-text);
+}
+
+.part-answers g text {
+  fill: inherit;
+}
+
+.part-answers text[data-first="true"] {
+  font-weight: var(--fonts-strong);
+}
+
+.part-across {
+  stroke: var(--colours-gridStrong);
+  stroke-width: var(--shapes-line);
+}
+
+.part-pointer {
+  stroke: var(--colours-soft);
+  stroke-width: var(--shapes-line);
+}
+
+.part-over circle {
+  stroke: var(--colours-card);
+  stroke-width: var(--shapes-lineChosen);
+}
+
+.part-line,
+.part-dots {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: var(--shapes-lineSeries);
+}
+
+.part-dots {
+  stroke-opacity: 0.75;
+  stroke-width: var(--shapes-point);
+}
+
+.part-area {
+  fill-opacity: 0.28;
+}
+
+.part-rule {
+  fill: none;
+  stroke: var(--colours-text);
+  stroke-dasharray: var(--shapes-dashRule);
+  stroke-width: var(--shapes-lineRule);
+}
+
+.part-cell,
+.part-frame {
+  rx: var(--shapes-roundWell);
+}
+
+.part-frame {
+  fill: none;
+  stroke: var(--colours-onDark);
+  stroke-width: var(--shapes-lineSeries);
+}
+
+.part-tip {
+  position: absolute;
+  z-index: 5;
+  top: 0;
+  left: 0;
+  min-width: 130px;
+  max-width: 230px;
+  padding: calc(var(--gaps-s) - var(--shapes-lineChosen)) var(--gaps-m);
+  border: var(--shapes-line) solid var(--colours-tagEdge);
+  border-radius: var(--shapes-round);
+  background: var(--colours-tip);
+  box-shadow: 0 6px 18px var(--colours-shadow);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.part-tip b {
+  display: block;
+  color: var(--colours-text);
+  font-weight: var(--fonts-strong);
+}
+
+.part-tip div {
+  display: flex;
+  gap: var(--gaps-l);
+  justify-content: space-between;
+  color: var(--colours-soft);
+}
+
+.part-tip span:last-child {
+  color: var(--colours-text);
+  text-align: right;
+}
+
+/* On one line with those of the cards beside it, also if their charts are higher. */
+.part-figure .part-now {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--gaps-m);
+  min-height: var(--fonts-line);
+  margin-top: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.part-now b {
+  color: var(--colours-text);
+  font-weight: var(--fonts-plain);
+}
+
+.part-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--gaps-xs);
+  margin: 0;
+  padding: 0;
+  color: var(--colours-soft);
+  list-style: none;
+}
+
+.part-legend :is(button, span) {
+  height: var(--heights-low);
+  padding: 0 var(--gaps-xs);
+  border: 0;
+  border-radius: var(--shapes-roundItem);
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: var(--heights-low);
+}
+
+/* The first one stands exactly below the title. */
+.part-legend {
+  margin-left: calc(-1 * var(--gaps-xs));
+}
+
+.part-legend button {
+  cursor: pointer;
+}
+
+.part-legend button:hover {
+  background: var(--colours-hover);
+  color: var(--colours-text);
+}
+
+.part-legend button:focus-visible {
+  outline: var(--shapes-focus) solid var(--colours-main);
+}
+
+.part-legend [aria-pressed="false"] {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+
+.part-legend i,
+.part-tip i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: var(--gaps-s);
+  border-radius: var(--shapes-lineChosen);
+}
+
+.part-legend i[data-is="line"] {
+  width: 12px;
+  height: 3px;
+  vertical-align: middle;
+}
+
+.part-legend i[data-is="area"] {
+  opacity: 0.4;
+}
+
+.part-legend i[data-is="dots"] {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--shapes-roundMark);
+}

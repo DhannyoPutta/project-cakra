@@ -9,7 +9,7 @@ import { choose as pickFrom, click, tab, text, until } from "./hands.ts";
 import { HOSTILE, putBack, serveProject, type Served } from "./project.ts";
 
 const card = (at: number) => `.views .view-card:nth-child(${at})`;
-const CHART = `${card(1)} svg[role="slider"]`;
+const CHART = `${card(1)} [role="slider"]`;
 const LAST = ".views .view-card:last-child";
 const card1 = card(1);
 const card3 = card(3);
@@ -66,7 +66,7 @@ for (const { name, start } of browsers) {
     assert.equal(await text(browser, ".views .bar h2"), HOSTILE);
     await has(`${card(1)} .large`, `406 ${HOSTILE}`);
     assert.equal(await text(browser, `${card(1)} .says`), HOSTILE);
-    await until(browser, `document.querySelector('${CHART} path.a-line') && document.querySelector('${CHART} path.wash')`);
+    await until(browser, `document.querySelector('${CHART} path.part-line') && document.querySelector('${CHART} path.part-area')`);
     assert.equal(await browser.js("window.isHtml"), undefined);
     assert.equal(await browser.js(`document.querySelector(".views from-project")`), null);
     await has(`${card(2)} .few`, "2026-11-03");
@@ -83,20 +83,37 @@ for (const { name, start } of browsers) {
   test(`${name}: the pointer and the arrow keys say what is at each place`, async () => {
     await open();
     await until(browser, `document.querySelector('${CHART} path')`);
-    const now = `${card(1)} .now`;
-    assert.equal(await text(browser, now), `2026-11-28Likely 27 to 29${HOSTILE} 28`);
+    const [now, tip] = [`${card(1)} .part-now`, `${card(1)} .part-tip`];
+    assert.equal(await text(browser, now), `28 NovemberLikely 27 to 29${HOSTILE} 28`);
+    assert.equal(await browser.js(`document.querySelector('${tip}')`), null);
     const { x, y } = await browser.js<{ x: number; y: number }>(
       `(({ x, y }) => ({ x: x + 6, y: y + 40 }))(document.querySelector('${CHART}').getBoundingClientRect())`,
     );
     await browser.mouse("move", x, y);
-    await has(now, "2026-11-01Likely 0 to 2");
+    await has(tip, `1 November 2026Likely0 to 2${HOSTILE}1`);
+    // The line below stays with the newest.
+    await has(now, "28 November");
     assert.equal(await browser.js(`document.querySelectorAll('${CHART} circle').length`), 3);
     await browser.mouse("move", 5, 5);
-    await has(now, "2026-11-28");
+    await until(browser, `!document.querySelector('${tip}')`);
     await browser.js(`(document.querySelector('${CHART}').focus(), 1)`);
     await browser.key("ArrowLeft");
-    await has(now, "2026-11-27");
-    assert.match(await browser.js<string>(`document.querySelector('${CHART}').getAttribute("aria-valuetext")`), /^2026-11-27, Likely 26 to 28/);
+    await has(tip, "28 November 2026");
+    await browser.key("ArrowLeft");
+    await has(tip, "27 November 2026");
+    assert.match(await browser.js<string>(`document.querySelector('${CHART}').getAttribute("aria-valuetext")`), /^27 November 2026, Likely 26 to 28/);
+  });
+
+  test(`${name}: a press on a name leaves that one out, and the rest gets its room`, async () => {
+    await open();
+    await until(browser, `document.querySelector('${CHART} path.part-area')`);
+    await press(card(1), "Likely");
+    await until(browser, `!document.querySelector('${CHART} path.part-area')`);
+    // One has to stay.
+    await press(card(1), HOSTILE);
+    await until(browser, `document.querySelector('${CHART} path.part-line')`);
+    await press(card(1), "Likely");
+    await until(browser, `document.querySelector('${CHART} path.part-area')`);
   });
 
   test(`${name}: a card is made, changed and deleted, and nothing typed is lost on the way`, async () => {
@@ -111,16 +128,16 @@ for (const { name, start } of browsers) {
     await type("Cups");
     await press(".card-form", "+ Line, bars, points or band");
     // It begins with time and the first number, and shows at once.
-    await until(browser, `document.querySelector(".two .view-card path.a-line")`);
+    await until(browser, `document.querySelector(".two .view-card path.part-line")`);
     await choose("How it is drawn", "bars");
-    await until(browser, `document.querySelector(".two .view-card svg path:not([class])")`);
+    await until(browser, `document.querySelector(".two .view-card path.part-bars")`);
     await click(browser, tab("Scratchpad"));
     await click(browser, tab("Views"));
     assert.equal(await browser.js(`document.querySelector(".card-form .text input").value`), "Cups");
     await press(".card-form", "Add card");
     await until(browser, `!document.querySelector(".card-form")`);
     await has(`${LAST} h3`, "Cups");
-    await until(browser, `document.querySelector("${LAST} svg path:not([class])")`);
+    await until(browser, `document.querySelector("${LAST} path.part-bars")`);
     if (served.folder) {
       const file = readFileSync(join(served.folder, `views/mine_${name.toLowerCase()}.toml`), "utf8");
       assert.equal(file, `title = "Mine ${name}"\n\n[[card]]\ntitle = "Cups"\nacross = "day"\ndraw = [\n  { bars = "cups", from = "daily" },\n]\n`);
@@ -159,7 +176,7 @@ for (const { name, start } of browsers) {
     // A chart follows the data.
     served.change("sales.csv", (text) => text.replace("2026-11-28,28", "2026-11-28,128"));
     await has(`${card(1)} .large`, "506");
-    await has(`${card(1)} .now`, " 128");
+    await has(`${card(1)} .part-now`, " 128");
     served.change("sales.csv", (text) => text.replace("2026-11-28,128", "2026-11-28,28"));
     await has(`${card(1)} .large`, "406");
   });
@@ -217,7 +234,7 @@ for (const { name, start } of browsers) {
       await see(`${card3} .more`);
       await press(card3, "Change");
       await until(browser, `document.querySelector('.card-form .part-list[aria-label="Column"]')`);
-      await until(browser, `document.querySelector(".two .view-card path.a-line")`);
+      await until(browser, `document.querySelector(".two .view-card path.part-line")`);
       await until(browser, `document.activeElement?.matches(".card-form .text input")`);
       await browser.key("End");
       await type("!");

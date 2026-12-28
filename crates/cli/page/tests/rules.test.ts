@@ -48,7 +48,7 @@ const OWN_SIZES = [
   "board.css", "canvas/canvas.css", "canvas/newcard.css", "code/code.css", "compare/parts.css", "history/history.css", "hold.css",
   "knobs/knobs.css", "page.css", "panel/areas.css", "panel/panel.css", "panel/setup.css", "panel/sift.css", "popup.css",
   "proposals/proposals.css", "scratch/scratch.css", "sign.css", "story/story.css", "tabs/tabs.css", "terminal/terminal.css",
-  "toast.css", "views/chart.css",
+  "toast.css",
 ];
 
 const isPart = (file: string) => file.startsWith("parts/");

@@ -1,0 +1,57 @@
+// Every ready-made part, with a real pointer on it. What the box says is compared with answers
+// that are worked out by hand.
+
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { browsers, nap, type Browser } from "./browser.ts";
+import { EXAMPLES } from "./gallery.ts";
+import { click, tab, text, until } from "./hands.ts";
+import { putBack, serveProject, type Served } from "./project.ts";
+
+for (const { name, start } of browsers) {
+  let browser: Browser;
+  let served: Served;
+  before(async () => {
+    served = await serveProject("CHARTS", true);
+    await putBack(served.address);
+    browser = await start();
+    await browser.open(served.address, 1500, 1500);
+    await until(browser, `document.querySelector("[data-card]")`);
+    await click(browser, tab("Views"));
+    await until(browser, `document.querySelectorAll(".views .view-card").length === ${EXAMPLES.length}`);
+  });
+  after(async () => {
+    await browser.close();
+    served.close();
+  });
+
+  EXAMPLES.forEach(({ title, about, now, points }, i) => {
+    test(`${name}: ${title} says what is under the pointer`, async () => {
+      const card = `.views .view-card:nth-child(${i + 1})`;
+      const chart = `${card} .part-answers`;
+      await until(browser, `document.querySelector("${chart}")`, `${title}: ${await text(browser, card)}`);
+      assert.equal(await text(browser, `${card} .part-about`), about);
+      assert.equal(await text(browser, `${card} .part-now`), now);
+      await browser.js(`(document.querySelector("${chart}").scrollIntoView({ block: "center" }), 1)`);
+      await nap(150);
+      const box = await browser.js<{ x: number; y: number; width: number; height: number }>(
+        `(({ x, y, width, height }) => ({ x, y, width, height }))(document.querySelector("${chart}").getBoundingClientRect())`,
+      );
+      for (const [across, down, says] of points) {
+        await browser.mouse("move", box.x + box.width * across, box.y + box.height * down);
+        const tip = `document.querySelector("${card} .part-tip")?.textContent`;
+        await until(browser, `${tip} === ${JSON.stringify(says)}`, `${says} in ${await browser.js(tip)}`);
+      }
+      // Without a pointer, it is only a picture again.
+      await browser.mouse("move", 5, 5);
+      await until(browser, `!document.querySelector(".part-tip, .part-over")`);
+      // The same words with the keyboard, also for a screen reader.
+      await browser.js(`(document.querySelector("${chart}").focus(), 1)`);
+      await browser.key("ArrowRight");
+      await until(browser, `document.querySelector("${card} .part-tip")`);
+      assert.notEqual(await browser.js(`document.querySelector("${chart}").ariaValueText`), "");
+      await browser.js("(document.activeElement.blur(), 1)");
+      assert.equal(await browser.js("window.isHtml"), undefined);
+    });
+  });
+}

@@ -1,17 +1,39 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { nearest, numberWords, plotOf, ticksOf, type Drawn, type Plot, type Series } from "../src/views/chart.ts";
+import { amountOf } from "../src/parts/chart/colours.ts";
+import type { Cell, Chart, Figure } from "../src/parts/chart/figure.ts";
+import { plotOf, type Plot } from "../src/parts/chart/plot.ts";
+import { wake } from "../src/parts/chart/pointer.ts";
+import { numberWords, percentWords, rowsOf, ticksIn, ticksOf, timeWords, valueWords } from "../src/parts/chart/words.ts";
+import { figureOf, type Drawn, type Layered } from "../src/views/layers.ts";
 import type { Way } from "../src/views/views.ts";
 
 const DAY = 86_400_000;
-const series = (way: Way, points: Drawn["points"], across: Drawn["across"] = "day", name = "cups"): Series => ({
-  way, name, colour: "red", drawn: { across, points, all_rows: points.length, is_part: false },
+const layer = (way: Way, points: Drawn["points"], across: Drawn["across"] = "day", name = "cups"): Layered => ({
+  way, name, colour: "blue", drawn: { across, points, all_rows: points.length, is_part: false },
 });
-const plot = (...all: Series[]): Plot => {
-  const plot = plotOf(all, 300, 130);
+const chartOf = (figure: Figure): Chart => {
+  assert(figure.is === "chart", JSON.stringify(figure));
+  return figure;
+};
+const drawn = (chart: Chart, hidden?: Set<number>): Plot => {
+  const plot = plotOf(chart, 300, 150, hidden);
   assert(typeof plot !== "string", String(plot));
   return plot;
 };
+const plot = (...all: Layered[]) => drawn(chartOf(figureOf(all, "n")));
+/** What the box says for each thing that can be chosen. */
+const told = (plot: Plot) => plot.hits().map(({ tell }) => {
+  const { head, rows } = tell();
+  return [head, ...rows.map(({ name, words }) => `${name} ${words}`)].join(", ");
+});
+const pathOf = ({ shapes }: Plot, at = 0) => {
+  const shape = shapes[at]!;
+  assert("path" in shape);
+  return shape.path;
+};
+const below = ({ labels, height }: Plot) => labels.filter(({ y }) => y === height - 4).map(({ words }) => words);
+const beside = ({ labels, width }: Plot) => labels.filter(({ x, anchor }) => x === width && anchor === "end").map(({ words }) => words);
 
 test("the scale has a few round numbers around everything", () => {
   for (const [low, high, ticks] of [
@@ -32,115 +54,234 @@ test("the scale has a few round numbers around everything", () => {
   }
 });
 
+test("numbers from left to right are round and inside of the ends", () => {
+  assert.deepEqual(ticksIn(0, 10, 6, false), [0, 2, 4, 6, 8, 10]);
+  assert.deepEqual(ticksIn(1.3, 9.2, 4, false), [2, 4, 6, 8]);
+  assert.deepEqual(ticksIn(0, 3, 6, true), [0, 1, 2, 3]);
+  assert.deepEqual(ticksIn(-1.7e308, 1.7e308, 6, false), []);
+});
+
 test("a line goes from left to right, and a gap stays a gap", () => {
-  const { marks, places, below, right } = plot(series("line", [[0, [1]], [DAY, [2]], [2 * DAY, [null]], [3 * DAY, [4]]]));
-  assert.equal(marks.length, 1);
-  assert.match(marks[0]!.path, /^M4,[\d.]+L[\d.]+,[\d.]+M[\d.]+,[\d.]+h0$/);
-  assert.deepEqual(places.map(({ words }) => words), ["1970-01-01", "1970-01-02", "1970-01-03", "1970-01-04"]);
-  assert.equal(places.at(-1)!.x, right);
-  assert.equal(places[2]!.values[0]!.words, "empty");
-  assert.deepEqual(below.map(({ words, anchor }) => [words, anchor]), [["1970-01-01", "start"], ["1970-01-04", "end"]]);
+  const found = plot(layer("line", [[0, [1]], [DAY, [2]], [2 * DAY, [null]], [3 * DAY, [4]]]));
+  assert.equal(found.shapes.length, 1);
+  assert.match(pathOf(found), /^M[\d.]+,[\d.]+L[\d.]+,[\d.]+M[\d.]+,[\d.]+h0$/);
+  assert.deepEqual(told(found), ["1 January 1970, cups 1", "2 January 1970, cups 2", "3 January 1970, cups empty", "4 January 1970, cups 4"]);
+  assert.deepEqual(below(found), ["1 January", "4 January"]);
+});
+
+test("a year is only below if there are several", () => {
+  assert.deepEqual(below(plot(layer("line", [[0, [1]], [400 * DAY, [2]]]))), ["1 January 1970", "5 February 1971"]);
+  assert.equal(timeWords(DAY / 2 + 61_000, false), "1 January 1970, 12:01:01");
+  assert.equal(timeWords(1e16, true), "1.00e+16");
 });
 
 test("the newest place has only what goes that far", () => {
-  const sold = series("line", [[0, [5]], [DAY, [6]]], "day", "Sold");
-  const ahead = series("line", [[DAY, [6]], [2 * DAY, [7.25]]], "day", "Forecast");
-  const { places } = plot(sold, ahead);
-  assert.deepEqual(places.map(({ values }) => values.map(({ name, words }) => `${name} ${words}`)), [
-    ["Sold 5"], ["Sold 6", "Forecast 6"], ["Forecast 7.25"],
-  ]);
+  const sold = layer("line", [[0, [5]], [DAY, [6]]], "day", "Sold");
+  const ahead = layer("line", [[DAY, [6]], [2 * DAY, [7.25]]], "day", "Forecast");
+  const found = plot(sold, ahead);
+  assert.deepEqual(told(found), ["1 January 1970, Sold 5", "2 January 1970, Sold 6, Forecast 6", "3 January 1970, Forecast 7.25"]);
+  assert.deepEqual(found.newest(), [{ name: "", value: "3 January" }, { name: "Forecast", value: "7.25" }]);
 });
 
 test("bars begin at nothing, also those that go down, and stand next to each other", () => {
-  const { ticks, marks, right } = plot(
-    series("bars", [["Mon", [90]], ["Tue", [-20]]], "word"),
-    series("bars", [["Mon", [100]], ["Tue", [80]]], "word"),
+  const found = plot(
+    layer("bars", [["Mon", [90]], ["Tue", [-20]]], "word"),
+    layer("bars", [["Mon", [100]], ["Tue", [80]]], "word"),
   );
-  assert(ticks.some(({ words }) => words === "0"));
-  const starts = marks.flatMap(({ path }) => [...path.matchAll(/M([\d.]+),([\d.]+)V([\d.]+)h([\d.]+)/g)].map((all) => all.slice(1).map(Number)));
-  assert.equal(starts.length, 4);
-  const zero = starts[0]![1];
-  assert(starts.every(([, from]) => from === zero));
-  assert(starts[1]![2]! > zero! && starts[0]![2]! < zero!);
-  const [first, second] = [starts[0]!, starts[2]!];
-  assert(first[0]! + first[3]! <= second[0]!, "no bar covers another one");
-  assert(starts.every(([x, , , wide]) => x! >= 4 && x! + wide! <= right));
+  assert(beside(found).includes("0"));
+  // Where each begins, how wide it is without its corners, and how high.
+  const boxes = found.shapes.flatMap((_, i) =>
+    [...pathOf(found, i).matchAll(/M([\d.]+),([\d.]+)h([\d.]+)a([\d.]+)[^v]*v([\d.]+)/g)].map((all) => {
+      const [x, y, wide, round, high] = all.slice(1).map(Number) as [number, number, number, number, number];
+      return { left: x - round, right: x + wide + round, top: y, bottom: y + high + 2 * round };
+    }));
+  assert.equal(boxes.length, 4);
+  const [monday, tuesday, other] = [boxes[0]!, boxes[1]!, boxes[2]!];
+  assert(Math.abs(monday.bottom - tuesday.top) < 0.3, "both touch the line of nothing");
+  assert(monday.right <= other.left, "no bar covers another one");
+  assert(boxes.every(({ left, right }) => left >= 0 && right <= found.right));
 });
 
 test("few words stand each below its place, and of many only the ends", () => {
   const words = (many: number) => Array.from({ length: many }, (_, i): [string, number[]] => [`w${i}`, [i]]);
-  assert.equal(plot(series("bars", words(4), "word")).below.length, 4);
-  assert.deepEqual(plot(series("bars", words(90), "word")).below.map(({ words }) => words), ["w0", "w89"]);
+  assert.equal(below(plot(layer("bars", words(4), "word"))).length, 4);
+  assert.deepEqual(below(plot(layer("bars", words(90), "word"))), ["w0", "w89"]);
+  const long = plot(layer("bars", [["a".repeat(300), [1]], ["b", [2]]], "word"));
+  assert(below(long)[0]!.endsWith("…") && below(long)[0]!.length < 30);
 });
 
 test("a band is one area with both edges", () => {
-  const { marks, places } = plot(series("band", [[1, [10, 20]], [2, [12, 24]]], "number", "likely"));
-  assert.equal(marks[0]!.is, "area");
-  assert.equal(marks[0]!.path.match(/L/g)!.length, 3);
-  assert.equal(places[0]!.values[0]!.words, "10 to 20");
+  const found = plot(layer("band", [[1, [10, 20]], [2, [12, 24]]], "number", "likely"));
+  assert.equal(found.shapes[0]!.is, "area");
+  assert.equal(pathOf(found).match(/L/g)!.length, 3);
+  assert.equal(told(found)[0], "n 1, likely 10 to 20");
 });
 
 test("what cannot be drawn is said", () => {
-  const say = (...all: Series[]) => plotOf(all, 300, 130);
-  assert.match(String(say(series("line", []))), /nothing to draw/);
-  assert.match(String(say(series("line", [[0, [null]]]))), /nothing to draw/);
-  assert.match(String(say(series("line", [[0, [1]]]), series("bars", [["a", [1]]], "word"))), /do not fit/);
+  const say = (...all: Layered[]) => {
+    const figure = figureOf(all, "n");
+    return figure.is === "nothing" ? figure.why : String(plotOf(figure, 300, 150));
+  };
+  assert.match(say(layer("line", [])), /nothing to draw/);
+  assert.match(say(layer("line", [[0, [null]]])), /nothing to draw/);
+  assert.match(say(layer("line", [[0, [1]]]), layer("bars", [["a", [1]]], "word")), /do not fit/);
   // One row alone, and days together with times.
-  assert.equal(plot(series("line", [[0, [3]]])).places.length, 1);
-  const { places } = plot(series("line", [[0, [3]]]), series("line", [[DAY / 2 + 60_000, [3]]], "time"));
-  assert.deepEqual(places.map(({ words }) => words), ["1970-01-01 00:00", "1970-01-01 12:01"]);
+  assert.equal(told(plot(layer("line", [[0, [3]]]))).length, 1);
+  const both = told(plot(layer("line", [[0, [3]]]), layer("line", [[DAY / 2 + 60_000, [3]]], "time")));
+  assert.deepEqual(both, ["1 January 1970, 00:00, cups 3", "1 January 1970, 12:01, cups 3"]);
+});
+
+test("a part of the points is never taken for all of them", () => {
+  const part = layer("line", [[0, [3]]]);
+  part.drawn = { ...part.drawn, all_rows: 5000, is_part: true };
+  assert.deepEqual(figureOf([part], "day").left_out, ["1 of 5,000 points shown"]);
 });
 
 test("numbers can be read, and a year has no comma", () => {
   assert.deepEqual([1234.567, 0.012345, 0, -5, 1e20, 2e-9].map(numberWords), ["1,234.57", "0.0123", "0", "-5", "1.00e+20", "2.00e-9"]);
-  assert.equal(plot(series("line", [[2025, [1]], [2026, [2]]], "number")).places[1]!.words, "2026");
-  assert(plot(series("line", [[1, [0]], [2, [42_000]]], "number")).ticks.some(({ words }) => words === "40K"));
+  assert.equal(told(plot(layer("line", [[2025, [1]], [2026, [2]]], "number")))[1], "n 2026, cups 2");
+  assert(beside(plot(layer("line", [[1, [0]], [2, [42_000]]], "number"))).some((words) => words === "40K"));
 });
 
-test("the pointer finds the next place", () => {
-  const { places } = plot(series("line", [[0, [1]], [1, [2]], [2, [4]]], "number"));
-  assert.equal(nearest(places, -50), 0);
-  assert.equal(nearest(places, places[1]!.x + 3), 1);
-  assert.equal(nearest(places, 9999), 2);
+test("a percentage comes with its count, and never says all or nothing where it is only nearly so", () => {
+  assert.deepEqual([0, 0.04, 16.83, 99.95, 100].map(percentWords), ["0%", "under 0.1%", "16.8%", "over 99.9%", "100%"]);
+  const value = { count: 17, all: 101, of: "row" };
+  assert.deepEqual(rowsOf({ name: "Rows", value }), [{ name: "Rows", words: "17 of 101" }, { name: "Share of row", words: "16.8%" }]);
+  assert.equal(valueWords(value), "17 of 101 (16.8%)");
+  assert.equal(valueWords({ count: 0, all: 0, of: "row" }), "0 of 0 (none)");
+});
+
+test("the pointer finds the next place, and outside of the chart the last one", () => {
+  const found = plot(layer("line", [[0, [1]], [1, [2]], [2, [4]]], "number"));
+  const { hits, find } = wake(found);
+  assert.equal(find(-50, 20), 0);
+  assert.equal(find(hits[1]!.at.x + 3, 900), 1);
+  assert.equal(find(9999, 0), 2);
+});
+
+test("of dots, the nearest one counts, and only if it is near", () => {
+  const many = Array.from({ length: 20_000 }, (_, i): [number, number[]] => [i % 173, [(i * 7919) % 997]]);
+  const { hits, find } = wake(plot(layer("points", many, "number")));
+  assert.equal(hits.length, many.length);
+  for (const [x, y] of [[20, 30], [111, 77], [250, 120]] as const) {
+    const far = (at: { x: number; y: number }) => Math.hypot(at.x - x, at.y - y);
+    const nearest = Math.min(...hits.map(({ at }) => far(at)));
+    assert(Math.abs(far(hits[find(x, y)!]!.at) - nearest) < 1e-9);
+  }
+  const few = wake(plot(layer("points", [[0, [0]], [10, [10]]], "number")));
+  assert.equal(few.find(150, 60), null);
+  assert.equal(few.find(few.hits[0]!.at.x + 9, few.hits[0]!.at.y - 9), 0);
 });
 
 test("a place says all that is there", () => {
-  const twice = plot(series("points", [["Ana", [90]], ["Ana", [10]], ["Bo", [20]]], "word"));
-  assert.deepEqual(twice.places.map(({ values }) => values[0]!.words), ["90, 10", "20"]);
-  assert.equal(twice.places[0]!.values[0]!.spots.length, 2);
-  const many = plot(series("points", [1, 2, 3, 4, 5].map((n) => ["Ana", [n]] as [string, number[]]), "word"));
-  assert.equal(many.places[0]!.values[0]!.words, "5 values from 1 to 5");
+  const line = layer("line", [["Ana", [50]]], "word", "goal");
+  const twice = plot(layer("points", [["Ana", [90]], ["Ana", [10]], ["Bo", [20]]], "word"), line);
+  assert.deepEqual(told(twice), ["Ana, cups 90, 10, goal 50", "Bo, cups 20"]);
+  const many = plot(layer("points", [1, 2, 3, 4, 5].map((n) => ["Ana", [n]] as [string, number[]]), "word"), line);
+  assert.equal(told(many)[0], "Ana, cups 5 values from 1 to 5, goal 50");
 });
 
 test("words of two layers stand in the order of both", () => {
-  const words = (...all: string[]) => series("line", all.map((word, i) => [word, [i]]), "word");
-  const order = (...all: Series[]) => plot(...all).places.map(({ words }) => words).join(" ");
+  const words = (...all: string[]) => layer("line", all.map((word, i) => [word, [i]]), "word");
+  const order = (...all: Layered[]) => {
+    const { across } = chartOf(figureOf(all, "n"));
+    assert(across.is === "words");
+    return across.words.join(" ");
+  };
   assert.equal(order(words("Feb", "Mar"), words("Jan", "Feb", "Mar")), "Jan Feb Mar");
   assert.equal(order(words("Mon", "Tue"), words("Sat", "Sun")), "Mon Tue Sat Sun");
   assert.equal(order(words("a", "d"), words("a", "b", "c", "d", "e")), "a b c d e");
   // If they do not agree, no line goes backwards.
-  const { marks } = plot(words("a", "b", "c"), words("c", "b", "a"));
-  const across = [...marks[1]!.path.matchAll(/([\d.]+),/g)].map(([, x]) => Number(x));
+  const across = [...pathOf(plot(words("a", "b", "c"), words("c", "b", "a")), 1).matchAll(/([\d.]+),/g)].map(([, x]) => Number(x));
   assert.deepEqual(across, across.toSorted((a, b) => a - b));
 });
 
 test("numbers that are nearly the same, or as far apart as they can be, still have a scale", () => {
   for (const [low, high] of [[0.3, 0.1 + 0.2], [-1.7e308, 1.7e308], [1_000_100, 1_000_300], [5e-324, 1e-323], [1e15, 1e15 + 2]] as [number, number][]) {
-    const { ticks, marks } = plot(series("line", [[0, [low]], [DAY, [high]]]));
-    assert.doesNotMatch(marks[0]!.path, /NaN|Infinity/, `${low} to ${high}`);
-    const words = ticks.map(({ words }) => words);
+    const found = plot(layer("line", [[0, [low]], [DAY, [high]]]));
+    assert.doesNotMatch(pathOf(found), /NaN|Infinity/, `${low} to ${high}`);
+    const words = beside(found);
     assert.equal(new Set(words).size, words.length, `${low} to ${high}: ${words}`);
-    assert(ticks.length >= 2 && ticks.every(({ y }) => Number.isFinite(y)));
+    assert(found.lines.length >= 2 && found.lines.every(Number.isFinite));
   }
-  const wide = plot(series("line", [[-1.7e308, [1]], [1.7e308, [2]]], "number"));
-  assert.doesNotMatch(wide.marks[0]!.path, /NaN|Infinity/);
+  const wide = plot(layer("line", [[-1.7e308, [1]], [1.7e308, [2]]], "number"));
+  assert.doesNotMatch(pathOf(wide), /NaN|Infinity/);
 });
 
 test("a finer line next to bars does not make them thin", () => {
-  const bars = series("bars", [0, 30, 60].map((day) => [day * DAY, [day + 1]]));
-  const line = series("line", Array.from({ length: 61 }, (_, day) => [day * DAY, [day]]));
-  const wide = (plot: Plot) => Number(/h([\d.]+)/.exec(plot.marks.find(({ is }) => is === "bars")!.path)![1]);
+  const bars = layer("bars", [0, 30, 60].map((day) => [day * DAY, [day + 1]]));
+  const line = layer("line", Array.from({ length: 61 }, (_, day) => [day * DAY, [day]]));
+  const wide = (plot: Plot) => Number(/h([\d.]+)/.exec(pathOf(plot, plot.shapes.findIndex(({ is }) => is === "bars")))![1]);
   assert.equal(wide(plot(bars, line)), wide(plot(bars)));
-  const one = plot(series("bars", [[30 * DAY, [5]]]), line);
-  assert(wide(one) > 10 && one.places[0]!.x < 30);
+  const one = plot(layer("bars", [[30 * DAY, [5]]]), line);
+  assert(wide(one) > 10 && one.hits()[0]!.at.x < 30);
+});
+
+test("whoever leaves a series out gets the room for the rest", () => {
+  const figure = chartOf(figureOf([layer("line", [[0, [1]], [DAY, [3]]]), layer("line", [[0, [1000]], [DAY, [1200]]], "day", "all")], "day"));
+  assert(beside(drawn(figure)).includes("1,500"));
+  const rest = drawn(figure, new Set([1]));
+  assert.deepEqual(beside(rest), ["1", "2", "3"]);
+  assert.deepEqual(told(rest), ["1 January 1970, cups 1", "2 January 1970, cups 3"]);
+});
+
+const bins = (edges: number[], counts: number[], isWhole = false): Chart => ({
+  across: { name: null, is: "number", from: edges[0]!, to: edges.at(-1)!, is_whole: isWhole },
+  up: { name: null, is: "number", from: 0, to: null, is_whole: false },
+  series: [{ name: "minutes", colour: "blue" }],
+  marks: [
+    { is: "bins", series: 0, bins: counts.map((value, i) => ({ from: edges[i]!, to: edges[i + 1]!, value, said: [{ name: "Rows", value: { count: value, all: 40, of: "all" } }] })) },
+    { is: "rule", is_upright: true, at: 1.25, name: "half is below" },
+  ],
+});
+
+test("a histogram says the range of each bar, and the whole height of it can be pointed at", () => {
+  const found = drawn(bins([0, 0.5, 1, 1.5, 2], [10, 0, 20, 10]));
+  assert.deepEqual(told(found)[2], "1 to 1.5, Rows 20 of 40, Share of all 50%");
+  assert.equal(wake(found).find(found.right / 8, found.top + 1), 0);
+  assert.equal(found.labels.at(-1)!.words, "half is below 1.25");
+  assert.deepEqual(told(drawn(bins([0, 1, 2], [3, 4], true))), [
+    "0, Rows 3 of 40, Share of all 7.5%", "1, Rows 4 of 40, Share of all 10%",
+  ]);
+  assert.match(told(drawn(bins([10, 15, 20], [3, 4], true)))[0]!, /^10 to 14,/);
+});
+
+const cell = (across: number, up: number, count: number, all: number): Cell => ({
+  across, up, tone: across === up ? "main" : "wrong", strength: count / all, words: [count, { percent: (count / all) * 100 }],
+  name: `${up} ${across}`, said: [{ name: "Rows", value: { count, all, of: "row" } }],
+});
+const matrix = (words: string[]): Chart => ({
+  across: { name: "predicted", is: "words", words },
+  up: { name: null, is: "words", words },
+  series: [{ name: "Right", colour: "blue" }, { name: "Wrong", colour: "orange" }],
+  marks: [{ is: "cells", cells: words.flatMap((_, up) => words.map((_, across) => cell(across, up, 1 + across, 10))) }],
+});
+
+test("cells have their words as far as there is room", () => {
+  const few = drawn(matrix(["Coffee", "Tea"]));
+  const first = few.shapes[0]!;
+  assert(first.is === "cell");
+  assert.deepEqual(first.words, ["1", "10%"]);
+  const { find } = wake(few);
+  assert.equal(find(first.box.x + 5, first.box.y + 5), 0);
+  assert.equal(find(2, 2), null);
+  const many = drawn(matrix(Array.from({ length: 20 }, (_, i) => `class number ${i}`)));
+  assert(many.shapes.every((shape) => shape.is === "cell" && shape.box.x + shape.box.wide <= 300));
+  assert(many.labels.every(({ words }) => words.length < 20));
+  assert(many.height > few.height);
+});
+
+test("words can be read on every colour of an amount", () => {
+  const light = (hex: string) => {
+    const parts = [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16) / 255);
+    const [r, g, b] = parts.map((one) => (one <= 0.03928 ? one / 12.92 : ((one + 0.055) / 1.055) ** 2.4)) as [number, number, number];
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  for (const tone of ["main", "wrong"] as const) {
+    for (let share = 0; share <= 1; share += 0.05) {
+      const { fill, ink } = amountOf(tone, share);
+      const [one, other] = [light(fill), light(ink)].toSorted((a, b) => b - a) as [number, number];
+      assert((one + 0.05) / (other + 0.05) >= 4.3, `${tone} ${share}: ${fill} ${ink}`);
+    }
+  }
 });

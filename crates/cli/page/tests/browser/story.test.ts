@@ -90,7 +90,7 @@ for (const { name, start } of browsers) {
     // The marks of Markdown are hidden, and all else is as somebody wrote it.
     assert.equal(await text(browser, `${STORY} .is-heading-1`), `Cups ${HOSTILE}`);
     await has(`${STORY} .value b`, "406");
-    await until(browser, `document.querySelector("${CARD} path.a-line")`);
+    await until(browser, `document.querySelector("${CARD} path.part-line")`);
     assert.equal(await text(browser, `${CARD} h3`), HOSTILE);
     // A drawing, and for screen readers the same in MathML.
     await until(browser, `document.querySelector("${STORY} .equation .mfrac")`);
@@ -189,9 +189,9 @@ for (const { name, start } of browsers) {
     await until(browser, `document.activeElement?.matches(".card-form .text input")`);
     await type("Cups");
     await press(".card-form", "+ Line, bars, points or band");
-    await until(browser, `document.querySelector(".two .view-card path.a-line")`);
+    await until(browser, `document.querySelector(".two .view-card path.part-line")`);
     await press(".card-form", "Add card");
-    await until(browser, `!document.querySelector(".card-form") && document.querySelector("${CARD} path.a-line")`);
+    await until(browser, `!document.querySelector(".card-form") && document.querySelector("${CARD} path.part-line")`);
     const card = (title: string) => `\`\`\`card\ntitle = "${title}"\nacross = "day"\ndraw = [\n  { line = "cups", from = "daily" },\n]\n\`\`\``;
     assert.equal(await inFile("total", (now) => now.includes("Cups")), `Before.\n\n${card("Cups")}\n\n`);
 

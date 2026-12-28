@@ -10,11 +10,12 @@ What `cakrawala board` shows in the browser. The server behind it is in [`../src
 - `src/code/` is the editor for the code of a step. `codemirror.ts` is the only file that knows CodeMirror, and `edit.ts` decides when to save and what to do if somebody else changed the file.
 - `src/change.ts` sends changes of steps and wires. The program writes them into the project file, and the page then shows what that file says.
 - `src/scratch/` is the scratchpad. `tries.ts` only calculates and sends what is typed, `useTries.ts` knows what somebody can do with a try, and `Scratchpad.tsx` shows them.
-- `src/views/` is the tab with the views, which are files in `views/` of the project. `views.ts` and `chart.ts` only calculate, `Chart.tsx` draws a chart without any package, `ViewCard.tsx` is one card, and `CardForm.tsx` makes and changes one.
+- `src/views/` is the tab with the views, which are files in `views/` of the project. `views.ts` and `layers.ts` only calculate, `ViewCard.tsx` is one card, and `CardForm.tsx` makes and changes one.
 - `src/story/` is the story of a step. `read.ts`, `draw.ts` and `write.ts` only calculate, `Insets.tsx` is what stands inside of the text, and `equations.ts` is the only file that knows KaTeX.
 - `src/terminal/` is the terminal in its tab. `xterm.ts` is the only file that knows xterm.js, and `shell.ts` only calculates.
 - `src/tabs/` is the row of open projects, and `sides.ts` says which two show if they stand next to each other. `src/hold.ts` follows the pointer whenever something is dragged there or between the areas. `src/at.ts` gives each part of the page the project that it belongs to.
 - `src/parts/` is the library: buttons, fields, lists. Screens make none of their own, and give a part only its place and width (D52). `pick.ts` only calculates. `try/parts.html` shows every part with its states.
+- `src/parts/chart/` draws every chart without any package. The program gives a figure in the units of the data (`figure.ts`), `plot.ts` and `grid.ts` work out where its marks stand, `pointer.ts` finds the mark under the pointer and sleeps until one comes (D53), and `Figure.tsx` puts it on the page.
 - `src/canvas/` is the board. `grid.ts`, `view.ts`, `wheel.ts`, `cards.ts`, `tidy.ts`, `layout.ts` (cards moved by hand), `room.ts` (what an open card pushes down) and `detour.ts` (wires around cards) only calculate and know nothing of the page.
 - `dist/` is the finished page, as one file, and the rule for which script and styles it may use. It is committed, and the program contains it. After a change run `just page`. `just check` says if that was forgotten.
 - `try/` has a page with made-up cards and one with every part, only for trying and testing.

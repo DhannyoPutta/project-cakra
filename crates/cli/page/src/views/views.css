@@ -31,9 +31,9 @@
 }
 
 .views .view-card {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: var(--gaps-s);
-  align-content: start;
   min-width: 0;
   max-width: 620px;
   padding: var(--gaps-m) var(--gaps-l);
@@ -84,6 +84,17 @@
   color: var(--colours-text);
   font-size: var(--fonts-look);
   font-weight: var(--fonts-strong);
+  overflow-wrap: anywhere;
+}
+
+/* So that nothing moves when the chart comes. */
+.views .no-chart {
+  min-height: 190px;
+}
+
+/* As close to the title as a second line of it. */
+.views .about {
+  margin-top: calc(-1 * var(--gaps-s));
   overflow-wrap: anywhere;
 }
 

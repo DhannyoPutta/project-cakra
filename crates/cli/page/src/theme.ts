@@ -72,6 +72,18 @@ export const theme = {
     seriesTeal: "#1f9e8f",
     seriesPurple: "#a04a9c",
     seriesGrey: "#8a8a8a",
+    // An amount in a chart, from little to much, and the same for what is wrong. With six digits,
+    // because the colours between them are worked out.
+    amountLow: "#242e3e",
+    amountMain: "#3987e5",
+    amountHigh: "#a8cdfa",
+    amountWrongLow: "#2a2522",
+    amountWrong: "#e8794c",
+    // Words on a light and on a dark one of these.
+    onLight: "#0c1420",
+    onDark: "#ffffff",
+    // Behind the values beside the pointer.
+    tip: "#262626",
     tag: "#262626",
     tagEdge: "#5a5a5a",
     // Behind the name of a step beside its tabs, so that nobody takes it for one of them. With
@@ -135,6 +147,9 @@ export const theme = {
     lineSignSmall: "0.89px",
     focus: "2px",
     dash: "5 4",
+    // A line that marks one place in a chart, such as the middle.
+    lineRule: "1.3px",
+    dashRule: "4 3",
     // The line of weights, and the mark of a step on it.
     lineScale: "2px",
     mark: "9px",

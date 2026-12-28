@@ -8,11 +8,12 @@ import { sentence } from "../panel/Panel.tsx";
 import type { Rows } from "../panel/Table.tsx";
 import { Button, Sign } from "../parts/Button.tsx";
 import { LongField, NumberField, TextField } from "../parts/Field.tsx";
+import { hueOf } from "../parts/chart/colours.ts";
 import { List, type Choice } from "../parts/List.tsx";
 import { useEffect, useRef, useState, type ReactNode } from "../react.ts";
 import type { State } from "../state.ts";
 import { theme } from "../theme.ts";
-import { colourOf, HUES, ROWS, ViewCard } from "./ViewCard.tsx";
+import { colourOf, ROWS, ViewCard } from "./ViewCard.tsx";
 import {
   COLOURS, fillColumns, finished, firstColumns, isThere, saysNothing, sourceOf, sourcesFor, valueOf, versionOf, WAYS,
   type Colour, type Column, type Fits, type Layer, type Shows, type Way,
@@ -76,7 +77,8 @@ export function CardForm({ form, state, chosen }: Props) {
           <Choose words="Large value" fits="value" state={state} value={shows.value} onPick={(value) => set({ value })} />
           <Text words="What it says" hint="what it says" value={shows.note} onType={(note) => set({ note })} />
         </Row>
-        <Row words="Chart">
+        {/* A card has either layers or a ready-made part. */}
+        {shows.show === null && <Row words="Chart">
           {shows.draw.map((layer, at) => (
             <OneLayer
               key={at}
@@ -97,7 +99,7 @@ export function CardForm({ form, state, chosen }: Props) {
           <Button kind="text" isOff={tables.length === 0} onClick={addLayer}>
             {shows.draw.length === 0 ? "+ Line, bars, points or band" : "+ Another line, bars, points or band"}
           </Button>
-        </Row>
+        </Row>}
         {shows.draw.length > 0 && (
           <Row words="Across">
             <Across from={shows.draw[0]!.from} state={state} value={shows.across} onPick={(across) => set({ across })} />
@@ -229,7 +231,7 @@ function OneLayer({ layer, at, tables, state, onChange, onColumns, onDelete }: L
         <List
           words="Colour"
           value={colour}
-          all={COLOURS.map((one) => ({ value: one, colour: HUES[one] }))}
+          all={COLOURS.map((one) => ({ value: one, colour: hueOf[one] }))}
           onPick={(colour) => onChange((layer) => ({ ...layer, colour: colour as Colour }))}
         />
         <Text words="Name in the chart" hint="name" value={name} onType={(name) => onChange((layer) => ({ ...layer, name }))} />

@@ -2,14 +2,15 @@
 // nothing of the page.
 
 import { kindOf } from "../panel/kinds.ts";
+import { HUES, type Hue } from "../parts/chart/figure.ts";
 import { valueWords, type State, type Step } from "../state.ts";
 
 export const WAYS = ["line", "bars", "points", "band"] as const;
 export type Way = (typeof WAYS)[number];
 
 /** In the order in which the layers of a chart get them. */
-export const COLOURS = ["blue", "orange", "teal", "purple", "grey"] as const;
-export type Colour = (typeof COLOURS)[number];
+export const COLOURS = HUES;
+export type Colour = Hue;
 
 /** Where something is wrong in the file, and what. */
 export type Wrong = { line: number | null; message: string };
@@ -25,12 +26,21 @@ export type Layer = {
   line?: number;
 };
 
+/** A ready-made part with its settings (`crates/engine/src/parts.rs`). */
+export type Show = {
+  part: string;
+  settings: Record<string, string | number | boolean>;
+  line?: number;
+};
+
 export type Shows = {
   title: string | null;
   value: string | null;
   note: string | null;
   across: string | null;
   draw: Layer[];
+  /** Instead of a chart made of layers. */
+  show: Show | null;
   picture: string | null;
   table: string | null;
   rows: number | null;
@@ -57,14 +67,19 @@ export type Change =
   | { do: "delete_card"; view: string; version: string; at: number };
 
 export const EMPTY: Shows = {
-  title: null, value: null, note: null, across: null, draw: [], picture: null, table: null, rows: null, text: null,
+  title: null, value: null, note: null, across: null, draw: [], show: null, picture: null, table: null, rows: null, text: null,
 };
 
 /** Without where it stands in the file. */
-export function showsOf({ title, value, note, across, draw, picture, table, rows, text }: Shows): Shows {
+export function showsOf({ title, value, note, across, draw, show, picture, table, rows, text }: Shows): Shows {
   const layer = ({ way, columns, from, name, colour }: Layer): Layer => ({ way, columns, from, name, colour });
-  return { title, value, note, across, draw: draw.map(layer), picture, table, rows, text };
+  return { title, value, note, across, draw: draw.map(layer), show: show && inOrder(show), picture, table, rows, text };
 }
+
+/** Two that say the same look the same as text. */
+const inOrder = ({ part, settings }: Show): Show => ({
+  part, settings: Object.fromEntries(Object.entries(settings).sort(([one], [other]) => (one < other ? -1 : 1))),
+});
 
 export const isSame = (one: Shows, other: Shows) => JSON.stringify(showsOf(one)) === JSON.stringify(showsOf(other));
 
@@ -124,9 +139,14 @@ export function isThere({ step, result }: Source): boolean {
 }
 
 /** All that a card shows, by name. */
-export const usedBy = ({ value, picture, table, draw }: Shows): string[] => [
-  ...new Set([value, picture, table, ...draw.map(({ from }) => from)].filter((name) => name !== null && name !== "") as string[]),
+export const usedBy = ({ value, picture, table, draw, show }: Shows): string[] => [
+  ...new Set([value, picture, table, ...draw.map(({ from }) => from), ...(show ? tablesOf(show) : [])].filter((name) => name !== null && name !== "") as string[]),
 ];
+
+/** The results that a part reads. No other setting of any part is called like this, and a test of
+ * the engine checks that. */
+export const tablesOf = ({ settings }: Show): string[] =>
+  [settings.from, settings.with].filter((name) => typeof name === "string" && name !== "") as string[];
 
 /** Changes whenever the result of the step can be another one. A run that goes on changes
  * nothing yet. */
@@ -196,6 +216,7 @@ export function finished(shows: Shows): Shows {
     note: text(shows.note),
     across: draw.length === 0 ? null : text(shows.across),
     draw: draw.map((layer) => ({ ...layer, name: text(layer.name) })),
+    show: draw.length === 0 ? shows.show : null,
     picture: text(shows.picture),
     table: text(shows.table),
     rows: text(shows.table) === null ? null : shows.rows,
@@ -203,5 +224,5 @@ export function finished(shows: Shows): Shows {
   };
 }
 
-export const saysNothing = ({ value, draw, picture, table, text }: Shows) =>
-  value === null && draw.length === 0 && picture === null && table === null && text === null;
+export const saysNothing = ({ value, draw, show, picture, table, text }: Shows) =>
+  value === null && draw.length === 0 && show === null && picture === null && table === null && text === null;
