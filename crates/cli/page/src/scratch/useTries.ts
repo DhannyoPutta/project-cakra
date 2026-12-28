@@ -76,7 +76,7 @@ export function useTries({ tries }: Pick<State, "tries">, say: (said: string) =>
   const open = (): Open | null => {
     if (!wanted || !asking || asking.is_running || of(asking).isUnsaved) return null;
     const { question, asks } = asking;
-    if (question && question.id !== wanted.answered) return { is: "first", question, hasChanged: wanted.hasChanged };
+    if (question && question.id !== wanted.answered) return { is: "first", question, changed: wanted.hasChanged ? "answered" : null };
     if (asks && asks.id !== wanted.answered) return { is: "heavy", asks };
     return null;
   };

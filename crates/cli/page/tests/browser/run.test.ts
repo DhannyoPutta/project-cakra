@@ -126,14 +126,20 @@ for (const { name, start } of browsers) {
       await press(browser, "Run last and what it needs");
       await until(browser, `document.querySelector(".ask .wants")`);
       if (served.change) {
-        const network = (text: string) =>
-          text.replace(`run = ["bash", "slow.sh"]`, `run = ["bash", "slow.sh"]\nallow = ["network"]`);
-        // The yes has to come before the board looks at the project again.
+        const run = `run = ["bash", "slow.sh"]`;
         await until(browser, `document.querySelector(".ask .go").disabled === false`);
-        served.change("cakrawala.toml", network);
+        // Nobody said yes yet.
+        served.change("cakrawala.toml", (text) => text.replace(run, `${run}\nallow = ["network"]`));
+        await until(browser, `document.querySelector(".ask .wants")?.textContent.includes("uses the network")`);
+        assert((await text(browser, ".ask")).startsWith("The project changed and now asks for something else."));
+        // The next yes has to come before the board looks at the project again.
+        await until(browser, `document.querySelector(".ask .go").disabled === false`);
+        served.change("cakrawala.toml", (text) => text.replace(run, `run = ["bash", "slow.sh", "now"]`));
         await press(browser, "Allow");
         // That yes was for another question.
-        await until(browser, `document.querySelector(".ask").textContent.includes("did not count")`);
+        await until(browser, `document.querySelector(".ask").textContent.startsWith("The project changed just before your yes, so nothing ran.")`);
+        await until(browser, `document.querySelector(".ask .wants")?.textContent.includes("slow.sh now")`);
+        assert((await text(browser, ".ask")).startsWith("The project changed just before your yes, so nothing ran."));
         // The second half of a double click must not say yes to what nobody has read.
         await click(browser, ".ask .go");
         assert((await text(browser, ".ask .wants")).includes("uses the network"));
@@ -189,7 +195,7 @@ gives = "txt"
       await press(browser, "Run 3 steps");
       await until(browser, `document.querySelector(".ask .wants")`);
       assert((await text(browser, ".ask .wants")).includes("more.sh"));
-      assert(!(await text(browser, ".ask")).includes("did not count"), "nobody said yes before");
+      assert(!(await text(browser, ".ask")).includes("The project changed"), "it is the first question");
     } finally {
       served.close();
     }

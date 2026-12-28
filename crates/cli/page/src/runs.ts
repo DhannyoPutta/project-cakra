@@ -9,9 +9,13 @@ import type { Asks, FirstQuestion, State } from "./state.ts";
 /** Everything that is out of date, or one step and what it needs. */
 export type Order = { step: string | null };
 
+/** Whether the question is another one than before: while nobody had answered yet, or together with
+ * a yes that was for the one before. */
+export type Changed = "open" | "answered" | null;
+
 /** What has to be answered or read before anything goes on. */
 export type Open =
-  | { is: "first"; question: FirstQuestion; hasChanged: boolean }
+  | { is: "first"; question: FirstQuestion; changed: Changed }
   | { is: "heavy"; asks: Asks }
   | { is: "trouble"; text: string };
 
@@ -40,7 +44,10 @@ export function useRuns(state: State, save: () => Promise<string[]>): Runs {
   const [wanted, setWanted] = useState<Order | null>(null);
   /** What is on the screen. A yes counts for this and for nothing newer. */
   const [shown, setShown] = useState(question);
-  const [hasChanged, setChanged] = useState(false);
+  /** The one that was there before it, and the one whose yes did not count. */
+  const [last, setLast] = useState<string | null>(null);
+  const [refused, setRefused] = useState<string | null>(null);
+  const changed: Changed = last === null ? null : last === refused ? "answered" : "open";
   const [closed, setClosed] = useState<string | null>(null);
   const [trouble, setTrouble] = useState<string | null>(null);
   const [said, say] = useState<string | null>(null);
@@ -58,7 +65,7 @@ export function useRuns(state: State, save: () => Promise<string[]>): Runs {
     if (!wanted || !question || question.id === shown?.id) return;
     setShown(question);
     // The first one that is shown is no other one.
-    setChanged(shown !== null);
+    setLast(shown?.id ?? null);
   }, [wanted, question]);
 
   /** Sends one thing at a time, and says what went wrong. */
@@ -80,7 +87,7 @@ export function useRuns(state: State, save: () => Promise<string[]>): Runs {
   const ask = (order: Order) => {
     setWanted(order);
     setShown(question);
-    setChanged(false);
+    setLast(null);
   };
   const go = async (order: Order, heavy?: { id: string; allow: boolean }) => {
     // Or it would run what was there before the last keys.
@@ -104,7 +111,7 @@ export function useRuns(state: State, save: () => Promise<string[]>): Runs {
 
   const open = (): Open | null => {
     if (trouble !== null) return { is: "trouble", text: trouble };
-    if (wanted && question && shown) return { is: "first", question: shown, hasChanged };
+    if (wanted && question && shown) return { is: "first", question: shown, changed };
     if (asks && run === null && asks.id !== closed) return { is: "heavy", asks };
     return null;
   };
@@ -133,8 +140,8 @@ export function useRuns(state: State, save: () => Promise<string[]>): Runs {
           await post("/allow", { id: shown.id });
         } catch (error) {
           if (!(error instanceof Refusal) || error.error !== "question_changed") throw error;
-          // The new one comes with the state.
-          return setChanged(true);
+          // The new one comes with the state, or is there already.
+          return setRefused(shown.id);
         }
         await go(wanted);
       }),

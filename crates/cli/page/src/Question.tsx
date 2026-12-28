@@ -45,9 +45,7 @@ export function Question({ open, runs }: { open: Open; runs: Answering }) {
       tabIndex={-1}
       onKeyDown={onKeyDown}
     >
-      {open.is === "first" && open.hasChanged && (
-        <p className="tone-note">The project changed and now asks for something else, so your yes did not count.</p>
-      )}
+      {open.is === "first" && open.changed && <p className="tone-note">{CHANGED[open.changed]}</p>}
       {open.is === "first" ? (
         <Wants question={open.question} />
       ) : (
@@ -61,6 +59,11 @@ export function Question({ open, runs }: { open: Open; runs: Answering }) {
     </section>
   );
 }
+
+const CHANGED = {
+  open: "The project changed and now asks for something else.",
+  answered: "The project changed just before your yes, so nothing ran. This is the new question.",
+};
 
 /** What the project wants to do, a row for each. */
 function Wants({ question }: { question: FirstQuestion }) {
