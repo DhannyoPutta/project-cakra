@@ -45,3 +45,13 @@ fn the_look_is_explained_too() {
         "there is no part `histogramm`. Did you mean `histogram`?\n"
     );
 }
+
+/// The browser tests move a real pointer over these, so a part without one is never tried.
+#[test]
+fn every_part_has_an_example_for_the_browser_tests() {
+    let examples = include_str!("../page/tests/browser/gallery.ts");
+    for part in parts::ALL {
+        let show = format!("part = \"{}\"", part.name);
+        assert!(examples.contains(&show), "{} has no example", part.name);
+    }
+}
