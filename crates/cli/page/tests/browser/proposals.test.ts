@@ -79,7 +79,9 @@ for (const { name, start } of browsers) {
 
   test(`${name}: the board tells about a proposal, and marks the steps`, async () => {
     await open();
-    await has(".proposals-line", "Your agent proposes 2 changes: louder and robust.Look at them");
+    // The newest first, but the clock of a computer can go back between the two.
+    await has(".proposals-line", "Your agent proposes 2 changes: ");
+    assert.match(await text(browser, ".proposals-line"), /: (louder and robust|robust and louder)\.Look at them/);
     await has(`[data-card="total"] .mark`, "changed by robust");
     assert.equal(await browser.js(`document.querySelector('[data-card="daily"] .mark') === null`), true);
     assert.equal(await browser.js(`document.querySelector('${tab("Proposals")}').ariaSelected`), "true");
