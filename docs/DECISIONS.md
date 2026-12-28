@@ -1067,4 +1067,25 @@ Agreed to by the owner. Adds to D43 and D52.
 - **Colours and the rest of the look of a chart can be changed, also by a script.** The owner named matplotlib and seaborn as the measure for how much is possible, but not for their syntax or their default look. Good defaults come first, and nobody has to change anything.
 - **Every chart answers the pointer**, asked for by the owner: a point says its values and what else belongs to it, a bar or a cell its value, and a percentage how many it is and out of how many. The keyboard can do the same.
 - **A chart is only a picture until the pointer enters it.** Only then does the page prepare what finds the mark under the pointer, and it forgets that again when the pointer leaves. In a try with 20,000 points this took 1 ms in Chrome and 3 ms in Firefox.
-- **Not decided yet:** the names of these settings, and how a script gives them. That is agreed on from a drawing before it is built.
+- How the look is changed is in D54.
+
+### D54. How the look of a chart is changed (29 December 2026)
+Agreed to by the owner from drawings. Settles what D53 left open.
+
+- **In the file**, in a table of its own below the card. Only what is named there changes:
+
+  ```toml
+  [card.style]
+  colours.Sat = "orange"
+  colours.Sun = "#c58af9"
+  order = ["Sat", "Sun", "Fri", "Mon"]
+  up = { to = 8, name = "minutes" }
+  lines = [{ at = 5, name = "goal" }]
+  values = true
+  ```
+
+  The form on the board writes the same lines.
+- **By a script:** a step gives the same settings as data, and the card names its result, as in `style = "look.style"`. The script runs as a step like any other and never in the page, so a project from somebody else cannot run code there.
+- **A person may name any colour.** The name of a colour in the theme changes with the skin, and one like `#c58af9` stays. This loosens D43, which leaves green, yellow and red out. The defaults still never use these three.
+- **The values of a mark show in a small box beside the pointer.** The line below a chart stays, with the newest or most important value.
+- **Settings that are not in the example** are named in the same way when they are built, and `cakrawala parts` lists them.

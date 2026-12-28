@@ -197,12 +197,12 @@ Recording for the history comes right after 3.1, before 3.2, because what was no
 
 ### Step 4: one library of parts
 
-Everything that people press, read and look at comes from one set of parts, and a chart is such a part too. Why, and what each part must be able to do, is in D52 and D53.
+Everything that people press, read and look at comes from one set of parts, and a chart is such a part too. Why, and what each part must be able to do, is in D52 to D54.
 
 | | Build | Done when |
 |---|---|---|
 | 4.1 | The controls, such as buttons, fields, menus, tabs and messages, and what all charts are made of: axes, legend, colours and the values under the pointer | Every screen of the board uses them, and a test fails when a screen styles its own |
-| 4.2 | Everyday charts and tables: comparing, over time, spread and relations. The look of each can be changed in the file and by a script (D53) | Each one can be used in a view and in a story, and is right on data where the answer is known. What people often change in matplotlib and seaborn can be changed here too |
+| 4.2 | Everyday charts and tables: comparing, over time, spread and relations. The look of each can be changed in the file and by a script (D54) | Each one can be used in a view and in a story, and is right on data where the answer is known. What people often change in matplotlib and seaborn can be changed here too |
 | 4.3 | Checking a model: confusion matrix, ROC, calibration, residuals and the others | Each gives the same numbers as a well-known Python package |
 | 4.4 | The rest: statistics, flows, marked texts and pictures | As 4.2 |
 
