@@ -1,8 +1,10 @@
 //! Reads some rows of a table, each value as a short text. An agent gets the first ones, so
 //! the rest of the table is not read, and that is no work that a wallet has to pay data for.
 
+use duckdb::Connection;
 use serde::{Deserialize, Serialize};
 
+use super::sift::Sift;
 use super::worker::{Sources, check_saved, columns, name, open, quote};
 use crate::run::{Failure, Source};
 
@@ -10,7 +12,7 @@ use crate::run::{Failure, Source};
 const QUICK_TO_COUNT: u64 = 16 * 1024 * 1024;
 
 /// More columns than anybody reads, and few enough that a file cannot make this slow.
-const MOST_COLUMNS: usize = 100;
+pub(super) const MOST_COLUMNS: usize = 100;
 
 /// What to read.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -25,6 +27,9 @@ pub struct Wanted {
     pub counts: bool,
     /// How many characters of each value. One more comes, if there are more.
     pub characters: usize,
+    /// With anything in it, all of the table is read.
+    #[serde(default)]
+    pub sift: Sift,
 }
 
 /// The start of a table, or a later part.
@@ -38,6 +43,9 @@ pub struct Start {
     pub rows: Vec<Vec<Option<String>>>,
     /// Of the whole table, if it says so itself.
     pub all_rows: Option<u64>,
+    /// How many of them fit the filters. Only the first page counts them.
+    #[serde(default)]
+    pub fits: Option<u64>,
     /// Whether there are more rows than these.
     pub has_more: bool,
 }
@@ -51,9 +59,14 @@ pub(super) fn peek(wanted: &Wanted) -> Result<Start, Failure> {
         saved: std::collections::BTreeMap::new(),
     };
     let from = sources.from(&wanted.source)?;
-    // One thread, because others would read on while the first rows are there already.
+    // One thread, because others would read on while the first rows are there already. To sort
+    // or filter, all of them are needed.
+    let threads = match wanted.sift.is_empty() {
+        true => "SET threads = 1;",
+        false => "",
+    };
     duckdb.execute_batch(&format!(
-        "SET threads = 1;
+        "{threads}
          SET allowed_paths = [{}];
          SET enable_external_access = false;
          SET lock_configuration = true;",
@@ -72,9 +85,11 @@ pub(super) fn peek(wanted: &Wanted) -> Result<Start, Failure> {
             format!("left(CAST({} AS VARCHAR), {most})", name(column))
         })
         .collect();
+    let sifted = sifted(&duckdb, &wanted.sift, &all, &from)?;
     let sql = format!(
-        "SELECT {} {from} LIMIT {} OFFSET {}",
+        "SELECT {} {} LIMIT {} OFFSET {}",
         values.join(", "),
+        sifted.rows,
         wanted.rows + 1,
         wanted.skip
     );
@@ -91,12 +106,22 @@ pub(super) fn peek(wanted: &Wanted) -> Result<Start, Failure> {
         }
         _ => false,
     };
-    let all_rows = match is_counted {
-        true => {
+    let (all_rows, fits) = match (wanted.sift.is_empty(), is_counted) {
+        (true, true) => {
             let count = format!("SELECT count(*) {from}");
-            Some(duckdb.query_row(&count, [], |row| row.get(0))?)
+            (Some(duckdb.query_row(&count, [], |row| row.get(0))?), None)
         }
-        false => None,
+        (false, _) if wanted.skip == 0 => {
+            let fits = sifted
+                .condition
+                .map(|fits| format!(" FILTER (WHERE {fits})"));
+            let count = format!(
+                "SELECT count(*), count(*){} {from}",
+                fits.unwrap_or_default()
+            );
+            duckdb.query_row(&count, [], |row| Ok((row.get(0)?, row.get(1)?)))?
+        }
+        _ => (None, None),
     };
     let more_columns = match wanted.columns.is_empty() {
         true => all.len() - picked.len(),
@@ -107,8 +132,41 @@ pub(super) fn peek(wanted: &Wanted) -> Result<Start, Failure> {
         more_columns,
         rows,
         all_rows,
+        fits,
         has_more,
     })
+}
+
+struct Sifted {
+    /// Where the rows come from, and in which order.
+    rows: String,
+    condition: Option<String>,
+}
+
+fn sifted(
+    duckdb: &Connection,
+    sift: &Sift,
+    all: &[(String, String)],
+    from: &str,
+) -> Result<Sifted, Failure> {
+    let condition = sift.condition(duckdb, all)?;
+    let mut row = "the row".to_owned();
+    while all
+        .iter()
+        .any(|(column, _)| column.eq_ignore_ascii_case(&row))
+    {
+        row.push('_');
+    }
+    let row = name(&row);
+    let fits = condition.as_ref().map(|fits| format!(" WHERE {fits}"));
+    let fits = fits.unwrap_or_default();
+    let rows = match sift.order(all, &row)? {
+        Some(order) => {
+            format!("FROM (SELECT *, row_number() OVER () AS {row} {from}){fits} {order}")
+        }
+        None => format!("{from}{fits}"),
+    };
+    Ok(Sifted { rows, condition })
 }
 
 /// The columns with these names. As in SQL, capital letters do not matter.
@@ -121,14 +179,19 @@ fn pick(all: &[(String, String)], wanted: &[String]) -> Result<Vec<(String, Stri
             "only {MOST_COLUMNS} columns can be read at once"
         )));
     }
-    let find = |wanted: &String| {
-        let exact = all.iter().find(|(column, _)| column == wanted);
-        let similar = || {
-            let mut all = all.iter();
-            all.find(|(column, _)| column.to_lowercase() == wanted.to_lowercase())
-        };
-        let found = exact.or_else(similar).cloned();
-        found.ok_or_else(|| Failure::new(format!("there is no column {}", quote(wanted))))
-    };
+    let find = |wanted: &String| find(all, wanted).cloned();
     wanted.iter().map(find).collect()
+}
+
+pub(super) fn find<'a>(
+    all: &'a [(String, String)],
+    wanted: &str,
+) -> Result<&'a (String, String), Failure> {
+    let exact = all.iter().find(|(column, _)| column == wanted);
+    let similar = || {
+        let mut all = all.iter();
+        all.find(|(column, _)| column.to_lowercase() == wanted.to_lowercase())
+    };
+    let found = exact.or_else(similar);
+    found.ok_or_else(|| Failure::new(format!("there is no column {}", quote(wanted))))
 }

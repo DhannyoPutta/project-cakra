@@ -271,7 +271,7 @@ fn kind_of(kind: &str) -> Across {
     }
 }
 
-fn is_number(kind: &str) -> bool {
+pub(super) fn is_number(kind: &str) -> bool {
     let whole = kind.strip_prefix('U').unwrap_or(kind);
     let is_whole = ["TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT"].contains(&whole);
     let is_decimal = kind.starts_with("DECIMAL(") && kind.ends_with(')');

@@ -160,6 +160,15 @@ impl Board {
         self.raw(&format!("POST {path}"), &headers, &body.to_string())
     }
 
+    /// Asks, and hangs up after this time.
+    #[allow(dead_code, reason = "not every file with tests needs it")]
+    pub fn post_and_leave(&self, path: &str, body: &Value, after: Duration) {
+        let headers = [("Host", &self.host[..]), ("Cakrawala-Key", &self.key)];
+        let stream = self.open(&format!("POST {path}"), &headers, &body.to_string());
+        std::thread::sleep(after);
+        drop(stream);
+    }
+
     pub fn state(&self) -> Value {
         let reply = self.get("/api/at/1/state");
         assert_eq!(reply.status, 200, "{}", reply.text());

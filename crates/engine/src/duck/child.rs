@@ -12,7 +12,9 @@ use std::time::{Duration, Instant};
 
 use serde::de::DeserializeOwned;
 
-use super::{Answer, Drawing, Drawn, Line, Reply, Request, Start, TOO_LONG, Wanted, Weighed};
+use super::{
+    Answer, Drawing, Drawn, Line, Listed, Listing, Reply, Request, Start, TOO_LONG, Wanted, Weighed,
+};
 use crate::budget::after;
 use crate::complexity::Work;
 use crate::computer;
@@ -264,6 +266,11 @@ impl Duck {
     /// Reads what one layer of a chart shows.
     pub fn draw(&self, wanted: Drawing, stop: &AtomicBool) -> Result<Drawn, Failure> {
         self.look(&Request::Draw(wanted), stop)
+    }
+
+    /// Reads which values a column has.
+    pub fn list(&self, wanted: Listing, stop: &AtomicBool) -> Result<Listed, Failure> {
+        self.look(&Request::List(wanted), stop)
     }
 
     fn look<T: DeserializeOwned>(

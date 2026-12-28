@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use axum::http::StatusCode;
 use cakrawala_engine::command::Type;
 use cakrawala_engine::computer;
-use cakrawala_engine::duck::Wanted;
+use cakrawala_engine::duck::{Sift, Wanted};
 use cakrawala_engine::flow::Plan;
 use cakrawala_engine::guard::Guard;
 use cakrawala_engine::ledger::Ledger;
@@ -451,7 +451,8 @@ pub fn rows(session: &Session, id: u32, from: usize, most: Option<usize>) -> Res
         )
     };
     let table = ran.outcome.table.clone().ok_or_else(gone)?;
-    parts::rows_of(session, table, from, most)
+    let page = (from, most);
+    parts::rows_of(session, table, page, Sift::default(), &session.is_over)
 }
 
 /// The picture with this number, from 1 on. It stays until it is sent.
@@ -780,6 +781,7 @@ impl Job {
                         rows: 1,
                         counts: true,
                         characters: 1,
+                        sift: Sift::default(),
                     };
                     self.session.engine.peek(wanted, &self.stop).ok()?.all_rows
                 };

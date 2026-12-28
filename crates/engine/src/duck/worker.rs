@@ -20,6 +20,7 @@ use super::crew;
 use super::draw;
 use super::kind;
 use super::peek;
+use super::sift;
 use super::{Answer, Line, Reply, Request};
 use crate::choice;
 use crate::flow::MOST;
@@ -49,6 +50,7 @@ pub fn main() -> ExitCode {
         Request::RemoteVersion(address) => tell(0, remote_version(&address)),
         Request::Peek(wanted) => tell(0, peek::peek(&wanted).and_then(|start| as_json(&start))),
         Request::Draw(wanted) => tell(0, draw::draw(&wanted).and_then(|drawn| as_json(&drawn))),
+        Request::List(wanted) => tell(0, sift::list(&wanted).and_then(|listed| as_json(&listed))),
         Request::Weigh { steps, one_by_one } => {
             limit_memory();
             let begin = |step| say(&Line::Started(step));

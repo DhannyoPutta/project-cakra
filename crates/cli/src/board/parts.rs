@@ -13,11 +13,12 @@ use std::time::SystemTime;
 use axum::http::StatusCode;
 use cakrawala_engine::approval::{is_unseen, visible};
 use cakrawala_engine::command::Type;
-use cakrawala_engine::duck::{Drawing, Duck, Start, Wanted};
+use cakrawala_engine::complexity::Grade;
+use cakrawala_engine::duck::{Drawing, Duck, Listing, Sift, Start, Wanted};
 use cakrawala_engine::edit;
 use cakrawala_engine::history::LAYOUT;
 use cakrawala_engine::project::{Kind, Node, Project, quoted};
-use cakrawala_engine::run::Source;
+use cakrawala_engine::run::{JobInput, Source, Step};
 use cakrawala_engine::shown;
 use cakrawala_engine::store::{SavedResult, Store};
 use cakrawala_engine::views::Way;
@@ -29,7 +30,7 @@ use super::calls::No;
 use super::session::{Session, conflict, lock};
 use super::state::{Seen, shows};
 use crate::show::{harmless, plain};
-use crate::status;
+use crate::{preflight, status};
 
 /// Why nobody can change code of an earlier run.
 const THEN: &str = "This is the code of an earlier run";
@@ -43,6 +44,9 @@ const MOST_ROWS: usize = 1000;
 
 /// The longest value in a table, in characters.
 const LONGEST_VALUE: usize = 200;
+
+/// So many different values of a column are a list to choose from.
+const MOST_VALUES: usize = 50;
 
 /// The longest text, in bytes. Of what a step printed, the end comes, because the reason
 /// for a failure is there.
@@ -194,7 +198,102 @@ pub fn rows(
     let store = Store::new(&scene.session.folder);
     // Nothing may be deleted while it is read. Data is not ours.
     let _in_use = (!scene.results(step).is_empty()).then(|| store.in_use());
-    rows_of(scene.session, table_of(scene, step, name)?, from, most)
+    let table = table_of(scene, step, name)?;
+    let stop = &scene.session.is_over;
+    rows_of(scene.session, table, (from, most), Sift::default(), stop)
+}
+
+/// Which rows of a table somebody wants to see, and in which order.
+#[derive(Deserialize)]
+pub struct Sifting {
+    result: Option<String>,
+    #[serde(default)]
+    from: usize,
+    most: Option<usize>,
+    /// The number of an earlier run.
+    pub past: Option<i64>,
+    sift: Sift,
+    /// Whether the user knows how much there is to read. If not, and it is a lot, this only
+    /// says so.
+    #[serde(default)]
+    knows: bool,
+}
+
+pub fn sifted(
+    scene: Scene<'_>,
+    step: &str,
+    wanted: Sifting,
+    stop: &AtomicBool,
+) -> Result<Value, No> {
+    let store = Store::new(&scene.session.folder);
+    let _in_use = (!scene.results(step).is_empty()).then(|| store.in_use());
+    let table = table_of(scene, step, wanted.result.as_deref())?;
+    if !wanted.knows
+        && let Some(asks) = asks_before(scene.session, &table, stop)
+    {
+        return Ok(json!({ "asks": asks }));
+    }
+    let page = (wanted.from, wanted.most);
+    rows_of(scene.session, table, page, wanted.sift, stop)
+}
+
+/// A column whose values somebody wants to choose from.
+#[derive(Deserialize)]
+pub struct Column {
+    result: Option<String>,
+    column: String,
+    pub past: Option<i64>,
+    #[serde(default)]
+    knows: bool,
+}
+
+pub fn values(
+    scene: Scene<'_>,
+    step: &str,
+    wanted: Column,
+    stop: &AtomicBool,
+) -> Result<Value, No> {
+    let store = Store::new(&scene.session.folder);
+    let _in_use = (!scene.results(step).is_empty()).then(|| store.in_use());
+    let table = table_of(scene, step, wanted.result.as_deref())?;
+    if !wanted.knows
+        && let Some(asks) = asks_before(scene.session, &table, stop)
+    {
+        return Ok(json!({ "asks": asks }));
+    }
+    let listing = Listing {
+        source: table,
+        column: wanted.column,
+        most: MOST_VALUES,
+        characters: LONGEST_VALUE,
+    };
+    let listed = scene.session.engine.list(listing, stop);
+    let listed = listed.map_err(|failure| trouble(failure.message))?;
+    Ok(json!({ "values": listed }))
+}
+
+/// How heavy it is to read all of a table and sort it, unless that is light.
+fn asks_before(session: &Session, table: &Source, stop: &AtomicBool) -> Option<Value> {
+    let input = JobInput {
+        name: "t".to_owned(),
+        source: table.clone(),
+    };
+    let step = Step {
+        name: "all".to_owned(),
+        sql: "SELECT * FROM t ORDER BY 1".to_owned(),
+        inputs: vec![input],
+        is_saved: false,
+    };
+    let weighed = session.engine.weigh_and_describe(&[step], stop).remove(0);
+    match weighed {
+        Ok(weighed) if weighed.work.amount().grade() == Grade::Light => None,
+        Ok(weighed) => Some(json!({
+            "words": preflight::grade_of_work(&weighed.work),
+            "grade": weighed.work.amount().grade().to_string(),
+            "work": preflight::go_through(&weighed.work),
+        })),
+        Err(_) => Some(json!({ "words": "unknown", "grade": null, "work": null })),
+    }
 }
 
 fn table_of(scene: Scene<'_>, step: &str, name: Option<&str>) -> Result<Source, No> {
@@ -264,8 +363,9 @@ pub fn drawn(scene: Scene<'_>, step: &str, layer: Layer) -> Result<Value, No> {
 pub fn rows_of(
     session: &Session,
     source: Source,
-    from: usize,
-    most: Option<usize>,
+    (from, most): (usize, Option<usize>),
+    sift: Sift,
+    stop: &AtomicBool,
 ) -> Result<Value, No> {
     let wanted = Wanted {
         source,
@@ -274,8 +374,9 @@ pub fn rows_of(
         rows: most.unwrap_or(ROWS).clamp(1, MOST_ROWS),
         counts: true,
         characters: LONGEST_VALUE,
+        sift,
     };
-    let start = session.engine.peek(wanted, &session.is_over);
+    let start = session.engine.peek(wanted, stop);
     let start = start.map_err(|failure| trouble(failure.message))?;
     let columns = start.columns.iter();
     let columns = columns.map(|(name, kind)| json!({ "name": name, "type": kind }));
@@ -291,6 +392,7 @@ pub fn rows_of(
         "rows": rows.collect::<Vec<_>>(),
         "has_more": start.has_more,
         "all_rows": start.all_rows,
+        "fits": start.fits,
     }))
 }
 
@@ -643,6 +745,7 @@ fn table(name: &str, source: Source, engine: &Duck, stop: &AtomicBool) -> Option
         rows: 1,
         counts: true,
         characters: ON_A_CARD,
+        sift: Sift::default(),
     };
     let Start {
         columns,

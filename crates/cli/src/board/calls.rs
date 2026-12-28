@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::convert::Infallible;
 use std::fs::File;
 use std::io::Read;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -52,6 +53,9 @@ const LONGEST_CODE: usize = 32 * 1024 * 1024;
 
 /// How many parts are read at the same time. Each can start DuckDB.
 const AT_ONCE: usize = 4;
+
+/// How often a long read finds out whether its project was closed.
+const LOOK_AGAIN: Duration = Duration::from_millis(200);
 
 /// How long nothing more is said after a change. Many come together.
 const PAUSE: Duration = Duration::from_millis(100);
@@ -152,7 +156,8 @@ pub fn all(tabs: Arc<Tabs>, door: Door) -> Router {
         .route("/proposals/{name}", get(proposal))
         .route("/proposals/{name}/take", post(take_proposal))
         .route("/proposals/{name}/refuse", post(refuse_proposal))
-        .route("/steps/{step}/rows", get(rows))
+        .route("/steps/{step}/rows", get(rows).post(sifted))
+        .route("/steps/{step}/values", post(values))
         .route("/steps/{step}/drawn", get(drawn))
         .route("/steps/{step}/text", get(text))
         .route("/steps/{step}/file", get(file))
@@ -263,6 +268,32 @@ impl Here {
         self.first_look().await;
         let _place = self.board.places.acquire().await;
         self.work(move |session| work(session)).await
+    }
+
+    /// The same for what can take long. It ends when nobody waits for it any more.
+    async fn read_or_stop<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Session, &AtomicBool) -> Result<T, No> + Send + 'static,
+    ) -> Result<T, No> {
+        /// Goes away with the question.
+        struct Asked(Arc<AtomicBool>);
+        impl Drop for Asked {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+        let asked = Asked(Arc::default());
+        let stop = Arc::clone(&asked.0);
+        let read = self.read(move |session| work(session, &stop));
+        let mut read = std::pin::pin!(read);
+        loop {
+            if let Ok(done) = tokio::time::timeout(LOOK_AGAIN, &mut read).await {
+                return done;
+            }
+            if self.session.is_over.load(Ordering::SeqCst) {
+                asked.0.store(true, Ordering::SeqCst);
+            }
+        }
     }
 }
 
@@ -813,6 +844,37 @@ async fn rows(
         })
     };
     here.read(read).await.map(Json)
+}
+
+/// The rows in another order, or only some of them.
+async fn sifted(
+    here: Here,
+    Path(OfStep { step }): Path<OfStep>,
+    given: Result<Json<parts::Sifting>, JsonRejection>,
+) -> Answer {
+    let wanted = body(given)?;
+    let past = wanted.past;
+    let read = move |session: &Session, stop: &AtomicBool| {
+        past::scene(session, past, |scene| {
+            parts::sifted(scene, &step, wanted, stop)
+        })
+    };
+    here.read_or_stop(read).await.map(Json)
+}
+
+async fn values(
+    here: Here,
+    Path(OfStep { step }): Path<OfStep>,
+    given: Result<Json<parts::Column>, JsonRejection>,
+) -> Answer {
+    let wanted = body(given)?;
+    let past = wanted.past;
+    let read = move |session: &Session, stop: &AtomicBool| {
+        past::scene(session, past, |scene| {
+            parts::values(scene, &step, wanted, stop)
+        })
+    };
+    here.read_or_stop(read).await.map(Json)
 }
 
 /// One layer of a chart.

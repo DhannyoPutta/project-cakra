@@ -3,7 +3,7 @@
 
 use super::{Access, Asking, Need, in_use};
 use crate::branch::Branch;
-use crate::duck::{Start, Wanted};
+use crate::duck::{Sift, Start, Wanted};
 use crate::project::{Kind, Project};
 use crate::recipe::{self, Data};
 use crate::shown;
@@ -127,6 +127,7 @@ impl Asking {
             rows: MOST,
             counts: false,
             characters: LONGEST,
+            sift: Sift::default(),
         };
         let start = agent.engine.peek(wanted, &self.stop);
         start.map_err(|failure| NoRows::Because(failure.message))
