@@ -652,9 +652,13 @@ fn table(name: &str, source: Source, engine: &Duck, stop: &AtomicBool) -> Option
     } = engine.peek(wanted, stop).ok()?;
     Some(
         match (all_rows, &columns[..], rows.first().map(Vec::as_slice)) {
-            (Some(1), [_], Some([value])) => json!({
+            (Some(1), [(_, kind)], Some([value])) => json!({
                 "rows": 1,
-                "look": { "result": name, "value": value.as_ref().map(|value| cut(value, ON_A_CARD)) },
+                "look": {
+                    "result": name,
+                    "value": value.as_ref().map(|value| cut(value, ON_A_CARD)),
+                    "type": kind,
+                },
             }),
             _ => json!({ "rows": all_rows }),
         },

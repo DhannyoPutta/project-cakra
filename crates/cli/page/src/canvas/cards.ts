@@ -92,6 +92,9 @@ const OF_HEAD = 7.5;
 const OF_KIND = 6.8;
 const OF_POINT = 7.6;
 const OF_GROWTH = 7.6;
+/** Of a single value in large letters: a digit, and what stands between them. */
+const OF_DIGIT = 14;
+const OF_POINT_IN_NUMBER = 8;
 /** Between two texts in one line. */
 const BETWEEN = 8;
 const SIDES = 22;
@@ -99,12 +102,18 @@ const SIDES = 22;
 /** The room that is always there in the last line for how the step stands, in characters. */
 const STANDS = "not run yet".length;
 
+const isNumber = (value: string) => /^-?[\d,]+(\.\d+)?$/.test(value);
+const wideOfValue = (value: string) =>
+  [...value].reduce((wide, letter) => wide + (/[.,-]/.test(letter) ? OF_POINT_IN_NUMBER : OF_DIGIT), 0);
+
 /** Whether a line may be longer than there is room for. */
 export const isLong = {
   head: (characters: number, width: number) => characters * OF_HEAD > width - SIDES,
   kind: (characters: number, width: number) => characters * OF_KIND > width - SIDES,
   point: (characters: number, width: number) => characters * OF_POINT > width - SIDES,
 };
+
+export const isLongValue = (value: string, width: number) => wideOfValue(value) > width - SIDES;
 
 export function sizeOf(card: Card): Size {
   const head = card.name.length + (card.grade === null ? 0 : card.grade.word.length + 2);
@@ -116,8 +125,10 @@ export function sizeOf(card: Card): Size {
     ...points.map((point) => point.name.length * OF_POINT),
   );
   const isPicture = card.look !== null && "picture" in card.look;
+  // So that hardly any number is cut. A text can be of any length.
+  const value = card.look !== null && "value" in card.look && isNumber(card.look.value) ? card.look.value : "";
   const whole = (length: number) => Math.ceil(length / SQUARE) * SQUARE;
-  const wide = Math.min(WIDEST, whole(longest + SIDES));
+  const wide = Math.min(WIDEST, whole(Math.max(longest, value === "" ? 0 : wideOfValue(value) + BETWEEN) + SIDES));
   const knobs = shownOf(card.knobs).shown.map((knob) => knob.name.length * OF_POINT + IN_KNOB + widthOfKnob(knob));
   // The same when they do not show, so that no card beside it moves when it opens.
   const wideOfKnobs = Math.min(WIDEST_KNOBS, whole(Math.max(0, ...knobs) + (knobs.length && 2 * BESIDE_KNOBS)));

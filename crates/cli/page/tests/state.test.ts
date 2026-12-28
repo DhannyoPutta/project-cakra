@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { hasRoom, sizeOf } from "../src/canvas/cards.ts";
+import { hasRoom, isLongValue, sizeOf } from "../src/canvas/cards.ts";
 import { kindOf } from "../src/panel/kinds.ts";
-import { ageOf, beforeDeleting, firstOf, leftOf, readersOf, runAllWords, waitsForRun, titleOf, notesOnTop, noResultYet, placeOf, needsYes, openOf, runWords, withElsewhere, withRun, type Standing, type State } from "../src/state.ts";
+import { ageOf, beforeDeleting, firstOf, leftOf, readersOf, runAllWords, waitsForRun, titleOf, notesOnTop, noResultYet, placeOf, needsYes, openOf, runWords, separated, valueWords, withElsewhere, withRun, type Standing, type State } from "../src/state.ts";
 import { cafe, cafeState } from "./cafe.ts";
 
 const find = (state: State, name: string) =>
@@ -362,4 +362,26 @@ test("a mistake in SQL is what one sees first", () => {
   assert.deepEqual(card.grade, { word: "Mistake", tone: "extreme" });
   assert.deepEqual(card.foot, { mark: "", tone: "extreme", text: "no column called pric" });
   assert.equal(firstOf(state), "shopping");
+});
+
+test("large numbers have separators, and what only looks like one stays", () => {
+  const all = { "1284003": "1,284,003", "-59050923111.25": "-59,050,923,111.25", "10000": "10,000", "2026": "2026", "15.0": "15.0", "0.123456": "0.123456", "00123": "00123", "2026-12-28": "2026-12-28", "1e+20": "1e+20" };
+  for (const [number, words] of Object.entries(all)) assert.equal(separated(number), words);
+  const value = (type?: string) => valueWords({ result: "output", value: "10115", type });
+  assert.deepEqual([value("VARCHAR"), value("BIGINT"), value("DECIMAL(18,3)"), value()], ["10115", "10,115", "10,115", "10115"]);
+  assert.equal(valueWords({ result: "output", value: null, type: "BIGINT" }), null);
+});
+
+test("a card is wide enough for a large number, and not for any text", () => {
+  const state = cafeState();
+  const step = state.steps!.find(({ name }) => name === "shopping")!;
+  const width = (value: string, type: string) => {
+    step.looks = [{ result: "output", value, type }];
+    const card = find(state, "shopping");
+    assert(card.look && "value" in card.look);
+    return [sizeOf(card).width, isLongValue(card.look.value, sizeOf(card).width)];
+  };
+  const [usual] = width("15.0", "DOUBLE");
+  assert.deepEqual(width("59050923111", "HUGEINT"), [220, false]);
+  assert.deepEqual(width("a text that goes on for a while", "VARCHAR"), [usual, true]);
 });

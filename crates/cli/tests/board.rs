@@ -823,7 +823,7 @@ fn while_others_run_the_finished_steps_are_there() {
     assert_eq!(first["results"][0]["is_there"], true);
     assert_eq!(
         first["looks"],
-        json!([{ "result": "output", "value": "7" }])
+        json!([{ "result": "output", "value": "7", "type": "INTEGER" }])
     );
     let rows = board.get("/api/at/1/steps/first/rows").json();
     assert_eq!(rows["rows"], json!([["7"]]));
@@ -1163,7 +1163,8 @@ fn only_light_sql_runs_by_itself() {
     // A change is enough.
     demo.write("total.sql", "SELECT sum(n) * 10 AS n FROM sales");
     until_seen(&board, "the new value", |state| {
-        step_looks(state, "half") == [json!({ "result": "output", "value": "15.0" })]
+        step_looks(state, "half")
+            == [json!({ "result": "output", "value": "15.0", "type": "DOUBLE" })]
     });
 
     // While something else runs, the board says what starts after it, and what does not.

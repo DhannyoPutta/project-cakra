@@ -2,7 +2,7 @@
 // nothing of the page.
 
 import { kindOf } from "../panel/kinds.ts";
-import type { State, Step } from "../state.ts";
+import { valueWords, type State, type Step } from "../state.ts";
 
 export const WAYS = ["line", "bars", "points", "band"] as const;
 export type Way = (typeof WAYS)[number];
@@ -137,7 +137,7 @@ export const versionOf = ({ name, kind, old, rows, results, standing }: Step, { 
 export function valueOf({ step, result }: Source): { value: string | null } | { why: string } | "soon" {
   const name = result ?? step.results[0]?.name;
   const look = step.looks.find((look) => look.result === name);
-  if (look) return { value: look.value ?? null };
+  if (look) return { value: valueWords(look) };
   const isTable = step.results.some((own) => own.name === name && own.shows === "rows");
   const isSeen = step.rows !== null;
   return isTable && isSeen ? { why: "is a table. A large value needs one row with one column" } : "soon";

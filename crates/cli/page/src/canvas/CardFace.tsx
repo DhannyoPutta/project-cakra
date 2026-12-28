@@ -11,7 +11,7 @@ import { KnobLine } from "../knobs/KnobLine.tsx";
 import { isChanged, shownOf, type Turn } from "../knobs/knobs.ts";
 import { Clock } from "./Clock.tsx";
 import {
-  changedWords, foldOf, foldWords, hasRoom, heightOf, heightOfLook, isLong, isLongKnob, SIGN, signsOf, sizeOf, topOfKnobs, widthOfKnob,
+  changedWords, foldOf, foldWords, hasRoom, heightOf, heightOfLook, isLong, isLongKnob, isLongValue, SIGN, signsOf, sizeOf, topOfKnobs, widthOfKnob,
   type Card, type Port,
 } from "./cards.ts";
 import type { Point as At } from "./grid.ts";
@@ -100,7 +100,7 @@ export const CardFace = memo(function CardFace({ card, x, y, isChosen, isHeld, i
       )}
       {look && "value" in look && (
         <span
-          className={`look ${cut("head", look.value, look.value.length)}`}
+          className={`look ${isLongValue(look.value, width) ? "cut" : ""}`}
           data-old={look.isOld || undefined}
         >
           {look.value}

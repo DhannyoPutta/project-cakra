@@ -3,6 +3,7 @@
 
 import type { Card, Foot, Look, Shape, Tone, Wire } from "./canvas/cards.ts";
 import { coded, listed } from "./names.ts";
+import { kindOf } from "./panel/kinds.ts";
 import type { Knob } from "./knobs/knobs.ts";
 import type { Place as CardPlace } from "./canvas/layout.ts";
 import type { Proposals } from "./proposals/proposals.ts";
@@ -58,7 +59,8 @@ export type Step = {
   /** Why the results are not what it would give now, if they are from an earlier run. */
   old: "changed" | "earlier" | "maybe" | null;
   rows: number | null;
-  looks: { result: string; value?: string | null; picture?: string }[];
+  /** `type` is that of the column, if the value is from a table. */
+  looks: { result: string; value?: string | null; type?: string; picture?: string }[];
   weight: {
     words: string;
     grade: Grade;
@@ -402,6 +404,17 @@ export function runWords({ steps, wires }: State, name: string): string | null {
   return `Run ${name}${[...needs].some((step) => isOpen.has(step)) ? " and what it needs" : ""}`;
 }
 
+/** Such as 1,284,003. Shorter ones stay as they are, because they can be a year. */
+export const separated = (number: string): string =>
+  /^-?[1-9]\d{4,}(\.\d+)?$/.test(number)
+    ? number.replace(/^-?\d+/, (whole) => whole.replace(/\B(?=(\d{3})+$)/g, ","))
+    : number;
+
+/** A single value as somebody reads it. A text can look like a number, such as a postcode, and
+ * what a program gives is always one. So only a value from a table has separators. */
+export const valueWords = ({ value, type }: Step["looks"][number]): string | null =>
+  value == null ? null : type !== undefined && kindOf(type).isNumber ? separated(value) : value;
+
 export const count = (many: number, what: string) =>
   `${many.toLocaleString("en")} ${what}${many === 1 ? "" : "s"}`;
 
@@ -497,7 +510,7 @@ function lookOf(step: Step, pictures: Pictures): Look | null {
   // A step with a table and a value shows the rows of the table instead.
   if (step.results.length !== 1) return null;
   const [look] = step.looks;
-  if (look?.value !== undefined) return { value: look.value ?? "empty", isOld };
+  if (look?.value !== undefined) return { value: valueWords(look) ?? "empty", isOld };
   return step.results[0]!.type === "value" ? { value: "", isOld } : null;
 }
 
