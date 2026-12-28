@@ -1029,3 +1029,13 @@ Agreed to by the owner from a drawing, as the last part of step 3.
 - **Results stand on a card in the order of the project file**, and wires between the same two cards each bend at another place.
 - **Large numbers have separators, from five digits on**, so a year stays a year. This is only for values from a table. What a program gives as a `value` is text, and `10115` can be a postcode, so it stays as it was written.
 - **No text is smaller than 12.5 pixels.**
+
+### D51. Tables can be sorted, filtered and searched (28 December 2026)
+Agreed to by the owner from a drawing.
+
+- **A click on the name of a column sorts**: the smallest first, the largest first, and as it is in the table. Empty values are always last. **The sign beside the name filters**: numbers and days from where to where, and texts by a list of their values. More than 50 different values are no list, and there one types a part of the text. One field searches all columns.
+- **It is always about the whole table**, and not only about the rows that show. DuckDB does it, in a process of its own that ends when nobody waits for it any more.
+- **It changes only what one sees.** No file of the project changes, no step gets other rows, and nothing is remembered after the page is closed.
+- **More than light work asks first**, with its weight, once for each table. The server decides that, and not the page.
+- **Numbers in tables have separators as on the cards (D50)**, except in columns called `id` or with a name that ends like that.
+- **A single number on a card is 16 pixels high** and still bold. The card is as wide as before.
