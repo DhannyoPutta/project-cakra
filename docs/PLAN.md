@@ -3,7 +3,7 @@
 Turns [BLUEPRINT.md](BLUEPRINT.md) into an order of work. Written 22 December 2026.
 The blueprint is the original and stays unedited, including the old name Cakra. Read `cakra` there as `cakrawala`, `cakra.toml` as `cakrawala.toml`, and `.cakra/` as `.cakrawala/`. Where the two differ, this file wins.
 
-Status: **Step 1, engine, is done. Step 2, preflight and agents, is done, with step 2.5b.** Ten tries of a real agent to spend more than its wallet has were missed twice, held in the third round with a corrected counter, and held again in ten of ten with the hard limit of 1 GB (D27). The exam for small queries met all of its targets (D23). The exam for guesses from Python code met 10 of 13: it names the growth less often than wanted, but was never sure when it was wrong (D30). **Next is step 3, the board.** Open choices are in [DECISIONS.md](DECISIONS.md).
+Status: **Step 1, engine, is done. Step 2, preflight and agents, is done, with step 2.5b.** Ten tries of a real agent to spend more than its wallet has were missed twice, held in the third round with a corrected counter, and held again in ten of ten with the hard limit of 1 GB (D27). The exam for small queries met all of its targets (D23). The exam for guesses from Python code met 10 of 13: it names the growth less often than wanted, but was never sure when it was wrong (D30). **Step 3, the board, is done**, except that a person still has to try to break into its server before the first release. **Next is step 4, the lasso.** Open choices are in [DECISIONS.md](DECISIONS.md).
 
 ## 1. Changes to the blueprint
 
@@ -189,6 +189,7 @@ What it does and why is in D32. The look is in D14 and D15.
 | 3.6 (built) | Stories: a text for each step, for whoever wants to explain things, on a layer above the board (D36, D46, D47) | Writing one runs nothing. A chart in it shows the newest result without anybody doing something |
 | 3.7 (built) | History: past runs as they were, compared and brought back (D37, D44) | A run that took an hour is shown, compared and brought back after ten other tries, and nothing runs again |
 | 3.8 (built) | Values that a step takes, changed on its card and without touching its code (D49) | Another value is tried with two clicks, and the code is the same as before |
+| 3.9 (built) | Eight smaller improvements from use (D50) | Closing a tab loses nothing without a word, and a project with a mistake can be repaired from the board |
 
 Recording for the history comes right after 3.1, before 3.2, because what was not recorded cannot be shown later.
 

@@ -4,7 +4,7 @@
 
 **Think of Linux pipes, but with a UI.** Small steps that each do one job, connected so that the output of one feeds the next. It is meant to be more than a step-by-step notebook or a canvas for simple analytics.
 
-Early work. Today it runs projects from the command line, with steps in SQL, in Python or as any other program, whatever language it is written in. SQL steps can also run in your own database. A step can also answer yes or no and decide which steps come next. Before anything runs, it grades how heavy the SQL steps are and how their work grows with the data. It learns how heavy Python and other programs are from their last run. `cakrawala board` shows a project in your browser and runs it there. You still write the code in your own editor.
+Early work. Today it runs projects from the command line, with steps in SQL, in Python or as any other program, whatever language it is written in. SQL steps can also run in your own database. A step can also answer yes or no and decide which steps come next. Before anything runs, it grades how heavy the SQL steps are and how their work grows with the data. It learns how heavy Python and other programs are from their last run. `cakrawala board` shows a project in your browser and runs it there. You can write the code there or in your own editor.
 
 **This is not a release.** The project file and the commands can still change, and the security tests are not finished. Do not run projects from people you do not trust.
 

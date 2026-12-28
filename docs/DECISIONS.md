@@ -944,7 +944,7 @@ Agreed to by the owner from a drawing, as part 3.7. Settles what D37 left open. 
 - **Results of earlier runs may take 5 GB in each project.** Above that, those go first that are quick to make again. A star keeps the results of a run, also from `cakrawala clear`. The limit is kept in `.cakrawala`, so it holds only on this computer.
 - **Before the yes of D10, no result of it is shown**, because a project from somebody else can bring a history of its own. On the board, nothing at all is. Where a file may be written is checked again for each one.
 - **What an old version would do is asked again** if the user has not allowed it since.
-- **Known limits:** what a step printed is not kept. Runs from before this have less to show. If a project has mistakes already when the board opens it, its old versions can only be reached with `cakrawala history`. The list has the runs of this computer only. Touch and screen readers were not tried.
+- **Known limits:** what a step printed is not kept. Runs from before this have less to show. The list has the runs of this computer only. Touch and screen readers were not tried.
 - **Packages:** none.
 
 ### D45. Proposals of agents on the board (27 December 2026)
@@ -1019,3 +1019,13 @@ Asked for by the owner with a picture of ComfyUI, and agreed to from a drawing. 
 - **If a value is refused, Run starts nothing**, so nobody gets a result of the old value by mistake.
 - **Known limits:** options of `click` and `typer` do not show, and neither do steps in SQL. A parameter shows only if its name can be one in `settings`, so without capital letters. A card shows ten values, and the Setup tab all of them. Options that only matter together with another one are not grey. "Make this a setting" for values inside existing code comes later.
 - **Packages:** none.
+
+### D50. Smaller improvements of the board (28 December 2026)
+Agreed to by the owner from a drawing, as the last part of step 3.
+
+- **A tab closes without a question, except when something would be lost.** If somebody typed in a file that was also changed outside of the board, the board asks which version stays, and the other one goes into the history. If something cannot be saved, the tab says so and stays, and a second click on × closes it.
+- **A project with a mistake can be used from the start.** The mistake shows with its line, and below it are the tabs that belong to the project: Scratchpad, Views, History, Proposals and Terminal. An earlier run can be brought back from there (D37).
+- **Each mistake shows once.** The line at the top is red for mistakes and yellow for what nobody can know. That steps have to run again has no colour.
+- **Results stand on a card in the order of the project file**, and wires between the same two cards each bend at another place.
+- **Large numbers have separators, from five digits on**, so a year stays a year. This is only for values from a table. What a program gives as a `value` is text, and `10115` can be a postcode, so it stays as it was written.
+- **No text is smaller than 12.5 pixels.**
