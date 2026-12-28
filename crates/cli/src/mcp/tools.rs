@@ -14,6 +14,7 @@ use cakrawala_engine::complexity::{Basis, Growth, Load, Open, Work};
 use cakrawala_engine::duck::Shape;
 use cakrawala_engine::guess::Cause;
 use cakrawala_engine::paid::{Dearest, Heaviest};
+use cakrawala_engine::parts;
 use cakrawala_engine::preflight::{TooMuch, Unknown, What};
 use cakrawala_engine::project::{Kind, Node, Project, command};
 use cakrawala_engine::proposal::pages;
@@ -112,9 +113,10 @@ pub fn all(rows: bool) -> Vec<Tool> {
                 files run nothing and only explain. `stories/STEP.md` is Markdown about a \
                 step: `{step.result}` is the newest value of a result, and `$...$` an \
                 equation. `views/NAME.toml` is a page of cards: a `title`, and for each card \
-                `[[card]]` with any of `title`, `value`, `note`, `across`, `draw`, `picture`, \
+                `[[card]]` with any of `title`, `value`, `note`, `show`, `across`, `draw`, `picture`, \
                 `table`, `rows` and `text`. `value`, `picture` and `table` name a result, such as \
-                `step.result`. `across` is a column, and `draw` a list such as \
+                `step.result`. `show` is a ready-made chart or number, and `parts` lists them. For \
+                a chart made of layers, `across` is a column, and `draw` a list such as \
                 `[{ line = \"cups\", from = \"daily\", name = \"Sold\" }]`, also with `bars`, \
                 `points` or `band`. Deleting one of these files in the branch changes nothing \
                 in the project.",
@@ -126,6 +128,18 @@ pub fn all(rows: bool) -> Vec<Tool> {
             needs: &["branch", "path", "text"],
             only_reads: false,
             replaces: true,
+        },
+        Tool {
+            name: "parts",
+            description: "Lists the ready-made charts and numbers for a card of a view, and when \
+                to take which. With `part`, says how that one is written, what it takes, and how \
+                its colours, scales and more can be changed. Ask before you write one.",
+            takes: json!({
+                "part": text("The name of one of them, such as `bars`"),
+            }),
+            needs: &[],
+            only_reads: true,
+            replaces: false,
         },
         Tool {
             name: "preflight",
@@ -227,6 +241,7 @@ pub fn call(
         "look" => look,
         "start_branch" => start_branch,
         "write_file" => write_file,
+        "parts" => parts_of_a_card,
         "preflight" => preflight,
         "read_rows" => results::read_rows,
         "propose" => propose::propose,
@@ -646,6 +661,53 @@ fn write_file(_: &Arc<Agent>, asking: &Asking, mut arguments: Arguments) -> Answ
 }
 
 const PROJECT_FILE: &str = "cakrawala.toml";
+
+/// Says nothing about the project. The user has the same list as `cakrawala parts`.
+fn parts_of_a_card(_: &Arc<Agent>, _: &Asking, mut arguments: Arguments) -> Answered {
+    let name = arguments.text("part")?;
+    arguments.end("parts")?;
+    let Some(name) = name else {
+        let all = parts::ALL.iter().map(|part| {
+            Map::new()
+                .with("name", said(part.name))
+                .with("for", said(part.group.title()))
+                .with("about", said(part.about))
+                .into()
+        });
+        let todo = "call `parts` with `part` before you write one, for what it takes";
+        return Ok(Map::new()
+            .with("parts", all.collect::<Vec<_>>())
+            .with("do", said(todo)));
+    };
+    let part = parts::find(&name);
+    let part = part.ok_or_else(|| problem(parts::unknown(&name), "call `parts` for all names"))?;
+    let takes = part.settings.iter().fold(Map::new(), |map, setting| {
+        let needed = if setting.is_needed { ", needed" } else { "" };
+        let what = setting.takes.describe();
+        map.with(
+            setting.name,
+            said(format!("{}: {what}{needed}", setting.about)),
+        )
+    });
+    let looks = parts::look::ALL
+        .iter()
+        .filter(|look| part.takes_look(look.name));
+    let looks = looks.fold(Map::new(), |map, look| {
+        map.with(
+            look.name,
+            said(format!("{}: `{}`", look.about, look.example)),
+        )
+    });
+    let style = "Only for what the user wants to look different than usual. Goes below the card as \
+                 a table `[card.style]`, or a step returns it as JSON and `style` names that result.";
+    Ok(Map::new()
+        .with("part", said(part.name))
+        .with("about", said(part.about))
+        .with("example", said(part.example))
+        .with("takes", takes)
+        .with("style", looks)
+        .with("where_style_goes", said(style)))
+}
 
 fn preflight(_: &Arc<Agent>, asking: &Asking, mut arguments: Arguments) -> Answered {
     let name = arguments.needed("branch")?;

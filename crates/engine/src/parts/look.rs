@@ -32,6 +32,22 @@ pub struct Field {
     pub name: &'static str,
     pub about: &'static str,
     pub wants: Wants,
+    /// How it is written in a file, for those that are not inside of another one.
+    #[serde(skip_serializing_if = "str::is_empty")]
+    pub example: &'static str,
+}
+
+impl Field {
+    /// Those inside of it, such as `to` of `up`.
+    pub fn inside(&self) -> &'static [Field] {
+        match self.wants {
+            Wants::Table { fields } => fields,
+            Wants::List {
+                of: Wants::Table { fields },
+            } => fields,
+            _ => &[],
+        }
+    }
 }
 
 /// What a value has to be.
@@ -69,7 +85,27 @@ pub enum Wants {
 }
 
 const fn field(name: &'static str, wants: Wants, about: &'static str) -> Field {
-    Field { name, about, wants }
+    Field {
+        name,
+        about,
+        wants,
+        example: "",
+    }
+}
+
+/// One that is not inside of another one.
+const fn setting(
+    name: &'static str,
+    wants: Wants,
+    about: &'static str,
+    example: &'static str,
+) -> Field {
+    Field {
+        name,
+        about,
+        wants,
+        example,
+    }
 }
 
 const ANY: Wants = Wants::Number {
@@ -87,12 +123,12 @@ const UP: &[Field] = &[
         Wants::OneOf {
             words: &["even", "log"],
         },
-        "whether each step is as large as the one before, or ten times as large",
+        "`log` makes each step ten times as large as the one before",
     ),
     field(
         "format",
         Wants::NumberFormat,
-        "how the numbers beside it are written, if not as in `format`",
+        "how the numbers beside it are written, if not like the values",
     ),
 ];
 
@@ -110,12 +146,12 @@ const ACROSS: &[Field] = &[
         Wants::OneOf {
             words: &["even", "log"],
         },
-        "whether each step is as large as the one before, or ten times as large",
+        "`log` makes each step ten times as large as the one before",
     ),
     field(
         "format",
         Wants::Format,
-        "how its numbers are written, like `0.0`, or its days, like `%d %b`",
+        "how its numbers or its days are written",
     ),
 ];
 
@@ -166,110 +202,162 @@ const AMOUNTS: &[Field] = &[
 
 /// Everything that can be set, in the order in which people see it.
 pub const ALL: &[Field] = &[
-    field(
+    setting(
         "colours",
         Wants::Each { of: &Wants::Colour },
         "the colour of a group or a bar, by its name",
+        r##"colours = { Sat = "orange", Sun = "#c58af9" }"##,
     ),
-    field(
+    setting(
         "names",
         Wants::Each { of: &Wants::Text },
         "another name for a group or a column",
+        r##"names = { cups = "Sold" }"##,
     ),
-    field(
+    setting(
         "order",
         Wants::List { of: &Wants::Text },
         "which groups to show, and in which order",
+        r##"order = ["Sat", "Sun"]"##,
     ),
-    field("up", Wants::Table { fields: UP }, "the axis that goes up"),
-    field(
+    setting(
+        "up",
+        Wants::Table { fields: UP },
+        "the axis that goes up",
+        r##"up = { from = 0, to = 8, name = "minutes", ticks = [0, 4, 8], scale = "even", format = "0.0" }"##,
+    ),
+    setting(
         "across",
         Wants::Table { fields: ACROSS },
         "the axis from left to right",
+        r##"across = { from = "2026-01-01", to = "2026-02-01", name = "day", ticks = ["2026-01-15"], format = "%d %b" }"##,
     ),
-    field(
+    setting(
         "format",
         Wants::NumberFormat,
-        "how the values are written, like `0.0`, `0%`, `$0,0` or `0.0 kg`",
+        "how the values are written",
+        r##"format = "$0,0.00""##,
     ),
-    field(
+    setting(
         "values",
         Wants::Yes,
         "whether the value stands on each bar or cell",
+        "values = true",
     ),
-    field(
+    setting(
         "lines",
         Wants::List {
             of: &Wants::Table { fields: LINE },
         },
         "lines through the whole chart, such as a goal",
+        r##"lines = [{ at = 5, name = "goal", colour = "yellow" }, { across = "2026-01-15" }]"##,
     ),
-    field(
+    setting(
         "areas",
         Wants::List {
             of: &Wants::Table { fields: AREA },
         },
         "shaded ranges behind the chart",
+        r##"areas = [{ from = 1, to = 2 }, { across = ["2026-01-08", "2026-01-13"], name = "holidays" }]"##,
     ),
-    field(
+    setting(
         "notes",
         Wants::List {
             of: &Wants::Table { fields: NOTE },
         },
         "texts at one place of the chart",
+        r##"notes = [{ across = "2026-01-15", up = 5, text = "rain" }]"##,
     ),
-    field(
+    setting(
         "amounts",
         Wants::Table { fields: AMOUNTS },
         "the colours for amounts, and where they begin and end",
+        r##"amounts = { colour = "teal", below = "orange", middle = 0, from = -10, to = 10 }"##,
     ),
-    field(
+    setting(
         "legend",
         Wants::OneOf {
             words: &["top", "right", "bottom", "none"],
         },
         "where the names of the colours stand",
+        r##"legend = "right""##,
     ),
-    field("grid", Wants::Yes, "whether there are lines across"),
-    field(
+    setting(
+        "grid",
+        Wants::Yes,
+        "whether there are lines across",
+        "grid = false",
+    ),
+    setting(
         "height",
         Wants::Number {
             from: 80.0,
             to: 1200.0,
         },
         "how high the chart is, in pixels. Without it, 162",
+        "height = 240",
     ),
-    field(
+    setting(
         "thick",
         Wants::Number {
             from: 0.5,
             to: 12.0,
         },
         "how thick lines are, in pixels",
+        "thick = 3",
     ),
-    field(
+    setting(
         "dashes",
         Wants::List { of: &Wants::Text },
         "the names of the groups whose line has dashes",
+        r##"dashes = ["Forecast"]"##,
     ),
-    field(
+    setting(
         "marks",
         Wants::Each {
             of: &Wants::OneOf { words: MARKS },
         },
         "the shape of the points of a group, by its name. A line shows its points then",
+        r##"marks = { Coffee = "square", Tea = "ring" }"##,
     ),
-    field(
+    setting(
         "opacity",
         Wants::Number {
             from: 0.05,
             to: 1.0,
         },
         "how much shines through: 1 is nothing",
+        "opacity = 0.5",
     ),
 ];
 
 const MARKS: &[&str] = &["dot", "ring", "square", "triangle", "cross"];
+
+impl Wants {
+    /// What to write, in a few words.
+    pub fn describe(self) -> String {
+        match self {
+            Self::Yes => "`true` or `false`".to_owned(),
+            Self::Number { from, .. } if from == f64::MIN => "a number".to_owned(),
+            Self::Number { from, to } => format!("a number from {from} to {to}"),
+            Self::Text => "text".to_owned(),
+            Self::Colour => {
+                let names = listed(COLOURS.iter().copied());
+                format!("a colour: {names}, or six digits like `#c58af9`")
+            }
+            Self::Place => "a number, a day like `2026-01-15` or a group".to_owned(),
+            Self::NumberFormat => "like `0.0`, `0%`, `$0,0` or `0.0 kg`".to_owned(),
+            Self::Format => "like `0.0` for numbers, or `%d %b` for days".to_owned(),
+            Self::OneOf { words } => format!("one of {}", listed(words.iter().copied())),
+            Self::Each { of } => format!("for each name, {}", of.describe()),
+            Self::List {
+                of: Self::Table { .. },
+            } => "a list of tables".to_owned(),
+            Self::List { of } => format!("a list, and each is {}", of.describe()),
+            Self::Table { .. } => "a table".to_owned(),
+        }
+    }
+}
 
 /// What a chart between two axes can have.
 pub(super) const AXES: &[&str] = &[
@@ -583,6 +671,11 @@ mod tests {
         for field in ALL {
             assert!(look.contains_key(field.name), "{}", field.name);
             assert!(!field.about.ends_with('.'), "{}", field.name);
+            let example = field.example.parse::<toml_edit::DocumentMut>();
+            let example = example.unwrap_or_else(|error| panic!("{}: {error}", field.name));
+            let example = crate::views::json_of_table(example.as_table());
+            read(&example.to_string()).unwrap_or_else(|why| panic!("{}: {why}", field.name));
+            assert!(example.get(field.name).is_some(), "{}", field.name);
         }
     }
 

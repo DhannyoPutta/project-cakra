@@ -8,6 +8,7 @@ mod guess;
 mod heavy;
 mod history;
 mod mcp;
+mod parts;
 mod preflight;
 mod progress;
 mod proposal;
@@ -111,6 +112,11 @@ enum Command {
         /// The folder that contains cakrawala.toml
         #[arg(default_value = ".")]
         folder: PathBuf,
+    },
+    /// List the charts and numbers that can be on a card of a view, and what each one takes
+    Parts {
+        /// Only this one, such as `bars`. `style` says how to change colours, scales and more
+        name: Option<String>,
     },
     /// Try a program on a piece of its data, to see how heavy it would be on all of it
     ///
@@ -231,6 +237,16 @@ fn main() -> ExitCode {
             })
         }
         Command::Check { folder } => check(&folder),
+        Command::Parts { name } => match parts::text(name.as_deref()) {
+            Ok(text) => {
+                show::say(&text);
+                true
+            }
+            Err(message) => {
+                eprintln!("{}", plain(&message));
+                false
+            }
+        },
         Command::Mcp { folder, no_rows } => return mcp::main(&folder, !no_rows),
         Command::Doctor => doctor(),
         Command::Worker => return duck::worker::main(),

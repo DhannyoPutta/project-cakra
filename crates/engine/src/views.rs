@@ -360,7 +360,7 @@ fn json_of(item: &Item) -> Option<Json> {
     }
 }
 
-fn json_of_table(table: &dyn TableLike) -> Json {
+pub(crate) fn json_of_table(table: &dyn TableLike) -> Json {
     let all = table.iter();
     let all = all.filter_map(|(name, item)| Some((name.to_owned(), json_of(item)?)));
     Json::Object(all.collect())
@@ -540,13 +540,8 @@ impl Reader<'_> {
         let table = item.as_table_like().ok_or_else(odd)?;
         let name = self.text(table, PART)?.ok_or_else(odd)?;
         let part = parts::find(&name).ok_or_else(|| {
-            let meant = similar(&name, parts::ALL.iter().map(|part| part.name));
-            let help = meant.map_or_else(
-                || "`cakrawala parts` lists all of them".to_owned(),
-                did_you_mean,
-            );
             let at = table.get(PART).and_then(Item::span);
-            wrong(at, format!("there is no part `{}`. {help}", visible(&name)))
+            wrong(at, parts::unknown(&name))
         })?;
         let known = part.settings.iter().map(|one| one.name);
         let known: Vec<&str> = iter::once(PART).chain(known).collect();

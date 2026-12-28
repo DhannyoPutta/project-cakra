@@ -15,6 +15,7 @@ use cakrawala_engine::flow::Plan;
 use cakrawala_engine::ledger::{Ledger, Outcome};
 use cakrawala_engine::limits::Limits as StepLimits;
 use cakrawala_engine::paid::Payer;
+use cakrawala_engine::parts;
 use cakrawala_engine::programs::Programs;
 use cakrawala_engine::project;
 use cakrawala_engine::recipe::Data;
@@ -31,16 +32,50 @@ use common::{
 };
 use serde_json::{Value, json};
 
-const TOOLS: [&str; 8] = [
+const TOOLS: [&str; 9] = [
     "look",
     "start_branch",
     "write_file",
+    "parts",
     "preflight",
     "run",
     "get_run",
     "read_rows",
     "propose",
 ];
+
+/// The charts for a card, as `cakrawala parts` lists them for the user.
+#[test]
+fn the_parts_of_a_card_are_listed() {
+    let demo = taxi();
+    let mut client = Client::start(&demo, NEWEST);
+    let all = client.done("parts", json!({}));
+    let names: Vec<&str> = all["parts"]
+        .as_array()
+        .expect("parts")
+        .iter()
+        .map(|part| text(&part["name"]))
+        .collect();
+    let known: Vec<&str> = parts::ALL.iter().map(|part| part.name).collect();
+    assert_eq!(names, known);
+    for part in parts::ALL {
+        let one = client.done("parts", json!({ "part": part.name }));
+        assert_eq!(one["example"], part.example);
+        for setting in part.settings {
+            mentions(&one["takes"][setting.name], setting.about);
+        }
+    }
+    let bars = client.done("parts", json!({ "part": "bars" }));
+    mentions(&bars["takes"]["from"], "needed");
+    mentions(&bars["style"]["colours"], "the colour of a group or a bar");
+    assert_eq!(bars["style"]["thick"], Value::Null);
+    let wrong = client.refused("parts", json!({ "part": "rankin" }));
+    assert_eq!(
+        wrong["problem"],
+        "there is no part `rankin`. Did you mean `ranking`?"
+    );
+    client.leave();
+}
 
 /// A whole session, once with each version of the protocol.
 fn session(version: &'static str) {
@@ -129,6 +164,7 @@ fn without_a_wallet_every_tool_only_says_what_the_user_has_to_do() {
         json!({}),
         json!({"name": "faster"}),
         json!({"branch": "faster", "path": "a.sql", "text": ""}),
+        json!({"part": "bars"}),
         json!({"branch": "faster"}),
         json!({"branch": "faster"}),
         json!({"run": "r1"}),

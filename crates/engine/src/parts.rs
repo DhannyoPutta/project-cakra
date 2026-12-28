@@ -13,9 +13,11 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::approval::visible;
 use crate::command::Type;
 use crate::duck::table::Table;
 use crate::run::Failure;
+use crate::similar::{did_you_mean, similar};
 
 mod bars;
 mod box_plot;
@@ -175,6 +177,16 @@ pub fn find(name: &str) -> Option<&'static Part> {
     ALL.iter().find(|part| part.name == name)
 }
 
+/// What to say about a name that no part has.
+pub fn unknown(name: &str) -> String {
+    let meant = similar(name, ALL.iter().map(|part| part.name));
+    let help = meant.map_or_else(
+        || "`cakrawala parts` lists all of them".to_owned(),
+        did_you_mean,
+    );
+    format!("there is no part `{}`. {help}", visible(name))
+}
+
 impl Part {
     pub fn takes_look(&self, name: &str) -> bool {
         self.looks.iter().any(|some| some.contains(&name))
@@ -185,7 +197,35 @@ impl Part {
     }
 }
 
+impl Group {
+    /// What people call it.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Number => "One number",
+            Self::Compare => "Compare",
+            Self::Time => "Over time",
+            Self::Spread => "How numbers spread",
+            Self::Relation => "How two things go together",
+            Self::Model => "Judge a model",
+        }
+    }
+}
+
 impl Takes {
+    /// What to write, in a few words.
+    pub fn describe(self) -> String {
+        match self {
+            Self::Table => "a result that is a table".to_owned(),
+            Self::Numbers => "a column with numbers".to_owned(),
+            Self::Column => "a column".to_owned(),
+            Self::Whole { from, to } => format!("a whole number from {from} to {to}"),
+            Self::Number => "a number".to_owned(),
+            Self::Yes => "`true` or `false`".to_owned(),
+            Self::Text => "text".to_owned(),
+            Self::OneOf { words } => either(words),
+        }
+    }
+
     /// Whether a result with this type fits, and nothing if it takes no result.
     pub fn fits(self, kind: &Type) -> Option<bool> {
         matches!(self, Self::Table).then(|| kind.is_table())
