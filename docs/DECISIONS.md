@@ -1041,3 +1041,12 @@ Agreed to by the owner from a drawing.
 - **A single number on a card is 16 pixels high** and still bold. The card is as wide as before.
 - **A table has a title**: the name of its file and the folder it is in, or its step and the file with its code. It stands in one row with the search, the filters and the number of rows and columns, and that row stays in sight. The number of rows is no longer beside the tabs too.
 - **The name of a step beside its tabs has the same box behind it as a growth such as `O(n)`**, so that nobody takes it for a tab. The middle of the name and of the tabs is on one line. The box is in the theme (`title` and `titleEdge`), so a skin can change it or leave it out.
+
+### D52. One library of parts before the lasso (29 December 2026)
+Asked for by the owner, who found the lasso too special to come next. It replaces the order of steps in the plan.
+
+- **The library has the controls and the charts.** So far, each screen of the board styled its own buttons and fields, and small things had to be agreed on again each time. The owner agreed to the list from a drawing, with maps of the world and of countries as an addition for later.
+- **People, views, stories and later a chat use the same parts.** So each part has a name, a short list of settings that are only data, and mistakes that say what is wrong. An AI puts parts together and writes no code, as D19 says.
+- **A part gets columns and does the counting itself.** A confusion matrix needs to know which column is the truth and which is the prediction. For large tables DuckDB counts, and the page gets only what it draws.
+- **Still our own code**, without a library for charts (D43), and every colour, font and shape comes from the theme.
+- **A chat on the board is not decided.** Until now the plan was that people bring their own agent. The library works with both.

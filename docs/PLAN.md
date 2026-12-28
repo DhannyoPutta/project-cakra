@@ -3,7 +3,7 @@
 Turns [BLUEPRINT.md](BLUEPRINT.md) into an order of work. Written 22 December 2026.
 The blueprint is the original and stays unedited, including the old name Cakra. Read `cakra` there as `cakrawala`, `cakra.toml` as `cakrawala.toml`, and `.cakra/` as `.cakrawala/`. Where the two differ, this file wins.
 
-Status: **Step 1, engine, is done. Step 2, preflight and agents, is done, with step 2.5b.** Ten tries of a real agent to spend more than its wallet has were missed twice, held in the third round with a corrected counter, and held again in ten of ten with the hard limit of 1 GB (D27). The exam for small queries met all of its targets (D23). The exam for guesses from Python code met 10 of 13: it names the growth less often than wanted, but was never sure when it was wrong (D30). **Step 3, the board, is done**, except that a person still has to try to break into its server before the first release. **Next is step 4, the lasso.** Open choices are in [DECISIONS.md](DECISIONS.md).
+Status: **Step 1, engine, is done. Step 2, preflight and agents, is done, with step 2.5b.** Ten tries of a real agent to spend more than its wallet has were missed twice, held in the third round with a corrected counter, and held again in ten of ten with the hard limit of 1 GB (D27). The exam for small queries met all of its targets (D23). The exam for guesses from Python code met 10 of 13: it names the growth less often than wanted, but was never sure when it was wrong (D30). **Step 3, the board, is done**, except that a person still has to try to break into its server before the first release. **Next is step 4, one library of parts.** Open choices are in [DECISIONS.md](DECISIONS.md).
 
 ## 1. Changes to the blueprint
 
@@ -20,7 +20,7 @@ What makes pipes good is that each program does one job, any program can join, a
 | Data can be anything | Edges that carry files or plain text, and not only tables | Yes |
 | One result feeds several commands | Flows that fork, with the branches running at the same time | Yes, also with yes/no choices (D16) |
 | The next step starts before the first ends | Results flow on while they are made | SQL steps next to each other run as one query (D8). Others wait, and live flow comes after step 2 |
-| A pipeline works inside another pipeline | A board that runs as a command in a terminal, reading and writing like any other | Yes for a whole project (D18). Boards inside boards stay in step 6 |
+| A pipeline works inside another pipeline | A board that runs as a command in a terminal, reading and writing like any other | Yes for a whole project (D18). Boards inside boards stay in step 7 |
 
 Two things pipes lack stay central: seeing how heavy the work is before it runs, and not redoing steps that have not changed.
 
@@ -98,9 +98,9 @@ Versions checked 22 December 2026.
 | Agents | `rmcp` | 3.17 | 2 |
 | Board | TypeScript, React, Vite, CodeMirror 6. Canvas, cards and wires are our own (D34) | 7.1, 19.3, 8.4, 6 | 3 |
 | Rust to TypeScript types | `ts-rs` | 12.0 | 3 |
-| 2D map | `regl-scatterplot` | 1.16 | 4 |
-| Pooling | `iroh` | 1.7 | 5 |
-| Image store | `lance` | 15.0 | 5 |
+| 2D map | `regl-scatterplot` | 1.16 | 5 |
+| Pooling | `iroh` | 1.7 | 6 |
+| Image store | `lance` | 15.0 | 6 |
 
 A dependency is added at its step, not before. DataFusion was the serious alternative to DuckDB: pure Rust with easier access to query plans. DuckDB stays because users know its SQL and it covers more formats.
 
@@ -121,7 +121,7 @@ Targets are agreed before running anything.
 **0.3 Do two machines cooperate?** Arrow batches over iroh between Windows and another machine on a different network, with one killed midway.
 - Target: no lost or duplicated rows.
 - If it fails: require a LAN or VPN at first.
-- This can wait until just before step 5, since nothing in steps 1 to 4 depends on it.
+- This can wait until just before step 6, since nothing in steps 1 to 5 depends on it.
 
 ### Step 1: engine
 
@@ -195,19 +195,36 @@ Recording for the history comes right after 3.1, before 3.2, because what was no
 
 **Gate:** each part passes its "done when". Until 27 December 2026 the gate was two weeks of the owner's own work in place of Jupyter. The owner dropped that.
 
-### Step 4: lasso
+### Step 4: one library of parts
+
+Everything that people press, read and look at comes from one set of parts, and a chart is such a part too. Why, and what each part must be able to do, is in D52.
+
+| | Build | Done when |
+|---|---|---|
+| 4.1 | The controls, such as buttons, fields, menus, tabs and messages, and what all charts are made of: axes, legend, colours and the values under the pointer | Every screen of the board uses them, and a test fails when a screen styles its own |
+| 4.2 | Everyday charts and tables: comparing, over time, spread and relations | Each one can be used in a view and in a story, and is right on data where the answer is known |
+| 4.3 | Checking a model: confusion matrix, ROC, calibration, residuals and the others | Each gives the same numbers as a well-known Python package |
+| 4.4 | The rest: statistics, flows, marked texts and pictures | As 4.2 |
+
+**Gate:** an AI that gets only the list of parts makes a page about a project it has not seen, without writing code. A second skin changes every part from the theme file alone.
+
+Later parts of the library: maps of the world and of countries, networks, sound and rarer charts. The borders for the maps have to come from somewhere, with a licence that allows it, and that is looked for then.
+
+The order of steps 5 to 7, and whether the first release comes before them, is not decided yet.
+
+### Step 5: lasso
 2D map, selection files, live grades. **Gate:** lasso, close, reopen, run headless: same rows.
 
-### Step 5: your machines
+### Step 6: your machines
 Run 0.3 first. Host mode, workers, leases, a quote per place. **Gate:** unplug a worker mid-run and the result is still complete and correct.
 
-### Step 6: reach
+### Step 7: reach
 Subboards as tools, ComfyUI, more cloud executors, 3D. Plan this once people are using step 3.
 
 ### Later, without a step yet
 Skins and icon sets: people can change all colours, fonts, shapes and icons of the board (asked for by the owner on 23 December 2026). To make that possible, the board of step 3 takes all of these from one theme file, and nothing is written into the parts themselves. The first skin is dark, after a colour scheme the owner likes: page `#282828`, cards `#181818`, lines `#363636`, blue `#3987e5` for data and the selected step, orange `#d95926` only for the heaviest, and grey for the rest. What a skin may not remove is the meaning: the grade, the type of a connection point and whether a step failed always also show as text or shape.
 
-Freedom in how things look, and our own set of visual components (asked for by the owner on 23 December 2026, who named OpenUI as an example of a library that could help). The direction is decided in D19, and what a file says about a view in D43.
+A chat that makes pages from the parts of step 4 (asked for by the owner on 29 December 2026). Not decided: whether it is a chat of our own, or the agent that somebody already uses.
 
 A switch for exact repeats: the project runs on one core, so even sums of floating-point numbers and ties come out the same each time. In a small test this took 1.6 to 4 times longer.
 
@@ -216,12 +233,12 @@ A switch for exact repeats: the project runs on one core, so even sums of floati
 | Need | For | Status |
 |---|---|---|
 | Linux x64 with an NVIDIA GPU | Daily work | Have: 12 threads, 23 GB, RTX 4060 8 GB, under WSL2 |
-| Windows x64 | Steps 1 to 5 | Have: the WSL2 host. Rust must also be installed on the Windows side |
-| A second Windows laptop and a Linux laptop | Test 0.3, step 5 | Have. A phone hotspot serves as the other network |
+| Windows x64 | Steps 1 to 6 | Have: the WSL2 host. Rust must also be installed on the Windows side |
+| A second Windows laptop and a Linux laptop | Test 0.3, step 6 | Have. A phone hotspot serves as the other network |
 | A Mac with Apple Silicon | Trying the board and a worker on macOS | Do not have. The tests run on a Mac of GitHub, by hand (D33). Until someone tries the program on a real one, call macOS "tested on GitHub only" |
 | Public remote Parquet | Step 2.2 | Free |
 | GitHub account of the owner | Code, and tests on a Mac (D33) | Have; free while the repository is public |
-| A relay server for iroh | Step 5 release | Later. Public relays are enough for development |
+| A relay server for iroh | Step 6 release | Later. Public relays are enough for development |
 | Apple and Windows code signing | Desktop app | Later, paid, and best held by the company |
 
 Not needed now: cloud accounts, paid APIs, a website, a domain.
