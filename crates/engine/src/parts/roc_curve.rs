@@ -2,7 +2,7 @@
 
 use super::figure::{Answers, Axis, Body, Chart, Colour, Figure, Line, Mark, Said, Series};
 use super::reading::Reading;
-use super::rows::{Parts, Rows, Wanted, names, parts};
+use super::rows::{Parts, Rows, Wanted, how_many, names, parts};
 use super::{FROM, Group, NO_CLASH, Part, Setting, Takes, look};
 use crate::approval::visible;
 use crate::duck::worker::quote;
@@ -45,6 +45,9 @@ pub(super) const PART: Part = Part {
     count,
 };
 
+/// One colour each. Grey is for guessing.
+const COLOURS: [Colour; 4] = [Colour::Blue, Colour::Orange, Colour::Teal, Colour::Purple];
+
 /// Points of one curve. More make no difference in the picture.
 const MOST: u64 = 400;
 
@@ -68,6 +71,9 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         return Ok(Figure::nothing(nothing));
     }
     let positive = positive(reading, &classes)?;
+    if reading.has("by") {
+        refuse_many(reading)?;
+    }
     let wanted = Wanted {
         by: reading.has("by").then_some("by"),
         of: Some("score"),
@@ -95,20 +101,15 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
     let mut marks = Vec::new();
     let mut now = Vec::new();
     let mut left_out = rows.left_out();
-    for (group, (name, colour)) in names.iter().zip(Colour::ALL).enumerate() {
+    for (group, (name, colour)) in names.iter().zip(COLOURS).enumerate() {
         let Some(mut curve) = curve(reading, &rows.sql, group, found)? else {
             left_out.push(format!("{name} has only one class"));
             continue;
         };
         curve.line.series = series.len();
         series.push(Series {
-            name: format!("{name} {:.2}", curve.area),
-            // Grey is for guessing.
-            colour: if colour == Colour::Grey {
-                Colour::Purple
-            } else {
-                colour
-            },
+            name: name.clone(),
+            colour,
         });
         marks.push(Mark::Line(curve.line));
         now.push(Said::number(name, (curve.area * 1000.0).round() / 1000.0));
@@ -142,6 +143,23 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         }),
         now,
     })
+}
+
+/// Elsewhere rare groups become one, but one curve of several models says nothing about any.
+fn refuse_many(reading: &Reading<'_>) -> Result<(), Failure> {
+    let by = reading.column("by")?;
+    let models = names(reading, by)?.len();
+    if models <= COLOURS.len() {
+        return Ok(());
+    }
+    Err(Failure::new(format!(
+        "`{}` in `{}` has {} different values, and there is room for {} curves. Add a step that \
+         keeps those to compare",
+        visible(&by.name),
+        visible(&reading.table().called),
+        how_many(models),
+        COLOURS.len()
+    )))
 }
 
 /// Which class is to be found.
@@ -279,7 +297,7 @@ mod tests {
             assert!(close(*x, across * 100.0) && close(y.expect("a number"), up * 100.0));
         }
         let area = says["area"].as_f64().expect("an area");
-        assert_eq!(chart(&got).series[0].name, format!("score {area:.2}"));
+        assert_eq!(chart(&got).series[0].name, "score");
         let Val::Number(ours) = got.now[1].value else {
             panic!("no number")
         };
@@ -292,7 +310,7 @@ mod tests {
                    ('old', 'no', 0.5), ('one', 'no', 0.5), ('new', NULL, 1)) AS t(m, t, s)";
         let got = figure(sql, &format!("{SHOW}, by = \"m\"")).expect("curves");
         let names: Vec<&str> = chart(&got).series.iter().map(|one| &one.name[..]).collect();
-        assert_eq!(names, ["new 1.00", "old 0.50", "Guessing"]);
+        assert_eq!(names, ["new", "old", "Guessing"]);
         assert_eq!(
             got.left_out,
             ["1 row without a value left out", "one has only one class"]
@@ -338,5 +356,30 @@ mod tests {
         ] {
             assert!(why_nothing(&figure(none, SHOW).expect(none)).contains("both classes"));
         }
+    }
+
+    /// So `colours = { new = … }` finds it. The area stands below the chart.
+    #[test]
+    fn a_curve_is_called_like_its_model() {
+        let sql = "SELECT i % 2 AS t, (i * 7) % 5 AS s, 'm' || i // 20 AS m FROM range(80) AS r(i)";
+        let got = figure(sql, &format!("{SHOW}, by = \"m\"")).expect("curves");
+        let series = &chart(&got).series;
+        let names: Vec<&str> = series.iter().map(|one| &one.name[..]).collect();
+        assert_eq!(names, ["m0", "m1", "m2", "m3", "Guessing"]);
+        for (i, one) in series.iter().enumerate() {
+            assert!(series[..i].iter().all(|other| other.colour != one.colour));
+        }
+    }
+
+    /// Several models in one curve would say nothing about any of them.
+    #[test]
+    fn more_models_than_colours_are_refused() {
+        let sql = "SELECT i % 2 AS t, i AS s, 'm' || i // 20 AS m FROM range(100) AS r(i)";
+        let why = figure(sql, &format!("{SHOW}, by = \"m\"")).expect_err("too many");
+        assert_eq!(
+            why,
+            "`m` in `t` has 5 different values, and there is room for 4 curves. Add a step that \
+             keeps those to compare"
+        );
     }
 }

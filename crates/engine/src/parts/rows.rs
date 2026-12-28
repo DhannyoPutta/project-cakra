@@ -234,16 +234,21 @@ fn in_calendar<'a>(names: impl Iterator<Item = &'a str> + Clone) -> Option<Vec<u
 }
 
 pub(super) fn too_many(reading: &Reading<'_>, column: &Column, names: usize, most: u64) -> Failure {
-    let names = match names > MOST_NAMES {
-        true => format!("more than {MOST_NAMES}"),
-        false => names.to_string(),
-    };
     Failure::new(format!(
-        "`{}` in `{}` has {names} different values, and there is room for {most}. Add a step that \
+        "`{}` in `{}` has {} different values, and there is room for {most}. Add a step that \
          puts rare ones together",
         visible(&column.name),
         visible(&reading.table().called),
+        how_many(names),
     ))
+}
+
+/// `names` looks no further than this.
+pub(super) fn how_many(names: usize) -> String {
+    match names > MOST_NAMES {
+        true => format!("more than {MOST_NAMES}"),
+        false => names.to_string(),
+    }
 }
 
 impl Wanted<'_> {
