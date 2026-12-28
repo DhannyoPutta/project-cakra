@@ -125,8 +125,8 @@
   flex: none;
   flex-wrap: wrap;
   gap: 0 18px;
-  /* The name and the tabs stand on one line, also with letters of another size. */
-  align-items: baseline;
+  /* The middle of the name, the tabs and the signs is on one line. */
+  align-items: center;
   min-height: 38px;
   padding: 0 6px 0 14px;
   border-bottom: var(--shapes-line) solid var(--colours-edge);
@@ -136,25 +136,32 @@
 }
 
 .room[data-hidden] .step header {
-  align-items: center;
   border-bottom: 0;
   cursor: pointer;
 }
 
 .step h2 {
   max-width: 100%;
-  margin: 0;
-  /* In a narrow area it stands above the tabs. */
-  padding-block: 6px;
+  /* As high as the tabs. In a narrow area it stands above them. */
+  margin: 7px 0;
+  padding: 1px 6px;
+  border: var(--shapes-line) solid var(--colours-titleEdge);
+  border-radius: var(--shapes-roundTag);
+  background: var(--colours-title);
   overflow: hidden;
-  font-size: var(--fonts-size);
+  /* As the tabs, or the middle of its letters would be half a pixel off. */
+  font-size: var(--fonts-calm);
   font-weight: var(--fonts-strong);
+  line-height: 19px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 /* Each area says it, so it is quiet. */
 .step .who {
+  padding: 0;
+  border: 0;
+  background: none;
   color: var(--colours-soft);
   font-size: var(--fonts-point);
   font-weight: var(--fonts-plain);
@@ -162,7 +169,6 @@
 
 .end {
   display: flex;
-  align-self: center;
   gap: 10px;
   align-items: center;
   margin-left: auto;
@@ -200,14 +206,18 @@
 }
 
 .tabs button {
+  /* The line of the open one lies on the edge of the row. */
+  height: 38px;
   margin-bottom: -1px;
-  padding: 9px 0 8px;
-  border: 0;
-  border-bottom: var(--shapes-lineChosen) solid transparent;
+  padding: 0;
+  border: solid transparent;
+  /* One less at the top, because of the edge below, or the words would not be in the middle. */
+  border-width: var(--shapes-line) 0 var(--shapes-lineChosen);
   background: none;
   color: var(--colours-soft);
   font: inherit;
   font-size: var(--fonts-calm);
+  line-height: 19px;
   cursor: pointer;
 }
 
@@ -227,7 +237,7 @@
 }
 
 .tabs button[aria-selected="true"] {
-  border-color: var(--colours-main);
+  border-bottom-color: var(--colours-main);
   color: var(--colours-text);
 }
 

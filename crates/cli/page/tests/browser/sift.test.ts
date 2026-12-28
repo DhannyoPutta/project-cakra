@@ -43,16 +43,20 @@ for (const { name, start } of browsers) {
   const sort = (column: string) => `[title="Sort by ${column}"]`;
   const filter = (column: string) => `[aria-label="Filter ${column}"].sign`;
 
-  /** How far the letters of one are above or below those of another. */
-  const above = (one: string, other: string) => browser.js<number>(`(() => {
+  /** How far the middle of a large letter in one is from that in the other. */
+  const apart = (one: string, other: string) => browser.js<number>(`(() => {
     const [a, b] = [${JSON.stringify(one)}, ${JSON.stringify(other)}].map((where) => {
+      const place = document.querySelector(where);
       // An empty box stands on the line of the letters.
       const box = document.createElement("i");
       box.style.cssText = "display:inline-block;width:0;height:0";
-      document.querySelector(where).append(box);
+      place.append(box);
       const { bottom } = box.getBoundingClientRect();
       box.remove();
-      return bottom;
+      const pen = document.createElement("canvas").getContext("2d");
+      const { fontWeight, fontSize, fontFamily } = getComputedStyle(place);
+      pen.font = [fontWeight, fontSize, fontFamily].join(" ");
+      return bottom - pen.measureText("H").actualBoundingBoxAscent / 2;
     });
     return Math.abs(a - b);
   })()`);
@@ -81,9 +85,14 @@ for (const { name, start } of browsers) {
     assert.equal(await browser.js(`document.querySelector("[aria-sort]") === null`), true);
   });
 
-  test(`${name}: the name of a step and its tabs stand on one line`, async () => {
+  test(`${name}: the middle of the name of a step and of its tabs is on one line`, async () => {
     await show("few");
-    assert((await above(".step h2", ".step .tabs button")) < 0.6);
+    assert((await apart(".step h2", ".step .tabs button")) < 0.3);
+    // The name is marked, or it would look like a tab. A skin can change that.
+    const look = () => browser.js<string[]>(`(({ backgroundColor, borderTopColor }) => [backgroundColor, borderTopColor])(getComputedStyle(document.querySelector(".step h2")))`);
+    assert.deepEqual(await look(), ["rgb(38, 38, 38)", "rgb(90, 90, 90)"]);
+    await browser.js(`(["title", "titleEdge"].forEach((one) => document.documentElement.style.setProperty("--colours-" + one, "transparent")), 1)`);
+    assert.deepEqual(await look(), ["rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)"]);
     // The line below the open tab is on the edge of the row.
     assert.equal(await browser.js(`(() => {
       const [open, row] = ['.tabs [aria-selected="true"]', ".step header"].map((one) => document.querySelector(one).getBoundingClientRect().bottom);
@@ -96,7 +105,8 @@ for (const { name, start } of browsers) {
     await says(".called h3", "few");
     await says(".called span", "from few.sql");
     await says(MANY, "2 rows, 2 columns");
-    assert((await above(".called h3", ".called span")) < 0.6);
+    // Letters of two sizes, each on a whole pixel.
+    assert((await apart(".called h3", ".called span")) <= 1);
     await click(browser, `[data-card="visits"]`);
     await says(".called h3", "visits.csv");
     // How many there are stands there once, and not in the row of the tabs too.

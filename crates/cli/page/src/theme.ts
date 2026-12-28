@@ -62,6 +62,10 @@ export const theme = {
     seriesGrey: "#8a8a8a",
     tag: "#262626",
     tagEdge: "#5a5a5a",
+    // Behind the name of a step beside its tabs, so that nobody takes it for one of them. With
+    // `transparent` it has no edge, or nothing behind it.
+    title: "#262626",
+    titleEdge: "#5a5a5a",
   },
   fonts: {
     text: "system-ui, sans-serif",

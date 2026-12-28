@@ -27,6 +27,8 @@
   padding: 0 14px;
   background: var(--colours-panel);
   font-size: var(--fonts-calm);
+  /* The same for letters of every size, so that their middle is on one line. */
+  line-height: 22px;
 }
 
 .of-table {
@@ -49,7 +51,7 @@
   display: flex;
   flex: none;
   gap: 8px;
-  align-items: baseline;
+  align-items: center;
   max-width: 45%;
 }
 
