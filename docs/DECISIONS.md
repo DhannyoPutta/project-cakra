@@ -1039,3 +1039,4 @@ Agreed to by the owner from a drawing.
 - **More than light work asks first**, with its weight, once for each table. The server decides that, and not the page.
 - **Numbers in tables have separators as on the cards (D50)**, except in columns called `id` or with a name that ends like that.
 - **A single number on a card is 16 pixels high** and still bold. The card is as wide as before.
+- **A table has a title**: the name of its file and the folder it is in, or its step and the file with its code. It stands in one row with the search, the filters and the number of rows and columns, and that row stays in sight. The number of rows is no longer beside the tabs too.
