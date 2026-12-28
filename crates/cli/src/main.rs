@@ -27,6 +27,7 @@ use cakrawala_engine::duck::{self, Duck};
 use cakrawala_engine::minder;
 use cakrawala_engine::project::{self, Input, Kind, Project};
 use cakrawala_engine::sandbox;
+use cakrawala_engine::views;
 use clap::{Parser, Subcommand};
 
 use show::{count, plain};
@@ -378,7 +379,13 @@ fn check(folder: &Path) -> bool {
         }
         eprintln!("\n{}", count(project.warnings.len(), "warning"));
     }
-    true
+    // A run does not look at them.
+    let in_views = views::problems(folder, &project.outputs);
+    if !in_views.is_empty() {
+        eprintln!();
+        show::problems(&in_views);
+    }
+    in_views.is_empty()
 }
 
 fn doctor() -> bool {

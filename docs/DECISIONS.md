@@ -927,7 +927,7 @@ Agreed to by the owner from a drawing, with the format of the file, as part 3.4.
 
 - **A chart is made of layers:** `line`, `bars`, `points` or `band`, which takes two columns, as in `band = ["low", "high"]`. `across` is the column from left to right. `colour` can be blue, orange, teal, purple or grey. Green, yellow and red are left out, because on the board they mean something. `picture` shows a result that is a picture, and `table` one that is a table, with `rows` rows.
 - **A view only names results.** It has no code and no addresses, all of its texts are shown as plain text, and no step ever runs because of it. If a result is missing or out of date, the card says so.
-- **A mistake says its line and stays on its card.** The other cards are shown.
+- **A mistake says its line and stays on its card.** The other cards are shown. `cakrawala check` lists the mistakes of all views and fails then. (28 December 2026)
 - **The board keeps what somebody wrote by hand**, with comments. It changes only the card that was changed, and never overwrites a file that is different by then. The views are a part of the history (D37), and a step that gets a new name gets it in the views too.
 - **Our own reader and our own charts.** OpenUI and json-render were tried on the same screen (`spikes/08-views`). Each would add 115 kB or more to the page, and the limit was 60. Ours adds 9 kB with the charts.
 - **A chart of many rows is made from fewer points.** Of a line, each part keeps its first, last, lowest and highest value. Of points, a sample is shown, and the card says so.

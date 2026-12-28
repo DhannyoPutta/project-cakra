@@ -528,6 +528,14 @@ fn nothing_behind_a_link_is_read_or_written() {
         view.mistake.expect("a mistake").message,
         "this folder is a link to elsewhere"
     );
+    let found = views::problems(folder.path(), &views::Results::new());
+    let [problem] = &found[..] else {
+        panic!("{found:?}");
+    };
+    assert_eq!(
+        problem.to_string(),
+        "views: this folder is a link to elsewhere"
+    );
     change(&folder, json!({ "do": "add_view", "title": "a" })).expect_err("refused");
     change(&folder, card).expect_err("refused");
     views::rename(folder.path(), "daily", "days").expect("nothing to do");

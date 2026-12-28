@@ -131,3 +131,31 @@ fn a_note_brings_nothing_harmful_to_the_terminal() {
          \x20           nodes/forecast.py:2  return daily \\u{202e} '\\u{1b}[31m'\n"
     );
 }
+
+/// A run does not look at them, so nobody would know before the board is open.
+#[test]
+fn mistakes_in_views_are_reported_with_their_line() {
+    let demo = forecast("def run(daily):\n    return daily\n");
+    demo.write("views/good.toml", "[[card]]\ntable = \"daily\"\n");
+    assert_eq!(check(demo.folder.path()).1, "");
+    demo.write(
+        "views/week.toml",
+        "title = \"Week\"\n\n[[card]]\ntable = \"forcast\"\n\n[[card]]\nrows = 0\n",
+    );
+    demo.write("views/twice.toml", "title = \"A\"\ntitle = \"B\"\n");
+    let ended = common::cakrawala(&demo, &["check"], "", false);
+    assert_eq!(ended.code, Some(1), "{}", ended.output);
+    assert!(
+        ended.output.starts_with("demo: 2 nodes"),
+        "{}",
+        ended.output
+    );
+    for part in [
+        "views/twice.toml:2: ",
+        "views/week.toml:4: there is no step `forcast`. Did you mean `forecast`?\n",
+        "views/week.toml:7: `rows` must be a number from 1 to ",
+        "\n\n3 problems\n",
+    ] {
+        assert!(ended.errors.contains(part), "{part}: {}", ended.errors);
+    }
+}

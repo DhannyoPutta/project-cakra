@@ -30,7 +30,7 @@ use toml_edit::{Document, Item, TableLike, Value};
 
 use crate::approval::visible;
 use crate::command::Type;
-use crate::problem::line_at;
+use crate::problem::{Problem, line_at};
 use crate::similar::{did_you_mean, similar};
 use crate::store::{if_exists, refuse_link};
 
@@ -57,6 +57,7 @@ const KEYS: &[&str] = &[
     TITLE, "value", "note", "across", "draw", "picture", "table", "rows", "text",
 ];
 const LAYER_KEYS: &[&str] = &["line", "bars", "points", "band", "from", "name", "colour"];
+const ELSEWHERE: &str = "this folder is a link to elsewhere";
 /// The skin says what they look like. Green, yellow and red are not here, because on the
 /// board they mean something.
 const COLOURS: &[&str] = &["blue", "orange", "teal", "purple", "grey"];
@@ -154,11 +155,7 @@ pub fn all(project: &Path, results: Option<&Results>) -> Vec<View> {
         Ok(Some(())) => {}
         Ok(None) => return Vec::new(),
         Err(_) => {
-            return vec![View::broken(
-                FOLDER,
-                None,
-                "this folder is a link to elsewhere",
-            )];
+            return vec![View::broken(FOLDER, None, ELSEWHERE)];
         }
     }
     let views = names(&folder).map(|name| match read(project, &name) {
@@ -166,6 +163,22 @@ pub fn all(project: &Path, results: Option<&Results>) -> Vec<View> {
         Err(message) => View::broken(&name, None, message),
     });
     views.collect()
+}
+
+/// Everything that is wrong in the views of a project, for whoever does not see them.
+pub fn problems(project: &Path, results: &Results) -> Vec<Problem> {
+    if if_exists(refuse_link(&project.join(FOLDER))).is_err() {
+        return vec![Problem::new(FOLDER, None, ELSEWHERE)];
+    }
+    let of_view = |view: View| {
+        let file = format!("{FOLDER}/{}{ENDING}", view.name);
+        let cards = view.cards.into_iter().filter_map(|card| card.mistake);
+        let mistakes = view.mistake.into_iter().chain(cards);
+        let problem = |Mistake { line, message }| Problem::new(&file, line, message);
+        mistakes.map(problem).collect::<Vec<_>>()
+    };
+    let views = all(project, Some(results)).into_iter();
+    views.flat_map(of_view).collect()
 }
 
 /// A card that is a text of its own, such as one in a story.
