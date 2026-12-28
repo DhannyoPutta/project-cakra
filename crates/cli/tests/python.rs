@@ -163,6 +163,30 @@ fn a_function_can_write_files_and_folders_itself() {
     assert_eq!(saved["note"].kind, Type::File("txt".to_owned()));
 }
 
+/// So a step can say how a chart looks.
+#[test]
+fn a_dict_becomes_json() {
+    let one = demo(
+        "gives = \"json\"\n",
+        "from datetime import date\n\
+         def run(t):\n\
+         \x20   return {'up': {'to': t['n'].max()}, 'ticks': t['n'], 'day': date(2026, 1, 2), 'name': 'h\\u00e9'}\n",
+    );
+    let saved = one.run(&duck()).expect("it runs").results;
+    let expected =
+        "{\"up\": {\"to\": 2}, \"ticks\": [1, 2], \"day\": \"2026-01-02\", \"name\": \"h\u{e9}\"}";
+    assert_eq!(read(&saved["output"].path), expected);
+    let two = demo(
+        "gives = { look = \"json\", many = \"json\" }\n",
+        "def run(t): return {'look': {'grid': False}, 'many': [1.5, None]}\n",
+    );
+    let saved = two.run(&duck()).expect("it runs").results;
+    assert_eq!(read(&saved["look"].path), "{\"grid\": false}");
+    assert_eq!(read(&saved["many"].path), "[1.5, null]");
+    let nan = problem("gives = \"json\"\n", "def run(t): return [float('nan')]\n");
+    assert!(nan.contains("`output` cannot become JSON: "), "{nan}");
+}
+
 #[test]
 fn values_arrive_as_the_type_the_function_asks_for() {
     let demo = Demo::new(
@@ -322,6 +346,11 @@ const MISTAKES: &[(&str, &str, &str)] = &[
         "gives = \"png\"\n",
         "def run(t): return 1\n",
         "`output` cannot be made from int: take a parameter `output` and write to that path",
+    ),
+    (
+        "gives = \"json\"\n",
+        "def run(t): return {'a': run}\n",
+        "`output` cannot become JSON: it has something of the type function",
     ),
     (
         "",

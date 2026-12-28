@@ -334,7 +334,7 @@ def save(returned, gives):
     names = " and ".join(f"`{name}`" for name in gives)
     if isinstance(returned, dict) and set(returned) == set(gives):
         results = returned
-    elif len(gives) == 1 and not isinstance(returned, dict):
+    elif len(gives) == 1 and (not isinstance(returned, dict) or is_json(*gives.values())):
         results = {name: returned for name in gives}
     else:
         got = f"a dict with {list(returned)}" if isinstance(returned, dict) else type(returned).__name__
@@ -366,10 +366,33 @@ def write(name, value, given):
         Path(path).write_text(value, encoding="utf-8", newline="")
     elif kind == "file" and isinstance(value, Path):
         shutil.copyfile(value, path)
+    elif is_json(given) and isinstance(value, (dict, list)):
+        try:
+            text = json.dumps(value, allow_nan=False, ensure_ascii=False, default=as_json)
+        except (TypeError, ValueError) as error:
+            raise Mistake(f"`{name}` cannot become JSON: {error}") from error
+        Path(path).write_text(text, encoding="utf-8")
     else:
         raise Mistake(
             f"`{name}` cannot be made from {type(value).__name__}: take a parameter `{name}` and write to that path"
         )
+
+
+def is_json(given):
+    return given["kind"] == "file" and given["path"].endswith(".json")
+
+
+def as_json(value):
+    """What JSON has for something that is not of Python itself."""
+    for as_list in ("tolist", "to_list"):
+        if hasattr(value, as_list):
+            return getattr(value, as_list)()
+    one = plain(value)
+    if isinstance(one, date):
+        return one.isoformat()
+    if isinstance(one, Decimal):
+        return float(one)
+    raise TypeError(f"it has something of the type {type(value).__name__}")
 
 
 # So many characters of a text and so many pictures are shown of what somebody tries.
