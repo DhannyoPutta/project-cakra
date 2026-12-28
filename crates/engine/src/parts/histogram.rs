@@ -175,7 +175,7 @@ impl Bins {
     fn even(ends: &Ends, count: u64) -> Self {
         // If all numbers are the same, there still is a bar around them.
         let (from, to) = match ends.least == ends.most {
-            true => (ends.least - 0.5, ends.most + 0.5),
+            true => around(ends.least),
             false => (ends.least, ends.most),
         };
         // Halves, because the whole way can be more than a number can be.
@@ -184,8 +184,11 @@ impl Bins {
             true => to,
             false => (from / 2.0 + step * i as f64) * 2.0,
         };
+        let mut edges: Vec<f64> = (0..=count).map(edge).collect();
+        // Between numbers that are nearly the same, there is no room for more bars.
+        edges.dedup();
         Self {
-            edges: (0..=count).map(edge).collect(),
+            edges,
             is_whole: false,
         }
     }
@@ -223,6 +226,11 @@ impl Bins {
             true => round_up(wanted).max(1.0).ceil(),
             false => round_up(wanted),
         };
+        // Large numbers have gaps between them, and round ends would fall together.
+        let largest = low.abs().max(high.abs());
+        if step < 8.0 * f64::EPSILON * largest {
+            return Self::even(ends, (span / step).ceil().clamp(1.0, MOST) as u64);
+        }
         // A bar begins at its edge, so the largest number needs one that ends behind it.
         let first = (low / step + 1e-9).floor();
         let last = match ends.is_whole {
@@ -230,10 +238,11 @@ impl Bins {
             false => (high / step - 1e-9).ceil().max(first + 1.0),
         };
         let count = (last - first) as u64;
-        // Not 0.30000000000000004.
+        // Not 0.30000000000000004, but as exact as bars that are narrow for such numbers need.
+        let digits = ((largest / step).log10().ceil() + 3.0).clamp(13.0, 16.0) as usize;
         let edge = |i: u64| {
             let edge = (first + i as f64) * step;
-            format!("{edge:.13e}").parse().unwrap_or(edge)
+            format!("{edge:.digits$e}").parse().unwrap_or(edge)
         };
         Self {
             edges: (0..=count).map(edge).collect(),
@@ -278,6 +287,13 @@ impl Bins {
         }
         Ok(counts)
     }
+}
+
+/// The ends of a bar around one number. Half to each side is nothing for a very large one.
+fn around(number: f64) -> (f64, f64) {
+    let half = (number.abs() * f64::EPSILON).max(0.5);
+    let end = |end: f64| end.clamp(f64::MIN, f64::MAX);
+    (end(number - half), end(number + half))
 }
 
 /// The next of 1, 2, 2.5 and 5, or ten times these.
@@ -436,5 +452,34 @@ mod tests {
         let why =
             figure("SELECT 1 AS minutes", "histogram, of = \"minuts\"").expect_err("no column");
         assert_eq!(why, "`t` has no column `minuts`. Did you mean `minutes`?");
+    }
+
+    /// Such as times in nanoseconds, or long numbers of customers.
+    #[test]
+    fn large_numbers_close_together_have_bars_too() {
+        for (sql, rows) in [
+            ("SELECT 1e15 + i / 8 AS n FROM range(9) AS r(i)", 9.0),
+            (
+                "SELECT 1798000000000000000 + i * 1000 AS n FROM range(500) AS r(i)",
+                500.0,
+            ),
+            (
+                "SELECT 9007199254740993::BIGINT + i * 2 AS n FROM range(6) AS r(i)",
+                6.0,
+            ),
+            ("SELECT 1e17 AS n FROM range(3)", 3.0),
+            ("SELECT -1.7976931348623157e308 AS n", 1.0),
+            ("SELECT 5e-324 AS n", 1.0),
+        ] {
+            for bins in ["", ", bins = 12"] {
+                let got = figure(sql, &format!("histogram, of = \"n\"{bins}")).expect(sql);
+                assert_eq!(counts(&got).iter().sum::<f64>(), rows, "{sql}{bins}");
+                let edges = edges(&got);
+                assert!(
+                    edges.windows(2).all(|two| two[0] < two[1]),
+                    "{sql}{bins}: {edges:?}"
+                );
+            }
+        }
     }
 }
