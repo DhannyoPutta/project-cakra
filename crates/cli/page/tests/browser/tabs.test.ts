@@ -1,10 +1,12 @@
 // Several projects in one window.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { browsers, nap, type Browser } from "./browser.ts";
-import { click, still, tab, text, until } from "./hands.ts";
-import { HOSTILE, serveProject } from "./project.ts";
+import { click, refusing, still, tab, text, until } from "./hands.ts";
+import { codeOf, HOSTILE, serveProject, writeCode, writeStory } from "./project.ts";
 
 const project = (name: string, sql: string) => ({
   "cakrawala.toml": `[project]\nname = "${name}"\nformat = 1\n\n[nodes.first]\ncode = "a.sql"\nsave = true\n\n[nodes.second]\ncode = "b.sql"\ninputs = ["first"]\nsave = true\n`,
@@ -117,6 +119,132 @@ for (const { name, start } of browsers) {
       await until(browser, `document.querySelector(".board").textContent.includes("No project is open")`);
       await click(browser, `[aria-label="Open another project"]`);
       await until(browser, `document.querySelectorAll(".menu button").length === 2`);
+    } finally {
+      served.close();
+    }
+  });
+
+  test(`${name}: before a tab closes, it asks which version of a file should stay`, async () => {
+    const served = await serveProject("SMALL");
+    if (!served.openAlso) return;
+    const { address } = served;
+    const step = `[data-card="numbered"]`;
+    const asks = `document.querySelector(".closing")`;
+    const close = async () => {
+      await browser.js(`(document.querySelector('[aria-label="Close <b>small</b>"]').click(), 1)`);
+    };
+    const press = async (words: string) => {
+      const button = `[...document.querySelectorAll(".closing button")].find((one) => one.textContent === ${JSON.stringify(words)} && !one.disabled)`;
+      await until(browser, button, words);
+      await browser.js(`(${button}.click(), 1)`);
+    };
+    const inFile = () => readFileSync(join(served.folder!, "numbered.sql"), "utf8");
+    /** Types a letter, and changes the same file from outside before it is saved. */
+    const both = async (tabName: string, editor: string, change: () => Promise<unknown>) => {
+      await click(browser, step);
+      await click(browser, tab(tabName));
+      await until(browser, `document.querySelector("${editor}")`);
+      await browser.js(`(document.querySelector("${editor}").focus(), 1)`);
+      await until(browser, `document.activeElement?.matches("${editor}")`);
+      await browser.key("m");
+      await change();
+      await until(browser, `document.querySelector(".choice")`);
+    };
+    const sql = (word: string) => `SELECT day, cups, '${word}' AS word FROM sales\n`;
+    try {
+      await open(address);
+      await until(browser, `document.querySelector('[aria-label="Close <b>small</b>"]')`);
+      await both("Code", ".editor .cm-content", () => writeCode(address, "numbered", sql("theirs")));
+
+      // Somebody can stay, or look at both.
+      await close();
+      await until(browser, asks);
+      const said = await text(browser, ".closing");
+      assert.match(said, /which version of numbered\.sql should stay\?/);
+      assert.match(said, /You typed in it here, and it was also changed outside of the board\./);
+      assert.equal(await browser.js(`document.activeElement.matches(".closing")`), true);
+      await browser.key("Escape");
+      await until(browser, `!${asks}`);
+      await click(browser, tab("Result"));
+      await close();
+      await press("Compare them");
+      await until(browser, `!${asks} && document.querySelector(".choice")`);
+      assert.equal((await tabs(browser)).length, 1);
+
+      // An answer below the question is about the file, and not about the tab.
+      await close();
+      await until(browser, asks);
+      await browser.js(`(document.querySelector(".both section:first-child button").click(), 1)`);
+      await until(browser, `!${asks} && !document.querySelector(".choice")`);
+      assert.equal((await tabs(browser)).length, 1);
+      await both("Code", ".editor .cm-content", () => writeCode(address, "numbered", sql("theirs")));
+
+      // Two files, one after the other. The tab only closes after both.
+      await click(browser, tab("Story"));
+      await browser.js(`([...document.querySelectorAll(".step .body button")][0]?.click(), 1)`);
+      await until(browser, `document.querySelector(".step .body .cm-content")`);
+      await both("Story", ".step .body .cm-content", () => writeStory(address, "numbered", "Theirs.\n"));
+      await close();
+      await press("Keep mine and close");
+      await until(browser, `${asks}?.textContent.includes("numbered.md")`);
+      assert.equal((await codeOf(address, "numbered"))[0], "m");
+      await press("Keep the one in the file and close");
+      await until(browser, `document.querySelectorAll(".project-tab").length === 0`);
+      assert.equal(inFile()[0], "m");
+      assert.equal(readFileSync(join(served.folder!, "stories", "numbered.md"), "utf8"), "Theirs.\n");
+    } finally {
+      served.close();
+    }
+  });
+
+  test(`${name}: a tab with something that cannot be saved closes only after a second click`, async () => {
+    const served = await serveProject("SMALL");
+    if (!served.openAlso) return;
+    const close = () => browser.js(`(document.querySelector('[aria-label="Close <b>small</b>"]').click(), 1)`);
+    const says = (words: string) =>
+      until(browser, `[...document.querySelectorAll(".toast")].some((one) => one.textContent.includes(${JSON.stringify(words)}))`, words);
+    try {
+      await open(served.address);
+      // What stands in the scratchpad counts too.
+      await click(browser, tab("Scratchpad"));
+      await browser.js(`(document.querySelector(".tries .more").click(), 1)`);
+      await until(browser, `document.activeElement?.closest(".try")`);
+      await refusing(browser, "code|tries/[0-9]+$", "The disk is full.");
+      await browser.key("a");
+      await close();
+      await says("Try 1 is not saved yet.");
+      await browser.js("(window.isRefusing = false, 1)");
+      await browser.key("b");
+      await until(browser, `!document.querySelector(".try .tone-note[role=alert]")`);
+
+      await click(browser, `[data-card="numbered"]`);
+      await click(browser, tab("Code"));
+      await until(browser, `document.querySelector(".editor .cm-content")`);
+      await browser.js(`(document.querySelector(".editor .cm-content").focus(), window.isRefusing = true, 1)`);
+      await browser.key("m");
+      await close();
+      await says("The code of numbered is not saved yet.");
+      assert.equal((await tabs(browser)).length, 1);
+      await close();
+      await until(browser, `document.querySelectorAll(".project-tab").length === 0`);
+    } finally {
+      served.close();
+    }
+  });
+
+  test(`${name}: what was typed just before a tab closes is in the file`, async () => {
+    const served = await serveProject("SMALL");
+    if (!served.openAlso) return;
+    try {
+      await open(served.address);
+      await click(browser, `[data-card="numbered"]`);
+      await click(browser, tab("Code"));
+      await until(browser, `document.querySelector(".editor .cm-content")`);
+      await browser.js(`(document.querySelector(".editor .cm-content").focus(), 1)`);
+      await browser.key("-");
+      await browser.js(`(document.querySelector('[aria-label="Close <b>small</b>"]').click(), 1)`);
+      await until(browser, `document.querySelectorAll(".project-tab").length === 0`);
+      assert.match(readFileSync(join(served.folder!, "numbered.sql"), "utf8"), /^---/);
     } finally {
       served.close();
     }

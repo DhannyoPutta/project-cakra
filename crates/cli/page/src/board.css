@@ -243,6 +243,14 @@
   height: 100%;
 }
 
+.closing .soft {
+  margin-top: 6px;
+}
+
+.closing .buttons {
+  margin-top: 12px;
+}
+
 .mistakes h2 {
   margin: 0 0 8px;
   font-size: var(--fonts-title);

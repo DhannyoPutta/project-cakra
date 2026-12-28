@@ -30,7 +30,7 @@ import { Halves, ProposalsLine, ProposalsTab } from "./proposals/ProposalsTab.ts
 import { useProposals, type Proposing } from "./proposals/useProposals.ts";
 import { RunButton } from "./RunButton.tsx";
 import { useRuns, type Runs } from "./runs.ts";
-import { follow, Refusal, serverAt, type Server } from "./server.ts";
+import { closeTab, follow, Refusal, serverAt, type Server } from "./server.ts";
 import { cardOf, firstOf, large, leftOf, placeOf, runWords, titleOf, wiresOf, withElsewhere, withRun, type State, type Step } from "./state.ts";
 import { beginningsOf, useTelling } from "./story/onBoard.ts";
 import { Scratchpad } from "./scratch/Scratchpad.tsx";
@@ -38,7 +38,8 @@ import { useTries } from "./scratch/useTries.ts";
 import { useViews } from "./views/useViews.ts";
 import { Views } from "./views/Views.tsx";
 import { Summary } from "./Summary.tsx";
-import { endsOf, type Row } from "./tabs/row.ts";
+import { Closing, type Open as Undecided } from "./tabs/Closing.tsx";
+import { endsOf, type Row, type Tab as ProjectTab } from "./tabs/row.ts";
 import { put, read, settled, showing, type Sides } from "./tabs/sides.ts";
 import { bodyId, tabId, TabRow } from "./tabs/TabRow.tsx";
 import { useMoving } from "./tabs/moving.tsx";
@@ -121,6 +122,28 @@ function Projects({ row, sides, states, change }: ProjectsProps) {
   const ends = endsOf(row.tabs);
   const use = (index: number) =>
     change((sides) => (sides.active === index || !sides.all[index] ? sides : { ...sides, active: index }));
+  const latest = useRef(row);
+  latest.current = row;
+  /** What each project does before its tab closes. */
+  const leaving = useRef(new Map<number, Leave>());
+  const closing = useRef(new Set<number>());
+  const close = async (tab: ProjectTab) => {
+    // It asks already.
+    if (closing.current.has(tab.at)) return change((sides) => showing(sides, tab.at));
+    closing.current.add(tab.at);
+    try {
+      const leave = leaving.current.get(tab.at);
+      if (leave && !(await leave(() => change((sides) => showing(sides, tab.at))))) return;
+      // The answer can have taken a while.
+      const isRunning = latest.current.tabs.some(({ at, is }) => at === tab.at && is === "running");
+      await closeTab(tab.at);
+      say(isRunning ? `${titleOf(tab)} is still running. Press + to open it again.` : null);
+    } catch (error) {
+      say((error as Error).message);
+    } finally {
+      closing.current.delete(tab.at);
+    }
+  };
   return (
     <div ref={place} className="sides" data-two={all.length > 1 || undefined}>
       {all.map(({ tabs, on }, index) => (
@@ -131,6 +154,7 @@ function Projects({ row, sides, states, change }: ProjectsProps) {
           at={on}
           column={index + 1}
           onChoose={(at) => change((sides) => showing(sides, at))}
+          onClose={(tab) => void close(tab)}
           onUse={() => use(index)}
           onSay={say}
           moving={moving}
@@ -155,7 +179,7 @@ function Projects({ row, sides, states, change }: ProjectsProps) {
             onFocusCapture={() => use(index)}
           >
             {states.has(tab.at)
-              ? <Project at={tab.at} state={states.get(tab.at)!} arranging={arranging} hasTerminal={row.has_terminal} />
+              ? <Project at={tab.at} state={states.get(tab.at)!} arranging={arranging} hasTerminal={row.has_terminal} leaving={leaving.current} />
               : <p className="panel soft">Looking at the project…</p>}
           </div>
         );
@@ -169,18 +193,35 @@ function Projects({ row, sides, states, change }: ProjectsProps) {
   );
 }
 
-type ProjectProps = { at: number; state: State; arranging: Arranging; hasTerminal: boolean };
+/** Saves what was typed, and asks about what needs an answer after `show`. Gives whether the tab
+ * can close. */
+type Leave = (show: () => void) => Promise<boolean>;
 
-function Project({ at, ...rest }: ProjectProps) {
+type ProjectProps = {
+  at: number;
+  state: State;
+  arranging: Arranging;
+  hasTerminal: boolean;
+  leaving: Map<number, Leave>;
+};
+
+function Project({ at, leaving, ...rest }: ProjectProps) {
   const server = useMemo(() => serverAt(at), [at]);
+  const leave = useRef<Leave>(async () => true);
+  useEffect(() => {
+    leaving.set(at, (show) => leave.current(show));
+    return () => void leaving.delete(at);
+  }, [at, leaving]);
   return (
     <Here value={server}>
-      <Whole {...rest} />
+      <Whole {...rest} leave={leave} />
     </Here>
   );
 }
 
-function Whole({ state, arranging, hasTerminal }: Omit<ProjectProps, "at">) {
+type WholeProps = Omit<ProjectProps, "at" | "leaving"> & { leave: { current: Leave } };
+
+function Whole({ state, arranging, hasTerminal, leave }: WholeProps) {
   const server = useServer();
   const edits = useEdits(server, "code");
   const telling = useEdits(server, "story");
@@ -205,11 +246,60 @@ function Whole({ state, arranging, hasTerminal }: Omit<ProjectProps, "at">) {
   const { then } = history;
   const proposing = useProposals(state.proposals, say, save);
   const toTab = useRef((_: OfProject) => {});
+  const toStep = useRef<Open>(() => {});
+  const [undecided, setUndecided] = useState<(Undecided & { answer: (isKept: boolean) => void }) | null>(null);
+  const savingTries = useRef<() => Promise<string | null>>(async () => null);
+  /** What the user knows that is lost with the tab. */
+  const warned = useRef<string | null>(null);
+  leave.current = async (show) => {
+    for (;;) {
+      if ((await settling.current()) !== null) {
+        // Its reason is on the page of the project.
+        show();
+        return false;
+      }
+      await Promise.all([edits.flush(), telling.flush()]);
+      const open = [edits, telling].flatMap(({ what, undecided }) =>
+        undecided().map(([step, edit]): Undecided => ({ step, tab: what === "code" ? "Code" : "Story", edit })),
+      ).find(({ step }) => isHere(step));
+      if (!open) break;
+      show();
+      const isKept = await new Promise<boolean>((answer) => setUndecided({ ...open, answer }));
+      setUndecided(null);
+      if (!isKept) return false;
+    }
+    const lost = (await saveAll([edits, telling], isHere)) ?? (await savingTries.current());
+    const isKnown = lost === null || lost === warned.current;
+    warned.current = isKnown ? null : lost;
+    if (isKnown) return true;
+    show();
+    say(`${lost} To close the tab without it, click × again.`);
+    return false;
+  };
+  // Another window can close the tab too, and then nobody answers any more.
+  const waiting = useRef(undecided);
+  waiting.current = undecided;
+  useEffect(() => () => waiting.current?.answer(false), []);
   // With a mistake there is no grade to show.
   const hasTop = state.steps || state.run || state.trouble || !state.mistakes;
   const name = state.name ?? shown?.name ?? null;
   return (
     <>
+      {undecided && (
+        <Closing
+          key={`${undecided.tab} ${undecided.step}`}
+          open={undecided}
+          onKept={() => undecided.answer(true)}
+          onStay={() => undecided.answer(false)}
+          onCompare={() => {
+            undecided.answer(false);
+            // Both versions are in a tab of the step as it is now.
+            if (then) history.leave();
+            if (runs.open) runs.close();
+            toStep.current(undecided.step, undecided.tab);
+          }}
+        />
+      )}
       {then ? (
         <Top
           then={then}
@@ -250,6 +340,8 @@ function Whole({ state, arranging, hasTerminal }: Omit<ProjectProps, "at">) {
           proposals={state.proposals}
           proposing={proposing}
           toTab={toTab}
+          toStep={toStep}
+          savingTries={savingTries}
           settling={settling}
           opened={opened}
         />
@@ -312,6 +404,10 @@ type FlowProps = {
   proposing: Proposing;
   /** Opens a tab from above the cards. */
   toTab: { current: (tab: OfProject) => void };
+  /** The same for a tab of a step. */
+  toStep: { current: Open };
+  /** Saves what stands in the scratchpad. Gives why that is not possible, or nothing. */
+  savingTries: { current: () => Promise<string | null> };
   /** Waits until the project file has all changes. Gives why one was refused, or nothing. */
   settling: { current: () => Promise<string | null> };
   opened: Opened;
@@ -323,7 +419,7 @@ type Menu =
   | { is: "data" }
   | { is: "when"; from: { step: string; result: string }; to: string; at: Point };
 
-function Flow({ state: seenState, looks, runs, edits, telling, tries, views, stories, isOld, arranging, hasTerminal, history, proposals, proposing, toTab, settling, opened }: FlowProps) {
+function Flow({ state: seenState, looks, runs, edits, telling, tries, views, stories, isOld, arranging, hasTerminal, history, proposals, proposing, toTab, toStep, savingTries, settling, opened }: FlowProps) {
   const { then } = history;
   const changes = useChanges(useMemo(() => [edits, telling], [edits, telling]));
   const [said, say] = useToast();
@@ -360,6 +456,7 @@ function Flow({ state: seenState, looks, runs, edits, telling, tries, views, sto
     ? null
     : { words, isOff: runs.isSending, start: () => runs.start({ step: step!.name }) };
   const trying = useTries({ tries }, say);
+  savingTries.current = trying.flush;
   const viewing = useViews(views, say);
   // Here and not in its area, which can become another one.
   const terminal = useTerminal(hasTerminal);
@@ -401,6 +498,11 @@ function Flow({ state: seenState, looks, runs, edits, telling, tries, views, sto
   const showTab: Open = (name, tab) => {
     arranging.change((now) => (now.is_hidden ? { ...now, is_hidden: false } : now));
     open(name, tab);
+  };
+  toStep.current = (name, tab) => {
+    // Its question can stand where the tab is.
+    trying.answering.close();
+    showTab(name, tab);
   };
   const tell = async (change: Change) => say(await send(change));
   /** From a menu, which goes away when it is done. */

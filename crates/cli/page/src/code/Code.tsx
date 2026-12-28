@@ -47,6 +47,10 @@ export function useEdits(server: Server, what: "code" | "story") {
         const done = [...all.current].map(async ([step, edit]) => ((await edit.flush()) ? [] : [step]));
         return (await Promise.all(done)).flat();
       },
+      /** The steps whose file has something else now, so that the user has to decide. */
+      undecided(): [string, Edit][] {
+        return [...all.current].filter(([, { standing }]) => standing.is === "changed");
+      },
     }),
     [server],
   );

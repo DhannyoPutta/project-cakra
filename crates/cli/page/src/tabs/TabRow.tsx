@@ -2,7 +2,7 @@
 
 import "./tabs.css";
 import { useEffect, useLayoutEffect, useRef, useState, type Pressed } from "../react.ts";
-import { closeTab, fetchKnown, openKnown, type Known } from "../server.ts";
+import { fetchKnown, openKnown, type Known } from "../server.ts";
 import { Sign } from "../Sign.tsx";
 import { titleOf } from "../state.ts";
 import { theme } from "../theme.ts";
@@ -17,6 +17,7 @@ type Props = {
   /** The first or the second, if two projects show. */
   column: number;
   onChoose: (at: number) => void;
+  onClose: (tab: Tab) => void;
   /** Somebody does something here, so the next project opens here too. */
   onUse: () => void;
   /** Not said here, because this row goes away with its last project. */
@@ -27,7 +28,7 @@ type Props = {
 export const tabId = (at: number) => `tab-${at}`;
 export const bodyId = (at: number) => `project-${at}`;
 
-export function TabRow({ tabs, ends, at, column, onChoose, onUse, onSay, moving }: Props) {
+export function TabRow({ tabs, ends, at, column, onChoose, onClose, onUse, onSay, moving }: Props) {
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
     list.current?.querySelector(`[aria-selected="true"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -41,12 +42,6 @@ export function TabRow({ tabs, ends, at, column, onChoose, onUse, onSay, moving 
     const next = tabs[(place + by + tabs.length) % tabs.length]!;
     onChoose(next.at);
     document.getElementById(tabId(next.at))!.focus();
-  };
-  const close = (tab: Tab) => {
-    closeTab(tab.at).then(
-      () => onSay(tab.is === "running" ? `${titleOf(tab)} is still running. Press + to open it again.` : null),
-      (error: Error) => onSay(error.message),
-    );
   };
   return (
     <nav className="tabrow" aria-label="Open projects" style={{ gridColumn: column }} onFocusCapture={onUse} onPointerDownCapture={onUse}>
@@ -71,7 +66,7 @@ export function TabRow({ tabs, ends, at, column, onChoose, onUse, onSay, moving 
                 {ends.has(tab.at) && <span className="tab-folder code">{ends.get(tab.at)}</span>}
                 {mark && <small className={`tone-${mark.tone}`}>{mark.word}</small>}
               </button>
-              <Sign words={["Close", titleOf(tab), ends.get(tab.at)].filter(Boolean).join(" ")} shape={theme.signs.close} onClick={() => close(tab)} />
+              <Sign words={["Close", titleOf(tab), ends.get(tab.at)].filter(Boolean).join(" ")} shape={theme.signs.close} onClick={() => onClose(tab)} />
             </div>
           );
         })}

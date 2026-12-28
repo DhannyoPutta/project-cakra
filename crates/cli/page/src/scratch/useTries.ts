@@ -124,6 +124,12 @@ export function useTries({ tries }: Pick<State, "tries">, say: (said: string) =>
         setWanted({ id, answered: null, hasChanged: false });
         await go(id);
       }),
+    /** Saves all of them. Gives why that is not possible, or nothing. */
+    flush: async (): Promise<string | null> => {
+      const done = [...all.current].map(async ([id, typed]) => (!typed.isUnsaved || (await typed.flush()) ? [] : [id]));
+      const [id] = (await Promise.all(done)).flat();
+      return id === undefined ? null : `Try ${id} is not saved yet. The Scratchpad tab says why.`;
+    },
     /** Its text is another one now, so what was asked is not the question any more. */
     forgetWish: (id: number) => setWanted((wanted) => (wanted?.id === id ? null : wanted)),
     stop: (id: number) => act(() => post(`/tries/${id}/stop`, {})),
