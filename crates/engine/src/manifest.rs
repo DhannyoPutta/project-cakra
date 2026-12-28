@@ -698,7 +698,10 @@ impl Reader<'_> {
             }
             (_, gives) => self.gives(node, gives, run),
         };
+        let named = table.get("gives").and_then(Item::as_table_like);
+        let order = named.map(|named| named.iter().map(|(name, _)| name.to_owned()).collect());
         let command = Command {
+            order: order.unwrap_or_default(),
             run: match python {
                 Some(_) => Vec::new(),
                 None => self.texts(run, "run", node, r#"["python3", "clean.py"]"#),

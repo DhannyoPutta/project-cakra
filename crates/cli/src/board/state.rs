@@ -427,7 +427,13 @@ fn step(
         let results = all.get(name);
         results.is_some_and(|results| results.contains_key(result))
     };
-    let gives = project.outputs[name].iter().map(|(result, kind)| {
+    let order = match &node.kind {
+        Kind::Command(command) => &command.order[..],
+        _ => &[],
+    };
+    let mut gives: Vec<_> = project.outputs[name].iter().collect();
+    gives.sort_by_key(|(result, _)| order.iter().position(|name| name == *result));
+    let gives = gives.into_iter().map(|(result, kind)| {
         json!({
             "name": result,
             "type": word(kind),

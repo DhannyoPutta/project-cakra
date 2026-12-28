@@ -49,6 +49,24 @@ fn cafe() -> Demo {
     demo
 }
 
+#[test]
+fn results_come_in_the_order_of_the_project_file() {
+    let demo = cafe();
+    let board = Board::start(&demo, true);
+    let state = board.until("cards", |state| {
+        step(state, "busiest")["results"].is_array()
+    });
+    let results = step(&state, "busiest")["results"]
+        .as_array()
+        .expect("results")
+        .clone();
+    let names: Vec<_> = results
+        .iter()
+        .map(|result| result["name"].clone())
+        .collect();
+    assert_eq!(names, ["day", "page", "drawing"]);
+}
+
 /// Only SQL, so there is nothing to ask.
 fn only_sql(nodes: &str, files: &[(&str, &str)]) -> Demo {
     Demo::new(nodes, files)

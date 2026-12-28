@@ -20,6 +20,8 @@ pub struct Command {
     pub settings: BTreeMap<String, Setting>,
     /// What one run gives.
     pub gives: BTreeMap<String, Type>,
+    /// Their names in the order of the project file, for whoever shows them.
+    pub order: Vec<String>,
     /// The input that is a folder, if the step runs once for each file in it.
     pub for_each: Option<String>,
     /// How many files to work on at the same time then, if the user chose.
