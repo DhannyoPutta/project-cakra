@@ -36,6 +36,8 @@ export type Turns = {
 /** `looks` is how often the project was looked at, and `say` tells why one was refused. */
 export function useTurns(steps: Step[], looks: number, send: Send, say: (why: string) => void): Turns {
   const wanted = useRef(new Map<string, Wanted>());
+  /** The last ones that the project file took and the project does not say yet. */
+  const taken = useRef(new Map<string, Wanted>());
   const busy = useRef(new Map<string, Promise<void>>());
   const refusal = useRef({ why: "", at: -Infinity });
   const looked = useRef(looks);
@@ -50,21 +52,19 @@ export function useTurns(steps: Step[], looks: number, send: Send, say: (why: st
       const { step, name, value } = one;
       const why = await sender.current({ do: "turn", step, name, value });
       if (why !== null) refusal.current = { why, at: performance.now() };
-      if (wanted.current.get(key) !== one) continue;
       if (why === null) {
         one.is = "done";
         one.looks = looked.current;
-      } else {
-        forget(key, one);
-        say(why);
+        taken.current.set(key, one);
       }
+      if (why === null || wanted.current.get(key) !== one) continue;
+      const last = taken.current.get(key);
+      if (last) wanted.current.set(key, last);
+      else wanted.current.delete(key);
+      draw();
+      say(why);
     }
     busy.current.delete(key);
-  };
-  const forget = (key: string, one: Wanted) => {
-    if (wanted.current.get(key) !== one) return;
-    wanted.current.delete(key);
-    draw();
   };
 
   const turn = useRef<Turn>((step, name, value) => {
@@ -79,10 +79,14 @@ export function useTurns(steps: Step[], looks: number, send: Send, say: (why: st
     for (const { name: step, setup } of steps) {
       for (const knob of setup.knobs) {
         const key = keyOf(step, knob.name);
-        const one = wanted.current.get(key);
-        if (one?.is !== "done") continue;
+        const one = taken.current.get(key);
+        if (!one) continue;
         const isThere = isSame(knob, withValue(knob, one.value).value, knob.value);
-        if (isThere || looks >= one.looks + LOOKS) forget(key, one);
+        if (!isThere && looks < one.looks + LOOKS) continue;
+        taken.current.delete(key);
+        if (wanted.current.get(key) !== one) continue;
+        wanted.current.delete(key);
+        draw();
       }
     }
   }, [steps, looks]);

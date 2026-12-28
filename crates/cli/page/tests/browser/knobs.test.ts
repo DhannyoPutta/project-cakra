@@ -223,6 +223,46 @@ for (const { name, start } of browsers) {
     assert.equal(await browser.js(`${is(field("forecast", "days"))}.value`), "7");
   });
 
+  test(`${name}: a refused value goes back to the last one that was saved`, async () => {
+    await goTo("forecast");
+    const more = `${above("forecast")} [aria-label="More days"]`;
+    const days = () => browser.js(`${is(field("forecast", "days"))}.value`);
+    // From here on, the news about the project can be held back.
+    await browser.js(`(() => {
+      const { prototype } = ReadableStreamDefaultReader;
+      const read = prototype.read;
+      window.asked = 0;
+      prototype.read = async function () {
+        window.asked += 1;
+        const news = await read.call(this);
+        while (window.isHeld) await new Promise((then) => setTimeout(then, 20));
+        return news;
+      };
+      return 1;
+    })()`);
+    await click(browser, more);
+    await lines("forecast", (text) => text.includes("days = 8"));
+    // The news of that one was asked for before.
+    await until(browser, "window.asked > 0");
+    await browser.js("window.isHeld = true");
+    await click(browser, more);
+    await lines("forecast", (text) => text.includes("days = 9"));
+    await click(browser, field("forecast", "days"));
+    await type("soon");
+    await browser.key("Enter");
+    // The answer is a refusal, and the field gives up what was typed.
+    await until(browser, `${is(field("forecast", "days"))}.value !== "soon"`);
+    assert.equal(await days(), "9");
+    await browser.js("window.isHeld = false");
+    await nap(500);
+    assert.equal(await days(), "9");
+    const less = `${above("forecast")} [aria-label="Less days"]`;
+    await click(browser, less);
+    await click(browser, less);
+    await lines("forecast", (text) => !text.includes("days"));
+    assert.equal(await days(), "7");
+  });
+
   test(`${name}: nothing runs with the old value if the new one was refused`, async () => {
     await allow(served.address);
     // The page hears of the yes a moment later.
