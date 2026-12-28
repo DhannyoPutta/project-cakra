@@ -9,13 +9,13 @@ export type Awake = {
   find: (x: number, y: number) => number | null;
 };
 
-/** The nearest dot counts up to this far, in pixels. As large as the squares they are sorted into. */
-const NEAR = 14;
 /** Beside its edge, a small bar still counts. */
 const EDGE = 1;
 
 export function wake(plot: Plot): Awake {
   const hits = plot.hits();
+  // As large as what counts as near, so that only the squares around the pointer matter.
+  const squareOf = (x: number, y: number) => [Math.floor(x / plot.reach), Math.floor(y / plot.reach)] as const;
   const areas = hits.flatMap(({ area }, i) => (area ? [{ area, i }] : []));
   const squares = new Map<string, number[]>();
   hits.forEach(({ area, at }, i) => {
@@ -29,7 +29,7 @@ export function wake(plot: Plot): Awake {
     const inside = areas.find(({ area }) =>
       x >= area.x - EDGE && x <= area.x + area.wide + EDGE && y >= area.y - EDGE && y <= area.y + area.high + EDGE);
     if (inside) return inside.i;
-    let [best, far] = [null as number | null, NEAR ** 2];
+    let [best, far] = [null as number | null, plot.reach ** 2];
     const [column, row] = squareOf(x, y);
     for (const dx of [-1, 0, 1]) {
       for (const dy of [-1, 0, 1]) {
@@ -44,5 +44,3 @@ export function wake(plot: Plot): Awake {
   };
   return { hits, find };
 }
-
-const squareOf = (x: number, y: number): [number, number] => [Math.floor(x / NEAR), Math.floor(y / NEAR)];

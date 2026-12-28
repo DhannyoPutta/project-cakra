@@ -15,6 +15,8 @@ type Colour = [number, number, number];
 
 const { amountLow, amountMain, amountHigh, amountWrongLow, amountWrong, onLight, onDark } = theme.colours;
 
+const MIDDLE = Number.parseFloat(theme.shapes.amountMain) / 100;
+
 const read = (hex: string) => [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16)) as Colour;
 const mix = (one: Colour, other: Colour, share: number) => one.map((part, i) => Math.round(part + (other[i]! - part) * share)) as Colour;
 const write = (colour: Colour) => `#${colour.map((part) => part.toString(16).padStart(2, "0")).join("")}`;
@@ -22,12 +24,11 @@ const write = (colour: Colour) => `#${colour.map((part) => part.toString(16).pad
 /** From dark to light, `share` from 0 to 1. */
 export function amountOf(tone: "main" | "wrong", share: number): { fill: string; ink: string } {
   const at = Math.max(0, Math.min(1, share));
-  const middle = 0.6;
   const colour = tone === "wrong"
     ? mix(read(amountWrongLow), read(amountWrong), at)
-    : at < middle
-      ? mix(read(amountLow), read(amountMain), at / middle)
-      : mix(read(amountMain), read(amountHigh), (at - middle) / (1 - middle));
+    : at < MIDDLE
+      ? mix(read(amountLow), read(amountMain), at / MIDDLE)
+      : mix(read(amountMain), read(amountHigh), (at - MIDDLE) / (1 - MIDDLE));
   return { fill: write(colour), ink: contrast(colour, read(onLight)) > contrast(colour, read(onDark)) ? onLight : onDark };
 }
 

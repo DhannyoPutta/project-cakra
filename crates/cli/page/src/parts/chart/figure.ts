@@ -10,7 +10,10 @@ export type Val =
   | string
   /** So many out of so many, and of which whole that is, such as `row`. */
   | { count: number; all: number; of: string }
-  | { percent: number };
+  | { percent: number }
+  | { from: number; to: number }
+  /** In milliseconds since 1970. */
+  | { time: number; is_day: boolean };
 
 export type Said = { name: string; value: Val };
 
@@ -37,22 +40,75 @@ export type Cell = {
   said: Said[];
 };
 
+/** The middle half of many numbers, how far the others go, and those beyond that. */
+export type Spread = {
+  at: number;
+  low: number;
+  from: number;
+  middle: number;
+  to: number;
+  high: number;
+  far: number[];
+  said: Said[];
+};
+
+export type Length = { up: number; value: number; said: Said[] };
+
+/** What the weakest and the strongest colour stand for. */
+export type Ramp = { from: number; to: number; name: string };
+
 /** Where it is from left to right, and its value. */
-type Point = [number, number | null];
+export type Point = [number, number | null];
 
 export type Mark =
-  | { is: "line" | "bars" | "dots"; series: number; points: Point[] }
+  | {
+      is: "line";
+      series: number;
+      points: Point[];
+      /** How many rows each point is made of, if that does not say itself. */
+      rows?: number[];
+      /** What each point says, if it is more than its value. */
+      said?: Said[][];
+      is_dashed?: boolean;
+      /** Only helps to read the others, and does not answer the pointer. */
+      is_guide?: boolean;
+    }
+  | { is: "bars"; series: number; points: Point[]; rows?: number[] }
+  /** With what each one is, or nothing. */
+  | { is: "dots"; series: number; points: Point[]; names?: string[] }
   /** The lower and the upper edge. */
   | { is: "area"; series: number; points: [number, number | null, number | null][] }
   /** Bars without room between them, each for a range. */
   | { is: "bins"; series: number; bins: Bin[] }
+  | { is: "boxes"; series: number; boxes: Spread[] }
+  /** Lying bars, one in each row of an `up` with words, which goes down. */
+  | { is: "lengths"; series: number; lengths: Length[] }
   /** Each has a column of `across` and a row of `up`, which goes down here. */
-  | { is: "cells"; cells: Cell[] }
-  | { is: "rule"; is_upright: boolean; at: number; name: string };
+  | { is: "cells"; cells: Cell[]; ramp?: Ramp }
+  | { is: "rule"; is_upright: boolean; at: number; name: string; is_event?: boolean };
+
+export type MarkOf<Is extends Mark["is"]> = Extract<Mark, { is: Is }>;
 
 export type Series = { name: string; colour: Hue };
 
-export type Chart = { across: Axis; up: Axis; series: Series[]; marks: Mark[] };
+export type Chart = {
+  across: Axis;
+  up: Axis;
+  /** How bars at the same place stand to each other. */
+  bars?: "beside" | "stacked" | "shares";
+  /** Whether the pointer means all at its place, or only the nearest mark. */
+  answers?: "place" | "nearest";
+  series: Series[];
+  marks: Mark[];
+};
+
+/** One large number, and what it is held against. */
+export type Large = {
+  value: Val;
+  change: { by: Val; is_more: boolean | null; on: Val } | null;
+  line: { across: Axis; points: Point[] } | null;
+  goal: number | null;
+};
 
 export type Figure = {
   /** What is measured. */
@@ -61,4 +117,4 @@ export type Figure = {
   left_out: string[];
   /** The values that matter most. Without any, those at the last place. */
   now: Said[];
-} & (({ is: "chart" } & Chart) | { is: "nothing"; why: string });
+} & (({ is: "chart" } & Chart) | ({ is: "number" } & Large) | { is: "nothing"; why: string });

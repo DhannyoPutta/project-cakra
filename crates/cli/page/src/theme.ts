@@ -82,6 +82,10 @@ export const theme = {
     // Words on a light and on a dark one of these.
     onLight: "#0c1420",
     onDark: "#ffffff",
+    // Whether a number went up or down. Neither is good or bad.
+    change: "#5b9dec",
+    // What is still missing to a goal.
+    track: "#3a3a3a",
     // Behind the values beside the pointer.
     tip: "#262626",
     tag: "#262626",
@@ -150,6 +154,10 @@ export const theme = {
     // A line that marks one place in a chart, such as the middle.
     lineRule: "1.3px",
     dashRule: "4 3",
+    // How far the main one of the colours for amounts is on the way from the weakest to the strongest.
+    amountMain: "60%",
+    // From the box of a box plot to the last number near it.
+    lineWhisker: "1.5px",
     // The line of weights, and the mark of a step on it.
     lineScale: "2px",
     mark: "9px",

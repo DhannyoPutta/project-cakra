@@ -11,13 +11,105 @@ const times = <T,>(many: number, one: T): T[] => Array.from({ length: many }, ()
 export type Example = {
   title: string;
   show: string;
-  about: string;
-  now: string;
+  about?: string;
+  now?: string;
+  /** All of a card with one large number. */
+  says?: string;
   /** Where the pointer goes, as a part of how wide and how high the chart is, and what the box says. */
-  points: [across: number, down: number, says: string][];
+  points?: [across: number, down: number, says: string][];
 };
 
 export const EXAMPLES: Example[] = [
+  {
+    title: "Number with change",
+    show: `{ part = "number_with_change", from = "weeks", across = "week", of = "cups" }`,
+    says: "108 cups, 12 January 2026▲ 8% more than 5 January 2026",
+  },
+  {
+    title: "Number with a small line",
+    show: `{ part = "number_with_line", from = "sales", across = "day", of = "cups", take = "sum" }`,
+    says: "12 cups, 3 January 2026",
+    points: [[0.5, 0.5, "2 January 2026cups20"]],
+  },
+  {
+    title: "Progress",
+    show: `{ part = "progress", from = "sales", of = "cups", goal = 84 }`,
+    says: "50% of 84 cups",
+    points: [[0.2, 0.5, "cupsReached42 of 84Share of goal50%"]],
+  },
+  {
+    title: "Bars beside each other",
+    show: `{ part = "bars", from = "sales", across = "day", by = "drink", of = "cups" }`,
+    about: "cups by day and drink",
+    now: `3 JanuaryCoffee 9${HOSTILE} 3`,
+    points: [[0.05, 0.5, `1 January 2026Coffee6${HOSTILE}4`]],
+  },
+  {
+    title: "Shares",
+    show: `{ part = "bars", from = "sales", across = "day", by = "drink", of = "cups", groups = "shares" }`,
+    about: "cups by day and drink",
+    now: `3 JanuaryCoffee 9 of 12 (75%)${HOSTILE} 3 of 12 (25%)`,
+    points: [[0.05, 0.5, `1 January 2026Coffee6 of 10 (60%)${HOSTILE}4 of 10 (40%)`]],
+  },
+  {
+    title: "Stacked",
+    show: `{ part = "bars", from = "sales", across = "day", by = "drink", of = "cups", groups = "stacked" }`,
+    about: "cups by day and drink",
+    now: `3 JanuaryCoffee 9${HOSTILE} 3Together 12`,
+    points: [[0.05, 0.5, `1 January 2026Coffee6${HOSTILE}4Together10`]],
+  },
+  {
+    title: "Averages",
+    show: `{ part = "bars", from = "visits", by = "guests", of = "minutes", take = "average" }`,
+    about: "average minutes by guests",
+    now: "3average minutes 6.17Rows 3",
+    points: [[0.05, 0.5, "1average minutes0.75Rows4"]],
+  },
+  {
+    title: "Ranking",
+    show: `{ part = "ranking", from = "sales", by = "drink", of = "cups" }`,
+    about: "cups by drink",
+    now: "Coffeecups 27 of 42 (64.3%)",
+    points: [[0.5, 0.75, `${HOSTILE}cups15 of 42Share of all35.7%`]],
+  },
+  {
+    title: "Line with an event",
+    show: `{ part = "line", from = "sales", across = "day", of = "cups", take = "sum", with = "events", event = "what" }`,
+    about: "cups",
+    now: "3 Januarycups 12",
+    points: [
+      [0.05, 0.5, "1 January 2026cups10"],
+      [0.45, 0.5, `2 January 2026cups20Event${HOSTILE}`],
+    ],
+  },
+  {
+    title: "Box plot",
+    show: `{ part = "box_plot", from = "visits", of = "minutes", by = "guests" }`,
+    about: "minutes by guests, the box holds the middle half",
+    now: "3Median 5.5Middle half 5.25 to 6.75",
+    points: [[0.05, 0.5, "1Median0.75Middle half0.375 to 1.13Rows4"]],
+  },
+  {
+    title: "Points with a trend",
+    show: `{ part = "points", from = "visits", across = "minutes", of = "guests", trend = true }`,
+    about: "guests by minutes, 10 points",
+    now: "guests for each 1 more minutes 0.321",
+    points: [[0.86, 0.32, "minutes 8guests3"]],
+  },
+  {
+    title: "Heatmap",
+    show: `{ part = "heatmap", from = "sales", across = "day", by = "drink", of = "cups" }`,
+    about: "cups by drink and day",
+    now: "Most Coffee, 2026-01-02cups 12",
+    points: [[0.97, 0.5, `${HOSTILE}, 2026-01-03cups3`]],
+  },
+  {
+    title: "ROC curve",
+    show: `{ part = "roc_curve", from = "scores", truth = "came", score = "score" }`,
+    about: "came, found against false alarms, in percent",
+    now: "Area under the curvescore 0.75",
+    points: [[0.02, 0.5, "score 0.75Score from0.9Found1 of 2Share of came50%False alarms0 of 2Share of the others0%"]],
+  },
   {
     title: "Histogram",
     show: `{ part = "histogram", from = "visits", of = "minutes", bins = 4 }`,
@@ -57,7 +149,27 @@ data = "visits.csv"
 
 [nodes.guesses]
 data = "guesses.csv"
+
+[nodes.weeks]
+data = "weeks.csv"
+
+[nodes.sales]
+data = "sales.csv"
+
+[nodes.events]
+data = "events.csv"
+
+[nodes.scores]
+data = "scores.csv"
 `,
+  "weeks.csv": table("week,cups", [["2026-01-05", 100], ["2026-01-12", 108]]),
+  // Each day has a coffee and something else: 10, 20 and 12 cups.
+  "sales.csv": table("day,drink,cups", [
+    ["2026-01-01", "Coffee", 6], ["2026-01-01", HOSTILE, 4], ["2026-01-02", "Coffee", 12], ["2026-01-02", HOSTILE, 8],
+    ["2026-01-03", "Coffee", 9], ["2026-01-03", HOSTILE, 3],
+  ]),
+  "events.csv": table("day,what", [["2026-01-02", HOSTILE]]),
+  "scores.csv": table("came,score", [["yes", 0.9], ["no", 0.8], ["yes", 0.7], ["no", 0.1]]),
   "visits.csv": table("minutes,guests", [
     [0, 1], [0.5, 1], [1, 1], [1.5, 1], [2.5, 2], [3.5, 2], [4, 2], [5, 3], [5.5, 3], [8, 3],
   ]),

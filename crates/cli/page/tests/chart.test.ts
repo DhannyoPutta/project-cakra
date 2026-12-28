@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { amountOf } from "../src/parts/chart/colours.ts";
-import type { Cell, Chart, Figure } from "../src/parts/chart/figure.ts";
+import type { Axis, Cell, Chart, Figure, Mark, Spread } from "../src/parts/chart/figure.ts";
 import { plotOf, type Plot } from "../src/parts/chart/plot.ts";
 import { wake } from "../src/parts/chart/pointer.ts";
+import { goalOf, trailOf } from "../src/parts/chart/trail.ts";
 import { numberWords, percentWords, rowsOf, ticksIn, ticksOf, timeWords, valueWords } from "../src/parts/chart/words.ts";
 import { figureOf, type Drawn, type Layered } from "../src/views/layers.ts";
 import type { Way } from "../src/views/views.ts";
@@ -120,7 +121,7 @@ test("a band is one area with both edges", () => {
 test("what cannot be drawn is said", () => {
   const say = (...all: Layered[]) => {
     const figure = figureOf(all, "n");
-    return figure.is === "nothing" ? figure.why : String(plotOf(figure, 300, 150));
+    return figure.is === "nothing" ? figure.why : String(plotOf(chartOf(figure), 300, 150));
   };
   assert.match(say(layer("line", [])), /nothing to draw/);
   assert.match(say(layer("line", [[0, [null]]])), /nothing to draw/);
@@ -284,4 +285,139 @@ test("words can be read on every colour of an amount", () => {
       assert((one + 0.05) / (other + 0.05) >= 4.3, `${tone} ${share}: ${fill} ${ink}`);
     }
   }
+});
+
+const NUMBERS: Axis = { is: "number", name: null, from: null, to: null, is_whole: false };
+const DAYS: Axis = { is: "words", name: null, words: ["Mon", "Tue"] };
+const COLOURS = ["blue", "orange", "teal"] as const;
+const made = (marks: Mark[], rest: Partial<Chart> = {}): Chart => ({
+  across: DAYS, up: NUMBERS, series: ["Coffee", "Tea", "Cake"].map((name, i) => ({ name, colour: COLOURS[i]! })), marks, ...rest,
+});
+const barsOf = (...all: [number, number][]): Mark[] =>
+  all.map(([mon, tue], series) => ({ is: "bars", series, points: [[0, mon], [1, tue]] }));
+/** The upper and the lower edge of each bar. */
+const edges = (plot: Plot, at: number) => [...pathOf(plot, at).matchAll(/M[\d.]+,([\d.]+)h[^a]+a([\d.]+)[^v]*v([\d.]+)/g)]
+  .map(([, y, round, high]) => [Number(y), Number(y) + Number(high) + 2 * Number(round)] as [number, number]);
+
+test("shares fill the whole height, and are worked out again without the one that is left out", () => {
+  const chart = made(barsOf([6, 0], [3, 0], [1, 0]), { bars: "shares" });
+  const found = drawn(chart);
+  assert.deepEqual(beside(found), ["0%", "50%", "100%"]);
+  assert.equal(told(found)[0], "Mon, Coffee 6 of 10 (60%), Tea 3 of 10 (30%), Cake 1 of 10 (10%)");
+  assert(Math.abs(edges(found, 2)[0]![0] - found.top) < 0.2 && Math.abs(edges(found, 0)[0]![1] - found.bottom) < 1.2);
+  // A day without anything has no shares.
+  assert.equal(told(found)[1], "Tue, Coffee 0 of 0 (none), Tea 0 of 0 (none), Cake 0 of 0 (none)");
+  assert.doesNotMatch(pathOf(found), /NaN|Infinity/);
+  const rest = drawn(chart, new Set([0]));
+  assert.equal(told(rest)[0], "Mon, Tea 3 of 4 (75%), Cake 1 of 4 (25%)");
+  assert(Math.abs(edges(rest, 1)[0]![0] - rest.top) < 0.2);
+});
+
+test("on each other, bars above and below nothing go their own way", () => {
+  const found = drawn(made(barsOf([10, 5], [-4, 5], [20, 5]), { bars: "stacked" }));
+  assert.equal(told(found)[0], "Mon, Coffee 10, Tea -4, Cake 20, Together 26");
+  const [coffee, tea, cake] = [0, 1, 2].map((i) => edges(found, i)[0]!) as [[number, number], [number, number], [number, number]];
+  assert(cake[1] <= coffee[0], "the third one stands on the first one");
+  assert(tea[0] >= coffee[1], "the second one hangs below");
+});
+
+test("an average says how many rows are in it", () => {
+  const one: Mark = { is: "bars", series: 0, points: [[0, 4.2], [1, 3]], rows: [23, 1] };
+  assert.equal(told(drawn(made([one])))[0], "Mon, Coffee 4.2, Rows 23");
+  const both = drawn(made([one, { ...one, series: 1 }]));
+  assert.equal(told(both)[1], "Tue, Coffee 3 (1 row), Tea 3 (1 row)");
+});
+
+const spread = (at: number, middle: number, far: number[] = []): Spread => ({
+  at, low: middle - 3, from: middle - 1, middle, to: middle + 1, high: middle + 3, far, said: [{ name: "Median", value: middle }, { name: "Middle half", value: { from: middle - 1, to: middle + 1 } }],
+});
+
+test("a box has room for what is far away", () => {
+  const found = drawn(made([{ is: "boxes", series: 0, boxes: [spread(0, 5, [40]), spread(1, 6)] }]));
+  assert.deepEqual(found.shapes.map(({ is }) => is), ["whiskers", "boxes", "middles", "far"]);
+  assert(Number(beside(found).at(-1)) >= 40);
+  assert.equal(beside(found)[0], "0");
+  assert.equal(told(found)[1], "Tue, Median 6, Middle half 5 to 7");
+  assert.deepEqual(found.newest().map(({ value }) => valueWords(value)), ["Tue", "6", "5 to 7"]);
+  // The box can be thin, so its whole column counts.
+  assert.equal(wake(found).find(found.right - 5, found.bottom - 1), 1);
+});
+
+const lying = (words: string[], values: number[]): Chart =>
+  made([{ is: "lengths", series: 0, lengths: values.map((value, up) => ({ up, value, said: [{ name: "cups", value }] })) }], {
+    across: NUMBERS, up: { is: "words", name: null, words },
+  });
+
+test("lying bars stay beside their names, whatever these and the numbers are", () => {
+  for (const values of [[5, 2, 1], [3, -2, -8], [0, 0, 0], [1e300, 1, 0]]) {
+    const found = drawn(lying(["Cappuccino with a lot of milk and sugar", "b", ""], values));
+    assert.doesNotMatch(pathOf(found), /NaN|Infinity/, String(values));
+    assert(found.labels.every(({ x, words }) => x >= 0 && x + words.length * 6.6 <= 310), JSON.stringify(found.labels));
+    assert.equal(found.hits().length, 3);
+  }
+  const found = drawn(lying(["a", "b"], [4, 2]));
+  assert.equal(wake(found).find(5, found.height - 5), 1);
+  assert(drawn(lying(Array.from({ length: 50 }, (_, i) => `w${i}`), Array.from({ length: 50 }, (_, i) => i))).height < 1100);
+});
+
+test("names of events do not cover each other, and the pointer says all of them", () => {
+  const event = (at: number, name: string): Mark => ({ is: "rule", is_upright: true, at, name, is_event: true });
+  const line: Mark = { is: "line", series: 0, points: Array.from({ length: 30 }, (_, day) => [day * DAY, day]) };
+  const names = ["new menu", "rain", "a very long name of something that happened", "holiday"];
+  const found = drawn(made([line, ...names.map((name, i) => event((10 + i) * DAY, name))], { across: { is: "time", name: null, is_day: true } }));
+  const shown = found.labels.filter(({ y }) => y === 20);
+  assert(shown.length >= 1 && shown.length < 4);
+  assert.equal(found.shapes.filter(({ is }) => is === "event").length, 4);
+  assert.equal(told(found)[12], `13 January 1970, Coffee 12, Event ${names[2]}`);
+});
+
+test("points of a curve can be reached from farther away, and a guide says nothing", () => {
+  const curve: Mark = { is: "line", series: 0, points: [[0, 0], [10, 80], [100, 100]], said: [[], [{ name: "Found", value: 8 }], []] };
+  const guess: Mark = { is: "line", series: 1, points: [[0, 0], [100, 100]], is_dashed: true, is_guide: true };
+  const found = drawn(made([curve, guess], { across: { ...NUMBERS, from: 0, to: 100 }, answers: "nearest" }));
+  assert.deepEqual(found.shapes.map(({ is }) => is), ["line", "dashes"]);
+  assert.equal(found.hits().length, 3);
+  const { hits, find } = wake(found);
+  assert.equal(find(hits[1]!.at.x + 25, hits[1]!.at.y + 10), 1);
+  assert.equal(told(found)[1], "Coffee, Found 8");
+  assert.equal(find(150, 70), null);
+});
+
+test("very many points are a cloud, and waking them takes less than a frame", () => {
+  const cloud = made([{ is: "dots", series: 0, points: Array.from({ length: 20_000 }, (_, i) => [i % 173, (i * 7919) % 997]) }], { across: { ...NUMBERS, name: "t" } });
+  const found = drawn(cloud);
+  assert.deepEqual(found.shapes.map(({ is }) => is), ["cloud"]);
+  const times = Array.from({ length: 9 }, () => {
+    const from = performance.now();
+    wake(found);
+    return performance.now() - from;
+  });
+  const middle = times.toSorted((a, b) => a - b)[4]!;
+  // The target is 16 ms. A busy computer gets three times that here, and the browser test measures it.
+  assert(middle < 48, `${middle} ms`);
+});
+
+test("below a large number, a goal can be passed and a line needs two points", () => {
+  const over = goalOf(120, 100, "cups", 200);
+  assert.equal(told(over)[0], "cups, Reached 120 of 100, Share of goal 120%");
+  assert(over.shapes.every((shape) => "path" in shape && !/NaN|Infinity|-/.test(shape.path.split("h")[0]!)));
+  assert.equal(goalOf(-5, 100, "cups", 200).shapes.length, 1);
+  const axis: Axis = { is: "time", name: null, is_day: true };
+  assert.equal(trailOf({ across: axis, points: [[0, 5], [DAY, null]] }, "cups", 200), null);
+  const small = trailOf({ across: axis, points: [[0, 5], [DAY, null], [2 * DAY, 7]] }, "cups", 200)!;
+  assert.deepEqual(told(small), ["1 January 1970, cups 5", "3 January 1970, cups 7"]);
+});
+
+test("thousands of cells are a few shapes", () => {
+  const words = (many: number) => Array.from({ length: many }, (_, i) => `${i}`);
+  const cells = words(40).flatMap((_, up) => words(60).map((_, across): Cell => ({
+    across, up, tone: "main", strength: (up * across) / 2301, words: [1], name: `${up}, ${across}`, said: [],
+  })));
+  const found = drawn(made([{ is: "cells", cells, ramp: { from: 0, to: 9, name: "cups" } }], {
+    across: { is: "words", name: null, words: words(60) }, up: { is: "words", name: null, words: words(40) }, series: [],
+  }));
+  assert(found.shapes.length <= 61, String(found.shapes.length));
+  assert.equal(found.hits().length, 2400);
+  const xs = found.labels.filter(({ anchor }) => anchor === "middle").map(({ x }) => x);
+  assert(xs.length > 5 && xs.every((x, i) => i === 0 || x - xs[i - 1]! > 14));
 });

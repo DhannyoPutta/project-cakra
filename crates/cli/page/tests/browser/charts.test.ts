@@ -25,22 +25,27 @@ for (const { name, start } of browsers) {
     served.close();
   });
 
-  EXAMPLES.forEach(({ title, about, now, points }, i) => {
+  EXAMPLES.forEach(({ title, about, now, says, points = [] }, i) => {
     test(`${name}: ${title} says what is under the pointer`, async () => {
       const card = `.views .view-card:nth-child(${i + 1})`;
       const chart = `${card} .part-answers`;
+      if (says !== undefined) {
+        await until(browser, `document.querySelector("${card} .part-large")`, `${title}: ${await text(browser, card)}`);
+        assert.equal(await browser.js(`document.querySelector("${card} .part-figure").textContent`), says);
+        if (points.length === 0) return;
+      }
       await until(browser, `document.querySelector("${chart}")`, `${title}: ${await text(browser, card)}`);
-      assert.equal(await text(browser, `${card} .part-about`), about);
-      assert.equal(await text(browser, `${card} .part-now`), now);
+      if (about !== undefined) assert.equal(await text(browser, `${card} .part-about`), about);
+      if (now !== undefined) assert.equal(await text(browser, `${card} .part-now`), now);
       await browser.js(`(document.querySelector("${chart}").scrollIntoView({ block: "center" }), 1)`);
       await nap(150);
       const box = await browser.js<{ x: number; y: number; width: number; height: number }>(
         `(({ x, y, width, height }) => ({ x, y, width, height }))(document.querySelector("${chart}").getBoundingClientRect())`,
       );
-      for (const [across, down, says] of points) {
+      for (const [across, down, told] of points) {
         await browser.mouse("move", box.x + box.width * across, box.y + box.height * down);
         const tip = `document.querySelector("${card} .part-tip")?.textContent`;
-        await until(browser, `${tip} === ${JSON.stringify(says)}`, `${says} in ${await browser.js(tip)}`);
+        await until(browser, `${tip} === ${JSON.stringify(told)}`, `${told} in ${await browser.js(tip)}`);
       }
       // Without a pointer, it is only a picture again.
       await browser.mouse("move", 5, 5);

@@ -92,11 +92,62 @@
   fill-opacity: 0.28;
 }
 
-.part-rule {
+.part-answers .part-behind,
+.part-answers .part-front {
+  position: absolute;
+  inset: 0;
+}
+
+.part-answers canvas {
+  position: relative;
+  display: block;
+}
+
+.part-dashes {
+  fill: none;
+  stroke-dasharray: var(--shapes-dashRule);
+  stroke-width: var(--shapes-lineRule);
+}
+
+.part-ground {
+  fill: var(--colours-card);
+}
+
+.part-boxes {
+  fill-opacity: 0.4;
+}
+
+.part-whiskers {
+  fill: none;
+  stroke-width: var(--shapes-lineWhisker);
+}
+
+.part-middles {
+  fill: none;
+  stroke-width: var(--shapes-lineChosen);
+}
+
+/* Lighter than its box, whatever colour that has. */
+.part-answers .part-middles {
+  stroke: var(--colours-amountHigh);
+}
+
+.part-far {
+  fill: none;
+  stroke-linecap: round;
+  stroke-width: var(--shapes-point);
+}
+
+.part-rule,
+.part-event {
   fill: none;
   stroke: var(--colours-text);
   stroke-dasharray: var(--shapes-dashRule);
   stroke-width: var(--shapes-lineRule);
+}
+
+.part-event {
+  stroke: var(--colours-note);
 }
 
 .part-cell,
@@ -227,4 +278,35 @@
   width: 7px;
   height: 7px;
   border-radius: var(--shapes-roundMark);
+}
+
+.part-amounts {
+  display: flex;
+  gap: var(--gaps-s);
+  align-items: center;
+  min-height: var(--heights-low);
+  font-variant-numeric: tabular-nums;
+}
+
+.part-amounts i {
+  width: 96px;
+  height: 9px;
+  border-radius: var(--shapes-lineChosen);
+  --ramp: linear-gradient(90deg, var(--colours-amountLow), var(--colours-amountMain) var(--shapes-amountMain), var(--colours-amountHigh));
+  background: var(--ramp);
+}
+
+.part-large b {
+  color: var(--colours-text);
+  font-size: var(--fonts-look);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--fonts-strong);
+}
+
+.part-change {
+  color: var(--colours-change);
+}
+
+.part-small {
+  max-width: 280px;
 }

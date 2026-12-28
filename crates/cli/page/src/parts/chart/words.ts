@@ -62,8 +62,13 @@ export function valueWords(value: Val): string {
   if (typeof value === "string") return value;
   if (typeof value === "number") return numberWords(value);
   if ("percent" in value) return percentWords(value.percent);
+  if ("from" in value) return `${numberWords(value.from)} to ${numberWords(value.to)}`;
+  if ("time" in value) return timeWords(value.time, value.is_day);
   return `${numberWords(value.count)} of ${numberWords(value.all)} (${sharesOf(value)})`;
 }
+
+/** `1 row` and `1,200 rows` */
+export const countWords = (count: number, one: string) => `${numberWords(count)} ${one}${count === 1 ? "" : "s"}`;
 
 /** The rows of the box beside the pointer. A percentage always comes with its count. */
 export const rowsOf = ({ name, value }: Said): { name: string; words: string }[] =>
