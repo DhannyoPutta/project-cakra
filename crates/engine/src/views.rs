@@ -22,6 +22,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read};
+use std::iter;
 use std::ops::Range;
 use std::path::Path;
 
@@ -30,6 +31,7 @@ use toml_edit::{Document, Item, TableLike, Value};
 
 use crate::approval::visible;
 use crate::command::Type;
+use crate::parts::{self, Given, Show, Takes};
 use crate::problem::{Problem, line_at};
 use crate::similar::{did_you_mean, similar};
 use crate::store::{if_exists, refuse_link};
@@ -52,9 +54,11 @@ const MOST_ROWS: usize = 100;
 
 const TITLE: &str = "title";
 const CARD: &str = "card";
+/// Which one a `show` is. Everything else in it is a setting.
+const PART: &str = "part";
 /// What a card can have, in the order in which it shows them.
 const KEYS: &[&str] = &[
-    TITLE, "value", "note", "across", "draw", "picture", "table", "rows", "text",
+    TITLE, "value", "note", "across", "draw", "show", "picture", "table", "rows", "text",
 ];
 const LAYER_KEYS: &[&str] = &["line", "bars", "points", "band", "from", "name", "colour"];
 const ELSEWHERE: &str = "this folder is a link to elsewhere";
@@ -102,6 +106,8 @@ pub struct Shows {
     /// The column that goes from left to right.
     pub across: Option<String>,
     pub draw: Vec<Layer>,
+    /// A ready-made part, instead of a chart made of layers.
+    pub show: Option<Show>,
     pub picture: Option<String>,
     pub table: Option<String>,
     pub rows: Option<usize>,
@@ -313,6 +319,20 @@ impl View {
     }
 }
 
+/// Something plain, as a setting has it. Nothing for a list, a table or a date.
+fn given(item: &Item) -> Option<Given> {
+    let value = item.as_value()?;
+    let number = || {
+        value
+            .as_integer()
+            .map(|one| one as f64)
+            .or_else(|| value.as_float())
+    };
+    let text = value.as_str().map(|text| Given::Text(text.to_owned()));
+    text.or_else(|| value.as_bool().map(Given::Yes))
+        .or_else(|| number().map(Given::Number))
+}
+
 struct Reader<'a> {
     text: &'a str,
     results: Option<&'a Results>,
@@ -394,12 +414,69 @@ impl Reader<'_> {
                 return Err(self.wrong(item.span(), message));
             }
         }
+        if let Some(item) = table.get("show") {
+            card.show = Some(self.show(item)?);
+            if !card.draw.is_empty() {
+                let message =
+                    "a card has either `draw` or `show`. Put one of them on a card of its own";
+                return Err(self.wrong(item.span(), message));
+            }
+        }
         if card.is_empty() {
-            let message =
-                "this card is empty. Give it a `value`, `draw`, `picture`, `table` or `text`";
+            let message = "this card is empty. Give it a `value`, `draw`, `show`, `picture`, `table` or `text`";
             return Err(self.wrong(span, message));
         }
         Ok(())
+    }
+
+    /// A ready-made part. The list in `parts` says what each one takes.
+    fn show(&self, item: &Item) -> Result<Show, Mistake> {
+        let wrong = |span: Span, message: String| self.wrong(span, message);
+        let odd = || {
+            let like = parts::ALL[0].example;
+            wrong(
+                item.span(),
+                format!("`show` must name a part, like `{like}`"),
+            )
+        };
+        let table = item.as_table_like().ok_or_else(odd)?;
+        let name = self.text(table, PART)?.ok_or_else(odd)?;
+        let part = parts::find(&name).ok_or_else(|| {
+            let meant = similar(&name, parts::ALL.iter().map(|part| part.name));
+            let help = meant.map_or_else(
+                || "`cakrawala parts` lists all of them".to_owned(),
+                did_you_mean,
+            );
+            let at = table.get(PART).and_then(Item::span);
+            wrong(at, format!("there is no part `{}`. {help}", visible(&name)))
+        })?;
+        let known = part.settings.iter().map(|one| one.name);
+        let known: Vec<&str> = iter::once(PART).chain(known).collect();
+        self.only(table, &known, &format!("`{name}`"))?;
+        let mut settings = BTreeMap::new();
+        for setting in part.settings {
+            let Some(item) = table.get(setting.name) else {
+                if setting.is_needed {
+                    return Err(wrong(item.span(), parts::missing_one(part, setting)));
+                }
+                continue;
+            };
+            let refuse = |why: String| wrong(item.span(), format!("`{}` {why}", setting.name));
+            let given = given(item);
+            setting.takes.refuse(given.as_ref()).map_err(refuse)?;
+            let Some(given) = given else { continue };
+            if setting.takes == Takes::Table {
+                self.result(table, setting.name, |kind| {
+                    kind.is_table().then_some(()).ok_or("a table")
+                })?;
+            }
+            settings.insert(setting.name.to_owned(), given);
+        }
+        Ok(Show {
+            part: name,
+            settings,
+            line: item.span().map_or(1, |span| line_at(self.text, span.start)),
+        })
     }
 
     fn draw(&self, item: &Item) -> Result<Vec<Layer>, Mistake> {
@@ -501,7 +578,7 @@ impl Reader<'_> {
 impl Shows {
     fn is_empty(&self) -> bool {
         let names = [&self.value, &self.picture, &self.table, &self.text];
-        self.draw.is_empty() && names.iter().all(|name| name.is_none())
+        self.draw.is_empty() && self.show.is_none() && names.iter().all(|name| name.is_none())
     }
 }
 

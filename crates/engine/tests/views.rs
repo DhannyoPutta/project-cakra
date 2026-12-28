@@ -104,11 +104,11 @@ fn a_view_is_read_with_the_place_of_each_card() {
                     { "way": "band", "columns": ["low", "high"], "from": "forecast.cups",
                       "name": null, "colour": "orange", "line": 11 },
                 ],
-                "picture": null, "table": null, "rows": null, "text": null,
+                "show": null, "picture": null, "table": null, "rows": null, "text": null,
             },
             {
                 "line": 15, "mistake": null, "title": null, "value": null, "note": null,
-                "across": null, "draw": [], "picture": null, "table": "shopping", "rows": 5,
+                "across": null, "draw": [], "show": null, "picture": null, "table": "shopping", "rows": 5,
                 "text": null,
             },
         ])
@@ -138,14 +138,14 @@ fn a_mistake_says_its_line_and_leaves_the_other_cards_alone() {
             "size = 3",
             4,
             "a card has no `size`. It can have `title`, `value`, `note`, `across`, `draw`, \
-             `picture`, `table`, `rows` and `text`.",
+             `show`, `picture`, `table`, `rows` and `text`.",
         ),
         ("title = 3", 4, "`title` must be text in quotes"),
         ("text = \" \"", 4, "`text` is empty"),
         (
             "title = \"a\"",
             3,
-            "this card is empty. Give it a `value`, `draw`, `picture`, `table` or `text`",
+            "this card is empty. Give it a `value`, `draw`, `show`, `picture`, `table` or `text`",
         ),
         (
             "\nvalue = \"forcast.busiest\"",
@@ -203,6 +203,139 @@ fn a_mistake_says_its_line_and_leaves_the_other_cards_alone() {
     }
     let (_, message) = mistake("picture = \"daily\"");
     assert!(message.ends_with("and this needs a picture"), "{message}");
+}
+
+const PART: &str = "[[card]]
+title = \"How long people stay\"
+# More bars than usual
+show = { part = \"histogram\", from = \"daily\", of = \"minutes\", bins = 40 } # by day
+";
+
+#[test]
+fn a_ready_made_part_is_read_with_its_settings() {
+    let view = one(PART);
+    assert_eq!(view.cards[0].mistake, None);
+    assert_eq!(
+        serde_json::to_value(&view.cards[0].shows.show).expect("json"),
+        json!({
+            "part": "histogram", "line": 4,
+            "settings": { "from": "daily", "of": "minutes", "bins": 40.0 },
+        })
+    );
+    // The same with a table of its own.
+    let text = "[[card]]\n[card.show]\npart = \"histogram\"\nfrom = \"daily\"\nof = \"minutes\"\n";
+    let view = one(text);
+    assert_eq!(view.cards[0].mistake, None);
+    assert!(view.cards[0].shows.show.is_some());
+}
+
+#[test]
+fn a_mistake_in_a_ready_made_part_says_its_line() {
+    let mistake = |card: &str| {
+        let view = one(&format!("title = \"A\"\n\n[[card]]\n{card}\n"));
+        let mistake = view.cards[0].mistake.clone().expect(card);
+        (mistake.line, mistake.message)
+    };
+    let like = "show = { part = \"histogram\", from = \"visits\", of = \"minutes\" }";
+    for (card, message) in [
+        (
+            "show = \"histogram\"",
+            format!("`show` must name a part, like `{like}`"),
+        ),
+        (
+            "show = { from = \"daily\" }",
+            format!("`show` must name a part, like `{like}`"),
+        ),
+        (
+            "show = { part = \"histogramm\" }",
+            "there is no part `histogramm`. Did you mean `histogram`?".to_owned(),
+        ),
+        (
+            "show = { part = \"cake\" }",
+            "there is no part `cake`. `cakrawala parts` lists all of them".to_owned(),
+        ),
+        (
+            "show = { part = \"histogram\", from = \"daily\" }",
+            "`histogram` needs `of`, the column with the numbers".to_owned(),
+        ),
+        (
+            "show = { part = \"histogram\", from = \"daily\", of = \"a\", bin = 3 }",
+            "`histogram` has no `bin`. It can have `part`, `from`, `of` and `bins`.".to_owned(),
+        ),
+        (
+            "show = { part = \"histogram\", from = \"daily\", of = \"a\", bins = 0 }",
+            "`bins` must be a whole number from 1 to 200".to_owned(),
+        ),
+        (
+            "show = { part = \"histogram\", from = \"daily\", of = [\"a\"] }",
+            "`of` must be the name of a column, in quotes".to_owned(),
+        ),
+        (
+            "show = { part = \"confusion_matrix\", from = \"daily\", truth = \"a\", predicted = \"b\", \
+             share = \"rows\" }",
+            "`share` must be `\"row\"`, `\"column\"` or `\"all\"`".to_owned(),
+        ),
+        (
+            "show = { part = \"histogram\", from = \"dayly\", of = \"a\" }",
+            "there is no step `dayly`. Did you mean `daily`?".to_owned(),
+        ),
+    ] {
+        assert_eq!(mistake(card), (Some(4), message), "{card}");
+    }
+    let (_, message) =
+        mistake("show = { part = \"histogram\", from = \"draw.picture\", of = \"a\" }");
+    assert!(message.ends_with("and this needs a table"), "{message}");
+    let both = "across = \"a\"\ndraw = [{ line = \"a\", from = \"daily\" }]\n";
+    let (line, message) = mistake(&format!("{both}{like}").replace("visits", "daily"));
+    assert_eq!(line, Some(6));
+    assert!(
+        message.starts_with("a card has either `draw` or `show`"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_changed_part_keeps_the_comments_beside_it() {
+    let project = project(&[("week.toml", PART)]);
+    let mut card = serde_json::to_value(&all(&project)[0].cards[0].shows).expect("json");
+    let set = |card: &Value| {
+        let what = json!({ "do": "set_card", "view": "week", "at": 0, "shows": card });
+        change(&project, what).expect("changed");
+        week(&project)
+    };
+    assert_eq!(set(&card), PART);
+    card["show"]["settings"]["bins"] = json!(12);
+    let fewer = PART.replace("40", "12");
+    assert_eq!(set(&card), fewer);
+    let settings = card["show"]["settings"].as_object_mut().expect("settings");
+    settings.remove("bins");
+    let without = PART.replace(", bins = 40", "");
+    assert_eq!(set(&card), without);
+    card["show"]["settings"]["bins"] = json!(40);
+    assert_eq!(set(&card), PART);
+    card["show"] = json!({
+        "part": "confusion_matrix",
+        "settings": { "predicted": "guess", "from": "daily", "truth": "drink" },
+    });
+    let other = "{ part = \"confusion_matrix\", from = \"daily\", truth = \"drink\", predicted = \"guess\" }";
+    let new = set(&card);
+    assert!(new.contains(&format!("show = {other} # by day")), "{new}");
+    // What the file would not take is not written.
+    card["show"]["settings"]["truth"] = json!(3);
+    let what = json!({ "do": "set_card", "view": "week", "at": 0, "shows": card });
+    let why = change(&project, what).expect_err("no column");
+    assert!(
+        why.contains("`truth` must be the name of a column"),
+        "{why}"
+    );
+    assert_eq!(week(&project), new);
+}
+
+#[test]
+fn a_part_goes_along_when_its_step_gets_another_name() {
+    let project = project(&[("week.toml", PART)]);
+    views::rename(project.path(), "daily", "days").expect("renamed");
+    assert_eq!(week(&project), PART.replace("\"daily\"", "\"days\""));
 }
 
 #[test]

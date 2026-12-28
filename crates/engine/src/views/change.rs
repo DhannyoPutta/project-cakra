@@ -6,14 +6,15 @@ use std::io::{ErrorKind, Write};
 use std::path::Path;
 
 use serde::Deserialize;
-use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value};
+use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
 use super::{
-    CARD, ENDING, FOLDER, KEYS, Layer, MOST_VIEWS, Results, Shows, TITLE, View, Way, all, names,
-    read,
+    CARD, ENDING, FOLDER, KEYS, Layer, MOST_VIEWS, PART, Results, Shows, TITLE, View, Way, all,
+    names, read,
 };
 use crate::edit::draft;
 use crate::files::is_device;
+use crate::parts::{self, Given, Show, Takes};
 use crate::proposal::side::with_ends_of;
 use crate::store::{if_exists, refuse_link};
 
@@ -159,6 +160,15 @@ fn rename_in(card: &mut Table, old: &str, new: &str) -> bool {
         card.get_mut(key)
             .and_then(Item::as_value_mut)
             .map(&mut change);
+    }
+    if let Some(show) = card.get_mut("show").and_then(Item::as_table_like_mut) {
+        let part = show.get(PART).and_then(Item::as_str).and_then(parts::find);
+        for setting in part.map_or(&[][..], |part| part.settings) {
+            if setting.takes == Takes::Table {
+                let name = show.get_mut(setting.name).and_then(Item::as_value_mut);
+                name.map(&mut change);
+            }
+        }
     }
     let layers = card.get_mut("draw").and_then(Item::as_array_mut);
     for layer in layers.into_iter().flat_map(Array::iter_mut) {
@@ -347,10 +357,14 @@ fn fill(card: &mut Table, old: &Shows, new: &Shows) {
         .get_mut("draw")
         .and_then(Item::as_array_mut)
         .is_some_and(|place| fill_layers(place, &old.draw, &new.draw));
+    let is_shown = card
+        .get_mut("show")
+        .and_then(Item::as_table_like_mut)
+        .is_some_and(|place| fill_show(place, old.show.as_ref(), new.show.as_ref()));
     let (old, new) = (values(old), values(new));
     let mut is_longer = false;
     for ((key, old), (_, new)) in old.into_iter().zip(new) {
-        if key == "draw" && is_done {
+        if (key == "draw" && is_done) || (key == "show" && is_shown) {
             continue;
         }
         if old.as_ref().map(ToString::to_string) == new.as_ref().map(ToString::to_string) {
@@ -391,6 +405,10 @@ fn values(shows: &Shows) -> Vec<(&'static str, Option<Value>)> {
                 "note" => text(&shows.note),
                 "across" => text(&shows.across),
                 "draw" => (!shows.draw.is_empty()).then(|| layers(&shows.draw)),
+                "show" => shows
+                    .show
+                    .as_ref()
+                    .map(|show| Value::InlineTable(show_of(show))),
                 "picture" => text(&shows.picture),
                 "table" => text(&shows.table),
                 "rows" => rows.map(Value::from),
@@ -400,6 +418,71 @@ fn values(shows: &Shows) -> Vec<(&'static str, Option<Value>)> {
             (*key, value)
         })
         .collect()
+}
+
+/// Changes only the settings that are different. Does nothing if it is another part now, or none.
+fn fill_show(place: &mut dyn TableLike, old: Option<&Show>, new: Option<&Show>) -> bool {
+    let (Some(old), Some(new)) = (old, new) else {
+        return false;
+    };
+    if old.part != new.part {
+        return false;
+    }
+    // What stands before the bracket stays there, whichever setting is the last one.
+    let end = last_of(place).and_then(|last| {
+        let end = last.decor().suffix().cloned();
+        last.decor_mut().set_suffix("");
+        end
+    });
+    let gone = old.settings.keys();
+    for key in gone.filter(|key| !new.settings.contains_key(*key)) {
+        place.remove(key);
+    }
+    for (key, given) in &new.settings {
+        if old.settings.get(key) == Some(given) {
+            continue;
+        }
+        match place.get_mut(key).and_then(Item::as_value_mut) {
+            Some(now) => replace(now, value_of(given)),
+            None => {
+                place.insert(key, Item::Value(value_of(given).decorated(" ", "")));
+            }
+        }
+    }
+    if let (Some(last), Some(end)) = (last_of(place), end) {
+        last.decor_mut().set_suffix(end);
+    }
+    true
+}
+
+fn last_of(place: &mut dyn TableLike) -> Option<&mut Value> {
+    let (_, last) = place.iter_mut().last()?;
+    last.as_value_mut()
+}
+
+/// The part first, and then its settings in the order of the list.
+fn show_of(show: &Show) -> InlineTable {
+    let mut table = InlineTable::new();
+    table.insert(PART, (&show.part[..]).into());
+    let settings = parts::find(&show.part).map_or(&[][..], |part| part.settings);
+    for setting in settings {
+        if let Some(given) = show.settings.get(setting.name) {
+            table.insert(setting.name, value_of(given));
+        }
+    }
+    table
+}
+
+fn value_of(given: &Given) -> Value {
+    match given {
+        Given::Yes(yes) => (*yes).into(),
+        // As somebody writes it: 20 and not 20.0.
+        Given::Number(number) if number.fract() == 0.0 && number.abs() < 1e15 => {
+            (*number as i64).into()
+        }
+        Given::Number(number) => (*number).into(),
+        Given::Text(text) => text.trim().into(),
+    }
 }
 
 /// Changes only the layers that are different, so that comments stay. Does nothing if all of
