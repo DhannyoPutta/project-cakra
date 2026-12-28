@@ -1,8 +1,8 @@
 // The top of the page: which project it is, how heavy it is, and why (D14).
 
-import type { ReactNode } from "./react.ts";
+import { Fragment, type ReactNode } from "./react.ts";
 import { BANDS, marksOf, type Mark } from "./scale.ts";
-import { HEAVIEST, large, openOf, placeOf, titleOf, type Overall, type State, type Step } from "./state.ts";
+import { HEAVIEST, large, notesOnTop, placeOf, titleOf, type Overall, type Said, type State, type Step } from "./state.ts";
 import { Named } from "./Named.tsx";
 import { Tag } from "./Tag.tsx";
 
@@ -16,7 +16,7 @@ export function Summary({ state, children }: { state: State; children?: ReactNod
         <div>
           {/* The tab shows it. */}
           <h1 className="unseen">{titleOf(state)}</h1>
-          {overall && steps && <Words overall={overall} steps={steps} />}
+          {overall && steps && <Words overall={overall} said={notesOnTop(state)} />}
         </div>
         {children}
       </div>
@@ -33,26 +33,25 @@ export function Summary({ state, children }: { state: State; children?: ReactNod
   );
 }
 
-function Grade({ overall }: { overall: Overall }) {
+/** `isOdd` is whether something is unknown that no run would tell. */
+function Grade({ overall, isOdd }: { overall: Overall; isOdd: boolean }) {
   const { words, grade, growth } = overall;
   const least = "At least ";
   const isLeast = words.startsWith(least);
   return (
     <span className="overall">
-      {isLeast && <span className="tone-note">{least}</span>}
+      {isLeast && <span className={isOdd ? "tone-note" : ""}>{least}</span>}
       <span className={`tone-${grade ?? "note"}`}>{isLeast ? words.slice(least.length) : words}</span>{" "}
       <Tag>{growth ?? "growth unknown"}</Tag>
     </span>
   );
 }
 
-function Words({ overall, steps }: { overall: Overall; steps: Step[] }) {
-  const { heaviest, fastest, unknown } = overall;
-  const open = openOf(steps);
-  const why = steps.find(({ name }) => name === unknown[0])?.unknown?.why;
+function Words({ overall, said }: { overall: Overall; said: Said[] }) {
+  const { heaviest, fastest } = overall;
   return (
     <p className="soft say">
-      <Grade overall={overall} />{" "}
+      <Grade overall={overall} isOdd={said.some(({ is }) => is === "unknown" || is === "open")} />{" "}
       {heaviest && (
         <>
           Heaviest: <b className="code">{heaviest.step}</b>, {workOf(heaviest)}.{" "}
@@ -64,18 +63,13 @@ function Words({ overall, steps }: { overall: Overall; steps: Step[] }) {
         </>
       )}
       {fastest?.more && <>{large(fastest.more)} </>}
-      {unknown.length === 0 && open === null && "Every step has a grade."}
-      {unknown.length === 0 && open !== null && (
-        <>
-          <b className="code">{open.name}</b>: {open.why}
-        </>
-      )}
-      {unknown.length > 0 && (
-        <>
-          <span className="tone-note">Unknown:</span>{" "}
-          <b className="code">{unknown.join(", ")}</b>. {unknown.length === 1 && why}
-        </>
-      )}
+      {said.length === 0 && "Every step has a grade."}
+      {said.map(({ is, text }) => (
+        <Fragment key={is + text}>
+          {is === "unknown" && <span className="tone-note">Unknown: </span>}
+          <span className={{ wrong: "tone-extreme", unknown: "", open: "", aged: "aged", later: "" }[is]}><Named text={text} /></span>{" "}
+        </Fragment>
+      ))}
     </p>
   );
 }

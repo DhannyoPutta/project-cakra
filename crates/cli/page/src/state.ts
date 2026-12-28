@@ -2,6 +2,7 @@
 // becomes cards and wires. Knows nothing of the page.
 
 import type { Card, Foot, Look, Shape, Tone, Wire } from "./canvas/cards.ts";
+import { coded, listed } from "./names.ts";
 import type { Knob } from "./knobs/knobs.ts";
 import type { Place as CardPlace } from "./canvas/layout.ts";
 import type { Proposals } from "./proposals/proposals.ts";
@@ -67,7 +68,9 @@ export type Step = {
     by: "plan" | "guess" | "learned";
   } | null;
   growth: string | null;
-  unknown: { why: string; place: Place | null } | null;
+  /** `until` is what has to run before it is known, if that is all: the step itself, or what it
+   * needs. */
+  unknown: { why: string; place: Place | null; until?: "run" | "inputs" | null } | null;
   /** What is wrong with its SQL. */
   mistake: { short: string; message: string } | null;
   slow: { why: string; places: Place[] } | null;
@@ -258,6 +261,57 @@ export function leftOf({ wires, steps }: Pick<State, "wires" | "steps">, old: st
 export function openOf(steps: Step[]): { name: string; why: string } | null {
   const open = steps.find(({ weight, unknown }) => weight !== null && unknown !== null);
   return open ? { name: open.name, why: open.unknown!.why } : null;
+}
+
+/** What the line at the top says after the grade, for `Named`. With `open`, a step can be heavier
+ * than what is known of it. */
+export type Said = { is: "wrong" | "unknown" | "open" | "aged" | "later"; text: string };
+
+/** Mistakes are red and what nobody can know is yellow. That steps have to run again is
+ * neither: whoever changes a setting did nothing wrong. */
+export function notesOnTop(state: Pick<State, "steps" | "wires" | "overall">): Said[] {
+  const steps = state.steps ?? [];
+  const wrong = steps.filter(({ mistake }) => mistake !== null);
+  const unknown = steps.filter(({ name, mistake }) => !mistake && state.overall?.unknown.includes(name));
+  const later = unknown.filter((step) => step.unknown?.until);
+  const never = unknown.filter((step) => !step.unknown?.until);
+  const open = never.length === 0 ? openOf(steps) : null;
+  const waits = steps.filter(({ standing }) => standing.is === "would_run" || standing.is === "may_run");
+  const aged = waits.filter(({ old }) => old !== null);
+  const names = (some: Step[]) => listed(some.map(({ name }) => name));
+  const said: Said[] = [];
+  if (wrong.length === 1) said.push({ is: "wrong", text: `Mistake in ${names(wrong)}: ${wrong[0]!.mistake!.short}.` });
+  if (wrong.length > 1) said.push({ is: "wrong", text: `Mistakes in ${names(wrong)}.` });
+  if (never.length > 0) {
+    const why = never.length === 1 ? ` ${never[0]!.unknown?.why ?? ""}` : "";
+    said.push({ is: "unknown", text: `${names(never)}.${why}`.trimEnd() });
+  }
+  if (open) said.push({ is: "open", text: `${coded(open.name)}: ${open.why}` });
+  if (aged.length > 0) {
+    const isSure = aged.some(({ old }) => old !== "maybe");
+    said.push({ is: "aged", text: `${count(aged.length, "step")} ${isSure ? (aged.length === 1 ? "is" : "are") : "may be"} out of date.` });
+  }
+  if (later.length === 1) said.push({ is: "later", text: `The weight of ${names(later)} is known once ${whatFirst(state, later[0]!)} has run.` });
+  if (later.length > 1) said.push({ is: "later", text: `The weights of ${names(later)} are known after the next run.` });
+  return said;
+}
+
+/** What has to run before the weight of a step is known. */
+function whatFirst({ steps, wires }: Pick<State, "steps" | "wires">, step: Step): string {
+  if (step.unknown!.until === "run") return "it";
+  const byName = new Map(steps!.map((step) => [step.name, step]));
+  const missing = new Set<string>();
+  const ways = new Set([step.name]);
+  for (const way of ways) {
+    for (const { from, to } of wires ?? []) {
+      if (to !== way) continue;
+      const before = byName.get(from)!;
+      // One that is inside another never has a result, so what it needs counts.
+      if (before.standing.is === "inside") ways.add(from);
+      else if (before.kind !== "data" && before.results.some(({ is_there }) => !is_there)) missing.add(from);
+    }
+  }
+  return missing.size === 1 ? coded([...missing][0]!) : "what it needs";
 }
 
 /** Another program does not tell what it runs. It can be only what is out of date and has all

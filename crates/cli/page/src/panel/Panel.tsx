@@ -218,7 +218,7 @@ function Output({ step }: { step: Seen }) {
       {when && <p className="soft small">{when}</p>}
       {is === "failed" && message && <pre className="tone-extreme">{message}</pre>}
       {has_more && <Note>Only the end of it:</Note>}
-      {text === null && <Note>{sentence(instead ?? "")}</Note>}
+      {text === null && !isSaid(instead ?? "", message) && <Note>{sentence(instead ?? "")}</Note>}
       {text !== null && !isSaid(text, message) && <pre>{text}</pre>}
     </>
   );
@@ -226,7 +226,7 @@ function Output({ step }: { step: Seen }) {
 
 /** Whether the message at the top has all of it already. */
 const isSaid = (text: string, message = ""): boolean => {
-  const plain = (text: string) => text.replace(/\s+/g, " ").trim();
+  const plain = (text: string) => text.replace(/\s+/g, " ").trim().replace(/\.$/, "");
   return plain(text) !== "" && plain(message).includes(plain(text));
 };
 

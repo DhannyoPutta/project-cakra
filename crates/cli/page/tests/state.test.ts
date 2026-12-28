@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { hasRoom, sizeOf } from "../src/canvas/cards.ts";
 import { kindOf } from "../src/panel/kinds.ts";
-import { ageOf, beforeDeleting, firstOf, leftOf, readersOf, runAllWords, waitsForRun, titleOf, noResultYet, placeOf, needsYes, openOf, runWords, withElsewhere, withRun, type Standing, type State } from "../src/state.ts";
+import { ageOf, beforeDeleting, firstOf, leftOf, readersOf, runAllWords, waitsForRun, titleOf, notesOnTop, noResultYet, placeOf, needsYes, openOf, runWords, withElsewhere, withRun, type Standing, type State } from "../src/state.ts";
 import { cafe, cafeState } from "./cafe.ts";
 
 const find = (state: State, name: string) =>
@@ -270,6 +270,48 @@ test("a step that can be heavier than what is known of it is named", () => {
   // Nothing at all is known of this one, and that is said elsewhere.
   step.weight = null;
   assert.equal(openOf(steps), null);
+});
+
+test("the line at the top stays calm about what a run answers", () => {
+  const state = cafeState();
+  const said = () => notesOnTop(state).map(({ is, text }) => `${is}: ${text}`);
+  const step = (name: string) => state.steps!.find((step) => step.name === name)!;
+  assert.deepEqual(said(), []);
+  // One setting of the forecast changed.
+  for (const [name, old] of [["forecast", "changed"], ["chart", "maybe"], ["shopping", "maybe"]] as const) {
+    const one = step(name);
+    one.old = old;
+    one.standing = { is: old === "maybe" ? "may_run" : "would_run", word: "", more: "" };
+    for (const result of one.results) Object.assign(result, { is_there: false, is_old: true });
+  }
+  assert.deepEqual(said(), ["aged: 3 steps are out of date."]);
+  const unknown = (name: string, until: "run" | "inputs" | null, why = "") => {
+    step(name).unknown = { why, place: null, until };
+    step(name).weight = null;
+    state.overall!.unknown.push(name);
+  };
+  unknown("shopping", "inputs");
+  assert.deepEqual(said(), ["aged: 3 steps are out of date.", "later: The weight of `shopping` is known once `forecast` has run."]);
+  unknown("chart", "run");
+  assert.equal(said()[1], "later: The weights of `chart` and `shopping` are known after the next run.");
+  // What no run tells is still said first, and why.
+  unknown("daily", null, "Its database does not say how much there is to read.");
+  assert.equal(said()[0], "unknown: `daily`. Its database does not say how much there is to read.");
+  step("daily").mistake = { short: "no column called cup", message: "all of it" };
+  assert.equal(said()[0], "wrong: Mistake in `daily`: no column called cup.");
+  step("forecast").mistake = { short: "a", message: "b" };
+  assert.equal(said()[0], "wrong: Mistakes in `daily` and `forecast`.");
+});
+
+test("a step alone waits only for its own run, and one that may be old is not called old", () => {
+  const state = cafeState();
+  const chart = state.steps!.find(({ name }) => name === "chart")!;
+  Object.assign(chart, { old: "maybe", weight: null, unknown: { why: "", place: null, until: "run" } });
+  chart.standing = { is: "may_run", word: "", more: "" };
+  state.overall!.unknown = ["chart"];
+  assert.deepEqual(notesOnTop(state).map(({ text }) => text), [
+    "1 step may be out of date.", "The weight of `chart` is known once it has run.",
+  ]);
 });
 
 test("while another program runs, only what can run now may be running", () => {

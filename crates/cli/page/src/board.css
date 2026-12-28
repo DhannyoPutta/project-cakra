@@ -89,9 +89,15 @@
   font-weight: var(--fonts-plain);
 }
 
-.say b {
+.say b,
+.say .code,
+.say .aged {
   color: var(--colours-text);
   font-weight: var(--fonts-plain);
+}
+
+.say .tone-extreme .code {
+  color: inherit;
 }
 
 .top {

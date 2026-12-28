@@ -349,6 +349,22 @@ fn before_the_yes_it_says_what_it_can_and_nothing_runs() {
     assert!(!demo.folder.path().join(".cakrawala").exists());
 }
 
+/// The page is calm about what the next run answers, and not about what nobody can know.
+#[test]
+fn what_only_waits_for_a_run_says_so() {
+    let demo = Demo::new(
+        "[nodes.download]\nrun = [\"curl\", \"{output}\"]\ngives = \"parquet\"\n\
+         [nodes.total]\ncode = \"total.sql\"\ninputs = [\"download\"]\n",
+        &[("total.sql", "SELECT count(*) AS n FROM download")],
+    );
+    let state = Board::start(&demo, false).state();
+    assert_eq!(state["mistakes"], Value::Null);
+    assert_eq!(state["overall"]["unknown"], json!(["download", "total"]));
+    let until = |name: &str| step(&state, name)["unknown"]["until"].clone();
+    assert_eq!(until("download"), Value::Null);
+    assert_eq!(until("total"), "inputs");
+}
+
 #[test]
 fn a_yes_counts_only_for_the_question_that_was_shown() {
     let demo = cafe();

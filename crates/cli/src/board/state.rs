@@ -552,11 +552,17 @@ pub fn weigh(step: &mut Value, name: &str, work: &Result<Work, Unknown>, found: 
                 Unknown::Untold(untold) => untold.place.as_ref().map(place),
                 _ => None,
             };
-            json!({ "why": preflight::why_unknown(reason, true), "place": at })
+            // What a run answers by itself is nothing to worry about.
+            let until = match reason {
+                Unknown::Input | Unknown::Unseen(_) => Some("inputs"),
+                Unknown::Changed(..) => Some("run"),
+                _ => None,
+            };
+            json!({ "why": preflight::why_unknown(reason, true), "place": at, "until": until })
         }
         Ok(Work {
             open: Some(reason), ..
-        }) => json!({ "why": preflight::why_open(*reason), "place": null }),
+        }) => json!({ "why": preflight::why_open(*reason), "place": null, "until": null }),
         Ok(_) => Value::Null,
     };
     let is_told = matches!(work, Ok(_) | Err(Unknown::Unseen(_)));

@@ -295,6 +295,8 @@ gives = "svg"
       served.change("last.sh", () => "echo changed; cat $1\n");
       await until(browser, body("Out of date. This result is from before your last change."));
       await until(browser, `document.querySelector(".body .old")?.textContent.includes("slow")`);
+      assert.match(await text(browser, ".say"), / 1 step is out of date\. The weight of last is known once it has run\./);
+      assert.doesNotMatch(await text(browser, ".say"), /Unknown/);
 
       // The same step is not started twice.
       served.change("slow.sh", () => "sleep 60\n");
@@ -320,6 +322,9 @@ gives = "svg"
       await click(browser, `[data-card="quick"]`);
       await until(browser, body("quick.sql:1"));
       assert.equal(await browser.js(`document.querySelector('[data-card="quick"]').dataset.failed`), "true");
+      // The line at the top is short.
+      assert.match(await text(browser, ".say"), /Mistake in quick: no column called nn\./);
+      assert.doesNotMatch(await text(browser, ".say"), /Binder|range/);
 
       // It is there too if the step has a result, because only the other way is wrong.
       served.change("ask.sql", () => "select true as yes\n");
@@ -333,6 +338,16 @@ gives = "svg"
       await stands(browser, "pick", "no column called n");
       await until(browser, `document.querySelector(".body table")`);
       assert(await browser.js(body("pick.sql:1")));
+
+      // Output has all of the last failure, and only once.
+      served.change("cakrawala.toml", () => `[project]\nname = "one"\nformat = 1\n[nodes.quick]\ncode = "quick.sql"\n`);
+      await until(browser, `document.querySelectorAll("[data-card]").length === 1`);
+      await press(browser, "Run 1 step");
+      await stands(browser, "quick", "no column called nn");
+      await browser.js(`document.querySelector('[role="tab"][id$="Output"]').click() ?? 1`);
+      await until(browser, body("Referenced column"));
+      await nap(300);
+      assert.equal((await text(browser, ".body")).split("Referenced column").length, 2);
     } finally {
       served.close();
     }
