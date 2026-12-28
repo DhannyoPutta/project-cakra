@@ -25,7 +25,7 @@ mod reading;
 mod testing;
 
 pub use figure::{
-    Axis, Bar, Body, Cell, Chart, Colour, Figure, Mark, Rule, Said, Series, Tone, Val,
+    Axis, Bin, Body, Cell, Chart, Colour, Figure, Kind, Mark, Rule, Said, Series, Tone, Val,
 };
 pub(crate) use reading::Reading;
 
@@ -225,6 +225,14 @@ mod tests {
                 let is_there = table.contains_key(setting.name);
                 assert!(
                     is_there || !setting.is_needed,
+                    "{} {}",
+                    part.name,
+                    setting.name
+                );
+                // The page finds the results that a card needs by these two names.
+                assert_eq!(
+                    setting.takes == Takes::Table,
+                    ["from", "with"].contains(&setting.name),
                     "{} {}",
                     part.name,
                     setting.name

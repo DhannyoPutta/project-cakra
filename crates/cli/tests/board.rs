@@ -2239,7 +2239,7 @@ fn a_ready_made_part_is_counted_for_the_page() {
         (&figure["is"], &figure["about"]),
         (&json!("chart"), &json!("cups, 2 rows"))
     );
-    assert_eq!(figure["marks"][0]["bars"][1]["value"], 1.0);
+    assert_eq!(figure["marks"][0]["bins"][1]["value"], 1.0);
     // Data too, without a run.
     let of_data = json!({ "part": "histogram", "settings": { "from": "sales", "of": "cups" } });
     assert_eq!(ask(&of_data).json()["about"], "cups, 3 rows");

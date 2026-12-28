@@ -1,6 +1,6 @@
 //! How often which numbers come.
 
-use super::figure::{Axis, Bar, Body, Chart, Colour, Figure, Mark, Rule, Said, Series};
+use super::figure::{Axis, Bin, Body, Chart, Colour, Figure, Kind, Mark, Rule, Said, Series};
 use super::reading::{Reading, counted, plain};
 use super::{Group, Part, Setting, Takes};
 use crate::run::Failure;
@@ -57,6 +57,8 @@ struct Ends {
 /// Where the bars begin and end. Always one more than there are bars.
 struct Bins {
     edges: Vec<f64>,
+    /// Between whole numbers, the last edge belongs to no bar: from 0 to 5 are 0, 1, 2, 3 and 4.
+    is_whole: bool,
 }
 
 fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
@@ -102,61 +104,58 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
     let (first, last) = (bins.edges[0], bins.edges[bins.edges.len() - 1]);
     let (below, above) = reading.one(
         &format!(
-            "SELECT count(*) FILTER (n < {first:?}), count(*) FILTER (n > {last:?}) FROM ({rows})"
+            "SELECT count(*) FILTER (n < {first:?}), count(*) FILTER (NOT n {} {last:?}) FROM ({rows})",
+            bins.until(),
         ),
         |row| Ok((row.get::<_, u64>(0)?, row.get::<_, u64>(1)?)),
     )?;
 
     let column = &reading.column("of")?.name;
-    let mut about = vec![column.clone(), counted(ends.rows, "row", "rows")];
-    // Nobody may take a part for all of it.
-    if below > 0 {
-        about.push(format!(
-            "{} below {} not shown",
-            counted(below, "row", "rows"),
-            plain(first)
-        ));
-    }
-    if above > 0 {
-        about.push(format!(
-            "{} above {} not shown",
-            counted(above, "row", "rows"),
-            plain(last)
-        ));
-    }
-    let bars = counts
+    let most = if bins.is_whole { last - 1.0 } else { last };
+    let left_out = [(below, "below", first), (above, "above", most)];
+    let left_out = left_out.into_iter().filter(|(rows, ..)| *rows > 0);
+    let left_out = left_out.map(|(rows, side, end)| {
+        format!(
+            "{} {side} {} not shown",
+            counted(rows, "row", "rows"),
+            plain(end)
+        )
+    });
+    let shown = counts
         .iter()
         .zip(bins.edges.windows(2))
-        .map(|(&count, edges)| Bar {
+        .map(|(&count, edges)| Bin {
             from: edges[0],
             to: edges[1],
             value: count as f64,
-            said: vec![Said::share("Rows", count, ends.rows, "of all")],
+            said: vec![Said::share("Rows", count, ends.rows, "all")],
         });
     let median = Rule {
         is_upright: true,
         at: ends.median,
-        name: "half is below".to_owned(),
+        name: "half are at most".to_owned(),
     };
     Ok(Figure {
-        about: about.join(", "),
+        about: format!("{column}, {}", counted(ends.rows, "row", "rows")),
+        left_out: left_out.collect(),
         body: Body::Chart(Chart {
-            across: Axis::Number {
-                from: Some(first),
-                to: Some(last),
+            across: Axis {
+                kind: Kind::Number {
+                    from: Some(first),
+                    to: Some(last),
+                    is_whole: bins.is_whole,
+                },
+                name: Some(column.clone()),
             },
-            up: Axis::Number {
-                from: Some(0.0),
-                to: None,
-            },
+            up: Axis::number(Some(0.0), None),
             series: vec![Series {
                 name: column.clone(),
-                colour: Colour::Main,
+                colour: Colour::Blue,
             }],
             marks: vec![
-                Mark::Bars {
+                Mark::Bins {
                     series: 0,
-                    bars: bars.collect(),
+                    bins: shown.collect(),
                 },
                 Mark::Rule(median),
             ],
@@ -185,6 +184,7 @@ impl Bins {
         };
         Self {
             edges: (0..=count).map(edge).collect(),
+            is_whole: false,
         }
     }
 
@@ -216,14 +216,16 @@ impl Bins {
         let wanted = wanted.clamp(span / MOST, span / FEWEST);
         // There is nothing between two whole numbers.
         let step = match ends.is_whole {
+            // Few of them get a bar each.
+            true if span < MOST => 1.0,
             true => round_up(wanted).max(1.0).ceil(),
             false => round_up(wanted),
         };
         // A bar begins at its edge, so the largest number needs one that ends behind it.
         let first = (low / step + 1e-9).floor();
-        let last = match high < ends.most || !ends.is_whole {
-            true => (high / step - 1e-9).ceil().max(first + 1.0),
-            false => (high / step + 1e-9).floor() + 1.0,
+        let last = match ends.is_whole {
+            true => (high / step + 1e-9).floor() + 1.0,
+            false => (high / step - 1e-9).ceil().max(first + 1.0),
         };
         let count = (last - first) as u64;
         // Not 0.30000000000000004.
@@ -233,7 +235,13 @@ impl Bins {
         };
         Self {
             edges: (0..=count).map(edge).collect(),
+            is_whole: ends.is_whole,
         }
+    }
+
+    /// Whether the last edge is still in the last bar.
+    fn until(&self) -> &'static str {
+        if self.is_whole { "<" } else { "<=" }
     }
 
     /// How many rows are in each. An edge belongs to the bar that begins there, and the last one
@@ -247,6 +255,7 @@ impl Bins {
             .map(|edge| format!("{edge:?}::DOUBLE"))
             .collect();
         let edges = edges.join(", ");
+        let until = self.until();
         // Halves, because the whole way can be more than a number can be. Dividing can end just
         // beside an edge, so the edges themselves decide.
         let sql = format!(
@@ -254,7 +263,7 @@ impl Bins {
                  SELECT n, least(greatest(CAST(floor(
                      (n / 2 - {first:?}::DOUBLE / 2) / ({last:?}::DOUBLE / 2 - {first:?}::DOUBLE / 2) * {bins}
                  ) AS INTEGER), 0), {bins} - 1) AS i
-                 FROM ({rows}) WHERE n BETWEEN {first:?}::DOUBLE AND {last:?}::DOUBLE
+                 FROM ({rows}) WHERE n >= {first:?}::DOUBLE AND n {until} {last:?}::DOUBLE
              ), edges AS MATERIALIZED (SELECT [{edges}] AS e)
              SELECT CASE WHEN n < e[i + 1] AND i > 0 THEN i - 1
                          WHEN n >= e[i + 2] AND i < {bins} - 1 THEN i + 1
@@ -282,15 +291,15 @@ fn round_up(wanted: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use crate::parts::testing::{bars, chart, close, expected, figure, numbers, why_nothing};
-    use crate::parts::{Axis, Figure, Mark, Val};
+    use crate::parts::testing::{bins, chart, close, expected, figure, numbers, why_nothing};
+    use crate::parts::{Figure, Kind, Mark, Val};
 
     fn counts(figure: &Figure) -> Vec<f64> {
-        bars(figure).iter().map(|bar| bar.value).collect()
+        bins(figure).iter().map(|bar| bar.value).collect()
     }
 
     fn edges(figure: &Figure) -> Vec<f64> {
-        let bars = bars(figure);
+        let bars = bins(figure);
         let last = bars.last().map(|bar| bar.to);
         bars.iter().map(|bar| bar.from).chain(last).collect()
     }
@@ -354,9 +363,10 @@ mod tests {
                    FROM range(2000)";
         let got = figure(sql, "histogram, of = \"n\"").expect("a histogram");
         assert_eq!(counts(&got).iter().sum::<f64>(), 1998.0);
+        assert_eq!(got.about, "n, 2,000 rows");
         assert_eq!(
-            got.about,
-            "n, 2,000 rows, 1 row below 0 not shown, 1 row above 20 not shown"
+            got.left_out,
+            ["1 row below 0 not shown", "1 row above 19 not shown"]
         );
         // Whoever asks for a number of bars gets all of it.
         let all = figure(sql, "histogram, of = \"n\", bins = 4").expect("a histogram");
@@ -377,8 +387,8 @@ mod tests {
         );
         for sql in ["SELECT 7 AS n", "SELECT -7.5 AS n FROM range(3)"] {
             let one = figure(sql, "histogram, of = \"n\"").expect(sql);
-            assert_eq!(bars(&one).len(), 1, "{sql}");
-            assert!(bars(&one)[0].value >= 1.0, "{sql}");
+            assert_eq!(bins(&one).len(), 1, "{sql}");
+            assert!(bins(&one)[0].value >= 1.0, "{sql}");
         }
     }
 
@@ -409,8 +419,8 @@ mod tests {
             Some((50.0, true))
         );
         assert!(matches!(
-            chart(&got).up,
-            Axis::Number {
+            chart(&got).up.kind,
+            Kind::Number {
                 from: Some(0.0),
                 ..
             }

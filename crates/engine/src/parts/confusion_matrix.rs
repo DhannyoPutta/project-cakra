@@ -109,9 +109,9 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         for (across, p) in names.iter().enumerate() {
             let count = of(t, p);
             let (whole, of) = match share {
-                "column" => (column(p), format!("predicted as {p}")),
-                "all" => (all, "of all".to_owned()),
-                _ => (row(t), format!("really {t}")),
+                "column" => (column(p), "column"),
+                "all" => (all, "all"),
+                _ => (row(t), "row"),
             };
             // A class that never came has no share.
             let strength = if whole == 0 {
@@ -131,45 +131,46 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
                     },
                 ],
                 name: match t == p {
-                    true => format!("{t}, predicted right"),
-                    false => format!("{t}, predicted as {p}"),
+                    true => format!("{t}, and predicted so"),
+                    false => format!("{t}, but predicted {p}"),
                 },
-                said: vec![Said::share("Rows", count, whole, &of)],
+                said: vec![Said::share("Rows", count, whole, of)],
             });
         }
     }
     let right: u64 = names.iter().map(|name| of(name, name)).sum();
     let words: Vec<String> = names.iter().map(|name| (*name).clone()).collect();
-    let mut about = vec![
-        format!("{} against {}", truth.name, predicted.name),
-        counted(all, "row", "rows"),
-    ];
-    if empty > 0 {
-        about.push(format!(
-            "{} without a value left out",
-            counted(empty, "row", "rows")
-        ));
-    }
+    let left_out = (empty > 0).then(|| {
+        let rows = counted(empty, "row", "rows");
+        format!("{rows} without a value left out")
+    });
     Ok(Figure {
-        about: about.join(", "),
+        about: format!(
+            "{} against {}, {}",
+            truth.name,
+            predicted.name,
+            counted(all, "row", "rows")
+        ),
+        left_out: left_out.into_iter().collect(),
         body: Body::Chart(Chart {
-            across: Axis::Words {
-                words: words.clone(),
+            across: Axis {
+                name: Some("predicted".to_owned()),
+                ..Axis::words(words.clone())
             },
-            up: Axis::Words { words },
+            up: Axis::words(words),
             series: vec![
                 Series {
                     name: "Right".to_owned(),
-                    colour: Colour::Main,
+                    colour: Colour::Blue,
                 },
                 Series {
                     name: "Wrong".to_owned(),
-                    colour: Colour::Wrong,
+                    colour: Colour::Orange,
                 },
             ],
             marks: vec![Mark::Cells { cells }],
         }),
-        now: vec![Said::share("Right", right, all, "of all")],
+        now: vec![Said::share("Right", right, all, "all")],
     })
 }
 
@@ -184,7 +185,7 @@ fn in_order(a: &str, b: &str) -> Ordering {
 #[cfg(test)]
 mod tests {
     use crate::parts::testing::{cells, chart, close, expected, figure, numbers, why_nothing};
-    use crate::parts::{Axis, Tone, Val};
+    use crate::parts::{Kind, Tone, Val};
 
     #[test]
     fn it_says_the_same_as_scikit_learn() {
@@ -194,7 +195,7 @@ mod tests {
                 "confusion_matrix, truth = \"drink\", predicted = \"guess\", share = \"{share}\""
             );
             let got = figure(&sql, &show).expect(share);
-            let Axis::Words { words } = &chart(&got).up else {
+            let Kind::Words { words } = &chart(&got).up.kind else {
                 panic!("no words")
             };
             assert_eq!(serde_json::json!(words), says["names"]);
@@ -223,13 +224,11 @@ mod tests {
         let sql = "FROM (VALUES ('a', 'a'), ('a', 'b'), (NULL, 'a'), ('b', NULL)) AS t(t, p)";
         let got =
             figure(sql, "confusion_matrix, truth = \"t\", predicted = \"p\"").expect("a matrix");
-        assert_eq!(
-            got.about,
-            "t against p, 2 rows, 2 rows without a value left out"
-        );
+        assert_eq!(got.about, "t against p, 2 rows");
+        assert_eq!(got.left_out, ["2 rows without a value left out"]);
         let strengths: Vec<f64> = cells(&got).iter().map(|cell| cell.strength).collect();
         assert_eq!(strengths, [0.5, 0.5, 0.0, 0.0]);
-        assert_eq!(cells(&got)[1].name, "a, predicted as b");
+        assert_eq!(cells(&got)[1].name, "a, but predicted b");
     }
 
     #[test]
@@ -237,7 +236,7 @@ mod tests {
         let sql = "SELECT i % 11 AS t, i % 11 AS p FROM range(22) AS r(i)";
         let got =
             figure(sql, "confusion_matrix, truth = \"t\", predicted = \"p\"").expect("a matrix");
-        let Axis::Words { words } = &chart(&got).across else {
+        let Kind::Words { words } = &chart(&got).across.kind else {
             panic!("no words")
         };
         assert_eq!(words[9..], ["9", "10"]);

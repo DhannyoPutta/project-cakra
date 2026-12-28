@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use serde_json::Value;
 use toml_edit::DocumentMut;
 
-use super::{Bar, Body, Cell, Chart, Figure, Given, Mark, Show, count};
+use super::{Bin, Body, Cell, Chart, Figure, Given, Mark, Show, count};
 use crate::duck::table::{Column, Table};
 
 /// What `tests/parts/expected.py` wrote.
@@ -109,13 +109,13 @@ pub fn why_nothing(figure: &Figure) -> &str {
     }
 }
 
-pub fn bars(figure: &Figure) -> &[Bar] {
+pub fn bins(figure: &Figure) -> &[Bin] {
     let mut marks = chart(figure).marks.iter();
-    let bars = marks.find_map(|mark| match mark {
-        Mark::Bars { bars, .. } => Some(bars),
+    let bins = marks.find_map(|mark| match mark {
+        Mark::Bins { bins, .. } => Some(bins),
         _ => None,
     });
-    bars.expect("bars")
+    bins.expect("bins")
 }
 
 pub fn cells(figure: &Figure) -> &[Cell] {
