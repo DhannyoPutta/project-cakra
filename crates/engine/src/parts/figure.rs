@@ -19,10 +19,38 @@ pub struct Figure {
 #[serde(tag = "is", rename_all = "snake_case")]
 pub enum Body {
     Chart(Chart),
+    Number(Large),
     /// Why there is nothing to see, although nothing is wrong.
     Nothing {
         why: String,
     },
+}
+
+/// One large number, and what it is held against.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Large {
+    pub value: Val,
+    /// How much more than something else, such as the day before.
+    pub change: Option<Change>,
+    /// How it got there.
+    pub line: Option<Trail>,
+    /// What it should become.
+    pub goal: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Change {
+    pub by: Val,
+    pub is_more: Option<bool>,
+    /// What it is compared with.
+    pub on: Val,
+}
+
+/// A small line without anything beside it. The pointer says the rest.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Trail {
+    pub across: Axis,
+    pub points: Vec<(f64, Option<f64>)>,
 }
 
 /// Marks between an axis from left to right and one that goes up.
@@ -30,9 +58,36 @@ pub enum Body {
 pub struct Chart {
     pub across: Axis,
     pub up: Axis,
+    /// How bars at the same place stand to each other.
+    #[serde(default)]
+    pub bars: Stand,
+    /// What the pointer means.
+    #[serde(default)]
+    pub answers: Answers,
     /// Each has its place in the legend.
     pub series: Vec<Series>,
     pub marks: Vec<Mark>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stand {
+    #[default]
+    Beside,
+    /// On each other, as high as all of them together.
+    Stacked,
+    /// The same, but always up to 100%.
+    Shares,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Answers {
+    /// Everything at the place from left to right.
+    #[default]
+    Place,
+    /// Only the nearest mark.
+    Nearest,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -53,6 +108,11 @@ pub enum Kind {
         /// There is nothing between 2 and 3.
         is_whole: bool,
     },
+    /// In milliseconds since 1970.
+    Time {
+        /// Without the time of the day.
+        is_day: bool,
+    },
     /// One place for each. Marks count them from 0.
     Words { words: Vec<String> },
 }
@@ -71,11 +131,45 @@ pub enum Colour {
     Blue,
     /// The second one, or what is wrong.
     Orange,
+    Teal,
+    Purple,
+    /// What something is compared with.
+    Grey,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "is", rename_all = "snake_case")]
 pub enum Mark {
+    Line(Line),
+    Bars {
+        series: usize,
+        points: Vec<(f64, Option<f64>)>,
+        /// How many rows each one is made of, if that does not say itself.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        rows: Vec<u64>,
+    },
+    Dots {
+        series: usize,
+        points: Vec<(f64, f64)>,
+        /// What each one is, or nothing.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        names: Vec<String>,
+    },
+    /// Between a lower and an upper edge.
+    Area {
+        series: usize,
+        points: Vec<(f64, Option<f64>, Option<f64>)>,
+    },
+    /// The middle half of many numbers, and how far the others go.
+    Boxes {
+        series: usize,
+        boxes: Vec<Spread>,
+    },
+    /// Lying bars, one in each row of an `up` with words, which goes down.
+    Lengths {
+        series: usize,
+        lengths: Vec<Length>,
+    },
     /// Bars beside each other without room between them.
     Bins {
         series: usize,
@@ -84,8 +178,57 @@ pub enum Mark {
     /// Each has a column of `across` and a row of `up`, which goes down here.
     Cells {
         cells: Vec<Cell>,
+        /// What the colours stand for, if the cells do not say it themselves.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ramp: Option<Ramp>,
     },
     Rule(Rule),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Line {
+    pub series: usize,
+    /// Without a value there is a gap.
+    pub points: Vec<(f64, Option<f64>)>,
+    /// How many rows each point is made of, if that does not say itself.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rows: Vec<u64>,
+    /// What each point says, if it is more than its value.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub said: Vec<Vec<Said>>,
+    pub is_dashed: bool,
+    /// Only helps to read the others, so it does not answer the pointer.
+    pub is_guide: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Spread {
+    pub at: f64,
+    /// Where the line below the box ends.
+    pub low: f64,
+    pub from: f64,
+    pub middle: f64,
+    pub to: f64,
+    pub high: f64,
+    /// Those beyond both lines.
+    pub far: Vec<f64>,
+    pub said: Vec<Said>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Length {
+    /// Its row.
+    pub up: usize,
+    pub value: f64,
+    pub said: Vec<Said>,
+}
+
+/// From the weakest colour to the strongest.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Ramp {
+    pub from: f64,
+    pub to: f64,
+    pub name: String,
 }
 
 /// From `from` to `to` on the axis from left to right.
@@ -124,8 +267,11 @@ pub struct Rule {
     /// On the axis from left to right. Otherwise it is on the one that goes up.
     pub is_upright: bool,
     pub at: f64,
-    /// Stands beside it, with the place behind it.
+    /// Stands beside it, with the place behind it if that is a number.
     pub name: String,
+    /// Something that happened, which has the colour for "notice this".
+    #[serde(default)]
+    pub is_event: bool,
 }
 
 /// A value with its name, such as `Median 4.1`.
@@ -151,6 +297,15 @@ pub enum Val {
     Percent {
         percent: f64,
     },
+    Range {
+        from: f64,
+        to: f64,
+    },
+    /// A day, or a moment.
+    When {
+        time: f64,
+        is_day: bool,
+    },
 }
 
 impl Said {
@@ -161,10 +316,22 @@ impl Said {
         }
     }
 
+    pub fn words(name: &str, value: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            value: Val::Words(value.to_owned()),
+        }
+    }
+
     pub fn share(name: &str, count: u64, all: u64, of: &str) -> Self {
+        Self::part(name, count as f64, all as f64, of)
+    }
+
+    /// The same for something that is not counted, such as money.
+    pub fn part(name: &str, count: f64, all: f64, of: &str) -> Self {
         let value = Val::Share {
-            count: count as f64,
-            all: all as f64,
+            count,
+            all,
             of: of.to_owned(),
         };
         Self {
@@ -174,7 +341,51 @@ impl Said {
     }
 }
 
+impl Colour {
+    /// Apart from each other for every kind of eye, in this order.
+    pub const ALL: [Self; 5] = [
+        Self::Blue,
+        Self::Orange,
+        Self::Teal,
+        Self::Purple,
+        Self::Grey,
+    ];
+}
+
+impl Series {
+    /// One for each name, in the order of the colours.
+    pub fn all(names: &[String]) -> Vec<Self> {
+        let colours = Colour::ALL.into_iter().cycle();
+        let all = names.iter().zip(colours).map(|(name, colour)| Self {
+            name: name.clone(),
+            colour,
+        });
+        all.collect()
+    }
+}
+
+impl Chart {
+    /// Without any marks yet.
+    pub fn new(across: Axis, up: Axis, series: Vec<Series>) -> Self {
+        Self {
+            across,
+            up,
+            bars: Stand::default(),
+            answers: Answers::default(),
+            series,
+            marks: Vec::new(),
+        }
+    }
+}
+
 impl Axis {
+    pub fn named(self, name: &str) -> Self {
+        Self {
+            name: Some(name.to_owned()),
+            ..self
+        }
+    }
+
     pub fn words(words: Vec<String>) -> Self {
         Self {
             kind: Kind::Words { words },

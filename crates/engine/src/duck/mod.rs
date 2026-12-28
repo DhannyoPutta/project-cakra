@@ -7,7 +7,7 @@
 mod child;
 mod cost;
 mod crew;
-mod draw;
+pub(crate) mod draw;
 mod figure;
 mod guess;
 mod inside;

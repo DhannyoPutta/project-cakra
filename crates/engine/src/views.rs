@@ -433,7 +433,7 @@ impl Reader<'_> {
     fn show(&self, item: &Item) -> Result<Show, Mistake> {
         let wrong = |span: Span, message: String| self.wrong(span, message);
         let odd = || {
-            let like = parts::ALL[0].example;
+            let like = parts::HISTOGRAM.example;
             wrong(
                 item.span(),
                 format!("`show` must name a part, like `{like}`"),
@@ -472,11 +472,16 @@ impl Reader<'_> {
             }
             settings.insert(setting.name.to_owned(), given);
         }
-        Ok(Show {
+        let show = Show {
             part: name,
             settings,
             line: item.span().map_or(1, |span| line_at(self.text, span.start)),
-        })
+        };
+        // Each of them is right, but maybe not together.
+        match show.check() {
+            Ok(_) => Ok(show),
+            Err(why) => Err(wrong(item.span(), why)),
+        }
     }
 
     fn draw(&self, item: &Item) -> Result<Vec<Layer>, Mistake> {

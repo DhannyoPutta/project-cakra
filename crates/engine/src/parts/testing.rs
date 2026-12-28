@@ -49,6 +49,15 @@ pub fn numbers(value: &Value) -> Vec<f64> {
 
 /// The settings are written as in a file, without the result.
 pub fn figure(sql: &str, show: &str) -> Result<Figure, String> {
+    on(&[("t", sql)], show)
+}
+
+/// The same with a second result, called `e`.
+pub fn figure_with(sql: &str, other: &str, show: &str) -> Result<Figure, String> {
+    on(&[("t", sql), ("e", other)], show)
+}
+
+fn on(all: &[(&str, &str)], show: &str) -> Result<Figure, String> {
     let (part, settings) = show.split_once(',').unwrap_or((show, ""));
     let text = format!("x = {{ {settings} }}");
     let text: DocumentMut = text.parse().expect("settings");
@@ -73,26 +82,29 @@ pub fn figure(sql: &str, show: &str) -> Result<Figure, String> {
         line: 0,
     };
     let duckdb = duckdb::Connection::open_in_memory().expect("open");
-    duckdb
-        .execute_batch(&format!("CREATE TABLE t AS {sql}"))
-        .expect("a table");
-    let mut columns = duckdb
-        .prepare("SELECT column_name, column_type FROM (DESCRIBE t)")
-        .expect("columns");
-    let columns = columns
-        .query_map([], |row| {
+    let tables = all.iter().map(|(name, sql)| {
+        let made = duckdb.execute_batch(&format!("CREATE TABLE {name} AS {sql}"));
+        made.expect("a table");
+        let mut columns = duckdb
+            .prepare(&format!(
+                "SELECT column_name, column_type FROM (DESCRIBE {name})"
+            ))
+            .expect("columns");
+        let columns = columns.query_map([], |row| {
             Ok(Column {
                 name: row.get(0)?,
                 kind: row.get(1)?,
             })
-        })
-        .expect("columns");
-    let table = Table {
-        called: "t".to_owned(),
-        from: "t".to_owned(),
-        columns: columns.map(|column| column.expect("a column")).collect(),
-    };
-    count(&duckdb, vec![table], &show).map_err(|failure| failure.message)
+        });
+        let columns = columns.expect("columns");
+        Table {
+            called: (*name).to_owned(),
+            from: (*name).to_owned(),
+            columns: columns.map(|column| column.expect("a column")).collect(),
+        }
+    });
+    let tables = tables.collect();
+    count(&duckdb, tables, &show).map_err(|failure| failure.message)
 }
 
 pub fn chart(figure: &Figure) -> &Chart {
@@ -121,7 +133,7 @@ pub fn bins(figure: &Figure) -> &[Bin] {
 pub fn cells(figure: &Figure) -> &[Cell] {
     let mut marks = chart(figure).marks.iter();
     let cells = marks.find_map(|mark| match mark {
-        Mark::Cells { cells } => Some(cells),
+        Mark::Cells { cells, .. } => Some(cells),
         _ => None,
     });
     cells.expect("cells")

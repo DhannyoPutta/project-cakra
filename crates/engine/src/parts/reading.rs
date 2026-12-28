@@ -21,6 +21,14 @@ impl Reading<'_> {
         self.tables.values().next().expect("a part has a table")
     }
 
+    /// The second one, which `with` names.
+    pub fn other(&self) -> &Table {
+        self.tables
+            .values()
+            .next_back()
+            .expect("a part has a table")
+    }
+
     /// What a query reads from. Larger ones than a chart can be made of are refused first.
     pub fn from(&self) -> &str {
         &self.table().from
@@ -36,6 +44,22 @@ impl Reading<'_> {
     pub fn numbers(&self, setting: &str) -> Result<String, Failure> {
         self.table()
             .numbers(self.show.text(setting).unwrap_or_default())
+    }
+
+    /// Whether somebody gave this setting.
+    pub fn has(&self, setting: &str) -> bool {
+        self.show.settings.contains_key(setting)
+    }
+
+    pub fn is_on(&self, setting: &str) -> bool {
+        self.show.settings.get(setting) == Some(&Given::Yes(true))
+    }
+
+    pub fn number(&self, setting: &str) -> Option<f64> {
+        match self.show.settings.get(setting) {
+            Some(Given::Number(number)) => Some(*number),
+            _ => None,
+        }
     }
 
     pub fn whole(&self, setting: &str) -> Option<u64> {

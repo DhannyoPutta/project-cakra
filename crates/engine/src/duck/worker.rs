@@ -786,7 +786,7 @@ fn remote_version(address: &str) -> Reply {
     })
 }
 
-pub(super) fn quote(text: &str) -> String {
+pub(crate) fn quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
 }
 

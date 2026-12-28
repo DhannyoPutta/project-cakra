@@ -17,20 +17,43 @@ use crate::command::Type;
 use crate::duck::table::Table;
 use crate::run::Failure;
 
+mod bars;
+mod box_plot;
 mod confusion_matrix;
 mod figure;
+mod heatmap;
 mod histogram;
+mod line;
+mod numbers;
+mod points;
+mod ranking;
 mod reading;
+mod roc_curve;
+mod rows;
 #[cfg(test)]
 mod testing;
 
-pub use figure::{
-    Axis, Bin, Body, Cell, Chart, Colour, Figure, Kind, Mark, Rule, Said, Series, Tone, Val,
-};
+pub use figure::*;
 pub(crate) use reading::Reading;
 
 /// Every part, in the order in which people see them.
-pub const ALL: &[Part] = &[histogram::PART, confusion_matrix::PART];
+pub const ALL: &[Part] = &[
+    numbers::WITH_CHANGE,
+    numbers::WITH_LINE,
+    numbers::PROGRESS,
+    bars::PART,
+    ranking::PART,
+    line::PART,
+    histogram::PART,
+    box_plot::PART,
+    points::PART,
+    heatmap::PART,
+    confusion_matrix::PART,
+    roc_curve::PART,
+];
+
+/// The one that messages take as an example.
+pub(crate) const HISTOGRAM: &Part = &histogram::PART;
 
 /// A ready-made part.
 #[derive(Debug, Serialize)]
@@ -45,14 +68,24 @@ pub struct Part {
     pub settings: &'static [Setting],
     /// How it is written in a file.
     pub example: &'static str,
+    /// What is wrong with settings that do not fit to each other.
+    #[serde(skip)]
+    clash: fn(&Show) -> Option<&'static str>,
     #[serde(skip)]
     count: fn(&Reading<'_>) -> Result<Figure, Failure>,
 }
 
+/// For a part whose settings always fit to each other.
+const NO_CLASH: fn(&Show) -> Option<&'static str> = |_| None;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Group {
+    Number,
+    Compare,
+    Time,
     Spread,
+    Relation,
     Model,
 }
 
@@ -66,6 +99,28 @@ pub struct Setting {
     pub is_needed: bool,
 }
 
+impl Setting {
+    const fn needed(name: &'static str, takes: Takes, about: &'static str) -> Self {
+        Self {
+            name,
+            about,
+            takes,
+            is_needed: true,
+        }
+    }
+
+    const fn free(name: &'static str, takes: Takes, about: &'static str) -> Self {
+        Self {
+            name,
+            about,
+            takes,
+            is_needed: false,
+        }
+    }
+}
+
+const FROM: Setting = Setting::needed("from", Takes::Table, "the result with the rows");
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(tag = "is", rename_all = "snake_case")]
 pub enum Takes {
@@ -76,9 +131,20 @@ pub enum Takes {
     /// A column with anything.
     Column,
     /// A whole number between these two.
-    Whole { from: u64, to: u64 },
-    /// One of these words. The first one counts if nobody says anything.
-    OneOf { words: &'static [&'static str] },
+    Whole {
+        from: u64,
+        to: u64,
+    },
+    Number,
+    /// `true` or `false`, which is what counts if nobody says anything.
+    Yes,
+    /// Any words.
+    Text,
+    /// One of these words. The first one counts if nobody says anything, unless the setting says
+    /// otherwise.
+    OneOf {
+        words: &'static [&'static str],
+    },
 }
 
 /// What somebody gave for a setting.
@@ -137,6 +203,16 @@ impl Takes {
                 }
                 _ => Err(format!("must be a whole number from {from} to {to}")),
             },
+            Self::Number => match given {
+                Some(Given::Number(number)) if number.is_finite() => Ok(()),
+                _ => Err("must be a number".to_owned()),
+            },
+            Self::Yes => match given {
+                Some(Given::Yes(_)) => Ok(()),
+                _ => Err("must be `true` or `false`".to_owned()),
+            },
+            Self::Text if is_text => Ok(()),
+            Self::Text => Err("must be a text in quotes".to_owned()),
             Self::OneOf { words } => match given {
                 Some(Given::Text(word)) if words.contains(&&word[..]) => Ok(()),
                 _ => Err(format!("must be {}", either(words))),
@@ -181,7 +257,10 @@ impl Show {
         let mut needed = part.settings.iter().filter(|setting| setting.is_needed);
         match needed.find(|setting| !self.settings.contains_key(setting.name)) {
             Some(missing) => Err(missing_one(part, missing)),
-            None => Ok(part),
+            None => match (part.clash)(self) {
+                Some(why) => Err(format!("`{}` {why}", part.name)),
+                None => Ok(part),
+            },
         }
     }
 }

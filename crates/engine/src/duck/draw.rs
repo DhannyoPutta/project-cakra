@@ -9,13 +9,13 @@ use crate::run::{Failure, Source};
 use crate::views::Way;
 
 /// So many rows come as they are. Of more, a line keeps its shape and points are picked.
-const MOST: u64 = 1000;
+pub(crate) const MOST: u64 = 1000;
 /// Of a longer line, four rows of each part come: the first, the last, the lowest and the
 /// highest.
 const PARTS: u64 = MOST / 4;
 /// More bars than this are thinner than a line.
-const MOST_BARS: u64 = 400;
-const MOST_WORDS: u64 = 100;
+pub(crate) const MOST_BARS: u64 = 400;
+pub(crate) const MOST_WORDS: u64 = 100;
 
 /// What to read.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -95,7 +95,7 @@ pub(super) fn draw(wanted: &Drawing) -> Result<Drawn, Failure> {
             duckdb.query_row(&ends, [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
         }
     };
-    let parts = in_parts(&rows, low.unwrap_or(0.0), high.unwrap_or(0.0));
+    let ends = (low.unwrap_or(0.0), high.unwrap_or(0.0));
     let is_part = all_rows > MOST && matches!(wanted.way, Way::Points);
     let sql = match (kind, wanted.way) {
         _ if all_rows > MOST_ROWS => return Err(too_large(&wanted.called)),
@@ -111,23 +111,8 @@ pub(super) fn draw(wanted: &Drawing) -> Result<Drawn, Failure> {
         (_, Way::Points) => format!(
             "FROM (FROM ({rows}) USING SAMPLE reservoir({MOST} ROWS) REPEATABLE (1)) ORDER BY x"
         ),
-        (_, Way::Band) => format!(
-            "{parts} SELECT min(x) AS x, min(n0), max(n1) FROM parts GROUP BY part ORDER BY x"
-        ),
-        (_, Way::Line | Way::Bars) => format!(
-            "{parts}, shape AS (
-                 SELECT unnest([
-                     {{'x': min(x), 'n': arg_min(n0, x)}},
-                     {{'x': arg_min(x, n0), 'n': min(n0)}},
-                     {{'x': arg_max(x, n0), 'n': max(n0)}},
-                     {{'x': max(x), 'n': arg_max(n0, x)}}
-                 ]) AS one FROM parts WHERE n0 IS NOT NULL GROUP BY part
-                 -- A part without any number is a gap.
-                 UNION ALL
-                 SELECT {{'x': min(x), 'n': NULL}} FROM parts GROUP BY part HAVING count(n0) = 0
-             )
-             SELECT DISTINCT one.x AS x, one.n AS n FROM shape ORDER BY x, n"
-        ),
+        (_, Way::Band) => band(&rows, ends),
+        (_, Way::Line | Way::Bars) => shape(&rows, ends),
     };
     if wanted.way == Way::Bars {
         let twice = format!("SELECT count(*) > count(DISTINCT x) FROM ({sql})");
@@ -157,8 +142,34 @@ pub(super) fn draw(wanted: &Drawing) -> Result<Drawn, Failure> {
     })
 }
 
+/// The rows of a longer line that make a difference in the picture. `rows` has the columns `x` and
+/// `n0`, and `ends` are the smallest and the largest `x`.
+pub(crate) fn shape(rows: &str, ends: (f64, f64)) -> String {
+    let parts = in_parts(rows, ends);
+    format!(
+        "{parts}, shape AS (
+             SELECT unnest([
+                 {{'x': min(x), 'n': arg_min(n0, x)}},
+                 {{'x': arg_min(x, n0), 'n': min(n0)}},
+                 {{'x': arg_max(x, n0), 'n': max(n0)}},
+                 {{'x': max(x), 'n': arg_max(n0, x)}}
+             ]) AS one FROM parts WHERE n0 IS NOT NULL GROUP BY part
+             -- A part without any number is a gap.
+             UNION ALL
+             SELECT {{'x': min(x), 'n': NULL}} FROM parts GROUP BY part HAVING count(n0) = 0
+         )
+         SELECT DISTINCT one.x AS x, one.n AS n FROM shape ORDER BY x, n"
+    )
+}
+
+/// The same for a band, as wide as it is anywhere in each part. Its upper edge is `n1`.
+pub(crate) fn band(rows: &str, ends: (f64, f64)) -> String {
+    let parts = in_parts(rows, ends);
+    format!("{parts} SELECT min(x) AS x, min(n0), max(n1) FROM parts GROUP BY part ORDER BY x")
+}
+
 /// All rows, each with the part of the chart in which it is.
-fn in_parts(rows: &str, low: f64, high: f64) -> String {
+fn in_parts(rows: &str, (low, high): (f64, f64)) -> String {
     // Halves, because the whole way between the two can be more than a number can be.
     let part = match high > low {
         true => format!(

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use super::figure::{Axis, Body, Cell, Chart, Colour, Figure, Mark, Said, Series, Tone, Val};
 use super::reading::{Reading, counted};
-use super::{Group, Part, Setting, Takes};
+use super::{Group, NO_CLASH, Part, Setting, Takes};
 use crate::approval::visible;
 use crate::run::Failure;
 
@@ -45,6 +45,7 @@ pub(super) const PART: Part = Part {
         },
     ],
     example: r#"show = { part = "confusion_matrix", from = "guesses", truth = "drink", predicted = "guess" }"#,
+    clash: NO_CLASH,
     count,
 };
 
@@ -149,22 +150,21 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         ),
         left_out: left_out.into_iter().collect(),
         body: Body::Chart(Chart {
-            across: Axis {
-                name: Some("predicted".to_owned()),
-                ..Axis::words(words.clone())
-            },
-            up: Axis::words(words),
-            series: vec![
-                Series {
-                    name: "Right".to_owned(),
-                    colour: Colour::Blue,
-                },
-                Series {
-                    name: "Wrong".to_owned(),
-                    colour: Colour::Orange,
-                },
-            ],
-            marks: vec![Mark::Cells { cells }],
+            marks: vec![Mark::Cells { cells, ramp: None }],
+            ..Chart::new(
+                Axis::words(words.clone()).named("predicted"),
+                Axis::words(words),
+                vec![
+                    Series {
+                        name: "Right".to_owned(),
+                        colour: Colour::Blue,
+                    },
+                    Series {
+                        name: "Wrong".to_owned(),
+                        colour: Colour::Orange,
+                    },
+                ],
+            )
         }),
         now: vec![Said::share("Right", right, all, "all")],
     })

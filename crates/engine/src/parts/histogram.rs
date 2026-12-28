@@ -1,8 +1,8 @@
 //! How often which numbers come.
 
-use super::figure::{Axis, Bin, Body, Chart, Colour, Figure, Kind, Mark, Rule, Said, Series};
+use super::figure::{Axis, Bin, Body, Chart, Figure, Kind, Mark, Rule, Said, Series};
 use super::reading::{Reading, counted, plain};
-use super::{Group, Part, Setting, Takes};
+use super::{Group, NO_CLASH, Part, Setting, Takes};
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
@@ -33,6 +33,7 @@ pub(super) const PART: Part = Part {
         },
     ],
     example: r#"show = { part = "histogram", from = "visits", of = "minutes" }"#,
+    clash: NO_CLASH,
     count,
 };
 
@@ -134,24 +135,12 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         is_upright: true,
         at: ends.median,
         name: "half are at most".to_owned(),
+        is_event: false,
     };
     Ok(Figure {
         about: format!("{column}, {}", counted(ends.rows, "row", "rows")),
         left_out: left_out.collect(),
         body: Body::Chart(Chart {
-            across: Axis {
-                kind: Kind::Number {
-                    from: Some(first),
-                    to: Some(last),
-                    is_whole: bins.is_whole,
-                },
-                name: Some(column.clone()),
-            },
-            up: Axis::number(Some(0.0), None),
-            series: vec![Series {
-                name: column.clone(),
-                colour: Colour::Blue,
-            }],
             marks: vec![
                 Mark::Bins {
                     series: 0,
@@ -159,6 +148,18 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
                 },
                 Mark::Rule(median),
             ],
+            ..Chart::new(
+                Axis {
+                    kind: Kind::Number {
+                        from: Some(first),
+                        to: Some(last),
+                        is_whole: bins.is_whole,
+                    },
+                    name: Some(column.clone()),
+                },
+                Axis::number(Some(0.0), None),
+                Series::all(std::slice::from_ref(column)),
+            )
         }),
         now: vec![
             Said::number("Median", ends.median),
