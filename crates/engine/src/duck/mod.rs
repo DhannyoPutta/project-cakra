@@ -19,6 +19,7 @@ mod sample;
 mod scope;
 mod sift;
 mod size;
+mod table;
 mod texts;
 mod weigh;
 pub mod worker;

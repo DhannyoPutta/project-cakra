@@ -3,10 +3,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::worker::{Sources, check_saved, columns, name, open};
+use super::table::{MOST_ROWS, is_number, tables, too_large};
 use crate::approval::visible;
 use crate::run::{Failure, Source};
-use crate::similar::{did_you_mean, similar};
 use crate::views::Way;
 
 /// So many rows come as they are. Of more, a line keeps its shape and points are picked.
@@ -19,11 +18,6 @@ const MOST_BARS: u64 = 400;
 const MOST_WORDS: u64 = 100;
 /// The longest word, in characters.
 const LONGEST_WORD: usize = 100;
-
-/// All rows are read, so larger tables need a step that makes them smaller.
-const MOST_ROWS: u64 = 50_000_000;
-/// The same for text files, in bytes, because these are slower to read.
-const LONGEST_FILE: u64 = 256 * 1024 * 1024;
 
 /// What to read.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -69,59 +63,19 @@ pub enum At {
 }
 
 pub(super) fn draw(wanted: &Drawing) -> Result<Drawn, Failure> {
-    if let Source::Csv(path) = &wanted.source
-        && std::fs::metadata(path).is_ok_and(|file| file.len() > LONGEST_FILE)
-    {
-        return Err(too_large(wanted));
-    }
-    let duckdb = open()?;
-    let mut sources = Sources {
-        duckdb: &duckdb,
-        allowed: Vec::new(),
-        folders: Vec::new(),
-        saved: std::collections::BTreeMap::new(),
-    };
-    let from = sources.from(&wanted.source)?;
-    // One thread, so that the same table always gives the same picture.
-    duckdb.execute_batch(&format!(
-        "SET threads = 1;
-         SET allowed_paths = [{}];
-         SET enable_external_access = false;
-         SET lock_configuration = true;",
-        sources.allowed.join(", ")
-    ))?;
-    for database in sources.saved.values() {
-        check_saved(&duckdb, database)?;
-    }
-    // Both write down how many rows they have, so this reads nothing. It comes first, because
-    // what follows reads all of them, also the ones that have no place in the chart.
-    if matches!(wanted.source, Source::Saved(_) | Source::Parquet(_)) {
-        let count = format!("SELECT count(*) FROM {from}");
-        let rows: u64 = duckdb.query_row(&count, [], |row| row.get(0))?;
-        if rows > MOST_ROWS {
-            return Err(too_large(wanted));
-        }
-    }
-    let all = columns(&duckdb, &format!("FROM {from}"))?;
-    let (across, kind) = pick(&all, &wanted.across, wanted)?;
+    let (duckdb, tables) = tables(&[(wanted.called.clone(), wanted.source.clone())])?;
+    let table = &tables[0];
+    let from = &table.from;
+    let across = table.column(&wanted.across)?;
     // DuckDB cannot make milliseconds of these.
-    let has_nanoseconds = kind == "TIMESTAMP_NS";
-    let kind = kind_of(kind);
+    let has_nanoseconds = across.kind == "TIMESTAMP_NS";
+    let kind = kind_of(&across.kind);
     let mut numbers = Vec::new();
     for column in &wanted.columns {
-        let (column, kind) = pick(&all, column, wanted)?;
-        if !is_number(kind) {
-            return Err(Failure::new(format!(
-                "`{}` in `{}` has no numbers",
-                visible(column),
-                visible(&wanted.called)
-            )));
-        }
-        // What is no number, such as the result of 0/0, is a gap.
-        let column = format!("CAST({} AS DOUBLE)", name(column));
-        numbers.push(format!("CASE WHEN isfinite({column}) THEN {column} END"));
+        numbers.push(table.numbers(column)?);
     }
-    let column = name(across);
+    let column = across.sql();
+    let across = &across.name[..];
     let (at, is_there) = match kind {
         Across::Day | Across::Time => (
             // Without a time zone, a day is the same day everywhere.
@@ -166,7 +120,7 @@ pub(super) fn draw(wanted: &Drawing) -> Result<Drawn, Failure> {
     let parts = in_parts(&rows, low.unwrap_or(0.0), high.unwrap_or(0.0));
     let is_part = all_rows > MOST && matches!(wanted.way, Way::Points);
     let sql = match (kind, wanted.way) {
-        _ if all_rows > MOST_ROWS => return Err(too_large(wanted)),
+        _ if all_rows > MOST_ROWS => return Err(too_large(&wanted.called)),
         // Weekdays and months have an order that only the table knows.
         (Across::Word, _) if all_rows > MOST_WORDS => {
             return Err(too_many(wanted, across, all_rows, "words"));
@@ -238,30 +192,6 @@ fn in_parts(rows: &str, low: f64, high: f64) -> String {
     format!("WITH parts AS (SELECT *, {part} AS part FROM ({rows}))")
 }
 
-/// As in SQL, capital letters do not matter.
-fn pick<'a>(
-    all: &'a [(String, String)],
-    wanted: &str,
-    drawing: &Drawing,
-) -> Result<(&'a str, &'a str), Failure> {
-    let exact = all.iter().find(|(column, _)| column == wanted);
-    let alike = || {
-        let mut all = all.iter();
-        all.find(|(column, _)| column.to_lowercase() == wanted.to_lowercase())
-    };
-    if let Some((column, kind)) = exact.or_else(alike) {
-        return Ok((column, kind));
-    }
-    let table = visible(&drawing.called);
-    let meant = similar(wanted, all.iter().map(|(column, _)| &column[..]));
-    let meant = meant.map(|column| format!(". {}", did_you_mean(&visible(column))));
-    Err(Failure::new(format!(
-        "`{table}` has no column `{}`{}",
-        visible(wanted),
-        meant.unwrap_or_default()
-    )))
-}
-
 fn kind_of(kind: &str) -> Across {
     match kind {
         "DATE" => Across::Day,
@@ -269,20 +199,6 @@ fn kind_of(kind: &str) -> Across {
         kind if is_number(kind) => Across::Number,
         _ => Across::Word,
     }
-}
-
-pub(super) fn is_number(kind: &str) -> bool {
-    let whole = kind.strip_prefix('U').unwrap_or(kind);
-    let is_whole = ["TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT"].contains(&whole);
-    let is_decimal = kind.starts_with("DECIMAL(") && kind.ends_with(')');
-    is_whole || is_decimal || matches!(kind, "FLOAT" | "DOUBLE")
-}
-
-fn too_large(wanted: &Drawing) -> Failure {
-    Failure::new(format!(
-        "`{}` is too large to draw. Add a step that makes it smaller, and draw what that gives",
-        visible(&wanted.called)
-    ))
 }
 
 fn too_many(wanted: &Drawing, across: &str, rows: u64, what: &str) -> Failure {

@@ -4,8 +4,8 @@
 use duckdb::Connection;
 use serde::{Deserialize, Serialize};
 
-use super::draw::is_number;
 use super::peek::{MOST_COLUMNS, find};
+use super::table::is_number;
 use super::worker::{Sources, check_saved, columns, name, open, quote};
 use crate::approval::visible;
 use crate::run::{Failure, Source};
