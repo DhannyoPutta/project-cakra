@@ -5,8 +5,9 @@ use super::figure::{
     Answers, Axis, Body, Chart, Colour, Figure, Kind, Line, Mark, Said, Series, Val,
 };
 use super::reading::{Reading, counted};
-use super::rows::{Rows, Scale, Wanted, parts};
+use super::rows::{DAY, Rows, Scale, Wanted, parts};
 use super::{FROM, Group, NO_CLASH, Part, Setting, Takes, look};
+use crate::approval::visible;
 use crate::duck::draw::Across;
 use crate::run::Failure;
 
@@ -52,7 +53,6 @@ pub(super) const PART: Part = Part {
 
 /// Of more, some are picked, and the card says so.
 const MOST: u64 = 20_000;
-const DAY: f64 = 86_400_000.0;
 
 /// A straight line through the points of one group.
 struct Trend {
@@ -97,7 +97,14 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         ));
     }
     let mut now = Vec::new();
-    if reading.is_on("trend") && !matches!(rows.across.kind, Kind::Words { .. }) {
+    let is_words = matches!(rows.across.kind, Kind::Words { .. });
+    if reading.is_on("trend") && is_words {
+        left_out.push(format!(
+            "no trend, because `{}` has no numbers or dates",
+            visible(across)
+        ));
+    }
+    if reading.is_on("trend") && !is_words {
         let trends = trends(reading, &rows)?;
         if trends.is_empty() {
             left_out.push("no trend, because all points are at one place".to_owned());
@@ -325,5 +332,16 @@ mod tests {
         }
         let none = figure("SELECT 1 AS x, 2 AS y WHERE false", show).expect("nothing");
         assert!(why_nothing(&none).starts_with("There is nothing"));
+    }
+
+    #[test]
+    fn a_trend_over_words_is_said_to_be_missing() {
+        let sql = "FROM (VALUES ('a', 2), ('b', 3)) AS t(x, y)";
+        let got = figure(sql, "points, across = \"x\", of = \"y\", trend = true").expect("points");
+        assert_eq!(
+            got.left_out,
+            ["no trend, because `x` has no numbers or dates"]
+        );
+        assert!(got.now.is_empty());
     }
 }
