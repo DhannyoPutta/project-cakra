@@ -155,7 +155,7 @@ for (const { name, start } of browsers) {
     const [before, places] = [await browser.js<string>(view), await placesIn(browser)];
 
     served.change("numbered.sql", (text) => text.replace("order by day", "order by day desc"));
-    await until(browser, `document.querySelector(".body .cm-content").textContent.includes("day desc")`);
+    await until(browser, `document.querySelector(".body .cm-content")?.textContent.includes("day desc")`);
     // Half a sentence: the mistake shows, and the board is still there.
     const good = readFileSync(join(served.folder!, "numbered.sql"), "utf8");
     served.change("numbered.sql", () => "selec");
@@ -175,7 +175,8 @@ for (const { name, start } of browsers) {
       served.change("cakrawala.toml", () => project);
     }
     await until(browser, `document.querySelector(".mistakes") === null`);
-    await until(browser, `document.querySelector(".body .cm-content").textContent.includes("day desc")`);
+    // The code is read again, and there is no editor until it came.
+    await until(browser, `document.querySelector(".body .cm-content")?.textContent.includes("day desc")`);
     assert.equal(await browser.js(view), before);
     assert.deepEqual(await placesIn(browser), places);
     served.change("numbered.sql", (text) => text.replace("day desc", "day"));
