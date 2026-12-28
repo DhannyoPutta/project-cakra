@@ -18,7 +18,7 @@ What `cakrawala board` shows in the browser. The server behind it is in [`../src
 - `src/parts/chart/` draws every chart without any package. The program gives a figure in the units of the data (`figure.ts`), `plot.ts` works out where its marks stand (`scaled.ts` between two scales, `grid.ts` for cells, `lengths.ts` for lying bars, `trail.ts` below a large number), `pointer.ts` finds the mark under the pointer and sleeps until one comes (D53), and `Figure.tsx` puts it on the page. `look.ts` puts the look that a card or a step wants on a figure (D54), so that every part gets it from one place, and `format.ts` writes numbers and days as somebody wants them. `tests/browser/gallery.ts` has an example of every part, and `tests/browser/looks.ts` one of every change of the look.
 - `src/canvas/` is the board. `grid.ts`, `view.ts`, `wheel.ts`, `cards.ts`, `tidy.ts`, `layout.ts` (cards moved by hand), `room.ts` (what an open card pushes down) and `detour.ts` (wires around cards) only calculate and know nothing of the page.
 - `dist/` is the finished page, as one file, and the rule for which script and styles it may use. It is committed, and the program contains it. After a change run `just page`. `just check` says if that was forgotten.
-- `try/` has a page with made-up cards and one with every part, only for trying and testing.
+- `try/` has a page with made-up cards, one with every part and one with twenty charts, only for trying and testing.
 
 Needs Node 24 or later. First `npm ci`, then:
 
@@ -28,7 +28,7 @@ Needs Node 24 or later. First `npm ci`, then:
 | `npm run check` | Checks the types |
 | `npm test` | Tests the calculations and the rules, without a browser |
 | `npm run test:browser` | Tests with a real mouse, wheel and keyboard in Chrome, and in Firefox if `FIREFOX` names it. `CHROME` can name another browser, such as Edge |
-| `npm run speed` | Measures how evenly 200 cards move |
+| `npm run speed` | Measures how evenly 200 cards move, and how fast charts answer the pointer |
 
 `PAGE` names a page of `try/` that is served already, and `BOARD_SMALL`, `BOARD_ASKING`, `BOARD_HEAVY`, `BOARD_EDIT`, `BOARD_BUILD`, `BOARD_TRY`, `BOARD_VIEW` and `BOARD_TERMINAL` boards of the test projects (`tests/browser/project.ts`), for a browser on another system.
 

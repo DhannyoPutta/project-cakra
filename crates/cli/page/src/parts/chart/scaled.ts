@@ -316,22 +316,23 @@ type Naming = {
 
 /** Every point on its own, from left to right. */
 function singles(layers: Layer[], { headOf, placeOf, nameOf, colourOf, xOf, yOf, across, written }: Naming): Hit[] {
-  const hits = layers.flatMap((mark): Hit[] => {
+  const hits: Hit[] = [];
+  for (const mark of layers) {
     const [name, colour] = [nameOf(mark.series), colourOf(mark.series)];
     const chosen = { is: "dot", colour } as const;
     const said = mark.is === "line" ? mark.said : undefined;
     const names = mark.is === "dots" ? mark.names : undefined;
-    return (mark.points as Point[]).flatMap(([at, value], i): Hit[] => {
-      if (value === null) return [];
+    (mark.points as Point[]).forEach(([at, value], i) => {
+      if (value === null) return;
       const tell = (): Told => {
         if (said?.[i]) return { head: name, rows: said[i].flatMap((one) => rowsOf(one, written)) };
         const own = { name, words: written(value) };
         if (!names?.[i]) return { head: headOf(placeOf(at, true)), rows: [own] };
         return { head: names[i], rows: [{ name: across.name ?? "", words: placeOf(at, true) }, own] };
       };
-      return [{ area: null, at: { x: xOf(at), y: yOf(value) }, chosen, tell }];
+      hits.push({ area: null, at: { x: xOf(at), y: yOf(value) }, chosen, tell });
     });
-  });
+  }
   return hits.sort((a, b) => a.at.x - b.at.x);
 }
 

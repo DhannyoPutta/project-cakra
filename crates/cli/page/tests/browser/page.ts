@@ -10,7 +10,7 @@ export async function serve(): Promise<{ address: string; close: () => Promise<v
   const { build, preview } = await import("vite");
   const root = join(import.meta.dirname, "../../try");
   const outDir = join(import.meta.dirname, "../../node_modules/.try-page");
-  await build({ root, logLevel: "error", build: { outDir, emptyOutDir: true, rolldownOptions: { input: ["index.html", "parts.html"].map((file) => join(root, file)) } } });
+  await build({ root, logLevel: "error", build: { outDir, emptyOutDir: true, rolldownOptions: { input: ["index.html", "parts.html", "charts.html"].map((file) => join(root, file)) } } });
   const server = await preview({
     root, build: { outDir }, preview: { port: 0, host: "127.0.0.1" },
   });

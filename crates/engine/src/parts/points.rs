@@ -172,7 +172,7 @@ fn dots(reading: &Reading<'_>, rows: &Rows, groups: usize) -> Result<Vec<Mark>, 
         false => sql,
     };
     let all = reading.all(
-        &format!("SELECT s, p, n, coalesce(w, '') FROM ({sql})"),
+        &format!("SELECT s, p, n, coalesce(w, '') FROM ({sql}) ORDER BY p, n"),
         |row| {
             Ok((
                 row.get::<_, usize>(0)?,
@@ -343,5 +343,13 @@ mod tests {
             ["no trend, because `x` has no numbers or dates"]
         );
         assert!(got.now.is_empty());
+    }
+
+    /// The page needs them in this order, and takes longer to make it.
+    #[test]
+    fn points_come_from_left_to_right() {
+        let sql = "SELECT (i * 7919) % 101 AS x, i AS y FROM range(100) AS r(i)";
+        let got = figure(sql, "points, across = \"x\", of = \"y\"").expect("points");
+        assert!(dots(&got, 0).0.is_sorted());
     }
 }

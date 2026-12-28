@@ -9,7 +9,7 @@
     "check": "tsc",
     "test": "node --test tests/*.test.ts",
     "test:browser": "node --test --test-concurrency=1 tests/browser/*.test.ts",
-    "speed": "node tests/browser/speed.ts"
+    "speed": "node tests/browser/speed.ts && node tests/browser/charts-speed.ts"
   },
   "dependencies": {
     "@codemirror/commands": "6.11.2",
