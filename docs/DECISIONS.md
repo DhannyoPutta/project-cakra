@@ -1065,4 +1065,6 @@ Agreed to by the owner. Adds to D43 and D52.
   `draw` stays as it is, for charts made of layers. A card has one of the two.
 - **`cakrawala parts` lists all parts with their settings**, and agents get the same list from `cakrawala mcp`.
 - **Colours and the rest of the look of a chart can be changed, also by a script.** The owner named matplotlib and seaborn as the measure for how much is possible, but not for their syntax or their default look. Good defaults come first, and nobody has to change anything.
+- **Every chart answers the pointer**, asked for by the owner: a point says its values and what else belongs to it, a bar or a cell its value, and a percentage how many it is and out of how many. The keyboard can do the same.
+- **A chart is only a picture until the pointer enters it.** Only then does the page prepare what finds the mark under the pointer, and it forgets that again when the pointer leaves. In a try with 20,000 points this took 1 ms in Chrome and 3 ms in Firefox.
 - **Not decided yet:** the names of these settings, and how a script gives them. That is agreed on from a drawing before it is built.
