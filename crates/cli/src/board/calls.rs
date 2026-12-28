@@ -1,7 +1,7 @@
 //! The calls of the board, as HTTP and JSON. Each does one thing with the session or reads
 //! one part of a step. Who may call is decided in `door.rs`.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::convert::Infallible;
 use std::fs::File;
 use std::io::Read;
@@ -124,6 +124,7 @@ pub fn all(tabs: Arc<Tabs>, door: Door) -> Router {
         .route("/stop", post(stop))
         .route("/light", post(light))
         .route("/places", post(places))
+        .route("/cards", post(open_cards))
         .route("/change", post(change))
         .route("/views", post(change_view))
         .route("/data", get(data))
@@ -605,10 +606,26 @@ async fn close(State(board): Shared, given: Result<Json<At>, JsonRejection>) -> 
     Ok(Json(json!({ "closed": true })))
 }
 
+/// The steps whose cards show their settings.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OpenCards {
+    open: BTreeSet<String>,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Moved {
     cards: BTreeMap<String, Option<Place>>,
+}
+
+async fn open_cards(here: Here, given: Result<Json<OpenCards>, JsonRejection>) -> Answer {
+    let OpenCards { open } = body(given)?;
+    let put = move |session: &Arc<Session>| {
+        session.open_cards(open.clone())?;
+        Ok(Json(json!({ "put": true })))
+    };
+    here.work(put).await
 }
 
 async fn places(here: Here, given: Result<Json<Moved>, JsonRejection>) -> Answer {

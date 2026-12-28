@@ -152,6 +152,8 @@ export const theme = {
     star: "m8 1.8l1.9 3.9l4.3 .6l-3.1 3l.7 4.3l-3.8 -2l-3.8 2l.7 -4.3l-3.1 -3l4.3 -.6z",
     hide: "m3.5 6l4.5 4.5l4.5-4.5",
     show: "m3.5 10l4.5-4.5l4.5 4.5",
+    // What opens with a click.
+    forward: "m6 3.5l4.5 4.5l-4.5 4.5",
     // Beside a number.
     less: "m12 2.5v11l-9-5.5z",
     greater: "m4 2.5v11l9-5.5z",

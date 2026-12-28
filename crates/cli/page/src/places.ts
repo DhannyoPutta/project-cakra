@@ -6,6 +6,7 @@ import type { Point } from "./canvas/grid.ts";
 import {
   beside, isOnGrid, layoutOf, placing, snapping, type Changes, type Place, type Saved,
 } from "./canvas/layout.ts";
+import { folded, roomFor } from "./canvas/room.ts";
 import { tidy } from "./canvas/tidy.ts";
 import { useEffect, useMemo, useRef, useState } from "./react.ts";
 import { useServer } from "./at.ts";
@@ -39,8 +40,10 @@ const textOf = (saved: Saved) => JSON.stringify([...saved].sort(([a], [b]) => (a
 const savedIn = ({ places }: State): Saved => new Map(Object.entries(places));
 
 /** Where the cards are that nobody can move. */
-export const placesOf = (state: State, cards: Card[], wires: Wire[]): ReadonlyMap<string, Point> =>
-  layoutOf(cards, wires, tidy(cards, wires), savedIn(state)).places;
+export function placesOf(state: State, cards: Card[], wires: Wire[]): ReadonlyMap<string, Point> {
+  const flat = cards.map(folded);
+  return roomFor(cards, layoutOf(flat, wires, tidy(flat, wires), savedIn(state)).places);
+}
 
 export function usePlaces(state: State, cards: Card[], wires: Wire[]): Placing {
   const { post } = useServer();
@@ -51,8 +54,10 @@ export function usePlaces(state: State, cards: Card[], wires: Wire[]): Placing {
   const [mine, setMine] = useState<Saved | null>(null);
   const [trouble, setTrouble] = useState<string | null>(null);
   const saved = mine ?? theirs;
-  const tidied = useMemo(() => tidy(cards, wires), [cards, wires]);
-  const layout = useMemo(() => layoutOf(cards, wires, tidied, saved), [cards, wires, tidied, saved]);
+  const flat = useMemo(() => cards.map(folded), [cards]);
+  const tidied = useMemo(() => tidy(flat, wires), [flat, wires]);
+  const layout = useMemo(() => layoutOf(flat, wires, tidied, saved), [flat, wires, tidied, saved]);
+  const places = useMemo(() => roomFor(cards, layout.places), [cards, layout]);
   // It is not saved. A card between the lines says enough.
   const [wantsSnap, setWantsSnap] = useState<boolean | null>(null);
   const isSnapping = wantsSnap ?? isOnGrid(saved);
@@ -96,7 +101,7 @@ export function usePlaces(state: State, cards: Card[], wires: Wire[]): Placing {
   }, [state.placed, sent]);
 
   return {
-    places: layout.places,
+    places,
     put: (name, at) => {
       setBefore(null);
       change(placing(layout, name, at));

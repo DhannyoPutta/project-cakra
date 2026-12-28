@@ -1268,6 +1268,30 @@ fn the_areas_are_remembered_for_the_user_and_not_in_the_project() {
     assert!(!demo.folder.path().join("board.json").exists());
 }
 
+#[test]
+fn the_cards_that_are_open_are_remembered_for_the_user_and_not_in_the_project() {
+    let demo = small();
+    let board = Board::start(&demo, false);
+    assert_eq!(board.state()["open_cards"], json!([]));
+    let put = |body: &Value| board.post("/api/at/1/cards", body).status;
+    assert_eq!(put(&json!({ "open": ["total", "numbered", "total"] })), 200);
+    for wrong in [
+        json!({ "open": "total" }),
+        json!({ "open": [1] }),
+        json!({ "open": [], "path": "../x" }),
+        json!({}),
+    ] {
+        assert_eq!(put(&wrong), 422, "{wrong}");
+    }
+    assert_eq!(board.state()["open_cards"], json!(["numbered", "total"]));
+    drop(board);
+
+    let board = Board::start_as_it_is(&demo, false);
+    assert_eq!(board.state()["open_cards"], json!(["numbered", "total"]));
+    assert!(demo.home.path().join("cards.json").exists());
+    assert!(!demo.folder.path().join("cards.json").exists());
+}
+
 /// Another project of the same user.
 fn beside(demo: &Demo, name: &str, nodes: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
     let folder = demo.folder.path().join(name);

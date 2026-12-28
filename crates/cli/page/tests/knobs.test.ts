@@ -2,7 +2,9 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { heightOfKnobs, resultPoint, sizeOf, topOfKnobs, type Card } from "../src/canvas/cards.ts";
+import {
+  changedWords, foldOf, foldWords, heightOfLines, resultPoint, signsOf, sizeOf, topOfKnobs, type Card,
+} from "../src/canvas/cards.ts";
 import { SQUARE } from "../src/canvas/grid.ts";
 import { hintOf, isSame, shownOf, stepped, withValue, type Knob } from "../src/knobs/knobs.ts";
 
@@ -60,17 +62,40 @@ const card: Card = {
   knobs: [], look: null, foot: { mark: "", tone: null, text: "" },
 };
 
-test("a card with values is a whole number of squares, and its connection points stay", () => {
+test("a card with values is a whole number of squares, folded and open, and its connection points stay", () => {
   const at = { x: 0, y: 0 };
   for (const many of [0, 1, 2, 4, 10, 11, 40]) {
     const knobs = Array.from({ length: many }, (_, i) => ({ ...knob("whole", "7"), name: `n${i}` }));
-    const { width, height } = sizeOf({ ...card, knobs });
-    assert(width % SQUARE === 0 && height % SQUARE === 0);
-    assert.equal(resultPoint({ ...card, knobs }, at, "output").y, resultPoint(card, at, "output").y);
-    const { part, first } = topOfKnobs({ ...card, knobs });
-    if (many > 0) assert(first - part >= 8 && part + heightOfKnobs({ knobs }) < height);
+    const flat = { ...card, knobs };
+    const open = { ...flat, isOpen: true };
+    for (const one of [flat, open]) {
+      const { width, height } = sizeOf(one);
+      assert(width % SQUARE === 0 && height % SQUARE === 0);
+      assert.equal(resultPoint(one, at, "output").y, resultPoint(card, at, "output").y);
+    }
+    // No card beside it moves when it opens.
+    assert.equal(sizeOf(open).width, sizeOf(flat).width);
+    assert.equal(sizeOf(flat).height, sizeOf(card).height + (many === 0 ? 0 : 2 * SQUARE));
     assert.equal(shownOf(knobs).shown.length, Math.min(10, many));
+    const fold = foldOf(flat);
+    assert.equal(fold === null, many === 0);
+    if (!fold) continue;
+    const last = 27;
+    assert.equal(fold.top + fold.height, sizeOf(flat).height - last);
+    const below = sizeOf(open).height - last - topOfKnobs(open) - heightOfLines(knobs);
+    assert(topOfKnobs(open) >= fold.top + fold.height + 2 && below >= 10, `${many}: ${below}`);
   }
   const long = { ...knob("text", "x".repeat(400)), name: "y".repeat(400) };
   assert.equal(sizeOf({ ...card, knobs: [long] }).width, 300);
+});
+
+test("a folded card has no signs of its values, and says how many there are", () => {
+  const flat = { ...card, knobs: [knob("whole", "7"), knob("one_of", "mean")] };
+  assert.deepEqual(signsOf(card), []);
+  assert.deepEqual(signsOf(flat).map(({ is }) => is), ["folded"]);
+  assert.deepEqual(signsOf({ ...flat, isOpen: true }).map(({ is }) => is), ["open", "less", "greater", "hide"]);
+  assert.equal(foldWords(flat.knobs), "2 settings");
+  assert.equal(foldWords([knob("whole", "7")]), "1 setting");
+  assert.equal(changedWords(0), "");
+  assert.equal(changedWords(1), "1 changed");
 });

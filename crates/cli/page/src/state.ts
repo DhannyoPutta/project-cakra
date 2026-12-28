@@ -163,6 +163,8 @@ export type State = {
   places: { [card: string]: CardPlace };
   /** How often the page moved cards. */
   placed: number;
+  /** The steps whose cards show their settings. */
+  open_cards: string[];
   /** How often the project was looked at. What is shown of a step can be different then. */
   looks: number;
   wires:

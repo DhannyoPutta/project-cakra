@@ -45,9 +45,12 @@ for (const { name, start } of browsers) {
     await browser.mouse("down", x, y);
     await browser.mouse("up", x, y);
   };
+  const isOpen = (step: string) => browser.js<boolean>(`${is(`${card(step)} .knobs`)} !== null`);
+  const words = (step: string) => text(browser, `${card(step)} .fold`);
   /** The pointer goes to the head of a card, which brings its real fields. */
   const goTo = async (step: string) => {
     await browser.js(`${is(card(step))}.focus()`);
+    if (!(await isOpen(step))) await browser.key("s");
     await still(browser);
     const { x, y } = await browser.js<{ x: number; y: number }>(
       `(({ x, y }) => ({ x: x + 20, y: y + 15 }))(${is(card(step))}.getBoundingClientRect())`,
@@ -66,6 +69,73 @@ for (const { name, start } of browsers) {
       field.dispatchEvent(new Event("change", { bubbles: true }));
     })()`);
 
+  test(`${name}: cards are folded, a click opens one, and those below make room`, async () => {
+    const tops = () => browser.js<Record<string, number>>(
+      `Object.fromEntries([...document.querySelectorAll("[data-card]")].map((one) => [one.dataset.card, one.offsetTop]))`,
+    );
+    const top = () => browser.js<number>(`${is(`${card("forecast")} .fold`)}.getBoundingClientRect().y`);
+    assert.equal(await browser.js(`document.querySelectorAll(".card .knobs").length`), 0);
+    assert.equal(await words("forecast"), "6 settings");
+    assert.equal(await browser.js(`${is(`${card("last")} .fold`)}`), null);
+    // All of the card has to be in the window, or the board moves to show it.
+    await browser.js(`${is(card("forecast"))}.focus()`);
+    await still(browser);
+    const [before, line] = [await tops(), await top()];
+    const chosen = `document.querySelector('[data-card][aria-pressed="true"]')?.dataset.card`;
+    const wasChosen = await browser.js(chosen);
+
+    await click(browser, `${card("forecast")} .fold`);
+    await until(browser, is(`${card("forecast")} .knobs`));
+    assert.equal(await browser.js(chosen), wasChosen);
+    await still(browser);
+    const now = await tops();
+    assert.equal(now.forecast, before.forecast);
+    assert(Object.entries(now).every(([name, top]) => top >= before[name]!));
+    assert(Object.entries(now).some(([name, top]) => top > before[name]!), JSON.stringify([before, now]));
+    assert(Math.abs((await top()) - line) < 1);
+
+    // It is so again after a new load, and in no file of the project.
+    await browser.open("about:blank", 1500, 1100);
+    await browser.open(served.address, 1500, 1100);
+    await until(browser, is(`${card("forecast")} .knobs`));
+    assert.equal(await isOpen("many"), false);
+    await still(browser);
+    await browser.js(`[...document.querySelectorAll(".corner button")].find((one) => one.textContent === "100%").click()`);
+    await browser.js(`${is(card("forecast"))}.focus()`);
+    await still(browser);
+
+    await click(browser, `${card("forecast")} .fold`);
+    await until(browser, `!${is(`${card("forecast")} .knobs`)}`);
+    assert.deepEqual(await tops(), before);
+    // Without a mouse.
+    await browser.js(`${is(card("forecast"))}.focus()`);
+    await browser.key("s");
+    await until(browser, is(`${card("forecast")} .knobs`));
+    assert.equal(await text(browser, ".canvas > .unseen[role=status]"), "The settings of forecast are open.");
+    // Two quick clicks do the same as one, and change nothing that is where the line was.
+    const values = await lines("forecast", () => true);
+    const at = await browser.js<{ x: number; y: number }>(
+      `(({ x, y }) => ({ x: x + 60, y: y + 15 }))(${is(`${card("forecast")} .fold`)}.getBoundingClientRect())`,
+    );
+    await browser.mouse("move", at.x, at.y);
+    for (const what of ["down", "up", "down", "up"] as const) await browser.mouse(what, at.x, at.y);
+    await nap(500);
+    assert.equal(await isOpen("forecast"), false);
+    assert.equal(await lines("forecast", () => true), values);
+    await click(browser, `${card("forecast")} .fold`);
+    await until(browser, is(`${card("forecast")} .knobs`));
+    // A drag by that line moves the card and opens nothing.
+    const { x, y } = await browser.js<{ x: number; y: number }>(
+      `(({ x, y }) => ({ x: x + 60, y: y + 15 }))(${is(`${card("forecast")} .fold`)}.getBoundingClientRect())`,
+    );
+    await browser.mouse("move", x, y);
+    await browser.mouse("down", x, y);
+    await browser.mouse("move", x + 30, y + 30);
+    await browser.key("Escape");
+    await browser.mouse("up", x + 30, y + 30);
+    assert.equal(await isOpen("forecast"), true);
+  });
+
   test(`${name}: a card shows what its code takes, exactly where the real fields are`, async () => {
     const drawn = await browser.js<string[]>(`[...${is(card("forecast"))}.querySelectorAll(".knob")].map((one) => one.textContent)`);
     assert.deepEqual(drawn, ["days7", "averagemean", "round_to0.1", "skip_holidaysoff", `title${HOSTILE.replaceAll(`"`, "'")}`, "citynot set"]);
@@ -81,7 +151,7 @@ for (const { name, start } of browsers) {
     assert.equal(rows.length, 12);
     assert.deepEqual(await boxes(above("forecast"), ".knob, .knob-value"), rows);
     // The card has all of its signs in one drawing.
-    const signs = await boxes(card("forecast"), ".knob-signs path");
+    const signs = await boxes(card("forecast"), ".knob-signs path:not([data-is=open])");
     assert.equal(signs.length, 5);
     assert.deepEqual(await boxes(above("forecast"), "svg path"), signs);
   });
@@ -212,10 +282,10 @@ for (const { name, start } of browsers) {
     );
     await browser.mouse("move", x + 5, y + 5);
     await browser.mouse("down", x + 5, y + 5);
-    await browser.mouse("move", x + 5, y + 60);
-    await browser.mouse("move", x + 5, y + 165);
+    await browser.mouse("move", x + 5, y - 30);
+    await browser.mouse("move", x + 5, y - 75);
     await until(browser, `!${is(above("forecast"))}`);
-    await browser.mouse("up", x + 5, y + 165);
+    await browser.mouse("up", x + 5, y - 75);
     await still(browser);
     assert.notEqual(await top(), before);
     await goTo("forecast");

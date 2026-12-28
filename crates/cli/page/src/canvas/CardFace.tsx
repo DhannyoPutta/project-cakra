@@ -8,10 +8,10 @@
 import { memo } from "../react.ts";
 import { theme } from "../theme.ts";
 import { KnobLine } from "../knobs/KnobLine.tsx";
-import { shownOf, type Turn } from "../knobs/knobs.ts";
+import { isChanged, shownOf, type Turn } from "../knobs/knobs.ts";
 import { Clock } from "./Clock.tsx";
 import {
-  hasRoom, heightOf, heightOfKnobs, heightOfLook, isLong, isLongKnob, SIGN, signsOf, sizeOf, topOfKnobs, widthOfKnob,
+  changedWords, foldOf, foldWords, hasRoom, heightOf, heightOfLook, isLong, isLongKnob, SIGN, signsOf, sizeOf, topOfKnobs, widthOfKnob,
   type Card, type Port,
 } from "./cards.ts";
 import type { Point as At } from "./grid.ts";
@@ -25,15 +25,18 @@ type Props = {
   /** Whether the wire that is pulled cannot end here, or would end here now. */
   isClosed: boolean;
   isTarget: boolean;
+  /** Whether a click would open its settings, or fold them. */
+  isOverFold: boolean;
 };
 
 /** Half the side of the square of an icon. */
 const HALF = 7;
 
-export const CardFace = memo(function CardFace({ card, x, y, isChosen, isHeld, isClosed, isTarget }: Props) {
+export const CardFace = memo(function CardFace({ card, x, y, isChosen, isHeld, isClosed, isTarget, isOverFold }: Props) {
   drawn.cards += 1;
   const { width, height } = sizeOf(card);
   const { name, kind, grade, growth, work, inputs, results, look, foot, mark } = card;
+  const fold = foldOf(card);
   const cut = (line: keyof typeof isLong, text: string, more = 0) =>
     isLong[line](text.length + more, width) ? "cut" : "";
   const ports = [
@@ -77,8 +80,14 @@ export const CardFace = memo(function CardFace({ card, x, y, isChosen, isHeld, i
           <Point key={side + port.name} port={port} x={at} y={heightOf(index)} />
         ))}
       </svg>
-      {card.knobs.length > 0 && (
-        <span className="knobs" aria-hidden="true" style={{ top: topOfKnobs(card).part, height: heightOfKnobs(card) }}>
+      {fold && (
+        <span className="fold" data-over={isOverFold || undefined} style={fold}>
+          <span>{foldWords(card.knobs)}</span>
+          <span className="fold-changed">{changedWords(card.knobs.filter(isChanged).length)}</span>
+        </span>
+      )}
+      {fold && card.isOpen && (
+        <span className="knobs" aria-hidden="true" style={{ top: topOfKnobs(card) }}>
           <Knobs card={card} />
         </span>
       )}
@@ -132,6 +141,8 @@ const SMALLER = {
   less: smaller(theme.signs.less),
   greater: smaller(theme.signs.greater),
   hide: smaller(theme.signs.hide),
+  open: smaller(theme.signs.hide),
+  folded: smaller(theme.signs.forward),
   tick: smaller(theme.signs.tick),
 };
 
@@ -167,7 +178,7 @@ export const KnobsOnTop = memo(function KnobsOnTop({ card, at, turn, onMore }: K
       data-knobs={card.name}
       role="group"
       aria-label={`Settings of ${card.name}`}
-      style={{ left: at.x, top: at.y + topOfKnobs(card).part, width: sizeOf(card).width, height: heightOfKnobs(card) }}
+      style={{ left: at.x, top: at.y + topOfKnobs(card), width: sizeOf(card).width }}
     >
       <Knobs card={card} turn={turn} onMore={onMore} />
     </div>

@@ -14,7 +14,7 @@ import {
 } from "../react.ts";
 import type { Turn } from "../knobs/knobs.ts";
 import { CardFace, KnobsOnTop } from "./CardFace.tsx";
-import { bendOf, endsOf, resultPoint, sizeOf, type Card, type Wire } from "./cards.ts";
+import { bendOf, endsOf, foldOf, resultPoint, sizeOf, type Card, type Wire } from "./cards.ts";
 import { detourOf, pointsOf, type Detour } from "./detour.ts";
 import {
   isInside, levelWith, nearestPlace, snap, SQUARE, step, type Box, type Direction, type Point,
@@ -46,6 +46,8 @@ type Props = {
   editing?: Editing;
   /** Without it, the values on the cards can only be looked at. */
   turning?: Turning;
+  /** Opens the settings of a card, or folds them. */
+  onFold?: (name: string) => void;
 };
 
 /** What to do when somebody changes a value on a card. */
@@ -136,10 +138,12 @@ const NO_NOTES: ReadonlyMap<string, Box> = new Map();
 
 /** How far beside a wire one can click it, in pixels of the window. */
 const NEAR_WIRE = 7;
+/** So long the second click of a double click can take, in milliseconds. */
+const DOUBLE_CLICK = 400;
 
 export function Canvas({
   cards, wires, places, onPlace, chosen, onChoose, isSnapping, onSnap, tidyWords, onTidy,
-  telling, editing, turning,
+  telling, editing, turning, onFold,
 }: Props) {
   const frame = useRef<HTMLDivElement>(null);
   const glass = useRef<HTMLDivElement>(null);
@@ -152,6 +156,15 @@ export function Canvas({
   // It may be gone, or be another one now.
   const picked = clicked && wires.includes(clicked) ? clicked : null;
   const [over, setOver] = useState<Over>(null);
+  /** Where a card was opened or folded just now. The board may have moved, so the second half of a
+   * double click would be on something else. */
+  const [turnedAt, setTurnedAt] = useState<Point | null>(null);
+  useEffect(() => {
+    if (!turnedAt) return;
+    const later = setTimeout(() => setTurnedAt(null), DOUBLE_CLICK);
+    return () => clearTimeout(later);
+  }, [turnedAt]);
+  const [overFold, setOverFold] = useState<string | null>(null);
   /** The card under the pointer, and the one in which somebody types. Only these have real fields. */
   const [near, setNear] = useState<string | null>(null);
   const [typedIn, setTypedIn] = useState<string | null>(null);
@@ -210,6 +223,24 @@ export function Canvas({
   const pointAt = (at: Point) => (editing ? startAt(toBoard(view, at), byName, boxes, view.zoom) : null);
   const seeNear = (at: Point) => {
     if (turning) setNear(cardAt(at));
+  };
+  /** The card whose settings a click here opens or folds. */
+  const foldAt = (at: Point): string | null => {
+    const name = onFold ? cardAt(at) : null;
+    if (name === null) return null;
+    const fold = foldOf(byName.get(name)!);
+    const below = toBoard(view, at).y - boxes.get(name)!.y;
+    return fold && below >= fold.top && below < fold.top + fold.height ? name : null;
+  };
+  /** The one that was just opened. */
+  const opening = useRef<string | null>(null);
+  const turnFold = (name: string) => {
+    const isOpen = !byName.get(name)!.isOpen;
+    // The line stays under the pointer if the card has room below.
+    showsAll.current = false;
+    opening.current = isOpen ? name : null;
+    onFold!(name);
+    say(`The settings of ${name} are ${isOpen ? "open" : "folded"}.`);
   };
   const whatIsAt = (at: Point): Over =>
     pointAt(at) ? "point" : cardAt(at) !== null ? "card" : noteAt(at) !== null ? "note" : editing && wireNear(at) ? "wire" : null;
@@ -292,6 +323,13 @@ export function Canvas({
     return () => watch.disconnect();
   }, [boxes, notes]);
 
+  // What opens should be seen whole, if there is room for it.
+  useLayoutEffect(() => {
+    const box = opening.current === null ? undefined : boxes.get(opening.current);
+    opening.current = null;
+    if (box) setView((view) => revealing(view, box, sizeAbove()));
+  }, [boxes]);
+
   // Cards make room for a new one, and close up when one goes. The board moves along, so that
   // most of them stay where they were in the window. A card that is new and open at once should
   // not have to be looked for: the one that feeds it stays, and the new one is where the wire
@@ -364,9 +402,11 @@ export function Canvas({
     if (letGo.current || !event.isPrimary || event.button > 1) return;
     const { pointerId } = event;
     const start = inFrame(event);
+    if (turnedAt && Math.hypot(start.x - turnedAt.x, start.y - turnedAt.y) < UNSTEADY) return;
     seeNear(start);
     editing?.onCloseMenu();
     const point = event.button === 0 ? pointAt(start) : null;
+    const fold = event.button === 0 && !point ? foldAt(start) : null;
     const name = point?.step ?? cardAt(start);
     const box = name === null ? undefined : boxes.get(name);
     // The middle button moves the board, also if it starts on a card.
@@ -412,6 +452,9 @@ export function Canvas({
         const { x, y } = dragTo(box, name, grip, inFrame(event)).landing;
         onPlace(name, { x, y });
         say(whereTo(name, { x, y }));
+      } else if (fold !== null && !isDrag) {
+        turnFold(fold);
+        setTurnedAt(start);
       } else if (takesCard && !isDrag) {
         setClicked(null);
         onChoose(name);
@@ -489,6 +532,8 @@ export function Canvas({
       zoomBy(null);
     } else if (event.key === "f" || event.key === "F") {
       seeAll();
+    } else if ((event.key === "s" || event.key === "S") && name !== null && onFold && byName.get(name)!.knobs.length > 0) {
+      turnFold(name);
     } else {
       return;
     }
@@ -565,12 +610,13 @@ export function Canvas({
               isHeld={isHeld}
               isClosed={closed.has(card.name) && card.name !== from?.step}
               isTarget={card.name === target}
+              isOverFold={card.name === overFold && !isHolding}
             />
           );
         })}
       </>
     ),
-    [cards, wires, byName, boxes, chosen, picked, closed, from?.step, target, heldAt?.x, heldAt?.y, held?.name],
+    [cards, wires, byName, boxes, chosen, picked, closed, from?.step, target, heldAt?.x, heldAt?.y, held?.name, overFold, isHolding],
   );
 
   // The grid is a little larger than the window and moves by less than a strong square, so
@@ -603,6 +649,7 @@ export function Canvas({
         Tab goes to the next card, Enter shows it{onPlace && `, and the arrow keys move it by one square, or
         by five with Shift. Escape cancels a drag`}. On the board itself, the arrow keys move the
         view. {editing && "Delete removes a wire that was clicked. The Setup tab of a step does it without a mouse. "}
+        {onFold && "S opens or folds the settings on a card. "}
         Plus and minus zoom, 0 is the real size, and F shows all cards.
       </p>
       <div className="grid" data-far={square < SQUARE / 2 || undefined} style={grid} />
@@ -634,8 +681,10 @@ export function Canvas({
         onPointerMove={(event) => {
           if (letGo.current) return;
           setOver(whatIsAt(inFrame(event)));
+          setOverFold(foldAt(inFrame(event)));
           seeNear(inFrame(event));
         }}
+        onPointerLeave={() => setOverFold(null)}
         // Or the browser takes the focus away again, or scrolls with the middle button.
         onMouseDown={(event) => event.preventDefault()}
       />
@@ -648,8 +697,8 @@ export function Canvas({
         onBlur={(event) => setTypedIn(knobsAt(event.relatedTarget))}
       >
         {/* What is held moves away from under them. */}
-        {turning && !isHolding && cards.map((card) =>
-          (card.name === near || card.name === typedIn) && card.knobs.length > 0 && (
+        {turning && !isHolding && !turnedAt && cards.map((card) =>
+          (card.name === near || card.name === typedIn) && card.isOpen && card.knobs.length > 0 && (
             <KnobsOnTop key={card.name} card={card} at={boxes.get(card.name)!} turn={turning.onTurn} onMore={turning.onMore} />
           ))}
       </div>

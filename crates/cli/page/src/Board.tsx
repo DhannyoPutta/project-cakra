@@ -5,6 +5,7 @@ import "./board.css";
 import { Here, useServer } from "./at.ts";
 import type { Card, Wire } from "./canvas/cards.ts";
 import { saveAll, useEdits, type Edits } from "./code/Code.tsx";
+import { useOpened, type Opened } from "./knobs/opened.ts";
 import { useTurns } from "./knobs/turns.ts";
 import { useChanges, type Change, type From, type Send } from "./change.ts";
 import { Canvas, type Editing } from "./canvas/Canvas.tsx";
@@ -181,6 +182,7 @@ function Whole({ state, arranging, hasTerminal }: Omit<ProjectProps, "at">) {
   const server = useServer();
   const edits = useEdits(server, "code");
   const telling = useEdits(server, "story");
+  const opened = useOpened(state.open_cards, server);
   // Whoever saves half a sentence in an editor should not lose the board for that moment.
   const good = useRef<State | null>(null);
   if (state.steps) good.current = withElsewhere(state);
@@ -240,6 +242,7 @@ function Whole({ state, arranging, hasTerminal }: Omit<ProjectProps, "at">) {
           proposing={proposing}
           toTab={toTab}
           settling={settling}
+          opened={opened}
         />
       )}
       <Toast said={said} />
@@ -285,6 +288,7 @@ type FlowProps = {
   toTab: { current: (tab: OfProject) => void };
   /** Waits until the project file has all changes. Gives why one was refused, or nothing. */
   settling: { current: () => Promise<string | null> };
+  opened: Opened;
 };
 
 /** What is open on the board. `from` is the card where a wire was pulled. */
@@ -293,7 +297,7 @@ type Menu =
   | { is: "data" }
   | { is: "when"; from: { step: string; result: string }; to: string; at: Point };
 
-function Flow({ state: seenState, looks, runs, edits, telling, tries, views, stories, isOld, arranging, hasTerminal, history, proposals, proposing, toTab, settling }: FlowProps) {
+function Flow({ state: seenState, looks, runs, edits, telling, tries, views, stories, isOld, arranging, hasTerminal, history, proposals, proposing, toTab, settling, opened }: FlowProps) {
   const { then } = history;
   const changes = useChanges(useMemo(() => [edits, telling], [edits, telling]));
   const [said, say] = useToast();
@@ -305,8 +309,8 @@ function Flow({ state: seenState, looks, runs, edits, telling, tries, views, sto
   const stepsNow = turns.apply(seenState.steps ?? NO_STEPS);
   const state = stepsNow === seenState.steps ? seenState : { ...seenState, steps: stepsNow };
   const marks = useMemo(() => marksOf(proposals.all), [proposals]);
-  const now = useCards(state, useServer(), marks);
-  const old = useCards(then, history.server);
+  const now = useCards(state, useServer(), opened.names, marks);
+  const old = useCards(then, history.server, opened.names);
   /** What the cards and the tabs of a step show. */
   const { byName, cards, wires } = then ? old : now;
   const placing = usePlaces(state, now.cards, now.wires);
@@ -350,6 +354,7 @@ function Flow({ state: seenState, looks, runs, edits, telling, tries, views, sto
     const before = state;
     const why = await changes.send(change, at && placing.beside(at.from, at.at));
     if (why === null && change.do === "rename") {
+      opened.rename(change.step, change.name);
       setNext({ name: change.name, tab: "Setup" });
       say(leftOf(before, change.step));
     }
@@ -471,6 +476,7 @@ function Flow({ state: seenState, looks, runs, edits, telling, tries, views, sto
                 choose(name);
               }}
               editing={then ? undefined : editing}
+              onFold={opened.turn}
               turning={then ? undefined : { onTurn: turns.turn, onMore: (name) => showTab(name, "Setup") }}
             />
           </div>
@@ -515,14 +521,15 @@ function Flow({ state: seenState, looks, runs, edits, telling, tries, views, sto
 
 /** The cards and wires of a state, which is nothing while no earlier run shows. `server` has
  * its pictures. */
-function useCards(state: State | Then | null, server: Server, marks: ReadonlyMap<string, string> = NO_MARKS) {
+function useCards(state: State | Then | null, server: Server, open: ReadonlySet<string>, marks: ReadonlyMap<string, string> = NO_MARKS) {
   const steps = state?.steps ?? NO_STEPS;
   const byName = useMemo(() => new Map(steps.map((step) => [step.name, step])), [steps]);
   const pictures = usePictures(steps, server);
   const same = useSame();
   const heaviest = state?.overall?.heaviest?.step ?? null;
   const cards = steps.map((step) => {
-    const card = cardOf(step, byName, heaviest, (name, result) => pictures.get(keyOf(name, result)) ?? null);
+    const drawn = cardOf(step, byName, heaviest, (name, result) => pictures.get(keyOf(name, result)) ?? null);
+    const card = open.has(step.name) && drawn.knobs.length > 0 ? { ...drawn, isOpen: true } : drawn;
     // Nobody weighs what does not run any more.
     if (state && isThen(state)) return { ...card, grade: null };
     const mark = marks.get(step.name);

@@ -354,6 +354,7 @@ pub fn state(session: &Session, id: i64) -> Result<Value, No> {
         ("tries", json!([])),
         ("places", json!(places.known)),
         ("placed", 0.into()),
+        ("open_cards", json!(session.cards_open())),
         ("proposals", proposals::none()),
         ("views", json!(views::all(&folder, outputs))),
         ("stories", json!(stories::beginnings(&folder))),

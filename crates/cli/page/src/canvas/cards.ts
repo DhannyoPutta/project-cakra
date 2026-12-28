@@ -26,6 +26,8 @@ export type Card = {
   results: readonly Port[];
   /** What can be changed about it without its code. */
   knobs: readonly Knob[];
+  /** Whether it shows them. If not, one line says how many there are. */
+  isOpen?: boolean;
   look: Look | null;
   foot: Foot;
   /** What stands above it, in a frame around it. */
@@ -73,7 +75,13 @@ export const BETWEEN_KNOBS = 5;
 /** The line that says how many more there are. */
 export const MORE = 20;
 /** Above the first and below the last, at least. */
-const AROUND_KNOBS = 8;
+const ABOVE_KNOBS = 2;
+const UNDER_KNOBS = 10;
+/** The line that opens and folds them, and the air above it. */
+const FOLD = 30;
+const ABOVE_FOLD = 2 * SQUARE - FOLD;
+/** The sign in front of that line, and the air around the words. */
+const IN_FOLD = 26;
 /** Beside them, on a card. */
 export const BESIDE_KNOBS = 10;
 /** Around the name in one of them. */
@@ -111,9 +119,12 @@ export function sizeOf(card: Card): Size {
   const whole = (length: number) => Math.ceil(length / SQUARE) * SQUARE;
   const wide = Math.min(WIDEST, whole(longest + SIDES));
   const knobs = shownOf(card.knobs).shown.map((knob) => knob.name.length * OF_POINT + IN_KNOB + widthOfKnob(knob));
+  // The same when they do not show, so that no card beside it moves when it opens.
   const wideOfKnobs = Math.min(WIDEST_KNOBS, whole(Math.max(0, ...knobs) + (knobs.length && 2 * BESIDE_KNOBS)));
+  const words = card.knobs.length > 0 ? `${foldWords(card.knobs)}${changedWords(card.knobs.length)}`.length : 0;
+  const wideOfFold = words && whole(words * OF_KIND + IN_FOLD + SIDES);
   return {
-    width: Math.max(isPicture ? NARROWEST_PICTURE : NARROWEST, wide, wideOfKnobs),
+    width: Math.max(isPicture ? NARROWEST_PICTURE : NARROWEST, wide, wideOfKnobs, wideOfFold),
     height: FIRST_POINT + points.length * SQUARE + heightOfKnobs(card) + heightOfLook(card.look) + BELOW_POINTS,
   };
 }
@@ -136,28 +147,46 @@ export function widthOfKnob({ takes, value, options }: Knob): number {
   }
 }
 
+/** What the line says that opens and folds them. */
+export const foldWords = (knobs: readonly Knob[]): string =>
+  `${knobs.length} ${knobs.length === 1 ? "setting" : "settings"}`;
+export const changedWords = (many: number): string => (many === 0 ? "" : `${many} changed`);
+
+type Middle = Pick<Card, "inputs" | "results" | "knobs" | "isOpen">;
+
 /** The part of a card with what can be changed. */
-export function heightOfKnobs({ knobs }: Pick<Card, "knobs">): number {
-  if (knobs.length === 0) return 0;
-  return Math.ceil((heightOfLines(knobs) + 2 * AROUND_KNOBS) / SQUARE) * SQUARE;
+export function heightOfKnobs(card: Pick<Card, "knobs" | "isOpen">): number {
+  return card.knobs.length === 0 ? 0 : ABOVE_FOLD + FOLD + heightOfOpen(card);
 }
 
-function heightOfLines(knobs: readonly Knob[]): number {
+function heightOfOpen({ knobs, isOpen }: Pick<Card, "knobs" | "isOpen">): number {
+  if (!isOpen) return 0;
+  return Math.ceil((ABOVE_KNOBS + heightOfLines(knobs) + UNDER_KNOBS) / SQUARE) * SQUARE;
+}
+
+export function heightOfLines(knobs: readonly Knob[]): number {
   const { shown, more } = shownOf(knobs);
   return shown.length * (KNOB + BETWEEN_KNOBS) - BETWEEN_KNOBS + (more > 0 ? MORE : 0);
 }
 
-/** Where that part begins, below the top of the card, and the first line in it. */
-export function topOfKnobs(card: Pick<Card, "inputs" | "results" | "knobs">): { part: number; first: number } {
+/** Where the line that opens them is, below the top of the card. */
+export function foldOf(card: Middle): { top: number; height: number } | null {
+  if (card.knobs.length === 0) return null;
   const points = card.inputs.length + card.results.length;
   // As far below the last connection point as the last line of a card without them.
-  const part = FIRST_POINT + (points + 1) * SQUARE - FOOT;
-  const edge = 1;
-  return { part, first: part + edge + (heightOfKnobs(card) - edge - heightOfLines(card.knobs)) / 2 };
+  return { top: FIRST_POINT + (points + 1) * SQUARE - FOOT + ABOVE_FOLD, height: FOLD };
 }
 
-/** An arrow, a tick or the sign of a menu in the line of a value, and its corner in the card. */
-export type Sign = { is: "less" | "greater" | "hide" | "tick"; isChanged: boolean; x: number; y: number };
+/** Where the first one is, below the top of the card. */
+export function topOfKnobs(card: Middle): number {
+  const { top, height } = foldOf(card)!;
+  const air = heightOfOpen({ ...card, isOpen: true }) - heightOfLines(card.knobs);
+  return top + height + ABOVE_KNOBS + Math.floor((air - ABOVE_KNOBS - UNDER_KNOBS) / 2);
+}
+
+/** An arrow, a tick or the sign of a menu in the line of a value, or whether the card is open, and
+ * its corner in the card. */
+export type Sign = { is: "less" | "greater" | "hide" | "tick" | "open" | "folded"; isChanged: boolean; x: number; y: number };
 
 /** The side of a sign, and of what one clicks to have less or more. */
 export const SIGN = 11;
@@ -168,8 +197,12 @@ const ARROW = 22;
 export function signsOf(card: Card): Sign[] {
   const { width } = sizeOf(card);
   const right = width - BESIDE_KNOBS - 2;
-  const { first } = topOfKnobs(card);
-  return shownOf(card.knobs).shown.flatMap((knob, i): Sign[] => {
+  const fold = foldOf(card);
+  if (!fold) return [];
+  const sign: Sign = { is: card.isOpen ? "open" : "folded", isChanged: false, x: 11, y: fold.top + (fold.height + 1 - SIGN) / 2 };
+  if (!card.isOpen) return [sign];
+  const first = topOfKnobs(card);
+  return [sign, ...shownOf(card.knobs).shown.flatMap((knob, i): Sign[] => {
     const y = first + i * (KNOB + BETWEEN_KNOBS) + (KNOB - SIGN) / 2;
     const sign = (is: Sign["is"], x: number) => ({ is, isChanged: isChanged(knob), x, y });
     const side = (ARROW - SIGN) / 2;
@@ -184,7 +217,7 @@ export function signsOf(card: Card): Sign[] {
       case "text":
         return [];
     }
-  });
+  })];
 }
 
 /** Whether the name or the value of a line may be longer than there is room for. */

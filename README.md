@@ -122,7 +122,7 @@ Result, Code, Setup and the other tabs can stand where you want them. Drag a tab
 
 You can build and change a project here too. Pull a wire from the edge of a card to an empty place for a new step, or to another card to connect the two. "+ Data" adds a file of the project. The Code tab changes the code of a step and saves it automatically. The Setup tab changes its name, inputs, results, settings and what it may do, and shows the lines in `cakrawala.toml` that this makes. They are the same as if you had written them yourself.
 
-Values that a step takes are on its card, so you can try others without touching the code. If the function of a Python step begins like this, its card has a number with arrows, a menu and a box to tick:
+Values that a step takes are on its card, so you can try others without touching the code. The line that says how many settings there are opens them. If the function of a Python step begins like this, its card has a number with arrows, a menu and a box to tick:
 
 ```python
 from typing import Literal

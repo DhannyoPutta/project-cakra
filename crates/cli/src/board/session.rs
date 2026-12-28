@@ -34,6 +34,7 @@ use tokio::sync::{oneshot, watch};
 use super::calls::No;
 use super::follow::{self, Signs};
 use super::light::{self, Switch};
+use super::opened;
 use super::parts::{self, Glances};
 use super::past;
 use super::places::{self, Place, Places};
@@ -71,7 +72,8 @@ pub struct Session {
     placing: Mutex<()>,
     /// The same for what the page changes in the project.
     editing: Mutex<()>,
-    /// And for the switch, so that the page and its file never say different things.
+    /// And for the switch and the open cards, so that the page and its files never say
+    /// different things.
     switching: Mutex<()>,
     pub glances: Mutex<Glances>,
     /// Earlier runs that the page looks at.
@@ -125,6 +127,8 @@ struct Now {
     stories: BTreeMap<String, Beginning>,
     /// What agents propose, as the page gets it.
     proposals: Value,
+    /// The steps whose cards show their settings.
+    open_cards: BTreeSet<String>,
     /// The results of the steps that ended since that look.
     fresh: BTreeMap<String, Results>,
     /// What a card shows of each result, by the name of the step.
@@ -316,6 +320,9 @@ impl Session {
         let folder = std::path::absolute(folder).map_err(|error| error.to_string())?;
         let now = Now {
             light: Switch::read(&folder),
+            open_cards: ask::home()
+                .map(|home| opened::read(&home, &folder))
+                .unwrap_or_default(),
             ..Now::default()
         };
         let terminal = Terminal::new(has_terminal.then(|| folder.clone()));
@@ -412,6 +419,7 @@ impl Session {
         state["tries"] = tries;
         state["places"] = json!(now.places.known);
         state["placed"] = now.placed.into();
+        state["open_cards"] = json!(now.open_cards);
         state["views"] = json!(now.views);
         state["stories"] = json!(now.stories);
         state["proposals"] = match &now.proposals {
@@ -484,6 +492,21 @@ impl Session {
     pub fn runs_light(&self) -> bool {
         let is_on = lock(&self.now).light.is_on && !self.is_quiet.load(Ordering::SeqCst);
         is_on && may_start_by_itself().is_ok()
+    }
+
+    /// Remembers which cards show their settings. Only the page that opened them has to know.
+    pub fn open_cards(&self, open: BTreeSet<String>) -> Result<(), No> {
+        let _alone = lock(&self.switching);
+        ask::home()
+            .and_then(|home| opened::write(&home, &self.folder, &open))
+            .map_err(|message| conflict("trouble", plain(&message)))?;
+        lock(&self.now).open_cards = open;
+        Ok(())
+    }
+
+    /// The names of the cards that show their settings.
+    pub fn cards_open(&self) -> BTreeSet<String> {
+        lock(&self.now).open_cards.clone()
     }
 
     pub fn looks(&self) -> u64 {

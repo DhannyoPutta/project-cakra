@@ -307,18 +307,42 @@
   stroke: var(--colours-onMain);
 }
 
+.knob-signs :is([data-is="open"], [data-is="folded"]) {
+  stroke-width: var(--shapes-lineSign);
+}
+
+/* A click on it opens the settings of the card, or folds them. The glass takes that click. */
+.fold {
+  position: absolute;
+  right: 1px;
+  left: 1px;
+  display: flex;
+  justify-content: space-between;
+  padding: 0 10px 0 28px;
+  border-top: var(--shapes-line) solid var(--colours-edge);
+  color: var(--colours-soft);
+  font-size: var(--fonts-small);
+  line-height: 29px;
+  white-space: nowrap;
+}
+
+.fold[data-over] {
+  background: var(--colours-hover);
+  color: var(--colours-text);
+}
+
+.fold-changed {
+  color: var(--colours-text);
+}
+
 .knobs {
   position: absolute;
-  display: grid;
-  align-content: center;
   padding: 0 10px;
 }
 
 .card .knobs {
-  right: 1px;
-  left: 1px;
-  padding: 0 9px;
-  border-top: var(--shapes-line) solid var(--colours-edge);
+  right: 0;
+  left: 0;
 }
 
 .knobs .lines {
@@ -352,8 +376,6 @@
 }
 
 .above .knobs {
-  /* As thick as the line above them on the card. */
-  border-top: var(--shapes-line) solid transparent;
   pointer-events: none;
 }
 

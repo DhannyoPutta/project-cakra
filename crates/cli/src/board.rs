@@ -12,6 +12,7 @@ mod known;
 mod light;
 mod mailbox;
 mod mistake;
+mod opened;
 pub mod parts;
 mod past;
 mod places;
