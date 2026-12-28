@@ -57,19 +57,9 @@ for (const { name, start } of browsers) {
     return Math.abs(a - b);
   })()`);
 
-  test(`${name}: the name of a step and its tabs stand on one line`, async () => {
-    await show("few");
-    assert((await above(".step h2", ".step .tabs button")) < 0.6);
-    // The line below the open tab is on the edge of the row.
-    assert.equal(await browser.js(`(() => {
-      const [open, row] = ['.tabs [aria-selected="true"]', ".step header"].map((one) => document.querySelector(one).getBoundingClientRect().bottom);
-      return Math.abs(open - row) < 1;
-    })()`), true);
-  });
-
   test(`${name}: a click on the name of a column sorts the whole table`, async () => {
     await show("visits");
-    await says(MANY, "600 rows");
+    await says(MANY, "600 rows, 5 columns");
     // Those that are the name of something have no separators.
     assert.deepEqual([await column(1, 1), await column(4, 2)], [["10001"], ["0", "1,190,000"]]);
     await click(browser, sort("visitors"));
@@ -89,6 +79,34 @@ for (const { name, start } of browsers) {
     await click(browser, sort("visitors"));
     await starts(4, ["0", "1,190,000"]);
     assert.equal(await browser.js(`document.querySelector("[aria-sort]") === null`), true);
+  });
+
+  test(`${name}: the name of a step and its tabs stand on one line`, async () => {
+    await show("few");
+    assert((await above(".step h2", ".step .tabs button")) < 0.6);
+    // The line below the open tab is on the edge of the row.
+    assert.equal(await browser.js(`(() => {
+      const [open, row] = ['.tabs [aria-selected="true"]', ".step header"].map((one) => document.querySelector(one).getBoundingClientRect().bottom);
+      return Math.abs(open - row) < 1;
+    })()`), true);
+  });
+
+  test(`${name}: a table has a title`, async () => {
+    await show("few");
+    await says(".called h3", "few");
+    await says(".called span", "from few.sql");
+    await says(MANY, "2 rows, 2 columns");
+    assert((await above(".called h3", ".called span")) < 0.6);
+    await click(browser, `[data-card="visits"]`);
+    await says(".called h3", "visits.csv");
+    // How many there are stands there once, and not in the row of the tabs too.
+    assert.equal(await browser.js(`document.querySelector(".step header").textContent.includes("600")`), false);
+    // The band with the names is as wide as the panel, and nothing has to scroll sideways.
+    const [band, panel, isWide] = await browser.js<[number, number, boolean]>(`(() => {
+      const body = document.querySelector(".body");
+      return [document.querySelector("thead").getBoundingClientRect().width, body.clientWidth, body.scrollWidth > body.clientWidth];
+    })()`);
+    assert.deepEqual([Math.abs(band - panel) < 1, isWide], [true, false]);
   });
 
   test(`${name}: filters of several columns and the search work together`, async () => {
@@ -171,7 +189,7 @@ for (const { name, start } of browsers) {
 
   test(`${name}: a large table says how heavy it is before all of it is read`, async () => {
     await show("large");
-    await says(MANY, "40,000,000 rows");
+    await says(MANY, "40,000,000 rows, 3 columns");
     await click(browser, sort("c"));
     await until(browser, `document.querySelector(".sift-ask")`);
     assert.match(await text(browser, ".sift-ask p"), /^Sorting by c reads all of large: Medium, \d.*B\.$/);
@@ -272,7 +290,7 @@ for (const { name, start } of browsers) {
     await browser.js(`(document.querySelector(".body").scrollTop = 1e6, 1)`);
     await says(MANY, "Reading all rows…");
     await click(browser, ".sift-bar .link");
-    await says(MANY, "600 rows");
+    await says(MANY, "600 rows, 5 columns");
     assert.equal(await browser.js("window.isGone"), true);
     // While one types, the end of the old rows asks for nothing.
     await browser.js(`(window.asked = [], 1)`);
@@ -291,7 +309,7 @@ for (const { name, start } of browsers) {
     await click(browser, sort("visitors"));
     await says(MANY, "Reading all rows…");
     await click(browser, ".sift-bar .link");
-    await says(MANY, "600 rows");
+    await says(MANY, "600 rows, 5 columns");
     assert.equal(await browser.js("window.isGone"), true);
     assert.equal(await browser.js(`document.querySelector("[aria-sort]") === null`), true);
     assert.deepEqual(await column(1, 1), ["10001"]);

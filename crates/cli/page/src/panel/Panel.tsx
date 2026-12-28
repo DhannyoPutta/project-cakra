@@ -11,7 +11,7 @@ import type { Turn } from "../knobs/knobs.ts";
 import { useLoad } from "../load.ts";
 import { memo, useId, useRef, type Pressed, type ReactNode } from "../react.ts";
 import { useServer } from "../at.ts";
-import { count, gradeOf, type State, type Step } from "../state.ts";
+import { gradeOf, type State, type Step } from "../state.ts";
 import { Story } from "../story/Story.tsx";
 import { Tag } from "../Tag.tsx";
 import { TerminalBody, type Terminal } from "../terminal/Terminal.tsx";
@@ -185,8 +185,8 @@ const Body = memo(function Body({ tab, step, state, runThis, edits, send, turn, 
 
 /** How heavy the step is, at the right of the row. */
 function About({ step }: { step: Step }) {
-  const { kind, weight, growth, rows } = step;
-  if (kind === "data") return <p className="about soft">{rows !== null && count(rows, "row")}</p>;
+  const { kind, weight, growth } = step;
+  if (kind === "data") return null;
   const by = { guess: "guess from its code", learned: "learned from its last run", plan: null };
   const said = weight && by[weight.by];
   return (

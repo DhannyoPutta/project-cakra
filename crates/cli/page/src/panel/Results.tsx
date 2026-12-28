@@ -66,7 +66,8 @@ function All({ step, results }: { step: Seen; results: Result[] }) {
   const isOnly = step.results.length === 1;
   return results.map((result) => (
     <div key={result.name} className="result">
-      {!isOnly && result.shows !== "text" && <h3 className="code">{result.name}</h3>}
+      {/* These say it themselves. */}
+      {!isOnly && result.shows !== "text" && result.shows !== "rows" && <h3 className="code">{result.name}</h3>}
       <Shown step={step} result={result} />
     </div>
   ));

@@ -9,6 +9,8 @@ export const theme = {
     panel: "#181818",
     card: "#212121",
     edge: "#363636",
+    // Between the rows of a table.
+    rowEdge: "#262626",
     // How a story begins, on the board.
     story: "#2b2b2b",
     well: "#1a1a1a",

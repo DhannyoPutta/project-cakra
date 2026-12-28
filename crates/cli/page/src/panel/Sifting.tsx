@@ -7,16 +7,19 @@ import { Popup } from "../Popup.tsx";
 import { useEffect, useRef, type ReactNode } from "../react.ts";
 import type { Asks, Values } from "../server.ts";
 import { Sign } from "../Sign.tsx";
-import { count, large } from "../state.ts";
+import { large } from "../state.ts";
 import { theme } from "../theme.ts";
 import { sentence } from "./Panel.tsx";
 import {
-  endOf, filterWords, isPart, toggled, valueWords, wayOf, withFilter, type Column, type Filter, type Sift,
+  endOf, filterWords, sizeWords, toggled, valueWords, wayOf, withFilter, type Column, type Filter, type Sift, type Title,
 } from "./sift.ts";
 import type { Rows } from "./Table.tsx";
 import type { Before } from "./useSift.ts";
 
 type BarProps = {
+  title: Title;
+  /** Nobody searches one row. */
+  canSift: boolean;
   sift: Sift;
   table: Rows;
   isSlow: boolean;
@@ -24,22 +27,31 @@ type BarProps = {
   onStop: () => void;
 };
 
-export function SiftBar({ sift, table: { all_rows, fits }, isSlow, onChange, onStop }: BarProps) {
+/** What the table is, and the search and the filters. */
+export function SiftBar({ title: { name, from }, canSift, sift, table, isSlow, onChange, onStop }: BarProps) {
   const search = useRef<HTMLInputElement>(null);
-  const words = isPart(sift) && typeof fits === "number" && typeof all_rows === "number"
-    ? `${fits.toLocaleString("en")} of ${count(all_rows, "row")}`
-    : typeof all_rows === "number" ? count(all_rows, "row") : "";
+  const { solid, line } = theme.icons.table;
   return (
     <div className="sift-bar">
-      <input
-        ref={search}
-        type="search"
-        className="field"
-        aria-label="Search all columns"
-        placeholder="Search all columns"
-        value={sift.search}
-        onChange={({ target }) => onChange({ ...sift, search: target.value }, true)}
-      />
+      <svg className="of-table" viewBox="0 0 14 14" aria-hidden="true">
+        <path className="solid" d={solid} />
+        <path className="line" d={line} />
+      </svg>
+      <div className="called">
+        <h3 title={name}>{name}</h3>
+        {from && <span className="soft" title={from}>{from}</span>}
+      </div>
+      {canSift && (
+        <input
+          ref={search}
+          type="search"
+          className="field"
+          aria-label="Search all columns"
+          placeholder="Search all columns"
+          value={sift.search}
+          onChange={({ target }) => onChange({ ...sift, search: target.value }, true)}
+        />
+      )}
       {sift.filters.length > 0 && (
         <ul className="chips" aria-label="Filters">
           {sift.filters.map((filter) => (
@@ -58,7 +70,7 @@ export function SiftBar({ sift, table: { all_rows, fits }, isSlow, onChange, onS
           ))}
         </ul>
       )}
-      <span className="many soft" role="status">{isSlow ? "Reading all rows…" : words}</span>
+      <span className="many soft" role="status">{isSlow ? "Reading all rows…" : sizeWords(sift, table)}</span>
       {isSlow && <button type="button" className="link" onClick={onStop}>Stop</button>}
     </div>
   );

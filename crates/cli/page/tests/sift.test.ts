@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  deedOf, endOf, filterWords, isNothing, nextSort, NOTHING, questionOf, toggled, wayOf, withFilter, type Filter,
+  deedOf, endOf, filterWords, isNothing, nextSort, NOTHING, questionOf, sizeWords, titleOf, toggled, wayOf, withFilter, type Filter,
 } from "../src/panel/sift.ts";
 
 test("a column sorts up, then down, and then not at all", () => {
@@ -11,6 +11,27 @@ test("a column sorts up, then down, and then not at all", () => {
   const down = nextSort(up, "a");
   assert.deepEqual([up, down, nextSort(down, "a")], [{ column: "a", down: false }, { column: "a", down: true }, null]);
   assert.deepEqual(nextSort(down, "b"), { column: "b", down: false });
+});
+
+test("a table is called like its file or its step", () => {
+  const of = (kind: string, file: string | null, many = 1) =>
+    titleOf({ kind, name: "step", file, results: Array.from({ length: many }) as never }, "first");
+  assert.deepEqual(of("data", "data/2026/visits.csv"), { name: "visits.csv", from: "in data/2026" });
+  assert.deepEqual(of("data", "visits.csv"), { name: "visits.csv", from: "" });
+  assert.deepEqual(of("data", null), { name: "step", from: "" });
+  assert.deepEqual(of("sql", "nodes/step.sql"), { name: "step", from: "from nodes/step.sql" });
+  assert.deepEqual(of("python", "step.py", 2), { name: "first", from: "from step.py" });
+  assert.deepEqual(of("command", null), { name: "step", from: "" });
+});
+
+test("the size of a table is said, and with a filter how much of it fits", () => {
+  const table = { columns: [{ name: "a", type: "DATE" }], more_columns: 0, all_rows: 24000, fits: 24000 };
+  const part = { ...NOTHING, search: "a" };
+  assert.equal(sizeWords(NOTHING, table), "24,000 rows, 1 column");
+  assert.equal(sizeWords(NOTHING, { ...table, more_columns: 20 }), "24,000 rows, 21 columns");
+  assert.equal(sizeWords(part, { ...table, fits: 7 }), "7 of 24,000 rows");
+  // Nobody counts a large file only to say it.
+  assert.equal(sizeWords(NOTHING, { ...table, all_rows: null }), "1 column");
 });
 
 test("what somebody can say about a column depends on what is in it", () => {

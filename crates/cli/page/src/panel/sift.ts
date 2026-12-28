@@ -1,6 +1,7 @@
 // In which order somebody wants to see the rows of a table, and which of them. The table itself
 // stays as it is.
 
+import { count, type Step } from "../state.ts";
 import { cellWords, kindOf } from "./kinds.ts";
 
 export type Column = { name: string; type: string };
@@ -28,6 +29,27 @@ export const isNothing = ({ sort, filters, search }: Sift) => !sort && filters.l
 
 /** Whether some rows can be missing. */
 export const isPart = ({ filters, search }: Sift) => filters.length > 0 || search.trim() !== "";
+
+/** What a table is called, and where it is from. */
+export type Title = { name: string; from: string };
+
+/** Data is called like its file. A result has its own name if its step has several. */
+export function titleOf({ kind, name, file, results }: Pick<Step, "kind" | "name" | "file" | "results">, result: string): Title {
+  if (kind !== "data") return { name: results.length > 1 ? result : name, from: file ? `from ${file}` : "" };
+  const parts = (file ?? "").split(/[\\/]/);
+  const own = parts.pop();
+  return { name: own || name, from: parts.length > 0 ? `in ${parts.join("/")}` : "" };
+}
+
+type Size = { columns: Column[]; more_columns: number; all_rows?: number | null; fits?: number | null };
+
+/** How large a table is, or how much of it fits. Not everybody knows how many rows there are. */
+export function sizeWords(sift: Sift, { columns, more_columns, all_rows, fits }: Size): string {
+  const wide = count(columns.length + more_columns, "column");
+  if (typeof all_rows !== "number") return wide;
+  const long = count(all_rows, "row");
+  return isPart(sift) && typeof fits === "number" ? `${fits.toLocaleString("en")} of ${long}` : `${long}, ${wide}`;
+}
 
 /** With each click: the smallest first, the largest first, and as it is in the table. */
 export function nextSort(sort: Sort | null, column: string): Sort | null {

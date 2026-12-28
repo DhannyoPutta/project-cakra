@@ -6,7 +6,7 @@ import { count, type Result } from "../state.ts";
 import { theme } from "../theme.ts";
 import { cellWords, kindOf } from "./kinds.ts";
 import { Note, sentence, versionOf, type Seen } from "./Panel.tsx";
-import { filtering, isNothing, isPart, nextSort, NOTHING, type Column, type Sift, type Sort } from "./sift.ts";
+import { filtering, isNothing, isPart, nextSort, NOTHING, titleOf, type Column, type Sift, type Sort } from "./sift.ts";
 import { AskFirst, FilterOf, SiftBar, type Opened } from "./Sifting.tsx";
 import { useSift } from "./useSift.ts";
 
@@ -34,8 +34,8 @@ export function Table({ step, result }: { step: Seen; result: Result }) {
   useEffect(() => {
     if (before) setOpen(null);
   }, [before]);
-  // Of a step, the file is the one with its code.
-  const name = (step.kind === "data" && step.file?.split(/[\\/]/).at(-1)) || step.name;
+  const title = titleOf(step, result.name);
+  const { name } = title;
   next.current = more;
   useEffect(() => {
     if (!table?.has_more || problem) return;
@@ -75,7 +75,7 @@ export function Table({ step, result }: { step: Seen; result: Result }) {
   const panel = place.current?.closest(".panel");
   return (
     <div ref={place} className="sifted">
-      {canSift && <SiftBar sift={sift} table={table} isSlow={isSlow} onChange={change} onStop={stop} />}
+      <SiftBar title={title} canSift={canSift} sift={sift} table={table} isSlow={isSlow} onChange={change} onStop={stop} />
       {before && <AskFirst {...before} name={name} onLeave={stop} />}
       {problem && <Trouble problem={problem} sift={sift} onClear={() => change(NOTHING)} />}
       <Grid table={table} heads={canSift ? heads : undefined} />
@@ -134,7 +134,7 @@ export function Grid({ table: { columns, more_columns, rows }, heads }: { table:
   return (
     <>
       {more_columns > 0 && <Note>{`${count(more_columns, "more column")} not shown.`}</Note>}
-      <table>
+      <table className={heads && "can-sift"}>
         <thead>
           <tr>
             {columns.map(({ name, type }, i) => (
