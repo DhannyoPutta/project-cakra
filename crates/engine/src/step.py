@@ -384,6 +384,9 @@ def is_json(given):
 
 def as_json(value):
     """What JSON has for something that is not of Python itself."""
+    if type(value).__module__ == "numpy" and value.dtype.kind in "mM":
+        # With nanoseconds, NumPy gives a count of those instead of a date.
+        value = value if value.dtype == "datetime64[D]" else value.astype(f"{value.dtype.kind}8[us]")
     for as_list in ("tolist", "to_list"):
         if hasattr(value, as_list):
             return getattr(value, as_list)()

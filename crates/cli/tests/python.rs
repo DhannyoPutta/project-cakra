@@ -163,6 +163,26 @@ fn a_function_can_write_files_and_folders_itself() {
     assert_eq!(saved["note"].kind, Type::File("txt".to_owned()));
 }
 
+/// NumPy gives a count of nanoseconds for these, which would be a wrong number without a word.
+#[test]
+fn dates_of_numpy_in_json_stay_dates() {
+    let one = demo(
+        "packages = \"pandas\"\ngives = \"json\"\n",
+        "import numpy as np, pandas as pd\n\
+         def run(t):\n\
+         \x20   days = pd.Series(pd.to_datetime(['2026-01-02', None]))\n\
+         \x20   return {'one': np.datetime64('2026-01-02T10:30', 'ns'), 'many': days.to_numpy().astype('datetime64[ns]'),\n\
+         \x20           'day': np.datetime64('2026-01-02'), 'pandas': days[:1]}\n",
+    );
+    let saved = one.run(&duck()).expect("it runs").results;
+    let expected = "{\"one\": \"2026-01-02T10:30:00\", \"many\": [\"2026-01-02T00:00:00\", null], \
+                    \"day\": \"2026-01-02\", \"pandas\": [\"2026-01-02T00:00:00\"]}";
+    assert_eq!(read(&saved["output"].path), expected);
+    let span = "import numpy as np\ndef run(t): return [np.timedelta64(5, 'ns')]\n";
+    let why = problem("packages = \"pandas\"\ngives = \"json\"\n", span);
+    assert!(why.contains("`output` cannot become JSON: "), "{why}");
+}
+
 /// So a step can say how a chart looks.
 #[test]
 fn a_dict_becomes_json() {
