@@ -125,7 +125,8 @@
   flex: none;
   flex-wrap: wrap;
   gap: 0 18px;
-  align-items: center;
+  /* The name and the tabs stand on one line, also with letters of another size. */
+  align-items: baseline;
   min-height: 38px;
   padding: 0 6px 0 14px;
   border-bottom: var(--shapes-line) solid var(--colours-edge);
@@ -135,6 +136,7 @@
 }
 
 .room[data-hidden] .step header {
+  align-items: center;
   border-bottom: 0;
   cursor: pointer;
 }
@@ -145,7 +147,7 @@
   /* In a narrow area it stands above the tabs. */
   padding-block: 6px;
   overflow: hidden;
-  font-size: var(--fonts-title);
+  font-size: var(--fonts-size);
   font-weight: var(--fonts-strong);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -160,6 +162,7 @@
 
 .end {
   display: flex;
+  align-self: center;
   gap: 10px;
   align-items: center;
   margin-left: auto;

@@ -89,7 +89,7 @@ export function Panel({ step, state, runThis, bar, order, pick, terminal, scratc
     list.current!.querySelectorAll<HTMLElement>("[role=tab]")[tab]!.focus();
   // It stands before the tabs if there is only this row.
   const isFirst = bar.isAlone || bar.isHidden;
-  const name = step && <h2 className={isFirst ? "code" : "code who"}>{step.name}</h2>;
+  const name = step && <h2 className={isFirst ? undefined : "who"}>{step.name}</h2>;
   const body = () => {
     if (step && there.length === 0) return <Note><span className="code">{step.name}</span> is {NOT_OF_DATA[tab]}.</Note>;
     if (tab === "Terminal") return <TerminalBody terminal={terminal} onLeave={() => focusOn(tabs.indexOf(tab))} />;

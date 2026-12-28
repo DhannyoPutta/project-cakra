@@ -43,6 +43,30 @@ for (const { name, start } of browsers) {
   const sort = (column: string) => `[title="Sort by ${column}"]`;
   const filter = (column: string) => `[aria-label="Filter ${column}"].sign`;
 
+  /** How far the letters of one are above or below those of another. */
+  const above = (one: string, other: string) => browser.js<number>(`(() => {
+    const [a, b] = [${JSON.stringify(one)}, ${JSON.stringify(other)}].map((where) => {
+      // An empty box stands on the line of the letters.
+      const box = document.createElement("i");
+      box.style.cssText = "display:inline-block;width:0;height:0";
+      document.querySelector(where).append(box);
+      const { bottom } = box.getBoundingClientRect();
+      box.remove();
+      return bottom;
+    });
+    return Math.abs(a - b);
+  })()`);
+
+  test(`${name}: the name of a step and its tabs stand on one line`, async () => {
+    await show("few");
+    assert((await above(".step h2", ".step .tabs button")) < 0.6);
+    // The line below the open tab is on the edge of the row.
+    assert.equal(await browser.js(`(() => {
+      const [open, row] = ['.tabs [aria-selected="true"]', ".step header"].map((one) => document.querySelector(one).getBoundingClientRect().bottom);
+      return Math.abs(open - row) < 1;
+    })()`), true);
+  });
+
   test(`${name}: a click on the name of a column sorts the whole table`, async () => {
     await show("visits");
     await says(MANY, "600 rows");
