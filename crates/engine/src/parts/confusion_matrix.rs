@@ -1,7 +1,7 @@
 //! What a model says, against what is true.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::figure::{Axis, Body, Cell, Chart, Colour, Figure, Mark, Said, Series, Tone, Val};
 use super::reading::{Reading, counted};
@@ -93,9 +93,9 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         )?
         .into_iter()
         .collect();
-    let mut names: Vec<&String> = counts.keys().flat_map(|(t, p)| [t, p]).collect();
+    let names: BTreeSet<&String> = counts.keys().flat_map(|(t, p)| [t, p]).collect();
+    let mut names: Vec<&String> = names.into_iter().collect();
     names.sort_by(|a, b| in_order(a, b));
-    names.dedup();
 
     let of = |t: &String, p: &String| counts.get(&(t.clone(), p.clone())).copied().unwrap_or(0);
     let all: u64 = counts.values().sum();
@@ -171,11 +171,13 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
     })
 }
 
-/// Numbers by their size, and everything else like in a dictionary.
+/// First the numbers by their size, and then everything else like in a dictionary.
 fn in_order(a: &str, b: &str) -> Ordering {
     match (a.parse::<f64>(), b.parse::<f64>()) {
-        (Ok(one), Ok(other)) => one.total_cmp(&other),
-        _ => a.cmp(b),
+        (Ok(one), Ok(other)) => one.total_cmp(&other).then_with(|| a.cmp(b)),
+        (Ok(_), Err(_)) => Ordering::Less,
+        (Err(_), Ok(_)) => Ordering::Greater,
+        (Err(_), Err(_)) => a.cmp(b),
     }
 }
 
@@ -277,5 +279,18 @@ mod tests {
             "`t` and `p` have 21 different classes, and there is room for 20. Add a step that puts \
              rare ones together"
         );
+    }
+
+    /// A code such as 01 is text, and not the same as 1.
+    #[test]
+    fn classes_that_only_look_like_the_same_number_stay_apart() {
+        let sql = "FROM (VALUES ('1', '01'), ('01', '1'), ('a', '10'), ('10', '1.0'), ('2', 'a')) AS t(t, p)";
+        let got =
+            figure(sql, "confusion_matrix, truth = \"t\", predicted = \"p\"").expect("a matrix");
+        let Kind::Words { words } = &chart(&got).across.kind else {
+            panic!("no words")
+        };
+        assert_eq!(words[..], ["01", "1", "1.0", "2", "10", "a"]);
+        assert_eq!(cells(&got).len(), 36);
     }
 }
