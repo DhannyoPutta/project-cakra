@@ -723,12 +723,20 @@ fn a_view_brings_the_new_step_that_it_shows() {
             ),
             ("cakrawala.toml", &manifest),
             ("views/fares.toml", "[[card]]\nvalue = \"cheapest\"\n"),
+            (
+                "views/often.toml",
+                "[[card]]\nshow = { part = \"histogram\", from = \"cheapest\", of = \"fare\" }\n",
+            ),
             ("stories/cheapest.md", "The lowest fare.\n"),
         ],
     );
     let board = Board::start(&demo, true);
     waits(&board);
-    for page in ["views/fares.toml", "stories/cheapest.md"] {
+    for page in [
+        "views/fares.toml",
+        "views/often.toml",
+        "stories/cheapest.md",
+    ] {
         let shown = get(&board, &format!("?take={page}"));
         let step = row(&shown, "cheapest");
         assert_eq!(step["is_picked"], true, "{page}");

@@ -117,15 +117,9 @@ pub(crate) fn shows(project: &Project, file: &str) -> BTreeSet<String> {
         return BTreeSet::from([step.to_owned()]);
     }
     let cards = view(project, file).map(|view| view.cards);
-    let cards = cards.into_iter().flatten().map(|card| card.shows);
-    let names = cards.flat_map(|card| {
-        let layers = card.draw.into_iter().map(|layer| layer.from);
-        let others = [card.value, card.picture, card.table];
-        layers
-            .chain(others.into_iter().flatten())
-            .collect::<Vec<_>>()
-    });
-    names.collect()
+    let cards = cards.iter().flatten();
+    let names = cards.flat_map(|card| card.shows.results());
+    names.map(str::to_owned).collect()
 }
 
 /// Whether the project gives what is named like this.
