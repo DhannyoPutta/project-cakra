@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "../react.ts";
 import { useServer } from "../at.ts";
 import { count, type Result } from "../state.ts";
-import { kindOf } from "./kinds.ts";
+import { cellWords, kindOf } from "./kinds.ts";
 import { Note, sentence, versionOf, type Seen } from "./Panel.tsx";
 
 export type Rows = {
@@ -96,7 +96,7 @@ export function Grid({ table: { columns, more_columns, rows } }: { table: Rows }
             <tr key={i}>
               {row.map((value, j) => (
                 <td key={j} className={kinds[j]!.isNumber ? "number" : ""}>
-                  {value ?? <span className="soft">empty</span>}
+                  {value === null ? <span className="soft">empty</span> : cellWords(value, columns[j]!)}
                 </td>
               ))}
             </tr>
