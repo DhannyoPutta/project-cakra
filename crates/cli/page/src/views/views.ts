@@ -3,6 +3,7 @@
 
 import { kindOf } from "../panel/kinds.ts";
 import { HUES, type Hue } from "../parts/chart/figure.ts";
+import type { Look } from "../parts/chart/look.ts";
 import { valueWords, type State, type Step } from "../state.ts";
 
 export const WAYS = ["line", "bars", "points", "band"] as const;
@@ -45,6 +46,8 @@ export type Shows = {
   table: string | null;
   rows: number | null;
   text: string | null;
+  /** How the chart looks, or the result that says it. */
+  style: string | Look | null;
 };
 
 export type Card = Shows & { line: number; mistake: Wrong | null };
@@ -67,13 +70,13 @@ export type Change =
   | { do: "delete_card"; view: string; version: string; at: number };
 
 export const EMPTY: Shows = {
-  title: null, value: null, note: null, across: null, draw: [], show: null, picture: null, table: null, rows: null, text: null,
+  title: null, value: null, note: null, across: null, draw: [], show: null, picture: null, table: null, rows: null, text: null, style: null,
 };
 
 /** Without where it stands in the file. */
-export function showsOf({ title, value, note, across, draw, show, picture, table, rows, text }: Shows): Shows {
+export function showsOf({ title, value, note, across, draw, show, picture, table, rows, text, style }: Shows): Shows {
   const layer = ({ way, columns, from, name, colour }: Layer): Layer => ({ way, columns, from, name, colour });
-  return { title, value, note, across, draw: draw.map(layer), show: show && inOrder(show), picture, table, rows, text };
+  return { title, value, note, across, draw: draw.map(layer), show: show && inOrder(show), picture, table, rows, text, style };
 }
 
 /** Two that say the same look the same as text. */
@@ -139,8 +142,8 @@ export function isThere({ step, result }: Source): boolean {
 }
 
 /** All that a card shows, by name. */
-export const usedBy = ({ value, picture, table, draw, show }: Shows): string[] => [
-  ...new Set([value, picture, table, ...draw.map(({ from }) => from), ...(show ? tablesOf(show) : [])].filter((name) => name !== null && name !== "") as string[]),
+export const usedBy = ({ value, picture, table, draw, show, style }: Shows): string[] => [
+  ...new Set([value, picture, table, ...draw.map(({ from }) => from), ...(show ? tablesOf(show) : []), typeof style === "string" ? style : null].filter((name) => name !== null && name !== "") as string[]),
 ];
 
 /** The results that a part reads. No other setting of any part is called like this, and a test of
@@ -221,6 +224,8 @@ export function finished(shows: Shows): Shows {
     table: text(shows.table),
     rows: text(shows.table) === null ? null : shows.rows,
     text: text(shows.text),
+    // It is about a chart.
+    style: draw.length === 0 && shows.show === null ? null : shows.style,
   };
 }
 

@@ -52,6 +52,13 @@
   fill: var(--colours-text);
 }
 
+.part-answers text[data-over="true"] {
+  paint-order: stroke;
+  stroke: var(--colours-card);
+  stroke-linejoin: round;
+  stroke-width: var(--shapes-lineWirePicked);
+}
+
 .part-answers g text {
   fill: inherit;
 }
@@ -75,17 +82,30 @@
   stroke-width: var(--shapes-lineChosen);
 }
 
-.part-line,
-.part-dots {
+.part-line {
   fill: none;
   stroke-linecap: round;
   stroke-linejoin: round;
   stroke-width: var(--shapes-lineSeries);
 }
 
-.part-dots {
-  stroke-opacity: 0.75;
-  stroke-width: var(--shapes-point);
+/* A thin edge between two that touch each other. */
+.part-signs {
+  stroke: var(--colours-card);
+  stroke-width: var(--shapes-line);
+}
+
+.part-hollow {
+  fill: none;
+  stroke-width: var(--shapes-lineSeries);
+}
+
+.part-zone {
+  fill-opacity: 0.18;
+}
+
+.part-answers .part-window {
+  overflow: hidden;
 }
 
 .part-area {
@@ -209,6 +229,32 @@
 .part-now b {
   color: var(--colours-text);
   font-weight: var(--fonts-plain);
+}
+
+/* As far apart as everything on a card. */
+.part-with-legend {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gaps-s);
+}
+
+.part-with-legend[data-legend="bottom"] > :not(.part-chart) {
+  order: 1;
+}
+
+.part-with-legend[data-legend="right"] {
+  flex-direction: row-reverse;
+  align-items: flex-start;
+}
+
+.part-with-legend[data-legend="right"] .part-chart {
+  flex: 1;
+}
+
+.part-with-legend[data-legend="right"] .part-legend {
+  flex: none;
+  flex-direction: column;
+  max-width: 40%;
 }
 
 .part-legend {

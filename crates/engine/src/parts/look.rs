@@ -89,6 +89,11 @@ const UP: &[Field] = &[
         },
         "whether each step is as large as the one before, or ten times as large",
     ),
+    field(
+        "format",
+        Wants::NumberFormat,
+        "how the numbers beside it are written, if not as in `format`",
+    ),
 ];
 
 const ACROSS: &[Field] = &[
@@ -277,7 +282,7 @@ pub(super) const POINTS: &[&str] = &["marks"];
 pub(super) const LYING: &[&str] = &["colours", "names", "order", "format"];
 pub(super) const CELLS: &[&str] = &["names", "order", "amounts", "format", "values"];
 pub(super) const CLASSES: &[&str] = &["colours", "names", "order", "legend"];
-pub(super) const NUMBER: &[&str] = &["names", "format"];
+pub(super) const NUMBER: &[&str] = &["format"];
 
 /// What is wrong with a look, and where in it.
 #[derive(Debug, PartialEq)]
@@ -558,7 +563,7 @@ mod tests {
             "colours": { "Sat": "orange", "Sun": "#c58af9", "Mon": "red" },
             "names": { "cups": "Sold" },
             "order": ["Sat", "Sun"],
-            "up": { "from": 0, "to": 8.5, "name": "minutes", "ticks": [0, 4, 8], "scale": "even" },
+            "up": { "from": 0, "to": 8.5, "name": "minutes", "ticks": [0, 4, 8], "scale": "even", "format": "0%" },
             "across": { "from": "2026-01-01", "format": "%-d %b", "ticks": ["2026-01-01"], "name": "day", "to": "2026-02-01", "scale": "even" },
             "format": "$0,0.00",
             "values": true,

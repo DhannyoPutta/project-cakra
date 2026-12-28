@@ -7,6 +7,7 @@ import { Named } from "../Named.tsx";
 import { Note, sentence } from "../panel/Panel.tsx";
 import { Grid, type Rows } from "../panel/Table.tsx";
 import { Figure } from "../parts/chart/Figure.tsx";
+import type { Look } from "../parts/chart/look.ts";
 import { useMemo, type ReactNode } from "../react.ts";
 import type { State, Step } from "../state.ts";
 import { figureOf, type Drawn, type Layered } from "./layers.ts";
@@ -32,11 +33,13 @@ const NONE: ReadonlySet<string> = new Set();
 
 export function ViewCard({ shows, state, acts, coming = NONE }: Props) {
   const steps = state.steps ?? [];
-  const { title, value, note, across, draw, show, picture, table, rows, text } = shows;
+  const { title, value, note, across, draw, show, picture, table, rows, text, style } = shows;
   const layers = draw.filter(isWhole);
   const called = title ?? "without a title";
   // With a large value, the note says what that is.
   const hasNote = note !== null && value === null;
+  const { look, isSoon, says } = useStyle(style, state, coming);
+  const about = { title: called, hasNote, look, isShared: typeof style === "string", state, coming };
   return (
     <>
       <div className="title-line">
@@ -47,8 +50,10 @@ export function ViewCard({ shows, state, acts, coming = NONE }: Props) {
       {value !== null
         ? <From name={value} steps={steps} coming={coming}>{(source) => <Value source={source} name={value} note={note} coming={coming} />}</From>
         : note && <p className="soft about">{note}</p>}
-      {layers.length > 0 && across !== null && <Layers layers={layers} across={across} title={called} hasNote={hasNote} state={state} coming={coming} />}
-      {show !== null && <Part show={show} title={called} hasNote={hasNote} state={state} coming={coming} />}
+      {isSoon && <div className="no-chart" />}
+      {!isSoon && layers.length > 0 && across !== null && <Layers layers={layers} across={across} {...about} />}
+      {!isSoon && show !== null && <Part show={show} {...about} />}
+      {says}
       {picture !== null && <From name={picture} steps={steps} coming={coming}>{(source) => <Picture source={source} state={state} />}</From>}
       {table !== null && <From name={table} steps={steps} coming={coming}>{(source) => <Few source={source} most={rows ?? ROWS} state={state} />}</From>}
       {text && <p className="says">{text}</p>}
@@ -136,11 +141,33 @@ function Value({ source, name, note, coming }: ValueProps) {
   );
 }
 
-type ChartProps = { title: string; hasNote: boolean; state: State; coming: ReadonlySet<string> };
+type Styled = { look: Look | null; isSoon?: boolean; says: ReactNode };
+
+/** How the chart looks, if the card says it itself or names a result. Without that result, the
+ * chart is there and looks as usual. */
+function useStyle(style: Shows["style"], state: State, coming: ReadonlySet<string>): Styled {
+  const { read } = useServer();
+  const steps = state.steps ?? [];
+  const name = typeof style === "string" ? style : null;
+  const source = name === null ? null : sourceOf(name, steps);
+  const isReady = source !== null && isThere(source);
+  const { value, problem } = useLoad(JSON.stringify([name, isReady, isReady && versionOf(source.step, state)]), (signal) =>
+    isReady ? read<Look>(source.step.name, "style", source.result === null ? {} : { result: source.result }, signal) : Promise.resolve(null));
+  // The same as long as it says the same, or each chart would be drawn again whenever a step runs.
+  const own = useMemo(() => (name === null ? (style as Look | null) : null), [JSON.stringify(style)]);
+  if (name === null) return { look: own, says: null };
+  if (!source && !isComing(name, coming)) return { look: null, says: <Wrong message={`there is no step \`${name}\``} /> };
+  if (!isReady) return { look: null, says: <None names={[name]} steps={steps} coming={coming} /> };
+  // Not first with other colours.
+  if (value === null && problem === null) return { look: null, isSoon: true, says: null };
+  return { look: value, says: problem === null ? null : isComing(name, coming) ? <Soon name={name} why={problem} /> : <Wrong message={problem} /> };
+}
+
+type ChartProps = { title: string; hasNote: boolean; look: Look | null; isShared: boolean; state: State; coming: ReadonlySet<string> };
 type LayersProps = ChartProps & { layers: Layer[]; across: string };
 
 /** All layers come together, because they share one scale. */
-function Layers({ layers, across, title, hasNote, state, coming }: LayersProps) {
+function Layers({ layers, across, title, hasNote, look, isShared, state, coming }: LayersProps) {
   const { read } = useServer();
   const steps = state.steps ?? [];
   const sources = layers.map(({ from }) => sourceOf(from, steps));
@@ -179,11 +206,11 @@ function Layers({ layers, across, title, hasNote, state, coming }: LayersProps) 
   if (wrong >= 0 && isComing(from, coming)) return <Soon name={from} why={value[wrong]!.problem!} />;
   // The line of now. Something above it in the file can be longer since then.
   if (wrong >= 0) return <Wrong line={(layers[wrong] ?? value[wrong]!.layer).line} message={value[wrong]!.problem!} />;
-  return <Figure figure={figure} title={title} hasNote={hasNote} />;
+  return <Figure figure={figure} title={title} hasNote={hasNote} look={look} isShared={isShared} />;
 }
 
 /** A ready-made part. The engine knows what it needs, and gives something that can be drawn. */
-function Part({ show, title, hasNote, state, coming }: ChartProps & { show: Show }) {
+function Part({ show, title, hasNote, look, isShared, state, coming }: ChartProps & { show: Show }) {
   const server = useServer();
   const steps = state.steps ?? [];
   const names = tablesOf(show);
@@ -197,7 +224,7 @@ function Part({ show, title, hasNote, state, coming }: ChartProps & { show: Show
   const next = names.find((name) => isComing(name, coming));
   if (problem && next !== undefined) return <Soon name={next} why={problem} />;
   if (problem) return <Wrong line={show.line} message={problem} />;
-  return figure ? <Figure figure={figure} title={title} hasNote={hasNote} /> : <div className="no-chart" />;
+  return figure ? <Figure figure={figure} title={title} hasNote={hasNote} look={look} isShared={isShared} /> : <div className="no-chart" />;
 }
 
 /** The name in the file, or what tells it from the others. */

@@ -98,10 +98,7 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
     let what = described(of.map(|column| &column.name[..]), Some(take));
     let said = |value: f64, rows: u64| match whole {
         Some(all) => vec![Said::part(&what, value, all, "all")],
-        None => vec![
-            Said::number(&what, value),
-            Said::number("Rows", rows as f64),
-        ],
+        None => vec![Said::number(&what, value), Said::rows("Rows", rows)],
     };
     let lengths = shown
         .iter()
@@ -194,7 +191,7 @@ mod tests {
         assert_eq!(names, ["b", "a"]);
         assert_eq!(
             all[1].said,
-            [Said::number("n", -2.0), Said::number("Rows", 1.0)]
+            [Said::number("n", -2.0), Said::rows("Rows", 1)]
         );
         assert_eq!(got.left_out, ["2 rows without a value left out"]);
         let none = figure("SELECT 1 AS g WHERE false", "ranking, by = \"g\"").expect("nothing");

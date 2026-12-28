@@ -1,10 +1,13 @@
 // A chart between two scales: one from left to right, and one with numbers that goes up.
 
-import { hueOf } from "./colours.ts";
-import type { Axis, Chart, Mark, MarkOf, Point, Spread } from "./figure.ts";
-import { areaPath, between, block, cut, dotsPath, least, linePath, most, scaleOf, short, type Scale } from "./paths.ts";
+import { acrossOf, belowOf, placed, upOf, WIDEST_BAR, wordsAt } from "./axes.ts";
+import { cssOf, inkOn } from "./colours.ts";
+import type { Axis, Chart, Mark, MarkOf, Point, Sign, Spread } from "./figure.ts";
+import { numberFormat, type Written } from "./format.ts";
+import { areaPath, between, block, dotsPath, least, linePath, most, short, type Scale } from "./paths.ts";
 import { LETTER, NOTHING, REACH, type Box, type Hit, type Label, type Plot, type Shape, type Spot, type Told } from "./plot.ts";
-import { countWords, numberWords, placeWords, rowsOf, ticksIn, ticksOf, tickWords, timeWords, valueWords, yearOf } from "./words.ts";
+import { isHollow, signPath } from "./signs.ts";
+import { countWords, numberWords, placeWords, rowsOf, valueWords } from "./words.ts";
 
 /** For the numbers on the right, and the words below. */
 const RIGHT = 38;
@@ -12,12 +15,21 @@ const BELOW = 22;
 const TOP = 10;
 /** The same with the name of a line above everything. */
 const TOP_NAMED = 24;
-const WIDEST_BAR = 24;
+/** With its value on it. */
+const WIDEST_SAYING = 34;
+/** Between the words below and the name of that axis. */
+const LINE = 18;
 const WIDEST_BOX = 20;
+/** Of an axis, in letters, to have room beside the chart. */
+const LONGEST_NAME = 12;
+/** A line with dashes that is one of the data, and not only a help. */
+const OWN_DASHES = 1.8;
 /** Outside of every chart. */
 const FAR = 1e6;
 /** Of more points, single ones cannot be told apart, and a canvas is quicker. */
 const MOST_DOTS = 1000;
+
+const NOTHING_BETWEEN = "There is nothing between these two ends.";
 
 type Layer = MarkOf<"line" | "bars" | "dots" | "area">;
 /** One bar of a series, and the ends of it as numbers. */
@@ -25,77 +37,125 @@ type Bar = { at: number; from: number; to: number };
 
 export function scaledOf(chart: Chart, width: number, height: number): Plot | string {
   const { across, up, series, marks } = chart;
+  const finish = chart.finish ?? {};
+  const ends = across.is === "words" ? { from: null, to: null } : across;
+  const isIn = (at: number) => at >= (ends.from ?? -Infinity) && at <= (ends.to ?? Infinity);
   const layers = marks.filter((mark): mark is Layer => "points" in mark);
   const bins = marks.flatMap((mark) => (mark.is === "bins" ? mark.bins : []));
   const boxes = marks.flatMap((mark) => (mark.is === "boxes" ? mark.boxes : []));
   const rules = marks.filter((mark) => mark.is === "rule");
+  const zones = marks.filter((mark) => mark.is === "zone");
+  const notes = marks.filter((mark) => mark.is === "note");
   const bars = layers.filter((mark) => mark.is === "bars");
   const stand = bars.length > 0 ? (chart.bars ?? "beside") : "beside";
   const standing = standingOf(bars, stand);
   const values = [
-    ...layers.flatMap((mark) => (mark.is === "bars" ? [] : (mark.points as (number | null)[][]).flatMap(([, ...all]) => all))).filter((one) => one !== null),
+    ...layers.flatMap((mark) => (mark.is === "bars" ? [] : (mark.points as (number | null)[][]).flatMap(([at, ...all]) => (isIn(at!) ? all : [])))).filter((one) => one !== null),
     ...standing.flat().flatMap(({ from, to }) => [from, to]),
     ...bins.map(({ value }) => value),
     ...boxes.flatMap(({ low, high, far }) => [low, high, ...far]),
   ];
-  if (values.length === 0) return NOTHING;
+  // Somebody can have chosen a part without anything in it.
+  if (values.length === 0) return (ends.from ?? ends.to ?? null) === null ? NOTHING : NOTHING_BETWEEN;
   // A bar says how much by how long it is, so it begins at nothing.
   if (bins.length > 0 || bars.length > 0) values.push(0);
   const [lowest, highest] = [least(values), most(values)];
   // So near to nothing that one expects to see it.
   if (boxes.length > 0 && lowest > 0 && lowest < highest / 3) values.push(0);
   values.push(...rules.flatMap(({ is_upright, at }) => (is_upright ? [] : [at])));
+  values.push(...zones.flatMap(({ is_upright, from, to }) => (is_upright ? [] : [from, to].filter((at) => at !== null))));
+  values.push(...notes.map(({ up }) => up));
   const isShare = stand === "shares";
-  const ends = isShare ? { from: 0, to: 100 } : up.is === "number" ? up : { from: null, to: null };
-  const ticks = ticksOf(ends.from ?? least(values), ends.to ?? most(values));
-  const words = tickWords(ticks).map((word) => (isShare ? `${word}%` : word));
-  const right = width - Math.max(RIGHT, ...words.map((word) => word.length * LETTER + 8));
-  const top = rules.some(({ is_upright, name }) => is_upright && name !== "") ? TOP_NAMED : TOP;
-  const bottom = height - BELOW;
-  const yOf = scaleOf(ticks[0]!, ticks.at(-1)!, bottom, top);
+  const { ticks, words, from: lowEnd, to: highEnd } = upOf(up, values, isShare, bins.length > 0 || bars.length > 0);
+  // A short name stands between the numbers, and a long one above them.
+  const isShort = up.name !== null && up.name.length <= LONGEST_NAME;
+  const beside = isShort && up.is_named ? [...words, up.name!] : words;
+  const right = width - Math.max(RIGHT, ...beside.map((word) => word.length * LETTER + 8));
+  const isAbove = (up.name !== null && !isShort) || notes.length > 0 || rules.some(({ is_upright, name }) => is_upright && name !== "");
+  const top = isAbove ? TOP_NAMED : TOP;
+  const bottom = height - BELOW - (across.is_named ? LINE : 0);
+  const yOf = placed(up.is === "number" && up.is_log, lowEnd, highEnd, bottom, top);
+  /** What has an area ends where the chart ends. */
+  const yIn = (value: number) => Math.max(top, Math.min(bottom, yOf(value)));
+  const written = writtenIn(chart, isShare);
+  /** Of a share, which is written in percent itself. */
+  const amount = isShare ? numberWords : written;
 
   const ats = [...new Set([
     ...layers.flatMap(({ points }) => (points as number[][]).map(([at]) => at!)),
     ...boxes.map(({ at }) => at),
-  ])].sort((a, b) => a - b);
+  ])].filter(isIn).sort((a, b) => a - b);
+  if (ats.length === 0 && bins.length === 0) return NOTHING_BETWEEN;
   const columns = stand === "beside" ? bars.length : 1;
   const { xOf, slot, from, to } = acrossOf(across, ats, right, bars, columns, bins);
   // A whole number is in the middle of its own bar, and not where that begins.
   const middleOf = (at: number) => xOf(at + (across.is === "number" && across.is_whole ? 0.5 : 0));
-  const thick = Math.max(1, Math.min(WIDEST_BAR, (slot * 0.62) / Math.max(1, columns)));
-  const colourOf = (index: number) => hueOf[series[index]!.colour];
+  const [widest, share] = finish.values ? [WIDEST_SAYING, 0.88] : [WIDEST_BAR, 0.62];
+  const thick = Math.max(1, Math.min(widest, (slot * share) / Math.max(1, columns)));
+  const paintOf = (index: number, at?: number) => finish.tints?.get(at ?? -1) ?? series[index]!.colour;
+  const colourOf = (index: number, at?: number) => cssOf(paintOf(index, at));
 
   const barBox = ({ at, from, to }: Bar, own: number): Box => {
     const box = between(
       xOf(at) + (columns > 1 ? own - columns / 2 : -0.5) * thick,
       columns > 1 ? Math.max(1, thick - 1) : thick,
-      yOf(from), yOf(to),
+      yIn(from), yIn(to),
     );
     // A thin line between two that stand on each other.
     return stand !== "beside" && box.high > 2 ? { ...box, high: box.high - 1 } : box;
   };
   const spotsOf = (points: Point[]): Spot[] => points.flatMap(([at, value]) => (value === null ? [] : [{ x: xOf(at), y: yOf(value) }]));
+  /** One shape for each colour. */
+  const inColours = <T extends { at: number }>(index: number, all: T[], pathOf: (one: T) => string) =>
+    [...Map.groupBy(all.filter(({ at }) => isIn(at)), ({ at }) => colourOf(index, at))]
+      .map(([colour, own]) => ({ colour, path: own.map(pathOf).join("") }));
   const isCloud = layers.reduce((all, { is, points }) => all + (is === "dots" ? points.length : 0), 0) > MOST_DOTS;
 
+  const signs = (sign: Sign, points: Point[], colour: string): Shape => ({
+    is: isHollow(sign) ? "hollow" : "signs", colour, path: signPath(sign, spotsOf(points.filter(([at]) => isIn(at)))),
+  });
+  const zoneBox = ({ is_upright, from, to }: MarkOf<"zone">): Box => {
+    const [one, other] = is_upright
+      ? [from === null ? 0 : middleOf(from), to === null ? right : middleOf(to)]
+      : [from === null ? bottom : yIn(from), to === null ? top : yIn(to)];
+    return is_upright ? { ...between(0, 0, top, bottom), x: Math.min(one, other), wide: Math.abs(other - one) } : between(0, right, one, other);
+  };
+
   // Behind everything the wide ones, and on top what is thin.
-  const order: Mark["is"][] = ["area", "bins", "bars", "boxes", "dots", "line", "rule"];
+  const order: Mark["is"][] = ["zone", "area", "bins", "bars", "boxes", "dots", "line", "rule"];
   const shapes = order.flatMap((is) => marks.filter((mark) => mark.is === is)).flatMap((mark): Shape[] => {
-    if (mark.is === "rule") return [{ is: mark.is_event ? "event" : "rule", path: rulePath(mark, middleOf, yOf, right, bottom) }];
-    if (mark.is === "cells" || mark.is === "lengths") return [];
+    if (mark.is === "rule") {
+      return [{ is: mark.is_event ? "event" : "rule", path: rulePath(mark, middleOf, yOf, right, bottom), ...(mark.colour && { colour: cssOf(mark.colour) }) }];
+    }
+    if (mark.is === "zone") return [{ is: "zone", colour: cssOf(mark.colour), path: block(zoneBox(mark), 0) }];
+    if (mark.is === "cells" || mark.is === "lengths" || mark.is === "note") return [];
     const colour = colourOf(mark.series);
     switch (mark.is) {
-      case "bins": return [{ is: "bars", colour, path: mark.bins.map((bin) => block(binBox(bin, xOf, yOf), 1.5)).join("") }];
+      case "bins": return [{ is: "bars", colour, path: mark.bins.map((bin) => block(binBox(bin, xOf, yIn), 1.5)).join("") }];
       case "area": return [{ is: "area", colour, path: areaPath(mark.points, xOf, yOf) }];
-      case "line": return [{ is: mark.is_dashed ? "dashes" : "line", colour, path: linePath(mark.points, xOf, yOf) }];
-      case "dots": return [isCloud ? { is: "cloud", colour, spots: spotsOf(mark.points) } : { is: "dots", colour, path: dotsPath(spotsOf(mark.points)) }];
-      case "boxes": return boxShapes(mark.boxes, colour, xOf, yOf, boxWide(slot));
+      case "line": {
+        const { sign, is_dashed } = series[mark.series]!;
+        const is = mark.is_dashed || is_dashed ? "dashes" : "line";
+        // One that only helps to read the others stays thin.
+        const thick = mark.is_guide ? undefined : finish.thick ?? (is_dashed ? OWN_DASHES : undefined);
+        const line = { is, colour, path: linePath(mark.points, xOf, yOf), ...(thick !== undefined && { thick }) } as const;
+        return sign === undefined || mark.is_guide ? [line] : [line, signs(sign, mark.points, colour)];
+      }
+      case "dots": return [isCloud
+        ? { is: "cloud", colour, spots: spotsOf(mark.points).filter(({ x, y }) => x >= 0 && x <= right && y >= top - 1 && y <= bottom + 1) }
+        : signs(series[mark.series]!.sign ?? "dot", mark.points, colour)];
+      case "boxes": return [...Map.groupBy(mark.boxes.filter(({ at }) => isIn(at)), ({ at }) => colourOf(mark.series, at))]
+        .flatMap(([colour, own]) => boxShapes(own, colour, xOf, yOf, boxWide(slot)));
       case "bars": {
         const own = bars.indexOf(mark);
-        return [{ is: "bars", colour, path: standing[own]!.map((bar) => block(barBox(bar, own), 2)).join("") }];
+        return inColours(mark.series, standing[own]!, (bar) => block(barBox(bar, own), 2)).map((one) => ({ is: "bars", ...one }));
       }
     }
   });
 
+  // With ends that somebody chose, some of it can be outside.
+  const isCut = [across, up].some((axis) => axis.is !== "words" && (axis.from ?? axis.to ?? null) !== null);
+  const window = isCut ? { x: 0, y: top - 1, wide: right, high: bottom - top + 2 } : undefined;
   const answers = chart.answers ?? (layers.length > 0 && layers.every(({ is }) => is === "dots") ? "nearest" : "place");
   const placeOf = wordsAt(across, ats);
   const headOf = (words: string) => (across.is === "number" && across.name ? `${across.name} ${words}` : words);
@@ -112,31 +172,31 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
       const own = all[i]!.get(at);
       if (!own) return [];
       const { name } = series[mark.series]!;
-      const colour = colourOf(mark.series);
+      const colour = colourOf(mark.series, at);
       const value = own[0]!.point[1] ?? null;
       if (isShare && mark.is === "bars" && value !== null) {
-        return [{ name, colour, words: valueWords({ count: value, all: together, of: "all" }) }];
+        return [{ name, colour, words: valueWords({ count: value, all: together, of: "all", is_amount: true }, amount) }];
       }
-      const words = manyWords(own.map(({ point: [, ...all] }) => all), mark.is === "area");
+      const words = manyWords(own.map(({ point: [, ...all] }) => all), mark.is === "area", written);
       const count = "rows" in mark ? mark.rows?.[own[0]!.i] : undefined;
       if (count === undefined) return [{ name, colour, words }];
       if (saying.length > 1) return [{ name, colour, words: `${words} (${countWords(count, "row")})` }];
       return [{ name, colour, words }, { name: "Rows", words: numberWords(count) }];
     });
-    if (stand === "stacked" && bars.length > 1) rows.push({ name: "Together", words: numberWords(together) });
+    if (stand === "stacked" && bars.length > 1) rows.push({ name: "Together", words: written(together) });
     for (const { name } of happened.get(at) ?? []) rows.push({ name: "Event", words: name });
     return { head: headOf(placeOf(at, true)), rows };
   };
 
   const hits = (): Hit[] => {
     if (bins.length > 0) {
-      return bins.map((bin) => {
-        const box = binBox(bin, xOf, yOf);
+      return bins.filter(({ from, to }) => to > (ends.from ?? -Infinity) && from < (ends.to ?? Infinity)).map((bin) => {
+        const box = binBox(bin, xOf, yIn);
         return {
           area: { x: xOf(bin.from), y: top, wide: xOf(bin.to) - xOf(bin.from), high: bottom - top },
           at: { x: box.x + box.wide / 2, y: box.y },
           chosen: { is: "box", box },
-          tell: () => ({ head: headOf(rangeWords(bin, across)), rows: bin.said.flatMap(rowsOf) }),
+          tell: () => ({ head: headOf(rangeWords(bin, across, placeOf)), rows: bin.said.flatMap((one) => rowsOf(one)) }),
         };
       });
     }
@@ -147,40 +207,74 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
       return { x: left, y: -FAR, wide: end - left, high: 2 * FAR };
     };
     if (boxes.length > 0) {
-      return boxes.map((one): Hit => {
+      return boxes.filter(({ at }) => isIn(at)).map((one): Hit => {
         const wide = boxWide(slot);
-        const box = between(xOf(one.at) - wide / 2, wide, yOf(one.from), yOf(one.to));
+        const box = between(xOf(one.at) - wide / 2, wide, yIn(one.from), yIn(one.to));
         return {
           area: strip(ats.indexOf(one.at)),
           at: { x: box.x + wide / 2, y: box.y },
           chosen: { is: "box", box },
-          tell: () => ({ head: headOf(placeOf(one.at, true)), rows: one.said.flatMap(rowsOf) }),
+          tell: () => ({ head: headOf(placeOf(one.at, true)), rows: one.said.flatMap((said) => rowsOf(said, written)) }),
         };
       });
     }
-    if (answers === "nearest") return singles(saying, { headOf, placeOf, xOf, yOf, across, nameOf: (index) => series[index]!.name, colourOf });
+    if (answers === "nearest") {
+      const all = singles(saying, { headOf, placeOf, xOf, yOf, across, nameOf: (index) => series[index]!.name, colourOf, written });
+      return window ? all.filter(({ at: { x, y } }) => x >= 0 && x <= right && y >= top - 1 && y <= bottom + 1) : all;
+    }
     const all = known();
     return ats.map((at, i): Hit => {
       const x = xOf(at);
       const spots = saying.flatMap(({ is, series: index }, j) => {
         const own = is === "bars" ? [] : (all[j]!.get(at) ?? []).flatMap(({ point: [, ...values] }) => values);
-        return own.flatMap((value) => (value === null ? [] : [{ x, y: yOf(value), colour: colourOf(index) }]));
+        return own.flatMap((value) => (value === null || yOf(value) !== yIn(value) ? [] : [{ x, y: yOf(value), colour: colourOf(index) }]));
       });
       const highest = least([bottom, ...spots.map(({ y }) => y), ...(bars.length > 0 ? [(top + bottom) / 2] : [])]);
       return { area: strip(i), at: { x, y: highest }, chosen: { is: "place", spots }, tell: () => tell(at, all) };
     });
   };
 
+  /** The value of each bar, on it if there is room, or else above it. */
+  const valueLabels = (): Label[] => {
+    const one = (box: Box, value: number, paint: string, isBelow: boolean): Label[] => {
+      const words = written(value);
+      if (words.length * LETTER > Math.max(box.wide, slot / Math.max(1, columns)) - 2) return [];
+      const x = box.x + box.wide / 2;
+      const isOn = box.high >= 18 && words.length * LETTER <= box.wide + 2;
+      if (isOn) return [{ x, y: (stand === "beside" ? (isBelow ? box.y + box.high - 7 : box.y + 14) : box.y + box.high / 2 + 4.5), words, anchor: "middle", ink: inkOn(paint) }];
+      // Between two that stand on each other, there is no place above.
+      return stand === "beside" ? [{ x, y: isBelow ? box.y - 5 : box.y + box.high + 14, words, anchor: "middle", isClear: true }] : [];
+    };
+    return [
+      ...bars.flatMap((mark, own) => standing[own]!.filter(({ at }) => isIn(at)).flatMap((bar) =>
+        one(barBox(bar, own), isShare ? (bar.to - bar.from) / 100 : bar.to - bar.from, paintOf(mark.series, bar.at), bar.to >= bar.from))),
+      ...marks.flatMap((mark) => (mark.is === "bins"
+        ? mark.bins.filter(({ value }) => value > 0).flatMap((bin) => one({ ...binBox(bin, xOf, yIn) }, bin.value, paintOf(mark.series), true))
+        : [])),
+    ];
+  };
+
   const labels: Label[] = [
     ...ticks.map((tick, i): Label => ({ x: width, y: yOf(tick) + 4.5, words: words[i]!, anchor: "end" })),
-    ...(up.name ? [{ x: width, y: top + 26, words: up.name, anchor: "end" } as Label] : []),
-    ...belowOf(across, ats, { from, to, slot, right, y: height - 4 }, middleOf, placeOf),
-    ...ruleLabels(rules, across, middleOf, yOf, right),
+    ...(up.name ? [{ x: width, y: isShort ? Math.min(top + 26, (yOf(ticks.at(-1)!) + yOf(ticks.at(-2) ?? lowEnd)) / 2 + 4.5) : 12, words: up.name, anchor: "end" } as Label] : []),
+    ...belowOf(across, ats, { from, to, slot, right, y: bottom + BELOW - 4 }, middleOf, placeOf),
+    ...(across.is_named && across.name ? [{ x: right / 2, y: height - 4, words: across.name, anchor: "middle" } as Label] : []),
+    ...zones.flatMap((zone): Label[] => {
+      const { x, y } = zoneBox(zone);
+      return zone.name === "" ? [] : [{ x: x + 6, y: y + 14, words: zone.name, anchor: "start" }];
+    }),
+    ...(finish.values ? valueLabels() : []),
+    ...ruleLabels(rules.filter(({ is_upright, at }) => (is_upright ? isIn(at) : at >= lowEnd && at <= highEnd)), across, middleOf, yOf, right),
+    ...notes.filter(({ at }) => isIn(at)).map(({ at, up, text }): Label => {
+      const half = (text.length * LETTER) / 2;
+      return { x: Math.max(half, Math.min(right - half, middleOf(at))), y: yIn(up) - 7, words: text, anchor: "middle", isClear: true, isOver: true };
+    }),
   ];
   return {
     width, height, right, top, bottom, shapes, labels, hits,
     reach: saying.some(({ is }) => is === "line") ? REACH.line : REACH.dot,
-    lines: ticks.map(yOf),
+    lines: finish.grid === false ? [] : ticks.map(yOf),
+    ...(window && { window }), ...(finish.opacity !== undefined && { opacity: finish.opacity }),
     newest: () => {
       if (ats.length === 0) return [];
       const last = ats.at(-1)!;
@@ -217,10 +311,11 @@ type Naming = {
   xOf: Scale;
   yOf: Scale;
   across: Axis;
+  written: Written;
 };
 
 /** Every point on its own, from left to right. */
-function singles(layers: Layer[], { headOf, placeOf, nameOf, colourOf, xOf, yOf, across }: Naming): Hit[] {
+function singles(layers: Layer[], { headOf, placeOf, nameOf, colourOf, xOf, yOf, across, written }: Naming): Hit[] {
   const hits = layers.flatMap((mark): Hit[] => {
     const [name, colour] = [nameOf(mark.series), colourOf(mark.series)];
     const chosen = { is: "dot", colour } as const;
@@ -229,8 +324,8 @@ function singles(layers: Layer[], { headOf, placeOf, nameOf, colourOf, xOf, yOf,
     return (mark.points as Point[]).flatMap(([at, value], i): Hit[] => {
       if (value === null) return [];
       const tell = (): Told => {
-        if (said?.[i]) return { head: name, rows: said[i].flatMap(rowsOf) };
-        const own = { name, words: numberWords(value) };
+        if (said?.[i]) return { head: name, rows: said[i].flatMap((one) => rowsOf(one, written)) };
+        const own = { name, words: written(value) };
         if (!names?.[i]) return { head: headOf(placeOf(at, true)), rows: [own] };
         return { head: names[i], rows: [{ name: across.name ?? "", words: placeOf(at, true) }, own] };
       };
@@ -257,75 +352,26 @@ function boxShapes(boxes: Spread[], colour: string, xOf: Scale, yOf: Scale, wide
   ];
 }
 
-function acrossOf(axis: Axis, ats: number[], right: number, bars: MarkOf<"bars">[], columns: number, bins: { from: number; to: number }[]) {
-  if (axis.is === "words") {
-    const slot = right / Math.max(1, axis.words.length);
-    return { slot, from: 0, to: axis.words.length - 1, xOf: (at: number) => (at + 0.5) * slot };
-  }
-  const all = [...ats, ...bins.flatMap(({ from, to }) => [from, to])];
-  const ends = axis.is === "number" ? axis : { from: null, to: null };
-  const [from, to] = [ends.from ?? least(all), ends.to ?? most(all)];
-  if (bins.length > 0) return { slot: right, from, to, xOf: scaleOf(from, to, 0, right) };
-  if (from === to) return { slot: right, from, to, xOf: () => right / 2 };
-  // Only between bars, because a line next to them can have many more places.
-  const own = [...new Set(bars.flatMap(({ points }) => points.map(([at]) => at / 2)))].sort((a, b) => a - b);
-  let gap = to / 2 - from / 2;
-  for (let i = 1; i < own.length; i += 1) gap = Math.min(gap, own[i]! - own[i - 1]!);
-  // Room for half of the bars on each side, and for the end of a line.
-  const share = gap / (to / 2 - from / 2);
-  const side = bars.length > 0 ? Math.min((right * share) / (1 + share) / 2, (WIDEST_BAR * columns) / 2) : 3;
-  return { slot: (right - 2 * side) * share, from, to, xOf: scaleOf(from, to, side, right - side) };
+/** How the values of a chart are written. */
+function writtenIn({ finish, up }: Chart, isShare: boolean): Written {
+  const format = finish?.format ?? up.format;
+  if (format) return numberFormat(format);
+  return isShare ? (share) => `${Math.round(share * 100)}%` : numberWords;
 }
 
-/** What a place from left to right is called. Without the year if `isFull` is not so and all have
- * the same one. */
-export function wordsAt(axis: Axis, ats: number[]): (at: number, isFull: boolean) => string {
-  if (axis.is === "words") return (at) => axis.words[at] ?? "";
-  if (axis.is === "number") return placeWords;
-  const hasYears = ats.length > 0 && yearOf(ats[0]!) !== yearOf(ats.at(-1)!);
-  return (at, isFull) => timeWords(at, axis.is_day, isFull || hasYears);
-}
-
-function rangeWords({ from, to }: { from: number; to: number }, axis: Axis): string {
+function rangeWords({ from, to }: { from: number; to: number }, axis: Axis, placeOf: (at: number, isFull: boolean) => string): string {
+  if (axis.format) return `${placeOf(from, true)} to ${placeOf(to, true)}`;
   if (axis.is !== "number" || !axis.is_whole) return `${placeWords(from)} to ${placeWords(to)}`;
   return to - from <= 1 ? placeWords(from) : `${placeWords(from)} to ${placeWords(to - 1)}`;
 }
 
 /** What one series has at one place. */
-function manyWords(all: (number | null)[][], isRange: boolean): string {
-  const words = (one: number | null) => (one === null ? "empty" : numberWords(one));
+function manyWords(all: (number | null)[][], isRange: boolean, written: Written): string {
+  const words = (one: number | null) => (one === null ? "empty" : written(one));
   if (all.length <= 3) return all.map((one) => one.map(words).join(isRange ? " to " : "")).join(", ");
   const numbers = all.flat().filter((one) => one !== null);
   if (numbers.length === 0) return "empty";
   return `${numberWords(all.length)} values from ${words(least(numbers))} to ${words(most(numbers))}`;
-}
-
-type Room = { from: number; to: number; slot: number; right: number; y: number };
-
-/** Round numbers, each of a few words, or only the first and the last. */
-function belowOf(axis: Axis, ats: number[], { from, to, slot, right, y }: Room, middleOf: Scale, placeOf: (at: number, isFull: boolean) => string): Label[] {
-  const half = (words: string) => (words.length * LETTER) / 2;
-  const inside = (x: number, words: string): Label => {
-    if (x - half(words) < 0) return { x: 0, y, words, anchor: "start" };
-    return x + half(words) > right ? { x: right, y, words, anchor: "end" } : { x, y, words, anchor: "middle" };
-  };
-  if (axis.is === "number") {
-    const longest = Math.max(placeWords(from).length, placeWords(to).length, 3) * LETTER + 16;
-    const ticks = ticksIn(from, to, Math.min(axis.is_whole ? 10 : 6, Math.floor(right / longest)), axis.is_whole);
-    // A whole number stands below the middle of its own bar.
-    const own = axis.is_whole ? ticks.filter((tick) => tick < to) : ticks;
-    if (own.length > 1) return own.map((tick) => inside(middleOf(tick), placeWords(tick)));
-  }
-  if (axis.is === "words" && axis.words.every((word) => word.length * LETTER < slot - 4)) {
-    return axis.words.map((words, i) => ({ x: middleOf(i), y, words, anchor: "middle" }));
-  }
-  const [first, last] = [axis.is === "words" ? 0 : ats[0] ?? from, axis.is === "words" ? to : ats.at(-1) ?? to];
-  if (first === last) return [inside(middleOf(first), placeOf(first, false))];
-  const fits = Math.floor(right / 2 / LETTER) - 1;
-  return [
-    { x: 0, y, words: cut(placeOf(first, false), fits), anchor: "start" },
-    { x: right, y, words: cut(placeOf(last, false), fits), anchor: "end" },
-  ];
 }
 
 type Rule = MarkOf<"rule">;
@@ -336,10 +382,10 @@ const rulePath = ({ is_upright, at }: Rule, xOf: Scale, yOf: Scale, right: numbe
 /** The names beside the lines, as far as they do not cover each other. The pointer says the others. */
 function ruleLabels(rules: Rule[], across: Axis, xOf: Scale, yOf: Scale, right: number): Label[] {
   const taken: [number, number][] = [];
-  return rules.flatMap(({ is_upright, at, name }): Label[] => {
+  return rules.flatMap(({ is_upright, at, name, is_own }): Label[] => {
     if (name === "") return [];
-    if (!is_upright) return [{ x: right, y: yOf(at) - 5, words: name, anchor: "end", isClear: true }];
-    const words = across.is === "number" ? `${name} ${numberWords(at)}` : name;
+    if (!is_upright) return [{ x: right, y: yOf(at) - 5, words: name, anchor: "end", isClear: true, isOver: true }];
+    const words = across.is === "number" && !is_own ? `${name} ${numberWords(at)}` : name;
     const wide = words.length * LETTER;
     const x = xOf(at);
     const sides = [{ from: x + 6, anchor: "start" }, { from: x - 6 - wide, anchor: "end" }] as const;

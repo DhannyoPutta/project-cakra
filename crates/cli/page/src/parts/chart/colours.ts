@@ -1,19 +1,28 @@
-// The colours of a chart that change with an amount. The ends come from the theme.
+// The colours of a chart: those of the theme by their names, any that a person chose, and those
+// that change with an amount.
 
 import { theme } from "../../theme.ts";
-import type { Hue } from "./figure.ts";
+import type { Amounts, Hue, Paint } from "./figure.ts";
 
-export const hueOf: Record<Hue, string> = {
-  blue: "var(--colours-seriesBlue)",
-  orange: "var(--colours-seriesOrange)",
-  teal: "var(--colours-seriesTeal)",
-  purple: "var(--colours-seriesPurple)",
-  grey: "var(--colours-seriesGrey)",
-};
+/** The names of the theme for each colour that somebody can name. */
+const NAMED = {
+  blue: "seriesBlue", orange: "seriesOrange", teal: "seriesTeal", purple: "seriesPurple", grey: "seriesGrey",
+  green: "light", yellow: "note", red: "extreme",
+} as const;
+
+const isNamed = (paint: Paint): paint is keyof typeof NAMED => Object.hasOwn(NAMED, paint);
+
+/** For a style. */
+export const cssOf = (paint: Paint) => (isNamed(paint) ? `var(--colours-${NAMED[paint]})` : paint);
+export const hueOf = Object.fromEntries((["blue", "orange", "teal", "purple", "grey"] as const).map((hue) => [hue, cssOf(hue)])) as Record<Hue, string>;
+
+const hexOf = (paint: Paint) => (isNamed(paint) ? theme.colours[NAMED[paint]] : paint);
 
 type Colour = [number, number, number];
+/** Where on the way it is, from 0 to 1, and its colour. */
+type Stop = [at: number, colour: Colour];
 
-const { amountLow, amountMain, amountHigh, amountWrongLow, amountWrong, onLight, onDark } = theme.colours;
+const { amountLow, amountMain, amountHigh, amountWrongLow, amountWrong, card, onLight, onDark } = theme.colours;
 
 const MIDDLE = Number.parseFloat(theme.shapes.amountMain) / 100;
 
@@ -21,15 +30,37 @@ const read = (hex: string) => [1, 3, 5].map((at) => Number.parseInt(hex.slice(at
 const mix = (one: Colour, other: Colour, share: number) => one.map((part, i) => Math.round(part + (other[i]! - part) * share)) as Colour;
 const write = (colour: Colour) => `#${colour.map((part) => part.toString(16).padStart(2, "0")).join("")}`;
 
-/** From dark to light, `share` from 0 to 1. */
-export function amountOf(tone: "main" | "wrong", share: number): { fill: string; ink: string } {
+const MAIN: Stop[] = [[0, read(amountLow)], [MIDDLE, read(amountMain)], [1, read(amountHigh)]];
+const WRONG: Stop[] = [[0, read(amountWrongLow)], [1, read(amountWrong)]];
+/** From close to the card, over the colour, to a light one of the same kind. */
+const rampOf = (paint: Paint): Stop[] => {
+  const own = read(hexOf(paint));
+  return [[0, mix(read(card), own, 0.12)], [MIDDLE, own], [1, mix(own, read(onDark), 0.55)]];
+};
+
+const inkFor = (colour: Colour) => (contrast(colour, read(onLight)) > contrast(colour, read(onDark)) ? onLight : onDark);
+/** Words that are easy to read on this colour. */
+export const inkOn = (paint: Paint) => inkFor(read(hexOf(paint)));
+
+function along(stops: Stop[], share: number): { fill: string; ink: string } {
   const at = Math.max(0, Math.min(1, share));
-  const colour = tone === "wrong"
-    ? mix(read(amountWrongLow), read(amountWrong), at)
-    : at < MIDDLE
-      ? mix(read(amountLow), read(amountMain), at / MIDDLE)
-      : mix(read(amountMain), read(amountHigh), (at - MIDDLE) / (1 - MIDDLE));
-  return { fill: write(colour), ink: contrast(colour, read(onLight)) > contrast(colour, read(onDark)) ? onLight : onDark };
+  const next = Math.max(1, stops.findIndex(([place]) => place >= at));
+  const [[from, one], [to, other]] = [stops[next - 1]!, stops[next]!];
+  const colour = mix(one, other, (at - from) / (to - from));
+  return { fill: write(colour), ink: inkFor(colour) };
+}
+
+/** From dark to light, `share` from 0 to 1. `own` is a colour that somebody chose for it. */
+export const amountOf = (tone: "main" | "wrong", share: number, own?: Paint) =>
+  along(own !== undefined ? rampOf(own) : tone === "wrong" ? WRONG : MAIN, share);
+
+/** The colour of an amount between these two. With a `middle`, what is equally far from it on both
+ * sides is equally strong. */
+export function amountIn({ from, to }: { from: number; to: number }, { colour, below, middle }: Amounts, value: number) {
+  if (middle === undefined) return amountOf("main", to > from ? (value - from) / (to - from) : 1, colour);
+  const far = Math.max(Math.abs(to - middle), Math.abs(from - middle)) || 1;
+  const share = Math.abs(value - middle) / far;
+  return value < middle ? along(rampOf(below ?? "orange"), share) : along(rampOf(colour ?? "blue"), share);
 }
 
 /** How well one can be read on the other, from 1 to 21. */

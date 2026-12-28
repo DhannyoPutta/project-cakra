@@ -5,7 +5,7 @@ import type { Said, Val } from "./figure.ts";
 /** A formatter is slow to make and quick to use, and a chart writes the same way often. */
 const makers = new Map<string, Intl.NumberFormat>();
 
-function write(value: number, options: Intl.NumberFormatOptions): string {
+export function write(value: number, options: Intl.NumberFormatOptions): string {
   const key = JSON.stringify(options);
   const known = makers.get(key) ?? new Intl.NumberFormat("en", options);
   makers.set(key, known);
@@ -37,7 +37,7 @@ export function shortPercentWords(percent: number): string {
   return percent < 100 && percent > 99 ? ">99%" : `${Math.round(percent)}%`;
 }
 
-const MONTHS = [
+export const MONTHS = [
   "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
 ];
 
@@ -57,27 +57,32 @@ export const yearOf = (time: number) => (Math.abs(time) > 8.64e15 ? time : new D
 
 const sharesOf = ({ count, all }: { count: number; all: number }) => (all === 0 ? "none" : percentWords((count / all) * 100));
 
-/** In a sentence or a cell. */
-export function valueWords(value: Val): string {
+type Share = Extract<Val, { count: number }>;
+/** A count of rows stays as it is, whatever somebody wants for the values. */
+const countOf = ({ count, all, is_amount }: Share, own: (value: number) => string) => [count, all].map(is_amount ? own : numberWords).join(" of ");
+
+/** In a sentence or a cell. `own` is how somebody wants the values to be written. */
+export function valueWords(value: Val, own: (value: number) => string = numberWords): string {
   if (typeof value === "string") return value;
-  if (typeof value === "number") return numberWords(value);
+  if (typeof value === "number") return own(value);
+  if ("rows" in value) return numberWords(value.rows);
   if ("percent" in value) return percentWords(value.percent);
-  if ("from" in value) return `${numberWords(value.from)} to ${numberWords(value.to)}`;
+  if ("from" in value) return `${own(value.from)} to ${own(value.to)}`;
   if ("time" in value) return timeWords(value.time, value.is_day);
-  return `${numberWords(value.count)} of ${numberWords(value.all)} (${sharesOf(value)})`;
+  return `${countOf(value, own)} (${sharesOf(value)})`;
 }
 
 /** `1 row` and `1,200 rows` */
 export const countWords = (count: number, one: string) => `${numberWords(count)} ${one}${count === 1 ? "" : "s"}`;
 
 /** The rows of the box beside the pointer. A percentage always comes with its count. */
-export const rowsOf = ({ name, value }: Said): { name: string; words: string }[] =>
+export const rowsOf = ({ name, value }: Said, own: (value: number) => string = numberWords): { name: string; words: string }[] =>
   typeof value === "object" && "count" in value
     ? [
-        { name, words: `${numberWords(value.count)} of ${numberWords(value.all)}` },
+        { name, words: countOf(value, own) },
         { name: `Share of ${value.of}`, words: sharesOf(value) },
       ]
-    : [{ name, words: valueWords(value) }];
+    : [{ name, words: valueWords(value, own) }];
 
 /** Three or four round numbers around these two, or as many as `most` allows. */
 export function ticksOf(low: number, high: number, most = 3): number[] {
@@ -95,6 +100,18 @@ export function ticksOf(low: number, high: number, most = 3): number[] {
     if (to - from <= most) return steps(from, to, unit);
   }
   return [low, high];
+}
+
+/** A few round numbers from exactly one to the other, or those between them if that is not possible. */
+export function ticksFrom(low: number, high: number): number[] {
+  const span = high - low;
+  if (!Number.isFinite(span) || span < 1e-300) return [low, high];
+  const isRound = (one: number) => Math.abs(one - Math.round(one)) < 1e-9;
+  const size = 10 ** Math.floor(Math.log10(span));
+  // The widest steps that meet both ends, and at least two of them.
+  const unit = [5, 4, 3, 2.5, 2, 1].flatMap((one) => [one * size, (one * size) / 10]).sort((a, b) => b - a)
+    .find((unit) => span / unit > 1.5 && span / unit < 5.5 && isRound(low / unit) && isRound(high / unit));
+  return unit === undefined ? ticksIn(low, high, 5, false) : steps(Math.round(low / unit), Math.round(high / unit), unit);
 }
 
 /** Round numbers between these two, at most so many. */

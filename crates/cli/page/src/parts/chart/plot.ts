@@ -10,8 +10,9 @@ export type Spot = { x: number; y: number };
 export type Box = Spot & { wide: number; high: number };
 
 export type Shape =
-  | { is: "line" | "dashes" | "dots" | "area" | "bars" | "boxes" | "whiskers" | "middles" | "far"; path: string; colour: string }
-  | { is: "rule" | "event"; path: string }
+  | { is: "line" | "dashes" | "signs" | "hollow" | "area" | "bars" | "boxes" | "whiskers" | "middles" | "far"; path: string; colour: string; thick?: number }
+  | { is: "rule" | "event"; path: string; colour?: string }
+  | { is: "zone"; path: string; colour: string }
   | { is: "cell"; box: Box; fill: string; ink: string; words: string[] }
   /** So many points that single ones cannot be told apart. */
   | { is: "cloud"; spots: Spot[]; colour: string };
@@ -23,6 +24,10 @@ export type Label = {
   anchor: "start" | "middle" | "end";
   /** As strong as the words of the page. The others are soft. */
   isClear?: boolean;
+  /** Can lie on a mark, and has an edge to be read there too. */
+  isOver?: boolean;
+  /** On something with a colour: one that is easy to read there. */
+  ink?: string;
 };
 
 /** What the box beside the pointer says. */
@@ -50,6 +55,9 @@ export type Plot = {
   lines: number[];
   labels: Label[];
   shapes: Shape[];
+  /** Nothing is drawn outside of it, if somebody chose where the scales end. */
+  window?: Box;
+  opacity?: number;
   /** Worked out only when somebody comes near. */
   hits: () => Hit[];
   /** So near a dot has to be to count, in pixels. */
@@ -66,6 +74,7 @@ export const NOTHING = "There is nothing to draw yet, because no row has a numbe
 
 /** All of a chart, or why there is none. `hidden` are the series that somebody left out. */
 export function plotOf(chart: Chart, width: number, height: number, hidden: ReadonlySet<number> = new Set()): Plot | string {
+  height = chart.finish?.height ?? height;
   const marks = chart.marks.filter((mark) => !("series" in mark) || !hidden.has(mark.series));
   const cells = marks.find((mark) => mark.is === "cells");
   if (cells) return gridOf(chart, cells, width);

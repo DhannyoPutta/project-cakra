@@ -3,6 +3,7 @@
 import { useMemo } from "../../react.ts";
 import { Answering } from "./Answering.tsx";
 import type { Large as Shown, Said } from "./figure.ts";
+import { numberFormat } from "./format.ts";
 import type { Plot } from "./plot.ts";
 import { goalOf, trailOf } from "./trail.ts";
 import { useWidth } from "./useWidth.ts";
@@ -11,26 +12,27 @@ import { numberWords, percentWords, valueWords } from "./words.ts";
 type Props = { large: Shown; about: string; now: Said[]; title: string };
 
 export function Large({ large, about, now, title }: Props) {
-  const { value, change, line, goal } = large;
+  const { value, change, line, goal, format } = large;
+  const written = format ? numberFormat(format) : numberWords;
   const number = typeof value === "number" ? value : 0;
   const what = [about, ...now.map(({ value }) => valueWords(value))].filter((words) => words !== "").join(", ");
   return (
     <>
       <p className="part-large soft">
         {goal !== null
-          ? <><b>{percentWords((number / goal) * 100)}</b> of {numberWords(goal)}{about && ` ${about}`}</>
-          : <><b>{valueWords(value)}</b> {what}</>}
+          ? <><b>{percentWords((number / goal) * 100)}</b> of {written(goal)}{about && ` ${about}`}</>
+          : <><b>{valueWords(value, written)}</b> {what}</>}
       </p>
       {change && (
         <p className="soft">
           {change.is_more === null
             ? "The same as "
-            : <><span className="part-change">{change.is_more ? "▲" : "▼"}</span> {valueWords(change.by)} {change.is_more ? "more" : "less"} than </>}
+            : <><span className="part-change">{change.is_more ? "▲" : "▼"}</span> {valueWords(change.by, written)} {change.is_more ? "more" : "less"} than </>}
           {valueWords(change.on)}
         </p>
       )}
-      {goal !== null && <Small of={large} title={title} draw={(width) => goalOf(number, goal, about || title, width)} />}
-      {line && <Small of={large} title={title} draw={(width) => trailOf(line, about || title, width)} />}
+      {goal !== null && <Small of={large} title={title} draw={(width) => goalOf(number, goal, about || title, width, written)} />}
+      {line && <Small of={large} title={title} draw={(width) => trailOf(line, about || title, width, written)} />}
     </>
   );
 }

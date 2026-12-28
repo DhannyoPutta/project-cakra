@@ -108,7 +108,7 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         let value = value?;
         let mut said = vec![Said::number(&what, value)];
         if has_of && take != "sum" {
-            said.push(Said::number("Rows", rows as f64));
+            said.push(Said::rows("Rows", rows));
         }
         Some(Cell {
             across,

@@ -1,7 +1,8 @@
 // A chart of coloured cells: words on both sides instead of a scale.
 
-import { amountOf } from "./colours.ts";
+import { amountIn, amountOf } from "./colours.ts";
 import type { Cell, Chart, MarkOf, Val } from "./figure.ts";
+import { numberFormat } from "./format.ts";
 import { block, cut } from "./paths.ts";
 import { LETTER, NOTHING, REACH, type Box, type Hit, type Label, type Plot, type Shape } from "./plot.ts";
 import { rowsOf, shortPercentWords, valueWords } from "./words.ts";
@@ -15,18 +16,29 @@ const LINE = 15;
 const rowOf = (rows: number) => (rows <= 5 ? 42 : rows <= 9 ? 32 : 20);
 /** The same where only the colour says how much. */
 const plainRowOf = (rows: number) => (rows <= 4 ? 30 : 20);
-/** So many different colours, which are more than anybody can tell apart. */
 const STEPS = 60;
 
-const inCell = (value: Val) => (typeof value === "object" && "percent" in value ? shortPercentWords(value.percent) : valueWords(value));
 
 const cutTo = (words: string, room: number) => cut(words, Math.max(1, Math.floor(room / LETTER)));
 
-export function gridOf({ across, up }: Chart, { cells, ramp }: MarkOf<"cells">, width: number): Plot | string {
+export function gridOf({ across, up, series, finish = {} }: Chart, { cells, ramp }: MarkOf<"cells">, width: number): Plot | string {
   if (across.is !== "words" || up.is !== "words" || cells.length === 0) return NOTHING;
+  const written = finish.format ? numberFormat(finish.format) : undefined;
+  const inCell = (value: Val) => (typeof value === "object" && "percent" in value ? shortPercentWords(value.percent) : valueWords(value, written));
+  /** What a cell says in it. Where only the colour says how much, somebody can want the amount too. */
+  const saysOf = (cell: Cell) => (ramp ? cell.said.slice(0, 1).map(({ value }) => value) : cell.words).map(inCell);
+  const paintOf = (cell: Cell) => {
+    const { tone, strength, amount } = cell;
+    if (ramp) return amount === undefined ? amountOf(tone, strength) : amountIn(ramp, finish.amounts ?? {}, amount);
+    // The colours of `Right` and `Wrong` are those of the series, if somebody chose others.
+    const own = series[tone === "main" ? 0 : 1]?.colour;
+    const isOwn = own !== undefined && own !== (tone === "main" ? "blue" : "orange");
+    return amountOf(tone, tone === "main" ? 0.15 + 0.5 * strength : 0.1 + 2.2 * strength, isOwn ? own : undefined);
+  };
+  const isPlain = ramp !== undefined && !finish.values;
   const longest = Math.max(...up.words.map((word) => word.length)) * LETTER + 12;
   const left = Math.min(width * 0.35, Math.max(32, longest));
-  const [wide, high] = [(width - left) / across.words.length, (ramp ? plainRowOf : rowOf)(up.words.length)];
+  const [wide, high] = [(width - left) / across.words.length, (isPlain ? plainRowOf : (rows: number) => Math.min(rowOf(rows), ramp ? 28 : Infinity))(up.words.length)];
   const top = ramp ? 2 : across.name ? 41 : 20;
   const boxOf = ({ across, up }: Cell): Box => ({ x: left + across * wide, y: top + up * high, wide: wide - Math.min(ROOM, wide / 4), high: high - ROOM });
   const bottom = top + up.words.length * high - ROOM;
@@ -34,8 +46,8 @@ export function gridOf({ across, up }: Chart, { cells, ramp }: MarkOf<"cells">, 
     x: 0, y: top + (i + 0.5) * high - ROOM / 2 + 4.5, words: cutTo(words, left - 8), anchor: "start", isClear: !ramp,
   }));
   const [height, shapes, labels] = ramp
-    ? [bottom + 20, plainShapes(cells, boxOf), below(across.words, left, wide, bottom + 16)]
-    : [bottom + 4, cells.map((cell) => cellShape(cell, boxOf(cell))), [
+    ? [bottom + 20, isPlain ? plainShapes(cells, boxOf, (cell) => paintOf(cell).fill) : cells.map((cell) => cellShape(boxOf(cell), paintOf(cell), saysOf(cell))), below(across.words, left, wide, bottom + 16)]
+    : [bottom + 4, cells.map((cell) => cellShape(boxOf(cell), paintOf(cell), saysOf(cell))), [
         ...(across.name ? [{ x: left, y: 12, words: across.name, anchor: "start" } as const] : []),
         ...across.words.map((words, i): Label => ({
           x: left + (i + 0.5) * wide - ROOM / 2, y: top - 9, words: cutTo(words, wide - 4), anchor: "middle", isClear: true,
@@ -49,24 +61,25 @@ export function gridOf({ across, up }: Chart, { cells, ramp }: MarkOf<"cells">, 
         area: box,
         at: { x: box.x + box.wide / 2, y: box.y },
         chosen: { is: "box", box },
-        tell: () => ({ head: cell.name, rows: cell.said.flatMap(rowsOf) }),
+        tell: () => ({ head: cell.name, rows: cell.said.flatMap((one) => rowsOf(one, written)) }),
       };
     }),
     newest: () => [],
   };
 }
 
-function cellShape(cell: Cell, box: Box): Shape {
-  const { fill, ink } = amountOf(cell.tone, cell.tone === "main" ? 0.15 + 0.5 * cell.strength : 0.1 + 2.2 * cell.strength);
+function cellShape(box: Box, { fill, ink }: { fill: string; ink: string }, said: string[]): Shape {
   // The first ones matter most. What does not fit is in the box beside the pointer.
-  const lines = cell.words.map(inCell).slice(0, Math.floor((box.high - 4) / LINE));
+  const lines = said.slice(0, Math.floor((box.high - 2) / LINE));
   const words = lines.filter((words) => words.length * LETTER < box.wide - 4);
   return { is: "cell", box, fill, ink, words: words.length === lines.length ? words : words.slice(0, 1) };
 }
 
 /** All cells of one colour are one shape, because there can be thousands of them. */
-function plainShapes(cells: Cell[], boxOf: (cell: Cell) => Box): Shape[] {
-  const colours = Map.groupBy(cells, ({ tone, strength }) => amountOf(tone, Math.round(strength * STEPS) / STEPS).fill);
+function plainShapes(cells: Cell[], boxOf: (cell: Cell) => Box, colourOf: (cell: Cell) => string): Shape[] {
+  // Fewer colours than there are amounts, and more than anybody can tell apart.
+  const step = (cell: Cell): Cell => (cell.amount === undefined ? { ...cell, strength: Math.round(cell.strength * STEPS) / STEPS } : cell);
+  const colours = Map.groupBy(cells, (cell) => colourOf(step(cell)));
   return [...colours].map(([colour, own]) => ({ is: "bars", colour, path: own.map((cell) => block(boxOf(cell), 2)).join("") }));
 }
 

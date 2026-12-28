@@ -8,8 +8,10 @@ export type Hue = (typeof HUES)[number];
 export type Val =
   | number
   | string
+  /** How many rows. No format for the values changes it. */
+  | { rows: number }
   /** So many out of so many, and of which whole that is, such as `row`. */
-  | { count: number; all: number; of: string }
+  | { count: number; all: number; of: string; is_amount?: boolean }
   | { percent: number }
   | { from: number; to: number }
   /** In milliseconds since 1970. */
@@ -17,11 +19,21 @@ export type Val =
 
 export type Said = { name: string; value: Val };
 
-export type Axis = { name: string | null } & (
+/** What somebody can want of an axis (`look.ts`). */
+type OwnAxis = {
+  /** Whether its name stands beside it, because somebody gave it one. */
+  is_named?: boolean;
+  ticks?: number[];
+  format?: string;
+  /** Each step is ten times as large as the one before. */
+  is_log?: boolean;
+};
+
+export type Axis = { name: string | null } & OwnAxis & (
   /** Nothing for an end stands for as far as the marks go. */
   | { is: "number"; from: number | null; to: number | null; is_whole: boolean }
   /** In milliseconds since 1970. */
-  | { is: "time"; is_day: boolean }
+  | { is: "time"; is_day: boolean; from?: number | null; to?: number | null }
   /** One place for each. Marks count them from 0. */
   | { is: "words"; words: string[] }
 );
@@ -34,6 +46,8 @@ export type Cell = {
   tone: "main" | "wrong";
   /** How strong its colour is, from 0 to 1. */
   strength: number;
+  /** The amount itself, if somebody chose the colours for it. */
+  amount?: number;
   /** What stands in it, one below the other. */
   words: Val[];
   name: string;
@@ -85,11 +99,35 @@ export type Mark =
   | { is: "lengths"; series: number; lengths: Length[] }
   /** Each has a column of `across` and a row of `up`, which goes down here. */
   | { is: "cells"; cells: Cell[]; ramp?: Ramp }
-  | { is: "rule"; is_upright: boolean; at: number; name: string; is_event?: boolean };
+  /** `is_own` is one that somebody drew, and its name says all. */
+  | { is: "rule"; is_upright: boolean; at: number; name: string; is_event?: boolean; is_own?: boolean; colour?: Paint }
+  /** A shaded range through the whole chart. Without an end, it goes on. */
+  | { is: "zone"; is_upright: boolean; from: number | null; to: number | null; name: string; colour: Paint }
+  | { is: "note"; at: number; up: number; text: string };
 
 export type MarkOf<Is extends Mark["is"]> = Extract<Mark, { is: Is }>;
 
-export type Series = { name: string; colour: Hue };
+/** A colour of the theme by its name, or one with six digits that a person chose. */
+export type Paint = string;
+export type Sign = "dot" | "ring" | "square" | "triangle" | "cross";
+export type Series = { name: string; colour: Paint; sign?: Sign; is_dashed?: boolean };
+
+/** Colours for amounts. With `middle`, what is far below it has the colour `below`. */
+export type Amounts = { colour?: Paint; below?: Paint; middle?: number };
+
+/** What somebody wants of the chart as a whole (`look.ts`). */
+export type Finish = {
+  height?: number;
+  grid?: boolean;
+  legend?: "top" | "right" | "bottom" | "none";
+  values?: boolean;
+  thick?: number;
+  opacity?: number;
+  format?: string;
+  /** The colours of single words on the axis, by their place. */
+  tints?: Map<number, Paint>;
+  amounts?: Amounts;
+};
 
 export type Chart = {
   across: Axis;
@@ -100,6 +138,7 @@ export type Chart = {
   answers?: "place" | "nearest";
   series: Series[];
   marks: Mark[];
+  finish?: Finish;
 };
 
 /** One large number, and what it is held against. */
@@ -108,6 +147,7 @@ export type Large = {
   change: { by: Val; is_more: boolean | null; on: Val } | null;
   line: { across: Axis; points: Point[] } | null;
   goal: number | null;
+  format?: string;
 };
 
 export type Figure = {

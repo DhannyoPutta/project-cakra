@@ -287,11 +287,18 @@ pub struct Said {
 pub enum Val {
     Number(f64),
     Words(String),
+    /// How many rows, which no format for the values changes.
+    Rows {
+        rows: f64,
+    },
     /// So many out of so many, and of which whole that is, such as `row`.
     Share {
         count: f64,
         all: f64,
         of: String,
+        /// Something with the unit of the values, such as money, and not a count of rows.
+        #[serde(default)]
+        is_amount: bool,
     },
     /// The same without the count.
     Percent {
@@ -316,6 +323,13 @@ impl Said {
         }
     }
 
+    pub fn rows(name: &str, rows: u64) -> Self {
+        Self {
+            name: name.to_owned(),
+            value: Val::Rows { rows: rows as f64 },
+        }
+    }
+
     pub fn words(name: &str, value: &str) -> Self {
         Self {
             name: name.to_owned(),
@@ -324,15 +338,20 @@ impl Said {
     }
 
     pub fn share(name: &str, count: u64, all: u64, of: &str) -> Self {
-        Self::part(name, count as f64, all as f64, of)
+        Self::of(name, (count as f64, all as f64), of, false)
     }
 
     /// The same for something that is not counted, such as money.
-    pub fn part(name: &str, count: f64, all: f64, of: &str) -> Self {
+    pub fn part(name: &str, amount: f64, all: f64, of: &str) -> Self {
+        Self::of(name, (amount, all), of, true)
+    }
+
+    fn of(name: &str, (count, all): (f64, f64), of: &str, is_amount: bool) -> Self {
         let value = Val::Share {
             count,
             all,
             of: of.to_owned(),
+            is_amount,
         };
         Self {
             name: name.to_owned(),

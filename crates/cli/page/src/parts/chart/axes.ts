@@ -1,0 +1,121 @@
+// The two scales of a chart: where a number or a day stands on it, and what is written beside it.
+
+import type { Axis, MarkOf } from "./figure.ts";
+import { numberFormat, timeFormat } from "./format.ts";
+import { cut, least, most, scaleOf, type Scale } from "./paths.ts";
+import { LETTER, type Label } from "./plot.ts";
+import { numberWords, placeWords, ticksFrom, ticksIn, ticksOf, tickWords, timeWords, yearOf } from "./words.ts";
+
+export const WIDEST_BAR = 24;
+
+export type Up = { ticks: number[]; words: string[]; from: number; to: number };
+
+/** The numbers beside a chart. Somebody can want other ends, and then the scale ends exactly there. */
+export function upOf(axis: Axis, values: number[], isShare: boolean, hasBars: boolean): Up {
+  const own = axis.is === "number" && !isShare ? axis : { from: null, to: null };
+  const all = [...values, ...(axis.ticks ?? [])].filter((value) => !axis.is_log || value > 0);
+  const lowest = isShare ? 0 : own.from ?? (all.length > 0 ? least(all) : 1);
+  const low = own.to !== null && lowest >= own.to ? own.to - (Math.abs(own.to) || 1) : lowest;
+  const high = Math.max(low, isShare ? 100 : own.to ?? (all.length > 0 ? most(all) : 1));
+  const round = axis.is_log ? tensOf(low, high, hasBars && own.from === null) : ticksOf(low, high);
+  const [from, to] = [own.from ?? round[0]!, own.to ?? round.at(-1)!];
+  const isRound = own.from === null && own.to === null;
+  const wanted = axis.ticks ?? (isRound || axis.is_log ? round : ticksFrom(from, to));
+  const ticks = wanted.filter((tick) => tick >= from && tick <= to);
+  const words = axis.format ? ticks.map(numberFormat(axis.format)) : axis.is_log ? ticks.map(numberWords) : tickWords(ticks);
+  return { ticks, words: words.map((word) => (isShare && !axis.format ? `${word}%` : word)), from, to };
+}
+
+/** Each ten times as large as the one before, or with a few between them if there is only one step.
+ * `isBelow` leaves room below the smallest one, so that its bar can be seen. */
+function tensOf(low: number, high: number, isBelow: boolean): number[] {
+  const [least, most] = [low, high].map((value) => Math.max(value, Number.MIN_VALUE)) as [number, number];
+  const near = Math.log10(least);
+  const from = isBelow ? Math.ceil(near - 1e-9) - 1 : Math.floor(near + 1e-9);
+  const to = Math.max(from + 1, Math.ceil(Math.log10(most) - 1e-9));
+  const power = (at: number) => Number((10 ** at).toPrecision(14));
+  if (to - from === 1) return [1, 2, 5, 10].map((times) => Number((times * power(from)).toPrecision(14)));
+  const every = Math.ceil((to - from) / 5);
+  const all = Array.from({ length: Math.floor((to - from) / every) + 1 }, (_, i) => power(from + i * every));
+  // It has to go as far as the largest one.
+  return (to - from) % every === 0 ? all : [...all, power(to)];
+}
+
+/** Where a value stands. On a scale of tens, what is not above zero stands at its beginning. */
+export function placed(isLog: boolean | undefined, low: number, high: number, from: number, to: number): Scale {
+  if (!isLog || low <= 0) return scaleOf(low, high, from, to);
+  const own = scaleOf(Math.log10(low), Math.log10(high), from, to);
+  return (value) => own(Math.log10(value > 0 ? value : low));
+}
+
+export function acrossOf(axis: Axis, ats: number[], right: number, bars: MarkOf<"bars">[], columns: number, bins: { from: number; to: number }[]) {
+  if (axis.is === "words") {
+    const slot = right / Math.max(1, axis.words.length);
+    return { slot, from: 0, to: axis.words.length - 1, xOf: (at: number) => (at + 0.5) * slot };
+  }
+  const all = [...ats, ...bins.flatMap(({ from, to }) => [from, to])];
+  const from = axis.from ?? least(all);
+  const to = Math.max(from, axis.to ?? most(all));
+  const isLog = axis.is === "number" && axis.is_log;
+  if (bins.length > 0) return { slot: right, from, to, xOf: placed(isLog, from, to, 0, right) };
+  if (from === to) return { slot: right, from, to, xOf: () => right / 2 };
+  // Only between bars, because a line next to them can have many more places.
+  const own = [...new Set(bars.flatMap(({ points }) => points.map(([at]) => at / 2)))].sort((a, b) => a - b);
+  let gap = to / 2 - from / 2;
+  for (let i = 1; i < own.length; i += 1) gap = Math.min(gap, own[i]! - own[i - 1]!);
+  // Room for half of the bars on each side, and for the end of a line.
+  const share = gap / (to / 2 - from / 2);
+  const side = bars.length > 0 ? Math.min((right * share) / (1 + share) / 2, (WIDEST_BAR * columns) / 2) : 3;
+  return { slot: (right - 2 * side) * share, from, to, xOf: placed(isLog, from, to, side, right - side) };
+}
+
+/** What a place from left to right is called. Without the year if `isFull` is not so and all have
+ * the same one. */
+export function wordsAt(axis: Axis, ats: number[]): (at: number, isFull: boolean) => string {
+  if (axis.is === "words") return (at) => axis.words[at] ?? "";
+  if (axis.is === "number") return axis.format ? numberFormat(axis.format) : placeWords;
+  const hasYears = ats.length > 0 && yearOf(ats[0]!) !== yearOf(ats.at(-1)!);
+  const own = axis.format === undefined ? null : timeFormat(axis.format);
+  // The box beside the pointer always says the whole day.
+  return (at, isFull) => (own && !isFull ? own(at) : timeWords(at, axis.is_day, isFull || hasYears));
+}
+
+type Room = { from: number; to: number; slot: number; right: number; y: number };
+
+/** Round numbers, each of a few words, or only the first and the last. */
+export function belowOf(axis: Axis, ats: number[], { from, to, slot, right, y }: Room, middleOf: Scale, placeOf: (at: number, isFull: boolean) => string): Label[] {
+  const half = (words: string) => (words.length * LETTER) / 2;
+  const inside = (x: number, words: string): Label => {
+    if (x - half(words) < 0) return { x: 0, y, words, anchor: "start" };
+    return x + half(words) > right ? { x: right, y, words, anchor: "end" } : { x, y, words, anchor: "middle" };
+  };
+  if (axis.ticks) {
+    // Those that would cover the one before are left out.
+    let end = -Infinity;
+    return axis.ticks.filter((tick) => tick >= from && tick <= to).sort((a, b) => a - b).flatMap((tick) => {
+      const words = placeOf(tick, false);
+      const x = Math.max(half(words), Math.min(right - half(words), middleOf(tick)));
+      if (x - half(words) < end + 4) return [];
+      end = x + half(words);
+      return [inside(middleOf(tick), words)];
+    });
+  }
+  if (axis.is === "number") {
+    const longest = Math.max(placeOf(from, false).length, placeOf(to, false).length, 3) * LETTER + 16;
+    const ticks = axis.is_log ? upOf(axis, [from, to], false, false).ticks : ticksIn(from, to, Math.min(axis.is_whole ? 10 : 6, Math.floor(right / longest)), axis.is_whole);
+    // A whole number stands below the middle of its own bar.
+    const own = axis.is_whole ? ticks.filter((tick) => tick < to) : ticks;
+    if (own.length > 1) return own.map((tick) => inside(middleOf(tick), placeOf(tick, false)));
+  }
+  if (axis.is === "words" && axis.words.every((word) => word.length * LETTER < slot - 4)) {
+    return axis.words.map((words, i) => ({ x: middleOf(i), y, words, anchor: "middle" }));
+  }
+  const [first, last] = [axis.is === "words" ? 0 : ats[0] ?? from, axis.is === "words" ? to : ats.at(-1) ?? to];
+  if (first === last) return [inside(middleOf(first), placeOf(first, false))];
+  const fits = Math.floor(right / 2 / LETTER) - 1;
+  return [
+    { x: 0, y, words: cut(placeOf(first, false), fits), anchor: "start" },
+    { x: right, y, words: cut(placeOf(last, false), fits), anchor: "end" },
+  ];
+}
+

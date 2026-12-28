@@ -2,7 +2,7 @@
 // comes, it is only a picture.
 
 import { memo, useLayoutEffect, useMemo, useRef, useState, type Pointed, type Pressed, type ReactNode } from "../../react.ts";
-import type { Hit, Plot, Shape, Told } from "./plot.ts";
+import type { Box, Hit, Plot, Shape, Told } from "./plot.ts";
 import { wake, type Awake } from "./pointer.ts";
 
 export function Answering({ plot, title }: { plot: Plot; title: string }) {
@@ -60,7 +60,7 @@ export function Answering({ plot, title }: { plot: Plot; title: string }) {
 
 /** All that does not move. */
 const Picture = memo(({ plot }: { plot: Plot }) => {
-  const { width, height, right, lines, labels, shapes } = plot;
+  const { width, height, right, lines, labels, shapes, window, opacity } = plot;
   const clouds = shapes.filter((shape) => shape.is === "cloud");
   const across = lines.map((y, i) => <line key={i} className="part-across" x1={0} x2={right} y1={y} y2={y} />);
   return (
@@ -68,25 +68,32 @@ const Picture = memo(({ plot }: { plot: Plot }) => {
       {clouds.length > 0 && (
         <>
           <svg className="part-behind" width={width} height={height} aria-hidden="true">{across}</svg>
-          <Clouds clouds={clouds} width={width} height={height} />
+          <Clouds clouds={clouds} width={width} height={height} opacity={opacity ?? 1} />
         </>
       )}
       <svg className={clouds.length > 0 ? "part-front" : undefined} width={width} height={height} aria-hidden="true">
         {clouds.length === 0 && across}
-        {shapes.map((shape, i) => <Drawn key={i} shape={shape} />)}
-        {labels.map(({ x, y, words, anchor, isClear }, i) => (
-          <text key={i} x={x} y={y} textAnchor={anchor} data-clear={isClear}>{words}</text>
+        <Window box={window}>
+          {shapes.map((shape, i) => <Drawn key={i} shape={shape} opacity={opacity} />)}
+        </Window>
+        {labels.map(({ x, y, words, anchor, isClear, isOver, ink }, i) => (
+          <text key={i} x={x} y={y} textAnchor={anchor} data-clear={isClear} data-over={isOver} style={ink ? { fill: ink } : undefined} data-first={ink !== undefined}>{words}</text>
         ))}
       </svg>
     </>
   );
 });
 
-function Drawn({ shape }: { shape: Shape }): ReactNode {
+/** Cuts off what is outside of the ends that somebody chose. */
+const Window = ({ box, children }: { box: Box | undefined; children: ReactNode }) =>
+  box ? <svg className="part-window" x={box.x} y={box.y} width={box.wide} height={box.high} viewBox={`${box.x} ${box.y} ${box.wide} ${box.high}`}>{children}</svg> : children;
+
+function Drawn({ shape, opacity }: { shape: Shape; opacity: number | undefined }): ReactNode {
   switch (shape.is) {
     case "cloud": return null;
     case "rule":
-    case "event": return <path className={`part-${shape.is}`} d={shape.path} />;
+    case "event": return <path className={`part-${shape.is}`} d={shape.path} style={shape.colour ? { stroke: shape.colour } : undefined} />;
+    case "zone": return <path className="part-zone" d={shape.path} style={{ fill: shape.colour }} />;
     case "cell": {
       const { box: { x, y, wide, high }, fill, ink, words } = shape;
       return (
@@ -101,13 +108,14 @@ function Drawn({ shape }: { shape: Shape }): ReactNode {
       );
     }
     default: {
-      const { is, path, colour } = shape;
-      const isFilled = is === "bars" || is === "area" || is === "boxes";
+      const { is, path, colour, thick } = shape;
+      const isFilled = is === "bars" || is === "area" || is === "boxes" || is === "signs";
+      const paint = isFilled ? { fill: colour } : is === "middles" ? {} : { stroke: colour };
       return (
         <>
           {/* Nothing behind a box may shine through it. */}
           {is === "boxes" && <path className="part-ground" d={path} />}
-          <path className={`part-${is}`} d={path} style={isFilled ? { fill: colour } : is === "middles" ? undefined : { stroke: colour }} />
+          <path className={`part-${is}`} d={path} style={{ ...paint, ...(thick !== undefined && { strokeWidth: thick }), ...(opacity !== undefined && { opacity }) }} />
         </>
       );
     }
@@ -118,7 +126,7 @@ function Drawn({ shape }: { shape: Shape }): ReactNode {
 const SMALL = 1.8;
 
 /** Many points, one over the other, so that one sees where most of them are. */
-function Clouds({ clouds, width, height }: { clouds: Extract<Shape, { is: "cloud" }>[]; width: number; height: number }) {
+function Clouds({ clouds, width, height, opacity }: { clouds: Extract<Shape, { is: "cloud" }>[]; width: number; height: number; opacity: number }) {
   const place = useRef<HTMLCanvasElement>(null);
   useLayoutEffect(() => {
     const canvas = place.current!;
@@ -130,16 +138,16 @@ function Clouds({ clouds, width, height }: { clouds: Extract<Shape, { is: "cloud
     pen.scale(sharp, sharp);
     // The less room each has, the more of them have to be on one place to be seen well.
     const all = clouds.reduce((all, { spots }) => all + spots.length, 0);
-    pen.globalAlpha = Math.max(0.08, Math.min(0.7, 0.09 * Math.sqrt((width * height) / all)));
+    pen.globalAlpha = opacity * Math.max(0.08, Math.min(0.7, 0.09 * Math.sqrt((width * height) / all)));
     for (const { spots, colour } of clouds) {
-      pen.fillStyle = theme.getPropertyValue(colour.slice("var(".length, -1));
+      pen.fillStyle = colour.startsWith("var(") ? theme.getPropertyValue(colour.slice("var(".length, -1)) : colour;
       for (const { x, y } of spots) {
         pen.beginPath();
         pen.arc(x, y, SMALL, 0, 7);
         pen.fill();
       }
     }
-  }, [clouds, width, height]);
+  }, [clouds, width, height, opacity]);
   return <canvas ref={place} style={{ width, height }} aria-hidden="true" />;
 }
 

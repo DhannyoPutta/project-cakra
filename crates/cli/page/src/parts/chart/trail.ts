@@ -1,18 +1,19 @@
 // The small pictures below a large number: a line without anything beside it, and a bar that
 // fills up to a goal.
 
+import { wordsAt } from "./axes.ts";
+import { hueOf } from "./colours.ts";
 import type { Large, Point } from "./figure.ts";
+import type { Written } from "./format.ts";
 import { block, least, linePath, most, scaleOf } from "./paths.ts";
 import { REACH, type Plot } from "./plot.ts";
-import { wordsAt } from "./scaled.ts";
-import { hueOf } from "./colours.ts";
 import { numberWords, rowsOf } from "./words.ts";
 
 const LINE_HIGH = 34;
 const BAR_HIGH = 14;
 const EMPTY = { right: 0, lines: [], labels: [], newest: () => [] };
 
-export function trailOf({ across, points }: NonNullable<Large["line"]>, name: string, width: number): Plot | null {
+export function trailOf({ across, points }: NonNullable<Large["line"]>, name: string, width: number, written: Written = numberWords): Plot | null {
   const there = points.filter((point): point is [number, number] => point[1] !== null);
   if (there.length < 2) return null;
   const values = there.map(([, value]) => value);
@@ -35,13 +36,13 @@ export function trailOf({ across, points }: NonNullable<Large["line"]>, name: st
         area: { x: left, wide: right - left, y: 0, high: LINE_HIGH },
         at: { x, y: yOf(value) },
         chosen: { is: "dot", colour },
-        tell: () => ({ head: nameOf(at, true), rows: [{ name, words: numberWords(value) }] }),
+        tell: () => ({ head: nameOf(at, true), rows: [{ name, words: written(value) }] }),
       };
     }),
   };
 }
 
-export function goalOf(value: number, goal: number, name: string, width: number): Plot {
+export function goalOf(value: number, goal: number, name: string, width: number, written: Written = numberWords): Plot {
   const full = { x: 0, y: 3, wide: width, high: 8 };
   const done = { ...full, wide: width * Math.max(0, Math.min(1, value / goal)) };
   return {
@@ -54,7 +55,7 @@ export function goalOf(value: number, goal: number, name: string, width: number)
       area: { ...full, y: 0, high: BAR_HIGH },
       at: { x: done.wide, y: 0 },
       chosen: { is: "box", box: done },
-      tell: () => ({ head: name, rows: rowsOf({ name: "Reached", value: { count: value, all: goal, of: "goal" } }) }),
+      tell: () => ({ head: name, rows: rowsOf({ name: "Reached", value: { count: value, all: goal, of: "goal", is_amount: true } }, written) }),
     }],
   };
 }

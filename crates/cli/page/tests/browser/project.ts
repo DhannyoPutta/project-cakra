@@ -1,7 +1,7 @@
 // Small projects on the real board, started from the source of the program.
 //
 // BOARD_SMALL, BOARD_ASKING, BOARD_HEAVY, BOARD_PAGE, BOARD_EDIT, BOARD_BUILD, BOARD_KNOBS, BOARD_TRY,
-// BOARD_VIEW, BOARD_PAST, BOARD_OFFER, BOARD_STORY, BOARD_TABLE and BOARD_CHARTS can name ones that
+// BOARD_VIEW, BOARD_PAST, BOARD_OFFER, BOARD_STORY, BOARD_TABLE, BOARD_CHARTS and BOARD_LOOKS can name ones that
 // are served already, for browsers on another system.
 
 import { spawn } from "node:child_process";
@@ -12,6 +12,7 @@ import process from "node:process";
 import { usual, type Part } from "../../src/panel/areas.ts";
 import { nap } from "./browser.ts";
 import { CHARTS, HOSTILE } from "./gallery.ts";
+import { LOOKS } from "./looks.ts";
 
 export { HOSTILE };
 export const ROWS = 450;
@@ -472,7 +473,7 @@ save = true
   "large.sql": "SELECT 1 AS a, 'x' AS b, range AS c FROM range(40000000)\n",
 };
 
-const PROJECTS = { SMALL, ASKING, HEAVY, PAGE, EDIT, BUILD, KNOBS, TRY, VIEW, PAST, OFFER, STORY, TABLE, CHARTS };
+const PROJECTS = { SMALL, ASKING, HEAVY, PAGE, EDIT, BUILD, KNOBS, TRY, VIEW, PAST, OFFER, STORY, TABLE, CHARTS, LOOKS };
 
 export type Served = {
   address: string;

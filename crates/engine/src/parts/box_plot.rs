@@ -77,10 +77,10 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
                     name: "Middle half".to_owned(),
                     value: Val::Range { from, to },
                 },
-                Said::number("Rows", count as f64),
+                Said::rows("Rows", count),
             ];
             if far > 0 {
-                said.push(Said::number("Far away", far as f64));
+                said.push(Said::rows("Far away", far));
             }
             Ok((
                 Spread {

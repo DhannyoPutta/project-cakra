@@ -2,11 +2,13 @@
 // picture until the pointer or the keyboard comes to it.
 
 import "./chart.css";
-import { useMemo, useState } from "../../react.ts";
+import { useMemo, useState, type CSSProperties } from "../../react.ts";
 import { Answering } from "./Answering.tsx";
-import { hueOf } from "./colours.ts";
-import type { Chart as OfChart, Figure as Shown, Mark, MarkOf, Said } from "./figure.ts";
+import { amountIn, cssOf } from "./colours.ts";
+import type { Amounts as OfAmounts, Chart as OfChart, Figure as Shown, Mark, MarkOf, Said } from "./figure.ts";
+import { numberFormat } from "./format.ts";
 import { Large } from "./Large.tsx";
+import { styled, type Look } from "./look.ts";
 import { plotOf } from "./plot.ts";
 import { useWidth } from "./useWidth.ts";
 import { numberWords, valueWords } from "./words.ts";
@@ -18,9 +20,14 @@ type Props = {
   title: string;
   /** What somebody wrote below the title. Without it, the figure says what is measured. */
   hasNote: boolean;
+  /** How it looks where it is not as usual. */
+  look?: Look | null;
+  /** Whether other charts have the same look, which can have names that are not in this one. */
+  isShared?: boolean;
 };
 
-export function Figure({ figure, title, hasNote }: Props) {
+export function Figure({ figure: plain, title, hasNote, look = null, isShared = false }: Props) {
+  const figure = useMemo(() => (look === null ? plain : styled(plain, look, isShared)), [plain, look, isShared]);
   // A large number says itself what it is.
   const isSaid = hasNote || figure.is === "number";
   const about = [...(isSaid ? [] : [figure.about]), ...figure.left_out].filter((words) => words !== "").join(", ");
@@ -45,17 +52,21 @@ function Chart({ chart, now, title }: { chart: OfChart; now: Said[]; title: stri
     if (next.size < chart.series.length) setHidden(next);
   };
   const newest = useMemo(() => (now.length > 0 || plot === null || typeof plot === "string" ? now : plot.newest()), [plot, now]);
+  const { legend = "top", format, amounts } = chart.finish ?? {};
+  const written = format ? numberFormat(format) : numberWords;
   return (
     <>
-      {chart.series.length > 1 && <Legend chart={chart} hidden={hidden} onTurn={turn} />}
-      {chart.marks.map((mark, i) => mark.is === "cells" && mark.ramp && <Amounts key={i} ramp={mark.ramp} />)}
-      <div ref={place} className="part-chart">
-        {typeof plot === "string" ? <p className="soft">{plot}</p> : plot && <Answering plot={plot} title={title} />}
+      <div className="part-with-legend" data-legend={legend}>
+        {legend !== "none" && chart.series.length > 1 && <Legend chart={chart} hidden={hidden} onTurn={turn} />}
+        {legend !== "none" && chart.marks.map((mark, i) => mark.is === "cells" && mark.ramp && <Amounts key={i} ramp={mark.ramp} own={amounts} written={written} />)}
+        <div ref={place} className="part-chart">
+          {typeof plot === "string" ? <p className="soft">{plot}</p> : plot && <Answering plot={plot} title={title} />}
+        </div>
       </div>
       {typeof plot !== "string" && (
         <p className="part-now soft">
           {newest.map(({ name, value }, i) => (
-            <span key={i}>{name === "" ? valueWords(value) : <>{name} <b>{valueWords(value)}</b></>}</span>
+            <span key={i}>{name === "" ? valueWords(value) : <>{name} <b>{valueWords(value, written)}</b></>}</span>
           ))}
         </p>
       )}
@@ -70,7 +81,7 @@ function Legend({ chart: { series, marks }, hidden, onTurn }: { chart: OfChart; 
     <ul className="part-legend">
       {series.map(({ name, colour }, i) => {
         const is = markOf(i);
-        const words = <><i data-is={is} style={{ background: hueOf[colour] }} />{name}</>;
+        const words = <><i data-is={is} style={{ background: cssOf(colour) }} />{name}</>;
         return (
           <li key={i}>
             {is === undefined ? <span>{words}</span> : (
@@ -83,7 +94,13 @@ function Legend({ chart: { series, marks }, hidden, onTurn }: { chart: OfChart; 
   );
 }
 
+type AmountsProps = { ramp: NonNullable<MarkOf<"cells">["ramp"]>; own?: OfAmounts; written: (value: number) => string };
+
 /** What the weakest and the strongest colour stand for. */
-const Amounts = ({ ramp: { from, to, name } }: { ramp: NonNullable<MarkOf<"cells">["ramp"]> }) => (
-  <p className="part-amounts soft">{numberWords(from)}<i />{numberWords(to)} {name}</p>
-);
+function Amounts({ ramp, own, written }: AmountsProps) {
+  const { from, to, name } = ramp;
+  // A few of them are enough for the eye.
+  const stops = own && Array.from({ length: 13 }, (_, i) => amountIn(ramp, own, from + (i / 12) * (to - from)).fill);
+  const style = stops && ({ "--ramp": `linear-gradient(90deg, ${stops.join(", ")})` } as CSSProperties);
+  return <p className="part-amounts soft">{written(from)}<i style={style} />{written(to)} {name}</p>;
+}
