@@ -1050,3 +1050,19 @@ Asked for by the owner, who found the lasso too special to come next. It replace
 - **A part gets columns and does the counting itself.** A confusion matrix needs to know which column is the truth and which is the prediction. For large tables DuckDB counts, and the page gets only what it draws.
 - **Still our own code**, without a library for charts (D43), and every colour, font and shape comes from the theme.
 - **A chat on the board is not decided.** Until now the plan was that people bring their own agent. The library works with both.
+
+### D53. How a view names a part, and how much of its look can be changed (29 December 2026)
+Agreed to by the owner. Adds to D43 and D52.
+
+- **A card names a ready-made part with `show`**, and gives its settings as data:
+
+  ```toml
+  [[card]]
+  title = "What the model gets right"
+  show = { part = "confusion_matrix", from = "guesses", truth = "drink", predicted = "guess" }
+  ```
+
+  `draw` stays as it is, for charts made of layers. A card has one of the two.
+- **`cakrawala parts` lists all parts with their settings**, and agents get the same list from `cakrawala mcp`.
+- **Colours and the rest of the look of a chart can be changed, also by a script.** The owner named matplotlib and seaborn as the measure for how much is possible, but not for their syntax or their default look. Good defaults come first, and nobody has to change anything.
+- **Not decided yet:** the names of these settings, and how a script gives them. That is agreed on from a drawing before it is built.
