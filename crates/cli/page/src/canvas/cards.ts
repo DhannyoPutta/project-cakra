@@ -92,9 +92,11 @@ const OF_HEAD = 7.5;
 const OF_KIND = 6.8;
 const OF_POINT = 7.6;
 const OF_GROWTH = 7.6;
-/** Of a single value in large letters: a digit, and what stands between them. */
-const OF_DIGIT = 14;
-const OF_POINT_IN_NUMBER = 8;
+/** Of a single value: a digit, and what stands between them. */
+const OF_DIGIT = 11.2;
+const OF_POINT_IN_NUMBER = 6.4;
+/** So much more room a number gets than it needs, or it would look squeezed in. */
+const AIR = 1.25;
 /** Between two texts in one line. */
 const BETWEEN = 8;
 const SIDES = 22;
@@ -128,7 +130,7 @@ export function sizeOf(card: Card): Size {
   // So that hardly any number is cut. A text can be of any length.
   const value = card.look !== null && "value" in card.look && isNumber(card.look.value) ? card.look.value : "";
   const whole = (length: number) => Math.ceil(length / SQUARE) * SQUARE;
-  const wide = Math.min(WIDEST, whole(Math.max(longest, value === "" ? 0 : wideOfValue(value) + BETWEEN) + SIDES));
+  const wide = Math.min(WIDEST, whole(Math.max(longest, value === "" ? 0 : AIR * wideOfValue(value) + BETWEEN) + SIDES));
   const knobs = shownOf(card.knobs).shown.map((knob) => knob.name.length * OF_POINT + IN_KNOB + widthOfKnob(knob));
   // The same when they do not show, so that no card beside it moves when it opens.
   const wideOfKnobs = Math.min(WIDEST_KNOBS, whole(Math.max(0, ...knobs) + (knobs.length && 2 * BESIDE_KNOBS)));

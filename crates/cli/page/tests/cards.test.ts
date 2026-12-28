@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clockOf, hasRoom, inputPoint, resultPoint, sizeOf, wayOf, type Card } from "../src/canvas/cards.ts";
+import { clockOf, hasRoom, inputPoint, isLongValue, resultPoint, sizeOf, wayOf, type Card } from "../src/canvas/cards.ts";
 import { SQUARE } from "../src/canvas/grid.ts";
 
 const table = (name: string) => ({ name, shape: "table" as const });
@@ -65,4 +65,12 @@ test("the arrow lies on the wire and points where the data goes", () => {
     const [midX, midY] = [(tipX + backX) / 2, (tipY + backY) / 2];
     assert(Math.hypot(midX - (from.x + to.x) / 2, midY - (from.y + to.y) / 2) < 0.1);
   }
+});
+
+test("a large number has air around it on its card, and is not cut", () => {
+  const total = (value: string): Card => ({ ...card, name: "total", inputs: [table("visits")], results: [table("output")], knobs: [], look: { value, isOld: false } });
+  const { width } = sizeOf(total("69,511,954,813"));
+  assert.equal(width, 11 * SQUARE);
+  assert(!isLongValue("69,511,954,813", width));
+  assert(!isLongValue("-9,069,511,954,813", sizeOf(total("-9,069,511,954,813")).width));
 });

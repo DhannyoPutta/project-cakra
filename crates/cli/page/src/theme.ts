@@ -70,7 +70,7 @@ export const theme = {
     small: "12.5px",
     // What explains, and what is on buttons.
     calm: "13px",
-    look: "20px",
+    look: "16px",
     title: "15px",
     // The largest one in a story.
     heading: "17px",
