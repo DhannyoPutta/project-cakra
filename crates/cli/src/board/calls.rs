@@ -156,6 +156,7 @@ pub fn all(tabs: Arc<Tabs>, door: Door) -> Router {
         .route("/proposals/{name}", get(proposal))
         .route("/proposals/{name}/take", post(take_proposal))
         .route("/proposals/{name}/refuse", post(refuse_proposal))
+        .route("/figure", post(figure))
         .route("/steps/{step}/rows", get(rows).post(sifted))
         .route("/steps/{step}/values", post(values))
         .route("/steps/{step}/drawn", get(drawn))
@@ -889,6 +890,16 @@ async fn drawn(
         past::scene(session, past, |scene| parts::drawn(scene, &step, layer))
     };
     here.read(read).await.map(Json)
+}
+
+/// What a ready-made part of a card shows. It names its results itself.
+async fn figure(here: Here, given: Result<Json<parts::Part>, JsonRejection>) -> Answer {
+    let wanted = body(given)?;
+    let past = wanted.past;
+    let read = move |session: &Session, stop: &AtomicBool| {
+        past::scene(session, past, |scene| parts::figure(scene, wanted, stop))
+    };
+    here.read_or_stop(read).await.map(Json)
 }
 
 async fn text(

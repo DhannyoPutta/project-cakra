@@ -305,6 +305,12 @@ fn nothing_of_the_history_is_shown_before_the_yes() {
         ("/history/1/star", json!({ "on": true })),
         ("/history/limit", json!({ "limit": "1 GB" })),
         ("/history/1/back", json!({ "id": "x" })),
+        (
+            "/figure",
+            json!({ "past": 1, "show": {
+                "part": "histogram", "settings": { "from": "total", "of": "cups" },
+            } }),
+        ),
     ] {
         let reply = board.post(&format!("/api/at/1{path}"), &body);
         assert_eq!(reply.status, 409, "{path}: {}", reply.text());

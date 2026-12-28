@@ -2220,6 +2220,46 @@ fn the_project_is_changed_from_the_page() {
     );
 }
 
+/// A ready-made part names its results itself, so the page asks for all of it at once.
+#[test]
+fn a_ready_made_part_is_counted_for_the_page() {
+    let demo = cafe();
+    demo.write(
+        "views/week.toml",
+        "[[card]]\nshow = { part = \"histogram\", from = \"daily\", of = \"cups\", bins = 2 }\n",
+    );
+    let board = Board::start(&demo, true);
+    let show = &board.state()["views"][0]["cards"][0]["show"];
+    assert_eq!(show["part"], "histogram");
+    let ask = |show: &Value| board.post("/api/at/1/figure", &json!({ "show": show }));
+    assert_eq!(ask(show).json()["error"], "no_result");
+    board.run(&json!({ "step": "daily" }));
+    let figure = ask(show).json();
+    assert_eq!(
+        (&figure["is"], &figure["about"]),
+        (&json!("chart"), &json!("cups, 2 rows"))
+    );
+    assert_eq!(figure["marks"][0]["bars"][1]["value"], 1.0);
+    // Data too, without a run.
+    let of_data = json!({ "part": "histogram", "settings": { "from": "sales", "of": "cups" } });
+    assert_eq!(ask(&of_data).json()["about"], "cups, 3 rows");
+    let wrong = json!({ "part": "histogram", "settings": { "from": "daily", "of": "cupps" } });
+    assert_eq!(
+        ask(&wrong).json()["message"],
+        "`daily` has no column `cupps`. Did you mean `cups`?"
+    );
+    for odd in [
+        json!({ "part": "pie", "settings": {} }),
+        json!({ "part": "histogram", "settings": { "from": "daily" } }),
+        json!({ "part": "histogram", "settings": { "from": "daily", "of": "cups", "bins": 1e9 } }),
+        json!({ "part": "histogram", "settings": { "from": "daily", "of": "cups", "sql": "1" } }),
+    ] {
+        assert_eq!(ask(&odd).json()["error"], "bad_question", "{odd}");
+    }
+    let nowhere = json!({ "part": "histogram", "settings": { "from": "../x", "of": "cups" } });
+    assert_eq!(ask(&nowhere).json()["error"], "no_step");
+}
+
 /// Views name results. Whoever changes one, the page has it soon, and nothing runs for it.
 #[test]
 fn views_are_read_and_changed_and_their_charts_are_drawn() {

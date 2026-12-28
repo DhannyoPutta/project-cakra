@@ -14,9 +14,10 @@ use axum::http::StatusCode;
 use cakrawala_engine::approval::{is_unseen, visible};
 use cakrawala_engine::command::Type;
 use cakrawala_engine::complexity::Grade;
-use cakrawala_engine::duck::{Drawing, Duck, Listing, Sift, Start, Wanted};
+use cakrawala_engine::duck::{Drawing, Duck, Listing, Showing, Sift, Start, Wanted};
 use cakrawala_engine::edit;
 use cakrawala_engine::history::LAYOUT;
+use cakrawala_engine::parts::Show;
 use cakrawala_engine::project::{Kind, Node, Project, quoted};
 use cakrawala_engine::run::{JobInput, Source, Step};
 use cakrawala_engine::shown;
@@ -357,6 +358,43 @@ pub fn drawn(scene: Scene<'_>, step: &str, layer: Layer) -> Result<Value, No> {
     drawn
         .map(|drawn| json!(drawn))
         .map_err(|failure| trouble(failure.message))
+}
+
+/// A ready-made part (`crates/engine/src/parts.rs`) with its settings.
+#[derive(Deserialize)]
+pub struct Part {
+    show: Show,
+    /// The number of an earlier run.
+    pub past: Option<i64>,
+}
+
+pub fn figure(scene: Scene<'_>, wanted: Part, stop: &AtomicBool) -> Result<Value, No> {
+    let show = wanted.show;
+    if let Err(message) = show.check() {
+        return Err(No(StatusCode::BAD_REQUEST, "bad_question", plain(&message)));
+    }
+    let store = Store::new(&scene.session.folder);
+    let steps = || show.results().map(|(_, name)| step_of(name));
+    let _in_use = steps()
+        .any(|(step, _)| !scene.results(step).is_empty())
+        .then(|| store.in_use());
+    let mut tables = Vec::new();
+    for (_, name) in show.results() {
+        let (step, result) = step_of(name);
+        tables.push((name.to_owned(), table_of(scene, step, result)?));
+    }
+    let figure = scene.session.engine.show(Showing { show, tables }, stop);
+    figure
+        .map(|figure| json!(figure))
+        .map_err(|failure| trouble(failure.message))
+}
+
+/// A step, or one of its results, such as `forecast.cups`.
+fn step_of(name: &str) -> (&str, Option<&str>) {
+    match name.split_once('.') {
+        Some((step, result)) => (step, Some(result)),
+        None => (name, None),
+    }
 }
 
 /// Some rows of a table. Nothing may delete it meanwhile.
