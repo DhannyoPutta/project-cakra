@@ -7,6 +7,7 @@ import { drawn } from "./CardFace.tsx";
 import { endsOf, middleOf, wayOf, type Card, type Wire } from "./cards.ts";
 import { pointsOf, type Detour } from "./detour.ts";
 import type { Point } from "./grid.ts";
+import type { Lane } from "./lanes.ts";
 
 type Props = {
   wires: readonly Wire[];
@@ -14,17 +15,19 @@ type Props = {
   placeOf: (name: string) => Point;
   /** The wires that go around other cards. One that is being moved goes straight. */
   detours: ReadonlyMap<Wire, Detour>;
+  /** Those of the wires that have others beside them. */
+  lanes: ReadonlyMap<Wire, Lane>;
   chosen: string | null;
   /** The one that was clicked. */
   picked: Wire | null;
   held: string | null;
 };
 
-export function Wires({ wires, cards, placeOf, detours, chosen, picked, held }: Props) {
+export function Wires({ wires, cards, placeOf, detours, lanes, chosen, picked, held }: Props) {
   const moves = ({ from, to }: Wire) => held !== null && (from === held || to === held);
   const points = (wire: Wire) => {
     const ends = endsOf(wire, cards, placeOf);
-    return ends && pointsOf(...ends, moves(wire) ? null : (detours.get(wire) ?? null));
+    return ends && pointsOf(...ends, moves(wire) ? null : (detours.get(wire) ?? null), lanes.get(wire));
   };
   const way = (wire: Wire) => {
     const found = points(wire);

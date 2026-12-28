@@ -301,16 +301,28 @@ const BEND = 30;
 export const bendOf = (from: Point, to: Point): number =>
   BEND + Math.min(120, Math.max(0, from.x - to.x) / 4);
 
+/** A point that a wire goes through. */
+export type Stop = Point & {
+  /** How much farther to the right the wire bends on its way from here to the next point. */
+  lean?: number;
+};
+
+/** The two points that pull a wire on its way between two others. */
+export function pullsOf(from: Stop, to: Point): [Point, Point] {
+  const [bend, lean] = [bendOf(from, to), from.lean ?? 0];
+  return [{ x: from.x + bend + lean, y: from.y }, { x: to.x - bend + lean, y: to.y }];
+}
+
 /** How large the arrow in the middle of a wire is. */
 export type ArrowSize = { length: number; width: number };
 
 /** The way of a wire through these points, with an arrow in its middle, for the `d` of a
  * path. */
-export function wayOf(points: readonly Point[], { length, width }: ArrowSize): string {
+export function wayOf(points: readonly Stop[], { length, width }: ArrowSize): string {
   const ways = points.slice(1).map((to, i) => {
     const from = points[i]!;
-    const bend = bendOf(from, to);
-    return `C${from.x + bend} ${from.y} ${to.x - bend} ${to.y} ${to.x} ${to.y}`;
+    const [first, second] = pullsOf(from, to);
+    return `C${first.x} ${first.y} ${second.x} ${second.y} ${to.x} ${to.y}`;
   });
   const [from, to] = middlePart(points);
   const middle = middleOf(points);
@@ -332,15 +344,16 @@ export function wayOf(points: readonly Point[], { length, width }: ArrowSize): s
   );
 }
 
-const middlePart = (points: readonly Point[]): [Point, Point] => {
+const middlePart = (points: readonly Stop[]): [Stop, Point] => {
   const middle = Math.floor(points.length / 2);
   return [points[middle - 1]!, points[middle]!];
 };
 
-/** Both halves of a part are the same, so its middle is in the middle of its ends. */
-export const middleOf = (points: readonly Point[]): Point => {
+/** Both halves of a part are the same, so its middle is in the middle of its ends. Of what
+ * pulls it aside, three quarters arrive there. */
+export const middleOf = (points: readonly Stop[]): Point => {
   const [from, to] = middlePart(points);
-  return { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
+  return { x: (from.x + to.x) / 2 + (from.lean ?? 0) * 0.75, y: (from.y + to.y) / 2 };
 };
 
 const round = (value: number) => Math.round(value * 100) / 100 + 0;

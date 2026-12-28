@@ -14,11 +14,12 @@ import {
 } from "../react.ts";
 import type { Turn } from "../knobs/knobs.ts";
 import { CardFace, KnobsOnTop } from "./CardFace.tsx";
-import { bendOf, endsOf, foldOf, resultPoint, sizeOf, type Card, type Wire } from "./cards.ts";
+import { bendOf, endsOf, foldOf, middleOf as middleOfWay, resultPoint, sizeOf, type Card, type Wire } from "./cards.ts";
 import { detourOf, pointsOf, type Detour } from "./detour.ts";
 import {
   isInside, levelWith, nearestPlace, snap, SQUARE, step, type Box, type Direction, type Point,
 } from "./grid.ts";
+import { lanesOf } from "./lanes.ts";
 import { notesOf } from "./notes.ts";
 import { closedTo, startAt, wireAt, type Start } from "./pull.ts";
 import { moved, revealing, shiftOfMost, showingAll, showsEach, toBoard, toWindow, zoomed, type View } from "./view.ts";
@@ -186,16 +187,17 @@ export function Canvas({
   const stories = telling?.isOn ? telling.stories : null;
   const notes = useMemo(() => (stories ? notesOf(stories, boxes) : NO_NOTES), [stories, boxes]);
 
+  const lanes = useMemo(() => lanesOf(wires, byName), [wires, byName]);
   const detours = useMemo(() => {
     const found = new Map<Wire, Detour>();
     for (const wire of wires) {
       const ends = endsOf(wire, byName, (name) => boxes.get(name)!);
       const others = [...boxes].filter(([name]) => name !== wire.from && name !== wire.to);
-      const detour = ends && detourOf(...ends, others.map(([, box]) => box));
+      const detour = ends && detourOf(...ends, others.map(([, box]) => box), lanes.get(wire));
       if (detour) found.set(wire, detour);
     }
     return found;
-  }, [wires, byName, boxes]);
+  }, [wires, byName, boxes, lanes]);
 
   const othersOf = (name: string) =>
     [...boxes].filter(([other]) => other !== name).map(([, box]) => box);
@@ -216,7 +218,7 @@ export function Canvas({
   const wireNear = (at: Point): Wire | null => {
     const ways = wires.flatMap((wire): [Wire, Point[]][] => {
       const ends = endsOf(wire, byName, (name) => boxes.get(name) ?? NOWHERE);
-      return ends ? [[wire, pointsOf(...ends, detours.get(wire) ?? null)]] : [];
+      return ends ? [[wire, pointsOf(...ends, detours.get(wire) ?? null, lanes.get(wire))]] : [];
     });
     return wireAt(toBoard(view, at), ways, NEAR_WIRE / view.zoom);
   };
@@ -576,11 +578,7 @@ export function Canvas({
   };
   const middleOf = (wire: Wire): Point => {
     const ends = endsOf(wire, byName, placeOf);
-    if (!ends) return NOWHERE;
-    // The two in the middle are the ends of a straight part, or of the whole wire.
-    const points = pointsOf(...ends, detours.get(wire) ?? null);
-    const [a, b] = [points[points.length / 2 - 1]!, points[points.length / 2]!];
-    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    return ends ? middleOfWay(pointsOf(...ends, detours.get(wire) ?? null, lanes.get(wire))) : NOWHERE;
   };
   const menu = editing?.menu ?? null;
   const heldAt = drag?.box;
@@ -593,6 +591,7 @@ export function Canvas({
           cards={byName}
           placeOf={placeOf}
           detours={detours}
+          lanes={lanes}
           chosen={chosen}
           picked={picked}
           held={held && held.name}

@@ -1,7 +1,7 @@
 // Pulling a wire out of a card: where one can take hold of it, where it may end, and which wire
 // is under the pointer. Knows nothing of the page.
 
-import { bendOf, resultPoint, type Card, type Wire } from "./cards.ts";
+import { pullsOf, resultPoint, type Card, type Stop, type Wire } from "./cards.ts";
 import type { Box, Point } from "./grid.ts";
 
 /** The result that a wire comes from. */
@@ -54,7 +54,7 @@ const PARTS = 24;
 /** The nearest wire that is not farther away. `ways` are the points that each goes through. */
 export function wireAt(
   at: Point,
-  ways: Iterable<readonly [Wire, readonly Point[]]>,
+  ways: Iterable<readonly [Wire, readonly Stop[]]>,
   reach: number,
 ): Wire | null {
   let best: Wire | null = null;
@@ -66,11 +66,11 @@ export function wireAt(
   return best;
 }
 
-function distanceTo(at: Point, points: readonly Point[]): number {
+function distanceTo(at: Point, points: readonly Stop[]): number {
   let least = Infinity;
   points.slice(1).forEach((end, i) => {
     const start = points[i]!;
-    const bend = bendOf(start, end);
+    const [first, second] = pullsOf(start, end);
     let before = start;
     for (let part = 1; part <= PARTS; part += 1) {
       const t = part / PARTS;
@@ -78,7 +78,7 @@ function distanceTo(at: Point, points: readonly Point[]): number {
       const mix = (a: number, b: number, c: number, d: number) =>
         u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * d;
       const next = {
-        x: mix(start.x, start.x + bend, end.x - bend, end.x),
+        x: mix(start.x, first.x, second.x, end.x),
         y: mix(start.y, start.y, end.y, end.y),
       };
       least = Math.min(least, toLine(at, before, next));
