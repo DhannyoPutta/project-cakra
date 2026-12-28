@@ -47,6 +47,9 @@ pub(super) const PART: Part = Part {
 /// Points of one curve. More make no difference in the picture.
 const MOST: u64 = 400;
 
+/// These say that something is so, and not what.
+const YES: &[&str] = &["true", "yes", "1", "positive"];
+
 struct Curve {
     line: Line,
     area: f64,
@@ -79,6 +82,10 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
             ..parts(reading, wanted)?
         },
     )?;
+    let found = match YES.contains(&&positive.to_lowercase()[..]) {
+        true => &truth.name,
+        false => &positive,
+    };
     let mut names = rows.groups.clone();
     if names.is_empty() {
         names.push(reading.column("score")?.name.clone());
@@ -88,7 +95,7 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
     let mut now = Vec::new();
     let mut left_out = rows.left_out();
     for (group, (name, colour)) in names.iter().zip(Colour::ALL).enumerate() {
-        let Some(mut curve) = curve(reading, &rows.sql, group, &positive)? else {
+        let Some(mut curve) = curve(reading, &rows.sql, group, found)? else {
             left_out.push(format!("{name} has only one class"));
             continue;
         };
@@ -121,7 +128,7 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         colour: Colour::Grey,
     });
     Ok(Figure {
-        about: format!("{positive} found, against false alarms, in percent"),
+        about: format!("{}, found against false alarms, in percent", truth.name),
         left_out,
         body: Body::Chart(Chart {
             answers: Answers::Nearest,
@@ -156,8 +163,7 @@ fn positive(reading: &Reading<'_>, classes: &[String]) -> Result<String, Failure
             classes.len()
         )));
     }
-    let known = ["true", "yes", "1", "positive"];
-    let is_known = |one: &&String| known.contains(&&one.to_lowercase()[..]);
+    let is_known = |one: &&String| YES.contains(&&one.to_lowercase()[..]);
     if let Some(one) = classes.iter().find(is_known) {
         return Ok(one.clone());
     }
@@ -184,7 +190,7 @@ fn curve(
     reading: &Reading<'_>,
     rows: &str,
     group: usize,
-    positive: &str,
+    found_name: &str,
 ) -> Result<Option<Curve>, Failure> {
     let steps = format!(
         "WITH each AS (
@@ -237,7 +243,7 @@ fn curve(
             .push((wrong / no * 100.0, Some(found / yes * 100.0)));
         line.said.push(vec![
             Said::number("Score from", score),
-            Said::part("Found", found, yes, positive),
+            Said::part("Found", found, yes, found_name),
             Said::part("False alarms", wrong, no, "the others"),
         ]);
     }
@@ -295,10 +301,7 @@ mod tests {
             line(&got, 1).points,
             [(0.0, Some(0.0)), (100.0, Some(100.0))]
         );
-        assert_eq!(
-            line(&got, 0).said[1][1],
-            Said::part("Found", 1.0, 1.0, "yes")
-        );
+        assert_eq!(line(&got, 0).said[1][1], Said::part("Found", 1.0, 1.0, "t"));
     }
 
     #[test]

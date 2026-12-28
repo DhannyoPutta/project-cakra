@@ -7,6 +7,7 @@ use super::figure::{
 use super::reading::{Reading, counted};
 use super::rows::{Rows, Scale, Wanted, parts};
 use super::{FROM, Group, NO_CLASH, Part, Setting, Takes};
+use crate::duck::draw::Across;
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
@@ -70,7 +71,11 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
     };
     let mut parts = parts(reading, wanted)?;
     if reading.has("name") {
-        parts.name = format!("left({}, 100)", reading.column("name")?.words());
+        let name = reading.column("name")?;
+        parts.name = match name.across() {
+            Across::Day => format!("strftime({}, '%-d %B %Y')", name.sql()),
+            _ => format!("left({}, 100)", name.words()),
+        };
     }
     let rows = Rows::new(reading, parts)?;
     if rows.is_empty() {
@@ -274,6 +279,10 @@ mod tests {
             )
         );
         assert_eq!(dots(&got, 1).0, [(2.0, 3.0)]);
+        let days = "SELECT 1 AS x, 2 AS y, DATE '2026-01-05' AS d";
+        let got = figure(days, "points, across = \"x\", of = \"y\", name = \"d\"").expect("points");
+        assert_eq!(dots(&got, 0).1, ["5 January 2026"]);
+        let got = figure(sql, show).expect("points");
         assert_eq!(got.about, "y by x, 3 points");
         assert_eq!(got.left_out, ["1 row without a value left out"]);
     }
