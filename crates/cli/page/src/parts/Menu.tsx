@@ -27,9 +27,8 @@ type Props = {
 export function Menu({ words, opener, items, onClose }: Props) {
   const place = useRef<HTMLDivElement>(null);
   const lines = () => [...place.current!.children] as HTMLElement[];
-  useLayoutEffect(() => {
+  const put = () => {
     const menu = place.current!;
-    menu.showPopover();
     const area = areaOf(opener);
     const around = opener.getBoundingClientRect();
     const own = { width: menu.offsetWidth, height: menu.offsetHeight };
@@ -42,9 +41,14 @@ export function Menu({ words, opener, items, onClose }: Props) {
       area,
     );
     Object.assign(menu.style, { left: `${area.left + left}px`, top: `${area.top + top}px`, maxHeight: `${most}px` });
+  };
+  useLayoutEffect(() => {
+    place.current!.showPopover();
+    put();
     lines()[0]?.focus({ preventScroll: true });
   }, []);
-  useAway(place, opener, onClose);
+  // Beside a button that is not there any more, it would say something about nothing.
+  useAway(place, opener, onClose, () => (opener.isConnected ? put() : onClose()));
   const press = (event: Pressed) => {
     const { key } = event;
     if (event.ctrlKey || event.metaKey || event.altKey) return;
