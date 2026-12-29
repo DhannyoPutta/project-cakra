@@ -93,7 +93,7 @@
 }
 
 /* As close to the title as a second line of it. */
-.card-note {
+.title-line + .card-note {
   margin-top: calc(-1 * var(--gaps-s));
   overflow-wrap: anywhere;
 }

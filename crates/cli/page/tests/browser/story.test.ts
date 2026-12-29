@@ -338,6 +338,8 @@ for (const { name, start } of browsers) {
 
   test(`${name}: a ready-made part stands in a story, with a look of its own`, async () => {
     await putBack(served.address);
+    const apart = (line: string) => browser.js<number>(`(([title, line]) => line.top - title.bottom)(
+      ["${CARD} .title-line", "${CARD} ${line}"].map((one) => document.querySelector(one).getBoundingClientRect()))`);
     const card = `title = "By day"\nshow = { part = "scatter_plot", from = "daily", across = "day", of = "cups" }\n[style]\nup = { name = "Sold" }\n`;
     await writeStory(served.address, "daily", `Before.\n\n\`\`\`card\n${card}\`\`\`\n\nAfter.\n`);
     await open("daily");
@@ -345,5 +347,9 @@ for (const { name, start } of browsers) {
     await has(`${CARD} .part-about`, "cups by day, 28 points");
     await until(browser, `[...document.querySelectorAll("${CARD} .part-answers text")].some((one) => one.textContent === "Sold")`);
     await goTo(browser, `${CARD} .part-answers`, 15, "15 November 2026cups15");
+    const about = await apart(".part-about");
+    await writeStory(served.address, "daily", `Before.\n\n\`\`\`card\nnote = "It rained."\n${card}\`\`\`\n\nAfter.\n`);
+    await until(browser, `document.querySelector("${CARD} .card-note")`);
+    assert.equal(await apart(".card-note"), about);
   });
 }

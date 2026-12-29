@@ -286,6 +286,14 @@ for (const { name, start } of browsers) {
     await until(browser, `[...document.querySelectorAll("${card} img")].filter((one) => one.naturalWidth > 0).length === 2`);
   });
 
+  test(`${name}: a note stands as close to the title as what the chart says itself`, async () => {
+    const apart = (card: string, line: string) => browser.js<number>(`(([title, line]) => line.top - title.bottom)(
+      ["${card} .title-line", "${card} ${line}"].map((one) => document.querySelector(one).getBoundingClientRect()))`);
+    const noted = cardOf(EXAMPLES.find(({ note }) => note !== undefined)!.title);
+    const [note, about] = [await apart(noted, ".card-note"), await apart(cardOf("Stacked"), ".part-about")];
+    assert.equal(note, about);
+  });
+
   test(`${name}: a long name in a legend begins on the left and has its own room`, async () => {
     const card = `.views .view-card:nth-child(${EXAMPLES.findIndex(({ title }) => title === "Stacked") + 1})`;
     const { signs, isApart } = await browser.js<{ signs: number[]; isApart: boolean }>(`(() => {
