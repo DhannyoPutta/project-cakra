@@ -3,6 +3,7 @@
 
 import "./chart.css";
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "../../react.ts";
+import { Named } from "../../Named.tsx";
 import { Button } from "../Button.tsx";
 import { Answering } from "./Answering.tsx";
 import { closerTo, within, type Part } from "./closer.ts";
@@ -40,7 +41,7 @@ export function Figure({ figure: plain, title, hasNote, look = null, isShared = 
   useLayoutEffect(() => showing(place.current!, figure), [figure]);
   return (
     <div ref={place} className="part-figure">
-      {about !== "" && <p className="soft part-about">{about}</p>}
+      {about !== "" && <p className="soft part-about"><Named text={about} /></p>}
       {figure.is === "nothing" && <p className="soft">{figure.why}</p>}
       {figure.is === "number" && <Large large={figure} about={hasNote ? "" : figure.about} now={figure.now} title={title} />}
       {figure.is === "chart" && <Chart chart={figure} now={figure.now} title={title} {...(ask && { ask })} />}

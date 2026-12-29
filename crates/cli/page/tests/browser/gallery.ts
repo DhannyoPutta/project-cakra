@@ -199,7 +199,7 @@ export const EXAMPLES: Example[] = [
   {
     title: "Two models compared",
     show: `{ part = "compare_models", from = "judged", truth = "came", predicted = "new", other = "old" }`,
-    about: "came, `true` is to be found, on the same 5 rows",
+    about: "came, true is to be found, on the same 5 rows",
     legend: "newold",
     now: "Rightnew 0.8old 0.4Difference 0.4",
     points: [
