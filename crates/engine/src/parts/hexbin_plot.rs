@@ -3,7 +3,7 @@
 use super::bar_chart::NOTHING;
 use super::figure::{Answers, Axis, Body, Chart, Figure, Hexagon, Kind, Mark, Ramp, Said};
 use super::reading::{Reading, counted};
-use super::rows::rows;
+use super::rows::{DAY, rows};
 use super::scatter_plot::WANTED;
 use super::{FROM, Group, NO_CLASH, Part, Setting, Takes};
 use crate::approval::visible;
@@ -96,11 +96,16 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
     let of = &reading.column("of")?.name;
     let all = rows.all - rows.empty;
     let axis = rows.across.clone().named(across);
+    let place = match axis.kind {
+        // The nearest one, because its middle can be a little before the day of its points.
+        Kind::Time { is_day: true } => (most.at / DAY).round() * DAY,
+        _ => rounded(most.at, wide),
+    };
     let now = vec![
         Said::words("", "Most"),
         Said {
             name: across.clone(),
-            value: axis.at(rounded(most.at, wide)),
+            value: axis.at(place),
         },
         Said::number(of, rounded(most.value, high)),
         Said::rows("Rows", most.rows),
@@ -155,8 +160,9 @@ fn steps(from: f64, to: f64, count: u32) -> (f64, f64) {
 
 #[cfg(test)]
 mod tests {
+    use crate::parts::rows::DAY;
     use crate::parts::testing::{chart, close, expected, figure, numbers, why_nothing};
-    use crate::parts::{Figure, Hexagon, Mark, Said};
+    use crate::parts::{Figure, Hexagon, Mark, Said, Val};
 
     const SHOW: &str = "hexbin_plot, across = \"x\", of = \"y\"";
 
@@ -230,5 +236,20 @@ mod tests {
             why,
             "`x` in `t` has no numbers or dates. `heatmap` can show groups"
         );
+    }
+
+    #[test]
+    fn a_day_is_said_as_itself() {
+        // Most are at the first day, or at the last one, or between two others.
+        for day in [0, 29, 8, 13] {
+            let sql = format!(
+                "SELECT DATE '2026-01-01' + (CASE WHEN i < 30 THEN i ELSE {day} END)::INTEGER AS x,
+                        CASE WHEN i < 30 THEN i % 3 ELSE 1 END AS y
+                 FROM range(100) AS r(i)"
+            );
+            let got = figure(&sql, SHOW).expect("hexagons");
+            let time = f64::from(20_454 + day) * DAY;
+            assert_eq!(got.now[1].value, Val::When { time, is_day: true });
+        }
     }
 }
