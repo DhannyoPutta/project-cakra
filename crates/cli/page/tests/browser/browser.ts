@@ -128,7 +128,8 @@ async function chrome(): Promise<Browser> {
     async mouse(kind, x, y, button = "left") {
       if (kind !== "move") held = kind === "down" ? { left: 1, middle: 4 }[button] : 0;
       const type = { down: "mousePressed", up: "mouseReleased", move: "mouseMoved" }[kind];
-      const which = kind === "move" ? "none" : button;
+      // As from a real mouse, a move says which button is held.
+      const which = kind !== "move" ? button : ({ 1: "left", 4: "middle" } as Record<number, string>)[held] ?? "none";
       const clickCount = kind === "move" ? 0 : 1;
       const event = { type, x, y, button: which, buttons: held, clickCount };
       await line.ask("Input.dispatchMouseEvent", event);
