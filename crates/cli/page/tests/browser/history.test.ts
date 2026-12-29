@@ -36,7 +36,7 @@ for (const { name, start } of browsers) {
     await until(browser, `document.querySelector(".one-run")`);
   };
   const press = async (where: string, words: string) => {
-    const button = `[...document.querySelectorAll(${JSON.stringify(`${where} button`)})].find((one) => one.textContent === ${JSON.stringify(words)} && !one.disabled)`;
+    const button = `[...document.querySelectorAll(${JSON.stringify(`${where} button`)})].find((one) => one.textContent === ${JSON.stringify(words)} && one.ariaDisabled !== "true")`;
     await until(browser, button, `${words} in ${where}`);
     await browser.js(`(${button}.id = "pressed", 1)`);
     await click(browser, "#pressed");
@@ -128,15 +128,12 @@ for (const { name, start } of browsers) {
     await has(`.did [data-is="gone"]`, "SELECT day, cups, ");
     await has(`.did [data-is="new"]`, "cups * 10");
     await has(".came", "3 of 3 rows are different.");
-    await has(".came .box:last-child", "total12120");
+    await has(".came .part-section:last-child", "total12120");
     assert.equal(await browser.js(`document.querySelector("from-project")`), null);
     // The newest one is the project now.
-    await browser.js(`(() => {
-      const it = document.querySelector('[aria-label="The first run"]');
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(it, it.options[0].value);
-      it.dispatchEvent(new Event("change", { bubbles: true }));
-      return 1;
-    })()`);
+    await click(browser, '[aria-label="The first run"]');
+    await until(browser, `document.querySelector(".part-lines [role=option]")`);
+    await click(browser, ".part-lines [role=option]");
     await has(".history", "Nothing is different");
     await press(".history", "All runs");
     await until(browser, `document.querySelector(".one-run")`);
@@ -239,8 +236,8 @@ for (const { name, start } of browsers) {
     // What goes wrong is said here too.
     await refusing(browser, "/tries$", "Not now.");
     await click(browser, tab("Scratchpad"));
-    await browser.js(`(document.querySelector(".tries .more").click(), 1)`);
-    await until(browser, `[...document.querySelectorAll(".toast")].some((one) => one.textContent === "Not now.")`);
+    await browser.js(`(document.querySelector(".tries > .part-button").click(), 1)`);
+    await until(browser, `[...document.querySelectorAll(".part-toast")].some((one) => one.textContent === "Not now.")`);
     await browser.js("(window.isRefusing = false, 1)");
     // An earlier run has cards, and without it there are none again.
     await click(browser, tab("History"));

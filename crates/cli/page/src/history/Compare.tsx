@@ -5,7 +5,11 @@ import { useServer } from "../at.ts";
 import { useFile, useLoad } from "../load.ts";
 import { sentence } from "../panel/Panel.tsx";
 import { nameOf, type Changed, type Other } from "../compare/different.ts";
-import { Box, Different, Lines, Values, type Names } from "../compare/Parts.tsx";
+import { Different, Lines, Values, type Names } from "../compare/Parts.tsx";
+import { Button } from "../parts/Button.tsx";
+import { List as Choosing } from "../parts/List.tsx";
+import { Message } from "../parts/Message.tsx";
+import { Box } from "../parts/Section.tsx";
 import { isAllSame, whenOf, type Compared, type List, type Pair } from "./history.ts";
 import type { History } from "./useHistory.ts";
 
@@ -31,15 +35,12 @@ export function Compare({ pair: { one, other }, list, history, version }: Props)
     return run ? whenOf(run.at).short : id === null ? "Now" : `Run ${id}`;
   };
   const pick = (words: string, chosen: number | null, hasNow: boolean, onPick: (id: number | null) => void) => (
-    <select
-      className="field"
-      aria-label={words}
+    <Choosing
+      words={words}
       value={String(chosen)}
-      onChange={(event) => onPick(event.target.value === "null" ? null : Number(event.target.value))}
-    >
-      {hasNow && <option value="null">now</option>}
-      {all.map(({ id, at }) => <option key={id} value={id}>{whenOf(at).whole}</option>)}
-    </select>
+      all={[...(hasNow ? [{ value: "null", words: "now" }] : []), ...all.map(({ id, at }) => ({ value: String(id), words: whenOf(at).whole }))]}
+      onPick={(value) => onPick(value === "null" ? null : Number(value))}
+    />
   );
   return (
     <div className="history parts">
@@ -47,7 +48,7 @@ export function Compare({ pair: { one, other }, list, history, version }: Props)
         {pick("The first run", one, false, (id) => history.compare({ one: id!, other }))}
         and
         {pick("The second run", other, true, (id) => history.compare({ one, other: id }))}
-        <button type="button" className="link" onClick={() => history.compare(null)}>All runs</button>
+        <Button kind="text" onClick={() => history.compare(null)}>All runs</Button>
       </div>
       {problem && <p className="soft">{sentence(problem)}</p>}
       {value && <Both version={version} compared={value} pair={{ one, other }} names={{ before: nameFor(one), now: nameFor(other) }} />}
@@ -60,7 +61,7 @@ function Both({ compared, version, pair, names }: { compared: Compared; version:
   if (isAllSame(compared) && !has_mistakes) return <p>Nothing is different, and the results are the same.</p>;
   return (
     <>
-      {has_mistakes && <p className="tone-note">The project has mistakes now, so only its files are compared.</p>}
+      {has_mistakes && <Message is="note">The project has mistakes now, so only its files are compared.</Message>}
       <div className="compared">
         <div className="did">
           {files.length === 0 && <Box title="Files"><p className="soft">No file is different.</p></Box>}

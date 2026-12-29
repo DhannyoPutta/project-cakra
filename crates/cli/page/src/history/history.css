@@ -1,7 +1,7 @@
 .past-line {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 16px;
+  gap: var(--gaps-s) var(--gaps-l);
   align-items: center;
   justify-content: space-between;
   font-size: var(--fonts-calm);
@@ -9,7 +9,7 @@
 
 .history {
   display: grid;
-  gap: 12px;
+  gap: var(--gaps-m);
   align-content: start;
   font-size: var(--fonts-calm);
 }
@@ -18,15 +18,15 @@
   margin: 0;
 }
 
-.history h3 {
-  margin: 0 0 2px;
+.history > section > h3 {
+  margin: 0 0 var(--gaps-xs);
   font-weight: var(--fonts-plain);
 }
 
 .history ul {
   display: grid;
   grid-template-columns: auto auto minmax(130px, 1.3fr) minmax(110px, 1fr) auto;
-  margin: 0 -14px;
+  margin: 0 calc(-1 * var(--gaps-l));
   padding: 0;
   list-style: none;
 }
@@ -50,25 +50,19 @@
 
 .history .one-run {
   grid-column: 2 / -1;
-  gap: 2px 14px;
+  gap: 0 var(--gaps-l);
   align-items: baseline;
-  padding: 9px 14px 9px 6px;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
+  padding: var(--gaps-s) var(--gaps-l) var(--gaps-s) var(--gaps-xs);
   font-variant-numeric: tabular-nums;
-  text-align: left;
   overflow-wrap: anywhere;
-  cursor: pointer;
 }
 
 .history .one-run:hover {
   background: var(--colours-hover);
 }
 
-.history :is(.one-run, .star):focus-visible {
-  outline-offset: -2px;
+.history .one-run:focus-visible {
+  outline-offset: calc(-1 * var(--shapes-focus));
 }
 
 .history .code,
@@ -85,35 +79,8 @@
   font-weight: var(--fonts-strong);
 }
 
-.star {
-  display: grid;
-  align-content: start;
-  padding: 11px 6px 0 14px;
-  border: 0;
-  background: none;
-  color: var(--colours-soft);
-  cursor: pointer;
-}
-
-.star svg {
-  width: 15px;
-  height: 15px;
-  fill: none;
-  stroke: currentColor;
-  stroke-linejoin: round;
-  stroke-width: var(--shapes-lineSign);
-}
-
-.star:hover {
-  color: var(--colours-text);
-}
-
-.star[aria-pressed="true"] {
-  color: var(--colours-note);
-}
-
-.star[aria-pressed="true"] svg {
-  fill: currentColor;
+.history .star {
+  margin: var(--gaps-xs) var(--gaps-xs) 0 var(--gaps-m);
 }
 
 @container (width < 560px) {
@@ -131,7 +98,7 @@
 .pair {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 14px;
+  gap: var(--gaps-s) var(--gaps-m);
   align-items: center;
 }
 
@@ -139,42 +106,18 @@
   flex-basis: 100%;
 }
 
-.history form .field {
-  width: 90px;
-  margin-left: 6px;
-}
-
-.history .link {
-  padding: 2px 0;
-  border: 0;
-  border-radius: var(--shapes-roundWell);
-  background: none;
-  color: var(--colours-medium);
-  font: inherit;
-  cursor: pointer;
-}
-
-.history .link:hover {
-  color: var(--colours-text);
-}
-
-.history form .go {
-  margin: 0;
-  padding-block: 3px;
-}
-
 /* What was changed on the left, and what it did on the right. */
 .compared {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr);
-  gap: 12px;
+  gap: var(--gaps-m);
   align-items: start;
 }
 
 .did,
 .came {
   display: grid;
-  gap: 12px;
+  gap: var(--gaps-m);
   align-items: start;
   min-width: 0;
 }
@@ -192,12 +135,12 @@
 .pictures {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
-  gap: 10px;
+  gap: var(--gaps-m);
 }
 
 .pictures figure {
   display: grid;
-  gap: 4px;
+  gap: var(--gaps-xs);
   margin: 0;
 }
 

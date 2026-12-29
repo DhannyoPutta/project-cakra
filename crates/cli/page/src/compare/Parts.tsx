@@ -10,13 +10,6 @@ import { nameOf, type Line, type Other, type Value } from "./different.ts";
 /** What the two are called above their values. */
 export type Names = { before: string; now: string };
 
-export const Box = ({ title, children }: { title: ReactNode; children: ReactNode }) => (
-  <section className="box">
-    <h3>{title}</h3>
-    {children}
-  </section>
-);
-
 const SIGNS = { same: " ", gone: "-", new: "+", cut: "…", more: "…" };
 const READ = { same: null, gone: "Only before: ", new: "Only now: ", cut: null, more: null };
 

@@ -3,6 +3,8 @@
 
 import "./history.css";
 import { sentence } from "../panel/Panel.tsx";
+import { Button, Buttons, Press, Sign } from "../parts/Button.tsx";
+import { TextField } from "../parts/Field.tsx";
 import { Fragment, useEffect, useState, type ReactNode } from "../react.ts";
 import type { Piece, State } from "../state.ts";
 import { theme } from "../theme.ts";
@@ -48,7 +50,7 @@ function Runs({ list, history, isRunning }: { list: List; history: History; isRu
       <div className="below soft">
         <Limit list={list} history={history} />
         {list.has_more && (
-          <button type="button" className="link" disabled={history.isSending} onClick={() => void history.more()}>Show older runs</button>
+          <Button kind="text" isOff={history.isSending} onClick={() => void history.more()}>Show older runs</Button>
         )}
       </div>
     </div>
@@ -62,17 +64,16 @@ function One({ run, history, isRunning }: { run: Row; history: History; isRunnin
   const words = has_star ? "Do not keep this run for good" : "Keep this run for good";
   return (
     <li data-shown={isShown || undefined}>
-      <button
-        type="button"
+      <Sign
         className="star"
-        aria-pressed={has_star}
-        aria-label={`${words}: ${time}`}
-        title={words}
+        isLow
+        isOn={has_star}
+        words={words}
+        about={`${words}: ${time}`}
+        sign={theme.signs.star}
         onClick={() => void history.star(id, !has_star)}
-      >
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d={theme.signs.star} /></svg>
-      </button>
-      <button type="button" className="one-run" aria-current={isShown || undefined} onClick={() => void history.look(id)}>
+      />
+      <Press className="one-run" aria-current={isShown || undefined} onClick={() => void history.look(id)}>
         <span>{time}</span>
         <span>
           {between(changes.map((change, i) => <Pieces key={i} pieces={change} />))}
@@ -86,7 +87,7 @@ function One({ run, history, isRunning }: { run: Row; history: History; isRunnin
           ))}
         </span>
         <span className="soft"><Cost run={run} isRunning={isRunning} /></span>
-      </button>
+      </Press>
     </li>
   );
 }
@@ -111,7 +112,7 @@ function Limit({ list, history }: { list: List; history: History }) {
     return (
       <>
         <span className={room.is_over ? "tone-note" : undefined}>{roomWords(list)}</span>
-        <button type="button" className="link" onClick={() => setText(room.limit ?? "none")}>Change the limit</button>
+        <Button kind="text" onClick={() => setText(room.limit ?? "none")}>Change the limit</Button>
       </>
     );
   }
@@ -127,17 +128,13 @@ function Limit({ list, history }: { list: List; history: History }) {
         void history.limit(text).then((why) => (why === null ? close() : setWhy(why)));
       }}
     >
-      <label>
-        Results of earlier runs may take{" "}
-        <input className="field" value={text} autoFocus autoComplete="off" onChange={(event) => setText(event.target.value)} />
-      </label>
-      <button type="submit" className="go">Set the limit</button>
-      <button type="button" className="link" onClick={close}>Cancel</button>
-      <p className="small">
-        {why
-          ? <span className="tone-note" role="alert">{sentence(why)}</span>
-          : "Such as 20 GB, or none. When it is full, what is quick to make again goes first. Runs with a star stay."}
-      </p>
+      <span>Results of earlier runs may take</span>
+      <TextField words="Results of earlier runs may take" letters={10} isFirst value={text} wrong={why && sentence(why)} onType={setText} />
+      <Buttons>
+        <Button kind="main" isSend>Set the limit</Button>
+        <Button onClick={close}>Cancel</Button>
+      </Buttons>
+      <p className="small">Such as 20 GB, or none. When it is full, what is quick to make again goes first. Runs with a star stay.</p>
     </form>
   );
 }

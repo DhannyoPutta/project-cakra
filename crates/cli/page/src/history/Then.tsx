@@ -7,6 +7,8 @@ import { Named } from "../Named.tsx";
 import { Results } from "../panel/Results.tsx";
 import { Note, sentence, versionOf, type Seen } from "../panel/Panel.tsx";
 import type { OfStep } from "../panel/areas.ts";
+import { List } from "../parts/List.tsx";
+import { Row } from "../parts/Section.tsx";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "../react.ts";
 import type { Read } from "../server.ts";
 import { Told } from "../story/Story.tsx";
@@ -68,13 +70,6 @@ function Shown({ file, text }: { file: string; text: string }) {
   return <div ref={place} className="editor" />;
 }
 
-const Line = ({ words, children }: { words: string; children: ReactNode }) => (
-  <div className="row">
-    <span className="soft">{words}</span>
-    <div>{children}</div>
-  </div>
-);
-
 function SetupThen({ step, state }: Props) {
   const { settings, may } = step.setup;
   const waits = (state.wires ?? []).filter(({ to, input }) => to === step.name && input === null);
@@ -84,10 +79,10 @@ function SetupThen({ step, state }: Props) {
     ...(may.gpu ? ["the graphics card"] : []),
     ...may.paths.map((path) => `\`${path}\``),
   ];
-  if (step.kind === "data") return <div className="setup"><Line words="File"><span className="code">{step.file}</span></Line></div>;
+  if (step.kind === "data") return <div className="setup"><Row words="File"><span className="code">{step.file}</span></Row></div>;
   return (
     <div className="setup">
-      <Line words="Gets">
+      <Row words="Gets">
         {step.inputs.length + waits.length === 0 && <span className="soft">nothing</span>}
         {step.inputs.map(({ name, from, result }) => (
           <span key={`${name} ${from} ${result}`} className="one">
@@ -99,20 +94,20 @@ function SetupThen({ step, state }: Props) {
             {answer === null ? "after" : "when"} <span className="code">{from}</span>{answer !== null && ` says ${answer}`}
           </span>
         ))}
-      </Line>
-      <Line words="Gives">
+      </Row>
+      <Row words="Gives">
         {step.results.map(({ name, type }) => (
           <span key={name} className="one"><span className="code">{name}</span> {type}</span>
         ))}
-      </Line>
+      </Row>
       {settings && settings.length > 0 && (
-        <Line words="Settings">
+        <Row words="Settings">
           {settings.map(({ name, value }) => (
             <span key={name} className="one"><span className="code">{name}</span> {value}</span>
           ))}
-        </Line>
+        </Row>
       )}
-      {allowed && allowed.length > 0 && <Line words="May use"><Named text={allowed.join(", ")} /></Line>}
+      {allowed && allowed.length > 0 && <Row words="May use"><Named text={allowed.join(", ")} /></Row>}
     </div>
   );
 }
@@ -134,9 +129,7 @@ export function ViewsThen({ state }: { state: Then }) {
       <div className="views">
         <div className="bar">
           {views.length > 1 ? (
-            <select className="field" aria-label="View" value={name} onChange={(event) => pick(event.target.value)}>
-              {views.map(({ name, title }) => <option key={name} value={name}>{title ?? name}</option>)}
-            </select>
+            <List words="View" value={name} all={views.map(({ name, title }) => ({ value: name, words: title ?? name }))} onPick={pick} />
           ) : <h2>{title ?? name}</h2>}
         </div>
         {mistake && <Wrong {...mistake} />}

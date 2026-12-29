@@ -1,21 +1,6 @@
-.box {
-  display: grid;
-  gap: 8px;
-  min-width: 0;
-  padding: 12px 14px;
-  border-radius: var(--shapes-roundPanel);
-  background: var(--colours-card);
-}
-
-.parts .box h3 {
-  margin: 0;
-  font-weight: var(--fonts-strong);
-  overflow-wrap: anywhere;
-}
-
 .parts .lines {
   margin: 0;
-  padding: 8px 0;
+  padding: var(--gaps-s) 0;
   border-radius: var(--shapes-roundWell);
   background: var(--colours-well);
 }
@@ -23,7 +8,7 @@
 /* Long lines go on below, so that nobody misses their end. */
 .lines span[data-is] {
   display: block;
-  padding: 0 12px 0 calc(12px + 2ch);
+  padding: 0 var(--gaps-m) 0 calc(var(--gaps-m) + 2ch);
   overflow-wrap: anywhere;
   text-indent: -2ch;
   unicode-bidi: isolate;
@@ -61,7 +46,7 @@
 
 .parts .few :is(th, td) {
   position: static;
-  padding: 4px 0;
+  padding: var(--gaps-xs) 0;
   border: 0;
   border-bottom: var(--shapes-line) solid var(--colours-gridStrong);
   background: none;
@@ -74,6 +59,6 @@
 }
 
 .parts .few :is(th, td):not(:first-child) {
-  padding-left: 18px;
+  padding-left: var(--gaps-l);
   text-align: right;
 }
