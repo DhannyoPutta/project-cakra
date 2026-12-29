@@ -55,18 +55,32 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         rows.sql
     );
     let ends = reading.one(
-        &format!("SELECT min(p), max(p) FROM ({})", rows.placed()),
-        |row| Ok((row.get::<_, Option<f64>>(0)?, row.get::<_, Option<f64>>(1)?)),
+        &format!(
+            "SELECT min(p), max(p), max(p) FILTER (n IS NOT NULL) FROM ({})",
+            rows.placed()
+        ),
+        |row| {
+            let day = |i| row.get::<_, Option<f64>>(i);
+            Ok(day(0)?.zip(day(1)?).zip(day(2)?))
+        },
     )?;
-    let ((Some(first), Some(last)), false) = (ends, rows.is_empty()) else {
+    let Some(((first, last), last_value)) = ends else {
         return Ok(Figure::nothing(NOTHING));
     };
-    let from = first.max(monday(last) - (MOST_WEEKS - 1.0) * WEEK);
+    let earliest = |last: f64| monday(last) - (MOST_WEEKS - 1.0) * WEEK;
+    // If only the newest weeks are without values, the others are still worth a look.
+    let last = if last_value < earliest(last) {
+        last_value
+    } else {
+        last
+    };
+    let from = first.max(earliest(last));
     let take = reading.word("take");
     let of = has_of.then(|| reading.column("of")).transpose()?;
     let what = described(of.map(|column| &column.name[..]), Some(take));
     let sql = format!(
-        "SELECT p, {}, count(n) FROM ({}) WHERE p >= {from:?}::DOUBLE GROUP BY p ORDER BY p",
+        "SELECT p, {}, count(n) FROM ({}) WHERE p BETWEEN {from:?}::DOUBLE AND {last:?}::DOUBLE
+         GROUP BY p ORDER BY p",
         super::rows::number_of(take),
         rows.placed()
     );
@@ -234,5 +248,17 @@ mod tests {
         }
         let why = figure("SELECT 'Mon' AS d, 1 AS n", SHOW).expect_err("no days");
         assert_eq!(why, "`d` in `t` has no days or times");
+    }
+
+    #[test]
+    fn weeks_without_values_at_the_end_do_not_hide_the_others() {
+        let sql = "SELECT DATE '2024-01-01' + i::INTEGER AS d,
+                          CASE WHEN i BETWEEN 30 AND 99 THEN i END AS n
+                   FROM range(800) AS r(i)";
+        let got = figure(sql, SHOW).expect("days");
+        let (days, _) = days(&got);
+        assert_eq!(days.len(), 100);
+        assert_eq!((days[0].value, days[99].value), (None, Some(99.0)));
+        assert_eq!(got.left_out, ["730 rows without a value left out"]);
     }
 }
