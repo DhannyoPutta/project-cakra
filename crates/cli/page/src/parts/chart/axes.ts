@@ -115,13 +115,20 @@ export function belowOf(axis: Axis, ats: number[], { from, to, slot, right, y }:
     });
   }
   if (axis.is === "number") {
+    /** Small ones are written together, like those that go up, unless they have a format or a sign. */
+    const wordsOf = (ticks: number[]) => {
+      const words = ticks.map((tick) => placeOf(tick, false));
+      const isPlain = !axis.is_log && ticks.every((tick, i) => Math.abs(tick) < 1 && words[i] === placeWords(tick));
+      return isPlain ? tickWords(ticks) : words;
+    };
     // The ends themselves can have many more digits than what is written.
     const finest = axis.is_log ? [from, to] : ticksIn(from, to, 6, axis.is_whole);
-    const longest = Math.max(...finest.map((tick) => placeOf(tick, false).length), 3) * LETTER + 16;
+    const longest = Math.max(...wordsOf(finest).map(({ length }) => length), 3) * LETTER + 16;
     const ticks = axis.is_log ? upOf(axis, [from, to], false, false).ticks : ticksIn(from, to, Math.min(axis.is_whole ? 10 : 6, Math.floor(right / longest)), axis.is_whole);
     // A whole number stands below the middle of its own bar, and the last edge has none.
     const own = ticks.filter((tick) => middleOf(tick) <= right);
-    if (own.length > 1) return own.map((tick) => inside(middleOf(tick), placeOf(tick, false)));
+    const words = wordsOf(own);
+    if (own.length > 1) return own.map((tick, i) => inside(middleOf(tick), words[i]!));
   }
   if (axis.is === "words") {
     // Cut words are enough to tell the groups apart, and the box beside the pointer has all of them.

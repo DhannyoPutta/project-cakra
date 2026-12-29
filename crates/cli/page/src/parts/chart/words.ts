@@ -20,8 +20,12 @@ export function numberWords(value: number): string {
 }
 
 /** One from left to right can be a year, so it has no commas. */
-export const placeWords = (value: number) =>
-  Math.abs(value) >= 1e15 ? value.toExponential(2) : write(value, { useGrouping: false, maximumFractionDigits: 6 });
+export function placeWords(value: number): string {
+  const size = Math.abs(value);
+  // Of a very small one, six digits would leave little or nothing.
+  if (size >= 1e15 || size < 1e-4) return numberWords(value);
+  return write(value, { useGrouping: false, maximumFractionDigits: 6 });
+}
 
 export function percentWords(percent: number): string {
   const digits = percent === 0 || percent === 100 ? 0 : 1;

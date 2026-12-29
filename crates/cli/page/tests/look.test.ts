@@ -7,6 +7,7 @@ import type { Axis, Chart, Figure, Mark } from "../src/parts/chart/figure.ts";
 import { numberFormat, timeFormat } from "../src/parts/chart/format.ts";
 import { styled, type Look } from "../src/parts/chart/look.ts";
 import { plotOf, type Plot } from "../src/parts/chart/plot.ts";
+import { placeWords } from "../src/parts/chart/words.ts";
 
 const DAY = 86_400_000;
 const DAYS = ["Mon", "Tue", "Sat"];
@@ -167,6 +168,20 @@ test("a scale of tens stays one, also with a point at 0 or an end that it never 
   const plot = drawn(many, { across: { scale: "log" } });
   isTens(plot, plot.hits().map(({ at }) => at.x));
   assert.deepEqual(looked(many, { across: { scale: "log" } }).left_out, ["1 bar not above 0 left out"]);
+});
+
+test("small numbers from left to right read as those that go up", () => {
+  const cloud = (size: number) => figure({ across: number, marks: [{ is: "dots", series: 0, points: [[0, 0], [1, 1], [2, 2.3], [3, 3]].map(([at, value]) => [at! * size, value! * size]) }] });
+  const tiny = drawn(cloud(1e-8), {});
+  assert.deepEqual(words(tiny), ["0", "1.0e-8", "2.0e-8", "3.0e-8", "0", "1.0e-8", "2.0e-8", "3.0e-8"]);
+  assert.equal(told(tiny)[2], "2.00e-8, minutes 2.30e-8");
+  assert.deepEqual(words(drawn(cloud(2.5e-7), {})).slice(4).length, new Set(words(drawn(cloud(2.5e-7), {})).slice(4)).size);
+  assert.deepEqual(words(drawn(cloud(0.1), {})).slice(4), ["0", "0.1", "0.2", "0.3"]);
+  const years = figure({ across: number, marks: [{ is: "dots", series: 0, points: [[2020, 1], [2026, 2]] }] });
+  assert(words(drawn(years, {})).includes("2024"));
+  const part = figure({ percent: "both", across: number, marks: [{ is: "line", series: 0, points: [[0, 0], [0.5, 60]] }] });
+  assert(words(drawn(part, {})).includes("0.2%"), words(drawn(part, {})).join());
+  assert.equal(placeWords(1.234e-5), "0.0000123");
 });
 
 test("lines, areas and notes stand where they were put", () => {
