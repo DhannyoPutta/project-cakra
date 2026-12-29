@@ -5,7 +5,7 @@ import { wordsAt } from "./axes.ts";
 import { hueOf } from "./colours.ts";
 import type { Large, Point } from "./figure.ts";
 import type { Written } from "./format.ts";
-import { block, least, linePath, most, scaleOf } from "./paths.ts";
+import { block, ROUND, least, linePath, most, scaleOf } from "./paths.ts";
 import { REACH, type Plot } from "./plot.ts";
 import { numberWords, rowsOf } from "./words.ts";
 
@@ -48,8 +48,8 @@ export function goalOf(value: number, goal: number, name: string, width: number,
   return {
     ...EMPTY, width, height: BAR_HIGH, top: 0, bottom: BAR_HIGH, reach: REACH.dot,
     shapes: [
-      { is: "bars", colour: "var(--colours-track)", path: block(full, 4) },
-      ...(done.wide > 0 ? [{ is: "bars", colour: hueOf.blue, path: block(done, 4) } as const] : []),
+      { is: "bars", colour: "var(--colours-track)", path: block(full, ROUND.track) },
+      ...(done.wide > 0 ? [{ is: "bars", colour: hueOf.blue, path: block(done, ROUND.track) } as const] : []),
     ],
     hits: () => [{
       area: { ...full, y: 0, high: BAR_HIGH },

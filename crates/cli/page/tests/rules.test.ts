@@ -25,6 +25,9 @@ const LOOKS = [
   /^\s*(color|background|background-color|fill|stroke|border-color|outline-color):(?!\s*(var|none|inherit|transparent|currentColor))/,
   /^\s*(font-family|font-size|font-weight|border-radius|stroke-width|stroke-dasharray):(?!\s*(var|inherit))/,
   /^\s*(border|outline)(-\w+)?:\s*[1-9]/,
+  /^\s*color-scheme:(?!\s*var)/,
+  // The corners of what a chart draws, if it has any.
+  /\bblock\(.*, (?!0\))[\d.]+\)/,
   /\sd="[Mm]/,
 ];
 

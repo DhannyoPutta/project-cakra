@@ -1,5 +1,6 @@
 // The lines and boxes that a chart is drawn with, in pixels.
 
+import { theme } from "../../theme.ts";
 import type { Box, Spot } from "./plot.ts";
 
 export type Scale = (value: number) => number;
@@ -46,8 +47,11 @@ function runsOf<T>(all: T[], isThere: (one: T) => boolean): T[][] {
   return runs.filter((run) => run.length > 0);
 }
 
+const pixels = (size: string) => Number.parseFloat(size);
+export const ROUND = { bar: pixels(theme.shapes.roundBar), track: pixels(theme.shapes.roundTrack) };
+
 /** A bar with round corners, as far as there is room for them. */
-export function block({ x, y, wide, high }: Box, round: number): string {
+export function block({ x, y, wide, high }: Box, round = ROUND.bar): string {
   const r = Math.max(0, Math.min(round, wide / 2, high / 2));
   const [w, h] = [wide - 2 * r, high - 2 * r].map(short);
   const turn = (dx: number, dy: number) => `a${short(r)},${short(r)} 0 0 1 ${short(dx)},${short(dy)}`;

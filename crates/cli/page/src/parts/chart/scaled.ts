@@ -131,7 +131,7 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
     if (mark.is === "cells" || mark.is === "lengths" || mark.is === "note") return [];
     const colour = colourOf(mark.series);
     switch (mark.is) {
-      case "bins": return [{ is: "bars", colour, path: mark.bins.map((bin) => block(binBox(bin, xOf, yIn), 1.5)).join("") }];
+      case "bins": return [{ is: "bars", colour, path: mark.bins.map((bin) => block(binBox(bin, xOf, yIn))).join("") }];
       case "area": return [{ is: "area", colour, path: areaPath(mark.points, xOf, yOf) }];
       case "line": {
         const { sign, is_dashed } = series[mark.series]!;
@@ -148,7 +148,7 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
         .flatMap(([colour, own]) => boxShapes(own, colour, xOf, yOf, boxWide(slot)));
       case "bars": {
         const own = bars.indexOf(mark);
-        return inColours(mark.series, standing[own]!, (bar) => block(barBox(bar, own), 2)).map((one) => ({ is: "bars", ...one }));
+        return inColours(mark.series, standing[own]!, (bar) => block(barBox(bar, own))).map((one) => ({ is: "bars", ...one }));
       }
     }
   });
@@ -348,7 +348,7 @@ function boxShapes(boxes: Spread[], colour: string, xOf: Scale, yOf: Scale, wide
       path: each(({ low, from, to, high }, x) =>
         `M${short(x)},${short(yOf(low))}V${short(yOf(from))}M${short(x)},${short(yOf(to))}V${short(yOf(high))}`),
     },
-    { is: "boxes", colour, path: each(({ from, to }, x) => block(between(x - wide / 2, wide, yOf(from), yOf(to)), 2)) },
+    { is: "boxes", colour, path: each(({ from, to }, x) => block(between(x - wide / 2, wide, yOf(from), yOf(to)))) },
     { is: "middles", colour, path: each(({ middle }, x) => `M${short(x - wide / 2)},${short(yOf(middle))}h${short(wide)}`) },
     ...(far.length > 0 ? [{ is: "far", colour, path: dotsPath(far) } as const] : []),
   ];

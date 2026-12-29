@@ -1,6 +1,6 @@
 /* The scrollbar of the window listens only to this. */
 :root {
-  color-scheme: dark;
+  color-scheme: var(--colours-scheme);
 }
 
 * {

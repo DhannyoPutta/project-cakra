@@ -80,7 +80,7 @@ function plainShapes(cells: Cell[], boxOf: (cell: Cell) => Box, colourOf: (cell:
   // Fewer colours than there are amounts, and more than anybody can tell apart.
   const step = (cell: Cell): Cell => (cell.amount === undefined ? { ...cell, strength: Math.round(cell.strength * STEPS) / STEPS } : cell);
   const colours = Map.groupBy(cells, (cell) => colourOf(step(cell)));
-  return [...colours].map(([colour, own]) => ({ is: "bars", colour, path: own.map((cell) => block(boxOf(cell), 2)).join("") }));
+  return [...colours].map(([colour, own]) => ({ is: "bars", colour, path: own.map((cell) => block(boxOf(cell))).join("") }));
 }
 
 /** Every one, or every second one, and so on, so that they do not touch each other. */

@@ -5,6 +5,8 @@
 
 export const theme = {
   colours: {
+    // What the browser draws itself, such as scroll bars: `dark` or `light`.
+    scheme: "dark",
     page: "#282828",
     panel: "#181818",
     card: "#212121",
@@ -139,6 +141,9 @@ export const theme = {
     round: "6px",
     roundPanel: "8px",
     roundWell: "3px",
+    // The bars of a chart, and a line that fills up.
+    roundBar: "2px",
+    roundTrack: "4px",
     line: "1px",
     lineChosen: "2px",
     lineWire: "2px",

@@ -40,7 +40,7 @@ export function lengthsOf({ up, series, finish = {} }: Chart, { series: index, l
   const height = TOP + up.words.length * row;
   return {
     width, height, right: width, top: 0, bottom: height, lines: [], labels, reach: REACH.dot,
-    shapes: [...Map.groupBy(lengths, ({ up }) => colourOf(up))].map(([colour, own]) => ({ is: "bars", colour, path: own.map((one) => block(boxOf(one), 2)).join("") })),
+    shapes: [...Map.groupBy(lengths, ({ up }) => colourOf(up))].map(([colour, own]) => ({ is: "bars", colour, path: own.map((one) => block(boxOf(one))).join("") })),
     hits: () => lengths.map((one) => {
       const box = boxOf(one);
       return {
