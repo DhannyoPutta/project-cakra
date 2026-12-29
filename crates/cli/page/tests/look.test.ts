@@ -64,7 +64,7 @@ test("a colour is for a group, or for one bar if there is one group", () => {
   const one = drawn(bars, { colours: { Sat: "orange" } });
   assert.deepEqual(colours(one), ["var(--colours-seriesBlue)", "var(--colours-seriesOrange)"]);
   assert.equal(one.hits()[2]!.tell().rows[0]!.colour, "var(--colours-seriesOrange)");
-  assert.deepEqual(looked(bars, { colours: { Sta: "red" } }).left_out, ["nothing here is called “Sta”"]);
+  assert.deepEqual(looked(bars, { colours: { Sta: "red" } }).left_out, ["nothing here is called “Sta”, only “Mon”, “Tue” and “Sat”"]);
   assert.deepEqual(looked(bars, { colours: { Sta: "red" } }, true).left_out, []);
 });
 
@@ -122,7 +122,7 @@ test("lines, areas and notes stand where they were put", () => {
   assert.deepEqual(kinds(plot), ["zone", "zone", "bars", "rule", "rule"]);
   assert.deepEqual(colours(plot).slice(1, 4), ["var(--colours-seriesTeal)", "var(--colours-seriesBlue)", "var(--colours-note)"]);
   for (const word of ["goal", "calm", "rain"]) assert(words(plot).includes(word), word);
-  assert.deepEqual(looked(bars, { lines: [{ across: "Fri" }] }).left_out, ["nothing here is called “Fri”"]);
+  assert.deepEqual(looked(bars, { lines: [{ across: "Fri" }] }).left_out, ["nothing here is called “Fri”, only “Mon”, “Tue” and “Sat”"]);
 });
 
 test("the value stands on each bar, in a colour that can be read", () => {

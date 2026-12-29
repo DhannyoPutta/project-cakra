@@ -31,13 +31,28 @@ export function styled(figure: Figure, look: Look, isShared: boolean): Figure {
   const done = drawnOn(named(coloured(chart, look, missed), look.names ?? {}, missed), look, missed);
   const { height, grid, legend, values, thick, opacity, format } = look;
   const finish = { ...done.chart.finish, height, grid, legend, values, thick, opacity, format };
-  const unknown = isShared || missed.size === 0 ? [] : [`nothing here is called ${[...missed].map((name) => `“${name}”`).join(" or ")}`];
+  const unknown = isShared || missed.size === 0 ? [] : [`nothing here is called ${listed([...missed], "or")}${knownOf(figure)}`];
   return {
     ...figure, ...done.chart, finish,
     // What was found out about all of it is not true for a part.
     now: isLess ? [] : figure.now,
     left_out: [...figure.left_out, ...(isLess ? ["only some are shown"] : []), ...done.left_out, ...unknown],
   };
+}
+
+const listed = (names: string[], last: "and" | "or") => {
+  const all = names.map((name) => `“${name}”`);
+  return all.length > 1 ? `${all.slice(0, -1).join(", ")} ${last} ${all.at(-1)}` : all.join("");
+};
+
+/** So many names still help whoever wrote another one. */
+const FEW = 6;
+
+/** What the groups are called, because that can be different from what stands in the file. */
+function knownOf({ across, up, series }: Chart): string {
+  const words = [...wordsOf(across), ...wordsOf(up)];
+  const all = [...new Set([...words, ...(series.length > 1 || words.length === 0 ? series.map(({ name }) => name) : [])])];
+  return all.length > 0 && all.length <= FEW ? `, only ${listed(all, "and")}` : "";
 }
 
 const wordsOf = (axis: Axis) => (axis.is === "words" ? axis.words : []);
