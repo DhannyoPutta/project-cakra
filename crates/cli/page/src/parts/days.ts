@@ -9,36 +9,47 @@ export function dayIn(text: string): string | null {
   return day !== undefined && moved(day, 0) === day ? day : null;
 }
 
-/** So many days later. */
+/** No calendar has a day before the first one, and later ones have a year with five digits. */
+const [FIRST, LAST] = ["0001-01-01", "9999-12-31"].map((day) => Date.parse(day)) as [number, number];
+
+/** So many days later, but never beyond the first and the last one. */
 export function moved(day: string, by: number): string {
   const at = new Date(`${day}T00:00:00Z`);
   at.setUTCDate(at.getUTCDate() + by);
-  return Number.isNaN(at.getTime()) ? "" : at.toISOString().slice(0, 10);
+  if (Number.isNaN(at.getTime())) return "";
+  return new Date(Math.max(FIRST, Math.min(LAST, at.getTime()))).toISOString().slice(0, 10);
 }
 
 export const monthOf = (day: string): string => day.slice(0, 7);
 
 export function monthAfter(month: string, by: number): string {
   const [year, number] = month.split("-").map(Number) as [number, number];
-  const at = new Date(Date.UTC(2000, number - 1 + by, 1));
-  at.setUTCFullYear(year + at.getUTCFullYear() - 2000);
-  return monthOf(at.toISOString());
+  // Counted from the first month there is.
+  const at = Math.max(0, Math.min(9999 * 12 - 1, (year - 1) * 12 + number - 1 + by));
+  return `${String(Math.floor(at / 12) + 1).padStart(4, "0")}-${String((at % 12) + 1).padStart(2, "0")}`;
+}
+
+function lastOf(month: string): string {
+  const at = new Date(`${month}-01T00:00:00Z`);
+  at.setUTCMonth(at.getUTCMonth() + 1, 0);
+  return at.toISOString().slice(0, 10);
 }
 
 /** The same day in another month, or its last one if it is shorter. */
 export function inMonth(day: string, month: string): string {
-  const last = moved(`${monthAfter(month, 1)}-01`, -1);
+  const last = lastOf(month);
   const same = `${month}-${day.slice(8)}`;
   return same > last ? last : same;
 }
 
-/** Whole weeks from Monday on, with all days of the month. */
+/** Whole weeks from Monday on, with all days of the month. The very last one ends early. */
 export function weeksOf(month: string): string[] {
   const first = `${month}-01`;
   // Sunday is 0.
   const before = (new Date(`${first}T00:00:00Z`).getUTCDay() + 6) % 7;
-  const days = Number(moved(`${monthAfter(month, 1)}-01`, -1).slice(8));
-  return Array.from({ length: Math.ceil((before + days) / 7) * 7 }, (_, i) => moved(first, i - before));
+  const days = Number(lastOf(month).slice(8));
+  const all = Array.from({ length: Math.ceil((before + days) / 7) * 7 }, (_, i) => moved(first, i - before));
+  return [...new Set(all)];
 }
 
 export type Span = { from: string | null; to: string | null };

@@ -18,6 +18,20 @@ test("days and months go on over the end of a year", () => {
   assert.equal(inMonth("2026-01-12", "2026-02"), "2026-02-12");
 });
 
+test("the calendar ends at the first and the last day that has a name of its own", () => {
+  assert.deepEqual([moved("9999-12-31", 1), moved("9999-12-30", 7), moved("0001-01-01", -1)], ["9999-12-31", "9999-12-31", "0001-01-01"]);
+  assert.deepEqual([monthAfter("9999-12", 1), monthAfter("0001-01", -1), monthAfter("9999-11", 1)], ["9999-12", "0001-01", "9999-12"]);
+  assert.deepEqual([inMonth("9999-12-31", "9999-12"), inMonth("9999-12-31", "9999-11")], ["9999-12-31", "9999-11-30"]);
+  for (const [month, days] of [["9999-12", 31], ["0001-01", 31]] as const) {
+    const all = weeksOf(month);
+    assert.equal(all.filter((day) => day.startsWith(month)).length, days);
+    assert.equal(new Set(all).size, all.length);
+    assert(all.every((day) => dayIn(day) === day), String(all));
+  }
+  // No calendar has a year 0.
+  assert.equal(dayIn("0000-05-05"), null);
+});
+
 test("a month is shown in whole weeks from Monday on", () => {
   const january = weeksOf("2027-01");
   assert.deepEqual([january[0], january.at(-1), january.length], ["2026-12-28", "2027-01-31", 35]);
