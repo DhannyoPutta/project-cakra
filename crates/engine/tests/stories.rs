@@ -440,6 +440,17 @@ fn a_card_in_a_story_is_written_like_one_in_a_view() {
 
     let bad = views::card("title = \"A\"\n\ndraw = 3\n", None);
     assert_eq!(bad.mistake.expect("mistake").line, Some(3));
+    // As it is written in a view, where a file has several cards.
+    let show = "show = { part = \"bars\", from = \"daily\", across = \"day\" }\n";
+    let bad = views::card(&format!("{show}[card.style]\nheight = 200\n"), None);
+    let mistake = bad.mistake.expect("a mistake");
+    assert_eq!(mistake.line, Some(2));
+    assert_eq!(
+        mistake.message,
+        "this is one card already, so leave `card` out. Write `[style]` instead of `[card.style]`"
+    );
+    let good = views::card(&format!("{show}[style]\nheight = 200\n"), None);
+    assert_eq!(good.mistake, None);
     let bad = views::card("title = \n", None);
     assert_eq!(bad.mistake.expect("mistake").line, Some(1));
     let bad = views::write_card("", &Shows::default(), None);

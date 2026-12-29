@@ -67,7 +67,8 @@ fn one(part: &Part) -> String {
 fn style() -> String {
     let mut text = String::from(
         "How a chart looks, where you want something else than usual. Write it below the card,\n\
-         in `[card.style]`, or let a step return it as JSON and name that result: `style = \"look.style\"`.\n",
+         in `[card.style]`, or let a step return it as JSON and name that result: `style = \"look.style\"`.\n\
+         A card in a story has the table `[style]` instead.\n",
     );
     for field in look::ALL {
         text += &format!("\n{}  {}\n", To::Output.bold(field.name), field.about);

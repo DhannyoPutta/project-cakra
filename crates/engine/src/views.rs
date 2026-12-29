@@ -456,6 +456,12 @@ impl Reader<'_> {
     fn shows(&self, table: &dyn TableLike, card: &mut Shows, span: Span) -> Result<(), Mistake> {
         // First, because it says which card has the mistake.
         card.title = self.text(table, TITLE)?;
+        // In a story, a block is one card. Whoever knows views writes it like there.
+        if let Some((key, _)) = table.get_key_value(CARD) {
+            let message = "this is one card already, so leave `card` out. Write `[style]` instead of \
+                           `[card.style]`";
+            return Err(self.wrong(key.span(), message));
+        }
         self.only(table, KEYS, "a card")?;
         card.note = self.text(table, "note")?;
         card.across = self.text(table, "across")?;
