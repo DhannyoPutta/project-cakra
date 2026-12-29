@@ -397,4 +397,13 @@ add(
     sum=sum(n for _, _, n in links),
 )
 
+begin, end = random.uniform(0, 700, (30, 2)), random.uniform(0, 700, (30, 2))
+long = np.hypot(*(end - begin).T) * 1.55
+add(
+    "image_measurements",
+    {"a": begin[:, 0], "b": begin[:, 1], "c": end[:, 0], "d": end[:, 1]},
+    lengths=np.sort(long)[::-1],
+    median=float(np.median(long)),
+)
+
 Path(__file__).with_name("expected.json").write_text(json.dumps(expected, indent=1) + "\n")

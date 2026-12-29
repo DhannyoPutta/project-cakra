@@ -60,6 +60,10 @@ function runsOf<T>(all: T[], isThere: (one: T) => boolean): T[][] {
   return runs.filter((run) => run.length > 0);
 }
 
+/** Whether two boxes cover each other. */
+export const isOn = (one: Box, other: Box) =>
+  one.x < other.x + other.wide && other.x < one.x + one.wide && one.y < other.y + other.high && other.y < one.y + one.high;
+
 const pixels = (size: string) => Number.parseFloat(size);
 export const ROUND = { bar: pixels(theme.shapes.roundBar), track: pixels(theme.shapes.roundTrack) };
 

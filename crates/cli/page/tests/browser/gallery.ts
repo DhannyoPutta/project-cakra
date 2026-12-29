@@ -572,6 +572,14 @@ export const EXAMPLES: Example[] = [
     now: `Most ${HOSTILE}times 9Links 2`,
     points: [[0.5, 0.527, `${HOSTILE}, ${HOSTILE}times9Links2Most with Ana7`], [0.72, 0.527, `${HOSTILE} and Anatimes7`], [0.943, 0.527, `Ana, Harbourtimes7Links1Most with ${HOSTILE}7`]],
   },
+  {
+    title: "How long things are",
+    show: `{ part = "image_measurements", images = "photo", from = "sides", x1 = "x1", y1 = "y1", x2 = "x2", y2 = "y2", scale = 0.5, unit = ${JSON.stringify(HOSTILE.replaceAll('"', "'"))} }`,
+    about: "photo, 2 lines, 1 line without a length left out",
+    legend: "LongestOthers",
+    now: "Longest 50 UNITMedian 35 UNITLines 2".replaceAll("UNIT", HOSTILE.replaceAll('"', "'")),
+    points: [[0.3, 0.2, `LongestLength50 ${HOSTILE.replaceAll('"', "'")}Pixels100`]],
+  },
   // Wide letters and little room. None of the words may cover another one.
   {
     title: "Wide names in a heatmap",
@@ -617,6 +625,7 @@ function png(wide: number, high: number, paint: [colour: number[], left: number,
 const [WALL, TABLE, CUP, CAKE] = [[62, 71, 80], [84, 66, 56], [150, 156, 162], [168, 128, 84]];
 
 export const IMAGES: Record<string, Uint8Array> = {
+  "photo.png": png(300, 150, [[WALL, 0, 0, 300, 150], [CUP, 60, 60, 120, 105]]),
   "photos/counter.png": png(300, 150, [[WALL, 0, 0, 300, 150], [TABLE, 0, 110, 300, 150], [CUP, 60, 60, 120, 105], [CAKE, 180, 50, 240, 110]]),
   "photos/more/cake.png": png(120, 100, [[WALL, 0, 0, 120, 100], [CAKE, 30, 30, 90, 80]]),
 };
@@ -734,6 +743,12 @@ data = "shifts.csv"
 [nodes.people]
 data = "people.csv"
 
+[nodes.photo]
+data = "photo.png"
+
+[nodes.sides]
+data = "sides.csv"
+
 [nodes.tastes]
 data = "tastes.csv"
 
@@ -781,6 +796,7 @@ data = "ways.csv"
   "asked.csv": table("node,parent,question,says,guests,sure", [[0, "", HOSTILE, "Comes back", 100, 0.62], [1, 0, "", "Comes back", 60, 0.9], [2, 0, "", HOSTILE, 40, 0.8]]),
   "shifts.csv": table("one,other,times", [["Ana", HOSTILE, 7], [HOSTILE, "Cai", 2]]),
   "people.csv": table("person,shop", [["Ana", "Harbour"], [HOSTILE, HOSTILE], ["Cai", "Harbour"]]),
+  "sides.csv": table("x1,y1,x2,y2", [[40, 30, 140, 30], [60, 100, 60, 60], [5, 5, 5, 5]]),
   "tastes.csv": table("bean,sour,sweet", [["Sidamo", 1, 1], ["Kenya", 1, 2], [HOSTILE, 3, 5]]),
   "ways.csv": table("came_by,did,visitors", [
     ["Walked by", "Ordered", 60], ["Walked by", "Only looked", 40], ["Website", "Ordered", 30], ["Website", "Only looked", 30],

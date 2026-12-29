@@ -14,6 +14,7 @@ import { hasLegend, hiddenIn, turned } from "./legend.ts";
 import { Large } from "./Large.tsx";
 import { Images, Text, type AskImage } from "./Marked.tsx";
 import { signOf } from "./network.ts";
+import { lengthWords } from "./marked.ts";
 import { styled, type Look } from "./look.ts";
 import { plotOf, type AskRow, type Plot } from "./plot.ts";
 import { Sheet } from "./Sheet.tsx";
@@ -59,6 +60,7 @@ export function Figure({ figure: plain, title, hasNote, look = null, isShared = 
       {figure.is === "table" && !isSmall && figure.now.length > 0 && <Now said={figure.now} written={figure.format ? numberFormat(figure.format) : numberWords} />}
       {figure.is === "text" && <Text text={figure} title={title} />}
       {figure.is === "images" && askImage && <Images images={figure} title={title} ask={askImage} />}
+      {figure.is === "images" && !isSmall && figure.now.length > 0 && <Now said={figure.now} written={(value) => lengthWords(figure, value)} />}
       {figure.is === "chart" && <Chart chart={figure} now={figure.now} title={title} isSmall={isSmall} {...(ask && { ask })} />}
     </div>
   );

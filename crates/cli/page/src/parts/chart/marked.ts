@@ -26,7 +26,7 @@ export function tellText(text: MarkedText, key: Key): Told | null {
 
 /** An image says what it is, unless its marks do. */
 export const keysOfImages = ({ images }: Images): Key[] =>
-  images.flatMap(({ places }, i) => (places.length === 0 ? [keyOf(i)] : places.map((_, at) => keyOf(i, at))));
+  images.flatMap(({ places, lines = [] }, i) => (lines.length > 0 ? lines.map((_, at) => keyOf(i, at)) : places.length === 0 ? [keyOf(i)] : places.map((_, at) => keyOf(i, at))));
 
 export function tellImages(all: Images, key: Key): Told | null {
   const [index, at] = key.split("-").map(Number) as [number, number?];
@@ -36,11 +36,16 @@ export function tellImages(all: Images, key: Key): Told | null {
     const file = image.file !== null && image.file !== image.name ? [{ name: "File", words: image.file }] : [];
     return { head: image.name, rows: [...image.said.flatMap((one) => rowsOf(one)), ...file] };
   }
+  const line = image.lines?.[at];
+  if (line) return { head: all.series[line.series]!.name, rows: [{ name: "Length", words: lengthWords(all, line.value) }, ...line.said.flatMap((one) => rowsOf(one))] };
   const place = image.places[at];
   if (!place) return null;
   const rows = [...place.said.flatMap((one) => rowsOf(one)), { name: "Size", words: sizeWords(place, all.unit) }];
   return { head: all.series[place.series]!.name, rows };
 }
+
+/** `416 µm`. */
+export const lengthWords = ({ measure }: Images, value: number) => `${numberWords(value)}${measure ? ` ${measure.unit}` : ""}`;
 
 function sizeWords({ left, top, right, bottom }: ImagePlace, unit: Images["unit"]): string {
   const [wide, high] = [right - left, bottom - top];
@@ -61,7 +66,7 @@ export function inOrder({ places }: Image): { place: ImagePlace; at: number }[] 
 export function styledMarks<F extends MarkedText | Images>(figure: F, { names = {}, colours = {}, legend }: Look, missed: Set<string>): { figure: F; known: string[] } {
   const images = "images" in figure ? figure.images : [];
   // The files are not names that anybody gave.
-  const known = [...new Set([...figure.series, ...images.filter(({ places }) => places.length === 0)].map(({ name }) => name))];
+  const known = [...new Set([...figure.series, ...images.filter(({ places, lines = [] }) => places.length + lines.length === 0)].map(({ name }) => name))];
   for (const name of [...Object.keys(names), ...Object.keys(colours)]) if (!known.includes(name)) missed.add(name);
   const nameOf = (name: string) => (Object.hasOwn(names, name) ? names[name]! : name);
   const series = figure.series.map((one) => ({ ...one, name: nameOf(one.name), ...(Object.hasOwn(colours, one.name) && { colour: colours[one.name]! }) }));

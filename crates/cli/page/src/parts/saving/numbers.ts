@@ -69,8 +69,9 @@ const quoted = (one: string | number) => {
 function ofMarks(figure: MarkedText | Images): Row[] {
   const kind = (series: number): Row => (figure.kind === "" ? [] : ours({ [figure.kind]: figure.series[series]!.name }));
   if ("pieces" in figure) return figure.pieces.flatMap(({ text, mark }) => (mark ? [[...ours({ words: text }), ...kind(mark.series), ...sayings(mark.said)]] : []));
-  return figure.images.flatMap(({ file, name, said, places }): Row[] => {
+  return figure.images.flatMap(({ file, name, said, places, lines = [] }): Row[] => {
     const own = [...ours({ file, name }), ...sayings(said)];
+    if (lines.length > 0) return lines.map(({ series, said, value, ...ends }) => [...own, ...kind(series), ...ours(ends), ...ours({ length: value, unit: figure.measure?.unit ?? null }), ...sayings(said)]);
     return places.length === 0 ? [own] : places.map(({ series, said, ...edges }) => [...own, ...kind(series), ...ours(edges), ...sayings(said, "place")]);
   });
 }

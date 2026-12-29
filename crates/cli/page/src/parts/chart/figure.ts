@@ -322,10 +322,12 @@ export type MarkedText = Marked & { pieces: { text: string; mark?: Label }[] };
 
 /** A rectangle, from the upper left corner of the image on. */
 export type ImagePlace = { left: number; top: number; right: number; bottom: number } & Label;
-/** Without a `file`, the result is the image. */
-export type Image = { file: string | null; name: string; said: Said[]; places: ImagePlace[] };
+/** A line in the pixels of the image, and how long it is in the unit of `measure`. */
+export type Measured = { x1: number; y1: number; x2: number; y2: number; value: number } & Label;
+/** Without a `file`, the result is the image. Of its lines, the longest one comes first. */
+export type Image = { file: string | null; name: string; said: Said[]; places: ImagePlace[]; lines?: Measured[] };
 /** Images of the result `of`, beside each other, or one with marks in it. */
-export type Images = Marked & { of: string; images: Image[]; unit: "pixels" | "shares" };
+export type Images = Marked & { of: string; images: Image[]; unit: "pixels" | "shares"; /** How much of `unit` one pixel is, for lines. */ measure?: { each: number; unit: string } };
 
 export type Figure = {
   /** What is measured. */

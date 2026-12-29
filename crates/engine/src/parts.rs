@@ -52,6 +52,7 @@ mod heatmap;
 mod hexbin_plot;
 mod histogram;
 mod image_grid;
+mod image_measurements;
 mod kaplan_meier_curve;
 mod key_facts;
 mod learning_curve;
@@ -161,6 +162,7 @@ pub const ALL: &[Part] = &[
     network_graph::PART,
     annotated_text::PART,
     annotated_image::PART,
+    image_measurements::PART,
     image_grid::PART,
 ];
 

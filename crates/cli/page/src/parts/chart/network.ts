@@ -4,7 +4,7 @@ import { cssOf } from "./colours.ts";
 import type { Chart, Knot, MarkOf, Series, Sign } from "./figure.ts";
 import { numberFormat } from "./format.ts";
 import { cutTo, wideOf } from "./letters.ts";
-import { most, spot } from "./paths.ts";
+import { isOn, most, spot } from "./paths.ts";
 import { NOTHING, type Box, type Hit, type Label, type Plot, type Shape, type Spot } from "./plot.ts";
 import { isHollow, sizedPath } from "./signs.ts";
 import { farOf } from "./threads.ts";
@@ -109,6 +109,3 @@ export function networkOf({ up, series, finish = {} }: Chart, { knots, links }: 
     ],
   };
 }
-
-const isOn = (one: Box, other: Box) =>
-  one.x < other.x + other.wide && other.x < one.x + one.wide && one.y < other.y + other.high && other.y < one.y + one.high;
