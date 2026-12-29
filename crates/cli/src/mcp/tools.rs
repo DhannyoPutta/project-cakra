@@ -667,17 +667,16 @@ fn parts_of_a_card(_: &Arc<Agent>, _: &Asking, mut arguments: Arguments) -> Answ
     let name = arguments.text("part")?;
     arguments.end("parts")?;
     let Some(name) = name else {
-        let all = parts::ALL.iter().map(|part| {
-            Map::new()
-                .with("name", said(part.name))
-                .with("for", said(part.group.title()))
-                .with("about", said(part.about))
-                .into()
+        // Those of one group stand together.
+        let groups = parts::ALL.chunk_by(|one, next| one.group == next.group);
+        let all = groups.fold(Map::new(), |all, group| {
+            let names = group.iter().fold(Map::new(), |names, part| {
+                names.with(part.name, said(part.in_short()))
+            });
+            all.with(group[0].group.title(), names)
         });
         let todo = "call `parts` with `part` before you write one, for what it takes";
-        return Ok(Map::new()
-            .with("parts", all.collect::<Vec<_>>())
-            .with("do", said(todo)));
+        return Ok(Map::new().with("parts", all).with("do", said(todo)));
     };
     let part = parts::find(&name);
     let part = part.ok_or_else(|| problem(parts::unknown(&name), "call `parts` for all names"))?;

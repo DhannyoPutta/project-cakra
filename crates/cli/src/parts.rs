@@ -29,14 +29,10 @@ fn all() -> String {
             group = Some(part.group);
             text += &format!("\n{}\n", To::Output.bold(part.group.title()));
         }
-        text += &format!("  {:width$}  {}\n", part.name, first_sentence(part.about));
+        text += &format!("  {:width$}  {}\n", part.name, part.in_short());
     }
     text + "\n`cakrawala parts bars` says what `bars` takes.\n\
             `cakrawala parts style` says how to change colours, scales and more."
-}
-
-fn first_sentence(text: &str) -> &str {
-    text.split_inclusive(". ").next().unwrap_or(text).trim_end()
 }
 
 fn one(part: &Part) -> String {

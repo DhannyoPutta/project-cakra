@@ -261,6 +261,13 @@ pub fn unknown(name: &str) -> String {
 }
 
 impl Part {
+    /// What it shows, for a list of all.
+    #[must_use]
+    pub fn in_short(&self) -> &'static str {
+        let mut sentences = self.about.split_inclusive(". ");
+        sentences.next().unwrap_or(self.about).trim_end()
+    }
+
     pub fn takes_look(&self, name: &str) -> bool {
         self.looks.iter().any(|some| some.contains(&name))
     }

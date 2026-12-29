@@ -50,15 +50,9 @@ fn the_parts_of_a_card_are_listed() {
     let demo = taxi();
     let mut client = Client::start(&demo, NEWEST);
     let all = client.done("parts", json!({}));
-    let names: Vec<&str> = all["parts"]
-        .as_array()
-        .expect("parts")
-        .iter()
-        .map(|part| text(&part["name"]))
-        .collect();
-    let known: Vec<&str> = parts::ALL.iter().map(|part| part.name).collect();
-    assert_eq!(names, known);
     for part in parts::ALL {
+        let short = &all["parts"][part.group.title()][part.name];
+        assert_eq!(short, part.in_short());
         let one = client.done("parts", json!({ "part": part.name }));
         assert_eq!(one["example"], part.example);
         for setting in part.settings {
