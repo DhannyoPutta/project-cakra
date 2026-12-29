@@ -64,6 +64,9 @@ pub struct Chart {
     /// What the pointer means.
     #[serde(default)]
     pub answers: Answers,
+    /// Each series has a small chart of its own, all with the same axes.
+    #[serde(default, skip_serializing_if = "is_no")]
+    pub is_split: bool,
     /// Which numbers are percentages, and are written so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub percent: Option<Percent>,
@@ -208,6 +211,8 @@ pub enum Mark {
     Boxes {
         series: usize,
         boxes: Vec<Spread>,
+        #[serde(default)]
+        style: Style,
     },
     /// Lying bars, one in each row of an `up` with words, which goes down. Those of several series
     /// stand below each other in it.
@@ -231,6 +236,30 @@ pub enum Mark {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ramp: Option<Ramp>,
     },
+    /// One cell for each day, in weeks from left to right with Monday on top.
+    Days {
+        days: Vec<Day>,
+        ramp: Ramp,
+    },
+    /// Lying bars from one time to another, each in a row of an `up` with words.
+    Spans {
+        series: usize,
+        spans: Vec<Span>,
+    },
+    /// A curve in each row of an `up` with words, a little over the row above it.
+    Ridges {
+        series: usize,
+        ridges: Vec<Ridge>,
+    },
+    /// Upright, at the day on which somebody looks at it. Only the page knows that one.
+    Today,
+    /// From the axis that goes up to a place, and down from there, such as "9 of 10 within 6.4".
+    Corner {
+        series: usize,
+        at: f64,
+        up: f64,
+        name: String,
+    },
     Rule(Rule),
     /// Small charts of each column against each other one, with bars where one meets itself.
     Pairs {
@@ -248,6 +277,47 @@ pub struct Column {
     pub bins: Vec<Bin>,
 }
 
+/// How the middle half of many numbers is drawn.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Style {
+    #[default]
+    Box,
+    /// As wide as `curve` says.
+    Violin,
+    /// Filled, from where a price began to where it ended.
+    Candle,
+    /// Only the median, for points that are drawn themselves.
+    Middle,
+}
+
+/// Without a number there was no row on that day, which is not the same as 0.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Day {
+    /// In milliseconds since 1970, at midnight.
+    pub at: f64,
+    pub value: Option<f64>,
+    pub said: Vec<Said>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Span {
+    /// Its row.
+    pub up: usize,
+    pub from: f64,
+    pub to: f64,
+    pub said: Vec<Said>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Ridge {
+    /// Its row.
+    pub up: usize,
+    /// Where it is from left to right, and how high. The heights of all rows compare.
+    pub points: Vec<(f64, f64)>,
+    pub said: Vec<Said>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Line {
     pub series: usize,
@@ -260,6 +330,12 @@ pub struct Line {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub said: Vec<Vec<Said>>,
     pub is_dashed: bool,
+    /// Down to nothing. Several of them can stand on each other, like bars.
+    #[serde(default, skip_serializing_if = "is_no")]
+    pub is_filled: bool,
+    /// Each value holds until the next place.
+    #[serde(default, skip_serializing_if = "is_no")]
+    pub is_steps: bool,
     /// Only helps to read the others, so it does not answer the pointer.
     pub is_guide: bool,
 }
@@ -275,6 +351,9 @@ pub struct Spread {
     pub high: f64,
     /// Those beyond both lines.
     pub far: Vec<f64>,
+    /// Of a violin, how wide it is at which number, from 0 to 1.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub curve: Vec<(f64, f64)>,
     pub said: Vec<Said>,
 }
 
@@ -407,12 +486,8 @@ pub enum Val {
     },
 }
 
-#[expect(
-    clippy::trivially_copy_pass_by_ref,
-    reason = "Serde asks with a reference"
-)]
-fn is_no(value: &bool) -> bool {
-    !value
+fn is_no(yes: &bool) -> bool {
+    !yes
 }
 
 impl Said {
@@ -500,6 +575,7 @@ impl Chart {
             up,
             bars: Stand::default(),
             answers: Answers::default(),
+            is_split: false,
             percent: None,
             series,
             marks: Vec::new(),

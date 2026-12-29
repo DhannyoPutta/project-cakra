@@ -1,7 +1,7 @@
 //! Where most numbers of each group are.
 
 use super::bars::NOTHING;
-use super::figure::{Axis, Body, Chart, Figure, Mark, Said, Series, Spread, Val};
+use super::figure::{Axis, Body, Chart, Figure, Mark, Said, Series, Spread, Style, Val};
 use super::reading::{Reading, counted};
 use super::rows::{Wanted, rows};
 use super::{FROM, Group, NO_CLASH, Part, Setting, Takes, look};
@@ -92,6 +92,7 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
                     to,
                     high: row.get(6)?,
                     far: Vec::new(),
+                    curve: Vec::new(),
                     said,
                 },
                 far,
@@ -133,6 +134,7 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         body: Body::Chart(Chart {
             marks: vec![Mark::Boxes {
                 series: 0,
+                style: Style::Box,
                 boxes: boxes.into_iter().map(|(one, _)| one).collect(),
             }],
             ..Chart::new(

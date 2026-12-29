@@ -117,7 +117,6 @@ fn place_of(
         Scale::TimeAndNumbers => kind != Across::Word,
     };
     if is_on_scale {
-        let (at, is_there) = column.place();
         let axis = match is_time {
             true => Axis {
                 kind: Kind::Time {
@@ -127,7 +126,7 @@ fn place_of(
             },
             false => Axis::number(None, None).named(&column.name),
         };
-        return Ok((format!("CASE WHEN {is_there} THEN {at} END"), axis));
+        return Ok((number_or_nothing(column), axis));
     }
     let names = names(reading, column)?;
     let most = wanted.most_places;
@@ -137,6 +136,28 @@ fn place_of(
     let names: Vec<String> = names.into_iter().map(|(name, _)| name).collect();
     let place = format!("{}::DOUBLE", position(column, &names));
     Ok((place, Axis::words(names)))
+}
+
+/// The column that a setting names, if it has days or times.
+pub(super) fn time_column<'a>(
+    reading: &'a Reading<'_>,
+    setting: &str,
+) -> Result<&'a Column, Failure> {
+    let column = reading.column(setting)?;
+    match column.across() {
+        Across::Day | Across::Time => Ok(column),
+        _ => Err(Failure::new(format!(
+            "`{}` in `{}` has no days or times",
+            visible(&column.name),
+            visible(&reading.table().called)
+        ))),
+    }
+}
+
+/// Where a value of a time or a number stands, or nothing.
+pub(super) fn number_or_nothing(column: &Column) -> String {
+    let (at, is_there) = column.place();
+    format!("CASE WHEN {is_there} THEN {at} END")
 }
 
 /// Rare groups become one, because nobody can tell twenty colours apart.
@@ -253,6 +274,18 @@ pub(super) fn how_many(names: usize) -> String {
     }
 }
 
+/// What to say if only some of the groups are shown.
+pub(super) fn groups_not_shown(all: usize, shown: usize) -> String {
+    let more = counted((all - shown) as u64, "more group", "more groups");
+    match all > MOST_NAMES {
+        true => format!(
+            "more than {} not shown",
+            counted((MOST_NAMES - shown) as u64, "", "other groups")
+        ),
+        false => format!("{more} not shown"),
+    }
+}
+
 impl Wanted<'_> {
     pub const NONE: Self = Self {
         across: None,
@@ -343,7 +376,7 @@ impl Rows {
         let table = visible(&reading.table().called);
         let help = "Say with `take` what to show of them, such as `take = \"sum\"`";
         // The last group can be made of several, and then its rows meet though they are fine.
-        if !is_twice_before && reading.has("by") {
+        if !is_twice_before && self.groups.len() == MOST_GROUPS && reading.has("by") {
             let by = reading.column("by")?;
             if names(reading, by)?.len() > MOST_GROUPS {
                 return Err(Failure::new(format!(

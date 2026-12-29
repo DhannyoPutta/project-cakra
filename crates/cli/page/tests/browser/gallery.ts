@@ -243,6 +243,60 @@ export const EXAMPLES: Example[] = [
       [0.6, 0.96, `Tea, but predicted ${HOSTILE}Rows1 of 4Share of row25%`],
     ],
   },
+  {
+    title: "Area",
+    show: `{ part = "area", from = "sales", across = "day", of = "cups", take = "sum" }`,
+    about: "cups",
+    now: "3 Januarycups 12",
+    points: [[0.05, 0.5, "1 January 2026cups10"]],
+  },
+  {
+    title: "Stacked areas",
+    show: `{ part = "area", from = "sales", across = "day", by = "drink", of = "cups" }`,
+    about: "cups by drink",
+    now: `3 JanuaryCoffee 9${HOSTILE} 3Together 12`,
+    points: [[0.05, 0.5, `1 January 2026Coffee6${HOSTILE}4Together10`]],
+  },
+  {
+    title: "Small charts",
+    show: `{ part = "small_multiples", from = "sales", across = "day", by = "drink", of = "cups" }`,
+    about: "cups by drink",
+    now: `3 JanuaryCoffee 9${HOSTILE} 3`,
+    points: [
+      [0.02, 0.5, "Coffee1 January 2026cups6"],
+      [0.98, 0.5, `${HOSTILE}3 January 2026cups3`],
+    ],
+  },
+  {
+    title: "Calendar",
+    show: `{ part = "calendar", from = "weeks", across = "week", of = "cups" }`,
+    about: "cups by week",
+    now: "Most 12 January 2026cups 108",
+    points: [
+      [0.13, 0.15, "Mon, 5 January 2026cups100"],
+      [0.13, 0.4, "Wed, 7 January 2026cupsno rows"],
+    ],
+  },
+  {
+    title: "Timeline",
+    show: `{ part = "timeline", from = "plan", name = "task", start = "start", end = "end", by = "who" }`,
+    about: "task, from start to end by who, 1 row left out, because it ends before it starts",
+    now: "Longest Design8 days",
+    points: [
+      [0.5, 0.2, "DesignWeStart1 January 2026End8 January 2026Length8 days"],
+      [0.98, 0.6, `${HOSTILE}${HOSTILE}Start8 January 2026End15 January 2026Length8 days`],
+    ],
+  },
+  {
+    title: "Candlestick",
+    show: `{ part = "candlestick", from = "beans", across = "day", open = "open", high = "high", low = "low", close = "close" }`,
+    about: "prices by day",
+    now: "3 JanuaryOpen 8High 9Low 8Close 8",
+    points: [
+      [0.05, 0.5, "1 January 2026Open10High14Low9Close12"],
+      [0.8, 0.5, "3 January 2026Open8High9Low8Close8"],
+    ],
+  },
 ];
 
 export const CHARTS: Record<string, string> = {
@@ -285,6 +339,12 @@ data = "rounds.csv"
 
 [nodes.runs]
 data = "runs.csv"
+
+[nodes.plan]
+data = "plan.csv"
+
+[nodes.beans]
+data = "beans.csv"
 `,
   "weeks.csv": table("week,cups", [["2026-01-05", 100], ["2026-01-12", 108]]),
   // Each day has a coffee and something else: 10, 20 and 12 cups.
@@ -302,6 +362,10 @@ data = "runs.csv"
   "days.csv": table(`day,cups,guests,${quoted(HOSTILE)}`, [["Mon", 1, 2, -1], ["Tue", 2, 1, -2], ["Wed", 3, 4, -3], ["Thu", 4, 2, -4]]),
   "rounds.csv": table("round,old_loss,new_loss", [[1, 0.8, 0.9], [2, 0.5, 0.6], [3, 0.3, 0.4], [4, 0.2, 0.5], [5, 0.1, 0.7]]),
   "runs.csv": table("right,depth,note", [[0.6, 2, "plain"], [0.5, 4, "plain"], [0.8, 6, HOSTILE], [0.7, 8, "plain"]]),
+  "plan.csv": table("task,start,end,who", [
+    ["Design", "2026-01-01", "2026-01-08", "We"], [HOSTILE, "2026-01-08", "2026-01-15", HOSTILE], ["Paint", "2026-01-20", "2026-01-10", "We"],
+  ]),
+  "beans.csv": table("day,open,high,low,close", [["2026-01-01", 10, 14, 9, 12], ["2026-01-02", 12, 13, 7, 8], ["2026-01-03", 8, 9, 8, 8]]),
   "visits.csv": table("minutes,guests", [
     [0, 1], [0.5, 1], [1, 1], [1.5, 1], [2.5, 2], [3.5, 2], [4, 2], [5, 3], [5.5, 3], [8, 3],
   ]),

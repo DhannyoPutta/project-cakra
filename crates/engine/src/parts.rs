@@ -19,10 +19,13 @@ use crate::duck::table::Table;
 use crate::run::Failure;
 use crate::similar::{did_you_mean, similar};
 
+mod area;
 mod bars;
 mod box_plot;
 mod bubbles;
+mod calendar;
 mod calibration;
+mod candlestick;
 mod compare_models;
 mod confusion_matrix;
 mod correlations;
@@ -44,8 +47,10 @@ mod reading;
 mod roc_curve;
 mod rows;
 mod scores;
+mod small_multiples;
 #[cfg(test)]
 mod testing;
+mod timeline;
 mod tuning;
 
 pub use figure::*;
@@ -59,6 +64,11 @@ pub const ALL: &[Part] = &[
     bars::PART,
     ranking::PART,
     line::PART,
+    area::PART,
+    small_multiples::PART,
+    calendar::PART,
+    timeline::PART,
+    candlestick::PART,
     histogram::PART,
     box_plot::PART,
     points::PART,

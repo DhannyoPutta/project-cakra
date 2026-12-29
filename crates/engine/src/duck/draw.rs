@@ -145,7 +145,7 @@ pub(super) fn draw(wanted: &Drawing) -> Result<Drawn, Failure> {
 /// The rows of a longer line that make a difference in the picture. `rows` has the columns `x` and
 /// `n0`, and `ends` are the smallest and the largest `x`.
 pub(crate) fn shape(rows: &str, ends: (f64, f64)) -> String {
-    let parts = in_parts(rows, ends);
+    let parts = in_parts(rows, ends, PARTS);
     format!(
         "{parts}, shape AS (
              SELECT unnest([
@@ -164,17 +164,17 @@ pub(crate) fn shape(rows: &str, ends: (f64, f64)) -> String {
 
 /// The same for a band, as wide as it is anywhere in each part. Its upper edge is `n1`.
 pub(crate) fn band(rows: &str, ends: (f64, f64)) -> String {
-    let parts = in_parts(rows, ends);
+    let parts = in_parts(rows, ends, PARTS);
     format!("{parts} SELECT min(x) AS x, min(n0), max(n1) FROM parts GROUP BY part ORDER BY x")
 }
 
 /// All rows, each with the part of the chart in which it is.
-fn in_parts(rows: &str, (low, high): (f64, f64)) -> String {
+pub(crate) fn in_parts(rows: &str, (low, high): (f64, f64), count: u64) -> String {
     // Halves, because the whole way between the two can be more than a number can be.
     let part = match high > low {
         true => format!(
             "least(floor((x / 2 - {low:?}::DOUBLE / 2) / ({high:?}::DOUBLE / 2 - {low:?}::DOUBLE / 2) \
-             * {PARTS}), {PARTS} - 1)"
+             * {count}), {count} - 1)"
         ),
         false => "0".to_owned(),
     };

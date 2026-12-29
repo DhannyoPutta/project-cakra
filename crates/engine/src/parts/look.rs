@@ -382,6 +382,11 @@ pub(super) const LINES: &[&str] = &["thick", "dashes", "marks"];
 pub(super) const POINTS: &[&str] = &["marks"];
 pub(super) const LYING: &[&str] = &["colours", "names", "order", "format"];
 pub(super) const CELLS: &[&str] = &["names", "order", "amounts", "format", "values"];
+/// Many small charts beside each other.
+pub(super) const SPLIT: &[&str] = &[
+    "colours", "names", "order", "up", "across", "format", "grid", "thick", "opacity",
+];
+pub(super) const DAYS: &[&str] = &["names", "amounts", "format"];
 pub(super) const CLASSES: &[&str] = &["colours", "names", "order", "legend"];
 pub(super) const NUMBER: &[&str] = &["format"];
 

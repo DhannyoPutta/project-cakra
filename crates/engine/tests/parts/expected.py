@@ -167,4 +167,14 @@ hexagons = plt.hexbin(warm, sold, gridsize=(24, 6), mincnt=1)
 found = sorted([*map(float, at), int(rows)] for at, rows in zip(hexagons.get_offsets(), hexagons.get_array()))
 add("hexbin", {"warm": warm, "sold": sold}, hexagons=found)
 
+# Some drinks were not sold on some days. pandas leaves these places empty, and they count as 0.
+sold = sales[["drink", "cups"]].assign(day=random.integers(1, 40, 300)).head(90)
+wide = sold.pivot_table(index="day", columns="drink", values="cups", aggfunc="sum")
+add(
+    "area",
+    {name: sold[name].tolist() for name in ("day", "drink", "cups")},
+    sums={drink: wide[drink].fillna(0).tolist() for drink in wide},
+    missing=int(wide.isna().sum().sum()),
+)
+
 Path(__file__).with_name("expected.json").write_text(json.dumps(expected, indent=1) + "\n")
