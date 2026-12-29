@@ -25,7 +25,9 @@ const on = ({ left, top, zoom }: Spot, box: { left: number; top: number; width: 
 
 export function drawingOf(card: HTMLElement): { svg: string; width: number; height: number } {
   const seen = card.getBoundingClientRect();
-  const from = { left: seen.left, top: seen.top, zoom: seen.width / card.offsetWidth || 1 };
+  // The browser gives the real width only in whole pixels.
+  const isReal = Math.abs(seen.width - card.offsetWidth) < 1;
+  const from = { left: seen.left, top: seen.top, zoom: isReal ? 1 : seen.width / card.offsetWidth };
   const { width, height } = on(from, seen);
   const svg = make("svg", { width, height, viewBox: `0 0 ${width} ${height}` });
   svg.append(make("rect", { width, height, fill: getComputedStyle(card).backgroundColor }));
